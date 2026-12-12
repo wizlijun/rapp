@@ -13,12 +13,28 @@ TermRow _row(String key, {int attached = 0, String? name, TermBy? by, bool hostA
 
 void main() {
   Future<void> show(WidgetTester tester, List<TermRow> rows,
-      {VoidCallback? onNew, void Function(String)? onFront, double width = 220}) async {
+      {VoidCallback? onNew, void Function(String)? onFront, void Function(String)? onReset, double width = 220}) async {
     await tester.pumpWidget(wrap(Align(
       alignment: Alignment.topLeft,
-      child: SizedBox(width: width, child: LocalTerms(rows: rows, onNew: onNew, onFront: onFront)),
+      child: SizedBox(width: width, child: LocalTerms(rows: rows, onNew: onNew, onFront: onFront, onReset: onReset)),
     )));
   }
+
+  testWidgets('a row\'s menu has 复位窗口 where this machine can do it', (tester) async {
+    final reset = <String>[];
+    await show(tester, [_row('a')], onNew: () {}, onReset: reset.add, width: 320);
+    await tester.tap(find.byKey(const Key('more-local-term-term:pty:a')));
+    await tester.pumpAndSettle();
+    expect(find.text('复位窗口'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('menu-term-reset')));
+    await tester.pumpAndSettle();
+    expect(reset, ['term:pty:a']);
+    await show(tester, [_row('a')], onNew: () {}, width: 320);
+    await tester.tap(find.byKey(const Key('more-local-term-term:pty:a')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('menu-term-reset')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('lists each terminal with its name and who is watching', (tester) async {
     await show(tester, [_row('a', name: 'zsh · ~/git/rapp'), _row('b', name: 'claude · rapp', attached: 2)], onNew: () {});

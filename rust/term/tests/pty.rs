@@ -151,6 +151,32 @@ async fn a_ghostty_window_s_size_goes_to_the_viewer() {
 }
 
 #[tokio::test]
+async fn a_reset_sends_the_window_home_to_the_standard_size_and_back_to_the_viewer_s() {
+    let d = short_dir();
+    let w = Window::start(d.path(), &["--name", "t", "--", "/bin/cat"]);
+    let mut v = Viewer::connect(d.path(), "t").await;
+    v.open().await;
+    v.send(json!({"t":"view","pane":"%0","cols":90,"rows":20,"fit":true})).await;
+    w.wait_output("\x1b[8;20;90t");
+    v.send(json!({"t":"reset","pane":"%0"})).await;
+    w.wait_output("\x1b[3;0;0t\x1b[8;24;80t\x1b[8;20;90t");
+}
+
+/// A Ghostty window takes none of it: the whole reset goes to the viewer that asked, for its service.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_ghostty_window_s_reset_goes_to_the_viewer() {
+    let d = short_dir();
+    let w = Window::start_env(d.path(), &["--name", "t", "--", "/bin/cat"], &[("TERM_PROGRAM", "ghostty".into())], &[]);
+    let mut v = Viewer::connect(d.path(), "t").await;
+    v.open().await;
+    v.send(json!({"t":"reset","pane":"%0"})).await;
+    let seen = v.until(|_, m| m["t"] == "window").await;
+    assert_eq!(seen.last().unwrap(), &json!({"t":"window","cols":80,"rows":24,"home":true}));
+    assert!(!w.output().contains("\x1b[3;"), "{:?}", w.output());
+}
+
+#[tokio::test]
 async fn typing_from_a_second_viewer_takes_over_after_two_seconds() {
     let d = short_dir();
     let w = Window::start(d.path(), &["--name", "t", "--", "/bin/cat"]);

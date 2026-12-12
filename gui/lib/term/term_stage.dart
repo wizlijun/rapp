@@ -205,6 +205,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   Timer? _edgeTimer;
   bool _copied = false;
   Timer? _copiedTimer;
+
+  /// C is still down from a Ctrl+C that copied (Windows): its repeats are part of that press, never an interrupt.
+  bool _copyHeld = false;
   TermSelection? _countedSel;
   int _count = 0;
 
@@ -1081,7 +1084,30 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     debugTermKeySeen?.call(e);
     if (e is KeyUpEvent) return KeyEventResult.ignored;
     final k = HardwareKeyboard.instance;
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    if (e.logicalKey == LogicalKeyboardKey.keyC) {
+      if (e is KeyRepeatEvent && _copyHeld) return KeyEventResult.handled;
+      _copyHeld = false;
+    }
     // A selection first: its copy, and Esc only clears it (C2, C3).
+    // Windows: Ctrl+C (and Ctrl+Insert) over a selection copies too. The selection goes with it, so the next Ctrl+C
+    // interrupts.
+    if (windows &&
+        (e.logicalKey == LogicalKeyboardKey.keyC || e.logicalKey == LogicalKeyboardKey.insert) &&
+        k.isControlPressed &&
+        !k.isShiftPressed &&
+        !k.isAltPressed &&
+        !k.isMetaPressed &&
+        _sel != null) {
+      _copy();
+      _copyHeld = true;
+      setState(() {
+        _setSel(null);
+        _showNote('已复制');
+        _ver++;
+      });
+      return KeyEventResult.handled;
+    }
     final copyKeys = _mac
         ? k.isMetaPressed && !k.isControlPressed && !k.isAltPressed
         : k.isControlPressed && k.isShiftPressed && !k.isMetaPressed && !k.isAltPressed;
@@ -1096,7 +1122,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       });
       return KeyEventResult.handled;
     }
-    final input = termInputOf(e, mac: _mac, pressed: k.logicalKeysPressed);
+    final input = termInputOf(e, mac: _mac, windows: windows, pressed: k.logicalKeysPressed);
     if (input case TermAction(action: TermShortcut.copy)) {
       _copy();
       return KeyEventResult.handled;
@@ -1216,6 +1242,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   /// Input went out (a key, text, a one-line paste): back to the latest (H3); an ellipsis when no screen
   /// answers within 0.3 s of the first input still unanswered (K6), however much more follows it.
   void _sentInput() {
+    // Windows: input clears a selection, as Windows Terminal does; one left over would make the next Ctrl+C a copy.
+    if (defaultTargetPlatform == TargetPlatform.windows && _sel != null && mounted) {
+      setState(() {
+        _setSel(null);
+        _ver++;
+      });
+    }
     final m = _model;
     if (m == null) return;
     if (m.offset > 0) _toBottom();

@@ -253,6 +253,11 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         let req = json!({"op": "front", "term": cmd["term"].as_str().unwrap_or("")});
                         crate::term::local(state, &req, Duration::from_secs(15)).await
                     }
+                    // 复位窗口 of one of this machine's terminals (SF-261211-03).
+                    "term_reset" => {
+                        let req = json!({"op": "reset", "term": cmd["term"].as_str().unwrap_or("")});
+                        crate::term::local(state, &req, Duration::from_secs(15)).await
+                    }
                     "term_saved" => crate::term::local(state, &json!({"op": "saved"}), Duration::from_secs(30)).await,
                     "term_restore" => {
                         let keys: Vec<String> = cmd["keys"]

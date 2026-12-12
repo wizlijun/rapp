@@ -44,6 +44,13 @@ const hostCronOldText = '这台设备的 rApp 版本太旧，升级后才能加�
 /// From this width the page is laid out in landscape: no 档案 tab, two columns per tab.
 const hostWideAt = 1000.0;
 
+/// A tablet held landscape lays its tabs out in two columns from this width already (the unfolded Duo is 951); under
+/// [hostWideAt] it keeps the 档案 tab, two columns too. Narrower, the band's name and chips would be cut.
+const hostPadWideAt = 900.0;
+
+/// A landscape tablet lower than this gets the short layout: a lower bar and band, closer rows.
+const _shortAt = 800.0;
+
 /// What the page asks through: [MainState] in the app ([MainStateHostLink]).
 abstract class HostSettingsLink {
   /// The Host component's list of device [deviceId]; null when there is nothing to ask.
@@ -693,8 +700,16 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         backgroundColor: t.bg,
         body: SafeArea(
           child: LayoutBuilder(builder: (context, box) {
-            final wide = box.maxWidth >= hostWideAt;
-            final tabs = wide ? const [soulTab, '巡检', '岗位'] : const ['档案', soulTab, '巡检', '岗位'];
+            // Two columns: a wide page, and a tablet held landscape (the screen's shape: a keyboard does not change it).
+            final screen = MediaQuery.sizeOf(context);
+            final platform = Theme.of(context).platform;
+            final pad = (platform == TargetPlatform.iOS || platform == TargetPlatform.android) &&
+                !(link?.phoneForm ?? false) &&
+                screen.shortestSide >= _narrowAt;
+            final full = box.maxWidth >= hostWideAt;
+            final wide = full || (pad && screen.width > screen.height && screen.width >= hostPadWideAt);
+            final short = wide && pad && screen.height < _shortAt;
+            final tabs = full ? const [soulTab, '巡检', '岗位'] : const ['档案', soulTab, '巡检', '岗位'];
             // Landscape lands on 巡检, portrait on 档案 (spec §2).
             final tab = tabs.contains(_tab) ? _tab! : (wide ? '巡检' : tabs.first);
             final none = d != null && _got != null && _got!['config'] == null && !(_item?.on ?? false);
@@ -710,6 +725,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                 _Band(
                   deviceId: _id,
                   wide: wide,
+                  short: short,
                   profile: profiles?.profileOf(_id),
                   avatar: d.avatar ?? profiles?.avatarOf(_id),
                   asks: switch (_got?['ask_open']) { final num n => n.toInt(), _ => null },
@@ -721,7 +737,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   onWork: wide ? _openProfile : null,
                 ),
                 Divider(height: 1, color: t.line),
-                Expanded(child: _tabBody(context, tab, wide, d, profiles?.profileOf(_id))),
+                Expanded(child: _tabBody(context, tab, wide, short, d, profiles?.profileOf(_id))),
                 Divider(height: 1, color: t.line),
                 _StatusBar(
                   _rounds,
@@ -734,6 +750,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
               _TopBar(
                 tabs: none || d == null ? const [] : tabs,
                 tab: tab,
+                short: short,
                 onTab: (x) => setState(() => _tab = x),
                 changes: d?.changes ?? 0,
                 // Not while 立即上岗 / 重新上岗 runs either: the two would answer into one banner.
@@ -774,41 +791,41 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Widget _center(BuildContext context, String s) =>
       Center(child: Text(s, style: _base(context).copyWith(color: RappTokens.of(context).muted)));
 
-  Widget _tabBody(BuildContext context, String tab, bool wide, HostSettingsDraft d, HostProfile? p) {
+  Widget _tabBody(BuildContext context, String tab, bool wide, bool short, HostSettingsDraft d, HostProfile? p) {
     if (tab == soulTab) {
       return LayoutBuilder(
         builder: (context, box) => SingleChildScrollView(
-          child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: _soul(context, d, wide, box.maxHeight)),
+          child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: _soul(context, d, wide, short, box.maxHeight)),
         ),
       );
     }
     final line = _hostLine;
     final (left, right) = switch (tab) {
-      '档案' => (_profileTab(context, d, p), null),
-      '岗位' => (_postLeft(context, d), _watch(context, d)),
-      _ => (_patrolLeft(context, d), _schedule(context, d)),
+      '档案' => (_identity(context, d, p), _workload(context, p)),
+      '岗位' => (_postLeft(context, d), _watch(context, d, short)),
+      _ => (_patrolLeft(context, d, short), _schedule(context, d)),
     };
+    // 盯着的文件 needs more room on a short tablet: its chips would not fit a narrow column.
+    final (flexLeft, flexRight) = tab == '档案' || (short && tab == '岗位') ? (1, 1) : (3, 2);
     final t = RappTokens.of(context);
     return LayoutBuilder(builder: (context, box) {
       final content = Padding(
-        padding: EdgeInsets.symmetric(horizontal: wide ? 28 : 24, vertical: 12),
+        padding: EdgeInsets.symmetric(horizontal: wide ? 28 : 24, vertical: short ? 4 : 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (line != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(line, key: const Key('host-line'), style: _base(context).copyWith(color: t.warn)),
             ),
-          if (right == null)
-            left
-          else if (wide)
+          if (wide)
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(flex: 3, child: left),
+              Expanded(flex: flexLeft, child: left),
               const SizedBox(width: 32),
-              Expanded(flex: 2, child: right),
+              Expanded(flex: flexRight, child: right),
             ])
           else ...[
             left,
-            const SizedBox(height: 16),
+            SizedBox(height: tab == '档案' ? 12 : 16),
             right,
           ],
         ]),
@@ -820,8 +837,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   // 灵魂矩阵
   /// 12 sliders in 4 groups, each group under a line and its name; the groups' averages on a radar, and what it is
-  /// (soul matrix spec §8). In landscape the 12 rows share the height there is (48 each when it fits, at least 40).
-  Widget _soul(BuildContext context, HostSettingsDraft d, bool wide, double height) {
+  /// (soul matrix spec §8). In landscape the 12 rows share the height there is (48 each when it fits, at least 40);
+  /// where a short tablet cannot hold them in one column, the groups go two by two with the radar under them.
+  Widget _soul(BuildContext context, HostSettingsDraft d, bool wide, bool short, double height) {
     final t = RappTokens.of(context);
     final base = _base(context);
     final narrow = MediaQuery.sizeOf(context).width < _narrowAt;
@@ -830,6 +848,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     const gap = 4.0, lineH = 28.0;
     final pad = wide ? 4.0 : 12.0;
     final rowH = wide ? ((height - 2 * pad - (line == null ? 0 : lineH) - 3 * gap) / 12).floorToDouble().clamp(40.0, 48.0) : 48.0;
+    final grid = short && height < 2 * pad + (line == null ? 0 : lineH) + 3 * gap + 12 * 40;
     final levels = d.soulLevels;
     Widget slider(SoulTrait s) {
       final level = levels[s.key];
@@ -841,19 +860,16 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         word: level == null ? unsetWord : s.short[level - 1],
         unset: level == null,
         detail: level == null ? null : s.lines[level - 1],
-        height: rowH,
-        labelWidth: narrow ? 84 : 140,
+        height: grid ? 48 : rowH,
+        labelWidth: narrow ? 84 : (grid ? 110 : 140),
         wordWidth: narrow ? 96 : 110,
         onChanged: edit ? (i) => d.setSoul(s.key, i + 1) : null,
       );
     }
 
-    final sliders = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      for (final (i, g) in soulGroups.indexed) ...[
-        if (i > 0) const SizedBox(height: gap),
-        SizedBox(
+    Widget group(SoulGroup g) => SizedBox(
           key: Key('soul-group-${g.name}'),
-          height: rowH * 3,
+          height: (grid ? 48 : rowH) * 3,
           child: Row(children: [
             Container(width: 2, color: t.line),
             const SizedBox(width: 8),
@@ -866,13 +882,27 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             const SizedBox(width: 10),
             Expanded(child: Column(children: [for (final s in g.traits) slider(s)])),
           ]),
-        ),
-      ],
+        );
+    final sliders = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (grid)
+        for (var i = 0; i < soulGroups.length; i += 2) ...[
+          if (i > 0) const SizedBox(height: gap),
+          Row(children: [
+            Expanded(child: group(soulGroups[i])),
+            const SizedBox(width: 24),
+            Expanded(child: group(soulGroups[i + 1])),
+          ]),
+        ]
+      else
+        for (final (i, g) in soulGroups.indexed) ...[
+          if (i > 0) const SizedBox(height: gap),
+          group(g),
+        ],
     ]);
     final radar = SoulRadar(key: const Key('soul-radar'), values: soulAverages(levels), names: [for (final g in soulGroups) g.name]);
     final note = Text(soulNoteText, style: base.copyWith(color: t.muted));
     final Widget body;
-    if (wide) {
+    if (wide && !grid) {
       body = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(flex: 3, child: sliders),
         const SizedBox(width: 32),
@@ -887,11 +917,13 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         ),
       ]);
     } else {
+      // Two by two: the radar takes what is left under the groups.
+      final side = grid ? (height - 2 * pad - (line == null ? 0 : lineH) - 288 - gap - 8).clamp(96.0, 140.0) : 140.0;
       body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         sliders,
-        const SizedBox(height: 12),
+        SizedBox(height: grid ? 8 : 12),
         Row(children: [
-          SizedBox.square(dimension: 140, child: radar),
+          SizedBox.square(dimension: side, child: radar),
           const SizedBox(width: 16),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const _Experiment(), const SizedBox(height: 8), note]),
@@ -913,7 +945,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   // 巡检
-  Widget _patrolLeft(BuildContext context, HostSettingsDraft d) {
+  Widget _patrolLeft(BuildContext context, HostSettingsDraft d, bool short) {
     final host = _hostEditable;
     final r = d.report;
     final config = _got?['config'];
@@ -957,11 +989,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       ),
       const SizedBox(height: 8),
       const _Head('叫醒与汇报', 'REPORTS'),
-      _SwitchRow('bad', '出事', '坏了、卡住，马上叫醒 Host', r.bad, host ? (v) => rep(bad: v) : null),
-      _SwitchRow('recovered', '恢复', '好了也说一声', r.recovered, host ? (v) => rep(recovered: v) : null),
-      _SwitchRow('status', '现状', '每轮巡检记一句', r.status, host ? (v) => rep(status: v) : null),
-      _SwitchRow('decide', '待定有了答复', '你答了 $ask 里的事', r.decide, host ? (v) => rep(decide: v) : null),
-      _SwitchRow('daily', '日报', '每天一份日报', r.daily, host ? (v) => rep(daily: v) : null),
+      _SwitchRow('bad', '出事', '坏了、卡住，马上叫醒 Host', r.bad, host ? (v) => rep(bad: v) : null, short: short),
+      _SwitchRow('recovered', '恢复', '好了也说一声', r.recovered, host ? (v) => rep(recovered: v) : null, short: short),
+      _SwitchRow('status', '现状', '每轮巡检记一句', r.status, host ? (v) => rep(status: v) : null, short: short),
+      _SwitchRow('decide', '待定有了答复', '你答了 $ask 里的事', r.decide, host ? (v) => rep(decide: v) : null, short: short),
+      _SwitchRow('daily', '日报', '每天一份日报', r.daily, host ? (v) => rep(daily: v) : null, short: short),
     ]);
   }
 
@@ -1096,14 +1128,15 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     ]);
   }
 
-  Widget _watch(BuildContext context, HostSettingsDraft d) {
+  Widget _watch(BuildContext context, HostSettingsDraft d, bool short) {
     final host = _hostEditable;
     final t = RappTokens.of(context);
     final style = _base(context).copyWith(color: t.text);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const _Head('盯着的文件', 'WATCH'),
       const SizedBox(height: 4),
-      Wrap(spacing: 8, runSpacing: 8, children: [
+      // Each chip is 48 high for the finger: the rows need no gap of their own on a short tablet.
+      Wrap(spacing: 8, runSpacing: short ? 0 : 8, children: [
         for (final w in d.watch)
           InputChip(
             key: Key('host-watch-$w'),
@@ -1207,13 +1240,14 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         ),
       );
 
-  // 档案
-  Widget _profileTab(BuildContext context, HostSettingsDraft d, HostProfile? p) {
+  // 档案: who the Host is, and how much it worked
+  Widget _identity(BuildContext context, HostSettingsDraft d, HostProfile? p) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _identityRows(context, d, p));
+
+  Widget _workload(BuildContext context, HostProfile? p) {
     final profiles = HostProfilesScope.maybeOf(context);
     final t = RappTokens.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ..._identityRows(context, d, p),
-      const SizedBox(height: 12),
       const _Head('工作量', 'WORKLOAD'),
       _ListRow(id: 'period-work', label: '这一期工时', value: hostHours(p?.period?.workMin), onTap: _openProfile),
       _ListRow(
@@ -1452,6 +1486,7 @@ class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.tabs,
     required this.tab,
+    required this.short,
     required this.onTab,
     required this.changes,
     required this.writing,
@@ -1461,6 +1496,7 @@ class _TopBar extends StatelessWidget {
   });
   final List<String> tabs;
   final String tab;
+  final bool short;
   final ValueChanged<String> onTab;
   final int changes;
   final bool writing;
@@ -1501,7 +1537,7 @@ class _TopBar extends StatelessWidget {
               ]),
             );
     final bar = SizedBox(
-      height: 64,
+      height: short ? 56 : 64,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(children: [
@@ -1787,7 +1823,8 @@ class _Head extends StatelessWidget {
 }
 
 class _SwitchRow extends StatelessWidget {
-  const _SwitchRow(this.id, this.name, this.desc, this.value, this.onChanged);
+  const _SwitchRow(this.id, this.name, this.desc, this.value, this.onChanged, {this.short = false});
+  final bool short;
   final String id, name, desc;
   final bool value;
   final ValueChanged<bool>? onChanged;
@@ -1797,7 +1834,7 @@ class _SwitchRow extends StatelessWidget {
     final t = RappTokens.of(context);
     final base = _base(context);
     return SizedBox(
-      height: 52,
+      height: short ? 48 : 52,
       child: Row(children: [
         Text(name, style: base.copyWith(color: onChanged == null ? t.muted : t.text)),
         const SizedBox(width: 12),
@@ -1843,6 +1880,7 @@ class _Band extends StatelessWidget {
   const _Band({
     required this.deviceId,
     required this.wide,
+    required this.short,
     required this.profile,
     required this.avatar,
     required this.name,
@@ -1863,7 +1901,7 @@ class _Band extends StatelessWidget {
 
   /// How many items of the ASK file wait for the owner; null: not known.
   final int? asks;
-  final bool wide, onDuty;
+  final bool wide, short, onDuty;
   final HostProfile? profile;
   final Uint8List? avatar;
 
@@ -1878,11 +1916,11 @@ class _Band extends StatelessWidget {
         ? child
         : MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(key: key, onTap: f, child: child));
     final ring = SizedBox.square(
-      dimension: 128,
+      dimension: short ? 80 : 128,
       child: CustomPaint(
         key: const Key('host-ring'),
         painter: _RingPainter(t, up == null ? 0 : (up / 100).clamp(0.0, 1.0).toDouble(), 'HOST ID $deviceId', _tag(context)),
-        child: Center(child: HostAvatar(name: shown, id: deviceId, bytes: avatar, size: 78)),
+        child: Center(child: HostAvatar(name: shown, id: deviceId, bytes: avatar, size: short ? 48 : 78)),
       ),
     );
     final v = p?.version;
@@ -1891,40 +1929,46 @@ class _Band extends StatelessWidget {
     Widget chip(String s, {Color? color}) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.line)),
-          child: Text(s, maxLines: 1, style: base.copyWith(color: color ?? t.text)),
+          child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: color ?? t.text)),
         );
+    // A landscape band under 1000 (or a short one) has one line for the chips: the call gives way.
+    final tight = wide && (short || MediaQuery.sizeOf(context).width < hostWideAt);
+    final onDutyChip = chip(onDuty ? '● 在岗' : '● 离岗', color: onDuty ? t.on : t.muted);
+    final callChip = chip('叫你 ${call.isEmpty ? '东家' : call}');
     final who = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
       tap(const Key('host-name-tap'), onIdentity, nameText),
-      const SizedBox(height: 4),
+      SizedBox(height: short ? 0 : 4),
       Text(v == null ? deviceName : ['第 ${v.n} 版', if (v.note?.trim() case final n? when n.isNotEmpty) n, deviceName].join(' · '),
           maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 4, children: [
-        chip(onDuty ? '● 在岗' : '● 离岗', color: onDuty ? t.on : t.muted),
-        chip('叫你 ${call.isEmpty ? '东家' : call}'),
-      ]),
+      SizedBox(height: short ? 2 : 8),
+      if (tight)
+        Row(children: [onDutyChip, const SizedBox(width: 8), Flexible(child: callChip)])
+      else
+        Wrap(spacing: 8, runSpacing: 4, children: [onDutyChip, callChip]),
     ]);
     final fill = p?.today.fill;
     final vitals = [
-      _Vital('入职', 'DAY', p?.day == null ? '—' : '${p!.day}', '天'),
-      _Vital('今天工时', 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h'),
+      _Vital('入职', 'DAY', p?.day == null ? '—' : '${p!.day}', '天', short: short),
+      _Vital('今天工时', 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h', short: short),
       // A ratio, as the 档案 page shows it.
-      _Vital('用满率', 'LOAD', fill == null ? '—' : fill.toStringAsFixed(1), '倍'),
-      _Vital('待定', 'ASK', asks == null ? '—' : '$asks', '件'),
+      _Vital('用满率', 'LOAD', fill == null ? '—' : fill.toStringAsFixed(1), '倍', short: short),
+      _Vital('待定', 'ASK', asks == null ? '—' : '$asks', '件', short: short),
     ];
     final days = _Days(p?.recent ?? const []);
     if (wide) {
+      // Under 1000 (and on a short tablet) the numbers and the days take less, so it stays one row.
+      final vital = MediaQuery.sizeOf(context).width < 900 ? 80.0 : 92.0;
       return SizedBox(
-        height: 132,
+        height: short ? 88 : 132,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
+          padding: EdgeInsets.symmetric(horizontal: tight ? 16 : 24, vertical: 2),
           child: Row(children: [
             tap(const Key('host-ring-tap'), onIdentity, ring),
-            const SizedBox(width: 16),
+            SizedBox(width: tight ? 12 : 16),
             Expanded(child: who),
-            tap(const Key('host-vitals'), onWork, Row(children: [for (final x in vitals) SizedBox(width: 112, child: x)])),
-            const SizedBox(width: 16),
-            SizedBox(width: 200, child: days),
+            tap(const Key('host-vitals'), onWork, Row(children: [for (final x in vitals) SizedBox(width: tight ? vital : 112, child: x)])),
+            SizedBox(width: tight ? 12 : 16),
+            SizedBox(width: tight ? 176 : 200, child: days),
           ]),
         ),
       );
@@ -1951,8 +1995,9 @@ class _Band extends StatelessWidget {
 }
 
 class _Vital extends StatelessWidget {
-  const _Vital(this.name, this.en, this.number, this.unit);
+  const _Vital(this.name, this.en, this.number, this.unit, {this.short = false});
   final String name, en, number, unit;
+  final bool short;
 
   @override
   Widget build(BuildContext context) {
@@ -1971,7 +2016,7 @@ class _Vital extends StatelessWidget {
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerLeft,
         child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-          Text(number, style: _mono(context, 40, warn ? t.warn : (number == '—' ? t.muted : t.text))),
+          Text(number, style: _mono(context, short ? 28 : 40, warn ? t.warn : (number == '—' ? t.muted : t.text))),
           const SizedBox(width: 4),
           Text(unit, style: base.copyWith(color: t.muted)),
         ]),

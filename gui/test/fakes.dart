@@ -158,6 +158,8 @@ class FakeHubSlot {
 /// In-memory stand-in for the runner's `rapp/session` channel: records every call with its
 /// channel arguments and lets a test play runner events.
 class FakeSessionPort extends SessionPort {
+  /// What `clipboard_active` said, in order.
+  final clipboardCalls = <Map<String, Object?>>[];
   bool inlineNative = false;
   final nativeCalls = <(String, Map<String, Object?>)>[];
   @override
@@ -174,17 +176,6 @@ class FakeSessionPort extends SessionPort {
       required double scale, Map<String, Object> style = const {}}) =>
       nativeCalls.add(('composer_options', {'sid': sid, 'allowed': allowed, 'compose': compose, 'scale': scale, ...style}));
   final calls = <(String, Map<String, Object?>)>[];
-
-  /// The sessions named by [clipboardActive]; kept out of [calls], which tests read in order.
-  final inUse = <Object?>[];
-  @override
-  void clipboardActive(Object? sid, {Object? carrier, bool ctrlKeys = false}) {
-    inUse.add(sid);
-    ctrlInUse = ctrlKeys;
-  }
-
-  /// Whether the last one named takes ⌃ as ⌘.
-  bool ctrlInUse = false;
   final _events = StreamController<SessionEvent>.broadcast(sync: true);
 
   /// When set, `start` throws it.
@@ -216,6 +207,11 @@ class FakeSessionPort extends SessionPort {
 
   @override
   Future<Object?> invoke(String method, Map<String, Object?> args) async {
+    // Which session is in use goes to its own list: it follows every change of the stage (SF-261212-04).
+    if (method == 'clipboard_active') {
+      clipboardCalls.add(args);
+      return null;
+    }
     calls.add((method, args));
     if (method == 'init') return {'doubleClickMs': doubleClickMs};
     if (method == 'start' && startGate != null) await startGate!.future;

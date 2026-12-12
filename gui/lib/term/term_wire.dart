@@ -87,7 +87,7 @@ class TermPasted extends TermOut {
   const TermPasted(this.ok, this.error);
 }
 
-/// A program set the clipboard (OSC 52); [more] of the text comes in the next one.
+/// A program in the terminal set the clipboard (OSC 52): [data], with [more] of it in the next one.
 class TermClip extends TermOut {
   final String data;
   final bool more;
@@ -189,7 +189,7 @@ TermOut? _parse(Map m) {
     case 'pasted':
       return TermPasted(_req<bool>(m, 'ok'), _opt<String>(m, 'error'));
     case 'clip':
-      return TermClip(_req<String>(m, 'data'), _req<bool>(m, 'more'));
+      return TermClip(_req<String>(m, 'data'), _opt<bool>(m, 'more') ?? false);
     case 'error':
       return TermError(_req<String>(m, 'error'));
   }
@@ -209,6 +209,9 @@ String typeMsg(String pane, String text) => jsonEncode({'t': 'type', 'pane': pan
 /// The wheel turned [lines] (positive: up) over cell ([x], [y]) of a full-screen program (proto 3).
 String wheelMsg(String pane, int x, int y, int lines) =>
     jsonEncode({'t': 'wheel', 'pane': pane, 'x': x, 'y': y, 'lines': lines});
+
+/// Put the window back (SF-261211-03): top left, the standard size, then this viewer's size (proto 4).
+String resetMsg(String pane) => jsonEncode({'t': 'reset', 'pane': pane});
 
 /// Raw UTF-8 bytes of paste text in one `text` line.
 const int pasteChunk = 16384;

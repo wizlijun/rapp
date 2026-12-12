@@ -32,14 +32,25 @@ final class ClipHistoryTests: XCTestCase {
         XCTAssertEqual(history.info(25), .text("t25", truncated: false))
     }
 
-    func testAddingTextSignalsAndLeavesTheBoardAlone() {
+    /// B's clipboard is ClipSync's business (SF-261212-04): a clip only goes into the list.
+    func testAddingTextSignalsAndLeavesTheBoard() {
         var signalled = 0
         history.onClip = { signalled += 1 }
         history.add(id: 1, .text("hello", truncated: false))
         history.add(id: 1, .text("hello", truncated: false))
         XCTAssertEqual(history.entries.count, 1)
-        XCTAssertNil(board.string(forType: .string))  // SF-261212-04: the session decides (ClipboardGate)
+        XCTAssertNil(board.string(forType: .string))
         XCTAssertEqual(signalled, 2)
+    }
+
+    /// Clip 0: something copied on A that was not sent; it answers 复制 but is not an entry.
+    func testClipZeroIsNoEntry() {
+        var signalled = 0
+        history.onClip = { signalled += 1 }
+        history.add(id: 0, .unsupported(clipNotSentText))
+        XCTAssertTrue(history.entries.isEmpty)
+        XCTAssertNil(history.info(0))
+        XCTAssertEqual(signalled, 1)
     }
 
     func testPickTextWritesToTheGivenBoardOrInserts() {

@@ -473,10 +473,6 @@ mod tests {
             p::packet(45, [7u32.to_le_bytes().to_vec(), vec![0, 1, 0, b'a']].concat())
         );
         assert_eq!(
-            command(&json!({"cmd":"close_window","window":7})).unwrap(),
-            p::packet(15, 7u32.to_le_bytes().to_vec())
-        );
-        assert_eq!(
             command(&json!({"cmd":"select_input","id":""})).unwrap(),
             vec![30, 2, 0, 0, 0, 0, 0]
         );

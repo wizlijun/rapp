@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters, WidgetsBinding;
 
+import '../embed/clip_sync.dart' show ClipKeys;
 import '../embed/composer_hotkey.dart';
 import '../embed/local_ime.dart';
 import '../embed/phrases.dart';
@@ -500,6 +501,7 @@ class MainState extends ChangeNotifier {
     unawaited(recorder.sweep());
     unawaited(history.refresh()); // never throws; the panel's ↑ has what is read by then
     _bindDictation();
+    // Only the window in use, with this app in front, takes a remote's copies (SF-261212-04).
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       final now = WidgetsBinding.instance.lifecycleState;
       _appInFront = now == null || now == AppLifecycleState.resumed;
@@ -2686,50 +2688,58 @@ class MainState extends ChangeNotifier {
     _syncPolicy();
     _syncDesktopTimer();
     // Every change of the current session or of detach state ends in a notify.
-    _syncClipboard();
     _applyFps();
     _syncTermFiles();
+    _syncClipboard();
     super.notifyListeners();
   }
 
-  // ---- clipboard (SF-261212-04) ----
-  bool _appInFront = true;
-  (Object?, Object?, bool) _clipboardSent = (null, null, false);
-  Object? _termInUse;
-  AppLifecycleListener? _clipboardLife;
+  // ---- the clipboard between this device and the session in use (SF-261212-04) ----
 
-  /// Away (another app or window has the keys), no session is in use: nothing of a remote's clipboard comes here.
+  bool _appInFront = true;
+  AppLifecycleListener? _clipboardLife;
+  (Object?, Object?, ClipKeys, bool)? _clipboardSent;
+  Object? _termClipboardSent;
+
+  /// This app in front or not: only in front is a remote window in use.
   void clipboardLifecycle(AppLifecycleState s) {
     _appInFront = s == AppLifecycleState.resumed;
     _syncClipboard();
   }
 
-  /// Tells the port which session is being used: the picture on the stage, while the app is in front.
+  /// Tells the ports which session is in use: the live one on the stage while this app is in front. A detached
+  /// window's runner judges that window itself.
   void _syncClipboard() {
     if (_disposed) return;
     final r = _appInFront ? _onStageRecord : null;
-    // A text terminal has no clipboard of its own to carry: only what its programs copy comes (OSC 52).
-    final term = r != null && isTermApp(r.app) ? r.sid : null;
-    if (term != _termInUse) {
-      _termInUse = term;
+    final live = r != null && r.phase == Phase.live && r.sid != null && !(remote[r.sid]?.detached ?? false);
+    final term = live && isTermApp(r.app) ? r.sid : null;
+    if (term != _termClipboardSent) {
+      _termClipboardSent = term;
       termPort?.clipboardActive(term);
     }
-    final p = port;
-    if (p == null) return;
     Object? sid, carrier;
-    if (r != null && r.phase == Phase.live && !isTermApp(r.app)) {
+    var keys = ClipKeys.mac;
+    var clipSet = false;
+    if (live && !isTermApp(r.app)) {
       sid = carrier = r.sid;
-      // One clipboard for the machine: the main screen's session carries it.
+      // One clipboard for the machine: another screen's session uses the main screen's.
       if (isDesktopScreen(r.app)) {
         for (final m in _records.values) {
           if (m.id == r.id && m.app == 'desktop:' && m.phase == Phase.live && m.sid != null) carrier = m.sid;
         }
       }
+      keys = switch (deviceOs(r.id)) {
+        DeviceOs.windows => ClipKeys.windows,
+        DeviceOs.linux || DeviceOs.omarchy => ClipKeys.linux,
+        _ => ClipKeys.mac,
+      };
+      clipSet = probes[r.id]?.apps?.capabilities?['clip_set'] == true;
     }
-    final ctrlKeys = sid != null && deviceOs(r!.id) == DeviceOs.windows;
-    if ((sid, carrier, ctrlKeys) == _clipboardSent) return;
-    _clipboardSent = (sid, carrier, ctrlKeys);
-    p.clipboardActive(sid, carrier: carrier, ctrlKeys: ctrlKeys);
+    final next = (sid, carrier, keys, clipSet);
+    if (next == _clipboardSent) return;
+    _clipboardSent = next;
+    port?.clipboardActive(sid, carrier: carrier, keys: keys, clipSet: clipSet);
   }
 
   // ---- phone form ----
@@ -3251,6 +3261,7 @@ class MainState extends ChangeNotifier {
     _mainVisible = v;
     _applyFps();
     _syncTermFiles();
+    _syncClipboard();
     if (v) _markCurrentSeen(again: true);
   }
 
@@ -6597,6 +6608,31 @@ class MainState extends ChangeNotifier {
     } catch (e) {
       if (!_disposed) say(localTermWords(e));
     }
+  }
+
+  /// 「复位窗口」 of this machine's text terminal [term] (SF-261211-03); what happened is the hint.
+  Future<void> resetLocalTerm(String term) async {
+    final m = monitor;
+    if (m == null) return;
+    try {
+      await m.termReset(term);
+      if (!_disposed) say(termResetDone);
+    } catch (e) {
+      if (!_disposed) say(localTermWords(e));
+    }
+  }
+
+  /// The text terminal [key] is open and live here: its window can be put back from its view (SF-261211-03).
+  bool canResetTerm(String key) {
+    final r = _records[key], sid = r?.sid;
+    return r != null && isPtyTerm(r.app) && r.phase == Phase.live && sid != null && termPort?.owns(sid) == true;
+  }
+
+  /// 「复位窗口」 of the open text terminal [key]: through its view, so the size it ends at is the one looked at here.
+  void resetTermWindow(String key) {
+    final sid = _records[key]?.sid, tp = termPort;
+    if (sid == null || tp == null || !tp.owns(sid)) return say(linkGone);
+    say(tp.reset(sid) ?? termResetDone);
   }
 
   /// Opens a text terminal window on [id], then switches to it without waiting for the session to connect; a
@@ -10031,6 +10067,9 @@ class ScreenLine {
   final VoidCallback? onAction;
   final String? command;
 }
+
+/// The hint after 复位窗口 went out.
+const termResetDone = '窗口已复位';
 
 /// The hint when a 收起 found the terminal not answering (busy, its program's state unknown).
 const parkNoAnswerWords = '终端没有回应，稍后再试';

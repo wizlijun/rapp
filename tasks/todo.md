@@ -4450,24 +4450,22 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - `rapp-omarchy-0.15.195-1-x86_64.pkg.tar.zst`（38,280,679 bytes，`ddd23288c4e368a5d41128c5d2bced517b72c9e98f89b71f074a3426401de085`）
   - `rapp-0.15.195-omarchy-x86_64-SHA256SUMS`（211 bytes，`4e8e6e630a4e01dbffef9cd66648e7c956967df8b2cba1484960b1b06b298103`）
 
-## 剪贴板：rApp 不主动改剪贴板（SF-261212-04，2026-12-12，未发版）
+## 剪贴板重做（SF-261212-04，Opus 重做，fix/opus-clip，2026-12-12，未发版）
 
-做法：远程窗口激活期间的复制才写进本机。按粘贴时看「谁最后复制」：本机剪贴板没变过，就只发按键；变过，就随 `paste` 送本机内容。切走不清这条记录。规则在 `gui/lib/embed/clipboard_gate.dart`、`Sources/RappSession/ClipboardGate.swift`、`rust/client-core/src/clipboard_gate.rs`。
+做法：rApp 只为人的复制、粘贴改剪贴板。远程窗口在用（在台上、rApp 在前台）时远程的复制写进本机；在远程按粘贴键时，本机的复制更晚就先用 `clipSet` 把文字写进远程、等回执再发原来的粘贴键（旧被控端没有 `clip_set` 能力时，⌘V 走 `paste`）。谁最后复制看本机剪贴板的变化号（Mac/iOS changeCount、Windows GetClipboardSequenceNumber、Linux/安卓内容指纹）。规则三份一样：`gui/lib/embed/clip_sync.dart`、`Sources/RappSession/ClipSync.swift`、`rust/client-core/src/clip_sync.rs`。
 
-第 2 轮（同日）改了协议和被控端，都向后兼容：复制了密码这类内容，被控端只报一条不带内容的 `clip`（id 0）；新消息 `clipSet`（45，只写剪贴板，能力 `clip_set`）协议和被控端留着，**客户端不发**（右键不是粘贴，不写剪贴板；见下面第 3 轮）；文本终端的 OSC 52 走 `{"t":"clip"}`；Mac 连 Windows 时 ⌃V 同 ⌘V。**要先升级被控端**，这几样才生效。
-
-- [ ] 真机：Mac 客户端 ↔ Mac 被控端：复制远程→本机粘贴；本机复制→远程 ⌘V；切走再回来本机剪贴板不变；分离窗口同样。
-- [ ] 真机：远程复制图片 / 复制密码 → 切走 → 回来 ⌘V，粘的是远程刚复制的。
-- [ ] 真机：本机复制 → 远程里点右键，远程剪贴板不变；右键菜单选「粘贴」粘的是远程自己的。
-- [ ] 限制（峻哥 2026-12-12 定）：右键菜单里的「粘贴」粘远程自己的剪贴板。以后要让被控端认出点的是「粘贴」再写，见 `tasks/small-fixes.md` SF-261212-06。
-- [ ] 真机：文本终端里 vim / tmux / Claude Code 复制（OSC 52），本机能粘；切走时不写。Ghostty、Windows Terminal 各一次。
-- [ ] 真机：Mac 客户端 ↔ Windows 被控端按 ⌃V。
-- [ ] 真机：iPad 接键盘按 ⌘V，只在这时弹「允许粘贴」。
-- [ ] 真机：Windows / 安卓客户端各走一遍复制、粘贴。安卓上看远程复制图片时会不会弹「已读取剪贴板」。
-- [ ] Linux：`rust/host-linux`、`rust/client-gtk` 在这台 Mac 上编不了，下次 Linux 构建时确认编过、走一遍。
-- [ ] Windows：`gui/lib/embed/windows_clipboard_number.dart`（FFI）和 `rust/host-core` 过一次 Windows 门禁。
-- [ ] 没做：Windows / 安卓客户端识别本机的密码类内容（Linux GTK 只认 KeePassXC 一类的标记）。
-- [ ] 没做：Linux 分离窗口离开后 3 秒内仍算有人。
+- [ ] 真机 Mac ↔ Mac：本机复制 → 远程 ⌘V 粘本机的；远程复制 → 本机粘贴；切走再回来本机剪贴板不变；分离窗口同样。
+- [ ] 真机三条新情形：远程复制图片 → 切走 → 回来 ⌘V 粘图片；远程 1Password 复制密码 → 切走 → ⌘V 粘密码；远程复制图片 → 本机复制文字 → ⌘V 粘文字。
+- [ ] 真机：本机 1Password 复制密码，远程 ⌘V：不粘，提示「本机复制的是密码，没有粘到远程」；本机复制截图，远程 ⌘V：不粘，提示只能粘文字。
+- [ ] 真机：远程程序没人看时改剪贴板，切过去本机不变；装了剪贴板历史工具（Raycast / Paste）时只有真正复制才多一条。
+- [ ] iPad 接键盘按 ⌘V：只在本机复制更晚时才弹「允许粘贴」，远程刚复制过的不弹。
+- [ ] Windows 客户端：Ctrl+V、Shift+Insert 都带本机文字；KeePass / 1Password 复制的不带（看格式标记，从没在 Windows 上跑过）；变化号 FFI 从没执行过。
+- [ ] 安卓：远程复制图片或密码时会读一次本机剪贴板（取指纹），看系统会不会弹「已读取剪贴板」。
+- [ ] Linux（Flutter）：分离窗口没有焦点事件，按「3 秒内在它上面动过」算在用，实机看是否顺手。
+- [ ] Linux 独立 GTK 客户端：只在交叉类型检查和 clippy 里过过，没在 X11 / Wayland 上跑过；它拿不到被控端能力，只用旧的 `paste`、只认 ⌘V。
+- [ ] 文本终端：vim / tmux 用 OSC 52 复制，在看这个终端时写进本机，不在看时丢掉。
+- [ ] 多屏：副屏会话里 ⌘V，文字写到主屏会话的剪贴板，按键发给副屏。
+- 没做：远程右键菜单里的「粘贴」带本机内容（SF-261212-06）；图片、文件、富文本只按纯文字送（待定 B）；没激活时远程有新复制的提示（待定 D）。
 
 ## rapp app 第 0 段试验（2026-12-12 做完）
 
