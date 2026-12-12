@@ -86,7 +86,8 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
     let mut last: HashMap<String, bool> = HashMap::new();
     let mut wake = hub.net.wake.subscribe();
     let mut pause = hub.pause_watch();
-    hub.folded_said().await;
+    // A device the user folded in an earlier run is not probed at start either.
+    hub.folded_ready().await;
     loop {
         // The network changed (`Hub::rebind`), or a quiet pause ended: a round now, and the next one
         // `every` after it. A host asked for out of the round (`Hub::presence_now`): that host now, and
@@ -120,7 +121,7 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
             if hub.quiet() {
                 break;
             }
-            // Folded: left alone, and reported as a change when it is probed again.
+            // Folded in the GUI: left alone; when it is opened again its first report counts as a change.
             if hub.folded(&host.id) {
                 last.remove(&host.id);
                 continue;
@@ -135,7 +136,7 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
             }
             if hub.hosts.get(&host.id).is_none() || hub.folded(&host.id) {
                 last.remove(&host.id);
-                continue; // removed or folded while the probe was in flight
+                continue; // removed or folded while the probe was in flight: no watch starts, nothing is said
             }
             let online = online(&r);
             if online {
