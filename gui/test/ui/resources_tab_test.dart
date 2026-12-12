@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/view/viewer_page.dart';
 import 'package:rapp/android_channel.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/platform_caps.dart';
@@ -429,6 +430,41 @@ void main() {
       ['openFile', {'path': f.path}],
       ['share', {'path': f.path}],
     ]);
+  });
+
+  testWidgets('打开: what nothing shows is offered to be saved, text of an unknown name is read here', (tester) async {
+    final got = androidRows(tester);
+    await boot(tester);
+    final bin = File('${tmp.path}/a.xyz')..writeAsBytesSync([1, 0, 2]);
+    final text = File('${tmp.path}/notes')..writeAsStringSync('中文');
+    port.emit(TransferProgressEvent(1, 3, true, 'a.xyz', 3, 3, TransferState.done, bin.path, null));
+    port.emit(TransferProgressEvent(1, 4, true, 'notes', 6, 6, TransferState.done, text.path, null));
+    await show(tester);
+    await settle(tester);
+    for (final (key, words) in [('open-1', '这个格式打不开'), ('open-2', '中文')]) {
+      await tester.tap(find.byKey(Key(key)));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.byType(ViewerPage), findsOneWidget, reason: key);
+      expect(find.textContaining(words, findRichText: true), findsWidgets, reason: key);
+      Navigator.of(tester.element(find.byType(ViewerPage))).pop();
+      await tester.pumpAndSettle();
+    }
+    expect(got, isEmpty, reason: 'nothing goes to the platform');
+  });
+
+  testWidgets('打开 that fails in another way says so', (tester) async {
+    androidRows(tester, reply: (c) => c.method == 'openFile' ? throw PlatformException(code: 'boom') : null);
+    await boot(tester);
+    final f = File('${tmp.path}/a.log')..writeAsStringSync('x');
+    port.emit(TransferProgressEvent(1, 3, true, 'a.log', 20, 20, TransferState.done, f.path, null));
+    await show(tester);
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('open-1')));
+    await settle(tester);
+    expect(s.hint, '没有打开');
   });
 
   testWidgets('打开 says when no app opens it; both say when the file is gone', (tester) async {

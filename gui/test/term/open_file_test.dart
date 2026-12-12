@@ -910,7 +910,8 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     api.gets.last.got(const GotFile('/c/a.xyz'));
     await f;
-    expect(o.note.value, '没有能打开它的应用');
+    expect(o.note.value, '这个格式打不开，已在文件夹里显示，可以另存到别处');
+    expect(shown, ['/c/a.xyz']);
     o.dispose();
   });
 
@@ -1017,10 +1018,10 @@ void main() {
       expect(viewed, isEmpty);
     });
 
-    test('text with a NUL at its start is no text: the system has it', () async {
+    test('text with a NUL at its start is no text: a known kind goes to the system, any other is to be saved', () async {
       final dir = Directory.systemTemp.createTempSync('open_file_test');
       addTearDown(() => dir.deleteSync(recursive: true));
-      for (final (name, nul, system) in [('tool', 0, true), ('a.log', 8191, true), ('b.log', 8192, false), ('a.md', 0, false), ('c.log', -1, false)]) {
+      for (final (name, nul, system) in [('tool', 0, false), ('a.log', 8191, true), ('b.log', 8192, false), ('a.md', 0, false), ('c.log', -1, false)]) {
         calls.clear();
         viewed.clear();
         final path = '${dir.path}/$name';

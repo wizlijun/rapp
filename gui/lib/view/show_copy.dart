@@ -1,8 +1,9 @@
 // How a file that is here now is shown: what it is, what could run, and who shows it (session-resources spec §6.2, §14,
 // §16).
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../mobile_channel.dart';
@@ -42,8 +43,9 @@ bool runnable(String path, String os, {bool executable = false}) {
   return _runs.contains(ext) || (os == 'windows' && _runsOnWindows.contains(ext));
 }
 
-/// Where a file is shown: on the viewer's page in one of three ways, as a web page, or by the system.
-enum ViewKind { markdown, image, text, html, system }
+/// Where a file is shown: on the viewer's page in one of three ways, as a web page, or by the system; or nothing shows it,
+/// and the viewer's page offers to save it.
+enum ViewKind { markdown, image, text, html, system, save }
 
 /// Markdown or text of more bytes than this is the system's.
 const _maxText = 2 * 1024 * 1024;
@@ -52,6 +54,13 @@ const _images = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
 const _texts = {
   'txt', 'log', 'json', 'yaml', 'yml', 'toml', 'csv', 'rs', 'dart', 'swift', 'kt', 'py', 'js', 'ts', 'go', 'c', 'h', 'cpp',
   'java', 'sh', 'css', 'xml', 'ini', 'conf', 'diff', 'patch', //
+};
+
+/// What the system of a phone or tablet shows or plays itself, whatever is inside.
+const _systems = {
+  'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'pages', 'numbers', 'key', 'rtf', 'svg', 'heic', 'heif', 'tif',
+  'tiff', 'usdz', 'mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg', 'opus', 'aif', 'aiff', 'caf', 'amr', 'mid', 'midi', 'mp4',
+  'mov', 'm4v', 'mkv', 'webm', 'avi', '3gp', //
 };
 
 /// What a preview is of: a picture, or a video (session-resources spec §18).
@@ -78,6 +87,33 @@ ViewKind viewKindOf(String path, int size) {
   if (size > _maxText) return ViewKind.system;
   if (ext == 'md' || ext == 'markdown') return ViewKind.markdown;
   return ext == null || _texts.contains(ext) ? ViewKind.text : ViewKind.system;
+}
+
+/// [viewKindOf] with what is inside looked at (SF-261212-08): a file whose name says nothing is text when it reads as
+/// text, and is else to be saved. So is one with no end to its name that does not.
+ViewKind shownKindOf(String path) {
+  final size = FileStat.statSync(path).size;
+  final kind = viewKindOf(path, size);
+  final name = nameOf(path).toLowerCase(), dot = name.lastIndexOf('.');
+  final ext = dot <= 0 ? null : name.substring(dot + 1);
+  // A known end of a name keeps its way; with a NUL it is the system's, which knows UTF-16.
+  if (ext != null && (_texts.contains(ext) || ext == 'md' || ext == 'markdown')) {
+    return kind == ViewKind.text && _hasNul(path) ? ViewKind.system : kind;
+  }
+  if (ext != null && (kind == ViewKind.image || kind == ViewKind.html || _systems.contains(ext))) {
+    return kind == ViewKind.image || kind == ViewKind.html ? kind : ViewKind.system;
+  }
+  return size <= _maxText && isPlainText(path) ? ViewKind.text : ViewKind.save;
+}
+
+/// A file that was sent here goes to the system as it is, but for one whose name says nothing: that is read on the app's
+/// page when it is text, and offered to be saved when it is not.
+bool shownByUsWhenSent(String path) {
+  final name = nameOf(path).toLowerCase(), dot = name.lastIndexOf('.');
+  final ext = dot <= 0 ? null : name.substring(dot + 1);
+  if (_texts.contains(ext) || ext == 'md' || ext == 'markdown' || runnable(path, Platform.operatingSystem)) return false;
+  final kind = shownKindOf(path);
+  return kind == ViewKind.text || kind == ViewKind.save;
 }
 
 /// A copy here of a file of another device.
@@ -143,19 +179,41 @@ abstract class Original {
   Future<String?> openThere();
 }
 
-/// So much of a text is looked at for a NUL, which no text has.
+/// So much of a file is looked at to tell whether it is text.
 const _looked = 8 * 1024;
+
+List<int> _head(String path) {
+  final f = File(path).openSync();
+  try {
+    return f.readSync(_looked);
+  } finally {
+    f.closeSync();
+  }
+}
 
 bool _hasNul(String path) {
   try {
-    final f = File(path).openSync();
-    try {
-      return f.readSync(_looked).contains(0);
-    } finally {
-      f.closeSync();
-    }
+    return _head(path).contains(0);
   } on FileSystemException {
     return false; // who shows it says what is wrong
+  }
+}
+
+/// The first 8 KB of [path] have no NUL and read as UTF-8. One that cannot be read counts as text: who shows it says what
+/// is wrong.
+bool isPlainText(String path) {
+  try {
+    final head = _head(path);
+    if (head.contains(0)) return false;
+    // Not closed, a character cut at the end of what was looked at is let be.
+    final read = const Utf8Decoder().startChunkedConversion(StringConversionSink.withCallback((_) {}));
+    read.add(head);
+    if (head.length < _looked) read.close();
+    return true;
+  } on FormatException {
+    return false;
+  } on FileSystemException {
+    return true;
   }
 }
 
@@ -163,6 +221,19 @@ bool _hasNul(String path) {
 String gotWords(DateTime at, {bool sent = false}) => '这是 ${at.month}月${at.day}日 ${hhmm(at)} ${sent ? '送来' : '取'}的';
 
 Future<bool> _hasRunBit(String path) async => (await FileStat.stat(path)).mode & 0x49 != 0;
+
+/// Opens a text that no app has; tests put their own in, so that none opens on the screen.
+@visibleForTesting
+Future<bool> Function(String path) textEditor = openInTextEditor;
+
+bool _readable(String path) {
+  try {
+    _head(path);
+    return true;
+  } on FileSystemException {
+    return false;
+  }
+}
 
 /// Opens [f] on this device: with [showCopy] on a phone or tablet, by the system on a computer, where what could run is only
 /// shown in its folder. Gives what to tell the person about that, if anything. Never throws.
@@ -184,25 +255,28 @@ Future<String?> openCopy(ViewFile f,
       await (reveal ?? revealInFolder)(path);
       return '这个文件能运行，没有直接打开';
     }
-    return await (openLocal?.call(path) ?? openWithSystem(path, OpenKind.file)) ? null : '没有能打开它的应用';
+    if (await (openLocal?.call(path) ?? openWithSystem(path, OpenKind.file))) return null;
+    // No app has it (SF-261212-08): text to the text editor, anything else to its folder, to be saved.
+    final text = os == 'macos' && File(path).existsSync() && _readable(path) && isPlainText(path);
+    if (text && await textEditor(path)) return null;
+    return await (reveal ?? revealInFolder)(path) ? '这个格式打不开，已在文件夹里显示，可以另存到别处' : '没有能打开它的应用';
   } catch (_) {
     return '没有打开';
   }
 }
 
-/// Shows the copy [f] on this phone or tablet: Markdown, a picture, text or a web page with [view], anything else by the
-/// system; the preview of a video with [view] too. What could run is only shared.
+/// Shows the copy [f] on this phone or tablet: Markdown, a picture, text or a web page with [view], what the system has
+/// for itself by the system, and anything else with [view], whose page offers to save it; the preview of a video with
+/// [view] too. What could run is only shared.
 Future<void> showCopy(ViewFile f, {required Future<void> Function(ViewFile f) view, String? os}) async {
   if (runnable(f.path, os ?? Platform.operatingSystem)) return mobileChannel.share(f.path);
   // A picture's takes the way of any picture.
   if (f.preview?.kind == PreviewKind.video) return view(f);
-  switch (viewKindOf(f.path, FileStat.statSync(f.path).size)) {
-    case ViewKind.text when _hasNul(f.path):
-      await openBySystem(f.path);
+  switch (shownKindOf(f.path)) {
     // The system's has all of it, where ours would be a blur.
     case ViewKind.image when await isTooHigh(f.path):
       await openBySystem(f.path);
-    case ViewKind.markdown || ViewKind.image || ViewKind.text || ViewKind.html:
+    case ViewKind.markdown || ViewKind.image || ViewKind.text || ViewKind.html || ViewKind.save:
       await view(f);
     case ViewKind.system:
       await openBySystem(f.path);

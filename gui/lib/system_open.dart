@@ -45,6 +45,10 @@ Future<bool> openWithSystem(
   return _run(systemOpenCommand(target, kind, effectiveOs), effectiveOs, runProcess, startProcess);
 }
 
+/// Opens the file [path] in the text editor of a Mac, whatever its name. False when that could not start.
+Future<bool> openInTextEditor(String path, {RunProcess? runProcess}) =>
+    _run(ShellCommand('open', ['-t', path]), 'macos', runProcess, null);
+
 /// Opens [url] in this device's browser; without one nothing happens.
 Future<void> openUrl(String url) => openWithSystem(url, OpenKind.url);
 

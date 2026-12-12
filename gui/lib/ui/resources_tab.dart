@@ -11,6 +11,7 @@ import '../history/history_list.dart';
 import 'controls.dart';
 import 'lamp.dart';
 import '../platform_caps.dart';
+import '../view/reader.dart' show openView;
 import '../view/share_link.dart' show boxOf, linkable, shareMenu;
 import 'main_state.dart';
 import 'other_fold.dart';
@@ -365,7 +366,9 @@ class _EndedRow extends StatelessWidget {
                       RappButton.secondary(
                         key: Key('open-${x.seq}'),
                         label: '打开',
-                        onPressed: () => state.openTransfer(x),
+                        onPressed: () => state.openTransfer(x, view: (f) async {
+                          if (context.mounted) await openView(context, f);
+                        }),
                       ),
                       share(() => state.shareTransfer(x), '分享文件'),
                     ],

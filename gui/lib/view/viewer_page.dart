@@ -95,11 +95,10 @@ class _ViewerPageState extends State<ViewerPage> {
   @override
   void initState() {
     super.initState();
-    // Who opened it has looked at its size.
-    _kind = viewKindOf(_file.path, 0);
+    _kind = shownKindOf(_file.path);
     if (!FileSystemEntity.isFileSync(_file.path)) {
       _failure = _gone;
-    } else {
+    } else if (_kind != ViewKind.save) {
       unawaited(_open());
     }
   }
@@ -305,14 +304,42 @@ class _ViewerPageState extends State<ViewerPage> {
             Expanded(
               child: failure != null
                   ? Center(child: Text(failure, style: style))
-                  : _kind == ViewKind.image
-                      ? _PicturePage(_file.path)
-                      : blocks == null
-                          ? Center(child: Text('正在打开…', style: style?.copyWith(color: t.muted)))
-                          : MdView(blocks: blocks, dir: _dir, controller: _at, onLink: _follow),
+                  : _kind == ViewKind.save
+                      ? _SavePage(_share)
+                      : _kind == ViewKind.image
+                          ? _PicturePage(_file.path)
+                          : blocks == null
+                              ? Center(child: Text('正在打开…', style: style?.copyWith(color: t.muted)))
+                              : MdView(blocks: blocks, dir: _dir, controller: _at, onLink: _follow),
             ),
           ]),
         ),
+      ),
+    );
+  }
+}
+
+/// A file nothing here shows: it can be saved elsewhere, by way of the share sheet.
+class _SavePage extends StatelessWidget {
+  const _SavePage(this.save);
+  final VoidCallback save;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('这个格式打不开', style: style),
+          const SizedBox(height: 4),
+          Text('另存为文件，再用别的应用打开。', textAlign: TextAlign.center, style: style?.copyWith(color: t.muted)),
+          const SizedBox(height: 16),
+          ControlMetrics(
+              minHeight: phoneTap,
+              child: RappButton.primary(key: const Key('viewer-save'), label: '另存为文件', onPressed: save)),
+        ]),
       ),
     );
   }
