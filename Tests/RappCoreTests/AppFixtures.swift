@@ -107,17 +107,25 @@ extension UINode {
 let claudeSummary = "Thought about the question"
 
 /// Claude: the conversation name is the heading right after the "Claude" heading (`title` nil: no such heading).
-/// Each turn is a "Message N of M" group with the speaker heading; replies start with the thinking summary
-/// and its echo. `busy` names buttons shown beside the input box ("Stop response", "Allow for this session").
+/// Each turn is a "Message N of M" group with the speaker heading (level 3): for my turns a direct child, for
+/// replies one level down inside the group's first child (as on the live app, 2026-12-13); replies start with
+/// the thinking summary and its echo. `busy` names buttons shown beside the input box ("Stop response", "Allow for this session").
 func claudeWindow(title: String? = "Weekend plan", turns: [FakeTurn], busy: [String] = [], input: String = "") -> UINode {
     var header = [axHeading("Claude", level: 1)]
     if let title { header.append(axHeading(title, level: 2)) }
     let messages = turns.enumerated().map { i, t -> UINode in
         let first = t.paragraphs.first ?? ""
         let speaker = t.mine ? "You said: \(first)" : "Claude responded: \(first)"
-        var kids = [axHeading(speaker)]
-        if !t.mine { kids += [axGroup([axButton(claudeSummary)]), axGroup([axText(claudeSummary)])] }
-        kids.append(axGroup(paragraphNodes(t.paragraphs)))
+        var kids: [UINode]
+        if t.mine {
+            kids = [axHeading(speaker, level: 3), axGroup(paragraphNodes(t.paragraphs))]
+        } else {
+            kids = [axGroup([
+                axHeading(speaker, level: 3),
+                axGroup([axButton(claudeSummary)]), axGroup([axText(claudeSummary)]),
+                axGroup(paragraphNodes(t.paragraphs)),
+            ])]
+        }
         kids.append(axButton("Show message actions"))
         kids.append(UINode("AXToolbar", name: "Message actions", [
             axButton("Copy"), axButton(t.mine ? "Edit" : "Retry"), axText("9:4\(i % 10) AM"),
@@ -136,7 +144,7 @@ func claudeWindow(title: String? = "Weekend plan", turns: [FakeTurn], busy: [Str
 /// Antigravity: the conversation name is the window title. Turns are flat siblings: "You said" heading, body
 /// group, time, buttons; "Agent said" heading, a "Worked for 27s" button, then the reply's nodes as direct
 /// siblings (headings and lists too, as seen on the real app 2026-12-12), "Response actions".
-/// The speaker headings have level 6.
+/// "You said" has level 5 and "Agent said" level 6, as on the device.
 /// `working` puts "Agent working" (heading and "Working" text) right after the last turn of mine and a
 /// "Cancel (⌃C)" button at the bottom.
 func antiWindow(title: String? = "rapp-probe - sotvault - A...", turns: [FakeTurn], working: Bool = false, input: String = "") -> UINode {
@@ -145,7 +153,7 @@ func antiWindow(title: String? = "rapp-probe - sotvault - A...", turns: [FakeTur
     for (i, t) in turns.enumerated() {
         if t.mine {
             flat += [
-                axHeading("You said", level: 6), axGroup(paragraphNodes(t.paragraphs, code: .antigravity)), axText("just now"),
+                axHeading("You said", level: 5), axGroup(paragraphNodes(t.paragraphs, code: .antigravity)), axText("just now"),
                 axButton("Copy"), axButton("Undo to this point"),
             ]
         } else {

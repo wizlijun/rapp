@@ -48,6 +48,29 @@ final class AppTurnsTests: XCTestCase {
                        [mine("q"), theirs("You said: hello\nThat is what you said.")])
     }
 
+    func testClaudeSpeakerHeadingAsADirectChild() throws {
+        let w = UINode("AXWindow", [axGroup("Message 1 of 1", [
+            axHeading("You said: mine", level: 3), axGroup([axText("mine")]),
+        ])])
+        XCTAssertEqual(turns(w, profile: try claudeProfile()), [mine("mine")])
+    }
+
+    func testClaudeSpeakerHeadingOneLevelDown() throws {
+        let w = UINode("AXWindow", [axGroup("Message 1 of 1", [
+            axGroup([axHeading("Claude responded: reply", level: 3), axGroup([axText("reply")])]),
+            axButton("Show message actions"),
+        ])])
+        XCTAssertEqual(turns(w, profile: try claudeProfile()), [theirs("reply")])
+    }
+
+    func testClaudeWordsBeforeTheHeadingMeanNoSpeaker() throws {
+        let w = UINode("AXWindow", [axGroup("Message 1 of 1", [
+            axGroup([axText("words first")]),
+            axGroup([axHeading("You said: x", level: 3), axGroup([axText("x")])]),
+        ])])
+        XCTAssertEqual(turns(w, profile: try claudeProfile()), [])
+    }
+
     func testClaudeGroupWithoutASpeakerIsSkipped() throws {
         let w = UINode("AXWindow", [axGroup("Message 1 of 1", [axGroup([axText("no speaker")])])])
         XCTAssertEqual(turns(w, profile: try claudeProfile()), [])

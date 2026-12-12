@@ -28,26 +28,45 @@ private func messageGroupTurns(_ window: UINode) -> [Turn] {
     let pattern = regex("^Message \\d+ of \\d+$")
     return outermostGroups(in: window) { matches(pattern, $0.name) }.compactMap { group in
         guard let (at, mine) = speaker(of: group) else { return nil }
-        var body = group
-        body.children.remove(at: at)
-        return Turn(mine: mine, text: readText([withoutEchoes(body)]))
+        return Turn(mine: mine, text: readText([withoutEchoes(removing(at, from: group))]))
     }
 }
 
-/// The speaker heading: the first heading among the group's own children, before any child with words.
-/// Its index and whether it is mine; nil when that heading is not a speaker heading or there is none.
-/// A heading in the reply that happens to start with "You said:" is never looked at.
-private func speaker(of group: UINode) -> (Int, Bool)? {
-    func starts(_ h: UINode, _ p: String) -> Bool { h.name.hasPrefix(p) || h.value.hasPrefix(p) }
-    for (i, c) in group.children.enumerated() {
-        if c.role == "AXHeading" {
-            if starts(c, mineHeading) { return (i, true) }
-            if starts(c, theirsHeading) { return (i, false) }
-            return nil
+/// The speaker heading: the first heading in document order inside the group, with no words before it (on the
+/// live app it is a direct child for my turns and one level down for replies). Its path and whether it is mine;
+/// nil when that heading is not a speaker heading, words come first, or there is none. A later heading in the
+/// reply that happens to start with "You said:" is never looked at.
+private func speaker(of group: UINode) -> ([Int], Bool)? {
+    enum Found { case heading([Int]), words, nothing }
+    func first(_ n: UINode, _ path: [Int]) -> Found {
+        for (i, c) in n.children.enumerated() {
+            if c.role == "AXHeading" { return .heading(path + [i]) }
+            if paths(ofRole: "AXHeading", in: c).isEmpty {
+                if !readText([c]).isEmpty { return .words }
+                continue
+            }
+            let inner = first(c, path + [i])
+            if case .nothing = inner { continue }
+            return inner
         }
-        if !readText([c]).isEmpty { return nil }
+        return .nothing
     }
+    guard case .heading(let path) = first(group, []), let h = node(at: path, in: group) else { return nil }
+    func starts(_ p: String) -> Bool { h.name.hasPrefix(p) || h.value.hasPrefix(p) }
+    if starts(mineHeading) { return (path, true) }
+    if starts(theirsHeading) { return (path, false) }
     return nil
+}
+
+/// A copy of `root` without the node at `path` (not empty).
+private func removing(_ path: [Int], from root: UINode) -> UINode {
+    var out = root
+    if path.count == 1 {
+        out.children.remove(at: path[0])
+    } else {
+        out.children[path[0]] = removing(Array(path.dropFirst()), from: root.children[path[0]])
+    }
+    return out
 }
 
 /// Drops, under every parent, the thinking summary's echo: when child i holds exactly one button (named X)
