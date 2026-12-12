@@ -104,7 +104,8 @@ class _PictureState extends State<Picture> implements TouchSink {
   int _count = 1;
 
   /// Touch (P3): fingers on the picture, turned into presses, drags, scrolls and right taps (T1–T8).
-  late final _touch = TouchGestures(sink: this, zoom: () => _zoom.z, inside: _inside, zoomable: pinchZoom);
+  late final _touch = TouchGestures(sink: this, zoom: () => _zoom.z, inside: _inside, zoomable: pinchZoom)
+    ..onLongPress = _longPress;
 
   /// [Picture.fill]: the window last filled and the zoom it got. While the zoom is still that one, a new stage (a
   /// rotation) fills again; once the fingers zoomed elsewhere, it is left alone.
@@ -345,6 +346,20 @@ class _PictureState extends State<Picture> implements TouchSink {
   void rightTap(Offset at) {
     final t = _at(at);
     if (!t.usable || !t.pic.contains(at)) return;
+    _count = 1;
+    _mouse('down', 'right', at, t);
+    _mouse('up', 'right', at, t);
+  }
+
+  /// T9: a finger held still is a right click where it is. Its left press is finished first (up where it landed), so
+  /// A sees a click then the right click, as at a desk; a move before the hold never gets here (it is a drag).
+  void _longPress(Offset at) {
+    final b = _button, t = _held;
+    if (b == null || t == null || !t.usable) return;
+    _button = null;
+    _buttonPointer = null;
+    _held = null;
+    _mouse('up', b, clampTo(at, t.fit), t);
     _count = 1;
     _mouse('down', 'right', at, t);
     _mouse('up', 'right', at, t);

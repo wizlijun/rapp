@@ -720,4 +720,52 @@ void main() {
       expect(f.calls.sublist(2), ['pan 30.0,0.0', 'settled']);
     });
   });
+
+  group('long press (T9)', () {
+    testWidgets('held still 400 ms after the press is a long press, once; the lift is ignored', (tester) async {
+      final f = _Fingers();
+      final longs = <String>[];
+      f.g.onLongPress = (at) => longs.add(_o(at));
+      f.down(1, const Offset(100, 100));
+      await _wait(tester, f, 150);
+      await _wait(tester, f, 399);
+      expect(longs, isEmpty);
+      await _wait(tester, f, 1);
+      expect(longs, ['100.0,100.0']);
+      f.moveBy(1, const Offset(30, 0));
+      f.up(1);
+      await _wait(tester, f, 500);
+      expect(longs, ['100.0,100.0']);
+      expect(f.calls, ['press 100.0,100.0']); // no drag, no release: the long press took the finger
+    });
+
+    testWidgets('a move past 8 first is a drag, not a long press', (tester) async {
+      final f = _Fingers();
+      final longs = <String>[];
+      f.g.onLongPress = (at) => longs.add(_o(at));
+      f.down(1, const Offset(100, 100));
+      await _wait(tester, f, 200);
+      f.moveBy(1, const Offset(20, 0));
+      await _wait(tester, f, 600);
+      f.up(1);
+      expect(longs, isEmpty);
+      expect(f.calls, ['press 100.0,100.0', 'drag 120.0,100.0', 'release 120.0,100.0']);
+    });
+
+    testWidgets('a tap is not a long press; unset, a hold stays a held press', (tester) async {
+      final f = _Fingers();
+      final longs = <String>[];
+      f.g.onLongPress = (at) => longs.add(_o(at));
+      f.down(1, const Offset(100, 100));
+      await _wait(tester, f, 100);
+      f.up(1);
+      await _wait(tester, f, 600);
+      expect(longs, isEmpty);
+      final h = _Fingers();
+      h.down(1, const Offset(100, 100));
+      await _wait(tester, h, 1000);
+      h.up(1);
+      expect(h.calls, ['press 100.0,100.0', 'release 100.0,100.0']);
+    });
+  });
 }
