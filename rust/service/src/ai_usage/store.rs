@@ -81,6 +81,10 @@ pub struct Task {
     /// The Host's team, when it ran in the Host's terminals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew: Option<Crew>,
+    /// When its own latest usage was (not a subtask's) and the model of it: the model it is on now, which a switch in
+    /// the middle of a session changes at once (SF-261211-02: the Host card's title).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<(i64, String)>,
 }
 
 fn is_default(u: &Use) -> bool {
@@ -168,6 +172,9 @@ impl Task {
         }
         if let Some(c) = self.crew {
             v["crew"] = json!(c);
+        }
+        if let Some((_, m)) = &self.model {
+            v["model"] = json!(m);
         }
         if self.sub != Use::default() {
             v["subtasks"] = json!({"tokens": self.sub.tokens.json(), "usd": with_cost.then_some(self.sub.usd)});
@@ -271,6 +278,8 @@ impl Store {
             let u = Use::of(model, tokens);
             if ev.sub {
                 t.sub.add(&u);
+            } else if t.model.as_ref().is_none_or(|(at, _)| ev.at >= *at) {
+                t.model = Some((ev.at, model.clone()));
             }
             t.days.entry(day.clone()).or_default().entry(model.clone()).or_default().add(&u);
         }
@@ -574,6 +583,28 @@ mod tests {
         let task = s.tasks["claude:a"].json(true);
         assert_eq!(task["cost"], 24.0);
         assert_eq!(task["by_model"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_model_is_the_latest_own_one() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let t = |n| Tokens { output: n, ..Default::default() };
+        // Mostly Opus, then a switch to Sonnet in the same session; a subtask on Haiku after it does not count.
+        s.apply(&ev(Provider::Claude, "a", noon(), Some(("claude-opus-5-5", t(9000)))));
+        s.apply(&ev(Provider::Claude, "a", noon() + 20, Some(("claude-sonnet-5-5", t(10)))));
+        let mut sub = ev(Provider::Claude, "a", noon() + 30, Some(("claude-haiku-5-5", t(10))));
+        sub.sub = true;
+        s.apply(&sub);
+        // One read late, from before the switch, changes nothing.
+        s.apply(&ev(Provider::Claude, "a", noon() + 10, Some(("claude-opus-5-5", t(10)))));
+        s.apply(&ev(Provider::Claude, "a", noon() + 40, None));
+        assert_eq!(s.tasks["claude:a"].json(true)["model"], "claude-sonnet-5-5");
+        s.save().unwrap();
+        assert_eq!(Store::load(d.path()).tasks["claude:a"].json(true)["model"], "claude-sonnet-5-5");
+        // A task with no usage of its own says none.
+        s.apply(&ev(Provider::Claude, "b", noon(), None));
+        assert!(s.tasks["claude:b"].json(true).get("model").is_none());
     }
 
     #[test]
