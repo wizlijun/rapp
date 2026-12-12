@@ -382,7 +382,7 @@ class _Footer extends StatelessWidget {
               InkWell(
                 key: const Key('trust-settings'),
                 borderRadius: BorderRadius.circular(t.r),
-                onTap: () => openTrustPage(context, trust),
+                onTap: () => openTrustPage(context, trust, deviceNameOf: state.knownName),
                 child: SizedBox(
                   height: rowHeight,
                   child: Row(children: [

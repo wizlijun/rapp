@@ -253,7 +253,8 @@ class TermCard {
       this.note,
       this.host = false,
       this.plain = false,
-      this.unknown = false});
+      this.unknown = false,
+      this.allow});
 
   /// The terminal that asks, by name.
   final String by;
@@ -275,6 +276,9 @@ class TermCard {
   /// The serve could not see through the command: it is to be read, so its fold opens.
   final bool unknown;
 
+  /// What the allow button says (「允许使用」, 「允许发送」: a card of `ask`); null for 「允许这一次」, as on an old serve.
+  final String? allow;
+
   static TermCard? parse(Object? v) {
     if (v is! Map || v['by'] is! String) return null;
     String? s(Object? x) => x is String && x.isNotEmpty ? x : null;
@@ -286,7 +290,8 @@ class TermCard {
         note: s(v['note']),
         host: v['host'] == true,
         plain: v['plain'] == true,
-        unknown: v['unknown'] == true);
+        unknown: v['unknown'] == true,
+        allow: s(v['allow']));
   }
 }
 

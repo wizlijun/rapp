@@ -49,7 +49,7 @@ String hostSays(TermCard c) {
 
 List<String> noteLines(List<TermNote> notes) => [for (final n in notes) '${n.by} 的意见：${n.text}'];
 
-/// A card of rapp on the computer: what is asked, and 「允许这一次」 and 「拒绝」.
+/// A card of rapp on the computer: what is asked, and 「允许这一次」 (or the card's own word) and 「拒绝」.
 class RappCardPanel extends StatelessWidget {
   const RappCardPanel({super.key, required this.row, required this.onAnswer});
   final TermRow row;
@@ -96,7 +96,7 @@ class RappCardPanel extends StatelessWidget {
           FilledButton(
             key: Key('rapp-allow-${row.id}'),
             onPressed: answer == null ? null : () => answer(rappAllowKeys),
-            child: const Text('允许这一次'),
+            child: Text(row.card?.allow ?? '允许这一次'),
           ),
         ]),
       ]),
