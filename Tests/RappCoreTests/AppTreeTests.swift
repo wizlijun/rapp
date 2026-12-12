@@ -1,0 +1,112 @@
+import XCTest
+@testable import RappCore
+
+final class AppTreeTests: XCTestCase {
+    private func t(_ s: String) -> UINode { UINode("AXStaticText", value: s) }
+    private func g(_ kids: [UINode]) -> UINode { UINode("AXGroup", kids) }
+
+    func testInlineNodesJoinAndBlocksBreak() {
+        let tree = g([
+            g([t("Hello "), UINode("AXLink", name: "u", [t("world")]), t("!")]),
+            g([t("Second")]),
+        ])
+        XCTAssertEqual(readText([tree]), "Hello world!\nSecond")
+        XCTAssertEqual(readText([g([t("a"), g([t("b")]), t("c")])]), "a\nb\nc")
+        XCTAssertEqual(readText([t("x"), t("y"), g([t("z")])]), "xy\nz")
+    }
+
+    func testSkipsControlsButKeepsTheSameWordsInText() {
+        let tree = g([
+            t("点 Copy 或 Stop response"),
+            UINode("AXButton", name: "Copy"),
+            UINode("AXButton", name: "Stop response", [t("Stop response")]),
+            UINode("AXToolbar", name: "Message actions", [UINode("AXButton", name: "Retry"), t("9:41 AM")]),
+            UINode("AXPopUpButton", name: "Model", value: "Opus"),
+            UINode("AXMenuButton", name: "More"),
+            UINode("AXCheckBox", name: "Think", value: "1"),
+            UINode("AXRadioButton", name: "Tab"),
+            UINode("AXImage", name: "avatar"),
+            UINode("AXTextArea", name: "Prompt", value: "draft"),
+            UINode("AXTextField", name: "Search", value: "query"),
+        ])
+        XCTAssertEqual(readText([tree]), "点 Copy 或 Stop response")
+    }
+
+    func testCodeIndentIsKept() {
+        let code = UINode("AXGroup", name: "python code", [
+            UINode("AXButton", name: "Copy to clipboard"),
+            g([t("def f():")]),
+            g([t("    return 1  ")]),
+        ])
+        XCTAssertEqual(readText([code]), "def f():\n    return 1  ")
+    }
+
+    func testLinkTakesChildTextElseItsName() {
+        XCTAssertEqual(readText([g([t("see "), UINode("AXLink", name: "ignored", [t("docs")]), t(" here")])]), "see docs here")
+        XCTAssertEqual(readText([g([t("see "), UINode("AXLink", name: "the docs"), t(".")])]), "see the docs.")
+    }
+
+    func testStaticTextAndListMarkerTakeValueElseName() {
+        XCTAssertEqual(readText([UINode("AXStaticText", name: "n", value: "v")]), "v")
+        XCTAssertEqual(readText([UINode("AXStaticText", name: "n")]), "n")
+        XCTAssertEqual(readText([g([UINode("AXListMarker", value: "1. "), t("one")])]), "1. one")
+    }
+
+    func testHeadingIsItsOwnLine() {
+        let tree = g([t("before"), UINode("AXHeading", name: "Title", [t("Title")]), t("after")])
+        XCTAssertEqual(readText([tree]), "before\nTitle\nafter")
+        XCTAssertEqual(readText([g([t("a"), UINode("AXHeading", name: "Only name"), t("b")])]), "a\nOnly name\nb")
+    }
+
+    func testWhitespaceOnlyLinesAreDropped() {
+        XCTAssertEqual(readText([g([g([t("  ")]), t("x"), g([t("\t")])])]), "x")
+        XCTAssertEqual(readText([]), "")
+    }
+
+    func testFindAllWantsTheRoleAndHonoursPrefix() {
+        let tree = g([
+            t("Cancel (⌃C)"),
+            g([UINode("AXButton", name: "Cancel (⌃C)")]),
+            UINode("AXTextArea", name: "Prompt", value: "hi"),
+            UINode("AXButton", name: "Cancel (now)"),
+        ])
+        XCTAssertEqual(findAll(NodeSpec(role: "AXButton", text: "Cancel (", prefix: true), in: tree), [[1, 0], [3]])
+        XCTAssertEqual(findAll(NodeSpec(role: "AXButton", text: "Cancel ("), in: tree), [])
+        XCTAssertEqual(findAll(NodeSpec(role: "AXButton", text: "Cancel (⌃C)"), in: tree), [[1, 0]])
+        XCTAssertEqual(findAll(NodeSpec(role: "AXStaticText", text: "Cancel (⌃C)"), in: tree), [[0]])
+        XCTAssertEqual(findAll(NodeSpec(role: "AXTextArea", text: "hi"), in: tree), [[2]], "value matches too")
+        XCTAssertEqual(findAll(NodeSpec(role: "AXGroup", text: ""), in: tree), [[], [1]], "root first, document order")
+    }
+
+    func testNodeAtPathAndOutOfRange() {
+        let tree = g([g([t("a"), t("b")])])
+        XCTAssertEqual(node(at: [], in: tree), tree)
+        XCTAssertEqual(node(at: [0, 1], in: tree), t("b"))
+        XCTAssertNil(node(at: [1], in: tree))
+        XCTAssertNil(node(at: [0, 2], in: tree))
+        XCTAssertNil(node(at: [0, 1, 0], in: tree))
+        XCTAssertNil(node(at: [-1], in: tree))
+    }
+
+    func testSameMessageIgnoresBlankLinesAndCRLFOnly() {
+        XCTAssertTrue(sameMessage("a\nb", "a\nb"))
+        XCTAssertTrue(sameMessage("a\n\nb\n", "a\nb"))
+        XCTAssertTrue(sameMessage("a\r\nb", "a\nb"))
+        XCTAssertTrue(sameMessage("\n", ""))
+        XCTAssertTrue(sameMessage("a\n  \n\tb", "a\n\tb"))
+        XCTAssertFalse(sameMessage("def f():\nreturn 1", "def f():\n    return 1"), "lost indent")
+        XCTAssertFalse(sameMessage("hi ", "hi 👋"), "lost emoji")
+        XCTAssertFalse(sameMessage("helo", "hello"), "one char short")
+        XCTAssertFalse(sameMessage("hello ", "hello"), "trailing space counts")
+        XCTAssertFalse(sameMessage("Hello", "hello"))
+    }
+
+    func testTitleMatches() {
+        XCTAssertTrue(titleMatches("rapp-probe - sotvault - A...", chat: "RAPP-probe"))
+        XCTAssertTrue(titleMatches("Weekly Plan", chat: "weekly plan"))
+        XCTAssertTrue(titleMatches("Weekly Plan", chat: "  plan "))
+        XCTAssertFalse(titleMatches("Weekly Plan", chat: "monthly"))
+        XCTAssertFalse(titleMatches("Weekly Plan", chat: ""))
+        XCTAssertFalse(titleMatches("Weekly Plan", chat: " \n\t"))
+    }
+}

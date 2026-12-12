@@ -143,6 +143,8 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 
 | Swift | Status | Fixture test |
 |---|---|---|
+| `AppActions/AppProfile.swift` | macOS only for now (`rapp app` 第一期 runs on the Mac only, plan 2026-12-12-rapp-app-commands-a-exec): the three apps' parameters from `gui/assets/app_actions.json`, which text an app refuses, its conversation name and busy signs | - |
+| `AppActions/UITree.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): the accessibility tree, finding elements, reading the words, comparing what was written | - |
 | `Clipboard.swift` | ported → `clipboard` | `rules_clip::clip_rules_match_swift` |
 | `Console.swift` | macOS only (several accounts on one Mac, multi-account spec §4; a Windows host has `SessionDisconnected`) | - |
 | `HoldGate.swift` | macOS only (input for the screen's owner, held 3 s after a possible login, and `DownTracker`: every key, button or modifier down gets its up on that screen only; follow-the-screen spec §5) | - |
@@ -198,6 +200,8 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 the repository root.
 
 ```
+8acc0840f57523923b4f6eeef13de29c965edc88160191b42de59c2a6511d5d3  Sources/RappCore/AppActions/AppProfile.swift
+64a6ed786b5ad9fc33223fcc1ebb337870b3008741ff490121cb643e1edd7d84  Sources/RappCore/AppActions/UITree.swift
 91e1f7a31ac193b868626d2a1a3a7f9ae8650951c1b3922d44043ce65dc3cf2d  Sources/RappCore/Clipboard.swift
 eace8dd21e12fed32b17e9802d4b9135b21675813948efd2ea68caf180525e77  Sources/RappCore/Console.swift
 dadb12db5264f249d58ee765d8b09a838cdfb33492e2f829c8ec1a86244ba838  Sources/RappCore/DataPaths.swift
