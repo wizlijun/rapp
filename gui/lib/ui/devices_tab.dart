@@ -268,17 +268,24 @@ class _DevicesTabState extends State<DevicesTab> {
     final p = state.probes[id];
     final apps = p?.apps;
     final name = state.deviceName(id);
-    // A folded device is left alone, looking at its page too: 「重连」 is how it opens from here.
+    // Folded on 全景 (SF-261212-11): nothing is read of it here either; 「重连」 opens it.
     if (state.deviceFolded(id)) {
       return [
-        Text(name, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 4, children: [
+          Text(name, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+          Text(id, style: _mono(t)),
+        ]),
         const SizedBox(height: 6),
-        Text(MainState.foldedWords, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+        Text(MainState.foldedWords,
+            key: Key('folded-words-$id'), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
         const SizedBox(height: 8),
-        RappButton.secondary(
-            key: Key('folded-reconnect-$id'),
-            label: '重连',
-            onPressed: state.hubUsable ? () => state.reconnectDevice(id) : null),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: RappButton.secondary(
+              key: Key('folded-reconnect-$id'),
+              label: '重连',
+              onPressed: state.hubUsable ? () => state.reconnectDevice(id) : null),
+        ),
       ];
     }
     final graphical = apps?.capabilities?['graphical'] != false;

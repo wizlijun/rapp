@@ -113,6 +113,9 @@ class DeviceColumn {
   bool get offline => lamp == Lamp.offline;
 }
 
+/// What the lamp of a device folded on 全景 says: it is left alone, so there is no link to tell of.
+const foldedLampWord = '没连接';
+
 /// This Mac, then [hosts] in order, then devices that only sessions know about (C3).
 List<DeviceColumn> deviceColumns({
   required List<HubHost> hosts,
@@ -122,7 +125,7 @@ List<DeviceColumn> deviceColumns({
   String? localVersion,
   DeviceOs localOs = DeviceOs.unknown,
   String? localName,
-  /// The devices folded on the wall: left alone, so there is nothing to say of their link.
+  /// The devices the user folded on 全景 (SF-261212-11): not connected, so their lamp says only that.
   Set<String> folded = const {},
 }) {
   String pathOf(List<SessionEntry> es) {
@@ -159,7 +162,7 @@ List<DeviceColumn> deviceColumns({
       // The center service's name first (it follows a rename at once), as everywhere else.
       name: name(h.id),
       lamp: folded.contains(h.id) ? Lamp.notOpened : p?.lamp ?? Lamp.connecting,
-      word: folded.contains(h.id) ? '没连接' : p?.word ?? '连接中',
+      word: folded.contains(h.id) ? foldedLampWord : p?.word ?? '连接中',
       path: pathOf(es),
       entries: es,
       version: p?.apps?.version,
@@ -175,8 +178,8 @@ List<DeviceColumn> deviceColumns({
     cols.add(DeviceColumn(
       id: e.id,
       name: name(e.id),
-      lamp: p?.lamp ?? Lamp.offline,
-      word: p?.word ?? '离线',
+      lamp: folded.contains(e.id) ? Lamp.notOpened : p?.lamp ?? Lamp.offline,
+      word: folded.contains(e.id) ? foldedLampWord : p?.word ?? '离线',
       path: pathOf(es),
       entries: es,
       os: DeviceOs.unknown,

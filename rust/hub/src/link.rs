@@ -966,7 +966,8 @@ impl Hub {
     /// (`heard`) without waiting for the next request. At most one per host per `RECHECK_GAP`, none
     /// while the app is in the background; a welcome or any other failure changes nothing.
     pub(crate) fn recheck(self: &Arc<Self>, id: &str) {
-        if self.paused() {
+        // A folded device's sessions end because it was folded: it is not asked after them.
+        if self.paused() || self.folded(id) {
             return;
         }
         let Some(host) = self.hosts.get(id) else { return };
@@ -1110,6 +1111,7 @@ impl Hub {
             link.close(b"background");
             return false;
         }
+        // A folded device keeps no link: what the GUI asked of it is answered and the link goes with the asker.
         if self.folded(id) || !cacheable(self.hosts.get(id).as_ref(), link.path()) || !fits(links.get(id)) {
             return false;
         }

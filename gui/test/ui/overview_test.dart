@@ -2265,7 +2265,7 @@ void main() {
     s.foldDevice('m2', false);
     s.tagDevice('m1', p.a, true);
     s.switchFreeZone();
-    await tester.pump(const Duration(seconds: 1)); // opening is 「重连」: its sessions come back one by one
+    await tester.pump();
     expect(find.byKey(const Key('column-local')), findsOneWidget);
     expect(find.byKey(const Key('column-m1')), findsNothing);
     s.setDeviceFreeZone('m1', true);
@@ -2277,6 +2277,8 @@ void main() {
     s.switchProject(p.a);
     await tester.pump();
     expect(find.byKey(const Key('column-m9')), findsNothing);
+    // Opening m2 was its 「重连」: what the fold closed reopens, one by one (SF-261212-11).
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('in a project: 终端 and 桌面 stay on top of every column; 常用 keeps only the project\'s, as member cards',
@@ -2409,7 +2411,8 @@ void main() {
     await tester.tap(strip);
     await tester.pump();
     expect(s.deviceFolded('m2'), isFalse);
-    await tester.pump(const Duration(seconds: 1)); // opening is 「重连」: its sessions come back one by one
+    // Opening it was its 「重连」: what the fold closed reopens, one by one (SF-261212-11).
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('all_projects_session_brings_its_device: a session in 所有项目 brings its column into a project the device is not tagged with',
@@ -2849,11 +2852,13 @@ void main() {
       expect(s.prefs.foldedDevices, isEmpty);
     });
 
-    testWidgets('a folded device is not read: its badge keeps the plain lamp, whatever its load says', (tester) async {
+    testWidgets('a device the user folded reads no load, so its badge keeps its plain lamp (SF-261212-11)', (tester) async {
       await boot(tester);
       await show(tester);
       await tester.tap(find.byKey(const Key('column-m1-fold')));
       await tester.pump();
+      expect(find.byKey(const Key('column-m1-alert')), findsNothing);
+      expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
       await tester.runAsync(() async {
         t.emit({
           'event': 'load', 'id': 'm1', 'at': 1764100000, 'headroom': 4, 'tightest': 'disk', 'term': true,
@@ -2864,9 +2869,9 @@ void main() {
         await flush();
       });
       await tester.pump();
+      expect(s.hub!.loads['m1'], isNull, reason: 'a late load line of a folded device is not kept');
       expect(find.byKey(const Key('column-m1-alert')), findsNothing);
       expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
-      expect(find.bySemanticsLabel('展开 mini，没连接'), findsOneWidget);
     });
 
     testWidgets('an open 本机 lines up with the other devices: same name, lamp and load rows', (tester) async {
@@ -2968,6 +2973,25 @@ void main() {
 
     final one = [const ServiceSession(1, 'm1', 'desktop:', 'relay', null)];
     final two = [...one, const ServiceSession(2, 'm1', 'term:', 'relay', null)];
+
+    testWidgets('本机 folds by itself, not by the user: it still reads its load and its badge warns (SF-261212-11)',
+        (tester) async {
+      await boot(tester);
+      final m = await showPc(tester, _Mon(localId: 'me'));
+      m.setStatus(const ServiceStatus(id: 'me'));
+      await tester.pump();
+      expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
+      m.load = DeviceLoad.fromJson({
+        'at': 1764100000, 'headroom': 4, 'tightest': 'disk', 'term': true,
+        'warnings': [
+          {'item': 'disk:/', 'level': 'danger', 'text': '磁盘快满了'},
+        ],
+      });
+      m.setStatus(const ServiceStatus(id: 'me'));
+      await tester.pump();
+      expect(find.byKey(const Key('column-local-alert')), findsOneWidget);
+      expect(s.prefs.foldedDevices, isEmpty);
+    });
 
     testWidgets('the open 本机 shows this computer\'s name; 改名… in its menu renames it, and the column follows',
         (tester) async {

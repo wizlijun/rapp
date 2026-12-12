@@ -69,12 +69,13 @@ pub struct Opts {
     /// dials none (Android spec §2.3): every loop waits, the cached links, the relay and the share
     /// connections are closed, and the host watches stop. Off: only the presence probe skips its ticks.
     pub quiet_paused: bool,
-    /// The GUI says which devices it folded (`folded`): the first presence round and the first ask for shares wait
-    /// for that, at most [`FOLDED_WAIT`], so a device folded last time is not dialed at start.
-    pub await_folded: bool,
+    /// The GUI tells which devices the user folded (`folded`, SF-261212-11): what the hub does on its own (the presence
+    /// round, the ask for shares) first waits for that list, at most [`FOLDED_WAIT`], so a device folded in an earlier
+    /// run is not dialed at start. Off (tests, a hub with no GUI): nothing waits.
+    pub wait_folded: bool,
 }
 
-/// How long the first rounds wait for `folded` with [`Opts::await_folded`].
+/// How long the hub's own rounds wait at start for the GUI's `folded` list ([`Opts::wait_folded`]).
 const FOLDED_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// One open session. `tx` is the writer of the client's stdin (None once closed).
@@ -163,9 +164,10 @@ pub(crate) struct Hub {
     net: netmon::NetState,
     /// Offline hosts a session waits for (`watch`).
     watches: watch::Watches,
-    /// The devices the user folded (`folded`): nothing the hub does by itself dials them.
+    /// The devices the user folded in the GUI (`folded`): nothing the hub does on its own dials them, and no link to
+    /// them is kept. A request the GUI makes about one is still answered.
     folded: Mutex<std::collections::HashSet<String>>,
-    /// The list has come once (from the start without [`Opts::await_folded`]).
+    /// The GUI has said its `folded` list (true from the start without [`Opts::wait_folded`]).
     folded_known: tokio::sync::watch::Sender<bool>,
     /// The local ports of other devices' shares, when this hub has them (`Opts.map_ports`).
     ports: std::sync::OnceLock<Arc<ports::HubPorts>>,
@@ -205,7 +207,7 @@ where
                 hub.set_paused(paused);
                 continue;
             }
-            // The same: what is asked after it sees the list as it is now.
+            // The same for the folded list: a command after it sees it.
             if let Some(ids) = folded_ids(&line) {
                 hub.set_folded(ids);
                 continue;
@@ -253,7 +255,7 @@ fn presence_paused(line: &str) -> Option<bool> {
     v.get("paused")?.as_bool()
 }
 
-/// `{"cmd":"folded","ids":[..]}`'s ids; None for any other line (a malformed one too, which `dispatch` then
+/// `{"cmd":"folded","ids":[…]}`'s ids; None for any other line (a malformed `folded` too, which `dispatch` then
 /// answers with its error).
 fn folded_ids(line: &str) -> Option<std::collections::HashSet<String>> {
     let v: Value = serde_json::from_str(line).ok()?;
@@ -312,7 +314,7 @@ where
         net: Default::default(),
         watches: Default::default(),
         folded: Default::default(),
-        folded_known: tokio::sync::watch::channel(!opts.await_folded).0,
+        folded_known: tokio::sync::watch::channel(!opts.wait_folded).0,
         ports: Default::default(),
         taken: Default::default(),
         runs: Default::default(),
@@ -320,19 +322,20 @@ where
 }
 
 impl Hub {
-    /// Whether the user folded `id`: it is then left alone.
+    /// The user folded `id` in the GUI: the hub leaves it alone.
     pub(crate) fn folded(&self, id: &str) -> bool {
         self.folded.lock().unwrap().contains(id)
     }
 
-    /// Returns once `folded` has said the list, or after [`FOLDED_WAIT`].
-    pub(crate) async fn folded_said(&self) {
-        let mut rx = self.folded_known.subscribe();
-        let _ = tokio::time::timeout(FOLDED_WAIT, rx.wait_for(|known| *known)).await;
+    /// Returns once the GUI has said which devices are folded, or after [`FOLDED_WAIT`].
+    pub(crate) async fn folded_ready(&self) {
+        let mut known = self.folded_known.subscribe();
+        let _ = tokio::time::timeout(FOLDED_WAIT, known.wait_for(|k| *k)).await;
     }
 
-    /// `{"cmd":"folded"}`: exactly these are folded now. One newly folded is let go of: its watches, its cached
-    /// link, its LAN tries.
+    /// `{"cmd":"folded"}`: exactly `ids` are folded now. Each newly folded one is let go of: the wait for it
+    /// (`watch`), its watches, its cached link and its LAN tries. Sessions on its link keep it until the GUI closes them.
+    /// One taken off the list is dialed again by the next presence round, or at once by the GUI's 「重连」.
     fn set_folded(self: &Arc<Self>, ids: std::collections::HashSet<String>) {
         let new: Vec<String> = {
             let mut folded = self.folded.lock().unwrap();
@@ -348,6 +351,7 @@ impl Hub {
             self.schedule.lock().unwrap().remove(&id);
             let hub = self.clone();
             tokio::spawn(async move {
+                // Not if it was opened again meanwhile: its new watches stay.
                 if hub.folded(&id) {
                     hub.stop_watches(&id).await;
                 }
@@ -631,6 +635,8 @@ impl Hub {
                 self.set_paused(paused);
                 return Ok(None);
             }
+            // A well-formed one never gets here (`folded_ids`).
+            Some("folded") => bail!("bad ids"),
             Some("net") => self.net_event(),
             Some("watch") => {
                 let on = v.get("on").and_then(Value::as_bool).context("missing on")?;
@@ -836,5 +842,67 @@ mod apps_event_tests {
         let bad = apps_event("w3", "lan", &json!({"apps": [], "resident": "admin", "prelogin": false}));
         assert!(bad.get("resident").is_none());
         assert!(bad.get("prelogin").is_none());
+    }
+}
+
+#[cfg(test)]
+mod folded_tests {
+    use crate::{Opts, UpgradeTimes};
+    use std::collections::HashSet;
+
+    fn hub(dir: &std::path::Path) -> std::sync::Arc<crate::Hub> {
+        std::fs::write(dir.join("hosts.json"), r#"[{"id":"h1","name":"h1"},{"id":"h2","name":"h2"}]"#).unwrap();
+        let opts = Opts {
+            home: dir.to_path_buf(),
+            bin_dir: None,
+            log: rapp_net::log::Log::none(),
+            presence_every: None,
+            upgrade: UpgradeTimes::default(),
+            name: Some("Tab".into()),
+            owns_access: true,
+            embed_only: true,
+            dual_stack: false,
+            log_dir: None,
+            map_ports: None,
+            quiet_paused: false,
+            wait_folded: true,
+        };
+        crate::build(opts, tokio::io::sink()).unwrap()
+    }
+
+    /// The sessions of a device end because it was folded: no relayed hello goes after them (`recheck`); one that is
+    /// open is still asked.
+    #[tokio::test]
+    async fn a_folded_device_is_not_rechecked() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = hub(dir.path());
+        hub.set_folded(HashSet::from(["h1".to_string()]));
+        hub.recheck("h1");
+        hub.recheck("h2");
+        let asked = hub.rechecked.lock().unwrap().keys().cloned().collect::<HashSet<_>>();
+        assert_eq!(asked, HashSet::from(["h2".to_string()]));
+    }
+
+    /// Folding lets go of what the hub holds for the device (its watches); the list said once is what start waits for.
+    #[tokio::test]
+    async fn folding_stops_the_watches_and_ends_the_wait_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = hub(dir.path());
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(200), hub.folded_ready()).await.is_err(), "start did not wait");
+        hub.load.0.lock().unwrap().insert("h1".into(), crate::terms::Watch::Unsupported);
+        hub.load.0.lock().unwrap().insert("h2".into(), crate::terms::Watch::Unsupported);
+        hub.set_folded(HashSet::from(["h1".to_string()]));
+        tokio::time::timeout(std::time::Duration::from_millis(200), hub.folded_ready()).await.expect("still waiting after the list");
+        for _ in 0..50 {
+            if !hub.load.0.lock().unwrap().contains_key("h1") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let left = hub.load.0.lock().unwrap().keys().cloned().collect::<HashSet<_>>();
+        assert_eq!(left, HashSet::from(["h2".to_string()]), "the folded device's watch stayed, or another's went");
+        assert!(hub.folded("h1") && !hub.folded("h2"));
+        hub.set_folded(HashSet::new());
+        assert!(!hub.folded("h1"));
     }
 }

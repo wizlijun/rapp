@@ -5,7 +5,7 @@ import 'workspace_store.dart';
 
 /// What 「全部打开」 does with a project's members.
 class OpenPlan {
-  const OpenPlan(this.open, this.first, this.skipped);
+  const OpenPlan(this.open, this.first, this.skipped, [this.folded = const {}]);
 
   /// Members to open or reconnect, in member order.
   final List<Member> open;
@@ -15,22 +15,29 @@ class OpenPlan {
 
   /// Device id → members skipped on it, in the order the devices first appear.
   final Map<String, int> skipped;
+
+  /// The same for the devices the user folded on 全景 (SF-261212-11): not opened by a bulk action.
+  final Map<String, int> folded;
 }
 
 /// Connecting or live members count as open; the rest open (or reconnect) unless their device
-/// is [offline], when they are skipped (K11).
+/// is [offline] or [folded], when they are skipped (K11).
 OpenPlan planOpenAll(
   Project p, {
   required Lamp? Function(String key) lampOf,
   required bool Function(String device) offline,
+  bool Function(String device)? folded,
 }) {
   final open = <Member>[];
   String? first;
   final skipped = <String, int>{};
+  final foldedOnes = <String, int>{};
   for (final m in p.members) {
     final l = lampOf(m.key);
     if (l != null && l != Lamp.disconnected && l != Lamp.notOpened) {
       first ??= m.key;
+    } else if (folded?.call(m.app.device) ?? false) {
+      foldedOnes.update(m.app.device, (n) => n + 1, ifAbsent: () => 1);
     } else if (offline(m.app.device)) {
       skipped.update(m.app.device, (n) => n + 1, ifAbsent: () => 1);
     } else {
@@ -38,7 +45,7 @@ OpenPlan planOpenAll(
       open.add(m);
     }
   }
-  return OpenPlan(open, first, skipped);
+  return OpenPlan(open, first, skipped, foldedOnes);
 }
 
 String openAllHint(Project p, OpenPlan plan, String Function(String id) deviceName) {
@@ -46,6 +53,7 @@ String openAllHint(Project p, OpenPlan plan, String Function(String id) deviceNa
   final parts = [
     if (plan.open.isNotEmpty) '打开 ${plan.open.length} 个',
     for (final e in plan.skipped.entries) '${deviceName(e.key)} 离线，跳过 ${e.value} 个',
+    for (final e in plan.folded.entries) '${deviceName(e.key)} 折叠着，跳过 ${e.value} 个',
   ];
   return '${p.name}：${parts.isEmpty ? '已经全部打开' : parts.join('；')}';
 }
