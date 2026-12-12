@@ -144,6 +144,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | Swift | Status | Fixture test |
 |---|---|---|
 | `AppActions/AppProfile.swift` | macOS only for now (`rapp app` 第一期 runs on the Mac only, plan 2026-12-12-rapp-app-commands-a-exec): the three apps' parameters from `gui/assets/app_actions.json`, which text an app refuses, its conversation name and busy signs | - |
+| `AppActions/AppRequest.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): one `rapp-host app` request (ls / send / wait / read) and its exit code: checks before acting, restores a minimized window only when nobody is around and puts it back, watches for the reply until done or time is up | - |
 | `AppActions/ReplyWatch.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): waiting for the reply to a sent message, done after three steady reads or 10 quiet seconds for an app with no busy sign; another conversation or someone else's message stops it | - |
 | `AppActions/SendTransaction.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): sending one message into an app's open conversation: checks before each step, writes once (a typed message once more when nobody is around), clears only its own words, presses send at most once and looks for the new turn | - |
 | `AppActions/Turns.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): cutting a window into turns for the three layouts, and finding the reply after the message that was sent | - |
@@ -204,6 +205,7 @@ the repository root.
 
 ```
 f9fbc8f5a4a292a7d537a945596e87b4aa8fe282ea5a0b15861fa10f094f2d88  Sources/RappCore/AppActions/AppProfile.swift
+013d38df9e94c700211f2f9210ae44fa16cf7fcd3751b16fa333f422a962b72b  Sources/RappCore/AppActions/AppRequest.swift
 a31284c6f7e5d505b534f7dad79bf3eb15b80a79d77e286b21058fbc56575f69  Sources/RappCore/AppActions/ReplyWatch.swift
 982f0e22f982708403b077c66d85ecf5b660f335891c8d6618b22f92c9cd0aaa  Sources/RappCore/AppActions/SendTransaction.swift
 af4275a0450b0358cee6a1a375eaab6f16fa7a746c09c2220cabde7641e69275  Sources/RappCore/AppActions/Turns.swift
