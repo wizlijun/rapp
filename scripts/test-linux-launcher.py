@@ -99,6 +99,11 @@ with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
                          (['trust', 'close', 'git_push', '--json'], 'rapp-cli'),
                          (['audit'], 'rapp-cli'),
                          (['audit', '--days', '7', '--json'], 'rapp-cli'),
+                         (['diag', 'mac', '--json'], 'rapp-cli'),
+                         (['diag', 'show', 'mac', '--json'], 'rapp-cli'),
+                         (['diag', 'apply', '1', 'mac', '--yes', '--json'], 'rapp-cli'),
+                         (['diag', 'log', 'mac', '--json'], 'rapp-cli'),
+                         (['diag', 'prompt', '--reset', '--json'], 'rapp-cli'),
                          (['screen', 'status'], 'rapp-cli'),
                          (['owner'], 'rapp-cli'),
                          (['owner', 'alice'], 'rapp-cli')]:
