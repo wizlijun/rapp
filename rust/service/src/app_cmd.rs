@@ -109,7 +109,8 @@ const DENIED: &str = "东家没同意，这句话没发";
 const CARDS_OFF: &str = "确认卡片关着，没法请东家点头，这句话没发";
 const WAITING: &str = "还在等东家点头，用同样的参数再运行一次接着等";
 const OLD_TERM: &str = "这台设备的 rApp 要先升级，才能请东家点头";
-const ASKING: &str = "这个终端上还有一张卡片在等东家回答，先处理那张";
+const ASKING: &str = "这个终端上还有一张卡在等东家回答";
+const BAD_HOLD: &str = "--hold 要在 1 到 600 秒之间";
 const NOT_ASKED: &str = "没能请东家点头，这句话没发";
 
 /// The four commands.
@@ -296,14 +297,21 @@ async fn handled(state: &Arc<State>, cmd: &Value, at: &When) -> Value {
     let Some(verb) = cmd["cmd"].as_str().and_then(Verb::of_ipc) else { return fail("usage", 2, UNKNOWN_CMD) };
     let own = state.cfg.lock().unwrap().id.clone();
     let who = Who { caller: term_id(&cmd["caller"]).map(Into::into), from: own.clone(), approval: None, asks: true };
-    // A send is asked of the owner on the terminal it was typed in: there is none.
-    let outside = verb == Verb::Send && who.caller.is_none();
-    let mut v = match target(state, &cmd["device"]) {
-        Err(_) => fail("unknown_device", 3, UNKNOWN_DEVICE),
-        Ok(None) if outside => fail("no_caller", 5, NO_CALLER),
-        Ok(None) => local(state, verb, cmd, &who, at).await,
-        Ok(Some((id, name))) => {
-            let mut v = if outside { fail("no_caller", 5, NO_CALLER) } else { ask(state, (&id, &name), verb, cmd, &who, at).await };
+    // A send is asked of the owner on the terminal it was typed in, for as long as it says.
+    let refused = match verb == Verb::Send {
+        true if who.caller.is_none() => Some(fail("no_caller", 5, NO_CALLER)),
+        true if !hold_ok(&cmd["hold"]) => Some(fail("usage", 2, BAD_HOLD)),
+        _ => None,
+    };
+    let mut v = match (target(state, &cmd["device"]), refused) {
+        (Err(_), _) => fail("unknown_device", 3, UNKNOWN_DEVICE),
+        (Ok(None), Some(r)) => r,
+        (Ok(None), None) => local(state, verb, cmd, &who, at).await,
+        (Ok(Some((id, name))), refused) => {
+            let mut v = match refused {
+                Some(r) => r,
+                None => ask(state, (&id, &name), verb, cmd, &who, at).await,
+            };
             (v["device"], v["device_name"]) = (json!(id), json!(name));
             return v;
         }
@@ -527,13 +535,18 @@ fn shaped(verb: Verb, mut v: Value, exit: i32) -> Option<Value> {
 
 /// What serve has for an ask besides the time a person has (`hold`): finding the terminal and putting the card up.
 const ASK_MORE: Duration = Duration::from_secs(20);
-/// What `--hold` is when not given, and at most: as for `rapp term send`.
+/// What `--hold` is when not given, and the seconds it may be: as for `rapp term send`.
 const HOLD: u64 = 100;
-const HOLD_MAX: u64 = 600;
+const HOLDS: std::ops::RangeInclusive<u64> = 1..=600;
 /// How long serve has to say what the caller's terminal is called.
 const LOOK_WAIT: Duration = Duration::from_secs(20);
 /// What the card calls a caller whose name could not be had.
 const SOME_TERM: &str = "一个终端";
+
+/// Whether `hold` is none, or whole seconds in [`HOLDS`]: one that is not is refused, not made to fit.
+fn hold_ok(hold: &Value) -> bool {
+    hold.is_null() || hold.as_u64().is_some_and(|h| HOLDS.contains(&h))
+}
 
 /// The row of the app `id` in the reply `ls` of `rapp-host app`; null when it has none.
 fn row<'a>(ls: &'a Value, id: &str) -> &'a Value {
@@ -562,7 +575,7 @@ async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, ar
         app["name"].as_str().unwrap_or(id),
         args["chat"].as_str().unwrap_or_default(),
     );
-    let hold = args["hold"].as_u64().unwrap_or(HOLD).min(HOLD_MAX);
+    let hold = args["hold"].as_u64().unwrap_or(HOLD);
     let req = json!({
         "op": "ask", "here": here, "caller": Caller { dev: here.into(), term: term.into() }, "key": format!("app:{device}/{id}"),
         "grant": grant, "title": title, "allow": if grant { "允许使用" } else { "允许发送" }, "text": args["text"], "hold": hold,
@@ -585,7 +598,8 @@ async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, ar
         Some("waiting") => fail("waiting", 7, WAITING),
         Some("too long") => fail("too_long", 2, TOO_LONG),
         Some("bad request" | "unknown op") => fail("not_asked", 3, OLD_TERM),
-        Some("asking") => fail("not_asked", 3, ASKING),
+        // A card already waits on this terminal: busy, as with any one at a time.
+        Some("asking") => fail("asking", 11, ASKING),
         _ => fail("not_asked", 3, NOT_ASKED),
     })
 }
@@ -1749,7 +1763,7 @@ exit "$(cat "$d/app-$verb.code")"
             (json!({"error": "too long"}), "too_long", 2, TOO_LONG.to_string()),
             (json!({"error": "bad request"}), "not_asked", 3, OLD_TERM.to_string()),
             (json!({"error": "unknown op"}), "not_asked", 3, OLD_TERM.to_string()),
-            (json!({"error": "asking"}), "not_asked", 3, ASKING.to_string()),
+            (json!({"error": "asking"}), "asking", 11, ASKING.to_string()),
             (json!({"error": "no caller"}), "not_asked", 3, NOT_ASKED.to_string()),
             (json!({"error": "busy"}), "not_asked", 3, NOT_ASKED.to_string()),
             (json!({"error": "ambiguous"}), "not_asked", 3, NOT_ASKED.to_string()),
@@ -1907,6 +1921,32 @@ exit "$(cat "$d/app-$verb.code")"
             let r = app(&d, send(&text)).await;
             assert_eq!(r, json!({"ok": false, "error": "too_long", "code": 2, "detail": TOO_LONG, "device": ID}));
             assert!(asks(&mut d).is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hold_out_of_its_range_is_usage_and_nobody_is_asked() {
+        let (mut a, b) = two().await;
+        for hold in [json!(0), json!(601), json!(-1), json!(1.5), json!("100"), json!(true)] {
+            for local in [true, false] {
+                let mut cmd = send(SECRET);
+                cmd["hold"] = hold.clone();
+                let (cmd, want) = match local {
+                    true => (cmd, json!({"ok": false, "error": "usage", "code": 2, "detail": BAD_HOLD, "device": ID})),
+                    false => (there(cmd), far(json!({"ok": false, "error": "usage", "code": 2, "detail": BAD_HOLD}))),
+                };
+                assert_eq!(app(&a, cmd).await, want, "{hold} {local}");
+            }
+        }
+        assert!(asked(&a).is_empty() && asked(&b).is_empty());
+        assert!(asks(&mut a).is_empty());
+        // Its ends are fine, as given.
+        for hold in [1, 600] {
+            let mut cmd = send(SECRET);
+            cmd["hold"] = json!(hold);
+            assert_eq!(app(&a, cmd).await["code"], 0);
+            assert_eq!(asks(&mut a)[0]["hold"], hold);
+            app(&a, read()).await;
         }
     }
 }
