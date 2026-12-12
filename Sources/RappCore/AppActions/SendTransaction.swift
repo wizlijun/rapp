@@ -8,7 +8,7 @@ public protocol AppDriver: AnyObject {
     func restore()
     /// 激活目标 app，马上切回原来的前台。
     func activateAndReturn()
-    /// 最近 60 秒有人在这个 app 里打过字或点过。
+    /// 最近 60 秒有人在这个 app 里打过字或点过；不算自己投的事件。
     func humanUsingApp() -> Bool
     /// 整台设备多久没人操作；不算自己投的事件。
     func humanIdleSeconds() -> Double
