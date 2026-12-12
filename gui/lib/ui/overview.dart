@@ -1028,6 +1028,7 @@ class _Column extends StatelessWidget {
             onAnswer: localId == null
                 ? null
                 : (r, keys) => state.hub?.replyTerm(localId, r.id, seq: r.ps?.seq, keys: keys),
+            onReset: state.resetLocalTerm,
           );
     final localStrain = id == null ? state.strainOf(state.localLoadId ?? '', load?.headroom) : null;
     final hostCard = hostDevice == null
@@ -1146,6 +1147,7 @@ class _Column extends StatelessWidget {
                         r,
                         by: by,
                         onTap: switch (localWiring?.onFront) { final f? => () => f(r.id), _ => null },
+                        onReset: switch (localWiring?.onReset) { final f? => () => f(r.id), _ => null },
                         strain: localStrain!,
                         now: state.now(),
                         onAnswer: switch (localWiring?.onAnswer) { final a? => (keys) => a(r, keys), _ => null },
@@ -1278,6 +1280,7 @@ class _Column extends StatelessWidget {
                 now: state.now(),
                 onFront: localWiring!.onFront,
                 onAnswer: localWiring.onAnswer,
+                onReset: localWiring.onReset,
               ),
             ),
           // 终端's group, then 桌面's, 14 apart (8 between the cards in one).

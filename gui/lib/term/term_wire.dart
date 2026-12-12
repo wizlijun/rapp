@@ -210,6 +210,9 @@ String typeMsg(String pane, String text) => jsonEncode({'t': 'type', 'pane': pan
 String wheelMsg(String pane, int x, int y, int lines) =>
     jsonEncode({'t': 'wheel', 'pane': pane, 'x': x, 'y': y, 'lines': lines});
 
+/// Put the window back (SF-261211-03): top left, the standard size, then this viewer's size (proto 4).
+String resetMsg(String pane) => jsonEncode({'t': 'reset', 'pane': pane});
+
 /// Raw UTF-8 bytes of paste text in one `text` line.
 const int pasteChunk = 16384;
 

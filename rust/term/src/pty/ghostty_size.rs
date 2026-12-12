@@ -9,13 +9,24 @@
 /// How many resizes one request may take to land on the size.
 const TRIES: usize = 4;
 
-/// Make the Ghostty window holding `tty` (of the holder `pid`) `cols`×`rows`. Done on a thread of its own; while
-/// it runs, only the latest request per tty is kept. Nothing happens without accessibility or Ghostty control.
-pub fn fit(tty: &str, pid: u32, cols: u16, rows: u16) {
+/// Make the Ghostty window holding `tty` (of the holder `pid`) `cols`×`rows`; with `home` (a reset, SF-261211-03)
+/// it goes to the top left of its screen and the standard size first. Done on a thread of its own; while it runs, only
+/// the latest request per tty is kept (a reset among them stays one). Nothing happens without accessibility or Ghostty
+/// control.
+pub fn fit(tty: &str, pid: u32, cols: u16, rows: u16, home: bool) {
     #[cfg(target_os = "macos")]
-    queue::push(tty, pid, cols, rows);
+    queue::push(tty, pid, cols, rows, home);
     #[cfg(not(target_os = "macos"))]
-    let _ = (tty, pid, cols, rows);
+    let _ = (tty, pid, cols, rows, home);
+}
+
+/// A reset's steps on `t` (SF-261211-03): to the top left of its screen, to [`crate::pty::fit::STANDARD`], then to
+/// `cols`×`rows`. A window that cannot be moved is still sized.
+pub fn reset(t: &mut impl Target, cols: u16, rows: u16) {
+    t.home();
+    let (c, r) = crate::pty::fit::STANDARD;
+    steps(t, c, r);
+    steps(t, cols, rows);
 }
 
 /// The grid `want` shrunk as a whole, both sides by one factor, to fit in `most` columns and rows (fractions
@@ -72,6 +83,8 @@ pub trait Target {
     fn set(&mut self, size: Pts) -> bool;
     /// Waits a little for the grid to leave `was`; false when it did not.
     fn follows(&mut self, was: (u16, u16)) -> bool;
+    /// Moves the window to the top left of the screen it is on; false when refused.
+    fn home(&mut self) -> bool;
 }
 
 /// Resizes the window of `t` toward `cols`×`rows`, at most [`TRIES`] times. The cell size is not known: the first
@@ -127,16 +140,18 @@ pub fn steps(t: &mut impl Target, cols: u16, rows: u16) {
 mod queue {
     use std::sync::Mutex;
 
-    /// A tty and what is asked for it: the holder's pid, columns and rows.
-    type Ask = (String, (u32, u16, u16));
+    /// A tty and what is asked for it: the holder's pid, columns, rows and whether it is a reset.
+    type Ask = (String, (u32, u16, u16, bool));
 
     /// The requests not started yet, one per tty; whether the worker is running.
     static WAITING: Mutex<(Vec<Ask>, bool)> = Mutex::new((Vec::new(), false));
 
-    pub fn push(tty: &str, pid: u32, cols: u16, rows: u16) {
+    pub fn push(tty: &str, pid: u32, cols: u16, rows: u16, home: bool) {
         let mut w = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+        // A reset waiting stays one when a later size replaces it.
+        let was_home = w.0.iter().any(|(t, a)| t == tty && a.3);
         w.0.retain(|(t, _)| t != tty);
-        w.0.push((tty.to_string(), (pid, cols, rows)));
+        w.0.push((tty.to_string(), (pid, cols, rows, home || was_home)));
         if !w.1 {
             w.1 = true;
             std::thread::spawn(work);
@@ -153,8 +168,8 @@ mod queue {
                 }
                 w.0.remove(0)
             };
-            let (tty, (pid, cols, rows)) = next;
-            super::mac::resize(&tty, pid, cols, rows);
+            let (tty, (pid, cols, rows, home)) = next;
+            super::mac::resize(&tty, pid, cols, rows, home);
         }
     }
 }
@@ -251,7 +266,7 @@ mod mac {
 end run
 "#;
 
-    pub fn resize(tty: &str, pid: u32, cols: u16, rows: u16) {
+    pub fn resize(tty: &str, pid: u32, cols: u16, rows: u16, home: bool) {
         // SAFETY: plain query.
         if unsafe { AXIsProcessTrusted() } == 0 || !crate::pty::consent::allowed(crate::pty::launch::GHOSTTY) {
             return;
@@ -262,7 +277,12 @@ end run
         let Ok(out) = crate::pty::launch::bounded_command(&mut c, Duration::from_secs(3)) else { return };
         let Some((place, title)) = located(&String::from_utf8_lossy(&out)) else { return };
         let Some(win) = window(app, &title, place) else { return };
-        super::steps(&mut Ghostty { tty, win }, cols, rows);
+        let mut g = Ghostty { tty, win };
+        if home {
+            super::reset(&mut g, cols, rows);
+        } else {
+            super::steps(&mut g, cols, rows);
+        }
     }
 
     /// The window holding `tty`, through accessibility.
@@ -287,6 +307,10 @@ end run
 
         fn follows(&mut self, was: (u16, u16)) -> bool {
             follows(self.tty, was)
+        }
+
+        fn home(&mut self) -> bool {
+            point(&self.win).and_then(top_left).is_some_and(|p| set_point(&self.win, p))
         }
     }
 
@@ -367,6 +391,24 @@ end run
         let mut s = Size::default();
         // SAFETY: as in `point`.
         (!v.0.is_null() && unsafe { AXValueGetValue(v.0, AX_SIZE, (&mut s as *mut Size).cast()) } != 0).then_some(s)
+    }
+
+    fn set_point(win: &Owned, p: Point) -> bool {
+        // SAFETY: as in `set_size`.
+        let v = Owned(unsafe { AXValueCreate(AX_POINT, (&p as *const Point).cast()) });
+        let name = Str::new("AXPosition");
+        !v.0.is_null() && unsafe { AXUIElementSetAttributeValue(win.0, name.0, v.0) } == 0
+    }
+
+    /// The top left of the display a window whose top left is at `p` is on; macOS keeps a window below the menu bar.
+    fn top_left(p: Point) -> Option<Point> {
+        let (mut id, mut n) = (0u32, 0u32);
+        // SAFETY: room for one display id is passed.
+        if unsafe { CGGetDisplaysWithPoint(p, 1, &mut id, &mut n) } != 0 || n == 0 {
+            return None;
+        }
+        let b = unsafe { CGDisplayBounds(id) };
+        Some(b.origin)
     }
 
     fn set_size(win: &Owned, s: Size) -> bool {
@@ -464,6 +506,8 @@ mod tests {
         size: (f64, f64),
         shown: bool,
         grid: (u16, u16),
+        /// What happened, in order: `home` and the sizes asked for.
+        log: Vec<String>,
     }
 
     const CELL: (f64, f64) = (8.4, 17.1);
@@ -476,7 +520,7 @@ mod tests {
         /// A window that shows `cols`×`rows`, with a little left over as a real one has.
         fn shown(cols: u16, rows: u16) -> Sim {
             let size = (AROUND.0 + f64::from(cols) * CELL.0 + 3.0, AROUND.1 + f64::from(rows) * CELL.1 + 5.0);
-            Sim { size, shown: true, grid: (cols, rows) }
+            Sim { size, shown: true, grid: (cols, rows), log: Vec::new() }
         }
 
         fn fits(&self) -> (u16, u16) {
@@ -494,6 +538,7 @@ mod tests {
         }
 
         fn set(&mut self, s: (f64, f64)) -> bool {
+            self.log.push("set".into());
             self.size = (s.0.clamp(LEAST.0, ROOM.0), s.1.clamp(LEAST.1, ROOM.1));
             if self.shown {
                 self.grid = self.fits();
@@ -504,6 +549,23 @@ mod tests {
         fn follows(&mut self, was: (u16, u16)) -> bool {
             self.grid != was
         }
+
+        fn home(&mut self) -> bool {
+            self.log.push("home".into());
+            true
+        }
+    }
+
+    #[test]
+    fn a_reset_goes_home_through_the_standard_size_to_the_one_asked() {
+        // Stuck at two rows (RAPP-261211-04): the reset still lands on the console's size.
+        let mut w = Sim::shown(192, 2);
+        reset(&mut w, 100, 30);
+        assert_eq!(w.grid, (100, 30));
+        assert_eq!(w.log.first().map(String::as_str), Some("home"));
+        let mut w = Sim::shown(192, 2);
+        reset(&mut w, 80, 24);
+        assert_eq!(w.grid, (80, 24));
     }
 
     #[test]
@@ -551,7 +613,7 @@ mod tests {
         let tty = std::env::var("RAPP_PROBE_TTY").unwrap();
         let pid: u32 = std::env::var("RAPP_PROBE_PID").unwrap().parse().unwrap();
         println!("{}", mac::steps(&tty, pid));
-        mac::resize(&tty, pid, 100, 30);
+        mac::resize(&tty, pid, 100, 30, false);
         println!("{}", mac::steps(&tty, pid));
     }
 }

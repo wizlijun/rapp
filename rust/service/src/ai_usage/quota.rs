@@ -315,6 +315,17 @@ mod tests {
     }
 
     #[test]
+    fn a_claude_window_kept_past_its_reset_shows_recovered() {
+        // The relay keeps a 5-hour window Claude Code stopped reporting (SF-261212-16): it is still a 5 小时 row.
+        let rec = json!({"at": 2000, "rate_limits": {"five_hour": {"used_percentage": 40.0, "resets_at": 1500, "rapp_read_at": 1000},
+            "seven_day": {"used_percentage": 22.0, "resets_at": 90000, "rapp_read_at": 2000}}});
+        let ws = claude_windows(&rec);
+        assert_eq!(ws.iter().map(|w| w.kind.as_str()).collect::<Vec<_>>(), ["5h", "week"]);
+        let (v, l) = window_json("claude", &ws[0], &Trend::default(), 2000);
+        assert_eq!((l, &v["kind"], &v["recovered"], &v["used_pct"]), (Level::Ok, &json!("5h"), &json!(true), &json!(0.0)));
+    }
+
+    #[test]
     fn agy_buckets_in_either_shape() {
         let list = json!({"at": 1000, "data": {"quota": {"buckets": [
             {"model": "gemini-3-pro", "remaining_fraction": 0.2, "reset_time": "2026-12-01T18:00:00Z"},

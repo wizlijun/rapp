@@ -115,6 +115,14 @@ CardMenuAction detailAction(CardDetail d) => CardMenuAction(
       onPick: (c, at) => showCardDetail(c, d, at: at),
     );
 
+/// 「复位窗口」 of a text terminal (SF-261211-03): its window to the top left of its screen and the standard size, then
+/// the size it is looked at.
+CardMenuAction termResetAction(VoidCallback onReset) => CardMenuAction(
+      key: const Key('menu-term-reset'),
+      label: '复位窗口',
+      onPick: (_, _) async => onReset(),
+    );
+
 /// The card's tap as a row ([verb]: 「打开」, 「启动」).
 CardMenuAction openAction(String verb, VoidCallback onTap, {bool enabled = true}) => CardMenuAction(
       key: const Key('menu-open'),

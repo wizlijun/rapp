@@ -23,7 +23,7 @@ import '../terminal_apps.dart' show guiAppName;
 import 'card_detail.dart';
 import 'card_lines.dart';
 import 'card_menu.dart'
-    show CardControl, CardGestures, CardMenu, CardMoreGlyph, detailAction, labelEditAction, moreKeyOf, openAction;
+    show CardControl, CardGestures, CardMenu, CardMoreGlyph, detailAction, labelEditAction, moreKeyOf, openAction, termResetAction;
 import 'term_tree.dart';
 import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
@@ -712,12 +712,14 @@ class SessionBlock extends StatelessWidget {
     final detail = _detail(lines, rate: rate);
     // One menu (card-menu spec §4). The Host's: 设置… first, 下岗… last, no projects part (it follows its device's
     // column). Every other card's: 改标题和备注… first where the device keeps labels, else 详情….
+    // A text terminal open here: 复位窗口 (SF-261211-03).
+    final reset = standby == null && state.canResetTerm(entry.key) ? () => state.resetTermWindow(entry.key) : null;
     final menu = h != null
-        ? hostCardMenu(state, h.deviceId, detail: detail, labels: labels)
+        ? hostCardMenu(state, h.deviceId, detail: detail, labels: labels, onReset: reset)
         : CardMenu(
             detail: detail,
             primary: labels != null ? labelEditAction(labels) : detailAction(detail),
-            actions: [if (verb != null && canAct) openAction(verb, onTap)],
+            actions: [if (verb != null && canAct) openAction(verb, onTap), if (reset != null) termResetAction(reset)],
             labels: labels,
             projects: tagged ? ProjectTarget.session(state, entry.key, MainState.appRefOf(entry)) : null,
           );
