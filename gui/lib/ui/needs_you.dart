@@ -303,8 +303,9 @@ class _NeedsList extends StatelessWidget {
       case NeedKind.device:
         return RappButton.secondary(
             key: Key('need-show-${n.target}'), label: '查看', onPressed: act('show', () => state.showDevice(n.target)));
-      // Only a reminder: what to do about it, and on which device, is the person's call (needs-ignore spec §12).
-      case NeedKind.resource || NeedKind.aiUsage:
+      // Only a reminder: what to do about it, and on which device, is the person's call (needs-ignore spec §12). A tier
+      // reminder (model tier spec §6) holds nothing back either: the row goes to its terminal.
+      case NeedKind.resource || NeedKind.aiUsage || NeedKind.modelTier:
         return null;
     }
   }

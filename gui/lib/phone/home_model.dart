@@ -507,6 +507,26 @@ HomeModel buildHome({
           ),
           5,
         );
+      case NeedKind.modelTier:
+        // 项目最低档提醒 (model tier spec §6): 「知道了」 ignores it; a tap on the card goes to the terminal.
+        final dev = n.device ?? '';
+        add(
+          HomeItem(
+            kind: HomeKind.resource,
+            id: n.sit,
+            lamp: Lamp.idle,
+            what: '模型',
+            program: n.title ?? '',
+            device: deviceName(dev),
+            line: n.text,
+            since: n.at,
+            sessionKey: sessionKeyOf(dev, n.target),
+            need: n,
+            button: HomeButton.gotIt,
+            seq: n.seq,
+          ),
+          5,
+        );
       case NeedKind.component:
         // Only this machine's service reports it; the phone has none.
         break;

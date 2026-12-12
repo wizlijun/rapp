@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/model_tier.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/ui/tokens.dart';
@@ -105,6 +106,26 @@ void main() {
   }
 
   Finder inRow(String target, Finder f) => find.descendant(of: find.byKey(Key('need-row-$target')), matching: f);
+
+  testWidgets('a tier reminder (model tier spec §6) only says so: no button; ✕ puts it aside', (tester) async {
+    final saved = ModelTable.current;
+    ModelTable.current = ModelTable.parse(File('assets/model_tiers.json').readAsStringSync());
+    addTearDown(() => ModelTable.current = saved);
+    await setUpState(tester);
+    final p = s.createProject('发版')!;
+    p.members.add(Member(const AppRef('m1', 'term:pty:1', 'build')));
+    s.setProjectMinTier(p.id, Tier.strong);
+    hub.termLists['m1'] = TermList('m1', terms: [
+      const TermRow('term:pty:1', 'build', 'claude', null, 1, 0, 0, false, false,
+          ai: AiRun(prog: 'claude', model: 'claude-sonnet-5-5', effort: 'high')),
+    ]);
+    await openNeeds(tester);
+    expect(inRow('term:pty:1', find.text('“build” 在用 So·H（中档），项目「发版」要求至少强档')), findsOneWidget);
+    expect(inRow('term:pty:1', find.byType(RappButton)), findsNothing);
+    await tester.tap(find.byKey(const Key('need-ignore-term:pty:1')));
+    await tester.pump();
+    expect(s.needs.where((n) => n.kind == NeedKind.modelTier), isEmpty);
+  });
 
   testWidgets('a load row only says so: no button, whatever the item and however free another device is', (tester) async {
     await setUpState(tester);
