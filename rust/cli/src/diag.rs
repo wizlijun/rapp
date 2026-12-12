@@ -84,6 +84,7 @@ pub fn failure(error: &str, who: &str) -> (&'static str, String) {
         "offline" => ("offline", format!("{who}不在线")),
         "unknown name" => ("no_device", "没有这样的设备".into()),
         "not supported" | "not trusted" => ("refused", format!("{who}不让这台用资源诊断（要先用钥匙登录过）")),
+        "name taken" => ("failed", format!("{who}上已经有一个同名的终端，过一会儿再试")),
         e => ("failed", plain(e)),
     }
 }
@@ -96,6 +97,14 @@ fn at(ms: &Value) -> String {
     }
 }
 
+/// The terminal of a run, as the service named it (`资源诊断 <run>`).
+fn term_name(v: &Value) -> String {
+    match v["name"].as_str().map(plain).filter(|n| !n.is_empty()) {
+        Some(n) => n,
+        None => "资源诊断".into(),
+    }
+}
+
 /// `show` for people: why, then each plan.
 pub fn show_text(v: &Value) -> String {
     let s = |x: &Value| plain(x.as_str().unwrap_or(""));
@@ -103,7 +112,7 @@ pub fn show_text(v: &Value) -> String {
         Some("none") => return "还没诊断过；运行 rapp diag 开始".into(),
         Some("waiting") => {
             let tool = v["tool"].as_str().map(plain).unwrap_or_else(|| "AI 工具".into());
-            return format!("{tool} 还在终端「资源诊断」里分析，方案还没写好（诊断 {}）", s(&v["run"]));
+            return format!("{tool} 还在终端「{}」里分析，方案还没写好（诊断 {}）", term_name(v), s(&v["run"]));
         }
         Some("bad") => return format!("AI 写的方案 rApp 读不懂：{}", s(&v["why"])),
         _ => {}
@@ -215,7 +224,8 @@ pub async fn run(what: What, device: Option<String>, json: bool) {
             check(&r);
             let at = device.as_deref().map(|d| format!(" {d}")).unwrap_or_default();
             let line = format!(
-                "已在{who}上开了终端「资源诊断」，{} 正在分析。\n方案写好后运行 rapp diag show{at} 看。",
+                "已在{who}上开了终端「{}」，{} 正在分析。\n方案写好后运行 rapp diag show{at} 看。",
+                term_name(&r),
                 plain(r["tool"].as_str().unwrap_or("AI 工具"))
             );
             out.ok(r, &line)
@@ -334,6 +344,8 @@ mod tests {
         assert_eq!(failure("not_supported", "mini").0, "unsupported");
         assert!(failure("no_tool", "本机").1.contains("Claude Code、Codex、OpenCode、Antigravity"));
         assert_eq!(failure("offline", "mini").0, "offline");
+        assert_eq!(failure("name taken", "mini"), ("failed", "mini上已经有一个同名的终端，过一会儿再试".into()));
+        assert_eq!(failure("not supported", "mini").0, "refused");
         assert_eq!(failure("方案刚改过，再看一眼", "mini"), ("failed", "方案刚改过，再看一眼".into()));
     }
 
@@ -353,6 +365,8 @@ mod tests {
         assert!(t.ends_with("诊断 20261213-101500"));
         assert_eq!(show_text(&json!({"state": "none"})), "还没诊断过；运行 rapp diag 开始");
         assert!(show_text(&json!({"state": "waiting", "tool": "claude", "run": "r"})).starts_with("claude 还在终端「资源诊断」里分析"));
+        let named = json!({"state": "waiting", "tool": "claude", "run": "20261213-101500", "name": "资源诊断 20261213-101500"});
+        assert!(show_text(&named).starts_with("claude 还在终端「资源诊断 20261213-101500」里分析"));
         assert_eq!(show_text(&json!({"state": "bad", "why": "坏了"})), "AI 写的方案 rApp 读不懂：坏了");
     }
 

@@ -285,11 +285,97 @@ fn without_a_host_there_is_nothing_to_pause() {
     let out = apply_at(&r.root, None, None, &ask, json!({"via": "app"}), T);
     assert_eq!(out["error"], plans::NO_HOST);
     assert_eq!(out["record"]["by"], json!({"via": "app"}));
-    for (run, plan, want) in [("../x", 1, "没有这次诊断：../x"), ("20261213-000000", 1, "没有这次诊断：20261213-000000"), (RUN, 9, "没有第 9 个方案")] {
+    for (run, plan, want) in [("../x", 1, plans::BAD_RUN), ("20261213-000000", 1, "没有这次诊断：20261213-000000"), (RUN, 9, "没有第 9 个方案")] {
         let ask = Ask { run: run.into(), plan, sig: String::new() };
         assert_eq!(apply_at(&r.root, Some(&r.host), None, &ask, json!({"via": "cli"}), T)["error"], want);
     }
     assert_eq!(log_at(&r.root).len(), 4, "failures are recorded too");
+}
+
+#[test]
+fn a_run_number_that_is_not_one_is_cut_in_the_record() {
+    let r = rig(&[]);
+    let long = "x".repeat(5000);
+    let ask = Ask { run: long.clone(), plan: 1, sig: String::new() };
+    let out = apply_at(&r.root, Some(&r.host), None, &ask, json!({"via": "cli"}), T);
+    assert_eq!(out["error"], plans::BAD_RUN);
+    assert_eq!(out["record"]["run"].as_str().unwrap().chars().count(), plans::RUN_CLIP);
+    let log = log_at(&r.root);
+    assert_eq!((log[0]["run"].as_str().map(str::len), log[0]["error"].as_str()), (Some(plans::RUN_CLIP), Some(plans::BAD_RUN)));
+    assert!(!std::fs::read_to_string(plans::log_path(&r.root)).unwrap().contains(&long));
+    assert_eq!(show_at(&r.root, Some(&r.host), Some(&long)).unwrap_err(), plans::BAD_RUN);
+}
+
+/// Once `cron.json` is written the jobs are paused: a note that could not be kept is a warning, not 「没执行」.
+#[test]
+fn a_pause_whose_note_is_not_kept_is_done_with_a_warning() {
+    let r = rig(&[job("backup", "备份")]);
+    r.plans(RUN, json!({"plans": [pause_plan("停备份", json!(["backup"]))]}));
+    let sig = r.sig(1);
+    // `log/` is a file: `log/cron-edits.jsonl` cannot be written.
+    let _ = std::fs::remove_dir_all(r.host.join("log"));
+    std::fs::write(r.host.join("log"), "").unwrap();
+    let out = r.apply(1, &sig);
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["record"]["paused"], json!(["backup"]));
+    let w = out["record"]["warning"].as_str().unwrap();
+    assert!(w.starts_with("已经暂停了，但 Host 的改动记录没写进去"), "{w}");
+    assert!(out["warning"].as_str().unwrap().contains(w));
+    assert!(!r.file().find("backup").unwrap().enabled);
+    let log = log_at(&r.root);
+    assert_eq!((log[0]["ok"].as_bool(), log[0]["warning"].as_str()), (Some(true), Some(w)));
+    assert!(log[0].get("error").is_none());
+    assert_eq!(r.show(Some(RUN))["plans"][0]["done"], T, "counted as done");
+}
+
+#[cfg(unix)]
+fn fifo(path: &Path) {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo {}", path.display());
+}
+
+/// A named pipe, a link or a folder where a file is read is not read: nothing waits on it (`apply` holds its lock).
+#[cfg(unix)]
+#[test]
+fn only_plain_files_are_read() {
+    let r = rig(&[job("backup", "备份")]);
+    let dir = r.root.join(DIR).join(RUN);
+    let elsewhere = r.root.join("elsewhere.json");
+    std::fs::write(&elsewhere, json!({"plans": [pause_plan("停备份", json!(["backup"]))]}).to_string()).unwrap();
+    // plans.json: a pipe, a link, a folder.
+    for make in [
+        &(|p: &Path| fifo(p)) as &dyn Fn(&Path),
+        &|p: &Path| std::os::unix::fs::symlink(&elsewhere, p).unwrap(),
+        &|p: &Path| std::fs::create_dir(p).unwrap(),
+    ] {
+        let p = dir.join(PLANS_FILE);
+        make(&p);
+        let v = r.show(Some(RUN));
+        assert_eq!(v["state"], "bad", "{v}");
+        assert_eq!(v["why"], "plans.json 不是普通文件");
+        let out = r.apply(1, "x");
+        assert_eq!(out["error"], "plans.json 不是普通文件");
+        if p.is_dir() && !p.is_symlink() {
+            std::fs::remove_dir(&p).unwrap();
+        } else {
+            std::fs::remove_file(&p).unwrap();
+        }
+    }
+    assert!(r.file().find("backup").unwrap().enabled);
+    // run.json: a pipe is not read; the rest is shown.
+    fifo(&dir.join(RUN_FILE));
+    let v = r.show(Some(RUN));
+    assert_eq!((v["state"].as_str(), v["tool"].clone()), (Some("waiting"), Value::Null));
+    assert_eq!(plans::read_plain(&dir.join(RUN_FILE), 10), Err("run.json 不是普通文件".into()));
+    assert_eq!(plans::read_plain(&dir.join("none.json"), 10), Ok(None));
+    std::fs::write(dir.join("big.json"), "x".repeat(11)).unwrap();
+    assert!(plans::read_plain(&dir.join("big.json"), 10).unwrap_err().contains("太大了"));
+    // PROMPT.md: a pipe is the default prompt; a new run still starts.
+    std::fs::create_dir_all(r.root.join(DIR)).unwrap();
+    fifo(&r.root.join(DIR).join(PROMPT_FILE));
+    assert_eq!(prompt_get(&r.root)["default"], true);
+    let (_, d) = prepare(&r.root, chrono::Local::now(), "claude", |_| String::new()).unwrap();
+    assert!(std::fs::read_to_string(d.join(TASK_FILE)).unwrap().starts_with("# 找出这台电脑为什么忙"));
 }
 
 #[test]
@@ -363,7 +449,7 @@ fn task_has_the_prompt_and_raps_part() {
     assert!(task.contains(&dir.join(PLANS_FILE).display().to_string()), "{task}");
     assert!(task.contains("\"cpu\": 97") && !task.contains("\"ok\""));
     assert!(task.contains("- `backup`「每小时备份」：每 1 小时，送话：看看，开着"));
-    assert!(task.contains("pause_host_cron") && task.contains("不要运行 `rapp host cron`"));
+    assert!(task.contains("pause_host_cron") && task.contains("不要运行 `rapp host cron`") && task.contains("不要运行 `rapp diag apply`"));
     let meta: Value = serde_json::from_slice(&std::fs::read(dir.join(RUN_FILE)).unwrap()).unwrap();
     assert_eq!(meta, json!({"at": now.timestamp_millis(), "tool": "claude", "term": null}));
     // The user's prompt is kept, and a second run the same second has a name of its own.
@@ -389,6 +475,11 @@ fn the_tool_asked_then_the_hosts_then_the_first_found() {
     assert_eq!(choose_tool(None, &start(&[""]), found).unwrap(), "opencode", "the table's order");
     assert_eq!(choose_tool(None, &[], found).unwrap(), "opencode");
     assert_eq!(choose_tool(None, &[], |_| false).unwrap_err(), NO_TOOL);
+    // A wrapper is not the tool: the one on PATH is.
+    for w in ["env", "/usr/bin/env", "sh", "bash", "zsh", "fish", "npx", "bunx", "pnpx", "node", "python", "python3", "uv", "uvx", "sudo", "ENV"] {
+        assert_eq!(choose_tool(None, &start(&[w, "claude"]), found).unwrap(), "opencode", "{w}");
+        assert_eq!(choose_tool(None, &start(&[w, "claude"]), |_| false).unwrap_err(), NO_TOOL, "{w}");
+    }
 }
 
 #[test]
@@ -406,26 +497,43 @@ fn each_tool_takes_its_first_line_its_own_way() {
 
 #[tokio::test]
 async fn start_opens_the_terminal_as_a_person_would() {
-    let mut d = dev(|_| Some(json!({"ok": true, "term": CHILD, "name": TERM_NAME}))).await;
+    let mut d = dev(|_| Some(json!({"ok": true, "term": CHILD}))).await;
     let out = start(&d.svc.state, Some("claude"), true).await;
     assert_eq!(out["ok"], true, "{out}");
     let dir = PathBuf::from(out["dir"].as_str().unwrap());
     let run = out["run"].as_str().unwrap();
     assert!(valid_run(run));
+    let name = format!("资源诊断 {run}");
+    assert_eq!(out["name"].as_str(), Some(name.as_str()));
     assert_eq!(dir, d.dir.path().join(DIR).join(run));
     assert_eq!((out["term"].as_str(), out["tool"].as_str()), (Some(CHILD), Some("claude")));
     let task = dir.join(TASK_FILE);
     let asked = d.next().await;
     assert_eq!(
         asked,
-        json!({"op": "open_cmd", "here": ID, "caller": null, "name": "资源诊断", "cwd": dir, "argv": ["claude", format!("读 {}，照它做", task.display())]})
+        json!({"op": "open_cmd", "here": ID, "caller": null, "name": name, "cwd": dir, "argv": ["claude", format!("读 {}，照它做", task.display())]})
     );
     let text = std::fs::read_to_string(&task).unwrap();
     assert!(text.contains(DEFAULT_PROMPT.trim_end()) && text.contains(&dir.join(PLANS_FILE).display().to_string()));
     let meta: Value = serde_json::from_slice(&std::fs::read(dir.join(RUN_FILE)).unwrap()).unwrap();
     assert_eq!((meta["tool"].as_str(), meta["term"].as_str()), (Some("claude"), Some(CHILD)));
     let shown = show_at(d.dir.path(), None, None).unwrap();
-    assert_eq!((shown["state"].as_str(), shown["run"].as_str()), (Some("waiting"), Some(run)));
+    assert_eq!((shown["state"].as_str(), shown["run"].as_str(), shown["name"].as_str()), (Some("waiting"), Some(run), Some(name.as_str())));
+}
+
+/// A second run while the first one's terminal is still open: a name of its own, which the terminal keeps as it is.
+#[tokio::test]
+async fn each_run_has_a_terminal_name_of_its_own() {
+    let mut d = dev(|_| Some(json!({"ok": true, "term": CHILD}))).await;
+    let (a, b) = (start(&d.svc.state, Some("claude"), true).await, start(&d.svc.state, Some("claude"), true).await);
+    let (na, nb) = (d.next().await["name"].clone(), d.next().await["name"].clone());
+    assert_ne!(na, nb);
+    for (out, name) in [(a, na), (b, nb)] {
+        let name = name.as_str().unwrap().to_string();
+        assert_eq!(name, term_name(out["run"].as_str().unwrap()));
+        assert_eq!(rapp_term::id::session_name(&name).as_deref(), Some(name.as_str()), "not changed by the terminal");
+        assert!(rapp_term::id::clean_name(&name).is_some());
+    }
 }
 
 #[tokio::test]

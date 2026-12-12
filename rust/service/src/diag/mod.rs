@@ -31,8 +31,10 @@ pub const NOT_SUPPORTED: &str = "not_supported";
 pub const NO_TOOL: &str = "no_tool";
 /// The service has no data root (the testkit, prelogin).
 pub const NO_DATA: &str = "这台设备没有数据目录";
-/// The terminal's name.
+/// The start of the terminal's name: `资源诊断 <run>` (one still open from before must not take the name: `name taken`).
 pub const TERM_NAME: &str = "资源诊断";
+/// The first words of a Host's start command that only start another program: the AI tool is not one of them.
+pub const WRAPPERS: &[&str] = &["env", "sh", "bash", "zsh", "fish", "npx", "bunx", "pnpx", "node", "python", "python3", "uv", "uvx", "sudo"];
 /// Under the data root.
 pub const DIR: &str = "diag";
 pub const PROMPT_FILE: &str = "PROMPT.md";
@@ -70,9 +72,19 @@ fn prompt_path(root: &Path) -> PathBuf {
     root.join(DIR).join(PROMPT_FILE)
 }
 
-/// The prompt now: the file's, the default while there is none or it is empty.
+/// The terminal of run `run`: `run` has no ':' or '.', so `session_name` keeps it as it is.
+pub fn term_name(run: &str) -> String {
+    format!("{TERM_NAME} {run}")
+}
+
+/// The prompt now: the file's, the default while there is none, it is empty or it is not a plain file.
 fn prompt_text(root: &Path) -> String {
-    std::fs::read_to_string(prompt_path(root)).ok().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| DEFAULT_PROMPT.into())
+    plans::read_plain(&prompt_path(root), PROMPT_MAX as u64)
+        .ok()
+        .flatten()
+        .and_then(|b| String::from_utf8(b).ok())
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_PROMPT.into())
 }
 
 /// `prompt_get`: `{text, path, default}`, `default` whether the text is the default one.
@@ -100,8 +112,8 @@ fn write_prompt(root: &Path, text: &str) -> Result<(), String> {
 
 // ---- the AI tool ----
 
-/// The AI tool to run (spec §3): the one asked for, else the first word of the Host's start command, else the first of the
-/// table that `found` finds. Its program's name only: none of the Host's options (an analysis asks the person as usual).
+/// The AI tool to run (spec §3): the one asked for, else the first word of the Host's start command (not a [`WRAPPERS`]
+/// one), else the first of the table that `found` finds. Its program's name only: none of the Host's options (an analysis asks the person as usual).
 pub fn choose_tool(asked: Option<&str>, host_start: &[String], found: impl Fn(&str) -> bool) -> Result<String, String> {
     if let Some(a) = asked.map(str::trim).filter(|a| !a.is_empty()) {
         return match tools::valid_program(a) {
@@ -109,7 +121,8 @@ pub fn choose_tool(asked: Option<&str>, host_start: &[String], found: impl Fn(&s
             false => Err(format!("工具名不对：{a:?}；{}", tools::PROGRAM_RULE)),
         };
     }
-    if let Some(p) = host_start.first().map(|p| rapp_term::pty::fg::prog_name(p)).filter(|p| tools::valid_program(p)) {
+    let wrapper = |p: &str| WRAPPERS.iter().any(|w| p.eq_ignore_ascii_case(w));
+    if let Some(p) = host_start.first().map(|p| rapp_term::pty::fg::prog_name(p)).filter(|p| tools::valid_program(p) && !wrapper(p)) {
         return Ok(p);
     }
     TOOLS.iter().map(|t| t.program).find(|p| found(p)).map(String::from).ok_or_else(|| NO_TOOL.into())
@@ -205,7 +218,7 @@ pub fn section(dir: &Path, load: &Value, jobs: &Jobs) -> String {
 ### 规矩
 
 - 只分析，只写上面那一个文件。
-- 不要自己改系统，不要停进程，不要删文件，不要运行 `rapp host cron`。
+- 不要自己改系统，不要停进程，不要删文件，不要运行 `rapp host cron`，不要运行 `rapp diag apply`。
 - 写完说一句「方案写好了」。
 ",
         plans = plans.display()
@@ -251,7 +264,7 @@ fn write_meta(dir: &Path, v: &Value) -> Result<(), String> {
 
 // ---- start ----
 
-/// `start` (spec §2): `{ok, run, term, tool, dir}`. `macos`: whether this is a Mac (only there, first version).
+/// `start` (spec §2): `{ok, run, term, name, tool, dir}`, `name` the terminal's. `macos`: whether this is a Mac (only there, first version).
 pub async fn start(state: &Arc<State>, asked: Option<&str>, macos: bool) -> Value {
     if !macos {
         return err(NOT_SUPPORTED);
@@ -278,7 +291,8 @@ pub async fn start(state: &Arc<State>, asked: Option<&str>, macos: bool) -> Valu
     };
     let argv = argv_for(&tool, &first_line(&dir.join(TASK_FILE)));
     // As a person's: no caller (spec §3).
-    let cmd = json!({"cmd": "term_open_cmd", "name": TERM_NAME, "cwd": dir, "argv": argv});
+    let name = term_name(&run);
+    let cmd = json!({"cmd": "term_open_cmd", "name": name, "cwd": dir, "argv": argv});
     let opened = crate::term_cmd::handle(state, &cmd, std::future::pending()).await;
     if opened["ok"] != true {
         // No run that waits for plans nobody writes.
@@ -288,13 +302,13 @@ pub async fn start(state: &Arc<State>, asked: Option<&str>, macos: bool) -> Valu
         return v;
     }
     let term = opened["term"].clone();
-    if let Ok(b) = std::fs::read(dir.join(RUN_FILE)) {
+    if let Ok(Some(b)) = plans::read_plain(&dir.join(RUN_FILE), plans::META_BYTES) {
         if let Ok(mut meta) = serde_json::from_slice::<Value>(&b) {
             meta["term"] = term.clone();
             let _ = write_meta(&dir, &meta);
         }
     }
-    json!({"ok": true, "run": run, "term": term, "tool": tool, "dir": dir})
+    json!({"ok": true, "run": run, "term": term, "name": name, "tool": tool, "dir": dir})
 }
 
 // ---- requests ----

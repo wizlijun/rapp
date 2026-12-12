@@ -11,6 +11,10 @@ use std::sync::Mutex;
 
 /// The largest `plans.json` read.
 pub const PLANS_BYTES: u64 = 256 * 1024;
+/// The largest `run.json` read.
+pub const META_BYTES: u64 = 64 * 1024;
+/// The most characters of a run number that is not one kept in a record.
+pub const RUN_CLIP: usize = 40;
 /// The plans taken, at most.
 pub const PLANS_MAX: usize = 8;
 /// The jobs one plan may pause.
@@ -27,6 +31,7 @@ pub const NO_HOST: &str = "这台电脑没有 Host，没有定时任务可停";
 pub const ADVICE_ONLY: &str = "这是建议，rApp 不会替你做";
 pub const NOT_OURS: &str = "rApp 不会做这一类";
 pub const ALL_STOPPED: &str = "这几条都已经停着了";
+pub const BAD_RUN: &str = "诊断编号不对";
 
 /// One plan as `show` gives it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -162,6 +167,35 @@ fn pause_plan(plan: &mut Plan, run: &str, given: &Value, jobs: &Jobs) {
     }
 }
 
+/// The bytes of `path` when it is a plain file (not a link, a pipe or a folder) of at most `max` bytes; None when there
+/// is nothing there. A named pipe put there must not hold up a reader (`apply` holds its lock while it reads).
+pub fn read_plain(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{name} 读不了：{e}")),
+        Ok(m) if !m.file_type().is_file() => return Err(format!("{name} 不是普通文件")),
+        Ok(m) if m.len() > max => return Err(format!("{name} 太大了（超过 {} KB）", max / 1024)),
+        Ok(_) => {}
+    }
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    // Swapped for a pipe or a link since: not followed, not waited on.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let f = open.open(path).map_err(|e| format!("{name} 读不了：{e}"))?;
+    if !f.metadata().map_err(|e| format!("{name} 读不了：{e}"))?.is_file() {
+        return Err(format!("{name} 不是普通文件"));
+    }
+    let mut bytes = Vec::new();
+    f.take(max + 1).read_to_end(&mut bytes).map_err(|e| format!("{name} 读不了：{e}"))?;
+    if bytes.len() as u64 > max {
+        return Err(format!("{name} 太大了（超过 {} KB）", max / 1024));
+    }
+    Ok(Some(bytes))
+}
+
 // ---- runs ----
 
 /// Whether `s` names a run: `YYYYMMDD-HHMMSS`, maybe `-2`…
@@ -187,7 +221,8 @@ pub fn runs(diag: &Path) -> Vec<String> {
 pub fn show_at(root: &Path, host: Option<&Path>, run: Option<&str>) -> Result<Value, String> {
     let diag = root.join(super::DIR);
     let run = match run.filter(|r| !r.is_empty()) {
-        Some(r) if !valid_run(r) || !diag.join(r).is_dir() => return Err(format!("没有这次诊断：{r}")),
+        Some(r) if !valid_run(r) => return Err(BAD_RUN.into()),
+        Some(r) if !diag.join(r).is_dir() => return Err(format!("没有这次诊断：{r}")),
         Some(r) => r.to_string(),
         None => match runs(&diag).pop() {
             Some(r) => r,
@@ -195,8 +230,10 @@ pub fn show_at(root: &Path, host: Option<&Path>, run: Option<&str>) -> Result<Va
         },
     };
     let dir = diag.join(&run);
-    let meta: Value = std::fs::read(dir.join(super::RUN_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let mut v = json!({"ok": true, "run": run, "at": meta["at"], "tool": meta["tool"], "term": meta["term"], "dir": dir, "plans": []});
+    let meta: Value =
+        read_plain(&dir.join(super::RUN_FILE), META_BYTES).ok().flatten().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let name = super::term_name(&run);
+    let mut v = json!({"ok": true, "run": run, "at": meta["at"], "tool": meta["tool"], "term": meta["term"], "name": name, "dir": dir, "plans": []});
     match read_plans(&dir, &run, &jobs_of(host)) {
         Ok(None) => v["state"] = json!("waiting"),
         Err(why) => (v["state"], v["why"]) = (json!("bad"), json!(why)),
@@ -220,15 +257,10 @@ pub fn show_at(root: &Path, host: Option<&Path>, run: Option<&str>) -> Result<Va
 
 /// The plans of the run in `dir`; none yet without a `plans.json`.
 fn read_plans(dir: &Path, run: &str, jobs: &Jobs) -> Result<Option<(String, Vec<Plan>)>, String> {
-    let path = dir.join(super::PLANS_FILE);
-    match std::fs::metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("plans.json 读不了：{e}")),
-        Ok(m) if m.len() > PLANS_BYTES => return Err("plans.json 太大了（超过 256 KB）".into()),
-        Ok(_) => {}
+    match read_plain(&dir.join(super::PLANS_FILE), PLANS_BYTES)? {
+        None => Ok(None),
+        Some(bytes) => parse(run, &bytes, jobs).map(Some),
     }
-    let bytes = std::fs::read(&path).map_err(|e| format!("plans.json 读不了：{e}"))?;
-    parse(run, &bytes, jobs).map(Some)
 }
 
 // ---- the record ----
@@ -290,15 +322,20 @@ pub struct Ask {
 }
 
 /// Carries out plan `ask.plan` of run `ask.run` (§7) for `by` at `now_ms`, and records it, done or not: `{ok, record}`, or
-/// `{ok: false, error, record}`. `host`: the Host's directory; `approved`: the service's approvals of command jobs.
+/// `{ok: false, error, record}`. A run number that is not one is kept cut to [`RUN_CLIP`] characters. `host`: the Host's directory; `approved`: the service's approvals of command jobs.
 pub fn apply_at(root: &Path, host: Option<&Path>, approved: Option<&Path>, ask: &Ask, by: Value, now_ms: i64) -> Value {
     let _one = APPLYING.lock().unwrap_or_else(|e| e.into_inner());
     let mut rec = json!({
-        "ts": now_ms, "run": ask.run, "plan": ask.plan, "title": "", "kind": "", "jobs": [], "paused": [], "skipped": [], "ok": false, "by": by,
+        "ts": now_ms, "run": ask.run.chars().take(RUN_CLIP).collect::<String>(), "plan": ask.plan, "title": "", "kind": "", "jobs": [], "paused": [], "skipped": [], "ok": false, "by": by,
     });
     let done = carry_out(root, host, approved, ask, &mut rec, now_ms);
     match done {
-        Ok((paused, skipped)) => (rec["ok"], rec["paused"], rec["skipped"]) = (json!(true), json!(paused), json!(skipped)),
+        Ok(Paused { paused, skipped, warning }) => {
+            (rec["ok"], rec["paused"], rec["skipped"]) = (json!(true), json!(paused), json!(skipped));
+            if let Some(w) = warning {
+                rec["warning"] = json!(w);
+            }
+        }
         Err(e) => rec["error"] = json!(e),
     }
     let kept = append(root, &rec);
@@ -306,16 +343,18 @@ pub fn apply_at(root: &Path, host: Option<&Path>, approved: Option<&Path>, ask: 
         true => json!({"ok": true, "record": rec}),
         false => json!({"ok": false, "error": rec["error"], "record": rec}),
     };
-    if let Err(e) = kept {
-        out["warning"] = json!(format!("执行记录没写进去：{e}"));
+    let warnings: Vec<String> =
+        rec["warning"].as_str().map(String::from).into_iter().chain(kept.err().map(|e| format!("执行记录没写进去：{e}"))).collect();
+    if !warnings.is_empty() {
+        out["warning"] = json!(warnings.join("；"));
     }
     out
 }
 
 /// The checks, then the pause: what was paused and what was off already.
-fn carry_out(root: &Path, host: Option<&Path>, approved: Option<&Path>, ask: &Ask, rec: &mut Value, now_ms: i64) -> Result<(Vec<String>, Vec<String>), String> {
+fn carry_out(root: &Path, host: Option<&Path>, approved: Option<&Path>, ask: &Ask, rec: &mut Value, now_ms: i64) -> Result<Paused, String> {
     if !valid_run(&ask.run) {
-        return Err(format!("没有这次诊断：{}", ask.run));
+        return Err(BAD_RUN.into());
     }
     let dir = root.join(super::DIR).join(&ask.run);
     if !dir.is_dir() {
@@ -341,9 +380,18 @@ fn carry_out(root: &Path, host: Option<&Path>, approved: Option<&Path>, ask: &As
     pause(host, approved, &plan.jobs, now_ms)
 }
 
+/// What a pause did: the jobs switched off, those off already, and what went wrong once `cron.json` was written (the note
+/// in `log/cron-edits.jsonl`): the pause stands, so it is done all the same.
+#[derive(Debug, Default, PartialEq)]
+pub struct Paused {
+    pub paused: Vec<String>,
+    pub skipped: Vec<String>,
+    pub warning: Option<String>,
+}
+
 /// Every one of `ids` checked first, then those on switched off in one write of `cron.json`, as the owner's (cron spec §6:
 /// the Host may not switch them on again), each noted in `log/cron-edits.jsonl`. Those off already are left as they are.
-pub fn pause(host: &Path, approved: Option<&Path>, ids: &[String], now_ms: i64) -> Result<(Vec<String>, Vec<String>), String> {
+pub fn pause(host: &Path, approved: Option<&Path>, ids: &[String], now_ms: i64) -> Result<Paused, String> {
     let (mut paused, mut skipped) = (Vec::new(), Vec::new());
     let changed = cron::change(host, None, |f| {
         if let Some(gone) = ids.iter().find(|i| f.find(i).is_none()) {
@@ -366,9 +414,12 @@ pub fn pause(host: &Path, approved: Option<&Path>, ids: &[String], now_ms: i64) 
         cron::Changed::Done { out, .. } => out,
         cron::Changed::Stale { .. } => return Err("cron.json 刚被改过，再试一次".into()),
     };
+    let mut warning = None;
     for id in &paused {
         let when = file.find(id).map(|j| j.when()).unwrap_or_default();
-        cron::record_edit(host, Who::Owner, "disable", id, &when, now_ms)?;
+        if let Err(e) = cron::record_edit(host, Who::Owner, "disable", id, &when, now_ms) {
+            warning.get_or_insert(format!("已经暂停了，但 Host 的改动记录没写进去：{e}"));
+        }
     }
-    Ok((paused, skipped))
+    Ok(Paused { paused, skipped, warning })
 }
