@@ -48,10 +48,59 @@ final class ClipboardGateTests: XCTestCase {
         XCTAssertEqual(g.paste("pw", concealed: true), .secret)
         XCTAssertEqual(g.paste(String(repeating: "x", count: (1 << 20) + 1)), .tooLong)
         XCTAssertEqual(g.clip("A"), .write)
-        XCTAssertEqual(g.paste("A"), .key)
+        g.mark(1)
+        XCTAssertEqual(g.paste("A", mark: 1), .key)
         g.setActive(false)
+        t += 2
+        XCTAssertEqual(g.clip("program"), .none)
         g.setActive(true)
-        XCTAssertEqual(g.paste("A"), .push)
+        XCTAssertTrue(g.readsLocal(1))
+        XCTAssertEqual(g.paste("A", mark: 1), .push)
+    }
+
+    /// The remote copies, and this board's change count is `mark` once that was dealt with.
+    private func copied(_ g: ClipboardGate, _ text: String?, _ mark: Int) {
+        _ = g.clip(text)
+        g.mark(mark)
+    }
+
+    private func leaveAndReturn(_ g: ClipboardGate) {
+        g.setActive(false)
+        t += 2
+        front(g)
+    }
+
+    func testImageOrPasswordCopiedThereAwayAndBackStaysTheRemotes() {
+        let g = makeGate()
+        front(g)
+        copied(g, nil, 1)
+        leaveAndReturn(g)
+        XCTAssertFalse(g.readsLocal(1))
+        XCTAssertEqual(g.paste("old", mark: 1), .key)
+        XCTAssertEqual(g.paste(nil, concealed: true, mark: 1), .key)
+        XCTAssertTrue(g.readsLocal(2))
+        XCTAssertEqual(g.paste("newer", mark: 2), .push)
+    }
+
+    func testACopyKeyCountsOnlyWhileThisBoardHasNotChanged() {
+        let g = makeGate()
+        front(g)
+        g.key(8, cmd, mark: 1)
+        t += 0.1
+        XCTAssertFalse(g.readsLocal(1))
+        XCTAssertTrue(g.readsLocal(2))
+    }
+
+    func testARightClickGivesThisDevicesTextOncePerCopyMadeHere() {
+        let g = makeGate()
+        front(g)
+        XCTAssertTrue(g.wantsSync(1))
+        g.synced(1)
+        XCTAssertFalse(g.wantsSync(1))
+        XCTAssertTrue(g.wantsSync(2))
+        copied(g, nil, 2)
+        XCTAssertFalse(g.wantsSync(2))
+        XCTAssertTrue(g.wantsSync(3))
     }
 
     func testRemoteOwnCopyIsPastedByTheRemote() {
@@ -62,9 +111,9 @@ final class ClipboardGateTests: XCTestCase {
         t += 2
         XCTAssertTrue(g.readsLocal())
         XCTAssertEqual(g.clip(nil), .none)
-        XCTAssertFalse(g.readsLocal())
-        g.localWrote()
-        XCTAssertTrue(g.readsLocal())
+        g.mark(1)
+        XCTAssertFalse(g.readsLocal(1))
+        XCTAssertTrue(g.readsLocal(2))
         XCTAssertEqual(g.clip("cut", truncated: true), .tooLong)
     }
 
@@ -175,5 +224,86 @@ final class ClipboardGateTests: XCTestCase {
         let before = c.link.sent.count
         c.press(9)
         XCTAssertEqual(c.link.sent.count, before)
+    }
+
+    private let cmdV = Message.key(keyCode: 9, modifiers: 1 << 20, down: true)
+
+    private func away(_ c: Client) {
+        c.session.setClipboard(active: false)
+        c.settle()
+        use(c)
+    }
+
+    private func pastes(_ c: Client) -> [String] {
+        c.link.sent.compactMap { if case let .paste(_, .text(t)) = $0 { return t } else { return nil } }
+    }
+
+    func testSessionImageAndPasswordCopiedThereAreStillPastedThereAfterBeingAway() {
+        for copied in [Message.clip(id: 1, .image(width: 1, height: 1, bytes: 9)),
+                       .clip(id: 0, .unsupported(clipNotSentText))] {
+            let c = client()
+            c.put("old")
+            use(c)
+            c.feed(copied)
+            away(c)
+            c.press(9)
+            XCTAssertEqual(pastes(c), [])
+            XCTAssertEqual(c.link.sent.filter { $0 == cmdV }.count, 1)
+            XCTAssertEqual(c.string, "old")
+        }
+    }
+
+    func testSessionTextCopiedHereAfterAnImageThereIsPushed() {
+        let c = client()
+        use(c)
+        c.feed(.clip(id: 1, .image(width: 1, height: 1, bytes: 9)))
+        c.session.setClipboard(active: false)
+        c.put("newer")
+        use(c)
+        c.press(9)
+        XCTAssertEqual(pastes(c), ["newer"])
+    }
+
+    func testSessionKeepsTheMarkOfACopyNotSentOutOfTheHistory() {
+        let c = client()
+        var rows: [[ClipRow]] = []
+        c.session.onEvent = { if case let .clips(r) = $0 { rows.append(r) } }
+        use(c)
+        c.feed(.clip(id: 0, .unsupported(clipNotSentText)))
+        XCTAssertEqual(rows.last?.count ?? 0, 0)
+    }
+
+    private func rightClick(_ c: Client) {
+        for kind in [MouseKind.down, .up] {
+            c.session.send(.mouse(kind: kind, button: .right, window: 1, x: 1, y: 1, clickCount: 1))
+        }
+        c.settle()
+    }
+
+    private func clipSets(_ c: Client) -> [String] {
+        c.link.sent.compactMap { if case let .clipSet(_, .text(t)) = $0 { return t } else { return nil } }
+    }
+
+    func testSessionRightClickWritesThisDevicesNewerTextThereFirstAndOnce() {
+        let c = client()
+        c.put("local")
+        c.session.setClipboard(active: true, canSet: true)
+        Thread.sleep(forTimeInterval: ClipboardGate.settle + 0.05)
+        rightClick(c)
+        XCTAssertEqual(clipSets(c), ["local"])
+        guard case let .clipSet(seq, _)? = c.link.sent.first(where: { if case .clipSet = $0 { true } else { false } })
+        else { return XCTFail("no clipSet") }
+        XCTAssertEqual(c.link.sent.suffix(3).first, .clipSet(seq: seq, .text("local")))  // before the click
+        c.feed(.pasted(seq: seq, error: ""))
+        rightClick(c)
+        XCTAssertEqual(clipSets(c), ["local"])
+    }
+
+    func testSessionRightClickLeavesADeviceThatCannotTakeItAlone() {
+        let c = client()
+        c.put("local")
+        use(c)
+        rightClick(c)
+        XCTAssertEqual(clipSets(c), [])
     }
 }

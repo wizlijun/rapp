@@ -60,7 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         coordinator = WindowCoordinator(meter: meter, transfers: transfers, connectingTo: address.host)
         coordinator.send = { [weak self] message in
-            if case let .key(code, modifiers, true) = message { self?.clipboardGate.key(code, modifiers) }
+            if case let .key(code, modifiers, true) = message, let self {
+                self.clipboardGate.key(code, modifiers, mark: self.pasteboard.changeCount)
+            }
             self?.connection.send(message)
         }
         keyWindowObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
@@ -116,7 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// One ⌘ shortcut to A. ⌘V takes this Mac's text along (`paste`), unless A's own copy is the last one.
     private func sendShortcut(_ code: UInt16, _ modifiers: UInt64) {
-        if ClipboardGate.isPasteKey(code, modifiers), clipboardGate.readsLocal() {
+        let mark = pasteboard.changeCount
+        if ClipboardGate.isPasteKey(code, modifiers), clipboardGate.readsLocal(mark) {
             let types = pasteboard.types
             let concealed = isConcealedClip(types: types)
             var text: String?
@@ -126,7 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: break
                 }
             }
-            switch clipboardGate.paste(text, concealed: concealed) {
+            switch clipboardGate.paste(text, concealed: concealed, mark: mark) {
             case .key: break
             case .secret: return meter.flash(ClipboardGate.pasteSecretText, for: 3)
             case .tooLong: return meter.flash(ClipboardGate.pasteTooLongText, for: 3)
@@ -137,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return connection.send(.paste(seq: pushSeq, .text(text)))
             }
         } else {
-            clipboardGate.key(code, modifiers)
+            clipboardGate.key(code, modifiers, mark: mark)
         }
         connection.send(.key(keyCode: code, modifiers: modifiers, down: true))
         connection.send(.key(keyCode: code, modifiers: modifiers, down: false))
@@ -250,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .tooLong: meter.flash(ClipboardGate.clipTooLongText, for: 3)
             case .none: break
             }
+            clipboardGate.mark(pasteboard.changeCount)
         case let .pasted(seq, error):
             coordinator.pasted(seq: seq, error: error)
         case let .error(reason):

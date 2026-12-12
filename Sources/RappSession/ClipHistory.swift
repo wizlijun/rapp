@@ -29,6 +29,8 @@ public final class ClipHistory {
     }
 
     public func add(id: UInt32, _ info: ClipInfo) {
+        // 0: something was copied there whose content the host does not send; nothing to keep.
+        if id == 0 { onClip?(); return }
         // The host re-sends its newest clip when the same text is copied again: no new entry, but
         // the 复制 feedback still follows. B's clipboard is the client's business (ClipboardGate).
         if entries.first?.id != id {

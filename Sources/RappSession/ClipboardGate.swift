@@ -25,6 +25,9 @@ public final class ClipboardGate {
     private static let command: UInt64 = 1 << 20
     private static let modifiers: UInt64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20)
 
+    /// ⌘C / ⌘X as the wire carries them.
+    public static func isCopyKey(_ code: UInt16, _ flags: UInt64) -> Bool { (code == 8 || code == 7) && flags & command != 0 }
+
     /// ⌘V as the wire carries it: command and nothing else.
     public static func isPasteKey(_ code: UInt16, _ flags: UInt64) -> Bool { code == 9 && flags & modifiers == command }
 
@@ -33,8 +36,20 @@ public final class ClipboardGate {
     private var activeAt: TimeInterval?
     private var leftAt: TimeInterval?
     private var copyAt: TimeInterval?
-    /// The copy made in the remote during this use of its window; `.some(nil)`: not plain text.
-    private var remote: String??
+    /// This device's change count when that copy key went.
+    private var copyMark: Int?
+    private var syncedMark: Int?
+
+    /// The copy made in the remote, the last one the person made there. `text`: nil when it is not plain text (an
+    /// image, a password that was not sent). `mark`: this device's clipboard change count once that copy had been
+    /// dealt with: while it is the same, the remote's copy is the later one. `gone`: a program changed the remote's
+    /// clipboard since.
+    private struct Remote {
+        var text: String?
+        var mark: Int?
+        var gone = false
+    }
+    private var remote: Remote?
 
     public init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) { self.now = now }
 
@@ -43,6 +58,8 @@ public final class ClipboardGate {
         defer { lock.unlock() }
         return body()
     }
+
+    public var active: Bool { locked { activeAt != nil } }
 
     public func setActive(_ on: Bool) {
         locked {
@@ -54,20 +71,19 @@ public final class ClipboardGate {
                 activeAt = nil
                 leftAt = now()
             }
-            remote = nil
         }
     }
 
-    /// rApp put something on this device's clipboard at the person's request (a history entry).
-    public func localWrote() { locked { remote = nil } }
-
-    /// A key sent to the remote: C (8) or X (7) with command is a copy.
-    public func key(_ code: UInt16, _ flags: UInt64) {
-        guard code == 8 || code == 7, flags & Self.command != 0 else { return }
-        locked { copyAt = now() }
+    /// A key sent to the remote: C (8) or X (7) with command is a copy. `mark`: this device's change count now.
+    public func key(_ code: UInt16, _ flags: UInt64, mark: Int? = nil) {
+        guard Self.isCopyKey(code, flags) else { return }
+        locked {
+            copyAt = now()
+            copyMark = mark
+        }
     }
 
-    /// The remote clipboard changed. `text`: nil when it is not plain text.
+    /// The remote clipboard changed. `text`: nil when it is not plain text. After the person's copy, `mark` follows.
     public func clip(_ text: String?, truncated: Bool = false) -> ClipAction {
         locked {
             let t = now()
@@ -80,33 +96,55 @@ public final class ClipboardGate {
                 human = false
             }
             copyAt = nil
+            syncedMark = nil
             guard human else {
-                remote = nil
+                remote?.gone = true
                 return .none
             }
-            remote = .some(truncated ? nil : text)
+            remote = Remote(text: truncated ? nil : text)
             if truncated { return .tooLong }
             return text == nil ? .none : .write
         }
     }
 
-    /// Whether a paste needs this device's clipboard at all: not while the remote's own copy is the last one. Asked
-    /// first, so iOS shows its paste prompt only when the content is wanted.
-    public func readsLocal() -> Bool {
+    /// This device's change count after the remote's copy was dealt with: written here, or not. Nothing after a change
+    /// that was not the person's.
+    public func mark(_ count: Int) {
         locked {
-            if let copy = copyAt, now() - copy < Self.answer { return false }
-            if case .some(.none) = remote { return false }
-            return true
+            guard remote?.gone == false, remote?.mark == nil else { return }
+            remote?.mark = count
         }
     }
 
-    /// `text`: this device's clipboard as plain text, nil when it holds something else or nothing.
-    public func paste(_ text: String?, concealed: Bool = false) -> PasteStep {
+    private func unchanged(_ mark: Int?) -> Bool { mark != nil && mark == remote?.mark }
+
+    private func wants(_ mark: Int?) -> Bool {
+        if let copy = copyAt, now() - copy < Self.answer, copyMark == nil || mark == copyMark { return false }
+        guard unchanged(mark) else { return true }
+        // Nothing copied here since. A text that the remote no longer holds is put back from here.
+        return remote?.gone == true && remote?.text != nil
+    }
+
+    /// Whether a paste needs this device's clipboard at all: not while the remote's own copy is the last one. Asked
+    /// first, so iOS shows its paste prompt only when the content is wanted.
+    public func readsLocal(_ mark: Int? = nil) -> Bool { locked { wants(mark) } }
+
+    /// `text`: this device's clipboard as plain text, nil when it holds something else or nothing. `mark`: its change
+    /// count now.
+    public func paste(_ text: String?, concealed: Bool = false, mark: Int? = nil) -> PasteStep {
         locked {
+            if unchanged(mark), !(remote?.gone == true && remote?.text != nil) { return .key }
             if concealed { return .secret }
             guard let text, !text.isEmpty else { return .key }
-            if case let .some(.some(theirs)) = remote, theirs == text { return .key }
+            if let remote, !remote.gone, remote.text == text { return .key }
             return text.utf8.count > Self.textLimit ? .tooLong : .push
         }
     }
+
+    /// A right click in the remote may paste from its menu: whether to look at this device's clipboard for it. Not
+    /// again for what was already given, and not while the remote's own copy is the last one.
+    public func wantsSync(_ mark: Int) -> Bool { locked { mark != syncedMark && wants(mark) } }
+
+    /// This device's text (at change count `mark`) was written to the remote's clipboard.
+    public func synced(_ mark: Int) { locked { syncedMark = mark } }
 }
