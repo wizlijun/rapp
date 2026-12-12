@@ -652,7 +652,11 @@ fn fake_clis(stop: bool) -> (tempfile::TempDir, Vec<(&'static str, String)>) {
     }
     let cache = tempfile::tempdir().unwrap();
     if stop {
-        std::fs::write(cache.path().join("models_cache.json"), r#"{"models":[{"slug":"gpt-6-luna","visibility":"list"}]}"#).unwrap();
+        // Fetched just now: one older than a week is not believed.
+        let now = std::process::Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap().stdout;
+        let now = String::from_utf8(now).unwrap();
+        let cache_text = format!(r#"{{"fetched_at":"{}","models":[{{"slug":"gpt-6-luna","visibility":"list"}}]}}"#, now.trim());
+        std::fs::write(cache.path().join("models_cache.json"), cache_text).unwrap();
     }
     let mut env: Vec<(&'static str, String)> = rapp_term::ai_start::env(Some(cache.path()))
         .into_iter()
@@ -754,6 +758,91 @@ fn bash_codex_without_its_default_is_not_started() {
 fn fish_codex_without_its_default_is_not_started() {
     let Some(fish) = shell_path("fish") else { return };
     ai_stop_in(&[&fish], &[]);
+}
+
+/// A provider or model the person picks in the environment counts when the CLI is called, also when it was set after the
+/// shell started: the command runs as it is.
+fn ai_env_in(shell: &[&str], rc: &[(&str, &str)], set: fn(&str, &str) -> String, unset: fn(&str) -> String) {
+    let lines = [
+        "claude".to_string(),
+        set("ANTHROPIC_MODEL", "sonnet"),
+        "claude".into(),
+        unset("ANTHROPIC_MODEL"),
+        set("CLAUDE_CODE_USE_BEDROCK", "0"),
+        "claude".into(),
+        set("CLAUDE_CODE_USE_BEDROCK", "True"),
+        "claude".into(),
+        unset("CLAUDE_CODE_USE_BEDROCK"),
+        set("ANTHROPIC_BASE_URL", "http://gw"),
+        "claude".into(),
+        "codex".into(),
+    ];
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let o = ai_lines(shell, rc, false, &lines);
+    assert_eq!(o.matches("ARGV(claude):--model|claude-opus-5-5|--effort|high|\r\n").count(), 2, "{o}");
+    assert_eq!(o.matches("ARGV(claude):|\r\n").count(), 3, "{o}");
+    assert_eq!(o.matches(SAY_CLAUDE).count(), 2, "{o}");
+    // Claude's are claude's alone.
+    assert!(o.contains("ARGV(codex):-m|gpt-6.2-sol|"), "{o}");
+}
+
+fn sh_set(k: &str, v: &str) -> String {
+    format!("export {k}={v}")
+}
+
+fn sh_unset(k: &str) -> String {
+    format!("unset {k}")
+}
+
+#[test]
+fn zsh_ai_env_is_the_persons_choice() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    ai_env_in(&[&zsh, "-l"], &[(".zshrc", "PS1='%# '\n")], sh_set, sh_unset);
+}
+
+#[test]
+fn bash_ai_env_is_the_persons_choice() {
+    let Some(bash) = shell_path("bash") else { return };
+    ai_env_in(&[&bash, "-l"], &[(".bash_profile", "PS1='$ '\n")], sh_set, sh_unset);
+}
+
+#[test]
+fn fish_ai_env_is_the_persons_choice() {
+    let Some(fish) = shell_path("fish") else { return };
+    ai_env_in(&[&fish], &[], |k, v| format!("set -gx {k} {v}"), |k| format!("set -e {k}"));
+}
+
+/// The default's words go in as they are: a model id with `*` or `[ ]` is never matched against file names.
+fn ai_no_glob_in(shell: &[&str], rc: &[(&str, &str)]) {
+    let (h, root, files) = (home(rc), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for f in ["xa", "xb", "a", "b"] {
+        std::fs::write(files.path().join(f), "").unwrap();
+    }
+    let (_bin, mut env) = fake_clis(false);
+    env.retain(|(k, _)| *k != "RAPP_AI_CLAUDE");
+    env.push(("RAPP_AI_CLAUDE", "--model x* --effort [ab]".into()));
+    let mut sh = Sh::start_env(shell, root.path(), h.path(), None, None, &env);
+    sh.run(&format!("cd {} && claude", files.path().display()));
+    let o = sh.visible();
+    assert!(o.contains("ARGV(claude):--model|x*|--effort|[ab]|\r\n"), "{o}");
+}
+
+#[test]
+fn zsh_defaults_are_never_globbed() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    ai_no_glob_in(&[&zsh, "-l"], &[(".zshrc", "PS1='%# '\nsetopt globsubst\n")]);
+}
+
+#[test]
+fn bash_defaults_are_never_globbed() {
+    let Some(bash) = shell_path("bash") else { return };
+    ai_no_glob_in(&[&bash, "-l"], &[(".bash_profile", "PS1='$ '\n")]);
+}
+
+#[test]
+fn fish_defaults_are_never_globbed() {
+    let Some(fish) = shell_path("fish") else { return };
+    ai_no_glob_in(&[&fish], &[]);
 }
 
 /// A function of the user's own called `claude` stays theirs; an alias that calls `claude` goes through ours.

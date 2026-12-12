@@ -72,7 +72,8 @@ _rapp_restore() {
 # rApp's default model (model tier spec §3): `claude`, `codex` and `agy` started for a session with no model of the
 # person's own get the default of rApp's table, said in one line first, so that a model the CLI kept from its last session
 # is not taken up unnoticed. A subcommand, --help or --version, or a model named: the command as it is. rapp-term gives
-# the defaults (RAPP_AI_<CLI>, with _SAY, _PICK, _SUBS, _SETS and _STOP beside it); without them nothing changes.
+# the defaults (RAPP_AI_<CLI>, with _SAY, _PICK, _SUBS, _SETS, _ENV, _ON and _STOP beside it); without them nothing
+# changes. A provider or model the person picked in the environment (_ENV: set at all, _ON: set true) counts as a model named.
 
 # Whether the arguments after the variable's name are the person's own choice, to be run as they are.
 _rapp_ai_own() {
@@ -81,6 +82,10 @@ _rapp_ai_own() {
   local pv=${v}_PICK sv=${v}_SUBS cv=${v}_SETS
   local -a pick subs sets
   pick=(${=${(P)pv}}) subs=(${=${(P)sv}}) sets=(${=${(P)cv}})
+  # A provider or model picked in the environment, read now: it may have been set after the shell started.
+  local ev=${v}_ENV ov=${v}_ON n
+  for n in ${=${(P)ev}}; do [[ -n ${(P)n} ]] && return 0; done
+  for n in ${=${(P)ov}}; do [[ ${(L)${${(P)n}//[[:space:]]/}} == (1|true|yes|on) ]] && return 0; done
   if (( $# )) && (( ${subs[(Ie)$1]} )); then return 0; fi
   local a p s rest prev=
   for a in "$@"; do
@@ -121,6 +126,7 @@ _rapp_ai() {
     return 1
   fi
   print -ru2 -- "rApp：这次用 ${(P)yv}（默认）"
+  # Split at spaces, never globbed: emulate -L zsh has GLOB_SUBST off.
   command $cli ${=d} "$@"
 }
 

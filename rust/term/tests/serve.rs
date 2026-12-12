@@ -4601,13 +4601,22 @@ async fn the_host_names_the_model_of_its_crew() {
     let (_boss, boss) = window(&w, "boss", CAT).await;
     let (_other, other) = window(&w, "other", CAT).await;
     assert_eq!(one(&w, json!({"op": "mark_host", "term": boss})).await, json!({"ok": true}));
-    for argv in [&["claude"][..], &["codex", "-c", "model_reasoning_effort=low"], &["/opt/bin/agy", "-i", "x"], &["env", "A=1", "claude", "-p", "x"]] {
+    for argv in [
+        &["claude"][..],
+        &["codex", "-c", "model_reasoning_effort=low"],
+        &["/opt/bin/agy", "-i", "x"],
+        &["env", "A=1", "claude", "-p", "x"],
+        // A codex task names its model after the word, or has none.
+        &["codex", "exec", "fix it"],
+        &["codex", "review"],
+    ] {
         assert_eq!(one(&w, open_cmd(Some(&boss), None, "/tmp", argv)).await, json!({"error": "no model"}), "{argv:?}");
     }
     assert_eq!(launches(&log), 0);
     for (who, argv) in [
         (Some(boss.as_str()), &["claude", "--model", "claude-sonnet-5-5", "--effort", "high"][..]),
         (Some(&boss), &["codex", "-m", "gpt-6-luna"]),
+        (Some(&boss), &["codex", "exec", "-m", "gpt-6-luna", "fix it"]),
         (Some(&boss), &["claude", "mcp", "list"]),
         (Some(&boss), &["opencode"]),
         (Some(&boss), &["ls"]),
@@ -4616,5 +4625,8 @@ async fn the_host_names_the_model_of_its_crew() {
     ] {
         assert_eq!(one(&w, open_cmd(who, None, "/no/such/dir", argv)).await, json!({"error": "no such directory"}), "{who:?} {argv:?}");
     }
+    // `find` says which is the Host's, for an open on another device to be refused there the same way.
+    assert_eq!(find(&w, &boss).await["host_agent"], true);
+    assert!(find(&w, &other).await.get("host_agent").is_none());
     w.stop().await;
 }

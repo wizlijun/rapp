@@ -89,10 +89,19 @@ pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Ou
 /// [`ask`], however long it takes; the error is why the other device gave no answer, or was not asked.
 async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent: &AtomicBool) -> Result<Value, String> {
     let traced = verb.traced(cmd);
+    let mut host = false;
     let who = match term_id(&cmd["caller"]).filter(|_| traced.is_some()) {
-        Some(term) => called(state, term).await?.map(|name| FarCaller { term: term.into(), name, gone: None }),
+        Some(term) => called(state, term).await?.map(|(name, h)| {
+            host = h;
+            FarCaller { term: term.into(), name, gone: None }
+        }),
         None => None,
     };
+    // The Host names the model of each 小弟 it sends off, on another device too (model tier spec §3): this side knows it
+    // is the Host's, the other does not.
+    if host && verb.word == "open" && crew_without_model(&cmd["argv"]) {
+        return Ok(err(code::NO_MODEL));
+    }
     if who.is_none() && matches!(traced, Some("end" | "answer" | "park" | "resume")) {
         return Err(code::NO_CALLER.into());
     }
@@ -121,12 +130,19 @@ async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent
     }
 }
 
-/// What this device's terminal `term` is called; none when it is gone, `busy` when that cannot be told now.
-async fn called(state: &Arc<State>, term: &str) -> Result<Option<String>, &'static str> {
+/// Whether `argv` (as asked) is an AI CLI that names no model, which the Host may not send off.
+fn crew_without_model(argv: &Value) -> bool {
+    let words: Option<Vec<String>> = argv.as_array().and_then(|a| a.iter().map(|w| w.as_str().map(String::from)).collect());
+    words.is_some_and(|w| rapp_term::ai_start::crew_without_model(&w))
+}
+
+/// What this device's terminal `term` is called, and whether it is the Host's; none when it is gone, `busy` when that
+/// cannot be told now.
+async fn called(state: &Arc<State>, term: &str) -> Result<Option<(String, bool)>, &'static str> {
     let req = json!({"op": "find", "term": term});
     let r = timeout(LOOK_WAIT, crate::term::local(state, &req, LOOK_WAIT)).await.map_err(|_| code::BUSY)?;
     match r["name"].as_str() {
-        Some(name) if r["ok"] == true => Ok(Some(name.into())),
+        Some(name) if r["ok"] == true => Ok(Some((name.into(), r["host_agent"] == true))),
         _ if r["error"] == code::NOT_FOUND => Ok(None),
         _ => Err(code::BUSY),
     }
@@ -562,6 +578,38 @@ mod tests {
                 assert_eq!((&req["caller"], &req["far"]["name"]), (&json!({"dev": ID, "term": ME}), &json!(name)));
             }
         }
+    }
+
+    /// The Host names the model of a 小弟 it opens on another device (model tier spec §3): refused here, where it is known to
+    /// be the Host's, with the words of one opened here; nothing goes to the other device.
+    #[tokio::test]
+    async fn the_hosts_crew_elsewhere_names_a_model() {
+        let host = |req: &Value| match req["term"] == ME {
+            true => Some(json!({"ok": true, "term": ME, "name": "boss", "st": null, "host_agent": true})),
+            false => Some(json!({"error": code::NOT_FOUND})),
+        };
+        let mut b = fake(done);
+        let a = dev(host).await;
+        knows(&a, &b.key, b.port);
+        let with = |argv: Value| {
+            let mut c = open();
+            c["argv"] = argv;
+            c
+        };
+        for argv in [json!(["claude"]), json!(["codex", "exec", "fix it"]), json!(["/opt/bin/agy"])] {
+            let r = a.ask(with(argv.clone())).await;
+            assert_eq!((&r["ok"], &r["error"]), (&json!(false), &json!(code::NO_MODEL)), "{argv}: {r}");
+        }
+        assert!(all(&mut b.asked).is_empty());
+        for argv in [json!(["claude", "--model", "claude-sonnet-5-5"]), json!(["codex", "exec", "-m", "gpt-6-luna", "x"]), json!(["ls"]), json!([])] {
+            assert_eq!(a.ask(with(argv.clone())).await["ok"], true, "{argv}");
+        }
+        // Another terminal, a person's: not refused.
+        let mut b = fake(done);
+        let a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        assert_eq!(a.ask(with(json!(["claude"]))).await["ok"], true);
+        assert_eq!(all(&mut b.asked).len(), 2, "the ping and the open");
     }
 
     #[test]

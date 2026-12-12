@@ -136,8 +136,9 @@ impl HostCfg {
     /// `line` with `start` in place of the settings' own: theirs with the conversation pinned or taken up.
     pub fn line_of(&self, start: &[String]) -> String {
         // An AI CLI that names no model starts on the table's default (model tier spec §3), also when the shell has no hook
-        // or the program is given by its path.
-        let start = rapp_term::ai_start::with_default(start).unwrap_or_else(|| start.to_vec());
+        // or the program is given by its path; not when the service's environment or codex's config picks the provider
+        // or model (a variable set only in the shell's startup files is the hook's to see).
+        let start = rapp_term::ai_start::with_default_here(start).unwrap_or_else(|| start.to_vec());
         #[cfg(windows)]
         {
             let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));

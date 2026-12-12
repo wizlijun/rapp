@@ -66,7 +66,8 @@ set -q RAPP_RESTORE_VENV; and set -e RAPP_RESTORE_VENV
 # rApp's default model (model tier spec §3): `claude`, `codex` and `agy` started for a session with no model of the
 # person's own get the default of rApp's table, said in one line first, so that a model the CLI kept from its last session
 # is not taken up unnoticed. A subcommand, --help or --version, or a model named: the command as it is. rapp-term gives
-# the defaults (RAPP_AI_<CLI>, with _SAY, _PICK, _SUBS, _SETS and _STOP beside it); without them nothing changes.
+# the defaults (RAPP_AI_<CLI>, with _SAY, _PICK, _SUBS, _SETS, _ENV, _ON and _STOP beside it); without them nothing
+# changes. A provider or model the person picked in the environment (_ENV: set at all, _ON: set true) counts as a model named.
 
 # Whether the arguments after the variable's name are the person's own choice, to be run as they are.
 function _rapp_ai_own
@@ -78,6 +79,16 @@ function _rapp_ai_own
     set -l pick (string split -n ' ' -- "$$pv")
     set -l subs (string split -n ' ' -- "$$sv")
     set -l sets (string split -n ' ' -- "$$cv")
+    # A provider or model picked in the environment, read now: it may have been set after the shell started.
+    set -l ev {$v}_ENV
+    set -l ov {$v}_ON
+    for n in (string split -n ' ' -- "$$ev")
+        test -n "$$n"; and return 0
+    end
+    for n in (string split -n ' ' -- "$$ov")
+        set -l x (string lower -- "$$n" | string trim)
+        contains -- "$x" 1 true yes on; and return 0
+    end
     if set -q args[1]; and contains -- $args[1] $subs
         return 0
     end
@@ -130,6 +141,7 @@ function _rapp_ai
         return 1
     end
     echo "rApp：这次用 $$yv（默认）" >&2
+    # fish never globs a variable's words.
     command $cli $d $rest
 end
 

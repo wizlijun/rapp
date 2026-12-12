@@ -108,13 +108,22 @@ unset RAPP_RESTORE_CONDA RAPP_RESTORE_VENV
 # rApp's default model (model tier spec §3): `claude`, `codex` and `agy` started for a session with no model of the
 # person's own get the default of rApp's table, said in one line first, so that a model the CLI kept from its last session
 # is not taken up unnoticed. A subcommand, --help or --version, or a model named: the command as it is. rapp-term gives
-# the defaults (RAPP_AI_<CLI>, with _SAY, _PICK, _SUBS, _SETS and _STOP beside it); without them nothing changes.
+# the defaults (RAPP_AI_<CLI>, with _SAY, _PICK, _SUBS, _SETS, _ENV, _ON and _STOP beside it); without them nothing
+# changes. A provider or model the person picked in the environment (_ENV: set at all, _ON: set true) counts as a model named.
 
 # Whether the arguments after the variable's name are the person's own choice, to be run as they are.
 _rapp_ai_own() {
   local v=$1; shift
   local pv=${v}_PICK sv=${v}_SUBS cv=${v}_SETS
   local pick=" ${!pv-} " subs=" ${!sv-} "
+  # A provider or model picked in the environment, read now: it may have been set after the shell started.
+  local ev=${v}_ENV ov=${v}_ON n
+  for n in ${!ev-}; do
+    [ -n "${!n-}" ] && return 0
+  done
+  for n in ${!ov-}; do
+    case ${!n-} in 1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) return 0 ;; esac
+  done
   if [ $# -gt 0 ]; then
     case $subs in *" $1 "*) return 0 ;; esac
   fi
@@ -159,8 +168,10 @@ _rapp_ai() {
     return 1
   fi
   printf '%s\n' "rApp：这次用 ${!yv-}（默认）" >&2
-  local IFS=' '
-  command "$cli" $d "$@"
+  # Split at spaces into words that are never globbed.
+  local -a da
+  IFS=' ' read -ra da <<< "$d"
+  command "$cli" "${da[@]}" "$@"
 }
 
 # After the user's files: a function of the user's own of the same name stays.
