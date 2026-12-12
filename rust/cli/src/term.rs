@@ -253,7 +253,7 @@ fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
 }
 
 /// `line` about the device the answer `r` is from, with its name in front when that is another one.
-fn named(r: &Value, line: &str) -> String {
+pub(crate) fn named(r: &Value, line: &str) -> String {
     match r["device_name"].as_str() {
         Some(name) => format!("{}：{line}", plain(name)),
         None => line.into(),
@@ -422,14 +422,14 @@ pub(crate) fn told_if_known(error: &str) -> Option<String> {
 }
 
 /// `text` to stdout. A reader that has seen enough (`| head`) is no failure.
-fn put(text: &str) {
+pub(crate) fn put(text: &str) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
 /// `v` as one line. JSON escapes the control characters up to 0x1f by itself; the others, which can begin an escape sequence as
 /// well, only here. They can be nowhere but in a string.
-fn one_line(v: &Value) -> String {
+pub(crate) fn one_line(v: &Value) -> String {
     let mut out = String::new();
     for c in v.to_string().chars() {
         match c {
