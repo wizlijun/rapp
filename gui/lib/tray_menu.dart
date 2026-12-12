@@ -1,5 +1,6 @@
 // Tray and Dock menus: one group per host, its open sessions (marked ●) then its idle 常用.
 // The tray adds 显示 rApp and 退出 around them; the Dock has its own (system) items for those.
+// A device the user folded on 全景 is in neither.
 import 'package:tray_manager/tray_manager.dart';
 
 import 'ui/lamp.dart';
@@ -29,21 +30,26 @@ List<MenuFavorite> menuFavorites(List<AppRef> idle,
         {required String Function(String id) hostName, required bool Function(String id) offline}) =>
     [for (final a in idle) MenuFavorite(a, host: hostName(a.device), offline: offline(a.device))];
 
-List<MenuItem> trayItems(List<SessionEntry> sessions, {List<MenuFavorite> favorites = const []}) => [
+List<MenuItem> trayItems(List<SessionEntry> sessions,
+        {List<MenuFavorite> favorites = const [], Set<String> folded = const {}}) =>
+    [
       MenuItem(key: 'show', label: '显示 rApp'),
       MenuItem.separator(),
-      ..._body(sessions, favorites),
+      ..._body(sessions, favorites, folded),
       MenuItem.separator(),
       MenuItem(key: 'quit', label: '退出'),
     ];
 
-List<MenuItem> dockItems(List<SessionEntry> sessions, {List<MenuFavorite> favorites = const []}) =>
-    _body(sessions, favorites);
+List<MenuItem> dockItems(List<SessionEntry> sessions,
+        {List<MenuFavorite> favorites = const [], Set<String> folded = const {}}) =>
+    _body(sessions, favorites, folded);
 
 /// One group per device, ordered by host name (stable). Within it the open sessions by title, each
 /// marked ●, then the idle favourites in favourite order. A host's header says （离线） when its
 /// favourites know it is offline; those are greyed, the sessions stay clickable.
-List<MenuItem> _body(List<SessionEntry> sessions, List<MenuFavorite> favorites) {
+List<MenuItem> _body(List<SessionEntry> sessions, List<MenuFavorite> favorites, Set<String> folded) {
+  sessions = [for (final e in sessions) if (!folded.contains(e.id)) e];
+  favorites = [for (final f in favorites) if (!folded.contains(f.app.device)) f];
   if (sessions.isEmpty && favorites.isEmpty) return [MenuItem(label: '没有打开的会话', disabled: true)];
   final hosts = <String, _Host>{};
   for (final g in groupSessions(sessions, Grouping.device)) {

@@ -3,6 +3,7 @@ import 'package:rapp/tray_menu.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/session_model.dart';
 import 'package:rapp/ui/workspace_store.dart';
+import 'package:tray_manager/tray_manager.dart';
 
 SessionEntry e(String id, String device, String app, {Lamp lamp = Lamp.active}) => SessionEntry(
       sid: 1, id: id, app: app, appName: app, device: device, path: 'lan', lamp: lamp);
@@ -100,4 +101,15 @@ void main() {
     expect(m.single.offline, isTrue);
     expect(m.single.app.key, '2/Xcode');
   });
+
+  test('a device the user folded is left out of both menus, its sessions and 常用 alike', () {
+    final sessions = [e('1', 'air', 'Notes'), e('2', 'mini', 'Finder', lamp: Lamp.disconnected)];
+    final favorites = [f('2', 'mini', 'Xcode'), f('3', 'zed', 'Mail')];
+    List<String?> labels(List<MenuItem> items) => [for (final i in items) if (i.type != 'separator') i.label];
+    expect(labels(trayItems(sessions, favorites: favorites, folded: {'2', '3'})), ['显示 rApp', 'air', '  ● Notes', '退出']);
+    expect(labels(dockItems(sessions, favorites: favorites, folded: {'2', '3'})), ['air', '  ● Notes']);
+    expect(labels(dockItems(sessions, favorites: favorites, folded: {'1', '2', '3'})), ['没有打开的会话']);
+    expect(labels(dockItems(sessions, favorites: favorites)).length, 7);
+  });
+
 }

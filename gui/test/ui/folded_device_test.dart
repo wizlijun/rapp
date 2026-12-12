@@ -271,6 +271,18 @@ void main() {
     expect(s.waitsForPeer(r), isTrue);
   });
 
+  test('folding and opening each tell the listeners, which rebuild the tray and Dock menus', () async {
+    await boot();
+    var told = 0;
+    s.addListener(() => told++);
+    s.foldDevice('m1', true);
+    expect(told, greaterThan(0));
+    told = 0;
+    s.foldDevice('m1', false);
+    expect(told, greaterThan(0));
+    await pump();
+  });
+
   test('a restarted hub hears the folded devices first', () async {
     await boot(folded: {'m2'});
     final next = FakeTransport();
