@@ -11,6 +11,7 @@ import 'strip_kind_list.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
+import '../ui/popup_motion.dart';
 
 Future<void> openCmdsPage(BuildContext context, MainState state) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CmdsPage(state: state)));
@@ -21,6 +22,7 @@ const cmdPickKeys = ['cr', 'co', 'ct', 'cb', 'cl', 'stab', 'tab', 'esc', 'cc'];
 /// The edit sheet for a command: [c] to change, null for a new one. Null back when cancelled.
 Future<StripCmd?> editStripCmd(BuildContext context, {StripCmd? c}) => showModalBottomSheet<StripCmd>(
       context: context,
+      sheetAnimationStyle: popupMotion(context),
       isScrollControlled: true,
       backgroundColor: RappTokens.of(context).bg,
       builder: (_) => _CmdEditor(start: c),

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../host_settings_model.dart';
 import 'tokens.dart';
+import 'alert_marks.dart';
+import 'controls.dart' show RappDropdown, RappMenuItem;
 
 enum _When { daily, weekdays, weekly, every, at, cron }
 
@@ -185,7 +187,9 @@ class _CronJobDialogState extends State<CronJobDialog> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             TextField(key: const Key('cron-name'), controller: _name, autofocus: widget.job == null, decoration: label('名字', '比如：看日志')),
             gap(),
-            DropdownButtonFormField<_When>(
+            t.eink
+                ? _paperPick(context, const Key('cron-kind'), '什么时候', _when, _whenWords, (v) => setState(() => _when = v))
+                : DropdownButtonFormField<_When>(
               key: const Key('cron-kind'),
               initialValue: _when,
               decoration: label('什么时候'),
@@ -196,7 +200,10 @@ class _CronJobDialogState extends State<CronJobDialog> {
             ...switch (_when) {
               _When.daily || _When.weekdays => [timeField],
               _When.weekly => [
-                  DropdownButtonFormField<int>(
+                  t.eink
+                      ? _paperPick(context, const Key('cron-day'), '星期几', _day, {for (final d in [1, 2, 3, 4, 5, 6, 0]) d: _days[d]},
+                          (v) => setState(() => _day = v))
+                      : DropdownButtonFormField<int>(
                     key: const Key('cron-day'),
                     initialValue: _day,
                     decoration: label('星期几'),
@@ -213,7 +220,9 @@ class _CronJobDialogState extends State<CronJobDialog> {
                             key: const Key('cron-every'), controller: _every, keyboardType: TextInputType.number, decoration: label('每隔'))),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: DropdownButtonFormField<String>(
+                      child: t.eink
+                          ? _paperPick(context, const Key('cron-unit'), '单位', _unit, _units, (v) => setState(() => _unit = v))
+                          : DropdownButtonFormField<String>(
                         key: const Key('cron-unit'),
                         initialValue: _unit,
                         decoration: label('单位'),
@@ -227,7 +236,10 @@ class _CronJobDialogState extends State<CronJobDialog> {
               _When.cron => [TextField(key: const Key('cron-expr'), controller: _expr, decoration: label('cron 表达式', '0 9 * * 1-5'))],
             },
             gap(),
-            DropdownButtonFormField<bool>(
+            t.eink
+                ? _paperPick(context, const Key('cron-what'), '做什么', _command, const {false: '给 Host 送一句话', true: '跑一条命令'},
+                    (v) => setState(() => _command = v))
+                : DropdownButtonFormField<bool>(
               key: const Key('cron-what'),
               initialValue: _command,
               decoration: label('做什么'),
@@ -249,7 +261,7 @@ class _CronJobDialogState extends State<CronJobDialog> {
                 child: Text('出错了才叫醒 Host，不花它的额度', style: TextStyle(color: t.muted)),
               ),
             if (_error case final e?)
-              Padding(padding: const EdgeInsets.only(top: 8), child: Text(e, key: const Key('cron-error'), style: TextStyle(color: t.warn))),
+              Padding(padding: const EdgeInsets.only(top: 8), child: alertText(context, e, key: const Key('cron-error'))),
           ]),
         ),
       ),
@@ -261,4 +273,23 @@ class _CronJobDialogState extends State<CronJobDialog> {
       ],
     );
   }
+}
+
+/// A pick-one field in Paper. Material's dropdown fades its menu in and has no setting for it, and in Paper a menu is
+/// simply there (SF-261213-15), so Paper gets the app's own dropdown (it opens through showRappMenu) under the same
+/// label. The other themes keep Material's.
+Widget _paperPick<T>(BuildContext context, Key key, String label, T value, Map<T, String> items, ValueChanged<T> onChanged) {
+  final t = RappTokens.of(context);
+  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+    const SizedBox(height: 4),
+    RappDropdown<T>(
+      key: key,
+      label: Text(items[value] ?? ''),
+      current: value,
+      items: [for (final e in items.entries) RappMenuItem<T>(value: e.key, label: e.value)],
+      onSelected: onChanged,
+      expand: true,
+    ),
+  ]);
 }

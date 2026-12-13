@@ -4,8 +4,10 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../ui/alert_marks.dart';
 import '../ui/command_fold.dart';
 import '../ui/tokens.dart';
+import '../user_input.dart';
 import 'home_model.dart';
 import 'hold_button.dart';
 import 'phone_voice.dart';
@@ -228,7 +230,9 @@ class ReplyActions extends StatelessWidget {
     final word = Container(
       constraints: const BoxConstraints(minHeight: phonePrimaryTap),
       alignment: Alignment.centerLeft,
-      child: Text(o.word, style: style.copyWith(color: o.failed ? t.warn : t.text, fontWeight: FontWeight.w600)),
+      child: o.failed
+          ? alertText(context, o.word, key: const Key('reply-failed'), style: style.copyWith(fontWeight: FontWeight.w600))
+          : Text(o.word, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
     );
     if (!o.failed || onGoLook == null) return word;
     return Row(children: [
@@ -271,6 +275,8 @@ class _SaysNoState extends State<_SaysNo> {
         controller: _said,
         maxLength: 200,
         decoration: const InputDecoration(hintText: '拒绝时可以说一句（不填也行）', counterText: ''),
+        // On-screen keyboard typing: no key event, so the app lock's idle count hears of it here.
+        onChanged: (_) => userInput(),
       ),
       const SizedBox(height: 12),
       IntrinsicHeight(
@@ -296,11 +302,13 @@ class _Stripe extends StatelessWidget {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium!;
     return CustomPaint(
-      painter: _StripePainter(t.warn),
+      // Paper: no see-through stripes (the painter draws nothing); the warn frame is 3 px instead.
+      painter: _StripePainter(t.warn, bare: t.eink),
       child: Container(
         constraints: const BoxConstraints(minHeight: phoneTap),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(border: Border.all(color: t.warn), borderRadius: BorderRadius.circular(t.r)),
+        decoration: BoxDecoration(
+            border: t.eink ? Border.all(color: t.warn, width: 3) : Border.all(color: t.warn), borderRadius: BorderRadius.circular(t.r)),
         child: Row(children: [
           Text('△', style: style.copyWith(color: t.warn, fontWeight: FontWeight.w700)),
           const SizedBox(width: 8),
@@ -314,11 +322,15 @@ class _Stripe extends StatelessWidget {
 }
 
 class _StripePainter extends CustomPainter {
-  const _StripePainter(this.color);
+  const _StripePainter(this.color, {this.bare = false});
   final Color color;
+
+  /// Paper: nothing see-through, so nothing at all.
+  final bool bare;
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (bare) return;
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, Paint()..color = color.withValues(alpha: 0.10));
@@ -339,5 +351,5 @@ class _StripePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_StripePainter old) => old.color != color;
+  bool shouldRepaint(_StripePainter old) => old.color != color || old.bare != bare;
 }

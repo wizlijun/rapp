@@ -252,6 +252,12 @@ class _FloatingComposerState extends State<FloatingComposer> with SingleTickerPr
 
   void _springBack() {
     if (_over <= 0) return;
+    // Reduced motion (Paper): straight back, no spring.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _spring.stop();
+      setState(() => _over = 0);
+      return;
+    }
     _overFrom = _over;
     _spring.forward(from: 0);
   }
@@ -286,7 +292,7 @@ class _FloatingComposerState extends State<FloatingComposer> with SingleTickerPr
                   child: AnimatedOpacity(
                     key: const Key('composer-grip-bar'),
                     opacity: _hover || _touched || _drag != null ? 1 : 0,
-                    duration: const Duration(milliseconds: 120),
+                    duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 120),
                     child: Container(
                       width: gripBarWidth(c.maxWidth),
                       height: 4,

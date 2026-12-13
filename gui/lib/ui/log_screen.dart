@@ -266,7 +266,10 @@ class _LogScreenState extends State<LogScreen> {
   Widget _card(RappTokens t, LogKind k, int n, double? width) {
     final zero = n == 0;
     final selected = m.kind == k;
-    final fg = zero ? t.muted : t.text;
+    // Paper: the picked card is a solid black block, every word on it white.
+    final block = selected && t.eink;
+    final fg = block ? t.pickInk : (zero ? t.muted : t.text);
+    final quiet = block ? t.pickInk : t.muted;
     final last = m.latest?[k];
     final radius = BorderRadius.circular(t.r);
     final line = last == null ? null : logLine(last, nameOf: _nameOf);
@@ -283,9 +286,11 @@ class _LogScreenState extends State<LogScreen> {
             width: width,
             constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.all(12),
-            decoration: selected
-                ? t.raiseBox(border: t.text)
-                : BoxDecoration(borderRadius: radius, border: Border.all(color: zero ? t.line : t.muted)),
+            decoration: block
+                ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text))
+                : selected
+                    ? t.raiseBox(border: t.select)
+                    : BoxDecoration(borderRadius: radius, border: t.frame(zero ? t.line : t.muted)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
                 Text(_cardWords[k]!, style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
@@ -294,10 +299,10 @@ class _LogScreenState extends State<LogScreen> {
               ]),
               const SizedBox(height: 4),
               if (zero || line == null)
-                Text('24 小时内没有', style: TextStyle(color: t.muted))
+                Text('24 小时内没有', style: TextStyle(color: quiet))
               else ...[
-                Text(line.summary, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
-                Text(_when(last!, DateTime.now()), style: TextStyle(color: t.muted)),
+                Text(line.summary, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: block ? t.pickInk : t.text)),
+                Text(_when(last!, DateTime.now()), style: TextStyle(color: quiet)),
               ],
             ]),
           ),
@@ -371,7 +376,7 @@ class _LogScreenState extends State<LogScreen> {
       key: const Key('log-around-bar'),
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.only(left: 12),
-      decoration: t.raiseBox(border: t.text),
+      decoration: t.raiseBox(border: t.select),
       child: Row(children: [
         Expanded(child: Text('前后 1 分钟$span', style: TextStyle(color: t.text, fontWeight: FontWeight.w600))),
         RappButton.secondary(key: const Key('log-around-close'), label: '× 返回', onPressed: m.leaveAround),
@@ -468,6 +473,9 @@ class _LogScreenState extends State<LogScreen> {
     final l = logLine(e, nameOf: _nameOf);
     final open = _open.contains(e.at);
     final warn = l.warn;
+    // Paper: the lit row is a solid black block, its words white.
+    final block = lit && t.eink;
+    Color ink(Color c) => block ? t.pickInk : c;
     final head = Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -476,15 +484,15 @@ class _LogScreenState extends State<LogScreen> {
         child: Container(
           constraints: BoxConstraints(minHeight: _touch ? 48 : 0),
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-          decoration: lit ? BoxDecoration(color: t.tint, borderRadius: BorderRadius.circular(t.r)) : null,
+          decoration: lit ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r)) : null,
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(l.time, style: _mono(t, color: t.muted)),
+            Text(l.time, style: _mono(t, color: ink(t.muted))),
             const SizedBox(width: 10),
             // Monospace and padded to the longer name, so the summaries line up.
-            Text(e.src.padRight(7), softWrap: false, style: _mono(t, color: t.muted)),
-            SizedBox(width: 20, child: warn ? Text('⚠', style: TextStyle(color: t.accent)) : null),
-            Expanded(child: Text(l.summary, style: TextStyle(color: warn ? t.accent : t.text))),
-            Text(open ? '▴' : '', style: TextStyle(color: t.muted)),
+            Text(e.src.padRight(7), softWrap: false, style: _mono(t, color: ink(t.muted))),
+            SizedBox(width: 20, child: warn ? Text('⚠', style: TextStyle(color: ink(t.accent))) : null),
+            Expanded(child: Text(l.summary, style: TextStyle(color: ink(warn ? t.accent : t.text)))),
+            Text(open ? '▴' : '', style: TextStyle(color: ink(t.muted))),
           ]),
         ),
       ),

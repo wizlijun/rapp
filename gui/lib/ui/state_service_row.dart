@@ -8,6 +8,7 @@ import '../shares.dart';
 import '../state/service_switch.dart';
 import 'controls.dart';
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 class StateServiceRow extends StatefulWidget {
   const StateServiceRow({super.key, required this.api, this.to, required this.nameOf, this.localId});
@@ -113,6 +114,7 @@ class _StateServiceRowState extends State<StateServiceRow> {
     final where = host == widget.localId ? '本机' : widget.nameOf(host);
     return await showDialog<bool>(
           context: context,
+          animationStyle: popupMotion(context),
           builder: (ctx) => AlertDialog(
             title: const Text('已经有中心服务了'),
             content: SizedBox(

@@ -155,6 +155,7 @@ pub async fn start_service_opts(home: &Path, bins: &Path, idle: Duration, map_po
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap()
@@ -189,6 +190,7 @@ pub async fn start_service_with(
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap()
@@ -225,6 +227,7 @@ pub async fn service_for_autolock() -> TestService {
         host: None,
         resident: if cfg!(windows) { Some(rapp_service::Resident::System) } else { None },
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap();
@@ -557,6 +560,7 @@ impl Hub {
             map_ports,
             quiet_paused,
             wait_folded: false,
+            marker_dir: home.join("config"),
         };
         let task = tokio::spawn(rapp_hub::run(opts, cmd_r, out_w));
         Hub { w: cmd_w, lines: BufReader::new(out_r).lines(), task, home: home.to_path_buf(), paths: Vec::new(), nets: Vec::new() }
@@ -845,6 +849,7 @@ pub async fn service_on_relay_with(
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     };
     tune(&mut opts);
     let svc = Service::start(opts).await.unwrap();

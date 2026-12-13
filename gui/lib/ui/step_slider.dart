@@ -142,7 +142,8 @@ class _TrackPainter extends CustomPainter {
     final x0 = inset, x1 = s.width - inset;
     final x = x0 + (x1 - x0) * frac;
     final solid = enabled ? t.on : t.muted;
-    final on = faded ? solid.withValues(alpha: solid.a * .35) : solid;
+    // Paper draws nothing see-through: an unset knob is in the grey instead (the word says 未设).
+    final on = faded ? (t.eink ? t.muted : solid.withValues(alpha: solid.a * .35)) : solid;
     c.drawLine(Offset(x0, y), Offset(x1, y), Paint()..color = t.line..strokeWidth = 8..strokeCap = StrokeCap.round);
     c.drawLine(Offset(x0, y), Offset(x, y), Paint()..color = on..strokeWidth = 8..strokeCap = StrokeCap.round);
     for (var i = 0; i < 5; i++) {

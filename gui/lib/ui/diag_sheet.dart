@@ -10,6 +10,8 @@ import '../diag_model.dart';
 import 'controls.dart';
 import 'main_state.dart';
 import 'tokens.dart';
+import 'alert_marks.dart';
+import 'popup_motion.dart';
 
 /// Asks the device one `diag` act; the answer, `ok` or not (a refusal comes back as `{ok: false, error}`).
 typedef DiagAsk = Future<Map<String, dynamic>> Function(Map<String, dynamic> body);
@@ -17,6 +19,7 @@ typedef DiagAsk = Future<Map<String, dynamic>> Function(Map<String, dynamic> bod
 /// 资源诊断 for device [deviceId] (this machine's id for 本机), over everything.
 Future<void> openDiag(BuildContext context, MainState state, String deviceId) => showDialog<void>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (_) => DiagSheet(
         name: state.loadDeviceName(deviceId),
         ask: (body) => state.diag(deviceId, body),
@@ -180,7 +183,7 @@ class _DiagSheetState extends State<DiagSheet> {
   Future<void> _apply(DiagPlan p) async {
     final run = _run;
     if (run == null || _applying != null) return;
-    final yes = await showDialog<bool>(context: context, builder: (_) => _ConfirmDialog(plan: p));
+    final yes = await showDialog<bool>(context: context, animationStyle: popupMotion(context), builder: (_) => _ConfirmDialog(plan: p));
     if (!mounted || yes != true) return;
     setState(() => _applying = p.n);
     final r = await widget.ask({'act': 'apply', 'run': run.run, 'plan': p.n, 'sig': p.sig, 'via': 'app'});
@@ -199,11 +202,11 @@ class _DiagSheetState extends State<DiagSheet> {
   }
 
   Future<void> _editPrompt() async {
-    final saved = await showDialog<bool>(context: context, builder: (_) => _PromptDialog(ask: widget.ask));
+    final saved = await showDialog<bool>(context: context, animationStyle: popupMotion(context), builder: (_) => _PromptDialog(ask: widget.ask));
     if (saved == true && mounted) setState(() => _said = '提示词改好了，下次分析时用上');
   }
 
-  Future<void> _showLog() => showDialog<void>(context: context, builder: (_) => _LogDialog(ask: widget.ask));
+  Future<void> _showLog() => showDialog<void>(context: context, animationStyle: popupMotion(context), builder: (_) => _LogDialog(ask: widget.ask));
 
   @override
   Widget build(BuildContext context) {
@@ -245,7 +248,7 @@ class _DiagSheetState extends State<DiagSheet> {
               child: Text(s, key: const Key('diag-said'), style: TextStyle(color: t.muted, fontSize: t.textSize - 1)),
             ),
           if (!fatal) ...[
-            Divider(height: 1, thickness: 1, color: t.line),
+            Divider(height: t.stroke, thickness: t.stroke, color: t.line),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
               child: Wrap(spacing: 8, runSpacing: 8, children: [
@@ -267,13 +270,13 @@ class _DiagSheetState extends State<DiagSheet> {
   List<Widget> _body(RappTokens t) {
     final muted = TextStyle(color: t.muted);
     if (_error case final e?) {
-      return [Text(e, key: const Key('diag-error'), style: TextStyle(color: t.warn))];
+      return [alertText(context, e, key: const Key('diag-error'))];
     }
     final run = _run;
     if (_busy || run == null) {
       return [
         Row(children: [
-          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          const BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))),
           const SizedBox(width: 10),
           Expanded(child: Text('正在开始…', style: muted)),
         ]),
@@ -287,7 +290,7 @@ class _DiagSheetState extends State<DiagSheet> {
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Padding(
               padding: EdgeInsets.only(top: 3),
-              child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              child: BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -301,12 +304,12 @@ class _DiagSheetState extends State<DiagSheet> {
           if (_lookError case final e?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text('这次没看到：$e', key: const Key('diag-look-error'), style: TextStyle(color: t.warn)),
+              child: alertText(context, '这次没看到：$e', key: const Key('diag-look-error')),
             ),
         ];
       case DiagState.bad:
         return [
-          Text('AI 写的方案 rApp 读不懂：${run.why ?? '原因没写'}', key: const Key('diag-bad'), style: TextStyle(color: t.warn)),
+          alertText(context, 'AI 写的方案 rApp 读不懂：${run.why ?? '原因没写'}', key: const Key('diag-bad')),
           const SizedBox(height: 6),
           Text('点「再分析一次」，让它重写。', style: muted),
         ];
@@ -330,7 +333,7 @@ class _DiagSheetState extends State<DiagSheet> {
     final Widget? action = done != null
         ? Text('已执行 · ${diagHm(done)}', key: Key('diag-done-${p.n}'), style: TextStyle(color: t.on, fontWeight: FontWeight.w600))
         : busy
-            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+            ? const BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
             : p.pause && p.runnable
                 ? RappButton.primary(
                     key: Key('diag-apply-${p.n}'),
@@ -366,18 +369,20 @@ class _DiagSheetState extends State<DiagSheet> {
             key: Key('diag-steps-${p.n}'),
             margin: const EdgeInsets.only(top: 6),
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(border: Border.all(color: t.line), borderRadius: BorderRadius.circular(t.r)),
+            decoration: BoxDecoration(border: t.frame(), borderRadius: BorderRadius.circular(t.r)),
             child: SelectableText(p.steps, style: t.monoOf(TextStyle(color: t.text, fontSize: t.textSize - 1))),
           ),
         if (p.note case final n?)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(n, key: Key('diag-note-${p.n}'), style: TextStyle(color: p.pause && !p.runnable ? t.warn : t.muted)),
+            child: p.pause && !p.runnable
+                ? alertText(context, n, key: Key('diag-note-${p.n}'))
+                : Text(n, key: Key('diag-note-${p.n}'), style: TextStyle(color: t.muted)),
           ),
         if (_applyError[p.n] case final e?)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text('没执行成：$e', key: Key('diag-apply-error-${p.n}'), style: TextStyle(color: t.warn)),
+            child: alertText(context, '没执行成：$e', key: Key('diag-apply-error-${p.n}')),
           ),
       ]),
     );
@@ -522,7 +527,7 @@ class _PromptDialogState extends State<_PromptDialog> {
           Text('AI 工具分析时照这段话做。rApp 会在后面补上读数、定时任务和方案的写法，这部分不用写。', style: TextStyle(color: t.muted)),
           const SizedBox(height: 10),
           if (p == null && _error == null)
-            const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+            const Center(child: BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))))
           else if (p != null)
             TextField(
               key: const Key('diag-prompt-text'),
@@ -536,7 +541,7 @@ class _PromptDialogState extends State<_PromptDialog> {
           if (_said case final s?)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(s, key: const Key('diag-prompt-said'), style: TextStyle(color: t.muted))),
           if (_error case final e?)
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text(e, key: const Key('diag-prompt-error'), style: TextStyle(color: t.warn))),
+            Padding(padding: const EdgeInsets.only(top: 8), child: alertText(context, e, key: const Key('diag-prompt-error'))),
         ]),
       ),
       actions: [
@@ -594,9 +599,9 @@ class _LogDialogState extends State<_LogDialog> {
       content: SizedBox(
         width: 520,
         child: _error != null
-            ? Text(_error!, key: const Key('diag-log-error'), style: TextStyle(color: t.warn))
+            ? alertText(context, _error!, key: const Key('diag-log-error'))
             : records == null
-                ? const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+                ? const Center(child: BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))))
                 : records.isEmpty
                     ? Text('还没有执行过方案', key: const Key('diag-log-empty'), style: TextStyle(color: t.muted))
                     : SingleChildScrollView(
@@ -606,7 +611,7 @@ class _LogDialogState extends State<_LogDialog> {
                               key: Key('diag-record-$i'),
                               padding: const EdgeInsets.symmetric(vertical: 8),
                               decoration: BoxDecoration(
-                                  border: i == 0 ? null : Border(top: BorderSide(color: t.line))),
+                                  border: i == 0 ? null : Border(top: t.side())),
                               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                                 Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Expanded(
@@ -616,10 +621,12 @@ class _LogDialogState extends State<_LogDialog> {
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  Text(r.ok ? '成功' : '没成', style: TextStyle(color: r.ok ? t.on : t.warn, fontWeight: FontWeight.w600)),
+                                  r.ok
+                                      ? Text('成功', style: TextStyle(color: t.on, fontWeight: FontWeight.w600))
+                                      : alertText(context, '没成', key: const Key('diag-log-failed'), style: const TextStyle(fontWeight: FontWeight.w600)),
                                 ]),
                                 if (r.what.isNotEmpty) Text(r.what, style: small),
-                                if (r.why case final w?) Text(w, style: TextStyle(color: t.warn, fontSize: t.textSize - 1)),
+                                if (r.why case final w?) alertText(context, w, style: TextStyle(fontSize: t.textSize - 1)),
                                 if (r.by.word.isNotEmpty) Text(r.by.word, style: small),
                               ]),
                             ),

@@ -37,7 +37,7 @@ void main() {
 
   group('the box', () {
     test('each tier by how full it is, in the theme\'s own text, muted and line', () {
-      for (final theme in RappTheme.values) {
+      for (final theme in RappTheme.values.where((th) => th != RappTheme.paper)) {
         final t = tokensFor(theme);
         expect(modelBoxLook(info('claude-fable-5-2', effort: 'high'), t),
             ModelBoxLook(fill: t.muted.withValues(alpha: .42), border: t.muted, text: t.text), reason: '$theme top');
@@ -55,7 +55,27 @@ void main() {
       }
     });
 
-    for (final theme in RappTheme.values) {
+    // SF-261213-10: Paper has no faint fills. 顶级 a solid black block with white words, 强 a solid frame, 中 a dashed
+    // one, 轻 no frame; ? a solid orange frame and orange words. All four and ? told apart without colour.
+    test('Paper: the tiers by shape, nothing see-through', () {
+      final t = tokensFor(RappTheme.paper);
+      expect(modelBoxLook(info('claude-fable-5-2', effort: 'high'), t), ModelBoxLook(fill: t.text, border: t.text, text: t.bg));
+      expect(modelBoxLook(info('claude-opus-5-5', effort: 'high'), t), ModelBoxLook(border: t.text, text: t.text));
+      expect(modelBoxLook(info('claude-sonnet-5-5', effort: 'high'), t), ModelBoxLook(border: t.text, dashed: true, text: t.text));
+      expect(modelBoxLook(info('claude-haiku-5-5', effort: 'medium'), t), ModelBoxLook(border: Colors.transparent, text: t.muted));
+      final warn = ModelBoxLook(border: t.warn, text: t.warn);
+      expect(modelBoxLook(info(null), t), warn);
+      expect(modelBoxLook(info('mystery-9'), t), warn);
+      // On a picked card's black block: white, 顶级 a white block with black words.
+      expect(modelBoxLook(info('claude-fable-5-2', effort: 'high'), t, onBlock: true), ModelBoxLook(fill: t.bg, border: t.bg, text: t.text));
+      expect(modelBoxLook(info('claude-opus-5-5', effort: 'high'), t, onBlock: true), ModelBoxLook(border: t.bg, text: t.bg));
+      expect(modelBoxLook(info(null), t, onBlock: true), ModelBoxLook(border: t.bg, text: t.bg));
+      // Not on Paper, onBlock changes nothing.
+      final c = tokensFor(RappTheme.westworld);
+      expect(modelBoxLook(info('claude-fable-5-2', effort: 'high'), c, onBlock: true), modelBoxLook(info('claude-fable-5-2', effort: 'high'), c));
+    });
+
+    for (final theme in RappTheme.values.where((th) => th != RappTheme.paper)) {
       testWidgets('drawn: 17 high, 12 px at 500, 4 a side, corners at most 3 ($theme)', (tester) async {
         final t = tokensFor(theme);
         for (final (model, effort) in [('claude-fable-5-2', 'high'), ('claude-opus-5-5', 'high'), ('claude-sonnet-5-5', 'high')]) {
@@ -295,6 +315,88 @@ void main() {
           isEmpty);
       await tester.pumpWidget(block(entry('com.apple.Safari', appName: 'Safari')));
       expect(_mark, findsNothing);
+    });
+
+    // SF-261213-04: a row with no `ai` (its terminal started before its device read models) and one of the AI CLIs in
+    // front still marks ?, on every card; any other program in front, none.
+    TermRow parsed(String fg, {bool host = false, bool crew = false}) => termListFromJson({
+          'terms': [
+            {
+              'id': 'term:pty:7',
+              'name': 'old',
+              'fg': fg,
+              if (host) 'host_agent': true,
+              if (crew) 'by': {'dev': 'A', 'name': '森太一', 'term': 'term:pty:1'},
+            },
+          ],
+        }, 'A')
+            .terms
+            .single;
+
+    testWidgets('no ai, an AI CLI in front: ? on a terminal\'s card, for claude, codex, agy and opencode', (tester) async {
+      for (final prog in ['claude', 'codex', 'agy', 'opencode']) {
+        final r = parsed(prog);
+        expect(r.ai, AiRun(prog: prog), reason: prog);
+        hub.termLists['A'] = TermList('A', terms: [r]);
+        await tester.pumpWidget(block(entry('term:pty:7', appName: prog)));
+        expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget, reason: prog);
+        expect(tester.widget<SessionCard>(find.byType(SessionCard)).menu!.detail!.facts.where((f) => f.label == '模型').single.value,
+            '模型读不到', reason: prog);
+        // The 本机 row card the same.
+        await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, r)))));
+        expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget, reason: '$prog row');
+      }
+      // The maker's icon where the CLI tells it.
+      await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, parsed('claude'))))));
+      expect(find.byKey(const Key('vendor-mark-anthropic')), findsOneWidget);
+    });
+
+    testWidgets('no ai, an AI CLI in front: ? on the Host card and a crew card', (tester) async {
+      const look = HostLook(deviceId: 'A', name: '森太一');
+      final host = parsed('claude', host: true);
+      hub.termLists['A'] = TermList('A', terms: [host]);
+      // The Host slot with the session open, and from its row.
+      await tester.pumpWidget(wrap(SizedBox(width: 260, child: SessionBlock(state: s, entry: entry('term:pty:7'), host: look))));
+      expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget);
+      await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, host, host: look)))));
+      expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget);
+      // A crew card: a terminal the Host opened.
+      final crew = parsed('codex', crew: true);
+      expect(crew.by?.term, 'term:pty:1');
+      hub.termLists['A'] = TermList('A', terms: [crew]);
+      await tester.pumpWidget(block(entry('term:pty:7', appName: 'codex')));
+      expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget);
+      await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, crew)))));
+      expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget);
+    });
+
+    testWidgets('no ai, zsh or vim in front: no mark', (tester) async {
+      for (final fg in ['zsh', 'vim', '-zsh', 'node']) {
+        final r = parsed(fg);
+        expect(r.ai, isNull, reason: fg);
+        hub.termLists['A'] = TermList('A', terms: [r]);
+        await tester.pumpWidget(block(entry('term:pty:7', appName: fg)));
+        expect(_mark, findsNothing, reason: fg);
+        await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, r)))));
+        expect(_mark, findsNothing, reason: '$fg row');
+      }
+    });
+
+    testWidgets('an ai the row carries wins: its model, not ?', (tester) async {
+      final r = termListFromJson({
+        'terms': [
+          {
+            'id': 'term:pty:7',
+            'fg': 'claude',
+            'ai': {'prog': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'},
+          },
+        ],
+      }, 'A')
+          .terms
+          .single;
+      hub.termLists['A'] = TermList('A', terms: [r]);
+      await tester.pumpWidget(block(entry('term:pty:7')));
+      expect(find.text('Op·H'), findsOneWidget);
     });
 
     testWidgets('a terminal row card (本机, the Host slot) takes its row\'s', (tester) async {

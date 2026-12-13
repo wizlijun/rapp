@@ -10,6 +10,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../embed/session_copy.dart';
 import '../embed/session_port.dart';
+import '../user_input.dart';
 import 'attach_source.dart';
 import 'attach_store.dart';
 import 'files_api.dart';
@@ -471,6 +472,7 @@ class TermSessionPort extends SessionPort {
   /// Only the keys the writing panel sends (macOS key codes); the modifiers are not used.
   @override
   void key(Object sid, int keyCode, int modifiers) {
+    userInput(); // not through SessionPort's send: the app lock hears of it here
     final name = _keyNames[keyCode];
     if (name != null) sendKeys(sid, [name]);
   }
@@ -659,6 +661,7 @@ class TermSessionPort extends SessionPort {
   /// looked at meanwhile. When that one is gone, nothing is pasted.
   @override
   void composerSend(Object sid, List<Map<String, Object>> pieces, {String? pane}) {
+    userInput();
     emit(ComposerStateEvent(sid, sending: true));
     final t = _terms[sid], to = pane ?? (t == null ? null : _target(t));
     final h = _held[sid];

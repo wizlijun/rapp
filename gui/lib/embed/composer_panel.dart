@@ -68,9 +68,10 @@ double _keysPerScaleFor(double button) => 2 * button + 4 * _edge;
 const composerFillOpacity = 0.7;
 
 /// The float box at [composerFillOpacity]: the composer's look, for anything else that sits on the picture.
+/// Paper draws nothing see-through: there the box stays opaque.
 BoxDecoration seeThroughBox(RappTokens t) {
   final d = t.floatBox();
-  Color f(Color c) => c.withValues(alpha: c.a * composerFillOpacity);
+  Color f(Color c) => t.eink ? c : c.withValues(alpha: c.a * composerFillOpacity);
   final g = d.gradient;
   return d.copyWith(
     color: d.color == null ? null : f(d.color!),

@@ -21,6 +21,7 @@ mod ctx_store;
 mod statusline;
 mod tokens;
 mod load;
+mod lock;
 mod out;
 // Pure; called on macOS only, its tests run everywhere.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -110,7 +111,7 @@ async fn main() {
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "diag")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -210,6 +211,8 @@ async fn main() {
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,
         Cmd::Audit { days, json } => audit::run(days, json),
+        Cmd::Lock { what, json } => lock::run(what, json).await,
+        Cmd::Wipe { yes, json } => lock::wipe(yes, json).await,
         Cmd::Diag { what, device, json } => diag::run(what, device, json).await,
         Cmd::Host { what, opts } => host::run(what, opts).await,
         Cmd::Statusline { agy } => statusline::run(agy),

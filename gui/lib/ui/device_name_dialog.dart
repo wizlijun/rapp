@@ -6,6 +6,8 @@ import '../service_client.dart' show ServiceException;
 import 'controls.dart' show RappButton;
 import 'lifecycle.dart' show disconnectWord;
 import 'tokens.dart';
+import 'alert_marks.dart';
+import 'popup_motion.dart';
 
 /// What the service's `bad name` means, in words.
 const deviceNameRule = '名字不能为空，不能有控制字符，最长 64 个字符';
@@ -15,7 +17,7 @@ const deviceNameRule = '名字不能为空，不能有控制字符，最长 64 �
 /// closes it without asking the service.
 Future<void> askDeviceName(BuildContext context,
         {required String current, required Future<void> Function(String name) save}) =>
-    showDialog<void>(context: context, builder: (_) => _DeviceNameDialog(current: current, save: save));
+    showDialog<void>(context: context, animationStyle: popupMotion(context), builder: (_) => _DeviceNameDialog(current: current, save: save));
 
 class _DeviceNameDialog extends StatefulWidget {
   const _DeviceNameDialog({required this.current, required this.save});
@@ -84,7 +86,7 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
           if (_error case final e?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text(e, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              child: alertText(context, e, kind: AlertKind.fault),
             ),
         ]),
         actions: [

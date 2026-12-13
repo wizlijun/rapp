@@ -107,6 +107,21 @@ final class ProtocolTests: XCTestCase {
         XCTAssertThrowsError(try decodeOne([30, 3, 0, 0, 0, 0, 0, 9]))
     }
 
+    /// SF-261212-06: `clipHold` is type 46, its payload the UTF-8 itself (as `text`); empty drops the hold.
+    func test_SF261212_06_clipHoldWireFormat() throws {
+        XCTAssertEqual(Message.clipHold("a").encoded(), [46, 1, 0, 0, 0, 0x61])
+        XCTAssertEqual(Message.clipHold("").encoded(), [46, 0, 0, 0, 0])
+        XCTAssertEqual(Message.clipHold("贴").encoded(), [46, 3, 0, 0, 0, 0xE8, 0xB4, 0xB4])
+        XCTAssertEqual(try decodeOne([46, 0, 0, 0, 0]), .clipHold(""))
+        XCTAssertEqual(try decodeOne(Message.clipHold("本机 😀").encoded()), .clipHold("本机 😀"))
+        // Over the hold limit still decodes: the host drops it, the link stays.
+        let big = String(repeating: "x", count: MenuPaste.maxHoldBytes + 1)
+        XCTAssertEqual(try decodeOne(Message.clipHold(big).encoded()), .clipHold(big))
+        XCTAssertThrowsError(try decodeOne([46, 2, 0, 0, 0, 0x61, 0xC3])) { XCTAssertEqual("\($0)", "text is not valid UTF-8") }
+        // 47 is still unknown.
+        XCTAssertThrowsError(try decodeOne([47, 0, 0, 0, 0])) { XCTAssertEqual("\($0)", "unknown message type 47") }
+    }
+
     func testPingPongSavingWireFormat() throws {
         XCTAssertEqual(Message.ping(1).encoded(), [31, 4, 0, 0, 0, 1, 0, 0, 0])
         XCTAssertEqual(Message.pong(2).encoded(), [32, 4, 0, 0, 0, 2, 0, 0, 0])

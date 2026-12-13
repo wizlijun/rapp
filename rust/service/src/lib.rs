@@ -36,6 +36,7 @@ mod pipe;
 pub mod ports;
 pub mod prelogin;
 mod probe;
+mod public_watch;
 mod relay_link;
 mod res;
 pub mod screen;
@@ -65,7 +66,7 @@ use rapp_net::quic::ALPN_PEER;
 use rapp_wire::tls::{device_server_config, ALPN_DEVICE};
 use rapp_wire::Identity;
 use state::State;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -159,6 +160,21 @@ pub struct SvcUpdate {
 pub const WORKER_IDLE: Duration = Duration::from_secs(60);
 /// The local ports given to other devices' shares in the real service: the first one, and how many.
 pub const MAP_PORTS: (u16, u16) = (maps::FIRST, maps::COUNT);
+/// What the service exits with after the IPC `wipe` has finished. Not 0: the Linux systemd unit (`Restart=on-failure`)
+/// and the macOS system agent (`KeepAlive {SuccessfulExit: false}`) restart only on a non-zero exit; the macOS user
+/// agent (`KeepAlive true`) restart on any exit; the Windows user supervisor restarts it after its crash backoff.
+pub const WIPED_EXIT: i32 = 75;
+
+/// The start of a service that is not prelogin: finish a wipe that was cut short, then prepare the data dir.
+/// An unfinished wipe is an error and nothing else is touched: no half-wiped device goes on with its old identity.
+pub fn startup_prelude(marker_dir: &Path, root: &Path, legacy: &Path) -> Result<()> {
+    if let Some(left) = rapp_applock::wipe::resume_if_marked(marker_dir).filter(|l| !l.is_empty()) {
+        anyhow::bail!("清除没做完：\n  {}", left.join("\n  "));
+    }
+    rapp_net::datadir::prepare(root, legacy).map_err(|e| e.context(format!("数据目录 {}", root.display())))?;
+    Ok(())
+}
+
 /// The service's log in `Opts::log_dir` (observability spec §3).
 pub const LOG_FILE: &str = "service.log";
 /// launchd's catch-all for panics and pre-log output; emptied at start once past this.
@@ -208,6 +224,10 @@ pub struct Opts {
     pub resident: Option<Resident>,
     /// Pre-login desktop-only instance (`--prelogin`: Windows phase F, macOS `rapp-daemon`).
     pub prelogin: bool,
+    /// Where the app lock's wipe works and where its public-computer marker is (None: no gate, no wipe; the testkit
+    /// unless a test sets it). With the `public` marker there, nobody may connect in, and those already in are shown
+    /// out. `--prelogin` sets it for the gate only: it has no IPC, so it never wipes.
+    pub applock: Option<rapp_applock::wipe::Places>,
 }
 
 /// Where the running app is and the updater's timings (online-update plan Task 4).
@@ -476,6 +496,8 @@ impl Service {
             update: Mutex::default(),
             update_opts: opts.update,
             restart: tokio::sync::watch::channel(false).0,
+            applock: opts.applock,
+            wipe: tokio::sync::watch::channel(false).0,
             identity: identity.clone(),
             paired,
             relay: Mutex::new(("off", None)),
@@ -555,6 +577,7 @@ impl Service {
         ];
         // `rapp-host screen`, while this service follows the screen.
         tasks.extend(screen::spawn(state.clone()));
+        tasks.extend(public_watch::spawn(state.clone(), public_watch::EVERY));
         #[cfg(unix)]
         if let Some(sock) = ipc_sock {
             tasks.push(tokio::spawn(ipc::serve_sock(state.clone(), sock, ipc_token.clone())));
@@ -664,6 +687,8 @@ impl Service {
             update: Mutex::default(),
             update_opts: None,
             restart: tokio::sync::watch::channel(false).0,
+            applock: opts.applock,
+            wipe: tokio::sync::watch::channel(false).0,
             identity: identity.clone(),
             paired,
             relay: Mutex::new(("off", None)),
@@ -718,14 +743,30 @@ impl Service {
         };
         state.set_permissions(checked);
         let state = Arc::new(state);
-        let tasks = vec![
+        let mut tasks = vec![
             tokio::spawn(peer::accept_loop(state.clone(), endpoint)),
             relay_link::spawn(state.clone(), opts.advertise_lan),
         ];
+        tasks.extend(public_watch::spawn(state.clone(), public_watch::EVERY));
         Ok(Service { port, ipc_port: 0, shifted, state, tasks, stopped: Default::default() })
     }
 
     /// Resolves once a new version has been put in place and this service should exit.
+    /// Completes once the IPC `wipe` was asked for.
+    pub fn wipe_wanted(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut rx = self.state.wipe.subscribe();
+        async move {
+            if rx.wait_for(|r| *r).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    /// The places a wipe works on (`Opts::applock`).
+    pub fn applock_places(&self) -> Option<rapp_applock::wipe::Places> {
+        self.state.applock.clone()
+    }
+
     pub fn restart_wanted(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         let mut rx = self.state.restart.subscribe();
         async move {

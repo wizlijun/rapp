@@ -1,7 +1,8 @@
 //! UI Automation focus chain, password-field detection, and cover dismissal on a dedicated COM MTA thread (Task 9).
 //!
-//! Privacy: only reads bounding rectangles, control types, native window handles, and `CurrentIsPassword`.
-//! Never reads element names, values, or text content.
+//! Privacy: only reads bounding rectangles, control types, native window handles, and `CurrentIsPassword`;
+//! the one name read is a menu item's, under a press, to tell whether it is "Paste" (SF-261212-06): compared and
+//! dropped, never kept or sent. Never reads values or text content.
 
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use rapp_host_core::focus::{PanelMiss, Query};
 use rapp_host_core::geometry::{Point, Rect};
 use rapp_host_core::platform::{ControlOps, RawWindow};
 use rapp_host_core::query::QueryDeadline;
+use rapp_host_core::session::menu_paste::is_paste_title;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -25,7 +27,7 @@ use crate::appid::{is_never_close, same_app};
 use crate::classify::{explorer_window_counts, is_system_surface};
 use crate::helper::client::HelperSlot;
 use crate::ids::window_id;
-use crate::roles::role;
+use crate::roles::{role, UIA_MENU_ITEM};
 use crate::win::displays::{enumerate_monitors, pixel_rect_to_points, point_to_physical, PixelRect};
 use crate::win::lock;
 use crate::win::windows::{
@@ -34,6 +36,10 @@ use crate::win::windows::{
 };
 
 const MAX_DEPTH: usize = 40;
+/// The whole "is this a Paste menu item" check gets this long; later is "not paste" (SF-261212-06).
+const PASTE_ITEM_BUDGET: Duration = Duration::from_millis(150);
+/// Ancestors looked at above the element under the press.
+const PASTE_ITEM_CLIMB: usize = 3;
 
 enum UiaReq {
     FocusChain {
@@ -47,6 +53,11 @@ enum UiaReq {
     },
     FocusSignature {
         reply: Sender<Option<u64>>,
+    },
+    PasteItem {
+        at: Point,
+        deadline: Instant,
+        reply: Sender<bool>,
     },
     Shutdown,
 }
@@ -77,6 +88,13 @@ fn uia_worker(rx: std::sync::mpsc::Receiver<UiaReq>) {
                     .and_then(|el| unsafe { el.CurrentIsPassword() }.ok())
                     .is_some_and(|b| b.as_bool());
                 let _ = reply.send(secure);
+            }
+            UiaReq::PasteItem { at, deadline, reply } => {
+                let paste = match (&uia, &walker) {
+                    (Some(u), Some(w)) => paste_item_at(u, w, at, deadline),
+                    _ => false,
+                };
+                let _ = reply.send(paste);
             }
             UiaReq::FocusSignature { reply } => {
                 let sig = uia
@@ -178,6 +196,38 @@ fn read_focus_chain(
     } else {
         Ok(rects)
     }
+}
+
+/// Whether `at` (global points) is on an enabled "Paste" menu item: from the element under it up through at most
+/// `PASTE_ITEM_CLIMB` ancestors, the first menu item decides (enabled, and its name a paste title). Past
+/// `deadline` the answer is no.
+fn paste_item_at(uia: &IUIAutomation, walker: &IUIAutomationTreeWalker, at: Point, deadline: Instant) -> bool {
+    let monitors = enumerate_monitors();
+    let (px, py) = point_to_physical(at, &monitors);
+    let Ok(mut cur) = (unsafe { uia.ElementFromPoint(POINT { x: px, y: py }) }) else {
+        return false;
+    };
+    for level in 0..=PASTE_ITEM_CLIMB {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        let menu_item = unsafe { cur.CurrentControlType() }.ok().is_some_and(|ct| ct.0 == UIA_MENU_ITEM);
+        if menu_item {
+            let enabled = unsafe { cur.CurrentIsEnabled() }.ok().is_some_and(|b| b.as_bool());
+            if !enabled || Instant::now() >= deadline {
+                return false;
+            }
+            return unsafe { cur.CurrentName() }.ok().is_some_and(|name| is_paste_title(&name.to_string()));
+        }
+        if level == PASTE_ITEM_CLIMB {
+            break;
+        }
+        match unsafe { walker.GetParentElement(&cur) } {
+            Ok(parent) => cur = parent,
+            Err(_) => break,
+        }
+    }
+    false
 }
 
 /// `ControlOps` backed by the dedicated UI Automation thread.
@@ -299,6 +349,15 @@ impl ControlOps for WinControlOps {
         let regular = !is_never_close(&id)
             && (!same_app(&id, "explorer.exe") || explorer_window_counts(&class));
         Some((pid as i32, id, regular))
+    }
+
+    fn paste_item_at(&mut self, at: Point) -> bool {
+        let (reply_tx, reply_rx) = channel();
+        let deadline = Instant::now() + PASTE_ITEM_BUDGET;
+        if self.tx.send(UiaReq::PasteItem { at, deadline, reply: reply_tx }).is_err() {
+            return false;
+        }
+        reply_rx.recv_timeout(PASTE_ITEM_BUDGET).unwrap_or(false)
     }
 
     fn close_cover(&mut self, pid: i32, at: Point) -> bool {

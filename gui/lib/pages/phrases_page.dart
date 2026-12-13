@@ -9,6 +9,7 @@ import 'strip_kind_list.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
+import '../ui/popup_motion.dart';
 
 Future<void> openPhrasesPage(BuildContext context, MainState state) => Navigator.of(context)
     .push(MaterialPageRoute<void>(builder: (_) => PhrasesPage(state: state)));
@@ -16,6 +17,7 @@ Future<void> openPhrasesPage(BuildContext context, MainState state) => Navigator
 /// The edit sheet: [p] to change, null for a new one. Null back when cancelled.
 Future<Phrase?> editPhrase(BuildContext context, {Phrase? p}) => showModalBottomSheet<Phrase>(
       context: context,
+      sheetAnimationStyle: popupMotion(context),
       isScrollControlled: true,
       backgroundColor: RappTokens.of(context).bg,
       builder: (_) => _PhraseEditor(start: p),

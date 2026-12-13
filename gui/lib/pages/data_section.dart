@@ -10,6 +10,8 @@ import '../platform_caps.dart';
 import '../system_open.dart';
 import 'section_card.dart';
 import '../ui/controls.dart';
+import '../ui/tokens.dart';
+import '../ui/popup_motion.dart';
 
 /// Opens [path] in the platform file manager (iOS / Android: the share sheet).
 Future<void> openFolderDefault(String path) async {
@@ -55,6 +57,7 @@ class _DataSectionState extends State<DataSection> {
     final c = TextEditingController();
     final r = await showDialog<String>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => AlertDialog(
         title: const Text('新位置'),
         content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: '文件夹的完整路径')),
@@ -80,6 +83,7 @@ class _DataSectionState extends State<DataSection> {
         : '会把 $from 里的数据复制到 $to，原来的留着不动。$tail';
     final ok = await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => AlertDialog(
         title: const Text('改数据目录的位置？'),
         content: Text(body),
@@ -108,7 +112,7 @@ class _DataSectionState extends State<DataSection> {
   Widget _row(String label, String value) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(children: [
-          SizedBox(width: 72, child: Text(label, style: const TextStyle(color: Colors.grey))),
+          SizedBox(width: 72, child: Text(label, style: TextStyle(color: RappTokens.of(context).eink ? RappTokens.of(context).muted : Colors.grey))),
           Expanded(child: SelectableText(value)),
         ]),
       );

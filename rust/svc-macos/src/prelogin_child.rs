@@ -20,6 +20,9 @@ pub struct Spec {
     pub occupied: bool,
     pub data_root: PathBuf,
     pub log_dir: PathBuf,
+    /// The owner's config dir (`rapp_net::config::platform_config_dir` for the owner), where the app lock's
+    /// public-computer marker lives: the child (root, `HOME=/var/root`) cannot find it by itself.
+    pub marker_dir: Option<PathBuf>,
 }
 
 /// `--prelogin [--occupied] --resident system`.
@@ -34,12 +37,14 @@ pub fn args(occupied: bool) -> Vec<&'static str> {
 
 /// The whole environment of the child (set after `env_clear`).
 pub fn env(spec: &Spec) -> Vec<(&'static str, PathBuf)> {
-    vec![
+    let mut env = vec![
         ("RAPP_HOME", spec.data_root.clone()),
         ("RAPP_LOG_DIR", spec.log_dir.clone()),
         ("HOME", PathBuf::from("/var/root")),
         ("PATH", PathBuf::from("/usr/bin:/bin:/usr/sbin:/sbin")),
-    ]
+    ];
+    env.extend(spec.marker_dir.clone().map(|d| ("RAPP_MARKER_DIR", d)));
+    env
 }
 
 /// `prelogin.log`, the child's stdout and stderr: moved to `prelogin.log.1` once over
@@ -210,6 +215,14 @@ mod tests {
     }
 
     #[test]
+    fn env_names_the_owners_marker_dir_when_known() {
+        let mut spec = Spec { exe: "x".into(), occupied: false, data_root: "/r".into(), log_dir: "/l".into(), marker_dir: None };
+        assert!(env(&spec).iter().all(|(k, _)| *k != "RAPP_MARKER_DIR"));
+        spec.marker_dir = Some("/Users/b/Library/Application Support/rapp".into());
+        assert!(env(&spec).contains(&("RAPP_MARKER_DIR", PathBuf::from("/Users/b/Library/Application Support/rapp"))));
+    }
+
+    #[test]
     fn args_table() {
         assert_eq!(args(false), ["--prelogin", "--resident", "system"]);
         assert_eq!(
@@ -254,6 +267,7 @@ mod tests {
             occupied: false,
             data_root: d.path().into(),
             log_dir: d.path().join("logs"),
+            marker_dir: None,
         };
         let c = Child::start(&spec, Arc::new(Notify::new())).unwrap();
         let pid = c.pid();
@@ -282,6 +296,7 @@ mod tests {
             occupied: false,
             data_root: d.path().into(),
             log_dir: d.path().join("logs"),
+            marker_dir: None,
         };
         let exited = Arc::new(Notify::new());
         let c = Child::start(&spec, exited.clone()).unwrap();

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../llm_api.dart';
+import 'alert_marks.dart';
 import 'controls.dart';
 import 'main_state.dart';
 import 'secure_text_field.dart';
@@ -130,13 +131,9 @@ class _LlmSettingsRowState extends State<LlmSettingsRow> {
         if (status != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              status,
-              key: const Key('llm-status'),
-              style: style.copyWith(
-                color: _testing || p!.ok ? t.muted : Theme.of(context).colorScheme.error,
-              ),
-            ),
+            child: _testing || p!.ok
+                ? Text(status, key: const Key('llm-status'), style: style.copyWith(color: t.muted))
+                : alertText(context, status, kind: AlertKind.fault, key: const Key('llm-status'), style: style),
           ),
       ]),
     );

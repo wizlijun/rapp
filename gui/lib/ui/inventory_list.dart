@@ -18,6 +18,7 @@ import 'session_model.dart';
 import 'session_row.dart' show SessionGroupTitle;
 import 'term_record_dialog.dart';
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// The two folds: the parked terminals, and every other ended one.
 enum _Kind { parked, history }
@@ -159,7 +160,7 @@ class _InventoryListState extends State<InventoryList> {
   /// 收起 [e]; when its program works or asks, asks first, then parks with force.
   Future<void> _park(SessionEntry e) async {
     if (await state.parkTerm(e.id, e.app) != ParkOutcome.busy || !mounted) return;
-    final go = await showDialog<bool>(context: context, builder: (_) => const _ParkBusyDialog()) == true;
+    final go = await showDialog<bool>(context: context, animationStyle: popupMotion(context), builder: (_) => const _ParkBusyDialog()) == true;
     if (go && mounted) await state.parkTerm(e.id, e.app, force: true);
   }
 

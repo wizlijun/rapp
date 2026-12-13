@@ -267,7 +267,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: items.isEmpty
                     ? Text('没有等你的。', style: big)
                     : Text.rich(TextSpan(style: big, children: [
-                        TextSpan(text: '${items.length}', style: TextStyle(color: t.accent)),
+                        // How many wait: the attention colour (Bull's yellow, the accent elsewhere).
+                        TextSpan(text: '${items.length}', style: TextStyle(color: t.attention)),
                         const TextSpan(text: ' 件等你'),
                       ])),
               ),
@@ -641,12 +642,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 ? null
                 : Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: LinearProgressIndicator(
-                      value: w.progress! / 100,
-                      minHeight: 2,
-                      color: t.on,
-                      backgroundColor: t.line,
-                    ),
+                    // Paper: a black bar in a black frame on white (green on the black rule would not read).
+                    child: t.eink
+                        ? DecoratedBox(
+                            decoration: BoxDecoration(border: t.frame(t.text)),
+                            child: LinearProgressIndicator(value: w.progress! / 100, minHeight: 4, color: t.text, backgroundColor: t.bg),
+                          )
+                        : LinearProgressIndicator(
+                            value: w.progress! / 100,
+                            minHeight: 2,
+                            color: t.on,
+                            backgroundColor: t.line,
+                          ),
                   ),
           );
 

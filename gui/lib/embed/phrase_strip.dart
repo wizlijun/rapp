@@ -24,6 +24,7 @@ import 'remote_session.dart';
 import 'session_port.dart';
 import 'strip_cmds.dart';
 import 'strip_tools.dart';
+import '../ui/popup_motion.dart';
 
 /// What a command says in 命令▾ when no AI tool it knows is in front.
 const noToolHint = '这里没有认得的 AI 工具，发不了命令';
@@ -72,6 +73,7 @@ final go = use ?? (it) => useStripItem(state: state, session: session, port: por
   (String, String)? said;
   return showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: popupMotion(context),
     isScrollControlled: true,
     backgroundColor: RappTokens.of(context).bg,
     builder: (sheet) => StatefulBuilder(
@@ -103,9 +105,10 @@ final go = use ?? (it) => useStripItem(state: state, session: session, port: por
           }) {
             final starred = q.stars.contains(ref);
             final hint = said?.$1 == ref ? said!.$2 : null;
+            // Paper draws nothing see-through: a grey row is muted words instead of faded.
             final tile = ListTile(
               key: key,
-              title: Text(title, style: TextStyle(color: t.text)),
+              title: Text(title, style: TextStyle(color: grey && t.eink ? t.muted : t.text)),
               subtitle: hint == null
                   ? null
                   : Text(hint, key: const Key('menu-hint'), style: TextStyle(color: t.muted, fontSize: 13)),
@@ -115,7 +118,7 @@ final go = use ?? (it) => useStripItem(state: state, session: session, port: por
               ]),
               onTap: onTap,
             );
-            return grey ? Opacity(opacity: .4, child: tile) : tile;
+            return grey && !t.eink ? Opacity(opacity: .4, child: tile) : tile;
           }
 
           final rows = [
@@ -343,7 +346,12 @@ class _PhraseStripState extends State<PhraseStrip> {
             .width;
         Widget chip(Key key, String label, {required VoidCallback onTap, GestureLongPressStartCallback? onLong,
             bool ticked = false, bool put = false, bool cmd = false, bool grey = false}) {
-          final color = ticked ? t.on : (cmd ? t.accent : t.line);
+          // Paper: nothing see-through; ticked is a solid black block with white words, grey is muted words.
+          final paper = t.eink;
+          final color = paper
+              ? (ticked ? t.pickFill : (grey ? t.muted : (cmd ? t.accent : t.line)))
+              : (ticked ? t.on : (cmd ? t.accent : t.line));
+          final ink = paper ? (ticked ? t.pickInk : (grey ? t.muted : t.text)) : null;
           Widget c = Padding(
             padding: EdgeInsets.only(right: stripGapOf(m)),
             child: GestureDetector(
@@ -357,19 +365,24 @@ class _PhraseStripState extends State<PhraseStrip> {
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: ticked ? Color.alphaBlend(t.on.withValues(alpha: .18), t.raise.first) : t.raise.first,
+                  color: paper
+                      ? (ticked ? t.pickFill : t.raise.first)
+                      : (ticked ? Color.alphaBlend(t.on.withValues(alpha: .18), t.raise.first) : t.raise.first),
                   borderRadius: BorderRadius.circular(m.chip / 2),
-                  border: Border.all(color: color, width: ticked ? 2 : 1),
+                  border: Border.all(color: color, width: ticked ? 2 : t.stroke),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  if (ticked) ...[Icon(Icons.check, size: 14, color: t.on), const SizedBox(width: 3)],
-                  Text(label, maxLines: 1, textAlign: TextAlign.center, style: label13),
-                  if (put) ...[const SizedBox(width: 3), Icon(Icons.keyboard_return, size: 12, color: t.muted)],
+                  if (ticked) ...[Icon(Icons.check, size: 14, color: ink ?? t.on), const SizedBox(width: 3)],
+                  Text(label, maxLines: 1, textAlign: TextAlign.center, style: ink == null ? label13 : label13.copyWith(color: ink)),
+                  if (put) ...[
+                    const SizedBox(width: 3),
+                    Icon(Icons.keyboard_return, size: 12, color: paper && ticked ? t.pickInk : t.muted),
+                  ],
                 ]),
               ),
             ),
           );
-          if (grey) c = Opacity(opacity: .4, child: c);
+          if (grey && !paper) c = Opacity(opacity: .4, child: c);
           return cmd ? Semantics(label: '命令：$label', button: true, excludeSemantics: true, child: c) : c;
         }
 
@@ -390,13 +403,14 @@ class _PhraseStripState extends State<PhraseStrip> {
               chips.add(chip(Key('phrase-$i'), c.labelOf(),
                   ticked: _ticked == ref,
                   cmd: true,
-                  grey: actionFor(c, tool) == null,
+                  grey: actionFor(c, tool) == null || (t.eink && blocked),
                   onTap: () => _use(c, ref),
                   onLong: (d) => _menu(i, d.globalPosition)));
             } else if (it case final Phrase p) {
               chips.add(chip(Key('phrase-$i'), p.text,
                   ticked: _ticked == ref,
                   put: p.put,
+                  grey: t.eink && blocked,
                   onTap: () => _use(p, ref),
                   onLong: (d) => _menu(i, d.globalPosition)));
             }
@@ -412,7 +426,8 @@ class _PhraseStripState extends State<PhraseStrip> {
                       child: Text(hint, key: const Key('phrase-hint'), style: TextStyle(color: t.muted, fontSize: 13)),
                     )
                   : Opacity(
-                      opacity: blocked ? .4 : 1,
+                      // Paper: the chips grey themselves (nothing see-through).
+                      opacity: blocked && !t.eink ? .4 : 1,
                       child: ListView(
                         key: const Key('phrase-strip-list'),
                         scrollDirection: Axis.horizontal,

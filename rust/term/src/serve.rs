@@ -297,6 +297,9 @@ enum Req {
         #[serde(default)]
         far: Option<Far>,
         term: String,
+        /// Only whether the caller may end it (lesson-used spec §1): nothing is ended.
+        #[serde(default)]
+        check: bool,
     },
     /// Put the terminal away, to be taken up again (`resume_cmd`); with `force` also while its program works or asks.
     ParkCmd {
@@ -833,11 +836,11 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::EndOwn { here, caller, far, term } => {
+            Req::EndOwn { here, caller, far, term, check } => {
                 self.heard_here(&here);
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.end_own(who, &term).await,
+                    Ok(_) => self.end_own(who, &term, check).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await

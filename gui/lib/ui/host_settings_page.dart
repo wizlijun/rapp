@@ -30,6 +30,8 @@ import 'main_state.dart';
 import 'model_mark.dart';
 import 'step_slider.dart';
 import 'tokens.dart';
+import 'alert_marks.dart';
+import 'popup_motion.dart';
 
 const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
 const hostNoneText = '这台设备还没有 Host';
@@ -685,6 +687,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     }
     final drop = await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => AlertDialog(
         content: Text('有 $n 处没写入，丢掉吗？'),
         actions: [
@@ -732,7 +735,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             if (link == null) {
               body = _center(context, '读不到 Host 设置');
             } else if (d == null) {
-              body = const Center(child: CircularProgressIndicator());
+              body = const Center(child: BusyMark(spinner: CircularProgressIndicator()));
             } else if (none) {
               body = _NoHost(key: const Key('host-none'), onOnboard: _onboard);
             } else {
@@ -751,9 +754,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   onIdentity: wide ? () => _openIdentity(d) : null,
                   onWork: wide ? _openProfile : null,
                 ),
-                Divider(height: 1, color: t.line),
+                Divider(height: t.stroke, color: t.line),
                 Expanded(child: _tabBody(context, tab, wide, short, d, profiles?.profileOf(_id))),
-                Divider(height: 1, color: t.line),
+                Divider(height: t.stroke, color: t.line),
                 _StatusBar(
                   _rounds,
                   atWork: _atWork,
@@ -774,7 +777,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                 onRevert: _revert,
                 onWrite: _write,
               ),
-              Divider(height: 1, color: t.line),
+              Divider(height: t.stroke, color: t.line),
               // What did not take effect: until a button is used, the page closes or a later 写入 takes.
               if (_apply.problem case final p?)
                 _ApplyBanner(
@@ -808,9 +811,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   Widget _tabBody(BuildContext context, String tab, bool wide, bool short, HostSettingsDraft d, HostProfile? p) {
     if (tab == soulTab) {
+      // Landscape: the sliders scroll on their own and the radar stays put (SF-261213-09); portrait: the tab scrolls.
+      if (wide) return _soul(context, d, wide, short);
       return LayoutBuilder(
         builder: (context, box) => SingleChildScrollView(
-          child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: _soul(context, d, wide, short, box.maxHeight)),
+          child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: _soul(context, d, wide, short)),
         ),
       );
     }
@@ -819,12 +824,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final (left, right) = switch (tab) {
       '档案' => (_identity(context, d, p), _workload(context, p)),
       '岗位' => (_postLeft(context, d), _watch(context, d, short)),
-      modelsTab => (_modelsLeft(context), _modelsUses(context)),
+      modelsTab => (_modelsLeft(context, wide), _modelsUses(context)),
       _ => (_patrolLeft(context, d, short), _schedule(context, d)),
     };
     // 盯着的文件 needs more room on a short tablet: its chips would not fit a narrow column.
     final (flexLeft, flexRight) = tab == '档案' || (short && tab == '岗位') ? (1, 1) : (3, 2);
-    final t = RappTokens.of(context);
     return LayoutBuilder(builder: (context, box) {
       final content = Padding(
         padding: EdgeInsets.symmetric(horizontal: wide ? 28 : 24, vertical: short ? 4 : 12),
@@ -832,10 +836,15 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           if (line != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text(line, key: const Key('host-line'), style: _base(context).copyWith(color: t.warn)),
+              child: alertText(context, line, key: const Key('host-line'), style: _base(context)),
             ),
           if (models && line == null) ?_modelsBanner(context),
-          if (wide)
+          // 模型: the matrix across the page, 「哪类活用哪一档」 under it (SF-261213-03, plan A).
+          if (models) ...[
+            left,
+            const SizedBox(height: 16),
+            right,
+          ] else if (wide)
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(flex: flexLeft, child: left),
               const SizedBox(width: 32),
@@ -855,18 +864,17 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   // 灵魂矩阵
   /// 12 sliders in 4 groups, each group under a line and its name; the groups' averages on a radar, and what it is
-  /// (soul matrix spec §8). In landscape the 12 rows share the height there is (48 each when it fits, at least 40);
-  /// where a short tablet cannot hold them in one column, the groups go two by two with the radar under them.
-  Widget _soul(BuildContext context, HostSettingsDraft d, bool wide, bool short, double height) {
+  /// (soul matrix spec §8). Every row is 48 high (the touch size), never squeezed. In landscape (SF-261213-09) the
+  /// sliders are one column on the left, the groups in their order, scrolling on their own where the page is too low
+  /// for them (iPad mini, the unfolded Duo); the radar stays put on the right. In portrait the radar is under them and
+  /// the whole tab scrolls ([_tabBody]).
+  Widget _soul(BuildContext context, HostSettingsDraft d, bool wide, bool short) {
     final t = RappTokens.of(context);
     final base = _base(context);
     final narrow = MediaQuery.sizeOf(context).width < _narrowAt;
     final line = _soulLine;
     final edit = _soulEditable;
-    const gap = 4.0, lineH = 28.0;
-    final pad = wide ? 4.0 : 12.0;
-    final rowH = wide ? ((height - 2 * pad - (line == null ? 0 : lineH) - 3 * gap) / 12).floorToDouble().clamp(40.0, 48.0) : 48.0;
-    final grid = short && height < 2 * pad + (line == null ? 0 : lineH) + 3 * gap + 12 * 40;
+    const gap = 4.0, lineH = 28.0, rowH = 48.0;
     final levels = d.soulLevels;
     Widget slider(SoulTrait s) {
       final level = levels[s.key];
@@ -878,8 +886,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         word: level == null ? unsetWord : s.short[level - 1],
         unset: level == null,
         detail: level == null ? null : s.lines[level - 1],
-        height: grid ? 48 : rowH,
-        labelWidth: narrow ? 84 : (grid ? 110 : 140),
+        height: rowH,
+        labelWidth: narrow ? 84 : 140,
         wordWidth: narrow ? 96 : 110,
         onChanged: edit ? (i) => d.setSoul(s.key, i + 1) : null,
       );
@@ -887,7 +895,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
     Widget group(SoulGroup g) => SizedBox(
           key: Key('soul-group-${g.name}'),
-          height: (grid ? 48 : rowH) * 3,
+          height: rowH * 3,
           child: Row(children: [
             Container(width: 2, color: t.line),
             const SizedBox(width: 8),
@@ -902,68 +910,72 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           ]),
         );
     final sliders = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (grid)
-        for (var i = 0; i < soulGroups.length; i += 2) ...[
-          if (i > 0) const SizedBox(height: gap),
-          Row(children: [
-            Expanded(child: group(soulGroups[i])),
-            const SizedBox(width: 24),
-            Expanded(child: group(soulGroups[i + 1])),
-          ]),
-        ]
-      else
-        for (final (i, g) in soulGroups.indexed) ...[
-          if (i > 0) const SizedBox(height: gap),
-          group(g),
-        ],
+      for (final (i, g) in soulGroups.indexed) ...[
+        if (i > 0) const SizedBox(height: gap),
+        group(g),
+      ],
     ]);
     final radar = SoulRadar(key: const Key('soul-radar'), values: soulAverages(levels), names: [for (final g in soulGroups) g.name]);
     final note = Text(soulNoteText, style: base.copyWith(color: t.muted));
-    final Widget body;
-    if (wide && !grid) {
-      body = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(flex: 3, child: sliders),
-        const SizedBox(width: 32),
-        Expanded(
-          flex: 2,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const _Head('四组平均', 'AVERAGE', trailing: _Experiment()),
-            SizedBox(height: 260, child: radar),
-            const SizedBox(height: 8),
-            note,
-          ]),
-        ),
-      ]);
-    } else {
-      // Two by two: the radar takes what is left under the groups.
-      final side = grid ? (height - 2 * pad - (line == null ? 0 : lineH) - 288 - gap - 8).clamp(96.0, 140.0) : 140.0;
-      body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        sliders,
-        SizedBox(height: grid ? 8 : 12),
-        Row(children: [
-          SizedBox.square(dimension: side, child: radar),
-          const SizedBox(width: 16),
+    final warn = line == null
+        ? null
+        : SizedBox(
+            height: lineH,
+            child: alertText(context, line, key: const Key('soul-line'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base),
+          );
+    if (wide) {
+      final vpad = short ? 4.0 : 12.0;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (warn != null) Padding(padding: EdgeInsets.only(top: vpad), child: warn),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const _Experiment(), const SizedBox(height: 8), note]),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                flex: 3,
+                child: SingleChildScrollView(
+                  key: const Key('soul-scroll'),
+                  padding: EdgeInsets.symmetric(vertical: vpad),
+                  child: sliders,
+                ),
+              ),
+              const SizedBox(width: 32),
+              Expanded(
+                flex: 2,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: vpad),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    const _Head('四组平均', 'AVERAGE'),
+                    // 260 high where there is room; a low page gives it less, the note stays under it.
+                    Flexible(child: SizedBox(height: 260, child: radar)),
+                    const SizedBox(height: 8),
+                    note,
+                  ]),
+                ),
+              ),
+            ]),
           ),
         ]),
-      ]);
+      );
     }
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: wide ? 28 : (narrow ? 16 : 24), vertical: pad),
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 24, vertical: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (line != null)
-          SizedBox(
-            height: lineH,
-            child: Text(line, key: const Key('soul-line'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.warn)),
-          ),
-        body,
+        ?warn,
+        sliders,
+        const SizedBox(height: 12),
+        Row(children: [
+          SizedBox.square(dimension: 140, child: radar),
+          const SizedBox(width: 16),
+          Expanded(child: note),
+        ]),
       ]),
     );
   }
 
-  // 模型 (model tier spec §5): MODELS.md's rows and tiers on the left, 「哪类活用哪一档」 on the right. Each edit is
-  // written at once and confirmed with it: the page's 写入 is not for these.
+  // 模型 (model tier spec §5): MODELS.md's rows as a matrix, a maker a line and a tier a column, across the page;
+  // 「哪类活用哪一档」 under it (SF-261213-03, plan A). Each edit is written at once and confirmed with it: the page's 写入
+  // is not for these.
 
   /// Why the 模型 tab is greyed; null when it can be used.
   String? get _modelsLine {
@@ -996,7 +1008,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: quiet
           ? null
-          : BoxDecoration(color: t.warn.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.warn)),
+          // Paper: no wash, only the orange frame.
+          : BoxDecoration(color: t.eink ? null : t.warn.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(t.r), border: t.frame(t.warn)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(child: Text(say, key: const Key('models-state'), style: base.copyWith(color: quiet ? t.muted : t.text))),
@@ -1026,18 +1039,28 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     );
   }
 
-  Widget _modelsLeft(BuildContext context) {
+  /// The matrix; [wide]: the makers' column has room for the icon and the name on one line.
+  Widget _modelsLeft(BuildContext context, bool wide) {
     final m = _models;
     final t = RappTokens.of(context);
     final rows = m?.rows ?? const <HostModelRow>[];
+    final edit = _rowsEditable;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _Head(
         '模型',
         'MODELS',
-        trailing: TextButton(key: const Key('models-add'), onPressed: _rowsEditable ? _addModel : null, child: const Text('＋ 加一个')),
+        trailing: TextButton(key: const Key('models-add'), onPressed: edit ? _addModel : null, child: const Text('＋ 加一个')),
       ),
-      if (m != null && rows.isEmpty) Text(hostModelsEmptyText, style: _base(context).copyWith(color: t.muted)),
-      for (final r in rows) _ModelRow(row: r, onTap: _rowsEditable ? () => _editModel(r) : null),
+      if (m != null && rows.isEmpty)
+        Text(hostModelsEmptyText, style: _base(context).copyWith(color: t.muted))
+      else if (rows.isNotEmpty)
+        _ModelMatrix(
+          key: const Key('models-matrix'),
+          lines: hostModelMatrix(rows),
+          wide: wide,
+          onModel: edit ? _editModel : null,
+          onAdd: edit ? _addModelAt : null,
+        ),
     ]);
   }
 
@@ -1086,6 +1109,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Future<void> _editModel(HostModelRow r) async {
     final picked = await showDialog<String>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => SimpleDialog(
         title: Text(hostModelLabel(r)),
         children: [
@@ -1123,10 +1147,23 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Future<void> _addModel() async {
     final table = ModelTable.current, m = _models;
     if (table == null || m == null) return;
-    final picked = await showDialog<PickOption>(context: context, builder: (_) => _ModelAddDialog(choices: hostModelChoices(table, m.rows)));
+    final picked = await showDialog<PickOption>(context: context, animationStyle: popupMotion(context), builder: (_) => _ModelAddDialog(choices: hostModelChoices(table, m.rows)));
     final now = _models;
     if (picked == null || now == null || !mounted) return;
     final row = HostModelRow(picked.pick.vendor.name, picked.pick.model, picked.pick.effort.abbr, picked.tier.name);
+    if (now.rows.any(row.sameAs)) return;
+    await _sendModels(rows: [...now.rows, row]);
+  }
+
+  /// An empty cell's 「＋」: [vendor]'s models only; the pick goes into [tier].
+  Future<void> _addModelAt(Vendor vendor, Tier tier) async {
+    final table = ModelTable.current, m = _models;
+    if (table == null || m == null) return;
+    final choices = hostModelChoices(table, m.rows).where((g) => g.vendor == vendor).toList();
+    final picked = await showDialog<PickOption>(context: context, animationStyle: popupMotion(context), builder: (_) => _ModelAddDialog(choices: choices, into: tier));
+    final now = _models;
+    if (picked == null || now == null || !mounted) return;
+    final row = HostModelRow(picked.pick.vendor.name, picked.pick.model, picked.pick.effort.abbr, tier.name);
     if (now.rows.any(row.sameAs)) return;
     await _sendModels(rows: [...now.rows, row]);
   }
@@ -1254,7 +1291,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   Future<void> _editCron(HostSettingsDraft d, CronJob? j) async {
-    final r = await showDialog<Object>(context: context, builder: (_) => CronJobDialog(job: j, taken: {for (final x in d.cronJobs) x.id}));
+    final r = await showDialog<Object>(context: context, animationStyle: popupMotion(context), builder: (_) => CronJobDialog(job: j, taken: {for (final x in d.cronJobs) x.id}));
     if (r == null || !mounted) return;
     if (r == CronJobDialog.delete && j != null) return d.removeCronJob(j.id);
     if (r is Map<String, dynamic>) d.putCronJob(r);
@@ -1270,6 +1307,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         id: 'dir',
         label: 'Host 目录',
         value: _dir.isEmpty ? '—' : _dir,
+        lines: 2,
         onTap: comp
             ? () async {
                 final v = await _askText(context, 'Host 目录', _dir, hint: '完整的路径');
@@ -1335,7 +1373,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             key: Key('host-watch-$w'),
             label: Text(w, style: style),
             backgroundColor: t.bg,
-            side: BorderSide(color: t.line),
+            side: t.side(),
             onDeleted: host ? () => d.watch = [for (final x in d.watch) if (x != w) x] : null,
             isEnabled: host,
           ),
@@ -1343,7 +1381,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           key: const Key('host-watch-add'),
           label: Text('＋ 加一个', style: style),
           backgroundColor: t.bg,
-          side: BorderSide(color: t.line),
+          side: t.side(),
           onPressed: host
               ? () async {
                   final v = (await _askText(context, '盯着的文件', '', hint: '相对 Host 目录的路径'))?.trim();
@@ -1396,6 +1434,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         id: 'version',
         label: '版本',
         value: n == 0 ? '—' : '第 $n 版 · $since 起',
+        lines: 2,
         trailing: TextButton(
           key: const Key('host-version-up'),
           onPressed: host && d.since.isNotEmpty ? () => _versionUp(d) : null,
@@ -1408,6 +1447,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   /// Landscape has no 档案 tab: the band's name or avatar opens this, over the page (ruling F3).
   Future<void> _openIdentity(HostSettingsDraft d) => showDialog<void>(
         context: context,
+        animationStyle: popupMotion(context),
         builder: (ctx) => Dialog(
           key: const Key('host-identity'),
           child: ConstrainedBox(
@@ -1420,7 +1460,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     ..._identityRows(bc, d, HostProfilesScope.maybeOf(context)?.profileOf(_id)),
-                    if (line != null) Text(line, style: _base(bc).copyWith(color: RappTokens.of(bc).warn)),
+                    if (line != null) alertText(bc, line, style: _base(bc)),
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(key: const Key('host-identity-done'), onPressed: () => Navigator.of(ctx).pop(), child: const Text('好了')),
@@ -1462,6 +1502,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final tools = hostToolChoices(_got);
     final picked = await showDialog<String>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => SimpleDialog(
         title: const Text('AI 工具'),
         children: [
@@ -1503,6 +1544,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           );
       final what = await showDialog<String>(
         context: context,
+        animationStyle: popupMotion(context),
         builder: (ctx) => SimpleDialog(title: const Text('名字和头像'), children: [option(ctx, 'name', '改名字'), option(ctx, 'avatar', '换头像')]),
       );
       if (what == null || !mounted) return;
@@ -1597,6 +1639,7 @@ Future<({List<String> values, bool box})?> _askForm(BuildContext context, String
         {String? box, bool boxValue = false}) =>
     showDialog<({List<String> values, bool box})>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (_) => _FormDialog(title: title, fields: fields, box: box, boxValue: boxValue),
     );
 
@@ -1715,7 +1758,7 @@ class _TopBar extends StatelessWidget {
         ? null
         : Container(
               height: 44,
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.line)),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: t.frame()),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 for (final x in tabs)
                   Semantics(
@@ -1728,10 +1771,16 @@ class _TopBar extends StatelessWidget {
                       child: Container(
                         alignment: Alignment.center,
                         padding: EdgeInsets.symmetric(horizontal: tabPad),
-                        decoration: x == tab ? t.raiseBox(border: t.text) : null,
+                        // Paper: the current tab is a solid black block with white words.
+                        decoration: x != tab
+                            ? null
+                            : t.eink
+                                ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r))
+                                : t.raiseBox(border: t.select),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Text(x, style: base.copyWith(color: t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
-                          if (x == soulTab) ...[const SizedBox(width: 6), const _Experiment()],
+                          Text(x,
+                              style: base.copyWith(
+                                  color: x == tab ? t.pickInk : t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
                         ]),
                       ),
                     ),
@@ -1759,7 +1808,7 @@ class _TopBar extends StatelessWidget {
           ] else
             const Spacer(),
           if (changes > 0) ...[
-            Text('改了 $changes 处', key: const Key('host-changes'), style: base.copyWith(color: t.warn)),
+            alertText(context, '改了 $changes 处', key: const Key('host-changes'), style: base),
             const SizedBox(width: 4),
             TextButton(key: const Key('host-revert'), onPressed: writing ? null : onRevert, child: const Text('还原')),
             const SizedBox(width: 8),
@@ -1772,8 +1821,10 @@ class _TopBar extends StatelessWidget {
               fixedSize: const Size(96, 46),
               backgroundColor: t.accent,
               foregroundColor: t.accentInk,
-              disabledBackgroundColor: t.line,
+              // Paper: not a dark block with grey words (unreadable on e-ink) but the paper in a grey frame.
+              disabledBackgroundColor: t.eink ? t.bg : t.line,
               disabledForegroundColor: t.muted,
+              side: t.eink && !dirty ? t.side(t.muted) : null,
             ),
             child: Text(writing ? '写入中' : '写入'),
           ),
@@ -1835,17 +1886,14 @@ class _ApplyBanner extends StatelessWidget {
     return Container(
       key: Key('$keys-problem'),
       width: double.infinity,
-      decoration: BoxDecoration(
-        color: t.warn.withValues(alpha: 0.12),
-        border: Border(bottom: BorderSide(color: t.warn)),
-      ),
+      decoration: _warnBand(t),
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
       child: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 12,
         runSpacing: 4,
         children: [
-          Text(problem.why, key: Key('$keys-why'), style: base.copyWith(color: t.warn, fontWeight: FontWeight.w600)),
+          alertText(context, problem.why, key: Key('$keys-why'), style: base.copyWith(fontWeight: FontWeight.w600)),
           if (problem.retry) TextButton(key: Key('$keys-retry'), onPressed: busy ? null : onRetry, child: const Text('重试')),
           if (problem.back) TextButton(key: Key('$keys-back'), onPressed: busy ? null : onBack, child: const Text('退回上次')),
         ],
@@ -1853,6 +1901,15 @@ class _ApplyBanner extends StatelessWidget {
     );
   }
 }
+
+/// A warning band's ground: a wash of orange over an orange rule; in Paper no wash (nothing see-through, no large
+/// colour), a 3 px orange rule under the orange words.
+BoxDecoration _warnBand(RappTokens t) => t.eink
+    ? BoxDecoration(border: Border(bottom: BorderSide(color: t.warn, width: 3)))
+    : BoxDecoration(
+        color: t.warn.withValues(alpha: 0.12),
+        border: Border(bottom: BorderSide(color: t.warn)),
+      );
 
 /// Why the Host component is degraded or in error, and how to fix it.
 class _TroubleBanner extends StatelessWidget {
@@ -1867,16 +1924,13 @@ class _TroubleBanner extends StatelessWidget {
     return Container(
       key: const Key('host-status-problem'),
       width: double.infinity,
-      decoration: BoxDecoration(
-        color: t.warn.withValues(alpha: 0.12),
-        border: Border(bottom: BorderSide(color: t.warn)),
-      ),
+      decoration: _warnBand(t),
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(reason, key: const Key('host-status-why'), style: base.copyWith(color: t.warn, fontWeight: FontWeight.w600)),
+          alertText(context, reason, key: const Key('host-status-why'), style: base.copyWith(fontWeight: FontWeight.w600)),
           if (fix case final f?)
             CommandFold(key: const Key('host-status-fix'), label: '怎么改', command: f, open: true, fontSize: (base.fontSize ?? 15) - 2),
         ],
@@ -1903,7 +1957,7 @@ class _ActChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(t.r),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: on ? t.accent : t.line)),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: t.frame(on ? t.accent : t.line)),
           child: Text(label, maxLines: 1, style: _base(context).copyWith(color: on ? t.accent : t.muted)),
         ),
       ),
@@ -1911,8 +1965,8 @@ class _ActChip extends StatelessWidget {
   }
 }
 
-/// The height of [_StatusBar].
-const _statusBarHeight = 36.0;
+/// The height of [_StatusBar] on one line; under [_narrowAt] it takes two ([_statusBarNarrowHeight]).
+const _statusBarHeight = 36.0, _statusBarNarrowHeight = 64.0;
 
 /// The page's foot: the last and next round, 「立即上岗」 or 「重新上岗…」 (apply-now spec §4), and that the Host cannot
 /// change this page.
@@ -1929,6 +1983,28 @@ class _StatusBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = _mono(context, _base(context).fontSize ?? 15, t.muted);
+    final act = _ActChip(
+      key: Key(atWork ? 'host-restart' : 'host-onboard-now'),
+      label: atWork ? '重新上岗…' : '立即上岗',
+      onTap: switch (onAct) { final f? => () => f(atWork), _ => null },
+    );
+    // A phone: the rounds get the first line to themselves, the rest goes under them (one line cut both short).
+    if (MediaQuery.sizeOf(context).width < _narrowAt) {
+      return SizedBox(
+        height: _statusBarNarrowHeight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 6, 24, 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Text(rounds, key: const Key('host-rounds'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+            Row(children: [
+              Expanded(child: Text('Host 不能改这一页', key: const Key('host-readonly'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+              const SizedBox(width: 12),
+              act,
+            ]),
+          ]),
+        ),
+      );
+    }
     return SizedBox(
       height: _statusBarHeight,
       child: Padding(
@@ -1936,13 +2012,9 @@ class _StatusBar extends StatelessWidget {
         child: Row(children: [
           Expanded(child: Text(rounds, key: const Key('host-rounds'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
           const SizedBox(width: 12),
-          _ActChip(
-            key: Key(atWork ? 'host-restart' : 'host-onboard-now'),
-            label: atWork ? '重新上岗…' : '立即上岗',
-            onTap: switch (onAct) { final f? => () => f(atWork), _ => null },
-          ),
+          act,
           const SizedBox(width: 12),
-          Flexible(child: Text('Host 不能改这一页', maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+          Flexible(child: Text('Host 不能改这一页', key: const Key('host-readonly'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
         ]),
       ),
     );
@@ -2009,7 +2081,7 @@ class _CronRow extends StatelessWidget {
             RappButton.secondary(key: Key('cron-reject-${job.id}'), label: '不要', onPressed: onReject),
             const SizedBox(width: 8),
             if (edited || job.sig == null)
-              Text(cronWriteFirstText, key: Key('cron-write-first-${job.id}'), style: base.copyWith(color: t.warn))
+              alertText(context, cronWriteFirstText, key: Key('cron-write-first-${job.id}'), style: base)
             else
               RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove),
           ]),
@@ -2024,43 +2096,204 @@ String hostModelLabel(HostModelRow r) {
   return '$name · ${r.effort}';
 }
 
-/// One row of the 模型 tab: the maker's icon (else its name), the model and depth, the tier in a card mark's box.
-class _ModelRow extends StatelessWidget {
-  const _ModelRow({required this.row, this.onTap});
-  final HostModelRow row;
-  final VoidCallback? onTap;
+/// The 模型 tab's matrix (SF-261213-03, plan A): the four tiers' boxes over four columns, 强 (each maker's default) on a
+/// faint ground with 「默认」; a line for each maker, its icon and name first (icon over a small name where [wide] is
+/// false); in each cell the models of that maker and tier, the deepest on top, each tapped on its own ([onModel]). An
+/// empty cell of a maker the table knows has a faint 「＋」 ([onAdd]); one the table does not know has neither icon nor
+/// 「＋」. A name too long for its cell wraps, its last word kept with 「· depth」.
+class _ModelMatrix extends StatelessWidget {
+  const _ModelMatrix({super.key, required this.lines, required this.wide, this.onModel, this.onAdd});
+  final List<HostModelLine> lines;
+  final bool wide;
+  final void Function(HostModelRow)? onModel;
+  final void Function(Vendor, Tier)? onAdd;
+
+  /// The makers' column when not [wide]: the icon over the name.
+  static const narrowVendorWidth = 76.0;
+  static const _vendorIcon = 16.0, _vendorGap = 8.0, _vendorRight = 18.0, _rowMin = 48.0, _headHeight = 44.0;
+
+  static String vendorName(HostModelLine l) => switch (l.known) { final v? => ModelTable.current?.vendorNames[v] ?? l.vendor, _ => l.vendor };
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final base = _base(context);
-    final vendor = vendorOf(row.vendor);
-    final tier = tierOf(row.tier);
-    return InkWell(
-      key: Key('models-row-${row.vendor}/${row.model}·${row.effort}'),
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(t.r),
-      child: SizedBox(
-        height: 44,
-        child: Row(children: [
-          SizedBox(width: 22, child: vendor == null ? null : Align(alignment: Alignment.centerLeft, child: VendorMark(vendor, size: 16))),
-          if (vendor == null) Text('${row.vendor} · ', style: base.copyWith(color: t.muted)),
-          Expanded(
-            child: Text(hostModelLabel(row),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: onTap == null ? t.muted : t.text)),
-          ),
-          if (tier != null) ModelTierBox(tier) else Text(row.tier, style: base.copyWith(color: t.muted)),
-          SizedBox(width: 24, child: onTap == null ? null : Icon(Icons.chevron_right, color: t.muted, size: 20)),
-        ]),
-      ),
+    // No letter spacing, as on the cards' marks (and the mock): Material's 0.5 would wrap names that fit.
+    final base = _base(context).copyWith(letterSpacing: 0);
+    final small = base.copyWith(fontSize: (base.fontSize ?? 15) - 2, color: t.muted);
+    // Paper: no grey wash under 强 (the tier mark and 默认 say it).
+    final Color? ground = t.eink ? null : t.muted.withValues(alpha: .06);
+    // The makers' column: as wide as the widest icon and name, where they share a line.
+    var vendorWidth = narrowVendorWidth;
+    if (wide) {
+      final scaler = MediaQuery.textScalerOf(context);
+      vendorWidth = 0;
+      for (final l in lines) {
+        final p = TextPainter(text: TextSpan(text: vendorName(l), style: base), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)
+          ..layout();
+        final w = (l.known == null ? 0 : _vendorIcon + _vendorGap) + p.width + _vendorRight;
+        p.dispose();
+        if (w > vendorWidth) vendorWidth = w.ceilToDouble();
+      }
+    }
+    Widget cell(Tier tier, Widget child, {Key? key}) => Expanded(
+          child: Container(key: key, color: tier == Tier.strong ? ground : null, child: child),
+        );
+    // 默认 beside 强's box where the column has room for it whole, else under it (a phone's narrow columns); then every
+    // box sits at the top, so the head's boxes stay on one line.
+    final scaler = MediaQuery.textScalerOf(context);
+    double measure(String s, TextStyle style, {bool high = false}) {
+      final p = TextPainter(text: TextSpan(text: s, style: style), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)..layout();
+      final v = high ? p.height : p.width;
+      p.dispose();
+      return v;
+    }
+
+    final boxWords = (Theme.of(context).textTheme.bodySmall ?? DefaultTextStyle.of(context).style)
+        .copyWith(fontSize: modelMarkFontSize, fontWeight: FontWeight.w500, height: 1, letterSpacing: 0);
+    final strongBox = measure(tierWord(Tier.strong), boxWords) + 2 * modelMarkPad;
+    final head = SizedBox(
+      height: _headHeight,
+      child: LayoutBuilder(builder: (context, c) {
+        final column = (c.maxWidth - vendorWidth) / Tier.values.length - 20;
+        final under = column < strongBox + 8 + measure('默认', small);
+        final top = math.max(0.0, (_headHeight - modelMarkHeight(context) - 2 - measure('默认', small, high: true)) / 2);
+        return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SizedBox(width: vendorWidth),
+          for (final tier in Tier.values)
+            cell(
+              tier,
+              key: Key('models-head-${tier.name}'),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: under
+                    ? Align(
+                        alignment: Alignment.topLeft,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: top),
+                          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            ModelTierBox(tier),
+                            if (tier == Tier.strong) ...[
+                              const SizedBox(height: 2),
+                              Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
+                            ],
+                          ]),
+                        ),
+                      )
+                    : Row(children: [
+                        ModelTierBox(tier),
+                        if (tier == Tier.strong) ...[
+                          const SizedBox(width: 8),
+                          Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
+                        ],
+                      ]),
+              ),
+            ),
+        ]);
+      }),
     );
+    Widget vendor(HostModelLine l) {
+      final known = l.known;
+      final name = vendorName(l);
+      final Widget inner;
+      if (wide) {
+        inner = Row(children: [
+          if (known != null) ...[VendorMark(known, size: _vendorIcon), const SizedBox(width: _vendorGap)],
+          Flexible(
+            child: Text(name,
+                key: Key('models-vendor-name-${l.vendor}'), maxLines: 1, softWrap: false, style: base.copyWith(color: known == null ? t.muted : t.text)),
+          ),
+        ]);
+      } else {
+        inner = Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          if (known != null) ...[VendorMark(known, size: _vendorIcon), const SizedBox(height: 3)],
+          Text(name,
+              key: Key('models-vendor-name-${l.vendor}'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: small.copyWith(fontSize: math.min(11.0, small.fontSize ?? 11))),
+        ]);
+      }
+      return SizedBox(
+        key: Key('models-vendor-${l.vendor}'),
+        width: vendorWidth,
+        child: Padding(padding: EdgeInsets.only(right: wide ? _vendorRight : 4), child: Align(alignment: wide ? Alignment.centerLeft : Alignment.center, child: inner)),
+      );
+    }
+
+    Widget model(HostModelRow r) {
+      final words = hostModelCellName(r);
+      final cut = words.lastIndexOf(' ');
+      // The last word and 「· depth」 do not part: no-break spaces, and no break after a hyphen in the word.
+      final last = words.substring(cut + 1).replaceAll('-', '-\u{2060}');
+      return InkWell(
+        key: Key('models-row-${r.vendor}/${r.model}·${r.effort}'),
+        onTap: onModel == null ? null : () => onModel!(r),
+        borderRadius: BorderRadius.circular(t.r),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          child: Text.rich(
+            TextSpan(children: [
+              if (cut > 0) TextSpan(text: words.substring(0, cut + 1)),
+              TextSpan(text: last),
+              TextSpan(text: '\u{a0}·\u{a0}${r.effort}', style: TextStyle(color: t.muted)),
+            ]),
+            semanticsLabel: hostModelCellText(r),
+            style: base.copyWith(color: onModel == null ? t.muted : t.text),
+          ),
+        ),
+      );
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      head,
+      for (final l in lines)
+        DecoratedBox(
+          key: Key('models-line-${l.vendor}'),
+          decoration: BoxDecoration(border: Border(top: t.side())),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: _rowMin),
+            child: IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                vendor(l),
+                for (final tier in Tier.values)
+                  cell(
+                    tier,
+                    key: Key('models-cell-${l.vendor}-${tier.name}'),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        for (final r in l.cells[tier]!) model(r),
+                        if (l.cells[tier]!.isEmpty && l.known != null && onAdd != null)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: InkWell(
+                              key: Key('models-add-${l.vendor}-${tier.name}'),
+                              onTap: () => onAdd!(l.known!, tier),
+                              borderRadius: BorderRadius.circular(t.r),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                child: Text('＋', semanticsLabel: '加一个${vendorName(l)}的模型到${tierWord(tier)}档', style: base.copyWith(color: t.fade(t.muted, .55))),
+                              ),
+                            ),
+                          ),
+                      ]),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+        ),
+    ]);
   }
 }
 
-/// 「加一个」's chooser: each maker under its icon, 强·H and 中·H first, the rare depths under 「更多」, folded.
+/// 「加一个」's chooser: each maker under its icon, 强·H and 中·H first, the rare depths under 「更多」, folded. With [into]
+/// (an empty cell's 「＋」): one maker, the pick goes into that tier, so no tier box; the models the table has in that
+/// tier first.
 class _ModelAddDialog extends StatefulWidget {
-  const _ModelAddDialog({required this.choices});
+  const _ModelAddDialog({required this.choices, this.into});
   final List<({Vendor vendor, List<PickOption> first, List<PickOption> more})> choices;
+  final Tier? into;
 
   @override
   State<_ModelAddDialog> createState() => _ModelAddDialogState();
@@ -2068,6 +2301,12 @@ class _ModelAddDialog extends StatefulWidget {
 
 class _ModelAddDialogState extends State<_ModelAddDialog> {
   final _open = <Vendor>{};
+
+  /// [os] with those the table has in [_ModelAddDialog.into] first, else as they are.
+  List<PickOption> _first(List<PickOption> os) => switch (widget.into) {
+        final i? => [...os.where((o) => o.tier == i), ...os.where((o) => o.tier != i)],
+        _ => os,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -2080,14 +2319,13 @@ class _ModelAddDialogState extends State<_ModelAddDialog> {
         onPressed: () => Navigator.of(context).pop(o),
         child: Row(children: [
           Expanded(child: Text('$name · ${o.pick.effort.abbr}')),
-          const SizedBox(width: 12),
-          ModelTierBox(o.tier),
+          if (widget.into == null) ...[const SizedBox(width: 12), ModelTierBox(o.tier)],
         ]),
       );
     }
 
     return SimpleDialog(
-      title: const Text('加一个模型'),
+      title: Text(switch (widget.into) { final i? => '加到${tierWord(i)}档', _ => '加一个模型' }),
       // Above the page's foot (「重新上岗…」), so that its last line is never under it; the list scrolls.
       insetPadding: const EdgeInsets.fromLTRB(40, 24, 40, 24 + _statusBarHeight),
       children: [
@@ -2101,10 +2339,10 @@ class _ModelAddDialogState extends State<_ModelAddDialog> {
                 Text(table?.vendorNames[g.vendor] ?? g.vendor.name, style: TextStyle(color: t.muted)),
               ]),
             ),
-            for (final o in g.first) option(o),
+            for (final o in _first(g.first)) option(o),
             if (g.more.isNotEmpty)
               if (_open.contains(g.vendor))
-                for (final o in g.more) option(o)
+                for (final o in _first(g.more)) option(o)
               else
                 SimpleDialogOption(
                   key: Key('models-add-more-${g.vendor.name}'),
@@ -2162,8 +2400,11 @@ class _SwitchRow extends StatelessWidget {
 }
 
 class _ListRow extends StatelessWidget {
-  const _ListRow({required this.id, required this.label, required this.value, this.onTap, this.leading, this.trailing});
+  const _ListRow({required this.id, required this.label, required this.value, this.onTap, this.leading, this.trailing, this.lines = 1});
   final String id, label, value;
+
+  /// How many lines the value may take before it is cut (two fit the row's 56).
+  final int lines;
   final VoidCallback? onTap;
   final Widget? leading, trailing;
 
@@ -2181,7 +2422,11 @@ class _ListRow extends StatelessWidget {
           SizedBox(width: 120, child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted))),
           if (leading != null) ...[leading!, const SizedBox(width: 10)],
           Expanded(
-            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: onTap == null && trailing == null ? t.muted : t.text)),
+            child: Text(value,
+                key: Key('host-row-$id-value'),
+                maxLines: lines,
+                overflow: TextOverflow.ellipsis,
+                style: base.copyWith(color: onTap == null && trailing == null ? t.muted : t.text)),
           ),
           ?trailing,
           if (onTap != null) Icon(Icons.chevron_right, color: t.muted, size: 20),
@@ -2232,11 +2477,13 @@ class _Band extends StatelessWidget {
         ? child
         : MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(key: key, onTap: f, child: child));
     final ring = SizedBox.square(
-      dimension: short ? 80 : 128,
+      dimension: short ? 84 : 128,
       child: CustomPaint(
         key: const Key('host-ring'),
-        painter: _RingPainter(t, up == null ? 0 : (up / 100).clamp(0.0, 1.0).toDouble(), 'HOST ID $deviceId', _tag(context)),
-        child: Center(child: HostAvatar(name: shown, id: deviceId, bytes: avatar, size: short ? 48 : 78)),
+        painter: HostRingPainter(t, up == null ? 0 : (up / 100).clamp(0.0, 1.0).toDouble(), 'HOST ID $deviceId',
+            // A line box as tall as the letters: the ring is laid out by it, so the tag sits outside the ticks.
+            _tag(context).copyWith(fontSize: short ? 10 : 12, height: 1)),
+        child: Center(child: HostAvatar(name: shown, id: deviceId, bytes: avatar, size: short ? 44 : 78)),
       ),
     );
     final v = p?.version;
@@ -2244,7 +2491,7 @@ class _Band extends StatelessWidget {
         key: const Key('host-name'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(fontSize: 22, color: t.text, fontWeight: FontWeight.w600));
     Widget chip(String s, {Color? color}) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.line)),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: t.frame()),
           child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: color ?? t.text)),
         );
     // A landscape band under 1000 (or a short one) has one line for the chips: the call gives way.
@@ -2254,8 +2501,9 @@ class _Band extends StatelessWidget {
     final who = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
       tap(const Key('host-name-tap'), onIdentity, nameText),
       SizedBox(height: short ? 0 : 4),
+      // Portrait has the height for a second line (a phone's width cuts it at one).
       Text(v == null ? deviceName : ['第 ${v.n} 版', if (v.note?.trim() case final n? when n.isNotEmpty) n, deviceName].join(' · '),
-          maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
+          key: const Key('host-version-line'), maxLines: wide ? 1 : 2, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
       SizedBox(height: short ? 2 : 8),
       if (tight)
         Row(children: [onDutyChip, const SizedBox(width: 8), Flexible(child: callChip)])
@@ -2263,12 +2511,15 @@ class _Band extends StatelessWidget {
         Wrap(spacing: 8, runSpacing: 4, children: [onDutyChip, callChip]),
     ]);
     final fill = p?.today.fill;
+    final narrow = !wide && MediaQuery.sizeOf(context).width < _narrowAt;
+    // The numbers' size: a short band's, a phone's (four in its width), else the full one.
+    final size = short ? 28.0 : (narrow ? 32.0 : 40.0);
     final vitals = [
-      _Vital('入职', 'DAY', p?.day == null ? '—' : '${p!.day}', '天', short: short),
-      _Vital('今天工时', 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h', short: short),
+      _Vital('入职', 'DAY', p?.day == null ? '—' : '${p!.day}', '天', size: size),
+      _Vital('今天工时', 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h', size: size),
       // A ratio, as the 档案 page shows it.
-      _Vital('用满率', 'LOAD', fill == null ? '—' : fill.toStringAsFixed(1), '倍', short: short),
-      _Vital('待定', 'ASK', asks == null ? '—' : '$asks', '件', short: short),
+      _Vital('用满率', 'LOAD', fill == null ? '—' : fill.toStringAsFixed(1), '倍', size: size),
+      _Vital('待定', 'ASK', asks == null ? '—' : '$asks', '件', size: size),
     ];
     final days = _Days(p?.recent ?? const []);
     if (wide) {
@@ -2282,14 +2533,19 @@ class _Band extends StatelessWidget {
             tap(const Key('host-ring-tap'), onIdentity, ring),
             SizedBox(width: tight ? 12 : 16),
             Expanded(child: who),
-            tap(const Key('host-vitals'), onWork, Row(children: [for (final x in vitals) SizedBox(width: tight ? vital : 112, child: x)])),
+            SizedBox(width: tight ? 12 : 16),
+            tap(const Key('host-vitals'), onWork, Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // Full width: the gap on top of each number's own width, so all four tags keep their room. A tight band: the
+              // gap out of the number's width (its tag goes anyway), so the name and version keep theirs.
+              for (final x in vitals)
+                SizedBox(width: tight ? vital : 112 + _vitalGap, child: Padding(padding: const EdgeInsets.only(right: _vitalGap), child: x)),
+            ])),
             SizedBox(width: tight ? 12 : 16),
             SizedBox(width: tight ? 176 : 200, child: days),
           ]),
         ),
       );
     }
-    final narrow = MediaQuery.sizeOf(context).width < _narrowAt;
     return Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 16 : 24, 8, narrow ? 16 : 24, 12),
       child: Column(children: [
@@ -2303,17 +2559,26 @@ class _Band extends StatelessWidget {
           ]),
         ),
         const SizedBox(height: 8),
-        Row(children: [for (final x in vitals) Expanded(child: x)]),
+        // Labels on one line whatever a number does; a phone's four take a smaller gap and size, so they keep their size.
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final (i, x) in vitals.indexed)
+            Expanded(child: Padding(padding: EdgeInsets.only(right: i == vitals.length - 1 ? 0 : (narrow ? 8 : _vitalGap)), child: x)),
+        ]),
         if (narrow) ...[const SizedBox(height: 8), days],
       ]),
     );
   }
 }
 
+/// The space between two of the band's numbers: their labels never touch.
+const _vitalGap = 12.0;
+
 class _Vital extends StatelessWidget {
-  const _Vital(this.name, this.en, this.number, this.unit, {this.short = false});
+  const _Vital(this.name, this.en, this.number, this.unit, {required this.size});
   final String name, en, number, unit;
-  final bool short;
+
+  /// The number's font size.
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -2322,17 +2587,34 @@ class _Vital extends StatelessWidget {
     final n = int.tryParse(number);
     final warn = en == 'ASK' && n != null && n > 0;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-        Text(name, maxLines: 1, style: base.copyWith(color: t.muted)),
-        const SizedBox(width: 6),
-        Flexible(child: Text(en, maxLines: 1, softWrap: false, overflow: TextOverflow.clip, style: _tag(context))),
-      ]),
+      // The English tag only when it fits whole: a narrow number drops it, the Chinese name stays.
+      LayoutBuilder(builder: (context, c) {
+        final nameStyle = base.copyWith(color: t.muted), tag = _tag(context);
+        final scaler = MediaQuery.textScalerOf(context);
+        double width(String s, TextStyle style) {
+          final p = TextPainter(text: TextSpan(text: s, style: style), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)..layout();
+          final w = p.width;
+          p.dispose();
+          return w;
+        }
+
+        final withTag = width(name, nameStyle) + 6 + width(en, tag) <= c.maxWidth;
+        return Row(
+            key: Key('host-vital-$en'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Flexible(child: Text(name, maxLines: 1, softWrap: false, overflow: TextOverflow.clip, style: nameStyle)),
+              if (withTag) ...[const SizedBox(width: 6), Text(en, maxLines: 1, softWrap: false, style: tag)],
+            ]);
+      }),
       // A long number shrinks rather than spill into its neighbour.
       FittedBox(
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerLeft,
         child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-          Text(number, style: _mono(context, short ? 28 : 40, warn ? t.warn : (number == '—' ? t.muted : t.text))),
+          Text(number, style: _mono(context, size, warn ? t.warn : (number == '—' ? t.muted : t.text))),
           const SizedBox(width: 4),
           Text(unit, style: base.copyWith(color: t.muted)),
         ]),
@@ -2363,7 +2645,7 @@ class _Days extends StatelessWidget {
                 child: switch (i - (14 - days.length)) {
                   final k when k >= 0 && days[k].upPct != null => Container(
                       height: math.max(2, 48 * (days[k].upPct! / 100).clamp(0, 1).toDouble()),
-                      color: t.on.withValues(alpha: .8),
+                      color: t.fade(t.on, .8),
                     ),
                   _ => Container(height: 2, color: t.line),
                 },
@@ -2378,10 +2660,14 @@ class _Days extends StatelessWidget {
   }
 }
 
+/// One letter of the ring's tag: its box's centre, the angle it is turned by (its top faces out), its size.
+typedef HostRingGlyph = ({Offset center, double angle, Size size});
+
 /// The on-duty ring around the avatar: ticks only, today's share of them lit, and `HOST ID` with the device id along the upper
-/// left (spec §3.1, §3.7: the maze's outer ring is its inner edge).
-class _RingPainter extends CustomPainter {
-  _RingPainter(this.t, this.lit, this.label, this.style);
+/// left (spec §3.1, §3.7: the maze's outer ring is its inner edge). The tag runs outside the ticks, its letters' outer edge
+/// on the box's edge; the ticks take what is left inside it (SF-261213-13: the tag used to sit on the ring).
+class HostRingPainter extends CustomPainter {
+  HostRingPainter(this.t, this.lit, this.label, this.style);
   final RappTokens t;
   final double lit;
   final String label;
@@ -2389,54 +2675,73 @@ class _RingPainter extends CustomPainter {
 
   static const ticks = 60;
 
+  /// A tick's stroke; its round cap reaches half of it past each end.
+  static const stroke = 2.0;
+
+  /// Between the ticks' caps and the tag's letters.
+  static const gap = 2.0;
+
+  /// Painted words miss the app's bold text: Paper sets it here.
+  TextStyle get _style => t.eink ? style.copyWith(fontWeight: FontWeight.w700) : style;
+
+  List<TextPainter> _letters() =>
+      [for (final ch in label.characters) TextPainter(text: TextSpan(text: ch, style: _style), textDirection: TextDirection.ltr)..layout()];
+
+  /// Where the ticks run (from the centre, without their caps) and where each letter of the tag goes, in a box of [s].
+  ({double inner, double outer, List<HostRingGlyph> glyphs}) geometry(Size s) {
+    final letters = _letters();
+    final o = s.center(Offset.zero);
+    final r = s.shortestSide / 2;
+    final h = letters.fold<double>(0, (a, p) => math.max(a, p.height));
+    final outer = r - h - gap - stroke / 2;
+    final inner = outer - r * .10;
+    final tr = r - h / 2;
+    final space = _style.letterSpacing ?? 0;
+    final total = letters.fold<double>(0, (a, p) => a + p.width + space);
+    var at = -3 * math.pi / 4 - total / tr / 2;
+    final glyphs = <HostRingGlyph>[];
+    for (final p in letters) {
+      final w = p.width + space;
+      final mid = at + w / tr / 2;
+      glyphs.add((center: o + Offset(math.cos(mid), math.sin(mid)) * tr, angle: mid + math.pi / 2, size: p.size));
+      at += w / tr;
+    }
+    for (final p in letters) {
+      p.dispose();
+    }
+    return (inner: inner, outer: outer, glyphs: glyphs);
+  }
+
   @override
   void paint(Canvas c, Size s) {
     final o = s.center(Offset.zero);
-    final r = s.width / 2;
-    final inner = r * .68, outer = r * .78;
+    final g = geometry(s);
     final on = (lit * ticks).round();
+    // Paper: an unlit tick is also shorter, so lit and unlit part by shape as well as colour.
+    final short = t.eink ? g.inner + (g.outer - g.inner) * .4 : g.outer;
     for (var i = 0; i < ticks; i++) {
       final a = -math.pi / 2 + 2 * math.pi * i / ticks;
       final d = Offset(math.cos(a), math.sin(a));
-      c.drawLine(o + d * inner, o + d * outer, Paint()
+      c.drawLine(o + d * g.inner, o + d * (i < on ? g.outer : short), Paint()
         ..color = i < on ? t.on : t.line
-        ..strokeWidth = 2
+        ..strokeWidth = stroke
         ..strokeCap = StrokeCap.round);
     }
     // The tag, letter by letter along an arc centred on the upper left.
-    final painters = [for (final ch in label.characters) TextPainter(text: TextSpan(text: ch, style: style), textDirection: TextDirection.ltr)..layout()];
-    final tr = r * .9;
-    final total = painters.fold<double>(0, (a, p) => a + p.width + (style.letterSpacing ?? 0));
-    var at = -3 * math.pi / 4 - total / tr / 2;
-    for (final p in painters) {
-      final w = p.width + (style.letterSpacing ?? 0);
-      final mid = at + w / tr / 2;
+    final letters = _letters();
+    for (final (i, p) in letters.indexed) {
+      final x = g.glyphs[i];
       c.save();
-      c.translate(o.dx + tr * math.cos(mid), o.dy + tr * math.sin(mid));
-      c.rotate(mid + math.pi / 2);
+      c.translate(x.center.dx, x.center.dy);
+      c.rotate(x.angle);
       p.paint(c, Offset(-p.width / 2, -p.height / 2));
       c.restore();
-      at += w / tr;
+      p.dispose();
     }
   }
 
   @override
-  bool shouldRepaint(covariant _RingPainter o) => o.t != t || o.lit != lit || o.label != label || o.style != style;
-}
-
-/// The 「实验」 label: the soul matrix is an experiment (spec §1).
-class _Experiment extends StatelessWidget {
-  const _Experiment();
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.warn)),
-      child: Text('实验', maxLines: 1, style: _base(context).copyWith(color: t.warn, height: 1.3)),
-    );
-  }
+  bool shouldRepaint(covariant HostRingPainter o) => o.t != t || o.lit != lit || o.label != label || o.style != style;
 }
 
 /// The soul matrix's 4 groups on a radar: each axis is a group (top, right, bottom, left), its point the average level
@@ -2464,13 +2769,15 @@ class SoulRadarPainter extends CustomPainter {
   void paint(Canvas c, Size s) {
     final n = values.length;
     if (n < 3) return;
+    // Painted words miss the app's bold text: Paper sets it here.
+    final style = t.eink ? this.style.copyWith(fontWeight: FontWeight.w700) : this.style;
     final o = s.center(Offset.zero);
     final r = math.max(0.0, math.min(s.width, s.height) / 2 - (style.fontSize ?? 15) * 1.8);
     Offset dir(int i) => Offset(math.cos(-math.pi / 2 + 2 * math.pi * i / n), math.sin(-math.pi / 2 + 2 * math.pi * i / n));
     final grid = Paint()
       ..color = t.line
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
+      ..strokeWidth = t.stroke;
     for (var level = 1; level <= 5; level++) {
       c.drawPath(Path()..addPolygon([for (var i = 0; i < n; i++) o + dir(i) * (r * level / 5)], true), grid);
     }
@@ -2478,7 +2785,8 @@ class SoulRadarPainter extends CustomPainter {
       c.drawLine(o, o + dir(i) * r, grid);
     }
     final pts = [for (var i = 0; i < n; i++) o + dir(i) * (r * (values[i] ?? 3).clamp(1, 5) / 5)];
-    c.drawPath(Path()..addPolygon(pts, true), Paint()..color = t.on.withValues(alpha: t.on.a * .15));
+    // Paper: no see-through fill; the edges carry it.
+    if (!t.eink) c.drawPath(Path()..addPolygon(pts, true), Paint()..color = t.on.withValues(alpha: t.on.a * .15));
     final edge = Paint()
       ..color = t.on
       ..strokeWidth = 2
@@ -2494,9 +2802,9 @@ class SoulRadarPainter extends CustomPainter {
     for (var i = 0; i < n; i++) {
       final set = values[i] != null;
       c.drawCircle(pts[i], 4, Paint()
-        ..color = set ? t.on : t.on.withValues(alpha: t.on.a * .6)
+        ..color = set ? t.on : t.fade(t.on, t.on.a * .6)
         ..style = set ? PaintingStyle.fill : PaintingStyle.stroke
-        ..strokeWidth = 1.5);
+        ..strokeWidth = t.eink ? 2 : 1.5);
       if (i < names.length) {
         final tp = TextPainter(text: TextSpan(text: names[i], style: style), textDirection: TextDirection.ltr)..layout();
         final at = o + dir(i) * (r + tp.height * .9);

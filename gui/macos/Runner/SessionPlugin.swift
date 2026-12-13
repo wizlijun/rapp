@@ -115,6 +115,11 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// Sessions whose A focus is in a password field (v13 `secure_focus`): no type-to-compose there,
   /// decided here so the very first key of a password never opens the panel.
   private var secure = Set<Int64>()
+  /// The app is locked (Dart's `set_locked`): no key and no voice hotkey goes to any session; the keys stay rApp's,
+  /// so what is typed on the lock screen never reaches A.
+  private var locked = false
+  /// Input that never reaches Flutter goes to Dart's app lock as `activity`, at most every 5 s (its idle count).
+  private var activity = ActivityThrottle()
   /// Windows the GUI hides per session (set_hidden); detached windows leave them out.
   private var hidden = [Int64: Set<UInt32>]()
   /// The banner each session's detached windows show (Dart's `set_banner`), kept for a later detach.
@@ -122,10 +127,10 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   private var resignObserver: NSObjectProtocol?
   private var terminateObserver: NSObjectProtocol?
   /// The clipboard (SF-261212-04), from Dart's `clipboard_active`: the session on the stage that is in use, and for
-  /// each session Dart named, its machine's carrier session, keys and `clip_set`. Which one is active also needs
+  /// each session Dart named, its machine's carrier session, keys, `clip_set` and `clip_menu`. Which one is active also needs
   /// rApp in front and its window key: `applyClipboard` works it out again whenever either changes.
   private var clipStage: Int64?
-  private var clipOf = [Int64: (carrier: Int64, keys: ClipKeys, clipSet: Bool)]()
+  private var clipOf = [Int64: (carrier: Int64, keys: ClipKeys, clipSet: Bool, clipMenu: Bool)]()
   private var clipObservers = [NSObjectProtocol]()
   #if os(macOS)
   private weak var view: NSView?
@@ -140,6 +145,11 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// Sessions shown in their own windows instead of on the stage (R20).
   private var detached = [Int64: DetachedSession]()
   private var keyMonitor: Any?
+  /// Clicks, drags, moves and wheels in any of rApp's windows, for the app lock (detached windows never pass Flutter).
+  private var mouseMonitor: Any?
+  /// While rApp is not the active app: every 5 s, input anywhere on the Mac since the last look counts as activity.
+  private var behindTimer: Timer?
+  private var activeObservers = [NSObjectProtocol]()
   /// 「附件」's open file picker, one per session.
   private var panels = [Int64: NSOpenPanel]()
   /// Hold-to-talk on the stage picture: decides, in front of the main window's key routing, which
@@ -192,7 +202,17 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     #if os(macOS)
     if let scaleObserver { NotificationCenter.default.removeObserver(scaleObserver) }
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+    behindTimer?.invalidate()
+    activeObservers.forEach { NotificationCenter.default.removeObserver($0) }
     #endif
+  }
+
+  /// Someone used rApp in a way Flutter may not see (a key routed here, a detached window, the native writing panel):
+  /// Dart's app lock hears of it, at most every 5 s.
+  private func noteActivity() {
+    guard activity.pass(at: ProcessInfo.processInfo.systemUptime) else { return }
+    channel.invokeMethod("activity", arguments: nil)
   }
 
   private var backingScale: CGFloat {
@@ -355,9 +375,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     case let .moveTopLeft(sid, window):
       live[sid]?.session.moveToTopLeft(window: window)
       result(nil)
-    case let .clipboardActive(sid, carrier, keys, clipSet):
+    case let .clipboardActive(sid, carrier, keys, clipSet, clipMenu):
       clipStage = sid
-      if let sid { clipOf[sid] = (carrier ?? sid, keys, clipSet) }
+      if let sid { clipOf[sid] = (carrier ?? sid, keys, clipSet, clipMenu) }
       applyClipboard()
       result(nil)
     case let .pictureFocus(sid, compose, voice, bar):
@@ -449,6 +469,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       result(nil)
     case let .stateRules(sid, json):
       live[sid]?.session.send(.stateRules(json))
+      result(nil)
+    case let .setLocked(on):
+      setLocked(on)
       result(nil)
     case let .dismissCover(sid, id):
       live[sid]?.session.send(.dismissCover(id))
@@ -559,8 +582,25 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     #if os(macOS)
     keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
       guard let self else { return event }
+      self.noteActivity()
       return self.route(event)
     }
+    mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [
+      .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+      .mouseMoved, .scrollWheel,
+    ]) { [weak self] event in
+      self?.noteActivity()
+      return event
+    }
+    // rApp behind another app (spec §5 没操作): working there means someone is at the Mac, so the idle count goes on
+    // only while nobody touches the computer at all.
+    activeObservers = [
+      NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil,
+                                             queue: .main) { [weak self] _ in self?.watchBehind(true) },
+      NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                             queue: .main) { [weak self] _ in self?.watchBehind(false) },
+    ]
+    watchBehind(!NSApp.isActive)
     // Key focus leaving the main window or a detached one: A gets the releases (R15).
     resignObserver = NotificationCenter.default.addObserver(
       forName: NSWindow.didResignKeyNotification, object: nil, queue: .main
@@ -671,7 +711,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// (`routeDetachedKey`), any other window's (panels, sheets) or none is rapp's (finding v).
   private func route(_ event: NSEvent) -> NSEvent? {
     let event = normalizedEvent(event)
-    if replaying { return event }
+    if replaying || locked { return event }
     let down: Bool
     switch event.type {
     case .keyDown: down = true
@@ -730,6 +770,19 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     let mods = KeyFlags(event.modifierFlags).intersection([.control, .option, .shift, .command])
     if case let .holdCombo(code, combo) = gate.hotkey, code == event.keyCode, combo == mods { return true }
     return keys.composer.matches(keyCode: event.keyCode, flags: mods)
+  }
+
+  /// On main: starts or stops looking at the system's last input while rApp is behind other apps.
+  private func watchBehind(_ on: Bool) {
+    behindTimer?.invalidate()
+    behindTimer = nil
+    guard on else { return }
+    let timer = Timer(timeInterval: ActivityThrottle.behindEvery, repeats: true) { [weak self] _ in
+      let since = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+      if ActivityThrottle.inputWhileBehind(secondsSinceLastInput: since) { self?.noteActivity() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    behindTimer = timer
   }
 
   /// A main-window key event past the voice gate: the compose hold, type-to-compose, then A or rapp.
@@ -838,6 +891,32 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   }
   #endif
 
+  /// On main: the app locked or opened. Locking lets go of everything first: a voice hold on the hotkey ends as a
+  /// resign would end it, a held compose letter is dropped, A gets the releases of what it holds, and the picture has
+  /// no focus. The writing panel's editor gives the keys back to Flutter, where the lock screen is. From then on
+  /// `route` (and `handle` on iOS) leave every key to rApp until it opens.
+  private func setLocked(_ on: Bool) {
+    guard on != locked else { return }
+    locked = on
+    guard on else { return }
+    #if os(macOS)
+    gateFeed(.resign, targetSid: mainTargetSid)
+    gateHeld = nil
+    gateTimer?.cancel()
+    gateTimer = nil
+    hold = .init()
+    if let window = view?.window, let host = window.contentViewController?.view, window.firstResponder !== host {
+      window.makeFirstResponder(host)
+    }
+    #else
+    hold = .init()
+    #endif
+    releaseKeys()
+    focusedSid = nil
+    composeOn = false
+    voiceOn = false
+  }
+
   /// A release for every key A still holds, to the session that got the presses (nothing stays stuck on A).
   private func releaseKeys() {
     #if os(macOS)
@@ -868,6 +947,8 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// ended or cancelled): true when this took them (sent to A, or held for the writing panel), false to
   /// let them go on to Flutter. Every press sent to A is in `router`, so `releaseKeys` lets go of it.
   func handlePresses(_ presses: Set<UIPress>, began: Bool) -> Bool {
+    // A press this takes never reaches Flutter: the app lock's idle count hears of it here.
+    noteActivity()
     var took = false
     for press in presses {
       guard let key = press.key else { continue }
@@ -877,6 +958,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   }
 
   private func handle(_ key: UIKey, down: Bool) -> Bool {
+    if locked { return false }  // the lock screen's
     let press = HeldPress(hid: key.keyCode.rawValue, characters: key.characters, modifiers: key.modifierFlags.rawValue,
                           down: down)
     let now = ProcessInfo.processInfo.systemUptime
@@ -974,7 +1056,8 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     for (sid, entry) in live {
       let info = clipOf[sid]
       let carrier = info.flatMap { live[$0.carrier]?.session }
-      entry.session.setClipboard(carrier: carrier, keys: info?.keys ?? .mac, clipSet: info?.clipSet ?? false)
+      entry.session.setClipboard(carrier: carrier, keys: info?.keys ?? .mac, clipSet: info?.clipSet ?? false,
+                                 clipMenu: info?.clipMenu ?? false)
       entry.session.clipSync.setActive(sid == activeCarrier)
     }
   }

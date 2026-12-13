@@ -60,8 +60,9 @@ public enum ChannelCommand: Equatable {
     case barFocus(sid: Int64?, voice: Bool)
     /// The clipboard (SF-261212-04): `sid` is the session in use (its picture on the stage), `carrier` the session
     /// of the same machine that has its clipboard (usually `sid`); nil for none. `keys`: how that machine reads the
-    /// keys; `clipSet`: its host takes `clipSet`. Whether rApp itself is in front is the runner's to know.
-    case clipboardActive(sid: Int64?, carrier: Int64?, keys: ClipKeys, clipSet: Bool)
+    /// keys; `clipSet`: its host takes `clipSet`; `clipMenu`: its host takes `clipHold` (the right-click menu's paste,
+    /// SF-261212-06). Whether rApp itself is in front is the runner's to know.
+    case clipboardActive(sid: Int64?, carrier: Int64?, keys: ClipKeys, clipSet: Bool, clipMenu: Bool = false)
     /// Which key starts voice input on the stage picture (gui.json's value; macOS).
     case setVoiceHotkey(VoiceHotkey)
     /// The writing panel's shortcut, which the picture keeps from A (gui.json's value; macOS).
@@ -106,6 +107,9 @@ public enum ChannelCommand: Equatable {
     case dropTextures(sid: Int64)
     /// This session's app-state rules pack (v16), UTF-8 JSON; "" = no rules.
     case stateRules(sid: Int64, json: String)
+    /// The app locked (app lock) or opened again: locked, A gets the releases of what it holds, then no key and no
+    /// voice hotkey goes to any session.
+    case setLocked(Bool)
 }
 
 /// Longest input source id `select_input` passes on (hosts cut theirs to 1024 bytes).
@@ -121,7 +125,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
                               "detach", "attach", "raise_detached", "set_detached_hidden", "fetch_clip", "copy_local", "drop_copy", "reveal",
                               "pin_save", "pin_load", "set_hidden", "close_window", "select_input", "auto_english",
                               "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "set_composer_hotkey", "voice_end",
-                              "clipboard_active", "term_focus", "bar_focus"]
+                              "clipboard_active", "term_focus", "bar_focus", "set_locked"]
     guard known.contains(method) else { throw ChannelError.unknown(method) }
     guard let map = args as? [String: Any] else { throw ChannelError.bad(method) }
     let a = Args(method: method, map: map)
@@ -142,7 +146,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
         return .barFocus(sid: sid, voice: voice)
     }
     if method == "clipboard_active" {
-        // `sid` and `carrier` are required but may be null; `keys` and `clip_set` default to a Mac without it.
+        // `sid` and `carrier` are required but may be null; `keys`, `clip_set` and `clip_menu` default to a Mac without them.
         guard let rawSid = map["sid"], let rawCarrier = map["carrier"] else { throw ChannelError.bad(method) }
         let sid = rawSid is NSNull ? nil : try a.int("sid")
         let carrier = rawCarrier is NSNull ? nil : try a.int("carrier")
@@ -152,10 +156,12 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
             keys = k
         }
         let clipSet = map["clip_set"] is NSNull ? false : try a.optionalBool("clip_set")
-        return .clipboardActive(sid: sid, carrier: carrier ?? sid, keys: keys, clipSet: clipSet)
+        let clipMenu = map["clip_menu"] is NSNull ? false : try a.optionalBool("clip_menu")
+        return .clipboardActive(sid: sid, carrier: carrier ?? sid, keys: keys, clipSet: clipSet, clipMenu: clipMenu)
     }
     switch method {
     case "set_voice_hotkey": return .setVoiceHotkey(VoiceHotkey(json: map["hotkey"]))
+    case "set_locked": return .setLocked(try a.bool("locked"))
     case "set_composer_hotkey": return .setComposerHotkey(ComposerHotkey(json: map["hotkey"]))
     case "copy_local": return .copyLocal(copy: try a.block("copy"))
     case "drop_copy": return .dropCopy(copy: try a.block("copy"))

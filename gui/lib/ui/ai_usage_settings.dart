@@ -11,6 +11,7 @@ import 'ai_usage_source.dart';
 import 'components_page.dart';
 import 'controls.dart';
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// The providers whose quota needs linking (their status bar), with how the confirmation names what changes.
 const aiLinkable = {'claude': 'Claude Code', 'agy': 'agy'};
@@ -197,6 +198,7 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
   Future<bool> _confirm(String title, String text, String ok, {Key? okKey}) async =>
       await showDialog<bool>(
         context: context,
+        animationStyle: popupMotion(context),
         builder: (ctx) => AlertDialog(
           title: Text(title),
           content: SizedBox(width: 380, child: Text(text)),
@@ -262,7 +264,7 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
               ),
             if (providers.isEmpty) Text('还没探测到 AI 命令行工具', style: TextStyle(color: t.muted)),
             for (final (i, p) in providers.indexed) ...[
-              if (i > 0) Divider(color: t.line, height: 1),
+              if (i > 0) Divider(color: t.line, height: t.stroke),
               _row(context, t, small, p, enabled: can),
             ],
             const SizedBox(height: 12),

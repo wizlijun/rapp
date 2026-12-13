@@ -101,6 +101,7 @@ impl Windows {
             host,
             resident: None,
             prelogin: false,
+            applock: None,
         })
         .await
         .unwrap()

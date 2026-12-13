@@ -116,9 +116,11 @@ fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|k| v.pointer(k)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from))
 }
 
-/// What the terminal's own record holds: which model and effort the CLI runs on now. Claude Code hands over `model.id`
-/// and `effort.level` (no effort for a model without one); agy's field names vary, so several are tried, and a name like
-/// `Gemini 4 Neon (High)` goes as it is. None when the input names no model.
+/// What the terminal's own record holds: which model and effort the CLI runs on now, and which of its sessions it is. Claude
+/// Code hands over `model.id`, `effort.level` (no effort for a model without one) and `session_id`; agy's field names vary,
+/// so several are tried, and a name like `Gemini 4 Neon (High)` goes as it is; its session is `conversation_id`, the id its
+/// own files give the session. The session tells the AI usage service which terminal a session runs in when several run the
+/// same CLI in the same directory (SF-261213-07). None when the input names no model.
 pub fn term_record(input: &Value, agy: bool, now: u64) -> Option<Value> {
     let (model, effort) = if agy {
         (
@@ -128,9 +130,13 @@ pub fn term_record(input: &Value, agy: bool, now: u64) -> Option<Value> {
     } else {
         (first_str(input, &["/model/id", "/model"]), first_str(input, &["/effort/level", "/effort"]))
     };
+    let session = first_str(input, if agy { &["/conversation_id", "/session_id"] } else { &["/session_id"] });
     let mut r = json!({"at": now, "prog": if agy { "agy" } else { "claude" }, "model": model?});
     if let Some(e) = effort {
         r["effort"] = json!(e);
+    }
+    if let Some(s) = session {
+        r["session"] = json!(s);
     }
     Some(r)
 }
@@ -308,6 +314,18 @@ mod tests {
         assert_eq!(term_record(&json!({"model": {"display_name": "Gemini 4 Neon (High)"}}), true, 9).unwrap()["model"], "Gemini 4 Neon (High)");
         assert_eq!(term_record(&json!({"model": "gemini-4-neon-high", "effort": {"level": "high"}}), true, 9).unwrap()["effort"], "high");
         assert_eq!(term_record(&json!({"model": {"id": " "}}), true, 9), None);
+    }
+
+    #[test]
+    fn the_terminal_record_says_which_session() {
+        let claude = json!({"session_id": "afea976e-6da6-4cdb-a373-dae9632692fa", "model": {"id": "claude-opus-5-5"}});
+        assert_eq!(term_record(&claude, false, 7).unwrap()["session"], "afea976e-6da6-4cdb-a373-dae9632692fa");
+        // agy: the conversation id, which its own files give the session.
+        let agy = json!({"conversation_id": "3ef32f4e", "session_id": "other", "model": {"id": "Gemini 4 Neon (High)"}});
+        assert_eq!(term_record(&agy, true, 9).unwrap()["session"], "3ef32f4e");
+        assert_eq!(term_record(&json!({"session_id": "s1", "model": {"id": "m"}}), true, 9).unwrap()["session"], "s1");
+        // None given: none written.
+        assert!(term_record(&json!({"model": {"id": "m"}}), false, 7).unwrap().get("session").is_none());
     }
 
     #[test]

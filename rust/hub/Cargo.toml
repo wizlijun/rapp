@@ -20,6 +20,7 @@ rapp-term.workspace = true
 rapp-wire.workspace = true
 rapp-conn.workspace = true
 rapp-ports.workspace = true
+rapp-applock.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

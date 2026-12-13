@@ -1632,7 +1632,7 @@ class _Pill extends StatelessWidget {
     final radius = BorderRadius.circular(t.r);
     return Material(
       color: t.bg,
-      shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: t.text)),
+      shape: RoundedRectangleBorder(borderRadius: radius, side: t.side(t.text)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,

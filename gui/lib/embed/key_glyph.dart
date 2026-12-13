@@ -2,7 +2,9 @@
 // on every platform; a drawn thick-line arrow looks the same everywhere and as heavy as the words beside it.
 import 'dart:math' as math;
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
+
+import '../ui/tokens.dart';
 
 enum KeyGlyph { enter, up, down, left, right }
 
@@ -24,6 +26,9 @@ const keyGlyphSize = 17.0;
 /// words beside it.
 const keyGlyphStroke = 2.6;
 
+/// Paper's line width (bold words beside it, and an e-ink screen loses thin lines): about 2.4 px at 17.
+const keyGlyphStrokePaper = 3.4;
+
 class KeyGlyphIcon extends StatelessWidget {
   const KeyGlyphIcon({super.key, required this.glyph, required this.color, this.size = keyGlyphSize});
   final KeyGlyph glyph;
@@ -31,14 +36,17 @@ class KeyGlyphIcon extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: Size.square(size), painter: _GlyphPainter(glyph, color));
+  Widget build(BuildContext context) => CustomPaint(
+      size: Size.square(size),
+      painter: _GlyphPainter(glyph, color,
+          Theme.of(context).extension<RappTokens>()?.eink == true ? keyGlyphStrokePaper : keyGlyphStroke));
 }
 
 class _GlyphPainter extends CustomPainter {
-  _GlyphPainter(this.glyph, this.color);
+  _GlyphPainter(this.glyph, this.color, this.stroke);
   final KeyGlyph glyph;
   final Color color;
+  final double stroke;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -46,7 +54,7 @@ class _GlyphPainter extends CustomPainter {
     final line = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = keyGlyphStroke
+      ..strokeWidth = stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     if (glyph == KeyGlyph.enter) {
@@ -71,5 +79,5 @@ class _GlyphPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_GlyphPainter old) => old.glyph != glyph || old.color != color;
+  bool shouldRepaint(_GlyphPainter old) => old.glyph != glyph || old.color != color || old.stroke != stroke;
 }

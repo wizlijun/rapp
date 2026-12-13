@@ -12,7 +12,7 @@ pub const SKILLS: [&str; 2] = [include_str!("../../../integrations/host/rapp-hos
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 40] = [
+const SHIPPED: [&str; 41] = [
     "681597e70d2c37d1",
     "a89df0c2efd0d562",
     "5fb5e82d238ca167",
@@ -53,6 +53,8 @@ const SHIPPED: [&str; 40] = [
     "7eebb1c13e9f7fc9",
     "88006201d2927380",
     "c3a6a53eb0594597",
+    // The dispatch skill with `rapp term end --used` (lesson-used spec §5).
+    "78e7c8da2aadb3de",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -111,7 +113,8 @@ pub struct Installed {
     pub wrote: Vec<PathBuf>,
     /// What it had written for another tool and took away: a skill's file, or `AGENTS.md` its block was taken out of.
     pub removed: Vec<PathBuf>,
-    /// The tool's settings given the rules that keep the Host off rApp's `local/` (`guard`), when they lacked some.
+    /// The tool's settings given the rules of `guard` (the Host kept off rApp's `local/`, `notemd share` always asked),
+    /// when they lacked some.
     pub guarded: Vec<PathBuf>,
     /// What of those rules could not be added, and why, for the user: the install itself went on (review I1).
     pub warnings: Vec<String>,
@@ -186,10 +189,7 @@ pub fn install(dir: &Path, harness: &Harness, local: Option<&Path>) -> Result<In
     } else {
         store.save(WRITTEN, &record)?;
     }
-    let (guarded, warnings) = match local {
-        Some(l) => guard(dir, harness.program(), l),
-        None => Default::default(),
-    };
+    let (guarded, warnings) = guard(dir, harness.program(), local);
     let mut touched: Vec<PathBuf> = guarded.clone();
     if watch_place(dir, to.place())? {
         wrote.push(dir.join(crate::config::FILE));
@@ -216,56 +216,72 @@ fn rule_path(p: &str) -> String {
     format!("/{s}")
 }
 
-/// Gives the settings of \`program\` in the Host directory \`dir\` the rules that keep it off rApp's \`local\` (exec-permission
-/// spec §4.12), adding only what is missing, in place (comments, order and the rest of the text kept); the files
-/// written, and what could not be added, for the user. Never fails: a file it cannot read is left (review I1, I2).
-/// Claude Code: its sandbox neither reads nor writes \`local\`, except the token and the socket the \`rapp\` commands use,
-/// and its Read and Edit tools (Edit covers Write) are denied there. OpenCode: its read and edit rules (its shell has
-/// no sandbox). The others have no such settings in the Host directory.
-fn guard(dir: &Path, program: &str, local: &Path) -> (Vec<PathBuf>, Vec<String>) {
+/// The rules that have Claude Code ask before every `notemd share` (notemd-share spec §2): `ask` goes before `allow`, so
+/// the user's own `allow` need not be touched. The second is for options written before `share`.
+pub const ASK_SHARE: [&str; 2] = ["Bash(notemd share *)", "Bash(notemd * share *)"];
+
+/// Gives the settings of `program` in the Host directory `dir` the rules it lacks, adding only what is missing, in place
+/// (comments, order and the rest of the text kept); the files written, and what could not be added, for the user. Never
+/// fails: a file it cannot read is left (review I1, I2).
+/// With `local` (rApp's `local/`, exec-permission spec §4.12): Claude Code's sandbox neither reads nor writes it, except
+/// the token and the socket the `rapp` commands use, and its Read and Edit tools (Edit covers Write) are denied there;
+/// OpenCode's read and edit rules (its shell has no sandbox). Claude Code, with or without it: `ASK_SHARE`. The others
+/// have no such settings in the Host directory.
+/// What `guard` adds: where in the settings, and the entry.
+type Items = Vec<(&'static [&'static str], serde_json::Value)>;
+
+fn guard(dir: &Path, program: &str, local: Option<&Path>) -> (Vec<PathBuf>, Vec<String>) {
     use serde_json::json;
-    let l = slashed(&local.to_string_lossy()).trim_end_matches('/').to_string();
-    let native = local.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
-    let sep = if native.contains('\\') && !native.contains('/') { "\\" } else { "/" };
-    let (p, items): (PathBuf, Vec<(&[&str], serde_json::Value)>) = match tools::find(program).map(|t| t.program) {
-        Some("claude") => {
-            let rule = rule_path(&native);
-            (
-                dir.join(".claude").join("settings.json"),
-                vec![
+    const OFF_LOCAL: &str = "不让 Host 碰 rApp 的数据目录";
+    const ASK: &str = "分享笔记前先问你";
+    let (p, items, why): (PathBuf, Items, Vec<&str>) = match (tools::find(program).map(|t| t.program), local) {
+        (Some("claude"), local) => {
+            let mut items: Items = Vec::new();
+            let mut why = Vec::new();
+            if let Some(local) = local {
+                let native = local.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+                let sep = if native.contains('\\') && !native.contains('/') { "\\" } else { "/" };
+                let rule = rule_path(&native);
+                items.extend([
                     (&["sandbox", "filesystem", "denyRead"][..], json!(native)),
                     (&["sandbox", "filesystem", "denyWrite"][..], json!(native)),
                     (&["sandbox", "filesystem", "allowRead"][..], json!(format!("{native}{sep}ipc.token"))),
                     (&["sandbox", "network", "allowUnixSockets"][..], json!(format!("{native}{sep}ipc.sock"))),
                     (&["permissions", "deny"][..], json!(format!("Read({rule}/**)"))),
                     (&["permissions", "deny"][..], json!(format!("Edit({rule}/**)"))),
-                ],
-            )
+                ]);
+                why.push(OFF_LOCAL);
+            }
+            items.extend(ASK_SHARE.map(|r| (&["permissions", "ask"][..], json!(r))));
+            why.push(ASK);
+            (dir.join(".claude").join("settings.json"), items, why)
         }
-        Some("opencode") => {
+        (Some("opencode"), Some(local)) => {
+            let l = slashed(&local.to_string_lossy()).trim_end_matches('/').to_string();
             // OpenCode reads opencode.jsonc after opencode.json (2.4.5, checked 2026-12-11) and the last rule that
             // matches wins: opencode.jsonc when it is there, else opencode.json (review N4).
             let jsonc = dir.join("opencode.jsonc");
             let p = if jsonc.exists() { jsonc } else { dir.join("opencode.json") };
             let rule = |action: &str| json!({"action": action, "resource": format!("{l}/*"), "effect": "deny"});
-            (p, vec![(&["permissions"][..], rule("read")), (&["permissions"][..], rule("edit"))])
+            (p, vec![(&["permissions"][..], rule("read")), (&["permissions"][..], rule("edit"))], vec![OFF_LOCAL])
         }
         _ => return Default::default(),
     };
+    let why = why.join("、");
     let wanted = || items.iter().map(|(path, item)| format!("{}: {item}", path.join("."))).collect::<Vec<_>>().join("；");
     let text = match std::fs::read_to_string(&p) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return (Vec::new(), vec![format!("读不了 {}（{e}），没加不让 Host 碰 rApp 数据目录的规则。要加的是：{}", p.display(), wanted())]),
+        Err(e) => return (Vec::new(), vec![format!("读不了 {}（{e}），没加{why}的规则。要自己加的是：{}", p.display(), wanted())]),
     };
     let bom = if text.starts_with('\u{feff}') { "\u{feff}" } else { "" };
     let body = &text[bom.len()..];
     if !body.trim().is_empty() {
         match jsonc::parse(body).map(|n| jsonc::value(&n)) {
-            Err(e) => return (Vec::new(), vec![format!("{} 读不懂（{e}），没改。要让 Host 碰不到 rApp 的数据目录，自己加上：{}", p.display(), wanted())]),
+            Err(e) => return (Vec::new(), vec![format!("{} 读不懂（{e}），没改。为了{why}，请自己加上：{}", p.display(), wanted())]),
             // OpenCode's rules of the older shape: the user's to change.
             Ok(v) if v.get("permission").is_some() && v.get("permissions").is_none() && program.eq_ignore_ascii_case("opencode") => {
-                return (Vec::new(), vec![format!("{} 用的是旧写法 permission，没改。要让 Host 碰不到 rApp 的数据目录，自己加上：{}", p.display(), wanted())]);
+                return (Vec::new(), vec![format!("{} 用的是旧写法 permission，没改。为了{why}，请自己加上：{}", p.display(), wanted())]);
             }
             Ok(_) => {}
         }
@@ -280,7 +296,7 @@ fn guard(dir: &Path, program: &str, local: &Path) -> (Vec<PathBuf>, Vec<String>)
                 changed = true;
             }
             Ok(None) => {}
-            Err(e) => warnings.push(format!("{} 里加不了 {}（{e}），要自己加", p.display(), path.join("."))),
+            Err(e) => warnings.push(format!("{} 里加不了 {}（{e}），要自己加：{item}", p.display(), path.join("."))),
         }
     }
     if !changed {
@@ -289,10 +305,39 @@ fn guard(dir: &Path, program: &str, local: &Path) -> (Vec<PathBuf>, Vec<String>)
     match store::write_atomic(&p, format!("{bom}{cur}").as_bytes()) {
         Ok(()) => (vec![p], warnings),
         Err(e) => {
-            warnings.push(format!("写不了 {}（{e}），没加不让 Host 碰 rApp 数据目录的规则", p.display()));
+            warnings.push(format!("写不了 {}（{e}），没加{why}的规则。要自己加的是：{}", p.display(), wanted()));
             (Vec::new(), warnings)
         }
     }
+}
+
+/// Puts back what `ASK_SHARE` lacks in `permissions.ask` of the Host directory's `.claude/settings.json`, in place
+/// (comments, order and the rest of the text kept; a file not there is made); the rules it added, none when nothing
+/// was missing. What it wrote wakes nobody (`refresh_rules`). A file it cannot read or understand is left, and why is
+/// the error (notemd-share spec §3).
+pub fn ask_share(dir: &Path) -> Result<Vec<&'static str>, String> {
+    let p = dir.join(".claude").join("settings.json");
+    let text = match std::fs::read_to_string(&p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("读不了 {}：{e}", p.display())),
+    };
+    let bom = if text.starts_with('\u{feff}') { "\u{feff}" } else { "" };
+    let mut cur = text[bom.len()..].to_string();
+    let mut added = Vec::new();
+    for r in ASK_SHARE {
+        if let Some(t) = jsonc::add_item(&cur, &["permissions", "ask"], &serde_json::json!(r))? {
+            cur = t;
+            added.push(r);
+        }
+    }
+    if added.is_empty() {
+        return Ok(added);
+    }
+    store::write_atomic(&p, format!("{bom}{cur}").as_bytes())?;
+    // Written all the same: at worst the next round reads it as the owner's change.
+    let _ = crate::round::refresh_rules(dir, &[p]);
+    Ok(added)
 }
 
 /// The entry of Claude Code's deny list that keeps a Host on a Mac from driving other apps (exec-permission spec §4.10).
@@ -542,6 +587,7 @@ mod tests {
         assert_eq!(v["sandbox"]["filesystem"]["denyWrite"], serde_json::json!(["/u/rapp/local"]));
         assert_eq!(v["sandbox"]["filesystem"]["allowRead"], serde_json::json!(["/u/rapp/local/ipc.token"]));
         assert_eq!(v["sandbox"]["network"]["allowUnixSockets"], serde_json::json!(["/u/rapp/local/ipc.sock"]));
+        assert_eq!(v["permissions"]["ask"], serde_json::json!(ASK_SHARE), "notemd share always asked");
         // The user's keys keep their order, under the top too (review M2).
         assert!(text.starts_with("{\n  \"model\"") && text.find("\"deny\"") < text.find("\"allow\""), "{text}");
         // Again: nothing to add, nothing written.
@@ -557,6 +603,7 @@ mod tests {
         std::fs::write(d.join(".claude/settings.json"), "{broken").unwrap();
         let got = install(d, &h("claude"), Some(local)).unwrap();
         assert!(got.guarded.is_empty() && got.warnings.len() == 1 && got.warnings[0].contains("读不懂"), "{:?}", got.warnings);
+        assert!(ASK_SHARE.iter().all(|r| got.warnings[0].contains(r)) && got.warnings[0].contains("分享笔记前先问你"), "{:?}", got.warnings);
         assert_eq!(std::fs::read_to_string(d.join(".claude/settings.json")).unwrap(), "{broken");
         // OpenCode: its rules in its config, last, as the last that matches wins; comments and trailing commas are its
         // (review I2), and stay.
@@ -607,9 +654,50 @@ mod tests {
             assert!(install(t.path(), &h(p), Some(local)).unwrap().guarded.is_empty(), "{p}");
             assert!(!t.path().join(".claude/settings.json").exists() && !t.path().join("opencode.json").exists());
         }
+        // No data directory: Claude Code still gets the rules for notemd share, and only those.
         let t = tempfile::tempdir().unwrap();
-        assert!(install(t.path(), &h("claude"), None).unwrap().guarded.is_empty());
-        assert!(!t.path().join(".claude/settings.json").exists());
+        assert_eq!(install(t.path(), &h("claude"), None).unwrap().guarded, [t.path().join(".claude/settings.json")]);
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(t.path().join(".claude/settings.json")).unwrap()).unwrap();
+        assert_eq!(v, serde_json::json!({"permissions": {"ask": ASK_SHARE}}));
+    }
+
+    /// notemd-share spec §2: the two `ask` rules go in once, in place; what the user wrote stays as it was, `allow` too.
+    #[test]
+    fn notemd_share_is_asked_in_claude_settings() {
+        let h = Harness::parse("claude").unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let (d, f) = (t.path(), t.path().join(".claude/settings.json"));
+        std::fs::create_dir_all(d.join(".claude")).unwrap();
+        let mine = "{\n  // mine\n  \"model\": \"x\",\n  \"permissions\": {\n    \"allow\": [\"Bash(notemd share *)\"],\n    \"ask\": [\"Bash(git push *)\"]\n  }\n}\n";
+        std::fs::write(&f, mine).unwrap();
+        assert_eq!(install(d, &h, None).unwrap().guarded, std::slice::from_ref(&f));
+        let once = std::fs::read_to_string(&f).unwrap();
+        let v = jsonc::value(&jsonc::parse(&once).unwrap());
+        assert_eq!(v["permissions"]["ask"], serde_json::json!(["Bash(git push *)", ASK_SHARE[0], ASK_SHARE[1]]));
+        assert_eq!(v["permissions"]["allow"], serde_json::json!(["Bash(notemd share *)"]), "allow is the user's");
+        assert!(once.starts_with("{\n  // mine\n  \"model\"") && once.find("\"allow\"") < once.find("\"ask\""), "{once}");
+        assert_eq!(once.replace(&format!(",\n      \"{}\",\n      \"{}\"", ASK_SHARE[0], ASK_SHARE[1]), ""), mine, "nothing else changed");
+        assert!(install(d, &h, None).unwrap().guarded.is_empty(), "again: nothing to add");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), once);
+    }
+
+    /// notemd-share spec §3: what is missing is put back, and said; nothing missing, nothing written.
+    #[test]
+    fn ask_share_puts_back_what_is_missing() {
+        let t = tempfile::tempdir().unwrap();
+        let (d, f) = (t.path(), t.path().join(".claude/settings.json"));
+        assert_eq!(ask_share(d), Ok(ASK_SHARE.to_vec()), "no file: made");
+        let full = std::fs::read(&f).unwrap();
+        assert_eq!(ask_share(d), Ok(vec![]), "there already");
+        assert_eq!(std::fs::read(&f).unwrap(), full);
+        std::fs::write(&f, format!("\u{feff}{{\n  // mine\n  \"permissions\": {{\"ask\": [\"{}\"]}},\n  \"model\": \"x\"\n}}\n", ASK_SHARE[1])).unwrap();
+        assert_eq!(ask_share(d), Ok(vec![ASK_SHARE[0]]), "only the one taken out");
+        let got = std::fs::read_to_string(&f).unwrap();
+        assert!(got.starts_with('\u{feff}') && got.contains("// mine") && got.contains("\"model\": \"x\""), "{got}");
+        assert_eq!(jsonc::value(&jsonc::parse(got.trim_start_matches('\u{feff}')).unwrap())["permissions"]["ask"], serde_json::json!([ASK_SHARE[1], ASK_SHARE[0]]));
+        std::fs::write(&f, "{ not json").unwrap();
+        assert!(ask_share(d).is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "{ not json", "left as it was");
     }
 
     /// Review I1: settings it cannot add to do not leave the switch half done: `watch` gets the new place and the rule

@@ -47,15 +47,20 @@ impl Conns {
         Box::new(Cut { inner: pipe, sw })
     }
 
-    /// Ends every connection still open; how many there were.
+    /// Ends every connection still open (a password change); how many there were.
     pub fn close_all(&self) -> usize {
+        self.close_all_with(CLOSE_PASSWORD, PASSWORD_CHANGED)
+    }
+
+    /// [`Conns::close_all`] with another QUIC close code and reason.
+    pub fn close_all_with(&self, code: u32, reason: &str) -> usize {
         let (quic, cuts) = {
             let mut g = self.inner.lock().unwrap();
             (std::mem::take(&mut g.quic), std::mem::take(&mut g.cuts))
         };
         let mut n = 0;
         for c in quic.into_iter().filter(|c| c.close_reason().is_none()) {
-            c.close(CLOSE_PASSWORD.into(), PASSWORD_CHANGED.as_bytes());
+            c.close(code.into(), reason.as_bytes());
             n += 1;
         }
         for sw in cuts.iter().filter_map(Weak::upgrade) {

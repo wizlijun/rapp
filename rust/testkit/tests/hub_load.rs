@@ -63,6 +63,7 @@ async fn service_with_load(load: Option<rapp_service::LoadOpts>) -> TestService 
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap();

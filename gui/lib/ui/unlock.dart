@@ -7,6 +7,7 @@ import '../platform_caps.dart';
 import 'controls.dart';
 import 'secure_text_field.dart';
 import 'tokens.dart' show shortWindowDialogActions, shortWindowDialogInset;
+import 'popup_motion.dart';
 
 class UnlockCredential {
   const UnlockCredential(this.password, {required this.auto});
@@ -16,14 +17,18 @@ class UnlockCredential {
 
 /// The macOS, iOS and Windows runners keep both fields in a local, non-syncing system credential store, the Android
 /// shell in a file sealed with an AndroidKeyStore key. Linux keeps them in memory for this run only; other platforms
-/// have no backend.
+/// have no backend. A public computer keeps none ([setPublic]).
 class UnlockStore {
   UnlockStore({bool? supported, MethodChannel? channel, bool? memory})
     : memory = memory ?? caps.secretStore == SecretStore.memory,
       _channel = channel ?? const MethodChannel('rapp/unlock') {
-    this.supported = supported ?? caps.secretStore != SecretStore.none;
+    _supported = supported ?? caps.secretStore != SecretStore.none;
   }
-  late final bool supported;
+  late final bool _supported;
+  bool _public = false;
+
+  /// Passwords can be remembered here: there is a backend and this is not a public computer.
+  bool get supported => _supported && !_public;
 
   /// Passwords live in this object only (never the channel, never disk).
   final bool memory;
@@ -74,6 +79,20 @@ class UnlockStore {
       await _channel.invokeMethod<void>('forget', {'device': device});
     }
   }
+
+  /// Forgets every remembered password (a wipe, a public computer).
+  Future<void> forgetAll() async {
+    _mem.clear();
+    if (!memory && _supported) await _channel.invokeMethod<void>('forgetAll');
+  }
+
+  /// A public computer remembers no remote passwords: marked [on], the store reads as unsupported (no 记住密码, nothing
+  /// read or saved) and forgets every one it had.
+  Future<void> setPublic(bool on) async {
+    if (on == _public) return;
+    _public = on;
+    if (on) await forgetAll();
+  }
 }
 
 class UnlockRequest {
@@ -95,6 +114,7 @@ Future<UnlockRequest?> showUnlockDialog(
   bool windows = false,
 }) => showDialog<UnlockRequest>(
   context: context,
+  animationStyle: popupMotion(context),
   // Named, with its device: the phone form switch closes the old form's dialogs and asks this one again.
   routeSettings: RouteSettings(name: unlockDialogRoute, arguments: device),
   builder: (_) => UnlockDialog(store: store, device: device, name: name, windows: windows),

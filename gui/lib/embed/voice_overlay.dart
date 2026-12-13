@@ -46,6 +46,8 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
   double _fromValue = 1;
   (double, double, double) _from = (1, 1, 1);
   bool _reduced = false;
+  // Paper: the level bars lie still (a live waveform is a smear on e-ink), no scrim.
+  bool _eink = false;
   List<double> _levels = List.filled(_bars, 0);
   // The words as they were when the release began: the bubble keeps them while it fades (a cancel clears them).
   String _said = '';
@@ -82,6 +84,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
+    _eink = Theme.of(context).extension<RappTokens>()?.eink == true;
   }
 
   @override
@@ -136,7 +139,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
 
   void _onLevel() {
     // The bars stop while 取消 is picked.
-    if (!_up || _hold.pick == VoicePick.cancel) return;
+    if (!_up || _hold.pick == VoicePick.cancel || _eink) return;
     setState(() => _levels = [..._levels.skip(1), widget.voice.level.value]);
   }
 
@@ -213,7 +216,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
     return Stack(
       key: const Key('voice-panel'),
       children: [
-        Positioned.fill(child: ColoredBox(color: t.bg.withValues(alpha: .45 * scrim))),
+        if (!t.eink) Positioned.fill(child: ColoredBox(color: t.bg.withValues(alpha: .45 * scrim))),
         Positioned.fromRect(
           rect: panel.send,
           child: Opacity(opacity: shown, child: _sendBar(t, pick)),
@@ -251,19 +254,21 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
   /// Where the control was: 「松手 …」, outlined while the finger is on it.
   Widget _sendBar(RappTokens t, VoicePick pick) {
     final on = pick == VoicePick.send;
+    // Paper: the finger on it is a solid black block with white words.
+    final block = on && t.eink;
     return DecoratedBox(
       key: const Key('voice-send'),
       decoration: BoxDecoration(
-        color: _plain(t),
+        color: block ? t.pickFill : _plain(t),
         borderRadius: BorderRadius.circular(t.r),
-        border: Border.all(color: on ? t.text : t.line, width: on ? 2 : 1),
+        border: Border.all(color: block ? t.pickFill : (on ? t.text : t.line), width: on ? 2 : t.stroke),
       ),
       child: Center(
         child: Text(
           voiceHintLine(pick),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: on ? t.text : t.muted, fontSize: 15, fontWeight: FontWeight.w600),
+          style: TextStyle(color: block ? t.pickInk : (on ? t.text : t.muted), fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
     );
@@ -276,7 +281,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
       decoration: BoxDecoration(
         color: on ? t.accent : _plain(t),
         borderRadius: BorderRadius.circular(t.r),
-        border: Border.all(color: on ? t.accent : t.line),
+        border: t.frame(on ? t.accent : t.line),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -295,13 +300,15 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
       VoicePick.cancel => (t.raise.first, t.muted, t.line),
       VoicePick.edit => (t.float.first, t.text, t.text),
     };
-    final style = TextStyle(color: ink, fontSize: 17, height: 1.35);
+    // Paper: bold, so the four-line cut below is measured as it is drawn.
+    final style = TextStyle(color: ink, fontSize: 17, height: 1.35, fontWeight: t.eink ? FontWeight.w700 : null);
     // Holding: the live words. Releasing: the last of them, kept (a native error has already cleared the text).
     final said = _releasing ? _said : (_said = widget.hold.fixedText);
     final words = said.isEmpty ? voiceWaiting(widget.voice) : _tailOf(said, style, width - 32, MediaQuery.textScalerOf(context));
     return CustomPaint(
       key: _bubbleBox,
-      painter: VoiceBubbleFrame(fill: fill, border: border, dashed: pick == VoicePick.edit, right: right, radius: t.r, tail: false),
+      painter: VoiceBubbleFrame(
+          fill: fill, border: border, dashed: pick == VoicePick.edit, right: right, radius: t.r, tail: false, stroke: t.stroke),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         child: Column(
@@ -315,7 +322,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
                       children: [
                         WidgetSpan(
                           alignment: PlaceholderAlignment.middle,
-                          child: SizedBox(width: 1.5, height: 20, child: ColoredBox(color: t.text)),
+                          child: SizedBox(width: t.eink ? 2 : 1.5, height: 20, child: ColoredBox(color: t.text)),
                         ),
                       ],
                     ),
@@ -332,7 +339,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
                   level: widget.voice.level.value,
                   levels: _levels,
                   color: ink,
-                  still: pick == VoicePick.cancel || !widget.voice.ready,
+                  still: pick == VoicePick.cancel || !widget.voice.ready || t.eink,
                   right: right,
                 ),
               ),
@@ -416,7 +423,7 @@ class VoiceBarsPainter extends CustomPainter {
 }
 
 /// The bubble's shape: a rounded box with a small tail at the bottom on the thumb's side; filled, with an
-/// optional 1 px border (dashed for 编辑).
+/// optional border [stroke] wide (1 px; Paper's 2), dashed for 编辑.
 class VoiceBubbleFrame extends CustomPainter {
   VoiceBubbleFrame({
     required this.fill,
@@ -425,7 +432,11 @@ class VoiceBubbleFrame extends CustomPainter {
     required this.right,
     required this.radius,
     this.tail = true,
+    this.stroke = 1,
   });
+
+  /// The border's width.
+  final double stroke;
 
   final Color fill;
   final Color? border;
@@ -439,7 +450,7 @@ class VoiceBubbleFrame extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final box = Rect.fromLTWH(0, 0, size.width, size.height - (tail ? _tail : 0));
     final tx = right ? size.width - 24 : 24.0;
-    final body = Path()..addRRect(RRect.fromRectAndRadius(box.deflate(.5), Radius.circular(radius)));
+    final body = Path()..addRRect(RRect.fromRectAndRadius(box.deflate(this.stroke / 2), Radius.circular(radius)));
     final shape = !tail
         ? body
         : Path.combine(
@@ -456,7 +467,7 @@ class VoiceBubbleFrame extends CustomPainter {
     if (b == null) return;
     final stroke = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
+      ..strokeWidth = this.stroke
       ..color = b;
     if (!dashed) {
       canvas.drawPath(shape, stroke);
@@ -472,5 +483,6 @@ class VoiceBubbleFrame extends CustomPainter {
   @override
   bool shouldRepaint(VoiceBubbleFrame old) =>
       old.tail != tail ||
+      old.stroke != stroke ||
       old.fill != fill || old.border != border || old.dashed != dashed || old.right != right || old.radius != radius;
 }

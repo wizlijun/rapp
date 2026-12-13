@@ -13,6 +13,9 @@ pub fn exit_code(error: &str) -> i32 {
         "timeout" | "unsupported" => 5,
         "needs_confirm" => 6,
         "not_here" => 8,
+        // `rapp lock`: the password was wrong; the lock is making us wait.
+        "wrong_pin" => 4,
+        "waiting" => 5,
         // `rapp host rename`: a new name is there already; nothing was done.
         "conflict" => 2,
         // As `rapp term`'s 5: not for whoever runs it here.
@@ -112,6 +115,8 @@ mod tests {
             ("needs_reinstall", 7),
             ("not_owner", 7),
             ("not_here", 8),
+            ("wrong_pin", 4),
+            ("waiting", 5),
             ("conflict", 2),
             ("center_unreachable", 1),
             ("whatever", 1),

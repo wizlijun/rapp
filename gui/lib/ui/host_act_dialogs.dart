@@ -5,15 +5,17 @@ import 'package:flutter/material.dart';
 import '../host_settings_model.dart';
 import 'controls.dart';
 import 'main_state.dart';
+import 'popup_motion.dart';
 
 /// Asks before 重新上岗 ([hostRestartQuestion], with what the Host is doing that it cuts off); the focus starts on 取消.
 Future<bool> confirmHostRestart(BuildContext context, String name, String? busy) async =>
-    await showDialog<bool>(context: context, builder: (_) => _RestartDialog(question: hostRestartQuestion(name, busy))) == true;
+    await showDialog<bool>(context: context, animationStyle: popupMotion(context), builder: (_) => _RestartDialog(question: hostRestartQuestion(name, busy))) == true;
 
 /// [why] (「没生效：…」) with 「好」 and 「重试」; whether 重试 was picked.
 Future<bool> askHostRetry(BuildContext context, String why) async =>
     await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (c) => AlertDialog(
         content: Text(why, key: const Key('host-act-problem')),
         actions: [

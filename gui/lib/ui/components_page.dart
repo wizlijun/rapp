@@ -99,7 +99,7 @@ class _ComponentsPageState extends State<ComponentsPage> {
                   child: Text(componentsOfflineText, key: const Key('components-offline'), style: muted),
                 ),
               for (final (i, c) in items.indexed) ...[
-                if (i > 0) Divider(color: t.line, height: 1),
+                if (i > 0) Divider(color: t.line, height: t.stroke),
                 ComponentRow(
                   key: ValueKey('component-row-${c.id}'),
                   item: c,

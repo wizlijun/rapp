@@ -86,7 +86,8 @@ class _AiUsageCardState extends State<AiUsageCard> {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: Opacity(
               key: Key('ai-card-body-$id'),
-              opacity: stale ? 0.5 : 1,
+              // Paper draws nothing see-through: there the stale numbers are only in the secondary colour.
+              opacity: stale && !t.eink ? 0.5 : 1,
               child: Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [

@@ -326,6 +326,11 @@ final class Session {
     private var inputWatcher: InputSourceWatcher?
     private var sentInputSource: InputSourceState?
     private var paster: Paster?
+    /// The text held for the right-click menu's 「粘贴」 (SF-261212-06) and when it is written.
+    private var menuHold = MenuPasteHold()
+    /// While a menu paste's text is being written: the messages that arrived meanwhile, in order. The left press
+    /// waits for the write, and everything after it waits behind it (nil: not waiting).
+    private var deferred: [Message]?
     /// UTF-8 sizes of inline text pastes not yet answered, by seq (an uploaded item was reported by its put).
     private var inlinePastes: [UInt32: Int] = [:]
 
@@ -446,9 +451,14 @@ final class Session {
     }
 
     private func handle(_ message: Message) {
+        if deferred != nil { deferred?.append(message); return }
+        process(message)
+    }
+
+    private func process(_ message: Message) {
         // Every command from B passes one gate; only input can be held back (R7).
         switch message {
-        case .text, .key, .mouse, .scroll, .paste, .clipSet, .focus, .menuPick, .setStream, .setView, .resize, .move, .close, .selectInput, .unlock, .dismissCover:
+        case .text, .key, .mouse, .scroll, .paste, .clipSet, .clipHold, .focus, .menuPick, .setStream, .setView, .resize, .move, .close, .selectInput, .unlock, .dismissCover:
             guard started, !failing, admit(message) else { return }
         default:
             break
@@ -478,11 +488,12 @@ final class Session {
             output.emit(.sessionStarted(client: clientDescription, mode: mode, fps: Int(fps)))
             if let target = desktopTarget(app) { startDesktop(target) } else { startCapture(bundleID: app) }
         case .text, .key, .mouse, .scroll:
-            if message.opensThings { lastInputAt = ProcessInfo.processInfo.systemUptime }
-            injector?.handle(message, table: table)
-            focusSession?.input(message)
-            // Enabled items and check marks follow what the input did (a selection, an edit).
-            if message.mayChangeMenus, menuBar != nil { scheduleMenuRead(after: 0.5) }
+            if let text = menuPasteText(for: message), let paster {
+                // Paste recognised under this left press: the clipboard holds the text before the press goes in.
+                writeThenInject(text, message, paster: paster)
+                return
+            }
+            inject(message)
         case let .setStream(mode, fps, density, pinned, focus):
             requestedFocus = focus
             syncFocus()
@@ -556,6 +567,9 @@ final class Session {
             if case let .text(text) = source { inlinePastes[seq] = text.utf8.count }
             if !writeOnly { focusSession?.input(message) }
             paster.paste(seq: seq, source, writeOnly: writeOnly)
+        case let .clipHold(text):
+            // Held in memory only: nothing is written until a left press lands on a paste menu item.
+            menuHold.received(text, hasClipboard: paster != nil, now: ProcessInfo.processInfo.systemUptime)
         case let .selectInput(id):
             selectInput(id)
 
@@ -688,6 +702,69 @@ final class Session {
                 } catch {
                     self?.queue.async { self?.fail("capture stopped: \(reason)") }
                 }
+            }
+        }
+    }
+
+    /// A text, key, mouse or scroll message goes to A.
+    private func inject(_ message: Message) {
+        if message.opensThings { lastInputAt = ProcessInfo.processInfo.systemUptime }
+        injector?.handle(message, table: table)
+        focusSession?.input(message)
+        // Enabled items and check marks follow what the input did (a selection, an edit).
+        if message.mayChangeMenus, menuBar != nil { scheduleMenuRead(after: 0.5) }
+    }
+
+    // MARK: The right-click menu's 「粘贴」 (SF-261212-06)
+
+    /// Runs the hold for one input message: a key press (or typed text) drops it; a mouse press may return the text to
+    /// write before that press goes in.
+    private func menuPasteText(for message: Message) -> String? {
+        switch message {
+        case .key(_, _, true), .text:
+            menuHold.keyDown()
+            return nil
+        case let .mouse(.down, button, window, x, y, _):
+            guard menuHold.holding else { return nil }
+            return menuHold.mouseDown(button, now: ProcessInfo.processInfo.systemUptime) { [table, injector] in
+                guard let point = injector?.globalPoint(window: window, x: x, y: y, table: table) else { return false }
+                return PasteMenuItem.at(point)
+            }
+        default:
+            return nil
+        }
+    }
+
+    /// Writes `text` as `clipSet` does (no answer), then injects `press`; what arrives meanwhile waits, in order.
+    /// At most 1 s: a write that never finishes lets the press go anyway.
+    private func writeThenInject(_ text: String, _ press: Message, paster: Paster) {
+        deferred = []
+        var resumed = false
+        let resume: () -> Void = { [weak self] in
+            guard let self, !resumed else { return }
+            resumed = true
+            guard !self.ended else { return }
+            self.output.emit(.transfer(dir: .bToA, kind: .text, bytes: UInt64(text.utf8.count), name: nil))
+            self.inject(press)
+            self.resumeDeferred()
+        }
+        paster.write(text, done: resume)
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, !resumed else { return }
+            self.output.log("menu paste: the clipboard write took too long; the press goes anyway")
+            resume()
+        }
+    }
+
+    /// Handles what waited behind a menu paste's write, in order; stops again if one of them waits too.
+    private func resumeDeferred() {
+        var list = deferred ?? []
+        deferred = nil
+        while !list.isEmpty, !ended {
+            process(list.removeFirst())
+            if deferred != nil {
+                deferred = list + (deferred ?? [])
+                return
             }
         }
     }
@@ -1377,6 +1454,8 @@ final class Session {
         console = nil
         paster?.end()
         paster = nil
+        menuHold.end()
+        deferred = nil
         focusSession?.stop()
         focusSession = nil
         sampleLock.withLock { appState.take() }?.stop()

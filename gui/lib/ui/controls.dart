@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// Where a menu opened at global point [p] goes, inside [context]'s overlay.
 RelativeRect menuAt(BuildContext context, Offset p) {
@@ -198,11 +199,12 @@ class _RappButtonState extends State<RappButton> {
       _Kind.stage => OutlinedButton(
         onPressed: widget.onPressed,
         style: OutlinedButton.styleFrom(
-          backgroundColor: Color.alphaBlend(t.raise.first, t.float.first),
-          foregroundColor: t.text,
+          // Paper: on is a solid black block with a white icon, not an accent frame.
+          backgroundColor: t.eink && widget.active ? t.pickFill : Color.alphaBlend(t.raise.first, t.float.first),
+          foregroundColor: t.eink && widget.active ? t.pickInk : t.text,
           elevation: 0,
           shadowColor: Colors.transparent,
-          side: BorderSide(color: widget.active ? t.accent : t.line, width: widget.active ? 1.5 : 1),
+          side: t.eink ? t.side(t.text) : BorderSide(color: widget.active ? t.accent : t.line, width: widget.active ? 1.5 : 1),
           fixedSize: Size.square(widget.size),
           minimumSize: Size.square(widget.size),
           padding: EdgeInsets.zero,
@@ -214,9 +216,13 @@ class _RappButtonState extends State<RappButton> {
         onPressed: widget.onPressed,
         focusNode: widget.focusNode,
         style: OutlinedButton.styleFrom(
-          backgroundColor: widget.onPicture ? Color.alphaBlend(t.raise.first, t.float.first) : t.raise.first,
-          foregroundColor: t.text,
-          side: BorderSide(color: widget.active ? t.accent : t.line, width: widget.active ? 1.5 : 1),
+          backgroundColor: t.eink && widget.active
+              ? t.pickFill
+              : widget.onPicture
+                  ? Color.alphaBlend(t.raise.first, t.float.first)
+                  : t.raise.first,
+          foregroundColor: t.eink && widget.active ? t.pickInk : t.text,
+          side: t.eink ? t.side(t.text) : BorderSide(color: widget.active ? t.accent : t.line, width: widget.active ? 1.5 : 1),
           minimumSize: min,
           tapTargetSize: tap,
           padding: pad,
@@ -230,7 +236,7 @@ class _RappButtonState extends State<RappButton> {
         style: OutlinedButton.styleFrom(
           backgroundColor: Colors.transparent,
           foregroundColor: Theme.of(context).colorScheme.error,
-          side: BorderSide(color: Theme.of(context).colorScheme.error),
+          side: t.side(Theme.of(context).colorScheme.error),
           minimumSize: min,
           tapTargetSize: tap,
           padding: pad,
@@ -259,7 +265,8 @@ class _RappButtonState extends State<RappButton> {
     final Widget look = !widget.seeThrough
         ? button
         : AnimatedOpacity(
-            opacity: _down || _hover ? 1 : restOpacity,
+            // Paper draws nothing see-through.
+            opacity: _down || _hover || t.eink ? 1 : restOpacity,
             duration: reduced ? Duration.zero : const Duration(milliseconds: 80),
             child: MouseRegion(
               onEnter: (_) => setState(() => _hover = true),
@@ -359,23 +366,25 @@ class _ConfirmButtonState extends State<ConfirmButton> {
   }
 }
 
-/// A rounded 1 px dashed outline: the add-device card and the composer's blocks.
+/// A rounded 1 px dashed outline: the add-device card and the composer's blocks. Pass [width] `RappTokens.stroke`
+/// so Paper gets 2.
 class DashedOutline extends CustomPainter {
-  DashedOutline(this.color, this.radius);
+  DashedOutline(this.color, this.radius, {this.width = 1});
   final Color color;
   final double radius;
+  final double width;
 
   @override
   void paint(Canvas canvas, Size size) {
     final path = Path()
       ..addRRect(RRect.fromRectAndRadius(
-        (Offset.zero & size).deflate(.5),
+        (Offset.zero & size).deflate(width / 2),
         Radius.circular(radius),
       ));
     final p = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
+      ..strokeWidth = width;
     for (final m in path.computeMetrics()) {
       for (var d = 0.0; d < m.length; d += 8) {
         canvas.drawPath(m.extractPath(d, (d + 4).clamp(0, m.length)), p);
@@ -384,7 +393,7 @@ class DashedOutline extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(DashedOutline o) => o.color != color || o.radius != radius;
+  bool shouldRepaint(DashedOutline o) => o.color != color || o.radius != radius || o.width != width;
 }
 
 TextStyle _rowLabel(RappTokens t, TextStyle? style, bool muted) =>
@@ -607,6 +616,7 @@ Future<T?> showRappMenu<T>(
         );
   return showMenu<T>(
     context: c,
+    popUpAnimationStyle: popupMotion(c),
     position: position,
     constraints: constraints,
     items: [
@@ -749,8 +759,10 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
     final radius = BorderRadius.circular(t.r);
     // An action menu's box stays plain while its menu is open.
     final strong = widget.selected || (_open && widget.current != null);
-    final color = widget.dim ? t.muted : t.text;
-    final label = DefaultTextStyle.merge(
+    // Paper: selected or open is a solid black block with white words and icons.
+    final block = strong && t.eink;
+    final color = block ? t.pickInk : (widget.dim ? t.muted : t.text);
+    final Widget words = DefaultTextStyle.merge(
       style: (widget.textStyle ?? const TextStyle()).copyWith(
         color: color,
         fontWeight: strong ? FontWeight.w600 : widget.textStyle?.fontWeight,
@@ -759,8 +771,10 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
       overflow: TextOverflow.ellipsis,
       child: widget.label,
     );
+    final label = block ? IconTheme.merge(data: IconThemeData(color: t.pickInk), child: words) : words;
     final split = widget.split;
     if (split != null) return _splitBox(context, t, split, label, strong: strong);
+    final arrow = block ? t.pickInk : t.muted;
     return Semantics(
       button: true,
       enabled: widget.enabled,
@@ -777,13 +791,13 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
             child: Container(
               constraints: BoxConstraints(minHeight: controlHeightOf(context), minWidth: widget.minWidth ?? 0),
               padding: widget.padding ?? const EdgeInsets.only(left: 12, right: 6),
-              decoration: strong ? t.raiseBox(border: t.text) : BoxDecoration(borderRadius: radius, border: Border.all(color: t.line)),
+              decoration: _box(t, radius, strong),
               child: Row(
                   mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
                   mainAxisAlignment: widget.center ? MainAxisAlignment.center : MainAxisAlignment.start,
                   children: [
                 widget.expand ? Expanded(child: label) : Flexible(child: label),
-                if (widget.arrow) Icon(Icons.arrow_drop_down, size: 18, color: t.muted),
+                if (widget.arrow) Icon(Icons.arrow_drop_down, size: 18, color: arrow),
               ]),
             ),
           ),
@@ -792,10 +806,18 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
     );
   }
 
+  /// The box: a thin line at rest; [strong], the raised fill with a text-colour border (Paper: a solid black block).
+  static BoxDecoration _box(RappTokens t, BorderRadius radius, bool strong) => !strong
+      ? BoxDecoration(borderRadius: radius, border: t.frame())
+      : t.eink
+          ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.pickFill))
+          : t.raiseBox(border: t.select);
+
   /// The box in two halves that fill it edge to edge, a line between them.
   Widget _splitBox(BuildContext context, RappTokens t, DropdownSplit split, Widget label, {required bool strong}) {
     final radius = Radius.circular(t.r);
     final height = controlHeightOf(context);
+    final block = strong && t.eink;
     Widget half({
       required Key? key,
       required String tip,
@@ -829,7 +851,7 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
         // DecoratedBox, not Container: the border takes no room, so the halves reach the edges.
         builder: (box) => DecoratedBox(
           key: widget._boxKey,
-          decoration: strong ? t.raiseBox(border: t.text) : BoxDecoration(borderRadius: BorderRadius.all(radius), border: Border.all(color: t.line)),
+          decoration: _box(t, BorderRadius.all(radius), strong),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Flexible(
               child: half(
@@ -854,8 +876,8 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
                 width: split.arrowWidth,
                 // Clear of the box's border, which the line would cut.
                 margin: const EdgeInsets.symmetric(vertical: 1),
-                decoration: BoxDecoration(border: Border(left: BorderSide(color: t.line))),
-                child: Icon(Icons.arrow_drop_down, size: 18, color: t.muted),
+                decoration: BoxDecoration(border: Border(left: t.side(block ? t.pickInk : t.line))),
+                child: Icon(Icons.arrow_drop_down, size: 18, color: block ? t.pickInk : t.muted),
               ),
             ),
           ]),

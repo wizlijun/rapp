@@ -96,6 +96,37 @@
 
 ## 未经实机验证（交给用户验收）
 
+### rapp app send 往 Antigravity 打字途中丢焦点（SF-261213-17，2026-12-13）
+
+只在假输入框里测过（`Tests/RappCoreTests/AppSendTests.swift` 的 SF-261213-17 一节）。下面都要在真的 Antigravity 上做，**先开一个测试用的对话**，别用东家正在用的对话；做的时候别碰这台 Mac（碰了会被当成有人在用）。
+
+- [ ] 1. 弄清补全菜单：在测试对话的输入框里手动打 `看 /Users/x` 和 `#F2845C`，看「/」「#」会不会弹菜单；弹出时用 Accessibility Inspector 看焦点（AXFocusedUIElement）是不是落在菜单项上。把结果补进报告（证实或推翻「推断」）。
+- [ ] 2. 新代码发一句带路径和颜色、跨过 16 字分段的话：`rapp app send antigravity-app --chat '<测试对话>' -- 'Please read /Users/x/notes.md and #F2845C'`：退出码 0，对话里那句话一字不差。
+- [ ] 3. 发一句约 500 字、带几处「 /Users/...」的话：退出码 0。
+- [ ] 4. 手动在输入框里打这次要发的话的前半段（模拟上次没打完），再发同一句：先清掉再重打，退出码 0；打一句别的话留在框里再发：退出码 10「输入框里有没发出去的字」，框里的字没动。
+- [ ] 5. 打字途中失焦：发长句时，在打字的几秒内让 Antigravity 里别的输入框（比如搜索框）拿到焦点（不能碰键盘鼠标，用另一个脚本设 AXFocused）：退出码 13，提示以「打进去的字已经清掉，输入框和发之前一样」结尾，输入框是空的。
+- [ ] 6. 补全菜单开着时按 Esc 会不会有别的效果（关掉面板、取消 Agent）：在测试对话里手动按一次看看；有副作用就把 `dismissPopup` 换掉。
+
+### 电脑、iPad 批准别的设备的 Host 定时命令任务（SF-261213-08，合并 506ad76d，2026-12-13）
+
+代码和测试核实过（iPad 没有本机服务，批准走 app 自己的 hub，和手机同一段代码；`host_cron_need_test.dart` 里 iOS 的用例、testkit `host_cron_approve.rs`）。下面都没在真机上做。
+
+- [ ] 1. Mac 上打开别的设备的 Host 设置 → 定时任务，等批准的命令任务点「批准」：变成已批准；那台设备 Host 目录的 `log/cron-edits.jsonl` 最后一行 `from` 写着这台 Mac 和 `"ui":"desktop"`。
+- [ ] 2. iPad 上同样做一遍：能批准，`from.ui` 是 `tablet`。
+- [ ] 3. 批准前让 Host 改一下那条命令，再点「批准」：提示「这条任务的命令刚改过，再看一眼」，仍是等批准。
+
+### 远程右键菜单「粘贴」（SF-261212-06，feat/menu-paste，2026-12-13）
+
+本机复制、远程右键菜单点「粘贴」，粘出本机那段字。Mac 被控端在 TextEdit 里实测过一次（脚本当客户端，同一台 Mac）；下面都没做。
+
+- [ ] 0. **Windows 门禁**：改了 `rust/host-windows/src/win/uia.rs`（`cfg(windows)`），要在 Windows 机器上跑 `scripts/check-windows.ps1`。Mac 上只做了 `--target x86_64-pc-windows-msvc` 的 clippy。
+- [ ] 1. 两台机器：本机复制一段字，在远程 Mac 的 TextEdit / 备忘录 / Safari 网页文本框里右键 →「粘贴」→ 粘出本机那段字。
+- [ ] 2. 同上，被控端是 Windows：记事本、资源管理器地址栏、Edge 地址栏的右键「粘贴」（UIA 认菜单项，没在真机上试过）。
+- [ ] 3. 远程复制得比本机晚：右键「粘贴」粘远程自己的。本机复制的是密码（1Password 等）：粘远程自己的，不提示。
+- [ ] 4. 右键后点别的项、按 Esc、或者等 10 秒以上再点「粘贴」：远程剪贴板没变成本机的字。
+- [ ] 5. iPhone、安卓当客户端（长按出右键）：本机复制得更晚时，右键那一下会读本机剪贴板，看会不会弹「允许粘贴」/「已读取剪贴板」。
+- [ ] 6. 已知限制，确认能接受：远程剪贴板里没有文字时，原生应用（TextEdit、备忘录、终端）的「粘贴」是灰的，点了没用；副屏上不支持；用键盘在菜单里选「粘贴」不支持；Linux 被控端不支持。
+
 ### 主机资源诊断（SF-261211-01，feat/sf-261211-01-diag，合并 e4ca5a05，2026-12-13）
 
 设计 `docs/superpowers/specs/2026-12-13-rapp-resource-diag-design.md`。只支持 macOS；测试里只用假 Host 目录，没在真机上开过诊断。
@@ -118,7 +149,9 @@
 - [x] 命令层（服务、`rapp app` 命令、东家点头、两边记录）：feat/app-cmd，计划 `…-b-commands.md`，验收 `…-b-acceptance.md`
 - [x] 0.15.211 装好后实测（2026-12-13，普通终端）：`rapp app ls` 带 `trusted:true`（辅助功能授权跟着服务走）；Antigravity「rapp-probe」send 出卡、东家点允许后发出，wait done，read 取回 OK-61；全文只在 `~/rapp/local/app-log`
 - [x] Host 终端实测「允许使用」（2026-12-13）：第一句出卡、东家点允许使用后发出（approved），第二句不出卡直接发出（记录里 approval=trusted），两句都取回；放行记在 trust.json 的 app:250068177/antigravity-app
-- [ ] 还没测：Grok Bot 每句都出卡（Grok 当月额度恢复后）
+- [x] Host 发给 Grok Bot 每句都出卡（2026-12-13）：两句各出一张卡，没有「允许使用」；第一句东家点允许，因 Grok 当月额度用完按发送没反应，字清掉、返回 4；第二句拒绝返回 6
+- [x] Host 对 Claude 整条链路（2026-12-13，「ACC-2 回复测试」）：出卡、东家点头后发出，wait done，read 取回 OK-91
+- [ ] Grok 额度恢复后补一次 Grok 发、等、取的整条链路
 - [ ] Grok Bot 当月额度用完了（界面 Monthly spend limit reached），恢复后整条链路再走一遍；Claude 也走一遍整条链路
 - [ ] 发版说明提一句：旧版 app 上，Host 的「允许使用」卡片按钮还显示「允许这一次」，点了会长期放行
 - [ ] 装好的 rApp 由服务拉起 `rapp-host app` 时，辅助功能授权是否跟着走（发版后真机验）
@@ -4542,6 +4575,47 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 - [ ] 10. 手机首页卡片「说一句」时断网：发不出去的话出现在那个终端的输入框里。
 - 没做：断线期间 Mac / Linux / Windows 应用画面上用快捷键开始新的录音（画面断线时失焦，快捷键起不来；按「按住说话」按钮可以）。
 
+## 应用锁（feat/app-lock，第一期，未合并）
+
+规格 `docs/superpowers/specs/2026-12-12-rapp-app-lock-design.md`（第 10 节验收），计划 `docs/superpowers/plans/2026-12-13-rapp-app-lock-p1.md`。自动门禁已过（cargo test / clippy / flutter analyze / flutter test / build-android debug / swift test）。
+
+实机检查：
+- [ ] 1. Mac：锁着时在远端画面和原生输入框里打字，什么都到不了远端；点锁屏盖住的输入框位置，输入框不拿焦点。
+- [ ] 2. Duo / iPhone / 安卓：多任务切换器里的预览是遮住的。
+- [ ] 3. 面容 / 指纹：Duo、iPhone、Mac Touch ID、Windows Hello 各解锁一次；关锁、改密码、换归属仍必须输密码。
+- [ ] 4. Duo：默认参数下 lock_check 耗时 ≤ 1 秒；慢了就停下来报告，不要先调参数。
+- [ ] 5. 公共电脑走一遍（只在备用机或备用账号上做；用 RAPP_HOME 起的实例会共用 platform_config_dir 的标记，别在主账号上试）：不能被远程连、关窗口即清除；`kill -9` 后下次启动先清除；公共电脑上更新退出也清除。
+- [ ] 6. 自己的电脑：连错 5 次等 30 秒、再错翻倍；公共电脑连错 5 次清除。
+- [ ] 7. 上架版：首次选「以后再说」能进演示，审核流程不被挡。
+
+没操作也锁（feat/app-lock-idle，2026-12-13；规格第 5 节「没操作」）实机检查：
+- [ ] 8. Mac：只在原生的地方操作——远端画面上打字、分离出来的会话窗口里点和滚、原生写作面板里打字——第 9 分 30 秒时不出提示，不锁。runner 最多 5 秒报一次，所以真正锁的时间可能比最后一次操作早到 5 秒。
+- [ ] 9. Duo / iPad：只点远端画面、只用屏幕键盘在写作面板里打字、iPad 接实体键盘打字，都算操作；什么都不碰，10 分钟（公共 3 分钟）锁上。
+- [ ] 10. 提示的样子：画面变暗、正中「N 秒后锁上，动一下就不锁」每秒减一；三套主题都看一遍；提示出着时点按钮照样点得到，动一下提示就没。
+- [ ] 11. 盯着一个一直在变的远端画面（视频、滚动日志）不碰：照样到时锁。
+- [ ] 12. Duo / 手机：在文本终端里直打（收起写作面板，用屏幕键盘直接打到终端），包括用拼音输入法拼字，持续 10 分钟以上不碰屏幕：不出提示、不锁。
+- [ ] 13. Mac：rApp 开着但切到别的 app 里一直干活，10 分钟后切回来：没锁。什么都不碰 10 分钟：锁了。
+- 已知限制：Windows、Linux 上 rApp 被挡在后面、人在别的程序里干活时照样计时，10 分钟（公共 3 分钟）会锁（Mac 不会：看系统的最近输入）。
+- 没接上的：设置里、对话框里的普通输入框（屏幕键盘打字不报，点一下才算）；iOS / 安卓网页里屏幕键盘打字；macOS 分离窗口里不出提示（只在主窗口出，到时照样锁）。Windows 没有 Flutter 看不到的会话输入（没有分离窗口），没改原生代码。
+
+还没过的门禁：
+- [ ] Windows：`scripts/check-windows.ps1`（涉及 service、svc-macos、cli 的 cmdkey、`unlock_channel.cpp`、`system_channel`、`flutter_window`）。
+- [ ] Linux：编一次 `rapp_desktop.cc`。
+- [ ] iOS：`scripts/build-ios.sh` 编一次。
+
+已知限制：没有 hub 就没有锁；命令行不上锁；有磁盘访问权限的人能直接读文件。
+
+## 应用锁 · 输密码一进来就能打字、字母符号都能输（SF-261213-14，fix/sf-261213-14，2026-12-13）真机检查
+
+只改了共用 Dart（`gui/lib/app_lock/pin_input.dart`、`gui/lib/ui/secure_text_field.dart`），没动 Windows 专用代码，所以不用先过 Windows 门禁；下面是交给 Windows 集成 session 的真机实测。原因（只读代码 + Flutter 引擎源码，没在 Windows 上看过）：Windows 的中文输入法在中文状态下先吃掉字母键（VK_PROCESSKEY，引擎不把它当按键发给 Flutter），锁屏的框又没接文字输入，输入法打出来的字被引擎丢掉，只剩数字和直接过去的符号。现在框有焦点时接上文字输入，并用已有的 `rapp/local-ime` 切英文，失焦后切回原来的中文输入法；所有 SecureTextField（被控端密码等）一样。
+- [ ] 1. Windows，系统输入法用微软拼音并停在**中文**状态：设好应用锁（密码 `Ab3#x`），退出再开 rApp。锁屏出来后不点任何地方，直接敲 `Ab3#x` 回车：能解锁；敲的时候不出拼音候选框，输入法指示切成「英」。解锁后输入法回到「中」。
+- [ ] 2. 同上，但锁是开着 rApp 时「没操作也锁」锁上的、或者最小化超过时间回来锁上的：同样不点就能打字解锁。再试一次：锁屏出着时切到别的程序再切回来，直接打字。
+- [ ] 3. 带触屏的 Windows 机器（或平板模式）：锁屏不出数字键盘，用实体键盘照样直接打 `Ab3#x`。
+- [ ] 4. 设置 → 应用锁：关掉再打开（设新密码输两遍）、改密码（旧的、新的两遍）、换成「这不是我的电脑」：每一页进来都直接能打字母和符号，都能成功。
+- [ ] 5. 某台设备要输被控端密码（改过它的密码后「输入密码」）：对话框一出来光标就在密码框，中文输入法状态下打字母不出候选、直接进框；关掉对话框后输入法回到原来的状态。
+- [ ] 6. Mac：中文输入法下同样走 1、4、5：锁屏进来直接打 `Ab3#x`，切成 ABC，解锁后切回。
+- [ ] 7. iPad、iPhone/Duo、安卓：锁屏进来默认数字键盘；点「ABC」出全键盘，输 `Ab3#x` 能解锁；设密码、改密码同样。iPad 接实体键盘直接打字母也行。
+
 ## 模型档位标记（SF-261212-19，feat/model-tier-marks，2026-12-13 合进本机 main 1fb3c704，未发版）实机检查
 
 规格 `docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md`（在主目录里还没进 git），计划 `docs/superpowers/plans/2026-12-12-rapp-model-tier-marks.md`。自动测试都过了，下面的都没在真机看过。
@@ -4593,3 +4667,42 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.211-omarchy-x86_64.tar.gz`（41,554,251 bytes，`0f2c8986a0461c3958ade5c6315c3adf3c74e2364e14836bab92f2825fdd2f36`）
   - `rapp-omarchy-0.15.211-1-x86_64.pkg.tar.zst`（39,138,326 bytes，`0662568a0613d2ec95922f84e6e8406cca50aeecdb80d7d89263d19b78953c3b`）
   - `rapp-0.15.211-omarchy-x86_64-SHA256SUMS`（211 bytes，`63cf849335b08d830dc396d34e70ccd893fa61c04d7d678e050ff9bdf5635363`）
+
+## `notemd share` 永远要问：实机验收（2026-12-13，规格 `2026-12-13-rapp-notemd-share-always-ask-design.md`，计划同名）
+
+- [ ] 发版后，留给 Host 和东家：Host 的 `.claude/settings.json` 的 `allow` 里有 `Bash(notemd share *)` 时，让 Host 运行 `notemd share <文件>` → 东家手机上照样出确认卡片；不点就发不出去。
+- [ ] 发版后，已经在用的 Claude Code Host：重开一次 Host，看 `.claude/settings.json` 的 `permissions.ask` 补上了 `Bash(notemd share *)`、`Bash(notemd * share *)`，手机上收到一条「…分享笔记前要先问你，这条设置刚才缺了，已经补上…」。
+
+## 收活时报用到的经验（feat/lesson-used，2026-12-13，规格 2026-12-13-rapp-host-lesson-used-design.md，未发版）实机检查
+
+- [ ] 发版后，Host 照常跑一天：巡检叫醒 Host 的次数、发给东家的汇报，没有因为这个功能多出来的（规格验收最后一行，Host 看）。这个功能本身不叫醒、不发汇报；要比的是装之前一天和装之后一天的 `log/patrol.md` 和 `rapp host status`。
+- [ ] 发版后看 Host 目录里的派活技能（`.claude/skills/rapp-host-dispatch/SKILL.md` 等）是不是新的第 6 步（有 `--used`）；不是就在 Host 目录跑一次 `rapp host install --harness <程序名>`。
+- [ ] 真的 Host 的经验文件改成 `## <序号> <题>` 以后才会问；默认模板（一条一行）不问。改不改由东家定。
+- 已在测试里验过（testkit `lesson_used`，真的 rapp-cli、服务、rapp-term、Host 组件，临时 Host 目录）：规格验收第 1–8 行；计数第 9–12 行在 `cli/tests/host_lessons.rs` 和 `patrol` 的单元测试里。
+
+## Linux 0.15.212 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.212`（GitHub Release ID `479979026`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015212-parity.md`），涵盖总览多行列宽与首行对齐（`SF-261213-01`）、灵魂矩阵去实验标签与 Host「模型」4 档 × 厂家矩阵表（`SF-261213-02/03`）、未知模型 `?` 徽章（`SF-261213-04`）、全景去掉右下角资源卡片贴底背景图（`SF-261213-05`）与 `rapp tokens tasks` 按会话 ID 对齐终端（`SF-261213-07`）。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-service` `ai_usage::` 58/58、`rapp-term` `pty::ai::`、`rapp-cli` `statusline`）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、+403/403 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件含 `model_tiers.json`、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.212`（Release ID `479979026`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.212-omarchy-x86_64.tar.gz`（41,563,290 bytes，`84de3883737c271dd6298eb530839ef2092eda09151395502e9a86246f766022`）
+  - `rapp-omarchy-0.15.212-1-x86_64.pkg.tar.zst`（39,108,492 bytes，`0814313657ce8d7e05f206d77fbc66f7e7a19f4ed45adbc5143d7fdb04c59a85`）
+  - `rapp-0.15.212-omarchy-x86_64-SHA256SUMS`（211 bytes，`24fce48ef801010d18127ee17d09e32a957a3f926514d9f0c17ef1400379efb5`）
+
+## Linux 0.15.213 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.213`（GitHub Release ID `480012379`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015213-parity.md`），补齐 Linux launcher `lock` / `wipe` 子命令分发及 `host lessons` / `term end --used` 校验，并修复上游合并遗留的两处 `--locked`/测试编译缺口（`rust/Cargo.lock` 中 `rapp-applock` 对齐至 `0.15.213`，`rust/testkit/tests/host_cron_approve.rs` 补齐 `applock: None`），完整支持应用锁一期（PIN/公共电脑退出清除、systemd exit-75 重启、异步 Linux `org.freedesktop.login1` 锁屏/休眠监听）、远程右键菜单粘贴客户端 `clip_hold`（`SF-261212-06`）、`rapp host lessons`、`notemd share` 强制确认、全景最多 5 列（`SF-261213-06`）与桌面端跨设备批准 Host 定时任务（`SF-261213-08`）。
+- 验证结果：27-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-applock` 44/44、`rapp-client-core` 62/62、`rapp-host-core`、`rapp-patrol`、`rapp-hub --test lock` 17/17、`rapp-cli --test lock` 12/12、`--test host_lessons` 2/2、`rapp-service --test wipe_resume` 5/5、`sf_261212_06`、`rapp-testkit --test host_cron_approve` 4/4）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `+1055 ~1` 测试全过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 与 `rapp lock --json` 冒烟全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.213`（Release ID `480012379`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.213-omarchy-x86_64.tar.gz`（41,932,948 bytes，`c3c219fb116c355f3c29c15ec848f869a26282909e6a51b9e4e409903895b378`）
+  - `rapp-omarchy-0.15.213-1-x86_64.pkg.tar.zst`（39,460,384 bytes，`2a3a9dd8b519366fa43752d7a5e9007f29cdaaf932c6c494c1cf9a9920454da7`）
+  - `rapp-0.15.213-omarchy-x86_64-SHA256SUMS`（211 bytes，`66954aeef8682f0b43c2559022c3ff531622749b912e45ae86065e7a9259eeee`）
+
+## Linux 0.15.214 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.214`（GitHub Release ID `480041531`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015214-parity.md`），涵盖应用锁上锁后右键菜单「粘贴」不再通过 `clip_hold` 交出本机剪贴板（`fix/app-lock-clip-hold`）以及撤回 `SF-261213-08`。
+- 验证结果：27-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 单测全过（`rapp-service` `host::cron::tests` 14/14、`rapp-patrol` 26/26、`rapp-cli` 17/17）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `+513/513` 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.214`（Release ID `480041531`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.214-omarchy-x86_64.tar.gz`（41,924,011 bytes，`3a7cc26a1d46ac8535fa9a9c2b3d1946a794d6306435ea7a0c124d1a741e2295`）
+  - `rapp-omarchy-0.15.214-1-x86_64.pkg.tar.zst`（39,445,703 bytes，`ed4aa5498e40ee276e15e2cf7505a7e000a5f8bb177058cfa3f0cb342bc8e194`）
+  - `rapp-0.15.214-omarchy-x86_64-SHA256SUMS`（211 bytes，`d11dff2a21864ff1878986d0276687489d9dc70d1392d1e50ad3adc2ac76548b`）

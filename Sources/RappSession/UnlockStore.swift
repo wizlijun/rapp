@@ -49,15 +49,16 @@ public final class UnlockStore {
     public convenience init() { self.init(keychain: SystemUnlockKeychain()) }
     init(keychain: UnlockKeychain) { self.keychain = keychain }
 
+    /// Every password of ours. A fixed name, not the bundle id: renaming it would lose the stored passwords.
+    private let all: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "com.rapp.rapp.system-password",
+        kSecAttrSynchronizable as String: false,
+    ]
+
     private func query(_ device: String) throws -> [String: Any] {
         guard !device.isEmpty else { throw UnlockStoreError.invalidCredential }
-        return [
-            kSecClass as String: kSecClassGenericPassword,
-            // A fixed name, not the bundle id: renaming it would lose the stored password.
-            kSecAttrService as String: "com.rapp.rapp.system-password",
-            kSecAttrAccount as String: device,
-            kSecAttrSynchronizable as String: false,
-        ]
+        return all.merging([kSecAttrAccount as String: device]) { _, new in new }
     }
 
     public func read(device: String) throws -> UnlockCredential? {
@@ -89,5 +90,14 @@ public final class UnlockStore {
     public func forget(device: String) throws {
         let status = keychain.delete(try query(device))
         guard status == errSecSuccess || status == errSecItemNotFound else { throw UnlockStoreError.keychain(status) }
+    }
+
+    /// Every remembered password (a wipe, a public computer). A delete may take only one item: again until none is left.
+    public func forgetAll() throws {
+        for _ in 0..<500 {
+            let status = keychain.delete(all)
+            if status == errSecItemNotFound { return }
+            guard status == errSecSuccess else { throw UnlockStoreError.keychain(status) }
+        }
     }
 }

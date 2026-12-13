@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../ui/tokens.dart';
+
 class LinuxCandidate {
   const LinuxCandidate(this.index, this.label, this.text);
   final int index;
@@ -248,9 +250,11 @@ class _LinuxCandidatesSurfaceState extends State<LinuxCandidatesSurface> with Wi
   Widget build(BuildContext context) {
     // Resolve inheritance once: measuring a partial style while Text.rich merges
     // the ambient style can make every allocated candidate narrower than its text.
+    final paper = Theme.of(context).extension<RappTokens>()?.eink == true;
+    // Paper: bold, measured bold too (the style does not inherit the app's bold text).
     final textStyle = DefaultTextStyle.of(
       context,
-    ).style.merge(widget.style).copyWith(inherit: false, shadows: const []);
+    ).style.merge(widget.style).copyWith(inherit: false, shadows: const [], fontWeight: paper ? FontWeight.w700 : null);
     final painter = TextPainter(
       text: TextSpan(text: '字Mg', style: textStyle),
       textDirection: TextDirection.ltr,
@@ -308,7 +312,12 @@ class _LinuxCandidatesSurfaceState extends State<LinuxCandidatesSurface> with Wi
     double navigation,
     TextStyle style,
   ) {
-    final muted = style.copyWith(color: (style.color ?? const Color(0xff888888)).withValues(alpha: .65));
+    final t = Theme.of(context).extension<RappTokens>();
+    final paper = t?.eink == true;
+    // Paper: the theme's grey, nothing see-through; the candidate under the cursor a black block with white words.
+    final muted = paper
+        ? style.copyWith(color: t!.muted)
+        : style.copyWith(color: (style.color ?? const Color(0xff888888)).withValues(alpha: .65));
     final available = width - navigation;
     final scaler = MediaQuery.textScalerOf(context);
     final locale = Localizations.maybeLocaleOf(context);
@@ -324,9 +333,11 @@ class _LinuxCandidatesSurfaceState extends State<LinuxCandidatesSurface> with Wi
         TextSpan(text: '${candidate.label} ', style: muted),
         TextSpan(
           text: candidate.text,
-          style: style.copyWith(
-            decoration: candidate.index == current.cursor ? TextDecoration.underline : TextDecoration.none,
-          ),
+          style: paper && candidate.index == current.cursor
+              ? style.copyWith(color: t!.pickInk, backgroundColor: t.pickFill, decoration: TextDecoration.none)
+              : style.copyWith(
+                  decoration: candidate.index == current.cursor ? TextDecoration.underline : TextDecoration.none,
+                ),
         ),
       ],
     );
