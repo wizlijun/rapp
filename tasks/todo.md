@@ -4773,3 +4773,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.214-omarchy-x86_64.tar.gz`（41,924,011 bytes，`3a7cc26a1d46ac8535fa9a9c2b3d1946a794d6306435ea7a0c124d1a741e2295`）
   - `rapp-omarchy-0.15.214-1-x86_64.pkg.tar.zst`（39,445,703 bytes，`ed4aa5498e40ee276e15e2cf7505a7e000a5f8bb177058cfa3f0cb342bc8e194`）
   - `rapp-0.15.214-omarchy-x86_64-SHA256SUMS`（211 bytes，`d11dff2a21864ff1878986d0276687489d9dc70d1392d1e50ad3adc2ac76548b`）
+
+## Linux 0.15.220 版本跟随对齐发布（合并覆盖 0.15.215–0.15.220，2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.220`（GitHub Release ID `480300734`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015220-parity.md`），合并覆盖 `0.15.215`–`0.15.220`（`Paper`/`Bull`/`Carbon` 5 套主题与收尾、移除 3 张全景插画使包体减重约 1.3 MB 至 `85` 文件、`feat/app-lock-idle` 10 分钟/3 分钟空闲自动上锁、`SF-261213-14` 直接输密码去桌面数字键盘、`SF-261213-18` 本机页 60 秒二维码加设备及修复 Dart 3.14 `qr_scan_page.dart:145` 静态警告、`SF-261213-19` 语音面板自适应位置、`SF-261213-20` Paper 按钮直切、`SF-261213-21` 统一 `★` 钉住 `pinFavorites`、`SF-261213-22/23/24` 设备菜单 Host 单项/今日算力精确汇总/项目区 `rowPlan`、`SF-261213-25` 回到前台/窗口恢复/解锁安静重连、`SF-261213-09/13` Host 设置页返工、以及 `feat/app-keys` `rapp app clear`/`key` 并补齐 `test-linux-launcher.py` 回归校验）。`v0.15.215`–`v0.15.219` 均已核实无残留 Linux 资产。
+- 验证结果：27-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-cli app` 24/24、`rapp-service app_cmd::` 81/81 / `app_left::` 8/8，及本轮覆盖的 `rapp-applock` 44/44、`rapp-hub --test lock` 17/17、`rapp-cli --test lock` 12/12、`rapp-service ai_usage::` 59/59）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且本轮相关测试全过（`0.15.220` 4 组 `+480/480`）；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`85` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.220`（Release ID `480300734`，全平台共 12 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.220-omarchy-x86_64.tar.gz`（40,809,069 bytes，`da8c046d3aeebd53117b81d67f268b052be029222841f0fc55cf4f05d180b6f1`）
+  - `rapp-omarchy-0.15.220-1-x86_64.pkg.tar.zst`（38,280,496 bytes，`fd0903973eed11e9241f33b7e386be64fa1903417053ab87627c3f329f818d8e`）
+  - `rapp-0.15.220-omarchy-x86_64-SHA256SUMS`（211 bytes，`5f60db48a4cdf8957c42eeb2d81f3a937e707004e68e383bf78c5b31101a97b0`）
