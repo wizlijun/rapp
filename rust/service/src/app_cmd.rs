@@ -8,6 +8,10 @@
 //! `local/app-log/<date>.jsonl`, with the whole text sent and the whole reply; no log, the access record included, has a word of
 //! either.
 //!
+//! When a send, a clear or a key stops with the Host's own words still in the box, the Mac keeps them ([`crate::app_left`]),
+//! and gives them to `rapp-host app` with the next send, clear or key of that app (`left`, `leftTitle`): only those words, in
+//! that conversation, are the Host's to clear. What the box held goes no further than the record.
+//!
 //! A send is not made until the owner said yes on the terminal it was typed in, on the device it was typed on ([`nod`]): a card
 //! with the whole text, or for the Host an app it had let through. Only the words they said yes to go; without a yes nothing
 //! goes, to this device or another.
@@ -70,7 +74,7 @@ const UNSURE_CODE: i64 = 4;
 /// The errors the access record has as they are; any other is `failed`.
 const KNOWN: &[&str] = &[
     "not_running", "no_window", "usage", "refused", "permission", "locked", "lock", "no_actions", "human", "busy", "no_app", "step",
-    "chat", "switched", "foreign", "timeout", "unsupported", "host", "unsure", "left", "pending_unreadable",
+    "chat", "switched", "foreign", "timeout", "unsupported", "host", "unsure", "left", "pending_unreadable", "not_mine", "changed",
 ];
 
 /// How the owner said yes to a send (Task 5), as the record has it.
@@ -79,6 +83,8 @@ const APPROVALS: [&str; 2] = ["trusted", "approved"];
 /// What a failure from another device may say besides `ok`, `error` and `code`: words for a person, never the text or the reply.
 const WORDS: [&str; 4] = ["detail", "step", "result", "check"];
 const FLAGS: [&str; 5] = ["pressed", "answering", "retryable", "restored", "leftOurText"];
+/// And the counts it may give: how many keys were pressed before it stopped.
+const COUNTS: [&str; 1] = ["keysPressed"];
 /// What `ls` from another device says of each app.
 const ROW: [&str; 9] = ["id", "name", "running", "version", "tested", "confirmEach", "chat", "minimized", "busy"];
 
@@ -95,6 +101,7 @@ const NOT_SENT: &str = "还没发过话";
 const NO_APP: &str = "没有这个 app";
 const NO_APP_GIVEN: &str = "要说是哪个 app";
 const NO_TEXT: &str = "要给出要发的话和对话名";
+const NO_CHAT: &str = "要给出对话名";
 const TOO_LONG: &str = "要发的话太长了";
 const BUSY_NOW: &str = "这个 app 正在办别的事，过一会儿再试";
 const LATE: &str = "这个 app 前面的事还没办完，等一会儿再发";
@@ -122,13 +129,17 @@ const INVISIBLE: &str = "这句话里有看不见的控制字符，去掉再发"
 /// What a device not key-trusted is told of a send it asked for: nothing was done.
 const NOT_KEY_TRUSTED: &str = "not key-trusted";
 
-/// The four commands.
+/// The commands: the four of the first part; `clear` and `key`; and `peek`, which reads the box for the owner to be asked,
+/// between services and of `rapp-host app` only.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Verb {
     Ls,
     Send,
     Wait,
     Read,
+    Clear,
+    Key,
+    Peek,
 }
 
 impl Verb {
@@ -139,13 +150,15 @@ impl Verb {
             "app_send" => Verb::Send,
             "app_wait" => Verb::Wait,
             "app_read" => Verb::Read,
+            "app_clear" => Verb::Clear,
+            "app_key" => Verb::Key,
             _ => return None,
         })
     }
 
     /// The one another device asks for, and `rapp-host app` is asked for.
     fn of_word(word: &str) -> Option<Verb> {
-        [Verb::Ls, Verb::Send, Verb::Wait, Verb::Read].into_iter().find(|v| v.word() == word)
+        [Verb::Ls, Verb::Send, Verb::Wait, Verb::Read, Verb::Clear, Verb::Key, Verb::Peek].into_iter().find(|v| v.word() == word)
     }
 
     fn word(self) -> &'static str {
@@ -154,6 +167,9 @@ impl Verb {
             Verb::Send => "send",
             Verb::Wait => "wait",
             Verb::Read => "read",
+            Verb::Clear => "clear",
+            Verb::Key => "key",
+            Verb::Peek => "peek",
         }
     }
 
@@ -164,6 +180,9 @@ impl Verb {
             Verb::Send => &["app", "text", "chat"],
             Verb::Wait => &["app", "seconds"],
             Verb::Read => &["app"],
+            Verb::Clear => &["app", "chat"],
+            Verb::Key => &["app", "chat", "keys", "expect", "thenEnter"],
+            Verb::Peek => &["app", "chat"],
         }
     }
 
@@ -174,6 +193,9 @@ impl Verb {
             Verb::Send => &["id", "title", "wasMinimized", "version", "tested", "confirmEach", "restored"],
             Verb::Wait => &["state", "restored"],
             Verb::Read => &["state", "reply", "restored", "repeat"],
+            Verb::Clear => &["title", "already", "chars", "cleared", "restored"],
+            Verb::Key => &["title", "keysPressed", "boxChars", "boxMine", "boxChanged", "sent", "wasMinimized", "restored"],
+            Verb::Peek => &["title", "box", "boxMine", "restored"],
         }
     }
 
@@ -184,12 +206,25 @@ impl Verb {
             Verb::Send => r["title"].is_string(),
             Verb::Wait => r["state"].is_string(),
             Verb::Read => r["reply"].is_string(),
+            Verb::Clear => r["title"].is_string(),
+            Verb::Key => r["keysPressed"].is_number(),
+            Verb::Peek => r["box"].is_string(),
         }
     }
 
-    /// Whether it leaves a line in the record: one that sends words or takes them.
+    /// Whether it leaves a line in the record: one that sends words, takes them or changes the box.
     fn recorded(self) -> bool {
-        matches!(self, Verb::Send | Verb::Read)
+        matches!(self, Verb::Send | Verb::Read | Verb::Clear | Verb::Key)
+    }
+}
+
+/// Whether `verb` with `keys` may send words to the app: a send, or a key with `enter` among its keys. Without a proper
+/// answer to one, nobody knows whether they went.
+fn may_send(verb: Verb, keys: &Value) -> bool {
+    match verb {
+        Verb::Send => true,
+        Verb::Key => keys.as_array().is_some_and(|k| k.iter().any(|k| k == "enter")),
+        _ => false,
     }
 }
 
@@ -214,6 +249,10 @@ struct Said {
     note: Option<&'static str>,
     /// How the owner said yes here ([`nod`]).
     approval: Option<&'static str>,
+    /// The keys of a `key`; and what the box held before and after them, on the Mac the app is on.
+    keys: Option<Vec<String>>,
+    before: Option<String>,
+    after: Option<String>,
 }
 
 /// When a command is to be done by, and whether it has begun what cannot be called back: `rapp-host app` for anything but `ls`,
@@ -284,9 +323,9 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// IPC `app_ls`, `app_send`, `app_wait` and `app_read`: on this device, or the one `device` names. Every answer has the id of the
-/// device it is about as `device`, and for another one `device_name`, what that is called here. Once `left` completes (its asker
-/// is gone), what has not begun is not begun; what has is seen to its end.
+/// IPC `app_ls`, `app_send`, `app_wait`, `app_read`, `app_clear` and `app_key`: on this device, or the one `device` names.
+/// Every answer has the id of the device it is about as `device`, and for another one `device_name`, what that is called here.
+/// Once `left` completes (its asker is gone), what has not begun is not begun; what has is seen to its end.
 pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = ()>) -> Value {
     let at = When::default();
     let mut work = std::pin::pin!(handled(state, cmd, &at));
@@ -306,10 +345,11 @@ async fn handled(state: &Arc<State>, cmd: &Value, at: &When) -> Value {
     let Some(verb) = cmd["cmd"].as_str().and_then(Verb::of_ipc) else { return fail("usage", 2, UNKNOWN_CMD) };
     let own = state.cfg.lock().unwrap().id.clone();
     let who = Who { caller: term_id(&cmd["caller"]).map(Into::into), from: own.clone(), approval: None, asks: true };
-    // A send is asked of the owner on the terminal it was typed in, for as long as it says.
-    let refused = match verb == Verb::Send {
-        true if who.caller.is_none() => Some(fail("no_caller", 5, NO_CALLER)),
-        true if !hold_ok(&cmd["hold"]) => Some(fail("usage", 2, BAD_HOLD)),
+    // A send (and a key's enter) is asked of the owner on the terminal it was typed in, for as long as it says; a clear and a
+    // key are the Host's, and come from a terminal too.
+    let refused = match verb {
+        Verb::Send | Verb::Clear | Verb::Key if who.caller.is_none() => Some(fail("no_caller", 5, NO_CALLER)),
+        Verb::Send | Verb::Key if !hold_ok(&cmd["hold"]) => Some(fail("usage", 2, BAD_HOLD)),
         _ => None,
     };
     let mut v = match (target(state, &cmd["device"]), refused) {
@@ -322,10 +362,18 @@ async fn handled(state: &Arc<State>, cmd: &Value, at: &When) -> Value {
                 None => ask(state, (&id, &name), verb, cmd, &who, at).await,
             };
             (v["device"], v["device_name"]) = (json!(id), json!(name));
-            return v;
+            return bare(v);
         }
     };
     v["device"] = json!(own);
+    bare(v)
+}
+
+/// The answer `v` without the words a clear cleared: they are for the records, here and on the device that cleared them.
+fn bare(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        o.remove("cleared");
+    }
     v
 }
 
@@ -353,13 +401,18 @@ fn unsupported(mac: bool, prelogin: bool, host: bool) -> Option<&'static str> {
 }
 
 /// One command for an app of this Mac, with what `args` has of its fields, from `who`; done by the deadline of `at` when there is one.
-/// A send and a read leave their line in the record.
+/// A send, a read, a clear and a key leave their line in the record. What the box held at the end has been kept by then
+/// ([`crate::app_left`]), and goes no further.
 pub(crate) async fn local(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When) -> Value {
     let mut said = Said::default();
-    let r = done(state, verb, args, who, at, &mut said).await;
+    let mut r = done(state, verb, args, who, at, &mut said).await;
     if verb.recorded() {
         let own = state.cfg.lock().unwrap().id.clone();
         record(state, verb, who, own.as_deref(), &said, &r);
+    }
+    if let Some(o) = r.as_object_mut() {
+        o.remove("boxEnd");
+        o.remove("boxLeft");
     }
     r
 }
@@ -384,6 +437,10 @@ async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When
         let Some((text, _)) = words else { return fail("usage", 2, NO_TEXT) };
         said.text = Some(text.into());
     }
+    let chat = args["chat"].as_str();
+    if matches!(verb, Verb::Clear | Verb::Key | Verb::Peek) && chat.is_none() {
+        return fail("usage", 2, NO_CHAT);
+    }
     let apps = ls().await;
     if apps["ok"] != true {
         return apps;
@@ -397,9 +454,12 @@ async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When
             Err(r) => return r,
         }
     }
-    match (verb, words) {
-        (Verb::Send, Some((text, chat))) => send(state, &id, (text, chat), who, at, said).await,
-        (Verb::Wait, _) => wait(state, &id, &args["seconds"], at).await,
+    match (verb, words, chat) {
+        (Verb::Send, Some((text, chat)), _) => send(state, &id, (text, chat), who, at, said).await,
+        (Verb::Wait, ..) => wait(state, &id, &args["seconds"], at).await,
+        (Verb::Clear, _, Some(chat)) => clear(state, &id, chat, who, at, said).await,
+        // Task 6 of the plan: the keys and the box read for the owner.
+        (Verb::Key | Verb::Peek, ..) => fail("usage", 2, UNKNOWN_CMD),
         _ => read(state, &id, at, said).await,
     }
 }
@@ -422,7 +482,9 @@ async fn send(state: &State, id: &str, (text, chat): (&str, &str), who: &Who, at
     keep(state, |all| {
         all.read.remove(id);
     });
-    let r = ran(state, Verb::Send, json!({"verb": "send", "app": id, "text": text, "chat": chat}), SEND_WAIT, at).await;
+    let req = with_left(state, id, json!({"verb": "send", "app": id, "text": text, "chat": chat}));
+    let r = ran(state, Verb::Send, req, SEND_WAIT, at).await;
+    settle_left(state, id, &r, who.caller.as_deref());
     // The name the app gives the conversation, which the wait and the read compare with.
     let title = r["title"].as_str().filter(|_| r["ok"] == true);
     said.chat = Some(title.unwrap_or(chat).into());
@@ -440,6 +502,37 @@ async fn send(state: &State, id: &str, (text, chat): (&str, &str), who: &Who, at
         });
     }
     r
+}
+
+/// The clear of what the Host left in the box of the app `id`, in `chat`: `rapp-host app` clears only those words, as kept
+/// here; what the box holds after is kept in their place. The record has the words cleared.
+async fn clear(state: &State, id: &str, chat: &str, who: &Who, at: &When, said: &mut Said) -> Value {
+    let Some(_one) = one_at_a_time(state, id, at).await else { return fail("busy", 11, BUSY_NOW) };
+    if at.left().is_some_and(|left| left < SEND_LEAST) {
+        return fail("busy", 11, LATE);
+    }
+    let req = with_left(state, id, json!({"verb": "clear", "app": id, "chat": chat}));
+    let r = ran(state, Verb::Clear, req, SEND_WAIT, at).await;
+    settle_left(state, id, &r, who.caller.as_deref());
+    said.chat = Some(r["title"].as_str().unwrap_or(chat).into());
+    said.text = r["cleared"].as_str().filter(|_| r["ok"] == true).map(Into::into);
+    r
+}
+
+/// `request` for `rapp-host app` with what the Host left in the box of the app `id`, when that is kept here.
+fn with_left(state: &State, id: &str, mut request: Value) -> Value {
+    if let Some(l) = crate::app_left::get(&state.home, id, now_ms()) {
+        (request["left"], request["leftTitle"]) = (json!(l.text), json!(l.title));
+    }
+    request
+}
+
+/// What is kept of the box of the app `id` made to agree with the reply `r` of `rapp-host app` to `caller`'s command; one
+/// that cannot be written is a warning without the path.
+fn settle_left(state: &State, id: &str, r: &Value, caller: Option<&str>) {
+    if crate::app_left::settle(&state.home, id, r, caller, now_ms()).is_err() {
+        state.log.event(Lvl::Warn, "app_left_failed", json!({}));
+    }
 }
 
 /// A wait of `seconds` (at most [`WAIT_MAX`]) for the reply to the send of the app `id`: how it stands, never the reply.
@@ -484,8 +577,8 @@ async fn read(state: &State, id: &str, at: &When, said: &mut Said) -> Value {
     r
 }
 
-/// The turn of the app `id` on this device for a send or a read, waited for until the deadline of `at` at most; none when that
-/// came first.
+/// The turn of the app `id` on this device for a send, a read or a clear, waited for until the deadline of `at` at most; none
+/// when that came first.
 async fn one_at_a_time(state: &State, id: &str, at: &When) -> Option<tokio::sync::OwnedMutexGuard<()>> {
     type Turns = Mutex<HashMap<(PathBuf, String), Arc<tokio::sync::Mutex<()>>>>;
     static TURNS: OnceLock<Turns> = OnceLock::new();
@@ -528,13 +621,14 @@ fn kept_with<T, F: FnOnce(&mut Store) -> T>(state: &State, strict: bool, change:
 }
 
 /// The reply of `rapp-host app` to `request` for `verb`, with its exit code as `code`; given `wait`, and no later than the deadline
-/// of `at`. Once it has a send, anything but a proper reply may have come after the button: that one is "unsure". Anything but
-/// `ls` cannot be called back once it is begun.
+/// of `at`. Once it has a send (or an enter, [`may_send`]), anything but a proper reply may have come after the button: that
+/// one is "unsure". Anything but `ls` cannot be called back once it is begun.
 async fn ran(state: &State, verb: Verb, request: Value, wait: Duration, at: &When) -> Value {
     let wait = at.left().map_or(wait, |left| wait.min(left));
     if verb != Verb::Ls {
         at.start();
     }
+    let sends = may_send(verb, &request["keys"]);
     let why = match run_app(state, &request, wait).await {
         Ok((v, exit)) => match shaped(verb, v, exit) {
             Some(v) => return v,
@@ -544,8 +638,8 @@ async fn ran(state: &State, verb: Verb, request: Value, wait: Duration, at: &Whe
         Err(_) => "none",
     };
     state.log.event(Lvl::Warn, "app_host_failed", json!({"verb": verb.word(), "why": why}));
-    match (verb, why) {
-        (Verb::Send, "reply" | "none") => unsure(),
+    match (sends, why) {
+        (true, "reply" | "none") => unsure(),
         _ => fail("host", 3, HOST_FAILED),
     }
 }
@@ -676,6 +770,14 @@ fn record(state: &State, verb: Verb, who: &Who, to: Option<&str>, said: &Said, r
     if let Some(note) = said.note {
         line["note"] = json!(note);
     }
+    if let Some(keys) = &said.keys {
+        line["keys"] = json!(keys);
+    }
+    for (k, v) in [("before", &said.before), ("after", &said.after)] {
+        if let Some(v) = v {
+            line[k] = json!(v);
+        }
+    }
     let dir = state.home.join(LOG_DIR);
     if let Err(e) = append(&dir, &format!("{}.jsonl", now.format("%Y-%m-%d")), &format!("{line}\n")) {
         state.log.event(Lvl::Warn, "app_log_failed", json!({"err": e.kind().to_string()}));
@@ -721,8 +823,13 @@ async fn ask(state: &Arc<State>, (id, name): (&str, &str), verb: Verb, cmd: &Val
     if verb.recorded() {
         said.reply = r["reply"].as_str().map(Into::into);
         said.note = (r["repeat"] == true).then_some("repeat");
-        if verb == Verb::Send {
-            said.text = cmd["text"].as_str().map(Into::into);
+        match verb {
+            Verb::Send => said.text = cmd["text"].as_str().map(Into::into),
+            // What was cleared there, which comes here for this record only.
+            Verb::Clear => said.text = r["cleared"].as_str().filter(|_| r["ok"] == true).map(Into::into),
+            _ => {}
+        }
+        if matches!(verb, Verb::Send | Verb::Clear) {
             said.chat = r["title"].as_str().or(cmd["chat"].as_str()).map(Into::into);
         }
         record(state, verb, &who, Some(id), &said, &r);
@@ -747,6 +854,7 @@ async fn nod_there(state: &Arc<State>, (id, name): (&str, &str), cmd: &Value, wh
 
 /// `cmd` for the device `id`, from `who` here, once: its answer made anew.
 async fn once(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who, at: &When) -> Value {
+    let sends = may_send(verb, &cmd["keys"]);
     let mut args = only(verb, cmd);
     if let Some(caller) = &who.caller {
         args.insert("caller".into(), json!(caller));
@@ -763,16 +871,17 @@ async fn once(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who, 
     match timeout(PING_WAIT + reply_wait(&op) + SPARE, there(state, id, &op, &sent, at)).await {
         Ok(Ok(r)) => anew(verb, &r),
         Ok(Err(r)) => r,
-        Err(_) => gave_up(verb, sent.load(Ordering::Relaxed)),
+        Err(_) => gave_up(verb, sends, sent.load(Ordering::Relaxed)),
     }
 }
 
-/// The answer when no reply to `verb` came in time; `sent`: the request may have got there. A send may have gone; a read may
-/// have been done there, and then its reply is kept there for a second read.
-fn gave_up(verb: Verb, sent: bool) -> Value {
-    match (verb, sent) {
-        (Verb::Send, true) => unsure(),
-        (Verb::Read, true) => fail("unsure", UNSURE_CODE, READ_UNSURE),
+/// The answer when no reply to `verb` came in time; `sends`: it may send words ([`may_send`]); `sent`: the request may have
+/// got there. A send (or an enter) may have gone; a read may have been done there, and then its reply is kept there for a
+/// second read.
+fn gave_up(verb: Verb, sends: bool, sent: bool) -> Value {
+    match (verb, sends, sent) {
+        (_, true, true) => unsure(),
+        (Verb::Read, _, true) => fail("unsure", UNSURE_CODE, READ_UNSURE),
         _ => fail("offline", 3, OFFLINE),
     }
 }
@@ -877,6 +986,11 @@ fn anew(verb: Verb, r: &Value) -> Value {
                 v[k] = json!(b);
             }
         }
+        for k in COUNTS {
+            if let Some(n) = r[k].as_i64() {
+                v[k] = json!(n);
+            }
+        }
         return v;
     }
     if !verb.whole(r) {
@@ -910,8 +1024,9 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
     let Op::AppCmd { verb, args } = op else { return finish(&mut s, &err("unknown op")).await };
     // One of a newer version.
     let Some(verb) = Verb::of_word(&verb) else { return finish(&mut s, &err("unknown op")).await };
-    // Words go to an app only from a device with a key of the owner's, as the trust record and the Host's settings.
-    if verb == Verb::Send && admit(&Asker { fp: peer.fp.as_ref(), server: false }, true).is_err() {
+    // Words go to an app, and keys are pressed in it, only from a device with a key of the owner's, as the trust record and
+    // the Host's settings; the box is read for one only.
+    if matches!(verb, Verb::Send | Verb::Clear | Verb::Key | Verb::Peek) && admit(&Asker { fp: peer.fp.as_ref(), server: false }, true).is_err() {
         let r = err(NOT_KEY_TRUSTED);
         log_request(state, peer, json!({"op": "app_cmd", "verb": verb.word()}), &r);
         return finish(&mut s, &r).await;
@@ -987,6 +1102,7 @@ exit "$(cat "$d/app-$verb.code")"
         says(d, "send", &sent(), 0);
         says(d, "wait", &json!({"ok": true, "state": "done", "restored": false}), 0);
         says(d, "read", &json!({"ok": true, "state": "done", "reply": REPLY, "restored": false}), 0);
+        says(d, "clear", &json!({"ok": true, "title": TITLE, "already": true, "chars": 0, "cleared": "", "restored": false, "boxEnd": "empty"}), 0);
     }
 
     fn says_ls(d: &Dev, ls: &Value) {
@@ -1654,10 +1770,19 @@ exit "$(cat "$d/app-$verb.code")"
 
     #[test]
     fn a_far_read_without_an_answer_may_have_been_done() {
-        assert_eq!(gave_up(Verb::Send, true), unsure());
-        assert_eq!(gave_up(Verb::Read, true), fail("unsure", 4, READ_UNSURE));
-        for (verb, sent) in [(Verb::Read, false), (Verb::Send, false), (Verb::Ls, true), (Verb::Wait, true)] {
-            assert_eq!(gave_up(verb, sent), fail("offline", 3, OFFLINE), "{verb:?}");
+        assert_eq!(gave_up(Verb::Send, true, true), unsure());
+        // An enter may have sent words as a send may.
+        assert_eq!(gave_up(Verb::Key, true, true), unsure());
+        assert_eq!(gave_up(Verb::Read, false, true), fail("unsure", 4, READ_UNSURE));
+        for (verb, sends, sent) in [(Verb::Read, false, false), (Verb::Send, true, false), (Verb::Ls, false, true), (Verb::Wait, false, true),
+            (Verb::Clear, false, true), (Verb::Key, false, true)]
+        {
+            assert_eq!(gave_up(verb, sends, sent), fail("offline", 3, OFFLINE), "{verb:?}");
+        }
+        assert!(may_send(Verb::Send, &Value::Null));
+        assert!(may_send(Verb::Key, &json!(["delete", "enter"])));
+        for (verb, keys) in [(Verb::Key, json!(["delete", "esc"])), (Verb::Key, Value::Null), (Verb::Key, json!("enter")), (Verb::Clear, json!(["enter"]))] {
+            assert!(!may_send(verb, &keys), "{verb:?} {keys}");
         }
     }
 
@@ -2147,5 +2272,230 @@ exit "$(cat "$d/app-$verb.code")"
         let r = app(&a, there(send("a\u{202E}b"))).await;
         assert_eq!(r, far(json!({"ok": false, "error": "refused", "code": 2, "detail": SAYS})));
         assert_eq!(verbs(&asked(&b)), ["ls"]);
+    }
+
+    // ---- rapp app clear, and the Host's words left in the box (plan 2026-12-13-rapp-app-keys, Task 5).
+
+    fn left_path(d: &Dev) -> std::path::PathBuf {
+        d.dir.path().join("local/app-left.json")
+    }
+
+    /// What `d` keeps of the words the Host left, by app.
+    fn left(d: &Dev) -> Value {
+        std::fs::read(left_path(d)).map_or(json!({}), |b| serde_json::from_slice(&b).unwrap())
+    }
+
+    /// Words the Host left in the box of Claude, as kept `ago` milliseconds ago.
+    fn leave(d: &Dev, text: &str, ago: i64) {
+        let l = json!({"claude-desktop": {"title": TITLE, "text": text, "caller": ME, "at": now_ms() - ago}});
+        std::fs::create_dir_all(left_path(d).parent().unwrap()).unwrap();
+        std::fs::write(left_path(d), l.to_string()).unwrap();
+    }
+
+    fn clear() -> Value {
+        json!({"cmd": "app_clear", "caller": ME, "app": "claude", "chat": CHAT})
+    }
+
+    fn left_our_words() -> Value {
+        json!({"ok": false, "error": "human", "detail": "有人", "leftOurText": true, "boxEnd": "mine", "boxLeft": "zq-半句", "title": TITLE})
+    }
+
+    fn cleared() -> Value {
+        json!({"ok": true, "title": TITLE, "already": false, "chars": 4, "cleared": "zq-半句", "restored": false, "boxEnd": "empty"})
+    }
+
+    #[tokio::test]
+    async fn a_send_that_left_our_words_is_remembered() {
+        let d = mac(ID, "Mac-A").await;
+        says(&d, "send", &left_our_words(), 10);
+        let r = app(&d, send(SECRET)).await;
+        let want = json!({"ok": false, "error": "human", "detail": "有人", "leftOurText": true, "title": TITLE, "code": 10, "device": ID});
+        assert_eq!(r, want);
+        let l = &left(&d)["claude-desktop"];
+        assert_eq!((&l["title"], &l["text"], &l["caller"]), (&json!(TITLE), &json!("zq-半句"), &json!(ME)), "{l}");
+        assert!((now_ms() - l["at"].as_i64().unwrap()).abs() < 60_000, "{l}");
+        assert_eq!(mode(&left_path(&d)), 0o600);
+        // No log has the words.
+        assert!(!d.service_log().contains("zq-半句"));
+    }
+
+    #[tokio::test]
+    async fn the_next_send_gives_the_host_what_was_left() {
+        let d = mac(ID, "Mac-A").await;
+        says(&d, "send", &left_our_words(), 10);
+        app(&d, send(SECRET)).await;
+        asked(&d);
+        says(&d, "send", &sent(), 0);
+        assert_eq!(app(&d, send(SECRET)).await["code"], 0);
+        let got = asked(&d);
+        assert_eq!(got[1], json!({"verb": "send", "app": "claude-desktop", "text": SECRET, "chat": CHAT, "left": "zq-半句", "leftTitle": TITLE}));
+    }
+
+    #[tokio::test]
+    async fn what_was_left_a_day_ago_is_not_given() {
+        let d = mac(ID, "Mac-A").await;
+        leave(&d, "zq-半句", crate::app_left::LEFT_FOR + 1000);
+        assert_eq!(app(&d, send(SECRET)).await["code"], 0);
+        assert_eq!(asked(&d)[1], json!({"verb": "send", "app": "claude-desktop", "text": SECRET, "chat": CHAT}));
+        assert_eq!(left(&d), json!({}));
+        // Nor is it to clear.
+        app(&d, read()).await;
+        asked(&d);
+        leave(&d, "zq-半句", crate::app_left::LEFT_FOR + 1000);
+        app(&d, clear()).await;
+        assert_eq!(asked(&d)[1], json!({"verb": "clear", "app": "claude-desktop", "chat": CHAT}));
+    }
+
+    #[tokio::test]
+    async fn a_send_that_went_forgets_what_was_left() {
+        let d = mac(ID, "Mac-A").await;
+        leave(&d, "zq-半句", 0);
+        let mut went = sent();
+        went["boxEnd"] = json!("empty");
+        says(&d, "send", &went, 0);
+        let r = app(&d, send(SECRET)).await;
+        let mut want = sent();
+        (want["code"], want["device"]) = (json!(0), json!(ID));
+        assert_eq!(r, want);
+        assert_eq!(asked(&d)[1]["left"], "zq-半句");
+        assert_eq!(left(&d), json!({}));
+    }
+
+    #[tokio::test]
+    async fn clear_gives_the_host_what_was_left_and_forgets_it_when_done() {
+        let d = mac(ID, "Mac-A").await;
+        leave(&d, "zq-半句", 0);
+        says(&d, "clear", &cleared(), 0);
+        let r = app(&d, clear()).await;
+        assert_eq!(r, json!({"ok": true, "code": 0, "title": TITLE, "already": false, "chars": 4, "restored": false, "device": ID}));
+        let got = asked(&d);
+        assert_eq!(verbs(&got), ["ls", "clear"]);
+        assert_eq!(got[1], json!({"verb": "clear", "app": "claude-desktop", "chat": CHAT, "left": "zq-半句", "leftTitle": TITLE}));
+        assert_eq!(left(&d), json!({}));
+        let line = records(&d).pop().unwrap();
+        assert_eq!((&line["op"], &line["text"], &line["chat"], &line["code"]), (&json!("clear"), &json!("zq-半句"), &json!(TITLE), &json!(0)));
+        assert_eq!((&line["caller"], &line["from"], &line["to"], &line["app"]), (&json!(ME), &json!(ID), &json!(ID), &json!("claude-desktop")));
+        assert!(!d.service_log().contains("zq-半句"));
+    }
+
+    #[tokio::test]
+    async fn a_clear_that_left_words_remembers_them() {
+        let d = mac(ID, "Mac-A").await;
+        leave(&d, "zq-半句", 0);
+        let partial = json!({"ok": false, "error": "step", "detail": "清了，但框里还有你留下的字", "step": "clear", "result": "partial",
+            "check": "partial", "restored": false, "boxEnd": "mine", "boxLeft": "zq-半", "title": TITLE});
+        says(&d, "clear", &partial, 13);
+        let r = app(&d, clear()).await;
+        assert_eq!((&r["code"], &r["step"]), (&json!(13), &json!("clear")), "{r}");
+        assert!(r.get("boxEnd").is_none() && r.get("boxLeft").is_none(), "{r}");
+        assert_eq!(left(&d)["claude-desktop"]["text"], "zq-半");
+        // Nothing was cleared: the record has no words.
+        let line = records(&d).pop().unwrap();
+        assert_eq!((&line["op"], &line["text"], &line["code"]), (&json!("clear"), &Value::Null, &json!(13)));
+    }
+
+    #[tokio::test]
+    async fn a_clear_of_someone_elses_words_is_two_and_forgets_the_record() {
+        let d = mac(ID, "Mac-A").await;
+        leave(&d, "zq-半句", 0);
+        let not_mine = json!({"ok": false, "error": "not_mine", "detail": "框里的字不是你留下的，没动", "restored": false, "boxEnd": "other",
+            "title": TITLE});
+        says(&d, "clear", &not_mine, 2);
+        let r = app(&d, clear()).await;
+        assert_eq!(r, json!({"ok": false, "error": "not_mine", "detail": "框里的字不是你留下的，没动", "restored": false, "title": TITLE,
+            "code": 2, "device": ID}));
+        assert_eq!(left(&d), json!({}));
+    }
+
+    #[tokio::test]
+    async fn a_clear_from_outside_a_terminal_is_five_and_asks_nobody() {
+        let (mut a, _) = mac_with(ID, "Mac-A").await;
+        let (b, _) = mac_with(OTHER, "Mac-B").await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        for caller in [Value::Null, json!("boss"), json!(7)] {
+            let mut cmd = clear();
+            cmd["caller"] = caller.clone();
+            let r = app(&a, cmd.clone()).await;
+            assert_eq!(r, json!({"ok": false, "error": "no_caller", "code": 5, "detail": NO_CALLER, "device": ID}), "{caller}");
+            let r = app(&a, there(cmd)).await;
+            assert_eq!(r, far(json!({"ok": false, "error": "no_caller", "code": 5, "detail": NO_CALLER})), "{caller}");
+        }
+        assert!(asked(&a).is_empty() && asked(&b).is_empty());
+        assert!(asks(&mut a).is_empty());
+        assert!(records(&a).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_clear_asks_the_owner_nothing() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-半句", 0);
+        says(&d, "clear", &cleared(), 0);
+        assert_eq!(app(&d, clear()).await["code"], 0);
+        assert!(asks(&mut d).is_empty());
+        assert_eq!(verbs(&asked(&d)), ["ls", "clear"]);
+    }
+
+    #[tokio::test]
+    async fn a_clear_without_a_chat_is_two() {
+        let d = mac(ID, "Mac-A").await;
+        for chat in [Value::Null, json!(7)] {
+            let mut cmd = clear();
+            cmd["chat"] = chat.clone();
+            let r = app(&d, cmd).await;
+            assert_eq!(r, json!({"ok": false, "error": "usage", "code": 2, "detail": "要给出对话名", "device": ID}), "{chat}");
+        }
+        assert!(asked(&d).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_clear_on_another_mac_is_recorded_on_both_with_the_text() {
+        let (a, b) = two().await;
+        leave(&b, "zq-半句", 0);
+        says(&b, "clear", &cleared(), 0);
+        let r = app(&a, there(clear())).await;
+        assert_eq!(r, far(json!({"ok": true, "code": 0, "title": TITLE, "already": false, "chars": 4, "restored": false})));
+        let got = asked(&b);
+        assert_eq!(verbs(&got), ["ls", "clear"]);
+        assert_eq!(got[1], json!({"verb": "clear", "app": "claude-desktop", "chat": CHAT, "left": "zq-半句", "leftTitle": TITLE}));
+        assert!(asked(&a).is_empty());
+        assert_eq!(left(&b), json!({}));
+        for (d, app) in [(&a, "claude"), (&b, "claude-desktop")] {
+            let lines = records(d);
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            let l = &lines[0];
+            assert_eq!((&l["op"], &l["text"], &l["chat"], &l["app"]), (&json!("clear"), &json!("zq-半句"), &json!(TITLE), &json!(app)), "{l}");
+            assert_eq!((&l["caller"], &l["from"], &l["to"]), (&json!(ME), &json!(ID), &json!(OTHER)), "{l}");
+            assert!(!d.service_log().contains("zq-半句"));
+        }
+    }
+
+    /// A clear, a key and a peek are taken only from a device with a key of the owner's, as a send is.
+    #[tokio::test]
+    async fn clear_key_and_peek_from_a_device_not_key_trusted_are_refused_there() {
+        let b = mac(OTHER, "Mac-B").await;
+        leave(&b, "zq-半句", 0);
+        let ops = || {
+            [
+                app_op("clear", json!({"app": "claude", "chat": CHAT, "caller": ME})),
+                app_op("key", json!({"app": "claude", "chat": CHAT, "keys": ["delete"], "caller": ME})),
+                app_op("peek", json!({"app": "claude", "chat": CHAT, "caller": ME})),
+            ]
+        };
+        for op in ops() {
+            assert_eq!(served(&b, None, op.clone()).await, json!({"ok": false, "error": "not key-trusted"}), "{op:?}");
+        }
+        assert!(asked(&b).is_empty());
+        assert!(records(&b).is_empty());
+        assert_eq!(left(&b)["claude-desktop"]["text"], "zq-半句");
+        // One with a key: the clear is made.
+        says(&b, "clear", &cleared(), 0);
+        let fp = b.svc.state.identity.fp;
+        let [clear, ..] = ops();
+        assert_eq!(served(&b, Some(fp), clear).await["code"], 0);
+        assert_eq!(verbs(&asked(&b)), ["ls", "clear"]);
+        let log = b.service_log();
+        let results: Vec<Value> = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["op"] == "app_cmd").map(|l| l["result"].clone()).collect();
+        assert_eq!(results, [json!("not key-trusted"), json!("not key-trusted"), json!("not key-trusted"), json!("ok")], "{log}");
     }
 }
