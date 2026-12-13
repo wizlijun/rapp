@@ -2,6 +2,7 @@
 //! `rapp-applock`'s; this is the command line around them. The password is read from the terminal without
 //! an echo, or one line of stdin when stdin is not a terminal (for scripts); it is never an argument.
 
+use crate::ctx_store::own_device_id;
 use crate::ipc;
 use crate::out::Out;
 use rapp_applock::wipe::{self, Places};
@@ -107,16 +108,6 @@ pub fn status_line(s: &Status) -> String {
     }
 }
 
-/// The device ID the lock is tied to: `id` in `<local>/service.json`.
-fn device_id(local: &Path) -> Option<String> {
-    let v: Value = serde_json::from_slice(&std::fs::read(local.join("service.json")).ok()?).ok()?;
-    match &v["id"] {
-        Value::String(s) if !s.is_empty() => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    }
-}
-
 /// A password: from the terminal without an echo, else one line of stdin.
 fn read_secret(prompt: &str) -> Result<String, String> {
     if std::io::stdin().is_terminal() {
@@ -160,7 +151,7 @@ pub async fn run(what: What, json: bool) {
         let s = Lock::new(&local, "").status();
         out.ok(status_json(&s), &status_line(&s));
     }
-    let Some(id) = device_id(&local) else {
+    let Some(id) = own_device_id(&local) else {
         out.fail("failed", "这台还没有设备 ID，先打开一次 rApp", None);
     };
     let lock = Lock::new(&local, &id);
@@ -356,7 +347,7 @@ async fn wipe_core(
         return Wiped::Refused(QUIT_APP.into());
     }
     let token = std::fs::read_to_string(local.join("ipc.token")).ok();
-    let id = device_id(local);
+    let id = own_device_id(local);
     let mut left = match ipc::call_why(local, json!({"cmd": "wipe"}), ask).await {
         Ok(r) if r["ok"] == true => {
             if !wait_service_gone(local, token, wait).await {
@@ -366,7 +357,7 @@ async fn wipe_core(
             if let Some(left) = wipe::resume_if_marked(&p.marker_dir).filter(|l| !l.is_empty()) {
                 return Wiped::Refused(format!("后台服务没清完：\n{}", left.join("\n")));
             }
-            if id.is_some() && device_id(local) == id {
+            if id.is_some() && own_device_id(local) == id {
                 return Wiped::Refused(NOT_FINISHED.into());
             }
             Vec::new()
@@ -599,20 +590,6 @@ mod tests {
             json!({"state": "none", "owner": null, "fails": 0, "wait_secs": 0,
                 "lock_after_secs": 0, "idle_after_secs": 0})
         );
-    }
-
-    #[test]
-    fn device_id_comes_from_service_json() {
-        let t = tempfile::tempdir().unwrap();
-        assert_eq!(device_id(t.path()), None);
-        std::fs::write(
-            t.path().join("service.json"),
-            r#"{"id":"123456789","secret":"s"}"#,
-        )
-        .unwrap();
-        assert_eq!(device_id(t.path()).as_deref(), Some("123456789"));
-        std::fs::write(t.path().join("service.json"), r#"{"id":""}"#).unwrap();
-        assert_eq!(device_id(t.path()), None);
     }
 
     #[test]

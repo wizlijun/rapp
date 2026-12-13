@@ -20,6 +20,9 @@ pub const HISTORY_LINE: usize = 256 * 1024;
 /// Limit for the reply to `host_profile`: an avatar of up to 512 KiB in base64 (a third more) and the numbers.
 pub const PROFILE_LINE: usize = 1 << 20;
 
+/// Limit for the replies to `canvas_files` and `project_file` (the canvas file channel, plan A18).
+pub const FILES_LINE: usize = 1 << 20;
+
 /// A line passed the limit; the number is that limit.
 #[derive(Debug)]
 pub struct LineTooLong(pub usize);

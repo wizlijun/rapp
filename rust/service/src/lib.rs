@@ -6,6 +6,7 @@ mod app_cmd;
 mod app_left;
 mod auth;
 pub mod autolock;
+pub mod canvas;
 mod channel;
 mod cm;
 mod companion;

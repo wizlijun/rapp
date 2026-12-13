@@ -89,6 +89,8 @@ impl Who {
 pub struct Ctx<'a> {
     pub device: &'a str,
     pub session: Option<&'a str>,
+    /// `ref.session` as given (`rapp gather add --session`, `<device id>/<terminal>`): used before `session`.
+    pub ref_session: Option<&'a str>,
     pub who: Who,
     pub name: &'a str,
 }
@@ -127,22 +129,39 @@ impl Gather {
     /// IPC `gather_add` once its context is known: each record filled in and checked (one bad one and none is held),
     /// then held on disk, and only then the reply. `has_dest`: a center service is chosen.
     pub fn add(&self, recs: &[Value], cx: &Ctx, now: u64, has_dest: bool) -> Value {
-        let mut held = Vec::with_capacity(recs.len());
-        for (i, r) in recs.iter().enumerate() {
-            let n = i + 1;
-            let Value::Object(r) = r else { return err(&format!("第 {n} 条：要写成 {{…}} 这样的一条记录")) };
-            let mut r = fill(r.clone(), cx, now);
-            // The service's; one sent is dropped there anyway.
-            r.remove("seq");
-            if let Err(b) = rapp_gather::check(&r) {
-                return err(&format!("第 {n} 条：{}", b.why));
+        let ids = self.with(|s| {
+            let taken = s.taken();
+            let mut seen = HashSet::new();
+            let mut held = Vec::with_capacity(recs.len());
+            for (i, r) in recs.iter().enumerate() {
+                let n = i + 1;
+                let Value::Object(r) = r else { return Err(format!("第 {n} 条：要写成 {{…}} 这样的一条记录")) };
+                let made = !r.contains_key("id");
+                let mut r = fill(r.clone(), cx, now);
+                // The center service keeps one record per `id`: a made one that repeats any other would replace it. 24 random
+                // bits of one second do repeat, about once in six batches of 2500.
+                while made && r.get("id").and_then(Value::as_str).is_some_and(|id| taken(id) || seen.contains(id)) {
+                    r.insert("id".into(), json!(new_id(cx.device, id_at(&r, now))));
+                }
+                // The service's; one sent is dropped there anyway.
+                r.remove("seq");
+                if let Err(b) = rapp_gather::check(&r) {
+                    return Err(format!("第 {n} 条：{}", b.why));
+                }
+                if let Some(id) = r.get("id").and_then(Value::as_str) {
+                    seen.insert(id.to_string());
+                }
+                held.push(r);
             }
-            held.push(r);
-        }
-        let ids: Vec<Value> = held.iter().map(|r| r["id"].clone()).collect();
-        if let Err(e) = self.with(|s| s.hold(held)) {
-            return err(&format!("这台电脑上写不进去：{e}"));
-        }
+            drop(taken);
+            let ids: Vec<Value> = held.iter().map(|r| r["id"].clone()).collect();
+            s.hold(held).map_err(|e| format!("这台电脑上写不进去：{e}"))?;
+            Ok(ids)
+        });
+        let ids = match ids {
+            Ok(ids) => ids,
+            Err(why) => return err(&why),
+        };
         self.wake.notify_one();
         let why = match (has_dest, self.status()) {
             (false, _) => "no_center",
@@ -225,8 +244,8 @@ impl Gather {
 }
 
 /// Fills in what `rec` does not have (plan P2–P3): `by.device`, `by.who`, `by.name`, an `id`
-/// (`<device>-<at>-<6 hex>`, `at` being `now` when the record has none) and, for a card from a terminal, `ref.session`
-/// (`<device>/<terminal>`). What it has is kept.
+/// (`<device>-<at>-<6 hex>`, `at` being `now` when the record has none) and, for a card, `ref.session`: the one
+/// given, else `<device>/<terminal>` for a card from a terminal. What it has is kept.
 pub fn fill(mut rec: Rec, cx: &Ctx, now: u64) -> Rec {
     if let Value::Object(by) = rec.entry("by").or_insert_with(|| json!({})) {
         by.entry("device").or_insert_with(|| json!(cx.device));
@@ -237,15 +256,32 @@ pub fn fill(mut rec: Rec, cx: &Ctx, now: u64) -> Rec {
         }
     }
     if !rec.contains_key("id") {
-        let at = rec.get("at").and_then(Value::as_u64).unwrap_or(now);
-        rec.insert("id".into(), json!(new_id(cx.device, at)));
+        rec.insert("id".into(), json!(new_id(cx.device, id_at(&rec, now))));
     }
-    if let (Some(term), false) = (cx.session, rapp_gather::is_link(&rec)) {
+    let session = cx.ref_session.map(str::to_string).or_else(|| cx.session.map(|term| format!("{}/{term}", cx.device)));
+    if let (Some(session), false) = (session, rapp_gather::is_link(&rec)) {
         if let Value::Object(r) = rec.entry("ref").or_insert_with(|| json!({})) {
-            r.entry("session").or_insert_with(|| json!(format!("{}/{term}", cx.device)));
+            r.entry("session").or_insert_with(|| json!(session));
         }
     }
     rec
+}
+
+/// `ref.session` from `rapp gather add --session` (plan A20): `<terminal>` is this device's (`own`);
+/// `<device>/<terminal>` names the device by what `resolve` makes its id of (an id, or a name this device knows). The
+/// terminal as it is stored (`key::stored_id`): a key typed in lower case still names it.
+pub fn ref_session(given: &str, own: &str, resolve: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    let Some((dev, term)) = given.split_once('/') else { return Ok(format!("{own}/{}", rapp_term::key::stored_id(given))) };
+    if dev.is_empty() || term.is_empty() {
+        return Err("--session 要写成 <设备>/<终端>".into());
+    }
+    let id = resolve(dev).ok_or_else(|| format!("不认识设备 {dev}"))?;
+    Ok(format!("{id}/{}", rapp_term::key::stored_id(term)))
+}
+
+/// The second in a new id: the record's `at`, or `now` when it has none.
+fn id_at(rec: &Rec, now: u64) -> u64 {
+    rec.get("at").and_then(Value::as_u64).unwrap_or(now)
 }
 
 fn new_id(device: &str, at: u64) -> String {
@@ -410,8 +446,9 @@ async fn run<D: Dial>(g: &Gather, mut changes: watch::Receiver<u64>, dial: impl 
     }
 }
 
-/// IPC `gather_add`: `{"records":[…],"session"?,"who"?}`. The record's own `by.who` comes first, then `who`, then
-/// the terminal's (`who` above). Refused when this device has no id yet: none is made up.
+/// IPC `gather_add`: `{"records":[…],"session"?,"who"?,"for_session"?}`. The record's own `by.who` comes first, then
+/// `who`, then the terminal's (`who` above). `for_session` (`--session` as written) only sets `ref.session`; a device
+/// it names that is not known holds nothing. Refused when this device has no id yet: none is made up.
 pub(crate) async fn add_ipc(state: &Arc<State>, cmd: &Value) -> Value {
     let Some(recs) = cmd["records"].as_array() else { return err("records") };
     let given = match cmd.get("who").filter(|w| !w.is_null()) {
@@ -423,13 +460,27 @@ pub(crate) async fn add_ipc(state: &Arc<State>, cmd: &Value) -> Value {
     };
     let session = cmd["session"].as_str().filter(|s| !s.is_empty());
     let Some(device) = crate::sink::own_id(state) else { return err("这台电脑还没有设备 ID") };
+    let for_session = match cmd["for_session"].as_str().filter(|s| !s.is_empty()) {
+        None => None,
+        Some(v) => {
+            let resolve = |d: &str| match crate::ipc::device_or_id(state, d) {
+                crate::ipc::Device::Local => Some(device.clone()),
+                crate::ipc::Device::Remote(id, _) => Some(id),
+                crate::ipc::Device::Unknown => None,
+            };
+            match ref_session(v, &device, resolve) {
+                Ok(s) => Some(s),
+                Err(why) => return err(&why),
+            }
+        }
+    };
     let rows = match session {
         Some(_) => terms(state).await,
         None => Vec::new(),
     };
     let term_name = session.and_then(|s| rows.iter().find(|r| r["id"] == s)).and_then(|r| r["name"].as_str()).filter(|n| !n.is_empty());
     let name = term_name.map_or_else(|| state.own_name.name.get(), str::to_string);
-    let cx = Ctx { device: &device, session, who: who(given, &rows, session), name: &name };
+    let cx = Ctx { device: &device, session, ref_session: for_session.as_deref(), who: who(given, &rows, session), name: &name };
     let has_dest = state.sinks.dest(Some(&device)).is_some();
     state.gather.add(recs, &cx, unix_now(), has_dest)
 }

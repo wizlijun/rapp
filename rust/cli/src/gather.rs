@@ -56,6 +56,8 @@ pub struct AddArgs {
     pub value: Option<f64>,
     pub unit: Option<String>,
     pub who: Option<String>,
+    /// `--session <设备>/<终端>` or `<终端>`: the record's `ref.session` (plan A20), resolved by the service.
+    pub session: Option<String>,
     pub strict: bool,
 }
 
@@ -76,7 +78,7 @@ pub enum What {
     /// Boxed as `host_cron` does: the other commands are much smaller.
     Add(Box<AddArgs>),
     /// One JSON record a line on stdin; `scope` fills records that have none.
-    AddStdin { scope: Option<String>, strict: bool },
+    AddStdin { scope: Option<String>, session: Option<String>, strict: bool },
     Link { scope: String, from: String, to: String, rel: String, text: Option<String>, layer: Layer, strict: bool },
     Move { id: String, layer: Layer },
     Ls(LsArgs),
@@ -86,7 +88,7 @@ pub enum What {
 /// Options that take a value, and those that do not.
 const VALUED: &[&str] = &[
     "--scope", "--layer", "--kind", "--title", "--key", "--state", "--text", "--url", "--file", "--commit", "--src", "--at",
-    "--until", "--value", "--unit", "--who", "--from", "--to", "--rel", "--last",
+    "--until", "--value", "--unit", "--who", "--from", "--to", "--rel", "--last", "--session",
 ];
 const FLAGS: &[&str] = &["--json", "--strict", "--stdin", "--md"];
 
@@ -95,7 +97,7 @@ fn takes(sub: &str) -> &'static [&'static str] {
     match sub {
         "add" => &[
             "--scope", "--layer", "--kind", "--title", "--key", "--state", "--text", "--url", "--file", "--commit", "--src", "--at",
-            "--until", "--value", "--unit", "--who", "--strict", "--stdin",
+            "--until", "--value", "--unit", "--who", "--session", "--strict", "--stdin",
         ],
         "link" => &["--scope", "--from", "--to", "--rel", "--text", "--layer", "--strict"],
         "move" => &["--layer"],
@@ -183,10 +185,10 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     }
     let what = match sub {
         "add" if o.has("--stdin") => {
-            if let Some((k, _)) = o.vals.iter().find(|(k, _)| *k != "--scope") {
+            if let Some((k, _)) = o.vals.iter().find(|(k, _)| !matches!(*k, "--scope" | "--session")) {
                 return Err(format!("用了 --stdin 就不要再写 {k}"));
             }
-            What::AddStdin { scope: o.get("--scope"), strict }
+            What::AddStdin { scope: o.get("--scope"), session: o.get("--session"), strict }
         }
         "add" => {
             let t = now();
@@ -216,6 +218,7 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
                 value,
                 unit,
                 who: o.get("--who").map(who).transpose()?,
+                session: o.get("--session"),
                 strict,
             }))
         }
@@ -344,7 +347,7 @@ type Rec = Map<String, Value>;
 const NOT_SENT: i32 = 3;
 /// How long one IPC call may take; `gather_ls` waits up to 3 s for its pull first.
 const CALL: Duration = Duration::from_secs(15);
-const NO_SERVICE: &str = "连不上这台电脑的 rApp 服务";
+pub(crate) const NO_SERVICE: &str = "连不上这台电脑的 rApp 服务";
 
 /// `--scope`: `free` as it is; otherwise a project's name or the start of its id (as `rapp ctx`).
 pub fn resolve_scope(word: &str, all: &[Project]) -> Result<String, String> {
@@ -549,14 +552,17 @@ fn said(why: Option<&str>, ids: &[Value], json: bool, strict: bool) -> Said {
     Said { stdout: json.then(|| json!({"sink": sent, "why": why, "ids": ids})), stderr, code: if strict && !sent { NOT_SENT } else { 0 } }
 }
 
-/// IPC `gather_add`; `session` is `RAPP_TERM`, `who` is `--who`.
-fn add_cmd(recs: &[Rec], session: Option<&str>, who: Option<&str>) -> Value {
+/// IPC `gather_add`; `session` is `RAPP_TERM`, `who` is `--who`, `for_session` is `--session` as written.
+fn add_cmd(recs: &[Rec], session: Option<&str>, who: Option<&str>, for_session: Option<&str>) -> Value {
     let mut c = json!({"cmd": "gather_add", "records": recs});
     if let Some(s) = session {
         c["session"] = json!(s);
     }
     if let Some(w) = who {
         c["who"] = json!(w);
+    }
+    if let Some(s) = for_session {
+        c["for_session"] = json!(s);
     }
     c
 }
@@ -572,7 +578,7 @@ fn short_time(secs: u64) -> String {
     local_time(secs, "%m-%d %H:%M")
 }
 
-fn long_time(secs: u64) -> String {
+pub(crate) fn long_time(secs: u64) -> String {
     local_time(secs, "%Y-%m-%d %H:%M")
 }
 
@@ -599,7 +605,7 @@ fn listed(r: &Value) -> (Vec<Rec>, BTreeSet<String>) {
     (recs, pending)
 }
 
-async fn ls_call(scope: Option<&str>) -> Result<Value, Gone> {
+pub(crate) async fn ls_call(scope: Option<&str>) -> Result<Value, Gone> {
     let mut c = json!({"cmd": "gather_ls"});
     if let Some(s) = scope {
         c["scope"] = json!(s);
@@ -608,7 +614,7 @@ async fn ls_call(scope: Option<&str>) -> Result<Value, Gone> {
 }
 
 /// Hands `recs` to the local service, at most `MAX_RECORDS` an IPC call, and says where they went.
-async fn give(out: Out, recs: Vec<Rec>, who: Option<&str>, session: Option<&str>, strict: bool) -> ! {
+async fn give(out: Out, recs: Vec<Rec>, who: Option<&str>, session: Option<&str>, for_session: Option<&str>, strict: bool) -> ! {
     for (i, r) in recs.iter().enumerate() {
         if let Err(why) = precheck(r) {
             let at = if recs.len() > 1 { format!("第 {} 条", i + 1) } else { String::new() };
@@ -619,7 +625,7 @@ async fn give(out: Out, recs: Vec<Rec>, who: Option<&str>, session: Option<&str>
     let mut why = String::from("queued");
     for batch in recs.chunks(MAX_RECORDS) {
         let part = if ids.is_empty() { String::new() } else { format!("前 {} 条记下了，后面的", ids.len()) };
-        match ipc::call(add_cmd(batch, session, who), CALL).await {
+        match ipc::call(add_cmd(batch, session, who, for_session), CALL).await {
             Ok(r) if r["ok"] == true => {
                 ids.extend(r["ids"].as_array().cloned().unwrap_or_default());
                 if r["why"] != "queued" {
@@ -689,7 +695,7 @@ async fn move_to(out: Out, id: &str, layer: Layer) -> ! {
     };
     rec.insert("layer".into(), json!(layer.word()));
     rec.remove("seq");
-    give(out, vec![rec], None, None, false).await
+    give(out, vec![rec], None, None, None, false).await
 }
 
 /// Prints what comes in, once a second, until stopped; a service that does not answer is asked again in 2 s.
@@ -727,9 +733,9 @@ pub async fn run(what: What, json: bool) {
     match what {
         What::Add(a) => {
             let scope = scope_id(out, &a.scope).await;
-            give(out, vec![card(&a, &scope, now())], a.who.as_deref(), session.as_deref(), a.strict).await
+            give(out, vec![card(&a, &scope, now())], a.who.as_deref(), session.as_deref(), a.session.as_deref(), a.strict).await
         }
-        What::AddStdin { scope, strict } => {
+        What::AddStdin { scope, session: for_session, strict } => {
             let mut text = String::new();
             if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut text) {
                 out.fail("failed", &format!("读不了输入：{e}"), None);
@@ -740,11 +746,11 @@ pub async fn run(what: What, json: bool) {
             };
             // No records (empty, or blank lines only) is nothing to do: `give` says so as queued and exits 0.
             let recs = stdin_records(&text, scope.as_deref()).unwrap_or_else(|m| out.fail("usage", &format!("什么都没有记：{m}"), None));
-            give(out, recs, None, session.as_deref(), strict).await
+            give(out, recs, None, session.as_deref(), for_session.as_deref(), strict).await
         }
         What::Link { scope, from, to, rel, text, layer, strict } => {
             let scope = scope_id(out, &scope).await;
-            give(out, vec![link(&scope, &from, &to, &rel, text.as_deref(), layer, now())], None, session.as_deref(), strict).await
+            give(out, vec![link(&scope, &from, &to, &rel, text.as_deref(), layer, now())], None, session.as_deref(), None, strict).await
         }
         What::Move { id, layer } => move_to(out, &id, layer).await,
         What::Ls(a) => ls(out, a).await,
@@ -787,9 +793,24 @@ mod tests {
         assert!(a.until.is_some_and(|u| u > 1_797_150_000));
         assert!(a.strict);
 
-        assert_eq!(p("add --stdin --scope rapp --strict"), Ok((What::AddStdin { scope: Some("rapp".into()), strict: true }, false)));
-        assert_eq!(p("add --stdin --json"), Ok((What::AddStdin { scope: None, strict: false }, true)));
+        assert_eq!(p("add --stdin --scope rapp --strict"), Ok((What::AddStdin { scope: Some("rapp".into()), session: None, strict: true }, false)));
+        assert_eq!(p("add --stdin --json"), Ok((What::AddStdin { scope: None, session: None, strict: false }, true)));
         assert!(p("add --stdin --title t").is_err());
+    }
+
+    #[test]
+    fn parses_session() {
+        let (w, _) = p("add --scope rapp --kind delivery --title t --session 462920235/term:pty:7").unwrap();
+        let What::Add(a) = w else { panic!() };
+        assert_eq!(a.session.as_deref(), Some("462920235/term:pty:7"));
+        assert_eq!(
+            p("add --stdin --session term:pty:7"),
+            Ok((What::AddStdin { scope: None, session: Some("term:pty:7".into()), strict: false }, false))
+        );
+        assert!(p("link --scope rapp --from a --to b --session x").is_err());
+        let r = vec![rec(json!({"x":1}))];
+        assert_eq!(add_cmd(&r, None, None, Some("mac-b/term:pty:7"))["for_session"], json!("mac-b/term:pty:7"));
+        assert!(add_cmd(&r, None, None, None).get("for_session").is_none());
     }
 
     #[test]
@@ -1156,8 +1177,8 @@ mod tests {
     #[test]
     fn add_asks_with_session_and_who() {
         let r = vec![rec(json!({"x":1}))];
-        assert_eq!(add_cmd(&r, Some("term:pty:a"), Some("host")), json!({"cmd":"gather_add","records":[{"x":1}],"session":"term:pty:a","who":"host"}));
-        assert_eq!(add_cmd(&r, None, None), json!({"cmd":"gather_add","records":[{"x":1}]}));
+        assert_eq!(add_cmd(&r, Some("term:pty:a"), Some("host"), None), json!({"cmd":"gather_add","records":[{"x":1}],"session":"term:pty:a","who":"host"}));
+        assert_eq!(add_cmd(&r, None, None, None), json!({"cmd":"gather_add","records":[{"x":1}]}));
     }
 
     #[test]
@@ -1166,5 +1187,6 @@ mod tests {
             assert!(crate::args::USAGE.contains(&format!("\nrapp gather {v} ")), "{v}");
         }
         assert!(crate::args::USAGE.contains("rapp gather add --stdin"));
+        assert!(crate::args::USAGE.contains("--session"));
     }
 }

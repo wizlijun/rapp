@@ -4,7 +4,7 @@
 //! `meta.json`: `{"store","seq","at"}`). Storage only: the pusher and puller sit on top of it.
 
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -136,6 +136,12 @@ impl Store {
         append(&self.dir, PENDING, ndjson(&recs).as_bytes())?;
         self.pending.extend(recs);
         Ok(())
+    }
+
+    /// Whether a record of an id is held or was pulled.
+    pub fn taken(&self) -> impl Fn(&str) -> bool + '_ {
+        let held: HashSet<&str> = self.pending.iter().filter_map(id_of).collect();
+        move |id| held.contains(id) || self.cache.contains_key(id)
     }
 
     /// What has not reached the center service, in the order it came.
