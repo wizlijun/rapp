@@ -73,6 +73,9 @@ class StateLink {
   /// The `pos` builtin (v1) is there: the location log (pos report spec §10).
   bool pos = false;
 
+  /// The `gather` builtin (v1) is there: the records a project's canvas draws (canvas spec §5).
+  bool gather = false;
+
   /// Bytes each builtin keeps, from the last [health] (`size`); empty from a service that does not say.
   Map<String, int> size = const {};
 
@@ -80,7 +83,7 @@ class StateLink {
   Future<bool> health() async {
     prefs = false;
     devices = false;
-    prefsOpen = prefsProjects = inputs = pins = rules = pos = false;
+    prefsOpen = prefsProjects = inputs = pins = rules = pos = gather = false;
     size = const {};
     try {
       final j = await _getJson(_uri('/v1/health'));
@@ -101,10 +104,11 @@ class StateLink {
           pins = has('pins');
           rules = has('rules');
           pos = has('pos');
+          gather = has('gather');
         } catch (_) {
           prefs = false;
           devices = false;
-          prefsOpen = prefsProjects = inputs = pins = rules = pos = false;
+          prefsOpen = prefsProjects = inputs = pins = rules = pos = gather = false;
         }
       }
       return true;

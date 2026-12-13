@@ -1049,6 +1049,49 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return termLists[id] ?? termListFromJson(m, id);
   }
 
+  /// The project canvas (canvas spec §9, D27): the scene of [bundle] and [records] in project [scope] at [now] (Unix
+  /// seconds), derived on this device; `{scene, problems}`.
+  Future<Map<String, dynamic>> canvasDerive({
+    required Map<String, Object?> bundle,
+    required List<Map<String, Object?>> records,
+    required String scope,
+    required int now,
+  }) =>
+      _canvas({'cmd': 'canvas_derive', 'bundle': bundle, 'records': records, 'scope': scope, 'now': now});
+
+  /// What changes from scene [prev] to scene [next]: `{patch}`.
+  Future<Map<String, dynamic>> canvasDiff(Map<String, Object?> prev, Map<String, Object?> next) =>
+      _canvas({'cmd': 'canvas_diff', 'prev': prev, 'next': next});
+
+  /// Device [id]'s canvases of [project]: `{id, canvas_dir, canvases}`; `{id, unsupported: true}` from an older device.
+  /// A refusal (`no_dir`, `offline`…) is thrown as a [HubException] in its words; so are the three below.
+  Future<Map<String, dynamic>> canvasList(String id, String project) =>
+      _canvas({'cmd': 'canvas_list', 'id': id, 'project': project});
+
+  /// The files canvas [file] is drawn from, in one package: `{id, digest, bundle}`, or `{id, digest, unchanged: true}`
+  /// when [digest] is still theirs.
+  Future<Map<String, dynamic>> canvasFiles(String id, String project, String file, {String? digest}) =>
+      _canvas({'cmd': 'canvas_files', 'id': id, 'project': project, 'file': file, 'digest': ?digest});
+
+  /// One file of [project]'s repo on device [id]: `{id, path, size, data}` (`data` in base64).
+  Future<Map<String, dynamic>> projectFile(String id, String project, String path) =>
+      _canvas({'cmd': 'project_file', 'id': id, 'project': project, 'path': path});
+
+  /// Moves or resizes container [node] of canvas [file]: `{id, digest}` after the write.
+  Future<Map<String, dynamic>> canvasPlace(String id, String project, String file, String node, int x, int y, int width, int height) =>
+      _canvas({
+        'cmd': 'canvas_place', 'id': id, 'project': project, 'file': file, 'node': node,
+        'x': x, 'y': y, 'width': width, 'height': height,
+      });
+
+  /// A canvas command, answered by the event of its own name; the reply without `event` and `req`.
+  Future<Map<String, dynamic>> _canvas(Map<String, dynamic> cmd) async {
+    final m = await _request(cmd, cmd['cmd'] as String);
+    return {...m}
+      ..remove('event')
+      ..remove('req');
+  }
+
   /// Each online device's load from its watch (device-load spec §10); a device that went offline, is too old, has
   /// 系统资源 switched off or is removed has none. Never a stale number: `gone`, `unsupported`, `off` and a stream
   /// `error` drop it (a watch that just stops sending is [MainState.columnLoad]'s to leave out).
