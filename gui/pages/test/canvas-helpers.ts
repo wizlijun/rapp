@@ -5,6 +5,9 @@ import patchText from '../../../docs/superpowers/specs/2026-12-13-rapp-project-c
 import { createCanvas } from '../src/canvas/canvas'
 import type { CanvasApi, CanvasNode, Patch, Scene, SetOptions } from '../src/canvas/types'
 
+/** The page's "now" in tests: the example scene's moment, 2026-12-13 20:13 in Shanghai. */
+export const NOW = 1797164000
+
 /** The spec's example scene (15 nodes, 1 edge), a fresh copy each time. */
 export function exampleScene(): Scene {
   return JSON.parse(sceneText) as Scene
@@ -15,12 +18,12 @@ export function examplePatch(): Patch {
   return JSON.parse(patchText) as Patch
 }
 
-/** A fresh page in an empty body, its stage sized (1000×800 unless told), with the example scene set. */
+/** A fresh page in an empty body, its stage sized (1000×800 unless told), its now NOW, with the example scene set. */
 export function mount(opts: SetOptions & { width?: number; height?: number } = {}): { api: CanvasApi; go: Mock; stage: HTMLElement } {
   const { width = 1000, height = 800, ...setOpts } = opts
   document.body.replaceChildren()
   const go = vi.fn()
-  const api = createCanvas(document, { go })
+  const api = createCanvas(document, { go, now: () => NOW })
   const stage = document.getElementById('stage')!
   Object.defineProperty(stage, 'clientWidth', { configurable: true, get: () => width })
   Object.defineProperty(stage, 'clientHeight', { configurable: true, get: () => height })

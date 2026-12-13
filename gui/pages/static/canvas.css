@@ -17,3 +17,92 @@ html, body {
 /* The page handles every gesture itself: panning, pinching, dragging. */
 #stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; }
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+
+/* Every node sits where the scene puts it, in canvas coordinates. */
+.node { position: absolute; box-sizing: border-box; }
+.frames, .nodes { position: absolute; left: 0; top: 0; }
+a.node { text-decoration: none; color: inherit; }
+
+/* Containers (§8, §9): a title bar with the template and the corner's words, then the decoration. */
+.frame { border: 1px solid var(--line); background: var(--panel); }
+.fh {
+  position: absolute; left: 0; right: 0; top: 0; height: 34px; display: flex; align-items: center; gap: 8px;
+  padding: 0 12px; border-bottom: 1px solid var(--line); overflow: hidden;
+}
+/* The "+N" of older records sits at the right end of the title bar (R13). */
+.frame.more .fh { padding-right: 108px; }
+.fh .lb { font-weight: 600; color: var(--on); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fh .chip { font-size: 11px; color: var(--muted); border: 1px solid var(--line); padding: 0 6px; line-height: 16px; white-space: nowrap; }
+.fh .corner { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.fh .grip { color: var(--text); font-size: 15px; letter-spacing: -2px; cursor: grab; }
+.handle {
+  position: absolute; right: -1px; bottom: -1px; width: 16px; height: 16px;
+  border-right: 3px solid var(--text); border-bottom: 3px solid var(--text); cursor: nwse-resize;
+}
+.ferr { position: absolute; left: 20px; right: 20px; top: 48px; color: var(--danger); font-size: 13px; }
+.deco { position: absolute; inset: 0; pointer-events: none; }
+.tickline.x { position: absolute; top: 40px; bottom: 20px; width: 0; border-left: 1px solid var(--line); opacity: .6; }
+.tickline.y { position: absolute; left: 20px; right: 20px; height: 0; border-top: 1px solid var(--line); opacity: .6; }
+.tick { position: absolute; font-size: 10.5px; line-height: 18px; color: var(--muted); white-space: nowrap; }
+.tick.x { padding-left: 4px; }
+.tick.y { left: 4px; }
+.rowline { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--line); }
+.coldiv { position: absolute; top: 40px; bottom: 20px; width: 0; border-left: 1px solid var(--line); }
+
+/* Lane heads: across (x) like a board's column head, down (y) like a row's name. Over the limit they change colour. */
+.lane { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text); overflow: hidden; }
+.lane .lb { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane .n { color: var(--muted); white-space: nowrap; }
+.lane.x { padding: 0 10px; border: 1px solid var(--line); background: var(--panel); }
+.lane.y { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; padding-left: 12px; border-right: 1px solid var(--line); }
+.lane.y .n { font-size: 11px; }
+.lane.over { border-color: var(--warn); color: var(--warn); }
+.lane.over .n { color: var(--warn); font-weight: 600; }
+.lane .ov { margin-left: auto; font-size: 11px; color: var(--bg); background: var(--warn); padding: 0 6px; line-height: 16px; font-weight: 600; white-space: nowrap; }
+.lane.y .ov { margin-left: 0; }
+
+/* Cards (B9): a colour bar by tone, the badge top right, the title, and a line of value, sub line and where it came from. */
+.card { background: var(--panel); border: 1px solid var(--line); padding: 6px 9px 6px 11px; overflow: hidden; color: var(--text); }
+.card .t { font-weight: 600; font-size: 12.5px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .s { display: flex; gap: 6px; align-items: baseline; color: var(--muted); font-size: 11.5px; line-height: 17px; white-space: nowrap; overflow: hidden; }
+.card .s .v { color: var(--text); font-size: 15px; font-weight: 600; }
+.card .s .sub { overflow: hidden; text-overflow: ellipsis; }
+.card .s .lk { margin-left: auto; display: flex; gap: 4px; }
+.card .lk span { font-size: 10.5px; border: 1px solid var(--line); padding: 0 4px; line-height: 14px; }
+.card .bd { position: absolute; right: 8px; top: 6px; font-size: 10.5px; color: var(--bg); background: var(--muted); padding: 0 5px; line-height: 15px; font-weight: 600; }
+.card .tone { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
+.tone.ok { background: var(--ok); }
+.tone.warn { background: var(--warn); }
+.tone.bad { background: var(--danger); }
+/* Personal cards: a folded corner and 「个人」 (U7). */
+.card.personal { clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
+.card.personal .ear { position: absolute; right: 0; top: 0; width: 14px; height: 14px; background: linear-gradient(225deg, transparent 50%, var(--line) 50%); }
+.card.personal .pc { position: absolute; right: 18px; top: 6px; font-size: 10.5px; color: var(--on); border: 1px solid var(--on); padding: 0 4px; line-height: 14px; }
+.card.personal .bd { right: 52px; }
+.card.more { display: flex; align-items: center; justify-content: center; padding: 0; color: var(--muted); font-size: 12.5px; }
+
+/* What people wrote: text (Markdown), a file, a link. */
+.tnode { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; overflow: hidden; font-size: 13px; line-height: 1.6; }
+.tnode > :first-child { margin-top: 0; }
+.tnode h1, .tnode h2, .tnode h3 { color: var(--on); margin: 0 0 6px; font-size: 16px; }
+.tnode p { margin: 0 0 6px; }
+.tnode a { color: var(--link); }
+.fnode, .lnode { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); background: var(--panel); padding: 9px 12px; overflow: hidden; }
+.fnode .w, .lnode .w { font-size: 11px; color: var(--bg); background: var(--muted); padding: 0 5px; line-height: 16px; flex: none; }
+.fnode .p, .lnode .p { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.diagram { overflow: hidden; }
+.diagram pre { margin: 0; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+
+/* Edges: one svg under the nodes. */
+.edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; color: var(--muted); pointer-events: none; }
+.edge path { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.edge.derived path { stroke-dasharray: 5 4; }
+.edge text { fill: var(--muted); font-size: 11px; text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.edges marker path { fill: var(--muted); }
+
+/* A scene with nothing on it. */
+.empty {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 480px; max-width: calc(100% - 32px);
+  box-sizing: border-box; border: 1px solid var(--line); background: var(--panel); padding: 22px 24px; line-height: 1.7;
+}
+.empty[hidden] { display: none; }
