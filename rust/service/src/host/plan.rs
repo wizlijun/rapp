@@ -201,6 +201,9 @@ pub struct PsRow {
     /// When `state` began.
     #[serde(default)]
     pub since: u64,
+    /// Which program it is, as it says (`claude-code`, say); none when it does not.
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -678,6 +681,12 @@ impl Mem {
         self.start_fails
     }
 
+    /// A line `rapp host send` sent at `asked` was answered at `now`: the input it makes is the component's own, not
+    /// somebody's typing. Nothing else changes: it was no patrol.
+    pub fn own_input(&mut self, asked: u64, now: u64) {
+        self.sent = Some((asked, now));
+    }
+
     /// The reminder was sent.
     pub fn reminded(&mut self) {
         (self.reminded, self.may_stand) = (true, false);
@@ -801,6 +810,50 @@ fn settling(mem: &Mem, now: u64) -> bool {
     within(mem.opened, mem.waits.settle, now) || within(mem.typed, mem.waits.settle, now)
 }
 
+/// The programs a line from `rapp host send` goes to while they are at work: one that takes it in as a new message
+/// from the user, and does not break off what it runs (host-send spec §4, rule 7).
+pub const TAKES_WHILE_WORKING: &[&str] = &["claude-code"];
+
+/// How a line from `rapp host send` goes to the Host, once `can_send` lets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendHow {
+    /// The Host is free: as a wake goes, if the status is still `seq`.
+    Reply { seq: u64 },
+    /// The Host is at work and takes lines then: if the input box is empty, with no status (it changes too fast).
+    Say,
+}
+
+/// Why the Host is not free for a line yet, as far as its start and typing tell: it is just starting (or not
+/// running), or somebody typed into its terminal lately. Both waking it and `rapp host send` wait for these.
+fn not_yet(mem: &Mem, now: u64) -> Option<&'static str> {
+    if mem.run.as_ref().is_none_or(|run| within(Some(run.began), mem.waits.first_push, now)) {
+        Some("starting")
+    } else if within(mem.others, mem.waits.others, now) {
+        Some(TYPED)
+    } else {
+        None
+    }
+}
+
+/// Whether a line from `rapp host send` may go to the Host, `row` (its terminal), and how; else the error: in
+/// the order of the host-send spec's §4, rules 5–8 (typing is looked at before work, as a Host at work may take it).
+pub fn can_send(row: &TermRow, mem: &Mem, now: u64) -> Result<SendHow, &'static str> {
+    let why = not_yet(mem, now);
+    if why == Some("starting") {
+        return Err("starting");
+    }
+    // Without a status there is no telling a question from an input box.
+    let Some(ps) = row.ps.as_ref().filter(|ps| ps.state != "blocked") else { return Err("blocked") };
+    if let Some(why) = why {
+        return Err(why);
+    }
+    match ps.state == WORKING {
+        true if ps.app.as_deref().is_some_and(|app| TAKES_WHILE_WORKING.contains(&app)) => Ok(SendHow::Say),
+        true => Err(WORKING),
+        false => Ok(SendHow::Reply { seq: ps.seq }),
+    }
+}
+
 fn at_host(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>, Option<&'static str>) {
     let _ = cfg;
     let Some(run) = mem.run.as_ref() else { return (None, None) };
@@ -811,9 +864,7 @@ fn at_host(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>
     let ps = row.ps.as_ref().filter(|ps| ps.state != "blocked");
     // A wake, then a line, goes as soon as the Host is free: nobody typed lately, it is not just starting, and it is
     // not at work (at work, a question may be up that the status does not tell yet). Not for ever: a status may be stuck.
-    let free = !within(mem.others, mem.waits.others, now)
-        && !within(Some(run.began), mem.waits.first_push, now)
-        && !within(mem.working.map(|w| w.1), WAKE_WORKING_MAX, now);
+    let free = not_yet(mem, now).is_none() && !within(mem.working.map(|w| w.1), WAKE_WORKING_MAX, now);
     let push = ps.filter(|_| free).and_then(|ps| match (mem.wake.is_some(), mem.lines.is_empty()) {
         (true, _) => Some(Action::Wake { term: row.id.clone(), seq: ps.seq }),
         (false, false) => Some(Action::Push { term: row.id.clone(), seq: ps.seq }),
@@ -1792,7 +1843,7 @@ mod tests {
         .unwrap();
         assert_eq!((r.fg, r.shell, r.prompt, r.input), (None, None, None, None));
         assert_eq!(row(json!({"input": 7})).input, Some(7));
-        assert_eq!(r.ps, Some(PsRow { state: "blocked".into(), seq: 9, since: 7 }));
+        assert_eq!(r.ps, Some(PsRow { state: "blocked".into(), seq: 9, since: 7, app: None }));
     }
 
     #[test]
@@ -1930,5 +1981,70 @@ mod tests {
         assert_eq!(c.line(), r"Set-Location -LiteralPath '/a b/it''s'; if ($?) { & 'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '$(x) ''y''' '' }");
         #[cfg(not(windows))]
         assert_eq!(c.line(), r"cd '/a b/it'\''s' && 'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '$(x) '\''y'\''' ''");
+    }
+    /// The Host as `row` at `t`, for `can_send`: the component saw it then, and somebody typed at `typed` (seconds since
+    /// the component started).
+    fn can_send_at(row: TermRow, typed: Option<u64>, t: u64) -> Result<SendHow, &'static str> {
+        let c = cfg();
+        let mut mem = Mem::new(Waits::default(), T0);
+        let row = TermRow { input: typed.map(|s| T0 + s), ..row };
+        mem.see(&c, std::slice::from_ref(&row), false, true, T0 + t);
+        can_send(&row, &mem, T0 + t)
+    }
+
+    /// The Host in front, `state` since the component started, its status from `app`.
+    fn host_of(state: &str, app: Option<&str>) -> TermRow {
+        row(json!({"fg": "claude", "shell": false, "ps": {"state": state, "seq": 7, "since": T0, "app": app}}))
+    }
+
+    #[test]
+    fn can_send_follows_the_spec_table() {
+        let idle = || host("idle", 7, T0);
+        let cases = [
+            ("just started", idle(), None, 10, Err("starting")),
+            ("just started, at a question", host("blocked", 7, T0), None, 10, Err("starting")),
+            ("not running", prompt(), None, 100, Err("starting")),
+            ("at a question", host("blocked", 7, T0), None, 100, Err("blocked")),
+            ("no status", host_without_status(), None, 100, Err("blocked")),
+            ("at a question, typed at", host("blocked", 7, T0), Some(90), 100, Err("blocked")),
+            ("typed at 299 s ago", idle(), Some(100), 399, Err("typed")),
+            ("typed at 301 s ago", idle(), Some(100), 401, Ok(SendHow::Reply { seq: 7 })),
+            ("working, no app", host_of("working", None), None, 100, Err("working")),
+            ("working, codex", host_of("working", Some("codex")), None, 100, Err("working")),
+            ("working, Claude Code", host_of("working", Some("claude-code")), None, 100, Ok(SendHow::Say)),
+            ("working, Claude Code, typed at", host_of("working", Some("claude-code")), Some(90), 100, Err("typed")),
+            ("idle", idle(), None, 100, Ok(SendHow::Reply { seq: 7 })),
+        ];
+        for (what, row, typed, t, want) in cases {
+            assert_eq!(can_send_at(row, typed, t), want, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_host_send_is_own_input() {
+        let c = cfg();
+        let t = T0 + 100;
+        let at = |input: Option<u64>| TermRow { input, ..host("idle", 7, T0) };
+        let mut mem = Mem::new(Waits::default(), T0);
+        mem.see(&c, &[at(None)], false, true, t - 1);
+        mem.own_input(t, t);
+        let row = at(Some(t));
+        mem.see(&c, std::slice::from_ref(&row), false, true, t + 1);
+        assert_eq!((mem.others, mem.unsent, mem.pushed_seq), (None, None, None));
+        assert_eq!(can_send(&row, &mem, t + 1), Ok(SendHow::Reply { seq: 7 }));
+        // Somebody else's typing does count.
+        let mut mem = Mem::new(Waits::default(), T0);
+        mem.see(&c, &[at(None)], false, true, t - 1);
+        mem.see(&c, std::slice::from_ref(&row), false, true, t + 1);
+        assert_eq!(mem.others, Some(t));
+        assert_eq!(can_send(&row, &mem, t + 1), Err("typed"));
+    }
+
+    #[test]
+    fn ps_row_reads_app() {
+        let r: PsRow = serde_json::from_value(json!({"state": "idle", "seq": 1, "since": 0, "app": "claude-code"})).unwrap();
+        assert_eq!(r.app.as_deref(), Some("claude-code"));
+        let r: PsRow = serde_json::from_value(json!({"state": "idle", "seq": 1, "since": 0})).unwrap();
+        assert_eq!(r.app, None);
     }
 }
