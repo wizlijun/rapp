@@ -62,7 +62,7 @@ void main() {
     expect(t.r, 0);
     expect(t.glow, [BoxShadow(color: const Color(0xFFB6FFC8).withValues(alpha: .6), blurRadius: 8)]);
     expect(t.textGlow, const [Shadow(color: Color.fromRGBO(125, 255, 158, .55), blurRadius: 6)]);
-    expect((t.font, t.mono, t.monoBody, t.labelSpacing, t.overviewArt), ('Inter', 'JetBrains Mono', true, 0.06, 'overview_matrix.png'));
+    expect((t.font, t.mono, t.monoBody, t.labelSpacing), ('Inter', 'JetBrains Mono', true, 0.06));
     expect(t.fontFallback, ['PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei']);
     expect(t.monoFallback, ['SF Mono', 'Menlo', 'Cascadia Mono', 'Consolas', 'Symbols Nerd Font Mono', 'monospace']);
     // What Bull added keeps Terminal's own colours.
@@ -75,6 +75,11 @@ void main() {
       '#2B3036', '#FF7B72', '#56D364', '#E3B341', '#79C0FF', '#D2A8FF', '#56D4DD', '#C9D1D9',
       '#747B86', '#FFA198', '#7EE787', '#F2CC60', '#A5D6FF', '#E2C5FF', '#8BE9F0', '#F0F6FC',
     ]);
+  });
+
+  test('Bull brings no picture: no overview_bull.png, none listed in pubspec.yaml', () {
+    expect(File('assets/themes/overview_bull.png').existsSync(), isFalse);
+    expect(File('pubspec.yaml').readAsStringSync(), isNot(contains('bull')));
   });
 
   test('Bull: the colours the task set, no glow', () {
