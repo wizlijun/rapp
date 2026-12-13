@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rapp/ui/overview.dart' show wallPlan;
+import 'package:rapp/ui/overview.dart' show rowPlan, wallPlan;
 
 /// The width of each column in a row of [n] across [w] with gaps of 12.
 double share(double w, int n) => (w - (n - 1) * 12) / n;
@@ -104,6 +104,35 @@ void main() {
     test('nothing open: no rows', () {
       expect(wallPlan(1000, open: 0).rows, isEmpty);
       expect(wallPlan(1000, open: 0, cards: true).deck, 60);
+    });
+  });
+
+  group('rowPlan: the project cells go by the same rows (SF-261213-24)', () {
+    test('at most 6 a row at 200, the first row filling the width, the rest as wide', () {
+      // 1256 (Mac 1280 less 12 a side) fits 5 at 200: 8 cells are 5 + 3, each (1256 - 48) / 5 wide.
+      final p = rowPlan(1256, 8, min: 200, most: 6);
+      expect(p.rows, [5, 3]);
+      expect(p.col, closeTo(share(1256, 5), 0.001));
+      // 2536 fits 12 at 200 but a row holds 6.
+      expect(rowPlan(2536, 14, min: 200, most: 6).rows, [6, 6, 2]);
+      // Fewer than fit: one row, stretched.
+      expect(rowPlan(1256, 2, min: 200, most: 6).rows, [2]);
+      expect(rowPlan(1256, 2, min: 200, most: 6).col, closeTo(share(1256, 2), 0.001));
+      // Phone: 366 fits 1; it takes the whole width.
+      expect(rowPlan(366, 3, min: 200, most: 6).rows, [1, 1, 1]);
+      expect(rowPlan(366, 3, min: 200, most: 6).col, 366);
+      expect(rowPlan(366, 0, min: 200, most: 6).rows, isEmpty);
+    });
+
+    test('the wall is rowPlan with its least width and 5 a row', () {
+      for (final w in <double>[220, 669, 927, 1194, 1676, 2376]) {
+        for (var n = 0; n <= 12; n++) {
+          final p = wallPlan(w, open: n);
+          final q = rowPlan(w, n, min: 220, most: 5);
+          expect(p.rows, q.rows, reason: '$w/$n');
+          expect(p.col, q.col, reason: '$w/$n');
+        }
+      }
     });
   });
 }
