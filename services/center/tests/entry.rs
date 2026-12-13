@@ -23,7 +23,7 @@ async fn health_is_v2_and_says_it_has_routes() {
     let size = h.as_object_mut().unwrap().remove("size").unwrap();
     assert_eq!(h, json!({"name":"rapp-state","service":"rapp-center","v":2,"routes":true}));
     let names: Vec<&String> = size.as_object().unwrap().keys().collect();
-    assert_eq!(names, ["devices", "gather", "inputs", "pins", "prefs", "rules", "state"]);
+    assert_eq!(names, ["devices", "gather", "inputs", "pins", "pos", "prefs", "rules", "state"]);
     assert!(size.as_object().unwrap().values().all(Value::is_u64), "{size}");
 }
 
@@ -31,7 +31,7 @@ async fn health_is_v2_and_says_it_has_routes() {
 async fn routes_lists_the_builtins() {
     let addr = start(Config::default()).await;
     assert_eq!(get(addr, "/v1/routes").await, (200, json!({"routes":[{"name":"state","kind":"builtin","v":1},{"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true},{"name":"devices","kind":"builtin","v":1},
-        {"name":"inputs","kind":"builtin","v":1},{"name":"gather","kind":"builtin","v":1},{"name":"pins","kind":"builtin","v":1},{"name":"rules","kind":"builtin","v":1}]})));
+        {"name":"inputs","kind":"builtin","v":1},{"name":"gather","kind":"builtin","v":1},{"name":"pins","kind":"builtin","v":1},{"name":"rules","kind":"builtin","v":1},{"name":"pos","kind":"builtin","v":1}]})));
     assert_eq!(request(addr, "POST", "/v1/routes", "").await.0, 405);
 }
 
