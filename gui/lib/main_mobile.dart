@@ -11,6 +11,7 @@ import 'android_update.dart';
 import 'app_lock/app_lock.dart';
 import 'app_lock/system_auth.dart';
 import 'app_lock/away.dart';
+import 'app_lock/idle.dart';
 import 'app_lock/lock_screen.dart';
 import 'app_lock/wipe_flow.dart';
 import 'data_dir.dart';
@@ -208,6 +209,7 @@ Future<void> mainMobile({
     unawaited(appLock.refresh());
     final away = AwayWatch(appLock);
     AppLifecycleListener(onStateChange: away.lifecycle);
+    watchInput(appLock);
   }
   // A tapped link to another device's own address leases its port through the hub (localhost-lease spec).
   linkLeases = leaseApiFor(hub: hubClient);

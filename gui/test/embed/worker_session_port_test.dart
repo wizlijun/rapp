@@ -15,6 +15,7 @@ import 'fake_session_link.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/session_protocol.dart';
 import 'package:rapp/embed/voice_key_gate.dart';
+import 'package:rapp/user_input.dart';
 
 Uint8List u32(int n) => (ByteData(4)..setUint32(0, n, Endian.little)).buffer.asUint8List();
 Uint8List u16(int n) => (ByteData(2)..setUint16(0, n, Endian.little)).buffer.asUint8List();
@@ -72,6 +73,27 @@ class GatedSink implements FrameSink {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   englishFirstTests();
+  test('a native window\'s input and the user\'s own calls tell the app lock; the rest does not', () async {
+    final link = FakeLink();
+    final host = _NativeHost();
+    final port = WorkerSessionPort(OneLink(link), host, framePresented: () async {});
+    await port.init();
+    port.seedSessionForTest(3, link);
+    var heard = 0;
+    onUserInput = () => heard++;
+    addTearDown(() => onUserInput = null);
+    await host.native!(const MethodCall('scroll', {'sid': 3, 'window': 1, 'x': 1.0, 'y': 1.0, 'dx': 0.0, 'dy': 3.0}));
+    await host.native!(const MethodCall('draft', {'sid': 3, 'text': 'hi'}));
+    expect(heard, 2);
+    await host.native!(const MethodCall('window_visible', {'sid': 3, 'visible': false}));
+    expect(heard, 2);
+    port.key(3, 0, 0);
+    expect(heard, 3);
+    port.resize(3, 1, 10, 10);
+    port.setStream(3, 'color16', 15, 'adaptive');
+    expect(heard, 3);
+    port.dispose();
+  });
   test('every frame packet is acked once, dropped ones too', () async {
     final link = FakeLink();
     final port = WorkerSessionPort(OneLink(link), FakeHost(), framePresented: () async {});
@@ -1052,4 +1074,12 @@ void englishFirstTests() {
       expect(out.take(3), ['key:0:true', 'select_input:', 'key:0:true']);
     });
   }, skip: Platform.isWindows ? 'C 段做完时打开' : null);
+}
+
+/// A host that hands the test the port's handler for its native windows' calls.
+class _NativeHost extends FakeHost {
+  Future<Object?> Function(MethodCall call)? native;
+
+  @override
+  Future<void> init(Future<Object?> Function(MethodCall call) onDetachCall) async => native = onDetachCall;
 }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/command_fold.dart';
 import '../ui/tokens.dart';
+import '../user_input.dart';
 import 'home_model.dart';
 import 'hold_button.dart';
 import 'phone_voice.dart';
@@ -271,6 +272,8 @@ class _SaysNoState extends State<_SaysNo> {
         controller: _said,
         maxLength: 200,
         decoration: const InputDecoration(hintText: '拒绝时可以说一句（不填也行）', counterText: ''),
+        // On-screen keyboard typing: no key event, so the app lock's idle count hears of it here.
+        onChanged: (_) => userInput(),
       ),
       const SizedBox(height: 12),
       IntrinsicHeight(

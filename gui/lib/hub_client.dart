@@ -700,6 +700,7 @@ class LockStatus {
     this.fails = 0,
     this.waitSecs = 0,
     this.lockAfterSecs = 0,
+    this.idleAfterSecs = 0,
     this.quick = false,
     this.public = false,
     this.wipeNeeded = false,
@@ -712,6 +713,7 @@ class LockStatus {
         fails: m['fails'] is int ? m['fails'] as int : 0,
         waitSecs: m['wait_secs'] is int ? m['wait_secs'] as int : 0,
         lockAfterSecs: m['lock_after_secs'] is int ? m['lock_after_secs'] as int : 0,
+        idleAfterSecs: m['idle_after_secs'] is int ? m['idle_after_secs'] as int : 0,
         quick: m['quick'] == true,
         public: m['public'] == true,
         wipeNeeded: m['wipe_needed'] == true,
@@ -725,6 +727,9 @@ class LockStatus {
 
   /// Seconds away before the app locks; 0 with no lock.
   final int lockAfterSecs;
+
+  /// Seconds open with no input before the app locks; 0 with no lock (or a hub from before it).
+  final int idleAfterSecs;
 
   /// Face or fingerprint may open it.
   final bool quick;
