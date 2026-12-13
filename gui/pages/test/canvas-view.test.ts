@@ -276,6 +276,49 @@ describe('canvas view', () => {
     expect(el('c1/r/250068177-1797157200-01')!.classList.contains('picked')).toBe(true)
   })
 
+  it('an empty canvas is fitted once something comes, until the person moves', () => {
+    const { api } = mount()
+    const empty = { nodes: [], edges: [], rapp: { v: 1 as const, kind: 'scene', from: 'canvas/empty.canvas' } }
+    api.set(empty)
+    expect(viewOf()).toEqual({ x: 0, y: 0, scale: 1 })
+    const s = exampleScene()
+    api.patch({ v: 1, seq: 2, upsert: { nodes: s.nodes, edges: s.edges } })
+    expect(viewOf().scale).toBeCloseTo(0.74375, 2)
+    expect(viewOf().x).toBeCloseTo(24, 2)
+    expect(viewOf().y).toBeCloseTo(154.5625, 2)
+
+    // The same by a set of the same canvas.
+    api.set(empty)
+    api.set({ ...exampleScene(), rapp: empty.rapp })
+    expect(viewOf().scale).toBeCloseTo(0.74375, 2)
+
+    // Moved by the person: it stays where they put it.
+    api.set({ ...empty, rapp: { ...empty.rapp, from: 'canvas/other.canvas' } })
+    wheel({ deltaX: 10 })
+    const v = viewOf()
+    api.patch({ v: 1, seq: 3, upsert: { nodes: exampleScene().nodes } })
+    expect(viewOf()).toEqual(v)
+  })
+
+  it('a press on the zoom bar does not pan', () => {
+    mount()
+    const stage = stageOf()
+    // A pan first: the press after it on a button is still the button's.
+    pointer('pointerdown', stage, { clientX: 100, clientY: 100 })
+    pointer('pointermove', stage, { clientX: 140, clientY: 120 })
+    pointer('pointerup', stage, { clientX: 140, clientY: 120 })
+    const before = viewOf()
+    const plus = button('+')
+    pointer('pointerdown', plus, { clientX: 900, clientY: 770 })
+    pointer('pointermove', stage, { clientX: 950, clientY: 700 })
+    expect(viewOf()).toEqual(before)
+    pointer('pointerup', plus, { clientX: 950, clientY: 700 })
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    plus.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(false)
+    expect(percent()).toBe('93%')
+  })
+
   it('fitView and zoomAt', () => {
     expect(fitView({ x: 0, y: 0, width: 0, height: 0 }, 100, 100)).toEqual({ x: 0, y: 0, scale: 1 })
     expect(fitView({ x: 10, y: 20, width: 52, height: 52 }, 100, 100)).toEqual({ x: 14, y: 4, scale: 1 })

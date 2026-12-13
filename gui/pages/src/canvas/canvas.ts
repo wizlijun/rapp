@@ -1,6 +1,7 @@
 // The canvas page (project canvas spec §10): it only draws. The shell gives it a scene and patches through window.rapp; the
 // only ways back are two navigations, rapp-do:open (a card tapped) and rapp-do:place (a frame dragged or sized).
 import { applyCanvasTheme, DEFAULT_THEME, type CanvasTheme } from '../theme'
+import { wireDrag } from './drag'
 import { arrowDefs, drawEdge, drawFrame, drawNode, isMore, redecorate, type DrawCtx } from './draw'
 import { Store } from './store'
 import type { CanvasApi, CanvasEdge, CanvasNode } from './types'
@@ -188,12 +189,77 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   percent.className = 'v'
   zoom.append(button('−', '缩小', () => zoomBy(1 / STEP)), percent, button('+', '放大', () => zoomBy(STEP)), button('适合', '适合窗口', fitAll))
 
+  // A press on the zoom bar is the button's, never a pan's; its click is always the button's.
+  zoom.addEventListener('pointerdown', (e) => e.stopPropagation())
   // A press that panned or pinched is not a tap: what it started on does not open.
   stage.addEventListener('click', (e) => {
-    if (!control.moved()) return
+    if (!control.moved() || (e.target instanceof Element && e.target.closest('.zoom'))) return
     e.preventDefault()
     e.stopPropagation()
   }, true)
+
+  // ---- dragging and sizing a container (B13): only where the app says so (a computer, a tablet) ----------------------------
+
+  let tipEl: HTMLElement | null = null
+  const dragger = wireDrag({
+    stage,
+    view: () => control.get(),
+    allowed: () => page.drag,
+    frame(id) {
+      const n = store.nodes.get(id)
+      return n?.type === 'group' ? n : undefined
+    },
+    element: (id) => nodeEls.get(id) ?? null,
+    members: (id) => store.members(id),
+    lines(ids) {
+      const on = new Set(ids)
+      const out: SVGGElement[] = []
+      for (const e of store.edges.values()) {
+        const g = on.has(e.fromNode) && on.has(e.toNode) ? edgeEls.get(e.id) : undefined
+        if (g) out.push(g)
+      }
+      return out
+    },
+    shift(ids, dx, dy) {
+      const redo = new Set<string>()
+      for (const id of ids) {
+        const n = store.nodes.get(id)
+        if (!n) continue
+        const m = { ...n, x: n.x + dx, y: n.y + dy }
+        store.nodes.set(id, m)
+        const e = nodeEls.get(id)
+        if (e) Object.assign(e.style, { left: `${m.x}px`, top: `${m.y}px` })
+        for (const edge of store.edgesOf(id)) redo.add(edge)
+      }
+      for (const id of redo) redrawEdge(id)
+      drawLabels()
+    },
+    resize(id, w, h) {
+      const n = store.nodes.get(id)
+      if (!n) return
+      const m = { ...n, width: w, height: h }
+      store.nodes.set(id, m)
+      // Its decoration (the time ticks) depends on its size: the container is drawn again.
+      const old = nodeEls.get(id)
+      const next = draw(m, ctx())
+      old?.replaceWith(next)
+      nodeEls.set(id, next)
+      for (const edge of store.edgesOf(id)) redrawEdge(edge)
+      drawLabels()
+    },
+    go: (url) => go(url),
+    tip(text, sx = 0, sy = 0) {
+      if (text === null) {
+        tipEl?.remove()
+        tipEl = null
+        return
+      }
+      tipEl ??= el('div', { className: 'tip' })
+      if (!tipEl.parentNode) stage.append(tipEl)
+      tipEl.textContent = text
+      Object.assign(tipEl.style, { left: `${sx}px`, top: `${sy}px` })
+    },
+  })
 
   // A new window size: fitted again until the person has moved the view.
   document.defaultView?.addEventListener('resize', () => {
@@ -202,6 +268,8 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
 
   return {
     set(scene, opts) {
+      // A whole new scene: a drag in it is over.
+      dragger.cancel()
       // The options first (R6): what follows draws with them.
       if (opts) {
         if (opts.theme) {
@@ -211,6 +279,8 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
         page.drag = opts.drag === true
         page.touch = opts.touch === true
       }
+      stage.classList.toggle('drag', page.drag)
+      const wasEmpty = store.nodes.size === 0
       store.set(scene)
       nodeEls.clear()
       edgeEls.clear()
@@ -237,12 +307,14 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       hint.hidden = !page.touch || helped
       labelsFresh = false
       const from = scene.rapp?.from
-      if (!shown || shown.from !== from) {
+      // A canvas that was empty and has something now is fitted too, while the person has not moved the view.
+      if (!shown || shown.from !== from || (wasEmpty && store.nodes.size > 0 && !control.touched())) {
         shown = { from }
         fitAll()
       } else drawLabels()
     },
     patch(p) {
+      const wasEmpty = store.nodes.size === 0
       const changed = store.apply(p)
       const c = ctx()
       // Every edge the patch named, and every edge one of whose ends it moved, changed or took away.
@@ -270,7 +342,11 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       const named = new Set(changed.nodes)
       for (const id of changed.frames) if (!named.has(id)) redecorateFrame(id, c)
       empty.hidden = store.nodes.size > 0
+      // The first things on an empty canvas: fitted, while the person has not moved the view.
+      if (wasEmpty && store.nodes.size > 0 && !control.touched()) fitAll()
       relabel()
+      // A drag goes on through a patch (B13): what was drawn again is put where the drag has it.
+      dragger.again()
     },
     theme(t) {
       theme = t
