@@ -534,6 +534,7 @@ impl Service {
             screen: screen.map(|o| Arc::new(screen::Follow::new(o))),
             host_now: Mutex::default(),
             host_ctl: crate::host::Ctl::default(),
+            host_tries: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
@@ -725,6 +726,7 @@ impl Service {
             screen: None,
             host_now: Mutex::default(),
             host_ctl: crate::host::Ctl::default(),
+            host_tries: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();

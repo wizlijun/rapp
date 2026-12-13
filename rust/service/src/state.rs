@@ -181,6 +181,8 @@ pub struct State {
     pub host_now: Mutex<Option<crate::host::HostNow>>,
     /// The way in to the Host component's run, for `host_act` (Host apply-now spec).
     pub host_ctl: crate::host::Ctl,
+    /// The last refusal of each that sends lines to the Host (`rapp host send --wait` asks again and again).
+    pub host_tries: crate::host::send::Tries,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }

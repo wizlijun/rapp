@@ -46,6 +46,9 @@ pub const TERM_CMD_LINE: usize = 8 << 20;
 /// answers 4 s sooner, whatever comes of it.
 const TERM_OPEN_WAIT: Duration = Duration::from_secs(100);
 const TERM_CMD_WAIT: Duration = Duration::from_secs(25);
+/// How long the reply to a `host_send` `term_cmd` may take: the Host component has 20 s to get to the line and 32 s to send
+/// it (`host::send`).
+const HOST_SEND_WAIT: Duration = Duration::from_secs(60);
 /// How long the reply to `app_cmd` may take: on the other Mac a `send` may wait up to 90 s for the app's lock and then
 /// ~35 s to work its window; a shorter wait would call a send that went out unsure. The command line asks again for a
 /// longer `wait`.
@@ -793,6 +796,7 @@ fn reply_limit(op: &Op) -> usize {
 pub fn reply_wait(op: &Op) -> Duration {
     match op {
         Op::TermCmd { cmd, .. } if cmd == "open" || cmd == "resume" => TERM_OPEN_WAIT,
+        Op::TermCmd { cmd, .. } if cmd == "host_send" => HOST_SEND_WAIT,
         Op::TermCmd { .. } => TERM_CMD_WAIT,
         Op::AppCmd { .. } => APP_CMD_WAIT,
         Op::ResOpen { .. } => RES_OPEN_WAIT,
