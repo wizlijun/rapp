@@ -1,7 +1,8 @@
 #![cfg(target_os = "macos")]
 //! The Host component (spec 2026-12-07) in a running service, with the real `rapp-term` and windows of the test's own
 //! (`common/window.rs`). The Host is a small script that says its status, keeps every line it gets, and stops at a question
-//! while the test wants it to.
+//! while the test wants it to; it keeps its status at a line while the test wants that, and runs `go.sh` once when the
+//! test puts one there.
 
 mod common;
 
@@ -49,9 +50,13 @@ fn host_opts() -> HostOpts {
 
 impl Rig {
     async fn start(opts: HostOpts, prepare: impl FnOnce(&Path)) -> Rig {
-        let windows = Windows::new();
+        Rig::start_on(Windows::new(), opts, prepare).await
+    }
+
+    /// [`Rig::start`] on the device of `windows`.
+    async fn start_on(windows: Windows, opts: HostOpts, prepare: impl FnOnce(&Path)) -> Rig {
         let (root, at) = (&windows.root, windows.root.display());
-        std::fs::create_dir_all(root.join("agent").join(ID)).unwrap();
+        std::fs::create_dir_all(root.join("agent").join(&windows.id)).unwrap();
         script(
             &root.join("host.sh"),
             &format!(
@@ -59,8 +64,10 @@ impl Rig {
                  while [ -t 0 ]; do\n\
                  want=idle\n[ -e '{at}/ask' ] && want=blocked:kind=permission\n\
                  [ \"$want\" = \"$said\" ] || printf '\\033]7501;state=%s\\007' \"$want\"\nsaid=$want\n\
+                 [ -e '{at}/go.sh' ] && mv '{at}/go.sh' '{at}/going.sh' && /bin/bash '{at}/going.sh'\n\
                  if IFS= read -r -t 1 line; then\n\
-                 printf '%s\\n' \"$line\" >> '{at}/got'\nprintf '\\033]7501;state=working\\007'\nsaid=\nfi\ndone\n"
+                 printf '%s\\n' \"$line\" >> '{at}/got'\n\
+                 [ -e '{at}/still' ] || {{ printf '\\033]7501;state=working\\007'; said=; }}\nfi\ndone\n"
             ),
         );
         prepare(root);
@@ -1332,4 +1339,255 @@ async fn nothing_taken_out_writes_and_says_nothing() {
     assert!(share_notices(port).await.is_empty());
     let service_log = std::fs::read_to_string(a.home().join("logs/service.log")).unwrap();
     assert!(!service_log.contains("host_share_ask"), "nothing logged");
+}
+
+// ---- rapp host send (host-send spec 2026-12-13) ----
+
+/// Settings with the patrol on: only then is the Host's terminal marked, and a line sent to it.
+fn send_settings(root: &Path, script: &str) -> Value {
+    json!({"start": ["/bin/bash", root.join(script), WORD], "patrol": true})
+}
+
+/// `host_send` with `cmd`'s other fields, asked again while the Host is not there yet or just starting.
+async fn host_send(a: &Rig, mut cmd: Value) -> Value {
+    cmd["cmd"] = json!("host_send");
+    let end = Instant::now() + LONG;
+    loop {
+        let r = a.ipc(cmd.clone()).await;
+        if !matches!(r["error"].as_str(), Some("no host" | "starting")) {
+            return r;
+        }
+        assert!(Instant::now() < end, "never there: {r} {}", a.item().await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// The audit lines of `host_send`.
+fn send_audit(a: &Rig) -> Vec<Value> {
+    send_audit_at(&a.root)
+}
+
+/// The same of the device with the data root `root`.
+fn send_audit_at(root: &Path) -> Vec<Value> {
+    let dir = rapp_net::audit::dir(root);
+    let files = std::fs::read_dir(dir).map(|d| d.map(|e| e.unwrap().path()).collect::<Vec<_>>()).unwrap_or_default();
+    let lines = files.iter().flat_map(|f| {
+        std::fs::read_to_string(f).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect::<Vec<Value>>()
+    });
+    lines.filter(|l| l["via"] == "host_send").collect()
+}
+
+#[tokio::test]
+async fn host_send_reaches_an_idle_host() {
+    let a = Rig::start(host_opts(), |root| saved(root, send_settings(root, "host.sh"))).await;
+    let r = host_send(&a, json!({"text": "写 ok"})).await;
+    assert_eq!((&r["ok"], &r["name"]), (&json!(true), &json!("host")), "{r}");
+    // Which device it is about, as `term send`'s answer says (spec §2, `--json`).
+    assert_eq!(r["device"], json!(a.id), "{r}");
+    let term = r["term"].as_str().unwrap().to_string();
+    assert!(term.starts_with("term:pty:"), "{r}");
+    a.until("the line", |a| !a.lines("got").is_empty()).await;
+    assert_eq!(a.lines("got"), ["写 ok（来自本机命令行，不用回话）"]);
+    // The tries before it was there are refused, and audited too.
+    let audit = send_audit(&a);
+    let sent: Vec<&Value> = audit.iter().filter(|l| !matches!(l["decision"].as_str(), Some("no host" | "starting"))).collect();
+    assert_eq!(sent.len(), 1, "{audit:?}");
+    assert_eq!((&sent[0]["target"]["id"], &sent[0]["decision"]), (&json!(term), &json!("sent")), "{audit:?}");
+    assert_eq!(sent[0]["text"], "写 ok（来自本机命令行，不用回话）");
+    assert!(sent[0].get("caller").is_none(), "{audit:?}");
+    wait_log(&a.home(), "host_send", |v| v["ok"] == true).await;
+    let log = std::fs::read_to_string(a.home().join("logs/service.log")).unwrap();
+    assert!(!log.contains("写 ok"), "the words are not in the log: {log}");
+}
+
+#[tokio::test]
+async fn host_send_refuses_a_blocked_host() {
+    let a = Rig::start(host_opts(), |root| saved(root, send_settings(root, "host.sh"))).await;
+    std::fs::write(a.root.join("ask"), "").unwrap();
+    let end = Instant::now() + LONG;
+    let r = loop {
+        let r = host_send(&a, json!({"text": "x"})).await;
+        if r["error"] == "blocked" || Instant::now() >= end {
+            break r;
+        }
+        assert_ne!(r["ok"], true, "sent to a question: {r}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(r["error"], "blocked", "{r}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(a.lines("got").is_empty(), "{:?}", a.lines("got"));
+    assert!(send_audit(&a).iter().any(|l| l["decision"] == "blocked"), "{:?}", send_audit(&a));
+}
+
+#[tokio::test]
+async fn host_send_with_the_component_off_is_no_host() {
+    let a = Rig::start(host_opts(), |_| {}).await;
+    let r = a.ipc(json!({"cmd": "host_send", "text": "x"})).await;
+    assert_eq!((&r["error"], &r["device"]), (&json!("no host"), &json!(a.id)), "{r}");
+    // Nor with words that are not there, or too many: those are said first.
+    let r = a.ipc(json!({"cmd": "host_send", "text": " "})).await;
+    assert_eq!(r["error"], "empty", "{r}");
+    let r = a.ipc(json!({"cmd": "host_send", "text": "x".repeat(3000)})).await;
+    assert_eq!(r["error"], "too long", "{r}");
+}
+
+/// Run in the Host's own terminal with a `RAPP_TERM` that names no terminal any more (taken up again elsewhere): the
+/// process tells where it runs, and that is the Host's terminal.
+#[tokio::test]
+async fn host_send_from_the_host_with_a_stale_rapp_term_is_self() {
+    let a = Rig::start(host_opts(), |root| saved(root, send_settings(root, "host.sh"))).await;
+    let r = host_send(&a, json!({"text": "在吗"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let (home, at) = (a.home(), a.root.display());
+    let token = std::fs::read_to_string(home.join("ipc.token")).unwrap();
+    let cmd = json!({"cmd": "host_send", "caller": "term:pty:00000000000000cc", "text": "x"});
+    let go = format!(
+        "{{ printf '%s\\n' '{}' '{cmd}'; sleep 3; }} | /usr/bin/nc -w 5 -U '{}' > '{at}/self.json'\n",
+        json!({"token": token.trim()}),
+        home.join("ipc.sock").display()
+    );
+    std::fs::write(a.root.join("go.sh"), go).unwrap();
+    a.until("the answer", |a| !a.lines("self.json").is_empty()).await;
+    let r: Value = serde_json::from_str(&a.lines("self.json")[0]).unwrap();
+    assert_eq!(r["error"], "self", "{r}");
+    assert_eq!(a.lines("got").len(), 1, "{:?}", a.lines("got"));
+}
+
+/// A Host at work that takes lines then (Claude Code): what somebody left in its input box stays as it is, and the line
+/// is not sent; with the box empty it goes.
+#[tokio::test]
+async fn host_send_leaves_a_half_typed_box_alone() {
+    let a = Rig::start(host_opts(), |root| {
+        let at = root.display();
+        // It reads key by key, has an input box like Claude Code's, and says it is Claude Code at work.
+        script(
+            &root.join("cc.sh"),
+            &format!(
+                "stty -echo -icanon\nline=\nprintf '\\033]7501;state=working:app=claude-code\\007'\n\
+                 while [ -t 0 ]; do\n\
+                 printf '\\033[H\\033[J────\\n❯ %s\\n────\\033[2;%dH' \"$line\" $((3 + ${{#line}}))\n\
+                 IFS= read -r -n 1 c || continue\n\
+                 case \"$c\" in\n\
+                 '') printf '%s\\n' \"$line\" >> '{at}/got'\nline= ;;\n\
+                 $'\\177') line=${{line%?}} ;;\n\
+                 *) line=$line$c ;;\nesac\ndone\n"
+            ),
+        );
+        saved(root, send_settings(root, "cc.sh"));
+    })
+    .await;
+    let r = host_send(&a, json!({"text": "一"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("the first line", |a| !a.lines("got").is_empty()).await;
+
+    let key = |text: &str, keys: &[&str]| json!({"cmd": "term_send", "term": "host", "text": text, "enter": false, "keys": keys});
+    let r = a.ipc(key("x", &[])).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let shows_x = |r: &Value| r["text"].as_str().is_some_and(|t| t.contains("❯ x"));
+    let end = Instant::now() + LONG;
+    while !shows_x(&a.ipc(json!({"cmd": "term_read", "term": "host"})).await) {
+        assert!(Instant::now() < end, "x never in the box");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let r = host_send(&a, json!({"text": "二"})).await;
+    assert_eq!(r["error"], "typed", "{r}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let page = a.ipc(json!({"cmd": "term_read", "term": "host"})).await;
+    assert!(shows_x(&page), "the box is as it was: {page}");
+    assert_eq!(a.lines("got").len(), 1, "{:?}", a.lines("got"));
+
+    let r = a.ipc(key("", &["Backspace"])).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let end = Instant::now() + LONG;
+    let r = loop {
+        let r = host_send(&a, json!({"text": "三"})).await;
+        if r["ok"] == true || Instant::now() >= end {
+            break r;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("the line", |a| a.lines("got").len() == 2).await;
+    assert_eq!(a.lines("got"), ["一（来自本机命令行，不用回话）", "三（来自本机命令行，不用回话）"]);
+}
+
+/// A line sent is the component's own input: it holds no wake up afterwards. Here the Host keeps its status at the
+/// line, so the wake at that status is refused (`typed`) and nobody is told of words in its box; once its status moves
+/// on, the wake goes.
+#[tokio::test]
+async fn a_wake_still_goes_after_a_host_send() {
+    let opts = HostOpts { waits: Waits { unsent: 2, ..host_opts().waits }, ..host_opts() };
+    let a = Rig::start(opts, |root| {
+        std::fs::write(root.join("still"), "").unwrap();
+        let dir = root.join("agent").join(ID);
+        std::fs::write(dir.join("rapp-host.json"), r#"{"every_minutes": 2}"#).unwrap();
+        std::fs::write(dir.join("ASK.md"), "- [ ] 一\n").unwrap();
+        saved(root, send_settings(root, "host.sh"));
+    })
+    .await;
+    let r = host_send(&a, json!({"text": "写 ok"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("the line", |a| !a.lines("got").is_empty()).await;
+
+    let dir = a.root.join("agent").join(ID);
+    std::fs::write(dir.join("ASK.md"), "- [x] 一 答复：好\n").unwrap();
+    wait_log(&a.home(), "host_wake", |v| v["ok"] == false && v["err"] == "typed").await;
+    // More than `unsent`, and a look or two more.
+    let end = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < end {
+        let c = a.item().await;
+        assert_ne!(c["reason"], "Host 的输入框里有没发出去的字，定时任务的话先停了", "{c}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(a.lines("got").len(), 1, "{:?}", a.lines("got"));
+
+    // Its status moves on: the wake goes.
+    std::fs::remove_file(a.root.join("still")).unwrap();
+    std::fs::write(a.root.join("ask"), "").unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    std::fs::remove_file(a.root.join("ask")).unwrap();
+    a.until("the wake", |a| a.lines("got").len() == 2).await;
+    let got = a.lines("got");
+    // With no center service here, what it could not tell the phone is said behind.
+    assert!(got[0] == "写 ok（来自本机命令行，不用回话）" && got[1].starts_with("巡检：ASK.md 第 1 条（一）有了答复：好"), "{got:?}");
+}
+
+/// From another device (`rapp host send --on`, spec §2): its Host gets the line with the name it has for the sender at the
+/// end, and the audit there says which device it came from. With the component off there, there is no Host.
+#[tokio::test]
+async fn host_send_reaches_the_other_devices_host() {
+    const B: &str = "234567891";
+    let key = rapp_wire::Key::new_local();
+    let more = json!({"key": key.to_string()});
+    let b = Rig::start_on(Windows::of(B, &more), host_opts(), |root| saved(root, send_settings(root, "host.sh"))).await;
+    let a = Windows::of(ID, &more);
+    let a_svc = a.service(None).await;
+    common::devices::knows(&a.home(), &b.svc, B, &key, &[a_addr(&b.svc).to_string()]).await;
+    let a_home = a.home();
+    let send = || ipc_once(&a_svc, &a_home, json!({"cmd": "host_send", "device": "mini", "text": "x"}));
+    let end = Instant::now() + LONG;
+    let r = loop {
+        let r = send().await;
+        if !matches!(r["error"].as_str(), Some("no host" | "starting")) || Instant::now() >= end {
+            break r;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!((&r["ok"], &r["name"], &r["device"], &r["device_name"]), (&json!(true), &json!("host"), &json!(B), &json!("mini")), "{r}");
+    let term = r["term"].as_str().unwrap().to_string();
+    b.until("the line", |b| !b.lines("got").is_empty()).await;
+    let there: Vec<Value> = send_audit(&b).into_iter().filter(|l| l["decision"] == "sent").collect();
+    assert_eq!(there.len(), 1, "{there:?}");
+    let from_a = "x（来自 test-a 的命令行，不用回话）";
+    assert_eq!((&there[0]["device"], &there[0]["target"]["id"], &there[0]["text"]), (&json!(ID), &json!(term), &json!(from_a)));
+    assert_eq!(b.lines("got"), [from_a]);
+    let a_root = a.root.clone();
+    let here: Vec<Value> = send_audit_at(&a_root).into_iter().filter(|l| l["decision"] == "sent").collect();
+    assert_eq!((here.len(), &here[0]["target"]["id"], &here[0]["text"]), (1, &json!(term), &json!("x")), "{here:?}");
+
+    let r = b.set(json!({"on": false})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let r = send().await;
+    assert_eq!((&r["error"], &r["device"]), (&json!("no host"), &json!(B)), "{r}");
+    assert_eq!(b.lines("got").len(), 1, "{:?}", b.lines("got"));
 }

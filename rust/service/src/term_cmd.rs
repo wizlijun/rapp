@@ -32,6 +32,9 @@ const OTHER_DEVICE: &str = "other device";
 const OLD_DEVICE: &str = "old device";
 /// The other device was not reached, and did nothing.
 const OFFLINE: &str = "offline";
+/// How long serve here has to say whether a terminal is there, its start included; that takes it about 8 s at most. Also
+/// what [`caller_of`] takes at most, for both its lookups together.
+const LOOK_WAIT: Duration = Duration::from_secs(10);
 /// This device has no key to reach others with.
 const NO_KEY: &str = "no key";
 /// This device has no id yet, so nobody can be said to have done this.
@@ -112,7 +115,7 @@ static VERBS: [Verb; 8] = [
         op: "say",
         fields: &["term", "text", "enter", "keys", "answer", "hold", "note", "allow_once", "deny"],
         acts: true,
-        told: &["term", "seq"],
+        told: &["term", "seq", "host_agent"],
     },
     Verb {
         ipc: "term_read",
@@ -234,11 +237,26 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = 
         },
         Err(e) => err(e),
     };
+    if let Some(verb) = verb {
+        to_the_host(state, verb, &mut v);
+    }
     if let (Some(op), Some(id)) = (traced, &id) {
         trace(state, id, op, caller.as_ref(), None, &v);
     }
     v["device"] = json!(id);
     v
+}
+
+/// `v`, the answer to a send that went to this device's Host's terminal, says so (`host_agent`): `rapp term send` then
+/// points to `rapp host send` (host-send spec §5).
+fn to_the_host(state: &State, verb: &Verb, v: &mut Value) {
+    if verb.word != "send" || v["ok"] != true {
+        return;
+    }
+    let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner());
+    if host.as_ref().and_then(|h| h.term.as_deref()).is_some_and(|term| v["term"] == term) {
+        v["host_agent"] = json!(true);
+    }
 }
 
 /// The Host's directory and the lessons it must name, when `caller` is this device's Host's terminal and its directory asks
@@ -324,6 +342,33 @@ pub(crate) fn target(state: &State, device: &Value) -> Result<Option<(String, St
         Device::Remote(id, name) => Ok(Some((id, name))),
         Device::Unknown => Err(UNKNOWN_DEVICE),
     }
+}
+
+/// The terminal of this device that process `pid` runs in, by its id and name (rapp-term's `whose`); none when it runs in
+/// none, or serve cannot say.
+pub(crate) async fn whose(state: &Arc<State>, pid: u32) -> Option<(String, String)> {
+    let v = crate::term::ask(state, &json!({"op": "whose", "pid": pid})).await.ok()?;
+    let term = term_id(&v["term"]).filter(|_| v["ok"] == true)?;
+    Some((term.into(), v["name"].as_str().unwrap_or_default().into()))
+}
+
+/// Who runs a command on this device, as `(id, name, number)`: the number is what `rapp term ls` shows first, the id. The
+/// live terminal `rapp_term` (the command's `RAPP_TERM`) names; when it names none, the one the process `peer_pid` runs in
+/// (host send spec §4.1: `RAPP_TERM` stays as it was when a program is taken up again in another terminal); none: no
+/// terminal, the command line.
+/// Both lookups together take `LOOK_WAIT` at most: what is not known by then is the command line.
+pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_pid: Option<u32>) -> Option<(String, String, String)> {
+    let until = tokio::time::Instant::now() + LOOK_WAIT;
+    if let Some(term) = rapp_term.filter(|t| is_id(t)) {
+        let told = tokio::time::timeout_at(until, crate::term::ask_for(state, &json!({"op": "told"}), LOOK_WAIT)).await;
+        if let Ok(Ok(v)) = told {
+            if let Some(row) = v["terms"].as_array().into_iter().flatten().find(|r| r["id"] == term) {
+                return Some((term.into(), row["name"].as_str().unwrap_or_default().into(), term.into()));
+            }
+        }
+    }
+    let (term, name) = tokio::time::timeout_at(until, whose(state, peer_pid?)).await.ok()??;
+    Some((term.clone(), name, term))
 }
 
 /// What serve is asked for `verb` with `args` (its [`Verb::args`]) on this device, `here`; `far` goes with a `caller` on another.
@@ -951,6 +996,19 @@ pub(crate) mod tests {
         assert_eq!((r["ok"].clone(), r["text"].as_str().map(str::len)), (json!(true), Some(LEN)));
     }
 
+    /// A text sent to the Host's terminal says so, for `rapp term send` to point to `rapp host send` (host-send spec §5).
+    #[tokio::test]
+    async fn a_send_to_the_host_says_so() {
+        let d = dev(|req| Some(json!({"ok": true, "term": req["term"], "seq": 3, "text": "x"}))).await;
+        let send = |term: &str| json!({"cmd": "term_send", "term": term, "text": "x"});
+        assert!(d.ask(send(CHILD)).await.get("host_agent").is_none(), "no Host");
+        *d.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: "/h".into(), name: "host".into(), term: Some(CHILD.into()) });
+        let r = d.ask(send(CHILD)).await;
+        assert_eq!((&r["ok"], &r["host_agent"]), (&json!(true), &json!(true)), "{r}");
+        assert!(d.ask(send(ME)).await.get("host_agent").is_none(), "another terminal");
+        assert!(d.ask(json!({"cmd": "term_read", "term": CHILD})).await.get("host_agent").is_none(), "only a send");
+    }
+
     // ---- the lessons the Host used (lesson-used spec) ----
 
     const LESSONS: &str = "# 经验\n## 3 小弟一直在用 Sonnet\n原因\n## 4 测试全过就收了\n";
@@ -1079,4 +1137,44 @@ pub(crate) mod tests {
         assert!(r["used_error"].as_str().is_some_and(|e| !e.is_empty()), "{r}");
     }
 
+    /// Serve's answers for [`caller_of`]: `ME` is a live terminal called boss, and process 42 runs in `CHILD`.
+    fn callers(req: &Value) -> Option<Value> {
+        Some(match req["op"].as_str() {
+            Some("told") => json!({"ok": true, "busy": false, "terms": [{"id": ME, "name": "boss"}]}),
+            Some("whose") if req["pid"] == 42 => json!({"ok": true, "term": CHILD, "name": "kid"}),
+            _ => json!({"error": "not found"}),
+        })
+    }
+
+    #[tokio::test]
+    async fn the_caller_is_its_rapp_term_else_the_terminal_its_process_runs_in() {
+        let d = dev(callers).await;
+        let s = &d.svc.state;
+        let row = |id: &str, name: &str| Some((id.to_string(), name.to_string(), id.to_string()));
+        assert_eq!(caller_of(s, Some(ME), Some(42)).await, row(ME, "boss"));
+        assert_eq!(caller_of(s, Some(ME), None).await, row(ME, "boss"));
+        // One that is no more (taken up again in another terminal), not an id, or none: by the process.
+        let stale = "term:pty:00000000000000cc";
+        assert_eq!(caller_of(s, Some(stale), Some(42)).await, row(CHILD, "kid"));
+        assert_eq!(caller_of(s, Some("boss"), Some(42)).await, row(CHILD, "kid"));
+        assert_eq!(caller_of(s, None, Some(42)).await, row(CHILD, "kid"));
+        assert_eq!(whose(s, 42).await, Some((CHILD.to_string(), "kid".to_string())));
+        // In no terminal: the command line.
+        assert_eq!(caller_of(s, Some(stale), None).await, None);
+        assert_eq!(caller_of(s, None, Some(7)).await, None);
+        assert_eq!(caller_of(s, None, None).await, None);
+    }
+
+    /// Serve that does not answer: both lookups give up together after `LOOK_WAIT`, so the far send still has its whole
+    /// time within the CLI's (far.rs `a_host_send_has_time_for_its_reply`).
+    #[tokio::test]
+    async fn the_caller_is_looked_up_within_look_wait() {
+        let d = dev(|_| None).await;
+        tokio::time::pause();
+        let began = tokio::time::Instant::now();
+        assert_eq!(caller_of(&d.svc.state, Some(ME), Some(42)).await, None);
+        let took = began.elapsed();
+        tokio::time::resume();
+        assert!(took <= LOOK_WAIT + Duration::from_millis(100), "{took:?}");
+    }
 }
