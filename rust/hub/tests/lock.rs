@@ -98,7 +98,14 @@ async fn status_setup_and_check() {
     assert_eq!(ev["req"], 1);
     assert_eq!(ev["state"], "none");
     assert_eq!(ev["owner"], Value::Null);
-    for k in ["fails", "wait_secs", "lock_after_secs", "quick", "public"] {
+    for k in [
+        "fails",
+        "wait_secs",
+        "lock_after_secs",
+        "idle_after_secs",
+        "quick",
+        "public",
+    ] {
         assert!(ev.get(k).is_some(), "{k} in {ev}");
     }
 
@@ -126,6 +133,7 @@ async fn status_setup_and_check() {
         (Some("lock"), Some("locked"), Some("mine"))
     );
     assert_eq!(ev["lock_after_secs"], 300);
+    assert_eq!(ev["idle_after_secs"], 600);
     assert_eq!(ev["public"], false);
 
     // Each check counts once.
@@ -260,9 +268,10 @@ async fn the_rest_of_the_commands_and_the_public_mark() {
         (
             lock["owner"].as_str(),
             lock["public"].as_bool(),
-            lock["lock_after_secs"].as_u64()
+            lock["lock_after_secs"].as_u64(),
+            lock["idle_after_secs"].as_u64()
         ),
-        (Some("public"), Some(true), Some(60))
+        (Some("public"), Some(true), Some(60), Some(180))
     );
     assert!(public(&d.cfg));
 

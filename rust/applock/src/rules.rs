@@ -18,6 +18,9 @@ const WAIT_FIRST: u64 = 30;
 const WAIT_MAX: u64 = 300;
 const LOCK_AFTER_MINE: u64 = 300;
 const LOCK_AFTER_PUBLIC: u64 = 60;
+/// No input reaching the open app this long locks it too (spec §5 没操作): 10 minutes mine, 3 public.
+const IDLE_AFTER_MINE: u64 = 600;
+const IDLE_AFTER_PUBLIC: u64 = 180;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -37,6 +40,8 @@ pub struct Status {
     pub wait_secs: u64,
     /// 离开多久锁；没有锁时为 0。
     pub lock_after_secs: u64,
+    /// 开着却没人操作多久锁；没有锁时为 0。
+    pub idle_after_secs: u64,
     pub quick: bool,
 }
 
@@ -98,6 +103,14 @@ fn lock_after(owner: Owner) -> u64 {
     match owner {
         Owner::Mine => LOCK_AFTER_MINE,
         Owner::Public => LOCK_AFTER_PUBLIC,
+        Owner::Skipped => 0,
+    }
+}
+
+fn idle_after(owner: Owner) -> u64 {
+    match owner {
+        Owner::Mine => IDLE_AFTER_MINE,
+        Owner::Public => IDLE_AFTER_PUBLIC,
         Owner::Skipped => 0,
     }
 }
@@ -185,6 +198,7 @@ impl Lock {
             fails: 0,
             wait_secs: 0,
             lock_after_secs: 0,
+            idle_after_secs: 0,
             quick: false,
         };
         match load(&self.local) {
@@ -198,6 +212,7 @@ impl Lock {
                 s.fails = r.fails;
                 s.quick = r.quick;
                 s.lock_after_secs = lock_after(r.owner);
+                s.idle_after_secs = idle_after(r.owner);
                 if r.owner == Owner::Skipped {
                     s.state = State::Skipped;
                 } else {
@@ -456,16 +471,22 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let l = lock(t.path());
         assert_eq!(l.status().state, State::None);
+        assert_eq!(l.status().idle_after_secs, 0);
         l.setup(Owner::Skipped, None).unwrap();
-        assert_eq!(l.status().state, State::Skipped);
+        let s = l.status();
+        assert_eq!(
+            (s.state, s.lock_after_secs, s.idle_after_secs),
+            (State::Skipped, 0, 0)
+        );
         l.setup(Owner::Mine, Some("1234")).unwrap();
         let s = l.status();
         assert_eq!(
-            (s.state, s.lock_after_secs, s.owner),
-            (State::Locked, 300, Some(Owner::Mine))
+            (s.state, s.lock_after_secs, s.idle_after_secs, s.owner),
+            (State::Locked, 300, 600, Some(Owner::Mine))
         );
         l.setup(Owner::Public, Some("1234")).unwrap();
-        assert_eq!(l.status().lock_after_secs, 60);
+        let s = l.status();
+        assert_eq!((s.lock_after_secs, s.idle_after_secs), (60, 180));
         assert!(l.setup(Owner::Mine, Some("12")).is_err());
         assert!(l.setup(Owner::Mine, None).is_err());
     }

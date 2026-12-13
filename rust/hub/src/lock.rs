@@ -70,7 +70,7 @@ fn state_name(s: State) -> &'static str {
 fn lock_event(s: &Status, hub: &Hub) -> Value {
     json!({
         "event": "lock", "warn": Value::Null, "state": state_name(s.state), "owner": owner_name(s.owner), "fails": s.fails,
-        "wait_secs": s.wait_secs, "lock_after_secs": s.lock_after_secs, "quick": s.quick, "public": hub.public(),
+        "wait_secs": s.wait_secs, "lock_after_secs": s.lock_after_secs, "idle_after_secs": s.idle_after_secs, "quick": s.quick, "public": hub.public(),
         "wipe_needed": hub.wipe_needed,
     })
 }

@@ -46,7 +46,13 @@ fn set_then_status_then_off() {
     let (code, _, err) = rapp(h, &["lock", "set"], "hunter22\nhunter22\n");
     assert_eq!(code, 0, "{err}");
     let (code, out, _) = rapp(h, &["lock"], "");
-    assert_eq!((code, out.trim()), (0, "这台有锁，是你自己的电脑。"));
+    assert_eq!(
+        (code, out.trim()),
+        (
+            0,
+            "这台有锁，是你自己的电脑。\n离开 5 分钟，或 10 分钟没操作，就锁上。"
+        )
+    );
     let (code, out, _) = rapp(h, &["lock", "--json"], "");
     assert_eq!(code, 0);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -55,9 +61,11 @@ fn set_then_status_then_off() {
             v["state"].as_str(),
             v["owner"].as_str(),
             v["fails"].as_u64(),
-            v["wait_secs"].as_u64()
+            v["wait_secs"].as_u64(),
+            v["lock_after_secs"].as_u64(),
+            v["idle_after_secs"].as_u64()
         ),
-        (Some("locked"), Some("mine"), Some(0), Some(0))
+        (Some("locked"), Some("mine"), Some(0), Some(0), Some(300), Some(600))
     );
     // A wrong password: 4, and it is counted.
     let (code, _, err) = rapp(h, &["lock", "off"], "nope-nope\n");
@@ -99,7 +107,10 @@ fn public_on_writes_the_marker_with_the_owner() {
     let (code, _, err) = rapp(h, &["lock", "public", "on"], "hunter22\n");
     assert_eq!(code, 0, "{err}");
     let (_, out, _) = rapp(h, &["lock"], "");
-    assert_eq!(out.trim(), "这台有锁，是公共电脑。");
+    assert_eq!(
+        out.trim(),
+        "这台有锁，是公共电脑。\n离开 1 分钟，或 3 分钟没操作，就锁上。"
+    );
     let marker = rapp_net::config::platform_config_dir_from(
         &|k| {
             (k == "HOME" || k == "USERPROFILE")
@@ -115,7 +126,7 @@ fn public_on_writes_the_marker_with_the_owner() {
     assert!(!marker.exists());
     assert_eq!(
         rapp(h, &["lock"], "").1.trim(),
-        "这台有锁，是你自己的电脑。"
+        "这台有锁，是你自己的电脑。\n离开 5 分钟，或 10 分钟没操作，就锁上。"
     );
 }
 
@@ -239,7 +250,10 @@ fn set_on_a_public_device_sets_it_up_as_public() {
     // What a wipe leaves: the public mark, no lock.
     rapp_applock::wipe::set_public(&marker_dir(h), true).unwrap();
     assert_eq!(rapp(h, &["lock", "set"], "hunter22\nhunter22\n").0, 0);
-    assert_eq!(rapp(h, &["lock"], "").1.trim(), "这台有锁，是公共电脑。");
+    assert_eq!(
+        rapp(h, &["lock"], "").1.trim(),
+        "这台有锁，是公共电脑。\n离开 1 分钟，或 3 分钟没操作，就锁上。"
+    );
     assert!(marker_dir(h).join("public").is_file());
 }
 
