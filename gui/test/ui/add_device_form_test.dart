@@ -5,10 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/ui/add_device_form.dart';
+import 'package:rapp/connect_qr.dart' show notRappCode;
 import 'package:rapp/ui/controls.dart';
+import 'package:rapp/ui/qr_scan_page.dart';
 
 import '../fakes.dart';
 import 'helpers.dart';
+import 'platform_helpers.dart';
 
 void main() {
   late FakeTransport t;
@@ -26,9 +29,17 @@ void main() {
     };
   });
 
-  Future<void> pump(WidgetTester tester, {bool relaySet = false, bool enabled = true}) => tester.pumpWidget(wrap(SizedBox(
+  Future<void> pump(WidgetTester tester,
+          {bool relaySet = false, bool enabled = true, QrScanner? scanner, VoidCallback? openSettings}) =>
+      tester.pumpWidget(wrap(SizedBox(
         width: 420,
-        child: AddDeviceForm(hub: client ??= HubClient(t), onAdded: added.add, relaySet: relaySet, enabled: enabled),
+        child: AddDeviceForm(
+            hub: client ??= HubClient(t),
+            onAdded: added.add,
+            relaySet: relaySet,
+            enabled: enabled,
+            scanner: scanner,
+            openSettings: openSettings),
       )));
 
   testWidgets('without a relay the form asks for ID@IP and a password', (tester) async {
@@ -137,6 +148,171 @@ void main() {
     }
 
     List<Object?> sent(String cmd) => [for (final m in t.sent) if (m['cmd'] == cmd) m['text']];
+
+    /// The hub commands from [from] on, as (cmd, text): what one add asked of the hub.
+    List<(Object?, Object?)> asked(int from) => [for (final m in t.sent.skip(from)) (m['cmd'], m['text'])];
+
+    /// 扫码 that reads [result]; counts its opens in [opened].
+    QrScanner scanning(ScanResult result, [List<int>? opened]) => (_) async {
+          opened?.add(1);
+          return result;
+        };
+
+    Future<void> scan(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('scan-connect')));
+      await tester.pumpAndSettle();
+    }
+
+    group('扫码 (SF-261213-18)', () {
+      testWidgets('a scanned connect string goes the very way a pasted one goes, and says 已加上 <name>', (tester) async {
+        hub();
+        await pump(tester, scanner: scanning(const ScanRead(text)));
+        await paste(tester, text);
+        final pasted = asked(0);
+        expect(find.text('已加上 书房'), findsOneWidget);
+        ScaffoldMessenger.of(tester.element(find.byType(AddDeviceForm))).clearSnackBars();
+        await tester.pumpAndSettle();
+        expect(find.text('已加上 书房'), findsNothing);
+
+        final from = t.sent.length;
+        await scan(tester);
+        // Same hub commands with the same string, in the same order: read it (for the name), then add it.
+        expect(asked(from), pasted);
+        expect(pasted, [('read_connect', text), ('add_connect', text)]);
+        expect(added, ['123456789', '123456789']);
+        expect(find.text('已加上 书房'), findsOneWidget);
+      });
+
+      testWidgets('while it connects the form waits as for a paste', (tester) async {
+        final gate = Completer<void>();
+        hub(gate: gate);
+        await pump(tester, scanner: scanning(const ScanRead(text)));
+        await tester.tap(find.byKey(const Key('scan-connect')));
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('正在连接 书房…'), findsOneWidget);
+        expect(tester.widget<RappButton>(find.byKey(const Key('scan-connect'))).onPressed, isNull);
+        expect(tester.widget<RappButton>(find.byKey(const Key('paste-connect'))).onPressed, isNull);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(added, ['123456789']);
+      });
+
+      testWidgets('any other code is only said: the hub is not asked and nothing is opened', (tester) async {
+        hub();
+        final calls = <String>[];
+        for (final channel in [SystemChannels.platform, const MethodChannel('rapp/ios'), const MethodChannel('rapp/android')]) {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+            // The framework's own housekeeping on flutter/platform is not this form's doing.
+            final own = channel != SystemChannels.platform || call.method == 'Clipboard.setData';
+            if (own) calls.add('${channel.name} ${call.method}');
+            return null;
+          });
+          addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+        }
+        for (final code in ['https://example.com/add?id=1', 'http://192.168.1.2:22028', '你好', 'WIFI:S:home;P:x;;', '']) {
+          await pump(tester, scanner: scanning(ScanRead(code)));
+          await scan(tester);
+          expect(find.text(notRappCode), findsOneWidget, reason: code);
+        }
+        expect(notRappCode, '这不是 rApp 的设备码');
+        expect(t.sent, isEmpty);
+        expect(calls, isEmpty);
+        expect(added, isEmpty);
+      });
+
+      for (final (raw, words) in [
+        ('connect string incomplete', '连接串不完整，请重新复制'),
+        ('connect string too new', '这个连接串要更新 rApp 才能用'),
+      ]) {
+        testWidgets('a scanned string that cannot be read: $words', (tester) async {
+          hub(readError: raw);
+          await pump(tester, scanner: scanning(const ScanRead(text)));
+          await scan(tester);
+          expect(find.text(words), findsOneWidget);
+          expect(sent('add_connect'), isEmpty);
+        });
+      }
+
+      for (final (raw, words) in [
+        ('10.0.0.2:22030: bad password', '密码已经改过，请向对方要新的连接串'),
+        ('connect saved before', '书房 以前加过，现在登录不上：先删除这台设备，再粘贴一次'),
+        ('connect unreachable', '连不上 书房：要和它在同一个局域网，并且它的 rApp 在运行'),
+      ]) {
+        testWidgets('a scanned string that does not get in: $words', (tester) async {
+          hub(error: raw);
+          await pump(tester, scanner: scanning(const ScanRead(text)));
+          await scan(tester);
+          expect(find.text(words), findsOneWidget);
+          expect(added, isEmpty);
+          expect(tester.widget<RappButton>(find.byKey(const Key('scan-connect'))).onPressed, isNotNull);
+        });
+      }
+
+      testWidgets('camera refused: says to open it in settings; 去设置, paste and typing still work', (tester) async {
+        hub();
+        var settings = 0;
+        await pump(tester, scanner: scanning(const ScanDenied()), openSettings: () => settings++);
+        await scan(tester);
+        expect(find.text(cameraDeniedText), findsOneWidget);
+        expect(cameraDeniedText, contains('去系统设置里打开'));
+        await tester.tap(find.byKey(const Key('scan-settings')));
+        expect(settings, 1);
+        expect(t.sent, isEmpty);
+
+        // Pasting still adds.
+        await paste(tester, text);
+        expect(added, ['123456789']);
+        expect(find.text(cameraDeniedText), findsNothing);
+
+        // So does typing an ID and a password.
+        t.onSend = (cmd) {
+          if (cmd['cmd'] == 'add_host') t.emit({'event': 'host_added', 'req': cmd['req'], 'id': cmd['id'], 'name': 'mac'});
+        };
+        await scan(tester);
+        expect(find.text(cameraDeniedText), findsOneWidget);
+        await tester.enterText(find.byKey(const Key('add-id')), '222@10.0.0.2');
+        await tester.enterText(find.byKey(const Key('add-password')), 'pw12');
+        await tester.tap(find.byKey(const Key('add-button')));
+        await tester.pumpAndSettle();
+        expect(t.sent.where((m) => m['cmd'] == 'add_host').single['id'], '222@10.0.0.2');
+        expect(added, ['123456789', '222@10.0.0.2']);
+      });
+
+      testWidgets('no camera: said, with paste and typing named', (tester) async {
+        await pump(tester, scanner: scanning(const ScanNoCamera()));
+        await scan(tester);
+        expect(find.text(noCameraText), findsOneWidget);
+        expect(find.byKey(const Key('scan-settings')), findsNothing);
+      });
+
+      testWidgets('closed without a code: nothing said, nothing sent', (tester) async {
+        final opened = <int>[];
+        await pump(tester, scanner: scanning(const ScanCancelled(), opened));
+        await scan(tester);
+        expect(opened, [1]);
+        expect(t.sent, isEmpty);
+        expect(find.textContaining('rApp'), findsNothing);
+      });
+
+      testWidgets('off while the form is off', (tester) async {
+        final opened = <int>[];
+        await pump(tester, enabled: false, scanner: scanning(const ScanRead(text), opened));
+        expect(tester.widget<RappButton>(find.byKey(const Key('scan-connect'))).onPressed, isNull);
+      });
+
+      for (final p in TargetPlatform.values) {
+        final phone = p == TargetPlatform.iOS || p == TargetPlatform.android;
+        testWidgets('${p.name}: 扫码 ${phone ? 'is beside 粘贴连接串' : 'is not offered (a computer)'}', (tester) async {
+          await onPlatform(p, () async {
+            await pump(tester);
+            expect(find.text('扫码'), phone ? findsOneWidget : findsNothing);
+            expect(find.text('粘贴连接串'), findsOneWidget);
+            await tester.pumpWidget(const SizedBox());
+          });
+        });
+      }
+    });
 
     testWidgets('is pasted, named while it connects, and added', (tester) async {
       final gate = Completer<void>();

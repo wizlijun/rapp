@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../connect_qr.dart' show showConnectQr;
 import '../mobile_channel.dart';
 import '../permissions.dart';
 import '../platform_caps.dart';
@@ -288,8 +289,12 @@ class _LocalSectionState extends State<LocalSection> {
   Widget _icon(String key, String tip, IconData icon, VoidCallback onPressed) => IconButton(
       key: Key(key), tooltip: tip, icon: Icon(icon, size: 20, color: RappTokens.of(context).text), onPressed: onPressed);
 
-  Widget _idRow(String label, String id, String key, {String? shown}) =>
-      _row(label, shown ?? id, trailing: _icon(key, '复制 ID', Icons.copy, () => _copy(id, ' ID')));
+  /// [qr]: the first ID row also has the code another device scans (SF-261213-18).
+  Widget _idRow(String label, String id, String key, {String? shown, bool qr = false}) => _row(label, shown ?? id,
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (qr) _icon('show-qr', '显示二维码', Icons.qr_code_2, _showQr),
+        _icon(key, '复制 ID', Icons.copy, () => _copy(id, ' ID')),
+      ]));
 
   /// macOS: the bare ID with this device's port after it when the port moved off 22028 (another account's rApp has
   /// it, multi-account design §3.5); the LAN IDs carry it already. The copy stays the bare ID.
@@ -302,12 +307,12 @@ class _LocalSectionState extends State<LocalSection> {
     if (!st.relaySet) {
       final ids = st.shownIds;
       if (ids.isEmpty) return [_row('ID', '（还没有）')];
-      return [for (final (i, id) in ids.indexed) _idRow(i == 0 ? 'ID' : '', id, 'copy-id-$i', shown: _withPort(st, id))];
+      return [for (final (i, id) in ids.indexed) _idRow(i == 0 ? 'ID' : '', id, 'copy-id-$i', shown: _withPort(st, id), qr: i == 0)];
     }
     final id = st.id;
     final lan = st.lanIds;
     return [
-      if (id == null) _row('ID', '（还没有）') else _idRow('ID', id, 'copy-id-0', shown: _withPort(st, id)),
+      if (id == null) _row('ID', '（还没有）') else _idRow('ID', id, 'copy-id-0', shown: _withPort(st, id), qr: true),
       if (lan.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
@@ -361,6 +366,18 @@ class _LocalSectionState extends State<LocalSection> {
     } catch (e) {
       _say('失败：$e');
     }
+  }
+
+  /// The connect string as a QR code, fetched on each press like 复制连接串 and held by the dialog alone.
+  Future<void> _showQr() async {
+    final String? text;
+    try {
+      text = await m.connectString();
+    } catch (e) {
+      return _say('失败：$e');
+    }
+    if (text == null) return _say(upgradeServiceText);
+    if (mounted) await showConnectQr(context, text);
   }
 
   /// 名称 and its 改名 pencil, grey with the reason under it while the center cannot take a name.
