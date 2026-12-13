@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show TextSelection;
 
 import 'composer_editor.dart';
+import 'inline_bar.dart';
 import 'session_port.dart';
 import 'voice_fix.dart';
 
@@ -329,10 +330,54 @@ class ComposerModel extends ChangeNotifier {
 
   bool _open = false;
   bool get open => _open;
-  set open(bool v) => _setOpen(v, byLetter: false);
+
+  /// Opened this way, the text area is the writing panel (a bar that was up stays as it is).
+  set open(bool v) {
+    if (v && !_open) _bar = null;
+    _setOpen(v, byLetter: false);
+  }
 
   /// Opens the panel for a typed letter (type-to-compose); [openedByLetter] until it closes or sends.
-  void openByLetter() => _setOpen(true, byLetter: true);
+  void openByLetter() {
+    if (!_open) _bar = null;
+    _setOpen(true, byLetter: true);
+  }
+
+  /// 就地写作条 (inline-ime spec): the text area shows as the one-line bar, at its anchor. Null: the writing panel.
+  /// Kept once the bar has closed, so the dock knows the text area that went was the bar (it goes at once).
+  InlineBar? get bar => _bar;
+  InlineBar? _bar;
+
+  /// The bar is up.
+  bool get barShown => _open && _bar != null;
+
+  /// The text area opens as the bar at [b]; already open (as the panel or a bar), it becomes this bar.
+  void openBar(InlineBar b) {
+    _bar = b;
+    if (_open) {
+      notifyListeners();
+    } else {
+      _setOpen(true, byLetter: false);
+    }
+  }
+
+  /// ⌃⏎ on the bar: the same editor, text, caret and undo, as the writing panel.
+  void expandBar() {
+    if (!barShown) return;
+    _bar = null;
+    notifyListeners();
+  }
+
+  /// The bar's label changes (the input method's name came).
+  void tagBar(String tag) {
+    final b = _bar;
+    if (b == null || b.tag == tag) return;
+    _bar = b.copyWith(tag: tag);
+    notifyListeners();
+  }
+
+  /// Bumped on each change the editor reports: a recording that wrote into the bar is told from one that did not.
+  int changes = 0;
 
   void _setOpen(bool v, {required bool byLetter}) {
     if (_open == v) return;
@@ -774,6 +819,7 @@ class ComposerModel extends ChangeNotifier {
 
   /// The editor's text changed: 1 s after the last change it is copied into [draft].
   void editorChanged() {
+    changes++;
     _closeCopy = null; // written in during the fold: the copy taken at the collapse is stale
     _idleTimer?.cancel();
     _idleTimer = Timer(const Duration(seconds: 1), () async {

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/app_profile.dart';
+import 'package:rapp/embed/inline_bar.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/stream_choice.dart';
 
@@ -146,5 +147,29 @@ void main() {
     expect(resolveProfile('com.x', mine: [p], builtin: [b]).stateRules, 'generic-chat');
     expect(resolveProfile('com.x', mine: [], builtin: [b]).stateRules, 'off');
     expect(resolveProfile('com.y', mine: [p], builtin: [b]).stateRules, isNull);
+  });
+
+  test('在画面上打中文 and 用远端输入法 (inline-ime §4.6, §4.7): only what is changed is stored', () {
+    final r = resolveProfile('a', mine: [], builtin: []);
+    expect(r.chinese, ChineseOnPicture.bar);
+    expect(r.remoteIme, isFalse);
+    expect(AppProfile(ids: ['a']).toJson().containsKey('chinese'), isFalse);
+    expect(AppProfile(ids: ['a']).toJson().containsKey('remoteIme'), isFalse);
+    final p = AppProfile(ids: ['a'], chinese: ChineseOnPicture.panel, remoteIme: true);
+    expect(p.toJson()['chinese'], 'panel');
+    expect(p.toJson()['remoteIme'], true);
+    final back = AppProfile.fromJson(p.toJson())!;
+    expect(back.chinese, ChineseOnPicture.panel);
+    expect(back.remoteIme, isTrue);
+    expect(p.copy().chinese, ChineseOnPicture.panel);
+    expect(p.copy().remoteIme, isTrue);
+    expect(AppProfile.fromJson({'ids': ['a'], 'chinese': 'weird', 'remoteIme': 'yes'})!.chinese, isNull);
+    expect(AppProfile.fromJson({'ids': ['a'], 'remoteIme': 'yes'})!.remoteIme, isNull);
+    // Mine over built-in, field by field.
+    final m = resolveProfile('a',
+        mine: [AppProfile(ids: ['a'], chinese: ChineseOnPicture.live)],
+        builtin: [AppProfile(ids: ['a'], chinese: ChineseOnPicture.panel, remoteIme: true)]);
+    expect(m.chinese, ChineseOnPicture.live);
+    expect(m.remoteIme, isTrue);
   });
 }

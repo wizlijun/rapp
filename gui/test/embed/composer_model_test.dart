@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:ui' show Offset;
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/composer_editor.dart';
 import 'package:rapp/embed/composer_model.dart';
+import 'package:rapp/embed/inline_bar.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/voice_fix.dart' show VoiceHeard;
 
@@ -105,6 +107,69 @@ void main() {
   });
 
   tearDown(() => m.dispose());
+
+  group('就地写作条 (inline-ime)', () {
+    const b = InlineBar(anchor: BarAtPoint(Offset(10, 20)));
+
+    test('openBar opens the text area as the bar; open = true opens the panel', () {
+      m.openBar(b);
+      expect(m.open, isTrue);
+      expect(m.barShown, isTrue);
+      expect(m.bar, same(b));
+      m.collapse();
+      expect(m.open, isFalse);
+      expect(m.barShown, isFalse);
+      expect(m.bar, same(b), reason: 'kept, so the dock folds the bar away at once');
+      m.open = true;
+      expect(m.bar, isNull);
+      expect(m.barShown, isFalse);
+    });
+
+    test('expandBar: the same open text area becomes the panel; the text stays', () {
+      m.openBar(b);
+      ed.insert('修复');
+      var told = 0;
+      m.addListener(() => told++);
+      m.expandBar();
+      expect(m.open, isTrue);
+      expect(m.bar, isNull);
+      expect(told, 1);
+      expect(ed.value, '修复');
+      m.expandBar(); // nothing more
+      expect(told, 1);
+    });
+
+    test('opening the panel over an open bar leaves the bar; openBar over the panel makes it the bar', () {
+      m.openBar(b);
+      m.open = true;
+      expect(m.barShown, isTrue);
+      m.expandBar();
+      m.openBar(b);
+      expect(m.barShown, isTrue);
+    });
+
+    test('tagBar relabels the bar that is up', () {
+      m.openBar(b);
+      m.tagBar('豆包');
+      expect(m.bar!.tag, '豆包');
+      expect(m.bar!.anchor, b.anchor);
+    });
+
+    test('the editor\'s changes are counted', () {
+      final before = m.changes;
+      m.editorChanged();
+      m.editorChanged();
+      expect(m.changes, before + 2);
+    });
+
+    test('an Esc on the bar keeps the text as the draft', () async {
+      m.openBar(b);
+      ed.insert('还没发');
+      m.collapse();
+      await pumpEventQueue();
+      expect(m.draft, '还没发');
+    });
+  });
 
   group('submitText', () {
     test('sends the text alone and leaves the draft as it was', () {
