@@ -450,6 +450,27 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rev: Option<u64>,
     },
+    /// The canvases of `project` in its repo on the device asked (canvas spec §9, D27):
+    /// `{"ok":true,"canvas_dir":"canvas/"|null,"canvases":["canvas/progress.canvas",…]}`, `canvas_dir` null and
+    /// `canvases` empty when the entry table names no canvas directory. A key-trusted device only. An older device
+    /// answers "unknown op".
+    CanvasList { project: String },
+    /// The files canvas `file` (relative to the repo root) is drawn from, in one package (D30):
+    /// `{"ok":true,"digest","bundle"}`, or `{"ok":true,"digest","unchanged":true}` when `digest` is the package's still.
+    /// A key-trusted device only. An older device answers "unknown op".
+    CanvasFiles {
+        project: String,
+        file: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
+    },
+    /// One file of `project`'s repo, by its path in the repo, as bytes (D31: nothing outside the repo):
+    /// `{"ok":true,"path","size","data":"<base64>"}`. A key-trusted device only. An older device answers "unknown op".
+    ProjectFile { project: String, path: String },
+    /// Move or resize container `node` of canvas `file`: only its four numbers change in the source (§10 `place`):
+    /// `{"ok":true,"digest"}`, the package's digest after the write. A key-trusted device only. An older device
+    /// answers "unknown op".
+    CanvasPlace { project: String, file: String, node: String, x: i64, y: i64, width: i64, height: i64 },
 }
 
 impl Op {
@@ -753,6 +774,31 @@ mod tests {
         assert_eq!(serde_json::to_value(&op).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_profile"})).unwrap(), Op::HostProfile { avatar: None });
+    }
+
+    #[test]
+    fn canvas_ops_round_trip() {
+        let both = |op: Op, j: Value| {
+            assert_eq!(serde_json::to_value(&op).unwrap(), j);
+            assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+        };
+        both(Op::CanvasList { project: "p".into() }, json!({"op":"canvas_list","project":"p"}));
+        both(
+            Op::CanvasFiles { project: "p".into(), file: "canvas/a.canvas".into(), digest: None },
+            json!({"op":"canvas_files","project":"p","file":"canvas/a.canvas"}),
+        );
+        both(
+            Op::CanvasFiles { project: "p".into(), file: "canvas/a.canvas".into(), digest: Some("ab".into()) },
+            json!({"op":"canvas_files","project":"p","file":"canvas/a.canvas","digest":"ab"}),
+        );
+        both(
+            Op::ProjectFile { project: "p".into(), path: "docs/a.md".into() },
+            json!({"op":"project_file","project":"p","path":"docs/a.md"}),
+        );
+        both(
+            Op::CanvasPlace { project: "p".into(), file: "canvas/a.canvas".into(), node: "c1".into(), x: 0, y: 0, width: 960, height: 300 },
+            json!({"op":"canvas_place","project":"p","file":"canvas/a.canvas","node":"c1","x":0,"y":0,"width":960,"height":300}),
+        );
     }
 
     #[test]
