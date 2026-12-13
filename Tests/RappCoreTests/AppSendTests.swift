@@ -43,6 +43,109 @@ final class AppSendTests: XCTestCase {
         }
     }
 
+    // MARK: - Words the Host left in the box
+
+    func testClaudeHostLeftoverIsClearedThenSent() throws {
+        let d = claude(input: "Pack the")
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d,
+                            left: LeftText(title: "Weekend plan", text: "Pack the"))
+        XCTAssertEqual(r, .sent(title: "Weekend plan"))
+        XCTAssertEqual(d.calls, [.setValue(""), .setValue("Pack the tent"), .press])
+        XCTAssertEqual(d.turns.last?.paragraphs, ["Pack the tent"])
+    }
+
+    func testAntigravityHostLeftoverIsBackspacedThenTyped() throws {
+        let d = anti()
+        d.input = "Run the"
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d,
+                            left: LeftText(title: "rapp-probe", text: "Run the"))
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
+        XCTAssertEqual(d.calls, [.focus, .backspace(7), .focus, .type("Run the probe"), .press])
+    }
+
+    func testMinimizedAntigravityLeftoverIsClearedAfterOneActivation() throws {
+        let d = anti()
+        d.input = "Run the"
+        d.isMinimized = true
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d,
+                            left: LeftText(title: "rapp-probe", text: "Run the"))
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
+        XCTAssertEqual(d.calls, [.restore, .activateAndReturn, .focus, .backspace(7), .focus, .type("Run the probe"), .press])
+    }
+
+    func testLeftoverRecordedInAnotherChatIsSomeonesWords() throws {
+        let d = claude(input: "Pack the")
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d,
+                            left: LeftText(title: "Other plan", text: "Pack the"))
+        XCTAssertEqual(r, .humanBusy("输入框里有没发出去的字"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(d.input, "Pack the")
+    }
+
+    func testLeftoverThatDiffersByOneCharacterIsSomeonesWords() throws {
+        let d = claude(input: "Pack the")
+        let r = performSendReporting("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d,
+                                     left: LeftText(title: "Weekend plan", text: "Pack th"))
+        XCTAssertEqual(r.outcome, .humanBusy("输入框里有没发出去的字"))
+        // The words happen to start the message, but this send wrote none of them: they are someone's.
+        XCTAssertEqual(r.end, .other)
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(d.input, "Pack the")
+    }
+
+    func testLeftoverThatWillNotClearStopsAtClearAndTypesNothing() throws {
+        let d = anti()
+        d.input = "Run the"
+        d.backspaceIgnored = true
+        let r = performSendReporting("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d,
+                                     left: LeftText(title: "rapp-probe", text: "Run the"))
+        guard case .failed(.clear, .partial, _) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.focus, .backspace(7)])
+        XCTAssertEqual(r.end, .mine("Run the"))
+        XCTAssertEqual(r.title, "rapp-probe")
+        XCTAssertEqual(performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d,
+                                   left: LeftText(title: "rapp-probe", text: "Run the")), r.outcome)
+    }
+
+    func testSentReportsAnEmptyBoxAndTheTitle() throws {
+        let d = claude()
+        let r = performSendReporting("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r, SendReport(outcome: .sent(title: "Weekend plan"), end: .empty, title: "Weekend plan"))
+    }
+
+    func testPersonBeforePressReportsOurWordsLeft() throws {
+        let d = claude()
+        d.afterCall = { [unowned d] call in
+            if call == .setValue("Pack the tent") { d.frontmost = [true]; d.idle = [2] }
+        }
+        let r = performSendReporting("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .humanBusy("有人正在用这个应用，没有按发送。要发的字还留在输入框里", leftOurText: true))
+        XCTAssertEqual(r.end, .mine("Pack the tent"))
+        XCTAssertEqual(r.title, "Weekend plan")
+    }
+
+    func testStoppedWhileTypingReportsTheTypedStart() throws {
+        let d = anti()
+        // Typing started 0.256 s ago (16 characters); a key or click 0.1 s ago came after.
+        d.afterCall = { [unowned d] call in if case .type = call { d.idle = [0.1] } }
+        let r = performSendReporting("Run the probe again!", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .humanBusy(_, leftOurText: true) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe ag")])
+        XCTAssertEqual(r.end, .mine("Run the probe ag"))
+        XCTAssertEqual(r.title, "rapp-probe")
+    }
+
+    func testSomeoneElsesWordsReportOther() throws {
+        let d = claude()
+        d.afterCall = { [unowned d] call in
+            if call == .setValue("Pack the tent") { d.input = "Wait— " + d.input }
+        }
+        let r = performSendReporting("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        guard case .failed(.write, .partial, _) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(r.end, .other)
+        XCTAssertEqual(r.title, "Weekend plan")
+    }
+
     // MARK: - Antigravity's box is read from its children
 
     func testAntigravityStaleValueWithAnEmptyBoxSendsNormally() throws {

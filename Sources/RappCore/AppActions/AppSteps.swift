@@ -33,6 +33,28 @@ public func isHostText(_ box: String, title: String, left: LeftText?) -> Bool {
     return !words.isEmpty && words == boxWords(left.text)
 }
 
+/// Clears the words in `box` (read just now; the caller has made sure they may be cleared and nobody is using the
+/// app): a `setValue` app gets an empty value; a `type` app gets the focus, then one Delete per Unicode scalar of
+/// `boxWords(box.value)`. Then reads the box every 0.7 s, at most 5 times, until it is blank. `end` follows the last
+/// read: empty; what is left when it is all or the start of those words; someone's otherwise; nil when that read
+/// was cut short or found no box.
+func clearHostText(_ box: AppSteps.Box, steps: AppSteps) -> (cleared: Bool, end: BoxEnd?) {
+    let had = boxWords(box.value)
+    switch steps.profile.write {
+    case .setValue: _ = steps.d.setValue("", at: box.path)
+    case .type: if steps.d.focus(box.path) { steps.d.backspace(had.unicodeScalars.count) }
+    }
+    var end: BoxEnd?
+    for _ in 0..<5 {
+        steps.d.pause(0.7)
+        guard let now = steps.readBox() else { end = nil; continue }
+        if isBlank(now.value) { return (true, .empty) }
+        let left = boxWords(now.value)
+        end = !left.isEmpty && Array(had.unicodeScalars).starts(with: left.unicodeScalars) ? .mine(now.value) : .other
+    }
+    return (false, end)
+}
+
 /// What the steps say to a person (Chinese, plain words).
 enum Words {
     static let personInApp = "有人正在用这个应用，先不动它"

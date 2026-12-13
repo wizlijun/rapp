@@ -223,7 +223,7 @@ private struct Job {
             case .text: reply = failure(.refused, why, at)
             case .window: reply = failure(.noWindow, why, at)
             case .chat: reply = failure(.chat, why, at)
-            case .input, .write, .send: reply = failure(.step, why, at)
+            case .input, .write, .send, .clear, .focus, .key: reply = failure(.step, why, at)
             }
         }
         // Put back the window this send restored, unless someone is there now.
