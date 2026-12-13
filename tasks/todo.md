@@ -4569,3 +4569,10 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.211-omarchy-x86_64.tar.gz`（41,554,251 bytes，`0f2c8986a0461c3958ade5c6315c3adf3c74e2364e14836bab92f2825fdd2f36`）
   - `rapp-omarchy-0.15.211-1-x86_64.pkg.tar.zst`（39,138,326 bytes，`0662568a0613d2ec95922f84e6e8406cca50aeecdb80d7d89263d19b78953c3b`）
   - `rapp-0.15.211-omarchy-x86_64-SHA256SUMS`（211 bytes，`63cf849335b08d830dc396d34e70ccd893fa61c04d7d678e050ff9bdf5635363`）
+
+## 收活时报用到的经验（feat/lesson-used，2026-12-13，规格 2026-12-13-rapp-host-lesson-used-design.md，未发版）实机检查
+
+- [ ] 发版后，Host 照常跑一天：巡检叫醒 Host 的次数、发给东家的汇报，没有因为这个功能多出来的（规格验收最后一行，Host 看）。这个功能本身不叫醒、不发汇报；要比的是装之前一天和装之后一天的 `log/patrol.md` 和 `rapp host status`。
+- [ ] 发版后看 Host 目录里的派活技能（`.claude/skills/rapp-host-dispatch/SKILL.md` 等）是不是新的第 6 步（有 `--used`）；不是就在 Host 目录跑一次 `rapp host install --harness <程序名>`。
+- [ ] 真的 Host 的经验文件改成 `## <序号> <题>` 以后才会问；默认模板（一条一行）不问。改不改由东家定。
+- 已在测试里验过（testkit `lesson_used`，真的 rapp-cli、服务、rapp-term、Host 组件，临时 Host 目录）：规格验收第 1–8 行；计数第 9–12 行在 `cli/tests/host_lessons.rs` 和 `patrol` 的单元测试里。
