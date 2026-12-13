@@ -18,6 +18,9 @@ final class FakeAppHost: AppHost {
     private(set) var minimizeLocks: [Bool] = []
     /// Refuses the lock on these calls of exclusive (1-based).
     var refuseLock: (Int) -> Bool = { _ in false }
+    /// The profiles whose running copy is rApp (SF-261213-08).
+    var rappIds: Set<String> = []
+    func isRapp(_ profile: AppProfile) -> Bool { rappIds.contains(profile.id) }
 
     /// The app is running with this version; `driver` nil: running but no driver.
     func add(_ id: String, version: String, _ driver: FakeDriver?) {

@@ -120,3 +120,87 @@ Opus 子 agent 只拿到两份 spec 和本计划做了审查，结论「第 3 �
 | 6 | 记录里的设备名、`ui` 是对方自报的 | 属实 | 记录里同时有连接时验过的钥匙指纹前 8 位（`fp`）和对方 id；`ui` 只收三个词；文档写明自报。测试核对 `fp` 是 B 真实指纹的前缀 |
 
 和审查意见不一致的地方：审查认为第 5 条应当先加系统验证再放开。我的看法：本次放开的只是「批准」走和「允许这一次」同一条已有的 hub 路，放大的范围和后者已有的范围相同；而第 1 条（原来就有）比第 5 条更直接。两边的理由都写清了，按任务单把「要不要加系统验证」交东家定；本次照计划放开批准。
+
+
+## 8. 2026-12-14 重做
+
+东家 2026-12-14 定了（small-fixes SF-261213-08）：电脑上的「批准」按 506ad76d 恢复，不加触控 ID；「放行」页照同一原则放开；另加一条「全局禁止 rApp 操作自己的客户端」，挡「Host 模拟点击批准」。审查第 1–4 条（原来就有的）另开一条，本次不做。
+
+### 8.1 目标一：恢复批准
+
+- 在分支上 `git revert -m 1 3b90e99e`（撤回那次撤回），代码回到 506ad76d：电脑上别的设备的任务走 app 自己的 rapp-hub，本机的照旧直接写 `local/host-cron/<id>`；本机接口和它转发的批准照旧拒绝；带 `rev`；记录带 `from`。
+- 测试照 506ad76d 的：testkit `host_cron_approve.rs` 4 条、service 的 cron 单元测试、Dart `host_cron_need_test.dart`。
+
+### 8.2 目标二：电脑上的「放行」页放开
+
+- `side_panel.dart` 全局设置 →「放行」：hub 认识别的设备时（`trustSources(state)` 不止本机一项），打开手机那个先选设备的页 `TrustDevicesPage`；选本机仍是直接读写本机文件，选别的设备走 app 自己的 hub（`HubTrustSource` → `trust`/`set_trust`）。只有本机时照旧直接开本机的页。
+- 那台设备的 `set_trust` 只给钥匙信任的设备（已有）；本机接口没有 `set_trust`。
+- 测试：widget 测试，电脑界面、hub 认识一台别的设备 → 点「放行」出设备列表 → 点那台 → 放开一类 → 假 hub 收到 `set_trust`，带那台的 id。
+
+### 8.3 目标三：rApp 不操作自己
+
+rApp 自己的身份（按 bundle id / 程序路径认，不按名字）：
+
+| 平台 | 认法 |
+| --- | --- |
+| macOS | bundle id `com.rapphub.rapp`（现在的）、`com.rapp.rapp`（旧的），以及以它们加「.」开头的（扩展、测试包）；或者 app 包里有 `Contents/MacOS/rapp-host`（改了名、换了 bundle id 的 rApp 副本也认得出）；或者就是 rapp-host 所在的那个 app 包 |
+| Windows | 界面程序 `rapp-gui.exe`；安装目录 `<安装目录>\app-<版本>\` 下与 `rapp-host.exe` 同目录的程序（`rapp-gui.exe`、`rapp.exe`、`rapp-svc.exe`、`rapp-service.exe`、`rapp-hub.exe`、`rapp-term.exe`）都算 rApp；`<安装目录>\bin\rapp.exe` 是命令行 |
+| iOS / iPadOS | `com.rapphub.rapp`（没有 rApp 自带的注入通道） |
+| Android | 包名照 `gui/android` 的 applicationId（没有 rApp 自带的注入通道） |
+
+1. **`rapp app send/clear/key/read` 和 `rapp-host app`**（只在 Mac 上有，Windows 回「只有 Mac 上的 app 能这样用」）：
+   - RappCore 加 `RappSelf`：`isRapp(bundleId:bundlePath:)`，规则见上表。
+   - `runApp` 读完 app_actions.json，里面有任何一条的 `bundleId` 是 rApp → 整个文件不认，回 `refused`（退出 2），detail「rApp 不操作自己：app_actions.json 里不能有 rApp」。
+   - `handleAppRequest`：找到的 profile 的 `bundleId` 是 rApp，或者 `AppHost.isRapp(profile)` 说它正在跑的那个程序是 rApp（Mac 上看 `NSRunningApplication.bundleURL`：包里有 `rapp-host`，或就是 rapp-host 所在的包）→ `refused`，detail「rApp 不操作自己」。名字随便叫什么都一样。
+   - 服务那边 `refused` 本来就在认得的错误里，原样回给 `rapp app`。
+   - 测试：Swift `AppRequestTests`：bundle id 是 rApp、名字叫「Notes」的 profile → 拒；假 host 说那个程序是 rApp → 拒；app_actions 里有 rApp → 拒；`RappSelf` 的规则各一条。
+2. **发布版 `rapp-host app` 不认 `--actions`**：
+   - RappCore 加 `appActionsFile(flag:debugBuild:executable:)`：`debugBuild` 为假时带了 `--actions` → `usage`（退出 2），detail「发布版不认 --actions，只用 app 里带的 app_actions.json」。
+   - `debugBuild` 在 rapp-host 里取 `#if DEBUG`：`swift build`（默认 debug 配置）定义 `DEBUG`；打包用的 `swift build -c release` 不定义。分辨：发布包里的 rapp-host 一定是 release；自己 `swift build` 出来的是 debug。
+   - 测试：Swift 单元测试直接传 `debugBuild: false` 模拟发布版；另外在这台 Mac 上 `swift build -c release` 出的 rapp-host 跑一次 `--actions`，贴输出。
+   - `rust/testkit/tests/app_real.rs`（手动跑的）说明改成：带 `RAPP_REAL_ACTIONS` 时 `RAPP_REAL_HOST` 要用 debug 版。
+3. **注入目标是 rApp 自己的窗口时不注入**：
+   - Mac（`Sources/rapp-host/InputInjector.swift`，桌面串流和单个 app 串流都走它）：鼠标按下、滚轮之前看点下去那里最上面的窗口归谁（已有的 `topOwner`），是 rApp → 丢掉这次按下（连同它的拖动和抬起）；键盘和文字之前看最前面的 app，是 rApp → 丢掉。丢掉时告诉 B `inputBlocked` `rapp`（每秒最多一次），B 上显示「那边是 rApp 自己的窗口，rApp 不操作自己」。`serve --app <rApp 的 bundle id>` 直接拒绝。
+   - 判断逻辑放 RappCore（`RappSelf` + `SelfInputGuard`），Swift 测试：点在 rApp 窗口上 → 丢；点在别的窗口 → 放；前台是 rApp 时按键 → 丢；按下被丢，它的抬起也丢。
+   - Windows（`rust/host-windows/src/win/input.rs` 的 `blocked_by`，host-core 对鼠标、滚轮在点下去的位置问，对键盘、文字在焦点窗口中间问）：那个位置最上面的窗口属于 rApp 的程序 → `Some("rapp")`，host-core 照已有的逻辑丢掉并告诉 B。判断程序路径的纯函数放 `rust/host-windows/src/appid.rs`，带单元测试。**这部分只在 Windows 分支 `fix/sf-261213-08-windows`。**
+   - Linux 被控端不在这次范围，写进报告。
+4. **界面上的「批准」「允许这一次」「放行」不认合成点击**：
+   - 守的按钮：Host 设置定时任务的「批准」；「需要你」里终端确认、放行卡片、`rapp app` 发话卡片的「允许这一次」/「允许」/卡片自己的词；终端卡片（`RappCardPanel`）的「允许这一次」；「放行」页里所有「放开」（开关打开、「放开这一类」、提议的「放开」）。「拒绝」「不要」「收回」不守（只会更严）。
+   - Dart `gui/lib/human_press.dart`：按钮按下后先问原生层「最近一次按键/按鼠标是不是真的」。规则（纯函数 `isHumanPress`，有单元测试）：最近 2 秒内有真的按下或抬起（鼠标任意键、键盘），并且之后没有合成的 → 算人点的；否则不算，按钮不动作，提示「这里要你亲手点，模拟的点击不算」。辅助功能的「按下」（AXPress / UIA Invoke）不产生任何输入事件，所以 2 秒内没有真的事件 → 不算。
+   - macOS（`gui/macos/Runner/InputOriginPlugin.swift`）：app 内 `NSEvent.addLocalMonitorForEvents` 看每个鼠标按下/抬起、键盘按下/抬起，取 `cgEvent` 的 `eventSourceUnixProcessID`：0 或 WindowServer 的 pid 算真的；别的进程 pid 算合成。实测（2026-12-14，这台 Mac）：`CGEventPost` 发出的事件，即使发之前把这个字段写成 0，系统也改成发事件那个进程的 pid，伪造不了。分类函数放 RappCore（`InputOrigin.isSynthetic`），Swift 测试。
+   - Windows（`gui/windows/runner`）：`WH_MOUSE_LL` / `WH_KEYBOARD_LL` 钩子看 `LLMHF_INJECTED` / `LLKHF_INJECTED`，记最近一次真的、合成的时间；同一个通道名。**只在 Windows 分支。** 触摸注入（`InjectTouchInput`/`InjectSyntheticPointerInput`）在 Windows 上会被系统同时转成带 `LLMHF_INJECTED` 的鼠标消息……没在真机上核过，写进报告。
+   - 原生层没有这个通道（iOS、iPadOS、Android、Linux，和 Windows 分支合进来之前的 Windows）→ 照旧放行。报告里写明这些平台分辨不出。
+5. **挡不全的**：Host 自己写脚本调系统辅助功能去按（AXPress 不产生输入事件，被第 4 条的「2 秒内要有真的按键」挡住；但如果正好在人刚点过别处 2 秒内按，就挡不住）；Host 用合成事件去点（第 4 条挡住）；借别的 agent 的 computer use 去点（它也是合成事件，第 4 条挡住；它要是走辅助功能，同上）；第 4 条的规则只在 Mac 和 Windows 上有。报告里写一段话。
+
+### 8.4 目标四
+
+small-fixes 新加一条「Host 能绕开批准的 4 个老漏洞」，状态「Host 定了做法，SF-261213-08 合进后再派」，审查第 1–4 条各一行和 Host 定的补法。本次不做。
+
+### 8.5 Windows 分支
+
+`fix/sf-261213-08-windows` 从合并后的 main 拉，只放：`rust/host-windows/` 的 `blocked_by` 和 `appid.rs` 的判断，`gui/windows/runner` 的钩子和通道。推到 origin 同名分支，不合进 main；`tasks/todo.md` 写给 Windows 机器的步骤。
+
+### 8.6 验收
+
+照任务单的验收栏，每一行的命令和输出原样进报告。
+
+### 8.7 审查以后（2026-12-14）
+
+Opus 子 agent 只拿到 small-fixes 这一条和本计划，审了目标三。原文在报告里。逐条处理：
+
+| # | 审查找到的 | 处理 |
+| --- | --- | --- |
+| 1 | 终端窗口里按 `y` 就是「允许这一次」，Host 能往终端 app 的窗口里打一个 y | **补了**：窗口里只认 n 拒绝，y 当普通打字（照旧让这张卡片在这个窗口作废）；窗口那一行改成「按 n 拒绝；要允许，到手机或电脑「需要你」里点」，放不下就只写「按 n 拒绝」 |
+| 2 | 「最近 2 秒有真的事件」和这一次按下没绑定，辅助功能按下能借人刚打的字混过去 | **补了**：被守的按钮外面包 `HumanPressTarget`，只有指针在这个按钮上抬起后 1 秒内的按下才去问原生层；原生层只看鼠标按键事件（Mac 的本地监视器本来就只看得到落进 rApp 的）；辅助功能按下、键盘回车空格都不算 |
+| 3 | 用辅助功能把焦点放到按钮上，等人按回车 | 同上，键盘触发不算 |
+| 4 | 事件 tap 改写人的真实点击的位置 | 挡不住，写进报告剩下的风险 |
+| 5 | 光标瞬移、把 rApp 窗口突然提到前面 | 挡不住（没做「按钮刚出现不认」），写进报告剩下的风险 |
+| 6 | Linux 被控端不查目标，Linux 客户端不查合成事件 | 没做：东家这次点名 Mac 和 Windows；写进报告，另开待办 |
+| 7 | 拿 rApp 自己的串流画面当跳板往别的设备打字 | 目标是别的设备上的 rApp 窗口时第 3 条挡住；目标是终端窗口的 y 时第 1 条挡住；观看端不认合成输入没做，写进报告 |
+| 8 | `rapp-host screen`（中转、多账户）不查 rApp 窗口 | **补了**：`ScreenPoster` 发事件前也查，落到 rApp 窗口的按下、滚轮、按键丢掉；直接跑 `rapp-host screen` 发出的事件带 rapp-host 的 pid，第 4 条照样不认 |
+| 9 | Windows `blocked_by` 在 helper 连着时提前返回；键盘只在表里 focused 窗口中心问 | **补了**：host-core 加 `InputOps::front_blocked`，键盘按下和文字另问「前台是不是 rApp」；Windows 的实现把 rApp 判断放在 helper 之前（Windows 分支） |
+| 10 | 删掉 rapp-host 再换 bundle id 的副本认不出；`rapp-client` 的签名标识 `com.rapp.client` | 补了一部分：bundle id 加 `com.rapp.client`；程序旁边有 rapp-host 也算（rapp-client 这类）。彻底删了 rapp-host 的副本认不出，靠第 4 条兜底，写进报告 |
+| 11 | `coverDismissable` 不排除 rApp | **补了**：rApp 的窗口永远不替 B 关 |
+| 12 | 手机、iPad 上合成点击分不出 | 写进报告 |
+| — | 误挡：Universal Control、屏幕共享、语音控制、辅助键盘发的点击都带别的进程的 pid | 写进报告：这些方式点这几个按钮不算，要用真的鼠标、触控板 |
+| — | Dock 菜单、菜单栏 | 规则：批准类的操作不放进系统菜单（现在没有） |

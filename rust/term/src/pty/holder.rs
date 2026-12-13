@@ -1625,7 +1625,7 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
     }
 }
 
-/// One read `bytes` from the window's keyboard at the Unix millisecond `now_ms`. A y or n to the card shown there is
+/// One read `bytes` from the window's keyboard at the Unix millisecond `now_ms`. An n to the card shown there is
 /// its answer and goes no further, not even as typing; the rest goes to the program. False once the queue is gone.
 fn from_keyboard(input: &mpsc::UnboundedSender<Vec<u8>>, shared: &Shared, bytes: &[u8], now_ms: u64) -> bool {
     if answer_card(shared, bytes, now_ms) {
@@ -2923,9 +2923,9 @@ mod tests {
         card_tick(&window, &sh);
         let at = sh.window_card.lock().unwrap().as_ref().unwrap().at;
         assert!(at >= before, "{at} < {before}");
-        assert!(from_keyboard(&sh.input, &sh, b"y", at + 500));
+        assert!(from_keyboard(&sh.input, &sh, b"n", at + 500));
         assert!(rx.try_recv().is_err());
-        assert_eq!(sh.status().answer().map(|a| (a.seq, a.allow)), Some((4, true)));
+        assert_eq!(sh.status().answer().map(|a| (a.seq, a.allow)), Some((4, false)));
     }
 
     /// After the window changed size the line goes to the new last row, and the row it was on comes back.
@@ -3031,21 +3031,25 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_y_typed_in_the_window_answers_the_card_and_reaches_nobody() {
+    fn an_n_typed_in_the_window_refuses_the_card_and_a_y_allows_nothing() {
         use super::super::window_card::WindowAnswer;
         let (sh, mut rx) = shared_with_input(30, 4);
+        // A y allows nothing (SF-261213-08): it is typing like any key, and puts the card off there.
+        show_card(&sh, Some(card(3)));
+        drawn(&sh, 500);
+        assert!(from_keyboard(&sh.input, &sh, b"y", 1100));
+        assert_eq!(rx.try_recv().unwrap(), b"y");
+        assert_eq!(sh.status().answer(), None);
+        assert!(sh.window_card.lock().unwrap().is_none());
         show_card(&sh, Some(card(4)));
         drawn(&sh, 1000);
         assert_eq!(sh.status().answer(), None);
-        assert!(from_keyboard(&sh.input, &sh, b"y", 1600));
-        assert!(rx.try_recv().is_err(), "the program got the y");
-        assert_eq!(sh.status().answer(), Some(WindowAnswer { seq: 4, allow: true }));
-        // Not typing: the card is not void for it.
-        assert_eq!((sh.input_ms.load(Ordering::Relaxed), sh.status().input), (0, 0));
-        assert!(sh.window_card.lock().unwrap().is_none());
+        assert!(from_keyboard(&sh.input, &sh, b"n", 1600));
+        assert!(rx.try_recv().is_err(), "the program got the n");
+        assert_eq!(sh.status().answer(), Some(WindowAnswer { seq: 4, allow: false }));
         // Kept while serve sends the same card again, which is not shown again.
         show_card(&sh, Some(card(4)));
-        assert_eq!(sh.status().answer(), Some(WindowAnswer { seq: 4, allow: true }));
+        assert_eq!(sh.status().answer(), Some(WindowAnswer { seq: 4, allow: false }));
         assert!(sh.window_card.lock().unwrap().is_none());
         // Gone with another card.
         show_card(&sh, Some(card(5)));
@@ -3088,9 +3092,9 @@ mod tests {
         assert_eq!(st.answer(), None);
         assert!(!serde_json::to_string(&st).unwrap().contains("answer"));
         while rx.try_recv().is_ok() {}
-        assert!(from_keyboard(&sh.input, &sh, b"y", now() * 1000));
+        assert!(from_keyboard(&sh.input, &sh, b"n", now() * 1000));
         assert!(rx.try_recv().is_err());
-        assert_eq!(local::status(&path, "tok").await.unwrap().answer(), Some(WindowAnswer { seq: 4, allow: true }));
+        assert_eq!(local::status(&path, "tok").await.unwrap().answer(), Some(WindowAnswer { seq: 4, allow: false }));
         local::card(&path, "tok", None).await.unwrap();
         assert_eq!(local::status(&path, "tok").await.unwrap().answer(), None);
     }
