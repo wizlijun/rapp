@@ -12,5 +12,8 @@
 	     without asking. -->
 	<key>com.apple.security.automation.apple-events</key>
 	<true/>
+	<!-- 「汇报位置」: under the hardened runtime macOS refuses location without asking unless the app has this. -->
+	<key>com.apple.security.personal-information.location</key>
+	<true/>
 </dict>
 </plist>
