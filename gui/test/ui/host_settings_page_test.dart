@@ -544,6 +544,82 @@ void main() {
     expect(find.text('盯着的文件'), findsOneWidget);
   });
 
+  group('soul matrix in landscape (SF-261213-09)', () {
+    Future<void> soul(WidgetTester tester, Size size, FakeViewPadding safe, TargetPlatform platform) async {
+      tester.view.padding = safe;
+      await show(tester, FakeLink(), size: size, platform: platform);
+      await tester.tap(tab(soulTab));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+
+    Rect rectOf(WidgetTester tester, Key k) => tester.getRect(find.byKey(k));
+    List<Key> sliderKeys(WidgetTester tester) => [for (final s in tester.widgetList<StepSlider>(find.byType(StepSlider))) s.key!];
+
+    /// One column on the left, every slider at one x and 48 high, the groups in their order top to bottom; the radar
+    /// right of all of them.
+    void expectOneColumn(WidgetTester tester, String what) {
+      final keys = sliderKeys(tester);
+      expect(keys, hasLength(12), reason: what);
+      expect(keys, [for (final g in soulGroups) for (final s in g.traits) Key('soul-${s.key}')], reason: what);
+      final rects = [for (final k in keys) rectOf(tester, k)];
+      for (final r in rects) {
+        expect(r.left, rects.first.left, reason: '$what: every slider at one x');
+        expect(r.height, 48, reason: '$what: rows not squeezed');
+      }
+      for (var i = 1; i < rects.length; i++) {
+        expect(rects[i].top, greaterThanOrEqualTo(rects[i - 1].bottom), reason: '$what: one under the other');
+      }
+      final radar = rectOf(tester, const Key('soul-radar'));
+      expect(radar.left, greaterThanOrEqualTo(rects.map((r) => r.right).reduce((a, b) => a > b ? a : b)), reason: '$what: radar on the right');
+    }
+
+    for (final (what, size, safe, platform) in const [
+      ('iPad landscape', Size(1194, 834), FakeViewPadding(top: 32, bottom: 20), TargetPlatform.iOS),
+      ('Mac 1280', Size(1280, 800), FakeViewPadding(), TargetPlatform.macOS),
+      ('Mac 1700', Size(1700, 1000), FakeViewPadding(), TargetPlatform.macOS),
+    ]) {
+      testWidgets('$what: the sliders one column on the left, the radar on the right', (tester) async {
+        await soul(tester, size, safe, platform);
+        expectOneColumn(tester, what);
+      });
+    }
+
+    for (final (what, size, safe, platform) in const [
+      ('iPad mini landscape', Size(1133, 744), FakeViewPadding(top: 32, bottom: 20), TargetPlatform.iOS),
+      ('Duo unfolded landscape', Size(951, 669), FakeViewPadding(bottom: 34), TargetPlatform.android),
+      ('Duo unfolded, side insets', Size(951, 669), FakeViewPadding(right: 84, bottom: 34), TargetPlatform.android),
+    ]) {
+      testWidgets('$what: the left scrolls to the last slider, rows 48, the radar stays put', (tester) async {
+        await soul(tester, size, safe, platform);
+        expectOneColumn(tester, what);
+        final scroll = find.descendant(of: find.byKey(const Key('soul-scroll')), matching: find.byType(Scrollable)).first;
+        final pos = tester.state<ScrollableState>(scroll).position;
+        expect(pos.maxScrollExtent, greaterThan(0), reason: 'too low for 12 rows of 48: it scrolls');
+        // Nothing else on the tab scrolls: the radar is not in a scroll view.
+        expect(find.ancestor(of: find.byKey(const Key('soul-radar')), matching: find.byType(Scrollable)), findsNothing);
+        final radar = rectOf(tester, const Key('soul-radar'));
+        final last = Key('soul-${soulGroups.last.traits.last.key}');
+        await tester.drag(find.byKey(const Key('soul-scroll')), const Offset(0, -2000));
+        await tester.pumpAndSettle();
+        expect(pos.pixels, pos.maxScrollExtent);
+        final view = tester.getRect(find.byKey(const Key('soul-scroll')));
+        final r = rectOf(tester, last);
+        expect(r.bottom, lessThanOrEqualTo(view.bottom), reason: 'the last slider shows whole');
+        expect(r.top, greaterThanOrEqualTo(view.top));
+        expect(r.height, 48);
+        expect(rectOf(tester, const Key('soul-radar')), radar, reason: 'the radar did not move');
+        expectOneColumn(tester, '$what, scrolled');
+        expect(tester.takeException(), isNull);
+        // And the last one can be set from there.
+        final track = find.descendant(of: find.byKey(last), matching: find.byKey(const Key('step-track')));
+        await tester.tapAt(tester.getRect(track).centerRight - const Offset(2, 0));
+        await tester.pump();
+        expect(tester.widget<FilledButton>(find.byKey(const Key('host-write'))).onPressed, isNotNull);
+      });
+    }
+  });
+
   group('pad landscape (SF-261212-14/15)', () {
     /// The page on a pad [size], with its safe area.
     Future<void> pad(WidgetTester tester, Size size, FakeViewPadding safe) async {
@@ -588,16 +664,13 @@ void main() {
         expect((tester.getRect(find.byKey(const Key('models-matrix'))).right - tester.getRect(find.byKey(const Key('models-add'))).right).abs(), lessThan(1));
         await tester.tap(tab(soulTab));
         await tester.pump();
-        expectFits(tester, soulTab);
+        expect(tester.takeException(), isNull, reason: soulTab);
+        // The sliders in one column on the left, the radar on the right (SF-261213-09; the rest in its own group).
         expect(find.byType(StepSlider), findsNWidgets(12));
-        for (final s in tester.widgetList<StepSlider>(find.byType(StepSlider))) {
-          expect(tester.getSize(find.byKey(s.key!)).height, greaterThanOrEqualTo(40));
-        }
-        // Beside the sliders, or the groups two by two with the radar under them: never one long column.
         final radar = tester.getRect(find.byKey(const Key('soul-radar')));
-        final first = tester.getRect(find.byKey(Key('soul-group-${soulGroups[0].name}')));
-        final second = tester.getRect(find.byKey(Key('soul-group-${soulGroups[1].name}')));
-        expect(radar.left >= first.right || second.left >= first.right, isTrue);
+        for (final g in soulGroups) {
+          expect(tester.getRect(find.byKey(Key('soul-group-${g.name}'))).right, lessThanOrEqualTo(radar.left));
+        }
       });
     }
 
@@ -1323,7 +1396,7 @@ void main() {
     expect(find.byKey(const Key('host-row-version')), findsOneWidget);
   });
 
-  testWidgets('soul matrix: 12 sliders in 4 groups, the radar, one screen in landscape and portrait', (tester) async {
+  testWidgets('soul matrix: 12 sliders in 4 groups, the radar; landscape scrolls the sliders only, portrait on one screen', (tester) async {
     await show(tester, FakeLink());
     expect(find.text('巡检频率'), findsOneWidget, reason: 'landscape lands on 巡检');
     await tester.tap(tab('灵魂矩阵'));
@@ -1339,7 +1412,11 @@ void main() {
     expect(find.text(soulNoteText), findsOneWidget);
     // A feature now, not an experiment (SF-261213-02): no 「实验」 label on the tab or by the radar.
     expect(find.text('实验'), findsNothing);
-    expectFits(tester, '灵魂矩阵 landscape');
+    // Rows of 48 (SF-261213-09): where the page is too low the sliders scroll, nothing else does.
+    expect(tester.takeException(), isNull, reason: '灵魂矩阵 landscape');
+    for (final s in tester.stateList<ScrollableState>(find.byType(Scrollable))) {
+      if (s.position.maxScrollExtent > 0) expect(find.ancestor(of: find.byWidget(s.widget), matching: find.byKey(const Key('soul-scroll'))), findsOneWidget, reason: '灵魂矩阵 landscape');
+    }
     await show(tester, FakeLink(), size: const Size(834, 1194));
     expect([for (final w in tester.widgetList<InkWell>(find.byWidgetPredicate((w) => w is InkWell && '${w.key}'.contains('host-tab-')))) '${w.key}'],
         ["[<'host-tab-档案'>]", "[<'host-tab-灵魂矩阵'>]", "[<'host-tab-模型'>]", "[<'host-tab-巡检'>]", "[<'host-tab-岗位'>]"]);
@@ -1394,7 +1471,11 @@ void main() {
       expect(s.onChanged, isNull, reason: s.label);
     }
     expect(find.text('未设'), findsNWidgets(12));
-    expectFits(tester, 'old 灵魂矩阵');
+    // Rows of 48 (SF-261213-09): where the page is too low the sliders scroll, nothing else does.
+    expect(tester.takeException(), isNull, reason: 'old 灵魂矩阵');
+    for (final s in tester.stateList<ScrollableState>(find.byType(Scrollable))) {
+      if (s.position.maxScrollExtent > 0) expect(find.ancestor(of: find.byWidget(s.widget), matching: find.byKey(const Key('soul-scroll'))), findsOneWidget, reason: 'old 灵魂矩阵');
+    }
     // An old rApp throws on host_get altogether: the same.
     await show(tester, FakeLink()..getError = ServiceException('old version'));
     await tester.tap(tab('灵魂矩阵'));
