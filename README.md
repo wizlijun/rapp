@@ -7,7 +7,7 @@ rApp brings remote Mac apps into one workspace, so you can read, reply, and dire
 
 Recommended: an Omarchy tablet.
 
-[Website & downloads](https://rapphub.com) · [Releases](https://github.com/wizlijun/rapp/releases) · [简体中文](README.zh-CN.md)
+[Website & downloads](https://rapphub.com) · [Releases](https://github.com/wizlijun/rapp/releases) · [Code signing policy](CODE_SIGNING.md) · [简体中文](README.zh-CN.md)
 
 ## Install
 
@@ -148,6 +148,13 @@ Linux 0.14.13 adds local hold-to-talk on app and terminal stages: hold Right Alt
 The 0.15.2 source also includes tray sessions grouped by remote computer and favorites, screen selection in the window menu, and input history that preserves unfinished drafts and works with recording disabled. On Linux, Ctrl+V, Shift+Insert and the input panel's context-menu Paste all use the application clipboard pipeline for text and attachment blocks. Detached windows leave history and send keys to the input method while it is composing. See [macOS 0.15.1 parity and Linux validation](docs/superpowers/plans/2026-11-20-linux-0151-parity.md).
 
 Linux 0.15.4 includes the macOS 0.15.3 single-row input history, with actions in the ⋮ / right-click menu, full-text hover previews and compact scope buttons. The time column also shrinks in narrow panels so multiline drafts retain their line count, unsent badge and menu without overflowing. See [0.15.3 parity and Linux 0.15.4 release validation](docs/superpowers/plans/2026-11-20-linux-0154-parity.md).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Authors, reviewers, and approvers**: [@wizlijun](https://github.com/wizlijun)
+- **Privacy policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See the full [Privacy Policy](https://rapphub.com/privacy.html) and [Code signing policy](CODE_SIGNING.md).
 
 ## License
 
