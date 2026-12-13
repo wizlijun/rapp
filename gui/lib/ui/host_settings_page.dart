@@ -1970,7 +1970,7 @@ class _StatusBar extends StatelessWidget {
       return SizedBox(
         height: _statusBarNarrowHeight,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+          padding: const EdgeInsets.fromLTRB(24, 6, 24, 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             Text(rounds, key: const Key('host-rounds'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
             Row(children: [
@@ -2114,27 +2114,58 @@ class _ModelMatrix extends StatelessWidget {
     Widget cell(Tier tier, Widget child, {Key? key}) => Expanded(
           child: Container(key: key, color: tier == Tier.strong ? ground : null, child: child),
         );
+    // 默认 beside 强's box where the column has room for it whole, else under it (a phone's narrow columns); then every
+    // box sits at the top, so the head's boxes stay on one line.
+    final scaler = MediaQuery.textScalerOf(context);
+    double measure(String s, TextStyle style, {bool high = false}) {
+      final p = TextPainter(text: TextSpan(text: s, style: style), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)..layout();
+      final v = high ? p.height : p.width;
+      p.dispose();
+      return v;
+    }
+
+    final boxWords = (Theme.of(context).textTheme.bodySmall ?? DefaultTextStyle.of(context).style)
+        .copyWith(fontSize: modelMarkFontSize, fontWeight: FontWeight.w500, height: 1, letterSpacing: 0);
+    final strongBox = measure(tierWord(Tier.strong), boxWords) + 2 * modelMarkPad;
     final head = SizedBox(
       height: _headHeight,
-      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SizedBox(width: vendorWidth),
-        for (final tier in Tier.values)
-          cell(
-            tier,
-            key: Key('models-head-${tier.name}'),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              // 默认 beside the box where it fits whole, else under it (a phone's narrow column).
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(spacing: 8, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  ModelTierBox(tier),
-                  if (tier == Tier.strong) Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
-                ]),
+      child: LayoutBuilder(builder: (context, c) {
+        final column = (c.maxWidth - vendorWidth) / Tier.values.length - 20;
+        final under = column < strongBox + 8 + measure('默认', small);
+        final top = math.max(0.0, (_headHeight - modelMarkHeight(context) - 2 - measure('默认', small, high: true)) / 2);
+        return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SizedBox(width: vendorWidth),
+          for (final tier in Tier.values)
+            cell(
+              tier,
+              key: Key('models-head-${tier.name}'),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: under
+                    ? Align(
+                        alignment: Alignment.topLeft,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: top),
+                          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            ModelTierBox(tier),
+                            if (tier == Tier.strong) ...[
+                              const SizedBox(height: 2),
+                              Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
+                            ],
+                          ]),
+                        ),
+                      )
+                    : Row(children: [
+                        ModelTierBox(tier),
+                        if (tier == Tier.strong) ...[
+                          const SizedBox(width: 8),
+                          Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
+                        ],
+                      ]),
               ),
             ),
-          ),
-      ]),
+        ]);
+      }),
     );
     Widget vendor(HostModelLine l) {
       final known = l.known;
@@ -2456,12 +2487,15 @@ class _Band extends StatelessWidget {
         Wrap(spacing: 8, runSpacing: 4, children: [onDutyChip, callChip]),
     ]);
     final fill = p?.today.fill;
+    final narrow = !wide && MediaQuery.sizeOf(context).width < _narrowAt;
+    // The numbers' size: a short band's, a phone's (four in its width), else the full one.
+    final size = short ? 28.0 : (narrow ? 32.0 : 40.0);
     final vitals = [
-      _Vital('入职', 'DAY', p?.day == null ? '—' : '${p!.day}', '天', short: short),
-      _Vital('今天工时', 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h', short: short),
+      _Vital('入职', 'DAY', p?.day == null ? '—' : '${p!.day}', '天', size: size),
+      _Vital('今天工时', 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h', size: size),
       // A ratio, as the 档案 page shows it.
-      _Vital('用满率', 'LOAD', fill == null ? '—' : fill.toStringAsFixed(1), '倍', short: short),
-      _Vital('待定', 'ASK', asks == null ? '—' : '$asks', '件', short: short),
+      _Vital('用满率', 'LOAD', fill == null ? '—' : fill.toStringAsFixed(1), '倍', size: size),
+      _Vital('待定', 'ASK', asks == null ? '—' : '$asks', '件', size: size),
     ];
     final days = _Days(p?.recent ?? const []);
     if (wide) {
@@ -2475,8 +2509,10 @@ class _Band extends StatelessWidget {
             tap(const Key('host-ring-tap'), onIdentity, ring),
             SizedBox(width: tight ? 12 : 16),
             Expanded(child: who),
-            tap(const Key('host-vitals'), onWork, Row(children: [
-              for (final x in vitals) SizedBox(width: tight ? vital : 112, child: Padding(padding: const EdgeInsets.only(right: _vitalGap), child: x)),
+            tap(const Key('host-vitals'), onWork, Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // The gap on top of each number's own width: a label has the room it had, and never touches the next.
+              for (final x in vitals)
+                SizedBox(width: (tight ? vital : 112) + _vitalGap, child: Padding(padding: const EdgeInsets.only(right: _vitalGap), child: x)),
             ])),
             SizedBox(width: tight ? 12 : 16),
             SizedBox(width: tight ? 176 : 200, child: days),
@@ -2484,7 +2520,6 @@ class _Band extends StatelessWidget {
         ),
       );
     }
-    final narrow = MediaQuery.sizeOf(context).width < _narrowAt;
     return Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 16 : 24, 8, narrow ? 16 : 24, 12),
       child: Column(children: [
@@ -2498,9 +2533,10 @@ class _Band extends StatelessWidget {
           ]),
         ),
         const SizedBox(height: 8),
-        Row(children: [
+        // Labels on one line whatever a number does; a phone's four take a smaller gap and size, so they keep their size.
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           for (final (i, x) in vitals.indexed)
-            Expanded(child: Padding(padding: EdgeInsets.only(right: i == vitals.length - 1 ? 0 : _vitalGap), child: x)),
+            Expanded(child: Padding(padding: EdgeInsets.only(right: i == vitals.length - 1 ? 0 : (narrow ? 8 : _vitalGap)), child: x)),
         ]),
         if (narrow) ...[const SizedBox(height: 8), days],
       ]),
@@ -2512,9 +2548,11 @@ class _Band extends StatelessWidget {
 const _vitalGap = 12.0;
 
 class _Vital extends StatelessWidget {
-  const _Vital(this.name, this.en, this.number, this.unit, {this.short = false});
+  const _Vital(this.name, this.en, this.number, this.unit, {required this.size});
   final String name, en, number, unit;
-  final bool short;
+
+  /// The number's font size.
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -2550,7 +2588,7 @@ class _Vital extends StatelessWidget {
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerLeft,
         child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-          Text(number, style: _mono(context, short ? 28 : 40, warn ? t.warn : (number == '—' ? t.muted : t.text))),
+          Text(number, style: _mono(context, size, warn ? t.warn : (number == '—' ? t.muted : t.text))),
           const SizedBox(width: 4),
           Text(unit, style: base.copyWith(color: t.muted)),
         ]),

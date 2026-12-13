@@ -71,10 +71,25 @@ void main() {
           expect(find.byKey(Key(k)), findsOneWidget, reason: '$what $name: $k');
         }
       }
-      // The numbers' English tags: whole where there is room, else not there (never half).
-      for (final x in ['DAY', 'WORK', 'LOAD', 'ASK']) {
-        expect(find.descendant(of: find.byKey(Key('host-vital-$x')), matching: find.byType(RichText)), findsWidgets);
+      // The numbers' labels on one line, and the four numbers at one size (none squeezed smaller than the rest).
+      final labels = [for (final x in ['DAY', 'WORK', 'LOAD', 'ASK']) tester.getRect(find.byKey(Key('host-vital-$x')))];
+      for (final r in labels) {
+        expect(r.top, labels.first.top, reason: '$what: the labels on one line');
+      }
+      final numbers = [for (final n in ['7', '6.9', '0.6', '—']) tester.getRect(find.text(n).last).height];
+      for (final h in numbers) {
+        expect(h, closeTo(numbers.first, .5), reason: '$what: the numbers at one size');
       }
     });
   }
+
+  testWidgets('iPad landscape 1194x834: the four English tags all show, there is room for them', skip: !fonts, (tester) async {
+    tester.view.padding = const FakeViewPadding(top: 32, bottom: 20);
+    await show(tester, FakeLink(), size: const Size(1194, 834));
+    expect(tester.takeException(), isNull);
+    for (final x in ['DAY', 'WORK', 'LOAD', 'ASK']) {
+      expect(find.descendant(of: find.byKey(Key('host-vital-$x')), matching: find.text(x)), findsOneWidget, reason: x);
+    }
+    expect(cut(tester), isEmpty);
+  });
 }
