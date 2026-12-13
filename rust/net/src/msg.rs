@@ -390,10 +390,6 @@ pub enum Op {
         rev: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         jobs: Option<Value>,
-        /// Where an `approve` was pressed, as the app says: `desktop`, `phone` or `tablet`. Only recorded, for the owner
-        /// to read; it decides nothing.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        ui: Option<String>,
     },
     /// Have the Host component act now (Host apply-now spec 2026-12-11): `act` is `apply` (after a write: look now, a
     /// round now when `parts` has `patrol`, a line to the Host for the parts it reads itself), `onboard` (立即上岗: open its
@@ -760,11 +756,9 @@ mod tests {
     #[test]
     fn host_get_roundtrip() {
         assert_eq!(serde_json::to_value(Op::HostGet).unwrap(), json!({"op":"host_get"}));
-        let cron = Op::HostCron { act: "put".into(), job: None, rev: Some(String::new()), jobs: Some(json!([])), ui: None };
+        let cron = Op::HostCron { act: "put".into(), job: None, rev: Some(String::new()), jobs: Some(json!([])) };
         assert_eq!(serde_json::to_value(&cron).unwrap(), json!({"op":"host_cron","act":"put","rev":"","jobs":[]}));
-        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_cron","act":"list"})).unwrap(), Op::HostCron { act: "list".into(), job: None, rev: None, jobs: None, ui: None });
-        let approve = json!({"op":"host_cron","act":"approve","job":"b","rev":"s","ui":"desktop"});
-        assert_eq!(serde_json::to_value(serde_json::from_value::<Op>(approve.clone()).unwrap()).unwrap(), approve);
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_cron","act":"list"})).unwrap(), Op::HostCron { act: "list".into(), job: None, rev: None, jobs: None });
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_get"})).unwrap(), Op::HostGet);
     }
 

@@ -141,8 +141,7 @@ pub(crate) fn settle(dir: &Path, approved: Option<&Path>, f: &mut CronFile, now_
         };
         if j.approval != Some(want) {
             if want == Approval::Ok {
-                // Only this machine's app writes a record that no request made: it was approved there.
-                cron::record_edit_from(dir, Who::Owner, "approve", &j.id, &j.when(), now_ms, Some(&json!({"via": "app"})))?;
+                cron::record_edit(dir, Who::Owner, "approve", &j.id, &j.when(), now_ms)?;
             }
             j.approval = Some(want);
         }
@@ -673,48 +672,20 @@ pub fn refused(op: &Op, local: bool) -> bool {
     local && matches!(op, Op::HostCron { act, .. } if act == "approve")
 }
 
-/// The screens an approval may say it was pressed on (`Op::HostCron`'s `ui`): a computer's app, a phone's, a tablet's.
-pub const UIS: [&str; 3] = ["desktop", "phone", "tablet"];
-
-/// Where a request from another device came from, as its approval records it: `by` (the log fields of the connection:
-/// `by` the first digits of its key's fingerprint, checked when it connected; `name` and `id` as it says) and the screen
-/// it says (`ui`, one of [`UIS`] or left out).
-pub fn approver(by: &Value, ui: Option<&str>) -> Value {
-    let mut v = json!({"via": "device"});
-    for (k, from) in [("fp", "by"), ("device", "name"), ("id", "id")] {
-        if let Some(s) = by[from].as_str().filter(|s| !s.is_empty()) {
-            v[k] = json!(s);
-        }
-    }
-    if let Some(u) = ui.filter(|u| UIS.contains(u)) {
-        v["ui"] = json!(u);
-    }
-    v
-}
-
-/// The owner's request (§7, §10). `local`: it came through the local IPC, which may not approve. `by`: who asked, as the
-/// log fields have it (another device's, for its approval's record).
-pub async fn answer(state: &State, dir: Option<PathBuf>, op: Op, local: bool, by: &Value) -> Value {
+/// The owner's request (§7, §10). `local`: it came through the local IPC, which may not approve.
+pub async fn answer(state: &State, dir: Option<PathBuf>, op: Op, local: bool) -> Value {
     if refused(&op, local) {
         return err(APPROVE_IN_APP);
     }
-    let Op::HostCron { act, job: id, rev, jobs, ui } = op else { return err("unknown op") };
+    let Op::HostCron { act, job: id, rev, jobs } = op else { return err("unknown op") };
     let Some(dir) = dir else { return err(super::settings::NO_DIR) };
     let approved = approved_path(state);
-    let from = (!local).then(|| approver(by, ui.as_deref()));
-    let r = off_thread_for(READ_WAIT, move || act_at_from(&dir, approved.as_deref(), &act, id.as_deref(), rev.as_deref(), jobs, now_ms(), from.as_ref())).await;
+    let r = off_thread_for(READ_WAIT, move || act_at(&dir, approved.as_deref(), &act, id.as_deref(), rev.as_deref(), jobs, now_ms())).await;
     r.unwrap_or_else(|| Err(SLOW.into())).unwrap_or_else(|e| err(&e))
 }
 
 /// `host_cron` in `dir`, at `now_ms`. Only `approve` approves, and only what the person saw (`rev`, its sig).
-#[cfg(test)]
 pub fn act_at(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, rev: Option<&str>, jobs: Option<Value>, now_ms: i64) -> Result<Value, String> {
-    act_at_from(dir, approved, act, id, rev, jobs, now_ms, None)
-}
-
-/// [`act_at`], an approval recorded as `from` there ([`approver`]).
-#[allow(clippy::too_many_arguments)]
-pub fn act_at_from(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, rev: Option<&str>, jobs: Option<Value>, now_ms: i64, from: Option<&Value>) -> Result<Value, String> {
     // A job's id, checked before anything is done with it.
     let need_id = || match id {
         None | Some("") => Err("要写任务的 id".to_string()),
@@ -763,7 +734,7 @@ pub fn act_at_from(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&s
                 }
                 Approved::add(path, j)?;
                 let j = f.approve(id)?.clone();
-                cron::record_edit_from(dir, Who::Owner, "approve", id, &j.when(), now_ms, from)?;
+                cron::record_edit(dir, Who::Owner, "approve", id, &j.when(), now_ms)?;
                 Ok(())
             })?;
             if !matches!(done, Changed::Done { .. }) {

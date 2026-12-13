@@ -968,16 +968,7 @@ pub fn runs(dir: &Path, id: Option<&str>, limit: usize) -> Vec<RunLine> {
 
 /// Who did what to which job, in `log/cron-edits.jsonl` (§6).
 pub fn record_edit(dir: &Path, who: Who, act: &str, job: &str, when: &str, now_ms: i64) -> Result<(), String> {
-    record_edit_from(dir, who, act, job, when, now_ms, None)
-}
-
-/// [`record_edit`], with `from`: where it was done (an approval: this machine's app, or the device it came from and the
-/// screen it was pressed on).
-pub fn record_edit_from(dir: &Path, who: Who, act: &str, job: &str, when: &str, now_ms: i64, from: Option<&Value>) -> Result<(), String> {
-    let mut line = json!({"atMs": now_ms, "by": who, "act": act, "jobId": job, "when": when});
-    if let Some(f) = from {
-        line["from"] = f.clone();
-    }
+    let line = json!({"atMs": now_ms, "by": who, "act": act, "jobId": job, "when": when});
     append_line(&dir.join(EDITS), &line.to_string())
 }
 

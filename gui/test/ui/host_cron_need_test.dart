@@ -102,39 +102,10 @@ void main() {
     expect(rows(), isEmpty);
   });
 
-  test("a computer approves another device's job through its own hub, as a phone does, and says it is a computer", () async {
+  test('a computer approves its own jobs only', () async {
     caps = PlatformCaps.forOs('macos');
-    host([backup]);
-    final f = st.approveHostCron('111', 'backup', 's1');
-    await pump();
-    final sent = t.sent.lastWhere((m) => m['cmd'] == 'host_cron');
-    expect((sent['id'], sent['act'], sent['job'], sent['rev'], sent['ui']), ('111', 'approve', 'backup', 's1', 'desktop'));
-    t.emit({'event': 'host_cron', 'req': sent['req'], 'ok': true});
-    expect(await f, isNull);
-    expect(rows(), isEmpty);
-    // Nothing was written into this machine's own records for it.
-    expect(Directory('${tmp.path}/local/host-cron').existsSync(), isFalse);
-  });
-
-  test('a refusal there is said, and the row stays', () async {
-    caps = PlatformCaps.forOs('macos');
-    host([backup]);
-    final f = st.approveHostCron('111', 'backup', 's1');
-    await pump();
-    final sent = t.sent.lastWhere((m) => m['cmd'] == 'host_cron');
-    t.emit({'event': 'host_cron', 'req': sent['req'], 'ok': false, 'error': '这条任务的命令刚改过，再看一眼'});
-    expect(await f, '没批准成：这条任务的命令刚改过，再看一眼');
-    expect(rows(), hasLength(1));
-  });
-
-  test('a phone or tablet says which it is; never a computer', () async {
-    host([backup]);
-    final f = st.approveHostCron('111', 'backup', 's1');
-    await pump();
-    final sent = t.sent.lastWhere((m) => m['cmd'] == 'host_cron');
-    expect(sent['ui'], st.phoneForm ? 'phone' : 'tablet');
-    t.emit({'event': 'host_cron', 'req': sent['req'], 'ok': true});
-    expect(await f, isNull);
+    expect(await st.approveHostCron('111', 'backup', 's1'), hostCronElsewhereText);
+    expect(t.sent.where((m) => m['cmd'] == 'host_cron'), isEmpty);
   });
 
   test("this machine's approval: one file a job in the service's own folder, private", () {
