@@ -10,7 +10,9 @@ import 'helpers.dart';
 void main() {
   test('every theme names an overview image that exists and is bundled', () {
     expect(File('pubspec.yaml').readAsStringSync(), contains('- $themeAssetDir/'));
-    for (final th in RappTheme.values) {
+    // Paper has none (SF-261213-12: no new pictures).
+    expect(tokensFor(RappTheme.paper).overviewArtAsset, isNull);
+    for (final th in RappTheme.values.where((th) => th != RappTheme.paper)) {
       final t = tokensFor(th);
       expect(t.overviewArt, 'overview_${th.name}.png', reason: '$th');
       expect(t.overviewArtAsset, '$themeAssetDir/overview_${th.name}.png', reason: '$th');
@@ -36,7 +38,9 @@ void main() {
   final art = find.byKey(const Key('overview-art'));
 
   testWidgets('each theme shows its own image', (tester) async {
-    for (final th in RappTheme.values) {
+    await show(tester, const Size(1194, 700), theme: RappTheme.paper);
+    expect(art, findsNothing);
+    for (final th in RappTheme.values.where((th) => th != RappTheme.paper)) {
       await show(tester, const Size(1194, 700), theme: th);
       final img = tester.widget<Image>(art);
       final provider = (img.image as ResizeImage).imageProvider as AssetImage;
