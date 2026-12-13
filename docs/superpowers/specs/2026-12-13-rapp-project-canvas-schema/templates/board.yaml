@@ -1,0 +1,14 @@
+id: board
+v: 1
+title: 看板
+unit: key
+needs: { kind: [item] }
+layout:
+  x: { category: state, values: [todo, doing, review, done], labels: { todo: 待办, doing: 进行中, review: 评审, done: 完成 } }
+  y: { order: at }
+  structure: none
+card: { title: title, sub: fields.assignee, badge: fields.priority }
+tone: { field: state, map: { blocked: bad, done: ok } }
+limits: { cards: 200, per: { doing: 5 } }
+edges: { rel: [depends], label: text }
+export: [mermaid-kanban, markdown]

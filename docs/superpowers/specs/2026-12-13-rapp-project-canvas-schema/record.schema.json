@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://rapphub.com/schema/canvas/record-1.json",
+  "title": "rapp gather record, v1",
+  "description": "One line of project data. A card caches one thing from a source system; a link says how two things relate. Unknown keys are kept as they came.",
+  "type": "object",
+  "required": ["id", "at", "scope", "layer", "by"],
+  "properties": {
+    "v": { "const": 1 },
+    "type": { "enum": ["card", "link"], "description": "Optional. A record with `link` is a link, any other is a card." },
+    "id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "The same id again replaces the record." },
+    "at": { "type": "integer", "minimum": 0, "description": "When it happened, Unix seconds. The start when `until` is present." },
+    "scope": { "type": "string", "minLength": 1, "maxLength": 64, "description": "A project id, or `free`." },
+    "layer": { "enum": ["project", "personal"] },
+    "by": {
+      "type": "object",
+      "required": ["device", "who"],
+      "properties": {
+        "device": { "type": "string", "minLength": 1 },
+        "who": { "enum": ["host", "person", "program"] },
+        "name": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "kind": { "type": "string", "minLength": 1, "maxLength": 32, "description": "An open word. The service does not check it." },
+    "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "key": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Which thing this is about. Records with one key are the states of one thing over time." },
+    "state": { "type": "string", "maxLength": 32 },
+    "until": { "type": "integer", "minimum": 0 },
+    "value": { "type": "number" },
+    "unit": { "type": "string", "maxLength": 16 },
+    "text": { "type": "string", "maxLength": 500 },
+    "ref": {
+      "type": "object",
+      "properties": {
+        "session": { "type": "string" },
+        "url": { "type": "string" },
+        "file": { "type": "string" },
+        "commit": { "type": "string" }
+      }
+    },
+    "src": { "type": "string", "maxLength": 32, "description": "The interface class of the source: code, issues, tickets, wiki, notes, canvas, other." },
+    "fields": { "type": "object", "description": "Open bag. Keys of third parties start with `x-`." },
+    "link": {
+      "type": "object",
+      "required": ["from", "to", "rel"],
+      "properties": {
+        "from": { "type": "string", "minLength": 1 },
+        "to": { "type": "string", "minLength": 1 },
+        "rel": { "type": "string", "minLength": 1, "maxLength": 32 }
+      }
+    },
+    "gone": { "type": "boolean" },
+    "seq": { "type": "integer", "description": "Given by the service. Never sent by a client." }
+  },
+  "oneOf": [
+    { "title": "card", "required": ["kind", "title"], "not": { "required": ["link"] }, "properties": { "type": { "const": "card" } } },
+    { "title": "link", "required": ["link"], "properties": { "type": { "const": "link" } } }
+  ],
+  "if": { "properties": { "scope": { "const": "free" } } },
+  "then": { "properties": { "layer": { "const": "personal" } } }
+}

@@ -1,0 +1,14 @@
+id: burndown
+v: 1
+title: 燃尽图
+needs: { kind: [item] }
+layout: { structure: aggregate }
+chart:
+  transform:
+    - snapshot: { by: key, every: day }
+    - filter: { field: state, oneOf: [todo, doing, review, blocked] }
+  mark: line
+  encoding:
+    x: { field: day, type: temporal }
+    y: { aggregate: count, type: quantitative }
+export: [vega-lite, mermaid-xychart, csv]

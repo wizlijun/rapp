@@ -52,6 +52,7 @@ cd rust && RAPP_REAL_HOST=<rapp-host> RAPP_REAL_ACTIONS=<gui/assets/app_actions.
 | Grok Bot（「test」） | 第一次：后台删除键不进框（停下回 13，没动别的）→ 改成设值删字；改后删两个字、清空都对 |
 | Claude（改后） | 设值删字 + 回车改成按发送按钮：发出，取回 OK-110 |
 | Antigravity | 没测完：测试时它停在东家的对话上、正在干活（Agent working 二十多分钟），不切对话、不再动 |
+| Antigravity（「rapp-probe」，装好的 0.15.222，空框） | clear 0（already）、esc 0、delete 0（keysPressed 0）、enter 2「输入框是空的」、send 出卡后发出、wait/read 取回 OK-121；和另一个终端同时跑时一次 delete 回 3（单独重跑 0） |
 
 没测到：窗口最小化时按键（这台 Mac 上的探针工具最小化不了 Claude、Grok 的窗口；只有自动测试）；Antigravity 的删除和按发送按钮；Grok 的回车（当月额度用完）。
 

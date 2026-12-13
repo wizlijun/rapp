@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "seq": 10,
+  "upsert": {
+    "nodes": [
+      { "id": "c2/k/item:RAPP-261213-01", "type": "text", "x": 500, "y": 424, "width": 200, "height": 64,
+        "text": "**中心服务加 gather**\nMac 上的 Host · High",
+        "rapp": { "v": 1, "role": "card", "frame": "c2", "record": "250068177-1797170000-01", "key": "item:RAPP-261213-01",
+                  "data": { "title": "中心服务加 gather", "sub": "Mac 上的 Host", "badge": "High" }, "style": { "fresh": true } } },
+      { "id": "c2/x/doing", "type": "text", "x": 240, "y": 380, "width": 240, "height": 32, "text": "进行中 0 / 3",
+        "rapp": { "v": 1, "role": "lane", "frame": "c2", "axis": "x", "value": "doing", "data": { "label": "进行中", "count": 0, "limit": 3 } } },
+      { "id": "c2/x/review", "type": "text", "x": 480, "y": 380, "width": 240, "height": 32, "text": "评审 1",
+        "rapp": { "v": 1, "role": "lane", "frame": "c2", "axis": "x", "value": "review", "data": { "label": "评审", "count": 1 } } }
+    ]
+  },
+  "remove": { "nodes": [], "edges": [] }
+}

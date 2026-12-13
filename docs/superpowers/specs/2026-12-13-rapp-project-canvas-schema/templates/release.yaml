@@ -1,0 +1,13 @@
+id: release
+v: 1
+title: 发布就绪看板
+unit: key
+needs: { kind: [gate, defect, testrun, item] }
+layout:
+  x: { category: kind, values: [gate, defect, testrun, item], labels: { gate: 验收结论, defect: 遗留缺陷, testrun: 测试, item: 阻塞项 } }
+  y: { order: at }
+  structure: none
+card: { title: title, sub: fields.owner, value: value, unit: unit }
+tone: { field: state, map: { pass: ok, passed: ok, closed: ok, done: ok, open: warn, doing: warn, waived: idle, fail: bad, failed: bad, blocked: bad } }
+limits: { cards: 200 }
+export: [markdown]

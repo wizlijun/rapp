@@ -1,0 +1,12 @@
+id: metrics
+v: 1
+title: 数值卡片
+unit: key
+needs: { kind: [metric, slo, testrun] }
+layout:
+  x: { category: fields.signal, values: [latency, traffic, errors, saturation] }
+  y: { category: fields.service }
+  structure: none
+card: { title: title, value: value, unit: unit, sub: fields.target }
+tone: { field: state, map: { ok: ok, passed: ok, warn: warn, breach: bad, failed: bad } }
+limits: { cards: 200 }

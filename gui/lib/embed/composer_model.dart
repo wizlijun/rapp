@@ -919,6 +919,14 @@ class ComposerModel extends ChangeNotifier {
     open = false;
   }
 
+  /// The phone's first ⌨ (SF-261213-26): straight into 直打 from closed, the panel never opens; the dock's catcher
+  /// brings the soft keyboard up itself.
+  void beginDirect() {
+    if (_open || _direct) return;
+    _direct = true;
+    notifyListeners();
+  }
+
   /// 收键盘, or the keyboard went away by itself: out of 直打.
   void endDirect() {
     if (!_direct) return;

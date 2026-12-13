@@ -1,0 +1,16 @@
+{
+  "rapp": { "v": 1, "kind": "source" },
+  "nodes": [
+    { "id": "c1", "type": "group", "x": 0, "y": 0, "width": 960, "height": 300, "label": "谁在何时交付",
+      "rapp": { "v": 1, "role": "frame", "template": "lanes",
+                "source": { "gather": { "layers": ["project", "personal"], "kind": ["delivery", "milestone"], "last": "30d" } },
+                "rules": "每做完一件事推一条 delivery，带上会话编号。" } },
+    { "id": "c2", "type": "group", "x": 0, "y": 340, "width": 960, "height": 320, "label": "0.16 的工作项",
+      "rapp": { "v": 1, "role": "frame", "template": "board",
+                "source": { "gather": { "layers": ["project"], "class": ["issues"], "kind": ["item"] } },
+                "params": { "limits": { "per": { "doing": 3 } } },
+                "rules": "工作项的状态变了，用同一个 key 再推一条 item。", "skill": "gather-issues" } },
+    { "id": "t1", "type": "text", "x": 1000, "y": 0, "width": 280, "height": 120, "text": "## 0.16\n先做汇聚，再做画布。" }
+  ],
+  "edges": []
+}

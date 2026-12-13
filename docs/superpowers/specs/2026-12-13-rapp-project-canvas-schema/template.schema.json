@@ -1,0 +1,116 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://rapphub.com/schema/canvas/template-1.json",
+  "title": "rapp canvas template, v1",
+  "description": "How records become a picture: two axes and one structure. No code. Written in YAML, checked as JSON.",
+  "type": "object",
+  "required": ["id", "v", "layout"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "v": { "const": 1 },
+    "title": { "type": "string" },
+    "unit": { "enum": ["record", "key"] },
+    "needs": {
+      "type": "object",
+      "properties": {
+        "kind": { "type": "array", "items": { "type": "string" } },
+        "class": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "required": ["structure"],
+      "properties": {
+        "x": { "$ref": "#/definitions/axis" },
+        "y": { "$ref": "#/definitions/axis" },
+        "structure": {
+          "oneOf": [
+            { "enum": ["none", "connected", "nested", "matrix", "aggregate"] },
+            { "type": "array", "items": { "enum": ["nested", "connected"] }, "minItems": 1, "uniqueItems": true }
+          ]
+        }
+      }
+    },
+    "group": { "type": "string" },
+    "card": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" }, "sub": { "type": "string" }, "badge": { "type": "string" },
+        "value": { "type": "string" }, "unit": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "tone": {
+      "type": "object",
+      "required": ["field"],
+      "properties": {
+        "field": { "type": "string" },
+        "map": { "type": "object", "additionalProperties": { "$ref": "#/definitions/tone" } },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["tone"],
+            "properties": { "below": { "type": "number" }, "above": { "type": "number" }, "tone": { "$ref": "#/definitions/tone" } }
+          }
+        },
+        "else": { "$ref": "#/definitions/tone" }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "cards": { "type": "integer", "minimum": 1 },
+        "per": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }
+      }
+    },
+    "edges": {
+      "type": "object",
+      "properties": { "rel": { "type": "array", "items": { "type": "string" } }, "label": { "type": "string" } }
+    },
+    "cell": {
+      "type": "object",
+      "properties": { "rel": { "type": "array", "items": { "type": "string" } }, "show": { "type": "string" } }
+    },
+    "summary": { "type": "object" },
+    "chart": {
+      "type": "object",
+      "required": ["mark", "encoding"],
+      "properties": {
+        "transform": { "type": "array", "items": { "type": "object" } },
+        "mark": { "enum": ["line", "area", "bar", "point"] },
+        "encoding": { "type": "object" }
+      }
+    },
+    "export": { "type": "array", "items": { "type": "string" } }
+  },
+  "definitions": {
+    "tone": { "enum": ["ok", "warn", "bad", "idle"] },
+    "axis": {
+      "oneOf": [
+        { "const": "none" },
+        {
+          "type": "object", "required": ["category"], "additionalProperties": false,
+          "properties": {
+            "category": { "type": "string" },
+            "values": { "type": "array" },
+            "labels": { "type": "object", "additionalProperties": { "type": "string" } }
+          }
+        },
+        {
+          "type": "object", "required": ["time"], "additionalProperties": false,
+          "properties": {
+            "time": { "type": "string" },
+            "until": { "type": "string" },
+            "scale": { "enum": ["day", "week", "month", "quarter", "auto"] }
+          }
+        },
+        { "type": "object", "required": ["order"], "additionalProperties": false, "properties": { "order": { "type": "string" } } },
+        {
+          "type": "object", "required": ["cards"], "additionalProperties": false,
+          "properties": { "cards": { "type": "object", "properties": { "kind": { "type": "array", "items": { "type": "string" } } } } }
+        }
+      ]
+    }
+  }
+}

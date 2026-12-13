@@ -187,6 +187,9 @@ void main() {
       try {
         await boot(tester, app: 'term:pty:w', phone: true);
         expect(find.byKey(const Key('composer-open')), findsOneWidget);
+        // ⌨ twice: the system keyboard first (直打), the text area within 5 s (SF-261213-26).
+        await tester.tap(find.byKey(const Key('composer-open')));
+        await tester.pump();
         await tester.tap(find.byKey(const Key('composer-open')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
@@ -206,6 +209,25 @@ void main() {
     });
   }
 
+  // SF-261213-26 is the phone's alone: the Pad's 输入 still opens the text area at the first press.
+  testWidgets('pad: 输入 opens the text area at once, as before', (tester) async {
+    await boot(tester, app: 'term:pty:w', phone: false, size: const Size(1024, 1366));
+    final c = s.currentRemote!.composer;
+    expect(find.byKey(const Key('composer-open')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('composer-open')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.open, isTrue);
+    expect(c.direct, isFalse);
+    expect(find.byKey(const Key('composer-field')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('composer-open')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.open, isFalse);
+    expect(c.direct, isFalse);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   // keyboardLift(fullscreen: false) takes the home bar off, so the page must keep standing above the home bar
   // while the keyboard is up (as the Pad's stage does): the 输入 button then sits over the keyboard, not under it.
   testWidgets('phone: the composer stands over the soft keyboard', (tester) async {
@@ -222,6 +244,9 @@ void main() {
   // F9: text typed in the phone's composer (the Pad's own panel, keyed by session) is there on the Pad after a swap.
   testWidgets('text typed on the phone is in the Pad composer after a swap', (tester) async {
     await boot(tester, app: 'term:pty:w', phone: true);
+    // ⌨ twice: the system keyboard first (直打), the text area within 5 s (SF-261213-26).
+    await tester.tap(find.byKey(const Key('composer-open')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('composer-open')));
     await tester.pump();
     await tester.enterText(find.byKey(const Key('composer-field')), 'half a line');
@@ -260,6 +285,9 @@ void main() {
   testWidgets('phone picture: the composer opens over it, no resize', (tester) async {
     await boot(tester, app: 'Safari', phone: true);
     expect(find.byKey(const Key('composer-open')), findsOneWidget);
+    // ⌨ twice: the system keyboard first (直打), the text area within 5 s (SF-261213-26).
+    await tester.tap(find.byKey(const Key('composer-open')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('composer-open')));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
@@ -356,6 +384,9 @@ void main() {
       await settle(tester);
       expect(find.byType(KeyBar), findsNothing);
       expect(find.byKey(const Key('dock-quick')), findsNothing);
+      // ⌨ twice: the system keyboard first (直打), the text area within 5 s (SF-261213-26).
+      await tester.tap(find.byKey(const Key('composer-open')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('composer-open')));
       await settle(tester);
       expect(find.byKey(const Key('composer-field')), findsOneWidget);
@@ -368,6 +399,9 @@ void main() {
     await boot(tester, app: 'Safari', phone: true);
     await settle(tester);
     expect(find.byType(KeyBar), findsNothing);
+    // ⌨ twice: the system keyboard first (直打), the text area within 5 s (SF-261213-26).
+    await tester.tap(find.byKey(const Key('composer-open')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('composer-open')));
     await settle(tester);
     expect(find.byKey(const Key('composer-field')), findsOneWidget);

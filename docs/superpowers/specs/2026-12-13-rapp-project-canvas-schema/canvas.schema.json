@@ -1,0 +1,156 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://rapphub.com/schema/canvas/canvas-1.json",
+  "title": "rapp canvas document, v1: JSON Canvas 1.0 plus one `rapp` key",
+  "description": "Used twice with one shape. A source document is what people keep in git: frames, texts, hand-drawn edges. A scene is what the core derives: the same frames plus lanes, cards, diagrams and derived edges. Every scene is a valid JSON Canvas 1.0 file.",
+  "type": "object",
+  "properties": {
+    "nodes": { "type": "array", "items": { "$ref": "#/definitions/node" } },
+    "edges": { "type": "array", "items": { "$ref": "#/definitions/edge" } },
+    "rapp": {
+      "type": "object",
+      "required": ["v", "kind"],
+      "properties": {
+        "v": { "const": 1 },
+        "kind": { "enum": ["source", "scene"] },
+        "from": { "type": "string", "description": "Scene only: the source document it was derived from." },
+        "at": { "type": "integer", "description": "Scene only: the moment it shows, Unix seconds." },
+        "seq": { "type": "integer", "description": "Scene only: the last record it used." }
+      }
+    }
+  },
+  "definitions": {
+    "color": { "type": "string", "pattern": "^([1-6]|#[0-9a-fA-F]{6})$" },
+    "tone": { "enum": ["ok", "warn", "bad", "idle"] },
+    "node": {
+      "type": "object",
+      "required": ["id", "type", "x", "y", "width", "height"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["text", "file", "link", "group"] },
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "width": { "type": "integer", "minimum": 0 },
+        "height": { "type": "integer", "minimum": 0 },
+        "color": { "$ref": "#/definitions/color" },
+        "text": { "type": "string" },
+        "file": { "type": "string" },
+        "subpath": { "type": "string" },
+        "url": { "type": "string" },
+        "label": { "type": "string" },
+        "background": { "type": "string" },
+        "backgroundStyle": { "enum": ["cover", "ratio", "repeat"] },
+        "rapp": { "$ref": "#/definitions/nodeExt" }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "text" } } }, "then": { "required": ["text"] } },
+        { "if": { "properties": { "type": { "const": "file" } } }, "then": { "required": ["file"] } },
+        { "if": { "properties": { "type": { "const": "link" } } }, "then": { "required": ["url"] } }
+      ]
+    },
+    "edge": {
+      "type": "object",
+      "required": ["id", "fromNode", "toNode"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "fromNode": { "type": "string" },
+        "fromSide": { "enum": ["top", "right", "bottom", "left"] },
+        "fromEnd": { "enum": ["none", "arrow"] },
+        "toNode": { "type": "string" },
+        "toSide": { "enum": ["top", "right", "bottom", "left"] },
+        "toEnd": { "enum": ["none", "arrow"] },
+        "color": { "$ref": "#/definitions/color" },
+        "label": { "type": "string" },
+        "rapp": {
+          "type": "object",
+          "required": ["v", "role"],
+          "properties": {
+            "v": { "const": 1 },
+            "role": { "const": "link" },
+            "record": { "type": "string" },
+            "rel": { "type": "string" }
+          }
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "oneOf": [
+        {
+          "required": ["gather"],
+          "properties": {
+            "gather": {
+              "type": "object",
+              "properties": {
+                "layers": { "type": "array", "items": { "enum": ["project", "personal"] } },
+                "class": { "type": "array", "items": { "type": "string" } },
+                "kind": { "type": "array", "items": { "type": "string" } },
+                "key": { "type": "string" },
+                "where": { "type": "object", "additionalProperties": { "type": "array" } },
+                "last": { "type": "string", "pattern": "^[0-9]+[hdwm]$" },
+                "from": { "type": "integer" },
+                "to": { "type": "integer" }
+              }
+            }
+          }
+        },
+        { "required": ["file"], "properties": { "file": { "type": "string", "minLength": 1 } } }
+      ]
+    },
+    "nodeExt": {
+      "type": "object",
+      "required": ["v", "role"],
+      "properties": {
+        "v": { "const": 1 },
+        "role": { "enum": ["frame", "lane", "card", "diagram"] },
+        "frame": { "type": "string", "description": "lane, card, diagram: the id of the frame it belongs to." },
+        "data": { "type": "object" },
+        "style": {
+          "type": "object",
+          "properties": {
+            "tone": { "$ref": "#/definitions/tone" },
+            "personal": { "type": "boolean" },
+            "fresh": { "type": "boolean" }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "role": { "const": "frame" } } },
+          "then": {
+            "required": ["template", "source"],
+            "properties": {
+              "template": { "type": "string", "minLength": 1 },
+              "source": { "$ref": "#/definitions/source" },
+              "params": { "type": "object" },
+              "rules": { "type": "string", "maxLength": 300 },
+              "skill": { "type": "string" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "role": { "const": "lane" } } },
+          "then": {
+            "required": ["frame", "axis", "value"],
+            "properties": { "axis": { "enum": ["x", "y"] }, "value": { "type": ["string", "number"] } }
+          }
+        },
+        {
+          "if": { "properties": { "role": { "const": "card" } } },
+          "then": {
+            "required": ["frame", "record", "data"],
+            "properties": {
+              "record": { "type": "string" },
+              "key": { "type": "string" },
+              "ref": { "type": "object" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "role": { "const": "diagram" } } },
+          "then": { "required": ["frame", "data"] }
+        }
+      ]
+    }
+  }
+}
