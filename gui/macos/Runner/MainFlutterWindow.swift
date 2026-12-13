@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import RappCore
 
 class MainFlutterWindow: NSWindow {
   /// The system's text size, read once by Dart at start.
@@ -63,6 +64,7 @@ class MainFlutterWindow: NSWindow {
                                                           "on": !self.isVisible || self.isMiniaturized || NSApp.isHidden])
     }
     if !SingleInstance.isConnectionManager { watchAway(flutterViewController.engine.binaryMessenger) }
+    InputOriginMonitor.shared.register(flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
   }
@@ -87,5 +89,68 @@ class MainFlutterWindow: NSWindow {
     lockObservers = pairs.map { center, name, why, on in
       center.addObserver(forName: name, object: nil, queue: .main, using: away(why, on))
     }
+  }
+}
+
+/// Whether the last mouse button events in this app came from a mouse or trackpad, or were posted by a program
+/// (SF-261213-08): 「批准」「允许这一次」「放行」 ask before they act (`gui/lib/human_press.dart`). Every mouse button
+/// down or up that reaches the app (a local monitor sees only this app's) is noted with its source: a posted event
+/// carries its poster's pid (`InputOrigin.isSynthetic`). An accessibility press (AXPress) makes no event at all.
+final class InputOriginMonitor {
+  static let shared = InputOriginMonitor()
+  private var monitor: Any?
+  private var lastReal: TimeInterval?
+  private var lastSynthetic: TimeInterval?
+  private lazy var windowServer: Int32? = InputOriginMonitor.windowServerPid()
+
+  /// `rapp/input_origin` `recent`: {realAgo, syntheticAgo} in seconds, null for never.
+  func register(_ messenger: FlutterBinaryMessenger) {
+    start()
+    let channel = FlutterMethodChannel(name: "rapp/input_origin", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "recent", let self else { return result(FlutterMethodNotImplemented) }
+      let now = ProcessInfo.processInfo.systemUptime
+      result(["realAgo": self.lastReal.map { now - $0 } as Any? ?? NSNull(),
+              "syntheticAgo": self.lastSynthetic.map { now - $0 } as Any? ?? NSNull()])
+    }
+  }
+
+  private func start() {
+    guard monitor == nil else { return }
+    // Mouse buttons only: a guarded button takes no key (`gui/lib/human_press.dart`).
+    let kinds: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                                        .otherMouseDown, .otherMouseUp]
+    monitor = NSEvent.addLocalMonitorForEvents(matching: kinds) { [weak self] event in
+      self?.note(event)
+      return event
+    }
+  }
+
+  private func note(_ event: NSEvent) {
+    let now = ProcessInfo.processInfo.systemUptime
+    // An event made inside the app has no system event behind it: not a person's.
+    guard let cg = event.cgEvent else {
+      lastSynthetic = now
+      return
+    }
+    let pid = cg.getIntegerValueField(.eventSourceUnixProcessID)
+    if InputOrigin.isSynthetic(sourcePid: pid, windowServerPid: windowServer) {
+      lastSynthetic = now
+    } else {
+      lastReal = now
+    }
+  }
+
+  /// The window server's pid, found once by name among all processes.
+  private static func windowServerPid() -> Int32? {
+    let count = proc_listallpids(nil, 0)
+    guard count > 0 else { return nil }
+    var pids = [Int32](repeating: 0, count: Int(count) + 64)
+    let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
+    for pid in pids.prefix(Int(max(got, 0))) where pid > 0 {
+      var name = [CChar](repeating: 0, count: 64)
+      if proc_name(pid, &name, UInt32(name.count)) > 0, String(cString: name) == "WindowServer" { return pid }
+    }
+    return nil
   }
 }

@@ -1,5 +1,6 @@
-//! A rApp card shown in the holder's own window: a line over its last row, answered with y or n typed there. Only
-//! the window's own keyboard answers; bytes from viewers, `rapp term send` or the hub never reach [`take`].
+//! A rApp card shown in the holder's own window: a line over its last row, refused with n typed there; a y there allows
+//! nothing (SF-261213-08: a program can type into a terminal app's window, and the bytes cannot say who sent them).
+//! Only the window's own keyboard answers; bytes from viewers, `rapp term send` or the hub never reach [`take`].
 
 use serde::{Deserialize, Serialize};
 
@@ -34,7 +35,8 @@ impl Up {
     }
 }
 
-/// What was typed in the window to the card shown as `seq` ([`WindowCard::seq`]): y allows this once, n refuses.
+/// What was typed in the window to the card shown as `seq` ([`WindowCard::seq`]): n refuses. (`allow` stays in the
+/// status's shape; the window never gives true.)
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct WindowAnswer {
     pub seq: u64,
@@ -58,9 +60,8 @@ pub enum Take {
     Taken(WindowAnswer),
 }
 
-/// What one read `bytes` from the window's keyboard at `now_ms` is to the card `up` there: a lone y or n, once the line
-/// has been there for [`QUIET_MS`]; y only when the line showed the whole command ([`Up::whole`], not
-/// [`WindowCard::deny_only`]). Never the window's own reports.
+/// What one read `bytes` from the window's keyboard at `now_ms` is to the card `up` there: a lone n, once the line has
+/// been there for [`QUIET_MS`]. Never a y (SF-261213-08), never the window's own reports.
 pub fn take(up: Option<&Up>, bytes: &[u8], now_ms: u64) -> Take {
     let Some(u) = up else { return Take::Pass };
     if u.at == 0 || now_ms < u.at.saturating_add(QUIET_MS) || super::reports::only_reports(bytes) {
@@ -68,7 +69,6 @@ pub fn take(up: Option<&Up>, bytes: &[u8], now_ms: u64) -> Take {
     }
     let seq = u.card.seq;
     match bytes {
-        [b'y' | b'Y'] if u.whole && !u.card.deny_only => Take::Taken(WindowAnswer { seq, allow: true }),
         [b'n' | b'N'] => Take::Taken(WindowAnswer { seq, allow: false }),
         _ => Take::Pass,
     }
@@ -217,18 +217,19 @@ mod tests {
     }
 
     #[test]
-    fn window_keys_take_y_and_n_only_after_half_a_second() {
+    fn window_keys_take_n_only_after_half_a_second_and_never_y() {
         let shown = up(4, 1000);
         let card = Some(&shown);
-        assert_eq!(take(card, b"y", 1600), Take::Taken(WindowAnswer { seq: 4, allow: true }));
-        assert_eq!(take(card, b"Y", 1600), Take::Taken(WindowAnswer { seq: 4, allow: true }));
+        // A y in the window allows nothing (SF-261213-08): a program can type it there.
+        assert_eq!(take(card, b"y", 1600), Take::Pass);
+        assert_eq!(take(card, b"Y", 1600), Take::Pass);
         assert_eq!(take(card, b"n", 1600), Take::Taken(WindowAnswer { seq: 4, allow: false }));
         assert_eq!(take(card, b"N", 1600), Take::Taken(WindowAnswer { seq: 4, allow: false }));
-        assert_eq!(take(card, b"y", 1300), Take::Pass);
-        assert_eq!(take(card, b"y", 1499), Take::Pass);
-        assert_eq!(take(card, b"y", 1500), Take::Taken(WindowAnswer { seq: 4, allow: true }));
+        assert_eq!(take(card, b"n", 1300), Take::Pass);
+        assert_eq!(take(card, b"n", 1499), Take::Pass);
+        assert_eq!(take(card, b"n", 1500), Take::Taken(WindowAnswer { seq: 4, allow: false }));
         // A clock that went back is no answer either.
-        assert_eq!(take(card, b"y", 900), Take::Pass);
+        assert_eq!(take(card, b"n", 900), Take::Pass);
         assert_eq!(take(card, b"x", 1600), Take::Pass);
         assert_eq!(take(card, b"yy", 1600), Take::Pass);
         assert_eq!(take(card, b"y\r", 1600), Take::Pass);

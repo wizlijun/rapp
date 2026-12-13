@@ -322,6 +322,9 @@ const otherUserCardText = '别的用户在用屏幕，只能看';
 /// The `inputBlocked` reason a Mac host sends for it, every second while it lasts (reserved, as `elevated`).
 const otherUserBy = 'other user';
 
+/// What B shows when its input would land on rApp's own window there (SF-261213-08): rApp never works itself.
+const rappBlockedHint = '那边是 rApp 自己的窗口，rApp 不操作自己';
+
 /// How long view only outlasts the host's last `other user`.
 const otherUserQuiet = Duration(seconds: 3);
 const ctrlAltDelKeyCode = 0x75;
@@ -10661,6 +10664,8 @@ String inputBlockedHint(String by) {
   if (by == otherUserBy) return otherUserViewOnlyText;
   if (by == 'elevated') return elevatedBlockedHint;
   if (by == 'sas') return sasBlockedHint;
+  // Input there would land on rApp's own window (SF-261213-08).
+  if (by == 'rapp') return rappBlockedHint;
   return by.isEmpty ? '远端正在被另一台设备操作' : '远端正在被 $by 操作';
 }
 
