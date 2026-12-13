@@ -769,4 +769,259 @@ final class AppRequestTests: XCTestCase {
         expect(r, exit: 15, error: "switched")
         XCTAssertTrue((r.fields["detail"] as? String ?? "").contains("「other」"), r.line)
     }
+    // MARK: - clear, key, peek
+
+    private func clear(left: String? = nil, leftTitle: String? = nil) -> AppRequest {
+        AppRequest(verb: "clear", app: "claude", chat: "Weekend plan", left: left, leftTitle: leftTitle)
+    }
+
+    private func key(_ keys: [String]?, left: String? = nil, expect: String? = nil) -> AppRequest {
+        AppRequest(verb: "key", app: "claude", chat: "Weekend plan", keys: keys, left: left,
+                   leftTitle: left == nil ? nil : "Weekend plan", expect: expect)
+    }
+
+    private func peek(left: String? = nil) -> AppRequest {
+        AppRequest(verb: "peek", app: "claude", chat: "Weekend plan", left: left, leftTitle: left == nil ? nil : "Weekend plan")
+    }
+
+    func testClearReplyCarriesTitleCharsAndTheClearedText() {
+        let d = claude(input: "Pack the")
+        let r = handle(clear(left: "Pack the", leftTitle: "Weekend plan"), host(claude: d))
+        expect(r, exit: 0)
+        XCTAssertEqual(r.fields["title"] as? String, "Weekend plan", r.line)
+        XCTAssertEqual(r.fields["already"] as? Bool, false, r.line)
+        XCTAssertEqual(r.fields["chars"] as? Int, 8, r.line)
+        XCTAssertEqual(r.fields["cleared"] as? String, "Pack the", r.line)
+        XCTAssertEqual(r.fields["boxEnd"] as? String, "empty", r.line)
+        XCTAssertNil(r.fields["boxLeft"], r.line)
+        XCTAssertEqual(r.fields["restored"] as? Bool, false, r.line)
+        XCTAssertEqual(d.input, "")
+    }
+
+    func testClearOfAnEmptyBoxSaysAlready() {
+        let d = claude()
+        let r = handle(clear(), host(claude: d))
+        expect(r, exit: 0)
+        XCTAssertEqual(r.fields["already"] as? Bool, true, r.line)
+        XCTAssertEqual(r.fields["chars"] as? Int, 0, r.line)
+        XCTAssertEqual(r.fields["cleared"] as? String, "", r.line)
+        XCTAssertEqual(d.calls, [])
+    }
+
+    func testWordsThatAreNotHostsAre2NotMine() {
+        for req in [clear(), key(["delete"]), key(["enter"], expect: "draft"), peek()] {
+            let d = claude(input: "draft")
+            let r = handle(req, host(claude: d))
+            expect(r, exit: 2, error: "not_mine")
+            XCTAssertEqual(r.fields["boxEnd"] as? String, "other", r.line)
+            XCTAssertNil(r.fields["boxLeft"], r.line)
+            XCTAssertEqual(d.input, "draft", r.line)
+        }
+    }
+
+    func testLeftWithoutLeftTitleIsNoLeft() {
+        let d = claude(input: "Pack the")
+        let r = handle(clear(left: "Pack the"), host(claude: d))
+        expect(r, exit: 2, error: "not_mine")
+        XCTAssertEqual(d.input, "Pack the")
+    }
+
+    func testKeyReplyCarriesPressedTheBoxAndWhetherItIsHosts() {
+        let d = claude(input: "Pack the tent")
+        let r = handle(key(["delete", "delete"], left: "Pack the tent"), host(claude: d))
+        expect(r, exit: 0)
+        XCTAssertEqual(r.fields["keysPressed"] as? Int, 2, r.line)
+        XCTAssertEqual(r.fields["boxBefore"] as? String, "Pack the tent", r.line)
+        XCTAssertEqual(r.fields["box"] as? String, "Pack the te", r.line)
+        XCTAssertEqual(r.fields["boxChars"] as? Int, 11, r.line)
+        XCTAssertEqual(r.fields["boxMine"] as? Bool, true, r.line)
+        XCTAssertEqual(r.fields["boxEnd"] as? String, "mine", r.line)
+        XCTAssertEqual(r.fields["boxLeft"] as? String, "Pack the te", r.line)
+        XCTAssertEqual(r.fields["boxChanged"] as? Bool, false, r.line)
+        XCTAssertEqual(r.fields["title"] as? String, "Weekend plan", r.line)
+        XCTAssertEqual(r.fields["restored"] as? Bool, false, r.line)
+        XCTAssertNil(r.fields["sent"], r.line)
+    }
+
+    func testKeyOnSomeonesWordsSaysHowManyCharactersAndNotHosts() {
+        let d = claude(input: "draft")
+        d.escClears = false
+        let r = handle(key(["esc"]), host(claude: d))
+        expect(r, exit: 0)
+        XCTAssertEqual(r.fields["keysPressed"] as? Int, 1, r.line)
+        XCTAssertEqual(r.fields["box"] as? String, "draft", r.line)
+        XCTAssertEqual(r.fields["boxChars"] as? Int, 5, r.line)
+        XCTAssertEqual(r.fields["boxMine"] as? Bool, false, r.line)
+        XCTAssertEqual(r.fields["boxEnd"] as? String, "other", r.line)
+    }
+
+    func testBadKeysAre2AndTouchNothing() {
+        for req in [key(["tab"]), key(Array(repeating: "delete", count: 21)), key(["enter", "delete"]),
+                    key(["enter"], left: "Pack the tent"), key(nil)] {
+            let d = claude(input: "Pack the tent")
+            let r = handle(req, host(claude: d))
+            expect(r, exit: 2, error: "usage")
+            XCTAssertEqual(r.fields["keysPressed"] as? Int, 0, r.line)
+            XCTAssertEqual(d.calls, [], r.line)
+            XCTAssertEqual(d.snapshots, 0, r.line)
+        }
+        XCTAssertEqual(handle(key(["enter"], left: "Pack the tent"), host(claude: claude())).fields["detail"] as? String,
+                       "按回车要带上东家看过的字")
+        XCTAssertEqual(handle(key(nil), host(claude: claude())).fields["detail"] as? String, "少了 keys")
+        XCTAssertEqual(handle(key(["tab"]), host(claude: claude())).fields["detail"] as? String, "只能按 delete、enter、esc")
+    }
+
+    func testKeyStoppedBySomeoneIs10AndSaysHowManyWerePressed() {
+        let d = claude(input: "Pack the tent")
+        let h = host(claude: d)
+        h.onPause = { _ in d.idle = [0] }   // someone touches the Mac right after the first key
+        let r = handle(key(["delete", "delete"], left: "Pack the tent"), h)
+        expect(r, exit: 10, error: "human")
+        XCTAssertEqual(r.fields["keysPressed"] as? Int, 1, r.line)
+        XCTAssertEqual(r.fields["leftOurText"] as? Bool, false, r.line)
+        XCTAssertEqual(r.fields["boxEnd"] as? String, "mine", r.line)
+        XCTAssertEqual(r.fields["boxLeft"] as? String, "Pack the ten", r.line)
+    }
+
+    func testKeyFocusFailureIs13WithStepFocus() {
+        let d = claude(input: "Pack the tent")
+        d.focusFails = true
+        let r = handle(key(["delete"], left: "Pack the tent"), host(claude: d))
+        expect(r, exit: 13, error: "step")
+        XCTAssertEqual(r.fields["step"] as? String, "focus", r.line)
+        XCTAssertEqual(r.fields["pressed"] as? Bool, false, r.line)
+        XCTAssertEqual(r.fields["keysPressed"] as? Int, 0, r.line)
+        XCTAssertEqual(r.fields["check"] as? String, "rejected", r.line)
+    }
+
+    func testEnterThatWentCarriesSentAndWasMinimized() {
+        let d = claude(input: "Pack the tent")
+        d.isMinimized = true
+        let r = handle(key(["enter"], left: "Pack the tent", expect: "Pack the tent"), host(claude: d))
+        expect(r, exit: 0)
+        XCTAssertEqual(r.fields["sent"] as? Bool, true, r.line)
+        XCTAssertEqual(r.fields["wasMinimized"] as? Bool, true, r.line)
+        XCTAssertEqual(r.fields["restored"] as? Bool, true, r.line)
+        XCTAssertEqual(r.fields["keysPressed"] as? Int, 1, r.line)
+        XCTAssertEqual(r.fields["boxBefore"] as? String, "Pack the tent", r.line)
+        XCTAssertEqual(r.fields["box"] as? String, "", r.line)
+        XCTAssertEqual(r.fields["boxChars"] as? Int, 0, r.line)
+        XCTAssertEqual(r.fields["boxMine"] as? Bool, false, r.line)
+        XCTAssertEqual(r.fields["boxEnd"] as? String, "empty", r.line)
+        XCTAssertEqual(d.calls.last, .minimize)
+        XCTAssertTrue(d.isMinimized)
+        XCTAssertEqual(d.turns.last?.paragraphs, ["Pack the tent"])
+    }
+
+    func testEnterUnconfirmedIs13WithPressed() {
+        let d = claude(input: "Pack the tent")
+        d.enterSends = false
+        let r = handle(key(["enter"], left: "Pack the tent", expect: "Pack the tent"), host(claude: d))
+        expect(r, exit: 13, error: "step")
+        XCTAssertEqual(r.fields["step"] as? String, "send", r.line)
+        XCTAssertEqual(r.fields["pressed"] as? Bool, true, r.line)
+        XCTAssertEqual(r.fields["keysPressed"] as? Int, 1, r.line)
+        XCTAssertEqual(r.fields["boxEnd"] as? String, "mine", r.line)
+        XCTAssertEqual(d.calls.filter { $0 == .key(.enter) }.count, 1)
+    }
+
+    func testChangedBoxIs2Changed() {
+        let d = claude(input: "Pack the tents")
+        let r = handle(key(["enter"], left: "Pack the tents", expect: "Pack the tent"), host(claude: d))
+        expect(r, exit: 2, error: "changed")
+        XCTAssertEqual(r.fields["keysPressed"] as? Int, 0, r.line)
+        XCTAssertFalse(d.calls.contains(.key(.enter)))
+        XCTAssertEqual(d.input, "Pack the tents")
+    }
+
+    func testPeekCarriesTheBox() {
+        let d = claude(input: "Pack the")
+        let r = handle(peek(left: "Pack the"), host(claude: d))
+        expect(r, exit: 0)
+        XCTAssertEqual(r.fields["box"] as? String, "Pack the", r.line)
+        XCTAssertEqual(r.fields["boxMine"] as? Bool, true, r.line)
+        XCTAssertEqual(r.fields["title"] as? String, "Weekend plan", r.line)
+        XCTAssertEqual(r.fields["restored"] as? Bool, false, r.line)
+        XCTAssertNil(r.fields["keysPressed"], r.line)
+        XCTAssertEqual(d.calls, [])
+    }
+
+    func testBusyAppSaysWhatItWaitsFor() {
+        for (req, again) in [(clear(left: "Pack the", leftTitle: "Weekend plan"), "清"), (key(["esc"]), "按"), (peek(left: "Pack the"), "按")] {
+            let d = claude(input: "Pack the")
+            d.busy = true
+            let r = handle(req, host(claude: d))
+            expect(r, exit: 11, error: "busy")
+            XCTAssertEqual(r.fields["detail"] as? String, "Claude 正在回答，等它说完再" + again, r.line)
+            XCTAssertEqual(d.calls, [], r.line)
+        }
+    }
+
+    func testWrongChatIs14AndMinimizesWhatItRestored() {
+        let d = claude(input: "Pack the")
+        d.isMinimized = true
+        let r = handle(AppRequest(verb: "clear", app: "claude", chat: "Budget", left: "Pack the", leftTitle: "Budget"), host(claude: d))
+        expect(r, exit: 14, error: "chat")
+        XCTAssertEqual(r.fields["restored"] as? Bool, true, r.line)
+        XCTAssertEqual(r.fields["pressed"] as? Bool, false, r.line)
+        XCTAssertEqual(d.calls, [.restore, .minimize])
+    }
+
+    func testFailedSendCarriesBoxLeftAndTitle() {
+        let late = claude()
+        let lateHost = host(claude: late)
+        late.afterCall = { [unowned late] call in if call == .setValue("Pack the tent") { late.frontmost = [true]; late.idle = [2] } }
+        let r = handle(send(), lateHost)
+        expect(r, exit: 10, error: "human")
+        XCTAssertEqual(r.fields["boxEnd"] as? String, "mine", r.line)
+        XCTAssertEqual(r.fields["boxLeft"] as? String, "Pack the tent", r.line)
+        XCTAssertEqual(r.fields["title"] as? String, "Weekend plan", r.line)
+    }
+
+    func testSendWithLeftClearsThenSends() {
+        let d = claude(input: "Pack the")
+        let req = AppRequest(verb: "send", app: "claude", text: "Pack the tent", chat: "Weekend plan",
+                             left: "Pack the", leftTitle: "Weekend plan")
+        let r = handle(req, host(claude: d))
+        expect(r, exit: 0)
+        XCTAssertEqual(d.calls, [.setValue(""), .setValue("Pack the tent"), .press])
+        XCTAssertEqual(r.fields["boxEnd"] as? String, "empty", r.line)
+        XCTAssertEqual(r.fields["title"] as? String, "Weekend plan", r.line)
+    }
+
+    func testClearKeyAndPeekTakeTheLock() {
+        for req in [clear(left: "Pack the", leftTitle: "Weekend plan"), key(["delete"], left: "Pack the"), peek(left: "Pack the")] {
+            let d = claude(input: "Pack the")
+            let h = host(claude: d)
+            expect(handle(req, h), exit: 0)
+            XCTAssertEqual(h.exclusiveCount, 1, req.verb)
+            XCTAssertTrue(h.pauses.allSatisfy(\.locked), req.verb)
+
+            let refused = claude(input: "Pack the")
+            let hr = host(claude: refused)
+            hr.refuseLock = { _ in true }
+            let r = handle(req, hr)
+            expect(r, exit: 3, error: "lock")
+            XCTAssertEqual(r.fields["retryable"] as? Bool, true, r.line)
+            XCTAssertEqual(r.fields["restored"] as? Bool, false, r.line)
+            XCTAssertEqual(refused.calls, [], r.line)
+        }
+    }
+
+    func testUnknownVerbNamesAllSeven() {
+        let c = claude()
+        let r = handle(AppRequest(verb: "sned", app: "claude", text: "hi", chat: "weekend"), host(claude: c))
+        expect(r, exit: 2, error: "usage")
+        XCTAssertEqual(r.fields["detail"] as? String, "不认识「sned」，只能是 ls、send、wait、read、clear、key、peek")
+    }
+
+    func testClearAndPeekNeedOnlyAppAndChat() {
+        for req in [AppRequest(verb: "clear", app: "claude"), AppRequest(verb: "peek", chat: "Weekend plan")] {
+            let d = claude()
+            let r = handle(req, host(claude: d))
+            expect(r, exit: 2, error: "usage")
+            XCTAssertEqual(d.snapshots, 0)
+        }
+        XCTAssertEqual(handle(AppRequest(verb: "clear", app: "claude"), host(claude: claude())).fields["detail"] as? String, "少了 chat")
+    }
 }

@@ -155,7 +155,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `AppActions/BoxActions.swift` | macOS only for now (`rapp app` 第二期, plan 2026-12-13-rapp-app-keys) | - |
 | `AppActions/Turns.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
 | `AppActions/UITree.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
-| `AppActions/AppRequest.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): one `rapp-host app` request (ls / send / wait / read), its exit code and reply fields (plan §回话约定): checks before acting, restores a minimized window only when nobody is around and puts it back, watches for the reply until done or time is up | - |
+| `AppActions/AppRequest.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec; 第二期 plan 2026-12-13-rapp-app-keys): one `rapp-host app` request (ls / send / wait / read / clear / key / peek), its exit code and reply fields (plan §回话约定, §执行层的请求和回话): checks before acting (keys parsed, enter needs the owner's words), restores a minimized window only when nobody is around and puts it back, watches for the reply until done or time is up; send / clear / key / peek replies say what the box held at the end | - |
 | `Clipboard.swift` | ported → `clipboard` | `rules_clip::clip_rules_match_swift` |
 | `Console.swift` | macOS only (several accounts on one Mac, multi-account spec §4; a Windows host has `SessionDisconnected`) | - |
 | `HoldGate.swift` | macOS only (input for the screen's owner, held 3 s after a possible login, and `DownTracker`: every key, button or modifier down gets its up on that screen only; follow-the-screen spec §5) | - |
@@ -240,10 +240,10 @@ e669f56ff9a49750a9db2e17ea1f3b08f6a251488819d851d5573f0864a3a9d3  Sources/rapp-h
 f625fae8e77ad18354f0fb3f16a998a994661f227b56649bc1cdf014b63be2b7  Sources/RappCore/AppActions/ReplyWatch.swift
 509ae238884f731a0d04790e1f76dd8306c868f992e3297cbe243e7ce1fd6c30  Sources/RappCore/AppActions/SendTransaction.swift
 5de54b36b67a620b71eda06970a4fa2c962213365472d0bcf4fb17040e6859a6  Sources/RappCore/AppActions/AppSteps.swift
-5c8e2b3089ac680d74d4aedecd1d5f86d414048c6e5f5325e406fa989e1d97c1  Sources/RappCore/AppActions/BoxActions.swift
+d35c85a97b666c69cb0414ac5c5cd5016a767058a4246bb8286afa40983e4fe5  Sources/RappCore/AppActions/BoxActions.swift
 318b3b738f8f8caf8a2e062f5d79f55412dbef19adabac47908f784558f171d4  Sources/RappCore/AppActions/Turns.swift
 fbd01c7adac491c760fece282733bc9210be760552f990df91ef367f8cfe0374  Sources/RappCore/AppActions/UITree.swift
-250b55bfb9eb646acee183f2bbca9a04fe77bec311628cb023f440a156555354  Sources/RappCore/AppActions/AppRequest.swift
+2918330b434cb669ac3fe20f90f8622518f9ef2c292eb744bfb129833a2a4c2f  Sources/RappCore/AppActions/AppRequest.swift
 1ce4ea5bee0e98c52b4bcb947688ed93c30fca555f6620f4016fb93d2a7f11c7  Sources/rapp-host/AppMac.swift
 91e1f7a31ac193b868626d2a1a3a7f9ae8650951c1b3922d44043ce65dc3cf2d  Sources/RappCore/Clipboard.swift
 eace8dd21e12fed32b17e9802d4b9135b21675813948efd2ea68caf180525e77  Sources/RappCore/Console.swift

@@ -34,9 +34,14 @@ public struct BoxReport: Equatable {
     public var before: String?
     /// Keys actually pressed.
     public var pressed: Int
+    /// The raw box behind `end` (also someone's words, which `end` does not carry); nil when `end` is nil or,
+    /// after a clear, `.other`.
+    public var box: String?
 
-    public init(outcome: BoxOutcome, end: BoxEnd? = nil, title: String? = nil, before: String? = nil, pressed: Int = 0) {
+    public init(outcome: BoxOutcome, end: BoxEnd? = nil, title: String? = nil, before: String? = nil, pressed: Int = 0,
+                box: String? = nil) {
         self.outcome = outcome; self.end = end; self.title = title; self.before = before; self.pressed = pressed
+        self.box = box
     }
 }
 
@@ -93,6 +98,8 @@ private final class BoxRun {
     let left: LeftText?
     private let steps: AppSteps
     private var end: BoxEnd?
+    /// The raw box behind `end`.
+    private var last: String?
     private var title: String?
     private var before: String?
     private var pressed = 0
@@ -108,7 +115,13 @@ private final class BoxRun {
     }
 
     private func report(_ outcome: BoxOutcome) -> BoxReport {
-        BoxReport(outcome: outcome, end: end, title: title, before: before, pressed: pressed)
+        BoxReport(outcome: outcome, end: end, title: title, before: before, pressed: pressed, box: last)
+    }
+
+    /// A whole read of the box (nil: none): `end` and `last` follow it.
+    private func saw(_ value: String?) {
+        last = value
+        end = value.map(endOf)
     }
 
     /// Whose words `value` holds: none, the Host's (exactly as they are now), or someone's.
@@ -123,15 +136,15 @@ private final class BoxRun {
     private enum Read { case box(AppSteps.Box, UINode), stop(BoxOutcome) }
     private func read(_ what: String) -> Read {
         switch steps.look() {
-        case .none: end = nil; return .stop(.failed(.window, .rejected, what + "找不到这个应用的窗口"))
-        case .cut: end = nil; return .stop(.failed(.window, .unverifiable, what + Words.cut))
+        case .none: saw(nil); return .stop(.failed(.window, .rejected, what + "找不到这个应用的窗口"))
+        case .cut: saw(nil); return .stop(.failed(.window, .unverifiable, what + Words.cut))
         case .window(let w):
             if case .other(let why) = steps.checkChat(in: w) {
-                end = nil
+                saw(nil)
                 return .stop(.failed(.chat, .rejected, what + "对话变了。" + why))
             }
-            guard let b = steps.box(in: w) else { end = nil; return .stop(.failed(.input, .rejected, what + "找不到输入框")) }
-            end = endOf(b.value)
+            guard let b = steps.box(in: w) else { saw(nil); return .stop(.failed(.input, .rejected, what + "找不到输入框")) }
+            saw(b.value)
             return .box(b, w)
         }
     }
@@ -167,7 +180,7 @@ private final class BoxRun {
         guard let b = steps.box(in: window) else { return .failure(Stop(.failed(.input, .rejected, "找不到输入框"))) }
         before = b.value
         if let title, isHostText(b.value, title: title, left: left) { host = boxWords(b.value) }
-        end = endOf(b.value)
+        saw(b.value)
         return .success(b)
     }
 
@@ -198,6 +211,11 @@ private final class BoxRun {
         if profile.activateAfterRestore, let stop = activateOnce() { return report(stop) }
         let cleared = clearHostText(first, steps: steps)
         end = cleared.end
+        switch cleared.end {
+        case .mine(let s)?: last = s
+        case .empty?: last = ""
+        default: last = nil
+        }
         if !cleared.focused { return report(.failed(.focus, .rejected, "焦点放不进输入框，没动框里的字")) }
         if cleared.cleared { host = nil; return report(.cleared(had)) }
         switch cleared.end {
@@ -263,20 +281,20 @@ private final class BoxRun {
             if key == .enter { return report(afterEnter(words, before: turns(window, profile: profile))) }
             d.pause(0.3)
             guard let now = steps.readBox() else {
-                end = nil
+                saw(nil)
                 return report(.failed(.key, .unverifiable, "按了第 \(i) 个键，之后读不到输入框，停下了"))
             }
             let left = boxWords(now.value)
             switch key {
             case .delete:
                 if left == words {
-                    end = endOf(now.value)
+                    saw(now.value)
                     return report(.failed(.key, .noEffect, "按了第 \(i) 个键，框里的字没变，停下了"))
                 }
                 let was = Array(words.unicodeScalars), rest = Array(left.unicodeScalars)
                 guard rest.count < was.count, was.starts(with: rest) else {
                     host = nil
-                    end = endOf(now.value)
+                    saw(now.value)
                     return report(.failed(.key, .partial, "按了第 \(i) 个键，框里的字对不上了，停下了"))
                 }
                 host = left.isEmpty ? nil : left
@@ -285,7 +303,7 @@ private final class BoxRun {
             case .enter:
                 break
             }
-            end = endOf(now.value)
+            saw(now.value)
         }
         return report(.keys(changed: changed))
     }
@@ -296,8 +314,8 @@ private final class BoxRun {
         var emptied: Bool?
         for _ in 0..<20 {
             d.pause(0.5)
-            guard case .window(let w) = steps.look(), let b = steps.box(in: w) else { emptied = nil; end = nil; continue }
-            end = endOf(b.value)
+            guard case .window(let w) = steps.look(), let b = steps.box(in: w) else { emptied = nil; saw(nil); continue }
+            saw(b.value)
             emptied = isBlank(b.value)
             if emptied == true, steps.shows(text, now: turns(w, profile: profile), before: before) {
                 host = nil
