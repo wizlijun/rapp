@@ -8,6 +8,7 @@ environment:
   sdk: ^3.12.1
 
 dependencies:
+  camera: ^0.12.2
   clock: ^1.1.2
   crypto: ^3.0.7
   ffi: ^2.2.0
@@ -15,10 +16,12 @@ dependencies:
     sdk: flutter
   local_auth: ^3.0.3
   markdown: ^7.3.0
+  qr: ^4.0.0
   rapp_rime:
     path: packages/rapp_rime
   tray_manager: ^0.5.3
   window_manager: ^0.5.2
+  zxing2: ^0.2.4
 
 dev_dependencies:
   flutter_test:
