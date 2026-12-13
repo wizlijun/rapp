@@ -73,8 +73,13 @@ fn line(seq: u64, rec: &str) -> String {
     format!("{{\"seq\":{seq},\"rec\":{rec}}}\n")
 }
 
-/// `rec` (an object, serialized) with `"seq":seq` as its first key.
+/// `rec` (an object, serialized) with `"seq":seq` as its first key. `rec` must not have a `seq`
+/// key of its own (the caller removes a client's before `add`), or the reply would hold two.
 fn with_seq(seq: u64, rec: &str) -> String {
+    debug_assert!(
+        serde_json::from_str::<Map<String, Value>>(rec).map_or(true, |m| !m.contains_key("seq")),
+        "a flat record keeps no seq of its own"
+    );
     match rec.strip_prefix('{').map(str::trim_start) {
         Some(rest) if rest.starts_with('}') => format!("{{\"seq\":{seq}}}"),
         Some(rest) => format!("{{\"seq\":{seq},{rest}"),
