@@ -128,6 +128,7 @@ fn base_opts(home: PathBuf, log_dir: PathBuf, bin_dir: Option<PathBuf>, gui: Opt
         host: None,
         resident: Some(Resident::System),
         prelogin: true,
+        applock: None,
     }
 }
 

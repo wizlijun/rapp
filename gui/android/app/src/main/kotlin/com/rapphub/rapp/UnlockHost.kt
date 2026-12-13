@@ -35,6 +35,18 @@ class UnlockHost(private val app: Application, messenger: BinaryMessenger) {
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "forgetAll") {
+            worker.execute {
+                try {
+                    forgetAll()
+                    main.post { result.success(null) }
+                } catch (e: Exception) {
+                    Log.w("rapp", "unlock forgetAll failed: ${e.javaClass.simpleName}")
+                    main.post { result.error("keystore", "无法访问系统密钥库", null) }
+                }
+            }
+            return
+        }
         if (call.method != "read" && call.method != "save" && call.method != "forget") {
             result.notImplemented()
             return
@@ -122,6 +134,13 @@ class UnlockHost(private val app: Application, messenger: BinaryMessenger) {
     private fun forget(device: String) {
         val f = fileFor(device)
         if (f.exists() && !f.delete()) throw IllegalStateException("delete")
+    }
+
+    /** Every remembered password (a wipe, a public device). */
+    private fun forgetAll() {
+        for (f in dir().listFiles() ?: emptyArray()) {
+            if (!f.delete() && f.exists()) throw IllegalStateException("delete")
+        }
     }
 
     companion object {

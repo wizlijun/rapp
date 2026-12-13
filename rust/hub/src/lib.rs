@@ -12,6 +12,7 @@ mod host_profile;
 mod host_settings;
 mod hosts;
 mod labels;
+mod lock;
 mod link;
 mod netmon;
 mod pause;
@@ -74,6 +75,9 @@ pub struct Opts {
     /// round, the ask for shares) first waits for that list, at most [`FOLDED_WAIT`], so a device folded in an earlier
     /// run is not dialed at start. Off (tests, a hub with no GUI): nothing waits.
     pub wait_folded: bool,
+    /// Where `wiping.json` and the `public` mark live, outside the data root: `rapp_net::config::platform_config_dir()` on a PC,
+    /// the data root's parent in an app with no service (`owns_access`).
+    pub marker_dir: PathBuf,
 }
 
 /// How long the hub's own rounds wait at start for the GUI's `folded` list ([`Opts::wait_folded`]).
@@ -139,6 +143,9 @@ pub(crate) struct Hub {
     /// B's self-declared name in `auth` (spec §2): this machine's hostname.
     name: RwLock<String>,
     owns_access: bool,
+    marker_dir: PathBuf,
+    /// A public device whose last run ended without its wipe: `lock_status` says so, and the GUI wipes first.
+    wipe_needed: bool,
     embed_only: bool,
     log_dir: Option<PathBuf>,
     dual_stack: bool,
@@ -186,6 +193,8 @@ where
     opts.log.event(Lvl::Info, "hub_start", json!({"version": env!("CARGO_PKG_VERSION")}));
     rapp_net::log::forward_lib_warnings(opts.log.clone());
     let (map_ports, presence_every) = (opts.map_ports, opts.presence_every);
+    // Held as long as this hub runs: `rapp wipe` sees the app is open and deletes nothing under it (app-lock R13).
+    let _running = lock::hold_running(&opts.home, &opts.log);
     let hub = build(opts, output)?;
     let maps = map_ports.map(|range| {
         let p = ports::start(&hub, range);
@@ -272,6 +281,7 @@ where
     W: AsyncWrite + Unpin + Send + 'static,
 {
     let identity = Arc::new(rapp_wire::Identity::load_or_create(&opts.home, "device").context("device key")?);
+    let wipe_needed = lock::public_at_start(&opts.marker_dir, &opts.log);
     Ok(Arc::new(Hub {
         at: RwLock::new(HomeState { home: opts.home.clone(), identity }),
         ep: if opts.dual_stack {
@@ -299,6 +309,8 @@ where
         log: opts.log,
         name: RwLock::new(opts.name.clone().unwrap_or_else(rapp_net::config::hostname)),
         owns_access: opts.owns_access,
+        marker_dir: opts.marker_dir,
+        wipe_needed,
         embed_only: opts.embed_only,
         log_dir: opts.log_dir,
         dual_stack: opts.dual_stack,
@@ -698,6 +710,10 @@ impl Hub {
                 return Ok(None);
             }
             Some("no_lock") => services::no_lock(self, v).await?,
+            Some(
+                c @ ("lock_status" | "lock_setup" | "lock_check" | "lock_quick_passed" | "lock_change" | "lock_off" | "lock_owner"
+                | "lock_quick" | "wipe"),
+            ) => lock::command(self, c, v).await?.context("no answer")?,
             _ => bail!("unknown cmd"),
         }))
     }
@@ -868,6 +884,7 @@ mod folded_tests {
             map_ports: None,
             quiet_paused: false,
             wait_folded: true,
+            marker_dir: dir.join("config"),
         };
         crate::build(opts, tokio::io::sink()).unwrap()
     }

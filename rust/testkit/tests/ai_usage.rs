@@ -86,6 +86,7 @@ async fn service_with_ai(home: &Path, bins: &Path, user: &Path) -> rapp_service:
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap()

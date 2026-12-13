@@ -105,9 +105,6 @@ String? sendVoice({
 }) {
   final t = text.trim();
   if (t.isEmpty) return voiceBlank;
-  // A key with its own destination (a phone card's reply path) takes the words as they are.
-  final own = ownSend ? state.voiceSends[session.sid] : null;
-  if (own != null) return own(t, voice);
   final c = session.composer;
   String keep(String hint) {
     unawaited(c.keep(t, said: true));
@@ -116,6 +113,12 @@ String? sendVoice({
     if (voice.ai == null && voice.heard != null) c.pendingHeard = session.secureFocus ? null : voice.heard;
     return hint;
   }
+
+  // The app locked: nothing goes, not even to a key's own destination; the words wait in the draft (voice-keep).
+  if (state.appLocked) return keep(voiceBlocked);
+  // A key with its own destination (a phone card's reply path) takes the words as they are.
+  final own = ownSend ? state.voiceSends[session.sid] : null;
+  if (own != null) return own(t, voice);
 
   if (state.isDetaching(session.sid)) return keep(voiceBlocked);
   if (state.sendBlocked(session.sid)) {

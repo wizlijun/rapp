@@ -4538,6 +4538,26 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 - [ ] 10. 手机首页卡片「说一句」时断网：发不出去的话出现在那个终端的输入框里。
 - 没做：断线期间 Mac / Linux / Windows 应用画面上用快捷键开始新的录音（画面断线时失焦，快捷键起不来；按「按住说话」按钮可以）。
 
+## 应用锁（feat/app-lock，第一期，未合并）
+
+规格 `docs/superpowers/specs/2026-12-12-rapp-app-lock-design.md`（第 10 节验收），计划 `docs/superpowers/plans/2026-12-13-rapp-app-lock-p1.md`。自动门禁已过（cargo test / clippy / flutter analyze / flutter test / build-android debug / swift test）。
+
+实机检查：
+- [ ] 1. Mac：锁着时在远端画面和原生输入框里打字，什么都到不了远端；点锁屏盖住的输入框位置，输入框不拿焦点。
+- [ ] 2. Duo / iPhone / 安卓：多任务切换器里的预览是遮住的。
+- [ ] 3. 面容 / 指纹：Duo、iPhone、Mac Touch ID、Windows Hello 各解锁一次；关锁、改密码、换归属仍必须输密码。
+- [ ] 4. Duo：默认参数下 lock_check 耗时 ≤ 1 秒；慢了就停下来报告，不要先调参数。
+- [ ] 5. 公共电脑走一遍（只在备用机或备用账号上做；用 RAPP_HOME 起的实例会共用 platform_config_dir 的标记，别在主账号上试）：不能被远程连、关窗口即清除；`kill -9` 后下次启动先清除；公共电脑上更新退出也清除。
+- [ ] 6. 自己的电脑：连错 5 次等 30 秒、再错翻倍；公共电脑连错 5 次清除。
+- [ ] 7. 上架版：首次选「以后再说」能进演示，审核流程不被挡。
+
+还没过的门禁：
+- [ ] Windows：`scripts/check-windows.ps1`（涉及 service、svc-macos、cli 的 cmdkey、`unlock_channel.cpp`、`system_channel`、`flutter_window`）。
+- [ ] Linux：编一次 `rapp_desktop.cc`。
+- [ ] iOS：`scripts/build-ios.sh` 编一次。
+
+已知限制：没有 hub 就没有锁；命令行不上锁；有磁盘访问权限的人能直接读文件。
+
 ## 模型档位标记（SF-261212-19，feat/model-tier-marks，2026-12-13 合进本机 main 1fb3c704，未发版）实机检查
 
 规格 `docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md`（在主目录里还没进 git），计划 `docs/superpowers/plans/2026-12-12-rapp-model-tier-marks.md`。自动测试都过了，下面的都没在真机看过。
@@ -4601,3 +4621,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 - [ ] 发版后看 Host 目录里的派活技能（`.claude/skills/rapp-host-dispatch/SKILL.md` 等）是不是新的第 6 步（有 `--used`）；不是就在 Host 目录跑一次 `rapp host install --harness <程序名>`。
 - [ ] 真的 Host 的经验文件改成 `## <序号> <题>` 以后才会问；默认模板（一条一行）不问。改不改由东家定。
 - 已在测试里验过（testkit `lesson_used`，真的 rapp-cli、服务、rapp-term、Host 组件，临时 Host 目录）：规格验收第 1–8 行；计数第 9–12 行在 `cli/tests/host_lessons.rs` 和 `patrol` 的单元测试里。
+
+## Linux 0.15.212 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.212`（GitHub Release ID `479979026`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015212-parity.md`），涵盖总览多行列宽与首行对齐（`SF-261213-01`）、灵魂矩阵去实验标签与 Host「模型」4 档 × 厂家矩阵表（`SF-261213-02/03`）、未知模型 `?` 徽章（`SF-261213-04`）、全景去掉右下角资源卡片贴底背景图（`SF-261213-05`）与 `rapp tokens tasks` 按会话 ID 对齐终端（`SF-261213-07`）。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-service` `ai_usage::` 58/58、`rapp-term` `pty::ai::`、`rapp-cli` `statusline`）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、+403/403 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件含 `model_tiers.json`、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.212`（Release ID `479979026`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.212-omarchy-x86_64.tar.gz`（41,563,290 bytes，`84de3883737c271dd6298eb530839ef2092eda09151395502e9a86246f766022`）
+  - `rapp-omarchy-0.15.212-1-x86_64.pkg.tar.zst`（39,108,492 bytes，`0814313657ce8d7e05f206d77fbc66f7e7a19f4ed45adbc5143d7fdb04c59a85`）
+  - `rapp-0.15.212-omarchy-x86_64-SHA256SUMS`（211 bytes，`24fce48ef801010d18127ee17d09e32a957a3f926514d9f0c17ef1400379efb5`）

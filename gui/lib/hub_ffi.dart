@@ -36,6 +36,7 @@ String hubStartError(int rc) => switch (rc) {
       -1 => 'hub 已经在运行',
       -2 => 'hub 的参数不对',
       -4 => 'hub 内部出错（-4）',
+      -5 => '上一次清除没做完',
       _ => 'hub 起不来（$rc）',
     };
 

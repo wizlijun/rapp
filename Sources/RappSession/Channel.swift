@@ -101,6 +101,9 @@ public enum ChannelCommand: Equatable {
     case dropTextures(sid: Int64)
     /// This session's app-state rules pack (v16), UTF-8 JSON; "" = no rules.
     case stateRules(sid: Int64, json: String)
+    /// The app locked (app lock) or opened again: locked, A gets the releases of what it holds, then no key and no
+    /// voice hotkey goes to any session.
+    case setLocked(Bool)
 }
 
 /// Longest input source id `select_input` passes on (hosts cut theirs to 1024 bytes).
@@ -116,7 +119,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
                               "detach", "attach", "raise_detached", "set_detached_hidden", "fetch_clip", "copy_local", "drop_copy", "reveal",
                               "pin_save", "pin_load", "set_hidden", "close_window", "select_input", "auto_english",
                               "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "set_composer_hotkey", "voice_end",
-                              "clipboard_active"]
+                              "clipboard_active", "set_locked"]
     guard known.contains(method) else { throw ChannelError.unknown(method) }
     guard let map = args as? [String: Any] else { throw ChannelError.bad(method) }
     let a = Args(method: method, map: map)
@@ -143,6 +146,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
     }
     switch method {
     case "set_voice_hotkey": return .setVoiceHotkey(VoiceHotkey(json: map["hotkey"]))
+    case "set_locked": return .setLocked(try a.bool("locked"))
     case "set_composer_hotkey": return .setComposerHotkey(ComposerHotkey(json: map["hotkey"]))
     case "copy_local": return .copyLocal(copy: try a.block("copy"))
     case "drop_copy": return .dropCopy(copy: try a.block("copy"))

@@ -42,6 +42,12 @@ async fn serve_conn(state: Arc<State>, conn: Connection) {
     let remote = conn.remote_address();
     let private = is_private(remote.ip());
     let mut peer = Peer { addr: remote.to_string(), name: None, id: None, path: if private { "lan" } else { "direct" }, fp: None, guest: false };
+    // A public computer lets nobody in, whatever the protocol: before the ALPN branch.
+    if state.is_public() {
+        state.log.event(Lvl::Warn, "rejected", peer.fields(json!({"reason": "public"})));
+        conn.close(crate::public_watch::CLOSE_PUBLIC.into(), crate::public_watch::PUBLIC_DEVICE.as_bytes());
+        return;
+    }
     // Registered before any check, so a password change while B is still saying hello closes it.
     state.conns.add_quic(&conn);
     if alpn(&conn).as_deref() == Some(ALPN_DEVICE) {
@@ -199,8 +205,17 @@ async fn reply_and_finish<W: AsyncWrite + Unpin>(s: &mut W, v: Value) -> Result<
     Ok(())
 }
 
+/// A request that reached a public computer (relayed streams and channels come here, not through `serve_conn`).
+pub(crate) async fn refuse_public(state: &State, mut s: Pipe, peer: &Peer) -> Result<()> {
+    state.log.event(Lvl::Warn, "rejected", peer.fields(json!({"reason": "public"})));
+    reply_and_finish(&mut s, err("public device")).await
+}
+
 /// One request on an authenticated stream (a direct QUIC stream, or a relayed one).
 pub async fn serve_request(state: &Arc<State>, mut s: Pipe, peer: Peer) -> Result<()> {
+    if state.is_public() {
+        return refuse_public(state, s, &peer).await;
+    }
     let v = read_request(&mut s).await?;
     serve_value(state, s, v, peer).await
 }
@@ -265,6 +280,9 @@ pub(crate) fn is_center_share(state: &State, port: u16) -> bool {
 /// first request of a relayed stream, `channel::serve`): on a direct connection, or inside a
 /// channel, it is an unknown op.
 pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) -> Result<()> {
+    if state.is_public() {
+        return refuse_public(state, s, &peer).await;
+    }
     if still_guest(state, &peer) && !guest_may(state, &v) {
         // What it asked is named (never its arguments): the 访问记录 says what a guest tried.
         state.log.event(Lvl::Info, "guest_refused", peer.fields(json!({"op": v["op"]})));

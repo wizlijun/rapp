@@ -3,12 +3,15 @@
 #include <flutter/standard_method_codec.h>
 
 #include <algorithm>
+#include <string>
+#include <utility>
 
 namespace rapp {
 
 namespace {
 
 constexpr char kChannelName[] = "rapp/system";
+constexpr char kLockChannelName[] = "rapp/system_lock";
 constexpr double kBaseFontSize = 15.0;
 
 }  // namespace
@@ -17,6 +20,9 @@ SystemChannel::SystemChannel(flutter::BinaryMessenger* messenger, HWND hwnd)
     : hwnd_(hwnd),
       channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           messenger, kChannelName,
+          &flutter::StandardMethodCodec::GetInstance())),
+      lock_channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          messenger, kLockChannelName,
           &flutter::StandardMethodCodec::GetInstance())) {
   last_visible_ = IsVisible();
   channel_->SetMethodCallHandler(
@@ -80,6 +86,18 @@ void SystemChannel::NotifyVisibility() {
     channel_->InvokeMethod("visible",
                            std::make_unique<flutter::EncodableValue>(vis));
   }
+}
+
+void SystemChannel::NotifyAway(const char* why, bool on) {
+  if (!lock_channel_) {
+    return;
+  }
+  flutter::EncodableMap args{
+      {flutter::EncodableValue("why"), flutter::EncodableValue(std::string(why))},
+      {flutter::EncodableValue("on"), flutter::EncodableValue(on)},
+  };
+  lock_channel_->InvokeMethod(
+      "away", std::make_unique<flutter::EncodableValue>(std::move(args)));
 }
 
 }  // namespace rapp

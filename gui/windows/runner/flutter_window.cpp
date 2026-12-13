@@ -2,6 +2,8 @@
 
 #include <optional>
 
+#include <wtsapi32.h>
+
 #include "flutter/generated_plugin_registrant.h"
 #include "single_instance.h"
 
@@ -40,6 +42,10 @@ bool FlutterWindow::OnCreate() {
       std::make_unique<rapp::LocalImeChannel>(messenger, GetHandle());
   sumi_candidates_channel_ =
       std::make_unique<rapp::SumiCandidatesChannel>(messenger, GetHandle());
+  // The app lock counts a locked screen as away (WM_WTSSESSION_CHANGE below).
+  if (!is_cm_) {
+    ::WTSRegisterSessionNotification(GetHandle(), NOTIFY_FOR_THIS_SESSION);
+  }
 
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
@@ -59,6 +65,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (!is_cm_) {
+    ::WTSUnRegisterSessionNotification(GetHandle());
+  }
   sumi_candidates_channel_.reset();
   local_ime_channel_.reset();
   dictation_channel_.reset();
@@ -136,6 +145,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       if (dictation_channel_) {
         dictation_channel_->RefreshFocus();
+      }
+      break;
+    case WM_WTSSESSION_CHANGE:
+      if (system_channel_ && !is_cm_ &&
+          (wparam == WTS_SESSION_LOCK || wparam == WTS_SESSION_UNLOCK)) {
+        system_channel_->NotifyAway("screen", wparam == WTS_SESSION_LOCK);
+      }
+      break;
+    case WM_POWERBROADCAST:
+      if (system_channel_ && !is_cm_ &&
+          (wparam == PBT_APMSUSPEND || wparam == PBT_APMRESUMEAUTOMATIC)) {
+        system_channel_->NotifyAway("sleep", wparam == PBT_APMSUSPEND);
       }
       break;
     case WM_FONTCHANGE:

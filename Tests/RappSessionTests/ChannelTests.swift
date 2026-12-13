@@ -358,6 +358,13 @@ final class ChannelTests: XCTestCase {
         XCTAssertNil(try? channelCommand("voice_end", [:]))
     }
 
+    func testSetLocked() throws {
+        XCTAssertEqual(try channelCommand("set_locked", ["locked": true]), .setLocked(true))
+        XCTAssertEqual(try channelCommand("set_locked", ["locked": false]), .setLocked(false))
+        XCTAssertNil(try? channelCommand("set_locked", [:]))
+        XCTAssertNil(try? channelCommand("set_locked", ["locked": "yes"]))
+    }
+
     func testUnknownMethodIsNotImplemented() {
         XCTAssertThrowsError(try channelCommand("detach_everything", ["sid": 1])) { error in
             XCTAssertEqual(error as? ChannelError, .unknown("detach_everything"))

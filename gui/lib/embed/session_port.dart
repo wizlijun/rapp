@@ -587,6 +587,17 @@ SessionEvent? parseSessionEvent(String method, Object? args) {
   return null;
 }
 
+/// What still goes to A while the app is locked (app lock): everything but the user's input. A press of a key or a
+/// button, a wheel, a drop, the writing panel's words, a clipboard or menu pick, a system password, closing a cover or a
+/// window are held back; a release still goes, so nothing stays held on A.
+bool goesWhileLocked(String method, Map<String, Object?> args) => switch (method) {
+      'key' || 'key_event' => args['down'] == false,
+      'mouse' => args['kind'] == 'up',
+      'scroll' || 'latch' || 'composer_send' || 'clip_pick' || 'menu_pick' || 'unlock' || 'dismiss_cover' ||
+      'select_input' || 'close_window' || 'move_top_left' || 'drop_files' => false,
+      _ => true,
+    };
+
 /// The runner's embedded sessions. Every method is one channel call with the same name in
 /// snake case; [invoke] carries it (the real channel, or a fake that records it).
 abstract class SessionPort {
@@ -600,8 +611,22 @@ abstract class SessionPort {
   Future<Object?> invoke(String method, Map<String, Object?> args);
 
   void _send(String method, Map<String, Object?> args) {
+    if (_locked && !goesWhileLocked(method, args)) return;
     // Fire and forget: the runner ignores calls for sessions it no longer has.
     unawaited(invoke(method, args).then<void>((_) {}, onError: (Object _) {}));
+  }
+
+  bool _locked = false;
+
+  /// The app is behind its lock screen ([setLocked]).
+  @protected
+  bool get locked => _locked;
+
+  /// The app locked (app lock) or opened again. Locked, A first gets the releases of the keys it holds; then no key
+  /// and no voice hotkey goes to any session, and the calls [goesWhileLocked] refuses are dropped here, until it opens.
+  void setLocked(bool locked) {
+    _locked = locked;
+    unawaited(invoke('set_locked', {'locked': locked}).then<void>((_) {}, onError: (Object _) {}));
   }
 
   /// Must come first (textures register only after it); returns the double-click interval in ms.

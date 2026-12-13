@@ -742,6 +742,7 @@ impl LanA {
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
             };
             match rapp_service::Service::start(opts).await {
                 Ok(s) => {
