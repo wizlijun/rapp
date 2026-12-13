@@ -1,6 +1,10 @@
 //! `rapp canvas` (canvas spec §11): the editing tool for a project canvas. Arguments, finding the
 //! repo and the project a canvas file belongs to, and `new`, `add` and `set`, which change the source
-//! file by editing its text only where the change is (plan A23).
+//! file by editing its text only where the change is (plan A23). `check` and `rules` are in
+//! `check`, `show` and `export` in `show`.
+
+pub mod check;
+pub mod show;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -453,9 +457,10 @@ pub async fn run(what: What, json: bool) {
         What::Set { file, frame, rules, skill, template } => {
             set(&env, &file, &frame, rules.as_deref(), skill.as_deref(), template.as_deref())
         }
-        What::Check { .. } | What::Rules { .. } | What::Show { .. } | What::Export { .. } => {
-            out.fail("unsupported", "这条命令还没做好", None)
-        }
+        What::Check { file } => check::check(&env, &file),
+        What::Rules { file } => check::rules(&env, &file),
+        What::Show { file, at, out } => show::show(&env, &file, at, out.as_deref()).await,
+        What::Export { file, frame, fmt } => show::export_frame(&env, &file, &frame, &fmt).await,
     }
 }
 
@@ -464,7 +469,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const PROGRESS: &str = include_str!("../../../docs/superpowers/specs/2026-12-13-rapp-project-canvas-schema/examples/progress.canvas");
+    const PROGRESS: &str = include_str!("../../../../docs/superpowers/specs/2026-12-13-rapp-project-canvas-schema/examples/progress.canvas");
 
     fn a(v: &[&str]) -> Result<(What, bool), String> {
         parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>())

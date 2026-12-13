@@ -347,7 +347,7 @@ type Rec = Map<String, Value>;
 const NOT_SENT: i32 = 3;
 /// How long one IPC call may take; `gather_ls` waits up to 3 s for its pull first.
 const CALL: Duration = Duration::from_secs(15);
-const NO_SERVICE: &str = "连不上这台电脑的 rApp 服务";
+pub(crate) const NO_SERVICE: &str = "连不上这台电脑的 rApp 服务";
 
 /// `--scope`: `free` as it is; otherwise a project's name or the start of its id (as `rapp ctx`).
 pub fn resolve_scope(word: &str, all: &[Project]) -> Result<String, String> {
@@ -578,7 +578,7 @@ fn short_time(secs: u64) -> String {
     local_time(secs, "%m-%d %H:%M")
 }
 
-fn long_time(secs: u64) -> String {
+pub(crate) fn long_time(secs: u64) -> String {
     local_time(secs, "%Y-%m-%d %H:%M")
 }
 
@@ -605,7 +605,7 @@ fn listed(r: &Value) -> (Vec<Rec>, BTreeSet<String>) {
     (recs, pending)
 }
 
-async fn ls_call(scope: Option<&str>) -> Result<Value, Gone> {
+pub(crate) async fn ls_call(scope: Option<&str>) -> Result<Value, Gone> {
     let mut c = json!({"cmd": "gather_ls"});
     if let Some(s) = scope {
         c["scope"] = json!(s);

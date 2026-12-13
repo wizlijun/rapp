@@ -15,18 +15,20 @@ pub fn canvas_dir(repo: &Path) -> Result<Option<String>, table::Bad> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(table::Bad { line: 1, why: "CONTEXT.md 读不出来".into() }),
     };
-    let t = table::parse(&text)?;
-    let Some(e) = t.entries.iter().find(|e| e.class == Some(table::Class::Canvas) && e.kind == table::Kind::Dir) else {
-        return Ok(None);
-    };
+    Ok(canvas_dir_in(&table::parse(&text)?))
+}
+
+/// The canvas directory a parsed entry table names, as `canvas_dir` gives it.
+pub fn canvas_dir_in(t: &table::Table) -> Option<String> {
+    let e = t.entries.iter().find(|e| e.class == Some(table::Class::Canvas) && e.kind == table::Kind::Dir)?;
     let mut w = e.where_.as_str();
     while let Some(rest) = w.strip_prefix("./") {
         w = rest;
     }
     if w.is_empty() || w == "." {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(if w.ends_with('/') { w.to_string() } else { format!("{w}/") }))
+    Some(if w.ends_with('/') { w.to_string() } else { format!("{w}/") })
 }
 
 #[cfg(test)]
