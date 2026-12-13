@@ -33,6 +33,37 @@ const _bars = 24;
 /// What the bubble and the hint keep clear on the stage's left.
 const _leftClear = 20.0;
 
+/// The column's distance from the row (above it, or below).
+const _above = 8.0;
+
+/// Kept from the window's sides.
+const _edge = 8.0;
+
+/// The column (or the hint) at the row's right end: [_above] over the row's [top], or under its [bottom] when
+/// [below]; right-aligned to [right] but kept [_edge] inside [visible] (SF-261213-19).
+class _Place extends SingleChildLayoutDelegate {
+  _Place({required this.right, required this.top, required this.bottom, required this.visible, required this.below});
+
+  final double right, top, bottom;
+  final Rect visible;
+  final bool below;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(maxWidth: math.max(0.0, visible.width - 2 * _edge));
+
+  @override
+  Offset getPositionForChild(Size size, Size child) {
+    final double x = (right - child.width).clamp(visible.left + _edge, math.max(visible.left + _edge, visible.right - _edge - child.width));
+    final y = below ? bottom + _above : top - _above - child.height;
+    return Offset(x, y.clamp(visible.top, math.max(visible.top, visible.bottom - child.height)));
+  }
+
+  @override
+  bool shouldRelayout(_Place old) =>
+      old.right != right || old.top != top || old.bottom != bottom || old.visible != visible || old.below != below;
+}
+
 /// The row's right end: [others] (the rest of the row) then the 按住说话 button. Owns the session's [VoiceHold].
 class DesktopVoice extends StatefulWidget {
   const DesktopVoice({
@@ -83,6 +114,11 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
   bool _reduced = false;
   VoicePick _released = VoicePick.send;
   String _said = '';
+
+  // The side the column took at this hold's press (SF-261213-19): null until it is placed, then kept unless the
+  // window or the keyboard leaves it too little room. [_placedIn]: the visible window it was placed in.
+  bool? _below;
+  Rect? _placedIn;
 
   MainState get _state => widget.state;
   Object get _sid => widget.session.sid;
@@ -183,6 +219,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
       _up = true;
       _levels = List.filled(_bars, 0);
       _said = '';
+      _below = null;
       _exit.value = 1;
       if (_hold.showing) _hold.showing = false;
     } else if (!_hold.holding && _up) {
@@ -298,26 +335,39 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
       listenable: Listenable.merge([_hold, voice]),
       builder: (context, _) {
         final active = _hold.active;
-        final above = active
-            ? _column(context, reduced)
-            : _hold.hint != null
-            ? voiceHint(_hold, maxWidth: math.max(0.0, widget.maxWidth - _leftClear))
-            : null;
         // The bubble, the targets and the hint stand 8 above the row's right end, in the overlay: the input block
-        // (drawn over the corner row) must not cover them (input-dock final review).
+        // (drawn over the corner row) must not cover them (input-dock final review). With no room above (the row at
+        // the window's top), 8 below it instead, in mirror order (SF-261213-19); kept inside the window sideways.
         return OverlayPortal.overlayChildLayoutBuilder(
           controller: _portal,
           overlayChildBuilder: (context, info) {
-            if (above == null) return const SizedBox.shrink();
-            final corner = MatrixUtils.transformPoint(info.childPaintTransform, Offset(info.childSize.width, 0));
-            return Stack(
-              children: [
-                Positioned(
-                  right: info.overlaySize.width - corner.dx,
-                  bottom: info.overlaySize.height - corner.dy + 8,
-                  child: KeyedSubtree(key: const Key('voice-above'), child: above),
-                ),
-              ],
+            if (!active && _hold.hint == null) return const SizedBox.shrink();
+            final m = info.childPaintTransform;
+            final top = MatrixUtils.transformPoint(m, Offset(info.childSize.width, 0));
+            final foot = MatrixUtils.transformPoint(m, Offset(info.childSize.width, info.childSize.height));
+            final mq = MediaQuery.of(context);
+            final all = Offset.zero & info.overlaySize;
+            var visible = voiceScreen(mq.size, mq.padding, mq.viewInsets).intersect(all);
+            if (visible.width <= 0 || visible.height <= 0) visible = all;
+            final scaler = mq.textScaler;
+            final up = top.dy - _above - visible.top, down = visible.bottom - foot.dy - _above;
+            final Widget child;
+            final bool below;
+            if (active) {
+              final need = _columnNeed(scaler);
+              below = _side(up, down, need, visible);
+              final room = below ? down : up;
+              final line = voiceLineHeight(scaler);
+              final lines = voiceBubbleLines(room - (need - voiceBubbleHeight(line, pad: 32)), line, pad: 32);
+              child = _column(context, reduced, below, lines);
+            } else {
+              final need = 8 + 2 * scaler.scale(14) * 1.4;
+              below = up < need && down > up;
+              child = voiceHint(_hold, maxWidth: math.max(0.0, widget.maxWidth - _leftClear));
+            }
+            return CustomSingleChildLayout(
+              delegate: _Place(right: top.dx, top: top.dy, bottom: foot.dy, visible: visible, below: below),
+              child: KeyedSubtree(key: const Key('voice-above'), child: child),
             );
           },
           child: Row(
@@ -361,10 +411,41 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
     );
   }
 
-  Widget _column(BuildContext context, bool reduced) {
+  // The column's greatest height: the bubble at four lines, 8, the targets, 4, the hint.
+  double _columnNeed(TextScaler s) =>
+      voiceBubbleHeight(voiceLineHeight(s), pad: 32) + 8 + (12 + s.scale(15) * 1.4) + 4 + (4 + s.scale(13) * 1.4);
+
+  // Above unless it has less than [need] there: the side is chosen at the press and kept while it still has room.
+  bool _side(double up, double down, double need, Rect visible) {
+    var b = _below;
+    if (b == null || (visible != _placedIn && (b ? down : up) < need)) {
+      b = up >= need ? false : (down >= need ? true : down > up);
+    }
+    _placedIn = visible;
+    return _below = b;
+  }
+
+  Widget _column(BuildContext context, bool reduced, bool below, int lines) {
     final t = RappTokens.of(context);
     final pick = _hold.holding ? _hold.pick : _released;
+    final targets = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _target(t, const Key('voice-edit'), _editBox, Icons.edit_outlined, '编辑', 'Tab', pick == VoicePick.edit),
+        const SizedBox(width: 8),
+        _target(t, const Key('voice-cancel'), _cancelBox, Icons.close, '取消', 'Esc', pick == VoicePick.cancel),
+      ],
+    );
+    final hint = DecoratedBox(
+      key: const Key('voice-line'),
+      decoration: t.floatBox(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Text(voiceHintLine(pick, below: below), style: TextStyle(color: t.text, fontSize: 13, height: 1.4)),
+      ),
+    );
     final width = (widget.maxWidth - _leftClear).clamp(0.0, 480.0);
+    final bubble = _bubble(context, t, pick, width, lines);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: reduced ? 1 : 0, end: 1),
       duration: reduced ? Duration.zero : _rise,
@@ -375,35 +456,20 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
           // Out: a send rises as it fades; 取消 and 编辑 fade where they are.
           final o = _exit.value;
           final rise = _hold.holding || pick != VoicePick.send ? 0.0 : -8 * (1 - o);
+          // In: out of the row, up (or down when the column is below it).
           return Opacity(
             opacity: v * o,
-            child: Transform.translate(offset: Offset(0, 8 * (1 - v) + rise), child: child),
+            child: Transform.translate(offset: Offset(0, (below ? -8 : 8) * (1 - v) + rise), child: child),
           );
         },
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          _bubble(context, t, pick, width),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _target(t, const Key('voice-edit'), _editBox, Icons.edit_outlined, '编辑', 'Tab', pick == VoicePick.edit),
-              const SizedBox(width: 8),
-              _target(t, const Key('voice-cancel'), _cancelBox, Icons.close, '取消', 'Esc', pick == VoicePick.cancel),
-            ],
-          ),
-          const SizedBox(height: 4),
-          DecoratedBox(
-            decoration: t.floatBox(),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              child: Text(voiceHintLine(pick), style: TextStyle(color: t.text, fontSize: 13, height: 1.4)),
-            ),
-          ),
-        ],
+        // The hint nearest the row, the bubble farthest, on either side.
+        children: below
+            ? [hint, const SizedBox(height: 4), targets, const SizedBox(height: 8), bubble]
+            : [bubble, const SizedBox(height: 8), targets, const SizedBox(height: 4), hint],
       ),
     );
   }
@@ -432,7 +498,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
         ),
       );
 
-  Widget _bubble(BuildContext context, RappTokens t, VoicePick pick, double width) {
+  Widget _bubble(BuildContext context, RappTokens t, VoicePick pick, double width, int lines) {
     final voice = _voice;
     final (fill, ink, border) = switch (pick) {
       VoicePick.send => (t.text, t.bg, null),
@@ -443,7 +509,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
     final style = TextStyle(color: ink, fontSize: 17, height: 1.35, fontWeight: t.eink ? FontWeight.w700 : null);
     // Holding: the live words. Going out: the last of them (a cancel has cleared the recogniser's).
     final said = _hold.holding ? (_said = _hold.fixedText) : _said;
-    final words = said.isEmpty ? voiceWaiting(voice) : voiceTail(said, style, width - 32, MediaQuery.textScalerOf(context));
+    final words = said.isEmpty ? voiceWaiting(voice) : voiceTail(said, DefaultTextStyle.of(context).style.merge(style), width - 32, MediaQuery.textScalerOf(context), lines: lines);
     return KeyedSubtree(
       key: _bubbleBox,
       child: CustomPaint(

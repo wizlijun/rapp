@@ -18,11 +18,16 @@ const _tail = 6.0;
 /// The height [VoiceBubbleFrame]'s tail adds at the bottom.
 const voiceBubbleTail = _tail;
 
-String voiceHintLine(VoicePick p) => switch (p) {
-  VoicePick.send => '松手 发送',
+/// What the send bar (the Mac's hint) says for [p]. [below]: 取消 and 编辑 are under it, so it says which way they are
+/// (SF-261213-19); above, it says only 松手 发送, as before.
+String voiceHintLine(VoicePick p, {bool below = false}) => switch (p) {
+  VoicePick.send => below ? voiceHintBelow : '松手 发送',
   VoicePick.cancel => '松手 取消',
   VoicePick.edit => '松手 改一改再发',
 };
+
+/// The send line when 取消 and 编辑 are under it.
+const voiceHintBelow = '松手 发送，往下拖到取消或编辑';
 
 /// Over the whole stage. Shows while [hold] holds and through the release; otherwise it is an empty box
 /// that only lends its size and place to the hold (`hold.stageKey`).
@@ -51,7 +56,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
   List<double> _levels = List.filled(_bars, 0);
   // The words as they were when the release began: the bubble keeps them while it fades (a cancel clears them).
   String _said = '';
-  (String, double, String)? _tailKey;
+  (String, double, int, String)? _tailKey;
   final _bubbleBox = GlobalKey();
   // A release the tidy will likely take: the bubble stays as it is (the rest goes out) until its card stands there.
   bool _handing = false;
@@ -194,8 +199,13 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
     );
   }
 
-  Widget _frame(BuildContext context, VoicePanel panel, Size stage) {
+  Widget _frame(BuildContext context, VoicePanel pressed, Size stage) {
     final t = RappTokens.of(context);
+    // The side was chosen at the press; a keyboard or a window change that leaves it too little room chooses again.
+    final box = _hold.stageKey.currentContext?.findRenderObject() as RenderBox?;
+    final panel = box == null || !box.attached ? pressed : pressed.refit(voiceVisibleIn(context, box, stage));
+    if (!identical(panel, pressed)) _hold.panel = panel;
+    final below = panel.below;
     final v = _c.value;
     final double scrim, shown, bubble, rise;
     if (_releasing) {
@@ -210,8 +220,8 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
       rise = 8 * (1 - bubble);
     }
     final pick = _releasing ? _released : _hold.pick;
-    // 取消 | 编辑 come up out of the send bar.
-    final lift = _reduced ? 0.0 : 8 * (1 - shown);
+    // 取消 | 编辑 come out of the send bar (up, or down when the panel grows down).
+    final lift = _reduced ? 0.0 : (below ? -8 : 8) * (1 - shown);
     final width = panel.send.width;
     return Stack(
       key: const Key('voice-panel'),
@@ -219,7 +229,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
         if (!t.eink) Positioned.fill(child: ColoredBox(color: t.bg.withValues(alpha: .45 * scrim))),
         Positioned.fromRect(
           rect: panel.send,
-          child: Opacity(opacity: shown, child: _sendBar(t, pick)),
+          child: Opacity(opacity: shown, child: _sendBar(t, pick, below)),
         ),
         for (final which in const [VoicePick.cancel, VoicePick.edit])
           Positioned.fromRect(
@@ -229,12 +239,18 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
         Positioned(
           left: panel.send.left,
           width: width,
-          bottom: stage.height - (panel.top - VoicePanel.gap),
+          top: below ? panel.wordsEdge : null,
+          bottom: below ? null : stage.height - panel.wordsEdge,
           child: Opacity(
             opacity: bubble,
             child: Transform.translate(
-              offset: Offset(0, _reduced ? 0 : rise),
-              child: _bubble(context, t, pick, width, panel.right),
+              // Growing down, the words come down out of the pills as they come up out of them above.
+              offset: Offset(0, _reduced ? 0 : (below && !_releasing ? -rise : rise)),
+              child: KeyedSubtree(
+                key: const Key('voice-bubble'),
+                child: _bubble(context, t, pick, width, panel.right,
+                    voiceBubbleLines(panel.bubbleRoom, voiceLineHeight(MediaQuery.textScalerOf(context)))),
+              ),
             ),
           ),
         ),
@@ -252,7 +268,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
   Color _plain(RappTokens t) => Color.alphaBlend(t.raise.first, t.float.first);
 
   /// Where the control was: 「松手 …」, outlined while the finger is on it.
-  Widget _sendBar(RappTokens t, VoicePick pick) {
+  Widget _sendBar(RappTokens t, VoicePick pick, bool below) {
     final on = pick == VoicePick.send;
     // Paper: the finger on it is a solid black block with white words.
     final block = on && t.eink;
@@ -265,7 +281,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
       ),
       child: Center(
         child: Text(
-          voiceHintLine(pick),
+          voiceHintLine(pick, below: below),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: block ? t.pickInk : (on ? t.text : t.muted), fontSize: 15, fontWeight: FontWeight.w600),
@@ -294,7 +310,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
     );
   }
 
-  Widget _bubble(BuildContext context, RappTokens t, VoicePick pick, double width, bool right) {
+  Widget _bubble(BuildContext context, RappTokens t, VoicePick pick, double width, bool right, int lines) {
     final (fill, ink, border) = switch (pick) {
       VoicePick.send => (t.text, t.bg, null),
       VoicePick.cancel => (t.raise.first, t.muted, t.line),
@@ -304,7 +320,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
     final style = TextStyle(color: ink, fontSize: 17, height: 1.35, fontWeight: t.eink ? FontWeight.w700 : null);
     // Holding: the live words. Releasing: the last of them, kept (a native error has already cleared the text).
     final said = _releasing ? _said : (_said = widget.hold.fixedText);
-    final words = said.isEmpty ? voiceWaiting(widget.voice) : _tailOf(said, style, width - 32, MediaQuery.textScalerOf(context));
+    final words = said.isEmpty ? voiceWaiting(widget.voice) : _tailOf(said, DefaultTextStyle.of(context).style.merge(style), width - 32, MediaQuery.textScalerOf(context), lines);
     return CustomPaint(
       key: _bubbleBox,
       painter: VoiceBubbleFrame(
@@ -350,24 +366,25 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
     );
   }
 
-  // At most 4 lines: the end of what was said (see [voiceTail]); the last answer is kept.
-  String _tailOf(String s, TextStyle style, double width, TextScaler scaler) {
+  // At most [lines] lines: the end of what was said (see [voiceTail]); the last answer is kept.
+  String _tailOf(String s, TextStyle style, double width, TextScaler scaler, int lines) {
     final k = _tailKey;
-    if (k != null && k.$1 == s && k.$2 == width) return k.$3;
-    final out = voiceTail(s, style, width, scaler);
-    _tailKey = (s, width, out);
+    if (k != null && k.$1 == s && k.$2 == width && k.$3 == lines) return k.$4;
+    final out = voiceTail(s, style, width, scaler, lines: lines);
+    _tailKey = (s, width, lines, out);
     return out;
   }
 }
 
-/// At most 4 lines: the end of what was said, with … in front when the start is cut.
-String voiceTail(String s, TextStyle style, double width, TextScaler scaler) {
+/// At most [lines] lines (4 unless the screen has less room): the end of what was said, with … in front when the
+/// start is cut.
+String voiceTail(String s, TextStyle style, double width, TextScaler scaler, {int lines = 4}) {
   bool fits(int from) {
     final tp = TextPainter(
       text: TextSpan(text: from == 0 ? s : '…${s.substring(from)}', style: style),
       textDirection: TextDirection.ltr,
       textScaler: scaler,
-      maxLines: 4,
+      maxLines: lines,
     )..layout(maxWidth: width);
     final ok = !tp.didExceedMaxLines;
     tp.dispose();
