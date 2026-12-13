@@ -178,6 +178,7 @@
 - [ ] 计划 C：外壳在 `place` 写回源文件失败时，要再 `set` 一次原来的场景，页面才会把容器挪回去（页面已经乐观地挪了）。
 - [ ] 计划 C：安卓外壳自己解码 `rapp-do:` 地址里的编号，`Uri.getQueryParameter` 遇到这种不透明地址会抛错（预检的文字更正）。
 - [ ] 计划 D：画布页的 CSP（B15）只认 `rapp-app:` 和 `file:`。Windows、Linux 的外壳要是用别的 scheme 装页面，同时改 `gui/pages/static/canvas.html` 的这一行和 `test/guard.test.ts`。
+- [ ] 设备上看：Mac 触控板捏合会不会缩放两次（gesturechange 和 ctrl+滚轮都来）。
 - 外壳每次 `set`：不给 `opts` 就保留上次的主题、拖动、触摸；给了 `opts`，没写的 `drag`、`touch` 当 `false`。
 
 ### 手机键盘按钮分三下（SF-261213-26，fix/sf-261213-26，2026-12-13）

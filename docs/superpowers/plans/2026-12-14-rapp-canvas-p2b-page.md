@@ -50,7 +50,7 @@
 - `opts.touch`：`true` 时（手机、平板）第一次手势之前在下面显示一行操作提示。
 - `CanvasTheme`：阅读页的 7 个键 `bg text muted line raise link warn`（`gui/lib/view/reader.dart` 的 `pageTheme`），另加 6 个可选键 `on panel ok attention danger tint`，取 `RappTokens` 的同名色（`panel` 取 `panel.first`；`tint` 带透明度，写成 `rgba(r,g,b,a)`）。没给的退回：`on`←`text`，`panel`←`raise`，`ok`←`link`，`attention`←`text`，`danger`←`warn`，`tint`←`raise`。
 - `rapp.live` 里页面读的键：`state`（必有）、`kind`、`name`、`msg`（规格），外加应用加的 3 个可选键：`word`（总览卡片第二行的状态字，即 Dart `programPart(ps)` 的文字，如「等确认」「在干活 40%」）、`app`（程序名，如 `claude`）、`device`（设备的显示名）。schema 的 `live` 不禁止多的键。有 `word` 用 `word`，没有时页面只按 `state` 退回一个状态字（预检 R11，不抄 `programPart` 的表）。
-- 正在工作的卡片的排法以预检 R4 为准（56 高里 3 行：标题小字；灯、名字、状态字；最近一句），B3 里「高度小于 68 不显示 `msg`」不再适用：最近一句总在第 3 行，完整的在 `title`/`aria-label` 里。
+- 正在工作的卡片的排法以预检 R4 为准（56 高里 3 行：标题小字；灯、状态字、名字、`>_ <app> · <device>`、`›`；最近一句），B3 里「高度小于 68 不显示 `msg`」不再适用：最近一句总在第 3 行。状态字排在名字前面、不被截断（§10.1），名字和 `>_` 那一段放不下时省略；没有 app 也没有 device 时不写 `>_`。`aria-label` 是「进入终端：<名字>，<状态字>，<app · device>，<最近一句>」（缺的不写），完整的最近一句也在 `title` 里。
 
 **页面到外壳**（只有导航；外壳在 `decidePolicyFor` / `shouldOverrideUrlLoading` 拦下，只认这两种，其余一律取消）：
 
@@ -59,7 +59,7 @@
 | `rapp-do:open?node=<编号>` | 人点了一张卡片（历史的或正在工作的，外壳按场景里有没有 `live` 决定进终端还是看汇报）、一个 JSON Canvas 的 `file` 节点或 `link` 节点 | 卡片本身就是 `<a href="rapp-do:open?node=…">`：一次真的点击，键盘回车也行 |
 | `rapp-do:place?node=<编号>&x=<整数>&y=<整数>&width=<整数>&height=<整数>` | 人在容器的标题栏上拖完、或在右下角拉完，松手时位置或大小变了 | 页面在 `pointerup` 的处理函数里同步调用 `location.assign` |
 
-- 编号用 `encodeURIComponent` 编码（斜杠 `%2F`、空格 `%20`、中文、`:` `?` `&` `#` `+` `%` 都编码）。外壳用标准的查询参数解码（Dart `Uri.queryParameters`、Swift `URLComponents`、Kotlin `Uri.getQueryParameter`）就拿回原样的编号。参数次序固定 `node, x, y, width, height`；数是十进制整数，`x`、`y` 可以是负数，`width` 至少 200、`height` 至少 120。
+- 编号用 `encodeURIComponent` 编码（斜杠 `%2F`、空格 `%20`、中文、`:` `?` `&` `#` `+` `%` 都编码）。外壳用标准的查询参数解码（Dart `Uri.queryParameters`、Swift `URLComponents`、Kotlin `Uri.getQueryParameter`）就拿回原样的编号。参数次序固定 `node, x, y, width, height`；数是十进制整数，`x`、`y` 可以是负数。拉大小时 `width` 至少 200、`height` 至少 120；只拖动时宽高照源文件原样发回（源文件里比这小的也不改）。
 - `place` 之后页面已经把容器和它里面的东西挪到新位置（乐观地）。外壳写回源文件成功后，应用照常发改动包；**写回失败时应用要再 `set` 一次原来的场景**，页面才会挪回去。
 - 页面里别的链接都没有 `href`（文本节点里的 Markdown 链接也去掉），不会发出别的导航。
 
@@ -103,7 +103,7 @@
 - R1：「+N」节点按 `rapp.record === ''` 认，不按编号结尾 `/more`（卡片编号可以以 /more 结尾）。
 - R2：文本图容器按 `rapp.source.file` 认，不按 `template === 'mermaid'`；没有 `count` 时右上角不写字。
 - R3：时间刻度和卡片用同一种映射（点卡片在 `[lo, hi − CARD_W]` 上，和 Rust 的 derive 一致）；`layout.ts` 加 `CARD_W`、`CARD_H`，数值照 rust/canvas/src/derive.rs。
-- R4（取代 B3 的「小于 68 不显示 msg」和四行排法）：正在工作的卡片在 56 高里排 3 行：第 1 行标题小字（U19），第 2 行状态灯 + 名字 + 状态词，第 3 行最近一句（一行，超出省略）；完整的最近一句也放进 `title`/`aria-label`。§10.1 要的「最近一句话」在卡片上看得见。
+- R4（取代 B3 的「小于 68 不显示 msg」和四行排法）：正在工作的卡片在 56 高里排 3 行：第 1 行标题小字（U19），第 2 行状态灯 + 状态词 + 名字 + `>_ app · device`（全面审阅后改：状态词在名字前、不截断，见上面的约定），第 3 行最近一句（一行，超出省略）；完整的最近一句也放进 `title`/`aria-label`。§10.1 要的「最近一句话」在卡片上看得见。
 - R5：`select` 选中的节点在 `set` 之后如果还在，保留选中框。
 - R6：`set(scene, opts)` 一进来先应用 `opts.theme`、`opts.drag`、`opts.touch`（Task 2 做，带一条测试）；后面的任务直接用。
 - R7：Task 8 在审阅修改或 `git merge main` 之后，从它的第 1 步重新打包并重新提交 `gui/assets/pages/`，再跑测试。

@@ -163,6 +163,10 @@ describe('cards', () => {
     expect(text(item, '.t')).toBe('中心服务加 gather')
     expect(text(item, '.s .sub')).toBe('Mac 上的 Host')
     expect(text(item, '.bd')).toBe('High')
+    // The badge is drawn right before the title, which stops short of it (canvas.css floats it).
+    expect(q(item, '.bd')!.nextElementSibling).toBe(q(item, '.t'))
+    // A title that fits has no tooltip.
+    expect(el(item)!.hasAttribute('title')).toBe(false)
     expect(el(item)!.getAttribute('aria-label')).toBe('看汇报：中心服务加 gather')
     expect(el(item)!.getAttribute('href')).toBe(openUrl(item))
 
@@ -200,6 +204,20 @@ describe('cards', () => {
     const lane = node('c2/x/todo')
     api.patch({ v: 1, seq: 12, upsert: { nodes: [{ ...lane, rapp: { ...lane.rapp!, value: { b: 2 } as unknown as string, data: { count: 1 } } }] } })
     expect(text('c2/x/todo', '.lb')).toBe('{"b":2}')
+  })
+
+  it('a title that may be cut is whole in the tooltip', () => {
+    const { api } = mount()
+    const long = '把画布页的拖动、拉大容器和松手以后的写回都在三台设备上试一遍'
+    api.patch({ v: 1, seq: 10, upsert: { nodes: [card('c2/k/long', { data: { title: long } }), card('c2/k/short', { data: { title: '我的' } })] } })
+    expect(el('c2/k/long')!.title).toBe(long)
+    expect(el('c2/k/short')!.hasAttribute('title')).toBe(false)
+    // A badge or the personal mark leaves less room.
+    const mid = 'Windows 门禁跑通了'
+    api.patch({ v: 1, seq: 11, upsert: { nodes: [card('c2/k/mid', { data: { title: mid } })] } })
+    expect(el('c2/k/mid')!.hasAttribute('title')).toBe(false)
+    api.patch({ v: 1, seq: 12, upsert: { nodes: [card('c2/k/mid', { data: { title: mid, badge: 'delivery' }, style: { personal: true } })] } })
+    expect(el('c2/k/mid')!.title).toBe(mid)
   })
 
   it('personal cards are marked', () => {

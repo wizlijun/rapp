@@ -196,6 +196,8 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     if (!control.moved() || (e.target instanceof Element && e.target.closest('.zoom'))) return
     e.preventDefault()
     e.stopPropagation()
+    // One click a press: a later click with no press of its own is a tap.
+    control.clearMoved()
   }, true)
 
   // ---- dragging and sizing a container (B13): only where the app says so (a computer, a tablet) ----------------------------
@@ -361,6 +363,8 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
         old.replaceWith(next)
         nodeEls.set(n.id, next)
       }
+      // A diagram in a container being dragged keeps the drag's look.
+      dragger.again()
     },
     fit: fitAll,
     select(id) {

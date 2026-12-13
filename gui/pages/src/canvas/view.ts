@@ -4,6 +4,9 @@
 // has moved further than PAN_SLOP. Dragging a frame (Task 7) takes its pointer before it gets here.
 
 export const MIN_SCALE = 0.05, MAX_SCALE = 4, STEP = 1.25, LOD_BELOW = 0.5, PAN_SLOP = 6, FIT_MARGIN = 24
+/** The most one wheel event zooms by, in wheel pixels (×0.01 in the exponent): a mouse's notch (100 px, or 3 lines) is about
+ *  one STEP (e^0.25 ≈ 1.28), a trackpad's small steps zoom by small amounts. */
+export const WHEEL_ZOOM_MAX = 25
 
 export interface View {
   x: number
@@ -47,6 +50,8 @@ export interface ViewControl {
   touched(): boolean
   /** Whether this press (still down, or the last one) panned or pinched: its click is not a tap. */
   moved(): boolean
+  /** The click after a moved press has been stopped: the next click (one with no press, from VoiceOver) is a tap again. */
+  clearMoved(): void
   /** The whole of bounds in the stage; the person has not moved it since. */
   fitTo(bounds: Bounds): void
 }
@@ -88,7 +93,8 @@ export function createView(stage: HTMLElement, world: HTMLElement, onChange: (v:
     const k = e.deltaMode === 1 ? 16 : 1
     if (e.ctrlKey || e.metaKey) {
       const p = at(e)
-      byPerson(zoomAt(view, Math.exp(-e.deltaY * k * 0.01), p.x, p.y))
+      const d = Math.min(Math.max(e.deltaY * k, -WHEEL_ZOOM_MAX), WHEEL_ZOOM_MAX)
+      byPerson(zoomAt(view, Math.exp(-d * 0.01), p.x, p.y))
     } else byPerson({ ...view, x: view.x - e.deltaX * k, y: view.y - e.deltaY * k })
   }, { passive: false })
 
@@ -197,6 +203,9 @@ export function createView(stage: HTMLElement, world: HTMLElement, onChange: (v:
     set: byPerson,
     touched: () => touched,
     moved: () => moved,
+    clearMoved() {
+      moved = false
+    },
     fitTo(bounds) {
       touched = false
       show(fitView(bounds, stage.clientWidth, stage.clientHeight))

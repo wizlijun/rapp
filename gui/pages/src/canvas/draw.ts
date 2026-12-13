@@ -36,6 +36,10 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' && Number
 /** A value from a record as words (R14): text and numbers as they are, anything else as JSON. */
 const shown = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : JSON.stringify(v) ?? '')
 
+/** About how wide text is in a card's title (12.5 px, bold): wide characters a full em, the rest a little over half. A
+ *  guess without reading the layout, only to decide whether the title may be cut and wants a tooltip. */
+const guessWidth = (s: string, wide: number, narrow: number) => [...s].reduce((w, c) => w + (c.codePointAt(0)! >= 0x2e80 ? wide : narrow), 0)
+
 export function make(document: Document, tag: string, className: string, text?: string): HTMLElement {
   const e = document.createElement(tag)
   e.className = className
@@ -193,8 +197,13 @@ function drawCard(node: CanvasNode, ctx: DrawCtx): HTMLElement {
     e.append(make(document, 'div', 'ear'), make(document, 'div', 'pc', '个人'))
   }
   const badge = data.badge
-  if (badge !== undefined && badge !== null && badge !== '') e.append(make(document, 'div', 'bd', shown(badge)))
+  const hasBadge = badge !== undefined && badge !== null && badge !== ''
+  if (hasBadge) e.append(make(document, 'div', 'bd', shown(badge)))
   e.append(make(document, 'div', 't', title))
+  // A title that may be cut by its ellipsis is whole in the tooltip: the room is the card less its padding, the badge (10.5 px
+  // text, its padding and gap) and the personal mark.
+  const room = node.width - 22 - (hasBadge ? guessWidth(shown(badge), 10.5, 6.5) + 16 : 0) - (ext.style?.personal ? 40 : 0)
+  if (title && guessWidth(title, 12.5, 7) > room) e.title = title
   const s = make(document, 'div', 's')
   if (data.value !== undefined && data.value !== null) {
     const v = data.value

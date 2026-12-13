@@ -15,7 +15,7 @@ html, body {
 }
 
 /* The page handles every gesture itself: panning, pinching, dragging. */
-#stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#stage { position: fixed; inset: 0; overflow: clip; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 
 /* Every node sits where the scene puts it, in canvas coordinates. */
@@ -98,13 +98,15 @@ a.node { text-decoration: none; color: inherit; }
 .card.personal:not(.live) .t { padding-right: 40px; }
 .card.personal .bd + .t { padding-right: 0; }
 /* A card at work (§10.1, R4): the overview's session card in the card's place, three lines in its 56 px: the record's title
-   small, the lamp with the session's name and status, the last thing it said. At work its bottom edge shimmers. */
+   small; the lamp, the status word (never cut), the session's name and where it runs; the last thing it said. At work its
+   bottom edge shimmers. */
 .card.live { background: var(--raise); border-color: var(--text); padding: 5px 9px 5px 11px; }
 .card.live.blocked { border-color: var(--attention); background: linear-gradient(var(--tint), var(--tint)), var(--panel); }
 .card.live .lt { font-size: 10.5px; line-height: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.live.personal .lt { padding-right: 44px; }
 .card.live .t { display: flex; align-items: center; gap: 6px; line-height: 17px; }
-.card.live .t .nm { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.card.live .t .w { flex: none; font-size: 11.5px; white-space: nowrap; }
+.card.live .t .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Not the record card's row (.card .s): one line, cut with an ellipsis. */
 .card.live .t .s { display: block; flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.live .t .go { flex: none; color: var(--muted); font-weight: 400; }

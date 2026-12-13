@@ -10,6 +10,9 @@ describe('the two navigations', () => {
     expect([...p.keys()]).toEqual(['node', 'x', 'y', 'width', 'height'])
     expect([...p.values()]).toEqual([id, '-40', '360', '1000', '330'])
   })
+  it('place never writes a number that is not finite', () => {
+    expect(placeUrl('c1', { x: NaN, y: Infinity, width: -Infinity, height: 120.4 })).toBe('rapp-do:place?node=c1&x=0&y=0&width=0&height=120')
+  })
   it('place of a frame named with a slash and 中文', () => {
     expect(placeUrl('c/画布 1', { x: 0, y: 0, width: 960, height: 300 })).toBe(
       'rapp-do:place?node=c%2F%E7%94%BB%E5%B8%83%201&x=0&y=0&width=960&height=300',

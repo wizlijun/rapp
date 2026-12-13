@@ -33,14 +33,17 @@ describe('live cards', () => {
     expect([...e.children].map((c) => c.className)).toEqual(['lt', 't', 'm', 'flow'])
     expect(text('.lt')).toBe('中心服务加 gather')
     expect(q('.t .lamp.on')).not.toBeNull()
+    // The status word comes before the name, so a narrow card never cuts it (§10.1).
+    expect([...q('.t')!.children].map((c) => c.className)).toEqual(['lamp on', 'w', 'nm', 's', 'go'])
+    expect(text('.t .w')).toBe('在干活 40%')
     expect(text('.t .nm')).toBe('canvas-derive')
-    expect(text('.t .s')).toBe('>_ claude · 在干活 40% · mini-mac')
+    expect(text('.t .s')).toBe('>_ claude · mini-mac')
     expect(text('.t .go')).toBe('›')
     expect(text('.m')).toBe('在跑 cargo test，过了 212 条')
     expect(e.title).toBe('在跑 cargo test，过了 212 条')
     expect(e.classList.contains('blocked')).toBe(false)
     expect(e.getAttribute('href')).toBe(openUrl(ID))
-    expect(e.getAttribute('aria-label')).toBe('进入终端：canvas-derive，在干活 40%，在跑 cargo test，过了 212 条')
+    expect(e.getAttribute('aria-label')).toBe('进入终端：canvas-derive，在干活 40%，claude · mini-mac，在跑 cargo test，过了 212 条')
     expect(q('.tone')).toBeNull()
     expect(q('.bd')).toBeNull()
   })
@@ -58,13 +61,13 @@ describe('live cards', () => {
     api.patch(upsert(withLive(blocked)))
     expect(el(ID)!.classList.contains('blocked')).toBe(true)
     expect(q('.lamp.wait')).not.toBeNull()
-    expect(text('.s .att')).toBe('等确认')
-    expect(text('.s')).toBe('>_ codex · 等确认 · MacBook')
+    expect(text('.t .w.att')).toBe('等确认')
+    expect(text('.s')).toBe('>_ codex · MacBook')
     expect(q('.flow')).toBeNull()
-    expect(el(ID)!.getAttribute('aria-label')).toBe('进入终端：canvas-page，等确认')
+    expect(el(ID)!.getAttribute('aria-label')).toBe('进入终端：canvas-page，等确认，codex · MacBook')
     for (const [kind, word] of [['question', '在提问'], ['auth', '要登录'], [undefined, '在等你']] as const) {
       api.patch(upsert(withLive({ ...blocked, kind })))
-      expect(text('.s .att')).toBe(word)
+      expect(text('.t .w.att')).toBe(word)
     }
   })
 
@@ -81,7 +84,10 @@ describe('live cards', () => {
     api.patch(upsert(withLive({ state: 'idle' })))
     const e = el(ID)!
     expect(text('.nm')).toBe('中心服务加 gather')
-    expect(text('.s')).toBe('>_ 空闲')
+    expect(text('.w')).toBe('空闲')
+    expect(q('.w.att')).toBeNull()
+    // No program and no device: no 「>_」 part at all.
+    expect(q('.s')).toBeNull()
     expect(q('.lamp.idle')).not.toBeNull()
     expect(q('.m')).toBeNull()
     expect(e.hasAttribute('title')).toBe(false)
@@ -120,7 +126,10 @@ describe('live cards', () => {
     const { api } = mount()
     // Truthy, but not text: no empty part, no doubled 「 · 」.
     api.patch(upsert(withLive({ state: 'working', app: 42, device: {} } as unknown as Live)))
-    expect(text('.s')).toBe('>_ 在干活')
+    expect(text('.w')).toBe('在干活')
+    expect(q('.s')).toBeNull()
+    api.patch(upsert(withLive({ state: 'working', device: 'mini-mac' })))
+    expect(text('.s')).toBe('>_ mini-mac')
   })
 
   it("the status line is one line cut with an ellipsis, not the record card's row", () => {
@@ -132,6 +141,9 @@ describe('live cards', () => {
       api.patch(upsert(withLive(WORKING)))
       const s = getComputedStyle(q('.t .s')!)
       expect([s.display, s.whiteSpace, s.overflow, s.textOverflow]).toEqual(['block', 'nowrap', 'hidden', 'ellipsis'])
+      // The status word is never squeezed; the name is cut instead.
+      expect(getComputedStyle(q('.t .w')!).flexShrink).toBe('0')
+      expect(getComputedStyle(q('.t .nm')!).textOverflow).toBe('ellipsis')
       // The record card's second line is still its row.
       expect(getComputedStyle(el('c2/k/item:RAPP-261213-02')!.querySelector('.s')!).display).toBe('flex')
     } finally {

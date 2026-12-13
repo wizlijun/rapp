@@ -1,5 +1,5 @@
 // A card at work (§10.1, U19, R4): drawn as the overview's session card, in the card's own place and size. Three lines: the
-// record's title small, then the lamp, the session's name and its status line, then what it said last.
+// record's title small, then the lamp, the status word, the session's name and where it runs, then what it said last.
 import { make, type DrawCtx } from './draw'
 import type { CanvasNode } from './types'
 import { openUrl } from './urls'
@@ -23,27 +23,20 @@ export function drawLive(card: CanvasNode, ctx: DrawCtx): HTMLAnchorElement {
   if (blocked) e.classList.add('blocked')
   // The whole of the last message, which the card may cut (R4).
   if (msg) e.title = msg
-  e.setAttribute('aria-label', `进入终端：${name}，${word}${msg ? `，${msg}` : ''}`)
+  const where = [str(live.app), str(live.device)].filter(Boolean).join(' · ')
+  e.setAttribute('aria-label', ['进入终端：' + name, word, where, msg].filter(Boolean).join('，'))
   if (ext.style?.personal) {
     e.classList.add('personal')
     e.append(make(document, 'div', 'ear'), make(document, 'div', 'pc', '个人'))
   }
   e.append(make(document, 'div', 'lt', title))
 
+  // The lamp and the status word first, never cut (§10.1); then the name, then >_ with the program and the device, those
+  // there are; the name and the last part are what a narrow card cuts.
   const t = make(document, 'div', 't')
-  // The overview's second line: >_ then the program, the status word and the device, those there are.
-  const s = make(document, 'span', 's', '>_ ')
-  const parts: (string | HTMLElement)[] = []
-  const app = str(live.app)
-  const device = str(live.device)
-  if (app) parts.push(app)
-  parts.push(blocked ? make(document, 'span', 'att', word) : word)
-  if (device) parts.push(device)
-  parts.forEach((p, i) => {
-    if (i) s.append(' · ')
-    s.append(p)
-  })
-  t.append(make(document, 'span', `lamp ${lampOf(live.state)}`), make(document, 'span', 'nm', name), s, make(document, 'span', 'go', '›'))
+  t.append(make(document, 'span', `lamp ${lampOf(live.state)}`), make(document, 'span', blocked ? 'w att' : 'w', word), make(document, 'span', 'nm', name))
+  if (where) t.append(make(document, 'span', 's', '>_ ' + where))
+  t.append(make(document, 'span', 'go', '›'))
   e.append(t)
 
   if (msg) e.append(make(document, 'div', 'm', msg))

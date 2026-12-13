@@ -70,7 +70,7 @@ describe('canvas view', () => {
     const label = document.querySelectorAll<HTMLElement>('.flabel')[1]
     expect(label.style.left).toBe('14px')
     expect(parseFloat(label.style.top)).toBeCloseTo(332.671875, 2)
-    wheel({ deltaY: -200, ctrlKey: true, clientX: 100, clientY: 100 })
+    for (let i = 0; i < 3; i++) wheel({ deltaY: -200, ctrlKey: true, clientX: 100, clientY: 100 })
     expect(viewOf().scale).toBeGreaterThan(0.5)
     expect(stageOf().classList.contains('lod')).toBe(false)
     expect(document.querySelectorAll('.flabel')).toHaveLength(0)
@@ -104,6 +104,24 @@ describe('canvas view', () => {
     wheel({ deltaY: 100, metaKey: true, clientX: 500, clientY: 400 })
     expect(viewOf().scale).toBeLessThan(s)
     expect(under(500, 400)[0]).toBeCloseTo(640, 2)
+  })
+
+  it('a mouse notch zooms by about a step, a trackpad smoothly', () => {
+    mount()
+    const ratio = (init: WheelEventInit) => {
+      const s = viewOf().scale
+      wheel({ ctrlKey: true, clientX: 500, clientY: 400, ...init })
+      return viewOf().scale / s
+    }
+    // A mouse wheel's notch (100 pixels, or 3 lines) is not a 2.7× jump.
+    const notch = ratio({ deltaY: -100 })
+    expect(notch).toBeGreaterThan(1.2)
+    expect(notch).toBeLessThanOrEqual(1.3)
+    expect(ratio({ deltaY: -3, deltaMode: 1 })).toBeLessThanOrEqual(1.3)
+    expect(1 / ratio({ deltaY: 100 })).toBeLessThanOrEqual(1.3)
+    // A trackpad's small steps still zoom by small amounts.
+    expect(ratio({ deltaY: -4 })).toBeCloseTo(Math.exp(0.04), 6)
+    expect(ratio({ deltaY: 4 })).toBeCloseTo(Math.exp(-0.04), 6)
   })
 
   it('Safari pinch zooms', () => {
@@ -182,6 +200,8 @@ describe('canvas view', () => {
     pointer('pointermove', card, { clientX: 40, clientY: 40 })
     pointer('pointerup', card, { clientX: 40, clientY: 40 })
     expect(click().defaultPrevented).toBe(true)
+    // One click a press: a click with no press after it (VoiceOver, a switch) opens the card.
+    expect(click().defaultPrevented).toBe(false)
 
     pointer('pointerdown', card, { clientX: 10, clientY: 10 })
     pointer('pointerup', card, { clientX: 10, clientY: 10 })
@@ -195,6 +215,9 @@ describe('canvas view', () => {
     expect(click().defaultPrevented).toBe(true)
 
     // A key pressed on the card after a pan opens it: the pan is over.
+    pointer('pointerdown', card, { clientX: 10, clientY: 10 })
+    pointer('pointermove', card, { clientX: 40, clientY: 40 })
+    pointer('pointerup', card, { clientX: 40, clientY: 40 })
     card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(click().defaultPrevented).toBe(false)
   })

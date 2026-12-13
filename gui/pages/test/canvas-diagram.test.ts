@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderPeleSvg } from '../src/pele-renderer'
 import type { CanvasNode, Scene } from '../src/canvas/types'
 import type { CanvasTheme } from '../src/theme'
-import { el, exampleScene, mount } from './canvas-helpers'
+import { el, exampleScene, mount, pointer } from './canvas-helpers'
 
 vi.mock('../src/pele-renderer', { spy: true })
 // jsdom has no canvas; Pele measures text without one (as in pele-renderer.test.ts).
@@ -85,6 +85,24 @@ describe('text diagrams', () => {
     expect(d.querySelector('svg')).not.toBeNull()
     expect([d.style.left, d.style.top, d.style.width, d.style.height]).toEqual(['2020px', '40px', '300px', '600px'])
     expect(el(CARD)).toBe(card)
+  })
+
+  it('a theme change while its container is dragged keeps the drag look', () => {
+    const { api } = mount()
+    const scene: Scene = exampleScene()
+    scene.nodes.push(frame(), diagram())
+    api.set(scene, { theme: T, drag: true })
+    const fh = el('d1')!.querySelector<HTMLElement>('.fh')!
+    pointer('pointerdown', fh, { clientX: 100, clientY: 100 })
+    pointer('pointermove', fh, { clientX: 150, clientY: 100 })
+    const t = el('d1/d')!.style.transform
+    expect(t).toMatch(/^translate\(/)
+    const old = el('d1/d')
+    api.theme({ ...T, text: '#ffffff' })
+    expect(el('d1/d')).not.toBe(old)
+    expect(el('d1/d')!.style.transform).toBe(t)
+    pointer('pointerup', fh, { clientX: 150, clientY: 100 })
+    expect(el('d1/d')!.style.transform).toBe('')
   })
 
   it('a later set keeps the last theme for its diagrams', () => {
