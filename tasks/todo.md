@@ -96,6 +96,15 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 项目画布第 1 段：设备上验收（feat/canvas-gather，合并 ________，2026-12-13）
+
+规格 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md` §15 第 1 段的 9 条里，3、4、5、7、8 在测试里验过（`rust/gather`、`services/center/tests/gather.rs`、`rust/service/src/gather/tests.rs`、`rust/cli/src/gather.rs`），下面 4 条要在真设备上做。推的记录用 `--scope free`（个人层），别往东家的项目里推测试记录。
+
+- [ ] 1 跨设备：Mac 上 `rapp gather add --scope free --kind note --title 测试`，另一台连着同一个中心服务的设备上 `rapp gather ls --scope free` 3 秒内看得到这一条。
+- [ ] 2 真断网：设备关 Wi-Fi 或拔网线，推 10 条（`add` 说「记在本机了，还没有送出」）；联网后 `ls` 里 10 条都在，没有重复也没有少（在另一台设备上也数一遍）。
+- [ ] 6 阅读页：`rapp gather ls --md > gather.md`，在手机或 iPad 的阅读页里打开，表格排得齐、中文标题和 `|` 等符号显示正常。
+- [ ] 9 旧中心服务：对着还没升级的已装中心服务推一条：命令写「记在本机了：中心服务版本旧，还不能用」；`ls` 开头写「中心服务版本旧，还不能用，下面是本机有的」，记录还在；中心服务升级后这条自己补交上去。
+
 ### 回到前台自动重连各台设备（SF-261213-25，fix/sf-261213-25，2026-12-13）
 
 只在测试里验过（`gui/test/ui/devices_back_test.dart`），真机没试。准备：至少两台被控端，其中一台在总览里折叠；一台开着一个会话。断网用被控端自己关 Wi-Fi 或拔网线，别在正在用的 rApp 里点「断开」。
