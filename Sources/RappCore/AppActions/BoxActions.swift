@@ -74,7 +74,9 @@ public func performClear(chat: String, left: LeftText?, profile: AppProfile, dri
 }
 
 /// Presses `keys` one by one (see `parseKeys`). Delete and Return act only on the Host's words; Return also needs
-/// the box to read exactly `expect`. Esc, like delete, only on an empty box or the Host's words.
+/// the box to read exactly `expect`. Esc, like delete, only on an empty box or the Host's words. In a `setValue`
+/// app delete sets the box to its words less the last Character (Grok Bot ignores a posted Delete); a `type` app
+/// gets the Delete key. Return presses the app's send button the way `send` does, in every app.
 public func performKeys(_ keys: [BoxKey], chat: String, left: LeftText?, expect: String?,
                         profile: AppProfile, driver: AppDriver) -> BoxReport {
     BoxRun(chat: chat, left: left, profile: profile, d: driver).keys(keys, expect: expect)
@@ -275,21 +277,45 @@ private final class BoxRun {
                 if words != boxWords(expect ?? "") { return report(.changed(BoxWords.changedNoEnter)) }
                 if end == .empty { return report(.notMine(BoxWords.emptyNoEnter)) }
                 if !mine { return report(.notMine(BoxWords.notMineNoEnter)) }
+                guard box.sends.count == 1 else {
+                    return report(.failed(.key, .rejected, "找不到发送按钮，没按回车。前面按了 \(pressed) 个"))
+                }
             case .esc:
                 // Some apps take the words away on Esc: only on an empty box or the Host's words.
                 if end != .empty && !mine { return report(.notMine(BoxWords.notMineUntouched)) }
             }
             if let stop = activateOnce() { return report(stop) }
+            // Return: the send button, pressed once like `send` presses it (no focus needed, no key posted).
+            if key == .enter {
+                let before = turns(window, profile: profile)
+                _ = d.press(box.sends[0])
+                pressed += 1
+                return report(afterEnter(words, before: before))
+            }
             // 3. The focus in the box, read back.
             if !d.focus(box.path) {
                 return report(.failed(.focus, .rejected, "按第 \(i) 个键之前焦点放不进输入框，停下了。前面按了 \(pressed) 个"))
             }
-            // 4. Press once and read what it did.
-            d.pressKey(key)
-            pressed += 1
-            if key == .enter { return report(afterEnter(words, before: turns(window, profile: profile))) }
-            d.pause(0.3)
-            guard let now = steps.readBox() else {
+            // 4. Press once and read what it did. Delete in a `setValue` app: the words less the last Character,
+            // read until the box shows them (up to 5 reads).
+            var now: AppSteps.Box?
+            if key == .delete, profile.write == .setValue {
+                var prefix = words
+                prefix.removeLast()
+                _ = d.setValue(prefix, at: box.path)
+                pressed += 1
+                for _ in 0..<5 {
+                    d.pause(0.3)
+                    now = steps.readBox()
+                    if let n = now, boxWords(n.value) == boxWords(prefix) { break }
+                }
+            } else {
+                d.pressKey(key)
+                pressed += 1
+                d.pause(0.3)
+                now = steps.readBox()
+            }
+            guard let now else {
                 saw(nil)
                 return report(.failed(.key, .unverifiable, "按了第 \(i) 个键，之后读不到输入框，停下了"))
             }
@@ -301,7 +327,10 @@ private final class BoxRun {
                     return report(.failed(.key, .noEffect, "按了第 \(i) 个键，框里的字没变，停下了"))
                 }
                 let was = Array(words.unicodeScalars), rest = Array(left.unicodeScalars)
-                guard rest.count < was.count, was.starts(with: rest) else {
+                let fits = profile.write == .setValue
+                    ? left == boxWords(String(words.dropLast()))
+                    : rest.count < was.count && was.starts(with: rest)
+                guard fits else {
                     host = nil
                     saw(now.value)
                     return report(.failed(.key, .partial, "按了第 \(i) 个键，框里的字对不上了，停下了"))

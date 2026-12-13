@@ -932,14 +932,14 @@ final class AppRequestTests: XCTestCase {
 
     func testEnterUnconfirmedIs13WithPressed() {
         let d = claude(input: "Pack the tent")
-        d.enterSends = false
+        d.pressAddsTurn = false; d.pressClearsBox = false
         let r = handle(key(["enter"], left: "Pack the tent", expect: "Pack the tent"), host(claude: d))
         expect(r, exit: 13, error: "step")
         XCTAssertEqual(r.fields["step"] as? String, "send", r.line)
         XCTAssertEqual(r.fields["pressed"] as? Bool, true, r.line)
         XCTAssertEqual(r.fields["keysPressed"] as? Int, 1, r.line)
         XCTAssertEqual(r.fields["boxEnd"] as? String, "mine", r.line)
-        XCTAssertEqual(d.calls.filter { $0 == .key(.enter) }.count, 1)
+        XCTAssertEqual(d.calls.filter { $0 == .press }.count, 1)
     }
 
     func testChangedBoxIs2Changed() {
@@ -947,7 +947,7 @@ final class AppRequestTests: XCTestCase {
         let r = handle(key(["enter"], left: "Pack the tents", expect: "Pack the tent"), host(claude: d))
         expect(r, exit: 2, error: "changed")
         XCTAssertEqual(r.fields["keysPressed"] as? Int, 0, r.line)
-        XCTAssertFalse(d.calls.contains(.key(.enter)))
+        XCTAssertFalse(d.calls.contains(.press))
         XCTAssertEqual(d.input, "Pack the tents")
     }
 

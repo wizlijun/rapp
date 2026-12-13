@@ -268,7 +268,7 @@ public func performPeek(chat: String, left: LeftText?, profile: AppProfile, driv
 1. 有人（`humanUsingApp` 或 `humanIdleSeconds() < now() - start`）→ `.humanBusy("按第 i 个键之前有人动了这台电脑，停下了。前面按了 i-1 个")`。
 2. 重新读框。`delete`：框空 → 跳过（不按、不计数）；不是 Host 的 → `.notMine("框里不是你留下的字，没动")`。`enter`：`boxWords(框) != boxWords(expect)` → `.changed("框里的字变了，没按回车")`；框空 → `.notMine("输入框是空的，没有可发的字")`；不是 Host 的 → `.notMine("框里不是你留下的字，没按回车")`。`esc`：不看框是谁的。
 3. `focus(框)` 失败 → `.failed(.focus, .rejected, "按第 i 个键之前焦点放不进输入框，停下了。前面按了 i-1 个")`。
-4. `pressKey`，`pressed += 1`，`pause(0.3)` 后读框：`delete` 后框的字必须比按之前短、并且是按之前的字的开头一段 → 当前 Host 的字更新成它；没变 → `.failed(.key, .noEffect, "按了第 i 个键，框里的字没变，停下了")`；变得对不上 → `.failed(.key, .partial, "按了第 i 个键，框里的字对不上了，停下了")`、`end .other`。`esc` 后字变了 → `changed = true`，之后框里的字不算 Host 的。`enter`：照 `send` 第 11 步，每 0.5 秒读一次、最多 20 次，框空了并且 `shows(expect, …)` → `.sent`；否则 `.unconfirmed`（字还在 → `.noEffect`「按了一次回车，字还在输入框里，没有再按」；框空了没看到 → `.unverifiable`），不再按。
+4. 按一次（真机验收后改：`delete` 在 `write == .setValue` 的 app 里是 `setValue(去掉最后一个 Character 的字)`，每 0.3 秒读一次、最多 5 次，读回的 `boxWords` 必须等于它；`enter` 在三个 app 里都按 `box.sends[0]`（和 `send` 第 11 步同一个调用，不先放焦点，框里没有正好一个发送按钮 → `.failed(.key, .rejected, …)`、不按）；其余照旧 `pressKey`），`pressed += 1`，`pause(0.3)` 后读框：`delete` 后框的字必须比按之前短、并且是按之前的字的开头一段 → 当前 Host 的字更新成它；没变 → `.failed(.key, .noEffect, "按了第 i 个键，框里的字没变，停下了")`；变得对不上 → `.failed(.key, .partial, "按了第 i 个键，框里的字对不上了，停下了")`、`end .other`。`esc` 后字变了 → `changed = true`，之后框里的字不算 Host 的。`enter`：照 `send` 第 11 步，每 0.5 秒读一次、最多 20 次，框空了并且 `shows(expect, …)` → `.sent`；否则 `.unconfirmed`（字还在 → `.noEffect`「按了一次回车，字还在输入框里，没有再按」；框空了没看到 → `.unverifiable`），不再按。
 5. 全部按完 → `.keys(changed:)`。`end` 按最后一次读到的框给（Host 的字非空 → `.mine`）。
 
 `performPeek`：不按任何键；Host 的 → `.peeked(框里的字)`；空的、别人的 → `.notMine`（同上两句）。
