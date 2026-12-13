@@ -7,8 +7,6 @@ mod args;
 mod auth;
 mod center;
 mod emit;
-// `run` is a stub until the IPC side is written; parsing and building are tested now.
-#[cfg_attr(not(test), allow(dead_code))]
 mod gather;
 // Called on Windows only; its tests run everywhere.
 #[cfg_attr(not(windows), allow(dead_code))]
