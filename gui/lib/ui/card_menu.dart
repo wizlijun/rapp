@@ -20,6 +20,7 @@ import 'card_lines.dart' show CardKindIcon;
 import 'project_tags.dart' show ProjectSection, ProjectTarget, withProjectHold;
 import 'session_block.dart' show LabelDialog, LabelEdit;
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// A row of a card's menu: [onPick] runs once the menu is gone, with the card's context (or, the card gone, the
 /// navigator's) and where the menu was opened (global; a list opens there).
@@ -82,7 +83,7 @@ CardMenuAction labelEditAction(LabelEdit e) => CardMenuAction(
       key: const Key('label-edit'),
       label: '改标题和备注…',
       enabled: !e.offline,
-      onPick: (c, _) => showDialog<void>(context: c, builder: (_) => LabelDialog(edit: e)),
+      onPick: (c, _) => showDialog<void>(context: c, animationStyle: popupMotion(c), builder: (_) => LabelDialog(edit: e)),
     );
 
 /// The label rows: 「改标题和备注…」, and 「还原」 when there is a label (at once, no confirming); both grey while the
@@ -153,6 +154,7 @@ Future<void> showCardMenu(BuildContext context, Offset at, CardMenu menu, {bool 
     );
   } else {
     route = ModalBottomSheetRoute<CardMenuAction>(
+      sheetAnimationStyle: popupMotion(context),
       showDragHandle: true,
       isScrollControlled: true,
       capturedThemes: themes,

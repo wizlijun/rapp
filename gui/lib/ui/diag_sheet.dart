@@ -11,6 +11,7 @@ import 'controls.dart';
 import 'main_state.dart';
 import 'tokens.dart';
 import 'alert_marks.dart';
+import 'popup_motion.dart';
 
 /// Asks the device one `diag` act; the answer, `ok` or not (a refusal comes back as `{ok: false, error}`).
 typedef DiagAsk = Future<Map<String, dynamic>> Function(Map<String, dynamic> body);
@@ -18,6 +19,7 @@ typedef DiagAsk = Future<Map<String, dynamic>> Function(Map<String, dynamic> bod
 /// 资源诊断 for device [deviceId] (this machine's id for 本机), over everything.
 Future<void> openDiag(BuildContext context, MainState state, String deviceId) => showDialog<void>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (_) => DiagSheet(
         name: state.loadDeviceName(deviceId),
         ask: (body) => state.diag(deviceId, body),
@@ -181,7 +183,7 @@ class _DiagSheetState extends State<DiagSheet> {
   Future<void> _apply(DiagPlan p) async {
     final run = _run;
     if (run == null || _applying != null) return;
-    final yes = await showDialog<bool>(context: context, builder: (_) => _ConfirmDialog(plan: p));
+    final yes = await showDialog<bool>(context: context, animationStyle: popupMotion(context), builder: (_) => _ConfirmDialog(plan: p));
     if (!mounted || yes != true) return;
     setState(() => _applying = p.n);
     final r = await widget.ask({'act': 'apply', 'run': run.run, 'plan': p.n, 'sig': p.sig, 'via': 'app'});
@@ -200,11 +202,11 @@ class _DiagSheetState extends State<DiagSheet> {
   }
 
   Future<void> _editPrompt() async {
-    final saved = await showDialog<bool>(context: context, builder: (_) => _PromptDialog(ask: widget.ask));
+    final saved = await showDialog<bool>(context: context, animationStyle: popupMotion(context), builder: (_) => _PromptDialog(ask: widget.ask));
     if (saved == true && mounted) setState(() => _said = '提示词改好了，下次分析时用上');
   }
 
-  Future<void> _showLog() => showDialog<void>(context: context, builder: (_) => _LogDialog(ask: widget.ask));
+  Future<void> _showLog() => showDialog<void>(context: context, animationStyle: popupMotion(context), builder: (_) => _LogDialog(ask: widget.ask));
 
   @override
   Widget build(BuildContext context) {
@@ -373,7 +375,9 @@ class _DiagSheetState extends State<DiagSheet> {
         if (p.note case final n?)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(n, key: Key('diag-note-${p.n}'), style: TextStyle(color: p.pause && !p.runnable ? t.warn : t.muted)),
+            child: p.pause && !p.runnable
+                ? alertText(context, n, key: Key('diag-note-${p.n}'))
+                : Text(n, key: Key('diag-note-${p.n}'), style: TextStyle(color: t.muted)),
           ),
         if (_applyError[p.n] case final e?)
           Padding(
@@ -617,7 +621,9 @@ class _LogDialogState extends State<_LogDialog> {
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  Text(r.ok ? '成功' : '没成', style: TextStyle(color: r.ok ? t.on : t.warn, fontWeight: FontWeight.w600)),
+                                  r.ok
+                                      ? Text('成功', style: TextStyle(color: t.on, fontWeight: FontWeight.w600))
+                                      : alertText(context, '没成', key: const Key('diag-log-failed'), style: const TextStyle(fontWeight: FontWeight.w600)),
                                 ]),
                                 if (r.what.isNotEmpty) Text(r.what, style: small),
                                 if (r.why case final w?) alertText(context, w, style: TextStyle(fontSize: t.textSize - 1)),

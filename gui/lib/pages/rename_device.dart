@@ -9,6 +9,7 @@ import '../data_dir.dart' show isValidDeviceId;
 import '../state/device_names.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
+import '../ui/popup_motion.dart';
 
 const nameRuleText = '名字要 1–64 个字，不能有换行';
 const renameFailedText = '没改成，稍后再试';
@@ -55,7 +56,7 @@ Widget renameWhy(BuildContext context, String? blocked) {
 /// Asks for the new name, starting from [current]. A name that does not pass [DeviceNames.clean] is told in the
 /// box and the box stays. The cleaned name, or null when cancelled.
 Future<String?> askDeviceName(BuildContext context, String current) =>
-    showDialog<String>(context: context, builder: (_) => _NameBox(current));
+    showDialog<String>(context: context, animationStyle: popupMotion(context), builder: (_) => _NameBox(current));
 
 /// The 改名 box. Owns its field's controller, so the controller lives as long as the field does, fade-out included.
 class _NameBox extends StatefulWidget {

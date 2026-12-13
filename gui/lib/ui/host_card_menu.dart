@@ -14,6 +14,7 @@ import 'host_act_dialogs.dart' show onboardHostFromMenu, restartHostFromMenu;
 import 'host_settings_page.dart';
 import 'main_state.dart';
 import 'session_block.dart' show LabelEdit;
+import 'popup_motion.dart';
 
 /// The Host card's menu: 「设置…」 (the Host's settings page) is the default item, then 「重新上岗…」
 /// ([restartHostFromMenu]) while it is at work, else 「立即上岗」 ([onboardHostFromMenu], apply-now spec §4), 「下岗…」
@@ -94,6 +95,7 @@ Future<void> retireHost(
   try {
     final ok = await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (_) => _RetireDialog(name: presence.name),
     );
     if (ok != true) return;

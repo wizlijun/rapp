@@ -31,6 +31,7 @@ import 'model_mark.dart';
 import 'step_slider.dart';
 import 'tokens.dart';
 import 'alert_marks.dart';
+import 'popup_motion.dart';
 
 const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
 const hostNoneText = '这台设备还没有 Host';
@@ -683,6 +684,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     }
     final drop = await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => AlertDialog(
         content: Text('有 $n 处没写入，丢掉吗？'),
         actions: [
@@ -1104,6 +1106,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Future<void> _editModel(HostModelRow r) async {
     final picked = await showDialog<String>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => SimpleDialog(
         title: Text(hostModelLabel(r)),
         children: [
@@ -1141,7 +1144,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Future<void> _addModel() async {
     final table = ModelTable.current, m = _models;
     if (table == null || m == null) return;
-    final picked = await showDialog<PickOption>(context: context, builder: (_) => _ModelAddDialog(choices: hostModelChoices(table, m.rows)));
+    final picked = await showDialog<PickOption>(context: context, animationStyle: popupMotion(context), builder: (_) => _ModelAddDialog(choices: hostModelChoices(table, m.rows)));
     final now = _models;
     if (picked == null || now == null || !mounted) return;
     final row = HostModelRow(picked.pick.vendor.name, picked.pick.model, picked.pick.effort.abbr, picked.tier.name);
@@ -1154,7 +1157,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final table = ModelTable.current, m = _models;
     if (table == null || m == null) return;
     final choices = hostModelChoices(table, m.rows).where((g) => g.vendor == vendor).toList();
-    final picked = await showDialog<PickOption>(context: context, builder: (_) => _ModelAddDialog(choices: choices, into: tier));
+    final picked = await showDialog<PickOption>(context: context, animationStyle: popupMotion(context), builder: (_) => _ModelAddDialog(choices: choices, into: tier));
     final now = _models;
     if (picked == null || now == null || !mounted) return;
     final row = HostModelRow(picked.pick.vendor.name, picked.pick.model, picked.pick.effort.abbr, tier.name);
@@ -1285,7 +1288,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   Future<void> _editCron(HostSettingsDraft d, CronJob? j) async {
-    final r = await showDialog<Object>(context: context, builder: (_) => CronJobDialog(job: j, taken: {for (final x in d.cronJobs) x.id}));
+    final r = await showDialog<Object>(context: context, animationStyle: popupMotion(context), builder: (_) => CronJobDialog(job: j, taken: {for (final x in d.cronJobs) x.id}));
     if (r == null || !mounted) return;
     if (r == CronJobDialog.delete && j != null) return d.removeCronJob(j.id);
     if (r is Map<String, dynamic>) d.putCronJob(r);
@@ -1439,6 +1442,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   /// Landscape has no 档案 tab: the band's name or avatar opens this, over the page (ruling F3).
   Future<void> _openIdentity(HostSettingsDraft d) => showDialog<void>(
         context: context,
+        animationStyle: popupMotion(context),
         builder: (ctx) => Dialog(
           key: const Key('host-identity'),
           child: ConstrainedBox(
@@ -1493,6 +1497,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final tools = hostToolChoices(_got);
     final picked = await showDialog<String>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => SimpleDialog(
         title: const Text('AI 工具'),
         children: [
@@ -1534,6 +1539,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           );
       final what = await showDialog<String>(
         context: context,
+        animationStyle: popupMotion(context),
         builder: (ctx) => SimpleDialog(title: const Text('名字和头像'), children: [option(ctx, 'name', '改名字'), option(ctx, 'avatar', '换头像')]),
       );
       if (what == null || !mounted) return;
@@ -1628,6 +1634,7 @@ Future<({List<String> values, bool box})?> _askForm(BuildContext context, String
         {String? box, bool boxValue = false}) =>
     showDialog<({List<String> values, bool box})>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (_) => _FormDialog(title: title, fields: fields, box: box, boxValue: boxValue),
     );
 

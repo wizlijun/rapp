@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
 import 'lifecycle.dart' show disconnectWord;
+import 'alert_marks.dart';
 import 'secure_text_field.dart';
 import 'tokens.dart';
 import 'controls.dart';
@@ -84,7 +85,6 @@ class _AccessSetupState extends State<AccessSetup> {
 
   @override
   Widget build(BuildContext context) {
-    final warn = Theme.of(context).colorScheme.error;
     return _frame(context, [
       TextField(
         key: const Key('access-relay'),
@@ -113,7 +113,7 @@ class _AccessSetupState extends State<AccessSetup> {
       if (_error != null)
         Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: Text(_error!, key: const Key('access-error'), textAlign: TextAlign.center, style: TextStyle(color: warn)),
+          child: alertText(context, _error!, kind: AlertKind.fault, key: const Key('access-error'), textAlign: TextAlign.center),
         ),
     ]);
   }

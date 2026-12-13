@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../hub_client.dart';
 import 'controls.dart';
 import 'main_state.dart';
+import 'popup_motion.dart';
 
 /// 「刚才」 under a minute, then 「N 分钟前」, 「N 小时前」, 「N 天前」.
 String agoWords(Duration d) {
@@ -40,6 +41,7 @@ Future<void> showTermRestore(BuildContext context, MainState state, String devic
   if (saved.isEmpty) return;
   final choice = await showDialog<TermRestoreChoice>(
     context: context,
+    animationStyle: popupMotion(context),
     builder: (_) => TermRestoreDialog(deviceName: state.deviceName(device), saved: saved, now: DateTime.now()),
   );
   switch (choice) {

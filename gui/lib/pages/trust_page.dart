@@ -10,6 +10,7 @@ import '../trust_model.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import '../ui/alert_marks.dart';
+import '../ui/popup_motion.dart';
 
 const trustNote = '放开的种类只对这台的 Host 生效，别的终端照样要问你。追不回的删改、花钱、以你的名义对外、改安全设置本身，这 4 类永远要问，放不开。';
 
@@ -219,6 +220,7 @@ class _TrustPageState extends State<TrustPage> {
     }
     final ok = await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (c) => AlertDialog(
         key: const Key('trust-regret-dialog'),
         content: Text(text),

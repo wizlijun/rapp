@@ -24,6 +24,7 @@ import 'section_card.dart';
 import 'linux_firewall_section.dart';
 import '../linux_firewall.dart';
 import '../ui/alert_marks.dart';
+import '../ui/popup_motion.dart';
 
 /// What the 密码 row shows while hidden: a fixed length, so the real length stays private too.
 const passwordMask = '••••••••';
@@ -202,6 +203,7 @@ class _LocalSectionState extends State<LocalSection> {
 
   Future<void> _showGuide() => showDialog<void>(
         context: context,
+        animationStyle: popupMotion(context),
         builder: (ctx) => ListenableBuilder(
           listenable: Listenable.merge([m, _resetFailed]),
           builder: (ctx, _) {
@@ -425,7 +427,10 @@ class _LocalSectionState extends State<LocalSection> {
     final bad = st.relayError == 'bad key';
     if (!changed && !bad) return _row('状态', _relayState(st));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (changed)
+      // Bull draws it as the error it is (✕, a frame); the ⚠ in the words stays for the other themes.
+      if (changed && RappTokens.of(context).alertShapes)
+        _row('状态', '', body: alertText(context, '安全变更：中继换了 key', kind: AlertKind.fault, key: const Key('relay-key-changed')))
+      else if (changed)
         _row('状态', '⚠ 安全变更：中继换了 key', color: Theme.of(context).colorScheme.error)
       else
         _row('状态', bad && _newKeySaved ? '出错：新 key 不对' : _relayState(st)),
@@ -461,6 +466,7 @@ class _LocalSectionState extends State<LocalSection> {
     final error = ValueNotifier<String?>(null);
     await showDialog<void>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => AlertDialog(
         title: const Text('输入新 key'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -544,6 +550,7 @@ class _LocalSectionState extends State<LocalSection> {
     final error = ValueNotifier<String?>(null);
     await showDialog<void>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (ctx) => AlertDialog(
         title: const Text('修改中继'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -589,6 +596,7 @@ class _LocalSectionState extends State<LocalSection> {
 
   Future<bool?> _dialog(String title, List<Widget> fields) => showDialog<bool>(
         context: context,
+        animationStyle: popupMotion(context),
         builder: (ctx) => AlertDialog(
           title: Text(title),
           content: Column(mainAxisSize: MainAxisSize.min, children: fields),
@@ -599,14 +607,14 @@ class _LocalSectionState extends State<LocalSection> {
         ),
       );
 
-  Widget _row(String label, String value, {Widget? trailing, bool selectable = true, Color? color}) => Padding(
+  Widget _row(String label, String value, {Widget? trailing, bool selectable = true, Color? color, Widget? body}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(children: [
           SizedBox(width: 72, child: Text(label, style: TextStyle(color: RappTokens.of(context).eink ? RappTokens.of(context).muted : Colors.grey))),
           Expanded(
-              child: selectable
+              child: body ?? (selectable
                   ? SelectableText(value, style: color == null ? null : TextStyle(color: color))
-                  : Text(value, style: color == null ? null : TextStyle(color: color))),
+                  : Text(value, style: color == null ? null : TextStyle(color: color)))),
           ?trailing,
         ]),
       );

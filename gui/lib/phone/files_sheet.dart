@@ -11,6 +11,7 @@ import '../ui/load_row.dart' show memBytes;
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'widgets.dart';
+import '../ui/popup_motion.dart';
 
 /// Lists what programs of session [term] on [device] handed over, newest first; a tap on one opens it. [enter] goes into
 /// the session with this key, which is being opened for a file that the device opened itself; the sheet is gone then.
@@ -19,6 +20,7 @@ Future<void> showFilesSheet(BuildContext context,
     {required MainState state, required String device, required String term, required void Function(String key) enter}) async {
   await showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: popupMotion(context),
     isScrollControlled: true,
     backgroundColor: RappTokens.of(context).float.first,
     elevation: 0,

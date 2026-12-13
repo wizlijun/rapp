@@ -19,9 +19,12 @@ const alertFaultFrame = 2.0;
 Color alertColor(BuildContext context, AlertKind kind) =>
     kind == AlertKind.warn ? RappTokens.of(context).warn : Theme.of(context).colorScheme.error;
 
-/// [text] as a warning or an error. Without [RappTokens.alertShapes]: a [Text] in [alertColor] and nothing else.
-/// With it: ⚠ before a warning; an error in bold with ✕ before it and a 2 px frame in the warning colour round it.
-/// [key] stays on the [Text] either way.
+/// [text] as a warning or an error. Without [RappTokens.alertShapes]: a [Text] in [plain] (default [alertColor])
+/// and nothing else. With it: ⚠ before a warning; an error in bold with ✕ before it and a 2 px frame in the warning
+/// colour round it. [key] stays on the [Text] either way.
+///
+/// [plain] is for words that read as a warning but were drawn in the error colour before shapes came (SF-261213-15):
+/// the other themes keep that colour, Bull draws them as the warning they are.
 Widget alertText(
   BuildContext context,
   String text, {
@@ -31,13 +34,15 @@ Widget alertText(
   int? maxLines,
   TextOverflow? overflow,
   TextAlign? textAlign,
+  Color? plain,
 }) {
   final t = RappTokens.of(context);
   final colour = alertColor(context, kind);
-  final s = (style ?? const TextStyle()).copyWith(color: colour);
   if (!t.alertShapes) {
+    final s = (style ?? const TextStyle()).copyWith(color: plain ?? colour);
     return Text(text, key: key, style: s, maxLines: maxLines, overflow: overflow, textAlign: textAlign);
   }
+  final s = (style ?? const TextStyle()).copyWith(color: colour);
   final fault = kind == AlertKind.fault;
   final words = fault ? s.copyWith(fontWeight: FontWeight.w700) : s;
   final size = (DefaultTextStyle.of(context).style.merge(words).fontSize ?? 14) + 1;

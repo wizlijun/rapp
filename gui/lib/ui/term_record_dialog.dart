@@ -8,10 +8,11 @@ import 'controls.dart' show RappButton;
 import 'inventory_model.dart';
 import 'main_state.dart';
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// Shows the record of text terminal [term] (`term:pty:<key>`) of [device].
 Future<void> showTermRecord(BuildContext context, MainState state, String device, String term) =>
-    showDialog<void>(context: context, builder: (_) => TermRecordDialog(state: state, device: device, term: term));
+    showDialog<void>(context: context, animationStyle: popupMotion(context), builder: (_) => TermRecordDialog(state: state, device: device, term: term));
 
 class TermRecordDialog extends StatefulWidget {
   const TermRecordDialog({super.key, required this.state, required this.device, required this.term});

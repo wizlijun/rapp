@@ -6,6 +6,7 @@ import 'lifecycle.dart' show SessionRecord, disconnectWord, needsPassword;
 import 'main_state.dart';
 import 'secure_text_field.dart';
 import 'alert_marks.dart';
+import 'popup_motion.dart';
 
 /// 「输入密码」 for device [id] while its last refusal was about the password; null otherwise (or without the hub).
 /// Logging in reads the device again.
@@ -30,6 +31,7 @@ Future<void> askDevicePassword(
 }) =>
     showDialog<void>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (_) => _PasswordDialog(device: device, login: login),
     );
 

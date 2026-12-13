@@ -64,6 +64,7 @@ import 'ui/controls.dart';
 import 'term/lease.dart' show leaseApiFor;
 import 'view/web_page.dart' show linkLeases, thisDeviceId;
 import 'voice_ime.dart';
+import 'ui/popup_motion.dart';
 
 /// Builds the platform's embedded session port and terminal port for [platformCaps].
 ({SessionPort? port, TermSessionPort? termPort}) buildSessionPorts({
@@ -500,6 +501,7 @@ class _Shell with WindowListener, TrayListener {
     if (ctx == null || !ctx.mounted) return false;
     final yes = await showDialog<bool>(
       context: ctx,
+      animationStyle: popupMotion(ctx),
       builder: (c) => AlertDialog(
         title: Text(title),
         content: Text(body),

@@ -12,6 +12,7 @@ import 'host_settings_page.dart';
 import 'step_slider.dart';
 import 'tokens.dart';
 import 'alert_marks.dart';
+import 'popup_motion.dart';
 
 const onboardDoesText = 'rApp 会：建目录和 8 个说明文件、装 Host 的技能、打开 Host 组件、开出它的终端';
 const noHarnessText = hostNoToolText;
@@ -48,6 +49,7 @@ Future<bool> openHostOnboard(BuildContext context, String deviceId) async {
   if (size.width >= hostWideAt && !phone) {
     ok = await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       barrierDismissible: false,
       builder: (_) => Dialog(
         clipBehavior: Clip.antiAlias,

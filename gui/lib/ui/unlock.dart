@@ -7,6 +7,7 @@ import '../platform_caps.dart';
 import 'controls.dart';
 import 'secure_text_field.dart';
 import 'tokens.dart' show shortWindowDialogActions, shortWindowDialogInset;
+import 'popup_motion.dart';
 
 class UnlockCredential {
   const UnlockCredential(this.password, {required this.auto});
@@ -113,6 +114,7 @@ Future<UnlockRequest?> showUnlockDialog(
   bool windows = false,
 }) => showDialog<UnlockRequest>(
   context: context,
+  animationStyle: popupMotion(context),
   // Named, with its device: the phone form switch closes the old form's dialogs and asks this one again.
   routeSettings: RouteSettings(name: unlockDialogRoute, arguments: device),
   builder: (_) => UnlockDialog(store: store, device: device, name: name, windows: windows),
