@@ -502,6 +502,10 @@ async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When
     let Some(id) = find(&apps, name) else { return fail("no_app", 12, NO_APP) };
     said.app = Some(id.clone());
     if verb == Verb::Send && who.asks {
+        // A reply still to be taken: the send would not go, so nobody is asked for it. send() checks again after the card.
+        if let Some(r) = not_taken(state, &id) {
+            return r;
+        }
         let here = (who.from.clone().unwrap_or_default(), state.cfg.lock().unwrap().name.clone());
         match nod(state, (&here.0, &here.1), row(&apps, &id), args, who).await {
             Ok(approval) => said.approval = Some(approval),
@@ -2272,6 +2276,19 @@ exit "$(cat "$d/app-$verb.code")"
         cmd["app"] = json!("gpt");
         assert_eq!(app(&d, cmd).await["code"], 12);
         assert!(asks(&mut d).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_send_while_a_reply_is_untaken_is_eleven_and_asks_nobody() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        assert_eq!(app(&d, send("one")).await["code"], 0);
+        asks(&mut d);
+        asked(&d);
+        let r = app(&d, send("two")).await;
+        assert_eq!(r, json!({"ok": false, "error": "busy", "code": 11, "detail": NOT_TAKEN, "device": ID}));
+        assert!(asks(&mut d).is_empty());
+        assert_eq!(verbs(&asked(&d)), ["ls"]);
+        assert_eq!(pending(&d)["claude-desktop"]["text"], "one");
     }
 
     #[tokio::test]

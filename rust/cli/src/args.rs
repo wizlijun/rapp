@@ -35,7 +35,7 @@ rapp app send [设备/]<app> --chat <对话名> [--hold 秒] [--json] [--] <文�
 rapp app wait [设备/]<app> [--timeout 秒] [--json]                等上一句说完（默认 600 秒）
 rapp app read [设备/]<app> [--json]                               取回复
 rapp app clear [设备/]<app> --chat <对话名> [--json]              清掉你留在输入框里的字（别人的字不动）
-rapp app key [设备/]<app> --chat <对话名> [--json] <键>[,<键>…]    按键：delete、enter、esc；enter 要东家点头，只能放最后
+rapp app key [设备/]<app> --chat <对话名> [--hold 秒] [--json] <键>[,<键>…]    按键：delete、enter、esc；enter 要东家点头，只能放最后
 （<app> 写名字或编号，比如 claude、antigravity、grok；只有 Mac 上的 app 能这样用）
 （发话前要东家在卡片上点头：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
 （上一句的回复取走以前不能再发；退出码 4 是不知道发出去没有，先去 app 里看一眼，别直接重发）
