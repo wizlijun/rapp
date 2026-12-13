@@ -67,9 +67,12 @@ struct Paster {
     worker: Sender<PasteJob>,
     /// Set at the end: the worker stops what it is doing at the next step (Swift's `cancelled`).
     cancelled: Arc<AtomicBool>,
-    /// The flag: `clip_set`, the clipboard is only written.
-    pending: VecDeque<(u32, PasteSource, bool)>,
+    pending: VecDeque<PendingPaste>,
     busy: bool,
+    /// The running job writes a menu paste's text: its wait's id; no answer.
+    running_hold: Option<u64>,
+    /// The id the next menu paste's wait gets.
+    next_hold: u64,
     ended: bool,
     session: PasteSession,
     saved: bool,
@@ -77,6 +80,26 @@ struct Paster {
     /// (`Server.inlinePastes`).
     inline: HashMap<u32, usize>,
 }
+
+/// A paste waiting its turn.
+struct PendingPaste {
+    seq: u32,
+    source: PasteSource,
+    /// `clip_set`, or a held text: the clipboard is only written.
+    set_only: bool,
+    /// A menu paste's text (SF-261212-06): written like `clip_set`, never answered; the id of the wait it ends.
+    hold: Option<u64>,
+}
+
+/// A menu paste's left press, waiting for its text to be on the clipboard (Swift's `writeThenInject`).
+pub(crate) struct MenuWait {
+    id: u64,
+    press: Message,
+    bytes: usize,
+}
+
+/// A menu paste's write that never finishes lets its press go after this many seconds.
+pub const MENU_PASTE_WAIT: f64 = 1.0;
 
 /// One job for the paste worker, in order.
 enum PasteJob {
@@ -149,6 +172,8 @@ impl Session {
                 cancelled,
                 pending: VecDeque::new(),
                 busy: false,
+                running_hold: None,
+                next_hold: 0,
                 ended: false,
                 session: PasteSession::new(),
                 saved: false,
@@ -231,8 +256,69 @@ impl Session {
         if let PasteSource::Text(text) = &source {
             p.inline.insert(seq, text.len());
         }
-        p.pending.push_back((seq, source, set_only));
+        p.pending.push_back(PendingPaste { seq, source, set_only, hold: None });
         self.paste_next();
+    }
+
+    /// `clipHold` (46), after the gate: the text is held, nothing is written (SF-261212-06).
+    pub(crate) fn clip_hold(&mut self, text: String) {
+        if self.ended || self.failing {
+            return;
+        }
+        let has_clipboard = self.clip.as_ref().is_some_and(|c| !c.paster.ended);
+        let now = self.now();
+        self.menu_paste.hold(text, has_clipboard, now);
+    }
+
+    /// Writes a menu paste's text as `clip_set` does (it stays, no key, nothing restored, not a copy of A's),
+    /// in turn after any paste before it, without an answer; then `press` goes in, and what B sends
+    /// meanwhile waits behind it. Without a paster the press goes in at once.
+    pub(crate) fn write_then_inject(&mut self, text: String, press: Message) {
+        let Some(clip) = self.clip.as_mut().filter(|c| !c.paster.ended) else {
+            self.input(press);
+            return;
+        };
+        let p = &mut clip.paster;
+        let id = p.next_hold;
+        p.next_hold += 1;
+        let bytes = text.len();
+        p.pending.push_back(PendingPaste { seq: 0, source: PasteSource::Text(text), set_only: true, hold: Some(id) });
+        self.menu_wait = Some(MenuWait { id, press, bytes });
+        self.schedule(Timer::MenuPasteWait, MENU_PASTE_WAIT);
+        self.paste_next();
+    }
+
+    /// `Timer::MenuPasteWait`: the write is taking too long; the press goes anyway.
+    pub(crate) fn menu_paste_timed_out(&mut self) {
+        if self.menu_wait.is_none() {
+            return;
+        }
+        self.inner.out.log("menu paste: the clipboard write took too long; the press goes anyway");
+        self.menu_paste_resume(None);
+    }
+
+    /// The press goes in, then what waited behind it, in order, until one of them waits again. `Some(id)`:
+    /// the write of that wait finished (a late one after its timeout changes nothing).
+    fn menu_paste_resume(&mut self, finished: Option<u64>) {
+        if finished.is_some_and(|id| self.menu_wait.as_ref().is_none_or(|w| w.id != id)) {
+            return;
+        }
+        let Some(wait) = self.menu_wait.take() else { return };
+        self.timers.remove(&Timer::MenuPasteWait);
+        if self.ended {
+            return;
+        }
+        self.inner.out.emit(&WorkerEvent::Transfer {
+            dir: TransferDirection::BToA,
+            kind: ClipKind::Text,
+            bytes: wait.bytes as u64,
+            name: None,
+        });
+        self.input(wait.press);
+        while !self.ended && self.menu_wait.is_none() {
+            let Some(m) = self.deferred.pop_front() else { return };
+            self.process(m);
+        }
     }
 
     /// Starts the next paste unless one is running (`Paster.next`).
@@ -245,16 +331,21 @@ impl Session {
             if p.busy || p.ended {
                 return;
             }
-            let Some((seq, source, set_only)) = p.pending.pop_front() else { return };
+            let Some(PendingPaste { seq, source, set_only, hold }) = p.pending.pop_front() else { return };
             let item = match source {
                 PasteSource::Text(text) => Some(ReceivedItem::Text(text)),
                 PasteSource::Item(id) => lock_store(&store).received(id),
             };
             let Some(item) = item else {
-                self.paste_reply(seq, "not uploaded");
+                if hold.is_some() {
+                    self.menu_paste_resume(hold);
+                } else {
+                    self.paste_reply(seq, "not uploaded");
+                }
                 continue;
             };
             p.busy = true;
+            p.running_hold = hold;
             let save = if set_only {
                 // What is written now stays: nothing from an earlier paste comes back over it.
                 p.saved = false;
@@ -293,7 +384,7 @@ impl Session {
     /// The worker finished one paste (`Paster.finish`).
     fn paste_finished(&mut self, seq: u32, error: String) {
         let now = self.now();
-        {
+        let hold = {
             let Some(clip) = self.clip.as_mut() else { return };
             let p = &mut clip.paster;
             if p.ended {
@@ -301,6 +392,16 @@ impl Session {
             }
             p.session.paste_finished(now);
             p.busy = false;
+            p.running_hold.take()
+        };
+        if hold.is_some() {
+            // Written or not, the press that picked "Paste" goes on to the menu now, and the rest after it.
+            if !error.is_empty() {
+                self.inner.out.log(&format!("menu paste: {error}"));
+            }
+            self.menu_paste_resume(hold);
+            self.paste_next();
+            return;
         }
         self.paste_reply(seq, &error);
         // One timer slot: a later finish moves the check to its own time, which is the only

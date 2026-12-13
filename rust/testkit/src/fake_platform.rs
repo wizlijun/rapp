@@ -90,6 +90,8 @@ struct State {
 
     cover: Option<(Rect, bool)>,
     elevated: Option<Rect>,
+    /// Where an enabled "Paste" menu item is (`ControlOps::paste_item_at`).
+    paste_item: Option<Rect>,
     focus_chain: Option<Vec<Rect>>,
     /// Host seconds each focus query takes (`set_focus_delay`).
     focus_delay: Option<f64>,
@@ -247,6 +249,7 @@ impl FakePlatform {
             pastes: Vec::new(),
             cover: None,
             elevated: None,
+            paste_item: None,
             focus_chain: None,
             focus_delay: None,
             keyboard_moved: false,
@@ -430,6 +433,11 @@ impl FakePlatform {
         let mut s = self.st();
         s.cover = at;
         FakePlatform::changed(&mut s);
+    }
+
+    /// An open menu's enabled "Paste" item over `r` (global points); `None`: no point is one.
+    pub fn set_paste_item(&self, r: Option<Rect>) {
+        self.st().paste_item = r;
     }
 
     pub fn set_elevated(&self, r: Option<Rect>) {
@@ -917,6 +925,11 @@ impl ControlOps for FakeControls {
     fn cover_at(&mut self, at: Point) -> Option<(i32, String, bool)> {
         let s = lock_state(&self.0);
         s.cover.filter(|(r, _)| r.contains_point(at)).map(|(_, regular)| (COVER_PID, COVER_APP.to_string(), regular))
+    }
+    fn paste_item_at(&mut self, at: Point) -> bool {
+        let mut s = lock_state(&self.0);
+        s.log.push(format!("paste_item_at {},{}", at.x, at.y));
+        s.paste_item.is_some_and(|r| r.contains_point(at))
     }
     fn close_cover(&mut self, pid: i32, _at: Point) -> bool {
         let mut s = lock_state(&self.0);

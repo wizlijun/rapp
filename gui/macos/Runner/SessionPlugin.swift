@@ -114,10 +114,10 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   private var resignObserver: NSObjectProtocol?
   private var terminateObserver: NSObjectProtocol?
   /// The clipboard (SF-261212-04), from Dart's `clipboard_active`: the session on the stage that is in use, and for
-  /// each session Dart named, its machine's carrier session, keys and `clip_set`. Which one is active also needs
+  /// each session Dart named, its machine's carrier session, keys, `clip_set` and `clip_menu`. Which one is active also needs
   /// rApp in front and its window key: `applyClipboard` works it out again whenever either changes.
   private var clipStage: Int64?
-  private var clipOf = [Int64: (carrier: Int64, keys: ClipKeys, clipSet: Bool)]()
+  private var clipOf = [Int64: (carrier: Int64, keys: ClipKeys, clipSet: Bool, clipMenu: Bool)]()
   private var clipObservers = [NSObjectProtocol]()
   #if os(macOS)
   private weak var view: NSView?
@@ -347,9 +347,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     case let .moveTopLeft(sid, window):
       live[sid]?.session.moveToTopLeft(window: window)
       result(nil)
-    case let .clipboardActive(sid, carrier, keys, clipSet):
+    case let .clipboardActive(sid, carrier, keys, clipSet, clipMenu):
       clipStage = sid
-      if let sid { clipOf[sid] = (carrier ?? sid, keys, clipSet) }
+      if let sid { clipOf[sid] = (carrier ?? sid, keys, clipSet, clipMenu) }
       applyClipboard()
       result(nil)
     case let .pictureFocus(sid, compose, voice):
@@ -917,7 +917,8 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     for (sid, entry) in live {
       let info = clipOf[sid]
       let carrier = info.flatMap { live[$0.carrier]?.session }
-      entry.session.setClipboard(carrier: carrier, keys: info?.keys ?? .mac, clipSet: info?.clipSet ?? false)
+      entry.session.setClipboard(carrier: carrier, keys: info?.keys ?? .mac, clipSet: info?.clipSet ?? false,
+                                 clipMenu: info?.clipMenu ?? false)
       entry.session.clipSync.setActive(sid == activeCarrier)
     }
   }

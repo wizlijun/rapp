@@ -170,6 +170,11 @@ public enum Message: Equatable {
     /// Sent only to hosts with the `clip_set` capability (an older one drops the link on an unknown type).
     case clipSet(seq: UInt32, PasteSource)                                                   // 45, client -> host
 
+    /// Text for the remote right-click menu's 「粘贴」 (SF-261212-06): the host keeps it in memory only, and writes it to
+    /// the clipboard just before a left press on a paste menu item (`MenuPasteHold`). Payload = the UTF-8 itself, as
+    /// `text`; empty drops what is held. No answer. Sent only to hosts with the `clip_menu` capability.
+    case clipHold(String)                                                                    // 46, client -> host
+
     public func encoded() -> [UInt8] {
         var w = Writer()
         let type: UInt8
@@ -321,6 +326,9 @@ public enum Message: Equatable {
             type = 44
             precondition(json.utf8.count <= appStateLimit, "state too large")
             w.bytes += Array(json.utf8)
+        case let .clipHold(text):
+            type = 46
+            w.bytes += Array(text.utf8)
         }
         precondition(w.bytes.count <= maxMessageLength, "message too large")
         var out: [UInt8] = [type]
@@ -485,6 +493,9 @@ public enum Message: Equatable {
             guard bytes.count <= appStateLimit else { throw CodecError("state too large") }
             guard let s = String(bytes: bytes, encoding: .utf8) else { throw CodecError("state not UTF-8") }
             message = .appState(s)
+        case 46:
+            // Any length the message allows: the host drops more than `MenuPaste.maxHoldBytes` itself.
+            message = .clipHold(try r.utf8(r.rest()))
         default:
             throw CodecError("unknown message type \(type)")
         }
@@ -493,7 +504,7 @@ public enum Message: Equatable {
     }
 }
 
-private let knownTypes: Set<UInt8> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]
+private let knownTypes: Set<UInt8> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]
 
 /// Turns a byte stream into messages. Feed it whatever the socket delivers
 /// with `append`, then call `next()` until it returns nil.

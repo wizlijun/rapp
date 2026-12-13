@@ -65,6 +65,9 @@ impl Session {
         if self.ended || self.failing || !self.input_on || self.ops.is_none() {
             return;
         }
+        if self.menu_paste_press(&m) {
+            return;
+        }
         // An elevated window refuses input from an ordinary process (spec §6.5): B is told why.
         if let Some(by) = self.elevated_at(&m) {
             self.input_blocked_by(by);
@@ -75,6 +78,30 @@ impl Session {
         }
         self.inject(&m);
         self.focus_input(&m);
+    }
+
+    /// The remote menu's "Paste" (SF-261212-06): presses and typed text run the held text's rules. True when
+    /// the press picked "Paste": it goes in once the held text is on the clipboard (`write_then_inject`).
+    fn menu_paste_press(&mut self, m: &Message) -> bool {
+        match m {
+            // Typed text closes the menu like a key does.
+            Message::Key { down: true, .. } | Message::Text(_) => self.menu_paste.key_down(),
+            Message::Mouse { kind: MouseKind::Down, button, window, x, y, .. } if self.menu_paste.holding() => {
+                let point = self.input_window(*window).map(|w| self.point_on_display(&w, *x, *y));
+                let controls = self.ops.as_ref().map(|o| o.controls.clone());
+                let now = self.now();
+                let text = self.menu_paste.mouse_down(*button, now, || match (point, controls) {
+                    (Some(at), Some(c)) => hold(&c).paste_item_at(at),
+                    _ => false,
+                });
+                if let Some(text) = text {
+                    self.write_then_inject(text, m.clone());
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        false
     }
 
     /// The window `m` names, if it is in the table.

@@ -161,6 +161,13 @@ fn command(v: &Value) -> Result<Vec<u8>> {
             }
             p::packet(if cmd == "paste" { 20 } else { 45 }, b)
         }
+        // `clip_hold`: text for the remote menu's "Paste", held by the host until a "Paste" item is clicked
+        // (devices with the `clip_menu` capability); `text`'s body under type 46, "" drops what is held.
+        "clip_hold" => {
+            let text = v["text"].as_str().context("missing text")?;
+            ensure!(text.len() < 60_000, "clip_hold text must be under 60000 bytes");
+            p::packet(46, text.as_bytes().to_vec())
+        }
         _ => bail!("unknown command"),
     })
 }
@@ -246,7 +253,7 @@ pub fn serve(input: impl BufRead + Send + 'static, writer: impl Write + Send + '
 }
 /// Commands that are the user operating A: pings come faster for a while after them.
 fn is_input(v: &Value) -> bool {
-    matches!(v["cmd"].as_str(), Some("key" | "mouse" | "scroll" | "text" | "paste" | "clip_set" | "menu_pick"))
+    matches!(v["cmd"].as_str(), Some("key" | "mouse" | "scroll" | "text" | "paste" | "clip_set" | "clip_hold" | "menu_pick"))
 }
 /// The whole-path probe, shared by the read loop, the 1 s tick and stdin. Pings start
 /// once A said Ready: a pong must not come before it, and starting the app takes time.
@@ -510,6 +517,17 @@ mod tests {
         );
     }
     #[test]
+    fn sf_261212_06_clip_hold_is_texts_body_under_type_46() {
+        assert_eq!(
+            command(&json!({"cmd":"clip_hold","text":"你好"})).unwrap(),
+            p::packet(46, "你好".as_bytes().to_vec())
+        );
+        // Empty drops what the host holds.
+        assert_eq!(command(&json!({"cmd":"clip_hold","text":""})).unwrap(), vec![46, 0, 0, 0, 0]);
+        assert_eq!(command(&json!({"cmd":"clip_hold","text":"x".repeat(59_999)})).unwrap().len(), 5 + 59_999);
+        assert!(is_input(&json!({"cmd":"clip_hold","text":"a"})));
+    }
+    #[test]
     fn set_stream_fps_zero_pauses() {
         assert_eq!(
             command(&json!({"cmd":"set_stream","mode":"color16","fps":0,"density":1.})).unwrap(),
@@ -527,6 +545,9 @@ mod tests {
             json!({"cmd":"mouse","kind":"invalid"}),
             json!({"cmd":"paste","seq":4294967296u64,"text":"x"}),
             json!({"cmd":"clip_set","seq":1,"text":"x".repeat(60000)}),
+            json!({"cmd":"clip_hold","text":"x".repeat(60000)}),
+            json!({"cmd":"clip_hold"}),
+            json!({"cmd":"clip_hold","text":7}),
             json!({"cmd":"paste","seq":1,"text":"x".repeat(60000)}),
             json!({"cmd":"close_window","window":4294967296u64}),
             json!({"cmd":"close_window"}),

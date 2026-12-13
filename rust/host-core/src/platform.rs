@@ -253,6 +253,13 @@ pub trait ControlOps: Send {
     /// The other app's window covering `at`: its pid, app id and whether it is a regular app.
     fn cover_at(&mut self, at: Point) -> Option<(i32, String, bool)>;
     fn close_cover(&mut self, pid: i32, at: Point) -> bool;
+    /// Whether `at` (global points) is on an enabled "Paste" menu item: the element there or one of
+    /// its 3 nearest ancestors is a menu item whose title `session::menu_paste::is_paste_title` accepts
+    /// (SF-261212-06). A platform that cannot tell says no, and the menu pastes A's own clipboard.
+    fn paste_item_at(&mut self, at: Point) -> bool {
+        let _ = at;
+        false
+    }
 }
 
 pub trait LockOps: Send {
