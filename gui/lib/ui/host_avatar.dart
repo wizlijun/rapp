@@ -127,8 +127,9 @@ class MazePainter extends CustomPainter {
   /// What the maze is drawn from.
   String get seed => id;
 
-  /// The black-and-white theme (its [RappTokens.on] is white) and Paper draw crisp lines, no halo.
-  bool get glows => !t.eink && t.on != const Color(0xFFFFFFFF);
+  /// The black-and-white theme (its [RappTokens.on] is white), Paper and a theme without glow (Bull) draw crisp
+  /// lines, no halo.
+  bool get glows => !t.eink && t.on != const Color(0xFFFFFFFF) && t.glow.isNotEmpty;
 
   /// [t.on] at [alpha]; solid in Paper.
   Color a(double alpha) => t.fade(t.on, alpha);

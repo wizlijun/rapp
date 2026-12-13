@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../host_settings_model.dart';
 import 'tokens.dart';
+import 'alert_marks.dart';
 
 enum _When { daily, weekdays, weekly, every, at, cron }
 
@@ -249,7 +250,7 @@ class _CronJobDialogState extends State<CronJobDialog> {
                 child: Text('出错了才叫醒 Host，不花它的额度', style: TextStyle(color: t.muted)),
               ),
             if (_error case final e?)
-              Padding(padding: const EdgeInsets.only(top: 8), child: Text(e, key: const Key('cron-error'), style: TextStyle(color: t.warn))),
+              Padding(padding: const EdgeInsets.only(top: 8), child: alertText(context, e, key: const Key('cron-error'))),
           ]),
         ),
       ),

@@ -52,7 +52,7 @@ class TabChip extends StatelessWidget {
             padding: EdgeInsets.only(left: 12, right: onClose == null ? 12 : 2),
             // Paper: the picked tab is a solid black block with white words.
             decoration: selected
-                ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text)) : t.raiseBox(border: t.text))
+                ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text)) : t.raiseBox(border: t.select))
                 : BoxDecoration(
                     borderRadius: radius,
                     border: t.frame(t.line),

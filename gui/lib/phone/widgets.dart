@@ -11,6 +11,7 @@ import '../ui/main_state.dart' show NeedKind;
 import '../ui/model_mark.dart' show ModelMark, modelMarkOnLine, modelMarkTitleGap;
 import '../ui/tokens.dart';
 import 'home_model.dart';
+import '../ui/alert_marks.dart';
 
 /// The reply stack of a session (pinned card, outcome line, 按住说话) stays this wide at most, centred: a hold
 /// button across a landscape phone reads as a banner, not a button. The pages and the picture use the whole width
@@ -228,6 +229,10 @@ class PhoneRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
+    // Bull: a row that waits for you shows its source on a yellow block with a bell (SF-261213-11).
+    Widget source() => item.kind == HomeKind.waiting && t.alertShapes
+        ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item), style: style, maxLines: null))
+        : Text(_source(item), style: style?.copyWith(color: t.text));
     // Q2: two rows to tap are 12 apart.
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -254,11 +259,11 @@ class PhoneRow extends StatelessWidget {
                       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                         if (model case final m?) ...[
-                          Expanded(child: Text(_source(item), style: style?.copyWith(color: t.text))),
+                          Expanded(child: source()),
                           const SizedBox(width: modelMarkTitleGap),
                           modelMarkOnLine(context, m, style),
                         ] else
-                          Flexible(child: Text(_source(item), style: style?.copyWith(color: t.text))),
+                          Flexible(child: source()),
                       ]),
                       if (item.line.isNotEmpty) Text(item.line, style: style?.copyWith(color: t.muted)),
                       if (item.by case final words?) Text(words, style: style?.copyWith(color: t.muted)),
@@ -300,7 +305,9 @@ class PhoneCard extends StatelessWidget {
       // Paper: no pale fill; a card that needs you has a 3 px red frame (its source line is red too).
       color: waiting && !t.eink ? t.tint : t.panel.first,
       borderRadius: BorderRadius.circular(t.r),
-      border: t.eink && waiting ? Border.all(color: t.accent, width: 3) : t.frame(waiting ? t.accent : t.line),
+      border: t.eink && waiting
+          ? Border.all(color: t.accent, width: 3)
+          : (waiting && t.alertShapes ? Border.all(color: t.attention, width: 2) : t.frame(waiting ? t.attention : t.line)),
     );
     final open = item.sessionKey == null && item.need?.kind != NeedKind.hostSuggest && item.need?.kind != NeedKind.hostCron ? null : onOpen;
     return Semantics(
@@ -330,10 +337,13 @@ class PhoneCard extends StatelessWidget {
                             const SizedBox(width: 12),
                             if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                             Expanded(
-                              child: Text(
-                                _source(item),
-                                style: style?.copyWith(color: waiting ? t.accent : t.text, fontWeight: FontWeight.w600),
-                              ),
+                              // Bull: what waits for you is a solid yellow block with a bell, not the theme's red.
+                              child: waiting && t.alertShapes
+                                  ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item), style: style, maxLines: null))
+                                  : Text(
+                                      _source(item),
+                                      style: style?.copyWith(color: waiting ? t.attention : t.text, fontWeight: FontWeight.w600),
+                                    ),
                             ),
                             if (model case final m?) ...[const SizedBox(width: modelMarkTitleGap), ModelMark(m)],
                           ],

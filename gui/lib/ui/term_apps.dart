@@ -232,7 +232,7 @@ class _TermAppsState extends State<TermApps> {
           decoration: held
               ? t.floatBox(border: t.accent)
               : first
-                  ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text)) : t.raiseBox(border: t.text))
+                  ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text)) : t.raiseBox(border: t.select))
                   : t.panelBox(),
           child: Row(children: [
             Expanded(

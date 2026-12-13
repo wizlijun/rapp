@@ -324,7 +324,7 @@ class TopBar extends StatelessWidget {
           borderRadius: radius,
           child: DecoratedBox(
             decoration: open
-                ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text)) : t.raiseBox(border: t.text))
+                ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text)) : t.raiseBox(border: t.select))
                 : BoxDecoration(borderRadius: radius),
             child: _picked(
               t,
@@ -405,7 +405,7 @@ class TopBar extends StatelessWidget {
       // and the subtree stays the same when toggled, so keyboard focus survives.
       child: DecoratedBox(
         decoration: on
-            ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text)) : t.raiseBox(border: t.text))
+            ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text)) : t.raiseBox(border: t.select))
             : const BoxDecoration(),
         child: _picked(t, on, _icon('overview-button', Icons.grid_view, '全景', state.toggleOverview)),
       ),

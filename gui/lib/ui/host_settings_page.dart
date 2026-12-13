@@ -30,6 +30,7 @@ import 'main_state.dart';
 import 'model_mark.dart';
 import 'step_slider.dart';
 import 'tokens.dart';
+import 'alert_marks.dart';
 
 const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
 const hostNoneText = '这台设备还没有 Host';
@@ -823,7 +824,6 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     };
     // 盯着的文件 needs more room on a short tablet: its chips would not fit a narrow column.
     final (flexLeft, flexRight) = tab == '档案' || (short && tab == '岗位') ? (1, 1) : (3, 2);
-    final t = RappTokens.of(context);
     return LayoutBuilder(builder: (context, box) {
       final content = Padding(
         padding: EdgeInsets.symmetric(horizontal: wide ? 28 : 24, vertical: short ? 4 : 12),
@@ -831,7 +831,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           if (line != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text(line, key: const Key('host-line'), style: _base(context).copyWith(color: t.warn)),
+              child: alertText(context, line, key: const Key('host-line'), style: _base(context)),
             ),
           if (models && line == null) ?_modelsBanner(context),
           // 模型: the matrix across the page, 「哪类活用哪一档」 under it (SF-261213-03, plan A).
@@ -916,7 +916,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         ? null
         : SizedBox(
             height: lineH,
-            child: Text(line, key: const Key('soul-line'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.warn)),
+            child: alertText(context, line, key: const Key('soul-line'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base),
           );
     if (wide) {
       final vpad = short ? 4.0 : 12.0;
@@ -1451,7 +1451,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     ..._identityRows(bc, d, HostProfilesScope.maybeOf(context)?.profileOf(_id)),
-                    if (line != null) Text(line, style: _base(bc).copyWith(color: RappTokens.of(bc).warn)),
+                    if (line != null) alertText(bc, line, style: _base(bc)),
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(key: const Key('host-identity-done'), onPressed: () => Navigator.of(ctx).pop(), child: const Text('好了')),
@@ -1764,7 +1764,7 @@ class _TopBar extends StatelessWidget {
                             ? null
                             : t.eink
                                 ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r))
-                                : t.raiseBox(border: t.text),
+                                : t.raiseBox(border: t.select),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           Text(x,
                               style: base.copyWith(
@@ -1796,7 +1796,7 @@ class _TopBar extends StatelessWidget {
           ] else
             const Spacer(),
           if (changes > 0) ...[
-            Text('改了 $changes 处', key: const Key('host-changes'), style: base.copyWith(color: t.warn)),
+            alertText(context, '改了 $changes 处', key: const Key('host-changes'), style: base),
             const SizedBox(width: 4),
             TextButton(key: const Key('host-revert'), onPressed: writing ? null : onRevert, child: const Text('还原')),
             const SizedBox(width: 8),
@@ -1881,7 +1881,7 @@ class _ApplyBanner extends StatelessWidget {
         spacing: 12,
         runSpacing: 4,
         children: [
-          Text(problem.why, key: Key('$keys-why'), style: base.copyWith(color: t.warn, fontWeight: FontWeight.w600)),
+          alertText(context, problem.why, key: Key('$keys-why'), style: base.copyWith(fontWeight: FontWeight.w600)),
           if (problem.retry) TextButton(key: Key('$keys-retry'), onPressed: busy ? null : onRetry, child: const Text('重试')),
           if (problem.back) TextButton(key: Key('$keys-back'), onPressed: busy ? null : onBack, child: const Text('退回上次')),
         ],
@@ -1918,7 +1918,7 @@ class _TroubleBanner extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(reason, key: const Key('host-status-why'), style: base.copyWith(color: t.warn, fontWeight: FontWeight.w600)),
+          alertText(context, reason, key: const Key('host-status-why'), style: base.copyWith(fontWeight: FontWeight.w600)),
           if (fix case final f?)
             CommandFold(key: const Key('host-status-fix'), label: '怎么改', command: f, open: true, fontSize: (base.fontSize ?? 15) - 2),
         ],
@@ -2051,7 +2051,7 @@ class _CronRow extends StatelessWidget {
             RappButton.secondary(key: Key('cron-reject-${job.id}'), label: '不要', onPressed: onReject),
             const SizedBox(width: 8),
             if (edited || job.sig == null)
-              Text(cronWriteFirstText, key: Key('cron-write-first-${job.id}'), style: base.copyWith(color: t.warn))
+              alertText(context, cronWriteFirstText, key: Key('cron-write-first-${job.id}'), style: base)
             else
               RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove),
           ]),

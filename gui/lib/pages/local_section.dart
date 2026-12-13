@@ -23,6 +23,7 @@ import 'rename_device.dart';
 import 'section_card.dart';
 import 'linux_firewall_section.dart';
 import '../linux_firewall.dart';
+import '../ui/alert_marks.dart';
 
 /// What the 密码 row shows while hidden: a fixed length, so the real length stays private too.
 const passwordMask = '••••••••';
@@ -471,7 +472,7 @@ class _LocalSectionState extends State<LocalSection> {
             valueListenable: error,
             builder: (_, e, _) => e == null
                 ? const SizedBox.shrink()
-                : Padding(padding: const EdgeInsets.only(top: 8), child: Text(e, style: TextStyle(color: Theme.of(ctx).colorScheme.error))),
+                : Padding(padding: const EdgeInsets.only(top: 8), child: alertText(ctx, e, kind: AlertKind.fault)),
           ),
         ]),
         actions: [
@@ -556,7 +557,7 @@ class _LocalSectionState extends State<LocalSection> {
           ValueListenableBuilder<String?>(
             valueListenable: error,
             builder: (_, e, _) =>
-                e == null ? const SizedBox.shrink() : Padding(padding: const EdgeInsets.only(top: 8), child: Text(e, style: TextStyle(color: Theme.of(ctx).colorScheme.error))),
+                e == null ? const SizedBox.shrink() : Padding(padding: const EdgeInsets.only(top: 8), child: alertText(ctx, e, kind: AlertKind.fault)),
           ),
         ]),
         actions: [

@@ -9,6 +9,7 @@ import '../hub_client.dart' show HubHost;
 import '../trust_model.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
+import '../ui/alert_marks.dart';
 
 const trustNote = '放开的种类只对这台的 Host 生效，别的终端照样要问你。追不回的删改、花钱、以你的名义对外、改安全设置本身，这 4 类永远要问，放不开。';
 
@@ -257,8 +258,8 @@ class _TrustPageState extends State<TrustPage> {
         else if (v.failed != null)
           Text('读不到：${v.failed}', style: muted)
         else ...[
-          if (v.why != null) Text(v.why!, style: TextStyle(color: t.warn)),
-          if (_note != null) Text(_note!, key: const Key('trust-note'), style: TextStyle(color: t.warn)),
+          if (v.why != null) alertText(context, v.why!),
+          if (_note != null) alertText(context, _note!, key: const Key('trust-note')),
           _heading('内置的 4 类', t),
           for (final (k, l) in trustBuiltin)
             SwitchListTile(

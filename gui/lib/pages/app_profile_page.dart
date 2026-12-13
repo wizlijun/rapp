@@ -11,6 +11,7 @@ import '../store_build.dart';
 import '../ui/app_profile_store.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
+import '../ui/alert_marks.dart';
 
 /// What the live session of this app runs on: the pack sent to it, its latest report, and the unreadable files of 我的.
 class RulesView {
@@ -369,7 +370,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
             onChanged: (_) => setState(() => _idsMissing = false),
           ),
           if (_idsMissing)
-            Padding(padding: const EdgeInsets.only(top: 4), child: Text('至少写一个标识', style: TextStyle(color: Theme.of(context).colorScheme.error))),
+            Padding(padding: const EdgeInsets.only(top: 4), child: alertText(context, '至少写一个标识', kind: AlertKind.fault)),
           _label(t, '画面'),
           _field(
               '档位',

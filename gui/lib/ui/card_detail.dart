@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'card_lines.dart';
 import 'controls.dart' show RappButton;
 import 'tokens.dart';
+import 'alert_marks.dart';
 
 /// What the detail shows: [lines] (title, kind, its facts, the message), then [facts] the caller adds (a device, a
 /// program's own title under a label, the traffic), then the [note].
@@ -83,7 +84,7 @@ class CardDetailView extends StatelessWidget {
     final kind = lines.kind;
     Color? toneColor(CardTone tone) => switch (tone) {
           CardTone.plain => null,
-          CardTone.attention => t.accent,
+          CardTone.attention => t.attention,
           CardTone.fault => Theme.of(context).colorScheme.error,
         };
     final facts = detail.allFacts;
@@ -118,10 +119,18 @@ class CardDetailView extends StatelessWidget {
                     children: [
                       SizedBox(width: 64, child: Text(f.label ?? '', style: muted)),
                       Expanded(
-                        child: Text(
-                          f.value,
-                          style: TextStyle(color: toneColor(f.tone)),
-                        ),
+                        child: f.tone == CardTone.plain || !t.alertShapes
+                            ? Text(
+                                f.value,
+                                style: TextStyle(color: toneColor(f.tone)),
+                              )
+                            // Bull: 需要你 on a yellow block with a bell, an error framed with ✕.
+                            : Align(
+                                alignment: Alignment.centerLeft,
+                                child: f.tone == CardTone.attention
+                                    ? needsBlock(context, f.value, maxLines: null)
+                                    : alertText(context, f.value, kind: AlertKind.fault),
+                              ),
                       ),
                     ],
                   ),

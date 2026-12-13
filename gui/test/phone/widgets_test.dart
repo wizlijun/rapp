@@ -179,7 +179,8 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(390, 844));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         await tester.pumpWidget(wrap(th, PhoneCard(item: item(), onOpen: () {}, onButton: () {})));
-        expect(find.text('在等确认 · Claude · mac2'), findsOneWidget);
+        // Bull puts a bell before it (a rich text), so only "contains".
+        expect(find.textContaining('在等确认 · Claude · mac2', findRichText: true), findsOneWidget);
         expect(find.text('它没说要做什么。点上面的字进去看。'), findsOneWidget);
         expect(find.text('进去看'), findsOneWidget);
         expect(find.text(''), findsNothing);
@@ -201,11 +202,12 @@ void main() {
             .widget<DecoratedBox>(find.descendant(of: find.byKey(Key(k)), matching: find.byType(DecoratedBox)).first)
             .decoration as BoxDecoration;
         final w = deco('w');
-        expect((w.border as Border).top.color, t.accent);
+        // The attention colour: the accent in every theme but Bull, whose accent is its red (SF-261213-11).
+        expect((w.border as Border).top.color, t.attention);
         expect(w.color, t.tint);
         final d = deco('d');
         expect(d.color, t.panel.first);
-        expect((d.border as Border).top.color, isNot(t.accent));
+        expect((d.border as Border).top.color, isNot(t.attention));
       });
 
       testWidgets('card reads as one sentence', (tester) async {

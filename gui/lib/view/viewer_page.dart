@@ -24,6 +24,7 @@ import 'share_link.dart' show shareMenu;
 import 'show_copy.dart';
 import 'video_page.dart';
 import 'web_page.dart' show openLink;
+import '../ui/alert_marks.dart';
 
 /// Shows [f], which is Markdown, a picture or text ([viewKindOf]), or the preview of a video, over everything; done when
 /// its page, one of the browser's, leaves.
@@ -294,7 +295,7 @@ class _ViewerPageState extends State<ViewerPage> {
             if (stale != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Text(stale, style: style?.copyWith(color: t.warn)),
+                child: alertText(context, stale, style: style),
               ),
             if (said != null && card == null)
               Padding(

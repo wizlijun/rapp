@@ -63,7 +63,7 @@ class HintAnchor extends StatelessWidget {
                   decoration: block
                       ? BoxDecoration(color: t.pickFill, borderRadius: radius)
                       : open
-                          ? t.raiseBox(border: t.text)
+                          ? t.raiseBox(border: t.select)
                           : BoxDecoration(borderRadius: radius),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minWidth: buttonWidth, minHeight: 48),

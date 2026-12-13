@@ -167,7 +167,7 @@ class TrafficLabel extends StatelessWidget {
             decoration: open
                 ? (t.eink
                     ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.pickFill))
-                    : t.raiseBox(border: t.text))
+                    : t.raiseBox(border: t.select))
                 : BoxDecoration(borderRadius: radius, border: t.frame(Colors.transparent)),
             child: Center(heightFactor: 1, child: LevelBars(bytesPerSecond, ink: t.eink && open ? t.pickInk : null)),
           ),
