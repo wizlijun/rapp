@@ -76,7 +76,7 @@ pub fn status_json(s: &Status) -> Value {
 
 /// "5 分钟", "90 秒".
 fn span(secs: u64) -> String {
-    if secs % 60 == 0 {
+    if secs.is_multiple_of(60) {
         format!("{} 分钟", secs / 60)
     } else {
         format!("{secs} 秒")
