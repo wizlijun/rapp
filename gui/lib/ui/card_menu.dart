@@ -22,6 +22,17 @@ import 'session_block.dart' show LabelDialog, LabelEdit;
 import 'tokens.dart';
 import 'popup_motion.dart';
 
+/// Told of every card the person acts on: a tap on it, or a row picked from its menu (pos report spec §6). Set once
+/// by the app ([MainState]); it must return at once (the card does not wait for it).
+VoidCallback? onCardAction;
+
+/// Tells [onCardAction], if anyone listens; never throws.
+void cardActed() {
+  try {
+    onCardAction?.call();
+  } catch (_) {}
+}
+
 /// A row of a card's menu: [onPick] runs once the menu is gone, with the card's context (or, the card gone, the
 /// navigator's) and where the menu was opened (global; a list opens there).
 class CardMenuAction {
@@ -168,6 +179,7 @@ Future<void> showCardMenu(BuildContext context, Offset at, CardMenu menu, {bool 
   await withProjectHold(target, target?.name ?? '', () async {
     final picked = await nav.push(route);
     if (picked == null) return;
+    cardActed();
     // Off the screen first: what the row opens (a dialog, a list) comes up over the card, not over the menu.
     await route.completed;
     await picked.onPick(context.mounted ? context : nav.context, at);
@@ -714,7 +726,14 @@ class _CardGesturesState extends State<CardGestures> {
 
   @override
   Widget build(BuildContext context) {
-    final CardGestures(:child, :label, :onTap, :menu, :moreKey, :tapKey, :selected, :radius, :more) = widget;
+    final CardGestures(:child, :label, :menu, :moreKey, :tapKey, :selected, :radius, :more) = widget;
+    final tap = widget.onTap;
+    final VoidCallback? onTap = tap == null
+        ? null
+        : () {
+            cardActed();
+            tap();
+          };
     final m = menu;
     void open(Offset at, {bool preview = true}) => unawaited(showCardMenu(context, at, m!, preview: preview));
     Offset middle(BuildContext c) {

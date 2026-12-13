@@ -16,6 +16,7 @@ use crate::entry::{Body, Ctx};
 use crate::gather::GatherBlock;
 use crate::inputs::InputsBlock;
 use crate::pins::PinsBlock;
+use crate::pos::PosBlock;
 use crate::prefs::PrefsBlock;
 use crate::rules::RulesBlock;
 use crate::state::StateBlock;
@@ -79,6 +80,7 @@ pub(crate) fn table(cfg: &Config) -> Vec<Arc<dyn Builtin>> {
         Arc::new(GatherBlock::new()),
         Arc::new(PinsBlock::new()),
         Arc::new(RulesBlock::new()),
+        Arc::new(PosBlock::new()),
     ]
 }
 

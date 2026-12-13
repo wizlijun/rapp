@@ -22,6 +22,7 @@ import '../pages/sync_section.dart';
 import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
+import '../pos/pos_settings_row.dart' show PosSection;
 import '../hub_client.dart';
 import '../layout/layout_keys.dart';
 import '../layout/layout_stage.dart';
@@ -365,6 +366,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       if (AppLockScope.maybeOf(context) != null) const AppLockSection(),
       if (widget.androidUpdate != null) AndroidUpdateSection(update: widget.androidUpdate!),
       if (widget.rime != null && state.prefs.rimeEnabled) RimeSettingsSection(glue: widget.rime!),
+      if (state.posReporter case final pos?) PosSection(reporter: pos),
     ];
     if (blocks.length < 2) return blocks.firstOrNull;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: blocks);
@@ -490,6 +492,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                           hooks: widget.hooks,
                                           stateSync: state.stateSync,
                                           shareLink: state.shareLinkDoc,
+                                          pos: state.posReporter,
                                         ),
                                       ),
                                 // The shell never pops anything up for an update: just the dot (K27).
