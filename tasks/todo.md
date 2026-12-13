@@ -4578,7 +4578,8 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 - [ ] 5. 某台设备要输被控端密码（改过它的密码后「输入密码」）：对话框一出来光标就在密码框，中文输入法状态下打字母不出候选、直接进框；关掉对话框后输入法回到原来的状态。
 - [ ] 6. Mac：中文输入法下同样走 1、4、5：锁屏进来直接打 `Ab3#x`，切成 ABC，解锁后切回。
 - [ ] 7. iPad、iPhone/Duo、安卓：锁屏进来默认数字键盘；点「ABC」出全键盘，输 `Ab3#x` 能解锁；设密码、改密码同样。iPad 接实体键盘直接打字母也行。
-（SF-261212-19，feat/model-tier-marks，2026-12-13 合进本机 main 1fb3c704，未发版）实机检查
+
+## 模型档位标记（SF-261212-19，feat/model-tier-marks，2026-12-13 合进本机 main 1fb3c704，未发版）实机检查
 
 规格 `docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md`（在主目录里还没进 git），计划 `docs/superpowers/plans/2026-12-12-rapp-model-tier-marks.md`。自动测试都过了，下面的都没在真机看过。
 - [ ] 0. **Windows 门禁**：这次动了 `rust/term/tests/win_local.rs`（Status 加 `ai`、`need`）和 Host 启动行（`rust/service/src/host/plan.rs` 里 Windows 那条断言），要在 Windows 机器上跑 `scripts/check-windows.ps1`。Windows 这一轮没有 PowerShell 的默认模型包装，Windows 终端的行不带 `ai`（卡片上不出标记）。
