@@ -39,6 +39,7 @@
 		A5E5510000000000000000CA /* SpeechEngineAuto.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000C9 /* SpeechEngineAuto.swift */; };
 		A5E5510000000000000000C4 /* SpeechEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000C3 /* SpeechEngine.swift */; };
 		A5E551000000000000000F12 /* UnlockPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E551000000000000000F11 /* UnlockPlugin.swift */; };
+		A5E551000000000000005A02 /* PosPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E551000000000000005A01 /* PosPlugin.swift */; };
 		A5E551000000000000000F14 /* SecureInputPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E551000000000000000F13 /* SecureInputPlugin.swift */; };
 		A5E5510000000000000000B2 /* DetachedWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000B1 /* DetachedWindow.swift */; };
 		A5E5510000000000000000A5 /* RappSession in Frameworks */ = {isa = PBXBuildFile; productRef = A5E5510000000000000000A4 /* RappSession */; };
@@ -109,6 +110,7 @@
 		A5E5510000000000000000C9 /* SpeechEngineAuto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechEngineAuto.swift; sourceTree = "<group>"; };
 		A5E5510000000000000000C3 /* SpeechEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechEngine.swift; sourceTree = "<group>"; };
 		A5E551000000000000000F11 /* UnlockPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnlockPlugin.swift; sourceTree = "<group>"; };
+		A5E551000000000000005A01 /* PosPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosPlugin.swift; sourceTree = "<group>"; };
 		A5E551000000000000000F13 /* SecureInputPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureInputPlugin.swift; sourceTree = "<group>"; };
 		A5E5510000000000000000B1 /* DetachedWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetachedWindow.swift; sourceTree = "<group>"; };
 		A5E552000000000000000001 /* ComposerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerPlugin.swift; sourceTree = "<group>"; };
@@ -219,6 +221,7 @@
 				A5E552000000000000000001 /* ComposerPlugin.swift */,
 				D0C3E1000000000000000001 /* DockMenu.swift */,
 				A5E551000000000000000F11 /* UnlockPlugin.swift */,
+				A5E551000000000000005A01 /* PosPlugin.swift */,
 				A5E551000000000000000F13 /* SecureInputPlugin.swift */,
 				A5E5510000000000000000B1 /* DetachedWindow.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -425,6 +428,7 @@
 				A5E552000000000000000002 /* ComposerPlugin.swift in Sources */,
 				D0C3E1000000000000000002 /* DockMenu.swift in Sources */,
 				A5E551000000000000000F12 /* UnlockPlugin.swift in Sources */,
+				A5E551000000000000005A02 /* PosPlugin.swift in Sources */,
 				A5E551000000000000000F14 /* SecureInputPlugin.swift in Sources */,
 				A5E5510000000000000000B2 /* DetachedWindow.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
