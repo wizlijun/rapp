@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import derivedText from './fixtures/progress.scene.canvas?raw'
 import { openUrl } from '../src/canvas/urls'
 import type { CanvasEdge, CanvasNode, Scene } from '../src/canvas/types'
@@ -13,6 +13,8 @@ const EDGE = 'c2/l/250068177-1797160200-01'
 const card = (id: string, rapp: Record<string, unknown>): CanvasNode =>
   ({ id, type: 'text', x: 20, y: 700, width: 200, height: 56, rapp: { v: 1, role: 'card', frame: 'c2', record: 'r-' + id, ...rapp } })
 
+// jsdom has no canvas; Pele measures the text diagrams' words without one (as in pele-renderer.test.ts).
+beforeAll(() => { vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null) })
 afterEach(() => document.documentElement.removeAttribute('style'))
 
 describe('frames', () => {
@@ -72,7 +74,7 @@ describe('frames', () => {
     api.set({ nodes: [f, d], edges: [] })
     expect(text('g', '.chip')).toBe('文本图')
     expect(text('g', '.corner')).toBe('改于 16:20')
-    expect(text('g/d', 'code')).toBe('graph TD\nA-->B')
+    expect(q('g/d', 'svg')).not.toBeNull()
   })
 
   it('an error frame says why', () => {

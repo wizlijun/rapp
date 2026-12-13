@@ -3,6 +3,7 @@ import { openUrl } from '../src/canvas/urls'
 import { lampOf, liveWord } from '../src/canvas/words'
 import type { CanvasNode, Live } from '../src/canvas/types'
 import { el, exampleScene, mount } from './canvas-helpers'
+import css from '../static/canvas.css?raw'
 
 const ID = 'c2/k/item:RAPP-261213-01'
 const node = (id: string) => exampleScene().nodes.find((n) => n.id === id)!
@@ -113,6 +114,29 @@ describe('live cards', () => {
     expect(text('.bd')).toBe('High')
     expect(box(e)).toEqual(before)
     expect(el('c2/k/item:RAPP-261213-02')).toBe(other)
+  })
+
+  it('parts that are not words are left out of the status line', () => {
+    const { api } = mount()
+    // Truthy, but not text: no empty part, no doubled 「 · 」.
+    api.patch(upsert(withLive({ state: 'working', app: 42, device: {} } as unknown as Live)))
+    expect(text('.s')).toBe('>_ 在干活')
+  })
+
+  it("the status line is one line cut with an ellipsis, not the record card's row", () => {
+    const { api } = mount()
+    const style = document.createElement('style')
+    style.textContent = css
+    document.head.append(style)
+    try {
+      api.patch(upsert(withLive(WORKING)))
+      const s = getComputedStyle(q('.t .s')!)
+      expect([s.display, s.whiteSpace, s.overflow, s.textOverflow]).toEqual(['block', 'nowrap', 'hidden', 'ellipsis'])
+      // The record card's second line is still its row.
+      expect(getComputedStyle(el('c2/k/item:RAPP-261213-02')!.querySelector('.s')!).display).toBe('flex')
+    } finally {
+      style.remove()
+    }
   })
 
   it('personal live card keeps its mark', () => {

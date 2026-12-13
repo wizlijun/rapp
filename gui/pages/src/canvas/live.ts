@@ -34,9 +34,11 @@ export function drawLive(card: CanvasNode, ctx: DrawCtx): HTMLAnchorElement {
   // The overview's second line: >_ then the program, the status word and the device, those there are.
   const s = make(document, 'span', 's', '>_ ')
   const parts: (string | HTMLElement)[] = []
-  if (live.app) parts.push(str(live.app))
+  const app = str(live.app)
+  const device = str(live.device)
+  if (app) parts.push(app)
   parts.push(blocked ? make(document, 'span', 'att', word) : word)
-  if (live.device) parts.push(str(live.device))
+  if (device) parts.push(device)
   parts.forEach((p, i) => {
     if (i) s.append(' · ')
     s.append(p)

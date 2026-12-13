@@ -89,7 +89,8 @@ a.node { text-decoration: none; color: inherit; }
 .card.live.personal .lt { padding-right: 44px; }
 .card.live .t { display: flex; align-items: center; gap: 6px; line-height: 17px; }
 .card.live .t .nm { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
-.card.live .t .s { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+/* Not the record card's row (.card .s): one line, cut with an ellipsis. */
+.card.live .t .s { display: block; flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.live .t .go { flex: none; color: var(--muted); font-weight: 400; }
 .card.live .att { color: var(--attention); font-weight: 600; }
 .card.live .m { color: var(--muted); font-size: 11px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
@@ -116,8 +117,11 @@ a.node { text-decoration: none; color: inherit; }
 .fnode, .lnode { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); background: var(--panel); padding: 9px 12px; overflow: hidden; }
 .fnode .w, .lnode .w { font-size: 11px; color: var(--bg); background: var(--muted); padding: 0 5px; line-height: 16px; flex: none; }
 .fnode .p, .lnode .p { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
-.diagram { overflow: hidden; }
-.diagram pre { margin: 0; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+/* A text diagram: Pele's drawing scaled into the box, keeping its shape; or its source and why it could not be drawn. */
+.diagram { overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.diagram > svg { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; }
+.diagram pre { margin: 0; align-self: stretch; overflow: hidden; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+.diagram .diagram-error { margin: 8px 0 0; align-self: stretch; color: var(--warn); font-size: 12px; }
 
 /* Edges: one svg under the nodes. */
 .edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; color: var(--muted); pointer-events: none; }

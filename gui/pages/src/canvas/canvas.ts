@@ -1,6 +1,7 @@
 // The canvas page (project canvas spec §10): it only draws. The shell gives it a scene and patches through window.rapp; the
 // only ways back are two navigations, rapp-do:open (a card tapped) and rapp-do:place (a frame dragged or sized).
-import { applyCanvasTheme } from '../theme'
+import { applyCanvasTheme, DEFAULT_THEME, type CanvasTheme } from '../theme'
+import { drawDiagram } from './diagram'
 import { arrowDefs, drawEdge, drawFrame, drawNode, isMore, redecorate, type DrawCtx } from './draw'
 import { Store } from './store'
 import type { CanvasApi, CanvasEdge, CanvasNode } from './types'
@@ -45,9 +46,11 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   const edgeEls = new Map<string, SVGGElement>()
   /** What the last set's options said: frames can be dragged (drag), the screen is touched (touch). */
   const page = { drag: false, touch: false }
+  /** The colours the page is in now: the last ones the app gave. */
+  let theme: CanvasTheme = DEFAULT_THEME
 
   const layerOf = (n: CanvasNode) => (n.type === 'group' ? frames : nodes)
-  const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag })
+  const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag, theme })
 
   /** What is drawn in a frame: its lanes, its text diagram, whether older records are folded into a "+N". */
   const inside = (frameId: string) => {
@@ -104,7 +107,10 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     set(scene, opts) {
       // The options first (R6): what follows draws with them.
       if (opts) {
-        if (opts.theme) applyCanvasTheme(document.documentElement.style, opts.theme)
+        if (opts.theme) {
+          theme = opts.theme
+          applyCanvasTheme(document.documentElement.style, theme)
+        }
         page.drag = opts.drag === true
         page.touch = opts.touch === true
       }
@@ -162,7 +168,17 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       empty.hidden = store.nodes.size > 0
     },
     theme(t) {
+      theme = t
       applyCanvasTheme(document.documentElement.style, t)
+      // Pele bakes the colours into the drawing: each text diagram is drawn again in place, everything else stays.
+      for (const n of store.nodes.values()) {
+        if (n.rapp?.role !== 'diagram') continue
+        const old = nodeEls.get(n.id)
+        if (!old) continue
+        const next = drawDiagram(n, t, document)
+        old.replaceWith(next)
+        nodeEls.set(n.id, next)
+      }
     },
     fit() {},
     select() {},

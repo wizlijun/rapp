@@ -1,6 +1,8 @@
 // How each node of a scene is drawn, by its role (project canvas spec §10, plan B): containers with their header and
 // decoration, lane heads, cards, what people wrote, and edges. What records say is set as text, never as markup.
 import { renderMarkdown } from '../render'
+import type { CanvasTheme } from '../theme'
+import { drawDiagram } from './diagram'
 import { CARD_H, CARD_W, PAD, pos, timeSpan } from './layout'
 import { drawLive } from './live'
 import { localTime, ticks } from './time'
@@ -14,6 +16,8 @@ export interface DrawCtx {
   ref: number
   /** Frames can be dragged and sized. */
   drag: boolean
+  /** The page's colours now: what text diagrams are drawn in. */
+  theme: CanvasTheme
 }
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -40,7 +44,7 @@ export function make(document: Document, tag: string, className: string, text?: 
 }
 
 /** Puts the element where the node is, in canvas coordinates. */
-function place(e: HTMLElement, n: CanvasNode): void {
+export function place(e: HTMLElement, n: CanvasNode): void {
   e.dataset.node = n.id
   Object.assign(e.style, { left: `${n.x}px`, top: `${n.y}px`, width: `${n.width}px`, height: `${n.height}px` })
 }
@@ -146,12 +150,8 @@ export function drawNode(node: CanvasNode, ctx: DrawCtx): HTMLElement {
     if (isMore(node)) e = make(ctx.document, 'div', 'node card more', str(node.rapp!.data?.title) ?? '')
     else e = node.rapp!.live ? drawLive(node, ctx) : drawCard(node, ctx)
   }
-  else if (role === 'diagram') {
-    e = make(ctx.document, 'div', 'node diagram')
-    const pre = ctx.document.createElement('pre')
-    pre.append(make(ctx.document, 'code', '', node.text ?? ''))
-    e.append(pre)
-  } else if (!node.rapp) e = drawHuman(node, ctx.document)
+  else if (role === 'diagram') e = drawDiagram(node, ctx.theme, ctx.document)
+  else if (!node.rapp) e = drawHuman(node, ctx.document)
   else e = make(ctx.document, 'div', 'node tnode', node.text ?? node.label ?? '')
   place(e, node)
   return e
