@@ -2810,7 +2810,7 @@ class MainState extends ChangeNotifier {
 
   bool _appInFront = true;
   AppLifecycleListener? _clipboardLife;
-  (Object?, Object?, ClipKeys, bool)? _clipboardSent;
+  (Object?, Object?, ClipKeys, bool, bool)? _clipboardSent;
   Object? _termClipboardSent;
 
   /// This app in front or not: only in front is a remote window in use.
@@ -2832,7 +2832,7 @@ class MainState extends ChangeNotifier {
     }
     Object? sid, carrier;
     var keys = ClipKeys.mac;
-    var clipSet = false;
+    var clipSet = false, clipMenu = false;
     if (live && !isTermApp(r.app)) {
       sid = carrier = r.sid;
       // One clipboard for the machine: another screen's session uses the main screen's.
@@ -2846,12 +2846,15 @@ class MainState extends ChangeNotifier {
         DeviceOs.linux || DeviceOs.omarchy => ClipKeys.linux,
         _ => ClipKeys.mac,
       };
-      clipSet = probes[r.id]?.apps?.capabilities?['clip_set'] == true;
+      final caps = probes[r.id]?.apps?.capabilities;
+      clipSet = caps?['clip_set'] == true;
+      // SF-261212-06: it holds text for its right-click menu's 「粘贴」 (an older host would drop the link).
+      clipMenu = caps?['clip_menu'] == true;
     }
-    final next = (sid, carrier, keys, clipSet);
+    final next = (sid, carrier, keys, clipSet, clipMenu);
     if (next == _clipboardSent) return;
     _clipboardSent = next;
-    port?.clipboardActive(sid, carrier: carrier, keys: keys, clipSet: clipSet);
+    port?.clipboardActive(sid, carrier: carrier, keys: keys, clipSet: clipSet, clipMenu: clipMenu);
   }
 
   // ---- phone form ----

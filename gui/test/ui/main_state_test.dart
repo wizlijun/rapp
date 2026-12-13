@@ -3567,7 +3567,7 @@ void main() {
         Map<String, Object?>? inUse() => port.clipboardCalls.lastOrNull;
         port.emit(WindowsEvent(1, [rw(7)]));
         a.flushMicrotasks();
-        expect(inUse(), {'sid': 1, 'carrier': 1, 'keys': 'mac', 'clip_set': false});
+        expect(inUse(), {'sid': 1, 'carrier': 1, 'keys': 'mac', 'clip_set': false, 'clip_menu': false});
         // Another app in front, the window hidden, the overview: none.
         st.clipboardLifecycle(AppLifecycleState.inactive);
         expect(inUse()?['sid'], isNull);
@@ -3589,6 +3589,25 @@ void main() {
         final n = port.clipboardCalls.length;
         st.notifyListeners();
         expect(port.clipboardCalls.length, n);
+      });
+    });
+
+    test('SF-261212-06: the device\'s clip_menu capability goes down with the session in use', () {
+      env((a, t, port, st, hints) {
+        Map<String, Object?>? inUse() => port.clipboardCalls.lastOrNull;
+        port.emit(WindowsEvent(1, [rw(7)]));
+        a.flushMicrotasks();
+        expect(inUse()?['clip_menu'], false);
+        st.probes['111'] = DeviceProbe(Lamp.idle, '',
+            apps: AppList('111', 'lan', const [HubApp('com.apple.Safari', 'Safari')], os: 'macos', capabilities: {'clip_set': true, 'clip_menu': true}));
+        st.notifyListeners();
+        expect(inUse(), {'sid': 1, 'carrier': 1, 'keys': 'mac', 'clip_set': true, 'clip_menu': true});
+        // A host without it (older, or Linux): false again.
+        st.probes['111'] = DeviceProbe(Lamp.idle, '',
+            apps: AppList('111', 'lan', const [HubApp('com.apple.Safari', 'Safari')], os: 'macos', capabilities: {'clip_set': true}));
+        st.notifyListeners();
+        expect(inUse()?['clip_menu'], false);
+        expect(inUse()?['clip_set'], true);
       });
     });
 

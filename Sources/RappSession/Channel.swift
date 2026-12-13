@@ -54,8 +54,9 @@ public enum ChannelCommand: Equatable {
     case pictureFocus(sid: Int64?, compose: Bool, voice: Bool)
     /// The clipboard (SF-261212-04): `sid` is the session in use (its picture on the stage), `carrier` the session
     /// of the same machine that has its clipboard (usually `sid`); nil for none. `keys`: how that machine reads the
-    /// keys; `clipSet`: its host takes `clipSet`. Whether rApp itself is in front is the runner's to know.
-    case clipboardActive(sid: Int64?, carrier: Int64?, keys: ClipKeys, clipSet: Bool)
+    /// keys; `clipSet`: its host takes `clipSet`; `clipMenu`: its host takes `clipHold` (the right-click menu's paste,
+    /// SF-261212-06). Whether rApp itself is in front is the runner's to know.
+    case clipboardActive(sid: Int64?, carrier: Int64?, keys: ClipKeys, clipSet: Bool, clipMenu: Bool = false)
     /// Which key starts voice input on the stage picture (gui.json's value; macOS).
     case setVoiceHotkey(VoiceHotkey)
     /// The writing panel's shortcut, which the picture keeps from A (gui.json's value; macOS).
@@ -127,7 +128,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
         return .pictureFocus(sid: raw is NSNull ? nil : try a.int("sid"), compose: compose, voice: voice)
     }
     if method == "clipboard_active" {
-        // `sid` and `carrier` are required but may be null; `keys` and `clip_set` default to a Mac without it.
+        // `sid` and `carrier` are required but may be null; `keys`, `clip_set` and `clip_menu` default to a Mac without them.
         guard let rawSid = map["sid"], let rawCarrier = map["carrier"] else { throw ChannelError.bad(method) }
         let sid = rawSid is NSNull ? nil : try a.int("sid")
         let carrier = rawCarrier is NSNull ? nil : try a.int("carrier")
@@ -137,7 +138,8 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
             keys = k
         }
         let clipSet = map["clip_set"] is NSNull ? false : try a.optionalBool("clip_set")
-        return .clipboardActive(sid: sid, carrier: carrier ?? sid, keys: keys, clipSet: clipSet)
+        let clipMenu = map["clip_menu"] is NSNull ? false : try a.optionalBool("clip_menu")
+        return .clipboardActive(sid: sid, carrier: carrier ?? sid, keys: keys, clipSet: clipSet, clipMenu: clipMenu)
     }
     switch method {
     case "set_voice_hotkey": return .setVoiceHotkey(VoiceHotkey(json: map["hotkey"]))
