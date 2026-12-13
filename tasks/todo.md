@@ -219,6 +219,7 @@
 ### rapp app 第二期第一段：清空、按键（feat/app-keys，2026-12-13）
 
 - 2026-12-13 真机（执行层）：Claude、Grok Bot 过了，结果见验收文档；还剩：Antigravity 整套（在试验对话 rapp-probe 里，先 peek 核对对话名）、窗口最小化时按键、发版后装好的 rApp 上 key enter 出卡、Grok 额度恢复后的回车
+- 2026-12-13 装好的 0.15.222，Antigravity「rapp-probe」空框：clear 回 0（已经是空的）、esc 回 0、delete 回 0（一个键没按）、enter 回 2「输入框是空的」没出卡；send 出卡点允许后发出，wait done，read 取回 OK-121。Host 和本机终端同时跑时：一次 delete 回 3「过一会儿再试」（排队撞车，单独重跑回 0），Host 的 send 回 11；Host 的 read 取走了本机终端那句的回复（读回复按 app 不按终端，规格如此；10 分钟内再读给 repeat）。还剩 Antigravity 上有 Host 留下的字时的删除、清空、先清后发、key enter 出卡（造留下的字要有人在发话时动鼠标）
 
 规格 `docs/superpowers/specs/2026-12-13-rapp-app-keys-design.md`，计划 `docs/superpowers/plans/2026-12-13-rapp-app-keys.md`，验收清单 `docs/superpowers/specs/2026-12-13-rapp-app-keys-acceptance.md`。
 
