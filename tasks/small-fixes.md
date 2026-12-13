@@ -35,7 +35,7 @@
     - 例外：标成「公共电脑」的设备按应用锁的规定不接受连入，保留。Windows 还在登录界面、没人登录时（prelogin）跑不了用户的终端，照实提示「那台电脑还没登录」，不要求输解锁密码。
   - 加测试：被控端锁屏、应用锁上、控制端折叠了那台设备，三种情况下 `rapp term send` 给对方 Host 发消息都送到；串流桌面在锁屏时仍然提示输入系统密码。真机步骤（两台电脑，一台锁屏）写进 todo。
 
-- [ ] SF-261213-28 | 2026-12-14 | Host · 同时开 8 个终端的上限，不算长期常驻的那些 | 已转交 Host（2026-12-14）；细节 Host 自定，不用再问。
+- [x] SF-261213-28 | 2026-12-14 | Host · 同时开 8 个终端的上限，不算长期常驻的那些 | 已完成：合并提交 e95abb63（功能提交 4e08337b、41fc505c，2026-12-14，本机 main，未发版；真机未验）。`rapp term open --keep` 开常驻终端，`rapp term keep <编号> [--off]` 补标、取消（只有开它的终端能改）；每个开启者在干活的不超过 8 个，常驻另算、最多 4 个（满了报「常驻最多 4 个」，退出码 3）；取消常驻不结束终端，超了下一次 open 才报满；标记存在被控端 `kept.json`，重启后还在，`rapp term ls` 末列「常驻」、`--json` 带 `keep`；总览和本机列的卡片标题后有「常驻」小框（手机首页非 Host 卡没加）；技能、帮助、规格改成新说法。测试 `rust/term/tests/serve.rs`、`rust/testkit/tests/term_cmds.rs`、`gui/test/ui/keep_mark_test.dart`。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-28-report.md`。已转交 Host（2026-12-14）；细节 Host 自定，不用再问。
   - 要求（用户 2026-12-14）：Host 并行开终端最多 8 个的限制，要把长期常驻的卡片（一直开着、不是在干一件活的终端）去掉不算。8 个只管正在干活的小弟。
   - 现状：`rust/term/src/serve/commands.rs` 75 行 `MAX_CHILDREN = 8`，1140 行起 `opener` 数「这个终端开的、还活着的」全部终端，满 8 个报 `too many`（CLI 提示在 `rust/cli/src/term.rs` 333 行「最多同时 8 个」）；Host 的派活技能 SKILL.md 第 94 行也写「同时开着的终端不超过 8 个」；规格 `docs/superpowers/specs/2026-12-09-rapp-host-agent-terminal-design.md` 128 行。
   - 要改：数的时候跳过常驻的；技能、帮助、规格里的说法跟着改成「同时在干活的小弟不超过 8 个，常驻的不算」。常驻的总数要不要另设一个上限，防止开太多，Host 定。
