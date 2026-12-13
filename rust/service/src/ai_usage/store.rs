@@ -585,6 +585,23 @@ mod tests {
         let before = s.row(&time::day(midnight - 1)).unwrap();
         let after = s.row(&time::day(midnight)).unwrap();
         assert_eq!((&before["work_min"], &after["work_min"]), (&json!(12), &json!(12)));
+        // 忙碌 is split at midnight the same way (SF-261213-27).
+        assert_eq!((&before["busy_min"], &after["busy_min"]), (&json!(12), &json!(12)));
+    }
+
+    #[test]
+    fn a_task_still_running_counts_to_its_latest_event() {
+        // SF-261213-27: no time is made up between the last event and now; the next event within 5 minutes joins on.
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let t0 = noon();
+        s.apply(&ev(Provider::Claude, "a", t0, None));
+        s.apply(&ev(Provider::Claude, "a", t0 + 240, None));
+        let today = s.settle(t0 + 3600).unwrap();
+        assert_eq!((&today["work_min"], &today["busy_min"]), (&json!(4), &json!(4)));
+        s.apply(&ev(Provider::Claude, "a", t0 + 480, None));
+        let today = s.settle(t0 + 3600).unwrap();
+        assert_eq!((&today["work_min"], &today["busy_min"]), (&json!(8), &json!(8)));
     }
 
     #[test]
