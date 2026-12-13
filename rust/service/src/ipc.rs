@@ -200,6 +200,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "hosts" => hosts(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
+                    "gather_add" => crate::gather::add_ipc(state, &cmd).await,
+                    "gather_ls" => crate::gather::ls_ipc(state, &cmd).await,
                     "auth_give" => crate::auth::give(state, &cmd).await,
                     "auth_take" => crate::auth::take(state, &cmd),
                     "auth_get" => crate::auth::get(state, &cmd).await,
@@ -263,7 +265,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     // The `rapp term` commands; `term_open` is the app's. The process at the other end tells the terminal one was
                     // run in when its `RAPP_TERM` is no more.
                     "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" | "term_park" | "term_resume"
-                    | "term_hist" | "term_show" => {
+                    | "term_keep" | "term_hist" | "term_show" => {
                         let mut gone = false;
                         let left = async {
                             left(lines.get_mut()).await;

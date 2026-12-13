@@ -8,6 +8,7 @@
 
 pub mod commands;
 pub mod gate;
+pub mod kept;
 
 use crate::by::{Caller, Far};
 use crate::config::{self, TermConfig};
@@ -274,6 +275,22 @@ enum Req {
         /// Why it is opened, for the card (`--note`).
         #[serde(default)]
         note: Option<String>,
+        /// It is opened to stay ([`kept`]).
+        #[serde(default)]
+        keep: bool,
+    },
+    /// Mark the terminal as one that stays ([`kept`]), or with `off` as one that does not.
+    KeepCmd {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        #[serde(default)]
+        caller_pid: Option<u32>,
+        #[serde(default)]
+        far: Option<Far>,
+        term: String,
+        #[serde(default)]
+        off: bool,
     },
     Say {
         here: String,
@@ -466,6 +483,8 @@ pub struct Worker {
     sweeping: Arc<AtomicBool>,
     /// The Host Agent terminal (`MarkHost`).
     host: Host,
+    /// The terminals opened to stay ([`kept`]).
+    kept: kept::Kept,
     /// This device's id, as the last `rapp term` command said (`here`); none since serve started until one did.
     here: Mutex<Option<String>>,
     /// The gates' cards and notes (exec-permission spec §4.4–§4.8).
@@ -480,6 +499,14 @@ fn mark_host(rows: &mut [TermRow], host: &Mutex<Option<String>>) {
     let host = lock(host);
     for r in rows {
         r.host_agent = host.as_deref() == Some(r.id.as_str());
+    }
+}
+
+/// Puts `keep` on the rows of the terminals opened to stay.
+fn mark_kept(rows: &mut [TermRow], kept: &Mutex<std::collections::BTreeSet<String>>) {
+    let kept = lock(kept);
+    for r in rows {
+        r.keep = kept.contains(&r.id);
     }
 }
 
@@ -540,6 +567,7 @@ pub async fn serve(
 impl Worker {
     pub fn new(token: String, opts: ServeOpts, events: UnboundedSender<Value>) -> Worker {
         let opts_root = opts.data_root.clone();
+        let kept = Arc::new(Mutex::new(kept::load(&opts.pty_dir)));
         // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
         let found = (!opts.recheck.is_zero()).then(|| {
             let found = opts.launchers_with.as_ref().map_or_else(|| launch::launchers(&[]), |f| f());
@@ -561,6 +589,7 @@ impl Worker {
             restoring: Default::default(),
             sweeping: Default::default(),
             host: Default::default(),
+            kept,
             here: Default::default(),
             gate: Arc::new(gate::Gate::new(opts_root)),
         };
@@ -827,13 +856,28 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, caller_pid, far, name, cwd, argv, hold, no_pin, note } => {
+            Req::OpenCmd { here, caller, caller_pid, far, name, cwd, argv, hold, no_pin, note, keep } => {
                 self.heard_here(&here);
                 let v = match cfg {
                     Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
                         Ok(c) => {
                             let who = commands::Asker::new(&here, c.caller.as_ref(), far.as_ref());
-                            c.told(self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, no_pin, note.as_deref(), closed(&mut r)).await)
+                            let how = commands::How { hold, no_pin, keep };
+                            c.told(self.open_cmd(who, name.as_deref(), &cwd, &argv, how, note.as_deref(), closed(&mut r)).await)
+                        }
+                        Err(v) => v,
+                    },
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::KeepCmd { here, caller, caller_pid, far, term, off } => {
+                self.heard_here(&here);
+                let v = match cfg {
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => {
+                            let who = commands::Asker::new(&here, c.caller.as_ref(), far.as_ref());
+                            c.told(self.keep_cmd(who, &term, off).await)
                         }
                         Err(v) => v,
                     },
@@ -976,6 +1020,7 @@ impl Worker {
         self.sweep_cards(&statuses, partial).await;
         let mut terms = pty_rows(&self.unread, &statuses, unix_now());
         mark_host(&mut terms, &self.host);
+        mark_kept(&mut terms, &self.kept);
         self.gate.apply(&mut terms);
         TermList { terms, hosts: self.hosts(&statuses).await }
     }
@@ -1213,6 +1258,7 @@ impl Worker {
             self.sweeps().then(|| self.sweeping.clone()),
             self.seen.clone(),
             self.host.clone(),
+            self.kept.clone(),
             self.gate.clone(),
         ));
         let mut sent: Option<TermList> = None;
@@ -2110,6 +2156,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             st: s.st(),
             resume: s.resume(),
             host_agent: false,
+            keep: false,
             card: None,
             notes: vec![],
             first: s.first().map(|f| mask::outward(&plain(f.to_string()))),
@@ -2138,6 +2185,7 @@ async fn ask_pty(
     sweeping: Option<Arc<AtomicBool>>,
     seen: Seen,
     host: Host,
+    kept: kept::Kept,
     gate: Arc<gate::Gate>,
 ) {
     loop {
@@ -2147,6 +2195,7 @@ async fn ask_pty(
         }
         let mut got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
         mark_host(&mut got, &host);
+        mark_kept(&mut got, &kept);
         gate.apply(&mut got);
         {
             let mut last = lock(&rows);
@@ -2643,6 +2692,7 @@ mod tests {
             st: None,
             resume: false,
             host_agent: false,
+            keep: false,
             card: None,
             notes: vec![],
             first: None,

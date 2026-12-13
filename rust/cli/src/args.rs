@@ -6,8 +6,8 @@ rapp unshare <端口>
 rapp hosts
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
 rapp pipe <名字> <端口>
-rapp term ls [设备] [--json]          列出终端：编号、名字、状态、状态号、前台程序、目录、谁开的
-rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--no-pin] [--json] [-- 命令…]   开一个终端，不抢到前台
+rapp term ls [设备] [--json]          列出终端：编号、名字、状态、状态号、前台程序、目录、谁开的、常驻（不是常驻的写 -）
+rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--no-pin] [--keep] [--json] [-- 命令…]   开一个终端，不抢到前台
 rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--note 一句话] [--hold 秒] [--json]   送文字，默认带回车
 rapp term send <会话> --allow-once|--deny --answer <状态号> [--note 一句话]   答复权限确认框
 rapp term send <会话> --note <意见> --answer <状态号>   只给确认框附一句意见，什么都不送
@@ -16,12 +16,14 @@ rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端
 rapp term end <会话> [--used 序号,…|none] [--json]   结束自己开的终端；Host 收回自己开的终端、经验文件里有带序号的条目（## <序号> <题>）时，要用 --used 说这件活用到了哪几条
 rapp term park <会话> [--force] [--json]     收起自己开的终端：结束进程，记录留着，以后能接回
 rapp term resume <会话> [--run] [--json]     接回自己开的、收起或结束了的终端，原目录、原对话
+rapp term keep <会话> [--off] [--json]       把自己开的终端标成常驻；--off 取消
 rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
 rapp term show <会话> [--json]        看一个终端干过什么：开着的、结束了的都行
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
 （hist、show 只看本机的）
 （open 跑 claude、opencode 时给这次对话一个编号，接回时接的就是它；--no-pin 不给）
 （park 时程序在干活或在等确认就不收，--force 照收；resume 默认只把命令填好，--run 直接运行）
+（--keep 常驻：一直开着的终端，不算进同时 8 个的上限。同时在干活的小弟不超过 8 个，常驻的不算（常驻最多 4 个）；取消常驻不结束终端，超了的话下一次 open 才报满）
 （--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
 （答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
 （往 shell 送命令、带命令开终端，没放开的要东家在手机上点允许：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
@@ -69,6 +71,13 @@ rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
 rapp ctx speak on|off                  让这个项目里的 Agent 写给人的话说人话：往 AGENTS.md / CLAUDE.md 写一节，或去掉
+rapp gather add --scope <项目|free> --kind <词> --title <一句话> [--layer project|personal] [--key 键] [--state 词] [--text 说明] [--url 网址] [--file 路径] [--commit 提交] [--src 类别] [--at 时间] [--until 时间] [--value 数 --unit 单位] [--who host|person|program] [--json] [--strict]   把一件事记进项目
+rapp gather add --stdin [--scope <项目|free>] [--json] [--strict]   一行一条 JSON，批量记
+rapp gather link --scope <项目|free> --from <键> --to <键> [--rel depends] [--text 字] [--layer project|personal] [--json] [--strict]   记下两件事的关系
+rapp gather move <id> --layer project|personal [--json]   把一条换一层，比如从个人层放进项目
+rapp gather ls --scope <项目|free> [--layer project|personal] [--kind 词]… [--key 键的开头] [--last 7d] [--json|--md]   列出记下的事，新的在前
+rapp gather watch --scope <项目|free> [--json]   一直运行，来一条打印一条
+（--layer 不写是 personal；时间写 Unix 秒、now，或 2026-12-13T20:00:00+09:00；--last 写 30m、8h、7d、2w）
 rapp auth give <设备> <目录> [--for 时长] [--move] [--json]   在金库那台：把通行包给一台设备，默认 7 天（30m、8h、3d）
                                      （--move：金库从别的设备换到了这台）
 rapp auth take <设备> [--json]         收回；通行证本身要在金库里撤
@@ -145,6 +154,8 @@ pub enum Cmd {
     Res { what: crate::res::What, json: bool },
     /// `rapp ctx init|here|ls`: a project's context entries.
     Ctx { what: crate::ctx::What, json: bool },
+    /// `rapp gather add|link|move|ls|watch` (project-canvas spec §6.3).
+    Gather { what: crate::gather::What, json: bool },
     /// `rapp auth give|take|ls|run`: passes to the key vault.
     Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
@@ -238,6 +249,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         },
         "auth" => crate::auth::parse(rest).map(|(what, json)| Cmd::Auth { what, json }),
         "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
+        "gather" => crate::gather::parse(rest).map(|(what, json)| Cmd::Gather { what, json }),
         "emit" => emit(rest),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
@@ -443,6 +455,14 @@ mod tests {
     #[test]
     fn auth_commands() {
         assert_eq!(p("auth ls"), Ok(Cmd::Auth { what: crate::auth::What::Ls { log: false }, json: false }));
+    }
+
+    #[test]
+    fn gather_commands() {
+        let watch = crate::gather::What::Watch { scope: "rapp".into() };
+        assert_eq!(p("gather watch --scope rapp --json"), Ok(Cmd::Gather { what: watch, json: true }));
+        assert_eq!(p("gather"), Err("要写 add、link、move、ls 或 watch".into()));
+        assert_eq!(p("gather push"), Err("不认识的命令：gather push".into()));
     }
 
     #[test]

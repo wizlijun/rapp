@@ -87,6 +87,16 @@ impl Conn {
         }
     }
 
+    /// `POST path` with `body` as JSON: the status of anything below 500 and up to [`REPLY_MAX`] of the reply; a 5xx and
+    /// I/O errors are an `Err`.
+    pub async fn post_json(&mut self, path: &str, body: &Value) -> Result<(u16, Bytes), &'static str> {
+        let (status, reply) = self.ask_up_to(Method::POST, path, Bytes::from(body.to_string()), REPLY_MAX, "application/json").await?;
+        match status {
+            0..=499 => Ok((status, reply)),
+            _ => Err("status"),
+        }
+    }
+
     /// One request; the status and up to [`REPLY_MAX`] of the body (read to the end so the
     /// connection can carry the next request).
     async fn ask(&mut self, method: Method, path: &str, body: Bytes) -> Result<(u16, Bytes), &'static str> {
@@ -152,6 +162,8 @@ pub(crate) mod fake {
         pub statuses: VecDeque<u16>,
         /// Posts get 503 while this is on.
         pub down: bool,
+        /// What `GET /v1/routes` says.
+        pub routes: Value,
     }
 
     pub struct Fake {
@@ -166,7 +178,7 @@ pub(crate) mod fake {
     impl Fake {
         pub fn new(name: &'static str) -> Arc<Fake> {
             Arc::new(Fake {
-                rules: Mutex::new(Rules { name, put_status: 204, statuses: VecDeque::new(), down: false }),
+                rules: Mutex::new(Rules { name, put_status: 204, statuses: VecDeque::new(), down: false, routes: serde_json::json!({"routes": []}) }),
                 got: Mutex::new(vec![]),
                 puts: Mutex::new(vec![]),
                 tick: watch::channel(0).0,
@@ -203,6 +215,10 @@ pub(crate) mod fake {
                 let name = self.rules.lock().unwrap().name;
                 return reply(200, serde_json::json!({"name": name, "v": 1}).to_string());
             }
+            if head.method == Method::GET && head.uri.path() == "/v1/routes" {
+                let routes = self.rules.lock().unwrap().routes.to_string();
+                return reply(200, routes);
+            }
             if head.method == Method::PUT {
                 let put = Put {
                     path: head.uri.path().to_string(),
@@ -214,6 +230,13 @@ pub(crate) mod fake {
                 let status = self.rules.lock().unwrap().put_status;
                 self.tick.send_modify(|n| *n += 1);
                 return reply(status, String::new());
+            }
+            if head.method == Method::POST && head.uri.path() == "/gather/v1/add" {
+                // A center service with `gather` (its `routes` say so): the body is one line; 200 after the statuses.
+                let status = self.rules.lock().unwrap().statuses.pop_front().unwrap_or(200);
+                self.got.lock().unwrap().push(Got { status, lines: vec![serde_json::from_slice(&body).unwrap_or_default()] });
+                self.tick.send_modify(|n| *n += 1);
+                return reply(status, if status / 100 == 2 { "{}".into() } else { "{\"error\":\"no\"}".into() });
             }
             assert_eq!(head.method, Method::POST);
             assert_eq!(head.uri.path(), "/v1/events");

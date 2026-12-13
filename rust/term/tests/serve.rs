@@ -5044,3 +5044,142 @@ async fn the_host_names_the_model_of_its_crew() {
     assert!(find(&w, &other).await.get("host_agent").is_none());
     w.stop().await;
 }
+
+
+fn open_kept(who: &str, name: &str) -> Value {
+    json!({"op": "open_cmd", "here": DEV, "caller": caller(who), "name": name, "cwd": "/tmp", "argv": [], "keep": true})
+}
+
+fn keep_cmd(who: &str, term: &str, off: bool) -> Value {
+    json!({"op": "keep_cmd", "here": DEV, "caller": caller(who), "term": term, "off": off})
+}
+
+/// Whether the row of `id` in `rapp term ls` (`told`) has `keep`.
+async fn told_keep(w: &Worker, id: &str) -> bool {
+    let told = one(w, json!({"op": "told"})).await;
+    let row = told["terms"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned();
+    let row = row.unwrap_or_else(|| panic!("no {id} in {told}"));
+    assert!(row["keep"] == true || row.get("keep").is_none(), "{row}");
+    row["keep"] == true
+}
+
+/// The id of the terminal an open answered with.
+fn opened(v: &Value) -> String {
+    assert_eq!(v["ok"], true, "{v}");
+    v["term"].as_str().unwrap().to_string()
+}
+
+/// SF-261213-28: those opened to stay do not count among the 8; up to 4 of them.
+#[tokio::test]
+async fn kept_terminals_do_not_count_among_the_eight() {
+    let w = homed_worker().await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let mut kids = Vec::new();
+    for n in 1..=8 {
+        kids.push(child(&w, &format!("kid{n}"), CAT, &boss, "boss").await);
+    }
+    assert_eq!(one(&w, open_cmd(Some(&boss), None, "/tmp", &[])).await, json!({"error": "too many"}));
+    let mut kept = Vec::new();
+    for n in 1..=4 {
+        let id = opened(&one(&w, open_kept(&boss, &format!("stay{n}"))).await);
+        assert!(told_keep(&w, &id).await, "{id}");
+        kept.push(id);
+    }
+    assert_eq!(one(&w, open_kept(&boss, "stay5")).await, json!({"error": "keep full"}));
+    // Still none for work.
+    assert_eq!(one(&w, open_cmd(Some(&boss), None, "/tmp", &[])).await, json!({"error": "too many"}));
+    // The work ones are not marked.
+    for (_, id) in &kids {
+        assert!(!told_keep(&w, id).await, "{id}");
+    }
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    let rows = list["terms"].as_array().unwrap();
+    for r in rows {
+        assert_eq!(r["keep"] == true, kept.iter().any(|k| r["id"] == *k), "{r}");
+    }
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// SF-261213-28: `keep` frees a place among the 8, `keep --off` takes one and ends nothing; ending a kept one gives its place back.
+#[tokio::test]
+async fn keep_and_keep_off_change_the_count() {
+    let w = homed_worker().await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let mut kids = Vec::new();
+    for n in 1..=8 {
+        kids.push(child(&w, &format!("kid{n}"), CAT, &boss, "boss").await);
+    }
+    let work = || open_cmd(Some(&boss), None, "/tmp", &[]);
+    assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
+    // Kept afterwards: a place for work comes free.
+    let kid8 = kids[7].1.clone();
+    assert_eq!(one(&w, keep_cmd(&boss, &kid8, false)).await, json!({"ok": true, "term": kid8, "keep": true}));
+    assert!(told_keep(&w, &kid8).await);
+    assert_eq!(one(&w, keep_cmd(&boss, &kid8, false)).await["ok"], true, "kept twice is no error");
+    opened(&one(&w, work()).await);
+    assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
+    // Kept no more: 9 for work, none ended, and the next open waits until two have.
+    assert_eq!(one(&w, keep_cmd(&boss, &kid8, true)).await, json!({"ok": true, "term": kid8, "keep": false}));
+    assert!(!told_keep(&w, &kid8).await, "still there, not kept");
+    assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
+    for _ in 0..2 {
+        let (mut kid, id) = kids.remove(0);
+        assert_eq!(one(&w, end_own(Some(&boss), &id)).await, json!({"ok": true, "term": id}));
+        kid.wait_exit();
+    }
+    opened(&one(&w, work()).await);
+    assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
+    // A kept one ended: its place comes back.
+    let mut kept = Vec::new();
+    for n in 1..=4 {
+        kept.push(opened(&one(&w, open_kept(&boss, &format!("stay{n}"))).await));
+    }
+    assert_eq!(one(&w, open_kept(&boss, "stay5")).await, json!({"error": "keep full"}));
+    let kid3 = kids[0].1.clone();
+    assert_eq!(one(&w, keep_cmd(&boss, &kid3, false)).await, json!({"error": "keep full", "term": kid3}));
+    let gone = kept.pop().unwrap();
+    assert_eq!(one(&w, end_own(Some(&boss), &gone)).await, json!({"ok": true, "term": gone}));
+    let end = Instant::now() + WAIT;
+    loop {
+        let v = one(&w, open_kept(&boss, "stay6")).await;
+        if v["ok"] == true {
+            break;
+        }
+        assert_eq!(v, json!({"error": "keep full"}));
+        assert!(Instant::now() < end, "its place never came back");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(one(&w, open_kept(&boss, "stay7")).await, json!({"error": "keep full"}));
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// SF-261213-28: only the one that opened a terminal marks it; the marks outlive a serve started again.
+#[tokio::test]
+async fn keep_is_the_openers_and_outlives_a_restart() {
+    let w = homed_worker().await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_other, other) = window(&w, "other", CAT).await;
+    let (_kid, kid) = child(&w, "kid", CAT, &boss, "boss").await;
+    let stay = opened(&one(&w, open_kept(&boss, "stay")).await);
+    assert_eq!(one(&w, keep_cmd(&other, &kid, false)).await, json!({"error": "not own", "term": kid}));
+    assert_eq!(one(&w, keep_cmd(&other, &stay, true)).await, json!({"error": "not own", "term": stay}));
+    // Nor a person's own terminal.
+    assert_eq!(one(&w, keep_cmd(&boss, &other, false)).await, json!({"error": "not own", "term": other}));
+    assert!(!told_keep(&w, &kid).await);
+    assert!(told_keep(&w, &stay).await);
+    assert_eq!(one(&w, keep_cmd(&boss, &kid, false)).await["ok"], true);
+
+    let (_, _, code, dir) = w.stop_keeping().await;
+    assert_eq!(code, Some(0));
+    let script = dir.path().join("launch.sh");
+    let w = Worker::start_with(dir, None, None, Some(&script)).await;
+    assert!(told_keep(&w, &stay).await);
+    assert!(told_keep(&w, &kid).await);
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    assert_eq!(row(list, &stay).unwrap()["keep"], true, "{list}");
+    assert!(row(list, &boss).unwrap().get("keep").is_none(), "{list}");
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
