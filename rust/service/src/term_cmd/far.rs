@@ -326,6 +326,7 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
     if gone {
         return Ok(());
     }
+    super::to_the_host(state, verb, &mut r);
     finish(&mut s, &r).await?;
     taken(&mut s, TAKE_WAIT).await;
     Ok(())
@@ -658,6 +659,20 @@ pub(crate) mod tests {
                 assert_eq!((&req["caller"], &req["far"]["name"]), (&json!({"dev": ID, "term": ME}), &json!(name)));
             }
         }
+    }
+
+    /// A text sent to the other device's Host says so, as one sent to this device's does (host-send spec §5).
+    #[tokio::test]
+    async fn a_send_to_the_other_devices_host_says_so() {
+        let b = dev_as(OTHER, "Mac-B", done).await;
+        let a = dev(done).await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        let send = json!({"cmd": "term_send", "device": OTHER, "caller": ME, "term": "w", "text": "x"});
+        let r = a.ask(send.clone()).await;
+        assert_eq!((&r["ok"], r.get("host_agent")), (&json!(true), None), "{r}");
+        *b.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: "/h".into(), name: "host".into(), term: Some(CHILD.into()) });
+        assert_eq!(a.ask(send).await["host_agent"], true);
     }
 
     /// The Host names the model of a 小弟 it opens on another device (model tier spec §3): refused here, where it is known to

@@ -112,7 +112,7 @@ static VERBS: [Verb; 8] = [
         op: "say",
         fields: &["term", "text", "enter", "keys", "answer", "hold", "note", "allow_once", "deny"],
         acts: true,
-        told: &["term", "seq"],
+        told: &["term", "seq", "host_agent"],
     },
     Verb {
         ipc: "term_read",
@@ -234,11 +234,26 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = 
         },
         Err(e) => err(e),
     };
+    if let Some(verb) = verb {
+        to_the_host(state, verb, &mut v);
+    }
     if let (Some(op), Some(id)) = (traced, &id) {
         trace(state, id, op, caller.as_ref(), None, &v);
     }
     v["device"] = json!(id);
     v
+}
+
+/// `v`, the answer to a send that went to this device's Host's terminal, says so (`host_agent`): `rapp term send` then
+/// points to `rapp host send` (host-send spec §5).
+fn to_the_host(state: &State, verb: &Verb, v: &mut Value) {
+    if verb.word != "send" || v["ok"] != true {
+        return;
+    }
+    let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner());
+    if host.as_ref().and_then(|h| h.term.as_deref()).is_some_and(|term| v["term"] == term) {
+        v["host_agent"] = json!(true);
+    }
 }
 
 /// The Host's directory and the lessons it must name, when `caller` is this device's Host's terminal and its directory asks
@@ -973,6 +988,19 @@ pub(crate) mod tests {
         let mut c = d.client(&[json!({"cmd": "term_read", "term": "w", "lines": 2000})]).await;
         let r = reply(&mut c).await;
         assert_eq!((r["ok"].clone(), r["text"].as_str().map(str::len)), (json!(true), Some(LEN)));
+    }
+
+    /// A text sent to the Host's terminal says so, for `rapp term send` to point to `rapp host send` (host-send spec §5).
+    #[tokio::test]
+    async fn a_send_to_the_host_says_so() {
+        let d = dev(|req| Some(json!({"ok": true, "term": req["term"], "seq": 3, "text": "x"}))).await;
+        let send = |term: &str| json!({"cmd": "term_send", "term": term, "text": "x"});
+        assert!(d.ask(send(CHILD)).await.get("host_agent").is_none(), "no Host");
+        *d.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: "/h".into(), name: "host".into(), term: Some(CHILD.into()) });
+        let r = d.ask(send(CHILD)).await;
+        assert_eq!((&r["ok"], &r["host_agent"]), (&json!(true), &json!(true)), "{r}");
+        assert!(d.ask(send(ME)).await.get("host_agent").is_none(), "another terminal");
+        assert!(d.ask(json!({"cmd": "term_read", "term": CHILD})).await.get("host_agent").is_none(), "only a send");
     }
 
     // ---- the lessons the Host used (lesson-used spec) ----
