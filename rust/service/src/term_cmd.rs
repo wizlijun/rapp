@@ -385,34 +385,38 @@ pub(crate) fn target(state: &State, device: &Value) -> Result<Option<(String, St
 }
 
 /// The terminal of this device that process `pid` runs in, by its id and name (rapp-term's `whose`); none when it runs in
-/// none, or serve cannot say.
-pub(crate) async fn whose(state: &Arc<State>, pid: u32) -> Option<(String, String)> {
-    let v = crate::term::ask(state, &json!({"op": "whose", "pid": pid})).await.ok()?;
-    let term = term_id(&v["term"]).filter(|_| v["ok"] == true)?;
-    Some((term.into(), v["name"].as_str().unwrap_or_default().into()))
+/// none. `Err`: serve cannot say (the nearest terminal above it did not answer, or serve did not).
+pub(crate) async fn whose(state: &Arc<State>, pid: u32) -> Result<Option<(String, String)>, ()> {
+    let v = crate::term::ask(state, &json!({"op": "whose", "pid": pid})).await.map_err(|_| ())?;
+    if v["ok"] != true {
+        return if v["error"] == "not found" { Ok(None) } else { Err(()) };
+    }
+    Ok(term_id(&v["term"]).map(|term| (term.into(), v["name"].as_str().unwrap_or_default().into())))
 }
 
 /// Who runs a command on this device, as `(id, name, number)`: the number is what `rapp term ls` shows first, the id. The
 /// live terminal `rapp_term` (the command's `RAPP_TERM`) names; when it names none, the one the process `peer_pid` runs in
 /// (host send spec §4.1: `RAPP_TERM` stays as it was when a program is taken up again in another terminal); none: no
 /// terminal, the command line. So it is while terminal sessions are off.
-/// Both lookups together take `LOOK_WAIT` at most: what is not known by then is the command line.
-pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_pid: Option<u32>) -> Option<(String, String, String)> {
+/// Both lookups together take `LOOK_WAIT` at most: what is not known by then is the command line. `Err`: the terminal the
+/// process runs in did not answer, so it cannot be told from the command line (the asker hears `busy`).
+pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_pid: Option<u32>) -> Result<Option<(String, String, String)>, ()> {
     // Off, no terminal of this device runs anything; nor is a worker started to say so.
     if !crate::term::usable(state) {
-        return None;
+        return Ok(None);
     }
     let until = tokio::time::Instant::now() + LOOK_WAIT;
     if let Some(term) = rapp_term.filter(|t| is_id(t)) {
         let told = tokio::time::timeout_at(until, crate::term::ask_for(state, &json!({"op": "told"}), LOOK_WAIT)).await;
         if let Ok(Ok(v)) = told {
             if let Some(row) = v["terms"].as_array().into_iter().flatten().find(|r| r["id"] == term) {
-                return Some((term.into(), row["name"].as_str().unwrap_or_default().into(), term.into()));
+                return Ok(Some((term.into(), row["name"].as_str().unwrap_or_default().into(), term.into())));
             }
         }
     }
-    let (term, name) = tokio::time::timeout_at(until, whose(state, peer_pid?)).await.ok()??;
-    Some((term.clone(), name, term))
+    let Some(pid) = peer_pid else { return Ok(None) };
+    let Ok(found) = tokio::time::timeout_at(until, whose(state, pid)).await else { return Ok(None) };
+    Ok(found?.map(|(term, name)| (term.clone(), name, term)))
 }
 
 /// What serve is asked for `verb` with `args` (its [`Verb::args`]) on this device, `here`; `far` goes with a `caller` on another.
@@ -1191,6 +1195,7 @@ pub(crate) mod tests {
         Some(match req["op"].as_str() {
             Some("told") => json!({"ok": true, "busy": false, "terms": [{"id": ME, "name": "boss"}]}),
             Some("whose") if req["pid"] == 42 => json!({"ok": true, "term": CHILD, "name": "kid"}),
+            Some("whose") if req["pid"] == 9 => json!({"error": "text terminal busy"}),
             _ => json!({"error": "not found"}),
         })
     }
@@ -1200,18 +1205,22 @@ pub(crate) mod tests {
         let d = dev(callers).await;
         let s = &d.svc.state;
         let row = |id: &str, name: &str| Some((id.to_string(), name.to_string(), id.to_string()));
-        assert_eq!(caller_of(s, Some(ME), Some(42)).await, row(ME, "boss"));
-        assert_eq!(caller_of(s, Some(ME), None).await, row(ME, "boss"));
+        assert_eq!(caller_of(s, Some(ME), Some(42)).await, Ok(row(ME, "boss")));
+        assert_eq!(caller_of(s, Some(ME), None).await, Ok(row(ME, "boss")));
         // One that is no more (taken up again in another terminal), not an id, or none: by the process.
         let stale = "term:pty:00000000000000cc";
-        assert_eq!(caller_of(s, Some(stale), Some(42)).await, row(CHILD, "kid"));
-        assert_eq!(caller_of(s, Some("boss"), Some(42)).await, row(CHILD, "kid"));
-        assert_eq!(caller_of(s, None, Some(42)).await, row(CHILD, "kid"));
-        assert_eq!(whose(s, 42).await, Some((CHILD.to_string(), "kid".to_string())));
+        assert_eq!(caller_of(s, Some(stale), Some(42)).await, Ok(row(CHILD, "kid")));
+        assert_eq!(caller_of(s, Some("boss"), Some(42)).await, Ok(row(CHILD, "kid")));
+        assert_eq!(caller_of(s, None, Some(42)).await, Ok(row(CHILD, "kid")));
+        assert_eq!(whose(s, 42).await, Ok(Some((CHILD.to_string(), "kid".to_string()))));
+        // The terminal it runs in does not answer: not the command line, it cannot be said.
+        assert_eq!(whose(s, 9).await, Err(()));
+        assert_eq!(caller_of(s, Some(stale), Some(9)).await, Err(()));
+        assert_eq!(whose(s, 7).await, Ok(None));
         // In no terminal: the command line.
-        assert_eq!(caller_of(s, Some(stale), None).await, None);
-        assert_eq!(caller_of(s, None, Some(7)).await, None);
-        assert_eq!(caller_of(s, None, None).await, None);
+        assert_eq!(caller_of(s, Some(stale), None).await, Ok(None));
+        assert_eq!(caller_of(s, None, Some(7)).await, Ok(None));
+        assert_eq!(caller_of(s, None, None).await, Ok(None));
     }
 
     /// While terminal sessions are off no terminal of this device runs anything: `host send` is from the command line, and
@@ -1220,8 +1229,8 @@ pub(crate) mod tests {
     async fn with_terminals_off_the_caller_is_the_command_line() {
         let mut d = dev(callers).await;
         std::fs::write(crate::term::path(&d.svc.state), r#"{"allow":false}"#).unwrap();
-        assert_eq!(caller_of(&d.svc.state, Some(ME), Some(42)).await, None);
-        assert_eq!(caller_of(&d.svc.state, None, Some(42)).await, None);
+        assert_eq!(caller_of(&d.svc.state, Some(ME), Some(42)).await, Ok(None));
+        assert_eq!(caller_of(&d.svc.state, None, Some(42)).await, Ok(None));
         assert!(d.asked.try_recv().is_err());
     }
 
@@ -1293,7 +1302,7 @@ pub(crate) mod tests {
         let d = dev(|_| None).await;
         tokio::time::pause();
         let began = tokio::time::Instant::now();
-        assert_eq!(caller_of(&d.svc.state, Some(ME), Some(42)).await, None);
+        assert_eq!(caller_of(&d.svc.state, Some(ME), Some(42)).await, Ok(None));
         let took = began.elapsed();
         tokio::time::resume();
         assert!(took <= LOOK_WAIT + Duration::from_millis(100), "{took:?}");
