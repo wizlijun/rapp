@@ -1,10 +1,15 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../embed/local_ime.dart';
 
 /// macOS: while a password field has focus, secure event input is on and an ASCII keyboard layout
 /// is selected (Flutter's `obscureText` leaves the input method on, so pinyin candidates would pop
 /// up over a password). Linux uses the toolkit's per-context password purpose and suppresses
-/// the candidate bridge while focused. Calls pair: one `end` per `begin`.
+/// the candidate bridge while focused. Windows has no such channel: the input method is turned to
+/// English through `rapp/local-ime` (the switch ImeIntent uses), and back to Chinese after the
+/// last `end` if it was Chinese before. Calls pair: one `end` per `begin`.
 abstract final class SecureInput {
   static const channel = MethodChannel('rapp/secure-input');
 
@@ -17,11 +22,66 @@ abstract final class SecureInput {
   static void begin() {
     _depth++;
     _call('begin');
+    if (_depth == 1 && _windows) _queue(_toEnglish);
   }
 
   static void end() {
+    final was = _depth;
     if (_depth > 0) _depth--;
     _call('end');
+    if (was == 1 && _windows) _queue(_restore);
+  }
+
+  static bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
+
+  /// Windows' input method switch; a fake in tests.
+  @visibleForTesting
+  static LocalIme? windowsIme;
+
+  /// The input method before the first `begin` ([_held]: read and not put back yet); put back after the last `end`.
+  static ({String id, bool ascii})? _before;
+  static bool _held = false;
+
+  /// The switches run one after another and never throw. Started where the first one is asked for (a future made
+  /// ahead would belong to another zone).
+  static Future<void>? _chain;
+
+  static void _queue(Future<void> Function() step) {
+    _chain = (_chain ?? Future<void>.value()).then((_) => step()).catchError((Object _) {});
+  }
+
+  static Future<void> _toEnglish() async {
+    final ime = windowsIme ??= ChannelLocalIme();
+    if (!_held) {
+      // Held first: a failed read still lets the last `end` know there is nothing to put back.
+      _held = true;
+      _before = await ime.current();
+    }
+    final before = _before;
+    if (before == null || !before.ascii) await ime.toEnglish();
+  }
+
+  static Future<void> _restore() async {
+    // Another field took the keys again meanwhile: it stays English, and the last `end` puts it back.
+    if (_depth > 0 || !_held) return;
+    final before = _before;
+    _held = false;
+    _before = null;
+    if (before == null || before.ascii) return;
+    await (windowsIme ??= ChannelLocalIme()).toChinese(before.id);
+  }
+
+  /// Waits for the queued Windows switches.
+  @visibleForTesting
+  static Future<void> settled() => _chain ?? Future<void>.value();
+
+  /// Forgets everything between tests (a switch queued in another test's clock would never end).
+  @visibleForTesting
+  static void reset() {
+    _depth = 0;
+    _held = false;
+    _before = null;
+    _chain = null;
   }
 
   static void _call(String method) {
