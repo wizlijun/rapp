@@ -35,13 +35,13 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
 /// `canvas_derive`: the scene of the bundle and the records, and what could not be drawn.
 pub(crate) fn derive_event(v: &Value) -> Result<Value> {
     let bundle: Bundle = v.get("bundle").and_then(|b| serde_json::from_value(b.clone()).ok()).context("bad bundle")?;
-    let now = v.get("now").and_then(Value::as_u64).context("missing now")?;
+    let now = secs(v, "now")?.context("missing now")?;
     let records: Vec<Rec> = match v.get("records") {
         None | Some(Value::Null) => Vec::new(),
         Some(r) => serde_json::from_value(r.clone()).ok().context("bad records")?,
     };
     let scope = v.get("scope").and_then(Value::as_str).unwrap_or("");
-    let at = v.get("at").and_then(Value::as_u64);
+    let at = secs(v, "at")?;
     let d = derive(&Input { bundle: &bundle, records: &records, scope, now, at });
     let problems: Vec<Value> = d
         .problems
@@ -52,6 +52,18 @@ pub(crate) fn derive_event(v: &Value) -> Result<Value> {
         })
         .collect();
     Ok(json!({"event": "canvas_derive", "scene": d.scene.to_value(), "problems": problems}))
+}
+
+/// Seconds `k` of `v`, none when it is missing or null. Dart sends doubles: a fraction is cut off (toward zero); a negative
+/// number or anything else is "bad <k>".
+fn secs(v: &Value, k: &str) -> Result<Option<u64>> {
+    match v.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(n) => {
+            let float = || n.as_f64().filter(|f| f.is_finite() && *f >= 0.0).map(|f| f.trunc() as u64);
+            n.as_u64().or_else(float).map(Some).with_context(|| format!("bad {k}"))
+        }
+    }
 }
 
 /// `canvas_diff`: what changes from scene `prev` to scene `next`.
@@ -161,6 +173,21 @@ mod tests {
         assert_eq!(e.to_string(), "bad bundle");
         let e = derive_event(&json!({"cmd": "canvas_derive", "bundle": bundle(), "records": [1], "now": 1})).unwrap_err();
         assert_eq!(e.to_string(), "bad records");
+    }
+
+    /// Dart sends its numbers as doubles: `now` and `at` are cut to whole seconds; a negative one is refused.
+    #[test]
+    fn derive_event_takes_float_seconds() {
+        let rs = records();
+        let ev = |now: Value, at: Value| derive_event(&json!({"bundle": bundle(), "records": rs, "scope": "rapp", "now": now, "at": at}));
+        let whole = ev(json!(1_797_164_000u64), json!(1_797_163_000u64)).unwrap();
+        assert_eq!(ev(json!(1_797_164_000.9), json!(1_797_163_000.5)).unwrap(), whole);
+        assert_eq!(ev(json!(1_797_164_000.0), json!(1_797_163_000.0)).unwrap(), whole);
+        assert_eq!(ev(json!(-1.5), Value::Null).unwrap_err().to_string(), "bad now");
+        assert_eq!(ev(json!(-1), Value::Null).unwrap_err().to_string(), "bad now");
+        assert_eq!(ev(json!("1"), Value::Null).unwrap_err().to_string(), "bad now");
+        assert_eq!(ev(json!(1), json!(-0.5)).unwrap_err().to_string(), "bad at");
+        assert_eq!(ev(json!(1), json!(-2)).unwrap_err().to_string(), "bad at");
     }
 
     /// A source that cannot be read is a problem without a node, and the problem has no `node` key.

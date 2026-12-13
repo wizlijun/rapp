@@ -129,22 +129,39 @@ impl Gather {
     /// IPC `gather_add` once its context is known: each record filled in and checked (one bad one and none is held),
     /// then held on disk, and only then the reply. `has_dest`: a center service is chosen.
     pub fn add(&self, recs: &[Value], cx: &Ctx, now: u64, has_dest: bool) -> Value {
-        let mut held = Vec::with_capacity(recs.len());
-        for (i, r) in recs.iter().enumerate() {
-            let n = i + 1;
-            let Value::Object(r) = r else { return err(&format!("第 {n} 条：要写成 {{…}} 这样的一条记录")) };
-            let mut r = fill(r.clone(), cx, now);
-            // The service's; one sent is dropped there anyway.
-            r.remove("seq");
-            if let Err(b) = rapp_gather::check(&r) {
-                return err(&format!("第 {n} 条：{}", b.why));
+        let ids = self.with(|s| {
+            let taken = s.taken();
+            let mut seen = HashSet::new();
+            let mut held = Vec::with_capacity(recs.len());
+            for (i, r) in recs.iter().enumerate() {
+                let n = i + 1;
+                let Value::Object(r) = r else { return Err(format!("第 {n} 条：要写成 {{…}} 这样的一条记录")) };
+                let made = !r.contains_key("id");
+                let mut r = fill(r.clone(), cx, now);
+                // The center service keeps one record per `id`: a made one that repeats any other would replace it. 24 random
+                // bits of one second do repeat, about once in six batches of 2500.
+                while made && r.get("id").and_then(Value::as_str).is_some_and(|id| taken(id) || seen.contains(id)) {
+                    r.insert("id".into(), json!(new_id(cx.device, id_at(&r, now))));
+                }
+                // The service's; one sent is dropped there anyway.
+                r.remove("seq");
+                if let Err(b) = rapp_gather::check(&r) {
+                    return Err(format!("第 {n} 条：{}", b.why));
+                }
+                if let Some(id) = r.get("id").and_then(Value::as_str) {
+                    seen.insert(id.to_string());
+                }
+                held.push(r);
             }
-            held.push(r);
-        }
-        let ids: Vec<Value> = held.iter().map(|r| r["id"].clone()).collect();
-        if let Err(e) = self.with(|s| s.hold(held)) {
-            return err(&format!("这台电脑上写不进去：{e}"));
-        }
+            drop(taken);
+            let ids: Vec<Value> = held.iter().map(|r| r["id"].clone()).collect();
+            s.hold(held).map_err(|e| format!("这台电脑上写不进去：{e}"))?;
+            Ok(ids)
+        });
+        let ids = match ids {
+            Ok(ids) => ids,
+            Err(why) => return err(&why),
+        };
         self.wake.notify_one();
         let why = match (has_dest, self.status()) {
             (false, _) => "no_center",
@@ -239,8 +256,7 @@ pub fn fill(mut rec: Rec, cx: &Ctx, now: u64) -> Rec {
         }
     }
     if !rec.contains_key("id") {
-        let at = rec.get("at").and_then(Value::as_u64).unwrap_or(now);
-        rec.insert("id".into(), json!(new_id(cx.device, at)));
+        rec.insert("id".into(), json!(new_id(cx.device, id_at(&rec, now))));
     }
     let session = cx.ref_session.map(str::to_string).or_else(|| cx.session.map(|term| format!("{}/{term}", cx.device)));
     if let (Some(session), false) = (session, rapp_gather::is_link(&rec)) {
@@ -252,14 +268,20 @@ pub fn fill(mut rec: Rec, cx: &Ctx, now: u64) -> Rec {
 }
 
 /// `ref.session` from `rapp gather add --session` (plan A20): `<terminal>` is this device's (`own`);
-/// `<device>/<terminal>` names the device by what `resolve` makes its id of (an id, or a name this device knows).
+/// `<device>/<terminal>` names the device by what `resolve` makes its id of (an id, or a name this device knows). The
+/// terminal as it is stored (`key::stored_id`): a key typed in lower case still names it.
 pub fn ref_session(given: &str, own: &str, resolve: impl Fn(&str) -> Option<String>) -> Result<String, String> {
-    let Some((dev, term)) = given.split_once('/') else { return Ok(format!("{own}/{given}")) };
+    let Some((dev, term)) = given.split_once('/') else { return Ok(format!("{own}/{}", rapp_term::key::stored_id(given))) };
     if dev.is_empty() || term.is_empty() {
         return Err("--session 要写成 <设备>/<终端>".into());
     }
     let id = resolve(dev).ok_or_else(|| format!("不认识设备 {dev}"))?;
-    Ok(format!("{id}/{term}"))
+    Ok(format!("{id}/{}", rapp_term::key::stored_id(term)))
+}
+
+/// The second in a new id: the record's `at`, or `now` when it has none.
+fn id_at(rec: &Rec, now: u64) -> u64 {
+    rec.get("at").and_then(Value::as_u64).unwrap_or(now)
 }
 
 fn new_id(device: &str, at: u64) -> String {

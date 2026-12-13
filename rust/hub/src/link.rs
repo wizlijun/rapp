@@ -197,10 +197,23 @@ fn repeatable(op: &Op) -> bool {
     ) && !matches!(op, Op::Diag { .. } if op.once())
 }
 
-/// Whether the app sends `op` by itself, or for a file, while the user works in a session on the same link: no failure of it
-/// may end a link that is still up.
+/// Whether the app sends `op` by itself, or for a file or a canvas, while the user works in a session on the same link: no
+/// failure of it may end a link that is still up.
 fn aside(op: &Op) -> bool {
-    matches!(op, Op::ResList { .. } | Op::ResDir { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. } | Op::ResOpen { .. } | Op::ResLink { .. })
+    matches!(
+        op,
+        Op::ResList { .. }
+            | Op::ResDir { .. }
+            | Op::ResGet { .. }
+            | Op::ResPreview { .. }
+            | Op::ResPut { .. }
+            | Op::ResOpen { .. }
+            | Op::ResLink { .. }
+            | Op::CanvasList { .. }
+            | Op::CanvasFiles { .. }
+            | Op::ProjectFile { .. }
+            | Op::CanvasPlace { .. }
+    )
 }
 
 /// The host has the request, and its reply did not come in time.
@@ -1413,6 +1426,22 @@ mod tests {
             assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
         }
         assert!(!spares(&Op::ListApps, &Link::Relay, &late));
+    }
+
+    /// The app asks for canvas files by itself, beside the session the person is in: a failed one ends no link.
+    #[test]
+    fn canvas_requests_are_aside() {
+        let (late, lost) = (super::NoReply.into(), anyhow::anyhow!("offline"));
+        let (p, f) = (String::from("p"), String::from("canvas/a.canvas"));
+        for op in [
+            Op::CanvasList { project: p.clone() },
+            Op::CanvasFiles { project: p.clone(), file: f.clone(), digest: None },
+            Op::ProjectFile { project: p.clone(), path: "docs/a.md".into() },
+            Op::CanvasPlace { project: p, file: f, node: "c1".into(), x: 0, y: 0, width: 960, height: 320 },
+        ] {
+            assert!(super::aside(&op), "{op:?}");
+            assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
+        }
     }
 
     /// A slow `open_term` keeps the link and the sessions on it; a closed link is dropped either way.

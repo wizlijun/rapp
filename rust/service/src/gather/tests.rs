@@ -141,6 +141,31 @@ fn ref_session_forms() {
     assert_eq!(ref_session("/term:pty:7", "250068177", mac_b), Err("--session 要写成 <设备>/<终端>".into()));
 }
 
+/// A key typed in lower case is the stored one, in capitals, so the card finds its terminal; an old hex key stays as it is.
+#[test]
+fn ref_session_stores_the_key_as_the_terminal_list_does() {
+    let none = |_: &str| None;
+    assert_eq!(ref_session("term:pty:1796734500t0a", "250068177", none), Ok("250068177/term:pty:1796734500T0A".into()));
+    let mac_b = |d: &str| (d == "mac-b").then(|| "462920235".to_string());
+    assert_eq!(ref_session("mac-b/term:pty:1796734500t0a", "250068177", mac_b), Ok("462920235/term:pty:1796734500T0A".into()));
+    assert_eq!(ref_session("term:pty:0123456789abcdef", "250068177", none), Ok("250068177/term:pty:0123456789abcdef".into()));
+}
+
+/// Ids made here never repeat one another, nor one held before: the center service keeps one record per `id`, so a repeat
+/// would silently replace a card. 20000 of the same second over 24 random bits would all but surely repeat by chance.
+#[test]
+fn new_ids_never_repeat() {
+    let d = tempfile::tempdir().unwrap();
+    let g = Gather::new(d.path().join("gather"));
+    let recs: Vec<Value> = (0..10_000).map(|i| card(&i.to_string())).collect();
+    let mut all: Vec<Value> = Vec::new();
+    for _ in 0..2 {
+        all.extend(added(&g, &recs, true)["ids"].as_array().unwrap().iter().cloned());
+    }
+    let distinct: std::collections::HashSet<&str> = all.iter().map(|id| id.as_str().unwrap()).collect();
+    assert_eq!((all.len(), distinct.len()), (20_000, 20_000));
+}
+
 #[test]
 fn fill_uses_given_session_over_own_terminal() {
     let cx = Ctx { device: "250068177", session: Some("term:pty:a"), ref_session: Some("462920235/term:pty:7"), who: Who::Host, name: "boss" };
