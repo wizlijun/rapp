@@ -223,7 +223,8 @@ Future<void> main(List<String> args) async {
     appLock.addListener(gate);
     gate();
     unawaited(appLock.refresh());
-    away = AwayWatch(appLock)..listen();
+    // Back from away (the window restored, the screen or the system awake): the devices that dropped connect again.
+    away = AwayWatch(appLock, onBack: state.devicesBack)..listen();
     watchInput(appLock);
   }
   // A tapped link to another device's own address leases its port through the service, else the hub (localhost-lease spec).

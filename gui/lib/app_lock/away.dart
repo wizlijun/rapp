@@ -16,7 +16,9 @@ import 'app_lock.dart';
 /// coming on to the last one going off. Every [every] the lock checks the wall clock too (a sleep nobody reported), and
 /// asks the hub again while it has had no answer.
 class AwayWatch {
-  AwayWatch(this.lock, {Duration every = const Duration(seconds: 10)}) {
+  /// [onBack]: called when the last reason goes off (the window restored, the screen or the system awake, the app back
+  /// in front), after the lock had its say; the devices are connected again then (SF-261213-25).
+  AwayWatch(this.lock, {Duration every = const Duration(seconds: 10), this.onBack}) {
     lock.tick();
     _timer = Timer.periodic(every, (_) {
       lock.tick();
@@ -25,6 +27,7 @@ class AwayWatch {
   }
 
   final AppLock lock;
+  final VoidCallback? onBack;
   late final Timer _timer;
   final _why = <String>{};
 
@@ -33,7 +36,10 @@ class AwayWatch {
     final was = _why.isNotEmpty;
     on ? _why.add(why) : _why.remove(why);
     if (!was && _why.isNotEmpty) lock.away();
-    if (was && _why.isEmpty) lock.back();
+    if (was && _why.isEmpty) {
+      lock.back();
+      onBack?.call();
+    }
   }
 
   /// Phones and tablets: hidden or paused is away. Inactive (the app switcher's first touch, a call banner) is not.
