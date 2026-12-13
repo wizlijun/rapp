@@ -1,4 +1,4 @@
-// 今日算力's menu (SF-261213-23): 刷新 on top, then every device of the sum, one row each (name, busy time, tasks,
+// 今日算力's menu (SF-261213-23): 刷新 on top, then every device of the sum, one row each (name, 工时 / 忙碌, tasks,
 // when it was read; greyed when left out). It opens under the block, from its left edge to the right, like a dropdown;
 // from its right edge to the left when the right has no room.
 import 'dart:async';
@@ -157,7 +157,9 @@ class ComputeMenu extends StatelessWidget {
                           style: base.copyWith(color: colour, fontWeight: FontWeight.w600)),
                     ),
                     const SizedBox(width: 8),
-                    Text('忙 ${aiHours(r.busyMin)}', style: base.copyWith(color: colour)),
+                    // 工时 first, as the block (SF-261213-27); both always whole, the name gives way.
+                    Text('工时 ${aiHours(r.workMin)} / 忙碌 ${aiHours(r.busyMin)}',
+                        key: Key('compute-times-${r.id ?? 'local'}'), style: base.copyWith(color: colour)),
                   ]),
                   const SizedBox(height: 2),
                   Text(line, key: Key('compute-line-${r.id ?? 'local'}'), style: small),

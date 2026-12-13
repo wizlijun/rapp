@@ -1,9 +1,11 @@
 // 今日算力 (SF-261213-23): the overview's sum of every device's AI 用量 today, and each device's row of its menu.
 // Pure Dart.
 //
-// The rules (Host 2026-12-13): 「今天」 is the viewer's local day. A device's busy time adds to the others' (it is 算力,
-// not wall time), but a session counted on one device is not counted again on another. A reading older than 30
-// minutes is left out and greyed. An offline device counts with the last numbers it sent, when they are of today.
+// The rules (Host 2026-12-13): 「今天」 is the viewer's local day. Two times, 工时 first (SF-261213-27): 工时 is every
+// task's time added up (tasks side by side count each), 忙碌 the time any task ran (`work_min`, `busy_min`). A
+// device's times add to the others' (it is 算力, not wall time), but a session counted on one device is not counted
+// again on another. A reading older than 30 minutes is left out and greyed. An offline device counts with the last
+// numbers it sent, when they are of today.
 // Costs come from each device's service, which prices them with the same table as `rapp tokens`: always 「≈」.
 import 'dart:math' as math;
 
@@ -20,6 +22,7 @@ class ComputeRow {
     required this.id,
     required this.name,
     required this.at,
+    this.workMin = 0,
     this.busyMin = 0,
     this.tasks = 0,
     this.cost = const AiCost(),
@@ -35,7 +38,7 @@ class ComputeRow {
   final int at;
 
   /// What it adds to the sum (after a session counted elsewhere is taken out); its own today when left out.
-  final int busyMin, tasks;
+  final int workMin, busyMin, tasks;
   final AiCost cost;
 
   /// In the sum; a row left out is greyed.
@@ -50,7 +53,7 @@ class ComputeRow {
 class ComputeToday {
   const ComputeToday({required this.value, required this.sub, this.rows = const [], this.counted = 0, this.at});
 
-  /// The busy time (「6.2h」) and 「7 个任务 · ≈$41.3」; 「—」 with nothing to count.
+  /// 工时 then 忙碌 (「12.4h / 6.2h」, [computeTimes]) and 「7 个任务 · ≈$41.3」; 「—」 with nothing to count.
   final String value, sub;
   final List<ComputeRow> rows;
 
@@ -152,6 +155,9 @@ String? computeCostWord(AiCost c, {String currency = 'USD', double perUsd = 1}) 
   return null;
 }
 
+/// 工时 then 忙碌, as the block says them under its title 「今日算力 工时/忙碌」: 「12.4h / 6.2h」.
+String computeTimes(int workMin, int busyMin) => '${aiHours(workMin)} / ${aiHours(busyMin)}';
+
 /// The 今日算力 block over [all], in their order, at [now] (the viewer's clock and time zone).
 ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
   if (all.isEmpty) return const ComputeToday(value: '—', sub: '');
@@ -159,7 +165,7 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
   final (a, b) = computeDayBounds(now);
   final seen = <String>{};
   final rows = <ComputeRow>[];
-  var busy = 0, tasks = 0, counted = 0, filling = 0;
+  var work = 0, busy = 0, tasks = 0, counted = 0, filling = 0;
   double? real, equiv;
   var unpriced = false;
   int? newest;
@@ -169,7 +175,15 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
     final date = p.date ?? today;
     newest = newest == null ? u.at : math.max(newest, u.at);
     ComputeRow left(String note) => ComputeRow(
-        id: d.id, name: d.name, at: u.at, busyMin: p.busyMin, tasks: p.tasks, cost: p.cost, offline: d.offline, note: note);
+        id: d.id,
+        name: d.name,
+        at: u.at,
+        workMin: p.workMin,
+        busyMin: p.busyMin,
+        tasks: p.tasks,
+        cost: p.cost,
+        offline: d.offline,
+        note: note);
     if (u.backfilling) {
       filling++;
       rows.add(left('还在统计，没算'));
@@ -189,11 +203,12 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
     final inDay = [for (final t in list ?? const <AiTask>[]) if (_workIn(t, a, b) > 0) t];
     final dups = [for (final t in inDay) if (seen.contains(t.id)) t];
     final notes = <String>[if (d.offline) '离线 · ${aiClock(aiTime(u.at))} 的数'];
-    int rowBusy, rowTasks;
+    int rowWork, rowBusy, rowTasks;
     AiCost rowCost;
     if (list != null && (!same || dups.isNotEmpty)) {
       // Counted again from its tasks: the viewer's day, each session once.
       final keep = [for (final t in inDay) if (!seen.contains(t.id)) t];
+      rowWork = keep.fold(0, (n, t) => n + _workIn(t, a, b)) ~/ 60;
       rowBusy = _union([
         for (final t in keep)
           for (final (s, e) in t.segments)
@@ -214,17 +229,20 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
         rows.add(left(m == null ? '它那边不是今天，没算' : '它那边是 ${m[1]}-${m[2]}，没算'));
         continue;
       }
+      rowWork = p.workMin;
       rowBusy = p.busyMin;
       rowTasks = p.tasks;
       rowCost = p.cost;
       notes.add('按它那边的今天算');
     } else {
+      rowWork = p.workMin;
       rowBusy = p.busyMin;
       rowTasks = p.tasks;
       rowCost = p.cost;
     }
     seen.addAll(inDay.map((t) => t.id));
     counted++;
+    work += rowWork;
     busy += rowBusy;
     tasks += rowTasks;
     real = _plus(real, rowCost.real);
@@ -234,6 +252,7 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
         id: d.id,
         name: d.name,
         at: u.at,
+        workMin: rowWork,
         busyMin: rowBusy,
         tasks: rowTasks,
         cost: rowCost,
@@ -248,5 +267,5 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
   final cost = computeCostWord(AiCost(real: real, equiv: equiv, unpriced: unpriced),
       currency: first.currency, perUsd: first.perUsd);
   return ComputeToday(
-      value: aiHours(busy), sub: ['$tasks 个任务', ?cost].join(' · '), rows: rows, counted: counted, at: newest);
+      value: computeTimes(work, busy), sub: ['$tasks 个任务', ?cost].join(' · '), rows: rows, counted: counted, at: newest);
 }

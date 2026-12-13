@@ -512,7 +512,7 @@ void main() {
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', ...aiSnapshot()});
       expect(find.descendant(of: find.byKey(const Key('column-m1')), matching: find.byKey(const Key('ai-card-m1'))), findsOneWidget);
       expect(textOf(tester, 'ai-quota-m1'), '额度 Claude 剩 38% · Codex 剩 82% · agy 未接入额度');
-      expect(textOf(tester, 'ai-today-m1'), r'今天 7 个任务 · 忙碌 6.2h · ≈$41.3');
+      expect(textOf(tester, 'ai-today-m1'), r'今天 7 个任务 · 工时 11.5h · 忙碌 6.2h · ≈$41.3');
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', 'gone': true});
       expect(find.byKey(const Key('ai-quota-m1')), findsNothing);
       expect(textOf(tester, 'ai-today-m1'), endsWith('离线 · 截至 ${aiClock(now)}'));
