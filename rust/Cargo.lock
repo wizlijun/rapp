@@ -2074,6 +2074,7 @@ dependencies = [
  "libc",
  "rapp-applock",
  "rapp-conn",
+ "rapp-gather",
  "rapp-net",
  "rapp-patrol",
  "rapp-svc-macos",
