@@ -1,7 +1,9 @@
 //! The derivation's second half (canvas spec §9, A11): where the lanes and cards of each
-//! container go, and the scene that holds them. A card's place depends only on its own record,
-//! its lane or cell and its container's axis range, never on the other cards; on an order axis it
-//! is its rank, so a late record moves the cards after it down one place each and nothing else.
+//! container go, and the scene that holds them. On a time axis a card's place along the axis
+//! depends only on its own time and the container's axis range; its sub-row across is first-fit
+//! among the cards of its cell in arrival order `(seq, id)`, so a record that arrives later never
+//! moves the ones before it, even when its `at` is earlier. On an order axis a card's place is
+//! its rank, so a late record moves the cards after it down one place each and nothing else.
 //! Containers stay exactly where the source has them.
 
 use std::cmp::Ordering;
@@ -22,12 +24,12 @@ pub struct Input<'a> {
     /// The project's id; empty when the repo is bound to none, and then there are no cards.
     pub scope: &'a str,
     pub now: u64,
-    /// The moment to show the records as of (\`--at\`).
+    /// The moment to show the records as of (`--at`).
     pub at: Option<u64>,
 }
 
 /// Something the derivation could not draw: a container's template or text diagram, or a node
-/// that does not belong in a source. \`node\` is none when the source itself could not be read.
+/// that does not belong in a source. `node` is none when the source itself could not be read.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
     pub node: Option<String>,
@@ -99,7 +101,7 @@ pub fn derive(input: &Input) -> Derived {
     Derived { scene, problems }
 }
 
-/// What one container adds: keys for its \`rapp.data\`, its nodes and edges, or why it has none.
+/// What one container adds: keys for its `rapp.data`, its nodes and edges, or why it has none.
 #[derive(Default)]
 struct Drawn {
     data: Map<String, Value>,
@@ -108,7 +110,7 @@ struct Drawn {
     error: Option<String>,
 }
 
-/// The container as the source has it, its \`rapp.data\` with the derived keys added.
+/// The container as the source has it, its `rapp.data` with the derived keys added.
 fn with_data(node: &Node, data: Map<String, Value>) -> Node {
     let mut node = node.clone();
     if data.is_empty() {
@@ -165,7 +167,7 @@ struct Place {
     h: i64,
 }
 
-/// One stretch of an axis: \`[lo, hi)\`.
+/// One stretch of an axis: `[lo, hi)`.
 #[derive(Clone, Copy)]
 struct Span {
     lo: i64,
@@ -178,7 +180,7 @@ impl Span {
     }
 }
 
-/// A time axis's range: from \`t0\` to \`t1\`, both on the scale's boundaries.
+/// A time axis's range: from `t0` to `t1`, both on the scale's boundaries.
 #[derive(Clone, Copy)]
 struct Range {
     t0: i64,
@@ -206,19 +208,61 @@ impl Range {
 
 /// The axis a card is laid along; the other one only picks its lane or cell.
 enum Main<'t> {
-    Time { across: bool, field: &'t str, until: Option<&'t str>, range: Range },
+    Time(TimeAxis<'t>),
     Rank { across: bool, field: &'t str },
+}
+
+/// A time axis cards are laid along: across (x) or down (y).
+#[derive(Clone, Copy)]
+struct TimeAxis<'t> {
+    across: bool,
+    field: &'t str,
+    until: Option<&'t str>,
+    range: Range,
+}
+
+impl TimeAxis<'_> {
+    /// A card's length along the axis, and its thickness across it.
+    fn sizes(self) -> (i64, i64) {
+        if self.across {
+            (CARD_W, CARD_H)
+        } else {
+            (CARD_H, CARD_W)
+        }
+    }
+
+    /// Where a card starts along the axis and how long it is (A11, as ruled in review): a card's
+    /// time maps onto `[lo, hi - length]`, so the latest time lands flush with the edge and
+    /// recent cards do not all clamp onto one spot. A bar runs from its time to its `until`, at
+    /// least `BAR_MIN` long and never past `hi`.
+    fn stretch(self, rec: &Rec, along: Span) -> (i64, i64) {
+        let t = time_of(rec, self.field);
+        let size = self.sizes().0;
+        match until_of(rec, self.until).filter(|u| *u > t) {
+            Some(u) => {
+                let start = self.range.pos(t, along);
+                let len = BAR_MIN.max(self.range.pos(u, along) - start);
+                let a = start.min(along.hi - len).max(along.lo);
+                (a, len.min(along.hi - a))
+            }
+            None => (self.range.pos(t, Span { lo: along.lo, hi: (along.hi - size).max(along.lo) }), size),
+        }
+    }
 }
 
 fn at(r: &Rec) -> u64 {
     r.get("at").and_then(Value::as_u64).unwrap_or(0)
 }
 
+fn seq(r: &Rec) -> u64 {
+    r.get("seq").and_then(Value::as_u64).unwrap_or(0)
+}
+
 fn id(r: &Rec) -> &str {
     r.get("id").and_then(Value::as_str).unwrap_or_default()
 }
 
-/// The moment a record has on a time axis: its field, else its \`at\`.
+/// The moment a record has on a time axis: its field, else its `at`.
 fn time_of(r: &Rec, field: &str) -> i64 {
     path_value(r, field).and_then(Value::as_u64).unwrap_or_else(|| at(r)) as i64
 }
@@ -233,7 +277,7 @@ fn shown(r: &Rec, path: Option<&str>) -> Option<String> {
     Some(v.as_str().map_or_else(|| canon(v), String::from))
 }
 
-/// A container drawn from records: lanes, cards, \`+N\` and the edges among the cards.
+/// A container drawn from records: lanes, cards, `+N` and the edges among the cards.
 fn cards(f: &Frame, filter: &Filter, input: &Input) -> Drawn {
     let b = input.bundle;
     let t = match resolve(&f.template, &b.templates, &b.unreadable, &f.params) {
@@ -303,24 +347,29 @@ fn cards(f: &Frame, filter: &Filter, input: &Input) -> Drawn {
     let cells: Vec<(usize, usize)> = all.iter().map(|p| (index(&xl, &t.x, p.rec), index(&yl, &t.y, p.rec))).collect();
 
     let main = match (&t.x, &t.y, xr, yr) {
-        (Axis::Time { field, until, .. }, _, Some(range), _) => Main::Time { across: true, field, until: until.as_deref(), range },
-        (_, Axis::Time { field, until, .. }, _, Some(range)) => Main::Time { across: false, field, until: until.as_deref(), range },
+        (Axis::Time { field, until, .. }, _, Some(range), _) => {
+            Main::Time(TimeAxis { across: true, field, until: until.as_deref(), range })
+        }
+        (_, Axis::Time { field, until, .. }, _, Some(range)) => {
+            Main::Time(TimeAxis { across: false, field, until: until.as_deref(), range })
+        }
         (_, Axis::Order { field }, ..) => Main::Rank { across: false, field },
         (Axis::Order { field }, ..) => Main::Rank { across: true, field },
-        // Two categories, or none: down by \`at\`.
+        // Two categories, or none: down by `at`.
         _ => Main::Rank { across: false, field: "at" },
     };
-    let ranks = match &main {
+    // A card's slot: its rank on an order axis, its sub-row across a time axis.
+    let slots = match &main {
         Main::Rank { field, .. } => ranks(all, &cells, field),
-        Main::Time { .. } => vec![0; all.len()],
+        Main::Time(axis) => sub_rows(*axis, all, &cells, &|(i, j)| (col(i), row(j))),
     };
 
-    // The newest \`limits.cards\` are shown; the rest fold into one 「+N」 (A10). Ranks were
+    // The newest `limits.cards` are shown; the rest fold into one 「+N」 (A10). Slots were
     // taken over all of them, so folding moves nothing.
     let hidden = all.len().saturating_sub(t.limits.cards);
     for (k, p) in all.iter().enumerate().skip(hidden) {
         let (i, j) = cells[k];
-        let place = place(&main, p, ranks[k], col(i), row(j));
+        let place = place(&main, p, slots[k], col(i), row(j));
         nodes.push(card_node(f, &t, p, place));
     }
     if hidden > 0 {
@@ -332,7 +381,7 @@ fn cards(f: &Frame, filter: &Filter, input: &Input) -> Drawn {
 
     let edges = match &t.edges {
         Some(rule) => links(f, rule.label.as_deref(), &all[hidden..], &sel.links),
-        // Only a template with \`edges\` draws them (A7).
+        // Only a template with `edges` draws them (A7).
         None => Vec::new(),
     };
     Drawn { data, nodes, edges, error: None }
@@ -360,8 +409,8 @@ fn auto_scale(span: i64) -> Scale {
     }
 }
 
-/// Each card's rank in its cell by \`(field, at, id)\`. Numbers compare as numbers and come
-/// first; any other value by its canonical string (a missing one is \`""\`).
+/// Each card's rank in its cell by `(field, at, id)`. Numbers compare as numbers and come
+/// first; any other value by its canonical string (a missing one is `""`).
 fn ranks(cards: &[Pick], cells: &[(usize, usize)], field: &str) -> Vec<i64> {
     let mut by_cell: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
     for (k, cell) in cells.iter().enumerate() {
@@ -392,23 +441,46 @@ fn order(a: Option<&Value>, b: Option<&Value>) -> Ordering {
     }
 }
 
-/// Where one card goes in its cell (A11).
-fn place(main: &Main, p: &Pick, rank: i64, xs: Span, ys: Span) -> Place {
+/// Each card's sub-row across a time axis (A11, as ruled in review). Within one cell, the cards
+/// are taken in arrival order `(seq, id)`; each takes the lowest of the cell's `k` sub-rows
+/// where no card placed before it overlaps it along the axis, or, when every sub-row does, the
+/// one with the fewest overlapping cards (the lower on a tie). The same records give the same
+/// rows, and a record that arrives later is placed after the others, so it never moves them.
+fn sub_rows(axis: TimeAxis, cards: &[Pick], cells: &[(usize, usize)], spans: &dyn Fn((usize, usize)) -> (Span, Span)) -> Vec<i64> {
+    let mut by_cell: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (k, cell) in cells.iter().enumerate() {
+        by_cell.entry(*cell).or_default().push(k);
+    }
+    let thick = axis.sizes().1;
+    let mut out = vec![0; cards.len()];
+    for (cell, mut ks) in by_cell {
+        let (xs, ys) = spans(cell);
+        let (along, other) = if axis.across { (xs, ys) } else { (ys, xs) };
+        let n = ((other.len() + GAP) / (thick + GAP)).max(1) as usize;
+        ks.sort_by(|&a, &b| (seq(cards[a].rec), id(cards[a].rec)).cmp(&(seq(cards[b].rec), id(cards[b].rec))));
+        let mut rows: Vec<Vec<(i64, i64)>> = vec![Vec::new(); n];
+        for k in ks {
+            let (a, len) = axis.stretch(cards[k].rec, along);
+            let hits = |row: &Vec<(i64, i64)>| row.iter().filter(|(b, l)| a < b + l && *b < a + len).count();
+            let r = rows.iter().position(|row| hits(row) == 0).unwrap_or_else(|| {
+                (0..n).min_by_key(|&r| (hits(&rows[r]), r)).expect("at least one sub-row")
+            });
+            rows[r].push((a, len));
+            out[k] = r as i64;
+        }
+    }
+    out
+}
+
+/// Where one card goes in its cell (A11): `slot` is its sub-row across a time axis, its rank
+/// along an order axis.
+fn place(main: &Main, p: &Pick, slot: i64, xs: Span, ys: Span) -> Place {
     match *main {
-        Main::Time { across, field, until, range } => {
-            let (along, other, size, thick) = if across { (xs, ys, CARD_W, CARD_H) } else { (ys, xs, CARD_H, CARD_W) };
-            let t = time_of(p.rec, field);
-            let start = range.pos(t, along);
-            let bar = until_of(p.rec, until).filter(|u| *u > t);
-            let mut len = bar.map_or(size, |u| BAR_MIN.max(range.pos(u, along) - start));
-            let a = start.min(along.hi - len).max(along.lo);
-            if bar.is_some() {
-                len = len.min(along.hi - a);
-            }
-            // The row on the other axis comes from the card's own id, so no other card moves it.
-            let k = ((other.len() + GAP) / (thick + GAP)).max(1) as u64;
-            let b = other.lo + (fnv1a64(&p.node) % k) as i64 * (thick + GAP);
-            if across {
+        Main::Time(axis) => {
+            let (along, other) = if axis.across { (xs, ys) } else { (ys, xs) };
+            let (a, len) = axis.stretch(p.rec, along);
+            let b = other.lo + slot * (axis.sizes().1 + GAP);
+            if axis.across {
                 Place { x: a, y: b, w: len, h: CARD_H }
             } else {
                 Place { x: b, y: a, w: CARD_W, h: len }
@@ -416,17 +488,13 @@ fn place(main: &Main, p: &Pick, rank: i64, xs: Span, ys: Span) -> Place {
         }
         Main::Rank { across: false, .. } => {
             let w = CARD_W.min(xs.len());
-            Place { x: xs.lo + ((xs.len() - w) / 2).max(0), y: ys.lo + rank * (CARD_H + GAP), w, h: CARD_H }
+            Place { x: xs.lo + ((xs.len() - w) / 2).max(0), y: ys.lo + slot * (CARD_H + GAP), w, h: CARD_H }
         }
         Main::Rank { across: true, .. } => {
             let h = CARD_H.min(ys.len());
-            Place { x: xs.lo + rank * (CARD_W + GAP), y: ys.lo + ((ys.len() - h) / 2).max(0), w: CARD_W, h }
+            Place { x: xs.lo + slot * (CARD_W + GAP), y: ys.lo + ((ys.len() - h) / 2).max(0), w: CARD_W, h }
         }
     }
-}
-
-fn fnv1a64(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
 fn lane_node(f: &Frame, axis: &str, lane: &Lane, limit: Option<u64>, place: Place) -> Node {
@@ -492,7 +560,7 @@ fn card_node(f: &Frame, t: &Template, p: &Pick, place: Place) -> Node {
     }
     data.insert("at".into(), json!(at(r)));
     let until = [&t.x, &t.y].into_iter().find_map(|a| match a {
-        Axis::Time { until: Some(u), .. } => until_of(r, Some(u)),
+        Axis::Time { field, until: Some(u), .. } => until_of(r, Some(u)).filter(|u| *u > time_of(r, field)),
         _ => None,
     });
     if let Some(u) = until {
@@ -584,7 +652,7 @@ fn ceil_to(t: i64, scale: Scale) -> i64 {
     }
 }
 
-/// The date of a day number (days since 1970-01-01): Howard Hinnant's \`civil_from_days\`.
+/// The date of a day number (days since 1970-01-01): Howard Hinnant's `civil_from_days`.
 fn civil(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -598,7 +666,7 @@ fn civil(z: i64) -> (i64, i64, i64) {
     (y, m, d)
 }
 
-/// The day number of a date: Howard Hinnant's \`days_from_civil\`.
+/// The day number of a date: Howard Hinnant's `days_from_civil`.
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -948,6 +1016,83 @@ mod tests {
         assert_eq!(d.scene.edges[0].rest["label"], "先有服务");
         let rs: Vec<Rec> = records().into_iter().filter(|r| r["id"] != "250068177-1797160100-01").collect();
         assert!(run(&bundle(SOURCE), &rs).scene.edges.is_empty());
+    }
+
+    #[test]
+    fn cards_do_not_pile() {
+        // Five deliveries in one lane, all within the last 2 days of c1's 30-day window; the lane
+        // is 240 high, so it has 3 sub-rows.
+        let rs: Vec<Rec> = (0..5u64)
+            .map(|i| {
+                let mut r = delivery(&format!("p-{i}"), NOW - 2 * 86_400 + i * 36_000, "你");
+                r.insert("seq".into(), json!(i + 1));
+                r
+            })
+            .collect();
+        let d = run(&bundle(SOURCE), &rs);
+        let cards = cards_of(&d, "c1");
+        assert_eq!(cards.len(), 5);
+        let c1 = node(&d, "c1");
+        let edge = c1.x + c1.width - PAD - CARD_W;
+        for (i, a) in cards.iter().enumerate() {
+            assert!(a.x <= edge, "{} at {} is past {edge}", a.id, a.x);
+            for b in &cards[i + 1..] {
+                assert_ne!((a.x, a.y), (b.x, b.y), "{} and {} share a spot", a.id, b.id);
+            }
+        }
+        let rows: std::collections::BTreeSet<i64> = cards.iter().map(|n| n.y).collect();
+        assert_eq!(rows.len(), 3, "all three sub-rows are used");
+        // The end of the axis lands flush with the edge, not past it.
+        let to = ext(c1)["data"]["x"]["to"].as_u64().unwrap();
+        let mut last = delivery("p-end", to, "你");
+        last.insert("seq".into(), json!(9));
+        let d = run(&bundle(SOURCE), &[last]);
+        assert_eq!(node(&d, "c1/r/p-end").x, edge);
+    }
+
+    #[test]
+    fn first_fit_keeps_old_cards() {
+        let mk = |i: u64, at: u64| {
+            let mut r = delivery(&format!("f-{i}"), at, "你");
+            r.insert("seq".into(), json!(i));
+            r
+        };
+        let three = vec![mk(1, NOW - 50_000), mk(2, NOW - 40_000), mk(3, NOW - 30_000)];
+        let before = run(&bundle(SOURCE), &three);
+        let mut four = three.clone();
+        four.push(mk(4, NOW - 60_000));
+        let after = run(&bundle(SOURCE), &four);
+        for n in cards_of(&before, "c1") {
+            assert_eq!(xywh(n), xywh(node(&after, &n.id)), "{}", n.id);
+        }
+        // The late one still sits at its own time: left of the others.
+        let late = node(&after, "c1/r/f-4");
+        assert!(cards_of(&before, "c1").iter().all(|n| late.x <= n.x));
+        // Given in another order, the same records land in the same places.
+        let mut back = four.clone();
+        back.reverse();
+        assert_eq!(run(&bundle(SOURCE), &back).scene.to_value(), after.scene.to_value());
+    }
+
+    #[test]
+    fn until_only_after_at() {
+        let src = source_with(vec![frame("s1", "spans", json!({"gather": {}}))]);
+        let mut b = bundle(&src);
+        b.templates.insert(
+            "templates/spans.yaml".into(),
+            "id: spans\nv: 1\nneeds: { kind: [task] }\nlayout: { x: { time: at, until: fields.due, scale: day }, structure: none }\n".into(),
+        );
+        let task = |id: &str, due: u64| {
+            rec(json!({"v": 1, "id": id, "at": NOW - 86_400, "scope": "rapp", "layer": "project", "kind": "task",
+                       "title": id, "fields": {"due": due}}))
+        };
+        let d = run(&b, &[task("bar", NOW), task("back", NOW - 2 * 86_400)]);
+        let bar = node(&d, "s1/r/bar");
+        assert_eq!(ext(bar)["data"]["until"], NOW);
+        assert!(bar.width >= BAR_MIN && bar.x + bar.width <= 960 - PAD, "{:?}", xywh(bar));
+        let back = node(&d, "s1/r/back");
+        assert!(!ext(back)["data"].as_object().unwrap().contains_key("until"));
+        assert_eq!(back.width, CARD_W);
     }
 
     #[test]

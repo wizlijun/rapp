@@ -114,7 +114,9 @@ fn progress_example_matches_in_shape() {
     // c1: cards left to right by at; lanes top to bottom in the order they first came.
     let c1 = ["c1/r/250068177-1797150000-01", "c1/r/462920235-1797153600-01", "c1/r/250068177-1797157200-01"];
     let xs: Vec<i64> = c1.iter().map(|id| scene.node(id).unwrap().x).collect();
-    assert!(xs.windows(2).all(|p| p[0] <= p[1]), "{xs:?}");
+    // Not one spot any more (review fix): in time order, the first left of the last. Cards 1 h
+    // apart on a 5-week axis are under a pixel apart, so neighbours may still share an x.
+    assert!(xs.windows(2).all(|p| p[0] <= p[1]) && xs[0] < xs[2], "{xs:?}");
     let ys: Vec<i64> = ["c1/y/Mac 上的 Host", "c1/y/Windows 上的 Host", "c1/y/你"].iter().map(|id| scene.node(id).unwrap().y).collect();
     assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
     // c2: lanes left to right as the template lists them; each card in its lane.
