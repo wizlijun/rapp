@@ -28,9 +28,9 @@ Widget app(RappTheme th, Widget child) =>
     MaterialApp(theme: themeDataFor(th), home: Scaffold(body: Center(child: child)));
 
 void main() {
-  test('Bull is offered next to Terminal, Hologram and Ink, as "bull" in the prefs', () {
+  test('Bull is offered next to Hologram, Terminal, Carbon and Paper, as "bull" in the prefs', () {
     final labels = [for (final t in themeOrder) themeLabel(t)];
-    expect(labels, containsAll(['Hologram', 'Terminal', 'Bull']));
+    expect(labels, ['Hologram', 'Terminal', 'Carbon', 'Paper', 'Bull']);
     expect(RappTheme.bull.name, 'bull');
     expect(RappTheme.values.where((t) => t.name == 'bull'), hasLength(1));
   });
