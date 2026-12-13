@@ -1,0 +1,13 @@
+id: incident
+v: 1
+title: 事故时间线
+unit: record
+needs: { kind: [alert, deploy, action, message, recovery] }
+layout:
+  x: { time: at, scale: auto }
+  y: { category: kind, values: [alert, deploy, action, message, recovery], labels: { alert: 告警, deploy: 部署, action: 操作, message: 沟通, recovery: 恢复 } }
+  structure: none
+card: { title: title, sub: by.name }
+tone: { field: kind, map: { alert: bad, recovery: ok } }
+limits: { cards: 200 }
+export: [mermaid-timeline, markdown]

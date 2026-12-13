@@ -1,0 +1,64 @@
+openapi: 3.0.3
+info:
+  title: rapp project data service (gather)
+  version: "1"
+  description: >
+    Takes records, keeps them for good, gives them back by sequence number, and says when new ones arrived.
+    It pulls from no outside system and does not read what a record means.
+    Served by rapp-center under the /gather prefix. Errors are {"error": "..."} like the other parts of rapp-center.
+paths:
+  /gather/v1/add:
+    post:
+      summary: Add records. The same id again replaces the record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [records]
+              properties:
+                records:
+                  type: array
+                  maxItems: 2000
+                  items: { $ref: "record.schema.json" }
+      responses:
+        "200": { description: Taken, content: { application/json: { schema: { type: object, properties: { seq: { type: integer } } } } } }
+        "400": { description: "Not an object, no records array, or a record that does not fit record-1. Nothing of the batch is taken." }
+        "413": { description: More than 2000 records, or a body over 4 MiB. }
+  /gather/v1/since:
+    get:
+      summary: Records after a sequence number, oldest first.
+      parameters:
+        - { name: seq, in: query, schema: { type: integer, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, default: 1000, maximum: 5000 } }
+        - { name: scope, in: query, schema: { type: string }, description: A project id or free. Without it, every scope. }
+      responses:
+        "200":
+          description: A page.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  records: { type: array, items: { $ref: "record.schema.json" } }
+                  seq: { type: integer }
+                  more: { type: boolean }
+  /gather/v1/months:
+    get:
+      summary: How many bytes each month holds.
+      responses:
+        "200": { description: A list of months with sizes. }
+  /gather/v1/drop:
+    post:
+      summary: Delete whole months before one month. Only when the person asked and confirmed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [before], properties: { before: { type: string, pattern: "^[0-9]{4}-[0-9]{2}$" } } }
+      responses:
+        "200": { description: Dropped. }
+x-watch:
+  description: The existing GET /v1/watch of rapp-center pushes this when records were taken. It carries no content; read with since.
+  message: { what: gather.added, seq: 10 }

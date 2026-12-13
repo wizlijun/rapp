@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://rapphub.com/schema/canvas/patch-1.json",
+  "title": "rapp scene patch, v1",
+  "description": "What the app sends into the canvas page when records arrive. Nodes and edges have the shape of canvas-1.json. A node not named here does not move.",
+  "type": "object",
+  "required": ["v", "seq"],
+  "properties": {
+    "v": { "const": 1 },
+    "seq": { "type": "integer" },
+    "upsert": {
+      "type": "object",
+      "properties": {
+        "nodes": { "type": "array", "items": { "type": "object", "required": ["id"] } },
+        "edges": { "type": "array", "items": { "type": "object", "required": ["id"] } }
+      },
+      "additionalProperties": false
+    },
+    "remove": {
+      "type": "object",
+      "properties": {
+        "nodes": { "type": "array", "items": { "type": "string" } },
+        "edges": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

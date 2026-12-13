@@ -1,0 +1,13 @@
+id: risk
+v: 1
+title: 风险矩阵
+unit: key
+needs: { kind: [risk] }
+layout:
+  x: { category: fields.prob, values: [1, 2, 3, 4, 5] }
+  y: { category: fields.impact, values: [5, 4, 3, 2, 1] }
+  structure: none
+card: { title: title, badge: fields.type, sub: fields.owner }
+tone: { field: state, map: { open: warn, mitigating: idle, closed: ok } }
+limits: { cards: 200 }
+export: [mermaid-quadrant, csv]

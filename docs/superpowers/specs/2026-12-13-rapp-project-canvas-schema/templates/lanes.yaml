@@ -1,0 +1,10 @@
+id: lanes
+v: 1
+title: 交付时间线
+unit: record
+needs: { kind: [delivery, milestone] }
+layout: { x: { time: at, scale: auto }, y: { category: by.name }, structure: none }
+card: { title: title, badge: kind }
+tone: { field: state, map: { done: ok, hit: ok, blocked: warn, missed: bad } }
+limits: { cards: 200 }
+export: [mermaid-timeline, csv]
