@@ -36,11 +36,11 @@ void main() {
     expect(w.accent, const Color(0xFFFF3B30));
     expect(w.r, 2);
   });
-  test('every theme has an opaque bg, a lamp glow, and sane flags', () {
+  test('every theme has an opaque bg, a lamp glow (none in Bull), and sane flags', () {
     for (final th in RappTheme.values) {
       final t = tokensFor(th);
       expect(t.bg.a, 1.0, reason: '$th');
-      expect(t.glow, isNotEmpty, reason: '$th');
+      expect(t.glow.isNotEmpty, th != RappTheme.bull, reason: '$th');
       expect(t.monoBody, th == RappTheme.matrix, reason: '$th');
       expect(
         t.textGlow.isNotEmpty,
@@ -92,6 +92,7 @@ void main() {
       'Hologram',
       'Terminal',
       'Ink',
+      'Bull',
     ]);
   });
   test('themeDataFor carries the tokens and 48px buttons', () {

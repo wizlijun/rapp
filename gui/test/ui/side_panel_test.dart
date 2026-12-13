@@ -163,20 +163,20 @@ void main() {
     expect(find.text('devices-body'), findsOneWidget);
   });
 
-  testWidgets('theme dropdown lists the three films in order', (tester) async {
+  testWidgets('theme dropdown lists the themes in order', (tester) async {
     await onPlatform(TargetPlatform.macOS, () async {
       await tester.pumpWidget(wrap(panel(), disableAnimations: true));
       expect(tester.getSize(find.byKey(const Key('theme-dropdown'))).height, 40);
       await tester.tap(find.byKey(const Key('theme-dropdown')));
       await tester.pumpAndSettle();
       final labels = [for (final th in themeOrder) themeLabel(th)];
-      expect(labels, ['Hologram', 'Terminal', 'Ink']);
+      expect(labels, ['Hologram', 'Terminal', 'Ink', 'Bull']);
       final ys = [
         for (final l in labels)
           tester.getTopLeft(find.text(l).last).dy,
       ];
       expect(ys, orderedEquals([...ys]..sort()));
-      expect(ys.toSet().length, 3);
+      expect(ys.toSet().length, labels.length);
     });
   });
 

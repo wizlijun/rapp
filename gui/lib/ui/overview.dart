@@ -655,7 +655,7 @@ class _MetricCell extends StatelessWidget {
     );
     final frame = Container(
       key: Key('frame-$cellKey'),
-      decoration: selected ? t.raiseBox(border: t.text) : t.panelBox(border: alert != null ? t.accent : t.line),
+      decoration: selected ? t.raiseBox(border: t.select) : t.panelBox(border: alert != null ? t.attention : t.line),
       child: Stack(children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop)),
         body,

@@ -262,7 +262,7 @@ class MenuCornerButton extends StatelessWidget {
               width: 48,
               constraints: const BoxConstraints(minHeight: 48),
               decoration: open
-                  ? t.raiseBox(border: t.text)
+                  ? t.raiseBox(border: t.select)
                   : BoxDecoration(borderRadius: radius, border: Border.all(color: Colors.transparent)),
               child: Center(
                 heightFactor: 1, // as tall as the row (48 at least), never the whole parent

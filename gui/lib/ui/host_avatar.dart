@@ -127,8 +127,8 @@ class MazePainter extends CustomPainter {
   /// What the maze is drawn from.
   String get seed => id;
 
-  /// Ink is for e-ink screens: crisp, no halo.
-  bool get glows => t.on != const Color(0xFFFFFFFF);
+  /// Ink is for e-ink screens: crisp, no halo; nor in a theme without glow (Bull).
+  bool get glows => t.on != const Color(0xFFFFFFFF) && t.glow.isNotEmpty;
   Color a(double alpha) => t.on.withValues(alpha: alpha);
 
   Paint line(double w, Color c) => Paint()

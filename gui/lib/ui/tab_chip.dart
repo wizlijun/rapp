@@ -51,7 +51,7 @@ class TabChip extends StatelessWidget {
             alignment: Alignment.center,
             padding: EdgeInsets.only(left: 12, right: onClose == null ? 12 : 2),
             decoration: selected
-                ? t.raiseBox(border: t.text)
+                ? t.raiseBox(border: t.select)
                 : BoxDecoration(
                     borderRadius: radius,
                     border: Border.all(color: t.line),

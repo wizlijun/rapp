@@ -777,7 +777,7 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
             child: Container(
               constraints: BoxConstraints(minHeight: controlHeightOf(context), minWidth: widget.minWidth ?? 0),
               padding: widget.padding ?? const EdgeInsets.only(left: 12, right: 6),
-              decoration: strong ? t.raiseBox(border: t.text) : BoxDecoration(borderRadius: radius, border: Border.all(color: t.line)),
+              decoration: strong ? t.raiseBox(border: t.select) : BoxDecoration(borderRadius: radius, border: Border.all(color: t.line)),
               child: Row(
                   mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
                   mainAxisAlignment: widget.center ? MainAxisAlignment.center : MainAxisAlignment.start,
@@ -829,7 +829,7 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
         // DecoratedBox, not Container: the border takes no room, so the halves reach the edges.
         builder: (box) => DecoratedBox(
           key: widget._boxKey,
-          decoration: strong ? t.raiseBox(border: t.text) : BoxDecoration(borderRadius: BorderRadius.all(radius), border: Border.all(color: t.line)),
+          decoration: strong ? t.raiseBox(border: t.select) : BoxDecoration(borderRadius: BorderRadius.all(radius), border: Border.all(color: t.line)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Flexible(
               child: half(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../state/share_link_doc.dart';
 import '../ui/controls.dart' show RappButton;
 import '../ui/tokens.dart';
+import '../ui/alert_marks.dart';
 
 /// Asks for the settings, starting from what [doc] has. True when they were saved.
 Future<bool> showShareLinkDialog(BuildContext context, ShareLinkDoc doc) async =>
@@ -95,7 +96,7 @@ class _ShareLinkDialogState extends State<_ShareLinkDialog> {
           if (_saveError case final e?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text(e, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              child: alertText(context, e, kind: AlertKind.fault),
             ),
         ]),
       ),

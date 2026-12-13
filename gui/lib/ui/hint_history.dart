@@ -57,7 +57,7 @@ class HintAnchor extends StatelessWidget {
                 onTap: () => state.toggleCorner(Corner.hints),
                 borderRadius: radius,
                 child: DecoratedBox(
-                  decoration: open ? t.raiseBox(border: t.text) : BoxDecoration(borderRadius: radius),
+                  decoration: open ? t.raiseBox(border: t.select) : BoxDecoration(borderRadius: radius),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minWidth: buttonWidth, minHeight: 48),
                     child: Padding(

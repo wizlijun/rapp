@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../hub_client.dart' show TermPs;
 import 'lamp.dart';
 import 'tokens.dart';
+import 'alert_marks.dart';
 
 /// A text terminal ([cli]) or a picture of windows ([gui]: an app, a desktop, a GUI terminal app).
 enum CardKind { cli, gui }
@@ -166,14 +167,18 @@ class CardSecondLine extends StatelessWidget {
     final kind = lines.kind;
     Color? toneColor(CardTone tone) => switch (tone) {
           CardTone.plain => null,
-          CardTone.attention => t.accent,
+          CardTone.attention => t.attention,
           CardTone.fault => Theme.of(context).colorScheme.error,
         };
     final spans = <InlineSpan>[];
     for (final (i, p) in lines.parts.indexed) {
       if (i > 0) spans.add(const TextSpan(text: ' · '));
       final c = toneColor(p.tone);
-      spans.add(TextSpan(text: p.text, style: c == null ? null : TextStyle(color: c)));
+      spans.add(c == null
+          ? TextSpan(text: p.text)
+          // Bull: 需要你 on a yellow block with a bell, an error framed with ✕; elsewhere only the colour.
+          : alertSpan(context, p.text,
+              kind: p.tone == CardTone.fault ? AlertKind.fault : null, colour: c, style: base?.copyWith(fontSize: size)));
     }
     if (tail.isNotEmpty) {
       if (lines.parts.isNotEmpty) spans.add(const TextSpan(text: ' · '));

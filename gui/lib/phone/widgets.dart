@@ -11,6 +11,7 @@ import '../ui/main_state.dart' show NeedKind;
 import '../ui/model_mark.dart' show ModelMark, modelMarkOnLine, modelMarkTitleGap;
 import '../ui/tokens.dart';
 import 'home_model.dart';
+import '../ui/alert_marks.dart';
 
 /// The reply stack of a session (pinned card, outcome line, 按住说话) stays this wide at most, centred: a hold
 /// button across a landscape phone reads as a banner, not a button. The pages and the picture use the whole width
@@ -295,7 +296,7 @@ class PhoneCard extends StatelessWidget {
     final deco = BoxDecoration(
       color: waiting ? t.tint : t.panel.first,
       borderRadius: BorderRadius.circular(t.r),
-      border: Border.all(color: waiting ? t.accent : t.line),
+      border: Border.all(color: waiting ? t.attention : t.line, width: waiting && t.alertShapes ? 2 : 1),
     );
     final open = item.sessionKey == null && item.need?.kind != NeedKind.hostSuggest && item.need?.kind != NeedKind.hostCron ? null : onOpen;
     return Semantics(
@@ -325,10 +326,13 @@ class PhoneCard extends StatelessWidget {
                             const SizedBox(width: 12),
                             if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                             Expanded(
-                              child: Text(
-                                _source(item),
-                                style: style?.copyWith(color: waiting ? t.accent : t.text, fontWeight: FontWeight.w600),
-                              ),
+                              // Bull: what waits for you is a solid yellow block with a bell, not the theme's red.
+                              child: waiting && t.alertShapes
+                                  ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item), style: style, maxLines: null))
+                                  : Text(
+                                      _source(item),
+                                      style: style?.copyWith(color: waiting ? t.attention : t.text, fontWeight: FontWeight.w600),
+                                    ),
                             ),
                             if (model case final m?) ...[const SizedBox(width: modelMarkTitleGap), ModelMark(m)],
                           ],

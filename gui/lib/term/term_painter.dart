@@ -316,7 +316,7 @@ class TermPainter extends CustomPainter {
     final under = _underCursor();
     final top = snap(_top(m.cy));
     final r = Rect.fromLTRB(snap(m.cx * cw), top, snap((m.cx + (under?.width ?? 1)) * cw), top + ch);
-    final paint = Paint()..color = palette.fg;
+    final paint = Paint()..color = palette.cursor;
     final line = math.max(1.0, snap(2));
     if (!focused) {
       canvas.drawRect(r.deflate(0.5), paint

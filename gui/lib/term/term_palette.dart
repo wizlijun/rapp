@@ -49,9 +49,14 @@ const _bright = [
 /// Resolves the colour codes of the cell parser (`sgr.dart`): -1 default, 0–255 palette,
 /// `0x1000000 | rgb` truecolor.
 class TermPalette {
-  TermPalette({required this.fg, required this.bg, required this.base16}) : _table = _build(base16);
+  TermPalette({required this.fg, required this.bg, required this.base16, Color? cursor})
+      : cursor = cursor ?? fg,
+        _table = _build(base16);
 
   final Color fg, bg;
+
+  /// The cursor's colour: [fg], or the theme's own (Bull's red).
+  final Color cursor;
   final List<Color> base16;
   final List<Color> _table;
 
@@ -75,7 +80,39 @@ class TermPalette {
   }
 }
 
+/// Bull's 16 colours (SF-261213-11): every hue still there, so a program's colours still tell things apart (git diff's
+/// green and red), but softer and warmer than the others', for a long day on the red screen. Red is Bull's red, yellow
+/// its warning yellow. [termPaletteFor] still lifts 1–14 to 4.5:1 on the background.
+const bullBase16 = [
+  Color(0xFF4A3330), // 0 black-ish
+  Color(0xFFFF5A4E), // 1 red
+  Color(0xFF9CC48A), // 2 green
+  Color(0xFFFFD54A), // 3 yellow
+  Color(0xFF86A8D8), // 4 blue
+  Color(0xFFD891BC), // 5 magenta
+  Color(0xFF82C4B8), // 6 cyan
+  Color(0xFFE6D0CA), // 7 light grey
+  Color(0xFF8E6E68), // 8 dark grey
+  Color(0xFFFF8A7E), // 9
+  Color(0xFFB9D9A8), // 10
+  Color(0xFFFFE38A), // 11
+  Color(0xFFA9C2E8), // 12
+  Color(0xFFE8B2D2), // 13
+  Color(0xFFA8DCD2), // 14
+  Color(0xFFFFF1EC), // 15 white-ish
+];
+
 TermPalette termPaletteFor(RappTheme theme, RappTokens t) {
+  if (theme == RappTheme.bull) {
+    return TermPalette(
+      fg: t.text,
+      bg: t.bg,
+      cursor: t.accent,
+      base16: [
+        for (var i = 0; i < 16; i++) i == 0 || i == 15 ? bullBase16[i] : _readable(bullBase16[i], t.bg),
+      ],
+    );
+  }
   // Every theme is dark today; _readable also handles a light background (darkens).
   final base = [..._normal, ..._bright];
   return TermPalette(

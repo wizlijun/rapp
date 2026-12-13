@@ -5,6 +5,7 @@ import 'controls.dart';
 import 'lifecycle.dart' show SessionRecord, disconnectWord, needsPassword;
 import 'main_state.dart';
 import 'secure_text_field.dart';
+import 'alert_marks.dart';
 
 /// 「输入密码」 for device [id] while its last refusal was about the password; null otherwise (or without the hub).
 /// Logging in reads the device again.
@@ -88,7 +89,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
         if (_error != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            child: alertText(context, _error!, kind: AlertKind.fault),
           ),
       ]),
       actions: [

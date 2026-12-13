@@ -323,7 +323,7 @@ class TopBar extends StatelessWidget {
           excludeFromSemantics: true,
           borderRadius: radius,
           child: DecoratedBox(
-            decoration: open ? t.raiseBox(border: t.text) : BoxDecoration(borderRadius: radius),
+            decoration: open ? t.raiseBox(border: t.select) : BoxDecoration(borderRadius: radius),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
               child: Padding(
@@ -398,7 +398,7 @@ class TopBar extends StatelessWidget {
       // DecoratedBox, not Container: the border adds no padding (the row reserves exactly 48)
       // and the subtree stays the same when toggled, so keyboard focus survives.
       child: DecoratedBox(
-        decoration: on ? t.raiseBox(border: t.text) : const BoxDecoration(),
+        decoration: on ? t.raiseBox(border: t.select) : const BoxDecoration(),
         child: _icon('overview-button', Icons.grid_view, '全景', state.toggleOverview),
       ),
     );

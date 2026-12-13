@@ -228,7 +228,7 @@ class _TermAppsState extends State<TermApps> {
         child: Container(
           height: 48,
           padding: EdgeInsets.only(left: 12, right: handle == null ? 12 : 2),
-          decoration: held ? t.floatBox(border: t.accent) : first ? t.raiseBox(border: t.text) : t.panelBox(),
+          decoration: held ? t.floatBox(border: t.accent) : first ? t.raiseBox(border: t.select) : t.panelBox(),
           child: Row(children: [
             Expanded(
               child: Text(app,

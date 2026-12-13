@@ -12,6 +12,12 @@ void main() {
     expect(File('pubspec.yaml').readAsStringSync(), contains('- $themeAssetDir/'));
     for (final th in RappTheme.values) {
       final t = tokensFor(th);
+      // Bull has no picture (SF-261213-12: no new pictures are added).
+      if (th == RappTheme.bull) {
+        expect(t.overviewArtAsset, isNull);
+        expect(File('$themeAssetDir/overview_bull.png').existsSync(), isFalse);
+        continue;
+      }
       expect(t.overviewArt, 'overview_${th.name}.png', reason: '$th');
       expect(t.overviewArtAsset, '$themeAssetDir/overview_${th.name}.png', reason: '$th');
       expect(File(t.overviewArtAsset!).existsSync(), isTrue, reason: '$th');
@@ -38,6 +44,10 @@ void main() {
   testWidgets('each theme shows its own image', (tester) async {
     for (final th in RappTheme.values) {
       await show(tester, const Size(1194, 700), theme: th);
+      if (th == RappTheme.bull) {
+        expect(art, findsNothing, reason: 'Bull has no picture');
+        continue;
+      }
       final img = tester.widget<Image>(art);
       final provider = (img.image as ResizeImage).imageProvider as AssetImage;
       expect(provider.assetName, '$themeAssetDir/overview_${th.name}.png', reason: '$th');

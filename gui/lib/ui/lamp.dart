@@ -59,7 +59,7 @@ LampSpec lampSpec(Lamp l) {
 Color _lampColor(Lamp l, RappTokens t) => switch (l) {
   Lamp.active || Lamp.connecting => t.on,
   Lamp.idle || Lamp.offline => t.muted,
-  Lamp.disconnected || Lamp.waiting => t.accent,
+  Lamp.disconnected || Lamp.waiting => t.attention,
   Lamp.notOpened => t.line,
 };
 
@@ -72,8 +72,8 @@ Decoration? rowBackdrop(Lamp l, RappTokens t) => switch (l) {
 };
 
 Color rowBorder(Lamp l, RappTokens t, {bool selected = false}) {
-  if (l == Lamp.disconnected || l == Lamp.waiting) return t.accent;
-  return selected ? t.text : t.line;
+  if (l == Lamp.disconnected || l == Lamp.waiting) return t.attention;
+  return selected ? t.select : t.line;
 }
 
 class _PatternDecoration extends Decoration {
