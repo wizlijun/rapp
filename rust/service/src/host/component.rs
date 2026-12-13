@@ -42,6 +42,10 @@ pub(crate) const BAD_CONFIG: &str = "设置有错，Host 先不动";
 const KEY: &str = "host-say-stuck";
 /// The key of the notice that the Host is not started for a harness set to ask for nothing.
 const ALLOW_ALL_KEY: &str = "host-allow-all";
+/// The key of the notice that the rules asking before `notemd share` were put back (notemd-share spec §3).
+const SHARE_ASK_KEY: &str = "host-share-ask";
+/// The Host's Claude Code settings, from its directory.
+const CLAUDE_SETTINGS: &str = ".claude/settings.json";
 /// The key of the notice that the Host's AI tool wants a sign-in.
 const RELOGIN_KEY: &str = "host-relogin";
 /// While the Host waits for a sign-in, nothing is typed into it; its tool's own status command is asked this many
@@ -233,6 +237,8 @@ impl Component<State> for HostComponent {
                 cron_ok: true,
                 cron_problem: None,
                 osascript_tried: false,
+                share_ask_looked: false,
+                share_ask_failed: false,
                 waiting: Vec::new(),
                 resume: None,
                 resume_typed: None,
@@ -337,6 +343,10 @@ struct Host {
     /// `Bash(osascript *)` was put in the Host's deny list in this run, or tried: once a run, so that one the owner took
     /// out is left out until the settings change.
     osascript_tried: bool,
+    /// The rules asking before `notemd share` were looked at in this run (at its first look).
+    share_ask_looked: bool,
+    /// Putting them back failed, and that was logged: once until it works.
+    share_ask_failed: bool,
     /// What the app asked for and waits on (`host_act`), settled after each look.
     waiting: Vec<Waiting>,
     /// 重新上岗: the conversation the next start takes up.
@@ -767,6 +777,11 @@ impl Host {
             c => c,
         };
         self.told_allow_all(&checked);
+        // Before the Host is let go at all in this run: its Claude Code asks before every notemd share.
+        if dir_ok && !self.share_ask_looked {
+            self.share_ask_looked = true;
+            self.share_ask(ctx).await?;
+        }
         let blocked = matches!(checked, Check::AllowAll(_));
         self.blocked = blocked;
         // Not while its directory is not there: its disk may not be mounted.
@@ -786,6 +801,9 @@ impl Host {
             if self.no_open && matches!(action, Action::Open) {
                 self.open_put_off = true;
                 continue;
+            }
+            if dir_ok && matches!(action, Action::Open) {
+                self.share_ask(ctx).await?;
             }
             self.act(ctx, action).await?;
         }
@@ -1103,6 +1121,46 @@ impl Host {
         Some(())
     }
 
+    /// Whether the Host runs Claude Code, and the start checks are on: its settings get the rules that ask before every
+    /// `notemd share` (notemd-share spec §2).
+    fn claude_host(&self) -> bool {
+        let prog = self.cfg.start.first().map(|p| rapp_term::gate::split::prog_name(p).to_ascii_lowercase());
+        self.opts.checks && prog.and_then(|p| rapp_patrol::tools::find(&p)).is_some_and(|t| t.program == "claude")
+    }
+
+    /// Puts back the rules that ask before every `notemd share` in a Claude Code Host's settings, before the Host
+    /// Agent terminal is opened (notemd-share spec §3). Never holds the Host up.
+    async fn share_ask(&mut self, ctx: &Ctx) -> Option<()> {
+        if !self.claude_host() {
+            return Some(());
+        }
+        let dir = self.cfg.dir.clone();
+        if let Some(r) = unless_stopped(ctx, off_thread(move || rapp_patrol::install::ask_share(&dir))).await? {
+            self.told_share_ask(r, "start");
+        }
+        Some(())
+    }
+
+    /// What came of putting those rules back: the owner hears only of what was written, in one notice, and the log has
+    /// one line; nothing missing, nothing said. A failure is logged once, without the path (it names the Host's
+    /// directory).
+    fn told_share_ask(&mut self, r: Result<Vec<&'static str>, String>, via: &str) {
+        match r {
+            Ok(added) if added.is_empty() => {}
+            Ok(added) => {
+                self.share_ask_failed = false;
+                let text = share_ask_text(&self.cfg.name, &added);
+                let sent = self.state.outbox.emit(json!({"t": "emit", "src": "emit", "key": SHARE_ASK_KEY, "level": "info", "text": text}));
+                self.state.log.event(Lvl::Info, "host_share_ask", json!({"added": added, "via": via, "sent": sent}));
+            }
+            Err(_) if self.share_ask_failed => {}
+            Err(_) => {
+                self.share_ask_failed = true;
+                self.state.log.event(Lvl::Warn, "host_share_ask", json!({"ok": false, "via": via}));
+            }
+        }
+    }
+
     /// Tells the user once that the Host is not started for a harness set to ask for nothing, and audits it; takes it back
     /// once that is put right.
     fn told_allow_all(&mut self, checked: &Check) {
@@ -1235,18 +1293,25 @@ impl Host {
         }
         let (dir, minute) = (self.cfg.dir.clone(), self.opts.minute);
         let at = now.clone();
+        let share = self.claude_host();
         let begun = off_thread(move || {
+            // The round that finds the Host's Claude Code settings changed puts back what asks before notemd share
+            // (notemd-share spec §3); before the round takes its lock, which `refresh_rules` takes too.
+            let fixed = (share && round::rule_changed(&dir, CLAUDE_SETTINGS)).then(|| rapp_patrol::install::ask_share(&dir));
             let b = begin(&dir, at, minute, forced);
-            (b, round::wakes(&dir))
+            (b, round::wakes(&dir), fixed)
         })
         .await;
         let ended = |r: Result<Value, String>| forced.then_some(r);
-        let Some((begun, queued)) = begun else {
+        let Some((begun, queued, fixed)) = begun else {
             self.patrol_why = Some(PATROL_SLOW.into());
             self.next_round = Some(now.epoch + 15 * minute);
             self.round_end = ended(Err(PATROL_SLOW.into()));
             return;
         };
+        if let Some(r) = fixed {
+            self.told_share_ask(r, "patrol");
+        }
         self.set_wake(queued);
         let (p, every) = match begun {
             Begun::Later(t) => {
@@ -1521,6 +1586,11 @@ pub(crate) fn reason(checked: Check, why: Option<Why>) -> Option<Why> {
         }),
         Check::Fine => why,
     }
+}
+
+/// What the owner is told of the rules put back: what, and which.
+fn share_ask_text(name: &str, added: &[&str]) -> String {
+    format!("{name} 分享笔记前要先问你，这条设置刚才缺了，已经补上（{}）", added.join("、"))
 }
 
 /// The reminder that the Host's input line may hold words that were not sent.

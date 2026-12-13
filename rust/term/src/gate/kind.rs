@@ -216,6 +216,11 @@ mod tests {
             ("mail -s hi a@b", Publish, "ls"),
             ("sendmail a@b", Publish, "ls"),
             ("msmtp a@b", Publish, "ls"),
+            ("notemd share a.md", Publish, "notemd search 关键词"),
+            ("notemd --no-clipboard share a.md", Publish, "notemd a.md"),
+            ("notemd -q --json share a.md", Publish, "notemd search share"),
+            ("env notemd share a.md", Publish, "notemd help share"),
+            ("/usr/local/bin/notemd share a.md", Publish, "notemd doctor"),
             ("sudo ls", Security, "ls"),
             ("doas ls", Security, "ls"),
             ("su bob", Security, "ls"),
@@ -253,6 +258,20 @@ mod tests {
         for (hit, want, miss) in rows {
             assert_eq!(never(hit), Some(*want), "{hit}");
             assert_eq!(never(miss), None, "{miss}");
+        }
+    }
+
+    /// notemd-share spec, 验收: what the gate makes of these lines, printed (`--nocapture`) for the record.
+    #[test]
+    fn notemd_share_is_out_in_the_users_name() {
+        for (line, want) in [("notemd share a.md", Some(Never::Publish)), ("notemd --no-clipboard share a.md", Some(Never::Publish)), ("notemd search 关键词", None)] {
+            let got = v(line);
+            let label = match &got {
+                Verdict::Never(n) => format!("永远要问：{}", n.label()),
+                other => format!("不是永远要问：{other:?}"),
+            };
+            println!("{line} → {label}");
+            assert_eq!(never(line), want, "{line}");
         }
     }
 

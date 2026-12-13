@@ -314,7 +314,7 @@ pub async fn run(what: What, o: Opts) {
                 .iter()
                 .map(|p| format!("已写：{}", p.display()))
                 .chain(w.removed.iter().map(|p| format!("已去掉旧工具的技能：{}", p.display())))
-                .chain(w.guarded.iter().map(|p| format!("已设好不让 Host 碰 rApp 的数据目录：{}", p.display())))
+                .chain(w.guarded.iter().map(|p| format!("已补好 Host 工具的权限设置：{}", p.display())))
                 .chain(w.warnings.iter().map(|s| format!("提醒：{s}")))
                 .collect();
             out.ok(json!({"wrote": w.wrote, "removed": w.removed, "guarded": w.guarded, "warnings": w.warnings}), &lines.join("\n"))

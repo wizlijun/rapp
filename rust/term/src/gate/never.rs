@@ -142,7 +142,9 @@ fn check_one(argv: &[String], at: &Where, fs: &dyn Real) -> Option<Never> {
 
     let publish = (["npm", "pnpm", "yarn", "cargo"].contains(&prog) && sub == Some("publish"))
         || ["twine", "mail", "sendmail", "msmtp"].contains(&prog)
-        || (prog == "gh" && matches!(sub, Some("release") | Some("pr") | Some("issue") | Some("gist")));
+        || (prog == "gh" && matches!(sub, Some("release") | Some("pr") | Some("issue") | Some("gist")))
+        // A note made a link anyone can open (notemd-share spec §1). notemd's options before its command take no value.
+        || (prog == "notemd" && first_word(args) == Some("share"));
     publish.then_some(Never::Publish)
 }
 
