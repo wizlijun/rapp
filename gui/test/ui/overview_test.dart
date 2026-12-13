@@ -134,9 +134,9 @@ void main() {
     });
   }
 
-  Future<void> show(WidgetTester tester) async {
+  Future<void> show(WidgetTester tester, {RappTheme theme = RappTheme.matrix}) async {
     s.toggleOverview();
-    await tester.pumpWidget(wrap(SizedBox(width: 1194, height: 700, child: Overview(state: s))));
+    await tester.pumpWidget(wrap(SizedBox(width: 1194, height: 700, child: Overview(state: s)), theme: theme));
     await tester.pump();
   }
 
@@ -2658,53 +2658,31 @@ void main() {
     expect(rectOf(tester, 'ov-project-${b.id}').left, lessThan(rectOf(tester, 'ov-project-${a.id}').left));
   });
 
-  testWidgets('the corner illustration sits on the page bottom, at the right, either way the project row goes (SF-261213-05)',
+  testWidgets('no theme puts a picture on the overview; the project row shows and takes taps either way (SF-261213-12)',
       (tester) async {
     await boot(tester, apps: ['m1/a']);
-    s.createProject('写周报');
-    for (final first in FirstLayer.values) {
-      s.setFirst(first);
-      await show(tester);
-      await tester.pump(const Duration(seconds: 1));
-      final page = rectOf(tester, 'overview');
-      final art = tester.getRect(find.byKey(const Key('overview-art')));
-      expect(art.bottom, closeTo(page.bottom, 1), reason: '$first');
-      expect(art.right, closeTo(page.right - 12, 1), reason: '$first');
-      expect(art.width, overviewArtMaxSide, reason: '$first');
-      final row = rectOf(tester, 'ov-project-${s.projects.single.id}');
-      if (first == FirstLayer.device) {
-        expect(row.top, greaterThan(rectOf(tester, 'wall').bottom), reason: 'the project row stays at the bottom');
-      } else {
-        expect(row.bottom, lessThan(rectOf(tester, 'wall').top));
+    final p = s.createProject('写周报')!;
+    for (final theme in RappTheme.values) {
+      for (final first in FirstLayer.values) {
+        final why = '$theme $first';
+        s.setFirst(first);
+        await show(tester, theme: theme);
+        await tester.pump(const Duration(seconds: 1)); // MaterialApp animates a theme change
+        expect(find.descendant(of: find.byType(Overview), matching: find.byType(Image)), findsNothing, reason: why);
+        expect(find.descendant(of: find.byType(Overview), matching: find.byType(RawImage)), findsNothing, reason: why);
+        final row = rectOf(tester, 'ov-project-${p.id}');
+        if (first == FirstLayer.device) {
+          expect(row.top, greaterThan(rectOf(tester, 'wall').bottom), reason: why);
+        } else {
+          expect(row.bottom, lessThan(rectOf(tester, 'wall').top), reason: why);
+        }
+        expect(inside('ov-project-${p.id}', find.text('写周报')), findsOneWidget, reason: why);
+        s.closePanel();
+        await tester.tap(find.byKey(Key('ov-project-${p.id}')));
+        await tester.pump();
+        expect(s.panel, PanelTab.projects, reason: why);
       }
     }
-  });
-
-  testWidgets('project cells under the corner illustration show and take taps (SF-261213-05)', (tester) async {
-    await boot(tester, apps: ['m1/a']);
-    for (var i = 0; i < 6; i++) {
-      s.createProject('项目$i');
-    }
-    await show(tester);
-    await tester.pump(const Duration(seconds: 1));
-    final art = tester.getRect(find.byKey(const Key('overview-art')));
-    final under = [
-      for (final p in s.projects)
-        if (find.byKey(Key('ov-project-${p.id}')).evaluate().isNotEmpty &&
-            art.contains(tester.getCenter(find.byKey(Key('ov-project-${p.id}')))))
-          p,
-    ];
-    expect(under, isNotEmpty, reason: 'some project cell lies under the illustration');
-    for (final p in under) {
-      final c = tester.getCenter(find.byKey(Key('ov-project-${p.id}')));
-      final res = HitTestResult();
-      tester.binding.hitTestInView(res, c, tester.view.viewId);
-      expect(res.path.any((e) => e.target is RenderImage), isFalse, reason: p.name);
-      expect(inside('ov-project-${p.id}', find.text(p.name)), findsOneWidget);
-    }
-    await tester.tap(find.byKey(Key('ov-project-${under.last.id}')));
-    await tester.pump();
-    expect(s.panel, PanelTab.projects);
   });
 
   testWidgets('third-row cells are at least 48 tall', (tester) async {
