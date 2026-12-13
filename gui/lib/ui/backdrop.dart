@@ -16,7 +16,7 @@ class Backdrop extends StatelessWidget {
     final Widget? layer = switch (theme) {
       RappTheme.matrix => CustomPaint(painter: _Scanlines(t.line, t.bg)),
       RappTheme.avatar => _Blobs(t.on),
-      RappTheme.westworld => null,
+      RappTheme.westworld || RappTheme.paper => null,
     };
     if (layer == null) return child;
     final fill = Positioned.fill(child: IgnorePointer(child: layer));

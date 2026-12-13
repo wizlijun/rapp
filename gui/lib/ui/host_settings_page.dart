@@ -729,7 +729,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             if (link == null) {
               body = _center(context, '读不到 Host 设置');
             } else if (d == null) {
-              body = const Center(child: CircularProgressIndicator());
+              body = const Center(child: BusyMark(spinner: CircularProgressIndicator()));
             } else if (none) {
               body = _NoHost(key: const Key('host-none'), onOnboard: _onboard);
             } else {
@@ -748,9 +748,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   onIdentity: wide ? () => _openIdentity(d) : null,
                   onWork: wide ? _openProfile : null,
                 ),
-                Divider(height: 1, color: t.line),
+                Divider(height: t.stroke, color: t.line),
                 Expanded(child: _tabBody(context, tab, wide, short, d, profiles?.profileOf(_id))),
-                Divider(height: 1, color: t.line),
+                Divider(height: t.stroke, color: t.line),
                 _StatusBar(
                   _rounds,
                   atWork: _atWork,
@@ -771,7 +771,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                 onRevert: _revert,
                 onWrite: _write,
               ),
-              Divider(height: 1, color: t.line),
+              Divider(height: t.stroke, color: t.line),
               // What did not take effect: until a button is used, the page closes or a later 写入 takes.
               if (_apply.problem case final p?)
                 _ApplyBanner(
@@ -1003,7 +1003,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: quiet
           ? null
-          : BoxDecoration(color: t.warn.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.warn)),
+          // Paper: no wash, only the orange frame.
+          : BoxDecoration(color: t.eink ? null : t.warn.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(t.r), border: t.frame(t.warn)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(child: Text(say, key: const Key('models-state'), style: base.copyWith(color: quiet ? t.muted : t.text))),
@@ -1366,7 +1367,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             key: Key('host-watch-$w'),
             label: Text(w, style: style),
             backgroundColor: t.bg,
-            side: BorderSide(color: t.line),
+            side: t.side(),
             onDeleted: host ? () => d.watch = [for (final x in d.watch) if (x != w) x] : null,
             isEnabled: host,
           ),
@@ -1374,7 +1375,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           key: const Key('host-watch-add'),
           label: Text('＋ 加一个', style: style),
           backgroundColor: t.bg,
-          side: BorderSide(color: t.line),
+          side: t.side(),
           onPressed: host
               ? () async {
                   final v = (await _askText(context, '盯着的文件', '', hint: '相对 Host 目录的路径'))?.trim();
@@ -1747,7 +1748,7 @@ class _TopBar extends StatelessWidget {
         ? null
         : Container(
               height: 44,
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.line)),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: t.frame()),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 for (final x in tabs)
                   Semantics(
@@ -1760,9 +1761,16 @@ class _TopBar extends StatelessWidget {
                       child: Container(
                         alignment: Alignment.center,
                         padding: EdgeInsets.symmetric(horizontal: tabPad),
-                        decoration: x == tab ? t.raiseBox(border: t.text) : null,
+                        // Paper: the current tab is a solid black block with white words.
+                        decoration: x != tab
+                            ? null
+                            : t.eink
+                                ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r))
+                                : t.raiseBox(border: t.text),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Text(x, style: base.copyWith(color: t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
+                          Text(x,
+                              style: base.copyWith(
+                                  color: x == tab ? t.pickInk : t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
                         ]),
                       ),
                     ),
@@ -1803,8 +1811,10 @@ class _TopBar extends StatelessWidget {
               fixedSize: const Size(96, 46),
               backgroundColor: t.accent,
               foregroundColor: t.accentInk,
-              disabledBackgroundColor: t.line,
+              // Paper: not a dark block with grey words (unreadable on e-ink) but the paper in a grey frame.
+              disabledBackgroundColor: t.eink ? t.bg : t.line,
               disabledForegroundColor: t.muted,
+              side: t.eink && !dirty ? t.side(t.muted) : null,
             ),
             child: Text(writing ? '写入中' : '写入'),
           ),
@@ -1866,10 +1876,7 @@ class _ApplyBanner extends StatelessWidget {
     return Container(
       key: Key('$keys-problem'),
       width: double.infinity,
-      decoration: BoxDecoration(
-        color: t.warn.withValues(alpha: 0.12),
-        border: Border(bottom: BorderSide(color: t.warn)),
-      ),
+      decoration: _warnBand(t),
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
       child: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -1885,6 +1892,15 @@ class _ApplyBanner extends StatelessWidget {
   }
 }
 
+/// A warning band's ground: a wash of orange over an orange rule; in Paper no wash (nothing see-through, no large
+/// colour), a 3 px orange rule under the orange words.
+BoxDecoration _warnBand(RappTokens t) => t.eink
+    ? BoxDecoration(border: Border(bottom: BorderSide(color: t.warn, width: 3)))
+    : BoxDecoration(
+        color: t.warn.withValues(alpha: 0.12),
+        border: Border(bottom: BorderSide(color: t.warn)),
+      );
+
 /// Why the Host component is degraded or in error, and how to fix it.
 class _TroubleBanner extends StatelessWidget {
   const _TroubleBanner({required this.reason, this.fix});
@@ -1898,10 +1914,7 @@ class _TroubleBanner extends StatelessWidget {
     return Container(
       key: const Key('host-status-problem'),
       width: double.infinity,
-      decoration: BoxDecoration(
-        color: t.warn.withValues(alpha: 0.12),
-        border: Border(bottom: BorderSide(color: t.warn)),
-      ),
+      decoration: _warnBand(t),
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1934,7 +1947,7 @@ class _ActChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(t.r),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: on ? t.accent : t.line)),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: t.frame(on ? t.accent : t.line)),
           child: Text(label, maxLines: 1, style: _base(context).copyWith(color: on ? t.accent : t.muted)),
         ),
       ),
@@ -2097,7 +2110,8 @@ class _ModelMatrix extends StatelessWidget {
     // No letter spacing, as on the cards' marks (and the mock): Material's 0.5 would wrap names that fit.
     final base = _base(context).copyWith(letterSpacing: 0);
     final small = base.copyWith(fontSize: (base.fontSize ?? 15) - 2, color: t.muted);
-    final ground = t.muted.withValues(alpha: .06);
+    // Paper: no grey wash under 强 (the tier mark and 默认 say it).
+    final Color? ground = t.eink ? null : t.muted.withValues(alpha: .06);
     // The makers' column: as wide as the widest icon and name, where they share a line.
     var vendorWidth = narrowVendorWidth;
     if (wide) {
@@ -2225,7 +2239,7 @@ class _ModelMatrix extends StatelessWidget {
       for (final l in lines)
         DecoratedBox(
           key: Key('models-line-${l.vendor}'),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
+          decoration: BoxDecoration(border: Border(top: t.side())),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: _rowMin),
             child: IntrinsicHeight(
@@ -2248,7 +2262,7 @@ class _ModelMatrix extends StatelessWidget {
                               borderRadius: BorderRadius.circular(t.r),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                                child: Text('＋', semanticsLabel: '加一个${vendorName(l)}的模型到${tierWord(tier)}档', style: base.copyWith(color: t.muted.withValues(alpha: .55))),
+                                child: Text('＋', semanticsLabel: '加一个${vendorName(l)}的模型到${tierWord(tier)}档', style: base.copyWith(color: t.fade(t.muted, .55))),
                               ),
                             ),
                           ),
@@ -2467,7 +2481,7 @@ class _Band extends StatelessWidget {
         key: const Key('host-name'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(fontSize: 22, color: t.text, fontWeight: FontWeight.w600));
     Widget chip(String s, {Color? color}) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.line)),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: t.frame()),
           child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: color ?? t.text)),
         );
     // A landscape band under 1000 (or a short one) has one line for the chips: the call gives way.
@@ -2619,7 +2633,7 @@ class _Days extends StatelessWidget {
                 child: switch (i - (14 - days.length)) {
                   final k when k >= 0 && days[k].upPct != null => Container(
                       height: math.max(2, 48 * (days[k].upPct! / 100).clamp(0, 1).toDouble()),
-                      color: t.on.withValues(alpha: .8),
+                      color: t.fade(t.on, .8),
                     ),
                   _ => Container(height: 2, color: t.line),
                 },
@@ -2655,8 +2669,11 @@ class HostRingPainter extends CustomPainter {
   /// Between the ticks' caps and the tag's letters.
   static const gap = 2.0;
 
+  /// Painted words miss the app's bold text: Paper sets it here.
+  TextStyle get _style => t.eink ? style.copyWith(fontWeight: FontWeight.w700) : style;
+
   List<TextPainter> _letters() =>
-      [for (final ch in label.characters) TextPainter(text: TextSpan(text: ch, style: style), textDirection: TextDirection.ltr)..layout()];
+      [for (final ch in label.characters) TextPainter(text: TextSpan(text: ch, style: _style), textDirection: TextDirection.ltr)..layout()];
 
   /// Where the ticks run (from the centre, without their caps) and where each letter of the tag goes, in a box of [s].
   ({double inner, double outer, List<HostRingGlyph> glyphs}) geometry(Size s) {
@@ -2667,7 +2684,7 @@ class HostRingPainter extends CustomPainter {
     final outer = r - h - gap - stroke / 2;
     final inner = outer - r * .10;
     final tr = r - h / 2;
-    final space = style.letterSpacing ?? 0;
+    final space = _style.letterSpacing ?? 0;
     final total = letters.fold<double>(0, (a, p) => a + p.width + space);
     var at = -3 * math.pi / 4 - total / tr / 2;
     final glyphs = <HostRingGlyph>[];
@@ -2688,10 +2705,12 @@ class HostRingPainter extends CustomPainter {
     final o = s.center(Offset.zero);
     final g = geometry(s);
     final on = (lit * ticks).round();
+    // Paper: an unlit tick is also shorter, so lit and unlit part by shape as well as colour.
+    final short = t.eink ? g.inner + (g.outer - g.inner) * .4 : g.outer;
     for (var i = 0; i < ticks; i++) {
       final a = -math.pi / 2 + 2 * math.pi * i / ticks;
       final d = Offset(math.cos(a), math.sin(a));
-      c.drawLine(o + d * g.inner, o + d * g.outer, Paint()
+      c.drawLine(o + d * g.inner, o + d * (i < on ? g.outer : short), Paint()
         ..color = i < on ? t.on : t.line
         ..strokeWidth = stroke
         ..strokeCap = StrokeCap.round);
@@ -2738,13 +2757,15 @@ class SoulRadarPainter extends CustomPainter {
   void paint(Canvas c, Size s) {
     final n = values.length;
     if (n < 3) return;
+    // Painted words miss the app's bold text: Paper sets it here.
+    final style = t.eink ? this.style.copyWith(fontWeight: FontWeight.w700) : this.style;
     final o = s.center(Offset.zero);
     final r = math.max(0.0, math.min(s.width, s.height) / 2 - (style.fontSize ?? 15) * 1.8);
     Offset dir(int i) => Offset(math.cos(-math.pi / 2 + 2 * math.pi * i / n), math.sin(-math.pi / 2 + 2 * math.pi * i / n));
     final grid = Paint()
       ..color = t.line
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
+      ..strokeWidth = t.stroke;
     for (var level = 1; level <= 5; level++) {
       c.drawPath(Path()..addPolygon([for (var i = 0; i < n; i++) o + dir(i) * (r * level / 5)], true), grid);
     }
@@ -2752,7 +2773,8 @@ class SoulRadarPainter extends CustomPainter {
       c.drawLine(o, o + dir(i) * r, grid);
     }
     final pts = [for (var i = 0; i < n; i++) o + dir(i) * (r * (values[i] ?? 3).clamp(1, 5) / 5)];
-    c.drawPath(Path()..addPolygon(pts, true), Paint()..color = t.on.withValues(alpha: t.on.a * .15));
+    // Paper: no see-through fill; the edges carry it.
+    if (!t.eink) c.drawPath(Path()..addPolygon(pts, true), Paint()..color = t.on.withValues(alpha: t.on.a * .15));
     final edge = Paint()
       ..color = t.on
       ..strokeWidth = 2
@@ -2768,9 +2790,9 @@ class SoulRadarPainter extends CustomPainter {
     for (var i = 0; i < n; i++) {
       final set = values[i] != null;
       c.drawCircle(pts[i], 4, Paint()
-        ..color = set ? t.on : t.on.withValues(alpha: t.on.a * .6)
+        ..color = set ? t.on : t.fade(t.on, t.on.a * .6)
         ..style = set ? PaintingStyle.fill : PaintingStyle.stroke
-        ..strokeWidth = 1.5);
+        ..strokeWidth = t.eink ? 2 : 1.5);
       if (i < names.length) {
         final tp = TextPainter(text: TextSpan(text: names[i], style: style), textDirection: TextDirection.ltr)..layout();
         final at = o + dir(i) * (r + tp.height * .9);

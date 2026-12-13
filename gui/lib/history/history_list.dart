@@ -109,7 +109,12 @@ class _InputHistoryListState extends State<InputHistoryList> {
   /// The width of the longest time label in the current text style.
   double _timeWidth(BuildContext context) {
     final p = TextPainter(
-      text: TextSpan(text: '12月30日 23:59', style: DefaultTextStyle.of(context).style),
+      // Bold text (always on in Paper) makes the label wider; Text widgets add the weight themselves, this does not.
+      text: TextSpan(
+          text: '12月30日 23:59',
+          style: MediaQuery.boldTextOf(context)
+              ? DefaultTextStyle.of(context).style.merge(const TextStyle(fontWeight: FontWeight.bold))
+              : DefaultTextStyle.of(context).style),
       textDirection: TextDirection.ltr,
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
@@ -127,6 +132,8 @@ class _InputHistoryListState extends State<InputHistoryList> {
               _outsideLimit = historyPage;
             })
         : null;
+    // Paper draws nothing faded: a scope that cannot be picked is left out.
+    if (go == null && RappTokens.of(context).eink) return const SizedBox.shrink();
     return Opacity(
       opacity: go == null ? .4 : 1,
       child: IgnorePointer(
@@ -189,7 +196,7 @@ class _InputHistoryListState extends State<InputHistoryList> {
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(_query.text.isEmpty ? '还没有输入记录' : '没有匹配的记录', style: TextStyle(color: t.muted)),
               ),
-            if (shown.isNotEmpty) Divider(height: 1, thickness: 1, color: t.line),
+            if (shown.isNotEmpty) Divider(height: t.stroke, thickness: t.stroke, color: t.line),
             for (final e in shown) row(e),
             // Only for the part on show: the folded 其他 has its own.
             if (inside.length > shown.length)
@@ -334,7 +341,7 @@ class _HistoryRow extends StatelessWidget {
       child: Container(
         height: controlHeightOf(context),
         padding: const EdgeInsets.only(left: 8),
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line.withValues(alpha: .55)))),
+        decoration: BoxDecoration(border: Border(bottom: t.side(t.fade(t.line, .55)))),
         child: Row(
           children: [
             SizedBox(
@@ -358,7 +365,7 @@ class _HistoryRow extends StatelessWidget {
               Container(
                 key: Key('ai-${e.id}'),
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(border: Border.all(color: t.muted), borderRadius: BorderRadius.circular(t.r)),
+                decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(t.r)),
                 child: Text('AI', style: TextStyle(color: t.on, fontSize: t.textSize - 2)),
               ),
             ],
@@ -367,7 +374,7 @@ class _HistoryRow extends StatelessWidget {
               Container(
                 key: Key('phrase-${e.id}'),
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(border: Border.all(color: t.muted), borderRadius: BorderRadius.circular(t.r)),
+                decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(t.r)),
                 child: Text('常用语', style: TextStyle(color: t.on, fontSize: t.textSize - 2)),
               ),
             ],
@@ -376,7 +383,7 @@ class _HistoryRow extends StatelessWidget {
               Container(
                 key: Key('draft-${e.id}'),
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(border: Border.all(color: t.muted), borderRadius: BorderRadius.circular(t.r)),
+                decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(t.r)),
                 child: Text('没发出', style: TextStyle(color: t.on, fontSize: t.textSize - 2)),
               ),
             ],

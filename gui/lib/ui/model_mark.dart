@@ -50,10 +50,32 @@ class ModelBoxLook {
 
 /// The look of [info]'s box in [t]: 顶级 the fullest, then 强, 中 a plain frame, 轻 a dashed one; ? (not read, or not in
 /// the table) a faint frame in the attention colour.
-ModelBoxLook modelBoxLook(ModelMarkInfo info, RappTokens t) {
+/// [onBlock]: the mark sits on Paper's solid black block (a picked card): drawn in white, 顶级 a white block with black
+/// words, so it keeps its shape there.
+ModelBoxLook modelBoxLook(ModelMarkInfo info, RappTokens t, {bool onBlock = false}) {
   final tier = info.tier;
+  if (t.eink && onBlock) {
+    final w = t.pickInk, b = t.pickFill;
+    if (info.unknown || tier == null) return ModelBoxLook(border: w, text: w);
+    return switch (tier) {
+      Tier.top => ModelBoxLook(fill: w, border: w, text: b),
+      Tier.strong => ModelBoxLook(border: w, text: w),
+      Tier.mid => ModelBoxLook(border: w, dashed: true, text: w),
+      Tier.light => ModelBoxLook(border: Colors.transparent, text: w),
+    };
+  }
   if (info.unknown || tier == null) {
-    return ModelBoxLook(border: t.warn.withValues(alpha: .45), text: t.warn.withValues(alpha: .85));
+    return ModelBoxLook(border: t.fade(t.warn, .45), text: t.fade(t.warn, .85));
+  }
+  // Paper has no faint fills: 顶级 a solid black block with white words, 强 a solid frame, 中 a dashed one, 轻 no
+  // frame at all (the fullest to the emptiest, as elsewhere); ? the orange frame above.
+  if (t.eink) {
+    return switch (tier) {
+      Tier.top => ModelBoxLook(fill: t.text, border: t.text, text: t.bg),
+      Tier.strong => ModelBoxLook(border: t.text, text: t.text),
+      Tier.mid => ModelBoxLook(border: t.text, dashed: true, text: t.text),
+      Tier.light => ModelBoxLook(border: Colors.transparent, text: t.muted),
+    };
   }
   return switch (tier) {
     Tier.top => ModelBoxLook(fill: t.muted.withValues(alpha: .42), border: t.muted, text: t.text),
@@ -68,25 +90,29 @@ double modelMarkHeight(BuildContext context) =>
     math.max(modelMarkBoxHeight, MediaQuery.textScalerOf(context).scale(modelMarkFontSize) + 5);
 
 /// [info]'s mark at the end of a line of [style] that may wrap: its middle on the first line's.
-Widget modelMarkOnLine(BuildContext context, ModelMarkInfo info, TextStyle? style) {
+Widget modelMarkOnLine(BuildContext context, ModelMarkInfo info, TextStyle? style, {bool onBlock = false}) {
   final s = DefaultTextStyle.of(context).style.merge(style);
   final line = MediaQuery.textScalerOf(context).scale(s.fontSize ?? 14) * (s.height ?? 1.4);
   return Padding(
     padding: EdgeInsets.only(top: math.max(0, (line - modelMarkHeight(context)) / 2)),
-    child: ModelMark(info),
+    child: ModelMark(info, onBlock: onBlock),
   );
 }
 
 /// [info] drawn: 贵 where it is pricey, the maker's icon where it is known, the box. Says nothing to a screen reader:
 /// the card says [ModelMarkInfo.spoken] in its own label.
 class ModelMark extends StatelessWidget {
-  const ModelMark(this.info, {super.key = const Key('model-mark')});
+  const ModelMark(this.info, {super.key = const Key('model-mark'), this.onBlock = false});
   final ModelMarkInfo info;
+
+  /// On Paper's solid black block (a picked card): see [modelBoxLook].
+  final bool onBlock;
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final look = modelBoxLook(info, t);
+    final look = modelBoxLook(info, t, onBlock: onBlock);
+    final white = t.eink && onBlock;
     // The theme's own text style: Terminal's glow comes with it.
     final base = Theme.of(context).textTheme.bodySmall ?? DefaultTextStyle.of(context).style;
     final words = base.copyWith(
@@ -110,14 +136,14 @@ class ModelMark extends StatelessWidget {
                 fontSize: priceyFontSize,
                 fontWeight: FontWeight.bold,
                 height: 1,
-                color: t.muted,
+                color: white ? t.pickInk : t.muted,
                 fontFamily: t.font,
                 fontFamilyFallback: t.fontFallback,
               ),
             ),
             const SizedBox(width: priceyGap),
           ],
-          if (vendor != null) ...[VendorMark(vendor), const SizedBox(width: vendorMarkGap)],
+          if (vendor != null) ...[VendorMark(vendor, color: white ? t.pickInk : null), const SizedBox(width: vendorMarkGap)],
           SizedBox(key: const Key('model-mark-box'), height: modelMarkHeight(context), child: box),
         ],
       ),
@@ -131,7 +157,7 @@ Widget _modelBox(RappTokens t, ModelBoxLook look, String text, TextStyle words) 
   final box = DecoratedBox(
     decoration: BoxDecoration(
       color: look.fill,
-      border: look.dashed ? null : Border.all(color: look.border),
+      border: look.dashed ? null : t.frame(look.border),
       borderRadius: radius,
     ),
     child: Padding(
@@ -139,7 +165,7 @@ Widget _modelBox(RappTokens t, ModelBoxLook look, String text, TextStyle words) 
       child: Center(widthFactor: 1, child: Text(text, maxLines: 1, softWrap: false, style: words)),
     ),
   );
-  return look.dashed ? CustomPaint(foregroundPainter: ModelDashedFrame(look.border, radius.topLeft.x), child: box) : box;
+  return look.dashed ? CustomPaint(foregroundPainter: ModelDashedFrame(look.border, radius.topLeft.x, width: t.stroke), child: box) : box;
 }
 
 /// A tier on its own, its word (顶级, 强, 中, 轻) in the box a card's mark has at that tier: how the Host settings'
@@ -158,19 +184,19 @@ class ModelTierBox extends StatelessWidget {
   }
 }
 
-/// 轻's frame: 1 px, dashed. The same dashes as a card that is not open ([DashedOutline]), shorter for the small box.
+/// 轻's frame: 1 px ([width]; 2 in Paper), dashed. The same dashes as a card that is not open ([DashedOutline]), shorter for the small box.
 class ModelDashedFrame extends CustomPainter {
-  ModelDashedFrame(this.color, this.radius);
+  ModelDashedFrame(this.color, this.radius, {this.width = 1});
   final Color color;
-  final double radius;
+  final double radius, width;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final path = Path()..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(.5), Radius.circular(radius)));
+    final path = Path()..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(width / 2), Radius.circular(radius)));
     final p = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
+      ..strokeWidth = width;
     for (final m in path.computeMetrics()) {
       for (var d = 0.0; d < m.length; d += 5) {
         canvas.drawPath(m.extractPath(d, math.min(d + 3, m.length)), p);
@@ -179,20 +205,23 @@ class ModelDashedFrame extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(ModelDashedFrame o) => o.color != color || o.radius != radius;
+  bool shouldRepaint(ModelDashedFrame o) => o.color != color || o.radius != radius || o.width != width;
 }
 
 /// The maker's icon, one colour (muted), [size] square.
 class VendorMark extends StatelessWidget {
-  const VendorMark(this.vendor, {super.key, this.size = vendorMarkSize});
+  const VendorMark(this.vendor, {super.key, this.size = vendorMarkSize, this.color});
   final Vendor vendor;
   final double size;
+
+  /// Muted when null.
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => CustomPaint(
         key: Key('vendor-mark-${vendor.name}'),
         size: Size.square(size),
-        painter: VendorMarkPainter(vendor, RappTokens.of(context).muted),
+        painter: VendorMarkPainter(vendor, color ?? RappTokens.of(context).muted),
       );
 }
 

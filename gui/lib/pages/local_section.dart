@@ -601,7 +601,7 @@ class _LocalSectionState extends State<LocalSection> {
   Widget _row(String label, String value, {Widget? trailing, bool selectable = true, Color? color}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(children: [
-          SizedBox(width: 72, child: Text(label, style: const TextStyle(color: Colors.grey))),
+          SizedBox(width: 72, child: Text(label, style: TextStyle(color: RappTokens.of(context).eink ? RappTokens.of(context).muted : Colors.grey))),
           Expanded(
               child: selectable
                   ? SelectableText(value, style: color == null ? null : TextStyle(color: color))
@@ -657,10 +657,10 @@ class _LocalSectionState extends State<LocalSection> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const SizedBox(
+                  SizedBox(
                       width: 72,
                       child: Padding(
-                          padding: EdgeInsets.only(top: 4), child: Text('权限', style: TextStyle(color: Colors.grey)))),
+                          padding: const EdgeInsets.only(top: 4), child: Text('权限', style: TextStyle(color: RappTokens.of(context).eink ? RappTokens.of(context).muted : Colors.grey)))),
                   Expanded(
                     child: PermissionsPanel(
                       permissions: permissionsOf(st),

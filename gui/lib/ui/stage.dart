@@ -168,6 +168,7 @@ List<Widget> stageOverlays(
   final notice = state.hostNotice;
   final offline = rec != null && rec.frozen && picture ? offlineBarFor(state, rec) : null;
   final screen = screenLine ? state.screenLine(rec) : null;
+  final (bannerFill, bannerInk) = bannerColors(RappTokens.of(context));
   final layer = !full && (picture || (rs != null && rs.detached)) && rs != null && port != null;
   return [
     if (layer)
@@ -183,15 +184,15 @@ List<Widget> stageOverlays(
             if (screen != null) _ScreenLineBar(line: screen),
             if (banner != null)
               Material(
-                color: const Color(0xffffe7a3),
+                color: bannerFill,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                   child: Row(children: [
-                    Expanded(child: Text(banner.text, style: const TextStyle(color: Colors.black87))),
+                    Expanded(child: Text(banner.text, style: TextStyle(color: bannerInk))),
                     // Raw TextButton on purpose: it sits on the yellow banner, so its ink is fixed black.
                     if (banner.action.isNotEmpty)
                       TextButton(
-                        style: TextButton.styleFrom(foregroundColor: Colors.black87),
+                        style: TextButton.styleFrom(foregroundColor: bannerInk),
                         onPressed: () => requestUnlock(context, state, rec!.id),
                         child: Text(banner.action),
                       ),
@@ -246,6 +247,10 @@ class _ScreenLineBar extends StatelessWidget {
   }
 }
 
+/// The lock banner's and the host notice's fill and words: black words on yellow; in Paper white words on a solid
+/// black bar (no pale fill on e-ink).
+(Color, Color) bannerColors(RappTokens t) => t.eink ? (t.text, t.bg) : (const Color(0xffffe7a3), Colors.black87);
+
 /// A v13 host notice over the picture, in the lock banner's colours: what A did, and what to do about it.
 class _HostNoticeBar extends StatelessWidget {
   const _HostNoticeBar({required this.state, required this.notice});
@@ -255,14 +260,16 @@ class _HostNoticeBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Raw TextButtons on purpose: they sit on the yellow banner, so their ink is fixed black.
-    final style = TextButton.styleFrom(foregroundColor: Colors.black87);
+    final t = RappTokens.of(context);
+    final (fill, ink) = bannerColors(t);
+    final style = TextButton.styleFrom(foregroundColor: ink);
     return Material(
       key: const Key('host-notice'),
-      color: const Color(0xffffe7a3),
+      color: fill,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         child: Row(children: [
-          Expanded(child: Text(notice.text, style: const TextStyle(color: Colors.black87))),
+          Expanded(child: Text(notice.text, style: TextStyle(color: ink))),
           if (notice.desktop)
             TextButton(style: style, onPressed: state.noticeDesktop, child: const Text('在桌面会话里处理')),
           if (notice.dismissable)
@@ -272,7 +279,7 @@ class _HostNoticeBar extends StatelessWidget {
           IconButton(
             tooltip: '关闭提示',
             iconSize: 16,
-            color: Colors.black54,
+            color: t.eink ? ink : Colors.black54,
             onPressed: state.closeHostNotice,
             icon: const Icon(Icons.close),
           ),

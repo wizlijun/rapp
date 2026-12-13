@@ -241,6 +241,12 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         final d = tester.widget<Container>(find.byKey(const Key('composer-box'))).decoration! as BoxDecoration;
         final fill = d.color != null ? [d.color!] : (d.gradient! as LinearGradient).colors;
+        // Paper draws nothing see-through: its box is the float fill itself, opaque.
+        if (tokensFor(theme).eink) {
+          expect(fill, tokensFor(theme).float, reason: theme.name);
+          expect(fill.every((c) => c.a == 1), isTrue, reason: theme.name);
+          continue;
+        }
         final want = [for (final c in tokensFor(theme).float) c.withValues(alpha: c.a * composerFillOpacity)];
         expect(fill, want, reason: theme.name);
         expect(fill.every((c) => c.a < 1), isTrue, reason: theme.name);

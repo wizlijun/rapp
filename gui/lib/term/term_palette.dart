@@ -49,11 +49,27 @@ const _bright = [
 /// Resolves the colour codes of the cell parser (`sgr.dart`): -1 default, 0–255 palette,
 /// `0x1000000 | rgb` truecolor.
 class TermPalette {
-  TermPalette({required this.fg, required this.bg, required this.base16}) : _table = _build(base16);
+  TermPalette({required this.fg, required this.bg, required this.base16, this.eink = false}) : _table = _build(base16);
 
   final Color fg, bg;
   final List<Color> base16;
   final List<Color> _table;
+
+  /// Paper (SF-261213-10): every glyph bold; a colour from the 256 table or truecolor that reads under 6:1 on the
+  /// paper is darkened until it does; words on a dark ground that would not read turn white; dim is the dark grey.
+  final bool eink;
+  final _readableFg = <Color, Color>{};
+
+  /// [c] as a glyph colour: itself, or in Paper darkened until it reads at 6:1 on [bg].
+  Color glyph(Color c) => !eink || c == fg ? c : _readableFg.putIfAbsent(c, () => _readable(c, bg, 6));
+
+  /// The glyph colour on [ground]: in Paper, white where [c] would not read on a dark ground.
+  Color onGround(Color c, Color ground) {
+    if (!eink || ground == bg) return c;
+    const white = Color(0xFFFFFFFF);
+    final mine = contrastRatio(c, ground), paper = contrastRatio(white, ground);
+    return mine < 4.5 && paper > mine ? white : c;
+  }
 
   static const _steps = [0, 95, 135, 175, 215, 255];
 
@@ -75,8 +91,17 @@ class TermPalette {
   }
 }
 
+/// Paper's 16 colours (SF-261213-10): the theme's four colours, black and the dark grey, a bright one the same as
+/// its normal one. Magenta goes to red and cyan to blue; white (7, 15) is the dark grey, since white words would vanish
+/// on the paper.
+List<Color> paperBase16(RappTokens t) {
+  final n = [t.text, t.accent, t.ok, t.warn, t.info, t.accent, t.info, t.muted];
+  return [...n, ...n];
+}
+
 TermPalette termPaletteFor(RappTheme theme, RappTokens t) {
-  // Every theme is dark today; _readable also handles a light background (darkens).
+  if (t.eink) return TermPalette(fg: t.text, bg: t.bg, base16: paperBase16(t), eink: true);
+  // _readable also handles a light background (darkens).
   final base = [..._normal, ..._bright];
   return TermPalette(
     fg: t.text,

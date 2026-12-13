@@ -455,22 +455,35 @@ TextStyle keyFaceStyle(TargetPlatform platform, String label) {
 
 /// The face of a key: a rounded box with its [label]; [lit] draws the accent border (a lit modifier, or a selected cell
 /// in the layout editor), [locked] also tints it. Never focusable: a tap leaves the caret where it was.
+/// Paper: lit is a solid black block, locked a solid red one, both with white words; [dim] (a key that can't be
+/// pressed now; the other themes fade it with an Opacity instead) draws the face in the muted grey.
 class KeyFace extends StatelessWidget {
-  const KeyFace({super.key, required this.label, this.lit = false, this.locked = false, this.onTap});
+  const KeyFace({super.key, required this.label, this.lit = false, this.locked = false, this.dim = false, this.onTap});
   final String label;
   final bool lit;
   final bool locked;
+  final bool dim;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final accent = lit || locked;
+    final Color fill, ink, edge;
+    if (t.eink) {
+      fill = locked ? t.accent : (lit ? t.pickFill : t.raise.first);
+      ink = locked ? t.accentInk : (lit ? t.pickInk : (dim ? t.muted : t.text));
+      edge = locked ? t.accent : (lit ? t.pickFill : (dim ? t.muted : t.line));
+    } else {
+      fill = locked ? Color.alphaBlend(t.accent.withValues(alpha: .18), t.raise.first) : t.raise.first;
+      ink = t.text;
+      edge = accent ? t.accent : t.line;
+    }
     return Material(
-      color: locked ? Color.alphaBlend(t.accent.withValues(alpha: .18), t.raise.first) : t.raise.first,
+      color: fill,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(t.r),
-        side: BorderSide(color: accent ? t.accent : t.line, width: accent ? 2 : 1),
+        side: BorderSide(color: edge, width: accent ? 2 : t.stroke),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -481,13 +494,13 @@ class KeyFace extends StatelessWidget {
           child: Center(
             child: switch (keyGlyphOf(label)) {
               final g? => Semantics(
-                  label: label, excludeSemantics: true, child: KeyGlyphIcon(glyph: g, color: t.text)),
+                  label: label, excludeSemantics: true, child: KeyGlyphIcon(glyph: g, color: ink)),
               null => FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(label,
                       maxLines: 1,
                       softWrap: false,
-                      style: keyFaceStyle(Theme.of(context).platform, label).copyWith(color: t.text)),
+                      style: keyFaceStyle(Theme.of(context).platform, label).copyWith(color: ink)),
                 ),
             },
           ),
@@ -563,13 +576,15 @@ class _BarKeyViewState extends State<_BarKeyView> {
       excludeSemantics: true,
       onTap: widget.blocked ? null : () => widget.onFire(true, null),
       child: Opacity(
-        opacity: widget.blocked ? .4 : 1,
+        // Paper draws nothing see-through: the face greys itself instead ([KeyFace.dim]).
+        opacity: widget.blocked && !RappTokens.of(context).eink ? .4 : 1,
         child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: _down,
           onPointerUp: (_) => _stop(),
           onPointerCancel: (_) => _stop(),
-          child: KeyFace(label: k.label, lit: once, locked: locked, onTap: widget.blocked ? null : () {}),
+          child: KeyFace(
+              label: k.label, lit: once, locked: locked, dim: widget.blocked, onTap: widget.blocked ? null : () {}),
         ),
       ),
     );

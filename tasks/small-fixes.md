@@ -21,7 +21,7 @@
   - 要改成:先在 Host 设置和手机首页各页找全;能放下的改排法放下(换行、缩短说法),确实放不下的保留省略号并写明为什么。
   - 只改布局,不改颜色。
 
-- [ ] SF-261213-12 | 2026-12-13 | 全景 · 去掉各主题的背景图 | 等 Host 接手。
+- [x] SF-261213-12 | 2026-12-13 | 全景 · 去掉各主题的背景图 | 已完成：合并提交 991047cb（功能提交 c4e9bad9，2026-12-13，本机 main，未发版；真机未验）。所有主题的全景都没有右下角插画了；三张图从仓库删掉，pubspec 不再列 assets/themes/，release 资源清单里没有它们；SF-261213-05 的「背景图贴底」代码和测试一起去掉；App Store 版挪走主题图的打包步骤也删了。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-12-report.md`。
   - 现状:全景页右下角有一张主题插画(`gui/lib/ui/overview.dart` 的 `OverviewArt`;`gui/lib/ui/tokens.dart` 里 Terminal、Hologram、Ink 各配一张:`overview_matrix.png`、`overview_avatar.png`、`overview_westworld.png`,在 `gui/assets/themes/`)。App Store 版本来就不带。
   - 要求:所有主题都去掉这张背景图,图片文件也不再随包发出。
   - 原因(用户 2026-12-13):一是版权;二是放在后面干扰视觉。
@@ -37,7 +37,7 @@
   - 警告、出错、「需要你」和普通的红区分开:换亮黄或白色,再加图标、边框之类形状上的区别,不能只靠颜色(用户 2026-12-13 批准这个建议);具体颜色和做法 Host 定。
 
 
-- [ ] SF-261213-10 | 2026-12-13 | 主题 · 新加 Paper(白底,彩色墨水屏用),Ink 改名 Carbon | 等 Host 接手。
+- [x] SF-261213-10 | 2026-12-13 | 主题 · 新加 Paper(白底,彩色墨水屏用),Ink 改名 Carbon | 已完成：合并提交 870e6705（2026-12-13，本机 main，未发版；真机未验）。主题下拉多了「Paper」：白底黑字，彩色只用红 #C8000A、蓝 #0039B3、绿 #006B1A、深橙 #A04800（对白底都 ≥ 6:1），彩色字和所有字加粗，线至少 2px，没有半透明、阴影、渐变，选中是黑底白字的实色块，关掉连续动画，转圈换成「加载中」，按秒走的计时改按分钟；终端 16 色映射到这四色加黑和 #333333。Ink 显示为 Carbon，存的值还是 westworld，配色逐项不变（6 张截图逐像素相同，侧栏只差下拉里的名字）。Paper 没有背景图。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-10-report.md`，截图 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-10-shots/`。
   - 现状:主题有 Hologram、Terminal、Ink 三套(`gui/lib/ui/tokens.dart`,Ink 在代码里叫 `RappTheme.westworld`)。Ink 是黑底白字,强调色红。
   - 名字(用户 2026-12-13 定,后改):现在的 Ink 改名「Carbon」(碳),样子不变;新主题叫「Paper」。理由:Ink 让人以为是墨水屏用的,其实它是黑底、为 OLED 上长时间用着舒服。曾定过 Night,用户改成 Carbon。代码注释「kind to e-ink screens」一起改正。不用 Ink、Night、Ink Black、Ink White 的叫法。
   - 要求:新加一套「Paper」,给彩色墨水屏用:

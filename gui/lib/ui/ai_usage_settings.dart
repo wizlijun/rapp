@@ -262,7 +262,7 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
               ),
             if (providers.isEmpty) Text('还没探测到 AI 命令行工具', style: TextStyle(color: t.muted)),
             for (final (i, p) in providers.indexed) ...[
-              if (i > 0) Divider(color: t.line, height: 1),
+              if (i > 0) Divider(color: t.line, height: t.stroke),
               _row(context, t, small, p, enabled: can),
             ],
             const SizedBox(height: 12),

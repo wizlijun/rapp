@@ -71,10 +71,14 @@ String formatRate(int bytes) {
 
 /// The four bars alone, iOS-style in a 13×13 square like the network marker: rounded, rising
 /// evenly to the full height; lit = `--on`, the rest the same colour dimmed as the marker's are.
+/// Paper draws nothing see-through: an unlit bar is a short grey stub at the foot, told apart by its shape.
 class LevelBars extends StatelessWidget {
-  const LevelBars(this.bytesPerSecond, {super.key});
+  const LevelBars(this.bytesPerSecond, {super.key, this.ink});
 
   final int bytesPerSecond;
+
+  /// Paper only: the bars on a solid block (the open button), lit and unlit alike.
+  final Color? ink;
 
   /// The square's side, the bars' width and the gap between them: 4 × 2.5 + 3 × 1 = 13 — the
   /// wifi fan's ink height beside it, so the two share a top and a bottom.
@@ -102,9 +106,11 @@ class LevelBars extends StatelessWidget {
               child: Container(
                 key: Key('bar$i'),
                 width: barWidth,
-                height: barHeight(i),
+                height: t.eink && i >= lit ? t.stroke : barHeight(i),
                 decoration: BoxDecoration(
-                  color: i < lit ? t.on : t.on.withValues(alpha: netDimAlpha),
+                  color: t.eink
+                      ? (ink ?? (i < lit ? t.on : t.muted))
+                      : (i < lit ? t.on : t.on.withValues(alpha: netDimAlpha)),
                   borderRadius: BorderRadius.circular(0.8),
                 ),
               ),
@@ -157,10 +163,13 @@ class TrafficLabel extends StatelessWidget {
           borderRadius: radius,
           child: Container(
             constraints: const BoxConstraints(minHeight: 48, minWidth: width, maxWidth: width),
+            // Paper: open is a solid black block, the bars white on it.
             decoration: open
-                ? t.raiseBox(border: t.text)
-                : BoxDecoration(borderRadius: radius, border: Border.all(color: Colors.transparent)),
-            child: Center(heightFactor: 1, child: LevelBars(bytesPerSecond)),
+                ? (t.eink
+                    ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.pickFill))
+                    : t.raiseBox(border: t.text))
+                : BoxDecoration(borderRadius: radius, border: t.frame(Colors.transparent)),
+            child: Center(heightFactor: 1, child: LevelBars(bytesPerSecond, ink: t.eink && open ? t.pickInk : null)),
           ),
         ),
       ),

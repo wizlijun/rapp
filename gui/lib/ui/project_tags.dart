@@ -438,7 +438,7 @@ class ScopeToast extends StatelessWidget {
           child: Container(
             key: const Key('toast'),
             padding: const EdgeInsets.only(left: 12, right: 4),
-            decoration: t.panelBox().copyWith(border: Border.all(color: t.line)),
+            decoration: t.panelBox().copyWith(border: t.frame(t.line)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Flexible(
                 child: Text('${toast.text} · ', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
