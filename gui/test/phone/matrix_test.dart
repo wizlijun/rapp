@@ -386,6 +386,9 @@ void main() {
         expect(find.byType(ReplyActions), findsOneWidget, reason: '$where: pinned card');
         expect(find.byType(PhoneReplyBar), findsOneWidget, reason: '$where: reply bar');
         if (open) {
+          // ⌨ twice: the system keyboard first (直打), the text area within 5 s (SF-261213-26).
+          await tester.tap(find.byKey(const Key('composer-open')));
+          await tester.pump();
           await tester.tap(find.byKey(const Key('composer-open')));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));
@@ -446,6 +449,9 @@ void main() {
           nav.enter('m1/term:pty:r3');
           await settle(tester);
           final where = '$n closing';
+          // ⌨ twice: the system keyboard first (直打), the text area within 5 s (SF-261213-26).
+          await tester.tap(find.byKey(const Key('composer-open')));
+          await tester.pump();
           await tester.tap(find.byKey(const Key('composer-open')));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));
