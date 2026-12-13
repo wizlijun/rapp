@@ -10,7 +10,7 @@ import 'components_model.dart';
 import 'labels.dart';
 import 'load_model.dart';
 import 'log_view.dart';
-import 'model_tier.dart' show AiRun;
+import 'model_tier.dart' show AiRun, aiRunOfRow;
 import 'state/service_switch.dart';
 import 'term/files_api.dart';
 import 'term/link_api.dart';
@@ -608,7 +608,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
             card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
             first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
-            ai: AiRun.fromJson(r['ai']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null }),
+            ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null }),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())

@@ -206,6 +206,24 @@ class AiRun {
 
   @override
   int get hashCode => Object.hash(prog, model, effort);
+
+  @override
+  String toString() => 'AiRun($prog, $model, $effort)';
+}
+
+/// The AI CLIs whose model a card marks (model-tier spec §4).
+const aiClis = {'claude', 'codex', 'agy', 'opencode'};
+
+/// What runs in a terminal from its row: the row's `ai`; else, when the program in front ([fg], the row's `fg`) is one
+/// of [aiClis], that CLI with the model not read, so its card writes ? (SF-261213-04): a terminal whose process
+/// started before its device read models (0.15.210), or a device that reads none. Null for any other program.
+AiRun? aiRunOfRow(Object? ai, Object? fg) {
+  final run = AiRun.fromJson(ai);
+  if (run != null || fg is! String) return run;
+  var prog = fg.trim().split(RegExp(r'[/\\]')).last.toLowerCase();
+  if (prog.startsWith('-')) prog = prog.substring(1);
+  if (prog.endsWith('.exe')) prog = prog.substring(0, prog.length - 4);
+  return aiClis.contains(prog) ? AiRun(prog: prog) : null;
 }
 
 /// Which tier each model·depth is in for one Host (its 模型策略), over the table: a model·depth it does not list is in
