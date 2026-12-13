@@ -108,6 +108,18 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 远程终端里的相对路径能点、能下载（SF-261213-30，fix/sf-261213-30，2026-12-14）
+
+在出问题的那台设备上（屏幕上有 `（stat/2026-12-13-writing-structure-report.md）` 的那台），两台都装上含这次改动的版本：
+
+1. 在那台设备上先找到这个文件：`ls <Host 目录>/stat/2026-12-13-writing-structure-report.md`（Host 目录看「Host 设置」，默认 `~/rapp/agent/<设备 ID>`），找不到就在出现它的终端的项目里 `git rev-parse --show-toplevel` 后看 `<仓库根>/stat/`。记下它在哪。
+2. 看这个终端的几个目录：在那台设备上 `rapp term ls --json` 找到这个终端的编号，再看 `rapp term read <编号>` 能读到屏幕；前台程序的目录在 `ps -o pid,comm -t <tty>` 后 `lsof -a -d cwd -p <pid>`（Mac/Linux），Windows 上看 shell 提示符里的路径。
+3. 在另一台设备上打开这个远程终端：`stat/2026-12-13-writing-structure-report.md` 有下划线，括号不在线里。
+4. 点它：打开的是第 1 步找到的那个文件；下载到本机的副本内容一样。长按/右键菜单里写的是它的绝对路径。
+5. 屏幕上写一个相对文件夹（比如让程序输出 `（stat/）`），点它：进「看一层」，列的是第 1 步那个 stat 目录。
+6. 没点亮或打开的不对时，在那台设备上看 `rapp res ls <编号> --json`（有没有这个文件、`path` 和 `seen` 写的什么）和 rapp-service 的日志（Mac `~/Library/Logs/rapp/`，Windows `%LOCALAPPDATA%\rapp\logs`，Linux `~/.local/state/rapp/`，搜 `res`），连同第 2 步的几个目录一起记下来。
+7. Windows 上再试一次：在 PowerShell 里 `cd` 到仓库的子目录，运行一个打印 `（stat/x.md）` 的命令，应能点开仓库根下的 `stat/x.md`。
+
 ### 手机键盘按钮分三下（SF-261213-26，fix/sf-261213-26，2026-12-13）
 
 只在 widget 测试里验过（`gui/test/phone/session_reading_test.dart` 的「⌨ three ways」、`session_view_test.dart` 的 pad 那条），真机没试。准备：手机打开一个终端会话（阅读视图），再打开一个画面 app（比如 Safari）；手机别连蓝牙键盘。
