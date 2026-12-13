@@ -45,14 +45,14 @@ void main() {
     }
   });
 
-  testWidgets('bottom-right, above the project row, 440 at most', (tester) async {
+  testWidgets('bottom-right, on the bottom edge, 440 at most', (tester) async {
     await show(tester, const Size(1194, 700));
     final box = tester.getRect(find.byType(OverviewArt));
     final r = tester.getRect(art);
     expect(r.width, overviewArtMaxSide);
     expect(r.height, overviewArtMaxSide);
     expect(r.right, box.right - 12);
-    expect(r.bottom, box.bottom - 112);
+    expect(r.bottom, box.bottom);
   });
 
   testWidgets('shrinks with the room it has, and goes away when there is none', (tester) async {
