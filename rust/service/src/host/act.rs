@@ -2,15 +2,15 @@
 //! effect, or why not after a bounded wait. `apply` after a write (a look now, a round now for the patrol's part, a line to
 //! the Host for what it reads itself), `onboard` (立即上岗: its terminal opened now) and `restart` (重新上岗: its terminal
 //! ended and opened again, taking up its conversation). The component does the work (`component.rs`); this takes the
-//! request to it and waits.
+//! request to it and waits. `rapp host send` (`send.rs`) gives it its line the same way.
 
 use crate::components::{off_reply, Why};
 use crate::state::State;
 use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -34,12 +34,15 @@ const UNKNOWN_ACT: &str = "不认识的操作";
 pub(crate) const NEW_CONVO: &str = "没能接上原来的对话，开了新的";
 
 /// What the app asked.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) enum Do {
     /// After a write: `parts`, what was changed (`PARTS`, and `patrol`, `cron`).
     Apply(Vec<String>),
     Onboard,
     Restart,
+    /// `rapp host send` (`send.rs`): `line` to the Host now, if it can take it (`plan::can_send`); not once `left`
+    /// (whoever asked went away).
+    Send { line: String, left: Arc<AtomicBool> },
 }
 
 /// One request to the component's run: answered on `reply` once it took effect, or not by `until`.
@@ -73,7 +76,7 @@ impl Ctl {
         }
     }
 
-    fn sender(&self) -> Option<mpsc::Sender<Order>> {
+    pub(crate) fn sender(&self) -> Option<mpsc::Sender<Order>> {
         self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, tx)| tx.clone())
     }
 }
@@ -167,7 +170,7 @@ async fn act_now(state: &State, act: &str, parts: Vec<String>) -> Value {
         "restart" => Do::Restart,
         _ => return failed(act, UNKNOWN_ACT),
     };
-    let until = Instant::now() + if what == Do::Restart { RESTART_WAIT } else { ACT_WAIT };
+    let until = Instant::now() + if matches!(what, Do::Restart) { RESTART_WAIT } else { ACT_WAIT };
     loop {
         if !state.components.is_on(ID) {
             return off_reply(ID);
@@ -186,7 +189,7 @@ async fn act_now(state: &State, act: &str, parts: Vec<String>) -> Value {
                         return v;
                     }
                     // Its run ended (switched off, new settings): the next one is asked, but never twice to restart.
-                    Ok(Err(_)) if what == Do::Restart => return failed(act, RUN_ENDED),
+                    Ok(Err(_)) if matches!(what, Do::Restart) => return failed(act, RUN_ENDED),
                     Ok(Err(_)) => {}
                     Err(_) => return failed(act, &its_why(state)),
                 }

@@ -52,6 +52,8 @@ pub const BAD_TOKEN: &str = "bad token";
 pub const BAD_REQUEST: &str = "bad request";
 const BAD_ID: &str = "invalid term id";
 const NO_TEXT_TERMINAL: &str = "no such text terminal";
+/// `whose`: the process runs in no live terminal of this machine (or is not there, or not ours to look at).
+pub const NOT_FOUND: &str = "not found";
 /// The session's holder is there but did not answer in time: worth trying again, unlike [`NO_TEXT_TERMINAL`].
 const TERM_BUSY: &str = "text terminal busy";
 /// At most one `{"event":"activity"}` per view this often (the service only needs "used lately").
@@ -228,6 +230,9 @@ enum Req {
     OpenNamed { name: String, cwd: String },
     /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
+    /// The terminal that process `pid` runs in: the first of its ancestors that is a terminal's holder. For this machine's
+    /// own service, like `Saved`: it tells who ran a command that came in by its local socket.
+    Whose { pid: u32 },
     /// The terminal the Host component looks after, by id; none: no terminal is. Every row of it then has
     /// `host_agent`. For this machine's own service, like `Saved`; kept in memory only.
     MarkHost {
@@ -769,6 +774,13 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
+            Req::Whose { pid } => {
+                let v = match cfg {
+                    Ok(_) => self.whose(pid).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
             Req::Saved => {
                 let v = match cfg {
                     Ok(_) => json!({ "ok": true, "saved": self.saved_local().await }),
@@ -1125,6 +1137,17 @@ impl Worker {
             })
             .collect();
         json!({ "ok": true, "busy": busy, "terms": terms })
+    }
+
+    /// The live terminal that process `pid` runs in, by its id and name; [`NOT_FOUND`] when it runs in none.
+    async fn whose(&self, pid: u32) -> Value {
+        let (statuses, _) = self.sure_statuses().await;
+        let parent = |p: u32| crate::pty::fg::proc_of(p).map(|p| p.ppid);
+        let holder = crate::pty::window_card::holder_above(pid, parent, |p| statuses.iter().any(|s| s.pid == p));
+        match holder.and_then(|h| statuses.iter().find(|s| s.pid == h)) {
+            Some(s) => json!({ "ok": true, "term": pty_id(s), "name": s.name }),
+            None => json!({ "error": NOT_FOUND }),
+        }
     }
 
     /// This machine's terminal apps, the one to use first.

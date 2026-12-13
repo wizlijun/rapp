@@ -14,13 +14,13 @@ use tokio::io::{AsyncBufReadExt, Lines};
 
 pub const VERBS: [&str; 11] = ["ls", "open", "send", "read", "wait", "end", "park", "resume", "keep", "hist", "show"];
 /// The most bytes one `send` takes: `pty::reply::MAX_TEXT` of rapp-term.
-const MAX_TEXT: usize = 3000;
+pub(crate) const MAX_TEXT: usize = 3000;
 /// The most rows of history one `read` takes: `wire::MAX_HISTORY` of rapp-term.
 const MAX_LINES: u32 = 2000;
 /// How long an answer may take: longer than the service gives a command for another device (146 s and 72 s), and rapp-term
 /// here, with its start (105 s and 35 s).
 const OPEN_CALL: Duration = Duration::from_secs(150);
-const CALL: Duration = Duration::from_secs(75);
+pub(crate) const CALL: Duration = Duration::from_secs(75);
 /// How long `wait` waits, in seconds, unless told.
 const TIMEOUT: u64 = 100;
 /// Without `--after`, how long a terminal has to begin.
@@ -247,8 +247,17 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     Ok((what, json))
 }
 
+/// What a text sent to a Host's terminal adds on stderr (host-send spec §5).
+const HOST_HINT: &str = "给 Host 送话可以用 rapp host send：收不下会直接告诉你，Host 也知道是谁送的";
+
+/// [`HOST_HINT`] after `text` went to the terminal of the answer `r`, when that is a Host's; not for an answer to a
+/// question (`answer`), keys alone, or `--json`.
+fn host_hint(r: &Value, text: &str, answer: Option<u64>, json: bool) -> Option<&'static str> {
+    (r["host_agent"] == true && answer.is_none() && !text.is_empty() && !json).then_some(HOST_HINT)
+}
+
 /// The exit code for an error (spec §4.2).
-fn exit(code: &str) -> i32 {
+pub(crate) fn exit(code: &str) -> i32 {
     match code {
         "not found" | "ambiguous" | "gone" => 1,
         USAGE | "too long" | "unknown key" | "not a key" | "empty" | "invalid name" | "invalid command" | "no such directory" | "no used" | "bad used" => 2,
@@ -261,7 +270,7 @@ fn exit(code: &str) -> i32 {
 }
 
 /// The code and the line for the answer `r` to the command `verb`, which is a refusal.
-fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
+pub(crate) fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
     let (code, line) = reason(verb, r, r["device_name"].is_string());
     let line = match code {
         // These are about this device.
@@ -1025,6 +1034,9 @@ pub async fn run(what: What, json: bool) {
                 cmd["deny"] = json!(true);
             }
             let r = must(json, "send", cmd, CALL + held(gate.hold)).await;
+            if let Some(hint) = host_hint(&r, &text, answer, json) {
+                eprintln!("{hint}");
+            }
             done(json, &r, &format!("{}\n", cell(&r["seq"])))
         }
         What::Read { at, lines } => {
@@ -1102,6 +1114,20 @@ mod tests {
 
     fn words(w: &[&str]) -> Vec<String> {
         w.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A text that went to a Host's terminal points to `rapp host send`; an answer to its question, a key alone, or `--json`
+    /// does not (host-send spec §5).
+    #[test]
+    fn the_host_hint_shows_only_for_text() {
+        let host = json!({"ok": true, "term": "term:pty:00000000000000aa", "seq": 3, "host_agent": true});
+        let other = json!({"ok": true, "term": "term:pty:00000000000000aa", "seq": 3});
+        assert_eq!(host_hint(&host, "x", None, false), Some(HOST_HINT));
+        assert_eq!(HOST_HINT, "给 Host 送话可以用 rapp host send：收不下会直接告诉你，Host 也知道是谁送的");
+        assert_eq!(host_hint(&other, "x", None, false), None);
+        assert_eq!(host_hint(&host, "x", None, true), None);
+        assert_eq!(host_hint(&host, "1", Some(3), false), None);
+        assert_eq!(host_hint(&host, "", None, false), None);
     }
 
     #[test]

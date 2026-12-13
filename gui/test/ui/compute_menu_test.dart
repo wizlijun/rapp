@@ -8,6 +8,7 @@ import 'package:rapp/ai_usage_model.dart' show aiUnix;
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
+import 'package:rapp/ui/compute_today.dart' show computeTip;
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -27,9 +28,12 @@ void main() {
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
   // A snapshot of today (the viewer's day) made at [at].
-  Map<String, dynamic> snap(int at, {int busy = 372}) {
+  Map<String, dynamic> snap(int at, {int busy = 372, int work = 744}) {
     final base = aiSnapshot(at: at);
-    return {...base, 'today': {...(base['today'] as Map<String, dynamic>), 'date': '2026-12-13', 'busy_min': busy}};
+    return {
+      ...base,
+      'today': {...(base['today'] as Map<String, dynamic>), 'date': '2026-12-13', 'busy_min': busy, 'work_min': work},
+    };
   }
 
   setUp(() {
@@ -172,5 +176,98 @@ void main() {
     await open(tester);
     expect(find.byKey(const Key('compute-menu')), findsNothing);
     expect(find.byType(AiUsageDetail), findsOneWidget);
+  });
+
+  // SF-261213-27: 工时 / 忙碌.
+  String textOf(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(Key(key))).data!;
+
+  // The words the block shows under its value (the one Text inside its sub line).
+  String subOf(WidgetTester tester) => tester
+      .widget<Text>(find.descendant(of: find.byKey(const Key('count-compute-sub')), matching: find.byType(Text)))
+      .data!;
+
+  testWidgets('the block says 工时 / 忙碌, 工时 first, with the words under it and what they mean on a hover', (tester) async {
+    await boot(tester, [
+      {'id': 'm1', 'name': 'mini'},
+    ]);
+    expect(textOf(tester, 'count-compute-value'), '12.4h / 6.2h');
+    // The words beside the title say what the two numbers are; the line under them keeps the tasks first.
+    expect(textOf(tester, 'count-compute-note'), '工时 / 忙碌');
+    expect(subOf(tester), startsWith('7 个任务'));
+    final tip = tester.widget<Tooltip>(
+        find.ancestor(of: find.byKey(const Key('count-compute')), matching: find.byType(Tooltip)).first);
+    expect(tip.message, computeTip);
+    expect(computeTip, contains('工时是各任务时长相加'));
+    expect(computeTip, contains('忙碌是有任务在跑的真实时间'));
+  });
+
+  testWidgets('every row of the menu has both numbers, the offline one and the out-of-date one too', (tester) async {
+    await boot(tester, [
+      {'id': 'm1', 'name': 'mini'},
+      {'id': 'm2', 'name': 'air'},
+      {'id': 'm3', 'name': 'linux'},
+    ]);
+    // air's numbers are 45 minutes old; linux went offline with its numbers of today.
+    t.emit({'event': 'ai_usage', 'id': 'm2', ...snap(nowU - 45 * 60, busy: 300, work: 600)});
+    t.emit({'event': 'ai_usage', 'id': 'm3', 'gone': true});
+    await settle(tester);
+    // Counted: mini and linux, 744 + 744 min of 工时, 372 + 372 of 忙碌.
+    expect(textOf(tester, 'count-compute-value'), '24.8h / 12.4h');
+    await open(tester);
+    expect(textOf(tester, 'compute-head'), '工时 / 忙碌');
+    expect(textOf(tester, 'compute-pair-m1'), '12.4h / 6.2h');
+    expect(textOf(tester, 'compute-pair-m2'), '10.0h / 5.0h');
+    expect(textOf(tester, 'compute-line-m2'), contains('没算'));
+    expect(textOf(tester, 'compute-pair-m3'), '12.4h / 6.2h');
+    expect(textOf(tester, 'compute-line-m3'), contains('离线'));
+    // The numbers sit on the row's first line, whole, inside the menu.
+    final menu = tester.getRect(find.byKey(const Key('compute-menu')));
+    for (final id in ['m1', 'm2', 'm3']) {
+      final r = tester.getRect(find.byKey(Key('compute-pair-$id')));
+      expect(menu.contains(r.topLeft) && menu.contains(r.bottomRight - const Offset(0.01, 0.01)), isTrue, reason: id);
+    }
+  });
+
+  for (final width in [320.0, 390.0]) {
+    testWidgets('at ${width.toInt()} wide both numbers show whole: no ellipsis, no overflow', (tester) async {
+      await boot(tester, [
+        {'id': 'm1', 'name': 'mini'},
+      ], width: width);
+      expect(tester.takeException(), isNull);
+      // The first row scrolls sideways this narrow: bring 今日算力 into view.
+      await tester.dragUntilVisible(find.byKey(const Key('count-compute')),
+          find.descendant(of: find.byKey(const Key('counts')), matching: find.byType(Scrollable)), const Offset(-80, 0));
+      await tester.pump();
+      final value = find.byKey(const Key('count-compute-value'));
+      expect(tester.widget<Text>(value).data, '12.4h / 6.2h');
+      expect(tester.widget<Text>(value).overflow, isNot(TextOverflow.ellipsis));
+      // Drawn inside its block (shrunk when it must be, never cut).
+      final cell = tester.getRect(find.byKey(const Key('count-compute')));
+      final drawn = tester.getRect(value);
+      expect(drawn.left, greaterThanOrEqualTo(cell.left));
+      expect(drawn.right, lessThanOrEqualTo(cell.right));
+      // 「工时 / 忙碌」 still says what they are; the line under them drops what does not fit, whole parts only.
+      expect(textOf(tester, 'count-compute-note'), '工时 / 忙碌');
+      final note = tester.getRect(find.byKey(const Key('count-compute-note')));
+      expect(note.right, lessThanOrEqualTo(cell.right));
+      final sub = subOf(tester);
+      expect(sub, isNot(contains('…')));
+      expect(r'7 个任务 · ≈$41.3'.startsWith(sub), isTrue, reason: sub);
+      expect(sub, startsWith('7 个任务'));
+      final subRect = tester.getRect(find.descendant(of: find.byKey(const Key('count-compute-sub')), matching: find.byType(Text)));
+      expect(subRect.right, lessThanOrEqualTo(cell.right));
+    });
+  }
+
+  testWidgets('a block too narrow for the tasks and the cost drops the cost first, the numbers stay whole', (tester) async {
+    // The blocks share the width down to 108 each (below that they scroll sideways at 150): 6 blocks just over it.
+    await boot(tester, [
+      {'id': 'm1', 'name': 'mini'},
+    ], width: 7 * 12 + 6 * 108.5);
+    expect(tester.takeException(), isNull);
+    final sub = subOf(tester);
+    expect(sub, '7 个任务', reason: 'the cost goes first');
+    expect(textOf(tester, 'count-compute-note'), '工时 / 忙碌');
+    expect(textOf(tester, 'count-compute-value'), '12.4h / 6.2h');
   });
 }

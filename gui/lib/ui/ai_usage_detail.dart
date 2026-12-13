@@ -408,8 +408,9 @@ class AiOverviewTab extends StatelessWidget {
           children: [
             row('', ['今天', '本周', '本月']),
             row('任务', [for (final p in periods) each(p, (p) => '${p.tasks}')]),
-            row('忙碌时长', [for (final p in periods) each(p, (p) => aiHours(p.busyMin))]),
-            row('工时', [for (final p in periods) each(p, (p) => aiHours(p.workMin))]),
+            // 工时 first, then 忙碌, as 今日算力 says them (SF-261213-27).
+            row('工时', [for (final p in periods) each(p, (p) => aiHours(p.workMin))], key: const ValueKey('ai-work-row')),
+            row('忙碌', [for (final p in periods) each(p, (p) => aiHours(p.busyMin))], key: const ValueKey('ai-busy-row')),
             row('token', [for (final p in periods) each(p, (p) => aiTokenWord(p.tokens.main))]),
             row('缓存读取', [for (final p in periods) each(p, (p) => aiTokenWord(p.tokens.cacheRead))]),
             row('成本', [for (final p in periods) each(p, (p) => money(p.cost))], key: const ValueKey('ai-cost-row')),
@@ -842,21 +843,21 @@ class _AiDailyTabState extends State<AiDailyTab> {
             key: const Key('ai-daily-table'),
             columnWidths: const {0: FlexColumnWidth(1.6), 5: FlexColumnWidth(1.6)},
             children: [
-              line(['日期', '任务', '忙碌', '工时', 'token', '成本'], head: true),
+              line(['日期', '任务', '工时', '忙碌', 'token', '成本'], head: true),
               for (final (day, r) in rows)
                 line([
                   aiDayWord(day),
                   '${r.tasks}',
-                  aiHours(r.busyMin),
                   aiHours(r.workMin),
+                  aiHours(r.busyMin),
                   r.tokens.isEmpty ? '—' : aiTokenWord(r.tokens.main),
                   aiCostWord(r.cost, currency: d.currency, perUsd: d.perUsd) ?? '—',
                 ], key: ValueKey('ai-day-${_key(day)}')),
               line([
                 totalLabel,
                 '${total.tasks}',
-                aiHours(total.busyMin),
                 aiHours(total.workMin),
+                aiHours(total.busyMin),
                 aiTokenWord(total.tokens.main),
                 aiCostWord(total.cost, currency: d.currency, perUsd: d.perUsd) ?? '—',
               ], key: const ValueKey('ai-daily-total')),
