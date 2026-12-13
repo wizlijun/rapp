@@ -282,6 +282,8 @@ pub const WORKING: &str = "working";
 /// a question or has no status (rule 6; a question's status too).
 pub const NO_HOST: &str = "no host";
 pub const STARTING: &str = "starting";
+/// Why `rapp host send` refused a line: the Host's program is not running, and none is starting (rule 4a: `can_send`).
+pub const DOWN: &str = "down";
 pub const BLOCKED: &str = "blocked";
 
 /// A wake waits for the Host's work to end, but no longer than this: its status may be stuck.
@@ -403,6 +405,8 @@ pub struct Mem {
     start_failed: Option<u64>,
 
     run: Option<HostRun>,
+    /// When a run was last seen to end: its restart may be under way, with no start command typed (`down`).
+    stopped: Option<u64>,
     /// Since when the command line is not empty.
     line: Option<u64>,
     /// The status seen last, and since when patrols are refused for what was typed at it.
@@ -454,6 +458,7 @@ impl Mem {
             start_fails: 0,
             start_failed: None,
             run: None,
+            stopped: None,
             line: None,
             seq: None,
             unsent: None,
@@ -536,7 +541,7 @@ impl Mem {
             }
             Front::Shell => {
                 self.watched = true;
-                self.run = None;
+                self.stop(now);
                 // Sending it ended the empty prompt: this is the next one.
                 if row.prompt == Some(true) {
                     self.start_ended(now);
@@ -569,9 +574,17 @@ impl Mem {
     /// The terminal seen so far is gone, and what ran in it.
     fn left(&mut self, now: u64) {
         self.start_ended(now);
-        (self.run, self.line, self.working) = (None, None, None);
+        self.stop(now);
+        (self.line, self.working) = (None, None);
         (self.seq, self.unsent, self.pushed_seq) = (None, None, None);
         (self.input, self.others) = (None, None);
+    }
+
+    /// The Host's program is not running (any more).
+    fn stop(&mut self, now: u64) {
+        if self.run.take().is_some() {
+            self.stopped = Some(now);
+        }
     }
 
     /// The Host is not running: a start that did not last until now failed.
@@ -595,6 +608,7 @@ impl Mem {
             self.opened.as_mut(),
             self.typed.as_mut(),
             self.start_failed.as_mut(),
+            self.stopped.as_mut(),
             self.line.as_mut(),
             self.unsent.as_mut(),
             self.unclear.as_mut(),
@@ -845,10 +859,25 @@ fn not_yet(mem: &Mem, now: u64) -> Option<&'static str> {
     }
 }
 
+/// Whether the Host's program is not running and none is starting either: its starts keep failing (until the pause
+/// after them is over), its directory is not there, or neither the component, a start command, a new terminal nor the
+/// end of a run (a restart, say) came within `Waits::ran` and `Waits::settle` (a start that shows no Host by then has
+/// failed, and the component types none at a busy line).
+fn down(mem: &Mem, now: u64) -> bool {
+    let wait = mem.waits.ran + mem.waits.settle;
+    let begun = [Some(mem.started), mem.typed, mem.opened, mem.stopped].into_iter().any(|t| within(t, wait, now));
+    let failing = mem.start_fails >= STARTS && within(mem.start_failed, mem.waits.starts_failed, now);
+    mem.run.is_none() && (failing || !mem.dir_ok || !begun)
+}
+
 /// Whether a line from `rapp host send` may go to the Host, `row` (its terminal), and how; else the error: in
 /// the order of the host-send spec's §4, rules 5–8 (typing is looked at before work, as a Host at work may take it).
 pub fn can_send(row: &TermRow, mem: &Mem, now: u64) -> Result<SendHow, &'static str> {
-    // A Host whose program is not running (yet) is starting: it may come, and `--wait` waits for it.
+    // A Host whose program is not running, and is not starting either, is down: `--wait` would wait in vain.
+    if down(mem, now) {
+        return Err(DOWN);
+    }
+    // A Host whose program is not running yet is starting: it may come, and `--wait` waits for it.
     let why = not_yet(mem, now);
     if why == Some(STARTING) {
         return Err(STARTING);
@@ -1993,13 +2022,33 @@ mod tests {
         #[cfg(not(windows))]
         assert_eq!(c.line(), r"cd '/a b/it'\''s' && 'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '$(x) '\''y'\''' ''");
     }
-    /// The Host as `row` at `t`, for `can_send`: the component saw it then, and somebody typed at `typed` (seconds since
-    /// the component started).
-    fn can_send_at(row: TermRow, typed: Option<u64>, t: u64) -> Result<SendHow, &'static str> {
+    /// What the component did before its look, for `can_send_at` (times in seconds since it started).
+    #[derive(Clone, Copy)]
+    enum Before {
+        Nothing,
+        /// Typed the start command.
+        Typed(u64),
+        /// Opened the terminal.
+        Opened(u64),
+        /// This many failed starts in a row, the last one failed at the first time; the start command typed at the second.
+        Failed(u32, u64, u64),
+        /// Found no directory for the Host.
+        NoDir,
+    }
+
+    /// The Host as `row` at `t`, for `can_send`: the component did `before`, saw it then, and somebody typed at
+    /// `typed` (seconds since the component started).
+    fn can_send_at(before: Before, row: TermRow, typed: Option<u64>, t: u64) -> Result<SendHow, &'static str> {
         let c = cfg();
         let mut mem = Mem::new(Waits::default(), T0);
+        match before {
+            Before::Typed(s) => mem.typed = Some(T0 + s),
+            Before::Opened(s) => mem.opened = Some(T0 + s),
+            Before::Failed(n, f, s) => (mem.start_fails, mem.start_failed, mem.typed) = (n, Some(T0 + f), Some(T0 + s)),
+            Before::Nothing | Before::NoDir => {}
+        }
         let row = TermRow { input: typed.map(|s| T0 + s), ..row };
-        mem.see(&c, std::slice::from_ref(&row), false, true, T0 + t);
+        mem.see(&c, std::slice::from_ref(&row), false, !matches!(before, Before::NoDir), T0 + t);
         can_send(&row, &mem, T0 + t)
     }
 
@@ -2011,26 +2060,64 @@ mod tests {
     #[test]
     fn can_send_follows_the_spec_table() {
         let idle = || host("idle", 7, T0);
+        use Before::*;
         let cases = [
-            ("just started", idle(), None, 10, Err(STARTING)),
-            ("just started, at a question", host("blocked", 7, T0), None, 10, Err(STARTING)),
-            // Its program is not running (yet): it may be starting, and --wait waits for it.
-            ("not running", prompt(), None, 100, Err(STARTING)),
-            ("not running, typed at", prompt(), Some(90), 100, Err(STARTING)),
-            ("at a question", host("blocked", 7, T0), None, 100, Err(BLOCKED)),
-            ("no status", host_without_status(), None, 100, Err(BLOCKED)),
-            ("at a question, typed at", host("blocked", 7, T0), Some(90), 100, Err(BLOCKED)),
-            ("typed at 299 s ago", idle(), Some(100), 399, Err(TYPED)),
-            ("typed at 301 s ago", idle(), Some(100), 401, Ok(SendHow::Reply { seq: 7 })),
-            ("working, no app", host_of("working", None), None, 100, Err(WORKING)),
-            ("working, codex", host_of("working", Some("codex")), None, 100, Err(WORKING)),
-            ("working, Claude Code", host_of("working", Some("claude-code")), None, 100, Ok(SendHow::Say)),
-            ("working, Claude Code, typed at", host_of("working", Some("claude-code")), Some(90), 100, Err(TYPED)),
-            ("idle", idle(), None, 100, Ok(SendHow::Reply { seq: 7 })),
+            ("just started", Nothing, idle(), None, 10, Err(STARTING)),
+            ("just started, at a question", Nothing, host("blocked", 7, T0), None, 10, Err(STARTING)),
+            // Its program is not running yet, and a start is under way: --wait waits for it.
+            ("not running, the component just started", Nothing, prompt(), None, 89, Err(STARTING)),
+            ("not running, start typed 89 s ago", Typed(111), prompt(), None, 200, Err(STARTING)),
+            ("not running, terminal opened 89 s ago", Opened(111), prompt(), None, 200, Err(STARTING)),
+            ("not running, start typed after 2 failed", Failed(2, 180, 190), prompt(), None, 200, Err(STARTING)),
+            // After the 10-minute pause the component tries again: that start is like any other.
+            ("after the 10-minute pause, a start just typed", Failed(3, 100, 700), prompt(), None, 710, Err(STARTING)),
+            // Its program is not running, and none is starting: --wait would wait in vain.
+            ("not running, no start", Nothing, prompt(), None, 100, Err(DOWN)),
+            ("not running, no start, typed at", Nothing, prompt(), Some(90), 100, Err(DOWN)),
+            ("not running, start typed 90 s ago", Typed(110), prompt(), None, 200, Err(DOWN)),
+            ("not running, terminal opened 90 s ago", Opened(110), prompt(), None, 200, Err(DOWN)),
+            ("not running, starts keep failing", Failed(3, 190, 190), prompt(), None, 200, Err(DOWN)),
+            ("after the 10-minute pause, no start", Failed(3, 100, 100), prompt(), None, 710, Err(DOWN)),
+            ("not running, no directory", NoDir, prompt(), None, 10, Err(DOWN)),
+            // Failed starts before do not matter once it runs.
+            ("running after 3 failed starts", Failed(3, 0, 0), idle(), None, 30, Ok(SendHow::Reply { seq: 7 })),
+            ("at a question", Nothing, host("blocked", 7, T0), None, 100, Err(BLOCKED)),
+            ("no status", Nothing, host_without_status(), None, 100, Err(BLOCKED)),
+            ("at a question, typed at", Nothing, host("blocked", 7, T0), Some(90), 100, Err(BLOCKED)),
+            ("typed at 299 s ago", Nothing, idle(), Some(100), 399, Err(TYPED)),
+            ("typed at 301 s ago", Nothing, idle(), Some(100), 401, Ok(SendHow::Reply { seq: 7 })),
+            ("working, no app", Nothing, host_of("working", None), None, 100, Err(WORKING)),
+            ("working, codex", Nothing, host_of("working", Some("codex")), None, 100, Err(WORKING)),
+            ("working, Claude Code", Nothing, host_of("working", Some("claude-code")), None, 100, Ok(SendHow::Say)),
+            ("working, Claude Code, typed at", Nothing, host_of("working", Some("claude-code")), Some(90), 100, Err(TYPED)),
+            ("idle", Nothing, idle(), None, 100, Ok(SendHow::Reply { seq: 7 })),
         ];
-        for (what, row, typed, t, want) in cases {
-            assert_eq!(can_send_at(row, typed, t), want, "{what}");
+        for (what, before, row, typed, t, want) in cases {
+            assert_eq!(can_send_at(before, row, typed, t), want, "{what}");
         }
+    }
+
+    /// A Host that just left its program is starting a while, whether or not the shell is back at an empty prompt (the
+    /// component types no start at a busy line): that is when its restart begins, not the component's.
+    #[test]
+    fn a_host_that_just_left_is_starting_a_while() {
+        let c = cfg();
+        let mut mem = Mem::new(Waits::default(), T0);
+        let at = |mem: &mut Mem, row: TermRow, t: u64| {
+            mem.see(&c, std::slice::from_ref(&row), false, true, T0 + t);
+            can_send(&row, mem, T0 + t)
+        };
+        assert_eq!(at(&mut mem, host("idle", 7, T0), 0), Err(STARTING));
+        assert_eq!(at(&mut mem, half_typed(), 100), Err(STARTING));
+        assert_eq!(at(&mut mem, half_typed(), 189), Err(STARTING));
+        assert_eq!(at(&mut mem, half_typed(), 190), Err(DOWN));
+        // Its terminal gone and a new one there: the same.
+        let mut mem = Mem::new(Waits::default(), T0);
+        assert_eq!(at(&mut mem, host("idle", 7, T0), 0), Err(STARTING));
+        mem.see(&c, &[], false, true, T0 + 100);
+        let other = TermRow { id: "term:pty:2".into(), ..half_typed() };
+        assert_eq!(at(&mut mem, other.clone(), 150), Err(STARTING));
+        assert_eq!(at(&mut mem, other, 190), Err(DOWN));
     }
 
     #[test]
