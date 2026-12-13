@@ -298,6 +298,8 @@
 
 ## 撤下来
 
+**2026-12-13 已关**：东家试用后让先关掉（Windows 上远端打一个英文字母就弹写作条，太抢，又没地方设置），Mac、Windows、Linux 一起关。做法是第一种：`inlineBarOn` 默认改成 false，代码都留着；写作条自己的测试在测试里把开关打开。要重新打开，把默认改回 true，或构建时加 `--dart-define=RAPP_INLINE_BAR=true`。
+
 第一期随时可能撤下来。属于它的代码都标着 `INLINE-BAR`（`grep -rn INLINE-BAR gui/lib Sources gui/macos`）。
 
 **先关（不删代码）**
