@@ -29,6 +29,12 @@ final class InputInjector {
     /// A press or scroll was dropped under another process's window (not the lock screen): its pid,
     /// its owner name and the input point in global points. Called on the caller's queue.
     var onCovered: ((pid_t, String, CGPoint) -> Void)?
+    /// Input was dropped because it would land on rApp's own window (SF-261213-08). Called on the caller's queue.
+    var onRapp: (() -> Void)?
+    /// rApp never works itself: no press, scroll, key down or text reaches its windows.
+    private let selfGuard = SelfInputGuard(ownPid: ProcessInfo.processInfo.processIdentifier, isRapp: InputInjector.isRapp)
+    /// The last answer for a scroll's point: a burst of wheel packets asks the window list once in a while.
+    private var scrollOwner: (point: CGPoint, at: TimeInterval, drop: Bool)?
 
     init(app: NSRunningApplication?, display: CGRect, log: @escaping (String) -> Void) {
         self.app = app
@@ -49,6 +55,7 @@ final class InputInjector {
         case let .scroll(window, x, y, dx, dy):
             guard let target = table.first(where: { $0.id == window }) else { return }
             let point = globalPoint(target, x, y)
+            guard !onRappWindow(point, scrolling: true) else { return }
             guard clearToPointerInput(at: point, window: target, scrolling: true) else { return }
             post(.mouseMoved, at: point, button: .left)
             let clamp: (Float) -> Int32 = { Int32(max(-10_000, min(10_000, $0.rounded()))) }
@@ -63,6 +70,7 @@ final class InputInjector {
 
         case let .text(text):
             activateIfNeeded(table: table)
+            guard !rappInFront() else { return }
             for chunk in chunkUTF16(text) {
                 for keyDown in [true, false] {
                     guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) else { continue }
@@ -77,6 +85,7 @@ final class InputInjector {
 
         case let .key(keyCode, modifiers, down):
             activateIfNeeded(table: table)
+            if down, rappInFront() { return }
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: down) else { return }
             event.flags = CGEventFlags(rawValue: modifiers)
             postHere(event)
@@ -104,7 +113,7 @@ final class InputInjector {
         }
         switch kind {
         case .down:
-            guard clearToPointerInput(at: point, window: window) else {
+            guard !onRappWindow(point), clearToPointerInput(at: point, window: window) else {
                 droppedButtons.insert(button)
                 return
             }
@@ -182,8 +191,46 @@ final class InputInjector {
         return false
     }
 
+    /// The window on top at `point` is rApp's (SF-261213-08): the press or scroll is dropped and B is told.
+    private func onRappWindow(_ point: CGPoint, scrolling: Bool = false) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        let drop: Bool
+        if scrolling, let last = scrollOwner, last.point == point || now - last.at < 0.2 {
+            drop = last.drop
+        } else {
+            drop = selfGuard.dropsPointer(owner: topOwner(at: point).pid)
+        }
+        if scrolling { scrollOwner = (point, now, drop) }
+        if drop {
+            log(scrolling ? "scroll dropped: rApp's own window" : "click dropped: rApp's own window")
+            onRapp?()
+        }
+        return drop
+    }
+
+    /// rApp is the frontmost app: a key down or text is dropped and B is told.
+    private func rappInFront() -> Bool {
+        guard selfGuard.dropsKeys(front: NSWorkspace.shared.frontmostApplication?.processIdentifier) else { return false }
+        log("key dropped: rApp is in front")
+        onRapp?()
+        return true
+    }
+
+    /// The bundle rapp-host runs from (rApp's own, in a package; nil in a build tree).
+    private static let ownBundle = RappSelf.ownBundle(
+        executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
+
+    /// The process `pid` is rApp: by bundle id, or by what its bundle holds.
+    static func isRapp(_ pid: Int32) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        return RappSelf.isRapp(bundleId: app.bundleIdentifier, bundlePath: app.bundleURL, own: ownBundle)
+            || RappSelf.isRapp(executable: app.executableURL)
+    }
+
     /// The owner of the frontmost on-screen window containing `point` (global points); see `topWindowOwner`.
-    private func topOwner(at point: CGPoint) -> (pid: pid_t, name: String) {
+    private func topOwner(at point: CGPoint) -> (pid: pid_t, name: String) { Self.topOwner(at: point) }
+
+    static func topOwner(at point: CGPoint) -> (pid: pid_t, name: String) {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         let windows = list.compactMap { entry -> ScreenWindow? in

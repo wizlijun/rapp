@@ -200,13 +200,30 @@
 - [ ] 7. 改了设备密码以后扫旧的码（事先拍下来）：提示「密码已经改过，请向对方要新的连接串」。
 - [ ] 8. 扫码页里切到后台再回来：扫码页已经关了，相机灯灭。
 
-### 电脑、iPad 批准别的设备的 Host 定时命令任务（SF-261213-08，合并 506ad76d，2026-12-13）
+### 电脑、iPad 批准别的设备的 Host 定时命令任务（SF-261213-08，2026-12-14 重做，恢复 506ad76d 的做法）
 
 代码和测试核实过（iPad 没有本机服务，批准走 app 自己的 hub，和手机同一段代码；`host_cron_need_test.dart` 里 iOS 的用例、testkit `host_cron_approve.rs`）。下面都没在真机上做。
 
 - [ ] 1. Mac 上打开别的设备的 Host 设置 → 定时任务，等批准的命令任务点「批准」：变成已批准；那台设备 Host 目录的 `log/cron-edits.jsonl` 最后一行 `from` 写着这台 Mac 和 `"ui":"desktop"`。
 - [ ] 2. iPad 上同样做一遍：能批准，`from.ui` 是 `tablet`。
 - [ ] 3. 批准前让 Host 改一下那条命令，再点「批准」：提示「这条任务的命令刚改过，再看一眼」，仍是等批准。
+- [ ] 4. Mac 上全局设置 →「放行」：先列出本机和别的设备；点别的设备，放开一类，那台设备的「放行」页里看得到。
+- [ ] 5. Mac 上用真的鼠标、触控板点「批准」「允许这一次」「放开」都生效；用 `osascript`（System Events `click`）、`cliclick` 这类合成点击，或者辅助功能的「按下」去点：都不生效，窗口底部出「这里要你亲手点，模拟的点击不算」。**不要在东家正在用的 rApp 上试，换一台测试机或测试账户。**
+- [ ] 6. 已知会被误挡的：通用控制（Universal Control）、屏幕共享、语音控制、辅助功能键盘点这几个按钮不算（它们发的点击带别的进程的号），确认提示看得懂。
+- [ ] 7. 从别的设备串流这台 Mac 的桌面，点 rApp 自己的窗口：点不进去，那边提示「那边是 rApp 自己的窗口，rApp 不操作自己」；rApp 在前台时从那边打字也不进。点别的 app 照旧。
+- [ ] 8. 终端窗口里出 rApp 卡片时按 y：命令不跑，卡片在这个窗口作废，「需要你」里照旧能允许；按 n 照旧拒绝。
+- [ ] 9. 装好的 rApp 里 `/Applications/rApp.app/Contents/MacOS/rapp-host app --actions x.json`（发布版）：回「发布版不认 --actions」，退出 2。
+
+### SF-261213-08 的 Windows 部分（分支 `fix/sf-261213-08-windows`，2026-12-14，**还没合进 main**）
+
+Mac 上跑不了 Windows 门禁，这部分单独放在分支上。共用的部分（host-core 的 `front_blocked`、Dart 的按钮守卫）已经在 main 里；Windows 上在这个分支合进来以前，按钮守卫只要求「指针在按钮上抬起」，还不看是不是合成的。
+
+- [ ] 1. Windows 机器上 `git fetch origin`，`git checkout -B fix/sf-261213-08-windows origin/fix/sf-261213-08-windows`，再 `git merge origin/main`。
+- [ ] 2. 跑 `scripts/check-windows.ps1`。过了：在 main 上 `git merge --no-ff fix/sf-261213-08-windows`（`merge: Windows 上 rApp 不操作自己、批准不认合成点击（fix/sf-261213-08-windows）`），推 `origin/main`。没过：修在分支上，别直接合。
+- [ ] 3. 真机：电脑 app 上点别的设备 Host 定时任务的「批准」→ 批准了；本机的也能批。
+- [ ] 4. 真机：真鼠标、触摸屏手指点「批准」「允许这一次」「放开」生效。**要是真点也被拒**：看 `gui/windows/runner/input_origin_channel.cpp` 里 `GetCurrentInputMessageSource` 在 Flutter 视图窗口过程里回的 `originId`（触摸可能是 `IMO_SYSTEM`，应当算真的）。
+- [ ] 5. 真机：PowerShell 用 UI Automation 的 Invoke 按「批准」、用 `SendInput`（比如 AutoHotkey 的 `Click`）点「批准」→ 都不生效，底部出「这里要你亲手点，模拟的点击不算」。
+- [ ] 6. 真机：从别的设备串流这台 Windows，点 rApp 的窗口 → 不注入，那边提示「那边是 rApp 自己的窗口，rApp 不操作自己」；rApp 在前台时打字也不进。系统模式（secure helper 连着）下再试一次。
 
 ### 远程右键菜单「粘贴」（SF-261212-06，feat/menu-paste，2026-12-13）
 

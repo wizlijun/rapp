@@ -188,6 +188,8 @@ case let .serve(options):
     // `exit` line on stdout, which the service passes on as the error.
     let output = WorkerOutput(json: options.json || options.relayInput)
     if options.relayInput { relayEventsTo(output) }
+    // rApp never works its own window (SF-261213-08).
+    if let id = options.app, RappSelf.isRapp(bundleId: id) { output.finish(ExitCode.usage, RappSelf.refusal) }
     // The legacy form asks for the permissions as before; `serve` never prompts.
     let legacy = options.app == nil
     let missing = missingPermissions(permissions(prompt: legacy), relayInput: options.relayInput)

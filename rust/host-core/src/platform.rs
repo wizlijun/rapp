@@ -223,8 +223,15 @@ pub trait InputOps: Send {
     fn text(&mut self, units: &[u16]);
     fn paste_key(&mut self);
     fn release(&mut self, keys: &[u16], buttons: &[MouseButton]);
-    /// `Some("elevated")` on Windows when the window under `at` belongs to a higher-privilege process.
+    /// `Some("elevated")` on Windows when the window under `at` belongs to a higher-privilege process; `Some("rapp")` when
+    /// it is rApp's own (SF-261213-08: rApp never works itself).
     fn blocked_by(&mut self, at: Point) -> Option<String>;
+    /// Where a key down or text would land when the window in front is rApp's own: `Some("rapp")` (SF-261213-08). Keys
+    /// ask this besides [`InputOps::blocked_by`], which they ask at the focused window of the table, if any. None where
+    /// the platform cannot tell.
+    fn front_blocked(&mut self) -> Option<String> {
+        None
+    }
 }
 
 pub trait InputSourceOps: Send {

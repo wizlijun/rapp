@@ -31,6 +31,7 @@ import 'model_mark.dart';
 import 'step_slider.dart';
 import 'tokens.dart';
 import 'alert_marks.dart';
+import '../human_press.dart';
 import 'popup_motion.dart';
 
 const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
@@ -1268,6 +1269,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Future<void> _approveCron(CronJob j) async {
     final link = _link;
     if (link == null) return;
+    // Only a person's press approves (SF-261213-08).
+    if (!await HumanPress.check()) return _say(humanPressText);
     final why = await link.approveHostCron(_id, j.id, j.sig ?? '');
     if (!mounted) return;
     if (why == null) setState(() => _cronAnswered.add(j.id));
@@ -2088,7 +2091,7 @@ class _CronRow extends StatelessWidget {
             if (edited || job.sig == null)
               alertText(context, cronWriteFirstText, key: Key('cron-write-first-${job.id}'), style: base)
             else
-              RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove),
+              HumanPressTarget(child: RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove)),
           ]),
         ),
     ]);

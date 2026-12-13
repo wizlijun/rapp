@@ -977,6 +977,25 @@ fn elevated_window_reports_input_blocked() {
     assert!(!platform.log().iter().any(|l| l.starts_with("mouse ")), "{:?}", platform.log());
 }
 
+/// SF-261213-08: a key down while rApp's own window is in front goes nowhere and B is told `rapp`; its up still goes.
+#[test]
+fn keys_with_rapp_in_front_report_input_blocked() {
+    let (platform, host) = serve();
+    let (mut c, _id) = with_window(&host);
+    platform.clear_log();
+    platform.set_rapp_front(true);
+    c.send(&client::key(36, 0, true));
+    c.wait_for(|m| matches!(m, Incoming::InputBlocked(by) if by == "rapp"));
+    assert_eq!(host.wait_event("input_blocked")["by"], "rapp");
+    c.send(&client::key(36, 0, false));
+    wait_log(&platform, |l| l.iter().any(|x| x == "key 36 up"));
+    assert!(!platform.log().iter().any(|l| l == "key 36 down"), "{:?}", platform.log());
+    // rApp no longer in front: the key goes.
+    platform.set_rapp_front(false);
+    c.send(&client::key(36, 0, true));
+    wait_log(&platform, |l| l.iter().any(|x| x == "key 36 down"));
+}
+
 #[test]
 fn cover_is_announced_every_5s_and_dismissed() {
     let (platform, host) = serve();

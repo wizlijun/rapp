@@ -557,7 +557,7 @@ pub async fn answer(state: &Arc<State>, op: Op, by: Value) -> Value {
                 Op::HostCron { act, job, .. } => json!({"act": act, "job": job}),
                 _ => Value::Null,
             };
-            let out = super::cron::answer(state, host_dir(state), op, local).await;
+            let out = super::cron::answer(state, host_dir(state), op, local, &by).await;
             let mut fields = by;
             (fields["act"], fields["job"], fields["ok"]) = (act["act"].clone(), act["job"].clone(), json!(out["ok"] == true));
             state.log.event(if out["ok"] == true { Lvl::Info } else { Lvl::Warn }, "host_cron", fields);

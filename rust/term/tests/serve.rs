@@ -3663,7 +3663,8 @@ async fn a_card_reaches_the_targets_window() {
     let w = Worker::start_gated(root.path()).await;
     let (_d, cwd) = real_dir();
     let cwd = Path::new(&cwd);
-    // The only test of y and n typed in a real window: where zsh is, it runs, and a zsh with no hook is a failure.
+    // The only test of y and n typed in a real window (y allows nothing, n refuses): where zsh is, it runs, and a zsh
+    // with no hook is a failure.
     let Some((mut win, id)) = prompt_window(&w, "acc", cwd).await else {
         assert!(!Path::new("/bin/zsh").exists(), "zsh is here but never came to a hooked prompt: the window's y/n went untested");
         eprintln!("note: no zsh here; the window's y/n is not tested");
@@ -3671,19 +3672,19 @@ async fn a_card_reaches_the_targets_window() {
     };
     assert_eq!(one(&w, send(None, &id, "touch made", 1)).await["error"], "waiting");
     win.wait_output("rApp：一个不在 rapp 终端里的程序 要在 ");
-    win.wait_output("里改 made · touch made —— 按 y");
+    win.wait_output("里改 made · touch made —— 按 n");
     tokio::time::sleep(Duration::from_millis(700)).await;
+    // A y there allows nothing (SF-261213-08): a program can type into the window. It is typing, which voids the card.
     win.type_in(b"y");
-    let made = cwd.join("made");
-    let end = Instant::now() + Duration::from_secs(10);
-    while !made.exists() {
-        assert!(Instant::now() < end, "never ran");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let r = one(&w, send(None, &id, "touch made", 1)).await;
-    assert_eq!(r["ok"], true, "{r}");
+    let r = one(&w, send(None, &id, "touch made", 3)).await;
+    assert_eq!((&r["error"], &r["why"]), (&json!("denied"), &json!("void")), "{r}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!cwd.join("made").exists(), "a y in the window ran it");
     let l = audit_lines(root.path()).pop().unwrap();
-    assert_eq!((&l["decision"], &l["who"], &l["device"], &l["at"], &l["via"]), (&json!("allowed_once"), &json!("person"), &json!(DEV), &json!("window"), &json!("send")), "{l}");
+    assert_eq!(l["decision"], "void", "{l}");
+    assert!(audit_lines(root.path()).iter().all(|l| l["decision"] != "allowed_once"));
+    // The y is on zsh's line: a fresh prompt for what follows.
+    win.type_in(b"\x03");
     // n: refused, and nothing runs.
     wait_named_prompt(&w, "acc").await;
     let before = win.output().matches("里改 nope · touch nope").count();

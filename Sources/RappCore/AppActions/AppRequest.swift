@@ -48,6 +48,12 @@ public protocol AppHost: AnyObject {
     /// Runs `body` while no other request acts on the same app; nil: the lock could not be taken (`body` did
     /// not run).
     func exclusive<T>(_ profile: AppProfile, _ body: () -> T) -> T?
+    /// The copy of `profile`'s app running here is rApp, whatever its bundle id says (SF-261213-08).
+    func isRapp(_ profile: AppProfile) -> Bool
+}
+
+public extension AppHost {
+    func isRapp(_ profile: AppProfile) -> Bool { false }
 }
 
 /// How long a request waits for another one on the same app to finish.
@@ -83,6 +89,8 @@ public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host
 }
 
 private func answer(_ request: AppRequest, profiles: [AppProfile], host: AppHost) -> AppReply {
+    // rApp never works itself (SF-261213-08): a data file naming it is not used at all.
+    if let why = RappSelf.refusal(in: profiles) { return failure(.refused, why) }
     let onBox: Bool
     switch request.verb {
     case "ls": return list(profiles, host)
@@ -124,6 +132,10 @@ private func answer(_ request: AppRequest, profiles: [AppProfile], host: AppHost
     // The app, and whether it can be acted on.
     guard let profile = profiles.first(where: { $0.matches(app) }) else {
         return failure(.noApp, "还不会操作「\(app)」这个应用")
+    }
+    // By bundle id and by what is running, never by name.
+    guard !RappSelf.isRapp(bundleId: profile.bundleId), !host.isRapp(profile) else {
+        return failure(.refused, RappSelf.refusal)
     }
     guard host.axTrusted else {
         return failure(.permission, "没有辅助功能权限，读不了窗口。到「系统设置」›「隐私与安全性」›「辅助功能」里打开")
