@@ -223,6 +223,9 @@ func claudeProfile() throws -> AppProfile { try shippedProfile("claude-desktop")
 func antiProfile() throws -> AppProfile { try shippedProfile("antigravity-app") }
 func grokProfile() throws -> AppProfile { try shippedProfile("grok-bot") }
 
+/// The input box's path in the fake driver's window.
+func inputPath(_ d: FakeDriver) -> [Int] { paths(ofRole: "AXTextArea", in: d.window())[0] }
+
 
 // MARK: - Fake driver
 
@@ -232,6 +235,7 @@ enum FakeCall: Equatable {
     case setValue(String)
     case type(String)
     case backspace(Int)
+    case key(BoxKey)
 }
 
 /// A pretend app window for `performSend` and the request tests: the window is rebuilt from its state on every
@@ -284,6 +288,12 @@ final class FakeDriver: AppDriver {
     private(set) var menuQuery = ""
     var pressClearsBox = true
     var pressAddsTurn = true
+    /// Delete, Return and Esc do nothing.
+    var keysIgnored = false
+    /// Esc empties the box.
+    var escClears = false
+    /// Return sends what the box holds (when it holds more than blanks), like pressing the send button.
+    var enterSends = true
     /// Values handed out one per call; the last one repeats.
     var idle: [Double] = [600]
     var frontmost: [Bool] = [false]
@@ -425,6 +435,22 @@ final class FakeDriver: AppDriver {
         record(.dismissPopup); defer { afterCall?(.dismissPopup) }
         menuOpen = false
         menuQuery = ""
+    }
+
+    /// Acts only while the box has the focus. Delete drops the last Character (an emoji with its skin tone is one).
+    func pressKey(_ key: BoxKey) {
+        record(.key(key)); defer { afterCall?(.key(key)) }
+        guard focused, !keysIgnored else { return }
+        switch key {
+        case .delete:
+            if !input.isEmpty { input.removeLast() }
+        case .enter:
+            guard enterSends, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            turns.append((mine: true, paragraphs: input.components(separatedBy: "\n")))
+            input = ""
+        case .esc:
+            if escClears { input = "" }
+        }
     }
 
     func press(_ path: [Int]) -> Bool {

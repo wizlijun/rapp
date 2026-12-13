@@ -29,6 +29,8 @@ public protocol AppDriver: AnyObject {
     func now() -> TimeInterval
     /// The element at `path` in the last `snapshot()` has the keyboard focus (read now, nothing is set).
     func isFocused(_ path: [Int]) -> Bool
+    /// Presses the key once (down and up), posted to the app's process.
+    func pressKey(_ key: BoxKey)
 }
 
 /// The only words a check may end with.
@@ -48,7 +50,7 @@ public enum CheckResult: String {
 }
 
 /// The step a send stopped at.
-public enum SendStep: String { case text, window, input, chat, write, send }
+public enum SendStep: String { case text, window, input, chat, write, send, clear, focus, key }
 
 public enum SendOutcome: Equatable {
     /// Sent and seen in the conversation (its name).
@@ -87,31 +89,29 @@ func typingChunks(_ text: String) -> [String] {
     }
 }
 
+/// A send's outcome, with what the box held at the end and the conversation it was in.
+public struct SendReport: Equatable {
+    public var outcome: SendOutcome
+    /// The box in the last whole read before returning; nil when that read was cut short or found no box.
+    public var end: BoxEnd?
+    /// The comparable part of the conversation name (`profile.chatName`) once it was recognized.
+    public var title: String?
+}
+
 /// Writes `text` into the conversation named `chat` and presses send once. Every step reads the window
-/// again; any check that does not hold stops it. Only words it wrote itself are ever cleared.
-public func performSend(_ text: String, chat: String, profile: AppProfile, driver: AppDriver) -> SendOutcome {
-    SendRun(text: text, chat: chat, profile: profile, d: driver).run()
+/// again; any check that does not hold stops it. Only words it wrote itself, exactly the words the Host left
+/// there (`left`), or, for a typed message, the start of this very message left by an earlier try, are ever
+/// cleared.
+public func performSendReporting(_ text: String, chat: String, profile: AppProfile, driver: AppDriver,
+                                 left: LeftText? = nil) -> SendReport {
+    let run = SendRun(text: text, chat: chat, profile: profile, d: driver, left: left)
+    let outcome = run.run()
+    return SendReport(outcome: outcome, end: run.end, title: run.title)
 }
 
-private enum Words {
-    static let personInApp = "有人正在用这个应用，先不动它"
-    static let personNearby = "有人刚在用这台电脑，先不动窗口"
-    static let personBeforePress = "有人正在用这个应用，没有按发送。要发的字还留在输入框里"
-    static let personWhileTyping = "打字的时候有人动了这台电脑，停下没打完。已经打进去的那部分还留在输入框里"
-    static let unsentWords = "输入框里有没发出去的字"
-    static let keysLost = "打字途中输入框没了焦点，字也不进输入框了，停下没打完"
-    static let clearedMine = "。打进去的字已经清掉，输入框和发之前一样"
-    static let leftoverStuck = "输入框里是上次没打完的这句话，没能清掉，没有打字"
-    static let newChat = "这是还没开始的新对话，发出第一句后名字会变。先在里面发一句，再用改后的名字"
-    static let cut = "窗口里的内容太多，没读全，没法核实，先不动手"
-}
-
-/// The one input box in a read of the window, and the send buttons beside it.
-private struct Box {
-    var path: [Int]
-    /// The words in it, read the way the profile's `box` says.
-    var value: String
-    var sends: [[Int]]
+public func performSend(_ text: String, chat: String, profile: AppProfile, driver: AppDriver,
+                        left: LeftText? = nil) -> SendOutcome {
+    performSendReporting(text, chat: chat, profile: profile, driver: driver, left: left).outcome
 }
 
 /// After trying to clear: the box is empty, still has words, or cannot be read.
@@ -121,21 +121,60 @@ private enum Cleared { case empty, left, unreadable }
 /// there is not exactly one button, the words are wrong (or cannot be read), or the window read was cut short.
 private enum Readback { case ok, noButton, wrong, cut }
 
-/// A read of the window: whole, none (no window), or cut short by the reader (never acted on).
-private enum Look { case window(UINode), none, cut }
-
 private final class SendRun {
     let text: String
     let chat: String
     let profile: AppProfile
     let d: AppDriver
-    /// The last read of the window was cut short.
-    private var lastReadCut = false
+    let left: LeftText?
+    private let steps: AppSteps
+    /// The box in the last whole read (see `SendReport.end`).
+    private(set) var end: BoxEnd?
+    /// The conversation's comparable name, once recognized.
+    private(set) var title: String?
+    /// Writing has begun: from then on words that start the message are ours.
+    private var wrote = false
+    /// The Host's words found in the box at step 7, until they are cleared.
+    private var hostOld: String?
     /// When typing first began (`d.now()`); nil before.
     private var typingStart: TimeInterval?
 
-    init(text: String, chat: String, profile: AppProfile, d: AppDriver) {
-        self.text = text; self.chat = chat; self.profile = profile; self.d = d
+    init(text: String, chat: String, profile: AppProfile, d: AppDriver, left: LeftText?) {
+        self.text = text; self.chat = chat; self.profile = profile; self.d = d; self.left = left
+        steps = AppSteps(profile: profile, chat: chat, d: d)
+    }
+
+    private var lastReadCut: Bool { steps.lastReadCut }
+    private func checkChat(in window: UINode) -> AppSteps.ChatCheck { steps.checkChat(in: window) }
+
+    /// A fresh read of the window; one that is cut short or finds no window leaves no box read.
+    private func look() -> AppSteps.Look {
+        let l = steps.look()
+        if case .window = l {} else { end = nil }
+        return l
+    }
+
+    /// The box in `window`; every read of it is what the report's `end` follows.
+    private func box(in window: UINode) -> AppSteps.Box? {
+        let b = steps.box(in: window)
+        end = b.map { endOf($0.value) }
+        return b
+    }
+
+    private func readBox() -> AppSteps.Box? {
+        guard case .window(let w) = look() else { return nil }
+        return box(in: w)
+    }
+
+    /// Whose words `value` holds: none; the Host's old words not cleared yet (all or the start of them); the start
+    /// of (or all of) the message once this send has written; anything else is someone's.
+    private func endOf(_ value: String) -> BoxEnd {
+        if isBlank(value) { return .empty }
+        let words = boxWords(value)
+        if words.isEmpty { return .empty }
+        if let hostOld, Array(hostOld.unicodeScalars).starts(with: words.unicodeScalars) { return .mine(value) }
+        if wrote, Array(boxWords(text).unicodeScalars).starts(with: words.unicodeScalars) { return .mine(value) }
+        return .other
     }
 
     func run() -> SendOutcome {
@@ -153,23 +192,13 @@ private final class SendRun {
 
         // 3. Minimized: restore only when nobody has used the device for a minute, then wait for the box.
         var restored = false
-        if d.isMinimized {
-            if d.humanIdleSeconds() < humanWindowSeconds { return .humanBusy(Words.personNearby) }
-            d.restore()
+        switch steps.restoreIfMinimized() {
+        case .notMinimized: break
+        case .person: return .humanBusy(Words.personNearby)
+        case .cut: return .failed(.input, .unverifiable, Words.cut)
+        case .restored(let w):
             restored = true
-            var cut = false
-            waiting: for _ in 0..<5 {
-                d.pause(1)
-                switch look() {
-                case .window(let w):
-                    window = w
-                    cut = false
-                    if findAll(profile.input, in: w).count == 1 { break waiting }
-                case .cut: cut = true
-                case .none: break
-                }
-            }
-            if cut { return .failed(.input, .unverifiable, Words.cut) }
+            if let w { window = w }
         }
 
         // 4. Exactly one input box.
@@ -179,30 +208,60 @@ private final class SendRun {
         }
 
         // 5. The right conversation.
-        if case .other(let why) = checkChat(in: window) { return .failed(.chat, .rejected, why) }
+        switch checkChat(in: window) {
+        case .same(let t): title = t
+        case .other(let why): return .failed(.chat, .rejected, why)
+        }
 
         // 6. The app is not busy.
         if profile.isBusy(window) { return .appBusy }
 
-        // 7. The box is empty: words in it are someone's, not sent yet. Unless they are the start of this very
-        // message (a send before stopped half way and could not clear): those are cleared and typed again.
+        // 7. The box is empty, or holds words this send clears first when nobody is using the app: exactly the
+        // words the Host left in this conversation (`left`); or, for a typed message, the start of this very
+        // message (a send before stopped half way and could not clear), which is then typed again. Any other
+        // words are someone's, not sent yet.
         guard let first = box(in: window) else { return .humanBusy(Words.unsentWords) }
         var activated = false
         if !isBlank(first.value) {
-            guard profile.write == .type, isLeftover(first.value) else { return .humanBusy(Words.unsentWords) }
+            let hostLeft = title.map { isHostText(first.value, title: $0, left: left) } ?? false
+            guard hostLeft || (profile.write == .type && isLeftover(first.value)) else {
+                return .humanBusy(Words.unsentWords)
+            }
+            hostOld = boxWords(first.value)
+            end = endOf(first.value)
+            if hostLeft, humanUsingApp(d) { return .humanBusy(Words.personInApp) }
             if restored && profile.activateAfterRestore {
                 if d.humanIdleSeconds() < humanWindowSeconds { return .humanBusy(Words.personNearby) }
                 d.activateAndReturn()
                 activated = true
             }
-            let cleared = clearMine()
-            if cleared != .empty {
-                if humanUsingApp(d) { return .humanBusy(Words.personInApp, leftOurText: true) }
-                return fail(.write, Words.leftoverStuck, cleared)
+            if hostLeft {
+                let cleared = clearHostText(first, steps: steps)
+                end = cleared.end
+                guard cleared.cleared else {
+                    switch cleared.stop {
+                    case .person?: return .humanBusy(Words.personInApp)
+                    case .otherChat?:
+                        end = nil
+                        return .failed(.chat, .rejected, "清框里你留下的字时对话变了，没往下打字")
+                    case .noFocus?, nil: break
+                    }
+                    return cleared.end == nil
+                        ? .failed(.clear, .unverifiable, "清了框里你留下的字，之后读不到输入框，没往下打字")
+                        : .failed(.clear, .partial, "框里你留下的字没清干净，没往下打字")
+                }
+            } else {
+                let cleared = clearMine()
+                if cleared != .empty {
+                    if humanUsingApp(d) { return .humanBusy(Words.personInApp, leftOurText: true) }
+                    return fail(.write, Words.leftoverStuck, cleared)
+                }
             }
+            hostOld = nil
         }
 
         // 8. Write.
+        wrote = true
         switch profile.write {
         case .setValue:
             if !d.setValue(text, at: inputs[0]) { return clearAndFail(.write, "写不进输入框") }
@@ -239,10 +298,13 @@ private final class SendRun {
         case .cut: return cutFail(.write)
         case .window(let w): last = w
         }
-        if humanUsingApp(d) { return .humanBusy(Words.personBeforePress, leftOurText: true) }
+        if humanUsingApp(d) {
+            _ = box(in: last)
+            return .humanBusy(Words.personBeforePress, leftOurText: true)
+        }
         let title: String
         switch checkChat(in: last) {
-        case .same(let t): title = t
+        case .same(let t): title = t; self.title = t
         case .other(let why): return clearAndFail(.chat, "按发送前对话变了。" + why)
         }
         guard let box = box(in: last), sameMessage(box.value, text) else {
@@ -260,7 +322,7 @@ private final class SendRun {
             guard case .window(let w) = look(), let b = self.box(in: w) else { emptied = nil; continue }
             emptied = isBlank(b.value)
             let now = turns(w, profile: profile)
-            if emptied == true, shows(now, before: before) { return .sent(title: title) }
+            if emptied == true, steps.shows(text, now: now, before: before) { return .sent(title: title) }
         }
         let cleared = clearMine()
         switch emptied {
@@ -275,38 +337,6 @@ private final class SendRun {
     }
 
     // MARK: Steps
-
-    /// A fresh read of the window; remembers whether it was cut short.
-    private func look() -> Look {
-        guard let w = d.snapshot() else { lastReadCut = false; return .none }
-        lastReadCut = w.cut
-        return w.cut ? .cut : .window(w)
-    }
-
-    private enum ChatCheck { case same(String), other(String) }
-
-    /// The conversation shown: the one asked for (its name), or why not.
-    private func checkChat(in window: UINode) -> ChatCheck {
-        guard let title = profile.conversationTitle(in: window) else { return .other("读不到现在打开的是哪个对话") }
-        if profile.isNewChat(title) { return .other(Words.newChat) }
-        let name = profile.chatName(title)
-        if !titleMatches(title, chat: chat, rule: profile.title) {
-            return .other("现在打开的是「\(name)」，不是「\(chat)」。对话名要写全；名字被截断显示的，写全名或写出显示的那段都行")
-        }
-        return .same(name)
-    }
-
-    private func box(in window: UINode) -> Box? {
-        let inputs = findAll(profile.input, in: window)
-        guard inputs.count == 1, let n = node(at: inputs[0], in: window) else { return nil }
-        return Box(path: inputs[0], value: profile.boxText(n), sends: findAll(profile.send, in: window))
-    }
-
-    /// The box in a fresh, whole read; nil when there is none or the read was cut short.
-    private func readBox() -> Box? {
-        guard case .window(let w) = look() else { return nil }
-        return box(in: w)
-    }
 
     /// Focus the box in a fresh read and type the message piece by piece. Before each piece: nobody touched the
     /// Mac since typing began (keys this process posts do not count as a person) and the keys still land in the
@@ -327,6 +357,7 @@ private final class SendRun {
         var path = b.path
         for (i, piece) in typingChunks(text).enumerated() {
             if d.humanIdleSeconds() < d.now() - start {
+                if i > 0 { _ = readBox() }   // only reads: the report says what was typed
                 return .humanBusy(i == 0 ? Words.personNearby : Words.personWhileTyping, leftOurText: i > 0)
             }
             if !d.isFocused(path) {
@@ -374,34 +405,6 @@ private final class SendRun {
         return result
     }
 
-    private func lastMineIsThis(_ all: [Turn]) -> Bool {
-        guard let mine = all.last(where: \.mine) else { return false }
-        return replyAfter(text, in: [mine]) != .messageMissing
-    }
-
-    /// The turns after the last turn of mine (all of them when there is none).
-    private func afterLastMine(_ all: [Turn]) -> [Turn] {
-        guard let at = all.lastIndex(where: \.mine) else { return all }
-        return Array(all[(at + 1)...])
-    }
-
-    /// The window now shows this message as sent. Apps keep only the latest turns in the tree (Claude drops
-    /// the oldest ones), so counting turns is not enough. When the last turn of mine already read the same
-    /// before the press, a new one must show: more turns of mine, or what follows the last one changed in
-    /// another way than an earlier reply going on growing.
-    private func shows(_ now: [Turn], before: [Turn]) -> Bool {
-        guard lastMineIsThis(now) else { return false }
-        guard lastMineIsThis(before) else { return true }
-        if now.filter(\.mine).count > before.filter(\.mine).count { return true }
-        let was = afterLastMine(before), shown = afterLastMine(now)
-        return was != shown && !onlyGrew(was, shown)
-    }
-
-    /// `new` is `old` with replies grown longer or more replies added after it, and nothing else.
-    private func onlyGrew(_ old: [Turn], _ new: [Turn]) -> Bool {
-        old.count <= new.count && zip(old, new).allSatisfy { $0.mine == $1.mine && $1.text.hasPrefix($0.text) }
-    }
-
     // MARK: Clearing
 
     /// Clears the box only when nobody is using the app and what it holds is ours: words that are not ours are
@@ -410,80 +413,15 @@ private final class SendRun {
     /// words, as a completion menu does). A read cut short is never acted on. Then reads what is left.
     private func clearMine() -> Cleared {
         if humanUsingApp(d) { return see(readBox()) }
-        guard let (w, b) = readWindowBox() else { return .unreadable }
-        let had = trimmed(b.value)
+        guard case .window(let w) = look(), let b = box(in: w) else { return .unreadable }
+        let had = boxWords(b.value)
         if had.isEmpty { return see(b) }
         guard isOurs(had, in: w) else { return see(b) }
-        switch profile.write {
-        case .setValue:
-            _ = d.setValue("", at: b.path)
-            return settle(from: nil)
-        case .type:
-            return erase(b)
-        }
-    }
-
-    /// A fresh, whole read of the window and its box; nil when either is missing or the read was cut short.
-    private func readWindowBox() -> (UINode, Box)? {
-        guard case .window(let w) = look(), let b = box(in: w) else { return nil }
-        return (w, b)
-    }
-
-    /// Deletes a typed message with Backspace. Keys go to whatever holds the focus in the app, so the focus is
-    /// set and read back first; when that fails, one Escape closes a completion menu that may hold it, and the
-    /// focus is set once more; still not focused, nothing is pressed. After every round the box is read again;
-    /// a round that removed nothing ends it.
-    private func erase(_ start: Box) -> Cleared {
-        var b = start
-        var escaped = false
-        for round in 0..<3 {
-            let n = trimmed(b.value).unicodeScalars.count
-            if n == 0 { return .empty }
-            // Every later round asks again: nobody came into the app, and what is left is still ours.
-            if round > 0 {
-                if humanUsingApp(d) { return see(readBox()) }
-                guard let (w, now) = readWindowBox() else { return .unreadable }
-                guard isOurs(trimmed(now.value), in: w) else { return see(now) }
-                b = now
-            }
-            if !d.focus(b.path) {
-                guard !escaped else { return .left }
-                escaped = true
-                d.dismissPopup()
-                guard let again = readBox() else { return .unreadable }
-                b = again
-                guard d.focus(b.path) else { return see(b) }
-            }
-            d.backspace(trimmed(b.value).unicodeScalars.count)
-            let result = settle(from: n)
-            guard result == .left, let now = readBox(), trimmed(now.value).unicodeScalars.count < n else { return result }
-            b = now
-        }
-        return see(readBox())
-    }
-
-    /// Reads the box up to 5 times, 0.7 s apart, until it is empty, or (`from`: how many characters it held)
-    /// until it holds fewer; what it is then.
-    private func settle(from count: Int?) -> Cleared {
-        var result = Cleared.unreadable
-        for _ in 0..<5 {
-            d.pause(0.7)
-            let b = readBox()
-            result = see(b)
-            if result == .empty { return .empty }
-            if let count, let b, result == .left, trimmed(b.value).unicodeScalars.count < count {
-                // Something went; give the rest of the keys a moment, then judge again in the caller.
-                return .left
-            }
-        }
-        return result
-    }
-
-    /// The box's words with `\r\n` read as `\n` and trailing line breaks dropped.
-    private func trimmed(_ s: String) -> String {
-        var t = s.replacingOccurrences(of: "\r\n", with: "\n")
-        while t.hasSuffix("\n") { t.removeLast() }
-        return t
+        let cleared = clearHostText(b, steps: steps) { value, window in self.isOurs(boxWords(value), in: window) }
+        if cleared.cleared { end = .empty; return .empty }
+        guard let value = cleared.value else { end = nil; return .unreadable }
+        end = endOf(value)
+        return .left
     }
 
     /// Words compared loosely: a no-break space (a rich box shows a typed trailing space as one) is a space,
@@ -518,7 +456,7 @@ private final class SendRun {
         return d.humanIdleSeconds() >= d.now() - start
     }
 
-    private func see(_ b: Box?) -> Cleared {
+    private func see(_ b: AppSteps.Box?) -> Cleared {
         guard let b else { return .unreadable }
         return isBlank(b.value) ? .empty : .left
     }
