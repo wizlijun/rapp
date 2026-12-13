@@ -131,9 +131,10 @@ async fn each_command_asks_and_prints() {
     let page = json!({"ok": true, "device": ID, "term": W, "st": null, "cols": 80, "rows": 24, "cx": 0, "cy": 1, "text": "a\n b", "cut": "c"});
     let ended = json!({"ok": true, "device": ID, "term": W});
     let resumed = json!({"ok": true, "device": ID, "term": W, "convo": "id"});
+    let kept = json!({"ok": true, "device": ID, "term": W, "keep": true});
     for (args, reply, want, out) in [
-        (&["ls"][..], &all, json!({"cmd": "term_ls", "device": null}), format!("{W}\tw\t-\t-\t-\t-\t-\n")),
-        (&["ls", "mini"], &all, json!({"cmd": "term_ls", "device": "mini"}), format!("{W}\tw\t-\t-\t-\t-\t-\n")),
+        (&["ls"][..], &all, json!({"cmd": "term_ls", "device": null}), format!("{W}\tw\t-\t-\t-\t-\t-\t-\n")),
+        (&["ls", "mini"], &all, json!({"cmd": "term_ls", "device": "mini"}), format!("{W}\tw\t-\t-\t-\t-\t-\t-\n")),
         (
             &["open"],
             &opened,
@@ -177,6 +178,14 @@ async fn each_command_asks_and_prints() {
             json!({"cmd": "term_resume", "device": null, "caller": ME, "term": "w", "run": true}),
             format!("{ID}/{W}\nconvo=id\n"),
         ),
+        (
+            &["open", "--keep", "--", "claude"],
+            &opened,
+            json!({"cmd": "term_open_cmd", "device": null, "caller": ME, "name": null, "cwd": null, "cwd_here": ".", "argv": ["claude"], "keep": true}),
+            format!("{ID}/{W}\n"),
+        ),
+        (&["keep", "w"], &kept, json!({"cmd": "term_keep", "device": null, "caller": ME, "term": "w"}), format!("{ID}/{W}\n")),
+        (&["keep", "mini/w", "--off"], &kept, json!({"cmd": "term_keep", "device": "mini", "caller": ME, "term": "w", "off": true}), format!("{ID}/{W}\n")),
         (
             &["open", "--no-pin", "--", "claude"],
             &opened,

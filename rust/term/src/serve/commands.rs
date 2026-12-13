@@ -49,8 +49,10 @@ pub mod code {
     /// It is the caller's if `parent`, a terminal on the caller's device, is gone, which only that device can tell: to be
     /// asked again with it as `gone` in [`Far`](crate::by::Far).
     pub const PARENT: &str = "parent?";
-    /// The caller has [`MAX_CHILDREN`](super::MAX_CHILDREN) terminals open.
+    /// The caller has [`MAX_CHILDREN`](super::MAX_CHILDREN) terminals open, not counting those opened to stay.
     pub const TOO_MANY: &str = "too many";
+    /// The caller has [`MAX_KEPT`](super::MAX_KEPT) terminals open to stay.
+    pub const KEEP_FULL: &str = "keep full";
     pub const INVALID_NAME: &str = "invalid name";
     pub const NO_DIR: &str = "no such directory";
     /// The new terminal's shell never came to a prompt; the terminal was ended again.
@@ -71,8 +73,20 @@ pub mod code {
     pub const NO_MODEL: &str = "no model";
 }
 
-/// The most terminals one caller has open at a time.
+/// The most terminals one caller has open at a time, not counting those opened to stay ([`MAX_KEPT`]).
 pub const MAX_CHILDREN: usize = 8;
+pub use super::kept::MAX_KEPT;
+
+/// How [`Worker::open_cmd`] opens a terminal.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct How {
+    /// How long to wait for a person when the command must be let through (exec-permission spec §4.6).
+    pub hold: Option<u64>,
+    /// The program's conversation is not given an id of ours ([`resume::pin`]).
+    pub no_pin: bool,
+    /// It is opened to stay ([`kept`](super::kept)).
+    pub keep: bool,
+}
 /// How long a holder that closed the connection is left alone before it is asked again.
 const CLOSED_AGAIN: Duration = Duration::from_millis(200);
 /// How long an open with nothing to run waits for the new terminal's first state.
@@ -395,6 +409,7 @@ impl Worker {
                     ("cwd", s.cwd.as_ref().map(|x| json!(x))),
                     ("by", s.by().map(|x| json!(x))),
                     ("host_agent", self.is_host(s).then_some(json!(true))),
+                    ("keep", self.is_kept(&pty_id(s)).then_some(json!(true))),
                     ("ai", s.ai.as_ref().map(|x| json!(x))),
                     ("need", s.need.as_ref().map(|x| json!(x))),
                 ] {
@@ -836,6 +851,55 @@ impl Worker {
         }
     }
 
+    /// Whether the terminal `id` was opened to stay.
+    pub(super) fn is_kept(&self, id: &str) -> bool {
+        super::lock(&self.kept).contains(id)
+    }
+
+    /// Mark the terminal `id` as one opened to stay, or not; written down at once, without the terminals that are gone for good
+    /// (no record left). Every watch hears it now.
+    fn set_kept(&self, id: &str, keep: bool) {
+        let ids = {
+            let mut kept = super::lock(&self.kept);
+            let changed = if keep { kept.insert(id.to_string()) } else { kept.remove(id) };
+            if !changed {
+                return;
+            }
+            kept.retain(|k| k == id || key::named(k).is_some_and(|k| saved::path(&self.opts.pty_dir, &k).exists()));
+            kept.clone()
+        };
+        let _ = super::kept::save(&self.opts.pty_dir, &ids);
+        self.rescan.send_modify(|g| *g += 1);
+    }
+
+    /// Mark the terminal `term`, which the caller opened, as one opened to stay, or with `off` as one that is not
+    /// ([`MAX_KEPT`]). Taking the mark off never ends a terminal: only the next open finds the caller has too many.
+    pub(super) async fn keep_cmd(&self, who: Option<Asker<'_>>, term: &str, off: bool) -> Value {
+        let st = match self.resolve(term).await {
+            Ok(st) => st,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.check_own(&st, who).await {
+            return e;
+        }
+        if st.key.is_none() {
+            return refused(code::OLD_WINDOW, &st);
+        }
+        let id = pty_id(&st);
+        // Not while an open counts.
+        let _one = self.opening.lock().await;
+        if !off && !self.is_kept(&id) {
+            let (live, _) = self.sure_statuses().await;
+            let by = st.by();
+            let same = |s: &&Status| s.by().is_some_and(|b| by.is_some_and(|o| b.dev == o.dev && b.term == o.term));
+            if live.iter().filter(same).filter(|s| self.is_kept(&pty_id(s))).count() >= MAX_KEPT {
+                return refused(code::KEEP_FULL, &st);
+            }
+        }
+        self.set_kept(&id, !off);
+        json!({ "ok": true, "term": id, "keep": !off })
+    }
+
     /// Open a terminal in `cwd` for `who` (one that is gone opens it as nobody does) and run `argv` in it; just
     /// the shell for none, and the shell itself when `argv` is only the name or path of an installed one. A program that can
     /// be told which conversation to start gets an id of ours for it ([`resume::pin`]), unless `no_pin`. It leaves the
@@ -849,11 +913,11 @@ impl Worker {
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
-        hold: Option<u64>,
-        no_pin: bool,
+        how: How,
         note: Option<&str>,
         gone: impl Future<Output = ()>,
     ) -> Value {
+        let How { hold, keep, .. } = how;
         tokio::pin!(gone);
         // The Host names the model of each 小弟 it sends off (model tier spec §3); a person need not.
         let from_host = who.as_ref().is_some_and(|w| w.far.is_none() && super::lock(&self.host).as_deref() == Some(w.caller.term.as_str()));
@@ -864,7 +928,7 @@ impl Worker {
         if let Some(card) = self.gate.same(who.map(|w| w.caller), None, None, Some(&key)) {
             return self.open_result(&card.target.id, card.wid, hold, gone.as_mut()).await;
         }
-        let (st, line) = match self.open_for(who, name, cwd, argv, no_pin, gone.as_mut()).await {
+        let (st, line) = match self.open_for(who, name, cwd, argv, how, gone.as_mut()).await {
             Ok(x) => x,
             Err(e) => return json!({ "error": e }),
         };
@@ -875,6 +939,9 @@ impl Worker {
         }
         // `opening` is free again: the shell may take its time.
         if let Err(e) = self.run_first(&st, line.as_deref(), gone).await {
+            if keep {
+                self.set_kept(&pty_id(&st), false);
+            }
             return e;
         }
         json!({ "ok": true, "term": pty_id(&st), "name": st.name })
@@ -887,7 +954,7 @@ impl Worker {
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
-        no_pin: bool,
+        How { no_pin, keep, .. }: How,
         gone: Pin<&mut impl Future<Output = ()>>,
     ) -> Result<(Status, Option<String>), String> {
         // As for `open_named`: one that `run` would change is no good.
@@ -925,13 +992,17 @@ impl Worker {
             one = self.opening.lock() => one,
         };
         let opener = match who {
-            Some(who) => self.opener(who).await?,
+            Some(who) => self.opener(who, keep).await?,
             None => None,
         };
         let (by, opener) = opener.map_or((None, None), |(by, st)| (Some(by), st));
         let (app, tty) = self.beside(opener.as_ref(), &launchers)?;
         let new = NewTerm { name, by: by.as_ref(), background: true, never_late: true, enter: false };
         let st = self.start_named(&app, &shell.path, Some(cwd), None, tty.as_deref(), new).await?;
+        // While `opening` is still held: the next open counts it as it should.
+        if keep {
+            self.set_kept(&pty_id(&st), true);
+        }
         Ok((st, line))
     }
 
@@ -1072,7 +1143,7 @@ impl Worker {
             return refused_id(code::BUSY, &id);
         }
         let opener = match who {
-            Some(who) => match self.opener(who).await {
+            Some(who) => match self.opener(who, self.is_kept(&id)).await {
                 Ok(o) => o.and_then(|(_, st)| st),
                 Err(e) => return refused_id(e, &id),
             },
@@ -1136,15 +1207,17 @@ impl Worker {
     }
 
     /// The terminal `who` is, when it may open one more, and its status when it is here and answers; none when it is gone. A
-    /// silent holder may be one more of the caller's, and counts as one.
-    async fn opener(&self, Asker { caller, far }: Asker<'_>) -> Result<Option<(By, Option<Status>)>, &'static str> {
+    /// silent holder may be one more of the caller's, and counts as one. One opened to stay (`keep`) counts among the
+    /// caller's [`MAX_KEPT`] only, any other among its [`MAX_CHILDREN`].
+    async fn opener(&self, Asker { caller, far }: Asker<'_>, keep: bool) -> Result<Option<(By, Option<Status>)>, &'static str> {
         let scan = self.patient_scan().await;
         let opened = |s: &&Status| s.by().is_some_and(|b| b.dev == caller.dev && b.term == caller.term);
-        let open = scan.live.iter().filter(opened).count();
-        if open >= MAX_CHILDREN {
-            return Err(code::TOO_MANY);
+        let (max, full) = if keep { (MAX_KEPT, code::KEEP_FULL) } else { (MAX_CHILDREN, code::TOO_MANY) };
+        let open = scan.live.iter().filter(opened).filter(|s| self.is_kept(&pty_id(s)) == keep).count();
+        if open >= max {
+            return Err(full);
         }
-        if open + scan.silent >= MAX_CHILDREN {
+        if open + scan.silent >= max {
             return Err(code::BUSY);
         }
         let by = |name: &str| by_of(caller, name);

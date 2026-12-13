@@ -264,7 +264,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     }
                     // The `rapp term` commands; `term_open` is the app's.
                     "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" | "term_park" | "term_resume"
-                    | "term_hist" | "term_show" => {
+                    | "term_keep" | "term_hist" | "term_show" => {
                         let mut gone = false;
                         let left = async {
                             left(lines.get_mut()).await;
