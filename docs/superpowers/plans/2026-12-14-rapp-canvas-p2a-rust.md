@@ -47,7 +47,7 @@
 - A6：`source.file` 的路径相对仓库根；`template` 里带 `/` 或以 `.yaml` 结尾的，是相对画布目录的路径；其余是模板的 `id`。
 - A7：模板有 `edges` 键时（起步模板里只有 `board`），第 2 段就把同一容器里两张卡片之间的关系画成边（`examples/progress.scene.canvas` 有这条边）；按关系摆位置的 `connected` 结构仍是第 3 段。
 - A8：推导不写 `style.fresh`（第 3 段）。
-- A9：卡片的 `data` 除了标题、副标题、角标、数值、单位，还带 `at`（有 `until` 时也带），导出只读场景就够（§13「读 `rapp canvas show` 输出的场景」）。
+- A9：卡片的 `data` 除了标题、副标题、角标、数值、单位，还带 `at`（有 `until` 时也带），有分类轴时还带 `lane: {x?, y?}`（卡片落在哪一栏：每条分类轴一个键，值是栏头的 `value`），导出只读场景就够（§13「读 `rapp canvas show` 输出的场景」）。
 - A10：§7.3 表里没有的两种节点：文本图 `<容器>/d`（`role: diagram`，`data` 有 `format`、`source`、`path`，有修改时间时还有 `modified`）；「+N」`<容器>/more`（`role: card`，`record: ""`，`data: {"title":"+N","more":N}`），放在容器标题栏右上角，不压卡片。
 - A11（审计划时改过：没有时间窗的容器，时间轴的终点取卡片里最晚的时间，不取「现在」，所以数据不变时位置不随日子变）：摆放的算法见 Task 8（常数、时间轴的范围、栏和格、排序位、时间轴上的错行）。要点：卡片的坐标只由它自己的记录、它所在的栏或格、容器的轴范围决定，和别的卡片无关；排序轴上按名次排，晚到的记录只让后面的卡片各下移一位、次序不变。
 - A12：分类值按规范化的字符串比：字符串原样，数按最短写法（`3.0` 写成 `3`），布尔写 `true`/`false`。所以 `3` 和 `"3"` 进同一栏。缺这个字段的进值为 `""`、名字「（无）」的栏，排最后；`values` 没列出的值按首次出现（最早的 `at`，再按值）排在列出的后面。
@@ -257,7 +257,7 @@ add_node：`nodes` 是空数组 `[]` 时整段换成 `[\n    <节点>\n  ]`；�
 - Consumes: Task 3 `Canvas`、`frame_of`、`Source`；Task 5 `MERMAID`。
 - Produces（`rapp_canvas::bundle`）：
   - `pub struct SourceFile { pub path: String /* 相对仓库根，用 / */, pub text: String }`
-  - `pub struct Bundle { pub source: SourceFile, pub templates: BTreeMap<String, String> /* 键相对画布目录 */, pub files: BTreeMap<String, Option<String>> /* 键是 source.file 原样，没有这个文件是 None */, #[serde(default)] pub modified: BTreeMap<String, u64> /* 和 files 同键：文件的修改时间（Unix 秒），读盘时填；计划 B 的「改于 <时间>」要用（审计划 B 时加） */ }`，`#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]`。JSON 的样子 `{"source":{"path","text"},"templates":{…},"files":{…}}`，就是 hub `canvas_derive` 收的、取文件通道回的
+  - `pub struct Bundle { pub source: SourceFile, pub templates: BTreeMap<String, String> /* 键相对画布目录 */, pub files: BTreeMap<String, Option<String>> /* 键是 source.file 原样，没有这个文件是 None */, #[serde(default)] pub modified: BTreeMap<String, u64> /* 和 files 同键：文件的修改时间（Unix 秒），读盘时填；计划 B 的「改于 <时间>」要用（审计划 B 时加） */, #[serde(default, skip_serializing_if = "BTreeMap::is_empty")] pub unreadable: BTreeMap<String, String> /* 在、但没装进包的模板文件（太大、不是文字、超过 TEMPLATES_MAX），键和 templates 一样，值是一句原因；template::resolve 报它，不退回同名的内置模板（A3） */ }`，`#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]`。JSON 的样子 `{"source":{"path","text"},"templates":{…},"files":{…}}`，就是 hub `canvas_derive` 收的、取文件通道回的
   - `impl Bundle { pub fn digest(&self) -> String }`：`serde_json::to_vec(self)` 的 sha256，64 位小写十六进制（`BTreeMap` 保证顺序固定）
   - `pub fn wanted_files(source: &Canvas) -> Vec<String>`：每个 `Source::File` 的路径，去重、排序
   - `pub fn wanted_templates(source: &Canvas) -> Vec<String>`：按 A6 是路径的 `template`，去重、排序

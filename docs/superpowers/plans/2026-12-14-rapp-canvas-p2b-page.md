@@ -70,7 +70,7 @@
 - B3：正在工作的卡片照效果图 6 加 U18：最上面一行小字是 `data.title`；第二行灯、名字（`live.name`，没有用标题）、`›`；第三行 `>_ <app> · <状态字> · <device>`（缺的部分不写，不出现「undefined」）；第四行 `msg`。卡片框不变大：高度小于 68 的卡片不显示 `msg` 那一行。在干活的底边有流光；等确认的白边、底色、菱形灯（`blocked`）。个人层的标记照留。
 - B4：时间轴的刻度由页面画：用容器 `rapp.data.x`（或 `data.y`）的 `from`、`to`，和计划 A Task 8 同一个 `pos(t)` 公式；这根轴的两端 `lo`、`hi` 从场景里取（有另一根轴的栏时，`lo` = 那些栏的右边 + `GAP` 12，否则 `lo` = 容器左边 + `PAD` 20；`hi` = 容器右边 − `PAD` 20；纵向同理用上下边和 `LABEL` 40、`HEAD_H` 32）。常数在 `src/canvas/layout.ts` 注明「和 rust/canvas/src/derive.rs 的同名常数一致，改要一起改」。刻度最多 8 个，按本地时区对齐。刻度只是装饰，不决定任何卡片的位置。
 - B5：时间都按设备的本地时区写，以场景的 `rapp.at` 为「今天」：同一天写 `HH:MM`，同一年写 `MM-DD HH:MM`，否则 `YYYY-MM-DD HH:MM`。
-- B6：文本图容器的角上写「改于 <时间>」要文本图节点的 `rapp.data.modified`（Unix 秒）；计划 A 的 `Bundle` 没带文件的修改时间，所以现在没有这个键，角上写文件路径 `data.path`。补 `modified` 记进计划 C 的待办（应用知道取文件的时间，也可以由计划 A 的通道补）。
+- B6：文本图容器的角上写「改于 <时间>」用文本图节点的 `rapp.data.modified`（Unix 秒）。计划 A 的 `Bundle` 带 `modified`（按 `files` 的键，文件的修改时间，Unix 秒，读盘时填），推导把它写进文本图节点的 `data.modified`；没有这个键时（文件不在、或包里没给）角上写文件路径 `data.path`。
 - B7：容器标题旁的小框写模板的中文名：`lanes` 时间线、`board` 看板、`release` 发布就绪、`incident` 事故时间线、`risk` 风险矩阵、`metrics` 数值、`mermaid` 文本图；别的写模板名（路径取文件名、去掉 `.yaml`）。
 - B8：里程碑不画成菱形（效果图 2 里那个）：页面不按种类词画不同的形状（规格反目标「为某一种图写专用的代码」）。里程碑就是一张普通卡片。
 - B9：卡片第二行：有 `value` 时先写大字的数值和单位；然后是 `sub`，没有 `sub` 时写 `data.at` 的时间；最右边是出处小框：`ref.session` 写 `>_`，`ref.commit` 写 `#` 加前 7 位，`ref.file` 写「文件」，`ref.url` 写「网址」。`badge` 在右上角。颜色条按 `rapp.style.tone`（`idle` 没有色条）。
@@ -345,7 +345,7 @@
 - [ ] **Step 2:** `nice -n 19 npx vitest run`：全部测试（阅读页的、`build.test.ts`、`guard.test.ts`、8 个画布页的文件）通过；`nice -n 19 npm run typecheck` 无错。
 - [ ] **Step 3:** `cd gui && nice -n 19 ~/development/flutter/bin/flutter test test/pages_digest_test.dart`：两条都过。
 - [ ] **Step 4:** 看一眼真的样子（图片不进主会话，CLAUDE.md「图片」）：派一个子 agent，用无头 Chrome 打开 `file://…/gui/assets/pages/canvas/index.html`，在页面里运行 `rapp.set(<样例场景，给一张卡片加上 live>, {drag: true})`，截 1280×800 和 390×844（`touch: true`，不给 `drag`）两张图，先 `scripts/shrink-image.sh` 再看，对照效果图 2、3a、6（看 `mock.js`/`mock.css`，PNG 也先缩小），只交回图的路径和文字结论。明显不像的地方改了再回到 Step 1。
-- [ ] **Step 5:** 写 `tasks/todo.md`：在项目画布第 2 段 A 那一节后面加「项目画布第 2 段 B：画布页（feat/canvas-p2）」：页面已在测试里验了验收 8（栏头变色）、9（个人层标记）、12 和 13 的页面一半（`live` 变了、去掉了位置不动），其余要外壳和应用，交给计划 C；B6 的 `modified` 要补；B15 的 CSP 在计划 D 用别的 scheme 时要改；外壳要在 `place` 写回失败时重新 `set`。提交 `docs(todo): 项目画布第 2 段 B 的后续`。
+- [ ] **Step 5:** 写 `tasks/todo.md`：在项目画布第 2 段 A 那一节后面加「项目画布第 2 段 B：画布页（feat/canvas-p2）」：页面已在测试里验了验收 8（栏头变色）、9（个人层标记）、12 和 13 的页面一半（`live` 变了、去掉了位置不动），其余要外壳和应用，交给计划 C；B15 的 CSP 在计划 D 用别的 scheme 时要改；外壳要在 `place` 写回失败时重新 `set`。提交 `docs(todo): 项目画布第 2 段 B 的后续`。
 - [ ] **Step 6:** 提交产物 `build(pages): 重新打包阅读页和画布页`（只含 `gui/assets/pages/`）。
 - [ ] **Step 7:** 整支分支（计划 B 的提交）交给一个新的审阅 agent（opus），按规格 §10、§10.1、§15 第 2 段、§18 和本计划（含 B1–B19、Review Focus）核对；改完再跑 Step 1–3。
 - [ ] **Step 8:** `git merge main` 解冲突，再跑 Step 2–3；然后在本机 `main`（`/Users/bruce/git/rapp`）`git merge --no-ff feat/canvas-p2 -m "merge: 项目画布第 2 段 B：画布页（feat/canvas-p2）"`。不改版本号、不打 tag、不推送。分支留着，计划 C 接着做（D35）。

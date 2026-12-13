@@ -125,6 +125,7 @@
 - 已验 3 的 Rust 一半：`place` 只改这个容器的 4 个数，别的字节不动（`rust/canvas/src/edit.rs` 的 `place_touches_only_the_frame_numbers`，`rust/service/src/canvas.rs` 的 `place_writes_only_four_numbers`）。
 - [ ] 计划 C 设备验收：1、2、3 的拖动和重新打开、4、5、6、8、9、10、11、12、13、14，都要画布页和应用。
 - 交叉编译：iOS（`cargo check -p rapp-hub-ffi --target aarch64-apple-ios`）、安卓（cargo-ndk check，和 `scripts/build-android.sh debug` 出了 APK）都过了，没有没跑成的。
+- [ ] 兼容：这次合并以前的 rapp 不认入口表里带 `class` 的一行，整张 `CONTEXT.md` 都拒掉。所以一个仓库跑过 `rapp canvas new` 以后，还没升级的机器（Linux、Windows）在这个仓库里 `rapp ctx ls`、`rapp ctx here` 会失败。发版说明要写一句兼容性。
 - 注意：「最近多久」里的 `m` 两处意思不同。画布容器的 `last` 里 `m` 是 30 天（计划 A14，看项目用不到分钟）；`rapp gather ls --last` 的 `m` 还是分钟（第 1 段 P5）。命令说明里写了。
 
 ### 手机键盘按钮分三下（SF-261213-26，fix/sf-261213-26，2026-12-13）
