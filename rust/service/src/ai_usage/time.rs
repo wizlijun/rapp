@@ -20,6 +20,12 @@ pub fn parse(v: &serde_json::Value) -> Option<i64> {
     }
 }
 
+/// Seconds this device's local time is ahead of UTC at `t` (Tokyo: 32400), so another device can tell which day its
+/// 「今天」 covers.
+pub fn utc_offset(t: i64) -> i32 {
+    Local.timestamp_opt(t, 0).single().map_or(0, |d| d.offset().local_minus_utc())
+}
+
 /// The start and end (exclusive) of local day `d`, in unix seconds.
 pub fn bounds(d: &str) -> Option<(i64, i64)> {
     let date = NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?;
@@ -80,5 +86,13 @@ mod tests {
         assert!((82800..=90000).contains(&(e - s)));
         assert_eq!(day(e), days_before(e, 0));
         assert_eq!(days_before(t, 1), day(s - 1));
+    }
+
+    #[test]
+    fn the_offset_puts_midnight_at_the_day_start() {
+        let t = 1796083200 + 3600;
+        let (s, _) = bounds(&day(t)).unwrap();
+        // Local midnight is a whole day in local seconds.
+        assert_eq!((s + i64::from(utc_offset(s))).rem_euclid(86400), 0);
     }
 }
