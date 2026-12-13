@@ -805,9 +805,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   Widget _tabBody(BuildContext context, String tab, bool wide, bool short, HostSettingsDraft d, HostProfile? p) {
     if (tab == soulTab) {
+      // Landscape: the sliders scroll on their own and the radar stays put (SF-261213-09); portrait: the tab scrolls.
+      if (wide) return _soul(context, d, wide, short);
       return LayoutBuilder(
         builder: (context, box) => SingleChildScrollView(
-          child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: _soul(context, d, wide, short, box.maxHeight)),
+          child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: _soul(context, d, wide, short)),
         ),
       );
     }
@@ -857,18 +859,17 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   // 灵魂矩阵
   /// 12 sliders in 4 groups, each group under a line and its name; the groups' averages on a radar, and what it is
-  /// (soul matrix spec §8). In landscape the 12 rows share the height there is (48 each when it fits, at least 40);
-  /// where a short tablet cannot hold them in one column, the groups go two by two with the radar under them.
-  Widget _soul(BuildContext context, HostSettingsDraft d, bool wide, bool short, double height) {
+  /// (soul matrix spec §8). Every row is 48 high (the touch size), never squeezed. In landscape (SF-261213-09) the
+  /// sliders are one column on the left, the groups in their order, scrolling on their own where the page is too low
+  /// for them (iPad mini, the unfolded Duo); the radar stays put on the right. In portrait the radar is under them and
+  /// the whole tab scrolls ([_tabBody]).
+  Widget _soul(BuildContext context, HostSettingsDraft d, bool wide, bool short) {
     final t = RappTokens.of(context);
     final base = _base(context);
     final narrow = MediaQuery.sizeOf(context).width < _narrowAt;
     final line = _soulLine;
     final edit = _soulEditable;
-    const gap = 4.0, lineH = 28.0;
-    final pad = wide ? 4.0 : 12.0;
-    final rowH = wide ? ((height - 2 * pad - (line == null ? 0 : lineH) - 3 * gap) / 12).floorToDouble().clamp(40.0, 48.0) : 48.0;
-    final grid = short && height < 2 * pad + (line == null ? 0 : lineH) + 3 * gap + 12 * 40;
+    const gap = 4.0, lineH = 28.0, rowH = 48.0;
     final levels = d.soulLevels;
     Widget slider(SoulTrait s) {
       final level = levels[s.key];
@@ -880,8 +881,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         word: level == null ? unsetWord : s.short[level - 1],
         unset: level == null,
         detail: level == null ? null : s.lines[level - 1],
-        height: grid ? 48 : rowH,
-        labelWidth: narrow ? 84 : (grid ? 110 : 140),
+        height: rowH,
+        labelWidth: narrow ? 84 : 140,
         wordWidth: narrow ? 96 : 110,
         onChanged: edit ? (i) => d.setSoul(s.key, i + 1) : null,
       );
@@ -889,7 +890,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
     Widget group(SoulGroup g) => SizedBox(
           key: Key('soul-group-${g.name}'),
-          height: (grid ? 48 : rowH) * 3,
+          height: rowH * 3,
           child: Row(children: [
             Container(width: 2, color: t.line),
             const SizedBox(width: 8),
@@ -904,62 +905,65 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           ]),
         );
     final sliders = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (grid)
-        for (var i = 0; i < soulGroups.length; i += 2) ...[
-          if (i > 0) const SizedBox(height: gap),
-          Row(children: [
-            Expanded(child: group(soulGroups[i])),
-            const SizedBox(width: 24),
-            Expanded(child: group(soulGroups[i + 1])),
-          ]),
-        ]
-      else
-        for (final (i, g) in soulGroups.indexed) ...[
-          if (i > 0) const SizedBox(height: gap),
-          group(g),
-        ],
+      for (final (i, g) in soulGroups.indexed) ...[
+        if (i > 0) const SizedBox(height: gap),
+        group(g),
+      ],
     ]);
     final radar = SoulRadar(key: const Key('soul-radar'), values: soulAverages(levels), names: [for (final g in soulGroups) g.name]);
     final note = Text(soulNoteText, style: base.copyWith(color: t.muted));
-    final Widget body;
-    if (wide && !grid) {
-      body = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(flex: 3, child: sliders),
-        const SizedBox(width: 32),
-        Expanded(
-          flex: 2,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const _Head('四组平均', 'AVERAGE'),
-            SizedBox(height: 260, child: radar),
-            const SizedBox(height: 8),
-            note,
-          ]),
-        ),
-      ]);
-    } else {
-      // Two by two: the radar takes what is left under the groups.
-      final side = grid ? (height - 2 * pad - (line == null ? 0 : lineH) - 288 - gap - 8).clamp(96.0, 140.0) : 140.0;
-      body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        sliders,
-        SizedBox(height: grid ? 8 : 12),
-        Row(children: [
-          SizedBox.square(dimension: side, child: radar),
-          const SizedBox(width: 16),
-          Expanded(
-            child: note,
-          ),
-        ]),
-      ]);
-    }
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: wide ? 28 : (narrow ? 16 : 24), vertical: pad),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (line != null)
-          SizedBox(
+    final warn = line == null
+        ? null
+        : SizedBox(
             height: lineH,
             child: Text(line, key: const Key('soul-line'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.warn)),
+          );
+    if (wide) {
+      final vpad = short ? 4.0 : 12.0;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (warn != null) Padding(padding: EdgeInsets.only(top: vpad), child: warn),
+          Expanded(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                flex: 3,
+                child: SingleChildScrollView(
+                  key: const Key('soul-scroll'),
+                  padding: EdgeInsets.symmetric(vertical: vpad),
+                  child: sliders,
+                ),
+              ),
+              const SizedBox(width: 32),
+              Expanded(
+                flex: 2,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: vpad),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    const _Head('四组平均', 'AVERAGE'),
+                    // 260 high where there is room; a low page gives it less, the note stays under it.
+                    Flexible(child: SizedBox(height: 260, child: radar)),
+                    const SizedBox(height: 8),
+                    note,
+                  ]),
+                ),
+              ),
+            ]),
           ),
-        body,
+        ]),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 24, vertical: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ?warn,
+        sliders,
+        const SizedBox(height: 12),
+        Row(children: [
+          SizedBox.square(dimension: 140, child: radar),
+          const SizedBox(width: 16),
+          Expanded(child: note),
+        ]),
       ]),
     );
   }
