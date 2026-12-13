@@ -1,0 +1,19 @@
+/* The canvas page (project canvas spec §10). Its colours are the app's theme, which the app gives it; these are the dark ones
+   until then, the 6 of the canvas falling back on the reader's 7 as theme.ts does. */
+:root {
+  --bg: #121212; --text: #f4f4f2; --muted: #a3a3a0; --line: #3a3a3a; --raise: #1e1e1e;
+  --link: #6fb8ff; --warn: #ff9f0a;
+  --on: var(--text); --panel: var(--raise); --ok: var(--link); --attention: var(--text); --danger: var(--warn); --tint: var(--raise);
+  --font: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  color-scheme: dark;
+}
+
+html, body {
+  margin: 0; width: 100%; height: 100%; overflow: hidden;
+  background: var(--bg); color: var(--text); font: 14px/1.4 var(--font);
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+}
+
+/* The page handles every gesture itself: panning, pinching, dragging. */
+#stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; }
+.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }

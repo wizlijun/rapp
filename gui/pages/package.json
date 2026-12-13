@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "rApp's built-in pages (the reader). Built into gui/assets/pages/; see build.mjs.",
+  "description": "rApp's built-in pages (the reader, the canvas). Built into gui/assets/pages/; see build.mjs.",
   "scripts": {
     "build": "node build.mjs",
     "test": "vitest run",
