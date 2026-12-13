@@ -102,11 +102,50 @@
   - [ ] 第 9 条：B 的 Host 在忙（不是 Claude Code）时从 A 送，退出 3；B 装老版本 rapp，退出 1（`no host`）
   - [ ] 第 10 条：`rapp term send <Host 终端> 'x'` 照旧送到，stderr 多一句「给 Host 送话可以用 rapp host send…」；`--json` 时没有
   - [ ] 第 12 条：`rapp audit` 两边都有这次送字的记录，成功和拒绝都有，拒绝原因是中文
-- 已知：Host 的程序退出后再也起不来时，`host send` 也一直说「Host 刚启动」（程序没在跑算 `starting`），`--wait` 要等到时才拒绝。真遇上再看要不要分出「Host 没在跑」
-- [ ] **`RAPP_TERM` 换终端后变旧**（host-mail 试用 2026-12-13 发现）：Host 换终端后在新终端里 `/resume` 接回对话，进程里的 `RAPP_TERM` 还是旧终端 id，`rapp term park/end` 报 `no caller`，要手动带新编号。`host send` 用进程树兜底（规格 §4.1），`rapp term` 本身要另修
+- [x] Host 的程序退出后再也起不来时，`host send` 不再一直说「Host 刚启动」：启动连着失败、目录不在、90 秒内没有启动时回 `down`（「Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑」，退出 1，`--wait` 不等）；正在起来的照旧 `starting`（规格 §4 第 4a 条、§9 第 12 条；分支 `fix/host-send-followups`）
+- [x] **`RAPP_TERM` 换终端后变旧**（host-mail 试用 2026-12-13 发现）：Host 换终端后在新终端里 `/resume` 接回对话，进程里的 `RAPP_TERM` 还是旧终端 id，`rapp term park/end` 报 `no caller`，要手动带新编号。现在 open/send/end/park/resume 也按进程认：服务把本机 socket 的对端 pid 作为 `caller_pid` 交给 rapp-term，`RAPP_TERM` 指的终端还在就用它；不在了，rapp-term 在原有查找里从这个进程往上找最近的终端，最近的不应答就回 `busy`（不跳到外层的 Host）；都找不到照旧 `no caller`。跨设备时本机的 `find` 带上 pid，在命令时限内。终端会话关着时 `host send` 不再为认调用方启动 rapp-term（分支 `fix/host-send-followups`；规格 term-commands §5.1；rapp-term `a_stale_caller_is_the_terminal_its_process_runs_in`，testkit `a_stale_rapp_term_is_the_terminal_it_runs_in`）。根因不在 rapp-term：holder 起程序时总是写自己的编号，恢复、接回沿用原编号，没有「活着的程序换编号」的路；旧编号是程序自己的环境带过来的（当时新终端 1797152753T00 是 18:05:53 新开的）
+  - [ ] 还没解决的一半：旧终端开的小弟，`by` 记的是旧终端。新终端名字一样（「重新打开的父终端」那条）才能收；当时旧的叫「森太一」、新的叫「森·太一」，所以带对编号也报 `not own`。要不要让 Host 的新终端接管 Host 旧终端开的小弟，待定
 - [ ] 带 `host send` 的版本发出来以后，sotvault 的 host-mail 技能把门铃换成 `rapp host send --on`（规格 §6）
 
+## 锁屏、应用锁、折叠都不挡别的设备用服务（SF-261213-29，分支 `fix/sf-261213-29`）
+
+两台电脑 A、B，同一把 key、A 已经用设备密码登录过 B，B 开着 Host。testkit 已过（`host_component` 的 `a_locked_*`、`reply_term` 的 `reply_term_reaches_a_folded_device`），下面是真机：
+
+- [ ] ① B 锁屏（⌃⌘Q 或 Win+L）：A 的终端里 `rapp host send --on B '在吗'` 立刻送到；`rapp term send B/<Host 终端> 'x'` 送到；`rapp term read B/<Host 终端>` 看得到。全程 A 上不弹「输入系统密码」
+- [ ] ② 还是 B 锁屏：A 的 rApp 里点开 B 的 Host 卡片（文字终端），能看能打字，不出锁屏横条；再点 B 的「桌面」，照旧出「远程电脑已锁屏；输入系统密码解锁」
+- [ ] ③ B 锁屏时 A 上 `rapp app send B/claude …`：照旧拒绝，说「电脑锁着屏，先解锁」（操作窗口要解锁，这条是对的）
+- [ ] ④ B 的「应用锁」锁着（B 的 rApp 停在应用锁的输密码页）：重复 ①，照样送到；B 的界面还是锁着的，没被打开
+- [ ] ⑤ B 锁着应用锁、B 上的 Host 弹出要人点的确认（「需要你」）：B 本机不能点（锁着）；到 A 或手机上的「需要你」里答，送到
+- [ ] ⑥ A 在总览里把 B 折叠成竖条：重复 ① 照样送到；送完 B 还是竖条，没有展开，托盘菜单里也还是不列 B
+- [ ] ⑦ 把 B 标成「公共电脑」：A 上 `rapp term send B/…` 说「B：那台是公共电脑，不让别的设备连进来」；取消公共电脑后恢复
+- [ ] ⑧ 换一台没用设备密码登录过 B 的设备 C（同一把 key）：C 上 `rapp host send --on B 'x'` 说「还没在 rApp 里登录过那台设备；点开它，输一次它的设备密码（不是开机密码），再试」；C 的 rApp 添加 B 不填密码时提示「要输入对方电脑的设备密码（在那台电脑的「本机」页，不是开机密码）」
+- [ ] ⑨ Windows：没人登录（停在登录界面）时，A 上 `rapp term ls <那台 Windows>` 说「那台电脑还没登录，登录以后再试」，不要求输解锁密码（Mac 没有这台，交 Windows 机器上验）
+
+## 汇报位置：真机检查（规格 `docs/superpowers/specs/2026-12-14-rapp-pos-report-design.md`，分支 `feat/pos-report`）
+- 自动门禁已过：center `cargo test` + clippy、`flutter analyze`、`flutter test`（除 linux_detach）、iOS `PosPluginTests`、安卓 `PosHostTest`、三端 debug 编译。原生和 Dart、中心服务没有一起在真机上跑过。
+- [ ] Duo iPhone：手机设置页打开「汇报位置」→ 弹「使用期间」权限框；允许后这一行显示「HH:mm 记下：…」；中心服务数据目录 `pos/<月>.ndjson` 多一行，`device` 是这台的 id
+- [ ] 拒绝权限：这一行红字「取不到位置：没给 rApp 定位权限」+「去设置」能跳到 rApp 的定位权限；提示条只弹一次
+- [ ] 30 分钟内再点卡片不取；没挪地方过了 30 分钟再点：显示「看过，还在」，`pos/` 不多行
+- [ ] 应用锁锁着、app 在后台时不取（看状态行时间不变）
+- [ ] HONOR 安卓：同上；没有谷歌服务时只记坐标（「查不出地名」），挪 200 米以上才多一行
+- [ ] Pad：「全局设置」里有「位置」一块，同上
+- [ ] Mac：权限框显示 rApp（hardened runtime 带了 location entitlement）；「去设置」打开「隐私与安全性 › 定位服务」；锁屏时不取
+- [ ] 断开中心服务时点卡片：状态「还没交给中心服务（攒了 N 条）」；连上后补交、按时间顺序
+- [ ] 上架前看一眼 `PrivacyInfo.xcprivacy` 要不要声明位置（现在没改，位置只交给用户自己的中心服务）
+
 ## 未经实机验证（交给用户验收）
+
+### 远程终端里的相对路径能点、能下载（SF-261213-30，fix/sf-261213-30，2026-12-14）
+
+在出问题的那台设备上（屏幕上有 `（stat/2026-12-13-writing-structure-report.md）` 的那台），两台都装上含这次改动的版本：
+
+1. 在那台设备上先找到这个文件：`ls <Host 目录>/stat/2026-12-13-writing-structure-report.md`（Host 目录看「Host 设置」，默认 `~/rapp/agent/<设备 ID>`），找不到就在出现它的终端的项目里 `git rev-parse --show-toplevel` 后看 `<仓库根>/stat/`。记下它在哪。
+2. 看这个终端的几个目录：在那台设备上 `rapp term ls --json` 找到这个终端的编号，再看 `rapp term read <编号>` 能读到屏幕；前台程序的目录在 `ps -o pid,comm -t <tty>` 后 `lsof -a -d cwd -p <pid>`（Mac/Linux），Windows 上看 shell 提示符里的路径。
+3. 在另一台设备上打开这个远程终端：`stat/2026-12-13-writing-structure-report.md` 有下划线，括号不在线里。
+4. 点它：打开的是第 1 步找到的那个文件；下载到本机的副本内容一样。长按/右键菜单里写的是它的绝对路径。
+5. 屏幕上写一个相对文件夹（比如让程序输出 `（stat/）`），点它：进「看一层」，列的是第 1 步那个 stat 目录。
+6. 没点亮或打开的不对时，在那台设备上看 `rapp res ls <编号> --json`（有没有这个文件、`path` 和 `seen` 写的什么）和 rapp-service 的日志（Mac `~/Library/Logs/rapp/`，Windows `%LOCALAPPDATA%\rapp\logs`，Linux `~/.local/state/rapp/`，搜 `res`），连同第 2 步的几个目录一起记下来。
+7. Windows 上再试一次：在 PowerShell 里 `cd` 到仓库的子目录，运行一个打印 `（stat/x.md）` 的命令，应能点开仓库根下的 `stat/x.md`。
 
 ### 项目画布第 1 段：设备上验收（feat/canvas-gather，2026-12-14 合进本机 main）
 
@@ -198,13 +237,30 @@
 - [ ] 7. 改了设备密码以后扫旧的码（事先拍下来）：提示「密码已经改过，请向对方要新的连接串」。
 - [ ] 8. 扫码页里切到后台再回来：扫码页已经关了，相机灯灭。
 
-### 电脑、iPad 批准别的设备的 Host 定时命令任务（SF-261213-08，合并 506ad76d，2026-12-13）
+### 电脑、iPad 批准别的设备的 Host 定时命令任务（SF-261213-08，2026-12-14 重做，恢复 506ad76d 的做法）
 
 代码和测试核实过（iPad 没有本机服务，批准走 app 自己的 hub，和手机同一段代码；`host_cron_need_test.dart` 里 iOS 的用例、testkit `host_cron_approve.rs`）。下面都没在真机上做。
 
 - [ ] 1. Mac 上打开别的设备的 Host 设置 → 定时任务，等批准的命令任务点「批准」：变成已批准；那台设备 Host 目录的 `log/cron-edits.jsonl` 最后一行 `from` 写着这台 Mac 和 `"ui":"desktop"`。
 - [ ] 2. iPad 上同样做一遍：能批准，`from.ui` 是 `tablet`。
 - [ ] 3. 批准前让 Host 改一下那条命令，再点「批准」：提示「这条任务的命令刚改过，再看一眼」，仍是等批准。
+- [ ] 4. Mac 上全局设置 →「放行」：先列出本机和别的设备；点别的设备，放开一类，那台设备的「放行」页里看得到。
+- [ ] 5. Mac 上用真的鼠标、触控板点「批准」「允许这一次」「放开」都生效；用 `osascript`（System Events `click`）、`cliclick` 这类合成点击，或者辅助功能的「按下」去点：都不生效，窗口底部出「这里要你亲手点，模拟的点击不算」。**不要在东家正在用的 rApp 上试，换一台测试机或测试账户。**
+- [ ] 6. 已知会被误挡的：通用控制（Universal Control）、屏幕共享、语音控制、辅助功能键盘点这几个按钮不算（它们发的点击带别的进程的号），确认提示看得懂。
+- [ ] 7. 从别的设备串流这台 Mac 的桌面，点 rApp 自己的窗口：点不进去，那边提示「那边是 rApp 自己的窗口，rApp 不操作自己」；rApp 在前台时从那边打字也不进。点别的 app 照旧。
+- [ ] 8. 终端窗口里出 rApp 卡片时按 y：命令不跑，卡片在这个窗口作废，「需要你」里照旧能允许；按 n 照旧拒绝。
+- [ ] 9. 装好的 rApp 里 `/Applications/rApp.app/Contents/MacOS/rapp-host app --actions x.json`（发布版）：回「发布版不认 --actions」，退出 2。
+
+### SF-261213-08 的 Windows 部分（分支 `fix/sf-261213-08-windows`，2026-12-14，**还没合进 main**）
+
+Mac 上跑不了 Windows 门禁，这部分单独放在分支上。共用的部分（host-core 的 `front_blocked`、Dart 的按钮守卫）已经在 main 里；Windows 上在这个分支合进来以前，按钮守卫只要求「指针在按钮上抬起」，还不看是不是合成的。
+
+- [ ] 1. Windows 机器上 `git fetch origin`，`git checkout -B fix/sf-261213-08-windows origin/fix/sf-261213-08-windows`，再 `git merge origin/main`。
+- [ ] 2. 跑 `scripts/check-windows.ps1`。过了：在 main 上 `git merge --no-ff fix/sf-261213-08-windows`（`merge: Windows 上 rApp 不操作自己、批准不认合成点击（fix/sf-261213-08-windows）`），推 `origin/main`。没过：修在分支上，别直接合。
+- [ ] 3. 真机：电脑 app 上点别的设备 Host 定时任务的「批准」→ 批准了；本机的也能批。
+- [ ] 4. 真机：真鼠标、触摸屏手指点「批准」「允许这一次」「放开」生效。**要是真点也被拒**：看 `gui/windows/runner/input_origin_channel.cpp` 里 `GetCurrentInputMessageSource` 在 Flutter 视图窗口过程里回的 `originId`（触摸可能是 `IMO_SYSTEM`，应当算真的）。
+- [ ] 5. 真机：PowerShell 用 UI Automation 的 Invoke 按「批准」、用 `SendInput`（比如 AutoHotkey 的 `Click`）点「批准」→ 都不生效，底部出「这里要你亲手点，模拟的点击不算」。
+- [ ] 6. 真机：从别的设备串流这台 Windows，点 rApp 的窗口 → 不注入，那边提示「那边是 rApp 自己的窗口，rApp 不操作自己」；rApp 在前台时打字也不进。系统模式（secure helper 连着）下再试一次。
 
 ### 远程右键菜单「粘贴」（SF-261212-06，feat/menu-paste，2026-12-13）
 
@@ -4828,3 +4884,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.220-omarchy-x86_64.tar.gz`（40,809,069 bytes，`da8c046d3aeebd53117b81d67f268b052be029222841f0fc55cf4f05d180b6f1`）
   - `rapp-omarchy-0.15.220-1-x86_64.pkg.tar.zst`（38,280,496 bytes，`fd0903973eed11e9241f33b7e386be64fa1903417053ab87627c3f329f818d8e`）
   - `rapp-0.15.220-omarchy-x86_64-SHA256SUMS`（211 bytes，`5f60db48a4cdf8957c42eeb2d81f3a937e707004e68e383bf78c5b31101a97b0`）
+
+## Linux 0.15.223 版本跟随对齐发布（合并覆盖 0.15.221–0.15.223，2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.223`（GitHub Release ID `480502751`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015223-parity.md`），合并覆盖 `0.15.221`–`0.15.223`（`feat/inline-ime` 就地写作条第一期、`feat/overview-device-order` 总览拖动设备列排序、`fix/host-missing-config` Host 缺 `rapp-host.json` 自动补默认设置、`feat/site-themes` 官网 5 主题对齐，以及 `fix/sf-261213-26` 手机键盘按钮三击切换）。`v0.15.221` / `v0.15.222` 均已核实无残留 Linux 资产。
+- 验证结果：27-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；`rapp-patrol` 223/223 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且相关测试全过（`0.15.221` 12 组 `+838/838`、`0.15.223` 4 组 `+701/701`）；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`85` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.223`（Release ID `480502751`，全平台共 12 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.223-omarchy-x86_64.tar.gz`（40,831,057 bytes，`8cea82bf373164b695bc47038c550fa0bac48072962e3fb1da11b8b9b074f8f0`）
+  - `rapp-omarchy-0.15.223-1-x86_64.pkg.tar.zst`（38,316,804 bytes，`f7ce0b311e6770cf3bd808df86039a0fce5b023d2aea9d97dd0a4700a1a46fb9`）
+  - `rapp-0.15.223-omarchy-x86_64-SHA256SUMS`（211 bytes，`18f821561b19b46bbbfbd25fb9c5da1eb16cc31d303650cd4c9e1b6bdaed46bf`）

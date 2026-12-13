@@ -15,7 +15,7 @@ import '../files/from_list.dart' show FromSizeRow;
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
-import '../pages/trust_page.dart' show localTrustSource, openTrustPage;
+import '../pages/trust_page.dart' show openTrustDevicesPage, openTrustPage, trustSources;
 import '../pages/phrases_page.dart';
 import '../store_build.dart';
 import '../view/web_data_row.dart';
@@ -381,11 +381,14 @@ class _Footer extends StatelessWidget {
             ],
             LlmSettingsRow(state: state, style: small),
             if (settings != null) ...[const SizedBox(height: 8), settings!],
-            if (localTrustSource(state) case final trust?)
+            // This machine alone opens its page; with other devices the hub knows, pick one first, as on the phone.
+            if (trustSources(state) case final trusts when trusts.isNotEmpty)
               InkWell(
                 key: const Key('trust-settings'),
                 borderRadius: BorderRadius.circular(t.r),
-                onTap: () => openTrustPage(context, trust, deviceNameOf: state.knownName),
+                onTap: () => trusts.length == 1 && trusts.first.$1 == '本机'
+                    ? openTrustPage(context, trusts.first.$2, deviceNameOf: state.knownName)
+                    : openTrustDevicesPage(context, state),
                 child: SizedBox(
                   height: rowHeight,
                   child: Row(children: [

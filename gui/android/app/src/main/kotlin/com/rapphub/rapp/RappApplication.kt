@@ -51,6 +51,9 @@ class RappApplication : Application() {
     lateinit var speech: Speech
         private set
 
+    lateinit var pos: PosHost
+        private set
+
     override fun onCreate() {
         super.onCreate()
         Files.sweep(this)
@@ -64,6 +67,7 @@ class RappApplication : Application() {
         }
         unlock = UnlockHost(this, engine.dartExecutor.binaryMessenger)
         speech = speechHost(this, engine.dartExecutor.binaryMessenger, host)
+        pos = PosHost(this, engine.dartExecutor.binaryMessenger)
         Installer.register(this) { status, message -> host.installResult(status, message) }
         Installer.checkPaths(this)
         registerComponentCallbacks(object : ComponentCallbacks2 {

@@ -47,6 +47,9 @@ import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
 import '../term/link_api.dart';
 import '../state/inputs_sync.dart';
+import '../pos/pos_channel.dart';
+import '../pos/pos_reporter.dart';
+import 'card_menu.dart' as card_menu show onCardAction;
 import '../state/needs_quiet.dart';
 import '../state/panes_sync.dart';
 import '../state/pins_sync.dart';
@@ -165,9 +168,6 @@ String hostCronText(Map pending) {
   final name = '${pending['name'] ?? ''}'.isEmpty ? '${pending['id']}' : '${pending['name']}';
   return 'Host 加了一条定时命令「$name」（${pending['when'] ?? ''}），等你看过再批准';
 }
-
-/// Why a computer cannot approve another device's job: the Host's harness reaches this machine's service.
-const hostCronElsewhereText = '这台设备的定时任务要在手机上批准，或者到那台电脑上批准';
 
 /// Writes this machine's approval of job [job] at [sig] (a person's, in this app) as the service's record: one file a
 /// job in [localDir]'s `host-cron/`, which the Host's sandbox does not open. One file each: nothing another writer
@@ -324,6 +324,9 @@ const otherUserCardText = '别的用户在用屏幕，只能看';
 
 /// The `inputBlocked` reason a Mac host sends for it, every second while it lasts (reserved, as `elevated`).
 const otherUserBy = 'other user';
+
+/// What B shows when its input would land on rApp's own window there (SF-261213-08): rApp never works itself.
+const rappBlockedHint = '那边是 rApp 自己的窗口，rApp 不操作自己';
 
 /// How long view only outlasts the host's last `other user`.
 const otherUserQuiet = Duration(seconds: 3);
@@ -2714,14 +2717,16 @@ class MainState extends ChangeNotifier {
   Future<Map<String, dynamic>> hostCron(String deviceId, Map body) =>
       _hostAsk(deviceId, (m, dev) => m.hostCron(_body(body), device: dev), (h) => h.hostCron(deviceId, _body(body)));
 
+  /// Where this app approves from, as the device records it: `desktop` (a computer's app), `phone` or `tablet`.
+  String get approveUi => caps.hasService ? 'desktop' : (phoneForm ? 'phone' : 'tablet');
+
   /// Approves device [deviceId]'s command job [job] as it is at [sig] (cron spec §10): this machine's here, in its own
-  /// data directory (not through its service, which the Host's harness reaches); another device's through the hub,
-  /// which that device takes from a key-trusted one only. A computer does not approve another device's. Null when it
-  /// is done, else why not.
+  /// data directory (not through its service, which the Host's harness reaches); another device's through this app's
+  /// own hub (a computer's too: never through its service), which that device takes from a key-trusted one only, with
+  /// where it was approved from ([approveUi]). Null when it is done, else why not.
   Future<String?> approveHostCron(String deviceId, String job, String sig) async {
     if (sig.isEmpty) return '这条任务不用批准';
-    if (caps.hasService) {
-      if (deviceId != localLoadId) return hostCronElsewhereText;
+    if (caps.hasService && deviceId == localLoadId) {
       try {
         approveLocalHostCron(data.localDir, job, sig);
       } catch (e) {
@@ -2729,9 +2734,9 @@ class MainState extends ChangeNotifier {
       }
     } else {
       final h = hub;
-      if (h == null) return '没连上，等连上再批准';
+      if (h == null || !hubUsable) return '没连上，等连上再批准';
       try {
-        final r = await h.hostCron(deviceId, {'act': 'approve', 'job': job, 'rev': sig});
+        final r = await h.hostCron(deviceId, {'act': 'approve', 'job': job, 'rev': sig, 'ui': approveUi});
         if (r['ok'] == false) return '没批准成：${r['error'] ?? '未知错误'}';
       } catch (e) {
         return '没批准成：$e';
@@ -10174,9 +10179,9 @@ class MainState extends ChangeNotifier {
 
   /// 自由区: the sessions in no project, grouped by project so they sit together; it stops on the
   /// current session if it is one of them, else the first. Its last layout comes back (§4.5), or [layout] when one
-  /// is picked with it; opens nothing else. Lands on 全景 unless [layout] was picked or [toOverview] is false.
+  /// is picked with it; opens nothing else. Lands on 全景 unless [layout] was picked or [toOverview] is false, also
+  /// when it is the scope already, as [switchProject] does (SF-261214-01).
   void switchFreeZone({String? layout, bool toOverview = true}) {
-    if (freeZone) return;
     _leave();
     _setScope(null, true, layout: layout);
     grouping = Grouping.project;
@@ -10301,6 +10306,13 @@ class MainState extends ChangeNotifier {
   late final PinsSync pinsSync;
   late final InputsSync inputsSync;
 
+  /// 汇报位置 (pos report spec): iOS, Android and macOS only; null elsewhere, and then there is no switch either.
+  PosReporter? posReporter;
+
+  /// The system says this computer is away (the screen locked, the session switched, asleep): set by the macOS shell
+  /// from the app lock's `rapp/system_lock` reasons. Phones and tablets go by [_appInFront].
+  bool Function() systemAway = () => false;
+
   void _setUpSync() {
     appsDoc = AppsDoc(store: () => profiles, deviceDir: () => data.prefsDir());
     profiles.onCommit = appsDoc.saved;
@@ -10324,6 +10336,30 @@ class MainState extends ChangeNotifier {
     for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
       p.addListener(notifyListeners);
       stateSync?.addPart(p);
+    }
+    // Not in tests: they play every platform on one machine, and the switch would turn up where it is not.
+    final posOs = Platform.environment.containsKey('FLUTTER_TEST')
+        ? null
+        : Platform.isIOS
+        ? 'ios'
+        : Platform.isAndroid
+            ? 'android'
+            : Platform.isMacOS
+                ? 'macos'
+                : null;
+    if (posOs != null) {
+      final pos = posReporter = PosReporter(
+        localDir: data.localDir,
+        device: () => data.deviceId(),
+        os: posOs,
+        source: PosChannel(),
+        // In front, the app lock open, the computer not locked (spec §6, 3–5).
+        canFetch: () => !_disposed && _appInFront && !_appLocked && !systemAway(),
+        onError: say,
+        log: syncLog,
+      );
+      stateSync?.addPart(pos);
+      card_menu.onCardAction = pos.onCardAction;
     }
   }
 
@@ -10595,6 +10631,11 @@ class MainState extends ChangeNotifier {
       stateSync?.parts.remove(p);
       p.dispose();
     }
+    if (posReporter case final pos?) {
+      stateSync?.parts.remove(pos);
+      if (card_menu.onCardAction == pos.onCardAction) card_menu.onCardAction = null;
+      pos.dispose();
+    }
     profiles.removeListener(_onProfiles);
     _portSub?.cancel();
     _termSub?.cancel();
@@ -10662,6 +10703,8 @@ String inputBlockedHint(String by) {
   if (by == otherUserBy) return otherUserViewOnlyText;
   if (by == 'elevated') return elevatedBlockedHint;
   if (by == 'sas') return sasBlockedHint;
+  // Input there would land on rApp's own window (SF-261213-08).
+  if (by == 'rapp') return rappBlockedHint;
   return by.isEmpty ? '远端正在被另一台设备操作' : '远端正在被 $by 操作';
 }
 

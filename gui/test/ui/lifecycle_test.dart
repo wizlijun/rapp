@@ -84,7 +84,7 @@ void main() {
     expect(disconnectWord('connection lost: password changed'), '对方改了密码，请重新输入');
     expect(needsPassword('hello: password required'), isTrue);
     expect(needsPassword('offline'), isFalse);
-    expect(connectionFailureHint('password required'), '要输入对方电脑的密码（在那台电脑的「本机」页）');
+    expect(connectionFailureHint('password required'), '要输入对方电脑的设备密码（在那台电脑的「本机」页，不是开机密码）');
   });
 
   test('a password refusal stops automatic tries and asks for the password', () {

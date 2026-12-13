@@ -1115,7 +1115,7 @@ mod tests {
         assert_eq!(sent(), [None]);
         // A narrow window: the line says to read the command elsewhere, and n alone answers.
         st.shown = None;
-        st.cols = 40;
+        st.cols = 20;
         fresh.gate.put(far_card(&t));
         fresh.sweep_cards(std::slice::from_ref(&st), false).await;
         let narrow = sent();

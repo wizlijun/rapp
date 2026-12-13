@@ -890,6 +890,68 @@ async fn whose_finds_the_terminal_of_a_child() {
     w.stop().await;
 }
 
+/// The first process `pid` started, once there is one.
+async fn first_child(pid: i32) -> i32 {
+    let end = Instant::now() + WAIT;
+    loop {
+        if let Some(p) = children_of(pid).into_iter().next() {
+            return p;
+        }
+        assert!(Instant::now() < end, "nothing under {pid}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A program keeps the `RAPP_TERM` it was started with when it is taken up again in another terminal (host send spec §4.1).
+/// Told the process that ran it (`caller_pid`), a command whose caller is no more is the terminal that process runs in: the
+/// nearest holder above it. One started inside that terminal which does not answer makes it `busy`, never the terminal further
+/// out. A live caller stays the caller, wherever the process runs; one in no terminal stays as it was.
+#[tokio::test]
+async fn a_stale_caller_is_the_terminal_its_process_runs_in() {
+    let w = Worker::start(None).await;
+    let (first, boss) = window(&w, "boss", CAT).await;
+    let (_other, other) = window(&w, "other", CAT).await;
+    let (mut kid_win, kid) = child(&w, "kid", CAT, &boss, "boss").await;
+    drop(first);
+    wait_gone(&w, &boss).await;
+    // Opened again under its name, with a shell that runs a sleep: two levels below its holder.
+    let again_win = Window::start(&w.pty_dir(), &["--name", "boss", "--", "/bin/sh", "-c", "sleep 30; true"]);
+    let again = id_of(&w.pty_dir(), "boss").await;
+    let shell = first_child(again_win.pid() as i32).await;
+    let sleep = first_child(shell).await;
+    let from = |mut req: Value, pid: i32| {
+        req["caller_pid"] = json!(pid);
+        req
+    };
+    let find = |pid: Option<i32>| json!({"op": "find", "term": boss, "caller_pid": pid});
+    // A holder its shell started that does not answer: the sleep runs in that one.
+    let sock = w.pty_dir().join(format!("pty/{shell}.sock"));
+    let silent = tokio::net::UnixListener::bind(&sock).unwrap();
+    let busy = json!({"error": "busy"});
+    assert_eq!(one(&w, json!({"op": "whose", "pid": sleep})).await, busy);
+    assert_eq!(one(&w, from(end_own(Some(&boss), &kid), sleep)).await, busy);
+    assert_eq!(one(&w, find(Some(sleep))).await, busy);
+    drop(silent);
+    // Its file left behind is no holder.
+    assert_eq!(one(&w, json!({"op": "whose", "pid": sleep})).await, json!({"ok": true, "term": again, "name": "boss"}));
+    std::fs::remove_file(&sock).unwrap();
+    // Without the process, or one in no terminal: as before.
+    let no_caller = json!({"error": "no caller", "term": kid});
+    assert_eq!(one(&w, end_own(Some(&boss), &kid)).await, no_caller);
+    assert_eq!(one(&w, from(end_own(Some(&boss), &kid), std::process::id() as i32)).await, no_caller);
+    assert_eq!(one(&w, find(None)).await, json!({"error": "not found"}));
+    // A live caller stays the caller.
+    assert_eq!(one(&w, from(end_own(Some(&other), &kid), sleep)).await, json!({"error": "not own", "term": kid}));
+    // For another device's command, the terminal it runs in.
+    let found = one(&w, find(Some(sleep))).await;
+    assert_eq!((&found["ok"], &found["term"], &found["name"]), (&json!(true), &json!(again), &json!("boss")));
+    // The one opened again under the name of the one that opened it: its own; the answer says whose it was.
+    assert_eq!(one(&w, from(end_own(Some(&boss), &kid), sleep)).await, json!({"ok": true, "term": kid, "caller": again}));
+    kid_win.wait_exit();
+    drop(again_win);
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn end_reaches_holder() {
     let w = Worker::start(None).await;
@@ -2949,6 +3011,35 @@ async fn paths_of_a_running_terminal() {
     w.stop().await;
 }
 
+/// SF-261213-30: besides the program's directory, the one the terminal opened in, after it and once.
+#[tokio::test]
+async fn paths_say_where_the_terminal_opened() {
+    let w = Worker::start(None).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let (opened, dir) = (tmp.path().canonicalize().unwrap(), tmp.path().canonicalize().unwrap().join("sub"));
+    std::fs::create_dir(&dir).unwrap();
+    let script = format!("cd '{}' && echo ./x.md; exec cat", dir.display());
+    let args = ["--name", "t", "--cwd", opened.to_str().unwrap(), "--", "/bin/sh", "-c", &script];
+    let win = Window::start(&w.pty_dir(), &args);
+    id_of(&w.pty_dir(), "t").await;
+    win.wait_output("./x.md");
+    let canon = |v: &Value| v.as_str().and_then(|c| Path::new(c).canonicalize().ok());
+    let end = Instant::now() + WAIT;
+    let v = loop {
+        let v = one(&w, json!({"op": "paths", "term": "t"})).await;
+        if canon(&v["cwd"]).as_deref() == Some(dir.as_path()) || Instant::now() > end {
+            break v;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let cwds: Vec<_> = v["cwds"].as_array().unwrap_or_else(|| panic!("{v}")).iter().map(canon).collect();
+    assert_eq!(cwds, [Some(dir.clone()), Some(opened.clone())], "{v}");
+    // A screen read keeps them to itself.
+    let r = one(&w, json!({"op": "read", "term": "t", "lines": 0})).await;
+    assert_eq!((&r["ok"], r.get("dirs")), (&json!(true), None), "{r}");
+    w.stop().await;
+}
+
 /// An open waits its turn; nothing is opened for one who left meanwhile.
 #[tokio::test]
 async fn an_asker_that_left_opens_nothing() {
@@ -3601,7 +3692,8 @@ async fn a_card_reaches_the_targets_window() {
     let w = Worker::start_gated(root.path()).await;
     let (_d, cwd) = real_dir();
     let cwd = Path::new(&cwd);
-    // The only test of y and n typed in a real window: where zsh is, it runs, and a zsh with no hook is a failure.
+    // The only test of y and n typed in a real window (y allows nothing, n refuses): where zsh is, it runs, and a zsh
+    // with no hook is a failure.
     let Some((mut win, id)) = prompt_window(&w, "acc", cwd).await else {
         assert!(!Path::new("/bin/zsh").exists(), "zsh is here but never came to a hooked prompt: the window's y/n went untested");
         eprintln!("note: no zsh here; the window's y/n is not tested");
@@ -3609,19 +3701,19 @@ async fn a_card_reaches_the_targets_window() {
     };
     assert_eq!(one(&w, send(None, &id, "touch made", 1)).await["error"], "waiting");
     win.wait_output("rApp：一个不在 rapp 终端里的程序 要在 ");
-    win.wait_output("里改 made · touch made —— 按 y");
+    win.wait_output("里改 made · touch made —— 按 n");
     tokio::time::sleep(Duration::from_millis(700)).await;
+    // A y there allows nothing (SF-261213-08): a program can type into the window. It is typing, which voids the card.
     win.type_in(b"y");
-    let made = cwd.join("made");
-    let end = Instant::now() + Duration::from_secs(10);
-    while !made.exists() {
-        assert!(Instant::now() < end, "never ran");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let r = one(&w, send(None, &id, "touch made", 1)).await;
-    assert_eq!(r["ok"], true, "{r}");
+    let r = one(&w, send(None, &id, "touch made", 3)).await;
+    assert_eq!((&r["error"], &r["why"]), (&json!("denied"), &json!("void")), "{r}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!cwd.join("made").exists(), "a y in the window ran it");
     let l = audit_lines(root.path()).pop().unwrap();
-    assert_eq!((&l["decision"], &l["who"], &l["device"], &l["at"], &l["via"]), (&json!("allowed_once"), &json!("person"), &json!(DEV), &json!("window"), &json!("send")), "{l}");
+    assert_eq!(l["decision"], "void", "{l}");
+    assert!(audit_lines(root.path()).iter().all(|l| l["decision"] != "allowed_once"));
+    // The y is on zsh's line: a fresh prompt for what follows.
+    win.type_in(b"\x03");
     // n: refused, and nothing runs.
     wait_named_prompt(&w, "acc").await;
     let before = win.output().matches("里改 nope · touch nope").count();
