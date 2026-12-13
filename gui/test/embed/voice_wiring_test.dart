@@ -68,7 +68,7 @@ void main() {
     env(TargetPlatform.macOS, (a, port, st) {
       port.emit(WindowsEvent(1, [rw(7)]));
       st.focusPicture(1);
-      expect(lastFocus(port), {'sid': 1, 'compose': true, 'voice': true});
+      expect(lastFocus(port), {'sid': 1, 'compose': true, 'voice': true, 'bar': true});
     });
   });
 

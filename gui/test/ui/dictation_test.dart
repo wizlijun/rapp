@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/app_profile.dart';
 import 'package:rapp/embed/dictation.dart';
+import 'package:rapp/embed/inline_bar.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/voice_button.dart';
 import 'package:rapp/embed/voice_key_gate.dart';
@@ -142,6 +143,38 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(keys.last, (1, VoiceKeyPhase.start));
     await sub.cancel();
+  });
+
+  // 就地写作条 (inline-ime §4.5): with the bar up, 豆包's words are the bar's.
+  group('the inline bar', () {
+    void barUp() {
+      s.pictureFocused = null; // the bar's editor has the keys
+      a.composer.openBar(const InlineBar());
+      a.composer.editorFocused = true;
+    }
+
+    test('豆包 typed into the bar: its clipboard copy is not sent again', () async {
+      barUp();
+      await native('start', {'id': 1});
+      a.composer.editorChanged(); // the input method wrote into the bar while it listened
+      await native('stop');
+      await native('text', {'id': 1, 'text': '修复登录'});
+      expect(sends(), isEmpty);
+      expect(a.composer.draft, isEmpty); // nothing added twice
+      expect(logs.any((l) => l.contains('kept in the bar')), isTrue);
+    });
+
+    test('豆包 did not type into the bar: its words go in at the caret, nothing is sent', () async {
+      barUp();
+      await say(1, '修复登录');
+      expect(sends(), isEmpty);
+      expect(a.composer.draft, '修复登录');
+    });
+
+    test('no bar: sent at once, as before', () async {
+      await say(1, '修复登录');
+      expect(sends().single.$1, 1);
+    });
   });
 
   test('a refused clipboard says where to allow it', () async {

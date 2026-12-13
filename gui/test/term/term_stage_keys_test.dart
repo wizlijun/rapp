@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/app_profile.dart';
+import 'package:rapp/embed/inline_bar.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
@@ -656,6 +657,85 @@ void main() {
         rec.endRecording().dispose();
       }
     });
+
+    // ---- 就地写作条 (inline-ime spec 2026-12-13): where the stage decides the keys itself (Windows, Linux) ----
+
+    final linuxOnly = TargetPlatformVariant.only(TargetPlatform.linux);
+
+    testWidgets('Chinese local input: a printable key opens the bar with it, nothing reaches the terminal', (t) async {
+      model.apply(scr(['\$ ']));
+      await show(t);
+      await focusStage(t);
+      state.localAscii = false;
+      await chord(t, [], LogicalKeyboardKey.keyX);
+      expect(sent(), isEmpty);
+      expect(session.composer.barShown, isTrue);
+      expect(session.composer.bar!.anchor, isA<BarAtCell>());
+      // The bar has the keys now: the next ones are its own (its editor is the dock's, not mounted here).
+    }, variant: linuxOnly);
+
+    testWidgets('English local input, an unknown one, or 用远端输入法: the key goes to the terminal as today (G6)',
+        (t) async {
+      model.apply(scr(['\$ ']));
+      await show(t);
+      await focusStage(t);
+      for (final ascii in [true, null]) {
+        state.localAscii = ascii;
+        await chord(t, [], LogicalKeyboardKey.keyY);
+      }
+      state.localAscii = false;
+      session.setRemoteIme(true);
+      await chord(t, [], LogicalKeyboardKey.keyN);
+      expect(sent(), ['type:y', 'type:y', 'type:n']);
+      expect(session.composer.open, isFalse);
+    }, variant: linuxOnly);
+
+    testWidgets('Chinese local input: chords, Alt-letters, control keys and a space stay keys', (t) async {
+      model.apply(scr(['\$ ']));
+      await show(t);
+      await focusStage(t);
+      state.localAscii = false;
+      await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyR);
+      await chord(t, [LogicalKeyboardKey.altLeft], LogicalKeyboardKey.keyB);
+      await chord(t, [], LogicalKeyboardKey.enter);
+      await chord(t, [], LogicalKeyboardKey.arrowUp);
+      await chord(t, [], LogicalKeyboardKey.space);
+      expect(sent(), hasLength(5));
+      expect(sent().first, ['Ctrl-r']);
+      expect(session.composer.open, isFalse);
+    }, variant: linuxOnly);
+
+    testWidgets('the bar stands on the cursor cell and runs to the terminal\'s right edge', (t) async {
+      model.apply(scr(['\$ ls', '\$ ']));
+      await show(t);
+      await t.pump();
+      final home = session.barAnchor!()! as BarAtCell;
+      model.apply(scr(['\$ ls', '\$ '], rev: 2, cx: 2, cy: 1));
+      await t.pump();
+      final a = session.barAnchor!()! as BarAtCell;
+      final grid = t.getRect(find.byKey(const Key('term-grid')));
+      // The cells are the stage's own, zoomed to fit (40 columns across 800).
+      final cw = a.cell.width, cellH = a.cell.height;
+      expect(cw, moreOrLessEquals(grid.width / 40, epsilon: .5));
+      expect(home.cell.topLeft, grid.topLeft);
+      expect(a.cell.left - home.cell.left, moreOrLessEquals(2 * cw, epsilon: .5));
+      expect(a.cell.top - home.cell.top, moreOrLessEquals(cellH, epsilon: .5));
+      expect(grid.contains(a.cell.center), isTrue);
+      expect(a.right, greaterThan(a.cell.right));
+      expect(a.right, lessThanOrEqualTo(grid.right + .5));
+    });
+
+    testWidgets('a click back on the terminal folds its bar, the words stay', (t) async {
+      model.apply(scr(['\$ ']));
+      await show(t);
+      session.composer.openBar(const InlineBar());
+      session.composer.typeLetters('修');
+      await t.pump();
+      await t.tap(find.byKey(const Key('term-grid')));
+      await t.pump();
+      expect(session.composer.open, isFalse);
+      expect(session.composer.barShown, isFalse);
+    });
   });
 
   group('the stage in the window', () {
@@ -758,6 +838,32 @@ void main() {
       // A terminal's keys are not the runner's: the native port is not told.
       expect(native.calls.where((c) => c.$1 == 'picture_focus'), isEmpty);
     });
+
+    testWidgets('macOS: the runner is told which terminal may open its bar, and the key it held opens it',
+        (t) async {
+      await t.pumpWidget(wrap(window()));
+      await openTerm(t, [tp(3, 'claude', active: true)]);
+      expect(stageFocused(t), isTrue);
+      expect(native.calls.where((c) => c.$1 == 'term_focus').last.$2, {'sid': 1});
+      final rs = s.currentRemote!;
+      // The runner held a key typed with a Chinese input method on the stage.
+      native.emit(const ComposeKeyEvent(1, ime: true));
+      await t.pump();
+      expect(rs.composer.barShown, isTrue);
+      // The replay goes to the runner that held it.
+      term.composeReplay(1);
+      expect(native.calls.where((c) => c.$1 == 'compose_replay').map((c) => c.$2), [
+        {'sid': 1}
+      ]);
+      // A key typed with 用远端输入法 on goes to the terminal as it is: the runner is told to hold nothing.
+      rs.composer.collapse();
+      rs.setRemoteIme(true);
+      s.focusPicture(1);
+      await t.pump();
+      await t.pump();
+      expect(native.calls.where((c) => c.$1 == 'term_focus').last.$2, {'sid': null});
+      await t.pump(const Duration(seconds: 2));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
     testWidgets('keys typed after the session disconnected are not sent or kept (Review Focus 4)', (t) async {
       await t.pumpWidget(wrap(window()));

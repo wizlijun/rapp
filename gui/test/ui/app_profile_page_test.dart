@@ -8,6 +8,7 @@ import 'package:rapp/embed/app_state.dart';
 import 'package:rapp/embed/state_rules.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/pages/app_profile_page.dart';
+import 'package:rapp/embed/inline_bar.dart';
 import 'package:rapp/ui/app_profile_store.dart';
 import 'package:rapp/ui/tokens.dart';
 
@@ -88,6 +89,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.mine.single.typeToCompose, false);
     expect(File('${dir.path}/apps.json').readAsStringSync(), contains('"typeToCompose": false'));
+  });
+
+  testWidgets('在画面上打中文: three choices, the bar by default, only a change saved', (tester) async {
+    final store = storeWith();
+    await open(tester, store, appId: _chrome);
+    expect(find.text('在画面上打中文'), findsOneWidget);
+    for (final w in ['就地写作条', '打开写作版', '上屏就发（仅局域网）']) {
+      expect(find.text(w), findsOneWidget, reason: w);
+    }
+    expect(tester.widget<Text>(find.byKey(const Key('chinese-note'))).data, contains('写作条'));
+    await tester.ensureVisible(find.byKey(const Key('chinese-panel')));
+    await tester.tap(find.byKey(const Key('chinese-panel')));
+    await tester.pump();
+    expect(tester.widget<Text>(find.byKey(const Key('chinese-note'))).data, contains('打开写作版'));
+    await tester.tap(find.byKey(const Key('chinese-live')));
+    await tester.pump();
+    // Not built yet: said on the page.
+    expect(tester.widget<Text>(find.byKey(const Key('chinese-note'))).data, contains('不进输入历史'));
+    await tester.tap(find.byKey(const Key('chinese-panel')));
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('remote-ime-switch')));
+    await tester.tap(find.byKey(const Key('remote-ime-switch')));
+    await tester.pump();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.mine.single.chinese, ChineseOnPicture.panel);
+    expect(store.mine.single.remoteIme, isTrue);
+    final saved = File('${dir.path}/apps.json').readAsStringSync();
+    expect(saved, contains('"chinese": "panel"'));
+    expect(saved, contains('"remoteIme": true'));
   });
 
   testWidgets('focus-pane switch saves into apps.json', (tester) async {
