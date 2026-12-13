@@ -482,7 +482,10 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   String? get _hostLine {
     if (_old) return hostOldText;
     if (_getProblem case final p?) return p;
-    if (_draft != null && !_draft!.hasHostFile) return 'Host 目录里还没有 rapp-host.json';
+    if (_draft != null && !_draft!.hasHostFile) {
+      // The device writes the default for a Host at work within a round (host component's heal).
+      return (_item?.on ?? false) ? 'Host 的设置文件还没写好，开着的 Host 会在一分钟内自动补上' : 'Host 目录里还没有 rapp-host.json';
+    }
     return null;
   }
 

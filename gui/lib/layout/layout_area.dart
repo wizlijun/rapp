@@ -187,7 +187,7 @@ class _Movable extends StatelessWidget {
       child: Opacity(opacity: .85, child: SizedBox(width: width, child: card)),
     );
     final lifted = Opacity(opacity: .4, child: card);
-    final drag = _touch ? card : _SlopDraggable(data: id, feedback: feedback, childWhenDragging: lifted, child: card);
+    final drag = _touch ? card : SlopDraggable(data: id, feedback: feedback, childWhenDragging: lifted, child: card);
     return SizedBox(
       width: width,
       child: DragTarget<String>(
@@ -210,16 +210,17 @@ class _Movable extends StatelessWidget {
 
 /// A [Draggable] that starts only once the pointer has moved [kTouchSlop], as a finger's drag does: a mouse's own
 /// slop is 1 px, and a trackpad click that jitters would drag instead of tapping the card or its ⋯.
-class _SlopDraggable extends Draggable<String> {
-  const _SlopDraggable({required super.data, required super.feedback, super.childWhenDragging, required super.child});
+class SlopDraggable<T extends Object> extends Draggable<T> {
+  const SlopDraggable(
+      {super.key, required super.data, required super.feedback, super.childWhenDragging, super.onDragStarted, super.onDragEnd, required super.child});
 
   @override
   MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
-      _SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)..onStart = onStart;
+      SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)..onStart = onStart;
 }
 
-class _SlopDragRecognizer extends MultiDragGestureRecognizer {
-  _SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
+class SlopDragRecognizer extends MultiDragGestureRecognizer {
+  SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
 
   @override
   MultiDragPointerState createNewPointerState(PointerDownEvent event) =>

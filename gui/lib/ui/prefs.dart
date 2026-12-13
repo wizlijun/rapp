@@ -62,12 +62,14 @@ class UiPrefs {
     Map<String, TidyMode>? voiceTidyMode,
     Map<String, String>? termApp,
     Set<String>? foldedDevices,
+    List<String>? deviceOrder,
     Map<String, String>? owedCalls,
     Set<String>? hostDevices,
     Set<String>? modelTierTold,
   })  : phrases = phrases ?? defaultStripItems,
         modelTierTold = modelTierTold ?? {},
         foldedDevices = foldedDevices ?? {},
+        deviceOrder = deviceOrder ?? [],
         owedCalls = owedCalls ?? {},
         hostDevices = hostDevices ?? {},
         termOpen = termOpen ?? {},
@@ -190,6 +192,11 @@ class UiPrefs {
   /// 全景 (`folded_devices`): the remote devices folded to a strip, kept until the user opens them again. 本机 is not
   /// here: it folds by itself while nobody is connected in. Non-string entries are dropped on load.
   final Set<String> foldedDevices;
+
+  /// 全景 (`device_order`): the devices in the order the user dragged them to, `local` for 本机; empty until the first
+  /// drag. A setting of this screen only: it is never sent to the center service. Non-string entries are dropped on
+  /// load.
+  final List<String> deviceOrder;
 
   /// 「所有 Host 都这么叫我」 (`owed_calls`, Host settings spec §7): device id to the call its Host was not told yet,
   /// sent when that device is back. Non-string values are dropped on load.
@@ -324,6 +331,10 @@ class UiPrefs {
               if (e.key is String && e.value is String) e.key as String: e.value as String,
         },
         foldedDevices: {if (fd is List) ...fd.whereType<String>()},
+        deviceOrder: switch (j['device_order']) {
+          final List l => {...l.whereType<String>()}.toList(),
+          _ => null,
+        },
         owedCalls: {
           if (oc is Map)
             for (final e in oc.entries)
@@ -377,6 +388,7 @@ class UiPrefs {
         'term_open': termOpen,
         'term_app': termApp,
         'folded_devices': foldedDevices.toList()..sort(),
+        if (deviceOrder.isNotEmpty) 'device_order': deviceOrder,
         'owed_calls': owedCalls,
         'host_devices': hostDevices.toList()..sort(),
         if (modelTierTold.isNotEmpty) 'model_tier_told': modelTierTold.toList(),
