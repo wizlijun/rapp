@@ -235,6 +235,7 @@ Widget termRowCard(
         CardMenu(detail: detail, primary: detailAction(detail), actions: [if (onReset != null) termResetAction(onReset)]),
     host: host,
     model: model,
+    keep: r.keep,
     // The Host's card waits as the overview's cards do (边框、底色 in the warning colour); the 本机 rows keep their
     // plain frame.
     border: host == null ? null : rowBorder(lamp, t),

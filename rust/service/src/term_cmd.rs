@@ -65,6 +65,7 @@ const KNOWN: &[&str] = &[
     code::NO_CALLER,
     code::NOT_OWN,
     code::TOO_MANY,
+    code::KEEP_FULL,
     code::INVALID_NAME,
     code::NO_DIR,
     code::NO_PROMPT,
@@ -102,10 +103,10 @@ struct Verb {
 }
 
 /// Those that another device may be asked for, and may ask this one for.
-static VERBS: [Verb; 8] = [
+static VERBS: [Verb; 9] = [
     Verb { ipc: "term_ls", word: "ls", op: "told", fields: &[], acts: false, told: &["busy", "terms"] },
     Verb { ipc: "term_find", word: "find", op: "find", fields: &["term"], acts: false, told: &["term", "name", "st"] },
-    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold", "no_pin", "note"], acts: true, told: &["term", "name"] },
+    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold", "no_pin", "note", "keep"], acts: true, told: &["term", "name"] },
     Verb {
         ipc: "term_send",
         word: "send",
@@ -124,6 +125,7 @@ static VERBS: [Verb; 8] = [
     },
     Verb { ipc: "term_end", word: "end", op: "end_own", fields: &["term"], acts: true, told: &["term"] },
     Verb { ipc: "term_park", word: "park", op: "park_cmd", fields: &["term", "force"], acts: true, told: &["term"] },
+    Verb { ipc: "term_keep", word: "keep", op: "keep_cmd", fields: &["term", "off"], acts: true, told: &["term", "keep"] },
     Verb { ipc: "term_resume", word: "resume", op: "resume_cmd", fields: &["term", "run"], acts: true, told: &["term", "convo"] },
 ];
 
