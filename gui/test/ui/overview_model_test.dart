@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rapp/ai_usage_model.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/load_model.dart';
 import 'package:rapp/ui/device_os.dart';

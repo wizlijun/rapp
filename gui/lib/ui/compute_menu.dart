@@ -34,8 +34,9 @@ class BlockMenuLayout extends SingleChildLayoutDelegate {
     final below = _below(constraints.maxHeight), above = anchor.top - gap - margin;
     final h = below >= minBelow ? below : math.max(below, above);
     final right = constraints.maxWidth - margin - anchor.left;
-    final w = right >= minWidth ? right : constraints.maxWidth - 2 * margin;
-    return BoxConstraints(maxWidth: math.max(0, w), maxHeight: math.max(0, h));
+    final w = math.max(0.0, right >= minWidth ? right : constraints.maxWidth - 2 * margin);
+    // Not narrower than the block it hangs from.
+    return BoxConstraints(minWidth: math.min(anchor.width, w), maxWidth: w, maxHeight: math.max(0, h));
   }
 
   @override
@@ -142,7 +143,10 @@ class ComputeMenu extends StatelessWidget {
             return InkWell(
               key: Key('compute-device-${r.id ?? 'local'}'),
               onTap: () => onPick(r.id),
-              child: Padding(
+              // Left out of the sum: the whole row dimmed.
+              child: Opacity(
+                opacity: r.counted ? 1 : 0.5,
+                child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
@@ -158,6 +162,7 @@ class ComputeMenu extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(line, key: Key('compute-line-${r.id ?? 'local'}'), style: small),
                 ]),
+                ),
               ),
             );
           }
@@ -170,7 +175,7 @@ class ComputeMenu extends StatelessWidget {
             shadowColor: popup.shadowColor,
             clipBehavior: Clip.antiAlias,
             child: SizedBox(
-              width: math.min(maxWidth, box.maxWidth),
+              width: maxWidth.clamp(box.minWidth, box.maxWidth),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 InkWell(
                   key: const Key('compute-refresh'),
@@ -204,7 +209,7 @@ class ComputeMenu extends StatelessWidget {
                 if (c.summed)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                    child: Text('${c.counted} 台各算各的，再相加；同一个任务只算一次',
+                    child: Text('合计是 ${c.counted} 台相加，同一个任务只算一次',
                         key: const Key('compute-summed'), style: small),
                   ),
                 Divider(height: 1, thickness: 1, color: t.line),
