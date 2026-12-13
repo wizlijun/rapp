@@ -38,9 +38,9 @@ import 'overview_model.dart';
 import 'other_fold.dart';
 import 'fold_more.dart';
 import 'diag_sheet.dart' show openDiag;
-import 'host_act_dialogs.dart' show onboardHostFromMenu, restartHostFromMenu;
+import 'host_act_dialogs.dart' show onboardHostFromMenu;
 import 'host_avatar.dart';
-import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
+import 'host_settings_page.dart' show hostSetUpWord, openHostSettings, openHostSetUp;
 import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show ProjectTarget;
@@ -1394,9 +1394,8 @@ class _Column extends StatelessWidget {
 }
 
 /// A device column's menu (card-menu spec §4.1), the same on the open column and on its folded strip: the device in
-/// short on top; first its Host (host-card spec §3) wherever the device says how its Host is, with 「立即上岗」 while it
-/// is on without its terminal and 「重新上岗…」 while it is at work (apply-now spec §4); then 「重连」 (another
-/// device), 「改名…」 (本机, once its service has said its name), 「组件…」, 「终端 app…」 (本机), 「折叠」 ([onFold]) or 「展开」
+/// short on top; first its Host (host-card spec §3) wherever the device says how its Host is, one row and no other
+/// (SF-261213-22: 上岗, 重新上岗, 下岗 and 设置 are on the Host card's own menu); then 「重连」 (another device), 「改名…」 (本机, once its service has said its name), 「组件…」, 「终端 app…」 (本机), 「折叠」 ([onFold]) or 「展开」
 /// ([onOpen]); then the device's projects (本机 by its service's id; none without a project or under the counts row's
 /// filter). Null: nothing in it.
 CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
@@ -1415,19 +1414,6 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
   final host = hostId == null ? null : state.hostPresenceOf(hostId);
   final fold = onFold ?? onOpen;
   final actions = [
-    // 立即上岗 while it is on but has no terminal (apply-now spec §4); off, the Host's row wakes it.
-    if (host != null && (host.kind == HostKind.starting || host.kind == HostKind.failed))
-      CardMenuAction(
-        key: Key('column-menu-host-onboard-$k'),
-        label: '立即上岗',
-        onPick: (c, _) => onboardHostFromMenu(c, state, hostId!),
-      ),
-    if (host != null && host.kind == HostKind.on)
-      CardMenuAction(
-        key: Key('column-menu-host-restart-$k'),
-        label: '重新上岗…',
-        onPick: (c, _) => restartHostFromMenu(c, state, hostId!),
-      ),
     if (id != null && !leftAlone)
       CardMenuAction(
         key: Key('column-menu-reconnect-$k'),
@@ -1479,7 +1465,9 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
   );
 }
 
-/// The Host's row of device [id]'s menu by how it is now (host-card spec §3); grey while it is starting.
+/// The Host's one row in device [id]'s menu by how it is now (host-card spec §3, SF-261213-22): only `on` has a card
+/// on the wall, and the row goes there; without a card it is the one thing to do then (set it up, wake it, put it to
+/// work now, open its settings).
 CardMenuAction _hostAction(MainState state, String id, String keyName, HostPresence p) {
   // Asked for when the row shows, not every time the column does: the profiles are looked up from the row's own
   // context, so the wall does not rebuild with them.
@@ -1495,9 +1483,9 @@ CardMenuAction _hostAction(MainState state, String id, String keyName, HostPrese
         );
       });
   final (label, lead) = switch (p.kind) {
-    HostKind.none => ('创建 Host…', null),
+    HostKind.none => ('$hostSetUpWord…', null),
     HostKind.off => ('唤醒 ${p.name}', avatar()),
-    HostKind.starting => ('${p.name}正在起来', null),
+    HostKind.starting => ('${p.name}正在起来 · 立即上岗', null),
     HostKind.failed => ('${p.name}没起来 · 打开设置', null),
     HostKind.on => ('Host · ${p.name}', avatar(lamp: true)),
   };
@@ -1505,7 +1493,6 @@ CardMenuAction _hostAction(MainState state, String id, String keyName, HostPrese
     key: Key('column-menu-host-$keyName'),
     label: label,
     lead: lead,
-    enabled: p.kind != HostKind.starting,
     onPick: (c, _) => _pickHost(c, state, id, p.kind),
   );
 }
@@ -1522,7 +1509,7 @@ Future<void> _pickHost(BuildContext context, MainState state, String id, HostKin
     case HostKind.on:
       state.revealCard('host-slot-$id', device: id);
     case HostKind.starting:
-      break;
+      await onboardHostFromMenu(context, state, id);
   }
 }
 
