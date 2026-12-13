@@ -14,11 +14,13 @@ import '../hub_client.dart' show TermRow;
 import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
 import 'ai_usage_card.dart' show aiUsageCardOf, openAiUsageDetail;
+import 'compute_menu.dart' show showComputeMenu;
+import 'compute_today.dart' show computeToday;
 import 'card_detail.dart' show CardDetail;
 import 'card_lines.dart' show cardLines;
 import 'card_menu.dart' show CardGestures, CardMenu, CardMenuAction, cardMoreGlyphSize, showCardMenu;
 import 'components_page.dart' show componentsSourceOf, openComponentsPage;
-import 'controls.dart' show RappButton, RappMenuItem, menuAt, showRappMenu;
+import 'controls.dart' show RappButton;
 import 'inbound.dart';
 import 'lan_start.dart';
 import 'lamp.dart';
@@ -26,7 +28,7 @@ import 'device_os.dart';
 import 'device_name_dialog.dart';
 import '../pages/rename_device.dart' show renameDevice, renameFailedText, upgradeServiceText;
 import '../state/device_names.dart' show DeviceNames;
-import '../ai_usage_model.dart' show AiLevel, AiPeriod, AiUsage, aiHours, aiQuotaLine;
+import '../ai_usage_model.dart' show AiLevel, AiUsage, aiQuotaLine;
 import '../load_model.dart' show LoadLevel, DeviceLoad, tightestWord;
 import 'load_row.dart';
 import 'no_lock_toggle.dart';
@@ -39,15 +41,16 @@ import 'overview_model.dart';
 import 'other_fold.dart';
 import 'fold_more.dart';
 import 'diag_sheet.dart' show openDiag;
-import 'host_act_dialogs.dart' show onboardHostFromMenu, restartHostFromMenu;
+import 'host_act_dialogs.dart' show onboardHostFromMenu;
 import 'host_avatar.dart';
-import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
+import 'host_settings_page.dart' show hostSetUpWord, openHostSettings, openHostSetUp;
 import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show ProjectTarget;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
+import 'pinned_cards.dart';
 import 'session_model.dart' show SessionEntry;
 import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
@@ -76,6 +79,25 @@ const _maxCols = 5;
 /// ([_maxCols]) columns, an open 本机 one of them (SF-261213-06).
 typedef WallPlan = ({double deck, double col, List<int> rows});
 
+/// How [count] equal boxes lay out in rows across [width] (SF-261213-01, SF-261213-06, SF-261213-24): the device wall
+/// and the project cells (「全部」's bottom row, 其他 N 个项目) both go by it. [rows] is how many stand in each row,
+/// [col] the width of every box.
+///
+/// The first row holds as many as fit at [min] with [gap] between, at most [most] (and never more than there are), and
+/// stretches them to fill the width; the rows after it are filled in order and keep the first row's width, so the last
+/// row, if short, leaves the right empty. [lead] places at the left of every row are taken already (an open 本机 column):
+/// they count towards [most] and share the first row's width.
+typedef RowPlan = ({double col, List<int> rows});
+
+RowPlan rowPlan(double width, int count, {required double min, required int most, double gap = _gap, int lead = 0}) {
+  final fit = math.max(1, math.min(most, width.isFinite ? ((width + gap) / (min + gap)).floor() : most));
+  final per = math.max(1, fit - lead);
+  final rows = [for (var left = count; left > 0; left -= per) math.min(left, per)];
+  final across = (rows.isEmpty ? 0 : rows.first) + lead;
+  if (across == 0) return (col: 0.0, rows: rows);
+  return (col: width.isFinite ? math.max(0.0, (width - (across - 1) * gap) / across) : min, rows: rows);
+}
+
 WallPlan wallPlan(double width,
     {required int open,
     bool localOpen = false,
@@ -84,20 +106,12 @@ WallPlan wallPlan(double width,
     double min = _colWidth,
     double card = _foldedWidth,
     int most = _maxCols}) {
-  int fit(double w) => math.max(1, math.min(most, w.isFinite ? ((w + gap) / (min + gap)).floor() : most));
-  List<int> rows(int most) => [for (var left = open; left > 0; left -= most) math.min(left, most)];
-  double share(double w, int n) => math.max(0.0, (w - (n - 1) * gap) / n);
-
   if (localOpen) {
-    if (!width.isFinite) return (deck: min, col: min, rows: rows(math.max(1, most - 1)));
-    if (open <= 0) return (deck: width, col: width, rows: const []);
-    final r = rows(math.max(1, fit(width) - 1));
-    final col = share(width, r.first + 1);
-    return (deck: col, col: col, rows: r);
+    final p = rowPlan(width, open, min: min, most: most, gap: gap, lead: 1);
+    return (deck: p.col, col: p.col, rows: p.rows);
   }
-  final across = width - (cards ? card + gap : 0);
-  final r = rows(math.max(1, fit(across)));
-  return (deck: cards ? card : 0.0, col: r.isEmpty ? 0.0 : (across.isFinite ? share(across, r.first) : min), rows: r);
+  final p = rowPlan(width - (cards ? card + gap : 0), open, min: min, most: most, gap: gap);
+  return (deck: cards ? card : 0.0, col: p.col, rows: p.rows);
 }
 
 /// The width the wall gave the open device columns; [_Column] reads it instead of the least width.
@@ -284,25 +298,27 @@ class Overview extends StatelessWidget {
                   waiting: (includeFreeZone && state.freeZoneWaiting) || outProjects.any((p) => state.projectWaiting(p.id)),
                   resetToken: state.scopeEpoch,
                   children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: _gap),
-                        child: Wrap(spacing: _gap, runSpacing: _gap, children: [
-                          if (includeFreeZone) _FreeZoneCell(state: state),
-                          for (final p in outProjects)
-                            _ProjectCell(state: state, project: p, onTap: () => state.switchProject(p.id)),
-                        ]),
-                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: _gap),
+                      child: _ProjectGrid(key: const Key('ov-other-projects'), children: [
+                        if (includeFreeZone) _FreeZoneCell(state: state),
+                        for (final p in outProjects)
+                          _ProjectCell(state: state, project: p, onTap: () => state.switchProject(p.id)),
+                      ]),
                     ),
                   ],
                 ),
               ),
             ),
           if (!projectsFirst)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Align(alignment: Alignment.bottomCenter, child: _ThirdLayer(state: state)),
+            // The width comes from the sliver: SliverFillRemaining asks its child's intrinsic height, which a
+            // LayoutBuilder cannot give.
+            SliverLayoutBuilder(
+              builder: (context, c) => SliverFillRemaining(
+                hasScrollBody: false,
+                child: Align(
+                    alignment: Alignment.bottomCenter, child: _ThirdLayer(state: state, width: c.crossAxisExtent)),
+              ),
             )
           else
             const SliverToBoxAdapter(child: SizedBox(height: _gap)),
@@ -339,12 +355,11 @@ class _MetricsRow extends StatelessWidget {
     final online = scope == null ? state.onlineDevices : scope.where((c) => c.id != null && c.lamp == Lamp.active).length;
     final c = overviewCounts(entries, online: online, devices: devices);
     final load = tightestLoad(scope == null ? state.deviceLoads.values : [for (final id in ids) ?state.deviceLoad(id)]);
-    final compute = computeToday(scope == null
-        ? [for (final d in state.aiDeviceUsages) d.usage]
-        : [
-            for (final id in ids)
-              if (state.aiUsageOf(id) case (usage: final u, offline: false)) u,
-          ]);
+    // 今日算力 (SF-261213-23): every device of the scope, offline ones with their last numbers of today.
+    final aiInputs = state.aiComputeInputs(ids: scope == null ? null : ids);
+    final compute = computeToday(aiInputs, state.now());
+    // Their tasks, where counting a session once or another time zone needs them.
+    WidgetsBinding.instance.addPostFrameCallback((_) => state.wantAiDayTasks(aiInputs));
     final traffic = !state.embeds
         ? null
         : scope == null
@@ -356,13 +371,6 @@ class _MetricsRow extends StatelessWidget {
     // A filter block taps while it has something to show, and always while it is the one on (to turn it off).
     void Function(BuildContext)? filterTap(WallFilter f, int n) =>
         n != 0 || filter == f ? (_) => state.toggleWallFilter(f) : null;
-    // 今日算力's devices, as the block sums them: this machine as null.
-    final aiDevices = scope == null
-        ? [for (final d in state.aiDeviceUsages) (id: d.id == state.localLoadId ? null : d.id, name: d.name, usage: d.usage)]
-        : [
-            for (final id in ids)
-              if (state.aiUsageOf(id) case (usage: final u, offline: false)) (id: id, name: state.deviceName(id), usage: u),
-          ];
     // 本机 is always up; the lamp goes out when no device of the scope (in 全部: no added one) is.
     final allOff = scope == null ? devices > 1 && online <= 1 : online == 0;
     final cells = <Widget>[
@@ -418,25 +426,12 @@ class _MetricsRow extends StatelessWidget {
         value: compute.value,
         muted: compute.value == '—',
         sub: compute.sub,
-        onTap: aiDevices.isEmpty
+        onTap: aiInputs.isEmpty
             ? null
             : (cell) async {
-                if (aiDevices.length == 1) return openAiUsageDetail(cell, state, aiDevices.single.id);
-                // Several devices: which one first.
-                final box = cell.findRenderObject() as RenderBox;
-                final i = await showRappMenu<int>(
-                  cell,
-                  position: menuAt(cell, box.localToGlobal(Offset(0, box.size.height))),
-                  items: [
-                    for (final (i, d) in aiDevices.indexed)
-                      RappMenuItem<int>(
-                        key: Key('compute-device-${d.id ?? 'local'}'),
-                        value: i,
-                        label: '${d.name} · ${aiHours((d.usage.today ?? const AiPeriod()).busyMin)}',
-                      ),
-                  ],
-                );
-                if (i != null && cell.mounted) await openAiUsageDetail(cell, state, aiDevices[i].id);
+                if (aiInputs.length == 1) return openAiUsageDetail(cell, state, aiInputs.single.id);
+                // Several devices: each one's numbers, 刷新, and its detail on a tap; a dropdown under the block.
+                await showComputeMenu(cell, state, ids: scope == null ? null : ids);
               },
       ),
       _MetricCell(
@@ -1080,13 +1075,13 @@ class _Column extends StatelessWidget {
     final hostIn = pickHost([for (final e in col.entries) if (e.key != defaults?.desk?.key) e], isHost);
     final hostOut = pickHost([for (final e in others) if (e.key != defaults?.desk?.key) e], isHost);
     final colKey = id ?? 'local';
-    // 常用: in a scope only its own, as in the side panel. Each goes into the group of how it opens (SF-261212-13):
-    // the streamed ones under 桌面, the 终端 entry's ★ (when no 终端 card stands for it) under 终端.
+    // ★ (SF-261213-21): in a scope only its own, as in the side panel. Each goes into the group of how it opens
+    // (SF-261212-13): the streamed ones under 桌面, text terminals and the 终端 entry's ★ under 终端.
     final favorites = id == null || filtered
         ? const <AppRef>[]
         : [
-            for (final f in state.scopeFavorites.inside)
-              if (f.device == id && !shown.contains(f.key)) f,
+            for (final f in state.scopeStars.inside)
+              if (f.device == id) f,
           ];
     bool termFavorite(AppRef f) => f.bundle == termsEntry || isTermApp(f.bundle);
     // 本机's own cards: its rapp terminals and who is in. With either, the column is not empty.
@@ -1137,7 +1132,16 @@ class _Column extends StatelessWidget {
     final outsideCrew = {for (final e in crewOut) e.key};
     final outside = [for (final e in hostOut.rest) if (!outsideCrew.contains(e.key)) e];
     final crewIn = [for (final e in hostIn.rest) if (crew(e.app)) e];
-    final rest = [for (final e in hostIn.rest) if (!crew(e.app)) e];
+    // Each ★ pinned at the top of its group, under the group's card, in ★ order, never folded (SF-261213-21): not
+    // open, its 常用 card; open (here, 别处开着, labelled, a member) its session's card in the same place, and that
+    // session not once more below. The pinned 终端 / 桌面, the Host and its crew stand for theirs already.
+    final pinned = pinFavorites(favorites, [for (final e in hostIn.rest) if (!crew(e.app)) e], taken: {
+      for (final k in shown) ?k,
+      ?hostIn.host?.key,
+      ?hostOut.host?.key,
+      for (final e in [...crewIn, ...crewOut]) e.key,
+    });
+    final rest = pinned.rest;
     // 本机's crew: its terminal rows, taken out of 「终端」.
     final localCrew = [
       for (final r in [...localHost.inside, ...localHost.outside]) if (id == null && crew(r.id)) r,
@@ -1174,11 +1178,16 @@ class _Column extends StatelessWidget {
               : null,
           middle: noLock(f.bundle),
         );
+    // A ★'s place: its session's card while open, else its 常用 card.
+    Widget pinCard(Pin p) => switch (p.entry) {
+          final e? => SessionBlock(state: state, entry: e, middle: noLock(e.app)),
+          null => favoriteCard(p.favorite),
+        };
     // One group: its card, what is under it (each in its kept place, by what a person keeps in mind, the rest under
     // its own 「还有 N 个」 at its end). [cards] builds the cards of a part, [less] levels less far in (under the fold
     // row, which is in already). Null when it has neither card nor anything. With no [name], the one flat list of the
-    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`). [tail]: the group's
-    // 常用 not open, after what is open and before 「还有 N 个」, never folded (the user picked them, a few at most).
+    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`). [pins]: the group's
+    // ★ cards, right under its card and before what is open, never folded (the user picked them, a few at most).
     Widget? group<T>(
       String? name, {
       Widget? card,
@@ -1186,9 +1195,9 @@ class _Column extends StatelessWidget {
       required String Function(T) keyOf,
       required bool Function(T) matters,
       required List<Widget> Function(List<T> part, {required bool under}) cards,
-      List<Widget> tail = const [],
+      List<Widget> pins = const [],
     }) {
-      if (card == null && items.isEmpty && tail.isEmpty) return null;
+      if (card == null && items.isEmpty && pins.isEmpty) return null;
       // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
       final plan = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', items, keyOf, matters);
       final under = card != null;
@@ -1199,8 +1208,8 @@ class _Column extends StatelessWidget {
           children: [
         ?card,
         for (final (i, w) in [
+          for (final w in pins) under ? Padding(padding: const EdgeInsets.only(left: termIndent), child: w) : w,
           ...cards(plan.shown, under: under),
-          for (final w in tail) under ? Padding(padding: const EdgeInsets.only(left: termIndent), child: w) : w,
         ].indexed) ...[
           if (i > 0 || card != null) const SizedBox(height: 8),
           w,
@@ -1270,7 +1279,7 @@ class _Column extends StatelessWidget {
         keyOf: (e) => e.key,
         matters: state.entryMatters,
         cards: blocks,
-        tail: [for (final f in favorites) if (termFavorite(f)) favoriteCard(f)]);
+        pins: [for (final p in pinned.pins) if (termFavorite(p.favorite)) pinCard(p)]);
     final deskGroup = filtered
         ? null
         : group<SessionEntry>('desk',
@@ -1283,7 +1292,7 @@ class _Column extends StatelessWidget {
         keyOf: (e) => e.key,
         matters: state.entryMatters,
         cards: blocks,
-        tail: [for (final f in favorites) if (!termFavorite(f)) favoriteCard(f)]);
+        pins: [for (final p in pinned.pins) if (!termFavorite(p.favorite)) pinCard(p)]);
     final groups = [?hostGroup, ?termGroup, ?deskGroup];
     final name = Text(
       col.name,
@@ -1475,9 +1484,8 @@ class _Column extends StatelessWidget {
 }
 
 /// A device column's menu (card-menu spec §4.1), the same on the open column and on its folded strip: the device in
-/// short on top; first its Host (host-card spec §3) wherever the device says how its Host is, with 「立即上岗」 while it
-/// is on without its terminal and 「重新上岗…」 while it is at work (apply-now spec §4); then 「重连」 (another
-/// device), 「改名…」 (本机, once its service has said its name), 「组件…」, 「终端 app…」 (本机), 「折叠」 ([onFold]) or 「展开」
+/// short on top; first its Host (host-card spec §3) wherever the device says how its Host is, one row and no other
+/// (SF-261213-22: 上岗, 重新上岗, 下岗 and 设置 are on the Host card's own menu); then 「重连」 (another device), 「改名…」 (本机, once its service has said its name), 「组件…」, 「终端 app…」 (本机), 「折叠」 ([onFold]) or 「展开」
 /// ([onOpen]); then the device's projects (本机 by its service's id; none without a project or under the counts row's
 /// filter). Null: nothing in it.
 CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
@@ -1496,19 +1504,6 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
   final host = hostId == null ? null : state.hostPresenceOf(hostId);
   final fold = onFold ?? onOpen;
   final actions = [
-    // 立即上岗 while it is on but has no terminal (apply-now spec §4); off, the Host's row wakes it.
-    if (host != null && (host.kind == HostKind.starting || host.kind == HostKind.failed))
-      CardMenuAction(
-        key: Key('column-menu-host-onboard-$k'),
-        label: '立即上岗',
-        onPick: (c, _) => onboardHostFromMenu(c, state, hostId!),
-      ),
-    if (host != null && host.kind == HostKind.on)
-      CardMenuAction(
-        key: Key('column-menu-host-restart-$k'),
-        label: '重新上岗…',
-        onPick: (c, _) => restartHostFromMenu(c, state, hostId!),
-      ),
     if (id != null && !leftAlone)
       CardMenuAction(
         key: Key('column-menu-reconnect-$k'),
@@ -1560,7 +1555,9 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
   );
 }
 
-/// The Host's row of device [id]'s menu by how it is now (host-card spec §3); grey while it is starting.
+/// The Host's one row in device [id]'s menu by how it is now (host-card spec §3, SF-261213-22): only `on` has a card
+/// on the wall, and the row goes there; without a card it is the one thing to do then (set it up, wake it, put it to
+/// work now, open its settings).
 CardMenuAction _hostAction(MainState state, String id, String keyName, HostPresence p) {
   // Asked for when the row shows, not every time the column does: the profiles are looked up from the row's own
   // context, so the wall does not rebuild with them.
@@ -1576,9 +1573,9 @@ CardMenuAction _hostAction(MainState state, String id, String keyName, HostPrese
         );
       });
   final (label, lead) = switch (p.kind) {
-    HostKind.none => ('创建 Host…', null),
+    HostKind.none => ('$hostSetUpWord…', null),
     HostKind.off => ('唤醒 ${p.name}', avatar()),
-    HostKind.starting => ('${p.name}正在起来', null),
+    HostKind.starting => ('${p.name}正在起来 · 立即上岗', null),
     HostKind.failed => ('${p.name}没起来 · 打开设置', null),
     HostKind.on => ('Host · ${p.name}', avatar(lamp: true)),
   };
@@ -1586,7 +1583,6 @@ CardMenuAction _hostAction(MainState state, String id, String keyName, HostPrese
     key: Key('column-menu-host-$keyName'),
     label: label,
     lead: lead,
-    enabled: p.kind != HostKind.starting,
     onPick: (c, _) => _pickHost(c, state, id, p.kind),
   );
 }
@@ -1603,7 +1599,7 @@ Future<void> _pickHost(BuildContext context, MainState state, String id, HostKin
     case HostKind.on:
       state.revealCard('host-slot-$id', device: id);
     case HostKind.starting:
-      break;
+      await onboardHostFromMenu(context, state, id);
   }
 }
 
@@ -1680,29 +1676,68 @@ class _OpenAppsLink extends StatelessWidget {
   }
 }
 
+/// The least width of a project cell (自由区 and the projects).
 const _projectCellWidth = 200.0;
 
-/// The project row: 自由区 and the projects, scrolling sideways. No projects (or in a scope, where they are 其他 N 个
-/// 项目 under the wall): nothing at all (project spec §5). Clips and transfers are on the panel's 资源 tab
-/// (SF-261213-05).
+/// At most this many project cells stand in a row (SF-261213-24): they are narrower than the device columns (5).
+const _maxProjectCols = 6;
+
+/// Project cells in rows by [rowPlan], like the device wall (SF-261213-24): the first row fills the width, the rows
+/// after it keep its cell width and start at the left.
+class _ProjectGrid extends StatelessWidget {
+  const _ProjectGrid({super.key, required this.children, this.width});
+  final List<Widget> children;
+
+  /// The width to lay out across; null: the width it is given (a LayoutBuilder, which has no intrinsic size).
+  final double? width;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = width;
+    if (w != null) return _rows(w);
+    return LayoutBuilder(builder: (context, box) => _rows(box.maxWidth));
+  }
+
+  Widget _rows(double width) {
+    final plan = rowPlan(width, children.length, min: _projectCellWidth, most: _maxProjectCols);
+    final rows = <Widget>[];
+    var at = 0;
+    for (final n in plan.rows) {
+      final first = rows.isEmpty;
+      if (!first) rows.add(const SizedBox(height: _gap));
+      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (var j = 0; j < n; j++) ...[
+          if (j > 0) const SizedBox(width: _gap),
+          // The first row shares its whole width (Expanded, so no rounding leaves a sliver); later rows keep its width.
+          if (first) Expanded(child: children[at + j]) else SizedBox(width: plan.col, child: children[at + j]),
+        ],
+      ]));
+      at += n;
+    }
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+  }
+}
+
+/// The project row: 自由区 and the projects, in rows like the device wall (SF-261213-24). No projects (or in a scope,
+/// where they are 其他 N 个项目 under the wall): nothing at all (project spec §5). Clips and transfers are on the
+/// panel's 资源 tab (SF-261213-05).
 class _ThirdLayer extends StatelessWidget {
-  const _ThirdLayer({required this.state});
+  const _ThirdLayer({required this.state, this.width});
   final MainState state;
+
+  /// The page's width, where the row stands in a SliverFillRemaining (see [_ProjectGrid.width]).
+  final double? width;
 
   @override
   Widget build(BuildContext context) {
     final projects = state.scope.filters ? const <Project>[] : orderedProjects(state.projects);
     if (projects.isEmpty) return const SizedBox.shrink();
-    return SizedBox(
-      height: _bandHeight,
-      child: ListView.separated(
-        key: const Key('ov-projects'),
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.all(_gap),
-        itemCount: projects.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(width: _gap),
-        itemBuilder: (_, i) => i == 0 ? _FreeZoneCell(state: state) : _ProjectCell(state: state, project: projects[i - 1]),
-      ),
+    return Padding(
+      padding: const EdgeInsets.all(_gap),
+      child: _ProjectGrid(key: const Key('ov-projects'), width: width == null ? null : width! - 2 * _gap, children: [
+        _FreeZoneCell(state: state),
+        for (final p in projects) _ProjectCell(state: state, project: p),
+      ]),
     );
   }
 }
@@ -1711,13 +1746,11 @@ class _ThirdLayer extends StatelessWidget {
 class _Cell extends StatelessWidget {
   const _Cell({
     required this.cellKey,
-    required this.width,
     required this.label,
     required this.onTap,
     required this.child,
   });
   final String cellKey;
-  final double width;
   final String label;
   final VoidCallback onTap;
   final Widget child;
@@ -1727,7 +1760,7 @@ class _Cell extends StatelessWidget {
     final t = RappTokens.of(context);
     return SizedBox(
       key: Key(cellKey),
-      width: width,
+      // As wide as its place in the grid ([_ProjectGrid]).
       height: 88,
       child: Semantics(
         button: true,
@@ -1764,7 +1797,6 @@ class _FreeZoneCell extends StatelessWidget {
     ];
     return _Cell(
       cellKey: 'ov-project-free-zone',
-      width: _projectCellWidth,
       label: MainState.freeZoneLabel,
       onTap: state.switchFreeZone,
       child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1796,7 +1828,6 @@ class _ProjectCell extends StatelessWidget {
     final t = RappTokens.of(context);
     return _Cell(
       cellKey: 'ov-project-${project.id}',
-      width: _projectCellWidth,
       label: project.name,
       onTap: onTap ?? () => state.showProject(project.id),
       child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [

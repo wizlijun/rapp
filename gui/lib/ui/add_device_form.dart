@@ -1,13 +1,18 @@
 // Add-device form: a pasted connect string, or ID@IP plus password, with the error inline.
+import 'dart:async' show unawaited;
 import 'dart:io' show InternetAddress;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard;
 
+import '../connect_qr.dart' show notRappCode;
 import '../connect_text.dart';
 import '../hub_client.dart';
+import '../mobile_channel.dart';
 import 'controls.dart';
 import 'lifecycle.dart' show connectionFailureHint;
+import 'qr_scan_page.dart';
 import 'secure_text_field.dart';
 import 'tokens.dart';
 
@@ -18,6 +23,8 @@ class AddDeviceForm extends StatefulWidget {
     required this.onAdded,
     this.enabled = true,
     this.relaySet = false,
+    this.scanner,
+    this.openSettings,
   });
   final HubClient hub;
   final ValueChanged<String> onAdded;
@@ -25,6 +32,12 @@ class AddDeviceForm extends StatefulWidget {
 
   /// This machine has a relay: add by bare ID instead of ID@IP.
   final bool relaySet;
+
+  /// 扫码 opens this; null picks the camera scanner on phones and tablets and leaves the button off computers.
+  final QrScanner? scanner;
+
+  /// 去设置 after the camera was refused; null opens this app's page in the system settings.
+  final VoidCallback? openSettings;
 
   @override
   State<AddDeviceForm> createState() => _AddDeviceFormState();
@@ -84,6 +97,9 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
     if (mounted) setState(() => _busy = false);
   }
 
+  /// The scanner this form offers, or null for none (computers: no back camera, pasting is enough).
+  QrScanner? get _scanner => widget.scanner ?? (scanSupported(defaultTargetPlatform) ? scanConnectQr : null);
+
   Future<void> _paste() async {
     String? clip;
     try {
@@ -92,9 +108,33 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
       // Refused by the system (iOS asks the user): as if there were nothing.
     }
     if (!mounted) return;
-    final text = connectText(clip);
+    await _use(clip, missing: '剪贴板里没有连接串');
+  }
+
+  /// 扫码: what the code says goes the way a paste goes; anything else is only said, never opened or followed.
+  Future<void> _scan() async {
+    final scanner = _scanner;
+    if (scanner == null || _busy || !widget.enabled) return;
+    setState(() => _error = null);
+    final r = await scanner(context);
+    if (!mounted) return;
+    switch (r) {
+      case ScanRead(:final text):
+        await _use(text, missing: notRappCode);
+      case ScanDenied():
+        setState(() => _error = cameraDeniedText);
+      case ScanNoCamera():
+        setState(() => _error = noCameraText);
+      case ScanCancelled():
+        break;
+    }
+  }
+
+  /// Pasted or scanned [raw]: its connect string is added through [_connect]; without one, [missing] is said.
+  Future<void> _use(String? raw, {required String missing}) async {
+    final text = connectText(raw);
     if (text == null) {
-      setState(() => _error = '剪贴板里没有连接串');
+      setState(() => _error = missing);
       return;
     }
     await _connect(text);
@@ -124,6 +164,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
       if (!mounted) return;
       _id.clear();
       _pw.clear();
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已加上 $name')));
       widget.onAdded(host.id);
     } catch (e) {
       _error = connectError('$e', name) ?? connectionFailureHint('$e');
@@ -144,11 +185,19 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
       children: [
         Align(
           alignment: Alignment.centerLeft,
-          child: RappButton.secondary(
-            key: const Key('paste-connect'),
-            label: '粘贴连接串',
-            onPressed: (_busy || !widget.enabled) ? null : _paste,
-          ),
+          child: Wrap(spacing: 8, runSpacing: 8, children: [
+            RappButton.secondary(
+              key: const Key('paste-connect'),
+              label: '粘贴连接串',
+              onPressed: (_busy || !widget.enabled) ? null : _paste,
+            ),
+            if (_scanner != null)
+              RappButton.secondary(
+                key: const Key('scan-connect'),
+                label: '扫码',
+                onPressed: (_busy || !widget.enabled) ? null : _scan,
+              ),
+          ]),
         ),
         if (_connecting != null)
           Padding(
@@ -182,6 +231,15 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(_error!, style: TextStyle(color: t.accent)),
+          ),
+        if (_error == cameraDeniedText)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: RappButton.quiet(
+              key: const Key('scan-settings'),
+              label: '去设置',
+              onPressed: widget.openSettings ?? () => unawaited(mobileChannel.openSettings()),
+            ),
           ),
       ],
     );

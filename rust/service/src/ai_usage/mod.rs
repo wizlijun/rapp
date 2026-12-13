@@ -785,7 +785,9 @@ fn snapshot(
             let (wd, md) = time::week_and_month(&today).unwrap_or((1, 1));
             let week_from = time::days_before(now, i64::from(wd) - 1);
             let month_from = time::days_before(now, i64::from(md) - 1);
-            let t = st.daily.get(&today).cloned().unwrap_or_else(|| sum_rows(std::iter::empty()));
+            let mut t = st.daily.get(&today).cloned().unwrap_or_else(|| sum_rows(std::iter::empty()));
+            // The day it covers, also while nothing happened yet, so a device in another time zone can tell.
+            t["date"] = json!(today);
             let w = sum_rows(st.daily.range(week_from..).map(|(_, r)| r));
             let m = sum_rows(st.daily.range(month_from..).map(|(_, r)| r));
             (with_cost(&t, &plans), with_cost(&w, &plans), with_cost(&m, &plans))
@@ -799,7 +801,7 @@ fn snapshot(
         month["fee_usd"] = json!(store::round2(fee_usd));
     }
     json!({
-        "at": now, "backfilling": backfilling, "currency": cfg.currency, "per_usd": price::per_usd(&cfg.currency),
+        "at": now, "utc_offset": time::utc_offset(now), "backfilling": backfilling, "currency": cfg.currency, "per_usd": price::per_usd(&cfg.currency),
         "priced_at": price::PRICED_AT, "subscriptions": subs, "today": today, "week": week, "month": month,
         "detected": found, "config": cfg.json(), "config_detected": cfg.detected,
     })

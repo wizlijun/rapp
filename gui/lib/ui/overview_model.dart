@@ -1,5 +1,4 @@
 // Overview (全景) model: counts, device columns, window word and resource sentences. Pure Dart.
-import '../ai_usage_model.dart';
 import '../hub_client.dart';
 import '../load_model.dart';
 import 'device_os.dart';
@@ -53,28 +52,6 @@ DeviceLoad? tightestLoad(Iterable<DeviceLoad> loads) {
     if (h != null && (out == null || h < out.headroom!)) out = l;
   }
   return out;
-}
-
-/// The 今日算力 block over several devices' AI 用量: busy time as the value (「6.2h」), tasks and cost under it
-/// (「7 个任务 · ≈$41.3」), in the first device's currency. 「统计中…」 while any is still backfilling; 「—」 with none.
-({String value, String sub}) computeToday(List<AiUsage> all) {
-  if (all.isEmpty) return (value: '—', sub: '');
-  if (all.any((u) => u.backfilling)) return (value: '—', sub: '统计中…');
-  var tasks = 0, busy = 0;
-  double? real, equiv;
-  var unpriced = false;
-  for (final u in all) {
-    final d = u.today ?? const AiPeriod();
-    tasks += d.tasks;
-    busy += d.busyMin;
-    if (d.cost.real != null) real = (real ?? 0) + d.cost.real!;
-    if (d.cost.equiv != null) equiv = (equiv ?? 0) + d.cost.equiv!;
-    unpriced = unpriced || d.cost.unpriced;
-  }
-  final first = all.first;
-  final cost = aiCostWord(AiCost(real: real, equiv: equiv, unpriced: unpriced),
-      currency: first.currency, perUsd: first.perUsd);
-  return (value: aiHours(busy), sub: ['$tasks 个任务', ?cost].join(' · '));
 }
 
 class DeviceColumn {

@@ -158,6 +158,26 @@ void main() {
     expect(st.said, ['小明上岗了']);
   });
 
+  // SF-261213-22: what left the device menu is all here. 设置 and 下岗 always; 立即上岗 or 重新上岗 by how it is.
+  testWidgets('the card menu has 设置, 立即上岗 / 重新上岗 and 下岗', (tester) async {
+    await open(tester, const []);
+    final seen = <String>{};
+    for (final k in [HostKind.on, HostKind.starting, HostKind.failed, HostKind.off]) {
+      st.kind = k;
+      unawaited(showCardMenu(ctx, const Offset(100, 100), hostCardMenu(st, 'd1', detail: detail)));
+      await tester.pumpAndSettle();
+      final menu = find.byKey(const Key('card-menu'));
+      expect(find.descendant(of: menu, matching: find.text('设置…')), findsOneWidget, reason: '$k');
+      expect(find.descendant(of: menu, matching: find.text('下岗…')), findsOneWidget, reason: '$k');
+      final work = k == HostKind.on ? '重新上岗…' : '立即上岗';
+      expect(find.descendant(of: menu, matching: find.text(work)), findsOneWidget, reason: '$k');
+      seen.addAll(['设置…', '下岗…', work]);
+      Navigator.of(ctx).pop();
+      await tester.pumpAndSettle();
+    }
+    expect(seen, {'设置…', '下岗…', '立即上岗', '重新上岗…'});
+  });
+
   testWidgets('retire_from_menu_asks_first', (tester) async {
     await open(tester, [_ok()]);
     st.components = src;

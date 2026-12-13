@@ -150,7 +150,7 @@ if [ "$xasr" = 1 ]; then
   # Everything it links must be on every phone: the C++ runtime is inside, not a libc++_shared.so nobody packs.
   needed="$("$llvm/llvm-readelf" -dW "$wso" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
   echo "xasr needs: $(printf '%s ' $needed)"
-  if printf '%s\n' "$needed" | /usr/bin/grep -q 'libc++_shared\|onnxruntime'; then
+  if /usr/bin/grep -q 'libc++_shared\|onnxruntime' <<<"$needed"; then
     echo "FAIL: librapp_speech_xasr.so needs a library the APK does not carry" >&2
     exit 1
   fi
@@ -170,20 +170,22 @@ status=0
 [ "$status" = 0 ] || exit "$status"
 apk="$repo/gui/build/app/outputs/flutter-apk/app-$mode.apk"
 
-# what went into the APK matches the switch, and no speech model files are ever bundled
+# what went into the APK matches the switch, and no speech model files are ever bundled. Each check reads a here-string,
+# not `printf | grep -q`: grep -q quits at its first match, printf then dies of SIGPIPE, and pipefail turns a found
+# line into "not found" now and then (seen 5 in 200 on a 663-line listing).
 listing="$(unzip -l "$apk")"
-if printf '%s\n' "$listing" | /usr/bin/grep -qE '\.xnet|dict\.decoder\.utf8\.txt|\.onnx|\.ort$'; then
+if /usr/bin/grep -qE '\.xnet|dict\.decoder\.utf8\.txt|\.onnx|\.ort$' <<<"$listing"; then
   echo "FAIL: the APK carries speech model files (.onnx, .ort, .xnet or dict.decoder.utf8.txt)" >&2
   exit 1
 fi
 if [ "$xasr" = 1 ]; then
-  if ! printf '%s\n' "$listing" | /usr/bin/grep -q 'lib/arm64-v8a/librapp_speech_xasr\.so'; then
+  if ! /usr/bin/grep -q 'lib/arm64-v8a/librapp_speech_xasr\.so' <<<"$listing"; then
     echo "FAIL: the APK has no lib/arm64-v8a/librapp_speech_xasr.so" >&2
     exit 1
   fi
   echo "speech: xasr"
 else
-  if printf '%s\n' "$listing" | /usr/bin/grep -q 'librapp_speech_xasr\.so'; then
+  if /usr/bin/grep -q 'librapp_speech_xasr\.so' <<<"$listing"; then
     echo "FAIL: the system-only APK carries librapp_speech_xasr.so" >&2
     exit 1
   fi
@@ -193,7 +195,7 @@ else
     printf '%s\n' "$dex" | tail -5 >&2
     exit 1
   }
-  if printf '%s\n' "$dex" | /usr/bin/grep -qE 'XasrNative|SpeechHostXasr|SpeechHostAuto'; then
+  if /usr/bin/grep -qE 'XasrNative|SpeechHostXasr|SpeechHostAuto' <<<"$dex"; then
     echo "FAIL: the system-only APK's dex has offline speech classes (XasrNative|SpeechHostXasr|SpeechHostAuto)" >&2
     exit 1
   fi
