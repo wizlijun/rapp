@@ -265,9 +265,12 @@ Future<void> openHostSettings(BuildContext context, String deviceId) async {
   return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId)));
 }
 
-/// 「设置 Host ›」 (the 需要你 reminder, the phone's card): 上岗 for device [deviceId], then its settings, saying
-/// 「上岗了，Host 正在启动」 (spec §5). Closed before the Host is at work: nothing more opens. A second tap meanwhile
-/// opens nothing more.
+/// What every way to set up a Host is called: the device menu's 「设置 Host…」, 需要你's 「设置 Host ›」 (SF-261213-22).
+const hostSetUpWord = '设置 Host';
+
+/// 「设置 Host ›」 (the 需要你 reminder, the phone's card) and the device menu's 「设置 Host…」: 上岗 for device [deviceId],
+/// then its settings, saying 「上岗了，Host 正在启动」 (spec §5). Closed before the Host is at work: nothing more opens. A
+/// second tap meanwhile opens nothing more.
 Future<void> openHostSetUp(BuildContext context, String deviceId) {
   final nav = Navigator.of(context);
   if (!_deciding.add(deviceId)) return Future.value();
