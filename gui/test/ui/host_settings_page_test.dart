@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/host_presence.dart' show HostKind;
 import 'package:rapp/host_settings_model.dart';
@@ -581,7 +582,10 @@ void main() {
         await tester.tap(tab(modelsTab));
         await tester.pump();
         expect(tester.takeException(), isNull, reason: modelsTab);
-        expect(x(tester, '哪类活用哪一档'), greaterThan(x(tester, 'MODELS') + 300));
+        // 模型 is not in two columns (SF-261213-03): the matrix across the page, 「哪类活用哪一档」 under it, on one screen.
+        expectFits(tester, modelsTab);
+        expect(tester.getTopLeft(find.text('USES')).dy, greaterThan(tester.getBottomLeft(find.byKey(const Key('models-matrix'))).dy));
+        expect((tester.getRect(find.byKey(const Key('models-matrix'))).right - tester.getRect(find.byKey(const Key('models-add'))).right).abs(), lessThan(1));
         await tester.tap(tab(soulTab));
         await tester.pump();
         expectFits(tester, soulTab);
@@ -1333,7 +1337,8 @@ void main() {
     expect(find.text('未设'), findsNWidgets(10));
     expect(find.byKey(const Key('soul-radar')), findsOneWidget);
     expect(find.text(soulNoteText), findsOneWidget);
-    expect(find.text('实验'), findsWidgets);
+    // A feature now, not an experiment (SF-261213-02): no 「实验」 label on the tab or by the radar.
+    expect(find.text('实验'), findsNothing);
     expectFits(tester, '灵魂矩阵 landscape');
     await show(tester, FakeLink(), size: const Size(834, 1194));
     expect([for (final w in tester.widgetList<InkWell>(find.byWidgetPredicate((w) => w is InkWell && '${w.key}'.contains('host-tab-')))) '${w.key}'],
@@ -1342,6 +1347,7 @@ void main() {
     await tester.pump();
     expect(find.byType(StepSlider), findsNWidgets(12));
     expectFits(tester, '灵魂矩阵 portrait');
+    expect(find.text('实验'), findsNothing);
   });
 
   testWidgets('soul matrix: a slider is one change, and 写入 sends SOUL.md on its own', (tester) async {
@@ -1423,17 +1429,23 @@ void main() {
     }
 
     Finder row(String which) => find.byKey(Key('models-row-$which'));
+    Finder cell(String vendor, Tier tier) => find.byKey(Key('models-cell-$vendor-${tier.name}'));
     Map? sent(FakeLink link) => link.hostSets.lastOrNull?['models'] as Map?;
+    // A cell's words as they read: its no-break spaces and word joiners are only there to keep 「· depth」 with the last word.
+    Finder cellText(String s) => find.byWidgetPredicate(
+        (w) => w is RichText && w.text.toPlainText().replaceAll('\u{a0}', ' ').replaceAll('\u{2060}', '') == s,
+        description: 'cell text "$s"');
 
     testWidgets('rows with the maker, the model, the depth and the tier; 确认 sends the rev and confirm', (tester) async {
       final link = FakeLink();
       await open(tester, link);
       expect(tester.takeException(), isNull);
-      expect(find.text('Opus 5.5 · H'), findsOneWidget);
-      expect(find.text('GPT-6.2 Sol · H'), findsOneWidget);
-      expect(find.descendant(of: row('anthropic/claude-opus-5-5·H'), matching: find.byKey(const Key('vendor-mark-anthropic'))), findsOneWidget);
-      expect(find.descendant(of: row('anthropic/claude-sonnet-5-5·H'), matching: find.text('中')), findsOneWidget);
-      expect(find.byType(ModelTierBox), findsNWidgets(3));
+      expect(cellText('Opus 5.5 · H'), findsOneWidget);
+      expect(cellText('GPT-6.2 Sol · H'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('models-vendor-anthropic')), matching: find.byKey(const Key('vendor-mark-anthropic'))), findsOneWidget);
+      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-sonnet-5-5·H')), findsOneWidget);
+      // The four tiers' boxes head the columns; no box on a row any more.
+      expect(find.byType(ModelTierBox), findsNWidgets(4));
       expect(find.text('- 写代码：强\n- 查资料：中'), findsOneWidget);
       expect(find.text(hostModelsUnconfirmedText), findsOneWidget);
       await tester.tap(find.byKey(const Key('models-confirm')));
@@ -1464,7 +1476,9 @@ void main() {
         ],
         'confirm': true,
       });
-      expect(find.descendant(of: row('anthropic/claude-sonnet-5-5·H'), matching: find.text('顶级')), findsOneWidget);
+      // It moved to the 顶级 column.
+      expect(find.descendant(of: cell('anthropic', Tier.top), matching: row('anthropic/claude-sonnet-5-5·H')), findsOneWidget);
+      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-sonnet-5-5·H')), findsNothing);
       await tester.tap(row('openai/gpt-6.2-sol·H'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('models-delete')));
@@ -1504,7 +1518,7 @@ void main() {
         ],
         'confirm': true,
       });
-      expect(find.text('Fable 5.2 · MX'), findsOneWidget);
+      expect(find.descendant(of: cell('anthropic', Tier.top), matching: cellText('Fable 5.2 · MX')), findsOneWidget);
     });
 
     testWidgets('加一个 stays above the page\'s foot (「重新上岗…」) and scrolls to its last line', (tester) async {
@@ -1574,8 +1588,8 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text(hostModelsStaleText), findsOneWidget);
-      expect(find.text('DeepSeek V4 Pro · H'), findsOneWidget);
-      expect(find.text('Opus 5.5 · H'), findsNothing);
+      expect(cellText('V4 Pro · H'), findsOneWidget);
+      expect(cellText('Opus 5.5 · H'), findsNothing);
       await tester.tap(find.byKey(const Key('models-confirm')));
       await tester.pump();
       await tester.pump();
@@ -1590,6 +1604,188 @@ void main() {
       expect(tester.widget<TextButton>(find.byKey(const Key('models-add'))).onPressed, isNull);
       expect(find.byKey(const Key('models-confirm')), findsNothing);
     });
+
+
+    /// The cases of the mock (SF-261213-03): two models in a cell, empty cells, a maker the table does not know, the
+    /// longest name; in an order the matrix must put right (qwen and DeepSeek first, Opus H before XH).
+    Map<String, dynamic> cases() => modelsFixture(confirmed: true, rows: [
+          {'vendor': 'qwen', 'model': 'qwen3-max', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'deepseek', 'model': 'deepseek-v4-pro', 'effort': 'MX', 'tier': 'top'},
+          {'vendor': 'deepseek', 'model': 'deepseek-v4-pro', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'deepseek', 'model': 'deepseek-v4.1-flash', 'effort': 'H', 'tier': 'mid'},
+          {'vendor': 'anthropic', 'model': 'claude-fable-5-2', 'effort': 'H', 'tier': 'top'},
+          {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'XH', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'mid'},
+          {'vendor': 'anthropic', 'model': 'claude-haiku-5-5', 'effort': 'M', 'tier': 'light'},
+          {'vendor': 'openai', 'model': 'gpt-6.2-astra', 'effort': 'H', 'tier': 'top'},
+          {'vendor': 'openai', 'model': 'gpt-6.2-sol', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'openai', 'model': 'gpt-luna', 'effort': 'M', 'tier': 'light'},
+          {'vendor': 'google', 'model': 'gemini-4-carbon', 'effort': 'H', 'tier': 'top'},
+          {'vendor': 'google', 'model': 'gemini-4-neon', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'google', 'model': 'gemini-4-hydrogen', 'effort': 'H', 'tier': 'mid'},
+          {'vendor': 'google', 'model': 'gemini-3.5-flash-lite', 'effort': 'L', 'tier': 'light'},
+          {'vendor': 'google', 'model': 'gemini-3.5-flash-lite', 'effort': 'M', 'tier': 'light'},
+        ]);
+
+    testWidgets('matrix: four tier heads, 强 marked 默认; a line a maker, in the table\'s order; cells 「model · depth」 without the maker', (tester) async {
+      await open(tester, FakeLink()..models = cases());
+      expect(tester.takeException(), isNull);
+      final heads = [for (final tier in Tier.values) find.byKey(Key('models-head-${tier.name}'))];
+      for (final (i, tier) in Tier.values.indexed) {
+        expect(tester.widget<ModelTierBox>(find.descendant(of: heads[i], matching: find.byType(ModelTierBox))).tier, tier);
+        if (i > 0) expect(tester.getTopLeft(heads[i]).dx, greaterThan(tester.getTopLeft(heads[i - 1]).dx));
+      }
+      expect(find.byType(ModelTierBox), findsNWidgets(4), reason: 'the heads only');
+      expect(find.descendant(of: heads[Tier.strong.index], matching: find.text('默认')), findsOneWidget);
+      // One line a maker: the table's makers in its order, one it does not know last.
+      final lines = ['anthropic', 'openai', 'google', 'deepseek', 'qwen'];
+      expect(find.byWidgetPredicate((w) => '${w.key}'.startsWith("[<'models-line-")), findsNWidgets(lines.length));
+      for (var i = 1; i < lines.length; i++) {
+        expect(tester.getTopLeft(find.byKey(Key('models-line-${lines[i]}'))).dy, greaterThan(tester.getTopLeft(find.byKey(Key('models-line-${lines[i - 1]}'))).dy));
+      }
+      for (final (id, name) in const [('anthropic', 'Anthropic'), ('openai', 'OpenAI'), ('google', 'Google'), ('deepseek', 'DeepSeek')]) {
+        expect(find.descendant(of: find.byKey(Key('models-vendor-$id')), matching: find.text(name)), findsOneWidget);
+        expect(find.descendant(of: find.byKey(Key('models-vendor-$id')), matching: find.byKey(Key('vendor-mark-$id'))), findsOneWidget);
+      }
+      // 「V4 Pro」, not 「DeepSeek V4 Pro」; 「GPT」 and 「Gemini」 are the model's own.
+      expect(find.descendant(of: cell('deepseek', Tier.strong), matching: cellText('V4 Pro · H')), findsOneWidget);
+      expect(find.descendant(of: cell('deepseek', Tier.top), matching: cellText('V4 Pro · MX')), findsOneWidget);
+      expect(find.descendant(of: cell('deepseek', Tier.mid), matching: cellText('V4.1 Flash · H')), findsOneWidget);
+      expect(find.descendant(of: cell('openai', Tier.strong), matching: cellText('GPT-6.2 Sol · H')), findsOneWidget);
+      expect(find.descendant(of: cell('google', Tier.mid), matching: cellText('Gemini 4 Hydrogen · H')), findsOneWidget);
+      final words = [
+        for (final w in tester.widgetList<RichText>(find.descendant(of: find.byKey(const Key('models-matrix')), matching: find.byType(RichText))))
+          w.text.toPlainText().replaceAll('\u{a0}', ' ').replaceAll('\u{2060}', ''),
+      ];
+      expect(words.where((s) => s.contains('DeepSeek V4') || s.contains('Anthropic ') || s.contains('OpenAI ')), isEmpty);
+      expect(words.where((s) => RegExp(r' · (0|L|M|H|XH|MX)$').hasMatch(s)).length, 17, reason: 'every row in a cell: $words');
+    });
+
+    testWidgets('two models in a cell: one over the other, the deeper on top, each tapped on its own', (tester) async {
+      final link = FakeLink()..models = cases();
+      await open(tester, link);
+      final xh = row('anthropic/claude-opus-5-5·XH'), h = row('anthropic/claude-opus-5-5·H');
+      expect(find.descendant(of: cell('anthropic', Tier.strong), matching: xh), findsOneWidget);
+      expect(find.descendant(of: cell('anthropic', Tier.strong), matching: h), findsOneWidget);
+      expect(tester.getRect(xh).bottom, lessThanOrEqualTo(tester.getRect(h).top), reason: 'XH over H, though MODELS.md has H first');
+      expect(tester.getTopLeft(xh).dx, tester.getTopLeft(h).dx);
+      final m = row('google/gemini-3.5-flash-lite·M'), l = row('google/gemini-3.5-flash-lite·L');
+      expect(tester.getRect(m).bottom, lessThanOrEqualTo(tester.getRect(l).top), reason: 'M over L');
+      // The other cells of the line sit in its middle.
+      expect((tester.getCenter(row('anthropic/claude-sonnet-5-5·H')).dy - tester.getCenter(cell('anthropic', Tier.mid)).dy).abs(), lessThan(1));
+      for (final (which, title) in [(h, 'Opus 5.5 · H'), (xh, 'Opus 5.5 · XH')]) {
+        await tester.tap(which);
+        await tester.pumpAndSettle();
+        expect(find.descendant(of: find.byType(SimpleDialog), matching: find.text(title)), findsOneWidget);
+        await tester.tap(find.byKey(const Key('models-tier-strong')));
+        await tester.pumpAndSettle();
+      }
+      expect(link.hostSets, isEmpty, reason: 'the same tier: nothing to write');
+    });
+
+    testWidgets('an empty cell: 「＋」 lists that maker\'s models only, the pick goes into that tier; a maker not known: no icon, no 「＋」', (tester) async {
+      final link = FakeLink()..models = cases();
+      await open(tester, link);
+      Iterable<String> keys(String prefix) => [
+            for (final w in tester.widgetList(find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith(prefix))))
+              (w.key! as ValueKey<String>).value,
+          ];
+      expect(keys('models-add-').where((k) => !k.startsWith('models-add-option')).toSet(), {'models-add-openai-mid', 'models-add-deepseek-light'});
+      expect(find.descendant(of: find.byKey(const Key('models-vendor-qwen')), matching: find.byType(VendorMark)), findsNothing);
+      expect(find.descendant(of: find.byKey(const Key('models-vendor-qwen')), matching: find.text('qwen')), findsOneWidget);
+      expect(find.descendant(of: cell('qwen', Tier.strong), matching: cellText('qwen3-max · H')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('models-add-openai-mid')));
+      await tester.pumpAndSettle();
+      expect(find.text('加到中档'), findsOneWidget);
+      final options = keys('models-add-option-').toList();
+      expect(options, isNotEmpty);
+      expect(options.where((k) => !k.startsWith('models-add-option-openai/')), isEmpty, reason: 'OpenAI\'s only: $options');
+      expect(options.first, 'models-add-option-openai/gpt-6.2-sol·M', reason: 'what the table has in 中 first');
+      expect(find.descendant(of: find.byType(SimpleDialog), matching: find.byType(ModelTierBox)), findsNothing);
+      // A model the table has in another tier still goes where the 「＋」 was.
+      final luna = find.byKey(const Key('models-add-option-openai/gpt-luna·H'));
+      await tester.ensureVisible(luna);
+      await tester.tap(luna);
+      await tester.pumpAndSettle();
+      final rows = sent(link)!['rows'] as List;
+      expect(rows.last, {'vendor': 'openai', 'model': 'gpt-luna', 'effort': 'H', 'tier': 'mid'});
+      expect(rows.length, 18);
+      expect(sent(link)!['confirm'], true);
+      expect(find.descendant(of: cell('openai', Tier.mid), matching: row('openai/gpt-luna·H')), findsOneWidget);
+      expect(find.byKey(const Key('models-add-openai-mid')), findsNothing);
+    });
+
+    testWidgets('a model tapped: the same dialog; another tier moves it to that column; MODELS.md reads back as it was', (tester) async {
+      final link = FakeLink();
+      final before = HostModels.from(link.models!).rows.map((r) => r.toJson()).toList();
+      await open(tester, link);
+      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('models-delete')), findsOneWidget);
+      expect(find.descendant(of: find.byType(SimpleDialog), matching: find.byType(ModelTierBox)), findsNWidgets(4));
+      await tester.tap(find.byKey(const Key('models-tier-light')));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: cell('anthropic', Tier.light), matching: row('anthropic/claude-sonnet-5-5·H')), findsOneWidget);
+      // What went is what the device keeps, and what the page shows again.
+      expect(link.models!['rows'], sent(link)!['rows']);
+      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('models-tier-mid')));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-sonnet-5-5·H')), findsOneWidget);
+      expect(sent(link)!['rows'], before, reason: 'moved there and back: the same rows in the same order');
+      expect(HostModels.from(link.models!).rows.map((r) => r.toJson()).toList(), before);
+    });
+
+    for (final (what, size, platform, wide) in const [
+      ('Mac 1280', Size(1280, 820), TargetPlatform.macOS, true),
+      ('Mac 1700', Size(1700, 1000), TargetPlatform.macOS, true),
+      ('Mac 2400', Size(2400, 1300), TargetPlatform.macOS, true),
+      ('iPad landscape 1194', Size(1194, 834), TargetPlatform.iOS, true),
+      ('iPad portrait 834', Size(834, 1194), TargetPlatform.iOS, false),
+    ]) {
+      testWidgets('$what: the matrix across the page, nothing over; a long name wraps with 「· depth」 on its last word', (tester) async {
+        await show(tester, FakeLink()..models = cases(), size: size, platform: platform);
+        await tester.tap(tab(modelsTab));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        final matrix = tester.getRect(find.byKey(const Key('models-matrix')));
+        final pad = wide ? 28.0 : 24.0;
+        expect(matrix.left, closeTo(pad, 1));
+        expect(matrix.right, closeTo(size.width - pad, 1), reason: 'across the page, no cap on its width');
+        for (final tier in Tier.values) {
+          expect(tester.getRect(cell('google', tier)).right, lessThanOrEqualTo(matrix.right + .5));
+        }
+        // 「哪类活用哪一档」 under the matrix, as wide.
+        expect(tester.getTopLeft(find.text('USES')).dy, greaterThan(matrix.bottom));
+        expect(tester.getRect(find.byKey(const Key('models-uses'))).width, closeTo(matrix.width, 1));
+        final vendor = find.byKey(const Key('models-vendor-anthropic'));
+        final icon = tester.getRect(find.descendant(of: vendor, matching: find.byKey(const Key('vendor-mark-anthropic'))));
+        final name = tester.getRect(find.byKey(const Key('models-vendor-name-anthropic')));
+        if (wide) {
+          expect((icon.center.dy - name.center.dy).abs(), lessThan(2), reason: 'icon and name on one line');
+          expect(icon.right, lessThan(name.left));
+        } else {
+          expect(tester.getSize(vendor).width, 76);
+          expect(icon.bottom, lessThanOrEqualTo(name.top), reason: 'icon over the name');
+        }
+        // The longest name: 「· M」 stays with 「Flash-Lite」 wherever it wraps.
+        final longest = cellText('Gemini 3.5 Flash-Lite · M');
+        final p = tester.renderObject<RenderParagraph>(longest);
+        final text = p.text.toPlainText();
+        double lineOf(int i) => p.getOffsetForCaret(TextPosition(offset: i), Rect.zero).dy;
+        final flash = text.indexOf('Flash');
+        final tail = p.getBoxesForSelection(TextSelection(baseOffset: flash, extentOffset: text.length)).fold(0.0, (a, b) => a + b.right - b.left);
+        // Where 「Flash-Lite · M」 fits a line at all (the test font's glyphs are wider than real ones: not in a portrait cell).
+        if (tail <= p.size.width) expect(lineOf(flash), lineOf(text.length - 1), reason: 'Flash-Lite · M on one line');
+        if (size.width < 1300) {
+          expect(p.size.height, greaterThan(p.preferredLineHeight * 1.5), reason: 'it wraps in the test font');
+          if (wide) expect(tail, lessThanOrEqualTo(p.size.width));
+        }
+        expect(p.didExceedMaxLines, isFalse);
+      });
+    }
 
     testWidgets('a phone: one column', (tester) async {
       await open(tester, FakeLink(), size: const Size(390, 844));
