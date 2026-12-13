@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/session_port.dart';
+import 'package:rapp/user_input.dart';
 
 import '../fakes.dart';
 
@@ -279,6 +280,37 @@ void main() {
         const StandardMethodCodec().encodeMethodCall(const MethodCall('windows', {'sid': 1, 'windows': 'junk'})), (_) {});
     expect(got.length, 1);
     expect((got.single as TrafficEvent).bytes, 10);
+    await sub.cancel();
+  });
+
+  test('the user\'s input to A and the runner\'s activity call tell the app lock; other calls do not', () async {
+    const channel = MethodChannel('rapp/session');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var heard = 0;
+    onUserInput = () => heard++;
+    addTearDown(() => onUserInput = null);
+    final port = ChannelSessionPort();
+    final got = <SessionEvent>[];
+    final sub = port.events.listen(got.add);
+    await messenger.handlePlatformMessage('rapp/session',
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('activity')), (_) {});
+    expect(heard, 1);
+    expect(got, isEmpty);
+    port.mouse(1, 7, 'move', 'left', 1, 1, 1);
+    port.scroll(1, 7, 1, 1, 0, 3);
+    port.key(1, 0, 0);
+    port.composerSend(1, [{'text': 'hi'}]);
+    expect(heard, 5);
+    port.resize(1, 7, 800, 600);
+    port.setStream(1, 'color16', 15, 'adaptive');
+    port.pictureFocus(1);
+    expect(heard, 5);
+    // Locked, nothing goes and nothing counts.
+    port.setLocked(true);
+    port.key(1, 0, 0);
+    expect(heard, 5);
     await sub.cancel();
   });
 

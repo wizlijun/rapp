@@ -190,7 +190,8 @@ Widget phoneVoiceButton(VoiceHold hold, String label, {Key? key, BuildContext? a
       around: around,
       child: ValueListenableBuilder<double>(
         valueListenable: hold.buttonOpacity,
-        builder: (context, o, child) => Opacity(opacity: o, child: child),
+        // Paper draws nothing see-through: the button is there or gone.
+        builder: (context, o, child) => Opacity(opacity: RappTokens.of(context).eink ? (o < .5 ? 0.0 : 1.0) : o, child: child),
         child: Builder(builder: (context) {
           final t = RappTokens.of(context);
           final style = Theme.of(context).textTheme.bodyMedium;
@@ -221,7 +222,8 @@ Widget phoneVoiceSquare(VoiceHold hold, String short, String label, {Key? key, B
       around: around,
       child: ValueListenableBuilder<double>(
         valueListenable: hold.buttonOpacity,
-        builder: (context, o, child) => Opacity(opacity: o, child: child),
+        // Paper draws nothing see-through: the button is there or gone.
+        builder: (context, o, child) => Opacity(opacity: RappTokens.of(context).eink ? (o < .5 ? 0.0 : 1.0) : o, child: child),
         child: Builder(builder: (context) {
           final t = RappTokens.of(context);
           return Semantics(

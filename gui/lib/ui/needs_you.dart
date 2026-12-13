@@ -21,6 +21,7 @@ import 'lamp.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
 import 'tokens.dart';
+import 'alert_marks.dart';
 
 /// A load item 资源诊断 looks into (SF-261211-01 §11): CPU, memory, a disk.
 bool diagnosable(String? item) => item == 'cpu' || item == 'mem' || (item?.startsWith('disk') ?? false);
@@ -76,7 +77,11 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
     final open = _s.corner == Corner.needs;
     final radius = BorderRadius.circular(t.r);
     final back = n == 0 ? null : rowBackdrop(lamp, t);
-    final border = open ? t.text : (sessions || terms ? t.accent : (n > 0 ? t.line : Colors.transparent));
+    final border = open ? t.select : (sessions || terms ? t.attention : (n > 0 ? t.line : Colors.transparent));
+    // Paper: open is a solid black block, the lamp and the count white on it.
+    final block = open && t.eink;
+    // Bull: what waits is a solid yellow block with a bell, never the theme's red.
+    final loud = t.alertShapes && (sessions || terms);
     return Semantics(
       button: true,
       selected: open,
@@ -92,19 +97,24 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
           child: Container(
             width: 48, // fixed: the bar reserves exactly this; a long count scales down instead of growing
             constraints: const BoxConstraints(minHeight: 48),
-            decoration: BoxDecoration(borderRadius: radius, border: Border.all(color: border)),
+            decoration: BoxDecoration(color: block ? t.pickFill : (loud ? t.attention : null), borderRadius: radius, border: t.frame(border)),
             child: ClipRRect(
               borderRadius: radius,
               child: DecoratedBox(
-                decoration: back ?? const BoxDecoration(),
+                decoration: (loud ? null : back) ?? const BoxDecoration(),
                 child: Container(
-                  constraints: const BoxConstraints(minHeight: 46),
+                  constraints: BoxConstraints(minHeight: 48 - 2 * t.stroke),
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   alignment: Alignment.center,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      StatusLamp(lamp),
+                      if (block)
+                        ColorFiltered(colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn), child: StatusLamp(lamp))
+                      else if (loud)
+                        Icon(alertNeedsIcon, key: const Key('needs-bell'), size: 16, color: t.attentionInk)
+                      else
+                        StatusLamp(lamp),
                       if (n > 0) ...[
                         const SizedBox(width: 6),
                         Flexible(
@@ -116,8 +126,9 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
                               style: TextStyle(
                                 fontFamily: t.mono,
                                 fontFamilyFallback: t.monoFallback,
-                                fontWeight: FontWeight.w600,
-                                color: t.text,
+                                fontWeight: loud ? FontWeight.w700 : FontWeight.w600,
+                                color: block ? t.pickInk : (loud ? t.attentionInk : t.text),
+                                shadows: loud ? const [] : null,
                               ),
                             ),
                           ),
@@ -372,7 +383,7 @@ class _NeedsList extends StatelessWidget {
             maxLines: reply.quoteAll ? null : 3,
             overflow: reply.quoteAll ? null : TextOverflow.ellipsis,
             style: t.monoOf(TextStyle(color: t.text, fontSize: t.textSize - 1))),
-      if (riskLine != null) Text(riskLine, style: TextStyle(color: t.warn, fontSize: t.textSize - 1)),
+      if (riskLine != null) Builder(builder: (c) => alertText(c, riskLine, style: TextStyle(fontSize: t.textSize - 1))),
       for (final l in (reply.note ?? '').split('\n'))
         if (l.isNotEmpty && l != riskLine) Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
       if (reply.fold case final f?)

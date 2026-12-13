@@ -336,6 +336,17 @@ final class ChannelTests: XCTestCase {
         XCTAssertThrowsError(try channelCommand("bar_focus", [:]))
     }
 
+    /// SF-261212-06: `clip_menu` (the host takes `clipHold`) defaults to false.
+    func test_SF261212_06_clipboardActiveClipMenu() throws {
+        XCTAssertEqual(try channelCommand("clipboard_active", ["sid": 3, "carrier": 3, "clip_set": true, "clip_menu": true]),
+                       .clipboardActive(sid: 3, carrier: 3, keys: .mac, clipSet: true, clipMenu: true))
+        XCTAssertEqual(try channelCommand("clipboard_active", ["sid": 3, "carrier": 3, "clip_set": true]),
+                       .clipboardActive(sid: 3, carrier: 3, keys: .mac, clipSet: true, clipMenu: false))
+        XCTAssertEqual(try channelCommand("clipboard_active", ["sid": 3, "carrier": 3, "clip_menu": NSNull()]),
+                       .clipboardActive(sid: 3, carrier: 3, keys: .mac, clipSet: false, clipMenu: false))
+        XCTAssertThrowsError(try channelCommand("clipboard_active", ["sid": 3, "carrier": 3, "clip_menu": "yes"]))
+    }
+
     func testPictureFocusVoice() throws {
         XCTAssertEqual(try channelCommand("picture_focus", ["sid": 3, "compose": true, "voice": true]),
                        .pictureFocus(sid: 3, compose: true, voice: true))
@@ -360,6 +371,13 @@ final class ChannelTests: XCTestCase {
     func testVoiceEnd() throws {
         XCTAssertEqual(try channelCommand("voice_end", ["sid": 3]), .voiceEnd(3))
         XCTAssertNil(try? channelCommand("voice_end", [:]))
+    }
+
+    func testSetLocked() throws {
+        XCTAssertEqual(try channelCommand("set_locked", ["locked": true]), .setLocked(true))
+        XCTAssertEqual(try channelCommand("set_locked", ["locked": false]), .setLocked(false))
+        XCTAssertNil(try? channelCommand("set_locked", [:]))
+        XCTAssertNil(try? channelCommand("set_locked", ["locked": "yes"]))
     }
 
     func testUnknownMethodIsNotImplemented() {

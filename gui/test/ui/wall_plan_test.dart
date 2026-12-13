@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ui/overview.dart' show wallPlan;
 
@@ -5,34 +7,62 @@ import 'package:rapp/ui/overview.dart' show wallPlan;
 double share(double w, int n) => (w - (n - 1) * 12) / n;
 
 void main() {
-  group('wallPlan (SF-261212-17)', () {
+  group('wallPlan (SF-261212-17, SF-261213-01, SF-261213-06)', () {
     test('fewer open than fit: one row of just those, stretched to the whole width', () {
       // 1000 wide fits 4 at 220. SF-261212-01 put 1, 2 or 3 on that grid of 4 and left 759, 506, 253 empty.
       for (final n in [1, 2, 3, 4]) {
         final p = wallPlan(1000, open: n);
         expect(p.rows, [n]);
         expect(p.deck, 0);
-        expect(share(1000, n) * n + (n - 1) * 12, closeTo(1000, 0.001));
+        expect(p.col, closeTo(share(1000, n), 0.001));
+        expect(p.col * n + (n - 1) * 12, closeTo(1000, 0.001));
       }
     });
 
-    test('more open than fit: balanced rows, the longer first, none past fit', () {
-      expect(wallPlan(1000, open: 5).rows, [3, 2]);
+    test('more open than fit: the first row full, the rest in order, every column as wide as the first row\'s', () {
+      // SF-261212-17 balanced these (3 + 2, 4 + 3, 3 + 3 + 3, 4 + 4 + 3 + 3); now that a short row keeps the first
+      // row's width, the first row is filled first.
+      expect(wallPlan(1000, open: 5).rows, [4, 1]);
       expect(wallPlan(1000, open: 7).rows, [4, 3]);
       expect(wallPlan(1000, open: 8).rows, [4, 4]);
-      expect(wallPlan(1000, open: 9).rows, [3, 3, 3]);
-      expect(wallPlan(1000, open: 14).rows, [4, 4, 3, 3]);
+      expect(wallPlan(1000, open: 9).rows, [4, 4, 1]);
+      expect(wallPlan(1000, open: 14).rows, [4, 4, 4, 2]);
+      expect(wallPlan(1000, open: 5).col, closeTo(share(1000, 4), 0.001));
       for (final w in <double>[220, 452, 669, 927, 1170, 1676, 2376]) {
-        final fit = ((w + 12) / 232).floor();
+        final fit = math.min(5, ((w + 12) / 232).floor());
         for (var n = 1; n <= 20; n++) {
-          final rows = wallPlan(w, open: n).rows;
+          final p = wallPlan(w, open: n);
+          final rows = p.rows;
           expect(rows.fold<int>(0, (a, b) => a + b), n, reason: '$w/$n');
-          expect(rows.every((r) => r <= fit && r >= 1), isTrue, reason: '$w/$n');
-          expect(rows.reduce((a, b) => a > b ? a : b) - rows.reduce((a, b) => a < b ? a : b), lessThanOrEqualTo(1));
-          // Every row is at least 220 a column: the fewest in a row is the most-in-a-row minus one at worst.
-          expect(share(w, rows.first), greaterThanOrEqualTo(220 - 0.001), reason: '$w/$n');
+          expect(rows.first, n < fit ? n : fit, reason: '$w/$n');
+          for (var i = 0; i < rows.length - 1; i++) {
+            expect(rows[i], rows.first, reason: '$w/$n: only the last row is short');
+          }
+          expect(rows.last, inInclusiveRange(1, rows.first), reason: '$w/$n');
+          expect(rows.first, lessThanOrEqualTo(5), reason: '$w/$n: at most 5 a row');
+          // The first row fills the width; every column is that wide, at least 220.
+          expect(p.col * rows.first + (rows.first - 1) * 12, closeTo(w, 0.001), reason: '$w/$n');
+          expect(p.col, greaterThanOrEqualTo(220 - 0.001), reason: '$w/$n');
         }
       }
+    });
+
+    test('at most 5 a row, however wide (SF-261213-06)', () {
+      // 1676 fits 7 at 220, 2376 fits 10; SF-261213-01 put 7 open on 1676 as 7 at 229, now 5 + 2 at 326.
+      expect(wallPlan(1676, open: 7).rows, [5, 2]);
+      expect(wallPlan(1676, open: 7).col, closeTo(share(1676, 5), 0.001));
+      expect(wallPlan(2376, open: 11).rows, [5, 5, 1]);
+      expect(wallPlan(2376, open: 11).col, closeTo(share(2376, 5), 0.001));
+      // 1 to 5 open still fill one row.
+      for (final n in [1, 2, 3, 4, 5]) {
+        expect(wallPlan(2376, open: n).rows, [n]);
+        expect(wallPlan(2376, open: n).col, closeTo(share(2376, n), 0.001));
+      }
+      // The folded deck is a card, not a column: 5 still stand beside it.
+      expect(wallPlan(2376, open: 6, cards: true).rows, [5, 1]);
+      // Unbounded: still 5 a row (4 beside an open 本机).
+      expect(wallPlan(double.infinity, open: 7).rows, [5, 2]);
+      expect(wallPlan(double.infinity, open: 7, localOpen: true).rows, [4, 3]);
     });
 
     test('the folded deck (one card wide) takes its share first', () {
@@ -40,25 +70,33 @@ void main() {
       final p = wallPlan(927, open: 2, cards: true);
       expect(p.deck, 60);
       expect(p.rows, [2]);
-      expect(wallPlan(927, open: 4, cards: true).rows, [2, 2]);
+      expect(p.col, closeTo(share(855, 2), 0.001));
+      final q = wallPlan(927, open: 4, cards: true);
+      expect(q.rows, [3, 1]);
+      expect(q.col, closeTo(share(855, 3), 0.001));
       // Portrait: 645 - 72 = 573 fits 2.
       expect(wallPlan(645, open: 3, cards: true).rows, [2, 1]);
+      expect(wallPlan(645, open: 3, cards: true).col, closeTo(share(573, 2), 0.001));
     });
 
-    test('an open 本机 is one of the first row and as wide as its columns', () {
+    test('an open 本机 is one of the first row and as wide as every column', () {
       final p = wallPlan(1676, open: 3, localOpen: true);
       expect(p.rows, [3]);
       expect(p.deck, closeTo(share(1676, 4), 0.001));
-      // 7 fit at 1676: 本机 and 6 more; 9 open are 5 + 4 beside it.
+      expect(p.col, p.deck);
+      // 7 fit at 1676, but a row holds 5 at most, 本机 one of them: 9 open are 4 + 4 + 1 beside it (SF-261213-06).
       final q = wallPlan(1676, open: 9, localOpen: true);
-      expect(q.rows, [5, 4]);
-      expect(q.deck, closeTo(share(1676, 6), 0.001));
+      expect(q.rows, [4, 4, 1]);
+      expect(q.deck, closeTo(share(1676, 5), 0.001));
+      expect(wallPlan(1676, open: 5, localOpen: true).rows, [4, 1]);
+      expect(q.col, q.deck);
       // Alone, it takes the wall.
       expect(wallPlan(1676, open: 0, localOpen: true).deck, 1676);
     });
 
     test('narrower than two columns: one a row, still filling the width', () {
       expect(wallPlan(180, open: 2).rows, [1, 1]);
+      expect(wallPlan(180, open: 2).col, 180);
       expect(wallPlan(400, open: 1, localOpen: true).rows, [1]);
       expect(wallPlan(400, open: 1, localOpen: true).deck, closeTo(share(400, 2), 0.001));
     });

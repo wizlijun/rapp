@@ -18,6 +18,7 @@ import 'link_api.dart' show ShareLinkTarget;
 import 'folder_page.dart' show openFolder;
 import 'get_progress.dart';
 import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
+import '../ui/popup_motion.dart';
 
 /// A get this short says nothing (spec §18 一).
 const _quietFor = Duration(seconds: 1);
@@ -547,6 +548,7 @@ Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, vo
       if (!context.mounted) return BigFile.cancel;
       return await showDialog<BigFile>(
             context: context,
+            animationStyle: popupMotion(context),
             builder: (c) {
               void pick(BigFile b) => Navigator.pop(c, b);
               return ControlMetrics(

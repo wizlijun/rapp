@@ -20,6 +20,7 @@ void main() {
 
   test('-4 from start or send reads as an internal error', () {
     expect(hubStartError(-4), 'hub 内部出错（-4）');
+    expect(hubStartError(-5), '上一次清除没做完');
     expect(hubSendError(-4), 'hub 内部出错（-4）');
     expect(hubStartError(-1), 'hub 已经在运行');
     expect(hubSendError(-1), 'hub 已退出');

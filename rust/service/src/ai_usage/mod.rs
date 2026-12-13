@@ -418,7 +418,7 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
         }
         // Which tasks run in which rapp terminal, looked at every 30 s.
         if last_terms.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
-            let found = terms(&state).await;
+            let found = terms(&state, &home).await;
             // The Host's team is recorded only while the Host component runs and this device has an id.
             let dev = state.cfg.lock().unwrap().id.clone();
             let host_now = state.host_now.lock().unwrap().clone();
@@ -475,18 +475,22 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
     }
 }
 
-/// A rapp text terminal on this device: where its foreground program works, which program, its id and label, and
-/// the terminal that opened it.
+/// A rapp text terminal on this device: where its foreground program works, which program, its id and label, the
+/// terminal that opened it, and which session of its program runs in it when the program said so.
 struct Term {
     cwd: String,
     fg: String,
     id: String,
     label: Option<String>,
     by: Option<rapp_term::by::By>,
+    /// The session the program in front told `rapp statusline` it is in (Claude Code and agy with a linked status bar),
+    /// and when it last said so; none when it told none, or the record is of another program (SF-261213-07).
+    session: Option<(String, u64)>,
 }
 
-/// The local text terminals, from their endpoints on disk (never starts the terminal worker).
-async fn terms(state: &State) -> Vec<Term> {
+/// The local text terminals, from their endpoints on disk (never starts the terminal worker); `home`: the user's home,
+/// where `rapp statusline` keeps each terminal's record.
+async fn terms(state: &State, home: &Path) -> Vec<Term> {
     use rapp_term::pty::local;
     let dir = state.home.join("term");
     let Ok(token) = local::token(&dir) else { return vec![] };
@@ -497,23 +501,50 @@ async fn terms(state: &State) -> Vec<Term> {
         .filter_map(|s| {
             let id = rapp_term::serve::pty_id(&s);
             let label = labels["labels"][&id]["title"].as_str().filter(|t| !t.trim().is_empty()).map(String::from);
-            Some(Term { cwd: s.cwd.clone()?, fg: s.fg.clone().unwrap_or_default(), id, label, by: s.by.clone() })
+            let fg = s.fg.clone().unwrap_or_default();
+            let session = told_session(home, &id, &fg);
+            Some(Term { cwd: s.cwd.clone()?, fg, id, label, by: s.by.clone(), session })
         })
         .collect()
 }
 
-/// Each task active in the last 10 minutes whose CLI runs in a terminal in its directory: that terminal (and its
-/// label names the task). A task with no team yet gets the Host's (`host`: this device's id and the Host) when
-/// every such terminal says the same (Host profile spec §4.2).
+/// Whether the foreground program `fg` is the CLI `exe`.
+fn runs(fg: &str, exe: &str) -> bool {
+    !exe.is_empty() && fg.contains(exe)
+}
+
+/// The session the record of terminal `id` (`term:pty:<key>`) names, and when it was written, while the program it is of
+/// is the one in front (`fg`): a record left by a program gone from the front says nothing of the one there now.
+fn told_session(home: &Path, id: &str, fg: &str) -> Option<(String, u64)> {
+    let key = id.strip_prefix("term:pty:").filter(|k| rapp_term::key::ok(k))?;
+    let bytes = std::fs::read(rapp_term::pty::ai::record_path(home, key)).ok()?;
+    let r: rapp_term::pty::ai::Record = serde_json::from_slice(&bytes).ok()?;
+    let session = r.session.filter(|s| !s.trim().is_empty())?;
+    runs(fg, &r.prog).then_some((session, r.at))
+}
+
+/// Each task active in the last 10 minutes and the terminal it runs in (its label names the task, and the task keeps it as
+/// `ran_in`): the one whose CLI said it runs that session (`rapp statusline`); failing that, the only terminal in its
+/// directory running its CLI and not saying it runs another session. Several such terminals name none: guessing put the
+/// sessions of terminals opened side by side in one directory under the first of them (SF-261213-07). A task with no team
+/// yet gets the Host's (`host`: this device's id and the Host) when every terminal it may run in says the same (Host
+/// profile spec §4.2).
 fn match_terms(store: &mut Store, terms: &[Term], host: Option<(&str, &host::HostNow)>, now: i64) -> BTreeMap<String, String> {
     let mut live = BTreeMap::new();
     let mut labels = Vec::new();
     let mut crews = Vec::new();
     for t in store.tasks.values().filter(|t| now - t.last <= 600) {
-        let Some(cwd) = &t.cwd else { continue };
         let exe = Provider::of(&t.provider).map_or("", |p| p.exe());
-        let found: Vec<&Term> = terms.iter().filter(|x| &x.cwd == cwd && (x.fg == exe || x.fg.starts_with(exe) || x.fg.contains(exe))).collect();
-        if let Some(x) = found.first() {
+        let told = terms
+            .iter()
+            .filter(|x| runs(&x.fg, exe) && x.session.as_ref().is_some_and(|(s, _)| *s == t.session))
+            .max_by_key(|x| x.session.as_ref().map(|(_, at)| *at));
+        let found: Vec<&Term> = match (told, &t.cwd) {
+            (Some(x), _) => vec![x],
+            (None, Some(cwd)) => terms.iter().filter(|x| &x.cwd == cwd && runs(&x.fg, exe) && x.session.is_none()).collect(),
+            (None, None) => continue,
+        };
+        if let [x] = found.as_slice() {
             live.insert(t.id(), x.id.clone());
             if let Some(l) = &x.label {
                 labels.push((t.id(), l.clone()));
@@ -527,6 +558,9 @@ fn match_terms(store: &mut Store, terms: &[Term], host: Option<(&str, &host::Hos
     }
     for (id, l) in labels {
         store.label(&id, &l);
+    }
+    for (id, term) in &live {
+        store.ran_in(id, term);
     }
     for (id, c) in crews {
         store.set_crew(&id, c);
@@ -820,7 +854,7 @@ mod tests {
         for id in ["a", "old"] {
             st.meta(Provider::Claude, id, &adapters::Meta { title: Some("first words".into()), cwd: Some("/w/rapp".into()) });
         }
-        let terms = vec![Term { cwd: "/w/rapp".into(), fg: "claude".into(), id: "pty:abc".into(), label: Some("修断线".into()), by: None }];
+        let terms = vec![Term { cwd: "/w/rapp".into(), fg: "claude".into(), id: "pty:abc".into(), label: Some("修断线".into()), by: None, session: None }];
         let live = match_terms(&mut st, &terms, None, now);
         assert_eq!(live.get("claude:a").map(String::as_str), Some("pty:abc"));
         assert!(!live.contains_key("claude:old"), "only tasks active now");
@@ -830,7 +864,107 @@ mod tests {
 
     fn term(id: &str, cwd: &str, by: Option<&str>) -> Term {
         let by = by.map(|t| rapp_term::by::By { dev: "d1".into(), term: t.into(), name: "host".into() });
-        Term { cwd: cwd.into(), fg: "claude".into(), id: id.into(), label: None, by }
+        Term { cwd: cwd.into(), fg: "claude".into(), id: id.into(), label: None, by, session: None }
+    }
+
+    /// A terminal whose Claude Code told `rapp statusline` it runs `session`.
+    fn told(id: &str, cwd: &str, session: &str) -> Term {
+        Term { session: Some((session.into(), 1)), ..term(id, cwd, None) }
+    }
+
+    fn live_of<'a>(live: &'a BTreeMap<String, String>, s: &str) -> Option<&'a str> {
+        live.get(&format!("claude:{s}")).map(String::as_str)
+    }
+
+    fn ran_in(st: &Store, s: &str) -> Option<String> {
+        st.tasks[&format!("claude:{s}")].ran_in.clone()
+    }
+
+    /// SF-261213-07: the Host opened two terminals in the same directory, each running Claude Code at the same time. Each
+    /// session counts for the terminal it runs in, not for the first of them.
+    #[test]
+    fn two_terminals_same_dir_same_cli_each_get_their_own_session() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut st, now) = tasks_in(d.path(), &[("s06", "/w"), ("s01", "/w"), ("s04", "/w")]);
+        let terms = vec![told("term:pty:t06", "/w", "s06"), told("term:pty:t01", "/w", "s01"), told("term:pty:t04", "/w", "s04")];
+        let live = match_terms(&mut st, &terms, None, now);
+        assert_eq!(live_of(&live, "s06"), Some("term:pty:t06"));
+        assert_eq!(live_of(&live, "s01"), Some("term:pty:t01"));
+        assert_eq!(live_of(&live, "s04"), Some("term:pty:t04"));
+        // In either order of the terminals.
+        let mut rev = terms;
+        rev.reverse();
+        let live = match_terms(&mut st, &rev, None, now);
+        assert_eq!((live_of(&live, "s06"), live_of(&live, "s01")), (Some("term:pty:t06"), Some("term:pty:t01")));
+        // And it stays with the task once the terminal is gone.
+        match_terms(&mut st, &[], None, now);
+        assert_eq!(ran_in(&st, "s01").as_deref(), Some("term:pty:t01"));
+        st.save().unwrap();
+        assert_eq!(Store::load(d.path()).tasks["claude:s04"].json(true)["ran_in"], "term:pty:t04");
+    }
+
+    /// Two sessions one after the other in one terminal: the second one is there now; the first keeps the terminal it ran in.
+    #[test]
+    fn two_sessions_one_after_the_other_in_one_terminal() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut st, now) = tasks_in(d.path(), &[("first", "/w")]);
+        let live = match_terms(&mut st, &[told("term:pty:t", "/w", "first")], None, now);
+        assert_eq!(live_of(&live, "first"), Some("term:pty:t"));
+        st.apply(&adapters::Ev { provider: Provider::Claude, session: "second".into(), at: now - 10, sub: false, usage: None });
+        st.meta(Provider::Claude, "second", &adapters::Meta { title: None, cwd: Some("/w".into()) });
+        let live = match_terms(&mut st, &[told("term:pty:t", "/w", "second")], None, now);
+        assert_eq!(live_of(&live, "second"), Some("term:pty:t"));
+        assert_eq!(live_of(&live, "first"), None, "not running there any more");
+        assert_eq!(ran_in(&st, "first").as_deref(), Some("term:pty:t"));
+        assert_eq!(ran_in(&st, "second").as_deref(), Some("term:pty:t"));
+    }
+
+    /// A session that began long after its terminal was opened, beside an older terminal in the same directory.
+    #[test]
+    fn a_session_begun_long_after_its_terminal_opened() {
+        let d = tempfile::tempdir().unwrap();
+        let mut st = Store::load(d.path());
+        let now = time::now();
+        // The older terminal's session started hours ago and is still working; the later one started a minute ago.
+        for (s, at) in [("early", now - 5 * 3600), ("early", now - 30), ("late", now - 60)] {
+            st.apply(&adapters::Ev { provider: Provider::Claude, session: s.into(), at, sub: false, usage: None });
+            st.meta(Provider::Claude, s, &adapters::Meta { title: None, cwd: Some("/w".into()) });
+        }
+        let terms = vec![told("term:pty:old", "/w", "early"), told("term:pty:opened-long-ago", "/w", "late")];
+        let live = match_terms(&mut st, &terms, None, now);
+        assert_eq!(live_of(&live, "late"), Some("term:pty:opened-long-ago"));
+        assert_eq!(live_of(&live, "early"), Some("term:pty:old"));
+    }
+
+    /// Several terminals that might run a session and none says which (an older relay, or a CLI with no status bar):
+    /// none is named, rather than the first.
+    #[test]
+    fn untold_and_unclear_names_no_terminal() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut st, now) = tasks_in(d.path(), &[("a", "/w"), ("b", "/w")]);
+        let live = match_terms(&mut st, &[term("term:pty:1", "/w", None), term("term:pty:2", "/w", None)], None, now);
+        assert!(live.is_empty(), "{live:?}");
+        assert_eq!((ran_in(&st, "a"), ran_in(&st, "b")), (None, None));
+        // One that told leaves the other to the session that did not.
+        let live = match_terms(&mut st, &[told("term:pty:1", "/w", "a"), term("term:pty:2", "/w", None)], None, now);
+        assert_eq!((live_of(&live, "a"), live_of(&live, "b")), (Some("term:pty:1"), Some("term:pty:2")));
+    }
+
+    /// The terminal record of a program no longer in front, and one of another CLI, are not taken.
+    #[test]
+    fn a_record_counts_only_for_the_program_in_front() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        let path = rapp_term::pty::ai::record_path(home, "1797119841T00");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"at":5,"prog":"claude","model":"claude-opus-5-5","session":"s01"}"#).unwrap();
+        assert_eq!(told_session(home, "term:pty:1797119841T00", "claude"), Some(("s01".into(), 5)));
+        assert_eq!(told_session(home, "term:pty:1797119841T00", "zsh"), None);
+        assert_eq!(told_session(home, "term:pty:1797119841T00", "codex"), None);
+        assert_eq!(told_session(home, "term:pty:../1797119841T00", "claude"), None);
+        // An older relay's record has no session.
+        std::fs::write(&path, r#"{"at":5,"prog":"claude","model":"claude-opus-5-5"}"#).unwrap();
+        assert_eq!(told_session(home, "term:pty:1797119841T00", "claude"), None);
     }
 
     fn the_host() -> HostNow {

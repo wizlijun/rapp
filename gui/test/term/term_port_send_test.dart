@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/term/term_session_port.dart';
+import 'package:rapp/user_input.dart';
 
 Map<String, Object?> pane(String id, String win, String command, {bool active = false, bool dead = false}) => {
       'id': id, 'win': win, 'window': command, 'title': command, 'command': command,
@@ -100,6 +101,17 @@ void main() {
       {'t': 'keys', 'pane': '%4', 'keys': ['Esc']},
     ]);
     expect(w.of('type').single, {'t': 'type', 'pane': '%3', 'text': '\u001b\r'});
+  });
+
+  test('keys and the writing panel\'s words tell the app lock (they do not go through SessionPort\'s send)', () async {
+    final p = TermSessionPort();
+    var heard = 0;
+    onUserInput = () => heard++;
+    addTearDown(() => onUserInput = null);
+    p.key(1, 36, 0);
+    p.composerSend(1, [{'text': 'ls'}]);
+    expect(heard, 2);
+    p.dispose();
   });
 
   test('every key code the writing panel sends has its name', () async {

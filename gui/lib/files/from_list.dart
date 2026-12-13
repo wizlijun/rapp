@@ -18,6 +18,7 @@ import '../view/show_copy.dart';
 import '../view/reader.dart';
 import '../view/share_link.dart' show boxOf, linkable, shareMenu;
 import 'from_store.dart';
+import '../ui/popup_motion.dart';
 
 /// So many files of one device are shown before the person asks for the rest.
 const _shown = 100;
@@ -26,6 +27,7 @@ const _shown = 100;
 Future<bool> _sure(BuildContext context, {required String title, String? what, required String ok, required bool phone}) async =>
     await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (c) => ControlMetrics(
         minHeight: phone ? phoneTap : null,
         child: AlertDialog(
@@ -208,7 +210,7 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
       key: Key('from-${f.path}'),
       margin: EdgeInsets.only(bottom: gap),
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(border: Border.all(color: t.line), borderRadius: BorderRadius.circular(t.r)),
+      decoration: BoxDecoration(border: t.frame(), borderRadius: BorderRadius.circular(t.r)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -96,9 +96,34 @@ async fn ask_at(local: &Path, cmd: Value, wait: Duration) -> Result<Option<Value
 /// One command on its own connection, which is closed as soon as the reply is in (the service
 /// starts an install once the asking connection is gone). Gone after `wait`.
 pub async fn call(cmd: Value, wait: Duration) -> Result<Value, Gone> {
-    match tokio::time::timeout(wait, open(cmd)).await {
-        Ok(Ok((v, ..))) => Ok(v),
-        _ => Err(Gone),
+    call_at(&local_dir(), cmd, wait).await
+}
+
+/// [`call`] to the service whose `local/` is `local`.
+pub async fn call_at(local: &Path, cmd: Value, wait: Duration) -> Result<Value, Gone> {
+    call_why(local, cmd, wait).await.map_err(|_| Gone)
+}
+
+/// Why a call got no answer: nobody listens (no token, nothing at the socket or port), or somebody does and said nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Silence {
+    NoOne,
+    Hung,
+}
+
+/// [`call_at`] that says which kind of nothing it met.
+pub async fn call_why(local: &Path, cmd: Value, wait: Duration) -> Result<Value, Silence> {
+    let connected = std::sync::atomic::AtomicBool::new(false);
+    let asked = async {
+        let (mut r, mut w) = connect(local).await.ok_or(Silence::NoOne)?;
+        connected.store(true, std::sync::atomic::Ordering::Relaxed);
+        w.write_all(format!("{cmd}\n").as_bytes()).await.map_err(|_| Silence::Hung)?;
+        reply(&mut r).await.ok_or(Silence::Hung)
+    };
+    match tokio::time::timeout(wait, asked).await {
+        Ok(v) => v,
+        Err(_) if connected.load(std::sync::atomic::Ordering::Relaxed) => Err(Silence::Hung),
+        Err(_) => Err(Silence::NoOne),
     }
 }
 

@@ -72,6 +72,48 @@ void main() {
     expect(s.working.map((w) => w.ai).toList(), [const AiRun(prog: 'codex', model: 'gpt-6.2-sol', effort: 'medium'), null]);
   });
 
+  test('no ai, an AI CLI in front (SF-261213-04): the CLI with the model not read, from the device\'s list or the center '
+      'service\'s row; zsh or vim, none', () {
+    final list = termListFromJson({
+      'terms': [
+        for (final (id, fg, by) in [
+          ('term:pty:1', 'claude', false),
+          ('term:pty:2', 'codex', false),
+          ('term:pty:3', 'agy', false),
+          ('term:pty:4', 'opencode', false),
+          ('term:pty:5', 'zsh', false),
+          ('term:pty:6', 'vim', false),
+          ('term:pty:7', 'claude', true),
+        ])
+          {
+            'id': id,
+            'fg': fg,
+            'ps': {'state': 'done', 'since': 1, 'seq': 1},
+            'unread': true,
+            if (by) 'by': {'dev': 'A', 'name': 'h', 'term': 'term:pty:1'},
+          },
+      ],
+    }, 'A');
+    final m = _build(lists: {'A': list});
+    AiRun? aiOf(String term) => m.items.where((i) => i.termAt?.term == term).single.ai;
+    expect(aiOf('term:pty:1'), const AiRun(prog: 'claude'));
+    expect(aiOf('term:pty:2'), const AiRun(prog: 'codex'));
+    expect(aiOf('term:pty:3'), const AiRun(prog: 'agy'));
+    expect(aiOf('term:pty:4'), const AiRun(prog: 'opencode'));
+    expect(aiOf('term:pty:5'), isNull);
+    expect(aiOf('term:pty:6'), isNull);
+    expect(aiOf('term:pty:7'), const AiRun(prog: 'claude'));
+    for (final term in ['term:pty:1', 'term:pty:2', 'term:pty:3', 'term:pty:4']) {
+      expect(modelMarkOf(aiOf(term))?.text, '?', reason: term);
+    }
+
+    final s = _build(sessions: [
+      ('B', {'session': 'term:pty:1', 'state': 'working', 'at': 1, 'fg': 'opencode'}),
+      ('B', {'session': 'term:pty:2', 'state': 'working', 'at': 1, 'fg': 'zsh'}),
+    ]);
+    expect(s.working.map((w) => w.ai).toList(), [const AiRun(prog: 'opencode'), null]);
+  });
+
   group('cards and rows', () {
     final item = HomeItem(
       kind: HomeKind.done,
@@ -107,6 +149,16 @@ void main() {
       expect(find.text('Op·H'), findsOneWidget);
       await tester.pumpWidget(app(PhoneRow(item: item, onTap: () {})));
       expect(find.byKey(const Key('model-mark')), findsNothing);
+    });
+
+    testWidgets('no ai, an AI CLI in front: the focus card and a row write ?', (tester) async {
+      for (final prog in ['claude', 'codex', 'agy', 'opencode']) {
+        final mark = modelMarkOf(aiRunOfRow(null, prog));
+        await tester.pumpWidget(app(PhoneCard(item: item, onOpen: () {}, onButton: () {}, model: mark)));
+        expect(find.descendant(of: find.byKey(const Key('model-mark')), matching: find.text('?')), findsOneWidget, reason: prog);
+        await tester.pumpWidget(app(PhoneRow(item: item, onTap: () {}, model: mark)));
+        expect(find.descendant(of: find.byKey(const Key('model-mark')), matching: find.text('?')), findsOneWidget, reason: prog);
+      }
     });
   });
 }

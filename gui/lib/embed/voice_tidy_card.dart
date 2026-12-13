@@ -26,7 +26,10 @@ class VoiceTidyCard extends StatelessWidget {
   final bool right, tail;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) {
+    // Paper: the AI's words land at once, no typewriter.
+    tidy.revealAtOnce = Theme.of(context).extension<RappTokens>()?.eink == true;
+    return ListenableBuilder(
         listenable: tidy,
         builder: (context, _) {
           final offer = tidy.offer;
@@ -58,6 +61,7 @@ class VoiceTidyCard extends StatelessWidget {
           );
         },
       );
+  }
 
   bool get _showsBubble => tidy.phase == TidyPhase.tidying || tidy.phase == TidyPhase.ready;
 
@@ -115,7 +119,7 @@ class VoiceTidyCard extends StatelessWidget {
   }
 
   // The same question in the bubble, one line under the words: only for a flipped word ("别把「X」改成「Y」").
-  Widget _offerLine(LearnOffer o, TextStyle small, Color ink) {
+  Widget _offerLine(RappTokens t, LearnOffer o, TextStyle small, Color ink) {
     final it = o.items.first;
     return _Appear(
       key: const ValueKey('learn-line'),
@@ -131,7 +135,7 @@ class VoiceTidyCard extends StatelessWidget {
                       style: small, maxLines: 2, overflow: TextOverflow.ellipsis),
             ),
             if (!o.done) ...[
-              _LineAction(key: const Key('learn-ignore'), label: '忽略', color: ink.withValues(alpha: .75), onTap: tidy.dismissOffer),
+              _LineAction(key: const Key('learn-ignore'), label: '忽略', color: t.fade(ink, .75), onTap: tidy.dismissOffer),
               _LineAction(key: const Key('learn-remember'), label: '记住', color: ink, onTap: tidy.remember, bold: true),
             ],
           ],
@@ -202,9 +206,10 @@ class VoiceTidyCard extends StatelessWidget {
     final phase = tidy.phase;
     final (fill, ink, border) =
         tidy.pick == VoicePick.edit ? (t.float.first, t.text, t.text) : (t.text, t.bg, null as Color?);
-    final style = TextStyle(color: ink, fontSize: 17, height: 1.35);
-    final rest = style.copyWith(color: ink.withValues(alpha: .55));
-    final small = TextStyle(color: ink.withValues(alpha: .75), fontSize: 13, height: 20 / 13);
+    // Paper: bold (so the four-line cut is measured as drawn) and nothing faint: see-through words are opaque.
+    final style = TextStyle(color: ink, fontSize: 17, height: 1.35, fontWeight: t.eink ? FontWeight.w700 : null);
+    final rest = style.copyWith(color: t.fade(ink, .55));
+    final small = TextStyle(color: t.fade(ink, .75), fontSize: 13, height: 20 / 13);
     // Done, and the last of its words is out: a send's wait starts now ([VoiceTidy.settle]).
     final ready = phase == TidyPhase.ready && !tidy.writing;
     final held = tidy.comparing || tidy.stopped;
@@ -219,7 +224,13 @@ class VoiceTidyCard extends StatelessWidget {
     return _TapZone(builder: (bodyKey) => CustomPaint(
       key: const Key('tidy-bubble'),
       painter: VoiceBubbleFrame(
-          fill: fill, border: border, dashed: tidy.pick == VoicePick.edit, right: right, radius: t.r, tail: tail),
+          fill: fill,
+          border: border,
+          dashed: tidy.pick == VoicePick.edit,
+          right: right,
+          radius: t.r,
+          tail: tail,
+          stroke: t.stroke),
       child: Padding(
         padding: EdgeInsets.fromLTRB(16, tail ? 12 : 16, 16, (tail ? 12 : 16) + (tail ? voiceBubbleTail : 0)),
         child: Column(
@@ -258,14 +269,14 @@ class VoiceTidyCard extends StatelessWidget {
                     TextSpan(text: tidy.heard), // as recognized, before the device fix (spec D6)
                   ]),
                   key: const Key('tidy-original'),
-                  style: small.copyWith(color: ink.withValues(alpha: .55)),
+                  style: small.copyWith(color: t.fade(ink, .55)),
                   maxLines: tidy.comparing ? 8 : 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
             if (tidy.offer case final o? when o.inBubble)
-              _offerLine(o, small, ink)
+              _offerLine(t, o, small, ink)
             else if (tidy.flipHint case final h?)
               _hintLine(h, small),
             const SizedBox(height: 8),
@@ -283,7 +294,8 @@ class VoiceTidyCard extends StatelessWidget {
                           key: const Key('tidy-mode'), style: small.copyWith(fontWeight: FontWeight.w600)),
                     ),
                   const Spacer(),
-                  if (ready && !held) _Drain(duration: tidy.settle, color: ink),
+                  // Paper: no countdown bar (it would only jump to empty); the words above say it.
+                  if (ready && !held && !t.eink) _Drain(duration: tidy.settle, color: ink),
                 ],
               ),
             ),
@@ -333,7 +345,10 @@ class _ShimmerState extends State<_Shimmer> with SingleTickerProviderStateMixin,
   Duration get period => const Duration(milliseconds: 1400);
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
+  Widget build(BuildContext context) => Theme.of(context).extension<RappTokens>()?.eink == true
+      // Paper: no faint band (nothing see-through, nothing moves); the words as they are.
+      ? KeyedSubtree(key: const Key('tidy-shimmer'), child: widget.child)
+      : AnimatedBuilder(
         key: const Key('tidy-shimmer'),
         animation: loop,
         builder: (context, child) => ShaderMask(
@@ -561,6 +576,7 @@ class _TidyBodyState extends State<_TidyBody> {
   @override
   Widget build(BuildContext context) {
     final w = widget;
+    final eink = Theme.of(context).extension<RappTokens>()?.eink == true;
     final all = w.done + w.left;
     final tail = voiceTail(all, w.style, w.width, w.scaler);
     final cut = tail.length != all.length;
@@ -600,6 +616,7 @@ class _TidyBodyState extends State<_TidyBody> {
             decoration: TextDecoration.underline,
             decorationStyle: TextDecorationStyle.dashed,
             decorationColor: w.ink,
+            decorationThickness: eink ? 2 : null,
           ),
         ));
         marked.add((i, len, len + t.length));

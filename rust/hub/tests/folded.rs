@@ -26,6 +26,7 @@ fn opts(home: &Path, map_ports: Option<(u16, u16)>, wait_folded: bool) -> Opts {
         map_ports,
         quiet_paused: false,
         wait_folded,
+        marker_dir: home.join("config"),
     }
 }
 

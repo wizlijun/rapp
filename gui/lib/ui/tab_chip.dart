@@ -50,11 +50,12 @@ class TabChip extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
             alignment: Alignment.center,
             padding: EdgeInsets.only(left: 12, right: onClose == null ? 12 : 2),
+            // Paper: the picked tab is a solid black block with white words.
             decoration: selected
-                ? t.raiseBox(border: t.text)
+                ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text)) : t.raiseBox(border: t.select))
                 : BoxDecoration(
                     borderRadius: radius,
-                    border: Border.all(color: t.line),
+                    border: t.frame(t.line),
                   ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -66,7 +67,7 @@ class TabChip extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: t.text,
+                      color: selected ? t.pickInk : t.text,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                     ),
                   ),
@@ -83,7 +84,7 @@ class TabChip extends StatelessWidget {
                       radius: 16,
                       child: SizedBox.square(
                         dimension: controlHeightOf(context),
-                        child: Icon(Icons.close, size: 16, color: t.text),
+                        child: Icon(Icons.close, size: 16, color: selected ? t.pickInk : t.text),
                       ),
                     ),
                   ),

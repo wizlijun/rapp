@@ -11,6 +11,7 @@ import '../ui/load_row.dart' show memBytes;
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'widgets.dart';
+import '../ui/popup_motion.dart';
 
 /// Lists what programs of session [term] on [device] handed over, newest first; a tap on one opens it. [enter] goes into
 /// the session with this key, which is being opened for a file that the device opened itself; the sheet is gone then.
@@ -19,6 +20,7 @@ Future<void> showFilesSheet(BuildContext context,
     {required MainState state, required String device, required String term, required void Function(String key) enter}) async {
   await showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: popupMotion(context),
     isScrollControlled: true,
     backgroundColor: RappTokens.of(context).float.first,
     elevation: 0,
@@ -102,7 +104,7 @@ class _FilesSheetState extends State<_FilesSheet> {
                   child: Container(
                     constraints: const BoxConstraints(minHeight: phoneTap, minWidth: double.infinity),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
+                    decoration: BoxDecoration(border: Border(top: t.side(t.line))),
                     alignment: Alignment.centerLeft,
                     child: Text(text, style: style?.copyWith(color: t.text)),
                   ),
@@ -110,7 +112,7 @@ class _FilesSheetState extends State<_FilesSheet> {
         );
     return SafeArea(
       child: DecoratedBox(
-        decoration: t.floatBox().copyWith(border: Border(top: BorderSide(color: t.line)), borderRadius: BorderRadius.zero),
+        decoration: t.floatBox().copyWith(border: Border(top: t.side(t.line)), borderRadius: BorderRadius.zero),
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
           child: _failed

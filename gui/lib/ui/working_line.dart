@@ -186,6 +186,7 @@ class WorkingLineBarState extends State<WorkingLineBar> with SingleTickerProvide
             strain: l.strain,
             progress: l.progress,
             still: _still,
+            solid: t.eink,
           ),
         ),
       ),
@@ -194,28 +195,43 @@ class WorkingLineBarState extends State<WorkingLineBar> with SingleTickerProvide
 }
 
 class _LinePainter extends CustomPainter {
-  _LinePainter({required this.anim, required this.color, required this.strain, this.progress, required this.still})
-      : super(repaint: anim);
+  _LinePainter({
+    required this.anim,
+    required this.color,
+    required this.strain,
+    this.progress,
+    required this.still,
+    this.solid = false,
+  }) : super(repaint: anim);
   final Animation<double> anim;
   final Color color;
   final Strain strain;
   final double? progress;
   final bool still;
 
+  /// Paper: the line is drawn in its colour itself, never see-through or fading out (no gradient).
+  final bool solid;
+
+  Color _at(double alpha) => solid ? color : color.withValues(alpha: alpha);
+
   @override
   void paint(Canvas canvas, Size size) {
     final p = progress;
     if (p != null) {
       canvas.drawRect(Offset.zero & Size(size.width * p, size.height),
-          Paint()..color = color.withValues(alpha: _opacity(strain)));
+          Paint()..color = _at(_opacity(strain)));
       return;
     }
     if (still) {
-      canvas.drawRect(Offset.zero & size, Paint()..color = color.withValues(alpha: _stillOpacity));
+      canvas.drawRect(Offset.zero & size, Paint()..color = _at(_stillOpacity));
       return;
     }
     final left = WorkingLineBarState._start(strain, anim.value) * size.width;
     final rect = Rect.fromLTWH(left, 0, _segWidth(strain) * size.width, size.height);
+    if (solid) {
+      canvas.drawRect(rect, Paint()..color = color);
+      return;
+    }
     final c = color.withValues(alpha: _opacity(strain));
     final clear = color.withValues(alpha: 0);
     canvas.drawRect(
@@ -227,7 +243,7 @@ class _LinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LinePainter old) =>
-      old.color != color || old.strain != strain || old.progress != progress || old.still != still || old.anim != anim;
+      old.color != color || old.strain != strain || old.progress != progress || old.still != still || old.solid != solid || old.anim != anim;
 }
 
 /// The lamp of a working card. While [active] (吃力) it swells and settles, a breath every third of a trip ([pace]);

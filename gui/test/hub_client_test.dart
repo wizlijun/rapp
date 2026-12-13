@@ -57,6 +57,92 @@ void main() {
       await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'bad name')));
     });
 
+    group('app lock', () {
+      test('lockStatus sends lock_status and reads the lock event', () async {
+        final f = hub.lockStatus();
+        expect(t.sent.last, {'cmd': 'lock_status', 'req': anything});
+        t.emit({
+          'event': 'lock', 'state': 'waiting', 'owner': 'public', 'fails': 6, 'wait_secs': 60,
+          'lock_after_secs': 60, 'idle_after_secs': 180, 'quick': false, 'public': true, 'req': t.sent.last['req'],
+        });
+        final s = await f;
+        expect((s.state, s.owner, s.fails, s.waitSecs, s.lockAfterSecs, s.quick, s.public), ('waiting', 'public', 6, 60, 60, false, true));
+        expect(s.idleAfterSecs, 180);
+      });
+
+      test('lockSetup sends owner and pin, none for skipped, and throws the rule refusal', () async {
+        var f = hub.lockSetup('mine', 'hunter22');
+        expect(t.sent.last, {'cmd': 'lock_setup', 'owner': 'mine', 'pin': 'hunter22', 'req': anything});
+        t.emit({'event': 'lock', 'state': 'locked', 'owner': 'mine', 'warn': '这么短的密码容易被试出来', 'req': t.sent.last['req']});
+        final st = await f;
+        expect((st.state, st.warn), ('locked', '这么短的密码容易被试出来'));
+        f = hub.lockSetup('skipped', null);
+        expect(t.sent.last, {'cmd': 'lock_setup', 'owner': 'skipped', 'req': anything});
+        t.emit({'event': 'lock', 'state': 'skipped', 'owner': 'skipped', 'req': t.sent.last['req']});
+        expect((await f).state, 'skipped');
+        final g = hub.lockSetup('mine', 'abc');
+        t.emit({'event': 'error', 'error': 'too short', 'req': t.sent.last['req']});
+        await expectLater(g, throwsA(isA<HubException>().having((e) => e.message, 'message', 'too short')));
+      });
+
+      test('lockCheck reads every result', () async {
+        for (final (ev, check) in <(Map<String, dynamic>, void Function(LockChecked))>[
+          ({'result': 'open', 'wiped': false}, (c) => expect(c.open, true)),
+          ({'result': 'wrong', 'left': 4, 'wiped': false}, (c) => expect((c.result, c.left), ('wrong', 4))),
+          ({'result': 'waiting', 'wait_secs': 30, 'wiped': false}, (c) => expect((c.result, c.waitSecs), ('waiting', 30))),
+          ({'result': 'wipe', 'wiped': false}, (c) => expect((c.result, c.wiped), ('wipe', false))),
+          ({'result': 'wipe', 'wiped': true, 'failed': ['a']}, (c) {
+            expect(c.wiped, true);
+            expect(c.failed, ['a']);
+          }),
+          ({'result': 'broken', 'wiped': false}, (c) => expect(c.result, 'broken')),
+          ({'result': 'not_allowed', 'wiped': false}, (c) => expect(c.result, 'not_allowed')),
+        ]) {
+          final f = hub.lockCheck('hunter22');
+          expect(t.sent.last, {'cmd': 'lock_check', 'pin': 'hunter22', 'req': anything});
+          t.emit({'event': 'lock_checked', ...ev, 'req': t.sent.last['req']});
+          check(await f);
+        }
+        final f = hub.lockQuickPassed();
+        expect(t.sent.last, {'cmd': 'lock_quick_passed', 'req': anything});
+        t.emit({'event': 'lock_checked', 'result': 'open', 'wiped': false, 'req': t.sent.last['req']});
+        expect((await f).open, true);
+      });
+
+      test('change, off, owner and quick send their fields and answer ok', () async {
+        final cases = <(Future<LockDone> Function(), Map<String, dynamic>)>[
+          (() => hub.lockChange('a1b2c3', 'd4e5f6'), {'cmd': 'lock_change', 'old': 'a1b2c3', 'new': 'd4e5f6'}),
+          (() => hub.lockOff('a1b2c3'), {'cmd': 'lock_off', 'pin': 'a1b2c3'}),
+          (() => hub.lockOwner('public', 'a1b2c3'), {'cmd': 'lock_owner', 'owner': 'public', 'pin': 'a1b2c3'}),
+          (() => hub.lockQuick(true, 'a1b2c3'), {'cmd': 'lock_quick', 'on': true, 'pin': 'a1b2c3'}),
+        ];
+        for (final (call, sent) in cases) {
+          for (final ok in [true, false]) {
+            final f = call();
+            expect(t.sent.last, {...sent, 'req': anything});
+            t.emit({
+              'event': 'lock_done', 'ok': ok, 'warn': ok ? '这么短的密码容易被试出来' : null, 'req': t.sent.last['req'],
+              'status': {'state': 'locked', 'owner': 'public', 'fails': 1, 'public': true, 'quick': ok},
+            });
+            final done = await f;
+            expect(done.ok, ok);
+            expect(done.warn, ok ? '这么短的密码容易被试出来' : null);
+            expect((done.status.state, done.status.owner, done.status.fails, done.status.public, done.status.quick), ('locked', 'public', 1, true, ok));
+          }
+        }
+      });
+
+      test('wipe sends wipe and answers what was left; a PC refusal is thrown', () async {
+        var f = hub.wipe();
+        expect(t.sent.last, {'cmd': 'wipe', 'req': anything});
+        t.emit({'event': 'wiped', 'failed': ['x'], 'req': t.sent.last['req']});
+        expect(await f, ['x']);
+        f = hub.wipe();
+        t.emit({'event': 'error', 'error': 'wipe goes through rapp wipe', 'req': t.sent.last['req']});
+        await expectLater(f, throwsA(isA<HubException>()));
+      });
+    });
+
     group('leases', () {
       test('the lease answer is the reply; the ports table follows on its own', () async {
         final f = HubLeases(hub).lease('111', 53428, 'http', term: 'term:pty:k1');

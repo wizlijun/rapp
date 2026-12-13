@@ -8,9 +8,11 @@ import '../hub_client.dart' show PortMap;
 import '../quick/quick_sync.dart';
 import '../state/center_part.dart';
 import '../state/rules_sync.dart';
+import '../ui/alert_marks.dart';
 import '../ui/main_state.dart';
-import '../ui/tokens.dart' show ControlMetrics;
+import '../ui/tokens.dart' show BusyMark, ControlMetrics;
 import 'section_card.dart';
+import '../ui/popup_motion.dart';
 
 /// Where a reminder starts (bytes), per builtin and for all of them (§7.10).
 const centerSizeLines = {'prefs': 16 << 20, 'inputs': 500 << 20, 'pins': 64 << 20, 'rules': 64 << 20};
@@ -154,8 +156,8 @@ class _SyncSectionState extends State<SyncSection> {
             for (final id in others)
               Row(children: [
                 Expanded(
-                  child: Text('${_s.deviceName(id)} 上也开着中心服务，各设备可能连到不同的那个，设置会对不上',
-                      style: small?.copyWith(color: Theme.of(context).colorScheme.error)),
+                  child: alertText(context, '${_s.deviceName(id)} 上也开着中心服务，各设备可能连到不同的那个，设置会对不上',
+                      key: Key('sync-other-center-$id'), style: small, plain: Theme.of(context).colorScheme.error),
                 ),
                 if (widget.turnOff != null)
                   _button(context, '关掉它', () async {
@@ -168,10 +170,11 @@ class _SyncSectionState extends State<SyncSection> {
           ],
           if (size.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              over.isEmpty ? '中心服务的数据有 ${bytesText(total)}' : '中心服务的数据有 ${bytesText(total)}，占得比较多，可以清理一下',
-              style: over.isEmpty ? small : small?.copyWith(color: Theme.of(context).colorScheme.error),
-            ),
+            if (over.isEmpty)
+              Text('中心服务的数据有 ${bytesText(total)}', style: small)
+            else
+              alertText(context, '中心服务的数据有 ${bytesText(total)}，占得比较多，可以清理一下',
+                  key: const Key('sync-size-over'), style: small, plain: Theme.of(context).colorScheme.error),
           ],
           const SizedBox(height: 4),
           Wrap(spacing: 8, children: [
@@ -195,6 +198,7 @@ String _when(int ms) {
 Future<bool> _confirm(BuildContext context, String text, String action) async =>
     await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (c) => AlertDialog(
         content: Text(text),
         actions: [
@@ -305,6 +309,7 @@ class _RulesHistoryPageState extends State<RulesHistoryPage> {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (c) => AlertDialog(
         title: Text('$name · ${_when(v.at)}'),
         content: SingleChildScrollView(child: SelectableText(text ?? (v.deleted ? '（这一版是删除）' : '读不到这一版'))),
@@ -349,7 +354,7 @@ class _RulesHistoryPageState extends State<RulesHistoryPage> {
                   for (final p in _packs()) ListTile(title: Text(p), onTap: () => _show(p)),
                 ])
               : versions == null
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Center(child: BusyMark(spinner: CircularProgressIndicator()))
                   : ListView(children: [
                       ListTile(leading: const Icon(Icons.arrow_back), title: const Text('全部规则'), onTap: () => setState(() => _open = null)),
                       for (final (i, v) in versions.indexed)

@@ -12,6 +12,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../user_input.dart';
 import 'session_port.dart';
 import 'state_rules.dart' show stateRulesLimit;
 import 'modifier_latch.dart';
@@ -33,6 +34,12 @@ void _streamTrace(SessionHost host, int worker, String stage, String detail) {
     'stream-trace ${DateTime.now().microsecondsSinceEpoch} worker=$worker $stage $detail',
   );
 }
+
+/// What a native (Linux) session window sends for the user's own input.
+const _nativeByUser = {
+  'key', 'mouse', 'scroll', 'select_window', 'draft', 'composer_send', 'composer_action', 'drop_files',
+  'composer_paste', 'composer_attach', 'host_notice_action',
+};
 
 class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
   WorkerSessionPort(
@@ -172,8 +179,12 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     final sid = args['sid'] ?? _dropSid ?? _focused;
     final s = _sessions[sid];
     if (s == null || s.closed) return null;
+    // A detached window's own input while the app is locked: those windows are hidden, and nothing of theirs goes.
+    if (locked && !goesWhileLocked(call.method, args)) return null;
     args['sid'] = sid;
     if (s.detached && const {'key', 'mouse', 'scroll', 'select_window'}.contains(call.method)) _touchDetached(sid!);
+    // A native window's input never passed through Flutter: the app lock's idle count hears of it here.
+    if (_nativeByUser.contains(call.method)) userInput();
     if (call.method == 'window_visible') {
       final visible = args['visible'];
       if (s.detached && visible is bool) {
@@ -306,7 +317,8 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
   @override
   bool handleKeyEvent(Object sid, KeyEvent event) {
     final s = _sessions[sid];
-    if (_focused != sid ||
+    if (locked ||
+        _focused != sid ||
         s == null ||
         s.disconnected ||
         s.closed ||
@@ -430,6 +442,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
   @visibleForTesting
   void seedSessionForTest(Object sid, SessionLink link, {bool reading = false}) {
     final s = _Session(sid, link, _emit, _framePresented, 0, '', host, sink);
+    s.appLocked = () => locked;
     if (clipClock != null) s.sync = ClipSync(nowMs: clipClock);
     _sessions[sid] = s;
     _focused = sid;
@@ -459,6 +472,10 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
       }),
     );
   }
+
+  /// Text of this many UTF-8 bytes or more does not go as `clip_hold` (SF-261212-06).
+  @visibleForTesting
+  static const clipHoldLimitForTest = _Session.clipHoldLimit;
 
   /// Holds [text] as a copy without a session.
   @visibleForTesting
@@ -516,6 +533,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
       if (carrier != null) {
         carrier.clipKeys = ClipKeys.values.asNameMap()[args['keys']] ?? ClipKeys.mac;
         carrier.clipSet = args['clip_set'] == true;
+        carrier.clipMenu = args['clip_menu'] == true;
       }
       _applyClipboard();
       return null;
@@ -562,6 +580,14 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     }
     // The shortcut is read from [composerHotkey] here; nothing to keep.
     if (method == 'set_composer_hotkey') return null;
+    // The app locked: A gets the releases of what it holds and a voice hold ends; [handleKeyEvent] then takes nothing.
+    if (method == 'set_locked') {
+      if (args['locked'] == true) {
+        _releaseFocus();
+        _swallowed.clear();
+      }
+      return null;
+    }
     if (method == 'set_voice_hotkey') {
       final hotkey = VoiceHotkey.fromJson(args['hotkey']);
       if (hotkey != _voiceGate.hotkey) {
@@ -626,6 +652,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         sink,
         stopGrace: stopGrace,
       );
+      s.appLocked = () => locked;
       s.stream = {
         'mode': args['mode'],
         'fps': args['fps'],
@@ -1307,6 +1334,11 @@ class _Session {
       return;
     }
     if (args['cmd'] == 'key') return _key(args);
+    if (_isMenuPress(args)) {
+      _pasting = true;
+      unawaited(_menuHold(args));
+      return;
+    }
     _write(args);
   }
 
@@ -1328,6 +1360,17 @@ class _Session {
   /// How that machine reads keys; whether it takes `clip_set` (an older host does not).
   ClipKeys clipKeys = ClipKeys.mac;
   bool clipSet = false;
+
+  /// That machine holds text for its right-click menu's 「粘贴」 (`clip_hold`); an older host does not (SF-261212-06).
+  bool clipMenu = false;
+
+  /// The app is behind its lock screen (app lock): a right press that came just before still goes, its `clip_hold`
+  /// does not (this device's clipboard leaves nothing while locked).
+  bool Function() appLocked = _unlocked;
+  static bool _unlocked() => false;
+
+  /// What `clip_hold` carries at most, in UTF-8 bytes: inline only.
+  static const clipHoldLimit = 60000;
 
   bool _pasting = false;
   final _waiting = <Map<String, Object?>>[];
@@ -1399,23 +1442,12 @@ class _Session {
     }
 
     try {
-      await carrier._clipWork;
-      final stamp = await _stamp();
+      final stamp = await carrier._settledStamp();
       if (closed || disconnected) return;
       var plan = carrier.sync.plan(stamp);
       if (plan is PasteRead) {
-        var concealed = false;
-        SessionCopy? copy;
-        try {
-          concealed = await host.clipboardConcealed();
-          if (!concealed) copy = await host.readClipboard();
-        } catch (_) {}
+        plan = await carrier._withLocal();
         if (closed || disconnected) return;
-        plan = carrier.sync.withLocal(
-          text: copy?.kind == 'text' ? copy!.text : null,
-          other: copy != null && copy.kind != 'text',
-          concealed: concealed,
-        );
       }
       switch (plan) {
         case PasteKey() || PasteRead():
@@ -1445,15 +1477,71 @@ class _Session {
     } finally {
       final held = _pasteHeld;
       if (held != null && held.code == code) _pasteHeld = (code: code, forward: forward);
-      _pasting = false;
-      while (!_pasting && _waiting.isNotEmpty) {
-        final next = _waiting.removeAt(0);
-        if (next['cmd'] == 'key') {
-          _key(next);
-        } else {
-          _write(next);
-        }
+      _release();
+    }
+  }
+
+  /// After the writes of the remote's copies here, this device's clipboard stamp.
+  Future<Object?> _settledStamp() async {
+    await _clipWork;
+    return _stamp();
+  }
+
+  /// After [PasteRead]: what a paste there does, from this device's clipboard (a password's content is not read).
+  Future<PastePlan> _withLocal() async {
+    var concealed = false;
+    SessionCopy? copy;
+    try {
+      concealed = await host.clipboardConcealed();
+      if (!concealed) copy = await host.readClipboard();
+    } catch (_) {}
+    return sync.withLocal(
+      text: copy?.kind == 'text' ? copy!.text : null,
+      other: copy != null && copy.kind != 'text',
+      concealed: concealed,
+    );
+  }
+
+  /// The input that waited for a paste or a right click goes, in order.
+  void _release() {
+    _pasting = false;
+    while (!_pasting && _waiting.isNotEmpty) {
+      final next = _waiting.removeAt(0);
+      send(next);
+    }
+  }
+
+  /// A right press there, to a machine that holds text for its menu's 「粘贴」. Only on the session that carries the
+  /// clipboard: the host holds the text per session, so another screen's right press goes as it is (first version).
+  bool _isMenuPress(Map<String, Object?> args) =>
+      args['cmd'] == 'mouse' &&
+      args['kind'] == 'down' &&
+      args['button'] == 'right' &&
+      !closed &&
+      !disconnected &&
+      clipVia == null &&
+      clipMenu;
+
+  /// SF-261212-06: the right press that opens a menu there. When this device holds the later copy, its text goes first
+  /// for the host to hold: the host writes it only when the next click is on the menu's 「粘贴」. Nothing is said when it
+  /// does not go (a right click is not always a paste), and it does not count as pushed: the next paste key sends again.
+  Future<void> _menuHold(Map<String, Object?> args) async {
+    try {
+      final stamp = await _settledStamp();
+      if (closed || disconnected) return;
+      var plan = sync.plan(stamp);
+      if (plan is PasteRead) {
+        plan = await _withLocal();
+        if (closed || disconnected) return;
       }
+      if (plan is PastePush && !appLocked() && utf8.encode(plan.text).length < clipHoldLimit) {
+        _write({'cmd': 'clip_hold', 'text': plan.text});
+      }
+    } catch (_) {
+      // The right press goes as it is.
+    } finally {
+      _write(args);
+      _release();
     }
   }
 

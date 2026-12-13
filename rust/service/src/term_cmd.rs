@@ -36,6 +36,10 @@ const OFFLINE: &str = "offline";
 const NO_KEY: &str = "no key";
 /// This device has no id yet, so nobody can be said to have done this.
 const NO_ID: &str = "no id yet";
+/// The Host ended a terminal it opened without saying which lessons it used (lesson-used spec §1); nothing was ended.
+pub const NO_USED: &str = "no used";
+/// It named a lesson its lessons file has not; nothing was ended.
+pub const BAD_USED: &str = "bad used";
 
 /// How long serve has for an open, and for a resume: its turn, the window (20 s), the first prompt (20 s), and ending it again.
 const OPEN_WAIT: Duration = Duration::from_secs(90);
@@ -79,6 +83,8 @@ const KNOWN: &[&str] = &[
     OLD_DEVICE,
     OFFLINE,
     NO_KEY,
+    NO_USED,
+    BAD_USED,
 ];
 
 /// One of the commands.
@@ -194,6 +200,7 @@ impl Verb {
 /// is asked of serve. One that serve has already is closed, which keeps it from an open or a send it has not begun, not
 /// from an end; its answer is still waited for, so that the trace has it.
 pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = ()>) -> Value {
+    tokio::pin!(left);
     let to = target(state, &cmd["device"]);
     if let Ok(Some((device, name))) = &to {
         let mut v = far::ask(state, device, cmd, left).await;
@@ -216,14 +223,75 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = 
         }
         Ok((verb, request(verb, args, id.as_deref().unwrap_or_default(), caller.as_ref(), None)?))
     });
+    let lessons = match (&asked, caller.as_ref()) {
+        (Ok((verb, _)), Some(caller)) if verb.word == "end" => lessons_asked(state, caller).await,
+        _ => None,
+    };
     let mut v = match asked {
-        Ok((verb, req)) => crate::term::local_watched(state, &req, Within::Up(verb.wait_for(&req)), left, verb.silent()).await,
+        Ok((verb, req)) => match lessons {
+            Some((dir, entries)) => end_with_lessons(state, verb, &req, &cmd["used"], dir, entries, left).await,
+            None => crate::term::local_watched(state, &req, Within::Up(verb.wait_for(&req)), left, verb.silent()).await,
+        },
         Err(e) => err(e),
     };
     if let (Some(op), Some(id)) = (traced, &id) {
         trace(state, id, op, caller.as_ref(), None, &v);
     }
     v["device"] = json!(id);
+    v
+}
+
+/// The Host's directory and the lessons it must name, when `caller` is this device's Host's terminal and its directory asks
+/// for them (lesson-used spec §1: `rapp-host.json`'s `lessons.ask`, a lessons file with numbered entries). Whether the
+/// terminal to end is the caller's is serve's to say.
+async fn lessons_asked(state: &State, caller: &Caller) -> Option<(std::path::PathBuf, Vec<rapp_patrol::lessons::Entry>)> {
+    let dir = {
+        let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner());
+        let host = host.as_ref().filter(|h| h.term.as_deref() == Some(caller.term.as_str()))?;
+        host.dir.clone()
+    };
+    let d = dir.clone();
+    let entries = tokio::task::spawn_blocking(move || rapp_patrol::lessons::asked(&d)).await.ok()??;
+    Some((dir, entries))
+}
+
+/// An end by the Host of `dir`, which must name which of `entries` it used (lesson-used spec §1, §2): serve says first
+/// whether the terminal is the Host's to end, then `used` is looked at; ended, one line goes to `used.jsonl`. Nothing is
+/// written for an end that was refused or may not have happened. A line that cannot be written leaves the end as it is,
+/// with `used_error`.
+async fn end_with_lessons(
+    state: &Arc<State>,
+    verb: &Verb,
+    req: &Value,
+    used: &Value,
+    dir: std::path::PathBuf,
+    entries: Vec<rapp_patrol::lessons::Entry>,
+    mut left: std::pin::Pin<&mut impl Future<Output = ()>>,
+) -> Value {
+    let mut check = req.clone();
+    check["check"] = json!(true);
+    let checked = crate::term::local_watched(state, &check, Within::Up(verb.wait()), left.as_mut(), code::BUSY).await;
+    if checked["ok"] != true {
+        return checked;
+    }
+    let used: Option<Vec<u32>> = used.as_array().and_then(|a| a.iter().map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok())).collect());
+    let Some(used) = used else {
+        return json!({"ok": false, "error": NO_USED, "term": checked["term"], "lessons": entries});
+    };
+    let unknown = rapp_patrol::lessons::unknown(&used, &entries);
+    if !unknown.is_empty() {
+        return json!({"ok": false, "error": BAD_USED, "term": checked["term"], "unknown": unknown, "lessons": entries});
+    }
+    let mut v = crate::term::local_watched(state, req, Within::Up(verb.wait_for(req)), left, verb.silent()).await;
+    if v["ok"] == true {
+        let term = term_id(&v["term"]).or(term_id(&checked["term"])).unwrap_or_default().to_string();
+        let record = rapp_patrol::lessons::Record::new(&chrono::Local::now(), &term, checked["name"].as_str().unwrap_or_default(), &used, &entries);
+        let wrote = tokio::task::spawn_blocking(move || rapp_patrol::lessons::append(&dir, &record)).await.unwrap_or_else(|e| Err(e.to_string()));
+        if let Err(e) = wrote {
+            state.log.event(Lvl::Warn, "lessons_used_failed", json!({}));
+            v["used_error"] = json!(e);
+        }
+    }
     v
 }
 
@@ -384,6 +452,7 @@ pub(crate) mod tests {
             host: None,
             resident: None,
             prelogin: false,
+            applock: None,
         }
     }
 
@@ -422,6 +491,7 @@ pub(crate) mod tests {
 
     impl Dev {
         /// The same device, its service stopped and started again on the same directory; its serve now answers with `answer`.
+        #[cfg(unix)]
         pub(crate) async fn restart(self, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Dev {
             let Dev { svc, dir, id, .. } = self;
             drop(svc);
@@ -880,4 +950,133 @@ pub(crate) mod tests {
         let r = reply(&mut c).await;
         assert_eq!((r["ok"].clone(), r["text"].as_str().map(str::len)), (json!(true), Some(LEN)));
     }
+
+    // ---- the lessons the Host used (lesson-used spec) ----
+
+    const LESSONS: &str = "# 经验\n## 3 小弟一直在用 Sonnet\n原因\n## 4 测试全过就收了\n";
+
+    /// A device whose Host runs in `ME` with a Host directory of `config` and `lessons`; serve answers a check with
+    /// `checked` and an end with `ended`.
+    async fn host_dev(config: &str, lessons: &str, checked: Value, ended: Value) -> (Dev, tempfile::TempDir) {
+        let host = tempfile::tempdir().unwrap();
+        std::fs::write(host.path().join("rapp-host.json"), config).unwrap();
+        std::fs::write(host.path().join("LESSONS.md"), lessons).unwrap();
+        let d = dev(move |req| Some(if req["check"] == true { checked.clone() } else { ended.clone() })).await;
+        *d.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.path().into(), name: "host".into(), term: Some(ME.into()) });
+        (d, host)
+    }
+
+    fn checked_ok() -> Value {
+        json!({"ok": true, "term": CHILD, "name": "kid", "checked": true})
+    }
+
+    fn used_lines(host: &tempfile::TempDir) -> Vec<Value> {
+        let text = std::fs::read_to_string(host.path().join(".rapp-host/used.jsonl")).unwrap_or_default();
+        text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    fn end_by(caller: &str, used: Value) -> Value {
+        json!({"cmd": "term_end", "caller": caller, "term": "kid", "used": used})
+    }
+
+    /// What serve was asked, as far as it is told now.
+    async fn all_asked(d: &mut Dev) -> Vec<Value> {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut out = Vec::new();
+        while let Ok(v) = d.asked.try_recv() {
+            out.push(v);
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn the_host_names_its_lessons_or_ends_nothing() {
+        let (mut d, host) = host_dev("{}", LESSONS, checked_ok(), json!({"ok": true, "term": CHILD})).await;
+        let listed = json!([{"n": 3, "title": "小弟一直在用 Sonnet"}, {"n": 4, "title": "测试全过就收了"}]);
+        // Without: only checked.
+        let r = d.ask(end_by(ME, Value::Null)).await;
+        assert_eq!(r, json!({"ok": false, "error": NO_USED, "term": CHILD, "lessons": listed, "device": ID}));
+        let asked = all_asked(&mut d).await;
+        assert_eq!(asked, [json!({"op": "end_own", "here": ID, "caller": {"dev": ID, "term": ME}, "term": "kid", "check": true})]);
+        // One it has not: the same.
+        let r = d.ask(end_by(ME, json!([3, 99]))).await;
+        assert_eq!(r, json!({"ok": false, "error": BAD_USED, "term": CHILD, "unknown": [99], "lessons": listed, "device": ID}));
+        assert_eq!(all_asked(&mut d).await.len(), 1);
+        assert!(used_lines(&host).is_empty());
+        // None, then 3 and 4: ended, a line each.
+        assert_eq!(d.ask(end_by(ME, json!([]))).await, json!({"ok": true, "term": CHILD, "device": ID}));
+        let asked = all_asked(&mut d).await;
+        assert_eq!((asked.len(), asked[1].get("check")), (2, None), "{asked:?}");
+        assert_eq!(d.ask(end_by(ME, json!([3, 4]))).await["ok"], true);
+        let lines = used_lines(&host);
+        assert_eq!(lines.len(), 2);
+        assert_eq!((&lines[0]["lessons"], &lines[0]["titles"], &lines[0]["term"], &lines[0]["name"]), (&json!([]), &json!({}), &json!(CHILD), &json!("kid")));
+        assert_eq!(lines[1]["lessons"], json!([3, 4]));
+        assert_eq!(lines[1]["titles"], json!({"3": "小弟一直在用 Sonnet", "4": "测试全过就收了"}));
+        assert_eq!(lines[1]["day"], json!(chrono::Local::now().format("%Y-%m-%d").to_string()));
+        // The trace has each end, with what came of it.
+        let results: Vec<String> = d.results().into_iter().map(|(_, _, r)| r).collect();
+        assert_eq!(results, [NO_USED, BAD_USED, "ok", "ok"]);
+    }
+
+    #[tokio::test]
+    async fn not_the_hosts_terminal_is_refused_as_before() {
+        let not_own = json!({"error": code::NOT_OWN, "term": CHILD});
+        let (mut d, host) = host_dev("{}", LESSONS, not_own.clone(), json!({"ok": true, "term": CHILD})).await;
+        for used in [Value::Null, json!([3])] {
+            let r = d.ask(end_by(ME, used)).await;
+            assert_eq!(r, json!({"ok": false, "error": code::NOT_OWN, "term": CHILD, "device": ID}));
+        }
+        assert!(all_asked(&mut d).await.iter().all(|a| a["check"] == true));
+        assert!(used_lines(&host).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_end_that_did_not_happen_writes_nothing() {
+        for ended in [json!({"error": code::UNSURE, "term": CHILD}), json!({"error": "a\nb"}), json!({"error": code::BUSY, "term": CHILD})] {
+            let (d, host) = host_dev("{}", LESSONS, checked_ok(), ended.clone()).await;
+            let r = d.ask(end_by(ME, json!([3]))).await;
+            assert_eq!(r["ok"], false, "{ended}");
+            assert!(used_lines(&host).is_empty(), "{ended}");
+        }
+    }
+
+    #[tokio::test]
+    async fn not_asked_ends_as_before_and_writes_nothing() {
+        let ended = json!({"ok": true, "term": CHILD});
+        let template = include_str!("../../../integrations/host/docs/LESSONS.md");
+        // The default template; `ask` false; another terminal than the Host's; no lessons file named.
+        for (config, lessons, caller) in [
+            ("{}", template, ME),
+            (r#"{"lessons": {"ask": false}}"#, LESSONS, ME),
+            ("{}", LESSONS, CHILD),
+            (r#"{"files": {"lessons": null}}"#, LESSONS, ME),
+            ("{nope", LESSONS, ME),
+        ] {
+            for used in [Value::Null, json!([3])] {
+                let (mut d, host) = host_dev(config, lessons, checked_ok(), ended.clone()).await;
+                assert_eq!(d.ask(end_by(caller, used.clone())).await, json!({"ok": true, "term": CHILD, "device": ID}), "{config} {caller} {used}");
+                let asked = all_asked(&mut d).await;
+                assert_eq!((asked.len(), asked[0].get("check")), (1, None), "{config} {caller}: {asked:?}");
+                assert!(used_lines(&host).is_empty(), "{config} {caller} {used}");
+            }
+        }
+        // No Host at all.
+        let (mut d, host) = host_dev("{}", LESSONS, checked_ok(), ended.clone()).await;
+        *d.svc.state.host_now.lock().unwrap() = None;
+        assert_eq!(d.ask(end_by(ME, Value::Null)).await["ok"], true);
+        assert_eq!(all_asked(&mut d).await.len(), 1);
+        assert!(used_lines(&host).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_line_that_cannot_be_written_leaves_the_end() {
+        let (d, host) = host_dev("{}", LESSONS, checked_ok(), json!({"ok": true, "term": CHILD})).await;
+        // `.rapp-host` is a file.
+        std::fs::write(host.path().join(".rapp-host"), "x").unwrap();
+        let r = d.ask(end_by(ME, json!([3]))).await;
+        assert_eq!(r["ok"], true);
+        assert!(r["used_error"].as_str().is_some_and(|e| !e.is_empty()), "{r}");
+    }
+
 }

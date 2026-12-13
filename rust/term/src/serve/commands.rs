@@ -804,8 +804,9 @@ impl Worker {
         }
     }
 
-    /// End the terminal `term` for the one who opened it.
-    pub(super) async fn end_own(&self, who: Option<Asker<'_>>, term: &str) -> Value {
+    /// End the terminal `term` for the one who opened it. `check`: only whether it would be ended, with the terminal's name
+    /// (lesson-used spec §1); nothing is done.
+    pub(super) async fn end_own(&self, who: Option<Asker<'_>>, term: &str, check: bool) -> Value {
         let st = match self.resolve(term).await {
             Ok(st) => st,
             Err(e) => return e,
@@ -816,6 +817,9 @@ impl Worker {
         };
         if st.key.is_none() {
             return refused(code::OLD_WINDOW, &st);
+        }
+        if check {
+            return json!({ "ok": true, "term": pty_id(&st), "name": st.name, "checked": true });
         }
         match self.end_run(&st, Some(&who)).await.map_err(sent_code) {
             Ok(()) => {

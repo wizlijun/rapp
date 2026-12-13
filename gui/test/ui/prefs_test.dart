@@ -70,6 +70,20 @@ void main() {
       contains('"start_fullscreen"'),
     );
   });
+  // SF-261213-10: a prefs file from before Paper with "westworld" (Ink) is the same theme, now called Carbon.
+  test('a saved westworld (Ink) is Carbon', () {
+    File('${tmp.path}/gui.json').writeAsStringSync('{"theme":"westworld"}');
+    final p = UiPrefs.load(tmp.path);
+    expect(p.theme, RappTheme.westworld);
+    expect(themeLabel(p.theme), 'Carbon');
+  });
+  test('Paper is saved as paper and read back after a restart', () {
+    UiPrefs(theme: RappTheme.paper).save(tmp.path);
+    expect(jsonDecode(File('${tmp.path}/gui.json').readAsStringSync())['theme'], 'paper');
+    final p = UiPrefs.load(tmp.path);
+    expect(p.theme, RappTheme.paper);
+    expect(themeLabel(p.theme), 'Paper');
+  });
   test('rime fields: on and bundled when missing or bad, an explicit off stays off', () {
     final d = UiPrefs();
     expect([d.rimeEnabled, d.rimeDictionary], [true, 'bundled']);

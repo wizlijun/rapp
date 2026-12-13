@@ -6,14 +6,14 @@ import android.os.Bundle
 import android.view.View
 import com.rapphub.rapp_rime.PreImeFrame
 import com.rapphub.rapp_rime.RappRimePlugin
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 
 /**
  * Shows the process's one engine ([RappApplication]); destroying this Activity leaves the engine, its
  * isolate and the hub running, and the next Activity attaches to them. The `rapp/android` channel is
  * [AndroidHost]'s, which this Activity only lends its window to.
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val host get() = (application as RappApplication).host
     private val speech get() = (application as RappApplication).speech
 

@@ -7,12 +7,14 @@ import '../embed/composer_plus.dart' show attachKindWord, attachTooOld;
 import '../term/attach_source.dart';
 import '../ui/tokens.dart';
 import 'widgets.dart';
+import '../ui/popup_motion.dart';
 
 /// Which of [kinds] to take attachments from; null when it was closed without a choice. [tooOld]: the device takes none, so
 /// the rows are greyed and say so.
 Future<AttachKind?> showAttachSheet(BuildContext context, {required List<AttachKind> kinds, bool tooOld = false}) {
   return showModalBottomSheet<AttachKind>(
     context: context,
+    sheetAnimationStyle: popupMotion(context),
     backgroundColor: RappTokens.of(context).float.first,
     elevation: 0,
     builder: (sheet) {
@@ -42,7 +44,7 @@ Future<AttachKind?> showAttachSheet(BuildContext context, {required List<AttachK
       return SafeArea(
         child: DecoratedBox(
           decoration: t.floatBox().copyWith(
-              border: Border(top: BorderSide(color: t.line)), borderRadius: BorderRadius.zero),
+              border: Border(top: t.side(t.line)), borderRadius: BorderRadius.zero),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,

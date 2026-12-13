@@ -258,7 +258,8 @@ class MenuCornerButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final radius = BorderRadius.circular(t.r);
-    final color = remote ? t.accent : t.text;
+    // Paper: open is a solid black block with a white icon.
+    final color = t.eink && open ? t.pickInk : (remote ? t.accent : t.text);
     return Semantics(
       button: true,
       selected: open,
@@ -277,8 +278,10 @@ class MenuCornerButton extends StatelessWidget {
               width: 48,
               constraints: const BoxConstraints(minHeight: 48),
               decoration: open
-                  ? t.raiseBox(border: t.text)
-                  : BoxDecoration(borderRadius: radius, border: Border.all(color: Colors.transparent)),
+                  ? (t.eink
+                      ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.pickFill))
+                      : t.raiseBox(border: t.select))
+                  : BoxDecoration(borderRadius: radius, border: t.frame(Colors.transparent)),
               child: Center(
                 heightFactor: 1, // as tall as the row (48 at least), never the whole parent
                 child: Icon(remote ? Icons.menu : Icons.more_horiz, size: 20, color: color),

@@ -12,6 +12,7 @@ import 'browser.dart';
 import 'share_link.dart' show boxOf, shareMenu;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, askForOriginal;
+import '../ui/alert_marks.dart';
 
 class VideoPreviewPage extends StatefulWidget {
   const VideoPreviewPage(this.file, {super.key, this.play});
@@ -150,7 +151,7 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
                 _top('done', '完成', () => closeBrowser(context), style),
               ]),
             ),
-            Divider(height: 1, color: t.line),
+            Divider(height: t.stroke, color: t.line),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
@@ -158,7 +159,7 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
                   minHeight: phoneTap,
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(_label(_preview), style: style),
-                    if (stale != null) ...[gap, Text(stale, style: style?.copyWith(color: t.warn))],
+                    if (stale != null) ...[gap, alertText(context, stale, style: style)],
                     if (_waiting)
                       ValueListenableBuilder(
                         valueListenable: _preview.original.note,

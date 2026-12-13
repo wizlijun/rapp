@@ -5,6 +5,7 @@ import 'package:rapp/android_channel.dart';
 import 'package:rapp/android_update.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/pages/android_update_section.dart';
+import 'package:rapp/pages/app_lock_section.dart';
 import 'package:rapp/pages/ios_local_section.dart';
 import 'package:rapp/pages/state_section.dart';
 import 'package:rapp/state/state_sync.dart';
@@ -42,6 +43,7 @@ import 'package:rapp/ui/top_bar.dart';
 
 import 'package:rapp/ui/unlock.dart';
 import 'package:rapp/ui/workspace_store.dart';
+import '../app_lock/lock_rig.dart';
 import '../fakes.dart';
 import 'desktop_test.dart' show DesktopEnv;
 import 'helpers.dart';
@@ -374,6 +376,30 @@ void main() {
       await settle(tester);
       expect(find.byType(RimeSettingsSection), findsNothing);
       expect(tester.widget<SidePanel>(find.byType(SidePanel)).settings, isNull);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('全局设置 on the Pad has 应用锁 when the app has a lock', (tester) async {
+      hasKey = true;
+      final rig = LockRig();
+      final lock = rig.lock(touch: true);
+      await lock.refresh();
+      tester.view.physicalSize = const Size(1194, 834);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      s.togglePanel(PanelTab.devices);
+      await tester.pumpWidget(wrap(
+        AppLockScope(
+          lock: lock,
+          wipe: () async {},
+          child: MainWindow(state: s, monitor: null, control: null, fullscreen: fs),
+        ),
+        disableAnimations: true,
+      ));
+      await settle(tester);
+      expect(tester.widget<SidePanel>(find.byType(SidePanel)).settings, isA<AppLockSection>());
+      expect(find.text('应用锁'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpWidget(const SizedBox());
     });

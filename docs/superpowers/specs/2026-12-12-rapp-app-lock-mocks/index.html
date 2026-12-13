@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>rApp 应用锁 三套方案</title>
+<style>
+body{margin:0;padding:32px;background:#111;color:#eee;font:15px/1.6 -apple-system,'PingFang SC',sans-serif}
+h1{font-size:22px;margin:0 0 6px}h2{font-size:18px;margin:36px 0 2px}p{margin:0 0 12px;color:#aaa}a{color:#8fd}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}figure{margin:0}img{display:block;width:100%;border:1px solid #333}
+figcaption{color:#aaa;margin-top:4px}.phone img{width:auto;max-height:520px}
+</style></head><body>
+<h1>rApp 应用锁（照 Omarchy 的锁屏：一个框，别的几乎没有）</h1>
+<p>点图进可点的原型。密码 123456。用电脑键盘敲数字，屏上键盘会让开；点一下框，它再出来。连错 5 次要等 30 秒。</p>
+<section><h2>A 原味</h2><p>最像 Omarchy。键盘从底部中间升起，框往上让。解锁时框收成一条线。</p><div class="row"><figure class=""><a href="lock.html?v=a&kbd=1"><img src="a-collapsed.png" alt="只有框"></a><figcaption>只有框</figcaption></figure><figure class=""><a href="lock.html?v=a"><img src="a-input.png" alt="输到第 3 位"></a><figcaption>输到第 3 位</figcaption></figure><figure class=""><a href="lock.html?v=a&state=setup"><img src="a-setup.png" alt="第一次设密码"></a><figcaption>第一次设密码</figcaption></figure></div></section>
+<section><h2>B 右手（推荐）</h2><p>框一直在正中。键盘停在右下角，拇指边上。框边有一点流光，解锁时画面从中线拉开。</p><div class="row"><figure class=""><a href="lock.html?v=b&kbd=1"><img src="b-collapsed.png" alt="只有框"></a><figcaption>只有框</figcaption></figure><figure class=""><a href="lock.html?v=b"><img src="b-input.png" alt="输到第 3 位"></a><figcaption>输到第 3 位</figcaption></figure><figure class=""><a href="lock.html?v=b&state=setup"><img src="b-setup.png" alt="第一次设密码"></a><figcaption>第一次设密码</figcaption></figure></div></section>
+<section><h2>C 抽屉</h2><p>顶上有时间和设备名。键盘从框的下沿拉出来。解锁时框一路放大出屏。</p><div class="row"><figure class=""><a href="lock.html?v=c&kbd=1"><img src="c-collapsed.png" alt="只有框"></a><figcaption>只有框</figcaption></figure><figure class=""><a href="lock.html?v=c"><img src="c-input.png" alt="输到第 3 位"></a><figcaption>输到第 3 位</figcaption></figure><figure class=""><a href="lock.html?v=c&state=setup"><img src="c-setup.png" alt="第一次设密码"></a><figcaption>第一次设密码</figcaption></figure></div></section>
+<section><h2>输错和等待</h2><p>三套共用，这里用 B。</p><div class="row"><figure class=""><a href="lock.html?v=b&state=wrong&kbd=1"><img src="wrong.png" alt="输错一次"></a><figcaption>输错一次</figcaption></figure><figure class=""><a href="lock.html?v=b&state=wait"><img src="wait.png" alt="连错多次"></a><figcaption>连错多次</figcaption></figure></div></section>
+<section><h2>B 换皮肤：Hologram</h2><p></p><div class="row"><figure class=""><a href="lock.html?v=b&skin=avatar&kbd=1"><img src="b-hologram-collapsed.png" alt="只有框"></a><figcaption>只有框</figcaption></figure><figure class=""><a href="lock.html?v=b&skin=avatar"><img src="b-hologram-input.png" alt="输到第 3 位"></a><figcaption>输到第 3 位</figcaption></figure></div></section>
+<section><h2>B 手机竖屏</h2><p></p><div class="row"><figure class="phone"><a href="lock.html?v=b&device=phone&kbd=1"><img src="b-phone-collapsed.png" alt="只有框"></a><figcaption>只有框</figcaption></figure><figure class="phone"><a href="lock.html?v=b&device=phone"><img src="b-phone-input.png" alt="输到第 3 位"></a><figcaption>输到第 3 位</figcaption></figure></div></section>
+</body></html>

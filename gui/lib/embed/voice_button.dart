@@ -105,9 +105,6 @@ String? sendVoice({
 }) {
   final t = text.trim();
   if (t.isEmpty) return voiceBlank;
-  // A key with its own destination (a phone card's reply path) takes the words as they are.
-  final own = ownSend ? state.voiceSends[session.sid] : null;
-  if (own != null) return own(t, voice);
   final c = session.composer;
   String keep(String hint) {
     unawaited(c.keep(t, said: true));
@@ -117,6 +114,8 @@ String? sendVoice({
     return hint;
   }
 
+  // The app locked: nothing goes, not even to a key's own destination; the words wait in the draft (voice-keep).
+  if (state.appLocked) return keep(voiceBlocked);
   // The bar is up (inline-ime §4.5): the words go in at its caret, after a composition ends (the editor queues them),
   // and go with the rest on ⏎. Offline too: they wait there.
   if (c.barShown && !state.isDetaching(session.sid)) {
@@ -125,6 +124,10 @@ String? sendVoice({
     if (voice.ai == null && voice.heard != null) c.pendingHeard = session.secureFocus ? null : voice.heard;
     return null;
   }
+  // A key with its own destination (a phone card's reply path) takes the words as they are.
+  final own = ownSend ? state.voiceSends[session.sid] : null;
+  if (own != null) return own(t, voice);
+
   if (state.isDetaching(session.sid)) return keep(voiceBlocked);
   if (state.sendBlocked(session.sid)) {
     c.open = true; // offline: the words wait where they can be seen, and go from there once it is back (voice-keep)
@@ -719,7 +722,7 @@ Widget voiceHint(VoiceHold hold, {double? maxWidth}) => Builder(
       decoration: BoxDecoration(
         // The raise colour on the opaque float surface, as the stage buttons: no picture shows through.
         color: Color.alphaBlend(t.raise.first, t.float.first),
-        border: Border.all(color: t.line),
+        border: t.frame(),
         borderRadius: BorderRadius.circular(t.r),
       ),
       child: Padding(

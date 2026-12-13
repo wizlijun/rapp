@@ -9,6 +9,7 @@ import 'controls.dart';
 import 'inline_edit.dart';
 import 'lamp.dart';
 import 'tokens.dart';
+import 'alert_marks.dart';
 
 /// Asks which devices may use [row]; null means leave it as it is.
 typedef PickAllow = Future<List<String>?> Function(BuildContext context, ShareRow row, List<Device> known);
@@ -239,7 +240,7 @@ class _SharesSectionState extends State<SharesSection> {
           if (_setError != null)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text(_setError!, key: const Key('share-error'), style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              child: alertText(context, _setError!, key: const Key('share-error'), kind: AlertKind.fault),
             ),
         ],
       );

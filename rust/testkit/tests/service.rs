@@ -28,6 +28,8 @@ fn caps(graphical: bool) -> Value {
     // Installed apps: graphical macOS and Windows hosts (Linux requires host permissions `platform: linux` + `applications: true`).
     if graphical && cfg!(any(target_os = "macos", windows)) {
         c["installed"] = json!(true);
+        // The remote menu's "Paste" takes the controller's text: macOS and Windows picture sessions.
+        c["clip_menu"] = json!(true);
     }
     c
 }
@@ -486,6 +488,7 @@ async fn resident_appears_only_with_the_argument() {
         host: None,
         resident: Some(rapp_service::Resident::User),
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap();
@@ -921,6 +924,7 @@ async fn service_with_a_data_dir_writes_its_device_json_and_no_git() {
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap();

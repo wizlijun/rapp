@@ -1211,3 +1211,125 @@ async fn restart_opens_a_new_conversation_when_the_old_one_is_gone() {
     let after = |s: &str| s.strip_prefix(DEFAULT).map(str::trim_start).unwrap_or(s).to_string();
     assert!(after(&args[1]).starts_with("--resume ") && after(&args[2]).starts_with("--session-id ") && args[2] != args[0], "{args:?}");
 }
+
+// ---- notemd share always asked (notemd-share spec §3) ----
+
+/// The rules that ask before every `notemd share` (`rapp_patrol::install::ASK_SHARE`).
+const ASK_SHARE: [&str; 2] = ["Bash(notemd share *)", "Bash(notemd * share *)"];
+
+/// A Claude Code Host's settings with `ask` as given; osascript is denied already, so nothing else is written.
+fn share_settings(root: &Path, ask: &[&str]) {
+    let f = root.join("agent").join(ID).join(".claude/settings.json");
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    let v = json!({"model": "x", "permissions": {"allow": ["Bash(notemd share *)"], "ask": ask, "deny": ["Bash(osascript *)"]}});
+    std::fs::write(f, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+}
+
+fn share_file(a: &Rig) -> String {
+    std::fs::read_to_string(a.root.join("agent").join(ID).join(".claude/settings.json")).unwrap()
+}
+
+fn share_ask(a: &Rig) -> Value {
+    serde_json::from_str::<Value>(&share_file(a)).unwrap()["permissions"]["ask"].clone()
+}
+
+async fn share_notices(port: u16) -> Vec<Value> {
+    emits(port).await.into_iter().filter(|e| e["key"] == "host-share-ask").collect()
+}
+
+/// Waits for a `host-share-ask` notice that `f` takes to reach the center service; failing, says what the service
+/// logged of putting the rules back (whether it had a center service to tell).
+async fn until_share_notice(a: &Rig, port: u16, f: impl Fn(&Value) -> bool) {
+    let end = Instant::now() + LONG;
+    loop {
+        if share_notices(port).await.iter().any(&f) {
+            return;
+        }
+        if Instant::now() >= end {
+            let log = std::fs::read_to_string(a.home().join("logs/service.log")).unwrap_or_default();
+            let ours: Vec<&str> = log.lines().filter(|l| l.contains("host_share_ask")).collect();
+            panic!("no notice at the center service; the service logged {ours:?}; {}", a.item().await);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// A Claude Code Host, checks on, its center service on `port`; `patrol`: its rounds every 2 of its minutes.
+async fn share_rig(port: u16, ask: &'static [&'static str], patrol: bool) -> Rig {
+    let opts = HostOpts { checks: true, ..host_opts() };
+    Rig::start(opts, move |root| {
+        let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
+        std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
+        claude(root);
+        share_settings(root, ask);
+        if patrol {
+            std::fs::write(root.join("agent").join(ID).join("rapp-host.json"), r#"{"every_minutes": 2}"#).unwrap();
+        }
+        saved(root, json!({"start": [root.join("claude")], "patrol": patrol}));
+    })
+    .await
+}
+
+/// One of the rules taken out: put back when the component starts and when the Host is started again (重新上岗); one
+/// notice each time; the Host is woken by none of it.
+#[tokio::test]
+async fn a_share_rule_taken_out_is_put_back_when_the_host_starts() {
+    let port = free_port();
+    let a = share_rig(port, &ASK_SHARE[1..], false).await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    assert_eq!(share_ask(&a), json!([ASK_SHARE[1], ASK_SHARE[0]]));
+    until_share_notice(&a, port, |_| true).await;
+    let told = share_notices(port).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!((&told[0]["level"], told[0]["text"].as_str().is_some_and(|t| t.contains(ASK_SHARE[0]) && !t.contains(ASK_SHARE[1]))), (&json!("info"), true), "{told:?}");
+    // Taken out again, and the Host started again.
+    share_settings(&a.root, &ASK_SHARE[..1]);
+    let r = a.ipc(json!({"cmd": "host_act", "act": "restart"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("started again", |a| a.lines("starts").len() == 2).await;
+    assert_eq!(share_ask(&a), json!(ASK_SHARE));
+    until_share_notice(&a, port, |e| e["text"].as_str().is_some_and(|t| t.contains(ASK_SHARE[1]))).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(share_notices(port).await.len(), 2, "one each time");
+    assert!(a.lines("got").is_empty(), "nobody woken: {:?}", a.lines("got"));
+    let service_log = std::fs::read_to_string(a.home().join("logs/service.log")).unwrap();
+    assert_eq!(service_log.lines().filter(|l| l.contains("\"host_share_ask\"")).count(), 2, "a line each time");
+}
+
+/// One taken out while the Host runs: the next round puts it back, says so once, and wakes nobody.
+#[tokio::test]
+async fn a_share_rule_taken_out_is_put_back_by_the_next_round() {
+    let port = free_port();
+    let a = share_rig(port, &ASK_SHARE, true).await;
+    let dir = a.root.join("agent").join(ID);
+    a.until("the first round", |_| dir.join(".rapp-host/env.json").is_file()).await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(share_notices(port).await.is_empty(), "nothing was missing");
+    share_settings(&a.root, &ASK_SHARE[1..]);
+    until_share_notice(&a, port, |_| true).await;
+    assert_eq!(share_ask(&a), json!([ASK_SHARE[1], ASK_SHARE[0]]));
+    // Rounds go on: once told, nothing more; and nobody is woken for it.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(share_notices(port).await.len(), 1);
+    assert!(a.lines("got").is_empty(), "nobody woken: {:?}", a.lines("got"));
+    let wakes = std::fs::read_to_string(dir.join(".rapp-host/wake.json")).unwrap_or_default();
+    assert!(!wakes.contains("settings.json"), "{wakes}");
+}
+
+/// Nothing taken out: the file is not written, nothing is said, at the start and at 重新上岗.
+#[tokio::test]
+async fn nothing_taken_out_writes_and_says_nothing() {
+    let port = free_port();
+    let a = share_rig(port, &ASK_SHARE, false).await;
+    let before = std::fs::read(a.root.join("agent").join(ID).join(".claude/settings.json")).unwrap();
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    let r = a.ipc(json!({"cmd": "host_act", "act": "restart"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("started again", |a| a.lines("starts").len() == 2).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(std::fs::read(a.root.join("agent").join(ID).join(".claude/settings.json")).unwrap(), before, "not written");
+    assert!(share_notices(port).await.is_empty());
+    let service_log = std::fs::read_to_string(a.home().join("logs/service.log")).unwrap();
+    assert!(!service_log.contains("host_share_ask"), "nothing logged");
+}

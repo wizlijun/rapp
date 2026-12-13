@@ -10,6 +10,7 @@ import 'ai_usage_source.dart';
 import 'controls.dart';
 import 'tab_chip.dart';
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// The colour of a quota level, the same as the 余力 row's: 正常 secondary, 注意 orange, 危险 red.
 Color aiColour(RappTokens t, AiLevel l) => switch (l) {
@@ -44,6 +45,7 @@ Future<void> showAiUsageDetail(BuildContext context, AiUsageSource source,
   }
   return showDialog<void>(
     context: context,
+    animationStyle: popupMotion(context),
     builder: (ctx) {
       final t = RappTokens.of(ctx);
       final size = MediaQuery.sizeOf(ctx);
@@ -216,9 +218,20 @@ class AiBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lit = (used / 10).round().clamp(0, 10);
+    // Paper: the line colour is black, as dark as a lit segment, so an unlit segment is only a 2-high foot.
+    final paper = Theme.of(context).extension<RappTokens>()?.eink ?? false;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       for (var i = 0; i < 10; i++)
-        Container(width: 5, height: 10, margin: EdgeInsets.only(right: i == 9 ? 0 : 1), color: i < lit ? on : off),
+        if (paper && i >= lit)
+          Container(
+            width: 5,
+            height: 10,
+            margin: EdgeInsets.only(right: i == 9 ? 0 : 1),
+            alignment: Alignment.bottomCenter,
+            child: Container(height: 2, color: off),
+          )
+        else
+          Container(width: 5, height: 10, margin: EdgeInsets.only(right: i == 9 ? 0 : 1), color: i < lit ? on : off),
     ]);
   }
 }
@@ -580,7 +593,7 @@ class _AiTasksTabState extends State<AiTasksTab> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('${when(task.start)} 开始 · ${when(task.last)} 最后活动', style: muted),
         const SizedBox(height: 4),
-        SizedBox(height: 8, child: CustomPaint(painter: AiSegmentsPainter(task, t.accent, t.line))),
+        SizedBox(height: 8, child: CustomPaint(painter: AiSegmentsPainter(task, t.accent, t.line, thin: t.eink))),
         const SizedBox(height: 4),
         if (task.tokens.isEmpty)
           Text('token 读不到，只统计工时', style: muted)
@@ -603,16 +616,22 @@ class _AiTasksTabState extends State<AiTasksTab> {
   }
 }
 
-/// A task's work segments as a time bar from its start to its last activity.
+/// A task's work segments as a time bar from its start to its last activity. [thin] (Paper): the bar under them is a
+/// 2-high line, not a solid black band.
 class AiSegmentsPainter extends CustomPainter {
-  AiSegmentsPainter(this.task, this.on, this.off);
+  AiSegmentsPainter(this.task, this.on, this.off, {this.thin = false});
   final AiTask task;
   final Color on, off;
+  final bool thin;
 
   @override
   void paint(Canvas canvas, Size size) {
     final r = Radius.circular(size.height / 2);
-    canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, r), Paint()..color = off);
+    if (thin) {
+      canvas.drawRect(Rect.fromLTWH(0, size.height / 2 - 1, size.width, 2), Paint()..color = off);
+    } else {
+      canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, r), Paint()..color = off);
+    }
     final span = math.max(1, task.last - task.start);
     final p = Paint()..color = on;
     for (final (s, e) in task.segments) {
@@ -623,7 +642,7 @@ class AiSegmentsPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(AiSegmentsPainter old) => old.task != task || old.on != on || old.off != off;
+  bool shouldRepaint(AiSegmentsPainter old) => old.task != task || old.on != on || old.off != off || old.thin != thin;
 }
 
 enum AiMetric { cost, tokens, work }
@@ -805,7 +824,8 @@ class _AiDailyTabState extends State<AiDailyTab> {
             child: CustomPaint(
               size: Size(c.maxWidth, 96),
               painter: AiBarsPainter(values,
-                  on: t.accent, picked: picked == null ? null : days.indexOf(picked), base: t.line, pickedColour: t.text),
+                  on: t.accent, picked: picked == null ? null : days.indexOf(picked), base: t.line, pickedColour: t.text,
+                  baseWidth: t.eink ? t.stroke : 0),
             ),
           );
         }),
@@ -856,17 +876,23 @@ class _AiDailyTabState extends State<AiDailyTab> {
 
 /// One bar per day, the tallest the full height; a day with nothing has none. [picked] is drawn in [pickedColour].
 class AiBarsPainter extends CustomPainter {
-  AiBarsPainter(this.values, {required this.on, required this.base, this.picked, required this.pickedColour});
+  AiBarsPainter(this.values, {required this.on, required this.base, this.picked, required this.pickedColour, this.baseWidth = 0});
   final List<double> values;
   final Color on, base, pickedColour;
   final int? picked;
+
+  /// The base line's width: 0 is a hairline; Paper gives 2.
+  final double baseWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (values.isEmpty) return;
     final top = values.reduce(math.max);
     final w = size.width / values.length;
-    canvas.drawLine(Offset(0, size.height - .5), Offset(size.width, size.height - .5), Paint()..color = base);
+    final y = size.height - math.max(.5, baseWidth / 2);
+    canvas.drawLine(Offset(0, y), Offset(size.width, y), Paint()
+      ..color = base
+      ..strokeWidth = baseWidth);
     if (top <= 0) return;
     for (final (i, v) in values.indexed) {
       if (v <= 0) continue;
@@ -881,7 +907,7 @@ class AiBarsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(AiBarsPainter old) =>
-      old.picked != picked || old.on != on || old.values.length != values.length || !_same(old.values, values);
+      old.picked != picked || old.on != on || old.baseWidth != baseWidth || old.values.length != values.length || !_same(old.values, values);
 
   static bool _same(List<double> a, List<double> b) {
     for (var i = 0; i < a.length; i++) {

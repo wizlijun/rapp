@@ -14,6 +14,7 @@ import 'share_link.dart' show shareMenu;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys;
 import 'web_page.dart';
+import '../ui/alert_marks.dart';
 
 /// Makes a copy page's platform view with its creation [params] (`id`, `path`). Tests put their own in.
 @visibleForTesting
@@ -112,7 +113,7 @@ class _CopyPageState extends State<CopyPage> {
               if (stale != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: Text(stale, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.warn)),
+                  child: alertText(context, stale, style: Theme.of(context).textTheme.bodyMedium),
                 ),
               Expanded(child: copyView(_params)),
             ]),

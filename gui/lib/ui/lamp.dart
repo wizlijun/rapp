@@ -59,12 +59,14 @@ LampSpec lampSpec(Lamp l) {
 Color _lampColor(Lamp l, RappTokens t) => switch (l) {
   Lamp.active || Lamp.connecting => t.on,
   Lamp.idle || Lamp.offline => t.muted,
-  Lamp.disconnected || Lamp.waiting => t.accent,
+  Lamp.disconnected || Lamp.waiting => t.attention,
   Lamp.notOpened => t.line,
 };
 
 /// Row background for a lamp state (design language section 2).
-Decoration? rowBackdrop(Lamp l, RappTokens t) => switch (l) {
+/// Paper has none: its tint paints nothing and a dot pattern over a whole row is noise on e-ink; the border
+/// ([rowBorder]) and the lamp's shape say it.
+Decoration? rowBackdrop(Lamp l, RappTokens t) => t.eink ? null : switch (l) {
   Lamp.disconnected => _PatternDecoration(t.tint, stripes: true),
   Lamp.waiting => BoxDecoration(color: t.tint),
   Lamp.offline => _PatternDecoration(t.line, stripes: false),
@@ -72,8 +74,8 @@ Decoration? rowBackdrop(Lamp l, RappTokens t) => switch (l) {
 };
 
 Color rowBorder(Lamp l, RappTokens t, {bool selected = false}) {
-  if (l == Lamp.disconnected || l == Lamp.waiting) return t.accent;
-  return selected ? t.text : t.line;
+  if (l == Lamp.disconnected || l == Lamp.waiting) return t.attention;
+  return selected ? t.select : t.line;
 }
 
 class _PatternDecoration extends Decoration {
@@ -195,7 +197,8 @@ class _LampPainter extends CustomPainter {
     final stroke = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2 * k;
+      // Paper: never under 2 (an e-ink screen loses thinner lines).
+      ..strokeWidth = tokens.eink ? math.max(2.0, 2 * k) : 2 * k;
     switch (spec.shape) {
       case LampShape.disc:
         if (spec.glow) {
@@ -226,7 +229,7 @@ class _LampPainter extends CustomPainter {
             }
           case LampStroke.dotted:
             stroke.strokeCap = StrokeCap.round;
-            stroke.strokeWidth = 1.6 * k;
+            stroke.strokeWidth = tokens.eink ? math.max(2.0, 1.6 * k) : 1.6 * k;
             const n = 10;
             for (var i = 0; i < n; i++) {
               canvas.drawArc(rect, i * 2 * math.pi / n, .01, false, stroke);

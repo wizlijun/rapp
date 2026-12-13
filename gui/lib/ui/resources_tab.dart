@@ -60,7 +60,7 @@ class ResourcesTab extends StatelessWidget {
                 ],
               ),
             ),
-            Divider(height: 1, color: RappTokens.of(context).line),
+            Divider(height: RappTokens.of(context).stroke, color: RappTokens.of(context).line),
             Expanded(
               child: _Half(
                 title: '文件',
@@ -84,9 +84,9 @@ class ResourcesTab extends StatelessWidget {
                 ],
               ),
             ),
-            Divider(height: 1, color: RappTokens.of(context).line),
+            Divider(height: RappTokens.of(context).stroke, color: RappTokens.of(context).line),
             Expanded(child: FromList(state: state)),
-            Divider(height: 1, color: RappTokens.of(context).line),
+            Divider(height: RappTokens.of(context).stroke, color: RappTokens.of(context).line),
             Expanded(
               child: _Half(
                 title: '输入历史',
@@ -174,19 +174,19 @@ class KindTag extends StatelessWidget {
     final radius = BorderRadius.circular(t.r);
     final Widget tag = switch (kind) {
       ClipKind.text => DecoratedBox(
-          decoration: BoxDecoration(border: Border.all(color: line), borderRadius: radius),
+          decoration: BoxDecoration(border: t.frame(line), borderRadius: radius),
           child: Padding(padding: pad, child: label),
         ),
       ClipKind.image || ClipKind.data => CustomPaint(
-          painter: DashedOutline(line, t.r),
+          painter: DashedOutline(line, t.r, width: t.stroke),
           child: Padding(padding: pad, child: label),
         ),
       ClipKind.files || ClipKind.unsupported => DecoratedBox(
-          decoration: BoxDecoration(border: Border.all(color: line), borderRadius: radius),
+          decoration: BoxDecoration(border: t.frame(line), borderRadius: radius),
           child: Padding(
             padding: const EdgeInsets.all(2),
             child: DecoratedBox(
-              decoration: BoxDecoration(border: Border.all(color: line), borderRadius: radius),
+              decoration: BoxDecoration(border: t.frame(line), borderRadius: radius),
               child: Padding(padding: pad, child: label),
             ),
           ),
@@ -209,7 +209,7 @@ class _Card extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(border: Border.all(color: t.line), borderRadius: BorderRadius.circular(t.r)),
+      decoration: BoxDecoration(border: t.frame(t.line), borderRadius: BorderRadius.circular(t.r)),
       child: child,
     );
   }
@@ -290,7 +290,14 @@ class _RunningRow extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          LinearProgressIndicator(value: frac, color: t.on, backgroundColor: t.line, minHeight: 4),
+          // Paper: green on a black track would not read on e-ink; the bar is framed on the white paper instead.
+          if (t.eink)
+            DecoratedBox(
+              decoration: BoxDecoration(border: t.frame(t.text)),
+              child: LinearProgressIndicator(value: frac, color: t.ok, backgroundColor: t.bg, minHeight: 6),
+            )
+          else
+            LinearProgressIndicator(value: frac, color: t.on, backgroundColor: t.line, minHeight: 4),
           const SizedBox(height: 4),
           Row(
             children: [

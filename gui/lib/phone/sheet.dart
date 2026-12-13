@@ -6,10 +6,12 @@ import 'package:flutter/material.dart';
 import '../ui/tokens.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
+import '../ui/popup_motion.dart';
 
 Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
   return showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: popupMotion(context),
     // A phone on its side has no room for the rows in the part of the height a sheet gets otherwise.
     isScrollControlled: true,
     backgroundColor: RappTokens.of(context).float.first,
@@ -52,7 +54,7 @@ Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
       return SafeArea(
         child: DecoratedBox(
           decoration: t.floatBox().copyWith(
-              border: Border(top: BorderSide(color: t.line)), borderRadius: BorderRadius.zero),
+              border: Border(top: t.side(t.line)), borderRadius: BorderRadius.zero),
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

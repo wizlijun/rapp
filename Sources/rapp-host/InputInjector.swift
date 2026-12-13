@@ -234,6 +234,12 @@ final class InputInjector {
         postHere(event)
     }
 
+    /// Where a mouse message for `window` at (x, y) lands, in global points: the same point `handle` posts at.
+    /// nil when the window is not in the table (then the press is dropped).
+    func globalPoint(window: UInt32, x: Float, y: Float, table: [WindowInfo]) -> CGPoint? {
+        table.first(where: { $0.id == window }).map { globalPoint($0, x, y) }
+    }
+
     /// Display origin + window top-left + (x, y), kept on the display (spec §3.4).
     private func globalPoint(_ window: WindowInfo, _ x: Float, _ y: Float) -> CGPoint {
         let px = display.minX + CGFloat(window.rect.x) + CGFloat(x)

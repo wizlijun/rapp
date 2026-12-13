@@ -643,6 +643,22 @@ final class AppRequestTests: XCTestCase {
         XCTAssertEqual(r3.fields["check"] as? String, "rejected", r3.line)
     }
 
+    func testKeysLostToAMenuAre13AndSayTheBoxIsAsBefore() {
+        let d = FakeDriver(.anti, title: antiTitle, turns: history)
+        d.menu = .takesKeys
+        let h = FakeAppHost()
+        h.add("antigravity-app", version: "2.40.0", d)
+        let r = handle(AppRequest(verb: "send", app: "antigravity-app", text: "Look at /Users/x/rapp/notes.md and #F2845C",
+                                  chat: "rapp-probe"), h)
+        expect(r, exit: 13, error: "step")
+        XCTAssertEqual(r.fields["step"] as? String, "write", r.line)
+        XCTAssertEqual(r.fields["pressed"] as? Bool, false, r.line)
+        XCTAssertEqual(r.fields["check"] as? String, "noEffect", r.line)
+        let detail = r.fields["detail"] as? String ?? ""
+        XCTAssertTrue(detail.contains("补全菜单") && detail.hasSuffix("打进去的字已经清掉，输入框和发之前一样"), detail)
+        XCTAssertEqual(d.input, "")
+    }
+
     func testHumanBusyRepliesSayWhetherOurTextWasLeft() {
         // Someone's draft: nothing of ours is there.
         let r1 = handle(send(), host(claude: claude(input: "half a sen")))

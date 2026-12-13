@@ -124,7 +124,7 @@ class OpenLicensesPage extends StatelessWidget {
               ]),
             ),
           ),
-          Divider(color: t.line, height: 1),
+          Divider(color: t.line, height: t.stroke),
         ],
         InkWell(
           key: const Key('licenses-full'),

@@ -4,7 +4,7 @@
 self=$(readlink -f -- "$0") || exit 1
 bundle=${self%/*}
 case "${1-}" in
-  share|unshare|hosts|connect|pipe|term|app|update|center|state|load|components|tokens|statusline|emit|res|ctx|auth|host|trust|audit|diag|screen|owner|-h|--help|--version)
+  share|unshare|hosts|connect|pipe|term|app|update|center|state|load|components|tokens|statusline|emit|res|ctx|auth|host|trust|audit|lock|wipe|diag|screen|owner|-h|--help|--version)
     exec "$bundle/rapp-cli" "$@"
     ;;
   *)

@@ -12,6 +12,7 @@ import 'back_step.dart';
 import '../android_update.dart';
 import '../pages/access_log_section.dart';
 import '../pages/android_update_section.dart';
+import '../pages/app_lock_section.dart';
 import '../data_relocate.dart';
 import '../embed/rime_glue.dart';
 import '../pages/app_profiles_section.dart';
@@ -356,6 +357,19 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
     ]);
   }
 
+  /// 全局设置 with no service (iOS, Android, a computer without one): 应用锁, Android's own 版本与升级 (spec §13.2), then
+  /// the built-in input method's 词库, 重新部署 and status while its switch is on. None at all leaves no gap under the
+  /// switch.
+  Widget? _padSettings(BuildContext context) {
+    final blocks = [
+      if (AppLockScope.maybeOf(context) != null) const AppLockSection(),
+      if (widget.androidUpdate != null) AndroidUpdateSection(update: widget.androidUpdate!),
+      if (widget.rime != null && state.prefs.rimeEnabled) RimeSettingsSection(glue: widget.rime!),
+    ];
+    if (blocks.length < 2) return blocks.firstOrNull;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: blocks);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -450,7 +464,8 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                 key: const Key('scrim'),
                                 behavior: HitTestBehavior.opaque,
                                 onTap: state.closePanel,
-                                child: ColoredBox(color: t.bg.withValues(alpha: .6)),
+                                // Paper: no dimming layer (nothing see-through); the scrim still takes the tap.
+                                child: ColoredBox(color: t.eink ? Colors.transparent : t.bg.withValues(alpha: .6)),
                               ),
                             ),
                           ),
@@ -463,24 +478,9 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                               state: state,
                               child: SidePanel(
                                 state: state,
-                                // 版本升级 and 数据目录 sit in 全局设置, not on 本机 (no service on iOS: neither; the
-                                // built-in input method's 词库, 重新部署 and status instead, while its switch is on:
-                                // none at all leaves no gap under the switch; Android: its own 版本与升级, spec §13.2,
-                                // then the built-in input method's, as on iOS).
-                                settings: widget.androidUpdate != null
-                                    ? (widget.rime == null || !state.prefs.rimeEnabled
-                                        ? AndroidUpdateSection(update: widget.androidUpdate!)
-                                        : Column(
-                                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                                            children: [
-                                              AndroidUpdateSection(update: widget.androidUpdate!),
-                                              RimeSettingsSection(glue: widget.rime!),
-                                            ],
-                                          ))
-                                    : !caps.hasService || widget.monitor == null
-                                    ? (widget.rime == null || !state.prefs.rimeEnabled
-                                        ? null
-                                        : RimeSettingsSection(glue: widget.rime!))
+                                // 应用锁, 版本升级 and 数据目录 sit in 全局设置, not on 本机 (no service: [_padSettings]).
+                                settings: widget.androidUpdate != null || !caps.hasService || widget.monitor == null
+                                    ? _padSettings(context)
                                     : ListenableBuilder(
                                         listenable: state,
                                         builder: (context, _) => GlobalSections(

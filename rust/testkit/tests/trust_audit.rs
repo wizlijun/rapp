@@ -31,6 +31,7 @@ async fn serve(root: &Path, bins: &Path) -> rapp_service::Service {
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap()

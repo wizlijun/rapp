@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../permissions.dart';
 import '../ui/controls.dart';
+import '../ui/tokens.dart';
 
 class PermissionsPanel extends StatelessWidget {
   const PermissionsPanel({
@@ -33,7 +34,8 @@ class PermissionsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final missing = missingPermissions(permissions);
-    final grey = TextStyle(color: Theme.of(context).hintColor);
+    final t = RappTokens.of(context);
+    final grey = TextStyle(color: t.eink ? t.muted : Theme.of(context).hintColor);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       for (final p in Permission.values) ...[
         Padding(
@@ -48,7 +50,7 @@ class PermissionsPanel extends StatelessWidget {
             const SizedBox(width: 8),
             missing.contains(p)
                 ? RappButton.secondary(label: '打开系统设置', onPressed: () => onOpenSettings(p))
-                : const Icon(Icons.check_circle, color: Colors.green),
+                : Icon(Icons.check_circle, color: t.eink ? t.ok : Colors.green),
           ]),
         ),
         // Both records go at once, so it takes two taps (spec §3.2).

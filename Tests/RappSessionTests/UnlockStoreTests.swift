@@ -21,6 +21,20 @@ final class UnlockStoreTests: XCTestCase {
         XCTAssertNoThrow(try store.forget(device: "A"))
     }
 
+    func testForgetAllTakesEveryOneOfOursEvenOneAtATime() throws {
+        let keychain = FakeUnlockKeychain()
+        let store = UnlockStore(keychain: keychain)
+        try store.save(device: "A", password: "a", auto: true)
+        try store.save(device: "B", password: "b", auto: false)
+        try store.forgetAll()
+        XCTAssertTrue(keychain.items.isEmpty)
+        XCTAssertNil(keychain.lastQuery[kSecAttrAccount as String])
+        XCTAssertEqual(keychain.lastQuery[kSecAttrService as String] as? String, "com.rapp.rapp.system-password")
+        XCTAssertNoThrow(try store.forgetAll())
+        keychain.failure = errSecAuthFailed
+        XCTAssertThrowsError(try store.forgetAll())
+    }
+
     func testInvalidOrFailedWritesAreNotSilentlyAccepted() throws {
         let keychain = FakeUnlockKeychain()
         let store = UnlockStore(keychain: keychain)
@@ -63,9 +77,11 @@ private final class FakeUnlockKeychain: UnlockKeychain {
         items[account] = attributes[kSecValueData as String] as? Data
         return errSecSuccess
     }
+    /// Without an account: one of them per call, like an older macOS keychain.
     func delete(_ query: [String: Any]) -> OSStatus {
         lastQuery = query
         if let failure { return failure }
-        return items.removeValue(forKey: query[kSecAttrAccount as String] as! String) == nil ? errSecItemNotFound : errSecSuccess
+        guard let account = query[kSecAttrAccount as String] as? String ?? items.keys.first else { return errSecItemNotFound }
+        return items.removeValue(forKey: account) == nil ? errSecItemNotFound : errSecSuccess
     }
 }

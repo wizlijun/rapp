@@ -1,4 +1,5 @@
 // rApp GUI entry: the client manager, or the connection manager with `--cm`.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,12 @@ import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'app_lock/app_lock.dart';
+import 'app_lock/system_auth.dart';
+import 'app_lock/away.dart';
+import 'app_lock/idle.dart';
+import 'app_lock/lock_screen.dart';
+import 'app_lock/wipe_flow.dart';
 import 'cm_page.dart';
 import 'embed/dictation.dart';
 import 'embed/desktop_shell.dart';
@@ -21,6 +28,7 @@ import 'hub_client.dart';
 import 'loopback_http.dart';
 import 'platform_caps.dart';
 import 'update.dart';
+import 'pages/app_lock_section.dart';
 import 'pages/local_section.dart';
 import 'data_dir.dart';
 import 'data_relocate.dart';
@@ -56,6 +64,7 @@ import 'ui/controls.dart';
 import 'term/lease.dart' show leaseApiFor;
 import 'view/web_page.dart' show linkLeases, thisDeviceId;
 import 'voice_ime.dart';
+import 'ui/popup_motion.dart';
 
 /// Builds the platform's embedded session port and terminal port for [platformCaps].
 ({SessionPort? port, TermSessionPort? termPort}) buildSessionPorts({
@@ -199,20 +208,45 @@ Future<void> main(List<String> args) async {
       windowFront: WindowFront(),
       log: stderr.writeln);
   mainState = state;
+  // `rapp wipe` runs on after the app quit (清除并退出, a public computer closed): what it could not do is said now.
+  if (takeWipeResult(platformConfigDir(env, os)) case final left?) state.say(lastWipeText(left));
+  // The app lock (app-lock spec): the hub keeps its rules; while it is locked nothing goes to a remote. Without a hub
+  // there is nothing to check a password with, and nothing to reach either.
+  final appLock = hub == null ? null : AppLock(hub, touch: false, auth: defaultSystemAuth());
+  AwayWatch? away;
+  if (appLock != null) {
+    // A public computer keeps no remote passwords: those remembered are forgotten the moment it is one.
+    void gate() {
+      state.setAppLocked(appLock.blocked);
+      unawaited(state.unlockStore.setPublic(appLock.public).catchError((Object e) => stderr.writeln('rapp: 记住的密码: $e')));
+    }
+    appLock.addListener(gate);
+    gate();
+    unawaited(appLock.refresh());
+    away = AwayWatch(appLock)..listen();
+    watchInput(appLock);
+  }
   // A tapped link to another device's own address leases its port through the service, else the hub (localhost-lease spec).
   linkLeases = leaseApiFor(hub: hub, monitor: monitor);
   thisDeviceId = () => state.data.deviceId();
   // Native window visibility: macOS occlusion, Linux mapping/minimization.
   const MethodChannel('rapp/system').setMethodCallHandler((call) async {
     final visible = call.arguments;
-    if (call.method == 'visible' && visible is bool) state.mainVisible = visible;
+    if (call.method == 'visible' && visible is bool) {
+      state.mainVisible = visible;
+      // Minimized or hidden is away (Windows, Linux); the macOS runner says that itself, covered not counting.
+      if (!Platform.isMacOS) away?.set('window', !visible);
+    }
   });
   // rApp opens on the overview (全景): every device and project at a glance. Opening an app leaves it.
   state.overview = true;
   await _showWindow(const Size(1194, 834), 'rApp');
   if (prefs.startFullscreen) await WindowManagerFullscreen().setFullScreen(true);
   await windowManager.setPreventClose(true);
-  final shell = _Shell(hub, port, state);
+  final shell = _Shell(hub, port, state, lock: appLock, cli: findWipeCli(bin, os, self: Platform.resolvedExecutable));
+  // The wipe falls due (a public computer's last wrong password, or its last run ended without the wipe): wipe, once
+  // as it falls due. It may have before this listener was there.
+  if (appLock != null) wipeWhenDue(appLock, shell.wipe);
   windowManager.addListener(shell);
   trayManager.addListener(shell);
   await shell.setupTray();
@@ -252,6 +286,8 @@ Future<void> main(List<String> args) async {
     textSize: textSize,
     navigatorKey: shell.navigatorKey,
     state: state,
+    lock: appLock,
+    wipe: shell.wipe,
     // Off by default; RAPP_PHONE_FORM=1 puts the form switch in MaterialApp.home (R25), under the root Navigator.
     home: phoneFormWanted(env)
         ? phoneFormSwitch(state: state, nav: phoneNav!, data: state.data, pad: (_) => mainWindow)
@@ -268,10 +304,16 @@ Future<void> _showWindow(Size size, String title) => windowManager.waitUntilRead
     );
 
 class _App extends StatelessWidget {
-  const _App({required this.home, required this.textSize, this.navigatorKey, this.state});
+  const _App({required this.home, required this.textSize, this.navigatorKey, this.state, this.lock, this.wipe});
   final Widget home;
   final double textSize;
   final MainState? state;
+
+  /// Over everything, the root Navigator included: its pages and dialogs are behind the lock screen too.
+  final AppLock? lock;
+
+  /// 忘了密码, 清除并退出: wipes this computer and quits.
+  final Future<void> Function()? wipe;
   final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
@@ -295,10 +337,18 @@ class _App extends StatelessWidget {
         theme: themeDataFor(st.prefs.theme, textSize: textSize),
         themeMode: ThemeMode.dark,
         // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.
-        builder: (_, child) => HostProfilesScope(
-          profiles: st.hostProfiles,
-          child: HostSettingsScope(link: MainStateHostLink(st), child: child!),
-        ),
+        builder: (context, child) {
+          final app = HostProfilesScope(
+            profiles: st.hostProfiles,
+            child: HostSettingsScope(link: MainStateHostLink(st), child: child!),
+          );
+          final l = lock;
+          final w = wipe;
+          // Paper: no motion for show, bold words (paperMedia), over the lock screen too.
+          if (l == null || w == null) return paperScope(context, st.prefs.theme, app);
+          return paperScope(context, st.prefs.theme,
+              LockGate(lock: l, onForgot: w, onWipe: w, child: AppLockScope(lock: l, wipe: w, child: app)));
+        },
         home: home,
       ),
     );
@@ -313,12 +363,17 @@ class _QuitOnClose with WindowListener {
 }
 
 /// Close hides the window; the tray menu has 显示 / 退出. On macOS the Dock menu lists the same
-/// sessions and 常用, and ⌘Q / the Dock's 退出 ask first like the tray's 退出.
+/// sessions and 常用, and ⌘Q / the Dock's 退出 ask first like the tray's 退出. On a public computer closing and quitting
+/// wipe ([wipe]).
 class _Shell with WindowListener, TrayListener {
-  _Shell(this.hub, this.port, this.state);
+  _Shell(this.hub, this.port, this.state, {this.lock, this.cli});
   final SessionPort? port;
   final HubClient? hub;
   final MainState state;
+  final AppLock? lock;
+
+  /// The `rapp` command that wipes ([findWipeCli]); null: none found, and nothing can be wiped from here.
+  final String? cli;
   final navigatorKey = GlobalKey<NavigatorState>();
   String? _trayShape;
   String? _dockShape;
@@ -379,43 +434,23 @@ class _Shell with WindowListener, TrayListener {
     }
   }
 
-  /// A tray or Dock item. A session item raises a detached session's own window, or shows the
-  /// main window on it; a 常用 item opens that app (or switches to it). Stale keys do nothing.
-  void _menuClick(String? key) {
-    switch (key) {
-      case 'show':
-        _show();
-        return;
-      case 'quit':
-        _quit();
-        return;
-    }
-    final session = sessionKeyOf(key);
-    if (session != null) {
-      if (!state.entries.any((e) => e.key == session)) return;
-      if (state.raiseIfDetached(session)) return;
-      _show();
-      state.select(session);
-      return;
-    }
-    final fav = favKeyOf(key);
-    if (fav != null) {
-      final f = state.favorites.where((a) => a.key == fav).firstOrNull;
-      if (f == null) return;
-      _show();
-      state.openOrSwitch(f.device, f.bundle, f.name);
-    }
-  }
+  /// A tray or Dock item ([menuClick]).
+  void _menuClick(String? key) => menuClick(state, key, show: _show, quit: _quit);
 
   /// ⌘Q or the Dock's 退出: asks like the tray's 退出, then lets the native side terminate.
   Future<void> _dockQuit() async {
     if (!await _askQuit()) return;
+    if (_public) return _wipeAndQuit();
     await state.flushLayout(); // the native side ends the process: a layout edit of the last second goes first
     await _dock?.confirmQuit();
   }
 
+  bool get _public => lock?.public ?? false;
+
   @override
-  void onWindowClose() {
+  void onWindowClose() => closeWindow(public: _public, hide: _hide, wipe: _wipeAndQuit);
+
+  void _hide() {
     if (caps.desktopChannel != null) {
       DesktopShell.forCaps(caps).hideWindow();
     } else {
@@ -440,7 +475,7 @@ class _Shell with WindowListener, TrayListener {
   int get openWindows => hub?.sessions.length ?? 0;
 
   Future<void> _quit() async {
-    if (await _askQuit()) await _quitNow();
+    if (await _askQuit()) await (_public ? _wipeAndQuit() : _quitNow());
   }
 
   /// The quit confirmation, shown once at a time: false for a request while one is already up.
@@ -457,14 +492,16 @@ class _Shell with WindowListener, TrayListener {
         ok: '升级',
       ));
 
-  /// True straight away when no remote window is open; otherwise asks.
+  /// True straight away when no remote window is open; otherwise asks. Not while locked: the question would sit behind
+  /// the lock screen, where nobody can answer it, and quitting sends nothing anywhere.
   Future<bool> _confirmQuit({required String title, required String body, required String ok}) async {
-    if (openWindows == 0) return true;
+    if (openWindows == 0 || state.appLocked) return true;
     await _show();
     final ctx = navigatorKey.currentContext;
     if (ctx == null || !ctx.mounted) return false;
     final yes = await showDialog<bool>(
       context: ctx,
+      animationStyle: popupMotion(ctx),
       builder: (c) => AlertDialog(
         title: Text(title),
         content: Text(body),
@@ -484,10 +521,47 @@ class _Shell with WindowListener, TrayListener {
     if (_quitting) return;
     _quitting = true;
     await state.flushLayout(); // exit(0) skips dispose: write the layout saves still waiting
+    await _stop();
+    exit(0);
+  }
+
+  Future<void> _stop() async {
     port?.dispose();
     state.termPort?.dispose();
     await hub?.shutdown(); // hub closes its clients on stdin EOF
     await trayManager.destroy();
-    exit(0);
+  }
+
+  /// 忘了密码, 清除并退出, a public computer's last wrong password or a run of it that ended unwiped: forgets the
+  /// remembered passwords, stops the hub and sessions (the layout is not saved: it is about to go), hands over to
+  /// `rapp wipe --yes` and quits. Once at a time. One that cannot start (no command found) leaves the app as it was,
+  /// and the lock screen and 应用锁 say 「没清掉：…」.
+  late final Future<void> Function() wipe = oneWipe(
+    () => startWipe(
+      unlock: state.unlockStore,
+      wipe: handOverWipe(
+        cli: cli,
+        stop: () async {
+          _quitting = true;
+          await _stop();
+        },
+        log: _loud,
+      ),
+      exit: () => exit(0),
+      log: _loud,
+    ),
+    failed: (e) {
+      _loud('没清掉：${wipeWhy(e)}');
+      lock?.wipeFailed(wipeWhy(e));
+    },
+  );
+
+  static void _loud(String s) => stderr.writeln('rapp: !!! $s');
+
+  /// A public computer closed or quit: the wipe, and when that cannot start, the app still goes (said loudly).
+  Future<void> _wipeAndQuit() async {
+    await wipe();
+    _loud('公共电脑没清除就退出了：本机 rApp 数据还在');
+    await _quitNow();
   }
 }

@@ -11,6 +11,8 @@ import 'host_avatar.dart';
 import 'host_settings_page.dart';
 import 'step_slider.dart';
 import 'tokens.dart';
+import 'alert_marks.dart';
+import 'popup_motion.dart';
 
 const onboardDoesText = 'rApp 会：建目录和 8 个说明文件、装 Host 的技能、打开 Host 组件、开出它的终端';
 const noHarnessText = hostNoToolText;
@@ -47,6 +49,7 @@ Future<bool> openHostOnboard(BuildContext context, String deviceId) async {
   if (size.width >= hostWideAt && !phone) {
     ok = await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       barrierDismissible: false,
       builder: (_) => Dialog(
         clipBehavior: Clip.antiAlias,
@@ -260,7 +263,7 @@ class _HostOnboardState extends State<HostOnboard> {
     final content = Column(mainAxisSize: widget.page ? MainAxisSize.max : MainAxisSize.min, children: [
       _head(context),
       Flexible(fit: widget.page ? FlexFit.tight : FlexFit.loose, child: body),
-      Divider(height: 1, color: t.line),
+      Divider(height: t.stroke, color: t.line),
       _foot(context),
     ]);
     return PopScope(
@@ -355,11 +358,11 @@ class _HostOnboardState extends State<HostOnboard> {
       Text('AI 工具', style: base.copyWith(color: t.muted)),
       const SizedBox(height: 8),
       if (_getProblem case final p?)
-        Text(p, style: base.copyWith(color: t.warn))
+        alertText(context, p, style: base)
       else if (_got == null)
         Text('正在读这台设备…', style: base.copyWith(color: t.muted))
       else ...[
-        if (tools.isEmpty) ...[Text(noHarnessText, style: base.copyWith(color: t.warn)), const SizedBox(height: 8)],
+        if (tools.isEmpty) ...[alertText(context, noHarnessText, style: base), const SizedBox(height: 8)],
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final h in tools)
             ChoiceChip(
@@ -377,7 +380,7 @@ class _HostOnboardState extends State<HostOnboard> {
             ),
         ]),
         if (_programProblem case final p?)
-          Padding(padding: const EdgeInsets.only(top: 8), child: Text(p, style: base.copyWith(color: t.warn)))
+          Padding(padding: const EdgeInsets.only(top: 8), child: alertText(context, p, style: base))
         else if (_harness case final h? when hostToolOwn(h, _got))
           Padding(padding: const EdgeInsets.only(top: 8), child: Text(hostAgentsMdText, style: base.copyWith(color: t.muted))),
       ],
@@ -415,7 +418,7 @@ class _HostOnboardState extends State<HostOnboard> {
       ],
       if (_failure case final f?) ...[
         const SizedBox(height: 8),
-        Text(f, style: base.copyWith(color: t.warn)),
+        alertText(context, f, style: base),
       ],
     ];
   }

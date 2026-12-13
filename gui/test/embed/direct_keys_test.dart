@@ -16,6 +16,7 @@ import 'package:rapp/keyboard_attached.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/user_input.dart';
 
 import '../fakes.dart';
 
@@ -140,6 +141,27 @@ void main() {
     await tester.pump();
     expect(keyCodes(), [51]);
     expect(rest(tester), directRest);
+  });
+
+  testWidgets('soft keyboard typing tells the app lock, pinyin still being composed and iOS\'s return too', (tester) async {
+    await tester.pumpWidget(host());
+    var heard = 0;
+    onUserInput = () => heard++;
+    addTearDown(() => onUserInput = null);
+    tester.testTextInput.updateEditingValue(const TextEditingValue(
+        text: '${directSentinel}ni', selection: TextSelection.collapsed(offset: 3), composing: TextRange(start: 1, end: 3)));
+    await tester.pump();
+    expect(port.calls.where((c) => c.$1 == 'key' || c.$1 == 'composer_send'), isEmpty);
+    expect(heard, 1);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      await tester.testTextInput.receiveAction(TextInputAction.newline);
+      await tester.pump();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+    expect(keyCodes(), isEmpty);
+    expect(heard, 2);
   });
 
   testWidgets('android: the newline action is Enter; iOS: the newline edit carries it', (tester) async {

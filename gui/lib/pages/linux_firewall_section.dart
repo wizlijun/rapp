@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../linux_firewall.dart';
 import '../ui/controls.dart';
+import '../ui/popup_motion.dart';
 
 typedef FirewallCheck = Future<FirewallReport> Function({required int port,
   required List<String> localAddresses, bool authorize});
@@ -53,7 +54,7 @@ class _LinuxFirewallSectionState extends State<LinuxFirewallSection> {
 
   Future<void> _showHelp() async {
     final peer = TextEditingController(text: _report?.blockedPeers.firstOrNull ?? '');
-    await showDialog<void>(context: context, builder: (context) => StatefulBuilder(builder: (context, update) {
+    await showDialog<void>(context: context, animationStyle: popupMotion(context), builder: (context) => StatefulBuilder(builder: (context, update) {
       final command = ufwAllowCommand(peer.text, widget.port);
       return AlertDialog(
         title: Text('允许访问 UDP ${widget.port}'),

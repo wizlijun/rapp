@@ -12,7 +12,9 @@ import 'composer_hotkey.dart';
 import 'package:rapp_rime/rapp_rime.dart';
 
 import '../platform_caps.dart';
+import '../ui/tokens.dart';
 import '../ui/controls.dart';
+import '../user_input.dart';
 import 'composer_editor.dart';
 import 'linux_candidates.dart';
 
@@ -219,6 +221,8 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
     if (_undo.isNotEmpty && _controller.text != _undo.last.after) _undo.clear();
     if (_controller.text != _seen) {
       _seen = _controller.text;
+      // Typing on an on-screen keyboard is no key event Flutter sees: the app lock's idle count hears of it here.
+      userInput();
       handlers?.onChanged();
     }
   }
@@ -754,7 +758,7 @@ class _Chip extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 2),
     child: CustomPaint(
-      foregroundPainter: DashedOutline(look.hintColor, 4),
+      foregroundPainter: DashedOutline(look.hintColor, 4, width: Theme.of(context).extension<RappTokens>()?.stroke ?? 1),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 240),
         child: Padding(

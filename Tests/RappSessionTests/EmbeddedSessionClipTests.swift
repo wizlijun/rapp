@@ -51,9 +51,10 @@ final class EmbeddedSessionClipTests: XCTestCase {
         let events: Box<[SessionEvent]>
     }
 
-    /// A session to a machine whose host takes `clipSet` unless `clipSet` is false; `board` shared when given.
-    private func remote(clipSet: Bool = true, keys: ClipKeys = .mac, board shared: NSPasteboard? = nil,
-                        ready: Bool = true) -> Remote {
+    /// A session to a machine whose host takes `clipSet` unless `clipSet` is false, and `clipHold` when `clipMenu`;
+    /// `board` shared when given.
+    private func remote(clipSet: Bool = true, clipMenu: Bool = false, keys: ClipKeys = .mac,
+                        board shared: NSPasteboard? = nil, ready: Bool = true) -> Remote {
         let board = shared ?? NSPasteboard(name: .init("rapp.test.\(UUID().uuidString)"))
         if shared == nil { boards.append(board) }
         let link = SafeLink()
@@ -68,7 +69,7 @@ final class EmbeddedSessionClipTests: XCTestCase {
         s.clipHintFor = 30
         sessions.append(s)
         s.start()
-        s.setClipboard(carrier: nil, keys: keys, clipSet: clipSet)
+        s.setClipboard(carrier: nil, keys: keys, clipSet: clipSet, clipMenu: clipMenu)
         let r = Remote(s: s, q: q, link: link, board: board, pasteboard: pasteboard, events: events)
         if ready { feed(r, .ready(appName: "A", width: 100, height: 100)) }
         return r
@@ -143,6 +144,7 @@ final class EmbeddedSessionClipTests: XCTestCase {
             case let .key(code, _, down): return "key \(code) \(down ? "down" : "up")"
             case let .clipSet(_, .text(t)): return "clipSet \(t)"
             case let .clipSet(_, .item(i)): return "clipSet item \(i)"
+            case let .clipHold(t): return "clipHold \(t)"
             case let .paste(_, .text(t)): return "paste \(t)"
             case let .paste(_, .item(i)): return "paste item \(i)"
             case let .mouse(kind, button, _, _, _, _): return "mouse \(button) \(kind)"
@@ -523,6 +525,93 @@ final class EmbeddedSessionClipTests: XCTestCase {
         XCTAssertEqual(wire(r), ["mouse right down", "mouse right up"])
         XCTAssertEqual(r.board.changeCount, count)
         XCTAssertEqual(r.pasteboard.contentReads, 0)
+    }
+
+    // MARK: The right-click menu's 「粘贴」 (SF-261212-06, contract client tests 5–9)
+
+    private func rightDown(_ r: Remote) {
+        r.s.send(.mouse(kind: .down, button: .right, window: 1, x: 1, y: 1, clickCount: 1))
+    }
+
+    private func rightUp(_ r: Remote) {
+        r.s.send(.mouse(kind: .up, button: .right, window: 1, x: 1, y: 1, clickCount: 1))
+    }
+
+    func test_SF261212_06_5_copiedHereLaterTheTextGoesBeforeTheRightPressInOrder() {
+        let r = remote(clipMenu: true)
+        inUse(r)
+        copyHere(r, "L")
+        let count = r.board.changeCount
+        rightDown(r)
+        key(r, 0, 0, down: true)
+        rightUp(r)
+        key(r, 0, 0, down: false)
+        drain(r)
+        XCTAssertEqual(wire(r), ["clipHold L", "mouse right down", "key 0 down", "mouse right up", "key 0 up"])
+        XCTAssertEqual(r.board.changeCount, count, "this clipboard is not written")
+        XCTAssertEqual(statuses(r), [], "nothing is said")
+    }
+
+    func test_SF261212_06_6_aPasswordCopiedHereIsNotHeld() {
+        let r = remote(clipMenu: true)
+        inUse(r)
+        copyPasswordHere(r, "secret")
+        rightDown(r)
+        rightUp(r)
+        drain(r)
+        XCTAssertEqual(wire(r), ["mouse right down", "mouse right up"])
+        XCTAssertEqual(statuses(r), [], "no notice: a right press is not always a paste")
+    }
+
+    func test_SF261212_06_7_copiedThereLaterIsNotHeld() {
+        let r = remote(clipMenu: true)
+        inUse(r)
+        copyHere(r, "L")
+        feed(r, .clip(id: 1, .text("A", truncated: false)))  // the remote copied after this device
+        rightDown(r)
+        drain(r)
+        XCTAssertEqual(wire(r), ["mouse right down"])
+        XCTAssertEqual(r.pasteboard.contentReads, 0, "the remote's copy is the last one: this clipboard is not read")
+    }
+
+    func test_SF261212_06_8_anOlderHostWithoutClipMenuGetsTheRightPressAlone() {
+        let r = remote(clipMenu: false)
+        inUse(r)
+        copyHere(r, "L")
+        rightDown(r)
+        rightUp(r)
+        drain(r)
+        XCTAssertEqual(wire(r), ["mouse right down", "mouse right up"])
+        XCTAssertEqual(r.pasteboard.contentReads, 0)
+    }
+
+    func test_SF261212_06_9_aHoldIsNotAPushTheNextPasteKeyPushesAgain() {
+        let r = remote(clipMenu: true)
+        inUse(r)
+        copyHere(r, "L")
+        rightDown(r)
+        drain(r)
+        XCTAssertEqual(wire(r), ["clipHold L", "mouse right down"])
+        press(r, 9, cmd)
+        spin(until: { wire(r).last == "clipSet L" }, "clipSet L")
+        answer(r)
+        XCTAssertEqual(wire(r), ["clipHold L", "mouse right down", "clipSet L", "key 9 down", "key 9 up"])
+    }
+
+    func test_SF261212_06_anotherScreenSendsItsRightPressAsItIs() {
+        let main = remote(clipMenu: true)
+        let screen = remote(clipMenu: true, board: main.board)
+        screen.s.setClipboard(carrier: main.s, keys: .mac, clipSet: true, clipMenu: true)
+        drain(screen)
+        inUse(main)
+        copyHere(main, "L")
+        rightDown(screen)
+        rightUp(screen)
+        drain(screen)
+        drain(main)
+        XCTAssertEqual(wire(screen), ["mouse right down", "mouse right up"])
+        XCTAssertEqual(wire(main), [])
+        XCTAssertEqual(screen.pasteboard.contentReads + main.pasteboard.contentReads, 0, "nothing is read")
     }
 
     // MARK: Several screens of one machine
