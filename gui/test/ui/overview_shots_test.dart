@@ -1,7 +1,7 @@
-// SF-261213-05 for the user: the overview at four widths (Duo landscape 951, Duo portrait 669, iPad landscape 1194,
-// Mac 1700), project row at the bottom (default) and above the wall (projectsFirst), to compare the corner
-// illustration and the bottom-right corner before and after. Not part of the suite:
-//   RAPP_SF05_SHOTS=<dir> flutter test test/ui/overview_bottom_shots_test.dart
+// The overview for a person to look at: every theme at four widths (Duo landscape 951, Duo portrait 669, iPad
+// landscape 1194, Mac 1700), project row at the bottom (default) and above the wall (projectsFirst). Started for
+// SF-261213-05, widened to every theme for SF-261213-12. Not part of the suite:
+//   RAPP_OVERVIEW_SHOTS=<dir> flutter test test/ui/overview_shots_test.dart
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -30,7 +30,7 @@ Future<void> _font(String family, List<String> paths) async {
 }
 
 void main() {
-  final dir = Platform.environment['RAPP_SF05_SHOTS'];
+  final dir = Platform.environment['RAPP_OVERVIEW_SHOTS'];
   final flutterRoot = Platform.environment['FLUTTER_ROOT'] ?? '';
 
   setUpAll(() async {
@@ -51,7 +51,7 @@ void main() {
 
   testWidgets('shots', skip: dir == null, (tester) async {
     Directory(dir!).createSync(recursive: true);
-    final tmp = Directory.systemTemp.createTempSync('overview_bottom_shots');
+    final tmp = Directory.systemTemp.createTempSync('overview_shots');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final t = FakeTransport();
     var sid = 0;
@@ -91,7 +91,7 @@ void main() {
       s.addMember(p.id, AppRef('m${i % 3 + 1}', 'app0', '应用0'));
     }
     s.toggleOverview();
-    const theme = RappTheme.matrix;
+    for (final theme in themeOrder) {
     final data = themeDataFor(theme, platform: TargetPlatform.macOS);
     for (final (name, size) in [
       ('duo-landscape-951', const Size(951, 669)),
@@ -125,9 +125,10 @@ void main() {
           final image = await boundary.toImage(pixelRatio: 1);
           final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
           final mode = first == FirstLayer.project ? 'projects-first' : 'projects-bottom';
-          File('$dir/$name-$mode.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+          File('$dir/${themeLabel(theme).toLowerCase()}-$name-$mode.png').writeAsBytesSync(bytes!.buffer.asUint8List());
         });
       }
+    }
     }
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
