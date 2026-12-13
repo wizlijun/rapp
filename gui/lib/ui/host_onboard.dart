@@ -367,6 +367,7 @@ class _HostOnboardState extends State<HostOnboard> {
           for (final h in tools)
             ChoiceChip(
               key: Key('onboard-tool-$h'),
+              chipAnimationStyle: chipMotion(context),
               label: Text(hostToolName(h, _got), style: base),
               selected: _harness == h,
               onSelected: (_) => setState(() => _harness = h),
@@ -374,6 +375,7 @@ class _HostOnboardState extends State<HostOnboard> {
           if (hostOtherOk(_got))
             ChoiceChip(
               key: const Key('onboard-tool-other'),
+              chipAnimationStyle: chipMotion(context),
               label: Text(hostOtherTool, style: base),
               selected: false,
               onSelected: (_) => _other(),

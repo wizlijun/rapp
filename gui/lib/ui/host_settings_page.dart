@@ -1368,6 +1368,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         for (final w in d.watch)
           InputChip(
             key: Key('host-watch-$w'),
+            chipAnimationStyle: chipMotion(context),
             label: Text(w, style: style),
             backgroundColor: t.bg,
             side: t.side(),
@@ -1376,6 +1377,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           ),
         ActionChip(
           key: const Key('host-watch-add'),
+          chipAnimationStyle: chipMotion(context),
           label: Text('＋ 加一个', style: style),
           backgroundColor: t.bg,
           side: t.side(),

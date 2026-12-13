@@ -89,6 +89,7 @@ class _ShareLinkDialogState extends State<_ShareLinkDialog> {
             for (final e in ShareExpiry.values)
               ChoiceChip(
                 key: Key('share-link-days-${e.days}'),
+                chipAnimationStyle: chipMotion(context),
                 label: Text(e.label),
                 selected: _expiry == e,
                 onSelected: (_) => setState(() => _expiry = e),
