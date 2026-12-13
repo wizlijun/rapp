@@ -55,6 +55,7 @@ import '../state/state_sync.dart';
 import '../state/sync_log.dart';
 import '../state/workspace_sync.dart';
 import 'needs_log.dart';
+import 'compute_today.dart' show ComputeInput, computeDayBounds, computeDayKey, computeSameDay;
 import '../quick/key_layout.dart';
 import '../quick/quick_prefs.dart';
 import '../quick/quick_sync.dart';
@@ -109,6 +110,7 @@ import 'scope.dart';
 import 'overview_model.dart' show WallFilter, movedDeviceOrder;
 import '../embed/tidy_mode.dart';
 import '../labels.dart';
+import 'pinned_cards.dart';
 import 'session_model.dart';
 import 'terms_entry.dart';
 import '../mobile_channel.dart';
@@ -2450,6 +2452,129 @@ class MainState extends ChangeNotifier {
       if (u != null && !u.offline) out.add((id: h.id, name: deviceName(h.id), usage: u.usage));
     }
     return out;
+  }
+
+  /// 今日算力's devices (SF-261213-23): this machine (id null) and every added device, or only [ids] (a project's),
+  /// in order; an offline one with the last numbers it sent; each with its tasks of today once fetched
+  /// ([wantAiDayTasks]).
+  List<ComputeInput> aiComputeInputs({List<String>? ids}) {
+    final out = <ComputeInput>[];
+    final me = localLoadId;
+    if (ids == null) {
+      final local = aiUsageOf(null);
+      if (local != null) {
+        out.add((id: null, name: me == null ? '本机' : loadDeviceName(me), usage: local.usage, offline: false, tasks: _aiDayTasksOf(null)));
+      }
+    }
+    for (final id in ids ?? [for (final h in hub?.hosts ?? const <HubHost>[]) if (h.id != me) h.id]) {
+      final u = aiUsageOf(id);
+      if (u != null) out.add((id: id, name: deviceName(id), usage: u.usage, offline: u.offline, tasks: _aiDayTasksOf(id)));
+    }
+    return out;
+  }
+
+  /// Each device's tasks of today as 今日算力 last fetched them (key: the id, '' for this machine); null tasks: it
+  /// could not be asked (an old or untrusting device).
+  final _aiDayTasks = <String, ({String day, String sig, List<AiTask>? tasks, DateTime asked})>{};
+  final _aiDayAsking = <String>{};
+
+  List<AiTask>? _aiDayTasksOf(String? id) {
+    final c = _aiDayTasks[id ?? ''];
+    return c != null && c.day == computeDayKey(_now()) ? c.tasks : null;
+  }
+
+  /// How often a device's tasks are fetched again while its numbers change, and after it could not be asked.
+  static const aiDayTasksEvery = Duration(seconds: 60);
+  static const aiDayTasksRetry = Duration(minutes: 5);
+
+  /// Fetches the tasks of today of [inputs]' live devices where the sum needs them: two or more devices (a session
+  /// counted on both is counted once), or one whose 「今天」 is not this one's (another time zone). Again when its
+  /// numbers changed, at most every [aiDayTasksEvery]; [force]: now (刷新).
+  void wantAiDayTasks(List<ComputeInput> inputs, {bool force = false}) {
+    if (_disposed) return;
+    final now = _now();
+    final day = computeDayKey(now);
+    final live = [
+      for (final d in inputs)
+        if (!d.offline && !d.usage.backfilling && !aiIsStale(d.usage.at, now)) d,
+    ];
+    if (!force && live.length < 2 && live.every((d) => computeSameDay(d.usage, now))) return;
+    for (final d in live) {
+      final key = d.id ?? '';
+      final p = d.usage.today;
+      final sig = '${p?.date}/${p?.tasks}/${p?.busyMin}';
+      final c = _aiDayTasks[key];
+      if (_aiDayAsking.contains(key)) continue;
+      if (!force && c != null && c.day == day) {
+        final since = now.difference(c.asked);
+        if (c.tasks == null ? since < aiDayTasksRetry : (c.sig == sig || since < aiDayTasksEvery)) continue;
+      }
+      unawaited(_askAiDayTasks(d.id, day, sig));
+    }
+  }
+
+  Future<void> _askAiDayTasks(String? id, String day, String sig) async {
+    final key = id ?? '';
+    _aiDayAsking.add(key);
+    final (a, b) = computeDayBounds(_now());
+    List<AiTask>? tasks;
+    try {
+      final m = monitor, h = hub;
+      if (id == null) {
+        if (m != null) tasks = await m.aiUsageTasks(since: a, until: b);
+      } else if (h != null) {
+        // The hub answers every request, with an error at its own timeout: no timer here.
+        tasks = await h.aiUsageTasks(id, since: a, until: b);
+      }
+    } catch (_) {
+      tasks = null;
+    }
+    _aiDayAsking.remove(key);
+    if (_disposed) return;
+    _aiDayTasks[key] = (day: day, sig: sig, tasks: tasks, asked: _now());
+    notifyListeners();
+  }
+
+  /// How long 刷新 waits for one device.
+  static const aiRefreshTimeout = Duration(seconds: 15);
+
+  /// 今日算力's 刷新 is under way.
+  bool aiTodayRefreshing = false;
+
+  /// The devices the last 刷新 could not read, id (null: this machine) → name.
+  Map<String?, String> aiTodayFailed = const {};
+
+  /// 今日算力's 刷新: has every device of the sum ([ids] as [aiComputeInputs]) read its files again now, and fetches
+  /// their tasks again; the ones it could not reach are listed in [aiTodayFailed].
+  Future<void> refreshAiToday({List<String>? ids}) async {
+    if (aiTodayRefreshing || _disposed) return;
+    aiTodayRefreshing = true;
+    aiTodayFailed = const {};
+    notifyListeners();
+    final failed = <String?, String>{};
+    final inputs = aiComputeInputs(ids: ids);
+    await Future.wait([
+      for (final d in inputs)
+        () async {
+          try {
+            final m = monitor, h = hub;
+            if (d.id == null) {
+              if (m == null) throw StateError('no service');
+              await m.aiUsageRefresh().timeout(aiRefreshTimeout);
+            } else {
+              if (h == null) throw StateError('no hub');
+              await h.aiUsageRefresh(d.id!).timeout(aiRefreshTimeout);
+            }
+          } catch (_) {
+            failed[d.id] = d.name;
+          }
+        }(),
+    ]);
+    if (_disposed) return;
+    wantAiDayTasks(aiComputeInputs(ids: ids), force: true);
+    aiTodayRefreshing = false;
+    aiTodayFailed = failed;
+    notifyListeners();
   }
 
   /// 需要你's AI quota rows (§13): one per account and window over the line.
@@ -8785,22 +8910,12 @@ class MainState extends ChangeNotifier {
     _saveWorkspace();
   }
 
-  /// [idleFavorites] split by the scope, less those a member card already stands for ([memberEntries]): what the
-  /// side panel's and the overview's 常用 list.
-  ({List<AppRef> inside, List<AppRef> outside}) get scopeFavorites {
-    final members = {for (final e in memberEntries) e.key};
-    return splitByScope([for (final f in idleFavorites) if (!members.contains(f.key)) f], (f) => f.key);
-  }
+  /// The ★ split by the scope, in ★ order, open or not: what the overview's columns and the side panel's 常用 pin
+  /// ([pinFavorites] lays each over the sessions, so an open one is its session's card in the ★'s place).
+  ({List<AppRef> inside, List<AppRef> outside}) get scopeStars => splitByScope(workspace.favorites, (f) => f.key);
 
-  /// Favourites with no session (pending or open), in favourite order.
-  List<AppRef> get idleFavorites {
-    // A labelled one that is not open already has its card (standing at the end of its group): not twice.
-    final open = {for (final e in _entries) e.key, for (final e in standbyEntries) e.key};
-    return [
-      for (final f in workspace.favorites)
-        if (!open.contains(f.key)) f,
-    ];
-  }
+  /// Favourites with no session (pending, open or labelled) in [listed], in favourite order ([idleFavoritesOf]).
+  List<AppRef> get idleFavorites => idleFavoritesOf(workspace.favorites, listed);
 
   // ---- projects ----
   List<Project> get projects => workspace.projects;

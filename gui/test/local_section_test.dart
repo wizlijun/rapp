@@ -11,6 +11,10 @@ import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/linux_firewall.dart';
 
+import 'package:rapp/connect_qr.dart' show ConnectQrDialog, qrHint, qrShownFor;
+import 'package:window_manager/window_manager.dart' show WindowListener;
+
+import 'connect_qr_test.dart' show fakeConnect, readShownQr;
 import 'service_client_test.dart' show FakeService, until;
 import 'device_names_test.dart' show FakeLink;
 import 'ui/helpers.dart';
@@ -106,6 +110,104 @@ void main() {
     await tapConnect(tester);
     expect(copied, isEmpty);
     expect(find.text('先升级本机的 rApp 服务'), findsOneWidget);
+  });
+
+  group('二维码 on the ID row (SF-261213-18)', () {
+    final text = fakeConnect();
+
+    Future<void> tapQr(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('show-qr')));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400)); // the dialog's fade
+    }
+
+    for (final platform in [TargetPlatform.macOS, TargetPlatform.windows]) {
+      testWidgets('$platform: nothing until pressed; pressed, the code reads as the copied string, the hint under it',
+          (tester) async {
+        svc = FakeService('tok')
+          ..replies['connect'] = {'ok': true, 'text': text}
+          ..perms = {'screen_recording': true, 'accessibility': true}; // no permission guide over the page on macOS
+        await pump(tester, platform: platform);
+        expect(find.byKey(const Key('show-qr')), findsOneWidget);
+        expect(find.byKey(const Key('connect-qr')), findsNothing);
+        expect(svc.received.where((c) => c['cmd'] == 'connect'), isEmpty);
+
+        await tapConnect(tester);
+        expect(copied, [text]);
+
+        await tapQr(tester);
+        expect(find.byKey(const Key('connect-qr')), findsOneWidget);
+        expect(find.text(qrHint), findsOneWidget);
+        expect(qrHint, '用另一台设备的 rApp 扫一下就能加上。它等同于密码，别让别人拍到');
+        expect(await readShownQr(tester), copied.single);
+        expect(find.textContaining('rapp-connect:'), findsNothing); // a picture, never the words
+
+        await tester.tap(find.byKey(const Key('connect-qr-close')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('connect-qr')), findsNothing);
+      });
+    }
+
+    testWidgets('folds by itself after 60 s', (tester) async {
+      svc = FakeService('tok')..replies['connect'] = {'ok': true, 'text': text};
+      await pump(tester);
+      await tapQr(tester);
+      expect(find.byKey(const Key('connect-qr')), findsOneWidget);
+      await tester.pump(qrShownFor - const Duration(seconds: 2));
+      expect(find.byKey(const Key('connect-qr')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(qrShownFor, const Duration(seconds: 60));
+      expect(find.byKey(const Key('connect-qr')), findsNothing);
+    });
+
+    testWidgets('folds at once when the app goes inactive (another window, the lock screen), and stays folded',
+        (tester) async {
+      svc = FakeService('tok')..replies['connect'] = {'ok': true, 'text': text};
+      await pump(tester);
+      await tapQr(tester);
+      expect(find.byKey(const Key('connect-qr')), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('connect-qr')), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('connect-qr')), findsNothing); // coming back does not bring it back
+    });
+
+    // The system always passes inactive on the way to these, and draws no frame while hidden; each one alone also
+    // folds the code, told to the dialog directly.
+    for (final state in [AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.detached]) {
+      testWidgets('folds at once on $state on its own', (tester) async {
+        svc = FakeService('tok')..replies['connect'] = {'ok': true, 'text': text};
+        await pump(tester);
+        await tapQr(tester);
+        final dialog = tester.state(find.byType(ConnectQrDialog)) as WidgetsBindingObserver;
+        dialog.didChangeAppLifecycleState(state);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('connect-qr')), findsNothing);
+      });
+    }
+
+    testWidgets('folds when the window loses focus or is minimized', (tester) async {
+      svc = FakeService('tok')..replies['connect'] = {'ok': true, 'text': text};
+      await pump(tester);
+      for (final away in [(WindowListener w) => w.onWindowBlur(), (WindowListener w) => w.onWindowMinimize()]) {
+        await tapQr(tester);
+        away(tester.state(find.byType(ConnectQrDialog)) as WindowListener);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('connect-qr')), findsNothing);
+      }
+    });
+
+    testWidgets('an older service: asks for its upgrade and shows no code', (tester) async {
+      svc = FakeService('tok')..replies['connect'] = {'ok': false, 'error': 'unknown cmd'};
+      await pump(tester);
+      await tapQr(tester);
+      expect(find.byKey(const Key('connect-qr')), findsNothing);
+      expect(find.text('先升级本机的 rApp 服务'), findsOneWidget);
+    });
   });
 
   testWidgets('修改密码 says the connected devices are disconnected', (tester) async {

@@ -14,6 +14,7 @@ import '../ui/os_mark.dart';
 import '../ui/password_prompt.dart' show enterDevicePassword;
 import '../ui/term_restore_dialog.dart' show showTermRestore;
 import '../ui/overview_model.dart';
+import '../ui/pinned_cards.dart';
 import '../ui/session_block.dart';
 import '../ui/session_model.dart';
 import '../ui/tokens.dart';
@@ -93,6 +94,15 @@ class _DeviceListState extends State<DeviceList> {
           localVersion: state.hub?.version,
           localOs: state.localOs,
         ).where((c) => c.id != null);
+        // ★ first on each device, in ★ order (SF-261213-21): open (here, 别处开着, labelled) its session's card,
+        // else its 常用 card. The page lists no other 别处开着 card.
+        final away = state.elsewhereEntries;
+        final awayKeys = {for (final e in away) e.key};
+        ({List<Pin> pins, List<SessionEntry> rest}) pinsOf(DeviceColumn c) {
+          final p = pinFavorites([for (final f in state.favorites) if (f.device == c.id) f],
+              [...c.entries, for (final e in away) if (e.id == c.id) e]);
+          return (pins: p.pins, rest: [for (final e in p.rest) if (!awayKeys.contains(e.key)) e]);
+        }
         // 不锁屏 sits on the computer's 桌面 card, and only there.
         Widget? noLock(DeviceColumn c, String app) => noLockFor(app,
             id: c.id!,
@@ -103,7 +113,8 @@ class _DeviceListState extends State<DeviceList> {
         return ListView(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           children: [
-            for (final c in cols) ...[
+            for (final c in cols)
+              if (pinsOf(c) case (:final pins, :final rest)) ...[
               Container(
                 constraints: const BoxConstraints(minHeight: phoneTap),
                 child: Row(children: [
@@ -151,7 +162,30 @@ class _DeviceListState extends State<DeviceList> {
                     ),
                   ]),
                 ),
-              for (final (entry: e, :depth, :by) in nestEntries(state, c.entries))
+              for (final (favorite: f, :entry) in pins)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: phoneTap),
+                    child: switch (entry) {
+                      final e? => SessionBlock(
+                          state: state, entry: e, onTap: () => _tap(e), grow: true, middle: noLock(c, e.app)),
+                      null => FavoriteBlock(
+                          state: state,
+                          favorite: f,
+                          label: state.labelOf(f),
+                          verb: state.favoriteVerb(f),
+                          onTap: state.hubUsable && !c.offline
+                              ? () => state.favoriteVerb(f) == '恢复'
+                                  ? showTermRestore(context, state, f.device)
+                                  : state.openFavorite(f)
+                              : null,
+                          middle: noLock(c, f.bundle),
+                        ),
+                    },
+                  ),
+                ),
+              for (final (entry: e, :depth, :by) in nestEntries(state, rest))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: ConstrainedBox(
@@ -164,24 +198,6 @@ class _DeviceListState extends State<DeviceList> {
                         middle: noLock(c, e.app),
                         depth: depth,
                         by: by),
-                  ),
-                ),
-              for (final f in state.idleFavorites.where((f) => f.device == c.id))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: phoneTap),
-                    child: FavoriteBlock(
-                      state: state,
-                      favorite: f,
-                      label: state.labelOf(f),
-                      verb: state.favoriteVerb(f),
-                      onTap: state.hubUsable && !c.offline ? () => state.favoriteVerb(f) == '恢复'
-                          ? showTermRestore(context, state, f.device)
-                          : state.openFavorite(f)
-                      : null,
-                      middle: noLock(c, f.bundle),
-                    ),
                   ),
                 ),
             ],

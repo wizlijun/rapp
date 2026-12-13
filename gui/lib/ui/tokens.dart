@@ -442,6 +442,17 @@ Widget paperScope(BuildContext context, RappTheme theme, Widget child) => theme 
     ? MediaQuery(data: paperMedia(MediaQuery.of(context), theme), child: PaperFocusRing(child: child))
     : child;
 
+/// A chip's motion: none under Paper (SF-261213-20), Material's otherwise. Chips have no theme for their fades
+/// (picked, turned on, the check sliding in), so every chip passes this as its `chipAnimationStyle`.
+ChipAnimationStyle? chipMotion(BuildContext context) => RappTokens.of(context).eink
+    ? ChipAnimationStyle(
+        enableAnimation: AnimationStyle.noAnimation,
+        selectAnimation: AnimationStyle.noAnimation,
+        avatarDrawerAnimation: AnimationStyle.noAnimation,
+        deleteDrawerAnimation: AnimationStyle.noAnimation,
+      )
+    : null;
+
 /// A page change with no motion (Paper): the new page is simply there.
 class _NoTransition extends PageTransitionsBuilder {
   const _NoTransition();
@@ -625,6 +636,11 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
           shadowColor: const WidgetStatePropertyAll(Colors.transparent),
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           splashFactory: NoSplash.splashFactory,
+          // No fade between states (SF-261213-20): Material fades a button's words (and its fill, elevation)
+          // over 200 ms when it turns on, is pressed or picked, so the first frame of a button that has just
+          // turned on is a black block with dark grey words, and e-ink may stop on that frame. A widget's own
+          // style leaves this unset, so the theme's zero reaches every RappButton and Material button.
+          animationDuration: Duration.zero,
           // Material's disabled words and fills are see-through: the dark grey and the paper instead.
           foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? t.muted : null),
           iconColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? t.muted : null),
@@ -670,6 +686,10 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
         style: ink ? button.copyWith(side: WidgetStatePropertyAll(t.side(t.text))) : button),
     textButtonTheme: TextButtonThemeData(style: button),
     iconButtonTheme: IconButtonThemeData(style: button),
+    // Paper: menu rows and segments switch colour at once too (the rest of [button] is for push buttons).
+    menuButtonTheme: ink ? const MenuButtonThemeData(style: ButtonStyle(animationDuration: Duration.zero)) : null,
+    segmentedButtonTheme:
+        ink ? const SegmentedButtonThemeData(style: ButtonStyle(animationDuration: Duration.zero)) : null,
     // Switch and checkbox rows as tall as a dropdown or a button (48 touch, 40 with a pointer via the
     // density), not Material's 56 / 72.
     listTileTheme: const ListTileThemeData(minTileHeight: 48, minVerticalPadding: 4),
