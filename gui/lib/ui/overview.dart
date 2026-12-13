@@ -59,15 +59,16 @@ import 'tokens.dart';
 const _gap = 12.0;
 const _colWidth = 220.0;
 
-/// How the wall shares a row of [width] pixels (SF-261212-01, SF-261212-17): [deck] is the width of the deck at the far
-/// left (本机's open column when [localOpen], else one folded card while there are [cards], else 0), and [rows] how many
-/// of the [open] device columns stand in each row right of it.
+/// How the wall lays out a row of [width] pixels (SF-261212-01, SF-261212-17, SF-261213-01): [deck] is the width of
+/// the deck at the far left (本机's open column when [localOpen], else one folded card while there are [cards], else 0),
+/// [col] the width of every open device column, and [rows] how many of the [open] device columns stand in each row
+/// right of the deck.
 ///
-/// A row holds as many columns as fit at [min] ([_colWidth]) with [gap] between, but never more than are open, and
-/// the rows are balanced (no row has two more than another): 5 where 4 fit are 3 + 2, not 4 + 1. Every row then
-/// stretches its columns to fill the width, however few are open; an open 本机 counts as one of the first row's and
-/// is as wide as they are.
-typedef WallPlan = ({double deck, List<int> rows});
+/// The first row holds as many columns as fit at [min] ([_colWidth]) with [gap] between, but never more than are open,
+/// and stretches them to fill the width however few are open; an open 本机 counts as one of its columns and is as wide
+/// as they are. The rows after it are filled in order (5 where 4 fit are 4 + 1) and keep the first row's width: a
+/// shorter row leaves the right empty, its columns under the first row's.
+typedef WallPlan = ({double deck, double col, List<int> rows});
 
 WallPlan wallPlan(double width,
     {required int open,
@@ -77,20 +78,19 @@ WallPlan wallPlan(double width,
     double min = _colWidth,
     double card = _foldedWidth}) {
   int fit(double w) => w.isFinite ? math.max(1, ((w + gap) / (min + gap)).floor()) : open;
-  List<int> rows(int most) {
-    if (open <= 0) return const [];
-    final n = (open + most - 1) ~/ most;
-    return [for (var r = 0; r < n; r++) open ~/ n + (r < open % n ? 1 : 0)];
-  }
+  List<int> rows(int most) => [for (var left = open; left > 0; left -= most) math.min(left, most)];
+  double share(double w, int n) => math.max(0.0, (w - (n - 1) * gap) / n);
 
   if (localOpen) {
-    if (!width.isFinite) return (deck: min, rows: rows(math.max(1, open)));
-    if (open <= 0) return (deck: width, rows: const []);
+    if (!width.isFinite) return (deck: min, col: min, rows: rows(math.max(1, open)));
+    if (open <= 0) return (deck: width, col: width, rows: const []);
     final r = rows(math.max(1, fit(width) - 1));
-    final across = r.first + 1;
-    return (deck: math.max(0.0, (width - (across - 1) * gap) / across), rows: r);
+    final col = share(width, r.first + 1);
+    return (deck: col, col: col, rows: r);
   }
-  return (deck: cards ? card : 0.0, rows: rows(math.max(1, fit(width - (cards ? card + gap : 0)))));
+  final across = width - (cards ? card + gap : 0);
+  final r = rows(math.max(1, fit(across)));
+  return (deck: cards ? card : 0.0, col: r.isEmpty ? 0.0 : (across.isFinite ? share(across, r.first) : min), rows: r);
 }
 
 /// The width the wall gave the open device columns; [_Column] reads it instead of the least width.
@@ -107,7 +107,7 @@ const _cellWidth = 150.0;
 /// Below this, the first row's blocks stop sharing the width and scroll sideways at [_cellWidth].
 const _minCellWidth = 108.0;
 
-/// Height of the counts row and of the project/resource row.
+/// Height of the counts row and of the project row.
 const _bandHeight = 88 + 2 * _gap;
 
 /// The corner illustration's largest side, in logical pixels.
@@ -162,9 +162,9 @@ class Overview extends StatelessWidget {
         final otherCount = outProjects.length + (includeFreeZone ? 1 : 0);
         final projectsFirst = state.prefs.first == FirstLayer.project;
         return Stack(children: [
-          Positioned.fill(child: OverviewArt(projectsFirst: projectsFirst)),
+          const Positioned.fill(child: OverviewArt()),
           // The page scrolls up and down; the wall wraps its columns into rows when they do not fit across
-          // (iPad spec §7.2). With room to spare the project/resource row still sits at the bottom.
+          // (iPad spec §7.2). With room to spare the project row still sits at the bottom.
           CustomScrollView(key: const Key('overview'), slivers: [
             SliverToBoxAdapter(
               child: scoped
@@ -307,28 +307,26 @@ class Overview extends StatelessWidget {
   }
 }
 
-/// The theme's illustration ([RappTokens.overviewArt]), behind the device wall's bottom-right corner,
-/// just above the project/resource row. Decoration only: it takes no pointer events, is hidden from
-/// screen readers, and a missing or unreadable file paints nothing.
+/// The theme's illustration ([RappTokens.overviewArt]) in the page's bottom-right corner, its bottom edge on the
+/// page's bottom edge whichever way the project row goes (SF-261213-05); at the bottom the project cells paint over
+/// it. Decoration only: it takes no pointer events, is hidden from screen readers, and a missing or unreadable file
+/// paints nothing.
 class OverviewArt extends StatelessWidget {
-  const OverviewArt({super.key, this.projectsFirst = false});
-
-  /// The project row is above the wall, so the wall's corner is the bottom edge.
-  final bool projectsFirst;
+  const OverviewArt({super.key});
 
   @override
   Widget build(BuildContext context) {
     final asset = RappTokens.of(context).overviewArtAsset;
     if (asset == null) return const SizedBox.shrink();
     return LayoutBuilder(builder: (context, c) {
-      // Between the counts row and the project/resource row; at most 45% of the width.
+      // Leaves room for the counts row and the project row; at most 45% of the width.
       final side = math.min(overviewArtMaxSide, math.min(c.maxWidth * .45, c.maxHeight - 2 * _bandHeight));
       if (side < 48) return const SizedBox.shrink();
       final px = (side * MediaQuery.devicePixelRatioOf(context)).round();
       return Stack(children: [
         Positioned(
           right: _gap,
-          bottom: projectsFirst ? 0 : _bandHeight,
+          bottom: 0,
           width: side,
           height: side,
           child: IgnorePointer(
@@ -820,17 +818,20 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
                 ]),
               )
             : null;
-        // Right of the deck: the open columns row by row, each row's columns sharing its whole width.
-        final across = box.maxWidth - (deck != null && open.isNotEmpty ? plan.deck + _gap : 0);
+        // Right of the deck: the open columns row by row, all as wide as the first row's. The first row shares its
+        // whole width (Expanded, so no rounding leaves a sliver or wraps); a shorter row after it leaves the right empty.
         final rows = <Widget>[];
         var at = 0;
         for (final n in plan.rows) {
-          final width = (across - (n - 1) * _gap) / n;
-          if (rows.isNotEmpty) rows.add(const SizedBox(height: _gap));
+          final first = rows.isEmpty;
+          if (!first) rows.add(const SizedBox(height: _gap));
           rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             for (var j = 0; j < n; j++) ...[
               if (j > 0) const SizedBox(width: _gap),
-              Expanded(child: _ColumnWidth(width: width, child: _place(open[at + j]))),
+              if (first)
+                Expanded(child: _ColumnWidth(width: plan.col, child: _place(open[at + j])))
+              else
+                SizedBox(width: plan.col, child: _ColumnWidth(width: plan.col, child: _place(open[at + j]))),
             ],
           ]));
           at += n;
@@ -1631,40 +1632,28 @@ class _OpenAppsLink extends StatelessWidget {
 }
 
 const _projectCellWidth = 200.0;
-const _resourcesWidth = 300.0;
 
-/// Projects (scrolling) on the left, the resources cell pinned to the right (K13); no projects, no cell.
+/// The project row: 自由区 and the projects, scrolling sideways. No projects (or in a scope, where they are 其他 N 个
+/// 项目 under the wall): nothing at all (project spec §5). Clips and transfers are on the panel's 资源 tab
+/// (SF-261213-05).
 class _ThirdLayer extends StatelessWidget {
   const _ThirdLayer({required this.state});
   final MainState state;
 
   @override
   Widget build(BuildContext context) {
-    // In a scope the projects are 其他 N 个项目 under the wall; only the resources stay here.
     final projects = state.scope.filters ? const <Project>[] : orderedProjects(state.projects);
+    if (projects.isEmpty) return const SizedBox.shrink();
     return SizedBox(
-      height: 88 + 2 * _gap,
-      child: Row(children: [
-        Expanded(
-          // No projects: nothing here, not even a word (project spec §5).
-          child: projects.isEmpty
-              ? const SizedBox.shrink()
-              : ListView.separated(
-                  key: const Key('ov-projects'),
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.all(_gap),
-                  itemCount: projects.length + 1,
-                  separatorBuilder: (_, _) => const SizedBox(width: _gap),
-                  itemBuilder: (_, i) => i == 0
-                      ? _FreeZoneCell(state: state)
-                      : _ProjectCell(state: state, project: projects[i - 1]),
-                ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(0, _gap, _gap, _gap),
-          child: _ResourcesCell(state: state),
-        ),
-      ]),
+      height: _bandHeight,
+      child: ListView.separated(
+        key: const Key('ov-projects'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.all(_gap),
+        itemCount: projects.length + 1,
+        separatorBuilder: (_, _) => const SizedBox(width: _gap),
+        itemBuilder: (_, i) => i == 0 ? _FreeZoneCell(state: state) : _ProjectCell(state: state, project: projects[i - 1]),
+      ),
     );
   }
 }
@@ -1772,29 +1761,6 @@ class _ProjectCell extends StatelessWidget {
         Wrap(spacing: 6, runSpacing: 4, children: [
           for (final m in project.members) StatusLamp(state.memberLamp(m)),
         ]),
-      ]),
-    );
-  }
-}
-
-class _ResourcesCell extends StatelessWidget {
-  const _ResourcesCell({required this.state});
-  final MainState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    final clips = clipSummary(state.resources.clips);
-    final transfers = transferSummary(state.resources.running);
-    return _Cell(
-      cellKey: 'ov-resources',
-      width: _resourcesWidth,
-      label: '$clips，$transfers',
-      onTap: () => state.showPanel(PanelTab.resources),
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(clips, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
-        const SizedBox(height: 4),
-        Text(transfers, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted)),
       ]),
     );
   }

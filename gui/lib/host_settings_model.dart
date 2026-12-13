@@ -934,6 +934,57 @@ List<({Vendor vendor, List<PickOption> first, List<PickOption> more})> hostModel
   ];
 }
 
+/// One line of the 模型 tab's matrix (SF-261213-03): a maker as MODELS.md names it ([known]: the table's), and its rows
+/// in each tier, the deepest first (MX XH H M L 0).
+typedef HostModelLine = ({String vendor, Vendor? known, Map<Tier, List<HostModelRow>> cells});
+
+/// [rows] as the matrix has them: a line for each maker that has a row, in the table's order, makers the table does
+/// not know last (in the order MODELS.md has them). Rows of one maker, tier and depth keep MODELS.md's order.
+List<HostModelLine> hostModelMatrix(List<HostModelRow> rows) {
+  final seen = <String>[];
+  for (final r in rows) {
+    if (!seen.contains(r.vendor)) seen.add(r.vendor);
+  }
+  final ids = [
+    for (final v in Vendor.values)
+      if (seen.contains(v.name)) v.name,
+    ...seen.where((id) => vendorOf(id) == null),
+  ];
+  int depth(HostModelRow r) => effortOfAbbr(r.effort)?.index ?? -1;
+  return [
+    for (final id in ids)
+      (
+        vendor: id,
+        known: vendorOf(id),
+        cells: {
+          for (final tier in Tier.values)
+            tier: () {
+              final at = [
+                for (final (i, r) in rows.indexed)
+                  if (r.vendor == id && tierOf(r.tier) == tier) (i, r),
+              ]..sort((a, b) => depth(b.$2) != depth(a.$2) ? depth(b.$2).compareTo(depth(a.$2)) : a.$1.compareTo(b.$1));
+              return [for (final (_, r) in at) r];
+            }(),
+        },
+      ),
+  ];
+}
+
+/// How a cell of the matrix names [r]'s model: the table's name (else its id as it is) without the maker's name that
+/// the line already shows (「DeepSeek V4 Pro」 is 「V4 Pro」; 「GPT」 and 「Gemini」 are the model's own).
+String hostModelCellName(HostModelRow r) {
+  final table = ModelTable.current;
+  final name = table?.model(r.model)?.name ?? r.model;
+  final maker = switch (vendorOf(r.vendor)) { final v? => table?.vendorNames[v], _ => null };
+  if (maker != null && name.length > maker.length + 1 && name.toLowerCase().startsWith('${maker.toLowerCase()} ')) {
+    return name.substring(maker.length + 1);
+  }
+  return name;
+}
+
+/// What a cell says of [r]: 「V4 Pro · H」.
+String hostModelCellText(HostModelRow r) => '${hostModelCellName(r)} · ${r.effort}';
+
 /// The file the service writes [bytes] to (`edit::avatar_name`): by their first bytes.
 String avatarFileName(Uint8List bytes) =>
     bytes.length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff ? 'avatar.jpg' : 'avatar.png';

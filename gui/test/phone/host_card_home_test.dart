@@ -232,4 +232,48 @@ void main() {
     expect(find.descendant(of: card('ma'), matching: find.textContaining('(')), findsNothing);
     expect(find.descendant(of: card('mb'), matching: find.byKey(const Key('model-mark'))), findsNothing);
   });
+
+  testWidgets('host_card_model_unknown', (tester) async {
+    // SF-261213-04: a Host terminal with claude in front whose row has no `ai` (started before its device read models)
+    // writes ?.
+    ModelTable.current = ModelTable.parse(File('assets/model_tiers.json').readAsStringSync());
+    await boot(tester);
+    s.hub!.termLists['ma'] = termListFromJson({
+      'terms': [
+        {
+          'id': 'term:pty:hma',
+          'name': 'term:pty:hma',
+          'fg': 'claude',
+          'host_agent': true,
+          'ps': {'state': 'idle', 'since': 10, 'seq': 1},
+        },
+      ],
+    }, 'ma');
+    s.notifyListeners();
+    await tester.pump();
+    final mark = find.descendant(of: card('ma'), matching: find.byKey(const Key('model-mark')));
+    expect(find.descendant(of: mark, matching: find.text('?')), findsOneWidget);
+  });
+
+  testWidgets('crew_row_model_unknown', (tester) async {
+    // SF-261213-04: a crew row with codex in front and no `ai` writes ? too.
+    ModelTable.current = ModelTable.parse(File('assets/model_tiers.json').readAsStringSync());
+    final crew = termListFromJson({
+      'terms': [
+        {
+          'id': 'term:pty:c1',
+          'name': 'c1',
+          'fg': 'codex',
+          'by': {'dev': 'ma', 'name': 'h', 'term': 'term:pty:hma'},
+          'ps': {'state': 'working', 'since': 10, 'seq': 1},
+        },
+      ],
+    }, 'ma')
+        .terms;
+    await boot(tester, crew: crew);
+    final row = find.byKey(const Key('phone-crew-ma/term:pty:c1'));
+    expect(row, findsOneWidget);
+    final mark = find.descendant(of: row, matching: find.byKey(const Key('model-mark')));
+    expect(find.descendant(of: mark, matching: find.text('?')), findsOneWidget);
+  });
 }

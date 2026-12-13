@@ -90,7 +90,11 @@
 规格 `docs/superpowers/specs/2026-12-12-rapp-app-commands-design.md`（0.1 优先），计划 `docs/superpowers/plans/2026-12-12-rapp-app-commands-a-exec.md`，验收 `…-a-acceptance.md`。Sonnet 写的旧实现（第 1、2 段）已撤下换成这一版。
 
 - [x] 命令层（服务、`rapp app` 命令、东家点头、两边记录）：feat/app-cmd，计划 `…-b-commands.md`，验收 `…-b-acceptance.md`
-- [ ] 发版后用装好的 rApp 实测：Host 终端里 `rapp app send` 出卡、点「允许使用」后同一个 app 不再出卡；Grok Bot 每句都出卡；辅助功能授权跟着服务走
+- [x] 0.15.211 装好后实测（2026-12-13，普通终端）：`rapp app ls` 带 `trusted:true`（辅助功能授权跟着服务走）；Antigravity「rapp-probe」send 出卡、东家点允许后发出，wait done，read 取回 OK-61；全文只在 `~/rapp/local/app-log`
+- [x] Host 终端实测「允许使用」（2026-12-13）：第一句出卡、东家点允许使用后发出（approved），第二句不出卡直接发出（记录里 approval=trusted），两句都取回；放行记在 trust.json 的 app:250068177/antigravity-app
+- [x] Host 发给 Grok Bot 每句都出卡（2026-12-13）：两句各出一张卡，没有「允许使用」；第一句东家点允许，因 Grok 当月额度用完按发送没反应，字清掉、返回 4；第二句拒绝返回 6
+- [x] Host 对 Claude 整条链路（2026-12-13，「ACC-2 回复测试」）：出卡、东家点头后发出，wait done，read 取回 OK-91
+- [ ] Grok 额度恢复后补一次 Grok 发、等、取的整条链路
 - [ ] Grok Bot 当月额度用完了（界面 Monthly spend limit reached），恢复后整条链路再走一遍；Claude 也走一遍整条链路
 - [ ] 发版说明提一句：旧版 app 上，Host 的「允许使用」卡片按钮还显示「允许这一次」，点了会长期放行
 - [ ] 装好的 rApp 由服务拉起 `rapp-host app` 时，辅助功能授权是否跟着走（发版后真机验）
@@ -4585,3 +4589,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.211-omarchy-x86_64.tar.gz`（41,554,251 bytes，`0f2c8986a0461c3958ade5c6315c3adf3c74e2364e14836bab92f2825fdd2f36`）
   - `rapp-omarchy-0.15.211-1-x86_64.pkg.tar.zst`（39,138,326 bytes，`0662568a0613d2ec95922f84e6e8406cca50aeecdb80d7d89263d19b78953c3b`）
   - `rapp-0.15.211-omarchy-x86_64-SHA256SUMS`（211 bytes，`63cf849335b08d830dc396d34e70ccd893fa61c04d7d678e050ff9bdf5635363`）
+
+## Linux 0.15.212 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.212`（GitHub Release ID `479979026`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015212-parity.md`），涵盖总览多行列宽与首行对齐（`SF-261213-01`）、灵魂矩阵去实验标签与 Host「模型」4 档 × 厂家矩阵表（`SF-261213-02/03`）、未知模型 `?` 徽章（`SF-261213-04`）、全景去掉右下角资源卡片贴底背景图（`SF-261213-05`）与 `rapp tokens tasks` 按会话 ID 对齐终端（`SF-261213-07`）。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-service` `ai_usage::` 58/58、`rapp-term` `pty::ai::`、`rapp-cli` `statusline`）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、+403/403 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件含 `model_tiers.json`、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.212`（Release ID `479979026`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.212-omarchy-x86_64.tar.gz`（41,563,290 bytes，`84de3883737c271dd6298eb530839ef2092eda09151395502e9a86246f766022`）
+  - `rapp-omarchy-0.15.212-1-x86_64.pkg.tar.zst`（39,108,492 bytes，`0814313657ce8d7e05f206d77fbc66f7e7a19f4ed45adbc5143d7fdb04c59a85`）
+  - `rapp-0.15.212-omarchy-x86_64-SHA256SUMS`（211 bytes，`24fce48ef801010d18127ee17d09e32a957a3f926514d9f0c17ef1400379efb5`）

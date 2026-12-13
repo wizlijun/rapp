@@ -971,6 +971,7 @@ void main() {
     final more = find.byKey(const Key('column-m1-term-more'));
     expect(find.descendant(of: more, matching: find.text('还有 2 个')), findsOneWidget);
     await tester.ensureVisible(more);
+    await tester.pump();
     await tester.tap(more);
     await tester.pump();
     expect(shown(), 8);
@@ -981,6 +982,7 @@ void main() {
     await tester.pump();
     expect(shown(), 8, reason: 'it stays open');
     await tester.ensureVisible(more);
+    await tester.pump(); // lay out at the new scroll offset before tapping
     await tester.tap(more);
     await tester.pump();
     expect(shown(), 6);
@@ -2259,7 +2261,8 @@ void main() {
     expect(find.byKey(const Key('block-m1/a1')), findsOneWidget);
     expect(find.byKey(const Key('block-m1/a2')), findsOneWidget);
     expect(find.byKey(Key('ov-project-${p.a}')), findsNothing);
-    expect(find.byKey(const Key('ov-resources')), findsOneWidget);
+    expect(find.byKey(const Key('ov-resources')), findsNothing);
+    expect(find.byKey(const Key('ov-projects')), findsNothing);
     expect(find.text('其他 2 个项目'), findsOneWidget);
     expect(find.byKey(const Key('ov-project-free-zone')), findsNothing);
     expect(find.byKey(Key('ov-project-${p.b}')), findsNothing);
@@ -2604,30 +2607,35 @@ void main() {
     expect(tester.widget<StatusLamp>(lamps.at(1)).kind, Lamp.notOpened);
   });
 
-  testWidgets('no projects: no project cell and no words about it; the resources cell stays (project spec §5)',
-      (tester) async {
+  testWidgets('no projects: no project cell and no words about it (project spec §5)', (tester) async {
     await boot(tester, apps: ['m1/a']);
     await show(tester);
     expect(find.textContaining('还没有项目'), findsNothing);
     expect(find.textContaining('项目'), findsNothing);
     expect(find.byKey(const Key('ov-no-projects')), findsNothing);
     expect(find.byKey(const Key('ov-projects')), findsNothing);
-    expect(find.byKey(const Key('ov-resources')), findsOneWidget);
+    expect(find.byKey(const Key('ov-resources')), findsNothing);
   });
 
-  testWidgets('the resources cell sums clips and transfers and opens the resources tab', (tester) async {
+  testWidgets('no resources cell: no clip count and no transfer line on the overview (SF-261213-05)', (tester) async {
     await boot(tester, apps: ['m1/a']);
     port.emit(const ClipsEvent(1, [ClipRow(3, 's4-secret-title', true), ClipRow(2, 'x2', true), ClipRow(1, 'x1', true)]));
     await tester.runAsync(flush);
     await s.togglePin(s.resources.clips.first);
     port.emit(const TransferProgressEvent(1, 7, true, 'a.log', 42, 100, TransferState.running, null, null));
-    await show(tester);
-    expect(inside('ov-resources', find.text('剪贴板 3 条，固定 1 条')), findsOneWidget);
-    expect(inside('ov-resources', find.text('下载 a.log 42%')), findsOneWidget);
-    expect(inside('ov-resources', find.textContaining('s4-secret-title')), findsNothing);
-    expect(find.textContaining('s4-secret-title'), findsNothing);
-    await tester.tap(find.byKey(const Key('ov-resources')));
-    expect(s.panel, PanelTab.resources);
+    s.createProject('写周报');
+    for (final first in FirstLayer.values) {
+      s.setFirst(first);
+      await show(tester);
+      expect(find.byKey(const Key('ov-resources')), findsNothing, reason: '$first');
+      expect(find.textContaining('剪贴板'), findsNothing, reason: '$first');
+      expect(find.textContaining('a.log'), findsNothing, reason: '$first');
+      expect(find.textContaining('传输'), findsNothing, reason: '$first');
+      expect(find.textContaining('s4-secret-title'), findsNothing, reason: '$first');
+    }
+    // Still there: the panel's 资源 tab has them.
+    expect(s.resources.clips, hasLength(3));
+    expect(s.resources.running, hasLength(1));
   });
 
   testWidgets('overview: projects row above the device wall when projects come first', (tester) async {
@@ -2649,27 +2657,60 @@ void main() {
     expect(rectOf(tester, 'ov-project-${b.id}').left, lessThan(rectOf(tester, 'ov-project-${a.id}').left));
   });
 
-  testWidgets('the resources cell stays at the right edge', (tester) async {
-    await boot(tester);
-    for (var i = 0; i < 12; i++) {
+  testWidgets('the corner illustration sits on the page bottom, at the right, either way the project row goes (SF-261213-05)',
+      (tester) async {
+    await boot(tester, apps: ['m1/a']);
+    s.createProject('写周报');
+    for (final first in FirstLayer.values) {
+      s.setFirst(first);
+      await show(tester);
+      await tester.pump(const Duration(seconds: 1));
+      final page = rectOf(tester, 'overview');
+      final art = tester.getRect(find.byKey(const Key('overview-art')));
+      expect(art.bottom, closeTo(page.bottom, 1), reason: '$first');
+      expect(art.right, closeTo(page.right - 12, 1), reason: '$first');
+      expect(art.width, overviewArtMaxSide, reason: '$first');
+      final row = rectOf(tester, 'ov-project-${s.projects.single.id}');
+      if (first == FirstLayer.device) {
+        expect(row.top, greaterThan(rectOf(tester, 'wall').bottom), reason: 'the project row stays at the bottom');
+      } else {
+        expect(row.bottom, lessThan(rectOf(tester, 'wall').top));
+      }
+    }
+  });
+
+  testWidgets('project cells under the corner illustration show and take taps (SF-261213-05)', (tester) async {
+    await boot(tester, apps: ['m1/a']);
+    for (var i = 0; i < 6; i++) {
       s.createProject('项目$i');
     }
     await show(tester);
-    final right = rectOf(tester, 'overview').right - 12;
-    expect(rectOf(tester, 'ov-resources').right, right);
-    final first = s.projects.first.id;
-    final before = rectOf(tester, 'ov-project-$first').left;
-    await tester.drag(find.byKey(Key('ov-project-$first')), const Offset(-100, 0));
+    await tester.pump(const Duration(seconds: 1));
+    final art = tester.getRect(find.byKey(const Key('overview-art')));
+    final under = [
+      for (final p in s.projects)
+        if (find.byKey(Key('ov-project-${p.id}')).evaluate().isNotEmpty &&
+            art.contains(tester.getCenter(find.byKey(Key('ov-project-${p.id}')))))
+          p,
+    ];
+    expect(under, isNotEmpty, reason: 'some project cell lies under the illustration');
+    for (final p in under) {
+      final c = tester.getCenter(find.byKey(Key('ov-project-${p.id}')));
+      final res = HitTestResult();
+      tester.binding.hitTestInView(res, c, tester.view.viewId);
+      expect(res.path.any((e) => e.target is RenderImage), isFalse, reason: p.name);
+      expect(inside('ov-project-${p.id}', find.text(p.name)), findsOneWidget);
+    }
+    await tester.tap(find.byKey(Key('ov-project-${under.last.id}')));
     await tester.pump();
-    expect(rectOf(tester, 'ov-project-$first').left, lessThan(before));
-    expect(rectOf(tester, 'ov-resources').right, right);
+    expect(s.panel, PanelTab.projects);
   });
 
   testWidgets('third-row cells are at least 48 tall', (tester) async {
     await boot(tester);
     s.createProject('p');
     await show(tester);
-    for (final k in ['ov-project-${s.projects.single.id}', 'ov-resources']) {
+    for (final k in ['ov-project-${s.projects.single.id}']) {
       expect(tester.getSize(find.byKey(Key(k))).height, greaterThanOrEqualTo(48), reason: k);
     }
     s.projects.clear();
@@ -2829,9 +2870,10 @@ void main() {
       expect(mid, greaterThan(now));
     });
 
-    // SF-261212-17: however many devices are open, every row fills the wall from edge to edge (12 from the screen's
-    // edges, 12 between columns), on the Duo (unfolded, landscape with and without the right inset, portrait), the
-    // iPad and Mac windows; the rows are balanced and no column is under the least width where the row has room.
+    // SF-261212-17, SF-261213-01: however many devices are open, every device column is as wide as the first row's,
+    // and the first row fills the wall from edge to edge (12 from the screen's edges, 12 between columns); a shorter
+    // row after it starts at the left under the first row's columns and leaves the right empty. On the Duo (unfolded,
+    // landscape with and without the right inset, portrait), the iPad and Mac windows.
     for (final (what, w) in const [
       ('Duo landscape', 951.0),
       ('Duo landscape, right inset', 867.0),
@@ -2844,7 +2886,8 @@ void main() {
     ]) {
       for (final localOpen in [false, true]) {
         for (final n in [1, 2, 3, 4, 5, 7]) {
-          testWidgets('$what, $n open${localOpen ? ', 本机 open' : ''}: every row fills the wall', (tester) async {
+          testWidgets('$what, $n open${localOpen ? ', 本机 open' : ''}: every column as wide as the first row\'s',
+              (tester) async {
             hosts = [for (var i = 1; i <= n; i++) {'id': 'm$i', 'name': 'dev$i'}];
             await boot(tester);
             tester.view.physicalSize = Size(w, 900);
@@ -2873,30 +2916,85 @@ void main() {
                 rows.last.add(c);
               }
             }
+            // Every column is as wide as the first row's first, to a pixel, and at least 220.
+            final col = rows.first.first.width;
+            expect(col, greaterThanOrEqualTo(220 - 0.01));
+            for (final c in cols) {
+              expect(c.width, closeTo(col, 1));
+            }
+            // The first row fills the wall: 12 from the screen's right edge.
+            expect(rows.first.last.right, closeTo(w - 12, 0.01), reason: 'no space left at the right of the first row');
             for (final row in rows) {
+              // Each row starts at the left, under the first row's columns, 12 between columns.
               expect(row.first.left, closeTo(start, 0.01));
               for (var i = 1; i < row.length; i++) {
                 expect(row[i].left - row[i - 1].right, closeTo(12, 0.01));
-                expect(row[i].width, closeTo(row.first.width, 0.01));
+                expect(row[i].left, closeTo(rows.first[i].left, 1));
               }
-              expect(row.last.right, closeTo(wall.right, 0.01), reason: 'no space left at the right');
-              expect(row.first.width, greaterThanOrEqualTo(220 - 0.01));
             }
-            // A row holds no more than fit at 220, the rows differ by one at most, the longer ones first.
-            final fit = (((wall.right - start) + 12) / 232).floor();
+            // The first row holds as many as fit at 220 (or all, if fewer); the rows after it are full but the last.
+            // (An open 本机 takes one of the wall's places, whatever width it got.)
+            final fit = localOpen
+                ? (((wall.width + 12) / 232).floor() - 1).clamp(1, n)
+                : (((wall.right - start) + 12) / 232).floor();
+            expect(rows.first.length, n < fit ? n : fit);
             for (var i = 0; i < rows.length; i++) {
-              expect(rows[i].length, lessThanOrEqualTo(fit));
-              if (i > 0) expect(rows[i].length, inInclusiveRange(rows[i - 1].length - 1, rows[i - 1].length));
+              if (i < rows.length - 1) expect(rows[i].length, rows.first.length);
+              expect(rows[i].length, inInclusiveRange(1, rows.first.length));
             }
             // Fewer open than fit: all in one row.
             if (n <= fit) expect(rows, hasLength(1));
-            // An open 本机 is as wide as the first row's columns.
-            if (localOpen) expect(local.width, closeTo(rows.first.first.width, 0.01));
+            // An open 本机 is as wide as every column.
+            if (localOpen) expect(local.width, closeTo(col, 1));
             if (!localOpen) expect(local.width, 60);
           });
         }
       }
     }
+
+    testWidgets('folding one device and opening one again: the widths are worked out again, all still equal '
+        '(SF-261213-01)', (tester) async {
+      hosts = [for (var i = 1; i <= 5; i++) {'id': 'm$i', 'name': 'dev$i'}];
+      await boot(tester);
+      tester.view.physicalSize = const Size(951, 900);
+      s.toggleOverview();
+      await tester.pumpWidget(wrap(Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(width: 951, height: 900, child: Overview(state: s)),
+      )));
+      await tester.pump();
+      Rect r(String k) => tester.getRect(find.byKey(Key(k)));
+      List<String> open() => [for (var i = 1; i <= 5; i++) 'm$i'].where((k) => r('column-$k').width > 61).toList();
+      void allEqual(double want, String when) {
+        for (final k in open()) {
+          expect(r('column-$k').width, closeTo(want, 1), reason: '$when: $k');
+        }
+        final firstTop = r('column-${open().first}').top;
+        final rights = [for (final k in open()) if ((r('column-$k').top - firstTop).abs() < 0.01) r('column-$k').right];
+        expect(rights.last, closeTo(951 - 12, 0.01), reason: '$when: the first row fills the wall');
+      }
+
+      // 本机 folded: the wall is 927, the card and a gap leave 855, which fits 3 at 277 each: 3 + 2.
+      allEqual((855 - 24) / 3, '5 open');
+      expect(r('column-m5').width, closeTo(r('column-m1').width, 0.01));
+      expect(r('column-m4').left, closeTo(r('column-m1').left, 0.01));
+      // Fold m2: 4 open, 3 + 1, still 277 each.
+      await tester.tap(find.byKey(const Key('column-m2-fold')));
+      await landed(tester);
+      expect(open(), ['m1', 'm3', 'm4', 'm5']);
+      allEqual((855 - 24) / 3, 'm2 folded');
+      // Open 本机: it joins the first row, 4 across 927 at 222.75: 本机 + 3, then 1.
+      await tester.tap(find.byKey(const Key('column-local-folded')));
+      await landed(tester);
+      allEqual((927 - 36) / 4, '本机 open');
+      expect(r('column-local').width, closeTo((927 - 36) / 4, 1));
+      // Open m2 again: 5 open beside 本机, 3 + 2, the widths stay.
+      await tester.tap(find.byKey(const Key('column-m2-folded')));
+      await landed(tester);
+      expect(open(), ['m1', 'm2', 'm3', 'm4', 'm5']);
+      allEqual((927 - 36) / 4, 'm2 open again');
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('a folded device leaves the row to the open ones: they still fill it (SF-261212-17)', (tester) async {
       hosts = [for (var i = 1; i <= 4; i++) {'id': 'm$i', 'name': 'dev$i'}];

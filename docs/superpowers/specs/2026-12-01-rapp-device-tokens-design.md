@@ -388,7 +388,9 @@ rapp statusline [--agy]                            Claude / agy 状态栏中转�
 - 字段：
   - 订阅：`{provider, plan, plan_source: "auto"|"user", account?, caps: [...], quota_link?, read_at?, windows: [{kind, model?, used_pct, resets_at, level, eta_min?}]}`
   - `today` / 每天：`{date?, tasks, busy_min, work_min, tokens: {input, cache_write, cache_read, output}, cost: {real?, equiv?, currency: "USD"}, by_model: [...], priced_at}`（成本一律按美元存，显示时再换算）
-  - 任务：`{id, provider, title, project, cwd, term?, start, last, work_min, segments, tokens, cost?, by_model, subtasks?}`
+  - 任务：`{id, provider, title, project, cwd, term?, ran_in?, start, last, work_min, segments, tokens, cost?, by_model, subtasks?}`
+  - `term`：任务现在跑在哪个 rapp 终端（最近 10 分钟有动静的才有）；`ran_in`：最后一次认出它跑在哪个终端，任务结束后也留着。
+  - 会话怎么对上终端（SF-261213-07，2026-12-13）：`rapp statusline` 写每个终端的记录（`~/.config/rapp/statusline/term/<key>.json`）时带上会话 id（Claude Code 的 `session_id`，agy 的 `conversation_id`），服务先按会话 id 找终端；记录的程序得是终端前台的那个程序才算。没有会话 id 的（旧版本写的记录、没有状态栏的 CLI），只在同一目录里正好只有一个跑这个 CLI、又没报别的会话的终端时才算它的；有好几个就都不算——以前取第一个，同一目录同时开几个小弟时，用量全记到了第一个终端名下。
 
 ## 16. 测试要点
 

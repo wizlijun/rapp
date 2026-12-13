@@ -297,6 +297,88 @@ void main() {
       expect(_mark, findsNothing);
     });
 
+    // SF-261213-04: a row with no `ai` (its terminal started before its device read models) and one of the AI CLIs in
+    // front still marks ?, on every card; any other program in front, none.
+    TermRow parsed(String fg, {bool host = false, bool crew = false}) => termListFromJson({
+          'terms': [
+            {
+              'id': 'term:pty:7',
+              'name': 'old',
+              'fg': fg,
+              if (host) 'host_agent': true,
+              if (crew) 'by': {'dev': 'A', 'name': '森太一', 'term': 'term:pty:1'},
+            },
+          ],
+        }, 'A')
+            .terms
+            .single;
+
+    testWidgets('no ai, an AI CLI in front: ? on a terminal\'s card, for claude, codex, agy and opencode', (tester) async {
+      for (final prog in ['claude', 'codex', 'agy', 'opencode']) {
+        final r = parsed(prog);
+        expect(r.ai, AiRun(prog: prog), reason: prog);
+        hub.termLists['A'] = TermList('A', terms: [r]);
+        await tester.pumpWidget(block(entry('term:pty:7', appName: prog)));
+        expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget, reason: prog);
+        expect(tester.widget<SessionCard>(find.byType(SessionCard)).menu!.detail!.facts.where((f) => f.label == '模型').single.value,
+            '模型读不到', reason: prog);
+        // The 本机 row card the same.
+        await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, r)))));
+        expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget, reason: '$prog row');
+      }
+      // The maker's icon where the CLI tells it.
+      await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, parsed('claude'))))));
+      expect(find.byKey(const Key('vendor-mark-anthropic')), findsOneWidget);
+    });
+
+    testWidgets('no ai, an AI CLI in front: ? on the Host card and a crew card', (tester) async {
+      const look = HostLook(deviceId: 'A', name: '森太一');
+      final host = parsed('claude', host: true);
+      hub.termLists['A'] = TermList('A', terms: [host]);
+      // The Host slot with the session open, and from its row.
+      await tester.pumpWidget(wrap(SizedBox(width: 260, child: SessionBlock(state: s, entry: entry('term:pty:7'), host: look))));
+      expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget);
+      await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, host, host: look)))));
+      expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget);
+      // A crew card: a terminal the Host opened.
+      final crew = parsed('codex', crew: true);
+      expect(crew.by?.term, 'term:pty:1');
+      hub.termLists['A'] = TermList('A', terms: [crew]);
+      await tester.pumpWidget(block(entry('term:pty:7', appName: 'codex')));
+      expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget);
+      await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, crew)))));
+      expect(find.descendant(of: _mark, matching: find.text('?')), findsOneWidget);
+    });
+
+    testWidgets('no ai, zsh or vim in front: no mark', (tester) async {
+      for (final fg in ['zsh', 'vim', '-zsh', 'node']) {
+        final r = parsed(fg);
+        expect(r.ai, isNull, reason: fg);
+        hub.termLists['A'] = TermList('A', terms: [r]);
+        await tester.pumpWidget(block(entry('term:pty:7', appName: fg)));
+        expect(_mark, findsNothing, reason: fg);
+        await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, r)))));
+        expect(_mark, findsNothing, reason: '$fg row');
+      }
+    });
+
+    testWidgets('an ai the row carries wins: its model, not ?', (tester) async {
+      final r = termListFromJson({
+        'terms': [
+          {
+            'id': 'term:pty:7',
+            'fg': 'claude',
+            'ai': {'prog': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'},
+          },
+        ],
+      }, 'A')
+          .terms
+          .single;
+      hub.termLists['A'] = TermList('A', terms: [r]);
+      await tester.pumpWidget(block(entry('term:pty:7')));
+      expect(find.text('Op·H'), findsOneWidget);
+    });
+
     testWidgets('a terminal row card (本机, the Host slot) takes its row\'s', (tester) async {
       final r = row('term:pty:9', fg: 'codex', ai: const AiRun(prog: 'codex'));
       await tester.pumpWidget(wrap(SizedBox(width: 260, child: Builder(builder: (c) => termRowCard(c, r)))));

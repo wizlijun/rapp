@@ -423,6 +423,7 @@ pub(crate) mod tests {
 
     impl Dev {
         /// The same device, its service stopped and started again on the same directory; its serve now answers with `answer`.
+        #[cfg(unix)]
         pub(crate) async fn restart(self, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Dev {
             let Dev { svc, dir, id, .. } = self;
             drop(svc);
