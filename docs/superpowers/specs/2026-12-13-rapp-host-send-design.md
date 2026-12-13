@@ -1,6 +1,6 @@
 # 给 Host 送一句话：`rapp host send`（同步，收不下就拒）
 
-日期：2026-12-13　状态：已定方案（东家 2026-12-13 在讨论里逐条选定，见 §8）；§4 第 7 条等 host-mail 试用结果再确认
+日期：2026-12-13　状态：已定方案（东家 2026-12-13 在讨论里逐条选定，见 §8）；§4 第 7 条按 host-mail 试用结果定了
 相关：`2026-12-09-rapp-host-agent-terminal-design.md`（Host Agent 终端、`host_agent` 标记）、`2026-12-10-rapp-host-cli-design.md`（`rapp host` 命令、叫醒协议 §8.3）、`2026-12-11-rapp-host-xiaodi-design.md`（小弟）、`integrations/host/rapp-host-dispatch.md`；sotvault 里 Host 之间发信的试用技能 `project/rapp/host-trial-kit/host-mail/SKILL.md`
 
 ## 1. 为什么
@@ -64,14 +64,26 @@ rapp host send [--on 设备] [--wait 秒] [--json] [--] <一句话>
 | 4 | 运行这条命令的就是那个 Host 终端 | `self` | 5 | 这是 Host 自己的终端，不能给自己送 |
 | 5 | Host 的程序刚开、还没稳（组件的 `first_push` 等待内） | `starting` | 3 | Host 刚启动，过一会再送 |
 | 6 | Host 停在确认框或提问上（状态 `blocked`），或者没有状态 | `blocked` | 3 | Host 在等人回答，现在不收；等它答完再送 |
-| 7 | Host 在干活（状态 `working`）【待试用确认，见下】 | `working` | 3 | Host 在忙，现在不收；加 --wait 秒 可以等它停下 |
+| 7 | Host 在干活（状态 `working`），**而且**它的程序不在「干活时也能收」的名单里（第一期名单只有 Claude Code，`ps.app` = `claude-code`） | `working` | 3 | Host 在忙，现在不收；加 --wait 秒 可以等它停下 |
 | 8 | 5 分钟内有人在 Host 终端里打过字（组件的 `others`，等待 `Waits::others` = 300 秒） | `typed` | 3 | 有人刚在 Host 的终端里打过字，现在不送，免得插话 |
 | 9 | 送的那一刻状态号变了，或者输入框里有字（rapp-term `reply` 带状态号送时报 `typed` 或别的没送出） | `typed` / `busy` | 3 | 同上，或「Host 的状态刚变了，没送；再试一次」 |
 
 - 第 5–8 条和叫醒 Host 的条件（`plan.rs` 的 `at_host` 里的 `free`）一样，只有一处不同：叫醒在 Host 忙时最多等 30 分钟，这里忙就拒（要等就用 `--wait`）。
-- **第 7 条待确认**：host-mail 试用第 2 步第 3 条会试「Host 正在说话时 `term send` 的一行，是等它说完才进来，还是把它打断」。如果 Claude Code 会排到下一轮、不打断，就考虑对它放开第 7 条（只放开认得出会排队的程序）。实现第 7 条前先看试用结果。
+- **第 7 条的依据**：host-mail 试用（2026-12-13，`~/rapp/agent/250068177/lab/host-mail-试用.md`）里，Host 正在干活时 `term send` 了 9 次，全部退出 0；Claude Code 把那一行当成「用户在你干活时发来的新消息」插进当前这一轮，正在跑的命令没被打断。所以 Claude Code 在干活时也送。codex、agy、opencode 等没试过，照旧拒；以后试过哪个，就把它加进名单（名单写在 `plan.rs` 里，一个常量）。
+- Host 在干活、程序在名单里时：仍然先查第 8 条；送字走 `term send` 送文字的同一条路（试用里走通的那条），不带状态号（干活时状态号变得快，带了几乎总送不出）。输入框里有东家没发出去的字时照旧不送（rapp-term 认得出 Claude Code 的输入框）。
 - 第 9 条靠 rapp-term 已有的「带状态号送」：读到的状态号和送的时候不一样、或者输入框里有没发出去的字，rapp-term 自己拒绝，不会半截打进去。
 - `--wait` 下，第 5–9 条都等；CLI 每 2 秒问一次，直到成功或到时。到时的那次拒绝，原因用最后一次的。
+
+### 4.1 `RAPP_TERM` 可能是旧的
+
+试用里发现：Host 换了终端、在新终端里用 `/resume` 接回原来的对话以后，它进程里的 `RAPP_TERM` 还是旧终端的 id。这时：
+
+- 来源找不到那一行，按「不在 rApp 终端里」写（§3）：Host 收到的是「不用回话」，回不了话。
+- 第 4 条（自己给自己送）认不出：Host 在自己的终端里运行 `rapp host send`，`caller` 是旧 id，和 Host 终端对不上；Host 正在干活又是 Claude Code，会被第 7 条放行，送进它自己的输入框。
+
+做法：服务先按 `caller` 找；找不到，或者 `caller` 没写，再按发来请求的进程认它在哪个终端里（本机 IPC 拿得到对端进程号，往上找父进程，落在哪个 rApp 终端的进程树里就是哪个）。认出来了就用它算来源和第 4 条；还认不出，才按「命令行」。拿不到对端进程号的系统上只按 `caller`。
+
+`RAPP_TERM` 换终端后变旧，本身是 `rapp term` 的问题，另记进 `tasks/todo.md`，不在本规格里修。
 
 ## 5. 实现在哪
 
@@ -112,11 +124,11 @@ Linux 上没有 Host 组件：送给 Linux 的 Host 走到第 3 条，退出 1�
 单测（`plan.rs` 表格、CLI 解析、退出码、`far.rs` 的新动作）之外，实测：
 
 1. Host 空闲：在另一个 rApp 终端里 `rapp host send '写一个 ok.txt'`，退出 0；Host 终端里出现「写一个 ok.txt（来自 <名> #<编号>）」并开始干活。
-2. Host 在干活：再送一次，退出 3，说 Host 在忙；带 `--wait 600`，Host 停下后送进去，退出 0。（第 7 条若按试用结果放开，这条改成「送进去、排到下一轮、没打断」。）
+2. Host 是 Claude Code、在干活：送，退出 0；那一行作为插话进了这一轮，正在跑的命令没被打断。Host 换成别的程序（比如 codex）、在干活：退出 3，说 Host 在忙；带 `--wait 600`，Host 停下后送进去，退出 0。
 3. 在 Host 的输入框里留几个字不发：送，退出 3（`typed`），输入框里原来的字没被动。
 4. Host 停在确认框：送，退出 3（`blocked`）。
 5. 关掉 Host 组件：送，退出 1（`no host`）。
-6. 在 Host 自己的终端里运行：退出 5（`self`）。
+6. 在 Host 自己的终端里运行：退出 5（`self`）。把 `RAPP_TERM` 改成一个不存在的 id 再运行：还是退出 5（按进程认出来了）。
 7. 在系统自带的终端里运行：送进去的是「…（来自本机命令行，不用回话）」。
 8. 两台都有 Host：在 A 的一个 rApp 终端里 `rapp host send --on B '…'`，B 的 Host 收到「…（来自 A <终端名> #<编号>）」；B 的 Host 按技能用 `rapp term send A/<编号>` 回话，A 的终端收到。
 9. B 的 Host 在忙时从 A 送：退出 3；B 的 rapp 是老版本：退出 1。
@@ -132,7 +144,7 @@ Linux 上没有 Host 组件：送给 Linux 的 Host 走到第 3 条，退出 1�
 
 | # | 问题 | 选定 |
 |---|---|---|
-| 1 | Host 在忙 | 默认拒绝；`--wait 秒` 在原地等，等不到照样拒（第 7 条等试用结果再确认） |
+| 1 | Host 在忙 | 默认拒绝；`--wait 秒` 在原地等，等不到照样拒。看了试用结果后改成：**认得出干活时也能收的就送**（第一期只有 Claude Code），别的照旧拒 |
 | 2 | 怎么回话 | 用现成的 `rapp term send <编号>`，文件用 `res put`；不加新命令 |
 | 3 | 别的设备 | 先定只送本机；看了 host-mail 以后改成**加 `--on 设备`，规则不变**：门铃统一用这条命令 |
 | 4 | rApp 终端外运行 | 让送，来源写「不用回话」 |

@@ -94,6 +94,11 @@
 - [ ] Windows rApp 终端：英文键行为不变；写作条不会自动出现（规格偏差 2），⌃⏎ 照旧
 - 不做的：「上屏就发」（只有选项）、手机直打（§4.8）
 
+## `rapp host send`：同步给 Host 送一句话（规格 `docs/superpowers/specs/2026-12-13-rapp-host-send-design.md`，分支 `feat/host-send`）
+- [ ] 写实现计划，按规格 §5 做：CLI `send`、IPC `host_send`、`far.rs` 新动作、`plan.rs` 判断函数、审计、`term send` 的提示、派活技能一节
+- [ ] **`RAPP_TERM` 换终端后变旧**（host-mail 试用 2026-12-13 发现）：Host 换终端后在新终端里 `/resume` 接回对话，进程里的 `RAPP_TERM` 还是旧终端 id，`rapp term park/end` 报 `no caller`，要手动带新编号。`host send` 用进程树兜底（规格 §4.1），`rapp term` 本身要另修
+- [ ] 带 `host send` 的版本发出来以后，sotvault 的 host-mail 技能把门铃换成 `rapp host send --on`（规格 §6）
+
 ## 未经实机验证（交给用户验收）
 
 ### 回到前台自动重连各台设备（SF-261213-25，fix/sf-261213-25，2026-12-13）
