@@ -167,6 +167,8 @@
 
 ### rapp app 第二期第一段：清空、按键（feat/app-keys，2026-12-13）
 
+- 2026-12-13 真机（执行层）：Claude、Grok Bot 过了，结果见验收文档；还剩：Antigravity 整套（在试验对话 rapp-probe 里，先 peek 核对对话名）、窗口最小化时按键、发版后装好的 rApp 上 key enter 出卡、Grok 额度恢复后的回车
+
 规格 `docs/superpowers/specs/2026-12-13-rapp-app-keys-design.md`，计划 `docs/superpowers/plans/2026-12-13-rapp-app-keys.md`，验收清单 `docs/superpowers/specs/2026-12-13-rapp-app-keys-acceptance.md`。
 
 - [ ] 1. `send` 中途动鼠标留下字，`clear` 回 0「清掉了 N 个字」、框空了；三个 app 各 3 次

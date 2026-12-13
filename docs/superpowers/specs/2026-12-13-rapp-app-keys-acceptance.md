@@ -42,3 +42,17 @@ cd rust && RAPP_REAL_HOST=<rapp-host> RAPP_REAL_ACTIONS=<gui/assets/app_actions.
 - **设空值能不能清干净**（规格 §9）：Claude、Grok Bot 上 `clear` 设空值后框是不是真的空了。清不干净就要补删除键，这时回到计划 Task 3，先加一个测试再改。
 - **回车是不是发送**：三个 app 上，框里有字时按回车，是发出去，还是换行。
 - **记录**：`local/app-log` 里，`clear` 两端都有清掉的原文；`key` 只在 app 所在设备有按之前、之后框里的字；服务日志里没有一个字的正文。
+
+
+## 2026-12-13 真机结果（执行层，直接调 `rapp-host app`；卡片那一步在服务的端到端测试里测过，真机要等发版）
+
+| app | 结果 |
+| --- | --- |
+| Claude（「ACC-2 回复测试」） | 删两个字对；删完回车发出，wait/read 取回 OK-101；清空 Host 的字对；框里是别人的字时 clear、delete、esc 都回 2，字没动；空框 Esc 对；留下字后 send 先清后发，取回 OK-103；前台是 Finder 时按键，前台不变 |
+| Grok Bot（「test」） | 第一次：后台删除键不进框（停下回 13，没动别的）→ 改成设值删字；改后删两个字、清空都对 |
+| Claude（改后） | 设值删字 + 回车改成按发送按钮：发出，取回 OK-110 |
+| Antigravity | 没测完：测试时它停在东家的对话上、正在干活（Agent working 二十多分钟），不切对话、不再动 |
+
+没测到：窗口最小化时按键（这台 Mac 上的探针工具最小化不了 Claude、Grok 的窗口；只有自动测试）；Antigravity 的删除和按发送按钮；Grok 的回车（当月额度用完）。
+
+事故：测 Antigravity 前没先核对对话名，探针工具往东家的对话「Silicon-Based Human Vs Hu...」输入框里打了一段测试字（没发出去），随后按 27 次删除；按 Antigravity 的读法框里已空，已通过 Host 告诉东家去看一眼。以后放测试字之前先用 `peek` 核对对话名和空框。
