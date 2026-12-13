@@ -93,6 +93,9 @@ class _Beside implements Beside {
 final _macLinux = TargetPlatformVariant.only(TargetPlatform.macOS)..values.add(TargetPlatform.linux);
 
 void main() {
+  // INLINE-BAR is off by default since 2026-12-13; these tests are the bar's own, so it is on here.
+  setUp(() => inlineBarOn = true);
+  tearDown(() => inlineBarOn = false);
   group('the stage on its own', () {
     late Directory tmp;
     late MainState state;
@@ -692,7 +695,6 @@ void main() {
 
     testWidgets('INLINE-BAR switched off: a Chinese key goes to the terminal as before the bar was merged', (t) async {
       inlineBarOn = false;
-      addTearDown(() => inlineBarOn = true);
       model.apply(scr(['\$ ']));
       await show(t);
       await focusStage(t);
