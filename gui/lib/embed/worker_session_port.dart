@@ -433,6 +433,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
   @visibleForTesting
   void seedSessionForTest(Object sid, SessionLink link, {bool reading = false}) {
     final s = _Session(sid, link, _emit, _framePresented, 0, '', host, sink);
+    s.appLocked = () => locked;
     if (clipClock != null) s.sync = ClipSync(nowMs: clipClock);
     _sessions[sid] = s;
     _focused = sid;
@@ -642,6 +643,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         sink,
         stopGrace: stopGrace,
       );
+      s.appLocked = () => locked;
       s.stream = {
         'mode': args['mode'],
         'fps': args['fps'],
@@ -1353,6 +1355,11 @@ class _Session {
   /// That machine holds text for its right-click menu's 「粘贴」 (`clip_hold`); an older host does not (SF-261212-06).
   bool clipMenu = false;
 
+  /// The app is behind its lock screen (app lock): a right press that came just before still goes, its `clip_hold`
+  /// does not (this device's clipboard leaves nothing while locked).
+  bool Function() appLocked = _unlocked;
+  static bool _unlocked() => false;
+
   /// What `clip_hold` carries at most, in UTF-8 bytes: inline only.
   static const clipHoldLimit = 60000;
 
@@ -1518,7 +1525,7 @@ class _Session {
         plan = await _withLocal();
         if (closed || disconnected) return;
       }
-      if (plan is PastePush && utf8.encode(plan.text).length < clipHoldLimit) {
+      if (plan is PastePush && !appLocked() && utf8.encode(plan.text).length < clipHoldLimit) {
         _write({'cmd': 'clip_hold', 'text': plan.text});
       }
     } catch (_) {
