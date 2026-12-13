@@ -47,6 +47,22 @@ describe('frames', () => {
     expect(qa('c2', '.tick')).toHaveLength(0)
   })
 
+  it('a time axis down: ticks below the lanes across', () => {
+    const { api } = mount()
+    const f: CanvasNode = { id: 'v', type: 'group', x: 100, y: 1000, width: 400, height: 600, label: '竖的',
+      rapp: { v: 1, role: 'frame', template: 'lanes', data: { count: 0, y: { axis: 'time', from: 1797120000, to: 1797206400, scale: 'day' } } } }
+    const head: CanvasNode = { id: 'v/x/a', type: 'text', x: 120, y: 1040, width: 360, height: 32,
+      rapp: { v: 1, role: 'lane', frame: 'v', axis: 'x', data: { label: 'a', count: 0 } } }
+    api.set({ nodes: [f, head], edges: [] })
+    // lo = 1072 + 12, hi = 1580 - CARD_H: 09:00 at 1084 + 18, 06:00 at 1084 + 403; relative to the frame's top.
+    const ticks = qa('v', '.deco .tick.y')
+    expect(ticks).toHaveLength(8)
+    expect([ticks[0].textContent, ticks[0].style.top]).toEqual(['12-13 09:00', '102px'])
+    expect([ticks[7].textContent, ticks[7].style.top]).toEqual(['06:00', '487px'])
+    expect(qa('v', '.deco .tickline.y').map((t) => t.style.top)).toEqual(ticks.map((t) => t.style.top))
+    expect(qa('v', '.tick.x')).toHaveLength(0)
+  })
+
   it('a text diagram container is named by its source', () => {
     const { api } = mount()
     const f: CanvasNode = { id: 'g', type: 'group', x: 0, y: 0, width: 300, height: 400, label: '数据怎么走',
@@ -176,6 +192,12 @@ describe('cards', () => {
     api.patch({ v: 1, seq: 10, upsert: { nodes: [card('c2/k/o', { data: { title: 'o', value: { a: 1 } } }), card('c2/k/b', { data: { title: 'b', value: false } })] } })
     expect(text('c2/k/o', '.v')).toBe('{"a":1}')
     expect(text('c2/k/b', '.v')).toBe('false')
+    api.patch({ v: 1, seq: 11, upsert: { nodes: [card('c2/k/w', { data: { title: 'w', badge: { a: 1 } }, ref: { commit: 7 } })] } })
+    expect(text('c2/k/w', '.bd')).toBe('{"a":1}')
+    expect(q('c2/k/w', '.lk')).toBeNull()
+    const lane = node('c2/x/todo')
+    api.patch({ v: 1, seq: 12, upsert: { nodes: [{ ...lane, rapp: { ...lane.rapp!, value: { b: 2 } as unknown as string, data: { count: 1 } } }] } })
+    expect(text('c2/x/todo', '.lb')).toBe('{"b":2}')
   })
 
   it('personal cards are marked', () => {
@@ -230,6 +252,8 @@ describe('human nodes', () => {
     expect(el('t1')!.classList.contains('tnode')).toBe(true)
     api.patch({ v: 1, seq: 10, upsert: { nodes: [
       { id: 't2', type: 'text', x: 0, y: 900, width: 200, height: 80, text: '看 [x](https://e.test)', color: '#123456' },
+      { id: 't3', type: 'text', x: 0, y: 800, width: 200, height: 80,
+        text: '<svg><a xlink:href="https://evil.test"><text>hi</text></a><a href="https://evil.test"><text>yo</text></a></svg>' },
       { id: 'f 1', type: 'file', x: 0, y: 1000, width: 200, height: 60, file: 'docs/a.md' },
       { id: 'l1', type: 'link', x: 0, y: 1100, width: 200, height: 60, url: 'https://e.test', color: '5' },
     ] } })
@@ -237,6 +261,9 @@ describe('human nodes', () => {
     expect(a.textContent).toBe('x')
     expect(a.hasAttribute('href')).toBe(false)
     expect(el('t2')!.style.borderColor).toBe('rgb(18, 52, 86)')
+    // SVG links in what people wrote lose their address too, xlink:href or href.
+    expect(el('t3')!.textContent).toContain('hi')
+    for (const x of el('t3')!.querySelectorAll('*')) expect([...x.attributes].map((a) => a.localName)).not.toContain('href')
     const f = el('f 1')!
     expect([f.tagName, f.className.includes('fnode'), f.getAttribute('href')]).toEqual(['A', true, openUrl('f 1')])
     expect(text('f 1', '.w')).toBe('文件')

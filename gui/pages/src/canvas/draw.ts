@@ -28,6 +28,8 @@ export function colorOf(c: string | undefined): string | undefined {
 type Data = Record<string, unknown>
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+/** A value from a record as words (R14): text and numbers as they are, anything else as JSON. */
+const shown = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : JSON.stringify(v) ?? '')
 
 function make(document: Document, tag: string, className: string, text?: string): HTMLElement {
   const e = document.createElement(tag)
@@ -162,7 +164,7 @@ function drawLane(node: CanvasNode, document: Document): HTMLElement {
   const limit = num(data.limit)
   let n = limit === undefined ? String(count) : `${count} / ${limit}`
   if (axis === 'y') n += ' 条'
-  e.append(make(document, 'span', 'lb', str(data.label) ?? String(ext.value ?? '')), make(document, 'span', 'n', n))
+  e.append(make(document, 'span', 'lb', str(data.label) ?? (ext.value === undefined || ext.value === null ? '' : shown(ext.value))), make(document, 'span', 'n', n))
   if ((limit !== undefined && count > limit) || ext.style?.tone === 'bad') {
     e.classList.add('over')
     if (limit !== undefined && count > limit) e.append(make(document, 'span', 'ov', `超了 ${count - limit} 张`))
@@ -187,12 +189,12 @@ function drawCard(node: CanvasNode, ctx: DrawCtx): HTMLElement {
     e.append(make(document, 'div', 'ear'), make(document, 'div', 'pc', '个人'))
   }
   const badge = data.badge
-  if (badge !== undefined && badge !== null && badge !== '') e.append(make(document, 'div', 'bd', String(badge)))
+  if (badge !== undefined && badge !== null && badge !== '') e.append(make(document, 'div', 'bd', shown(badge)))
   e.append(make(document, 'div', 't', title))
   const s = make(document, 'div', 's')
   if (data.value !== undefined && data.value !== null) {
     const v = data.value
-    s.append(make(document, 'span', 'v', typeof v === 'string' || typeof v === 'number' ? String(v) : JSON.stringify(v)))
+    s.append(make(document, 'span', 'v', shown(v)))
     const unit = str(data.unit)
     if (unit) s.append(make(document, 'span', 'u', unit))
   }
@@ -203,7 +205,7 @@ function drawCard(node: CanvasNode, ctx: DrawCtx): HTMLElement {
   const ref = ext.ref ?? {}
   const marks: string[] = []
   if (ref.session) marks.push('>_')
-  if (ref.commit) marks.push('#' + ref.commit.slice(0, 7))
+  if (typeof ref.commit === 'string' && ref.commit) marks.push('#' + ref.commit.slice(0, 7))
   if (ref.file) marks.push('文件')
   if (ref.url) marks.push('网址')
   if (marks.length) {
@@ -222,7 +224,10 @@ function drawHuman(node: CanvasNode, document: Document): HTMLElement {
   if (node.type === 'text') {
     e = make(document, 'div', 'node tnode')
     e.innerHTML = renderMarkdown(node.text ?? '')
-    for (const a of e.querySelectorAll('a')) a.removeAttribute('href')
+    // No address anywhere: not on links, not on SVG's (xlink:)href, so nothing in it navigates (B16).
+    for (const x of e.querySelectorAll('*')) {
+      for (const attr of [...x.attributes]) if (attr.localName === 'href') x.removeAttributeNode(attr)
+    }
   } else if (node.type === 'file' || node.type === 'link') {
     const file = node.type === 'file'
     e = make(document, 'a', file ? 'node fnode' : 'node lnode')

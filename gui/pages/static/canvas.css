@@ -24,7 +24,9 @@ html, body {
 a.node { text-decoration: none; color: inherit; }
 
 /* Containers (§8, §9): a title bar with the template and the corner's words, then the decoration. */
-.frame { border: 1px solid var(--line); background: var(--panel); }
+/* The frame lets the page's background through a little, so the cards (--panel) stand out on it. */
+.frame { border: 1px solid var(--line); }
+.frame::before { content: ""; position: absolute; inset: 0; background: var(--bg); opacity: .82; }
 .fh {
   position: absolute; left: 0; right: 0; top: 0; height: 34px; display: flex; align-items: center; gap: 8px;
   padding: 0 12px; border-bottom: 1px solid var(--line); overflow: hidden;
