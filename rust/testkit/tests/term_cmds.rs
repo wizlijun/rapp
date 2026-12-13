@@ -147,6 +147,34 @@ async fn the_reopened_parent_can() {
     r.until_names(&["a", "b"]).await;
 }
 
+/// 7, run in a terminal with the id of one that is gone: a program keeps the `RAPP_TERM` it was started with when it is
+/// taken up again in another terminal (host send spec §4.1). It is the terminal it runs in, and no more than that one.
+#[tokio::test]
+async fn a_stale_rapp_term_is_the_terminal_it_runs_in() {
+    let r = Rig::start().await;
+    let (a, b) = (r.open(None, &["--name", "a"]).await, r.open(None, &["--name", "b"]).await);
+    let w = r.open(Some(&a), &["--name", "w", "--", "zsh"]).await;
+    r.ok(None, &["send", &a, "exit"]).await;
+    r.until_names(&["b", "w"]).await;
+    let again = r.open(None, &["--name", "a"]).await;
+    // In B, whose W is not: still not B's.
+    assert_eq!(end_with_id_in(&r, &b, &a, &w).await, "5");
+    assert_eq!(r.row(&w).await.by, format!("{ID}/{a}(a)"));
+    // In A opened again, which W is.
+    assert_eq!(end_with_id_in(&r, &again, &a, &w).await, "0");
+    r.until_names(&["a", "b"]).await;
+}
+
+/// The exit code of `rapp term end <w>` with `RAPP_TERM` set to `id`, typed in the terminal `at`.
+async fn end_with_id_in(r: &Rig, at: &str, id: &str, w: &str) -> String {
+    let root = r.root.display();
+    let line = format!("RAPP_TERM='{id}' RAPP_LOCAL='{root}/l' '{}' term end '{w}'; echo $? > '{root}/out'", cli_bin().display());
+    let _ = std::fs::remove_file(r.root.join("out"));
+    let seq = r.ok(None, &["send", at, &line]).await;
+    assert_eq!(r.ok(None, &["wait", at, "--after", seq.trim()]).await, "done\n");
+    std::fs::read_to_string(r.root.join("out")).unwrap().trim().to_string()
+}
+
 /// 8.
 #[tokio::test]
 async fn the_ninth() {

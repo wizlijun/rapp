@@ -201,9 +201,12 @@ impl Verb {
 /// Answers one command; every answer has the id of the device it is about as `device` (null for this one while it has none),
 /// and for another device `device_name`, what that is called here. Once `left` completes (its asker is gone), nothing more
 /// is asked of serve. One that serve has already is closed, which keeps it from an open or a send it has not begun, not
-/// from an end; its answer is still waited for, so that the trace has it.
-pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = ()>) -> Value {
+/// from an end; its answer is still waited for, so that the trace has it. `peer_pid`, the process at the other end of the
+/// IPC, tells the terminal it was run in when its `RAPP_TERM` is no more ([`run_in`]).
+pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left: impl Future<Output = ()>) -> Value {
     tokio::pin!(left);
+    let run_in = run_in(state, cmd, peer_pid).await;
+    let cmd = run_in.as_ref().unwrap_or(cmd);
     let to = target(state, &cmd["device"]);
     if let Ok(Some((device, name))) = &to {
         let mut v = far::ask(state, device, cmd, left).await;
@@ -369,6 +372,27 @@ pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_
     }
     let (term, name) = tokio::time::timeout_at(until, whose(state, peer_pid?)).await.ok()??;
     Some((term.clone(), name, term))
+}
+
+/// `cmd` with the terminal it was run in as its caller, when the one its `RAPP_TERM` names (`caller`) is not live here: a
+/// program keeps the `RAPP_TERM` it was started with when it is taken up again in another terminal (host send spec §4.1).
+/// That is then the one the process at the other end (`peer_pid`) runs in ([`caller_of`]): the terminal whose holder it
+/// runs under, never another. None when it stays as it was: for a command whose caller serve is not told, one with no
+/// caller (the command line), one without a peer (TCP), and when neither lookup finds one (serve then answers for the given
+/// one, as before: `no caller`).
+async fn run_in(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>) -> Option<Value> {
+    if !Verb::of(cmd).is_some_and(|v| v.acts) {
+        return None;
+    }
+    let given = term_id(&cmd["caller"])?;
+    let (term, ..) = caller_of(state, Some(given), Some(peer_pid?)).await?;
+    if term == given {
+        return None;
+    }
+    state.log.event(Lvl::Info, "term_caller_by_process", json!({"given": given, "term": term}));
+    let mut cmd = cmd.clone();
+    cmd["caller"] = json!(term);
+    Some(cmd)
 }
 
 /// What serve is asked for `verb` with `args` (its [`Verb::args`]) on this device, `here`; `far` goes with a `caller` on another.
@@ -546,7 +570,12 @@ pub(crate) mod tests {
         }
 
         pub(crate) async fn ask(&self, cmd: Value) -> Value {
-            handle(&self.svc.state, &cmd, std::future::pending()).await
+            handle(&self.svc.state, &cmd, None, std::future::pending()).await
+        }
+
+        /// [`Dev::ask`] by the process `pid` at the other end of the IPC.
+        pub(crate) async fn ask_from(&self, cmd: Value, pid: Option<u32>) -> Value {
+            handle(&self.svc.state, &cmd, pid, std::future::pending()).await
         }
 
         /// The next thing serve saw.
@@ -961,7 +990,7 @@ pub(crate) mod tests {
         let state = d.svc.state.clone();
         let asked = tokio::spawn(async move {
             let began = tokio::time::Instant::now();
-            let r = handle(&state, &cmd, std::future::pending()).await;
+            let r = handle(&state, &cmd, None, std::future::pending()).await;
             (r["error"].clone(), began.elapsed().as_secs() / 10)
         });
         d.next().await;
@@ -1163,6 +1192,60 @@ pub(crate) mod tests {
         assert_eq!(caller_of(s, Some(stale), None).await, None);
         assert_eq!(caller_of(s, None, Some(7)).await, None);
         assert_eq!(caller_of(s, None, None).await, None);
+    }
+
+    /// Serve's for a command run by a process: [`callers`], and every other request is done for `CHILD`.
+    fn done_for(req: &Value) -> Option<Value> {
+        match req["op"].as_str() {
+            Some("told" | "whose") => callers(req),
+            _ => Some(json!({"ok": true, "term": CHILD})),
+        }
+    }
+
+    /// What serve was asked, by `op`, up to and with the request itself (the first op that is no lookup), and that one.
+    async fn lookups_then(d: &mut Dev) -> (Vec<String>, Value) {
+        let mut ops = Vec::new();
+        loop {
+            let req = d.next().await;
+            let op = req["op"].as_str().unwrap_or_default().to_string();
+            ops.push(op.clone());
+            if op != "told" && op != "whose" {
+                return (ops, req);
+            }
+        }
+    }
+
+    /// A program keeps the `RAPP_TERM` it was started with when it is taken up again in another terminal (host send spec
+    /// §4.1). A live one is the caller, whoever runs it; one that is no more, the terminal the process at the other end runs
+    /// in; in none, the given one as before (serve says `no caller`). Never looked up without a caller, without a peer, or
+    /// for a command whose caller serve is not told.
+    #[tokio::test]
+    async fn a_stale_rapp_term_is_the_terminal_its_process_runs_in() {
+        let stale = "term:pty:00000000000000cc";
+        let end = |caller: Option<&str>| json!({"cmd": "term_end", "term": "w", "caller": caller});
+        // `RAPP_TERM`, the peer, the caller serve is told, and what it is asked first.
+        type Case<'a> = (Option<&'a str>, Option<u32>, Option<&'a str>, &'a [&'a str]);
+        let cases: [Case; 6] = [
+            (Some(ME), Some(42), Some(ME), &["told"]),
+            (Some(stale), Some(42), Some(CHILD), &["told", "whose"]),
+            (Some(stale), Some(7), Some(stale), &["told", "whose"]),
+            (Some(stale), None, Some(stale), &[]),
+            (None, Some(42), None, &[]),
+            (Some("boss"), Some(42), None, &[]),
+        ];
+        for (caller, pid, want, lookups) in cases {
+            let mut d = dev(done_for).await;
+            assert_eq!(d.ask_from(end(caller), pid).await["ok"], true, "{caller:?} {pid:?}");
+            let (ops, req) = lookups_then(&mut d).await;
+            assert_eq!(ops[..ops.len() - 1], *lookups, "{caller:?} {pid:?}");
+            assert_eq!((req["op"].as_str(), req["caller"]["term"].as_str()), (Some("end_own"), want), "{caller:?} {pid:?}");
+            // The trace has the same one.
+            assert_eq!(d.lines()[0]["caller"]["term"].as_str(), want, "{caller:?} {pid:?}");
+        }
+        // A command that changes nothing is not told who asks: nothing is looked up for it.
+        let mut d = dev(done_for).await;
+        d.ask_from(json!({"cmd": "term_read", "term": "w", "caller": stale}), Some(42)).await;
+        assert_eq!(lookups_then(&mut d).await.0, ["read"]);
     }
 
     /// Serve that does not answer: both lookups give up together after `LOOK_WAIT`, so the far send still has its whole
