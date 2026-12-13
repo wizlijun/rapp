@@ -74,7 +74,7 @@ public func performClear(chat: String, left: LeftText?, profile: AppProfile, dri
 }
 
 /// Presses `keys` one by one (see `parseKeys`). Delete and Return act only on the Host's words; Return also needs
-/// the box to read exactly `expect`. Esc acts on any words.
+/// the box to read exactly `expect`. Esc, like delete, only on an empty box or the Host's words.
 public func performKeys(_ keys: [BoxKey], chat: String, left: LeftText?, expect: String?,
                         profile: AppProfile, driver: AppDriver) -> BoxReport {
     BoxRun(chat: chat, left: left, profile: profile, d: driver).keys(keys, expect: expect)
@@ -268,7 +268,8 @@ private final class BoxRun {
                 if end == .empty { return report(.notMine(BoxWords.emptyNoEnter)) }
                 if !mine { return report(.notMine(BoxWords.notMineNoEnter)) }
             case .esc:
-                break
+                // Some apps take the words away on Esc: only on an empty box or the Host's words.
+                if end != .empty && !mine { return report(.notMine(BoxWords.notMineUntouched)) }
             }
             if let stop = activateOnce() { return report(stop) }
             // 3. The focus in the box, read back.

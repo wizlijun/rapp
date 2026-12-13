@@ -56,10 +56,11 @@ pub(crate) fn get(home: &Path, id: &str, now: i64) -> Option<Left> {
 }
 
 /// What is kept for the app `id`, as the reply `r` of `rapp-host app` says the box ended: the Host's words (`boxEnd`
-/// "mine", with `boxLeft` and `title`) are kept, in place of what was; an empty box or someone else's words forget it;
-/// a box not read changes nothing. A file that cannot be read is written anew.
+/// "mine", with `boxLeft` and `title`) are kept, in place of what was; an empty box or someone else's words in the same
+/// conversation (`title`) forget it; a box not read, or of another conversation, changes nothing. A file that cannot be read is written anew.
 pub(crate) fn settle(home: &Path, id: &str, r: &Value, caller: Option<&str>, now: i64) -> std::io::Result<()> {
-    let left = match (r["boxEnd"].as_str(), r["boxLeft"].as_str().filter(|s| !s.is_empty()), r["title"].as_str()) {
+    let title = r["title"].as_str();
+    let left = match (r["boxEnd"].as_str(), r["boxLeft"].as_str().filter(|s| !s.is_empty()), title) {
         (Some("mine"), Some(text), Some(title)) => Some(Left { title: title.into(), text: text.into(), caller: caller.map(Into::into), at: now }),
         (Some("empty" | "other"), ..) => None,
         _ => return Ok(()),
@@ -68,8 +69,11 @@ pub(crate) fn settle(home: &Path, id: &str, r: &Value, caller: Option<&str>, now
         Some(l) => {
             all.insert(id.into(), l);
         }
+        // Only the box of the conversation it was left in says whether it is there still.
         None => {
-            all.remove(id);
+            if all.get(id).is_some_and(|l| Some(l.title.as_str()) == title) {
+                all.remove(id);
+            }
         }
     })
     .1
@@ -127,6 +131,21 @@ mod tests {
             assert_eq!(get(d.path(), "claude-desktop", NOW), None, "{end}");
             assert_eq!(file(d.path()), json!({}), "{end}");
         }
+    }
+
+    /// Final review I2: what another conversation's box ended as says nothing of this one's.
+    #[test]
+    fn an_empty_or_other_box_forgets_it_only_in_its_own_chat() {
+        let d = tempfile::tempdir().unwrap();
+        settle(d.path(), "claude-desktop", &mine("zq"), None, NOW).unwrap();
+        for end in ["empty", "other"] {
+            for r in [json!({"ok": true, "boxEnd": end, "title": "另一个对话"}), json!({"ok": true, "boxEnd": end})] {
+                settle(d.path(), "claude-desktop", &r, None, NOW).unwrap();
+                assert_eq!(get(d.path(), "claude-desktop", NOW).unwrap().text, "zq", "{r}");
+            }
+        }
+        settle(d.path(), "claude-desktop", &json!({"ok": true, "boxEnd": "empty", "title": TITLE}), None, NOW).unwrap();
+        assert_eq!(get(d.path(), "claude-desktop", NOW), None);
     }
 
     #[test]

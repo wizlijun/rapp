@@ -843,16 +843,17 @@ final class AppRequestTests: XCTestCase {
         XCTAssertNil(r.fields["sent"], r.line)
     }
 
-    func testKeyOnSomeonesWordsSaysHowManyCharactersAndNotHosts() {
+    /// Final review I3: Esc on someone's words is not pressed, as delete is not.
+    func testEscOnSomeonesWordsIs2AndPressesNothing() {
         let d = claude(input: "draft")
-        d.escClears = false
+        d.escClears = true
         let r = handle(key(["esc"]), host(claude: d))
-        expect(r, exit: 0)
-        XCTAssertEqual(r.fields["keysPressed"] as? Int, 1, r.line)
-        XCTAssertEqual(r.fields["box"] as? String, "draft", r.line)
-        XCTAssertEqual(r.fields["boxChars"] as? Int, 5, r.line)
-        XCTAssertEqual(r.fields["boxMine"] as? Bool, false, r.line)
+        expect(r, exit: 2, error: "not_mine")
+        XCTAssertEqual(r.fields["keysPressed"] as? Int, 0, r.line)
         XCTAssertEqual(r.fields["boxEnd"] as? String, "other", r.line)
+        XCTAssertEqual(r.fields["title"] as? String, "Weekend plan", r.line)
+        XCTAssertEqual(d.calls, [], r.line)
+        XCTAssertEqual(d.input, "draft", r.line)
     }
 
     func testBadKeysAre2AndTouchNothing() {

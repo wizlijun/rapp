@@ -37,7 +37,7 @@ rapp app read [设备/]<app> [--json]                               取回复
 rapp app clear [设备/]<app> --chat <对话名> [--json]              清掉你留在输入框里的字（别人的字不动）
 rapp app key [设备/]<app> --chat <对话名> [--hold 秒] [--json] <键>[,<键>…]    按键：delete、enter、esc；enter 要东家点头，只能放最后
 （<app> 写名字或编号，比如 claude、antigravity、grok；只有 Mac 上的 app 能这样用）
-（发话前要东家在卡片上点头：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
+（发话前要东家在卡片上点头：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等；key 在 enter 前还有别的键，就只写 enter 再运行）
 （上一句的回复取走以前不能再发；退出码 4 是不知道发出去没有，先去 app 里看一眼，别直接重发）
 rapp update [--yes] [--timeout 秒] [--json]      立即升级到最新版
 rapp update check [--timeout 秒] [--json]       只检查（并下载），不装
@@ -560,6 +560,8 @@ mod tests {
         assert_eq!(p("app ls --json"), Ok(Cmd::App { what: crate::app::What::Ls { device: None }, json: true }));
         assert!(crate::app::VERBS.iter().all(|v| USAGE.contains(&format!("\nrapp app {v} "))));
         assert!(USAGE.contains("发话前要东家在卡片上点头") && USAGE.contains("7 是还在等，用同样的参数再运行一次接着等"));
+        // Final review I1: run again as it was, a key would press the keys before its enter once more.
+        assert!(USAGE.contains("接着等；key 在 enter 前还有别的键，就只写 enter 再运行）"));
         assert_eq!(p("app").unwrap_err(), "要写 ls、send、wait、read、clear 或 key");
         assert_eq!(
             p("app clear claude --chat c"),

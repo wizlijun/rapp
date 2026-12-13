@@ -138,6 +138,8 @@ const NO_EXPECT: &str = "按回车要带上东家看过的字";
 /// An enter not pressed yet after keys that were: run again as it was, they would be pressed again.
 const KEYS_WAITING: &str = "前面的键按过了，回车还在等东家点头。接着等只写 enter 再运行一次";
 const KEYS_EXPIRED: &str = "卡片过期了。前面的键按过了，只写 enter 再运行一次会重新请东家点头";
+/// What any other failure after them adds.
+const KEYS_PRESSED: &str = "前面的键按过了，只写 enter 再运行";
 
 /// What a device not key-trusted is told of a send it asked for: nothing was done.
 const NOT_KEY_TRUSTED: &str = "not key-trusted";
@@ -680,34 +682,50 @@ where
     }
     let keys = keys_of(&cmd["keys"]).unwrap_or_default();
     let before = keys.split_last().map_or(&[][..], |(_, before)| before);
+    // How many keys were pressed before the enter; none, when there were none to press.
+    let mut pressed = None;
     if !before.is_empty() {
         let r = step(Verb::Key, json!({"keys": before, "thenEnter": true})).await;
         if r["ok"] != true {
             return (r, None, None);
         }
+        pressed = Some(r["keysPressed"].as_u64().unwrap_or(before.len() as u64));
     }
     let r = step(Verb::Peek, json!({})).await;
     if r["ok"] != true {
-        return (r, None, None);
+        return (after_keys(r, pressed), None, None);
     }
     let Some(words) = r["box"].as_str().filter(|b| !b.is_empty()).map(String::from) else {
-        return (fail("bad_reply", 3, HOST_FAILED), None, None);
+        return (after_keys(fail("bad_reply", 3, HOST_FAILED), pressed), None, None);
     };
     let approval = match nod(state, (device, called), app, &json!({"text": words, "chat": cmd["chat"], "hold": cmd["hold"]}), who).await {
         Ok(approval) => approval,
         Err(mut r) => {
             // Run again as it was, the keys before would be pressed again.
             match r["error"].as_str() {
-                Some("waiting") if !before.is_empty() => r["detail"] = json!(KEYS_WAITING),
-                Some("expired") if !before.is_empty() => r["detail"] = json!(KEYS_EXPIRED),
+                Some("waiting") if pressed.is_some() => r["detail"] = json!(KEYS_WAITING),
+                Some("expired") if pressed.is_some() => r["detail"] = json!(KEYS_EXPIRED),
                 _ => {}
             }
-            return (r, None, None);
+            return (after_keys(r, pressed), None, None);
         }
     };
     let r = step(Verb::Key, json!({"keys": ["enter"], "expect": words, "approval": approval})).await;
     let sent = (r["ok"] == true && r["sent"] == true).then_some(words);
+    let r = if r["ok"] == true { r } else { after_keys(r, pressed) };
     (r, Some(approval), sent)
+}
+
+/// The failure `r` after `pressed` keys before an enter (none: there were none): it counts them too, and says that the enter
+/// alone is what runs again, unless it says so already or the enter may have gone (4: nothing is to run again).
+fn after_keys(mut r: Value, pressed: Option<u64>) -> Value {
+    let Some(pressed) = pressed else { return r };
+    r["keysPressed"] = json!(pressed + r["keysPressed"].as_u64().unwrap_or_default());
+    let detail = r["detail"].as_str().unwrap_or_default();
+    if r["code"] != UNSURE_CODE && r["pressed"] != true && !detail.contains("前面的键按过了") {
+        r["detail"] = json!(if detail.is_empty() { KEYS_PRESSED.into() } else { format!("{detail}。{KEYS_PRESSED}") });
+    }
+    r
 }
 
 /// [`enter_steps`] for the app `id` of this Mac in `chat`, typed here; each step done here, none in the record of its own. The
@@ -2945,12 +2963,48 @@ exit "$(cat "$d/app-$verb.code")"
         ] {
             says_.lock().unwrap().ask = answer;
             let r = app(&d, key(&["delete", "enter"])).await;
-            assert_eq!(r, json!({"ok": false, "error": error, "code": 7, "detail": after_keys, "device": ID}));
+            assert_eq!(r, json!({"ok": false, "error": error, "code": 7, "detail": after_keys, "keysPressed": 2, "device": ID}));
             let r = app(&d, key(&["enter"])).await;
             assert_eq!(r, json!({"ok": false, "error": error, "code": 7, "detail": alone, "device": ID}));
         }
         assert_eq!(KEYS_WAITING, "前面的键按过了，回车还在等东家点头。接着等只写 enter 再运行一次");
         assert_eq!(KEYS_EXPIRED, "卡片过期了。前面的键按过了，只写 enter 再运行一次会重新请东家点头");
+    }
+
+    /// Final review I1: once the keys before an enter were pressed, every failure after them says how many, and that the
+    /// enter alone is what runs again.
+    #[tokio::test]
+    async fn any_failure_after_keys_says_they_were_pressed_and_to_run_enter_alone() {
+        let (d, says_) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下", 0);
+        says(&d, "key", &deleted(), 0);
+        says(&d, "peek", &peeked(), 0);
+        let then = |detail: &str| format!("{detail}。{KEYS_PRESSED}");
+        for (answer, error, code, detail) in [
+            (json!({"error": "denied", "why": "denied", "term": ME}), "denied", 6, then(DENIED)),
+            (json!({"error": "asking", "term": ME}), "asking", 11, then(ASKING)),
+            (json!({"error": "denied", "why": "void", "term": ME}), "void", 3, then(VOIDED)),
+            (json!({"error": "unknown op"}), "not_asked", 3, then(OLD_TERM)),
+            (json!({"error": "what"}), "not_asked", 3, then(NOT_ASKED)),
+        ] {
+            says_.lock().unwrap().ask = answer.clone();
+            let r = app(&d, key(&["delete", "delete", "enter"])).await;
+            assert_eq!(r, json!({"ok": false, "error": error, "code": code, "detail": detail, "keysPressed": 2, "device": ID}), "{answer}");
+            // The enter alone says nothing of keys.
+            let r = app(&d, key(&["enter"])).await;
+            assert!(r.get("keysPressed").is_none() && !r["detail"].as_str().unwrap().contains(KEYS_PRESSED), "{r}");
+        }
+        // A box that could not be read for the card: the same.
+        let human = json!({"ok": false, "error": "human", "detail": "有人在用这台电脑，没动", "restored": false});
+        says(&d, "peek", &human, 10);
+        let r = app(&d, key(&["delete", "delete", "enter"])).await;
+        assert_eq!((&r["code"], &r["keysPressed"]), (&json!(10), &json!(2)), "{r}");
+        assert_eq!(r["detail"], json!(then("有人在用这台电脑，没动")), "{r}");
+        // A box read empty after the keys.
+        says(&d, "peek", &json!({"ok": true, "title": TITLE, "box": "", "boxMine": false, "restored": false}), 0);
+        let r = app(&d, key(&["delete", "delete", "enter"])).await;
+        assert_eq!(r, json!({"ok": false, "error": "bad_reply", "code": 3, "detail": then(HOST_FAILED), "keysPressed": 2, "device": ID}));
+        assert_eq!(KEYS_PRESSED, "前面的键按过了，只写 enter 再运行");
     }
 
     #[tokio::test]
@@ -3090,7 +3144,7 @@ exit "$(cat "$d/app-$verb.code")"
         says(&b, "key", &deleted(), 0);
         says_.lock().unwrap().ask = json!({"error": "waiting", "term": ME});
         let r = app(&a, there(key(&["delete", "enter"]))).await;
-        assert_eq!(r, far(json!({"ok": false, "error": "waiting", "code": 7, "detail": KEYS_WAITING})));
+        assert_eq!(r, far(json!({"ok": false, "error": "waiting", "code": 7, "detail": KEYS_WAITING, "keysPressed": 2})));
         let got = asked(&b);
         assert_eq!(verbs(&got), ["ls", "ls", "key", "ls", "peek"]);
         assert_eq!((&got[2]["keys"], &got[2]["thenEnter"]), (&json!(["delete"]), &json!(true)));

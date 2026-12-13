@@ -293,14 +293,24 @@ final class AppBoxTests: XCTestCase {
         XCTAssertEqual(r.end, .other)
     }
 
-    func testEscWorksOnSomeonesWords() throws {
+    /// Final review I3: Esc may take the words away in some apps, so it is pressed on someone's words no more than delete is.
+    func testEscOnSomeonesWordsIsNotMineAndPressesNothing() throws {
         let d = claude("draft")
+        let r = performKeys([.esc], chat: "Weekend plan", left: nil, expect: nil, profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .notMine("框里不是你留下的字，没动"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.pressed, 0)
+        XCTAssertEqual(r.end, .other)
+        XCTAssertEqual(d.input, "draft")
+    }
+
+    func testEscOnAnEmptyBoxIsPressed() throws {
+        let d = claude()
         let r = performKeys([.esc], chat: "Weekend plan", left: nil, expect: nil, profile: try claudeProfile(), driver: d)
         XCTAssertEqual(r.outcome, .keys(changed: false))
         XCTAssertEqual(d.calls, [.focus, .key(.esc)])
         XCTAssertEqual(r.pressed, 1)
-        XCTAssertEqual(r.end, .other)
-        XCTAssertEqual(d.input, "draft")
+        XCTAssertEqual(r.end, .empty)
     }
 
     func testEscThatChangesTheBoxSaysSoAndItIsNoLongerHostText() throws {
