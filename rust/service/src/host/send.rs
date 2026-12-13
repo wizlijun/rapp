@@ -61,42 +61,74 @@ pub fn line(text: &str, from: &From) -> Result<String, &'static str> {
 }
 
 /// `host_send` from the IPC: `{"text", "caller"?, "device"?}`. The caller is the terminal its `RAPP_TERM` names, else the
-/// one the process at the other end (`peer_pid`) runs in (§4.1).
+/// one the process at the other end (`peer_pid`) runs in (§4.1). With another device, that one's Host, and the answer says
+/// which device it is about (`device`, `device_name`), as `term send`'s does.
 pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>) -> Value {
-    match crate::term_cmd::target(state, &cmd["device"]) {
-        Ok(None) => {}
-        // Another device's Host: not yet (host send plan, Task 4).
-        Ok(Some(_)) => return err("other device"),
+    let to = match crate::term_cmd::target(state, &cmd["device"]) {
+        Ok(to) => to,
         Err(e) => return err(e),
-    }
-    let text = cmd["text"].as_str().unwrap_or_default();
-    let (from, caller) = match crate::term_cmd::caller_of(state, cmd["caller"].as_str(), peer_pid).await {
-        Some((id, name, num)) => (From::Term { device: None, name, num }, Some(id)),
-        None => (From::Cli { device: None }, None),
     };
-    here(state, from, caller, text).await
+    let text = cmd["text"].as_str().unwrap_or_default();
+    let caller = crate::term_cmd::caller_of(state, cmd["caller"].as_str(), peer_pid).await;
+    let from = match &caller {
+        Some((_, name, num)) => From::Term { device: None, name: name.clone(), num: num.clone() },
+        None => From::Cli { device: None },
+    };
+    match to {
+        None => here(state, from, caller.map(|c| c.0), None, text).await,
+        Some((id, name)) => {
+            let mut v = elsewhere(state, &from, (&id, &name), caller.map(|(term, name, _)| (term, name)), text).await;
+            (v["device"], v["device_name"]) = (json!(id), json!(name));
+            v
+        }
+    }
+}
+
+/// Sends `text` from `from` (`caller`: its terminal, by id and name) to the Host of the device `id`, called `name` here.
+/// That device writes the source and says whether its Host took it (§3: the sender is called there what that one calls
+/// it); what has no words, or too many even without the source, is not sent. Audited here too, with the words as they were
+/// given.
+async fn elsewhere(state: &Arc<State>, from: &From, (id, name): (&str, &str), caller: Option<(String, String)>, text: &str) -> Value {
+    let v = if text.trim().is_empty() {
+        err(EMPTY)
+    } else if text.len() > MAX {
+        err(TOO_LONG)
+    } else {
+        crate::term_cmd::far::host_send(state, id, caller, text).await
+    };
+    let target = match v["term"].as_str() {
+        Some(term) if v["ok"] == true => {
+            let host = v["name"].as_str().unwrap_or_default();
+            audit::Term { id: term.into(), name: format!("{name}/{host}"), cwd: None }
+        }
+        _ => audit::Term { id: id.into(), name: name.into(), cwd: None },
+    };
+    record(state, from, Some(target), text, v["error"].as_str().unwrap_or(SENT), None);
+    v
 }
 
 /// Sends `text` from `from` to this device's Host: `{"ok", "term", "name", "seq"}` (its terminal, and the status it went
-/// to when that is known), or `{"error"}`. `caller_term`: the terminal of this device it comes from, if any.
-pub async fn here(state: &Arc<State>, from: From, caller_term: Option<String>, text: &str) -> Value {
+/// to when that is known), or `{"error"}`. `caller_term`: the terminal of this device it comes from, if any; `device`: the
+/// id of the device it comes from, none for this one.
+pub async fn here(state: &Arc<State>, from: From, caller_term: Option<String>, device: Option<String>, text: &str) -> Value {
+    let device = device.as_deref();
     let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let target = host.as_ref().and_then(|h| Some(audit::Term { id: h.term.clone()?, name: h.name.clone(), cwd: None }));
     let line = match line(text, &from) {
         Ok(l) => l,
-        Err(e) => return refused(state, &from, target, text, e),
+        Err(e) => return refused(state, &from, target, text, e, device),
     };
     let Some(target) = target.filter(|_| state.components.is_on(ID)) else {
-        return refused(state, &from, None, &line, NO_HOST);
+        return refused(state, &from, None, &line, NO_HOST, device);
     };
     if caller_term.as_deref() == Some(target.id.as_str()) {
-        return refused(state, &from, Some(target), &line, SELF);
+        return refused(state, &from, Some(target), &line, SELF, device);
     }
     let out = ask(state, line.clone()).await;
     // The terminal it went to, as the component saw it then.
     let target = audit::Term { id: out["term"].as_str().unwrap_or(&target.id).to_string(), ..target };
     let code = out["error"].as_str();
-    record(state, &from, Some(target.clone()), &line, code.unwrap_or(SENT));
+    record(state, &from, Some(target.clone()), &line, code.unwrap_or(SENT), device);
     match code {
         Some(code) => err(code),
         None => json!({"ok": true, "term": target.id, "name": target.name, "seq": out["seq"]}),
@@ -120,13 +152,14 @@ async fn ask(state: &Arc<State>, line: String) -> Value {
     }
 }
 
-fn refused(state: &State, from: &From, target: Option<audit::Term>, line: &str, code: &str) -> Value {
-    record(state, from, target, line, code);
+fn refused(state: &State, from: &From, target: Option<audit::Term>, line: &str, code: &str, device: Option<&str>) -> Value {
+    record(state, from, target, line, code, device);
     err(code)
 }
 
-/// One audit line: who sent which line to which terminal, and what came of it (`SENT`, or why not).
-fn record(state: &State, from: &From, target: Option<audit::Term>, line: &str, decision: &str) {
+/// One audit line: who sent which line to which terminal, and what came of it (`SENT`, or why not). `device`: the one it
+/// came from, when that is another.
+fn record(state: &State, from: &From, target: Option<audit::Term>, line: &str, decision: &str, device: Option<&str>) {
     let Some(root) = state.own_name.data_root() else { return };
     let caller = match from {
         From::Term { name, num, .. } => Some(audit::Term { id: num.clone(), name: name.clone(), cwd: None }),
@@ -136,6 +169,7 @@ fn record(state: &State, from: &From, target: Option<audit::Term>, line: &str, d
         ts: audit::now_ms(),
         via: audit::via::HOST_SEND.into(),
         who: audit::who::TERM.into(),
+        device: device.map(String::from),
         caller,
         target,
         text: Some(line.into()),

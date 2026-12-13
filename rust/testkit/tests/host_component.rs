@@ -50,9 +50,13 @@ fn host_opts() -> HostOpts {
 
 impl Rig {
     async fn start(opts: HostOpts, prepare: impl FnOnce(&Path)) -> Rig {
-        let windows = Windows::new();
+        Rig::start_on(Windows::new(), opts, prepare).await
+    }
+
+    /// [`Rig::start`] on the device of `windows`.
+    async fn start_on(windows: Windows, opts: HostOpts, prepare: impl FnOnce(&Path)) -> Rig {
         let (root, at) = (&windows.root, windows.root.display());
-        std::fs::create_dir_all(root.join("agent").join(ID)).unwrap();
+        std::fs::create_dir_all(root.join("agent").join(&windows.id)).unwrap();
         script(
             &root.join("host.sh"),
             &format!(
@@ -1360,7 +1364,12 @@ async fn host_send(a: &Rig, mut cmd: Value) -> Value {
 
 /// The audit lines of `host_send`.
 fn send_audit(a: &Rig) -> Vec<Value> {
-    let dir = rapp_net::audit::dir(&a.root);
+    send_audit_at(&a.root)
+}
+
+/// The same of the device with the data root `root`.
+fn send_audit_at(root: &Path) -> Vec<Value> {
+    let dir = rapp_net::audit::dir(root);
     let files = std::fs::read_dir(dir).map(|d| d.map(|e| e.unwrap().path()).collect::<Vec<_>>()).unwrap_or_default();
     let lines = files.iter().flat_map(|f| {
         std::fs::read_to_string(f).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect::<Vec<Value>>()
@@ -1539,4 +1548,44 @@ async fn a_wake_still_goes_after_a_host_send() {
     let got = a.lines("got");
     // With no center service here, what it could not tell the phone is said behind.
     assert!(got[0] == "写 ok（来自本机命令行，不用回话）" && got[1].starts_with("巡检：ASK.md 第 1 条（一）有了答复：好"), "{got:?}");
+}
+
+/// From another device (`rapp host send --on`, spec §2): its Host gets the line with the name it has for the sender at the
+/// end, and the audit there says which device it came from. With the component off there, there is no Host.
+#[tokio::test]
+async fn host_send_reaches_the_other_devices_host() {
+    const B: &str = "234567891";
+    let key = rapp_wire::Key::new_local();
+    let more = json!({"key": key.to_string()});
+    let b = Rig::start_on(Windows::of(B, &more), host_opts(), |root| saved(root, send_settings(root, "host.sh"))).await;
+    let a = Windows::of(ID, &more);
+    let a_svc = a.service(None).await;
+    common::devices::knows(&a.home(), &b.svc, B, &key, &[a_addr(&b.svc).to_string()]).await;
+    let a_home = a.home();
+    let send = || ipc_once(&a_svc, &a_home, json!({"cmd": "host_send", "device": "mini", "text": "x"}));
+    let end = Instant::now() + LONG;
+    let r = loop {
+        let r = send().await;
+        if !matches!(r["error"].as_str(), Some("no host" | "starting")) || Instant::now() >= end {
+            break r;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!((&r["ok"], &r["name"], &r["device"], &r["device_name"]), (&json!(true), &json!("host"), &json!(B), &json!("mini")), "{r}");
+    let term = r["term"].as_str().unwrap().to_string();
+    b.until("the line", |b| !b.lines("got").is_empty()).await;
+    let there: Vec<Value> = send_audit(&b).into_iter().filter(|l| l["decision"] == "sent").collect();
+    assert_eq!(there.len(), 1, "{there:?}");
+    let from_a = "x（来自 test-a 的命令行，不用回话）";
+    assert_eq!((&there[0]["device"], &there[0]["target"]["id"], &there[0]["text"]), (&json!(ID), &json!(term), &json!(from_a)));
+    assert_eq!(b.lines("got"), [from_a]);
+    let a_root = a.root.clone();
+    let here: Vec<Value> = send_audit_at(&a_root).into_iter().filter(|l| l["decision"] == "sent").collect();
+    assert_eq!((here.len(), &here[0]["target"]["id"], &here[0]["text"]), (1, &json!(term), &json!("x")), "{here:?}");
+
+    let r = b.set(json!({"on": false})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let r = send().await;
+    assert_eq!((&r["error"], &r["device"]), (&json!("no host"), &json!(B)), "{r}");
+    assert_eq!(b.lines("got").len(), 1, "{:?}", b.lines("got"));
 }
