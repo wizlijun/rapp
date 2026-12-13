@@ -1,5 +1,6 @@
 // SF-261212-04: the clipboard between this device and the remote, through the Flutter session port (Windows, Linux,
 // Android). Test names carry the case numbers of the design: #1–#19, and N1–N3 for the three added later.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -50,8 +51,14 @@ class ClipHost extends FakeHost {
     return true;
   }
 
+  /// Holds the next stamp reads back until completed (input meanwhile must wait).
+  Completer<void>? gate;
+
   @override
-  Future<Object?> clipboardStamp() async => numbered ? changes : clipFingerprint(await readClipboard());
+  Future<Object?> clipboardStamp() async {
+    await gate?.future;
+    return numbered ? changes : clipFingerprint(await readClipboard());
+  }
 
   @override
   Future<bool> clipboardConcealed() async => concealed;
@@ -81,18 +88,37 @@ class Rig {
   List<String> get keys => [
         for (final m in sent)
           if (m['cmd'] == 'key') '${m['keyCode']}:${m['modifiers']}:${m['down']}'
-          else if (const {'clip_set', 'paste'}.contains(m['cmd'])) '${m['cmd']}:${m['text']}'
+          else if (const {'clip_set', 'paste', 'clip_hold'}.contains(m['cmd'])) '${m['cmd']}:${m['text']}'
           else if (m['cmd'] == 'mouse') 'mouse',
       ];
 
-  Future<void> start(Object sid, {ClipKeys keys = ClipKeys.mac, bool clipSet = true, bool use = true}) async {
+  Future<void> start(Object sid, {ClipKeys keys = ClipKeys.mac, bool clipSet = true, bool clipMenu = false, bool use = true}) async {
     port.seedSessionForTest(sid, link, reading: true);
-    if (use) await active(sid, keys: keys, clipSet: clipSet);
+    if (use) await active(sid, keys: keys, clipSet: clipSet, clipMenu: clipMenu);
   }
 
-  Future<void> active(Object? sid, {Object? carrier, ClipKeys keys = ClipKeys.mac, bool clipSet = true}) async {
-    await port.invoke('clipboard_active', {'sid': sid, 'carrier': carrier ?? sid, 'keys': keys.name, 'clip_set': clipSet});
+  Future<void> active(Object? sid, {Object? carrier, ClipKeys keys = ClipKeys.mac, bool clipSet = true, bool clipMenu = false}) async {
+    await port.invoke('clipboard_active', {
+      'sid': sid,
+      'carrier': carrier ?? sid,
+      'keys': keys.name,
+      'clip_set': clipSet,
+      'clip_menu': clipMenu,
+    });
   }
+
+  /// A mouse press or release there, not waited on.
+  Future<Object?> mouse(Object sid, String kind, String button) =>
+      port.invoke('mouse', {'sid': sid, 'window': 1, 'kind': kind, 'button': button, 'x': 1.0, 'y': 1.0, 'clicks': 1});
+
+  /// Everything that went, mouse included, in order.
+  List<String> get order => [
+        for (final m in sent)
+          if (m['cmd'] == 'key') '${m['keyCode']}:${m['modifiers']}:${m['down']}'
+          else if (m['cmd'] == 'mouse') 'mouse:${m['kind']}:${m['button']}'
+          else if (m['cmd'] == 'text') 'text:${m['text']}'
+          else '${m['cmd']}:${m['text']}',
+      ];
 
   /// In use for a while: what arrives now is the person's.
   Future<void> inUse(Object sid, {ClipKeys keys = ClipKeys.mac, bool clipSet = true}) async {
@@ -510,4 +536,130 @@ void main() {
       expect(screen.sent.map((l) => jsonDecode(l)['cmd']), ['key']);
     });
   });
+
+  group('SF-261212-06 the remote right-click menu\'s 「粘贴」', () {
+    test('SF-261212-06 #5 copied here last: clip_hold goes before the right press, input meanwhile waits in order', () async {
+      final r = Rig()..watch();
+      r.host.copy('L');
+      await r.start(1, clipMenu: true);
+      r.host.gate = Completer<void>();
+      await r.mouse(1, 'down', 'right');
+      await r.port.invoke('key', {'sid': 1, 'keyCode': 0, 'modifiers': 0, 'down': true});
+      await r.port.invoke('key', {'sid': 1, 'keyCode': 0, 'modifiers': 0, 'down': false});
+      await r.mouse(1, 'up', 'right');
+      await r.port.invoke('scroll', {'sid': 1, 'window': 1, 'dx': 0.0, 'dy': 1.0});
+      await r.mouse(1, 'down', 'left');
+      await r.settle();
+      expect(r.sent, isEmpty, reason: 'the right press and what follows wait for the decision');
+      r.host.gate!.complete();
+      r.host.gate = null;
+      await r.settle();
+      expect(r.order, ['clip_hold:L', 'mouse:down:right', '0:0:true', '0:0:false', 'mouse:up:right', 'scroll:null', 'mouse:down:left']);
+      expect(r.sentCmd('clip_hold').single.keys.toSet(), {'cmd', 'text'}, reason: 'no seq: the host does not answer');
+      expect(r.host.written, isEmpty, reason: 'nothing written here');
+      expect(r.statuses, isEmpty);
+    });
+
+    test('SF-261212-06 #5 a right press queued behind a paste holds too, after the paste', () async {
+      final r = Rig();
+      r.host.copy('L');
+      await r.start(1, clipMenu: true);
+      await r.key(1, 9, cmd, down: true);
+      await r.key(1, 9, cmd, down: false);
+      await r.mouse(1, 'down', 'right');
+      await r.settle();
+      expect(r.order, ['clip_set:L']);
+      await r.answer();
+      // Pushed by the paste: the copy there is this text now, so the right press holds nothing.
+      expect(r.order, ['clip_set:L', '9:$cmd:true', '9:$cmd:false', 'mouse:down:right']);
+    });
+
+    test('SF-261212-06 #6 a password copied here: no clip_hold, the right press goes, nothing said', () async {
+      final r = Rig()..watch();
+      r.host.copy('pw', secret: true);
+      await r.start(1, clipMenu: true);
+      await r.mouse(1, 'down', 'right');
+      await r.mouse(1, 'up', 'right');
+      await r.settle();
+      expect(r.order, ['mouse:down:right', 'mouse:up:right']);
+      expect(r.host.reads, 0, reason: 'a password is never read');
+      expect(r.statuses, isEmpty);
+    });
+
+    test('SF-261212-06 #6 an image, or text of 60000 bytes or more, here: no clip_hold, nothing said', () async {
+      final r = Rig()..watch();
+      r.host.copyImage();
+      await r.start(1, clipMenu: true);
+      await r.mouse(1, 'down', 'right');
+      await r.settle();
+      r.host.copy('x' * WorkerSessionPort.clipHoldLimitForTest);
+      await r.mouse(1, 'down', 'right');
+      await r.settle();
+      expect(r.order, ['mouse:down:right', 'mouse:down:right']);
+      expect(r.statuses, isEmpty);
+      r.host.copy('x' * (WorkerSessionPort.clipHoldLimitForTest - 1));
+      await r.mouse(1, 'down', 'right');
+      await r.settle();
+      expect(r.sentCmd('clip_hold'), hasLength(1));
+    });
+
+    test('SF-261212-06 #7 copied there later than here (PasteKey): no clip_hold, the right press goes', () async {
+      final r = Rig()..watch();
+      r.host.copy('L');
+      await r.start(1, clipMenu: true);
+      r.now += 1000;
+      await r.clip(5, text: 'A');
+      await r.mouse(1, 'down', 'right');
+      await r.settle();
+      expect(r.order, ['mouse:down:right']);
+      expect(r.statuses, isEmpty);
+    });
+
+    test('SF-261212-06 #8 an older host without clip_menu: the right press goes as it is, the clipboard here not read', () async {
+      final r = Rig();
+      r.host.copy('L');
+      await r.start(1, clipMenu: false);
+      await r.mouse(1, 'down', 'right');
+      await r.mouse(1, 'up', 'right');
+      await r.settle();
+      expect(r.order, ['mouse:down:right', 'mouse:up:right']);
+      expect(r.host.reads, 0);
+    });
+
+    test('SF-261212-06 #9 a hold is not a push: ⌘V after it sends clip_set as before', () async {
+      final r = Rig();
+      r.host.copy('L');
+      await r.start(1, clipMenu: true);
+      await r.mouse(1, 'down', 'right');
+      await r.mouse(1, 'up', 'right');
+      await r.settle();
+      await r.mouse(1, 'down', 'right');
+      await r.settle();
+      expect(r.sentCmd('clip_hold'), hasLength(2), reason: 'each right press holds again');
+      await r.key(1, 9, cmd, down: true);
+      expect(r.keys.last, 'clip_set:L');
+      await r.answer();
+      expect(r.keys.last, '9:$cmd:true');
+    });
+
+    test('SF-261212-06 another screen of the machine (not first version): no clip_hold, the right press goes at once', () async {
+      final r = Rig();
+      final screen = FakeLink();
+      r.host.copy('L');
+      await r.start(1, use: false);
+      r.port.seedSessionForTest(2, screen, reading: false);
+      await r.active(2, carrier: 1, clipMenu: true);
+      r.host.gate = Completer<void>(); // a held decision would hold the press back
+      await r.mouse(2, 'down', 'right');
+      await r.port.invoke('key', {'sid': 2, 'keyCode': 0, 'modifiers': 0, 'down': true});
+      await r.mouse(2, 'up', 'right');
+      expect(screen.sent.map((l) => jsonDecode(l)['cmd']), ['mouse', 'key', 'mouse'], reason: 'not held back, not queued');
+      expect(r.sent, isEmpty, reason: 'no clip_hold on the main screen\'s link');
+      expect(r.host.reads, 0);
+      r.host.gate!.complete();
+      await r.settle();
+      expect(r.sent, isEmpty);
+    });
+  });
+
 }

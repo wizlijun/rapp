@@ -516,6 +516,10 @@ pub enum Message {
     StateRules(String),
     /// 44, host -> client: the app-state report (UTF-8 JSON).
     AppState(String),
+    /// 46, client -> host: text to hold (`text`'s body, UTF-8 without a length). The host writes it to its
+    /// clipboard only when the next left press lands on a "Paste" menu item of the menu the right press after
+    /// it opened (SF-261212-06); empty drops what is held. No answer. Sent only to hosts with `clip_menu`.
+    ClipHold(String),
 }
 
 /// What host-core does with each message type (spec §6.3, §14.1).
@@ -578,6 +582,7 @@ pub const DISPOSITION: &[(u8, &str, Disposition)] = {
         (43, "stateRules", FromClient),
         (44, "appState", ToClient),
         (45, "clipSet", FromClient),
+        (46, "clipHold", FromClient),
     ]
 };
 
@@ -588,7 +593,7 @@ pub fn disposition(type_byte: u8) -> Option<Disposition> {
 
 /// Protocol.swift `knownTypes`.
 fn is_known_type(t: u8) -> bool {
-    matches!(t, 1..=9 | 11 | 13..=45)
+    matches!(t, 1..=9 | 11 | 13..=46)
 }
 
 impl Message {
@@ -637,6 +642,7 @@ impl Message {
             Message::Changed => 42,
             Message::StateRules(_) => 43,
             Message::AppState(_) => 44,
+            Message::ClipHold(_) => 46,
         }
     }
 
@@ -692,7 +698,7 @@ impl Message {
                 }
                 w.bytes.extend_from_slice(&f.data);
             }
-            Message::Text(text) => w.bytes.extend_from_slice(text.as_bytes()),
+            Message::Text(text) | Message::ClipHold(text) => w.bytes.extend_from_slice(text.as_bytes()),
             Message::Key { key_code, modifiers, down } => {
                 w.u16(*key_code);
                 w.u64(*modifiers);
@@ -886,6 +892,7 @@ impl Message {
                 Message::Frame { region, payload: FramePayload { mode, width, height, flags, dx, dy, data } }
             }
             5 => Message::Text(utf8(r.rest())?),
+            46 => Message::ClipHold(utf8(r.rest())?),
             6 => {
                 let key_code = r.u16()?;
                 let modifiers = r.u64()?;
@@ -1447,6 +1454,8 @@ mod tests {
             Message::Changed,
             Message::StateRules(String::new()),
             Message::Unlock { password: Password::new("secret") },
+            Message::ClipHold("粘贴 é".into()),
+            Message::ClipHold(String::new()),
         ];
         for m in samples {
             let bytes = m.encoded();
@@ -1459,7 +1468,7 @@ mod tests {
 
     #[test]
     fn unknown_type_is_rejected_at_the_header() {
-        for t in [0u8, 10, 12, 46, 255] {
+        for t in [0u8, 10, 12, 47, 255] {
             let e = parse_all(&[t, 0, 0, 0, 0]).unwrap_err();
             assert_eq!(e.0, format!("unknown message type {t}"));
         }

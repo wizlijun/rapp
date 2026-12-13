@@ -16,7 +16,8 @@ final class Paster {
     private let reply: (UInt32, String) -> Void
 
     // Session queue.
-    private var pending: [(seq: UInt32, source: PasteSource, writeOnly: Bool)] = []
+    /// `done`: a menu paste's write (`write(_:done:)`), told instead of answering `seq`.
+    private var pending: [(seq: UInt32, source: PasteSource, writeOnly: Bool, done: (() -> Void)?)] = []
     private var busy = false
     private var ended = false
     private var session = PasteSession()
@@ -45,7 +46,16 @@ final class Paster {
     /// Session queue. `writeOnly` (`clip_set`): the clipboard is written and stays; no key, nothing restored.
     func paste(seq: UInt32, _ source: PasteSource, writeOnly: Bool = false) {
         guard !ended else { return }
-        pending.append((seq, source, writeOnly))
+        pending.append((seq, source, writeOnly, nil))
+        next()
+    }
+
+    /// Session queue. The menu paste (SF-261212-06): `text` is written as `clip_set` writes (it stays, no key, nothing
+    /// restored, not reported as a copy), in turn after any paste before it, and nothing is answered: `done` runs on
+    /// the session queue once the clipboard holds it (or at once when the session is over).
+    func write(_ text: String, done: @escaping () -> Void) {
+        guard !ended else { return done() }
+        pending.append((0, .text(text), true, done))
         next()
     }
 
@@ -53,7 +63,9 @@ final class Paster {
     func end() {
         guard !ended else { return }
         ended = true
+        let dones = pending.compactMap(\.done)
         pending = []
+        dones.forEach { $0() }
         if saved {
             saved = false
             session.restored()
@@ -75,7 +87,7 @@ final class Paster {
 
     private func next() {
         guard !busy, !ended, !pending.isEmpty else { return }
-        let (seq, source, writeOnly) = pending.removeFirst()
+        let (seq, source, writeOnly, done) = pending.removeFirst()
         let item: ReceivedItem
         switch source {
         case let .text(text):
@@ -97,14 +109,14 @@ final class Paster {
             save = session.pasteStarted(now: now())
             if save { saved = true }
         }
-        DispatchQueue.main.async { self.write(item, save: save, writeOnly: writeOnly, seq: seq) }
+        DispatchQueue.main.async { self.write(item, save: save, writeOnly: writeOnly, seq: seq, done: done) }
     }
 
-    private func finish(seq: UInt32, error: String) {
-        guard !ended else { return }
+    private func finish(seq: UInt32, error: String, done: (() -> Void)? = nil) {
+        guard !ended else { done?(); return }
         session.pasteFinished(now: now())
         busy = false
-        reply(seq, error)
+        if let done { done() } else { reply(seq, error) }
         queue.asyncAfter(deadline: .now() + PasteSession.restoreDelay + 0.05) { [self] in
             guard !ended, session.restoreDue(now: now()) else { return }
             saved = false
@@ -120,8 +132,11 @@ final class Paster {
 
     // MARK: Main queue
 
-    private func write(_ item: ReceivedItem, save: Bool, writeOnly: Bool, seq: UInt32) {
-        guard !cancelled else { return }
+    private func write(_ item: ReceivedItem, save: Bool, writeOnly: Bool, seq: UInt32, done: (() -> Void)?) {
+        guard !cancelled else {
+            if let done { queue.async(execute: done) }
+            return
+        }
         let pb = NSPasteboard.general
         if writeOnly { snapshot = nil }
         if save { snapshot = takeSnapshot(pb) }
@@ -140,7 +155,7 @@ final class Paster {
         lastOwnChange = pb.changeCount
         noteOwnWrite(pb.changeCount)
         if writeOnly {
-            queue.async { self.finish(seq: seq, error: "") }
+            queue.async { self.finish(seq: seq, error: "", done: done) }
             return
         }
         app?.activate()

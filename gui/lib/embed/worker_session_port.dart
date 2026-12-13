@@ -460,6 +460,10 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     );
   }
 
+  /// Text of this many UTF-8 bytes or more does not go as `clip_hold` (SF-261212-06).
+  @visibleForTesting
+  static const clipHoldLimitForTest = _Session.clipHoldLimit;
+
   /// Holds [text] as a copy without a session.
   @visibleForTesting
   int seedCopyForTest(String text) {
@@ -516,6 +520,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
       if (carrier != null) {
         carrier.clipKeys = ClipKeys.values.asNameMap()[args['keys']] ?? ClipKeys.mac;
         carrier.clipSet = args['clip_set'] == true;
+        carrier.clipMenu = args['clip_menu'] == true;
       }
       _applyClipboard();
       return null;
@@ -1307,6 +1312,11 @@ class _Session {
       return;
     }
     if (args['cmd'] == 'key') return _key(args);
+    if (_isMenuPress(args)) {
+      _pasting = true;
+      unawaited(_menuHold(args));
+      return;
+    }
     _write(args);
   }
 
@@ -1328,6 +1338,12 @@ class _Session {
   /// How that machine reads keys; whether it takes `clip_set` (an older host does not).
   ClipKeys clipKeys = ClipKeys.mac;
   bool clipSet = false;
+
+  /// That machine holds text for its right-click menu's 「粘贴」 (`clip_hold`); an older host does not (SF-261212-06).
+  bool clipMenu = false;
+
+  /// What `clip_hold` carries at most, in UTF-8 bytes: inline only.
+  static const clipHoldLimit = 60000;
 
   bool _pasting = false;
   final _waiting = <Map<String, Object?>>[];
@@ -1399,23 +1415,12 @@ class _Session {
     }
 
     try {
-      await carrier._clipWork;
-      final stamp = await _stamp();
+      final stamp = await carrier._settledStamp();
       if (closed || disconnected) return;
       var plan = carrier.sync.plan(stamp);
       if (plan is PasteRead) {
-        var concealed = false;
-        SessionCopy? copy;
-        try {
-          concealed = await host.clipboardConcealed();
-          if (!concealed) copy = await host.readClipboard();
-        } catch (_) {}
+        plan = await carrier._withLocal();
         if (closed || disconnected) return;
-        plan = carrier.sync.withLocal(
-          text: copy?.kind == 'text' ? copy!.text : null,
-          other: copy != null && copy.kind != 'text',
-          concealed: concealed,
-        );
       }
       switch (plan) {
         case PasteKey() || PasteRead():
@@ -1445,15 +1450,71 @@ class _Session {
     } finally {
       final held = _pasteHeld;
       if (held != null && held.code == code) _pasteHeld = (code: code, forward: forward);
-      _pasting = false;
-      while (!_pasting && _waiting.isNotEmpty) {
-        final next = _waiting.removeAt(0);
-        if (next['cmd'] == 'key') {
-          _key(next);
-        } else {
-          _write(next);
-        }
+      _release();
+    }
+  }
+
+  /// After the writes of the remote's copies here, this device's clipboard stamp.
+  Future<Object?> _settledStamp() async {
+    await _clipWork;
+    return _stamp();
+  }
+
+  /// After [PasteRead]: what a paste there does, from this device's clipboard (a password's content is not read).
+  Future<PastePlan> _withLocal() async {
+    var concealed = false;
+    SessionCopy? copy;
+    try {
+      concealed = await host.clipboardConcealed();
+      if (!concealed) copy = await host.readClipboard();
+    } catch (_) {}
+    return sync.withLocal(
+      text: copy?.kind == 'text' ? copy!.text : null,
+      other: copy != null && copy.kind != 'text',
+      concealed: concealed,
+    );
+  }
+
+  /// The input that waited for a paste or a right click goes, in order.
+  void _release() {
+    _pasting = false;
+    while (!_pasting && _waiting.isNotEmpty) {
+      final next = _waiting.removeAt(0);
+      send(next);
+    }
+  }
+
+  /// A right press there, to a machine that holds text for its menu's 「粘贴」. Only on the session that carries the
+  /// clipboard: the host holds the text per session, so another screen's right press goes as it is (first version).
+  bool _isMenuPress(Map<String, Object?> args) =>
+      args['cmd'] == 'mouse' &&
+      args['kind'] == 'down' &&
+      args['button'] == 'right' &&
+      !closed &&
+      !disconnected &&
+      clipVia == null &&
+      clipMenu;
+
+  /// SF-261212-06: the right press that opens a menu there. When this device holds the later copy, its text goes first
+  /// for the host to hold: the host writes it only when the next click is on the menu's 「粘贴」. Nothing is said when it
+  /// does not go (a right click is not always a paste), and it does not count as pushed: the next paste key sends again.
+  Future<void> _menuHold(Map<String, Object?> args) async {
+    try {
+      final stamp = await _settledStamp();
+      if (closed || disconnected) return;
+      var plan = sync.plan(stamp);
+      if (plan is PasteRead) {
+        plan = await _withLocal();
+        if (closed || disconnected) return;
       }
+      if (plan is PastePush && utf8.encode(plan.text).length < clipHoldLimit) {
+        _write({'cmd': 'clip_hold', 'text': plan.text});
+      }
+    } catch (_) {
+      // The right press goes as it is.
+    } finally {
+      _write(args);
+      _release();
     }
   }
 

@@ -119,6 +119,9 @@ public final class EmbeddedSession {
     private func input(_ m: Message) {
         guard !linkDown else { return }
         if pasting { return waiting.append(m) }
+        if case .mouse(.down, .right, _, _, _, _) = m, clipMenuOK, clipCarrier == nil {
+            return startHold(m)
+        }
         if case let .key(code, mods, down) = m {
             if let held = pasteHeld, held.code == code {
                 // The paste key held down repeats, then comes up: as its first press went.
@@ -160,9 +163,10 @@ public final class EmbeddedSession {
 
     /// The session of the same machine whose link has its clipboard, when this is another of its screens (queue).
     private weak var clipCarrier: EmbeddedSession?
-    /// How A's machine reads the keys, and whether its host takes `clipSet` (queue).
+    /// How A's machine reads the keys, and whether its host takes `clipSet` and `clipHold` (queue).
     private var clipKeys = ClipKeys.mac
     private var clipSetOK = false
+    private var clipMenuOK = false
     /// A paste key is being dealt with: what is sent meanwhile waits in `waiting` (queue).
     private var pasting = false
     private var waiting = [Message]()
@@ -173,13 +177,57 @@ public final class EmbeddedSession {
     private var clipWaits = [UInt32: (String) -> Void]()
 
     /// The runner (any thread). `carrier`: the session of the same machine that has its clipboard; nil or this one
-    /// when it is this one. `keys`: how that machine reads the keys. `clipSet`: its host takes `clipSet`.
-    public func setClipboard(carrier: EmbeddedSession?, keys: ClipKeys, clipSet: Bool) {
+    /// when it is this one. `keys`: how that machine reads the keys. `clipSet`: its host takes `clipSet`. `clipMenu`:
+    /// its host takes `clipHold` (capability `clip_menu`).
+    public func setClipboard(carrier: EmbeddedSession?, keys: ClipKeys, clipSet: Bool, clipMenu: Bool = false) {
         run {
             self.clipCarrier = carrier === self ? nil : carrier
             self.clipKeys = keys
             self.clipSetOK = clipSet
+            self.clipMenuOK = clipMenu
         }
+    }
+
+    // MARK: The right-click menu's 「粘贴」 (SF-261212-06)
+
+    /// On the queue: a right press to a host that takes `clipHold`, in the session that has the machine's clipboard
+    /// (another screen of the machine sends its right press as it is: the host holds per session, and the main screen's
+    /// would never see this press). Like a paste key it holds back what follows; when this device has the later copy,
+    /// `clipHold` with its text goes just before the press. Nothing is written there now, nothing is said here (a
+    /// right press is not always a paste), and `ClipSync.pushed` is not called: whether the person picks 「粘贴」 is
+    /// not known here, and a later paste key pushing the same text again does no harm.
+    private func startHold(_ press: Message) {
+        pasting = true
+        prepareHold { [weak self] text in
+            self?.run { self?.held(text, press: press) }
+        }
+    }
+
+    /// On the queue: `clipHold` when there is a text, then the right press, then what waited, in order.
+    private func held(_ text: String?, press: Message) {
+        pasting = false
+        if !linkDown {
+            if let text { link.send(.clipHold(text)) }
+            deliver(press)
+        }
+        let queued = waiting
+        waiting = []
+        queued.forEach(input)
+    }
+
+    /// On the queue: the text a menu paste would give, decided as a paste key's (`ClipSync.plan`): this device's text
+    /// when it holds the later copy and it is under `inlinePasteLimit` bytes; nil otherwise (the remote's own copy, a
+    /// password, not text, too long). `done` is called once, on this queue.
+    private func prepareHold(done: @escaping (String?) -> Void) {
+        guard !linkDown else { return done(nil) }
+        let stamp = pasteboard.stamp
+        var plan = clipSync.plan(stamp: stamp)
+        if plan == .read {
+            let local = pasteboard.pasteContent()
+            plan = clipSync.withLocal(text: local.text, other: local.other, concealed: local.concealed)
+        }
+        if case let .push(text) = plan, text.utf8.count < inlinePasteLimit { return done(text) }
+        done(nil)
     }
 
     /// What the paste key there turned into.

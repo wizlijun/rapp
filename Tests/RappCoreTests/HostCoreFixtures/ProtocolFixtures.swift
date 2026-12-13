@@ -156,6 +156,9 @@ final class ProtocolFixtures: XCTestCase {
             .appState(""),
             .appState("{\"a\":1}"),
             .appState(String(repeating: "s", count: appStateLimit)),
+            .clipHold("本机复制的 😀"),
+            .clipHold(""),
+            .clipHold(String(repeating: "h", count: MenuPaste.maxHoldBytes + 1)),
         ]
         for mode in Mode.allCases {
             out.append(.setStream(mode: mode, fps: 5, density: 2, pinned: false))
@@ -212,6 +215,7 @@ final class ProtocolFixtures: XCTestCase {
         case .stateRules: return "stateRules"
         case .appState: return "appState"
         case .clipSet: return "clipSet"
+        case .clipHold: return "clipHold"
         }
     }
 
@@ -222,7 +226,7 @@ final class ProtocolFixtures: XCTestCase {
         "put", "transferStart", "chunk", "inputBlocked", "frameAck", "weak", "inputSource", "selectInput",
         "ping", "pong", "saving", "screenLocked", "unlock", "focusRegion", "covered", "setView",
         "dismissCover", "appOpened", "secureFocus", "changed", "stateRules", "appState",
-        "clipSet",
+        "clipSet", "clipHold",
     ]
 
     private static func errorText(_ error: Error) -> String {
@@ -315,14 +319,14 @@ final class ProtocolFixtures: XCTestCase {
         add("unknown type 0", [0, 0, 0, 0, 0])
         add("unknown type 10", [10, 1, 0, 0, 0, 7])
         add("unknown type 12", [12, 0, 0, 0, 0])
-        add("unknown type 46", [46, 0, 0, 0, 0])
+        add("unknown type 47", [47, 0, 0, 0, 0])
         add("unknown type 255", [255, 0xFF, 0xFF, 0xFF, 0xFF])
         add("length maxMessageLength + 1", [4] + HostFixture.u32(UInt32(maxMessageLength + 1)))
         add("length 4 GiB - 1", [25, 0xFF, 0xFF, 0xFF, 0xFF])
         add("length maxMessageLength, body missing", [25] + HostFixture.u32(UInt32(maxMessageLength)))
 
         // Every client-to-host sample with its body cut by one byte (or, when empty, one byte added).
-        let fromClient: Set<UInt8> = [1, 5, 6, 7, 8, 9, 11, 14, 15, 16, 20, 27, 30, 31, 35, 38, 41, 43]
+        let fromClient: Set<UInt8> = [1, 5, 6, 7, 8, 9, 11, 14, 15, 16, 20, 27, 30, 31, 35, 38, 41, 43, 46]
         for (i, m) in Self.samples.enumerated() {
             let bytes = m.encoded()
             guard fromClient.contains(bytes[0]) else { continue }
@@ -385,6 +389,8 @@ final class ProtocolFixtures: XCTestCase {
         add("text with NUL", Self.message(5, [0x61, 0x00, 0x62]))
         add("text surrogate bytes", Self.message(5, [0xED, 0xA0, 0x80]))
         add("text overlong", Self.message(5, [0xC0, 0xAF]))
+        add("clipHold not UTF-8", Self.message(46, [0x61, 0xC3]))
+        add("clipHold with a BOM", Self.message(46, [0xEF, 0xBB, 0xBF, 0x61]))
         add("rules stateRulesLimit + 1", Self.message(43, [UInt8](repeating: 0x72, count: stateRulesLimit + 1)))
         add("rules not UTF-8", Self.message(43, [0x7B, 0xFF]))
         add("rules with a BOM", Self.message(43, [0xEF, 0xBB, 0xBF, 0x7B, 0x7D]))

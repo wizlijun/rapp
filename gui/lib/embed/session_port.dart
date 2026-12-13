@@ -719,9 +719,10 @@ abstract class SessionPort {
 
   /// The session in use on this device: its window in front and this app in front; null for none (SF-261212-04).
   /// Only a copy made there comes to this device's clipboard. [carrier] has the machine's clipboard when [sid] is
-  /// another of its screens. [keys]: how that machine reads keys; [clipSet]: it takes `clip_set`.
-  void clipboardActive(Object? sid, {Object? carrier, ClipKeys keys = ClipKeys.mac, bool clipSet = false}) =>
-      _send('clipboard_active', {'sid': sid, 'carrier': carrier ?? sid, 'keys': keys.name, 'clip_set': clipSet});
+  /// another of its screens. [keys]: how that machine reads keys; [clipSet]: it takes `clip_set`; [clipMenu]: it
+  /// takes `clip_hold` for its right-click menu's 「粘贴」 (SF-261212-06).
+  void clipboardActive(Object? sid, {Object? carrier, ClipKeys keys = ClipKeys.mac, bool clipSet = false, bool clipMenu = false}) =>
+      _send('clipboard_active', {'sid': sid, 'carrier': carrier ?? sid, 'keys': keys.name, 'clip_set': clipSet, 'clip_menu': clipMenu});
 
   void clipPick(Object sid, int clip, bool insert) =>
       _send('clip_pick', {'sid': sid, 'clip': clip, 'insert': insert});
