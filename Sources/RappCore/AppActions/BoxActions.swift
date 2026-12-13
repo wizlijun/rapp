@@ -90,6 +90,7 @@ private enum BoxWords {
     static let notMineNoEnter = "框里不是你留下的字，没按回车"
     static let emptyNoEnter = "输入框是空的，没有可发的字"
     static let changedNoEnter = "框里的字变了，没按回车"
+    static let personMidClear = "清到一半有人用起了这个应用，停下了"
 }
 
 private final class BoxRun {
@@ -216,8 +217,15 @@ private final class BoxRun {
         case .empty?: last = ""
         default: last = nil
         }
-        if !cleared.focused { return report(.failed(.focus, .rejected, "焦点放不进输入框，没动框里的字")) }
         if cleared.cleared { host = nil; return report(.cleared(had)) }
+        switch cleared.stop {
+        case .noFocus?: return report(.failed(.focus, .rejected, "焦点放不进输入框，没动框里的字"))
+        case .person?: return report(.humanBusy(BoxWords.personMidClear))
+        case .otherChat?:
+            saw(nil)
+            return report(.failed(.chat, .rejected, "清到一半对话变了，停下了"))
+        case nil: break
+        }
         switch cleared.end {
         case nil: return report(.failed(.clear, .unverifiable, "清了框里你留下的字，之后读不到输入框"))
         case .mine?: return report(.failed(.clear, .partial, "清了，但框里还有你留下的字"))

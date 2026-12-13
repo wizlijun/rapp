@@ -149,6 +149,7 @@ class _CmdEditorState extends State<_CmdEditor> {
                 for (final k in cmdPickKeys)
                   ChoiceChip(
                     key: Key('phrase-cmd-key-${tool.id}-$k'),
+                    chipAnimationStyle: chipMotion(context),
                     label: Text(barKeys[k]!.label),
                     selected: _key[tool.id] == k,
                     onSelected: (_) => setState(() => _key[tool.id] = k),

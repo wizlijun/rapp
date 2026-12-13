@@ -315,9 +315,10 @@ class VoiceHold extends ChangeNotifier {
   bool get active => holding || _showing;
 
   /// A press on the control at [anchor] (stage coordinates); [right]: the thumb is on the stage's right half.
-  Future<void> down(Rect anchor, Size stage, bool right) async {
+  /// [visible]: the part of the stage the user sees; [need]: the words' greatest height (see [VoicePanel]).
+  Future<void> down(Rect anchor, Size stage, bool right, {Rect? visible, double need = 0}) async {
     if (_pressed || holding || voice.phase != VoicePhase.idle) return;
-    panel = VoicePanel(stage: stage, anchor: anchor, right: right);
+    panel = VoicePanel(stage: stage, anchor: anchor, right: right, visible: visible, need: need);
     await start();
   }
 
@@ -679,7 +680,8 @@ Widget voiceHoldArea(VoiceHold hold, {BuildContext? around, required Widget chil
         if (s == null || me == null || !s.hasSize) return;
         hold._pointer = e.pointer;
         final anchor = s.globalToLocal(me.localToGlobal(Offset.zero)) & me.size;
-        unawaited(hold.down(anchor, s.size, anchor.center.dx > s.size.width / 2));
+        unawaited(hold.down(anchor, s.size, anchor.center.dx > s.size.width / 2,
+            visible: voiceVisibleIn(context, s), need: voiceTouchNeed(MediaQuery.textScalerOf(context))));
       },
       onPointerMove: (e) {
         final s = stage();
@@ -700,6 +702,22 @@ Widget voiceHoldArea(VoiceHold hold, {BuildContext? around, required Widget chil
     );
   },
 );
+
+/// The part of [box] (a stage) the user can see, in its own coordinates: less the status bar, the keyboard and
+/// whatever of it lies off the screen (SF-261213-19).
+/// [size]: the box's size when it is being laid out (its own may not be read then).
+Rect voiceVisibleIn(BuildContext context, RenderBox box, [Size? size]) {
+  final all = Offset.zero & (size ?? box.size);
+  final mq = MediaQuery.maybeOf(context);
+  if (mq == null || !box.attached) return all;
+  final screen = voiceScreen(mq.size, mq.padding, mq.viewInsets);
+  final at = box.localToGlobal(Offset.zero);
+  final v = screen.shift(-at).intersect(all);
+  return v.width <= 0 || v.height <= 0 ? all : v;
+}
+
+/// The touch bubble's greatest height: four lines, the level bars, 12 above and below.
+double voiceTouchNeed(TextScaler scaler) => voiceBubbleHeight(voiceLineHeight(scaler));
 
 /// The small bubble after a release (spec §5.1 「松手后的提示」): 没听清, a put-back, a permission or a not-yet.
 /// With [maxWidth] (the Mac's stage row) the text wraps to fit, so 「去设置」 always stays in view.

@@ -33,29 +33,101 @@ public func isHostText(_ box: String, title: String, left: LeftText?) -> Bool {
     return !words.isEmpty && words == boxWords(left.text)
 }
 
-/// Clears the words in `box` (read just now; the caller has made sure they may be cleared and nobody is using the
-/// app): a `setValue` app gets an empty value; a `type` app gets the focus, then one Delete per Unicode scalar of
-/// `boxWords(box.value)`. Then reads the box every 0.7 s, at most 5 times, until it is blank. `end` follows the last
-/// read: empty; what is left when it is all or the start of those words; someone's otherwise; nil when that read
-/// was cut short or found no box. `focused` false: the focus would not go into the box; nothing was pressed and
-/// nothing read again (`end` is the box as given).
-func clearHostText(_ box: AppSteps.Box, steps: AppSteps) -> (cleared: Bool, end: BoxEnd?, focused: Bool) {
-    let had = boxWords(box.value)
-    switch steps.profile.write {
-    case .setValue: _ = steps.d.setValue("", at: box.path)
-    case .type:
-        guard steps.d.focus(box.path) else { return (false, .mine(box.value), false) }
-        steps.d.backspace(had.unicodeScalars.count)
+/// How `clearHostText` ended: the box is empty (`cleared`), and the box in the last whole read (`end`, judged
+/// against the words it started with; `value` the raw box; both nil when that read was cut short or found no
+/// box). `stop`: why it stopped before the box was empty, when it was not just a round that removed nothing.
+struct HostClear: Equatable {
+    enum Stop: Equatable {
+        /// The focus would not go into the box (not even after one Esc): no Delete was pressed.
+        case noFocus
+        /// Someone came into the app between two rounds.
+        case person
+        /// The window showed another conversation between two rounds.
+        case otherChat
     }
+    var cleared: Bool
     var end: BoxEnd?
-    for _ in 0..<5 {
-        steps.d.pause(0.7)
-        guard let now = steps.readBox() else { end = nil; continue }
-        if isBlank(now.value) { return (true, .empty, true) }
-        let left = boxWords(now.value)
-        end = !left.isEmpty && Array(had.unicodeScalars).starts(with: left.unicodeScalars) ? .mine(now.value) : .other
+    var value: String?
+    var stop: Stop?
+    /// false: no Delete was pressed because the focus would not go into the box.
+    var focused: Bool { stop != .noFocus }
+}
+
+/// Clears the words in `box` (read just now; the caller has made sure they may be cleared and nobody is using the
+/// app). A `setValue` app gets an empty value, then the box is read every 0.7 s, at most 5 times, until it is blank.
+/// A `type` app gets Deletes, one per Unicode scalar of `boxWords`, in at most 3 rounds. Keys go to whatever holds
+/// the focus, so each round sets the focus and reads it back first; when that fails, one Esc closes a completion
+/// menu that may hold it (Antigravity's "/" menu) and the focus is set once more; still not focused, nothing is
+/// pressed. After the Deletes the box is read every 0.7 s, at most 5 times, until it is blank or shorter; a round
+/// that removed nothing ends it. Every later round asks again: nobody came into the app, the window still shows
+/// the same conversation, and what is left is still ours (`stillOurs`, given the box's words and the window;
+/// by default: all or the start of the words it started with).
+func clearHostText(_ box: AppSteps.Box, steps: AppSteps,
+                   stillOurs: ((String, UINode) -> Bool)? = nil) -> HostClear {
+    let d = steps.d
+    let had = boxWords(box.value)
+    func endOf(_ value: String) -> BoxEnd {
+        let left = boxWords(value)
+        if isBlank(value) || left.isEmpty { return .empty }
+        return Array(had.unicodeScalars).starts(with: left.unicodeScalars) ? .mine(value) : .other
     }
-    return (false, end, true)
+    func seen(_ b: AppSteps.Box?, _ stop: HostClear.Stop? = nil) -> HostClear {
+        guard let b else { return HostClear(cleared: false, end: nil, value: nil, stop: stop) }
+        let e = endOf(b.value)
+        return HostClear(cleared: e == .empty, end: e, value: b.value, stop: e == .empty ? nil : stop)
+    }
+    func ours(_ value: String, _ window: UINode) -> Bool {
+        if let stillOurs { return stillOurs(value, window) }
+        return endOf(value) != .other
+    }
+    func count(_ b: AppSteps.Box) -> Int { boxWords(b.value).unicodeScalars.count }
+    /// Up to 5 reads, 0.7 s apart, until the box is blank or (`from`) holds fewer characters; the last read and
+    /// whether it got shorter.
+    func settle(from n: Int?) -> (box: AppSteps.Box?, shorter: Bool) {
+        var last: AppSteps.Box?
+        for _ in 0..<5 {
+            d.pause(0.7)
+            last = steps.readBox()
+            guard let b = last else { continue }
+            if isBlank(b.value) { return (b, false) }
+            if let n, count(b) < n { return (b, true) }
+        }
+        return (last, false)
+    }
+
+    if steps.profile.write == .setValue {
+        _ = d.setValue("", at: box.path)
+        return seen(settle(from: nil).box)
+    }
+    var b = box
+    var escaped = false
+    for round in 0..<3 {
+        if round > 0 {
+            if humanUsingApp(d) { return seen(steps.readBox(), .person) }
+            guard case .window(let w) = steps.look(), let now = steps.box(in: w) else { return seen(nil) }
+            if case .other = steps.checkChat(in: w) { return seen(now, .otherChat) }
+            if count(now) == 0 || isBlank(now.value) { return seen(now) }
+            guard ours(now.value, w) else { return seen(now) }
+            b = now
+        }
+        if count(b) == 0 || isBlank(b.value) { return seen(b) }
+        if !d.focus(b.path) {
+            guard !escaped else { return seen(b) }
+            escaped = true
+            d.dismissPopup()
+            guard case .window(let w) = steps.look(), let again = steps.box(in: w) else { return seen(nil) }
+            if count(again) == 0 || isBlank(again.value) { return seen(again) }
+            guard ours(again.value, w) else { return seen(again) }
+            b = again
+            guard d.focus(b.path) else { return seen(b, round == 0 ? .noFocus : nil) }
+        }
+        let n = count(b)
+        d.backspace(n)
+        let (now, shorter) = settle(from: n)
+        guard shorter, let now else { return seen(now) }
+        b = now
+    }
+    return seen(b)
 }
 
 /// What the steps say to a person (Chinese, plain words).
@@ -65,6 +137,9 @@ enum Words {
     static let personBeforePress = "有人正在用这个应用，没有按发送。要发的字还留在输入框里"
     static let personWhileTyping = "打字的时候有人动了这台电脑，停下没打完。已经打进去的那部分还留在输入框里"
     static let unsentWords = "输入框里有没发出去的字"
+    static let keysLost = "打字途中输入框没了焦点，字也不进输入框了，停下没打完"
+    static let clearedMine = "。打进去的字已经清掉，输入框和发之前一样"
+    static let leftoverStuck = "输入框里是上次没打完的这句话，没能清掉，没有打字"
     static let newChat = "这是还没开始的新对话，发出第一句后名字会变。先在里面发一句，再用改后的名字"
     static let cut = "窗口里的内容太多，没读全，没法核实，先不动手"
 }

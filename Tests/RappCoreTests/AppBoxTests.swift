@@ -145,14 +145,49 @@ final class AppBoxTests: XCTestCase {
         XCTAssertEqual(d.pauses.count, 5)
     }
 
-    func testClearWhoseFocusWillNotStickStopsAtFocusAtOnce() throws {
+    func testClearWhoseFocusWillNotStickTriesOneEscThenStops() throws {
+        // Since the merge with SF-261213-17: one Esc to close a menu that may hold the focus, then the focus once more.
         let d = anti("Run the")
         d.focusFails = true
         let r = performClear(chat: "rapp-probe", left: probe("Run the"), profile: try antiProfile(), driver: d)
         guard case .failed(.focus, .rejected, _) = r.outcome else { return XCTFail("\(r)") }
-        XCTAssertEqual(d.calls, [.focus])
+        XCTAssertEqual(d.calls, [.focus, .dismissPopup, .focus])
         XCTAssertEqual(r.end, .mine("Run the"))
         XCTAssertEqual(d.pauses, [])
+    }
+
+    func testClearWhoseFocusAMenuHeldClosesItAndClears() throws {
+        let d = anti("Run the")
+        d.focusFails = true
+        d.afterCall = { [unowned d] call in if call == .dismissPopup { d.focusFails = false } }
+        let r = performClear(chat: "rapp-probe", left: probe("Run the"), profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .cleared("Run the"))
+        XCTAssertEqual(d.calls, [.focus, .dismissPopup, .focus, .backspace(7)])
+        XCTAssertEqual(d.input, "")
+    }
+
+    func testClearThatRemovedOnlyPartGoesAnotherRound() throws {
+        let d = anti("Run the")
+        var first = true
+        d.afterCall = { [unowned d] call in
+            if case .backspace = call, first { first = false; d.input = "Run" }
+        }
+        let r = performClear(chat: "rapp-probe", left: probe("Run the"), profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .cleared("Run the"))
+        XCTAssertEqual(d.calls, [.focus, .backspace(7), .focus, .backspace(3)])
+        XCTAssertEqual(r.end, .empty)
+    }
+
+    func testSomeoneComingIntoTheAppBetweenRoundsStopsTheClear() throws {
+        let d = anti("Run the")
+        d.afterCall = { [unowned d] call in
+            if case .backspace = call { d.input = "Run"; d.frontmost = [true]; d.idle = [1] }
+        }
+        let r = performClear(chat: "rapp-probe", left: probe("Run the"), profile: try antiProfile(), driver: d)
+        guard case .humanBusy = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.focus, .backspace(7)])
+        XCTAssertEqual(r.end, .mine("Run"))
+        XCTAssertEqual(d.input, "Run")
     }
 
     func testClearOnMinimizedAntigravityRestoresAndActivatesFirst() throws {

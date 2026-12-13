@@ -16,7 +16,7 @@ import 'command_fold.dart';
 import 'controls.dart';
 import 'corner_popover.dart';
 import 'diag_sheet.dart' show openDiag;
-import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
+import 'host_settings_page.dart' show hostSetUpWord, openHostSettings, openHostSetUp;
 import 'lamp.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
@@ -212,7 +212,7 @@ class _NeedsList extends StatelessWidget {
       NeedKind.device || NeedKind.resource => '查看这台设备',
       NeedKind.component => '打开本机的组件',
       NeedKind.aiUsage => '到全景看看',
-      NeedKind.hostSuggest => '设置 Host',
+      NeedKind.hostSuggest => hostSetUpWord,
       NeedKind.hostCron => '打开 Host 设置',
       _ => '切到这个会话',
     };
@@ -281,7 +281,7 @@ class _NeedsList extends StatelessWidget {
           RappButton.secondary(
               key: Key('need-nothanks-${n.target}'), label: '不用', onPressed: act('nothanks', () => state.ignoreNeed(n, via: 'x'))),
           const SizedBox(width: 8),
-          RappButton.accent(key: Key('need-host-${n.target}'), label: '设置 Host ›', onPressed: act('host', go)),
+          RappButton.accent(key: Key('need-host-${n.target}'), label: '$hostSetUpWord ›', onPressed: act('host', go)),
         ]);
       case NeedKind.hostCron:
         // 批准 only where the whole command shows: the Host's settings (cron spec §12).

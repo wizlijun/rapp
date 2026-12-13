@@ -14,6 +14,8 @@ import 'package:rapp/platform_caps.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/components_page.dart';
 import 'package:rapp/ui/host_onboard.dart';
+import 'package:rapp/ui/host_profile_page.dart' show HostProfilePage;
+import 'package:rapp/ui/host_settings_page.dart' show hostSetUpWord;
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/overview_model.dart' show WallFilter;
@@ -171,34 +173,100 @@ void main() {
 
   Finder hostItem([String column = 'd1']) => find.byKey(Key('column-menu-host-$column'));
 
+  /// The menu's rows that are about the Host (SF-261213-22): its own one, and anything that puts it to work or off.
+  Finder hostRows() => find.descendant(
+      of: find.byKey(const Key('card-menu')),
+      matching: find.byWidgetPredicate((w) {
+        final k = '${w.key}';
+        return k.contains('column-menu-host') || k.contains('host-menu-');
+      }));
+
+  /// No row of the menu says 上岗 or 下岗 but the Host's own one, and that one only where it is the one thing to do.
+  void noWorkRows() {
+    for (final words in ['立即上岗', '重新上岗…', '重新上岗', '下岗', '下岗…', '创建 Host…']) {
+      expect(find.descendant(of: find.byKey(const Key('card-menu')), matching: find.text(words)), findsNothing, reason: words);
+    }
+  }
+
   testWidgets('menu_by_presence', (tester) async {
     await boot(tester);
     for (final (p, words) in [
-      (const HostPresence(HostKind.none, _name), '创建 Host…'),
+      (const HostPresence(HostKind.none, _name), '设置 Host…'),
       (const HostPresence(HostKind.off, _name), '唤醒 Taichi Mori'),
-      (const HostPresence(HostKind.starting, _name), 'Taichi Mori正在起来'),
+      (const HostPresence(HostKind.starting, _name), 'Taichi Mori正在起来 · 立即上岗'),
       (const HostPresence(HostKind.failed, _name, reason: '桌面没登录'), 'Taichi Mori没起来 · 打开设置'),
       (const HostPresence(HostKind.on, _name, termId: 'term:pty:h'), 'Host · Taichi Mori'),
     ]) {
       await present(tester, 'd1', p);
-      await openMenu(tester);
-      expect(find.descendant(of: hostItem(), matching: find.text(words)), findsOneWidget, reason: '${p.kind}');
-      // First of all, above 「重连」.
-      expect(tester.getTopLeft(hostItem()).dy,
-          lessThan(tester.getTopLeft(find.byKey(const Key('column-menu-reconnect-d1'))).dy));
-      if (p.kind == HostKind.starting) {
-        await tester.tap(hostItem(), warnIfMissed: false);
-        await tester.pumpAndSettle();
-        expect(hostItem(), findsOneWidget, reason: 'a grey row: the menu stays');
-        expect(s.said, isEmpty);
+      // The open column, then its folded strip: the same one row.
+      for (final folded in [false, true]) {
+        s.foldDevice('d1', folded);
+        await tester.pump();
+        if (folded) {
+          await tester.tapAt(tester.getCenter(find.byKey(const Key('column-d1-folded'))), buttons: kSecondaryMouseButton);
+          await tester.pumpAndSettle();
+        } else {
+          await openMenu(tester);
+        }
+        final why = '${p.kind}${folded ? ' folded' : ''}';
+        expect(hostRows(), findsOneWidget, reason: why);
+        expect(find.descendant(of: hostItem(), matching: find.text(words)), findsOneWidget, reason: why);
+        noWorkRows();
+        // First of all.
+        final rows = find.descendant(of: find.byKey(const Key('card-menu')), matching: find.byType(InkWell));
+        expect(tester.getTopLeft(hostItem()).dy, tester.getTopLeft(rows.first).dy, reason: why);
+        await closeMenu(tester);
       }
-      await closeMenu(tester);
+      s.foldDevice('d1', false);
+      await tester.pump();
     }
     // Offline or not supported: no row.
     await present(tester, 'd1', null);
     await openMenu(tester);
-    expect(find.byWidgetPredicate((w) => '${w.key}'.contains('column-menu-host-')), findsNothing);
+    expect(hostRows(), findsNothing);
     expect(find.byKey(const Key('column-menu-reconnect-d1')), findsOneWidget);
+  });
+
+  testWidgets('the one row on 本机 too, and 设置 Host says what 需要你 says', (tester) async {
+    await boot(tester);
+    m.setStatus();
+    s.openLocalColumn(true);
+    for (final kind in HostKind.values) {
+      await present(tester, 'L1', HostPresence(kind, _name, termId: kind == HostKind.on ? 'term:pty:h' : null));
+      await openMenu(tester, 'local');
+      expect(hostRows(), findsOneWidget, reason: '$kind');
+      noWorkRows();
+      if (kind == HostKind.none) {
+        // The same words as 需要你's 「设置 Host ›」 and the phone's card, which open the same 上岗.
+        expect(find.descendant(of: hostItem('local'), matching: find.text('$hostSetUpWord…')), findsOneWidget);
+        expect(hostSetUpWord, '设置 Host');
+      }
+      await closeMenu(tester);
+    }
+  });
+
+  testWidgets('starting: the row puts it to work now', (tester) async {
+    await boot(tester);
+    s.onboardAnswer = const HostActResult(ok: true);
+    await present(tester, 'd1', const HostPresence(HostKind.starting, _name));
+    await openMenu(tester);
+    await tester.tap(hostItem());
+    await tester.pumpAndSettle();
+    expect(s.onboards, ['d1']);
+    expect(s.said, ['Taichi Mori上岗了']);
+  });
+
+  testWidgets('failed: the row opens its settings', (tester) async {
+    await boot(tester);
+    await present(tester, 'd1', const HostPresence(HostKind.failed, _name, reason: '桌面没登录'));
+    await openMenu(tester);
+    await tester.tap(hostItem());
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    // No settings link in this test's tree: openHostSettings takes it to the Host's profile page, as it does there.
+    expect(find.byType(HostProfilePage), findsOneWidget);
+    expect(s.onboards, isEmpty);
   });
 
   testWidgets('local_menu_always_has_fold', (tester) async {
@@ -219,7 +287,7 @@ void main() {
     m.setStatus();
     await present(tester, 'L1', const HostPresence(HostKind.none, _name));
     await openMenu(tester, 'local');
-    expect(find.descendant(of: hostItem('local'), matching: find.text('创建 Host…')), findsOneWidget);
+    expect(find.descendant(of: hostItem('local'), matching: find.text('设置 Host…')), findsOneWidget);
     expect(tester.getTopLeft(hostItem('local')).dy, tester.getTopLeft(rows.first).dy, reason: 'first of all');
   });
 
@@ -409,30 +477,6 @@ void main() {
     gate.complete(_stale(5));
     await tester.pump();
     expect(s.said, isEmpty);
-  });
-
-  testWidgets('on but no terminal: 立即上岗 in the menu; at work: 重新上岗…', (tester) async {
-    await boot(tester);
-    s.onboardAnswer = const HostActResult(ok: true);
-    for (final kind in [HostKind.starting, HostKind.failed]) {
-      await present(tester, 'd1', HostPresence(kind, _name, reason: '桌面没登录'));
-      await openMenu(tester);
-      expect(find.byKey(const Key('column-menu-host-restart-d1')), findsNothing);
-      await tester.tap(find.byKey(const Key('column-menu-host-onboard-d1')));
-      await tester.pumpAndSettle();
-    }
-    expect(s.onboards, ['d1', 'd1']);
-    expect(s.said, ['Taichi Mori上岗了', 'Taichi Mori上岗了']);
-    await present(tester, 'd1', const HostPresence(HostKind.on, _name, termId: 'term:pty:h'));
-    await openMenu(tester);
-    expect(find.byKey(const Key('column-menu-host-onboard-d1')), findsNothing);
-    expect(find.descendant(of: find.byKey(const Key('column-menu-host-restart-d1')), matching: find.text('重新上岗…')), findsOneWidget);
-    await closeMenu(tester);
-    // Off: the Host's row wakes it, no second row.
-    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
-    await openMenu(tester);
-    expect(find.byKey(const Key('column-menu-host-onboard-d1')), findsNothing);
-    await closeMenu(tester);
   });
 
   testWidgets('立即上岗 through the hub: switched on when off, then host_act onboard, then its card', (tester) async {

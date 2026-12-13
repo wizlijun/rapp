@@ -135,6 +135,9 @@ final class MacAppDriver: AppDriver {
         }
     }
 
+    /// Escape, posted to the app's process like the other keys: closes a completion menu that holds the focus.
+    func dismissPopup() { pressKey(.esc) }
+
     func press(_ path: [Int]) -> Bool {
         guard let e = ax.element(at: path) else { return false }
         return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success

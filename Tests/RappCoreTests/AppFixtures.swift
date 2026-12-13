@@ -231,7 +231,7 @@ func inputPath(_ d: FakeDriver) -> [Int] { paths(ofRole: "AXTextArea", in: d.win
 
 /// What the code under test asked the fake driver to do (reads and pauses are not listed).
 enum FakeCall: Equatable {
-    case restore, minimize, activateAndReturn, focus, press
+    case restore, minimize, activateAndReturn, focus, press, dismissPopup
     case setValue(String)
     case type(String)
     case backspace(Int)
@@ -272,6 +272,20 @@ final class FakeDriver: AppDriver {
     /// Typing goes nowhere.
     var typeIgnored = false
     var backspaceIgnored = false
+    /// How a completion menu behaves once one opens (see `menuTriggers`).
+    enum Menu {
+        /// The app reports the menu as focused (the focus read fails, setting the focus does not stick), but the
+        /// keys still go into the box; a blank typed or Escape closes it.
+        case readsFocus
+        /// The menu takes the keys into its own search line until Escape; the box gets nothing.
+        case takesKeys
+    }
+    var menu: Menu?
+    /// Typing one of these at the start of the box or right after a blank opens `menu`.
+    var menuTriggers: Set<Character> = ["/"]
+    /// A menu is open, and what was typed into its own search line (`.takesKeys`).
+    private(set) var menuOpen = false
+    private(set) var menuQuery = ""
     var pressClearsBox = true
     var pressAddsTurn = true
     /// Delete, Return and Esc do nothing.
@@ -378,7 +392,7 @@ final class FakeDriver: AppDriver {
     func focus(_ path: [Int]) -> Bool {
         record(.focus); defer { afterCall?(.focus) }
         focused = !focusFails && isInput(path)
-        return focused
+        return focused && !menuOpen
     }
 
     func type(_ text: String) {
@@ -387,13 +401,40 @@ final class FakeDriver: AppDriver {
         guard focused, !restoredNotActivated, !typeIgnored else { return }
         var typed = lossy(text)
         if typeDropsAstral { typed = String(String.UnicodeScalarView(typed.unicodeScalars.filter { $0.value <= 0xFFFF })) }
-        input += typed
+        guard let menu else { input += typed; return }
+        for ch in typed {
+            if menuOpen {
+                switch menu {
+                case .readsFocus:
+                    if ch.isWhitespace { menuOpen = false }
+                    input.append(ch)
+                case .takesKeys:
+                    menuQuery.append(ch)
+                }
+                continue
+            }
+            if menuTriggers.contains(ch), input.last.map({ $0.isWhitespace }) ?? true { menuOpen = true }
+            input.append(ch)
+        }
     }
 
     func backspace(_ count: Int) {
         record(.backspace(count)); defer { afterCall?(.backspace(count)) }
         guard focused, !backspaceIgnored else { return }
-        input = String(String.UnicodeScalarView(input.unicodeScalars.dropLast(count)))
+        for _ in 0..<max(0, count) {
+            if menuOpen, menu == .takesKeys {
+                if !menuQuery.isEmpty { menuQuery.removeLast(); continue }
+            }
+            guard let last = input.unicodeScalars.last else { break }
+            input = String(String.UnicodeScalarView(input.unicodeScalars.dropLast()))
+            if menuOpen, menuTriggers.contains(Character(last)) { menuOpen = false; menuQuery = "" }
+        }
+    }
+
+    func dismissPopup() {
+        record(.dismissPopup); defer { afterCall?(.dismissPopup) }
+        menuOpen = false
+        menuQuery = ""
     }
 
     /// Acts only while the box has the focus. Delete drops the last Character (an emoji with its skin tone is one).
@@ -422,7 +463,7 @@ final class FakeDriver: AppDriver {
 
     func now() -> TimeInterval { clock }
 
-    func isFocused(_ path: [Int]) -> Bool { focused && isInput(path) }
+    func isFocused(_ path: [Int]) -> Bool { focused && !menuOpen && isInput(path) }
 
     func pause(_ seconds: Double) {
         clock += seconds
