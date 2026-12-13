@@ -87,6 +87,18 @@ check "signing loop passes the apple events entitlement" bash -c \
 # entitlement there, an app nobody has answered for yet (Ghostty) is refused at once and no prompt ever shows.
 check "the app itself gets apple events" bash -c \
     '[ "$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.automation.apple-events" gui/macos/Runner/Release.entitlements)" = true ]'
+# 「汇报位置」 (pos report spec §7.2): under the hardened runtime the app needs the location entitlement, or macOS refuses
+# without asking; the Info.plist gives the prompt its reason. Only while in use, never always.
+for f in Release DebugProfile; do
+    check "the app gets location ($f)" bash -c \
+        '[ "$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.personal-information.location" "gui/macos/Runner/$1.entitlements")" = true ]' _ "$f"
+done
+for key in NSLocationUsageDescription NSLocationWhenInUseUsageDescription; do
+    check "the app says why it asks for location ($key)" bash -c \
+        '[ -n "$(/usr/libexec/PlistBuddy -c "Print :$1" gui/macos/Runner/Info.plist)" ]' _ "$key"
+done
+check "the app never asks for location always" bash -c \
+    '! /usr/libexec/PlistBuddy -c "Print :NSLocationAlwaysAndWhenInUseUsageDescription" gui/macos/Runner/Info.plist >/dev/null 2>&1'
 ae_xml() { printf '<plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/>%s</dict></plist>' "$1"; }
 check "entitlements with apple events pass" grants_apple_events "$(ae_xml '<key>com.apple.security.automation.apple-events</key><true/>')"
 check "entitlements without apple events fail" bash -c '. scripts/lib/sign-check.sh; ! grants_apple_events "$1"' _ "$(ae_xml '')"

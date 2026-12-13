@@ -43,7 +43,7 @@ impl DerefMut for Inputs {
 }
 
 /// A record's month: the first 7 characters of its `ts`, or `received` when they are not a month.
-fn month_of(rec: &Map<String, Value>, received: &str) -> String {
+pub(crate) fn month_of(rec: &Map<String, Value>, received: &str) -> String {
     match rec.get("ts").and_then(Value::as_str).and_then(|t| t.get(..7)) {
         Some(m) if is_month(m) => m.to_string(),
         _ => received.to_string(),
@@ -62,7 +62,7 @@ impl Inputs {
     /// Records as `(id, month, record serialized)`.
     #[cfg(test)]
     fn add(&mut self, recs: Vec<(String, String, String)>) -> std::io::Result<u64> {
-        self.0.add(recs.into_iter().map(|(id, month, rec)| Entry { id, month, tag: None, rec }).collect())
+        self.0.add(recs.into_iter().map(|(id, month, rec)| Entry { id, month, tag: None, got: None, rec }).collect())
     }
 
     /// `GET /inputs/v1/since`, serialized.
@@ -128,7 +128,7 @@ impl LedgerBlock for InputsBlock {
             let Value::Object(r) = r else { return Err("bad request".into()) };
             let Some(id) = id_of(&r).map(str::to_string) else { return Err("bad request".into()) };
             let month = month_of(&r, &received);
-            recs.push(Entry { id, month, tag: None, rec: Value::Object(r).to_string() });
+            recs.push(Entry { id, month, tag: None, got: None, rec: Value::Object(r).to_string() });
         }
         Ok(recs)
     }

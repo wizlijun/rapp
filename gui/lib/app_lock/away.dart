@@ -31,6 +31,9 @@ class AwayWatch {
   late final Timer _timer;
   final _why = <String>{};
 
+  /// Some reason keeps the app away now (the screen locked, the window out of sight, asleep…).
+  bool get away => _why.isNotEmpty;
+
   /// Whether reason [why] keeps the app away now.
   void set(String why, bool on) {
     final was = _why.isNotEmpty;

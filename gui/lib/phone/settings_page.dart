@@ -8,6 +8,7 @@ import '../pages/android_update_section.dart';
 import '../pages/app_lock_section.dart';
 import '../pages/ios_local_section.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
+import '../pos/pos_settings_row.dart';
 import '../pages/trust_page.dart' show TrustSettingsRow, openTrustDevicesPage, trustSources;
 import '../pages/state_section.dart';
 import '../pages/sync_section.dart';
@@ -77,6 +78,8 @@ class SettingsPage extends StatelessWidget {
                         centers: () async => centerIdsOf(hub?.portMaps ?? const []),
                         turnOff: hub == null ? null : (id) => hub.stateService(to: id, on: false),
                       ),
+                    // 汇报位置 (pos report spec §5.1): the phone has no 全局设置, so here.
+                    if (state.posReporter case final pos?) PosSettingsRow(reporter: pos),
                     if (style != null) AskOverRow(state: state, style: style.copyWith(color: t.text)),
                     if (style != null) FromSizeRow(state: state, style: style.copyWith(color: t.text), phone: true),
                     if (style != null && webDataHere) WebDataRow(style: style.copyWith(color: t.text)),

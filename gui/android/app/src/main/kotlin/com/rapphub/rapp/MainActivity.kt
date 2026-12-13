@@ -16,6 +16,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 class MainActivity : FlutterFragmentActivity() {
     private val host get() = (application as RappApplication).host
     private val speech get() = (application as RappApplication).speech
+    private val pos get() = (application as RappApplication).pos
 
     // The cached-engine path (not provideFlutterEngine): with it Flutter also carries the framework's back
     // handling across a rebuilt Activity.
@@ -27,6 +28,7 @@ class MainActivity : FlutterFragmentActivity() {
         super.onCreate(savedInstanceState)
         host.attach(this)
         speech.attach(this)
+        pos.attach(this)
     }
 
     // The Flutter view goes inside a frame that sees hardware keys before the system input method: with a hardware
@@ -57,11 +59,13 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         speech.onRequestPermissionsResult(requestCode, grantResults)
+        pos.onRequestPermissionsResult(requestCode, grantResults)
     }
 
     override fun onDestroy() {
         host.detach(this)
         speech.detach(this)
+        pos.detach(this)
         super.onDestroy()
     }
 }
