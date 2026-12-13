@@ -114,4 +114,18 @@ void main() {
     expect(AiRun.fromJson({'model': 'x'}), isNull);
     expect(AiRun.fromJson({'prog': 'codex', 'model': ' '}), const AiRun(prog: 'codex'));
   });
+
+  test('a row with no ai: the AI CLI in front with the model not read; any other program, none (SF-261213-04)', () {
+    for (final p in ['claude', 'codex', 'agy', 'opencode']) {
+      expect(aiRunOfRow(null, p), AiRun(prog: p));
+    }
+    expect(aiRunOfRow(null, '/opt/homebrew/bin/codex'), const AiRun(prog: 'codex'));
+    expect(aiRunOfRow(null, 'Claude.exe'), const AiRun(prog: 'claude'));
+    for (final p in ['zsh', '-zsh', 'vim', 'node', 'gemini', '', null]) {
+      expect(aiRunOfRow(null, p), isNull, reason: '$p');
+    }
+    // The row's own ai wins.
+    expect(aiRunOfRow({'prog': 'claude', 'model': 'claude-opus-5-5'}, 'zsh'), const AiRun(prog: 'claude', model: 'claude-opus-5-5'));
+    expect(aiRunOfRow(null, 'claude')?.model, isNull);
+  });
 }
