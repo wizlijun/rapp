@@ -4630,3 +4630,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.212-omarchy-x86_64.tar.gz`（41,563,290 bytes，`84de3883737c271dd6298eb530839ef2092eda09151395502e9a86246f766022`）
   - `rapp-omarchy-0.15.212-1-x86_64.pkg.tar.zst`（39,108,492 bytes，`0814313657ce8d7e05f206d77fbc66f7e7a19f4ed45adbc5143d7fdb04c59a85`）
   - `rapp-0.15.212-omarchy-x86_64-SHA256SUMS`（211 bytes，`24fce48ef801010d18127ee17d09e32a957a3f926514d9f0c17ef1400379efb5`）
+
+## Linux 0.15.213 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.213`（GitHub Release ID `480012379`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015213-parity.md`），补齐 Linux launcher `lock` / `wipe` 子命令分发及 `host lessons` / `term end --used` 校验，并修复上游合并遗留的两处 `--locked`/测试编译缺口（`rust/Cargo.lock` 中 `rapp-applock` 对齐至 `0.15.213`，`rust/testkit/tests/host_cron_approve.rs` 补齐 `applock: None`），完整支持应用锁一期（PIN/公共电脑退出清除、systemd exit-75 重启、异步 Linux `org.freedesktop.login1` 锁屏/休眠监听）、远程右键菜单粘贴客户端 `clip_hold`（`SF-261212-06`）、`rapp host lessons`、`notemd share` 强制确认、全景最多 5 列（`SF-261213-06`）与桌面端跨设备批准 Host 定时任务（`SF-261213-08`）。
+- 验证结果：27-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-applock` 44/44、`rapp-client-core` 62/62、`rapp-host-core`、`rapp-patrol`、`rapp-hub --test lock` 17/17、`rapp-cli --test lock` 12/12、`--test host_lessons` 2/2、`rapp-service --test wipe_resume` 5/5、`sf_261212_06`、`rapp-testkit --test host_cron_approve` 4/4）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `+1055 ~1` 测试全过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 与 `rapp lock --json` 冒烟全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.213`（Release ID `480012379`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.213-omarchy-x86_64.tar.gz`（41,932,948 bytes，`c3c219fb116c355f3c29c15ec848f869a26282909e6a51b9e4e409903895b378`）
+  - `rapp-omarchy-0.15.213-1-x86_64.pkg.tar.zst`（39,460,384 bytes，`2a3a9dd8b519366fa43752d7a5e9007f29cdaaf932c6c494c1cf9a9920454da7`）
+  - `rapp-0.15.213-omarchy-x86_64-SHA256SUMS`（211 bytes，`66954aeef8682f0b43c2559022c3ff531622749b912e45ae86065e7a9259eeee`）
