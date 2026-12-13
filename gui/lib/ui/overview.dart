@@ -75,6 +75,25 @@ const _maxCols = 5;
 /// ([_maxCols]) columns, an open 本机 one of them (SF-261213-06).
 typedef WallPlan = ({double deck, double col, List<int> rows});
 
+/// How [count] equal boxes lay out in rows across [width] (SF-261213-01, SF-261213-06, SF-261213-24): the device wall
+/// and the project cells (「全部」's bottom row, 其他 N 个项目) both go by it. [rows] is how many stand in each row,
+/// [col] the width of every box.
+///
+/// The first row holds as many as fit at [min] with [gap] between, at most [most] (and never more than there are), and
+/// stretches them to fill the width; the rows after it are filled in order and keep the first row's width, so the last
+/// row, if short, leaves the right empty. [lead] places at the left of every row are taken already (an open 本机 column):
+/// they count towards [most] and share the first row's width.
+typedef RowPlan = ({double col, List<int> rows});
+
+RowPlan rowPlan(double width, int count, {required double min, required int most, double gap = _gap, int lead = 0}) {
+  final fit = math.max(1, math.min(most, width.isFinite ? ((width + gap) / (min + gap)).floor() : most));
+  final per = math.max(1, fit - lead);
+  final rows = [for (var left = count; left > 0; left -= per) math.min(left, per)];
+  final across = (rows.isEmpty ? 0 : rows.first) + lead;
+  if (across == 0) return (col: 0.0, rows: rows);
+  return (col: width.isFinite ? math.max(0.0, (width - (across - 1) * gap) / across) : min, rows: rows);
+}
+
 WallPlan wallPlan(double width,
     {required int open,
     bool localOpen = false,
@@ -83,20 +102,12 @@ WallPlan wallPlan(double width,
     double min = _colWidth,
     double card = _foldedWidth,
     int most = _maxCols}) {
-  int fit(double w) => math.max(1, math.min(most, w.isFinite ? ((w + gap) / (min + gap)).floor() : most));
-  List<int> rows(int most) => [for (var left = open; left > 0; left -= most) math.min(left, most)];
-  double share(double w, int n) => math.max(0.0, (w - (n - 1) * gap) / n);
-
   if (localOpen) {
-    if (!width.isFinite) return (deck: min, col: min, rows: rows(math.max(1, most - 1)));
-    if (open <= 0) return (deck: width, col: width, rows: const []);
-    final r = rows(math.max(1, fit(width) - 1));
-    final col = share(width, r.first + 1);
-    return (deck: col, col: col, rows: r);
+    final p = rowPlan(width, open, min: min, most: most, gap: gap, lead: 1);
+    return (deck: p.col, col: p.col, rows: p.rows);
   }
-  final across = width - (cards ? card + gap : 0);
-  final r = rows(math.max(1, fit(across)));
-  return (deck: cards ? card : 0.0, col: r.isEmpty ? 0.0 : (across.isFinite ? share(across, r.first) : min), rows: r);
+  final p = rowPlan(width - (cards ? card + gap : 0), open, min: min, most: most, gap: gap);
+  return (deck: cards ? card : 0.0, col: p.col, rows: p.rows);
 }
 
 /// The width the wall gave the open device columns; [_Column] reads it instead of the least width.
@@ -279,25 +290,27 @@ class Overview extends StatelessWidget {
                   waiting: (includeFreeZone && state.freeZoneWaiting) || outProjects.any((p) => state.projectWaiting(p.id)),
                   resetToken: state.scopeEpoch,
                   children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: _gap),
-                        child: Wrap(spacing: _gap, runSpacing: _gap, children: [
-                          if (includeFreeZone) _FreeZoneCell(state: state),
-                          for (final p in outProjects)
-                            _ProjectCell(state: state, project: p, onTap: () => state.switchProject(p.id)),
-                        ]),
-                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: _gap),
+                      child: _ProjectGrid(key: const Key('ov-other-projects'), children: [
+                        if (includeFreeZone) _FreeZoneCell(state: state),
+                        for (final p in outProjects)
+                          _ProjectCell(state: state, project: p, onTap: () => state.switchProject(p.id)),
+                      ]),
                     ),
                   ],
                 ),
               ),
             ),
           if (!projectsFirst)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Align(alignment: Alignment.bottomCenter, child: _ThirdLayer(state: state)),
+            // The width comes from the sliver: SliverFillRemaining asks its child's intrinsic height, which a
+            // LayoutBuilder cannot give.
+            SliverLayoutBuilder(
+              builder: (context, c) => SliverFillRemaining(
+                hasScrollBody: false,
+                child: Align(
+                    alignment: Alignment.bottomCenter, child: _ThirdLayer(state: state, width: c.crossAxisExtent)),
+              ),
             )
           else
             const SliverToBoxAdapter(child: SizedBox(height: _gap)),
@@ -1599,29 +1612,68 @@ class _OpenAppsLink extends StatelessWidget {
   }
 }
 
+/// The least width of a project cell (自由区 and the projects).
 const _projectCellWidth = 200.0;
 
-/// The project row: 自由区 and the projects, scrolling sideways. No projects (or in a scope, where they are 其他 N 个
-/// 项目 under the wall): nothing at all (project spec §5). Clips and transfers are on the panel's 资源 tab
-/// (SF-261213-05).
+/// At most this many project cells stand in a row (SF-261213-24): they are narrower than the device columns (5).
+const _maxProjectCols = 6;
+
+/// Project cells in rows by [rowPlan], like the device wall (SF-261213-24): the first row fills the width, the rows
+/// after it keep its cell width and start at the left.
+class _ProjectGrid extends StatelessWidget {
+  const _ProjectGrid({super.key, required this.children, this.width});
+  final List<Widget> children;
+
+  /// The width to lay out across; null: the width it is given (a LayoutBuilder, which has no intrinsic size).
+  final double? width;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = width;
+    if (w != null) return _rows(w);
+    return LayoutBuilder(builder: (context, box) => _rows(box.maxWidth));
+  }
+
+  Widget _rows(double width) {
+    final plan = rowPlan(width, children.length, min: _projectCellWidth, most: _maxProjectCols);
+    final rows = <Widget>[];
+    var at = 0;
+    for (final n in plan.rows) {
+      final first = rows.isEmpty;
+      if (!first) rows.add(const SizedBox(height: _gap));
+      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (var j = 0; j < n; j++) ...[
+          if (j > 0) const SizedBox(width: _gap),
+          // The first row shares its whole width (Expanded, so no rounding leaves a sliver); later rows keep its width.
+          if (first) Expanded(child: children[at + j]) else SizedBox(width: plan.col, child: children[at + j]),
+        ],
+      ]));
+      at += n;
+    }
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+  }
+}
+
+/// The project row: 自由区 and the projects, in rows like the device wall (SF-261213-24). No projects (or in a scope,
+/// where they are 其他 N 个项目 under the wall): nothing at all (project spec §5). Clips and transfers are on the
+/// panel's 资源 tab (SF-261213-05).
 class _ThirdLayer extends StatelessWidget {
-  const _ThirdLayer({required this.state});
+  const _ThirdLayer({required this.state, this.width});
   final MainState state;
+
+  /// The page's width, where the row stands in a SliverFillRemaining (see [_ProjectGrid.width]).
+  final double? width;
 
   @override
   Widget build(BuildContext context) {
     final projects = state.scope.filters ? const <Project>[] : orderedProjects(state.projects);
     if (projects.isEmpty) return const SizedBox.shrink();
-    return SizedBox(
-      height: _bandHeight,
-      child: ListView.separated(
-        key: const Key('ov-projects'),
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.all(_gap),
-        itemCount: projects.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(width: _gap),
-        itemBuilder: (_, i) => i == 0 ? _FreeZoneCell(state: state) : _ProjectCell(state: state, project: projects[i - 1]),
-      ),
+    return Padding(
+      padding: const EdgeInsets.all(_gap),
+      child: _ProjectGrid(key: const Key('ov-projects'), width: width == null ? null : width! - 2 * _gap, children: [
+        _FreeZoneCell(state: state),
+        for (final p in projects) _ProjectCell(state: state, project: p),
+      ]),
     );
   }
 }
@@ -1630,13 +1682,11 @@ class _ThirdLayer extends StatelessWidget {
 class _Cell extends StatelessWidget {
   const _Cell({
     required this.cellKey,
-    required this.width,
     required this.label,
     required this.onTap,
     required this.child,
   });
   final String cellKey;
-  final double width;
   final String label;
   final VoidCallback onTap;
   final Widget child;
@@ -1646,7 +1696,7 @@ class _Cell extends StatelessWidget {
     final t = RappTokens.of(context);
     return SizedBox(
       key: Key(cellKey),
-      width: width,
+      // As wide as its place in the grid ([_ProjectGrid]).
       height: 88,
       child: Semantics(
         button: true,
@@ -1683,7 +1733,6 @@ class _FreeZoneCell extends StatelessWidget {
     ];
     return _Cell(
       cellKey: 'ov-project-free-zone',
-      width: _projectCellWidth,
       label: MainState.freeZoneLabel,
       onTap: state.switchFreeZone,
       child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1715,7 +1764,6 @@ class _ProjectCell extends StatelessWidget {
     final t = RappTokens.of(context);
     return _Cell(
       cellKey: 'ov-project-${project.id}',
-      width: _projectCellWidth,
       label: project.name,
       onTap: onTap ?? () => state.showProject(project.id),
       child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
