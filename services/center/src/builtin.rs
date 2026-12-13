@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 
 use crate::devices::DevicesBlock;
 use crate::entry::{Body, Ctx};
+use crate::gather::GatherBlock;
 use crate::inputs::InputsBlock;
 use crate::pins::PinsBlock;
 use crate::prefs::PrefsBlock;
@@ -75,6 +76,7 @@ pub(crate) fn table(cfg: &Config) -> Vec<Arc<dyn Builtin>> {
         Arc::new(PrefsBlock::new()),
         Arc::new(DevicesBlock::new()),
         Arc::new(InputsBlock::new()),
+        Arc::new(GatherBlock::new()),
         Arc::new(PinsBlock::new()),
         Arc::new(RulesBlock::new()),
     ]

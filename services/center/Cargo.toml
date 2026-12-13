@@ -21,6 +21,7 @@ serde_json.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 http-body-util.workspace = true
+rapp-gather.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

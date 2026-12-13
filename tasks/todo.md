@@ -108,6 +108,15 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 项目画布第 1 段：设备上验收（feat/canvas-gather，2026-12-14 合进本机 main）
+
+规格 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md` §15 第 1 段的 9 条里，3、4、5、7、8 在测试里验过（`rust/gather`、`services/center/tests/gather.rs`、`rust/service/src/gather/tests.rs`、`rust/cli/src/gather.rs`），下面 4 条要在真设备上做。推的记录用 `--scope free`（个人层），别往东家的项目里推测试记录。
+
+- [ ] 1 跨设备：Mac 上 `rapp gather add --scope free --kind note --title 测试`，另一台连着同一个中心服务的设备上 `rapp gather ls --scope free` 3 秒内看得到这一条。
+- [ ] 2 真断网：设备关 Wi-Fi 或拔网线，推 10 条：`add` 什么都不打印（设了中心服务，就算断着网也算排上了队）；`ls` 里这 10 条标题后面带「（未送出）」。联网后再 `ls`：10 条都在、不再带「（未送出）」，没有重复也没有少（在另一台设备上也数一遍）。
+- [ ] 6 阅读页：`rapp gather ls --md > gather.md`，在手机或 iPad 的阅读页里打开，表格排得齐、中文标题和 `|` 等符号显示正常。
+- [ ] 9 旧中心服务：对着还没升级的已装中心服务推一条：命令写「记在本机了：中心服务版本旧，还不能用」；`ls` 开头写「中心服务版本旧，还不能用，下面是本机有的」，记录还在；中心服务升级后这条自己补交上去。
+
 ### 手机键盘按钮分三下（SF-261213-26，fix/sf-261213-26，2026-12-13）
 
 只在 widget 测试里验过（`gui/test/phone/session_reading_test.dart` 的「⌨ three ways」、`session_view_test.dart` 的 pad 那条），真机没试。准备：手机打开一个终端会话（阅读视图），再打开一个画面 app（比如 Safari）；手机别连蓝牙键盘。

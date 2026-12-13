@@ -26,6 +26,7 @@ rapp-update.workspace = true
 rapp-term.workspace = true
 rapp-patrol.workspace = true
 rapp-applock.workspace = true
+rapp-gather.workspace = true
 sha2.workspace = true
 rapp-client-core = { path = "../client-core" }
 rustls.workspace = true
@@ -59,4 +60,5 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 tempfile.workspace = true
+rapp-center = { path = "../../services/center" }
 tokio = { workspace = true, features = ["test-util"] }
