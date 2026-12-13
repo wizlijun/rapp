@@ -44,6 +44,8 @@ const KEY: &str = "host-say-stuck";
 const ALLOW_ALL_KEY: &str = "host-allow-all";
 /// The key of the notice that the rules asking before `notemd share` were put back (notemd-share spec §3).
 const SHARE_ASK_KEY: &str = "host-share-ask";
+/// Notices of the rules put back that wait for the center service, at most; the oldest goes first.
+const SHARE_ASK_UNSENT_MAX: usize = 10;
 /// The Host's Claude Code settings, from its directory.
 const CLAUDE_SETTINGS: &str = ".claude/settings.json";
 /// The key of the notice that the Host's AI tool wants a sign-in.
@@ -239,6 +241,7 @@ impl Component<State> for HostComponent {
                 osascript_tried: false,
                 share_ask_looked: false,
                 share_ask_failed: false,
+                share_ask_unsent: VecDeque::new(),
                 waiting: Vec::new(),
                 resume: None,
                 resume_typed: None,
@@ -347,6 +350,9 @@ struct Host {
     share_ask_looked: bool,
     /// Putting them back failed, and that was logged: once until it works.
     share_ask_failed: bool,
+    /// What the owner is still to be told of the rules put back, oldest first: a notice made before the center service is
+    /// known (the first look of a start comes before it) waits for it, and goes at a later look.
+    share_ask_unsent: VecDeque<String>,
     /// What the app asked for and waits on (`host_act`), settled after each look.
     waiting: Vec<Waiting>,
     /// 重新上岗: the conversation the next start takes up.
@@ -715,6 +721,7 @@ impl Host {
                 self.old_key.store(false, Ordering::SeqCst);
             }
         }
+        self.send_share_ask();
         // Asked here first: `term::local` logs a `term.json` it cannot read each time.
         if !term::usable(&self.state) {
             ctx.degraded(plan::TERM_OFF);
@@ -1149,15 +1156,28 @@ impl Host {
             Ok(added) if added.is_empty() => {}
             Ok(added) => {
                 self.share_ask_failed = false;
-                let text = share_ask_text(&self.cfg.name, &added);
-                let sent = self.state.outbox.emit(json!({"t": "emit", "src": "emit", "key": SHARE_ASK_KEY, "level": "info", "text": text}));
-                self.state.log.event(Lvl::Info, "host_share_ask", json!({"added": added, "via": via, "sent": sent}));
+                self.state.log.event(Lvl::Info, "host_share_ask", json!({"added": added, "via": via}));
+                if self.share_ask_unsent.len() >= SHARE_ASK_UNSENT_MAX {
+                    self.share_ask_unsent.pop_front();
+                }
+                self.share_ask_unsent.push_back(share_ask_text(&self.cfg.name, &added));
+                self.send_share_ask();
             }
             Err(_) if self.share_ask_failed => {}
             Err(_) => {
                 self.share_ask_failed = true;
                 self.state.log.event(Lvl::Warn, "host_share_ask", json!({"ok": false, "via": via}));
             }
+        }
+    }
+
+    /// Tells the owner what is still to be told of the rules put back, oldest first, while the center service takes it.
+    fn send_share_ask(&mut self) {
+        while let Some(text) = self.share_ask_unsent.front() {
+            if !emit(&self.state, "host_share_ask_told", SHARE_ASK_KEY, json!({"level": "info", "text": text})) {
+                return;
+            }
+            self.share_ask_unsent.pop_front();
         }
     }
 

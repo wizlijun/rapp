@@ -1231,6 +1231,23 @@ async fn share_notices(port: u16) -> Vec<Value> {
     emits(port).await.into_iter().filter(|e| e["key"] == "host-share-ask").collect()
 }
 
+/// Waits for a `host-share-ask` notice that `f` takes to reach the center service; failing, says what the service
+/// logged of putting the rules back (whether it had a center service to tell).
+async fn until_share_notice(a: &Rig, port: u16, f: impl Fn(&Value) -> bool) {
+    let end = Instant::now() + LONG;
+    loop {
+        if share_notices(port).await.iter().any(&f) {
+            return;
+        }
+        if Instant::now() >= end {
+            let log = std::fs::read_to_string(a.home().join("logs/service.log")).unwrap_or_default();
+            let ours: Vec<&str> = log.lines().filter(|l| l.contains("host_share_ask")).collect();
+            panic!("no notice at the center service; the service logged {ours:?}; {}", a.item().await);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// A Claude Code Host, checks on, its center service on `port`; `patrol`: its rounds every 2 of its minutes.
 async fn share_rig(port: u16, ask: &'static [&'static str], patrol: bool) -> Rig {
     let opts = HostOpts { checks: true, ..host_opts() };
@@ -1255,7 +1272,7 @@ async fn a_share_rule_taken_out_is_put_back_when_the_host_starts() {
     let a = share_rig(port, &ASK_SHARE[1..], false).await;
     a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
     assert_eq!(share_ask(&a), json!([ASK_SHARE[1], ASK_SHARE[0]]));
-    until_emit(&a, port, |e| e["key"] == "host-share-ask").await;
+    until_share_notice(&a, port, |_| true).await;
     let told = share_notices(port).await;
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!((&told[0]["level"], told[0]["text"].as_str().is_some_and(|t| t.contains(ASK_SHARE[0]) && !t.contains(ASK_SHARE[1]))), (&json!("info"), true), "{told:?}");
@@ -1265,7 +1282,7 @@ async fn a_share_rule_taken_out_is_put_back_when_the_host_starts() {
     assert_eq!(r["ok"], true, "{r}");
     a.until("started again", |a| a.lines("starts").len() == 2).await;
     assert_eq!(share_ask(&a), json!(ASK_SHARE));
-    until_emit(&a, port, |e| e["key"] == "host-share-ask" && e["text"].as_str().is_some_and(|t| t.contains(ASK_SHARE[1]))).await;
+    until_share_notice(&a, port, |e| e["text"].as_str().is_some_and(|t| t.contains(ASK_SHARE[1]))).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(share_notices(port).await.len(), 2, "one each time");
     assert!(a.lines("got").is_empty(), "nobody woken: {:?}", a.lines("got"));
@@ -1284,7 +1301,7 @@ async fn a_share_rule_taken_out_is_put_back_by_the_next_round() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(share_notices(port).await.is_empty(), "nothing was missing");
     share_settings(&a.root, &ASK_SHARE[1..]);
-    until_emit(&a, port, |e| e["key"] == "host-share-ask").await;
+    until_share_notice(&a, port, |_| true).await;
     assert_eq!(share_ask(&a), json!([ASK_SHARE[1], ASK_SHARE[0]]));
     // Rounds go on: once told, nothing more; and nobody is woken for it.
     tokio::time::sleep(Duration::from_secs(5)).await;
