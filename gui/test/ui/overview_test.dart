@@ -2713,7 +2713,8 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 100));
     final cell = find.byKey(Key('ov-project-${ids.last}'));
-    await tester.scrollUntilVisible(cell, 200, scrollable: find.descendant(of: find.byKey(const Key('ov-projects')), matching: find.byType(Scrollable)));
+    // The project cells wrap into rows (SF-261213-24): the last one may sit below the fold of the page.
+    await tester.ensureVisible(cell);
     await tester.pump();
     await tester.tap(cell);
     await tester.pump();
@@ -2937,6 +2938,105 @@ void main() {
         }
       }
     }
+
+    // SF-261213-24: the project cells (「全部」's bottom row, 其他 N 个项目 opened) lay out like the device wall: the first
+    // row fills the width (its last cell's right is the grid's right), the rows after it keep the first row's width and
+    // start at the left, at most 6 a row, no sideways scrolling. Phone, iPad portrait, Duo, iPad, Mac windows.
+    for (final w in const [390.0, 834.0, 951.0, 1194.0, 1280.0, 1700.0, 2560.0]) {
+      for (final n in const [1, 3, 7, 13]) {
+        for (final other in [false, true]) {
+          testWidgets('${other ? '其他 N 个项目' : '全部'}, ${w.toInt()} wide, $n projects: the cells fill the first row and wrap',
+              (tester) async {
+            await boot(tester);
+            tester.view.physicalSize = Size(w, 3000);
+            // 全部: 自由区 and n projects. 其他: in the first of n + 1 projects, 自由区 and the n others.
+            final ids = [for (var i = 0; i < (other ? n + 1 : n); i++) s.createProject('项目$i')!.id];
+            if (other) s.switchProject(ids.first);
+            s.toggleOverview();
+            await tester.pumpWidget(wrap(Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(width: w, height: 3000, child: Overview(state: s)),
+            )));
+            await tester.pump();
+            final gridKey = other ? 'ov-other-projects' : 'ov-projects';
+            if (other) {
+              expect(find.byKey(Key(gridKey)), findsNothing);
+              await tester.tap(find.byKey(const Key('ov-other-fold')));
+              await tester.pump();
+            }
+            expect(tester.takeException(), isNull);
+            final grid = tester.getRect(find.byKey(Key(gridKey)));
+            // The grid takes the whole width, 12 from each edge.
+            expect(grid.left, closeTo(12, 0.01));
+            expect(grid.right, closeTo(w - 12, 0.01));
+            final cells = [
+              tester.getRect(find.byKey(const Key('ov-project-free-zone'))),
+              for (final id in other ? ids.skip(1) : ids) tester.getRect(find.byKey(Key('ov-project-$id'))),
+            ];
+            expect(cells, hasLength(n + 1));
+            final rows = <List<Rect>>[];
+            for (final c in cells) {
+              if (rows.isEmpty || (c.top - rows.last.first.top).abs() > 0.01) {
+                rows.add([c]);
+              } else {
+                rows.last.add(c);
+              }
+            }
+            // No space at the right of the first row.
+            expect(rows.first.last.right, closeTo(grid.right, 1), reason: 'the first row fills the width');
+            final col = rows.first.first.width;
+            if (w - 24 >= 200) expect(col, greaterThanOrEqualTo(200 - 0.01));
+            final fit = math.min(6, ((grid.width + 12) / 212).floor()).clamp(1, 6);
+            expect(rows.first.length, math.min(n + 1, fit));
+            for (var i = 0; i < rows.length; i++) {
+              final row = rows[i];
+              expect(row.length, lessThanOrEqualTo(6), reason: 'at most 6 a row');
+              if (i < rows.length - 1) expect(row.length, rows.first.length, reason: 'only the last row is short');
+              // Each row starts at the left, under the first row's cells, each as wide, 12 between.
+              expect(row.first.left, closeTo(grid.left, 0.01));
+              for (var j = 0; j < row.length; j++) {
+                expect(row[j].width, closeTo(col, 1));
+                expect(row[j].left, closeTo(rows.first[j].left, 1));
+                if (j > 0) expect(row[j].left - row[j - 1].right, closeTo(12, 0.01));
+              }
+              if (i > 0) expect(row.first.top - rows[i - 1].first.bottom, closeTo(12, 0.01));
+            }
+            // Nothing scrolls sideways.
+            for (final e in find.descendant(of: find.byKey(Key(gridKey)), matching: find.byType(Scrollable)).evaluate()) {
+              expect((e.widget as Scrollable).axisDirection, isNot(anyOf(AxisDirection.left, AxisDirection.right)));
+            }
+            expect(find.descendant(of: find.byKey(Key(gridKey)), matching: find.byType(Scrollable)), findsNothing);
+          });
+        }
+      }
+    }
+
+    testWidgets('phone width, one project cell a row: the whole name and every status lamp show (SF-261213-24)',
+        (tester) async {
+      await boot(tester, apps: ['m1/a']);
+      tester.view.physicalSize = const Size(390, 1600);
+      final p = s.createProject('官网改版 2027 春季上线计划')!;
+      for (var k = 0; k < 6; k++) {
+        s.addMember(p.id, AppRef('m1', 'app$k', 'app$k'));
+      }
+      s.toggleOverview();
+      await tester.pumpWidget(wrap(Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(width: 390, height: 1600, child: Overview(state: s)),
+      )));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      final cell = tester.getRect(find.byKey(Key('ov-project-${p.id}')));
+      expect(cell.width, closeTo(390 - 24, 0.01));
+      final name = find.descendant(of: find.byKey(Key('ov-project-${p.id}')), matching: find.text('官网改版 2027 春季上线计划'));
+      expect(tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isFalse, reason: 'the whole name shows');
+      final lamps = find.descendant(of: find.byKey(Key('ov-project-${p.id}')), matching: find.byType(StatusLamp));
+      expect(lamps, findsNWidgets(6));
+      for (final l in lamps.evaluate()) {
+        final r = tester.getRect(find.byWidget(l.widget));
+        expect(cell.contains(r.topLeft) && cell.contains(r.bottomRight - const Offset(0.01, 0.01)), isTrue);
+      }
+    });
 
     testWidgets('folding one device and opening one again: the widths are worked out again, all still equal '
         '(SF-261213-01)', (tester) async {
