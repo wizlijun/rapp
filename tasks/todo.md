@@ -4586,3 +4586,10 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 
 - [ ] 发版后，留给 Host 和东家：Host 的 `.claude/settings.json` 的 `allow` 里有 `Bash(notemd share *)` 时，让 Host 运行 `notemd share <文件>` → 东家手机上照样出确认卡片；不点就发不出去。
 - [ ] 发版后，已经在用的 Claude Code Host：重开一次 Host，看 `.claude/settings.json` 的 `permissions.ask` 补上了 `Bash(notemd share *)`、`Bash(notemd * share *)`，手机上收到一条「…分享笔记前要先问你，这条设置刚才缺了，已经补上…」。
+
+## 收活时报用到的经验（feat/lesson-used，2026-12-13，规格 2026-12-13-rapp-host-lesson-used-design.md，未发版）实机检查
+
+- [ ] 发版后，Host 照常跑一天：巡检叫醒 Host 的次数、发给东家的汇报，没有因为这个功能多出来的（规格验收最后一行，Host 看）。这个功能本身不叫醒、不发汇报；要比的是装之前一天和装之后一天的 `log/patrol.md` 和 `rapp host status`。
+- [ ] 发版后看 Host 目录里的派活技能（`.claude/skills/rapp-host-dispatch/SKILL.md` 等）是不是新的第 6 步（有 `--used`）；不是就在 Host 目录跑一次 `rapp host install --harness <程序名>`。
+- [ ] 真的 Host 的经验文件改成 `## <序号> <题>` 以后才会问；默认模板（一条一行）不问。改不改由东家定。
+- 已在测试里验过（testkit `lesson_used`，真的 rapp-cli、服务、rapp-term、Host 组件，临时 Host 目录）：规格验收第 1–8 行；计数第 9–12 行在 `cli/tests/host_lessons.rs` 和 `patrol` 的单元测试里。

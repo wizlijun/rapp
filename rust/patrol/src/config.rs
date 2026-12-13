@@ -23,6 +23,24 @@ pub struct Files {
     pub decide: Option<String>,
     pub status: Option<String>,
     pub log: Option<String>,
+    /// The lessons file (lesson-used spec §3): its `## <n>` entries are what a Host is asked about when it ends a terminal.
+    pub lessons: Option<String>,
+}
+
+/// `lessons` (lesson-used spec §3): whether the Host is asked, at `rapp term end`, which lessons it used; and when one
+/// counts as a candidate (`uses` terminals over `days` days) or as long unused (last used more than `demote_days` ago).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LessonRules {
+    pub ask: bool,
+    pub uses: u32,
+    pub days: u32,
+    pub demote_days: u32,
+}
+
+impl Default for LessonRules {
+    fn default() -> LessonRules {
+        LessonRules { ask: true, uses: 3, days: 2, demote_days: 90 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +52,7 @@ pub struct Config {
     pub watch: Vec<String>,
     pub max_events: usize,
     pub profile: Option<Profile>,
+    pub lessons: LessonRules,
 }
 
 impl Default for Config {
@@ -46,12 +65,14 @@ impl Default for Config {
                 decide: Some("ASK.md".into()),
                 status: Some("STATUS.md".into()),
                 log: Some(crate::names::LOG.0.into()),
+                lessons: Some("LESSONS.md".into()),
             },
             watch: ["PATROL.md", "MISSION.md", "CORE.md", "SOUL.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/skills", ".agents/skills", FILE]
                 .map(String::from)
                 .to_vec(),
             max_events: 2000,
             profile: None,
+            lessons: LessonRules::default(),
         }
     }
 }
@@ -152,6 +173,7 @@ impl Config {
                             "decide" => c.files.decide = p,
                             "status" => c.files.status = p,
                             "log" => c.files.log = p,
+                            "lessons" => c.files.lessons = p,
                             _ => return Err(format!("不认识 files.{k}")),
                         }
                     }
@@ -171,6 +193,18 @@ impl Config {
                     c.max_events = v.as_u64().filter(|n| (10..=100_000).contains(n)).ok_or("max_events 要是 10 到 100000 的整数")? as usize;
                 }
                 "profile" => c.profile = Some(Profile::parse(v, today)?),
+                "lessons" => {
+                    for (k, v) in obj(v, "lessons")? {
+                        let n = |max: u64| v.as_u64().filter(|n| (1..=max).contains(n)).map(|n| n as u32).ok_or(format!("lessons.{k} 要是 1 到 {max} 的整数"));
+                        match k.as_str() {
+                            "ask" => c.lessons.ask = v.as_bool().ok_or("lessons.ask 要是 true 或 false")?,
+                            "uses" => c.lessons.uses = n(100)?,
+                            "days" => c.lessons.days = n(100)?,
+                            "demote_days" => c.lessons.demote_days = n(3650)?,
+                            _ => return Err(format!("不认识 lessons.{k}")),
+                        }
+                    }
+                }
                 // Where builds of the model tier branch kept the confirmed rows before they moved to
                 // `.rapp-host/models-confirmed` (`models::CONFIRMED`); never released: read as nothing.
                 "models_confirmed" => {}
@@ -257,6 +291,32 @@ mod tests {
         }
         // Written by development builds only: read as nothing.
         assert_eq!(Config::parse(&json!({"models_confirmed": "ab12"})).unwrap(), d);
+    }
+
+    #[test]
+    fn lessons_rules_default_and_parse() {
+        let d = Config::default();
+        assert_eq!(d.lessons, LessonRules { ask: true, uses: 3, days: 2, demote_days: 90 });
+        assert_eq!(d.files.lessons.as_deref(), Some("LESSONS.md"));
+        // `rapp host init` writes neither: left out is the default.
+        let init: Value = serde_json::from_str(&Config::default_json()).unwrap();
+        assert!(init.get("lessons").is_none() && init["files"].get("lessons").is_none(), "{init}");
+        let c = Config::parse(&json!({"lessons": {"ask": false, "uses": 5, "days": 3, "demote_days": 30}, "files": {"lessons": "经验/条目.md"}})).unwrap();
+        assert_eq!(c.lessons, LessonRules { ask: false, uses: 5, days: 3, demote_days: 30 });
+        assert_eq!(c.files.lessons.as_deref(), Some("经验/条目.md"));
+        let c = Config::parse(&json!({"lessons": {"days": 1}, "files": {"lessons": null}})).unwrap();
+        assert_eq!((c.lessons.ask, c.lessons.uses, c.lessons.days, c.files.lessons), (true, 3, 1, None));
+        for bad in [
+            json!({"lessons": {"zq": 1}}),
+            json!({"lessons": {"ask": 1}}),
+            json!({"lessons": {"uses": 0}}),
+            json!({"lessons": {"days": 101}}),
+            json!({"lessons": {"demote_days": 3651}}),
+            json!({"lessons": 3}),
+            json!({"files": {"lessons": "../x.md"}}),
+        ] {
+            assert!(Config::parse(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

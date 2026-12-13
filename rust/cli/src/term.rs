@@ -54,7 +54,8 @@ pub enum What {
     Read { at: Session, lines: u32 },
     /// `timeout` in seconds.
     Wait { at: Session, after: Option<u64>, timeout: u64 },
-    End { at: Session },
+    /// `used`: which lessons the work used (lesson-used spec §1); empty for none.
+    End { at: Session, used: Option<Vec<u32>> },
     /// `force`: also while its program works or asks.
     Park { at: Session, force: bool },
     /// `run`: the command it pre-types is run at once.
@@ -109,6 +110,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     let (mut lines, mut after, mut timeout) = (0, None, TIMEOUT);
     let mut gate = Gate::default();
     let (mut no_pin, mut force, mut run) = (false, false, false);
+    let mut used = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match (verb, a.as_str()) {
@@ -118,6 +120,10 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
             ("open", "--cwd") => cwd = Some(value(&mut it, "--cwd 后面要写目录")?),
             ("open", "--no-pin") => no_pin = true,
             ("park", "--force") => force = true,
+            ("end", "--used") => {
+                const HOW: &str = "--used 后面写用到的经验序号，用逗号分开，比如 --used 3,4；一条也没用到写 --used none";
+                used = Some(rapp_patrol::lessons::parse_used(&value(&mut it, HOW)?)?);
+            }
             ("resume", "--run") => run = true,
             ("send", "--no-enter") => enter = false,
             ("send", "--keys") => {
@@ -217,7 +223,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
                 "show" => What::Show { at },
                 "park" => What::Park { at, force },
                 "resume" => What::Resume { at, run },
-                _ => What::End { at },
+                _ => What::End { at, used },
             }
         }
     };
@@ -228,7 +234,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
 fn exit(code: &str) -> i32 {
     match code {
         "not found" | "ambiguous" | "gone" => 1,
-        USAGE | "too long" | "unknown key" | "not a key" | "empty" | "invalid name" | "invalid command" | "no such directory" => 2,
+        USAGE | "too long" | "unknown key" | "not a key" | "empty" | "invalid name" | "invalid command" | "no such directory" | "no used" | "bad used" => 2,
         "asking" => 4,
         "not own" | "no caller" => 5,
         "denied" | "only person" => 6,
@@ -277,6 +283,22 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "gone" => "这个终端已经结束",
         "busy" if verb == "park" => "程序还在干活或在等确认，没有收起；等它停下（rapp term wait）再收，或者加 --force",
         "busy" => "有终端没有回应，等一会再试",
+        // The Host's lessons (lesson-used spec §1): told how to say it, and which there are.
+        "no used" => {
+            return (
+                code,
+                format!(
+                    "终端没有结束：收回你开的终端要说这件活用到了哪几条经验，写 rapp term end {} --used <序号,…>，一条也没用到写 --used none。照着做了、或者靠它躲开了一次错才算用到，只是读到不算。{}",
+                    cell(&r["term"]),
+                    lessons_now(r)
+                ),
+            )
+        }
+        "bad used" => {
+            let unknown: Vec<String> = r["unknown"].as_array().into_iter().flatten().map(cell).collect();
+            let which = if unknown.is_empty() { String::new() } else { format!("第 {} 条", unknown.join("、")) };
+            return (code, format!("终端没有结束：经验文件里没有{which}这样的序号。{}", lessons_now(r)));
+        }
         "live" if verb == "resume" => "这个终端还开着，不用接回",
         "live" => "这个终端还开着",
         "old window" => "这个终端是旧版本开的，重开后再用",
@@ -348,6 +370,20 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
     };
     // Without the device, that is the list of this one.
     (code, if far { line.replace("rapp term ls", &format!("rapp term ls {}", word(&text("device")))) } else { line.into() })
+}
+
+/// The numbered lessons in the answer `r`, for the Host to pick from.
+fn lessons_now(r: &Value) -> String {
+    let all: Vec<String> = r["lessons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| format!("{} {}", cell(&e["n"]), if e["title"].as_str().unwrap_or_default().is_empty() { String::new() } else { shown(&e["title"]) }).trim_end().to_string())
+        .collect();
+    match all.is_empty() {
+        true => "用 rapp host lessons 看现有的序号".into(),
+        false => format!("现有的：{}", all.join("；")),
+    }
 }
 
 /// `s` as one word of a command line.
@@ -450,7 +486,7 @@ pub(crate) fn one_line(v: &Value) -> String {
 fn fail(json: bool, code: &str, line: &str, more: &Value) -> ! {
     if json {
         let mut v = json!({"ok": false, "error": code, "message": line});
-        for k in ["device", "device_name", "term", "ids", "why", "said"] {
+        for k in ["device", "device_name", "term", "ids", "why", "said", "lessons", "unknown"] {
             if !more[k].is_null() {
                 v[k] = more[k].clone();
             }
@@ -974,8 +1010,16 @@ pub async fn run(what: What, json: bool) {
             done(json, &r, &text.lines().map(|l| plain(l) + "\n").collect::<String>())
         }
         What::Wait { at, after, timeout } => wait(json, at, after, Duration::from_secs(timeout)).await,
-        What::End { at } => {
-            let r = must(json, "end", json!({"cmd": "term_end", "device": at.device, "caller": caller, "term": at.term}), CALL).await;
+        What::End { at, used } => {
+            let mut cmd = json!({"cmd": "term_end", "device": at.device, "caller": caller, "term": at.term});
+            // Only when said: an older service would not know it anyway.
+            if let Some(u) = &used {
+                cmd["used"] = json!(u);
+            }
+            let r = must(json, "end", cmd, CALL).await;
+            if let Some(e) = r["used_error"].as_str().filter(|_| !json) {
+                eprintln!("终端结束了，但用到的经验没记下来：{}", plain(e));
+            }
             done(json, &r, "")
         }
         What::Park { at, force } => {
@@ -1063,12 +1107,15 @@ mod tests {
             (&["wait", "w", "--after", "3", "--timeout", "5", "--json"], What::Wait { at: here("w"), after: Some(3), timeout: 5 }, true),
             // What `send` prints for a terminal without a state.
             (&["wait", "w", "--after", "-"], What::Wait { at: here("w"), after: None, timeout: 100 }, false),
-            (&["end", "w"], What::End { at: here("w") }, false),
+            (&["end", "w"], What::End { at: here("w"), used: None }, false),
+            (&["end", "w", "--used", "none"], What::End { at: here("w"), used: Some(vec![]) }, false),
+            (&["end", "w", "--used", "4,3"], What::End { at: here("w"), used: Some(vec![3, 4]) }, false),
+            (&["end", "--used", "3、5", "w"], What::End { at: here("w"), used: Some(vec![3, 5]) }, false),
             (&["hist"], What::Hist { device: None }, false),
             (&["hist", "mini", "--json"], What::Hist { device: Some("mini".into()) }, true),
             (&["show", "w"], What::Show { at: here("w") }, false),
             (&["show", "mini/1796734500t00", "--json"], What::Show { at: Session { device: Some("mini".into()), term: "1796734500t00".into() } }, true),
-            (&["end", "term:pty:a", "--json"], What::End { at: here("term:pty:a") }, true),
+            (&["end", "term:pty:a", "--json"], What::End { at: here("term:pty:a"), used: None }, true),
             (&["park", "w"], What::Park { at: here("w"), force: false }, false),
             (&["park", "mini/w", "--force", "--json"], What::Park { at: Session { device: Some("mini".into()), term: "w".into() }, force: true }, true),
             (&["resume", "w", "--run"], What::Resume { at: here("w"), run: true }, false),
@@ -1166,6 +1213,11 @@ mod tests {
             &["end"],
             &["end", "a", "b"],
             &["end", "w", "--force"],
+            &["end", "w", "--used"],
+            &["end", "w", "--used", ""],
+            &["end", "w", "--used", "x"],
+            &["end", "w", "--used", "3,x"],
+            &["park", "w", "--used", "3"],
             &["park"],
             &["park", "w", "--run"],
             &["resume", "w", "--force"],
@@ -1177,10 +1229,26 @@ mod tests {
     }
 
     #[test]
+    fn lessons_lines_teach_and_list() {
+        let lessons = json!([{"n": 3, "title": "小弟一直在用 Sonnet"}, {"n": 4, "title": "测试\u{1b}[31m全过"}, {"n": 9, "title": ""}]);
+        let r = json!({"ok": false, "error": "no used", "term": "term:pty:00000000000000bb", "device": "1", "lessons": lessons});
+        let (code, line) = failure("end", &r);
+        assert_eq!(code, "no used");
+        assert_eq!(
+            line,
+            "终端没有结束：收回你开的终端要说这件活用到了哪几条经验，写 rapp term end term:pty:00000000000000bb --used <序号,…>，一条也没用到写 --used none。照着做了、或者靠它躲开了一次错才算用到，只是读到不算。现有的：3 小弟一直在用 Sonnet；4 测试[31m全过；9"
+        );
+        let r = json!({"ok": false, "error": "bad used", "term": "term:pty:00000000000000bb", "unknown": [99, 100], "lessons": lessons});
+        let (code, line) = failure("end", &r);
+        assert_eq!((code, exit(code)), ("bad used", 2));
+        assert_eq!(line, "终端没有结束：经验文件里没有第 99、100 条这样的序号。现有的：3 小弟一直在用 Sonnet；4 测试[31m全过；9");
+    }
+
+    #[test]
     fn exit_codes() {
         for (n, codes) in [
             (1, &["not found", "ambiguous", "gone"][..]),
-            (2, &["usage", "too long", "unknown key", "not a key", "empty", "invalid name", "invalid command", "no such directory"]),
+            (2, &["usage", "too long", "unknown key", "not a key", "empty", "invalid name", "invalid command", "no such directory", "no used", "bad used"]),
             (4, &["asking"]),
             (5, &["not own", "no caller"]),
             (
@@ -1205,7 +1273,7 @@ mod tests {
         assert!(all.contains(&"gone"));
         // Settled between the services of two devices: no answer to a command has it.
         all.retain(|c| *c != "parent?");
-        all.extend(["old device", "offline", "no key", "unknown device", "no id yet", "unknown cmd", "bad token", NO_SERVICE]);
+        all.extend(["old device", "offline", "no key", "unknown device", "no id yet", "unknown cmd", "bad token", NO_SERVICE, "no used", "bad used"]);
         all
     }
 

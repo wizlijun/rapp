@@ -13,7 +13,7 @@ rapp term send <会话> --allow-once|--deny --answer <状态号> [--note 一句�
 rapp term send <会话> --note <意见> --answer <状态号>   只给确认框附一句意见，什么都不送
 rapp term read <会话> [--lines N] [--json]   读当前这一屏
 rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
-rapp term end <会话> [--json]         结束自己开的终端
+rapp term end <会话> [--used 序号,…|none] [--json]   结束自己开的终端；Host 收回自己开的终端、经验文件里有带序号的条目（## <序号> <题>）时，要用 --used 说这件活用到了哪几条
 rapp term park <会话> [--force] [--json]     收起自己开的终端：结束进程，记录留着，以后能接回
 rapp term resume <会话> [--run] [--json]     接回自己开的、收起或结束了的终端，原目录、原对话
 rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
@@ -79,6 +79,7 @@ rapp host emit <键> <文字> [--level info|ask|clear] [--force] [--dir 目录] 
 rapp host install --harness <程序名> [--dir 目录]   把 Host 的技能写进这个目录（claude 写 .claude/skills，agy 写 .agents/skills，别的写进 AGENTS.md 一节）
 rapp host rename [--yes] [--dir 目录] [--json]   把 Host 目录里的中文文件名换成英文名：不带 --yes 只列出要改什么；带 --yes 才改，先备份到 .rapp-host/
 rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量和工资
+rapp host lessons [--dir 目录] [--json]   看每条带序号的经验用到了几次、分在几个日子、最后一次哪天、够不够候选、是不是久没用到（只读）
 rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
 rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
 rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次
