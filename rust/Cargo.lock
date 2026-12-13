@@ -2128,7 +2128,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-gather"
-version = "0.15.222"
+version = "0.15.223"
 dependencies = [
  "serde_json",
 ]
