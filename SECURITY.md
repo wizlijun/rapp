@@ -14,7 +14,7 @@ We will acknowledge reports promptly and coordinate a fix before public disclosu
 
 ## Security Model
 
-rApp is designed strictly for viewing and controlling your own computers:
+rApp is a personal distributed console app for orchestrating and monitoring AI coding agents across the user's own machines. It does **not** provide a hosted remote-access or remote-support service:
 
 - **Explicit pairing & authentication**: Remote access requires explicit setup and password authentication on the controlled device.
 - **End-to-end encryption**: Direct and relay connections between devices are end-to-end encrypted.
