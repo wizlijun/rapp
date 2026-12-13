@@ -563,7 +563,10 @@ class _HomeScreenState extends State<HomeScreen> {
             row,
             frameKey: Key('phone-host-$id'),
             host: hostLookOf(context, p, id, deviceName: _s.deviceName(id)),
-            onTap: () => _nav.enter(key),
+            onTap: () {
+              cardActed();
+              _nav.enter(key);
+            },
             now: _s.now(),
             policy: _s.modelPolicyOf(id),
             onAnswer: (keys) => _s.hub?.replyTerm(id, row.id, seq: row.ps?.seq, keys: keys),
