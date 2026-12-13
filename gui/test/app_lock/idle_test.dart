@@ -184,10 +184,16 @@ void main() {
     await f;
     await tester.pump();
 
+    final said = tester.ensureSemantics();
     await tester.pump(const Duration(seconds: 570));
     expect(find.text(idleNoticeText(30)), findsOneWidget);
+    expect(find.bySemanticsLabel(idleNoticeText(30)), findsOneWidget);
     await tester.pump(_s);
     expect(find.text(idleNoticeText(29)), findsOneWidget);
+    // Said once: what a screen reader has stays the same while the number counts down.
+    expect(find.bySemanticsLabel(idleNoticeText(30)), findsOneWidget);
+    expect(find.bySemanticsLabel(idleNoticeText(29)), findsNothing);
+    said.dispose();
 
     // Only to look at: the tap reaches the button beneath, the notice stays (nothing listens yet).
     await tester.tap(find.text('beneath'));

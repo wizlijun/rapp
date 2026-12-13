@@ -50,20 +50,25 @@ class IdleNotice extends StatelessWidget {
         child: ColoredBox(
           color: const Color(0x99000000),
           child: Center(
+            // Said once as it comes up: the label stays put while the number on screen counts down.
             child: Semantics(
+              container: true,
               liveRegion: true,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: t.bg,
-                  border: Border.all(color: t.on, width: 2),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 18),
-                  child: Text(
-                    idleNoticeText(secs),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: t.text, fontSize: 18, decoration: TextDecoration.none),
+              label: idleNoticeText(idleWarnLead.inSeconds),
+              child: ExcludeSemantics(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: t.bg,
+                    border: Border.all(color: t.on, width: 2),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 18),
+                    child: Text(
+                      idleNoticeText(secs),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: t.text, fontSize: 18, decoration: TextDecoration.none),
+                    ),
                   ),
                 ),
               ),
