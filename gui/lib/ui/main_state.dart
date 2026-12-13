@@ -108,6 +108,7 @@ import 'scope.dart';
 import 'overview_model.dart' show WallFilter;
 import '../embed/tidy_mode.dart';
 import '../labels.dart';
+import 'pinned_cards.dart';
 import 'session_model.dart';
 import 'terms_entry.dart';
 import '../mobile_channel.dart';
@@ -8627,22 +8628,12 @@ class MainState extends ChangeNotifier {
     _saveWorkspace();
   }
 
-  /// [idleFavorites] split by the scope, less those a member card already stands for ([memberEntries]): what the
-  /// side panel's and the overview's 常用 list.
-  ({List<AppRef> inside, List<AppRef> outside}) get scopeFavorites {
-    final members = {for (final e in memberEntries) e.key};
-    return splitByScope([for (final f in idleFavorites) if (!members.contains(f.key)) f], (f) => f.key);
-  }
+  /// The ★ split by the scope, in ★ order, open or not: what the overview's columns and the side panel's 常用 pin
+  /// ([pinFavorites] lays each over the sessions, so an open one is its session's card in the ★'s place).
+  ({List<AppRef> inside, List<AppRef> outside}) get scopeStars => splitByScope(workspace.favorites, (f) => f.key);
 
-  /// Favourites with no session (pending or open), in favourite order.
-  List<AppRef> get idleFavorites {
-    // A labelled one that is not open already has its card (standing at the end of its group): not twice.
-    final open = {for (final e in _entries) e.key, for (final e in standbyEntries) e.key};
-    return [
-      for (final f in workspace.favorites)
-        if (!open.contains(f.key)) f,
-    ];
-  }
+  /// Favourites with no session (pending, open or labelled) in [listed], in favourite order ([idleFavoritesOf]).
+  List<AppRef> get idleFavorites => idleFavoritesOf(workspace.favorites, listed);
 
   // ---- projects ----
   List<Project> get projects => workspace.projects;

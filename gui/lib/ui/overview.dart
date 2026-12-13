@@ -47,6 +47,7 @@ import 'project_tags.dart' show ProjectTarget;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
+import 'pinned_cards.dart';
 import 'session_model.dart' show SessionEntry;
 import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
@@ -1001,13 +1002,13 @@ class _Column extends StatelessWidget {
     final hostIn = pickHost([for (final e in col.entries) if (e.key != defaults?.desk?.key) e], isHost);
     final hostOut = pickHost([for (final e in others) if (e.key != defaults?.desk?.key) e], isHost);
     final colKey = id ?? 'local';
-    // 常用: in a scope only its own, as in the side panel. Each goes into the group of how it opens (SF-261212-13):
-    // the streamed ones under 桌面, the 终端 entry's ★ (when no 终端 card stands for it) under 终端.
+    // ★ (SF-261213-21): in a scope only its own, as in the side panel. Each goes into the group of how it opens
+    // (SF-261212-13): the streamed ones under 桌面, text terminals and the 终端 entry's ★ under 终端.
     final favorites = id == null || filtered
         ? const <AppRef>[]
         : [
-            for (final f in state.scopeFavorites.inside)
-              if (f.device == id && !shown.contains(f.key)) f,
+            for (final f in state.scopeStars.inside)
+              if (f.device == id) f,
           ];
     bool termFavorite(AppRef f) => f.bundle == termsEntry || isTermApp(f.bundle);
     // 本机's own cards: its rapp terminals and who is in. With either, the column is not empty.
@@ -1058,7 +1059,16 @@ class _Column extends StatelessWidget {
     final outsideCrew = {for (final e in crewOut) e.key};
     final outside = [for (final e in hostOut.rest) if (!outsideCrew.contains(e.key)) e];
     final crewIn = [for (final e in hostIn.rest) if (crew(e.app)) e];
-    final rest = [for (final e in hostIn.rest) if (!crew(e.app)) e];
+    // Each ★ pinned at the top of its group, under the group's card, in ★ order, never folded (SF-261213-21): not
+    // open, its 常用 card; open (here, 别处开着, labelled, a member) its session's card in the same place, and that
+    // session not once more below. The pinned 终端 / 桌面, the Host and its crew stand for theirs already.
+    final pinned = pinFavorites(favorites, [for (final e in hostIn.rest) if (!crew(e.app)) e], taken: {
+      for (final k in shown) ?k,
+      ?hostIn.host?.key,
+      ?hostOut.host?.key,
+      for (final e in [...crewIn, ...crewOut]) e.key,
+    });
+    final rest = pinned.rest;
     // 本机's crew: its terminal rows, taken out of 「终端」.
     final localCrew = [
       for (final r in [...localHost.inside, ...localHost.outside]) if (id == null && crew(r.id)) r,
@@ -1095,11 +1105,16 @@ class _Column extends StatelessWidget {
               : null,
           middle: noLock(f.bundle),
         );
+    // A ★'s place: its session's card while open, else its 常用 card.
+    Widget pinCard(Pin p) => switch (p.entry) {
+          final e? => SessionBlock(state: state, entry: e, middle: noLock(e.app)),
+          null => favoriteCard(p.favorite),
+        };
     // One group: its card, what is under it (each in its kept place, by what a person keeps in mind, the rest under
     // its own 「还有 N 个」 at its end). [cards] builds the cards of a part, [less] levels less far in (under the fold
     // row, which is in already). Null when it has neither card nor anything. With no [name], the one flat list of the
-    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`). [tail]: the group's
-    // 常用 not open, after what is open and before 「还有 N 个」, never folded (the user picked them, a few at most).
+    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`). [pins]: the group's
+    // ★ cards, right under its card and before what is open, never folded (the user picked them, a few at most).
     Widget? group<T>(
       String? name, {
       Widget? card,
@@ -1107,9 +1122,9 @@ class _Column extends StatelessWidget {
       required String Function(T) keyOf,
       required bool Function(T) matters,
       required List<Widget> Function(List<T> part, {required bool under}) cards,
-      List<Widget> tail = const [],
+      List<Widget> pins = const [],
     }) {
-      if (card == null && items.isEmpty && tail.isEmpty) return null;
+      if (card == null && items.isEmpty && pins.isEmpty) return null;
       // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
       final plan = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', items, keyOf, matters);
       final under = card != null;
@@ -1120,8 +1135,8 @@ class _Column extends StatelessWidget {
           children: [
         ?card,
         for (final (i, w) in [
+          for (final w in pins) under ? Padding(padding: const EdgeInsets.only(left: termIndent), child: w) : w,
           ...cards(plan.shown, under: under),
-          for (final w in tail) under ? Padding(padding: const EdgeInsets.only(left: termIndent), child: w) : w,
         ].indexed) ...[
           if (i > 0 || card != null) const SizedBox(height: 8),
           w,
@@ -1191,7 +1206,7 @@ class _Column extends StatelessWidget {
         keyOf: (e) => e.key,
         matters: state.entryMatters,
         cards: blocks,
-        tail: [for (final f in favorites) if (termFavorite(f)) favoriteCard(f)]);
+        pins: [for (final p in pinned.pins) if (termFavorite(p.favorite)) pinCard(p)]);
     final deskGroup = filtered
         ? null
         : group<SessionEntry>('desk',
@@ -1204,7 +1219,7 @@ class _Column extends StatelessWidget {
         keyOf: (e) => e.key,
         matters: state.entryMatters,
         cards: blocks,
-        tail: [for (final f in favorites) if (!termFavorite(f)) favoriteCard(f)]);
+        pins: [for (final p in pinned.pins) if (!termFavorite(p.favorite)) pinCard(p)]);
     final groups = [?hostGroup, ?termGroup, ?deskGroup];
     final name = Text(
       col.name,
