@@ -2523,10 +2523,12 @@ class _Band extends StatelessWidget {
             tap(const Key('host-ring-tap'), onIdentity, ring),
             SizedBox(width: tight ? 12 : 16),
             Expanded(child: who),
+            SizedBox(width: tight ? 12 : 16),
             tap(const Key('host-vitals'), onWork, Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              // The gap on top of each number's own width: a label has the room it had, and never touches the next.
+              // Full width: the gap on top of each number's own width, so all four tags keep their room. A tight band: the
+              // gap out of the number's width (its tag goes anyway), so the name and version keep theirs.
               for (final x in vitals)
-                SizedBox(width: (tight ? vital : 112) + _vitalGap, child: Padding(padding: const EdgeInsets.only(right: _vitalGap), child: x)),
+                SizedBox(width: tight ? vital : 112 + _vitalGap, child: Padding(padding: const EdgeInsets.only(right: _vitalGap), child: x)),
             ])),
             SizedBox(width: tight ? 12 : 16),
             SizedBox(width: tight ? 176 : 200, child: days),
