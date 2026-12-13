@@ -164,3 +164,13 @@ Linux 上没有 Host 组件：送给 Linux 的 Host 走到第 3 条，退出 1�
 6. 送出的这一次算组件自己的输入，不挡之后的叫醒。
 7. 跨设备不用东家点头，和 `term send` 往 AI 终端送字一样；来往名单由技能管。
 8. 来源由发送方的服务算好带过去；接收方只把发送方设备换成自己看到的名字。
+9. 来源里的 `<编号>` 写终端的完整 id（`term:pty:…`），就是 `rapp term ls` 第 1 列打的那个。按进程认终端用 rapp-term 的新请求 `whose`：从对端进程往上找父进程（最多 256 层），落在哪个终端里，回它的 id 和名字。
+10. Host 空闲时，走叫醒的那条路：rapp-term `reply` 带看到的状态号送，输入框有字（`typed`）再走「输入框空了再送」。Host 是 Claude Code、正在干活时：先读 Host 终端的页面，输入框里有东家没发出去的字就回 `typed`、不动那些字；空的就用 rapp-term 的 `say` 不带状态号送。
+11. 审计两边各记一行，成功和拒绝都记，带上文字，和 `term send` 的审计一样（§5 表里「文字不进日志」说的是服务日志：日志里的 `host_send` 事件不带文字）。接收方记加了来源的整句和发送方设备；发送方记原话（来源在对方写）。`rapp audit` 里拒绝原因说中文。
+12. Host 的程序没在跑（刚开还没起来，或者退出了）也回 `starting`，所以 `--wait` 会等它起来。已知缺点：Host 的程序退出后再也起不来时，也一直说「Host 刚启动」，`--wait` 要等到时才拒绝。
+13. 对方是老版本、不认 `host_send`（回 `unknown op` 或 `bad request`），一律当 `no host`，退出 1，不说「对方版本旧」。
+14. 时限：本机组件 20 秒内要接手这句话，接手后再给 32 秒送；跨设备时发送方的服务等对方最多 97 秒（`HOST_SEND_ALL`），CLI 等服务回答最多 110 秒（`HOST_SEND_CALL`），每一层都比下一层长，回答总在放弃之前到。
+15. 跨设备时，接收方在动手之前发现请求方已经走了（连接断了），就不送，回 `left`；审计里写「送话的一方已经走了」。接收方的终端功能关着，回 `terminal sessions are off`，审计里写「终端功能没开」。
+16. 没等到回应（`unsure`，退出 3）时，这句话可能已经送到了，`--wait` 不重试，免得送两遍；stderr 叫人先看 Host 的终端再决定。
+17. `rapp host send --json` 的回答都带 `device`（送给本机时是本机的编号），送给别的设备时另带 `device_name`，和 `rapp term send` 一样。
+18. 跨设备的端到端测试放在 `rust/testkit/tests/host_component.rs`（`host_send_reaches_the_other_devices_host`），那里有起 Host 组件的现成搭法；计划原来写的是 `term_cmds_far.rs`。

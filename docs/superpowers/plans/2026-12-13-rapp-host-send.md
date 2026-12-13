@@ -60,10 +60,10 @@
 
 **Interfaces:**
 - Produces:
-  - rapp-term 新请求 `{"op":"whose","pid":<u32>}` → `{"ok":true,"term":"term:pty:…"}` 或 `{"error":"not found"}`：从 pid 起往上找父进程（`pty::fg::proc_of(pid)?.ppid`，最多 256 层），第一个等于某个开着的终端 holder `Status.pid` 的，就是那个终端。
-  - 服务：`pub async fn whose(state: &Arc<State>, pid: u32) -> Option<String>`（返回终端 id）。
+  - rapp-term 新请求 `{"op":"whose","pid":<u32>}` → `{"ok":true,"term":"term:pty:…","name":"…"}` 或 `{"error":"not found"}`：从 pid 起往上找父进程（`pty::fg::proc_of(pid)?.ppid`，最多 256 层），第一个等于某个开着的终端 holder `Status.pid` 的，就是那个终端。
+  - 服务：`pub(crate) async fn whose(state: &Arc<State>, pid: u32) -> Option<(String, String)>`（返回终端 id 和名字）。
   - `ipc.rs`：`serve_sock` 在 `spawn_conn` 之前用 tokio `UnixStream::peer_cred()` 取 `pid()`，作为 `peer_pid: Option<u32>` 传给 `conn`；TCP 连接是 `None`。`conn` 里只有 `host_send` 用它。
-  - 服务：`pub async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_pid: Option<u32>) -> Option<(String /*id*/, String /*name*/, String /*编号*/)>`：先按 `rapp_term` 在本机终端里找；找不到再 `whose(peer_pid)`；都没有 → `None`（= 命令行）。`编号` 是 `rapp term ls` 第 1 列的写法。
+  - 服务：`pub async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_pid: Option<u32>) -> Option<(String /*id*/, String /*name*/, String /*编号*/)>`：先按 `rapp_term` 在本机终端里找；找不到再 `whose(peer_pid)`；都没有 → `None`（= 命令行）。`编号` 是 `rapp term ls` 第 1 列的写法，也就是终端的完整 id（`term:pty:…`）。
 
 - [ ] **Step 1: 写失败的测试** rapp-term 里 `whose_finds_the_terminal_of_a_child`：用测试已有的起 holder 的办法开一个终端，在里面跑 `sleep 30`，拿它的 pid 问 `whose` → 得到这个终端的 id；拿测试进程自己的 pid 问 → `not found`。查找函数另有纯函数测试 `the_walk_stops_at_256`（父进程链造成环时不死循环）。
 - [ ] **Step 2:** `nice -n 19 cargo test -p rapp-term whose`，确认失败。
