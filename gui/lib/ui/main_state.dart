@@ -47,6 +47,8 @@ import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
 import '../term/link_api.dart';
 import '../state/inputs_sync.dart';
+import '../canvas/canvas_index.dart';
+import '../canvas/canvas_link.dart';
 import '../canvas/gather_records.dart';
 import '../pos/pos_channel.dart';
 import '../pos/pos_reporter.dart';
@@ -527,6 +529,9 @@ class MainState extends ChangeNotifier {
       final now = WidgetsBinding.instance.lifecycleState;
       _appInFront = now == null || now == AppLifecycleState.resumed;
       _clipboardLife = AppLifecycleListener(onStateChange: clipboardLifecycle);
+      // Not in tests either: its minute timer and its questions to the devices would outlive most of them.
+      canvasIndex.start();
+      _canvasLife = AppLifecycleListener(onResume: _refreshCanvases);
     }
     // Tests never reach a real input method unless they pass one.
     final ime = localIme ?? (Platform.environment.containsKey('FLUTTER_TEST') ? const NoLocalIme() : localImeForPlatform());
@@ -1409,8 +1414,14 @@ class MainState extends ChangeNotifier {
 
   int _outageSeen = 0;
 
+  /// The center service was connected at the last change (a new connection refreshes the canvases' summaries).
+  bool _stateWasConnected = false;
+
   void _onStateSync() {
     final sync = stateSync!;
+    final connected = sync.status == StateStatus.connected;
+    if (connected && !_stateWasConnected) _refreshCanvases();
+    _stateWasConnected = connected;
     if (sync.status == StateStatus.unreachable && sync.outage > _outageSeen) {
       _outageSeen = sync.outage;
       _queue(HintRecord('中心服务连不上，先用本机的', _now()));
@@ -2295,7 +2306,7 @@ class MainState extends ChangeNotifier {
     final p = sit.split('\n');
     // About a folded device: it is not shown, not over; what was 忽略'd there stays so (SF-261212-11).
     if (p.length > 1 && deviceFolded(p[1].split('/').first)) return false;
-    bool online(String id) => _seenOnline.contains(id) && !_offlineSince.containsKey(id);
+    final online = _seenUp;
     return switch (p.first) {
       'sess' || 'app' => true,
       'dev' => p.length > 1 && online(p[1]),
@@ -10203,6 +10214,13 @@ class MainState extends ChangeNotifier {
     return null;
   }
 
+  /// Device [id] is up as far as this app has seen: this computer, or one that came online and has not gone offline
+  /// since (D33). Not [deviceOffline]'s opposite: that one goes by the hub's host list and the probe's lamp, and is
+  /// true for a device not heard of yet; this one is false for it.
+  bool deviceOnline(String id) => id == localLoadId || _seenUp(id);
+
+  bool _seenUp(String id) => _seenOnline.contains(id) && !_offlineSince.containsKey(id);
+
   /// Not in the hub's device table, or its probe says offline.
   bool deviceOffline(String id) => !(hub?.hosts.any((h) => h.id == id) ?? false) || probes[id]?.lamp == Lamp.offline;
 
@@ -10289,6 +10307,7 @@ class MainState extends ChangeNotifier {
       ];
 
   void _saveWorkspace() {
+    _projectsMaybeChanged();
     workspaceDoc.saved(workspace);
     final e = workspaceDoc.saveError;
     if (e != null) hint = '项目和常用没有保存：${_fsReason(e)}';
@@ -10309,6 +10328,41 @@ class MainState extends ChangeNotifier {
 
   /// The records the canvases draw, by project (canvas plan C7).
   late final GatherRecords gatherRecords;
+
+  /// The canvases' files and the derivation (canvas plan C6).
+  late final CanvasLink canvasLink;
+
+  /// Which device has each project's repo, its canvas files and the entries' summaries (canvas plan C6, C14).
+  late final CanvasIndex canvasIndex;
+  AppLifecycleListener? _canvasLife;
+  late String _projectsSeen;
+
+  /// Each project's devices in the center's `context` document; empty with no center, none kept there, or a failure.
+  Future<Map<String, List<String>>> _canvasContext() async {
+    final link = stateSync?.link;
+    if (link == null) return const {};
+    try {
+      final (status, body) = await link.call('GET', '/prefs/v1/context');
+      return status == 200 && body is Map ? contextDevicesOf(body['data']) : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Refreshes the canvases' summaries, once [canvasIndex] runs.
+  void _refreshCanvases() {
+    if (!_disposed && canvasIndex.running) unawaited(canvasIndex.refresh());
+  }
+
+  /// The projects, or the devices tagged with them, changed: the canvases' summaries are asked for again.
+  void _projectsMaybeChanged() {
+    final seen = _projectsKey();
+    if (seen == _projectsSeen) return;
+    _projectsSeen = seen;
+    _refreshCanvases();
+  }
+
+  String _projectsKey() => [for (final p in workspace.projects) '${p.id}:${p.devices.join(',')}'].join('\n');
 
   /// 汇报位置 (pos report spec): iOS, Android and macOS only; null elsewhere, and then there is no switch either.
   PosReporter? posReporter;
@@ -10342,6 +10396,16 @@ class MainState extends ChangeNotifier {
       p.addListener(notifyListeners);
       stateSync?.addPart(p);
     }
+    canvasLink = AppCanvasLink(hub: () => hub, monitor: () => monitor, online: deviceOnline);
+    canvasIndex = CanvasIndex(
+      link: canvasLink,
+      records: gatherRecords,
+      localDir: data.localDir,
+      context: _canvasContext,
+      projects: () => workspace.projects,
+      clock: _now,
+    )..addListener(notifyListeners);
+    _projectsSeen = _projectsKey();
     // Not in tests: they play every platform on one machine, and the switch would turn up where it is not.
     final posOs = Platform.environment.containsKey('FLUTTER_TEST')
         ? null
@@ -10384,6 +10448,7 @@ class MainState extends ChangeNotifier {
     }
     positions.dropExcept({for (final p in workspace.projects) p.id});
     _reloadProjectState();
+    _projectsMaybeChanged();
     notifyListeners();
   }
 
@@ -10632,6 +10697,9 @@ class MainState extends ChangeNotifier {
     names?.removeListener(_onNames);
     names?.dispose();
     quickSync?.dispose();
+    _canvasLife?.dispose();
+    canvasIndex.removeListener(notifyListeners);
+    canvasIndex.dispose(); // stops it first: it lets go of its watches before the records go
     for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
       stateSync?.parts.remove(p);
       p.dispose();
