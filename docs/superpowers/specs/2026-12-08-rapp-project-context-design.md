@@ -86,12 +86,13 @@ entries:
 | 键 | 必填 | 说明 |
 | --- | --- | --- |
 | `use` | 是 | 这一行是干什么用的，一句话 |
-| `kind` | 是 | `dir`、`git`、`mcp` 三选一 |
-| `where` | 是 | `dir`：相对仓库根的路径。`git`：仓库地址。`mcp`：服务地址。键必须有，值可以先空着（比如 ONES 的地址还没填），`ls` 里显示「（还没填）」 |
+| `kind` | 是 | `dir`、`git`、`mcp`、`api` 四选一；`api`：接口地址 |
+| `where` | 是 | `dir`：相对仓库根的路径。`git`：仓库地址。`mcp`：服务地址。`api`：接口地址。键必须有，值可以先空着（比如 ONES 的地址还没填），`ls` 里显示「（还没填）」 |
 | `read-only` | 否 | 默认 `false`。`true` 表示约定只读不写 |
 | `note` | 否 | 一句补充 |
+| `class` | 否 | 这一行是哪一类资料：`code`、`issues`、`tickets`、`wiki`、`notes`、`canvas`、`other` 七选一（见画布规格 §7.4） |
 
-- 只认这 5 个键，frontmatter 顶层只认 `entries`。出现别的键就报错并指出是哪一行。这样表里放不进「token」「password」这类东西。
+- 只认这 6 个键（`class` 可选，取值见画布规格 §7.4），frontmatter 顶层只认 `entries`。同一个仓库最多 1 行 `class: canvas`。出现别的键就报错并指出是哪一行。这样表里放不进「token」「password」这类东西。
 - 每个值是一行字符串。`where` 里不允许出现 `@` 前带口令的地址（`https://用户:口令@…`），出现就报错。
 - `dir` 的路径不许跳出仓库（不许有 `..`，不许是绝对路径）。
 - 表可以是空的。没有 `CONTEXT.md` 的仓库，`rapp ctx ls` 说「这个仓库还没有入口表」并提示 `rapp ctx init`。
@@ -152,7 +153,7 @@ entries:
 - `--all`：每个绑了上下文仓库的项目各打印一段。
 - 这台没有本机目录：打印仓库地址和下一步，退出码非 0，和「出错」用不同的退出码。
 - `CONTEXT.md` 写错了：指出是哪一行、错在哪，不打印半张表，退出码非 0。
-- `--json`：同样的内容，给 Host 读。字段：`project`、`repo`、`dir`、`entries`（每项 5 个键，`dir` 类多一个 `path` 绝对路径和 `exists`）、`notes`（正文）。
+- `--json`：同样的内容，给 Host 读。字段：`project`、`repo`、`dir`、`entries`（每项 5 个键，有 `class` 时多一个 `class`，`dir` 类多一个 `path` 绝对路径和 `exists`）、`notes`（正文）。
 
 打印的样子：
 

@@ -17,6 +17,7 @@ rapp-net.workspace = true
 rapp-patrol.workspace = true
 rapp-applock.workspace = true
 rapp-gather.workspace = true
+rapp-ctx.workspace = true
 rpassword = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 

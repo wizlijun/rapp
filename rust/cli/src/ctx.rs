@@ -3,7 +3,7 @@
 
 use crate::center::Why;
 use crate::ctx_store::{common_dir, linked_worktree, load_local, origin, pick, projects_from, repo_root, save_local, Here, Origin, Pick, Project};
-use crate::ctx_table::{has_password, kind_word, mask, parse as parse_table, template, Bad, Entry, Kind, Table};
+use crate::ctx_table::{class_word, has_password, kind_word, mask, parse as parse_table, template, Bad, Entry, Kind, Table};
 use crate::out::Out;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -682,7 +682,11 @@ fn table_text(project: &Option<Project>, repo: &str, dir: &Path, table: &Table, 
             if let Some(has) = seen.vault_key(e) {
                 extra.push(if has { "金库有钥匙" } else { "金库没有钥匙" }.to_string());
             }
-            let mut row = vec![plain(&e.use_), kind_word(e.kind).to_string(), place];
+            let kind = match e.class {
+                Some(c) => format!("{} · {}", kind_word(e.kind), class_word(c)),
+                None => kind_word(e.kind).to_string(),
+            };
+            let mut row = vec![plain(&e.use_), kind, place];
             if !extra.is_empty() {
                 row.push(extra.join("  "));
             }
@@ -738,6 +742,9 @@ fn json_in(v: &View, seen: Seen) -> Value {
                 .map(|r| {
                     let e = r.entry;
                     let mut o = json!({"use": e.use_, "kind": kind_word(e.kind), "where": e.where_, "read-only": e.read_only, "note": e.note});
+                    if let Some(c) = e.class {
+                        o["class"] = json!(class_word(c));
+                    }
                     if e.kind == Kind::Dir {
                         o["path"] = r.path.as_ref().map_or(Value::Null, |p| json!(p.display().to_string()));
                         o["exists"] = json!(r.exists);
@@ -1659,10 +1666,35 @@ mod tests {
     fn text_puts_note_then_read_only_then_missing() {
         let (t, ..) = world();
         let dir = t.path().to_path_buf();
-        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: "gone/".into(), read_only: true, note: "n".into() };
+        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: "gone/".into(), read_only: true, note: "n".into(), class: None };
         let out = text(&View::Table { project: None, repo: String::new(), dir, table: Table { entries: vec![e], notes: String::new() } });
         assert!(out.lines().any(|l| l.ends_with("n  只读  不在")), "{out}");
         assert!(!out.contains("约定"));
+    }
+
+    fn class_view() -> View {
+        let table = crate::ctx_table::parse("---\nentries:\n  - use: 画布\n    class: canvas\n    kind: dir\n    where: canvas/\n  - use: 需求\n    kind: api\n    where: https://ones.example/api\n---\n").unwrap();
+        View::Table { project: None, repo: String::new(), dir: "/d".into(), table }
+    }
+
+    #[test]
+    fn ls_text_shows_class() {
+        let out = text(&class_view());
+        assert!(out.lines().any(|l| l.starts_with("画布") && l.contains(" dir · canvas ")), "{out}");
+        assert!(out.lines().any(|l| l.starts_with("需求") && l.contains(" api ") && !l.contains('·')), "{out}");
+    }
+
+    #[test]
+    fn ls_json_has_class_only_when_set() {
+        let j = json(&class_view());
+        assert_eq!(j["entries"][0]["class"], "canvas");
+        assert_eq!(j["entries"][0]["kind"], "dir");
+        assert_eq!(j["entries"][1]["kind"], "api");
+        assert!(j["entries"][1].get("class").is_none(), "{j}");
+        assert!(j["entries"][1].get("path").is_none(), "{j}");
+        // An api row never asks the key vault, even when it has a key for that host.
+        let j = json_in(&class_view(), Seen { all: &[], keys: Some("ones.example") });
+        assert!(j["entries"][1].get("vault-key").is_none(), "{j}");
     }
 
     #[test]
@@ -1779,7 +1811,7 @@ mod tests {
 
     #[test]
     fn text_never_passes_terminal_escapes() {
-        let e = Entry { use_: "a\x1b[31m".into(), kind: Kind::Mcp, where_: "x\x07".into(), read_only: false, note: "n\x1b]0;t\x07".into() };
+        let e = Entry { use_: "a\x1b[31m".into(), kind: Kind::Mcp, where_: "x\x07".into(), read_only: false, note: "n\x1b]0;t\x07".into(), class: None };
         let v = View::Table { project: None, repo: "r".into(), dir: "/d".into(), table: Table { entries: vec![e], notes: "ok\x1b[2J\nline\u{9b}2\n".into() } };
         let out = text(&v);
         assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
@@ -1843,7 +1875,7 @@ mod tests {
 
     #[test]
     fn json_of_a_dir_entry_without_a_where_and_of_the_failures() {
-        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: String::new(), read_only: false, note: String::new() };
+        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: String::new(), read_only: false, note: String::new(), class: None };
         let v = View::Table { project: None, repo: String::new(), dir: "/d".into(), table: Table { entries: vec![e], notes: String::new() } };
         let j = json(&v);
         assert!(j["entries"][0]["path"].is_null());
