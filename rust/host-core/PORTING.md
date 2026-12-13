@@ -152,6 +152,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `AppActions/ReplyWatch.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
 | `AppActions/SendTransaction.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
 | `AppActions/AppSteps.swift` | macOS only for now (`rapp app` 第二期, plan 2026-12-13-rapp-app-keys) | - |
+| `AppActions/BoxActions.swift` | macOS only for now (`rapp app` 第二期, plan 2026-12-13-rapp-app-keys) | - |
 | `AppActions/Turns.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
 | `AppActions/UITree.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
 | `AppActions/AppRequest.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): one `rapp-host app` request (ls / send / wait / read), its exit code and reply fields (plan §回话约定): checks before acting, restores a minimized window only when nobody is around and puts it back, watches for the reply until done or time is up | - |
@@ -238,7 +239,8 @@ e669f56ff9a49750a9db2e17ea1f3b08f6a251488819d851d5573f0864a3a9d3  Sources/rapp-h
 18a1c2a1dc57e781b3ce26d89fdcd79a091d7012cc6484591843994e87c8667e  Sources/RappCore/AppActions/AppProfile.swift
 f625fae8e77ad18354f0fb3f16a998a994661f227b56649bc1cdf014b63be2b7  Sources/RappCore/AppActions/ReplyWatch.swift
 509ae238884f731a0d04790e1f76dd8306c868f992e3297cbe243e7ce1fd6c30  Sources/RappCore/AppActions/SendTransaction.swift
-8986856783e272d563fcec741ff8824bb2c5f8832d75495cc565d51a697ca4c6  Sources/RappCore/AppActions/AppSteps.swift
+5de54b36b67a620b71eda06970a4fa2c962213365472d0bcf4fb17040e6859a6  Sources/RappCore/AppActions/AppSteps.swift
+5c8e2b3089ac680d74d4aedecd1d5f86d414048c6e5f5325e406fa989e1d97c1  Sources/RappCore/AppActions/BoxActions.swift
 318b3b738f8f8caf8a2e062f5d79f55412dbef19adabac47908f784558f171d4  Sources/RappCore/AppActions/Turns.swift
 fbd01c7adac491c760fece282733bc9210be760552f990df91ef367f8cfe0374  Sources/RappCore/AppActions/UITree.swift
 250b55bfb9eb646acee183f2bbca9a04fe77bec311628cb023f440a156555354  Sources/RappCore/AppActions/AppRequest.swift

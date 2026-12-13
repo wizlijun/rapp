@@ -33,4 +33,436 @@ final class AppBoxTests: XCTestCase {
         _ = d.focus(inputPath(d)); d.pressKey(.delete); XCTAssertEqual(d.input, "Pack ")   // 删一个 Character
         XCTAssertEqual(d.calls, [.key(.delete), .focus, .key(.delete)])
     }
+
+    // MARK: - Keys
+
+    func testParseKeysTakesOnlyDeleteEnterEscAndEnterLast() {
+        XCTAssertEqual(maxKeys, 20)
+        XCTAssertEqual(parseKeys(["delete", "delete", "enter"]), .success([.delete, .delete, .enter]))
+        XCTAssertEqual(parseKeys(["esc"]), .success([.esc]))
+        let cases: [([String], String)] = [
+            ([], "要写要按的键"),
+            (["tab"], "只能按 delete、enter、esc"),
+            (["left"], "只能按 delete、enter、esc"),
+            (["cmd+a"], "只能按 delete、enter、esc"),
+            (Array(repeating: "delete", count: 21), "一次最多按 20 个键"),
+            (["enter", "delete"], "enter 只能放在最后，只能有一个"),
+            (["enter", "enter"], "enter 只能放在最后，只能有一个"),
+        ]
+        for (words, reason) in cases {
+            XCTAssertEqual(parseKeys(words), .failure(KeyWordsError(reason: reason)), "\(words)")
+        }
+        XCTAssertEqual(parseKeys(Array(repeating: "delete", count: 20)).map(\.count), .success(20))
+    }
+
+    // MARK: - clear
+
+    private let history: [FakeTurn] = [(mine: true, paragraphs: ["Where do we camp?"]), (mine: false, paragraphs: ["By the lake."])]
+    private let antiTitle = "rapp-probe - sotvault - A..."
+    private let weekend = { (text: String) in LeftText(title: "Weekend plan", text: text) }
+    private let probe = { (text: String) in LeftText(title: "rapp-probe", text: text) }
+
+    private func claude(_ input: String = "") -> FakeDriver {
+        FakeDriver(.claude, title: "Weekend plan", turns: history, input: input)
+    }
+    private func anti(_ input: String = "") -> FakeDriver { FakeDriver(.anti, title: antiTitle, turns: history, input: input) }
+
+    func testClearOfAnEmptyBoxTouchesNothing() throws {
+        let d = claude()
+        let r = performClear(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .cleared(""))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.end, .empty)
+        XCTAssertEqual(r.pressed, 0)
+    }
+
+    func testClaudeClearsHostTextWithOneSetValue() throws {
+        let d = claude("Pack the")
+        let r = performClear(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .cleared("Pack the"))
+        XCTAssertEqual(d.calls, [.setValue("")])
+        XCTAssertEqual(r.end, .empty)
+        XCTAssertEqual(r.title, "Weekend plan")
+        XCTAssertEqual(r.before, "Pack the")
+        XCTAssertEqual(r.pressed, 0)
+        XCTAssertEqual(d.input, "")
+    }
+
+    func testGrokClearsHostTextWithOneSetValue() throws {
+        let d = FakeDriver(.grok, title: "test", turns: history, input: "Two lines\nof text")
+        let r = performClear(chat: "test", left: LeftText(title: "test", text: "Two lines\nof text"),
+                             profile: try grokProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .cleared("Two lines\nof text"))
+        XCTAssertEqual(d.calls, [.setValue("")])
+        XCTAssertEqual(r.end, .empty)
+        XCTAssertEqual(r.title, "test")
+    }
+
+    func testAntigravityClearsHostTextByBackspacingEveryCharacter() throws {
+        let d = anti("跑一下 probe")
+        let r = performClear(chat: "rapp-probe", left: probe("跑一下 probe"), profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .cleared("跑一下 probe"))
+        XCTAssertEqual(d.calls, [.focus, .backspace(9)])
+        XCTAssertEqual(r.end, .empty)
+        XCTAssertEqual(r.title, "rapp-probe")
+    }
+
+    func testClearOfSomeonesWordsIsNotMine() throws {
+        let d = claude("draft")
+        let r = performClear(chat: "Weekend plan", left: nil, profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .notMine("框里不是你留下的字，没动"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.end, .other)
+        XCTAssertEqual(d.input, "draft")
+    }
+
+    func testClearOfWordsThatDifferByOneCharacterIsNotMine() throws {
+        let d = claude("Pack the!")
+        let r = performClear(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .notMine("框里不是你留下的字，没动"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.end, .other)
+        XCTAssertEqual(d.input, "Pack the!")
+    }
+
+    func testClearInAnotherChatWithTheSameWordsIsNotMine() throws {
+        let d = FakeDriver(.claude, title: "Other plan", turns: history, input: "Pack the")
+        let r = performClear(chat: "Other plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .notMine("框里不是你留下的字，没动"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.end, .other)
+        XCTAssertEqual(r.title, "Other plan")
+    }
+
+    func testClearThatLeavesWordsStopsAtClearAndStaysMine() throws {
+        let d = anti("Run the")
+        d.backspaceIgnored = true
+        let r = performClear(chat: "rapp-probe", left: probe("Run the"), profile: try antiProfile(), driver: d)
+        guard case .failed(.clear, .partial, _) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.focus, .backspace(7)])
+        XCTAssertEqual(r.end, .mine("Run the"))
+        XCTAssertEqual(d.pauses.filter { $0 == 0.7 }.count, 5)
+        XCTAssertEqual(d.pauses.count, 5)
+    }
+
+    func testClearWhoseFocusWillNotStickStopsAtFocusAtOnce() throws {
+        let d = anti("Run the")
+        d.focusFails = true
+        let r = performClear(chat: "rapp-probe", left: probe("Run the"), profile: try antiProfile(), driver: d)
+        guard case .failed(.focus, .rejected, _) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.focus])
+        XCTAssertEqual(r.end, .mine("Run the"))
+        XCTAssertEqual(d.pauses, [])
+    }
+
+    func testClearOnMinimizedAntigravityRestoresAndActivatesFirst() throws {
+        let d = anti("Run the")
+        d.isMinimized = true
+        let r = performClear(chat: "rapp-probe", left: probe("Run the"), profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .cleared("Run the"))
+        XCTAssertEqual(d.calls, [.restore, .activateAndReturn, .focus, .backspace(7)])
+        XCTAssertEqual(r.end, .empty)
+    }
+
+    func testClearOnMinimizedClaudeRestoresWithoutActivating() throws {
+        let d = claude("Pack the")
+        d.isMinimized = true
+        let r = performClear(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .cleared("Pack the"))
+        XCTAssertEqual(d.calls, [.restore, .setValue("")])
+        XCTAssertEqual(r.end, .empty)
+    }
+
+    func testClearWhileSomeoneUsesTheAppTouchesNothing() throws {
+        let d = claude("Pack the")
+        d.frontmost = [true]; d.idle = [5]
+        let r = performClear(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        guard case .humanBusy = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [])
+        XCTAssertNil(r.end)
+        XCTAssertEqual(d.input, "Pack the")
+    }
+
+    func testClearWhileBusyIsAppBusy() throws {
+        let d = claude("Pack the")
+        d.busy = true
+        let r = performClear(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .appBusy)
+        XCTAssertEqual(d.calls, [])
+        XCTAssertNil(r.end)
+        XCTAssertEqual(r.title, "Weekend plan")
+    }
+
+    func testClearInTheWrongChatTouchesNothing() throws {
+        let d = claude("Pack the")
+        let r = performClear(chat: "Other plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        guard case .failed(.chat, .rejected, _) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [])
+        XCTAssertNil(r.end)
+        XCTAssertNil(r.title)
+    }
+
+    // MARK: - key
+
+    func testDeleteTwiceRemovesTheLastTwoCharactersOfHostText() throws {
+        let d = claude("Pack the tent")
+        let r = performKeys([.delete, .delete], chat: "Weekend plan", left: weekend("Pack the tent"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .keys(changed: false))
+        XCTAssertEqual(d.calls, [.focus, .key(.delete), .focus, .key(.delete)])
+        XCTAssertEqual(r.end, .mine("Pack the te"))
+        XCTAssertEqual(r.pressed, 2)
+        XCTAssertEqual(r.before, "Pack the tent")
+        XCTAssertEqual(r.title, "Weekend plan")
+    }
+
+    func testDeleteAfterAnEmojiStillCountsAsHostText() throws {
+        let d = claude("Done 👍🏽")
+        let r = performKeys([.delete], chat: "Weekend plan", left: weekend("Done 👍🏽"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .keys(changed: false))
+        XCTAssertEqual(d.calls, [.focus, .key(.delete)])
+        XCTAssertEqual(r.end, .mine("Done "))
+        XCTAssertEqual(r.pressed, 1)
+    }
+
+    func testDeleteOnSomeonesWordsIsNotMineAndPressesNothing() throws {
+        let d = claude("draft")
+        let r = performKeys([.delete], chat: "Weekend plan", left: nil, expect: nil, profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .notMine("框里不是你留下的字，没动"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.end, .other)
+        XCTAssertEqual(r.pressed, 0)
+        XCTAssertEqual(d.input, "draft")
+    }
+
+    func testDeleteOnAnEmptyBoxPressesNothing() throws {
+        let d = claude()
+        let r = performKeys([.delete, .delete], chat: "Weekend plan", left: weekend("Pack"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .keys(changed: false))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.end, .empty)
+        XCTAssertEqual(r.pressed, 0)
+    }
+
+    func testFocusThatWillNotStickStopsAndSaysWhichKey() throws {
+        let d = claude("Pack the tent")
+        d.focusFails = true
+        let r = performKeys([.delete], chat: "Weekend plan", left: weekend("Pack the tent"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        guard case .failed(.focus, .rejected, let why) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.contains("第 1 个"), why)
+        XCTAssertEqual(d.calls, [.focus])
+        XCTAssertEqual(r.end, .mine("Pack the tent"))
+        XCTAssertEqual(r.pressed, 0)
+    }
+
+    func testSomeoneTouchingBetweenKeysStopsAndSaysHowMany() throws {
+        let d = claude("Pack the tent")
+        d.onPause = { [unowned d] _ in if d.calls.contains(.key(.delete)) { d.idle = [0] } }
+        let r = performKeys([.delete, .delete], chat: "Weekend plan", left: weekend("Pack the tent"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        guard case .humanBusy(let why) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.contains("前面按了 1 个"), why)
+        XCTAssertTrue(why.contains("第 2 个"), why)
+        XCTAssertEqual(d.calls, [.focus, .key(.delete)])
+        XCTAssertEqual(r.pressed, 1)
+        XCTAssertEqual(r.end, .mine("Pack the ten"))
+    }
+
+    func testDeleteThatDoesNothingStopsAtKey() throws {
+        let d = claude("Pack the tent")
+        d.keysIgnored = true
+        let r = performKeys([.delete, .delete], chat: "Weekend plan", left: weekend("Pack the tent"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        guard case .failed(.key, .noEffect, _) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.focus, .key(.delete)])
+        XCTAssertEqual(r.pressed, 1)
+        XCTAssertEqual(r.end, .mine("Pack the tent"))
+    }
+
+    func testDeleteThatTakesMoreThanTheEndStopsAtKeyAsSomeonesWords() throws {
+        let d = claude("Pack the tent")
+        d.afterCall = { [unowned d] call in if call == .key(.delete) { d.input = "Pack the te!" } }
+        let r = performKeys([.delete, .delete], chat: "Weekend plan", left: weekend("Pack the tent"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        guard case .failed(.key, .partial, _) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.focus, .key(.delete)])
+        XCTAssertEqual(r.pressed, 1)
+        XCTAssertEqual(r.end, .other)
+    }
+
+    func testEscWorksOnSomeonesWords() throws {
+        let d = claude("draft")
+        let r = performKeys([.esc], chat: "Weekend plan", left: nil, expect: nil, profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .keys(changed: false))
+        XCTAssertEqual(d.calls, [.focus, .key(.esc)])
+        XCTAssertEqual(r.pressed, 1)
+        XCTAssertEqual(r.end, .other)
+        XCTAssertEqual(d.input, "draft")
+    }
+
+    func testEscThatChangesTheBoxSaysSoAndItIsNoLongerHostText() throws {
+        let d = claude("Pack the tent")
+        d.escClears = true
+        let r = performKeys([.esc], chat: "Weekend plan", left: weekend("Pack the tent"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .keys(changed: true))
+        XCTAssertEqual(d.calls, [.focus, .key(.esc)])
+        XCTAssertEqual(r.pressed, 1)
+        XCTAssertEqual(r.end, .empty)
+    }
+
+    func testDeleteAfterAnEscThatChangedTheBoxIsNotMine() throws {
+        let d = claude("Pack the tent")
+        d.afterCall = { [unowned d] call in if call == .key(.esc) { d.input = "Pack the" } }
+        let r = performKeys([.esc, .delete], chat: "Weekend plan", left: weekend("Pack the tent"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .notMine("框里不是你留下的字，没动"))
+        XCTAssertEqual(d.calls, [.focus, .key(.esc)])
+        XCTAssertEqual(r.pressed, 1)
+        XCTAssertEqual(r.end, .other)
+    }
+
+    func testEscWhileBusyIsAppBusyAndPressesNothing() throws {
+        let d = claude("draft")
+        d.busy = true
+        let r = performKeys([.esc], chat: "Weekend plan", left: nil, expect: nil, profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .appBusy)
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.pressed, 0)
+        XCTAssertNil(r.end)
+    }
+
+    func testEnterSendsHostTextThatMatchesExpect() throws {
+        let d = claude("Pack the tent")
+        let r = performKeys([.enter], chat: "Weekend plan", left: weekend("Pack the tent"), expect: "Pack the tent",
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .sent)
+        XCTAssertEqual(d.calls, [.focus, .key(.enter)])
+        XCTAssertEqual(d.turns.last?.paragraphs, ["Pack the tent"])
+        XCTAssertEqual(r.end, .empty)
+        XCTAssertEqual(r.pressed, 1)
+    }
+
+    func testEnterWithBoxChangedSinceTheCardIsChangedAndNotPressed() throws {
+        let d = claude("Pack the tents")
+        let r = performKeys([.enter], chat: "Weekend plan", left: weekend("Pack the tents"), expect: "Pack the tent",
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .changed("框里的字变了，没按回车"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.pressed, 0)
+        XCTAssertEqual(r.end, .mine("Pack the tents"))
+    }
+
+    func testEnterOnAnEmptyBoxIsNotMine() throws {
+        let d = claude()
+        let r = performKeys([.enter], chat: "Weekend plan", left: weekend("Pack"), expect: "",
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .notMine("输入框是空的，没有可发的字"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.pressed, 0)
+        XCTAssertEqual(r.end, .empty)
+    }
+
+    func testEnterOnSomeonesWordsIsNotMine() throws {
+        let d = claude("Pack the tent")
+        let r = performKeys([.enter], chat: "Weekend plan", left: nil, expect: "Pack the tent",
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .notMine("框里不是你留下的字，没按回车"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.end, .other)
+        XCTAssertEqual(d.turns.count, 2)
+    }
+
+    func testEnterThatDoesNotShowIsUnconfirmedAndPressedOnce() throws {
+        let d = claude("Pack the tent")
+        d.enterSends = false
+        let r = performKeys([.enter], chat: "Weekend plan", left: weekend("Pack the tent"), expect: "Pack the tent",
+                            profile: try claudeProfile(), driver: d)
+        guard case .unconfirmed(.noEffect, _) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.focus, .key(.enter)])
+        XCTAssertEqual(r.end, .mine("Pack the tent"))
+        XCTAssertEqual(r.pressed, 1)
+        XCTAssertEqual(d.pauses, Array(repeating: 0.5, count: 20))
+    }
+
+    func testEnterThatEmptiesTheBoxButDoesNotShowIsUnverifiable() throws {
+        let d = claude("Pack the tent")
+        d.afterCall = { [unowned d] call in if call == .key(.enter) { d.input = "" } }
+        d.enterSends = false
+        let r = performKeys([.enter], chat: "Weekend plan", left: weekend("Pack the tent"), expect: "Pack the tent",
+                            profile: try claudeProfile(), driver: d)
+        guard case .unconfirmed(.unverifiable, _) = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls.filter { $0 == .key(.enter) }.count, 1)
+        XCTAssertEqual(r.end, .empty)
+    }
+
+    func testDeleteThenEnterSendsWhatIsLeft() throws {
+        let d = claude("Pack the tentx")
+        let r = performKeys([.delete, .enter], chat: "Weekend plan", left: weekend("Pack the tentx"),
+                            expect: "Pack the tent", profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .sent)
+        XCTAssertEqual(d.calls, [.focus, .key(.delete), .focus, .key(.enter)])
+        XCTAssertEqual(d.turns.last?.paragraphs, ["Pack the tent"])
+        XCTAssertEqual(r.pressed, 2)
+        XCTAssertEqual(r.end, .empty)
+    }
+
+    func testKeysOnMinimizedClaudeRestoreActivateOnce() throws {
+        let d = claude("Pack the tent")
+        d.isMinimized = true
+        let r = performKeys([.delete], chat: "Weekend plan", left: weekend("Pack the tent"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .keys(changed: false))
+        XCTAssertEqual(d.calls, [.restore, .activateAndReturn, .focus, .key(.delete)])
+        XCTAssertEqual(r.end, .mine("Pack the ten"))
+        XCTAssertEqual(r.pressed, 1)
+    }
+
+    func testKeysOnMinimizedWithSomeoneAroundTouchNothing() throws {
+        let d = claude("Pack the tent")
+        d.isMinimized = true
+        d.idle = [5]
+        let r = performKeys([.delete], chat: "Weekend plan", left: weekend("Pack the tent"), expect: nil,
+                            profile: try claudeProfile(), driver: d)
+        guard case .humanBusy = r.outcome else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.pressed, 0)
+        XCTAssertNil(r.end)
+    }
+
+    // MARK: - peek
+
+    func testPeekGivesHostTextAndPressesNothing() throws {
+        let d = claude("Pack the")
+        let r = performPeek(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .peeked("Pack the"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(r.end, .mine("Pack the"))
+        XCTAssertEqual(r.title, "Weekend plan")
+        XCTAssertEqual(r.pressed, 0)
+    }
+
+    func testPeekOfSomeonesWordsOrAnEmptyBoxIsNotMine() throws {
+        let other = claude("draft")
+        let r1 = performPeek(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: other)
+        XCTAssertEqual(r1.outcome, .notMine("框里不是你留下的字，没按回车"))
+        XCTAssertEqual(other.calls, [])
+        XCTAssertEqual(r1.end, .other)
+        let empty = claude()
+        let r2 = performPeek(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: empty)
+        XCTAssertEqual(r2.outcome, .notMine("输入框是空的，没有可发的字"))
+        XCTAssertEqual(empty.calls, [])
+        XCTAssertEqual(r2.end, .empty)
+    }
+
+    func testPeekOnMinimizedClaudeRestoresWithoutActivating() throws {
+        let d = claude("Pack the")
+        d.isMinimized = true
+        let r = performPeek(chat: "Weekend plan", left: weekend("Pack the"), profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r.outcome, .peeked("Pack the"))
+        XCTAssertEqual(d.calls, [.restore])
+    }
 }
