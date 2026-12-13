@@ -16,7 +16,7 @@
 - 能按的键只有 `delete`（往回删一个字）、`enter`、`esc`；一次最多 20 个；`enter` 只能放在最后、只能有一个。不开放方向键、任意键、快捷键（⌘A、⌘V、⌘W 之类）。
 - 投键只用 `CGEvent(keyboardEventSource: nil, virtualKey:keyDown:)` + `postToPid`（`AppMac.swift` 现有的 `key(_:flags:)`/`post(_:)`），不抢前台；永远不用 osascript；只用系统公开的接口。
 - 每按一个键之前：焦点放进输入框并读回确实在输入框，否则停（13，`step: focus`）；重新查有没有人在用（`humanUsingApp`，或自开始以来有人碰过这台 Mac：`humanIdleSeconds() < now() - start`），有人就停（10）。两种都要说按到了第几个。
-- 只改 Host 留下的字：当前对话名（`profile.chatName(title)`）等于记下的 `title`，并且框里的字和记下的字去掉 \r\n 差异和末尾换行后**完全一样**。`esc` 例外：谁的字都能按，app 在忙时回 11。
+- 只改 Host 留下的字：当前对话名（`profile.chatName(title)`）等于记下的 `title`，并且框里的字和记下的字去掉 \r\n 差异和末尾换行后**完全一样**。`esc` 也只在框是空的或是 Host 的字时按（终审改，见规格 §5.3），app 在忙时回 11。
 - 最小化的窗口：只在没人用（组合空闲 ≥ 60 秒）时还原；`clear` 只在 `activateAfterRestore` 的 app（Antigravity）上激活一次再切回；`key` 在三个 app 上都激活一次再切回；做完、没人用时再最小化。
 - `app-left.json`：`local/app-left.json`，0600（`rapp_net::config::write_json`），读写锁照 `app-pending.json` 的 `kept_with`；每个 app 最多一条，新的盖旧的；24 小时作废；哪个终端留下的都算。
 - 命令行退出码沿用第一期：0 成功；1 app 没在运行/没有窗口；2 用法不对、键不对、框里不是 Host 的字（`not_mine`）、回车前框里的字变了（`changed`）；3 其他；4 不知道发出去没有（按了回车没核对上；带回车的 `key` 没回话）；5 不在 rApp 的终端里；6 东家没同意；7 还在等东家或卡片过期；10 有人在用；11 在忙（含上一句还没取走）；12 没有这个 app；13 某一步核对不过（`step`：`clear`、`focus`、`key`）；14 对话对不上。
