@@ -72,7 +72,10 @@ fn decision_word(d: &str) -> &str {
         "unknown device" | "unknown name" => "不认识这台设备",
         "no key" => "本机还没有接入",
         "not trusted" | "host key mismatch" | "bad key" | "key changed" | "relay identity mismatch" => "对方的身份对不上",
-        "password required" | "bad password" => "对方要先输密码",
+        "password required" | "bad password" => "本机还没登录过对方",
+        "public device" => "对方是公共电脑",
+        "not available before login" => "对方还没登录",
+        "other user" => "对方是别的用户在用",
         "bad reply" => "对方的回答看不懂",
         "not own" => "不是它开的终端",
         "not found" => "找不到 Host 的终端",
@@ -200,7 +203,9 @@ mod tests {
             ("unknown device", "不认识这台设备"),
             ("no key", "本机还没有接入"),
             ("not trusted", "对方的身份对不上"),
-            ("password required", "对方要先输密码"),
+            ("password required", "本机还没登录过对方"),
+            ("public device", "对方是公共电脑"),
+            ("not available before login", "对方还没登录"),
             ("bad reply", "对方的回答看不懂"),
         ] {
             assert_eq!(decision_word(code), word, "{code}");

@@ -415,7 +415,11 @@ fn told(error: &str, far: bool) -> String {
         return there("这台 Mac 上有系统弹框，没有开终端；先答复它，再开一次") + &plain(dialog);
     }
     let line = match error {
-        "password required" | "bad password" => "那台设备要先输密码；在 rApp 里打开它一次，输入它的密码，再试",
+        // The device password, which is no unlock password: a locked screen or app lock stops none of this (SF-261213-29).
+        "password required" | "bad password" => "还没在 rApp 里登录过那台设备；点开它，输一次它的设备密码（不是开机密码），再试",
+        "public device" => "那台是公共电脑，不让别的设备连进来",
+        "not available before login" => "那台电脑还没登录，登录以后再试",
+        "other user" => "那台电脑现在是别的用户在用，换回这个用户再试",
         "terminal sessions are off" if far => "关掉了终端；把那台设备的数据目录里 local/term.json 的 allow 改成 true 再试",
         "term.json is invalid" if far => "那台设备的数据目录里的 local/term.json 写坏了；改好再试",
         "terminal sessions are off" => "本机关掉了终端；把数据目录里 local/term.json 的 allow 改成 true 再试",
@@ -1393,8 +1397,16 @@ mod tests {
         let mut r = far("offline");
         r["device_name"] = json!("Mac\u{1b}[31m-B\n");
         assert_eq!(failure("ls", &r).1, "Mac[31m-B：连不上，什么都没做");
-        let line = "Mac-B：那台设备要先输密码；在 rApp 里打开它一次，输入它的密码，再试";
+        let line = "Mac-B：还没在 rApp 里登录过那台设备；点开它，输一次它的设备密码（不是开机密码），再试";
         assert_eq!(failure("ls", &far("password required")), (FAILED, line.into()));
+        // Which refusal it is, in words (SF-261213-29): never a raw word, never an unlock password.
+        for (error, words) in [
+            ("public device", "Mac-B：那台是公共电脑，不让别的设备连进来"),
+            ("not available before login", "Mac-B：那台电脑还没登录，登录以后再试"),
+            ("other user", "Mac-B：那台电脑现在是别的用户在用，换回这个用户再试"),
+        ] {
+            assert_eq!(failure("send", &far(error)), (FAILED, words.into()));
+        }
         // Its own rapp-term's word, not that the service here is gone.
         assert_eq!(failure("ls", &far("bad token")), (FAILED, "Mac-B：没有成功：bad token".into()));
     }
