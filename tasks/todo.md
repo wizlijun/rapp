@@ -4568,7 +4568,17 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 
 已知限制：没有 hub 就没有锁；命令行不上锁；有磁盘访问权限的人能直接读文件。
 
-## 模型档位标记（SF-261212-19，feat/model-tier-marks，2026-12-13 合进本机 main 1fb3c704，未发版）实机检查
+## 应用锁 · 输密码一进来就能打字、字母符号都能输（SF-261213-14，fix/sf-261213-14，2026-12-13）真机检查
+
+只改了共用 Dart（`gui/lib/app_lock/pin_input.dart`、`gui/lib/ui/secure_text_field.dart`），没动 Windows 专用代码，所以不用先过 Windows 门禁；下面是交给 Windows 集成 session 的真机实测。原因（只读代码 + Flutter 引擎源码，没在 Windows 上看过）：Windows 的中文输入法在中文状态下先吃掉字母键（VK_PROCESSKEY，引擎不把它当按键发给 Flutter），锁屏的框又没接文字输入，输入法打出来的字被引擎丢掉，只剩数字和直接过去的符号。现在框有焦点时接上文字输入，并用已有的 `rapp/local-ime` 切英文，失焦后切回原来的中文输入法；所有 SecureTextField（被控端密码等）一样。
+- [ ] 1. Windows，系统输入法用微软拼音并停在**中文**状态：设好应用锁（密码 `Ab3#x`），退出再开 rApp。锁屏出来后不点任何地方，直接敲 `Ab3#x` 回车：能解锁；敲的时候不出拼音候选框，输入法指示切成「英」。解锁后输入法回到「中」。
+- [ ] 2. 同上，但锁是开着 rApp 时「没操作也锁」锁上的、或者最小化超过时间回来锁上的：同样不点就能打字解锁。再试一次：锁屏出着时切到别的程序再切回来，直接打字。
+- [ ] 3. 带触屏的 Windows 机器（或平板模式）：锁屏不出数字键盘，用实体键盘照样直接打 `Ab3#x`。
+- [ ] 4. 设置 → 应用锁：关掉再打开（设新密码输两遍）、改密码（旧的、新的两遍）、换成「这不是我的电脑」：每一页进来都直接能打字母和符号，都能成功。
+- [ ] 5. 某台设备要输被控端密码（改过它的密码后「输入密码」）：对话框一出来光标就在密码框，中文输入法状态下打字母不出候选、直接进框；关掉对话框后输入法回到原来的状态。
+- [ ] 6. Mac：中文输入法下同样走 1、4、5：锁屏进来直接打 `Ab3#x`，切成 ABC，解锁后切回。
+- [ ] 7. iPad、iPhone/Duo、安卓：锁屏进来默认数字键盘；点「ABC」出全键盘，输 `Ab3#x` 能解锁；设密码、改密码同样。iPad 接实体键盘直接打字母也行。
+（SF-261212-19，feat/model-tier-marks，2026-12-13 合进本机 main 1fb3c704，未发版）实机检查
 
 规格 `docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md`（在主目录里还没进 git），计划 `docs/superpowers/plans/2026-12-12-rapp-model-tier-marks.md`。自动测试都过了，下面的都没在真机看过。
 - [ ] 0. **Windows 门禁**：这次动了 `rust/term/tests/win_local.rs`（Status 加 `ai`、`need`）和 Host 启动行（`rust/service/src/host/plan.rs` 里 Windows 那条断言），要在 Windows 机器上跑 `scripts/check-windows.ps1`。Windows 这一轮没有 PowerShell 的默认模型包装，Windows 终端的行不带 `ai`（卡片上不出标记）。
