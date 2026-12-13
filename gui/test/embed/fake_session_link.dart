@@ -69,13 +69,9 @@ class FailingLinks implements SessionLinks {
 class FakeHost implements SessionHost {
   /// How many times the port called [init].
   int inits = 0;
-
-  /// What the port takes the native windows' calls with, once [init] gave it.
-  Future<Object?> Function(MethodCall call)? native;
   @override
   Future<void> init(Future<Object?> Function(MethodCall call) onDetachCall) async {
     inits++;
-    native = onDetachCall;
   }
   @override
   String downloads() => '/nonexistent/downloads';

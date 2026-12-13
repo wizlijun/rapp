@@ -75,7 +75,7 @@ void main() {
   englishFirstTests();
   test('a native window\'s input and the user\'s own calls tell the app lock; the rest does not', () async {
     final link = FakeLink();
-    final host = FakeHost();
+    final host = _NativeHost();
     final port = WorkerSessionPort(OneLink(link), host, framePresented: () async {});
     await port.init();
     port.seedSessionForTest(3, link);
@@ -1074,4 +1074,12 @@ void englishFirstTests() {
       expect(out.take(3), ['key:0:true', 'select_input:', 'key:0:true']);
     });
   }, skip: Platform.isWindows ? 'C 段做完时打开' : null);
+}
+
+/// A host that hands the test the port's handler for its native windows' calls.
+class _NativeHost extends FakeHost {
+  Future<Object?> Function(MethodCall call)? native;
+
+  @override
+  Future<void> init(Future<Object?> Function(MethodCall call) onDetachCall) async => native = onDetachCall;
 }
