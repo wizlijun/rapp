@@ -3,6 +3,7 @@
 //! the hub and the phone libraries all link the same copy (D27).
 
 pub mod doc;
+pub mod edit;
 pub mod schema;
 
 pub use doc::{frame_of, parse_last, Canvas, Edge, Filter, Frame, Node, Rec, Source};
