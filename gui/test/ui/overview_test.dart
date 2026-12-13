@@ -2727,10 +2727,10 @@ void main() {
           expect(row.bottom, lessThan(rectOf(tester, 'wall').top), reason: why);
         }
         expect(inside('ov-project-${p.id}', find.text('写周报')), findsOneWidget, reason: why);
-        s.closePanel();
         await tester.tap(find.byKey(Key('ov-project-${p.id}')));
         await tester.pump();
-        expect(s.panel, PanelTab.projects, reason: why);
+        expect((s.currentProject, s.overview, s.panel), (p.id, true, null), reason: why);
+        s.leaveProject();
       }
     }
   });
@@ -2745,7 +2745,7 @@ void main() {
     s.projects.clear();
   });
 
-  testWidgets('tapping a project opens the projects tab on it', (tester) async {
+  testWidgets('tapping a project goes to its 全景, not the projects tab (SF-261214-01)', (tester) async {
     await boot(tester);
     final ids = [for (var i = 0; i < 12; i++) s.createProject('项目$i')!.id];
     s.toggleOverview();
@@ -2765,13 +2765,47 @@ void main() {
     await tester.ensureVisible(cell);
     await tester.pump();
     await tester.tap(cell);
-    await tester.pump();
-    await tester.pump();
     await tester.pumpAndSettle();
-    expect(s.panel, PanelTab.projects);
-    final top = tester.getTopLeft(find.byKey(Key('project-${ids.last}'))).dy;
-    expect(top, inInclusiveRange(56, 834));
+    expect((s.currentProject, s.overview, s.panel), (ids.last, true, null));
     expect(s.focusProject, isNull);
+    expect(valueOf(tester, 'count-project').data, '项目11');
+  });
+
+  testWidgets('自由区 cell: first in 全部 whenever there is a project; a tap lands on its 全景 like a project\'s '
+      '(SF-261214-01)', (tester) async {
+    final p = await twoProjects(tester);
+    await show(tester);
+    expect(find.byKey(const Key('ov-project-free-zone')), findsOneWidget);
+    final cells = [
+      for (final k in ['ov-project-free-zone', 'ov-project-${p.a}', 'ov-project-${p.b}']) rectOf(tester, k),
+    ];
+    expect(cells.map((r) => r.left).toList(), orderedEquals([...cells.map((r) => r.left)]..sort()));
+    expect({for (final r in cells) r.size}, hasLength(1), reason: 'the same cell as a project\'s');
+    // No session in 自由区: the cell stays.
+    s.addMember(p.a, const AppRef('m2', 'free', 'free'));
+    await tester.pump();
+    expect(find.byKey(const Key('ov-project-free-zone')), findsOneWidget);
+    expect(inside('ov-project-free-zone', find.byType(StatusLamp)), findsNothing);
+    await tester.tap(find.byKey(const Key('ov-project-free-zone')));
+    await tester.pump();
+    expect((s.freeZone, s.overview, s.panel), (true, true, null));
+    // Already in 自由区 but on the stage: switching to it still lands on 全景, as a project does.
+    s.toggleOverview();
+    expect(s.overview, isFalse);
+    s.switchFreeZone();
+    expect((s.freeZone, s.overview), (true, true));
+    s.switchProject(p.a);
+    s.toggleOverview();
+    s.switchProject(p.a);
+    expect((s.currentProject, s.overview), (p.a, true));
+    // No project left: nothing at all.
+    s.leaveProject();
+    s.deleteProject(p.a);
+    s.deleteProject(p.b);
+    await tester.pump();
+    expect(find.byKey(const Key('ov-projects')), findsNothing);
+    expect(find.byKey(const Key('ov-project-free-zone')), findsNothing);
+    await tester.pump(const Duration(minutes: 1)); // the switch's cue and the delete's hint time out
   });
 
   testWidgets('a 600-wide window wraps the wall and the page scrolls up and down (iPad spec §7.2)', (tester) async {
