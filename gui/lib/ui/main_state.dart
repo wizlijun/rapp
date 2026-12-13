@@ -105,7 +105,7 @@ import '../llm_api.dart';
 import 'projects.dart';
 import 'resources_state.dart';
 import 'scope.dart';
-import 'overview_model.dart' show WallFilter;
+import 'overview_model.dart' show WallFilter, movedDeviceOrder;
 import '../embed/tidy_mode.dart';
 import '../labels.dart';
 import 'session_model.dart';
@@ -2924,6 +2924,17 @@ class MainState extends ChangeNotifier {
     // The hub first: the closes below come after it, so nothing it does about them dials the device.
     hub?.fold(prefs.foldedDevices);
     _leaveDevice(id);
+    _save();
+  }
+
+  /// 全景: device [key] (`local` for 本机) dropped on device [target]: it takes that one's place ([movedDeviceOrder]).
+  /// [shown]: the keys on the wall in their order. Kept in gui.json on this device only; the hub never hears of it.
+  void moveDevice(String key, String target, List<String> shown) {
+    final next = movedDeviceOrder(prefs.deviceOrder, shown, key, target);
+    if (listEquals(next, prefs.deviceOrder)) return;
+    prefs.deviceOrder
+      ..clear()
+      ..addAll(next);
     _save();
   }
 
