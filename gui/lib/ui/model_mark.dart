@@ -53,7 +53,17 @@ class ModelBoxLook {
 ModelBoxLook modelBoxLook(ModelMarkInfo info, RappTokens t) {
   final tier = info.tier;
   if (info.unknown || tier == null) {
-    return ModelBoxLook(border: t.warn.withValues(alpha: .45), text: t.warn.withValues(alpha: .85));
+    return ModelBoxLook(border: t.fade(t.warn, .45), text: t.fade(t.warn, .85));
+  }
+  // Paper has no faint fills: 顶级 a solid black block with white words, 强 a solid frame, 中 a dashed one, 轻 no
+  // frame at all (the fullest to the emptiest, as elsewhere); ? the orange frame above.
+  if (t.eink) {
+    return switch (tier) {
+      Tier.top => ModelBoxLook(fill: t.text, border: t.text, text: t.bg),
+      Tier.strong => ModelBoxLook(border: t.text, text: t.text),
+      Tier.mid => ModelBoxLook(border: t.text, dashed: true, text: t.text),
+      Tier.light => ModelBoxLook(border: Colors.transparent, text: t.muted),
+    };
   }
   return switch (tier) {
     Tier.top => ModelBoxLook(fill: t.muted.withValues(alpha: .42), border: t.muted, text: t.text),
@@ -131,7 +141,7 @@ Widget _modelBox(RappTokens t, ModelBoxLook look, String text, TextStyle words) 
   final box = DecoratedBox(
     decoration: BoxDecoration(
       color: look.fill,
-      border: look.dashed ? null : Border.all(color: look.border),
+      border: look.dashed ? null : t.frame(look.border),
       borderRadius: radius,
     ),
     child: Padding(
@@ -139,7 +149,7 @@ Widget _modelBox(RappTokens t, ModelBoxLook look, String text, TextStyle words) 
       child: Center(widthFactor: 1, child: Text(text, maxLines: 1, softWrap: false, style: words)),
     ),
   );
-  return look.dashed ? CustomPaint(foregroundPainter: ModelDashedFrame(look.border, radius.topLeft.x), child: box) : box;
+  return look.dashed ? CustomPaint(foregroundPainter: ModelDashedFrame(look.border, radius.topLeft.x, width: t.stroke), child: box) : box;
 }
 
 /// A tier on its own, its word (顶级, 强, 中, 轻) in the box a card's mark has at that tier: how the Host settings'
@@ -158,19 +168,19 @@ class ModelTierBox extends StatelessWidget {
   }
 }
 
-/// 轻's frame: 1 px, dashed. The same dashes as a card that is not open ([DashedOutline]), shorter for the small box.
+/// 轻's frame: 1 px ([width]; 2 in Paper), dashed. The same dashes as a card that is not open ([DashedOutline]), shorter for the small box.
 class ModelDashedFrame extends CustomPainter {
-  ModelDashedFrame(this.color, this.radius);
+  ModelDashedFrame(this.color, this.radius, {this.width = 1});
   final Color color;
-  final double radius;
+  final double radius, width;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final path = Path()..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(.5), Radius.circular(radius)));
+    final path = Path()..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(width / 2), Radius.circular(radius)));
     final p = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
+      ..strokeWidth = width;
     for (final m in path.computeMetrics()) {
       for (var d = 0.0; d < m.length; d += 5) {
         canvas.drawPath(m.extractPath(d, math.min(d + 3, m.length)), p);
@@ -179,7 +189,7 @@ class ModelDashedFrame extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(ModelDashedFrame o) => o.color != color || o.radius != radius;
+  bool shouldRepaint(ModelDashedFrame o) => o.color != color || o.radius != radius || o.width != width;
 }
 
 /// The maker's icon, one colour (muted), [size] square.

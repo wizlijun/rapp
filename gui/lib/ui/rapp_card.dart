@@ -68,7 +68,7 @@ class RappCardPanel extends StatelessWidget {
       key: Key('rapp-card-${row.id}'),
       margin: const EdgeInsets.only(top: 4),
       padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(border: Border.all(color: t.accent), borderRadius: BorderRadius.circular(6)),
+      decoration: BoxDecoration(border: t.frame(t.accent), borderRadius: BorderRadius.circular(6)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         if (plain)
           Text(row.ps?.msg ?? '', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600))

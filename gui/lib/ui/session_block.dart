@@ -267,6 +267,12 @@ class SessionCard extends StatelessWidget {
     Widget lamp = StatusLamp(this.lamp);
     if (w != null) lamp = PantingLamp(active: w.strain == Strain.hard, pace: w.pace, child: lamp);
     final radius = BorderRadius.circular(t.r);
+    // The frame: 2 picked, else 1; in Paper 3 picked, else 2.
+    final frameWidth = selected ? t.stroke + 1 : t.stroke;
+    // Paper: a picked card is a solid black block, its words, lamp and marks white (the controls in the middle, a
+    // switch, keep their own look: a white silhouette would hide whether it is on).
+    final block = selected && !dashed && t.eink;
+    Widget ink(Widget w) => block ? ColorFiltered(colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn), child: w) : w;
     // The line [by] adds is as tall as the text is here; the rest of the card keeps its room.
     final byHeight = by == null
         ? 0.0
@@ -278,18 +284,18 @@ class SessionCard extends StatelessWidget {
         ? height - 2 * wrapPad
         : by == null
             ? 0.0
-            : height - (dashed ? 0 : (selected ? 4 : 2));
+            : height - (dashed ? 0 : 2 * frameWidth);
     // The title has the card's whole width: what the card is about is what is read first. The controls (不锁屏,
     // the verb, the 「⋯」) sit at the right end of the second line, in a row a little taller than its text.
     final accessories = [
       if (middle case final c?) CardControl(child: c),
-      if (trailing case final c?) CardControl(child: c),
-      if (m != null) const CardMoreGlyph(),
+      if (trailing case final c?) CardControl(child: ink(c)),
+      if (m != null) ink(const CardMoreGlyph()),
     ];
     final h = host;
     final rightPad = accessories.isEmpty ? 10.0 : 2.0;
     // The text is in the card's own label ([spoken]); the controls keep theirs.
-    final quiet = ExcludeSemantics(child: second);
+    final quiet = ExcludeSemantics(child: ink(second));
     final row = Row(children: [Expanded(child: quiet), ...accessories]);
     // The row is a touch target's height where it has a control. On a card that grows with its text (the 本机 rows,
     // the Host's row card) the 「⋯」 alone is only drawn (its touch is [CardGestures]'): the line keeps its text's
@@ -324,7 +330,7 @@ class SessionCard extends StatelessWidget {
     // The Host's avatar takes its own width, with as much room on its left (inside the border) as between it and the
     // text ([hostAvatarGap]); the lamp itself goes into the avatar.
     final lead = h == null
-        ? leading ?? lamp
+        ? ink(leading ?? lamp)
         : SizedBox.square(
             dimension: hostCardAvatarSize,
             child: OverflowBox(
@@ -368,7 +374,7 @@ class SessionCard extends StatelessWidget {
                       child: Padding(
                         // Lined up with the second line's text, not the controls' row.
                         padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : (mark == null ? 8 : 6)),
-                        child: firstLine,
+                        child: ink(firstLine),
                       ),
                     ),
                     secondRow,
@@ -382,8 +388,8 @@ class SessionCard extends StatelessWidget {
                         child: Tooltip(
                           message: line,
                           triggerMode: TooltipTriggerMode.manual,
-                          child: Text(line,
-                              maxLines: wrap ? null : lines, overflow: wrap ? null : TextOverflow.ellipsis, style: small),
+                          child: ink(Text(line,
+                              maxLines: wrap ? null : lines, overflow: wrap ? null : TextOverflow.ellipsis, style: small)),
                         ),
                       ),
                   ],
@@ -393,16 +399,17 @@ class SessionCard extends StatelessWidget {
           ),
           ),
         ),
-        if (w != null) Positioned(left: 0, right: 0, bottom: 0, child: WorkingLineBar(w)),
+        if (w != null) Positioned(left: 0, right: 0, bottom: 0, child: ink(WorkingLineBar(w))),
       ],
       ),
     );
     final framed = dashed
-        ? CustomPaint(key: frameKey, foregroundPainter: DashedOutline(border ?? t.line, t.r), child: body)
+        ? CustomPaint(key: frameKey, foregroundPainter: DashedOutline(border ?? t.line, t.r, width: t.stroke), child: body)
         : Container(
             key: frameKey,
             decoration: t.panelBox().copyWith(
-              border: Border.all(color: border ?? t.line, width: selected ? 2 : 1),
+              color: block ? t.pickFill : null,
+              border: Border.all(color: border ?? t.line, width: frameWidth),
             ),
             child: body,
           );
@@ -824,7 +831,7 @@ class FavoriteBlock extends StatelessWidget {
       ]),
     );
     final content = CustomPaint(
-      foregroundPainter: DashedOutline(t.line, t.r),
+      foregroundPainter: DashedOutline(t.line, t.r, width: t.stroke),
       child: Padding(
         padding: EdgeInsets.only(left: 10, right: menu != null ? 2 : 10),
         child: Row(

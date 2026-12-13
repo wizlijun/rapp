@@ -288,13 +288,14 @@ class _Block extends StatelessWidget {
       MdCode(:final text) => Container(
           width: double.infinity,
           padding: const EdgeInsets.all(8),
-          color: t.raise.first,
+          // Paper's raise is the white paper itself: a frame tells the block apart.
+          decoration: BoxDecoration(color: t.raise.first, border: t.eink ? t.frame() : null),
           child: across(Text(text, style: mono, softWrap: false)),
         ),
-      MdRule() => Divider(color: t.line, height: 1),
+      MdRule() => Divider(color: t.line, height: t.stroke),
       MdTable(:final rows, :final aligns) => across(Table(
           defaultColumnWidth: const IntrinsicColumnWidth(),
-          border: TableBorder.all(color: t.line),
+          border: TableBorder.all(color: t.line, width: t.stroke),
           children: [
             for (final (y, row) in rows.indexed)
               TableRow(children: [
@@ -381,6 +382,8 @@ class _WordsState extends State<_Words> {
     final style = TextStyle(
       fontWeight: r.bold ? FontWeight.w700 : null,
       fontStyle: r.italic ? FontStyle.italic : null,
+      // Paper: links in its blue.
+      color: link != null && t.eink ? t.info : null,
       backgroundColor: r.code ? t.raise.first : null,
       decoration: r.strike || link != null
           ? TextDecoration.combine([if (r.strike) TextDecoration.lineThrough, if (link != null) TextDecoration.underline])

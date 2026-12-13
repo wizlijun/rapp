@@ -6,6 +6,7 @@ import 'system_font.dart';
 
 /// The four themes. The names here are only the code's and the prefs file's; people see [themeLabel], a thing
 /// each one looks like, the same word in every language (the films' names are not ours to use). Default is [RappTheme.matrix].
+/// [RappTheme.westworld] is shown as Carbon (it was Ink; the saved name stays, so who picked Ink has Carbon).
 /// [RappTheme.paper] is Paper, for colour e-ink screens (SF-261213-10): see [RappTokens.eink].
 enum RappTheme { avatar, matrix, westworld, paper }
 
@@ -19,7 +20,7 @@ const themeOrder = [
 String themeLabel(RappTheme t) => switch (t) {
   RappTheme.avatar => 'Hologram', // ice blue on see-through panels
   RappTheme.matrix => 'Terminal', // an old CRT terminal: glowing green on black
-  RappTheme.westworld => 'Ink', // black and white, kind to e-ink screens
+  RappTheme.westworld => 'Carbon', // black and white, easy on the eyes for long hours on OLED screens
   RappTheme.paper => 'Paper', // black on white with four strong colours, for colour e-ink screens
 };
 
@@ -356,7 +357,7 @@ RappTokens tokensFor(RappTheme theme) {
         monoFallback: _monoFallback,
         monoBody: false,
         labelSpacing: 0.12,
-        overviewArt: 'overview_paper.png',
+        // No picture in the overview's corner (SF-261213-12): none is made for Paper.
         eink: true,
       );
   }
@@ -438,6 +439,29 @@ TextTheme _oneSize(TextTheme tt, double size) {
     labelLarge: z(tt.labelLarge),
     labelMedium: z(tt.labelMedium),
     labelSmall: z(tt.labelSmall),
+  );
+}
+
+/// Every text style bold (Paper): the words a span or a painter draws from the theme's styles are bold too, not
+/// only what Text makes bold under [MediaQueryData.boldText].
+TextTheme _bold(TextTheme tt) {
+  TextStyle? b(TextStyle? x) => x?.copyWith(fontWeight: FontWeight.w700);
+  return tt.copyWith(
+    displayLarge: b(tt.displayLarge),
+    displayMedium: b(tt.displayMedium),
+    displaySmall: b(tt.displaySmall),
+    headlineLarge: b(tt.headlineLarge),
+    headlineMedium: b(tt.headlineMedium),
+    headlineSmall: b(tt.headlineSmall),
+    titleLarge: b(tt.titleLarge),
+    titleMedium: b(tt.titleMedium),
+    titleSmall: b(tt.titleSmall),
+    bodyLarge: b(tt.bodyLarge),
+    bodyMedium: b(tt.bodyMedium),
+    bodySmall: b(tt.bodySmall),
+    labelLarge: b(tt.labelLarge),
+    labelMedium: b(tt.labelMedium),
+    labelSmall: b(tt.labelSmall),
   );
 }
 
@@ -535,6 +559,10 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
           shadowColor: const WidgetStatePropertyAll(Colors.transparent),
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           splashFactory: NoSplash.splashFactory,
+          // Material's disabled words and fills are see-through: the dark grey and the paper instead.
+          foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? t.muted : null),
+          iconColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? t.muted : null),
+          backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? t.bg : null),
         )
       : ButtonStyle(
           minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
@@ -555,7 +583,7 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
     canvasColor: t.bg,
     fontFamily: family,
     fontFamilyFallback: fallback,
-    textTheme: _withShadows(_oneSize((ink ? Typography.material2021().black : Typography.material2021().white)
+    textTheme: _withShadows((ink ? _bold : (TextTheme x) => x)(_oneSize((ink ? Typography.material2021().black : Typography.material2021().white)
         .apply(
           fontFamily: family,
           fontFamilyFallback: fallback,
@@ -569,7 +597,7 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
             fontFamily: family,
             fontFamilyFallback: fallback,
           ),
-        ), textSize), t.textGlow),
+        ), textSize)), t.textGlow),
     filledButtonTheme: FilledButtonThemeData(style: button),
     elevatedButtonTheme: ElevatedButtonThemeData(style: button),
     outlinedButtonTheme: OutlinedButtonThemeData(

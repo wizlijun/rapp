@@ -163,6 +163,16 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
     final muted = small.copyWith(color: t.muted);
     final mic = s.micMode;
     final busy = s.model == 'downloading' || s.model == 'unpacking' || s.model == 'loading';
+    final bar = ClipRRect(
+      borderRadius: BorderRadius.circular(2),
+      child: LinearProgressIndicator(
+        key: const Key('voice-engine-progress'),
+        value: s.fraction,
+        minHeight: 3,
+        color: t.accent,
+        backgroundColor: t.eink ? t.bg : t.muted.withValues(alpha: 0.2),
+      ),
+    );
     return Column(key: const Key('voice-engine'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SizedBox(
         height: settingsRowHeight(Theme.of(context).platform),
@@ -193,16 +203,8 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
       if (busy)
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              key: const Key('voice-engine-progress'),
-              value: s.fraction,
-              minHeight: 3,
-              color: t.accent,
-              backgroundColor: t.muted.withValues(alpha: 0.2),
-            ),
-          ),
+          // Paper: a bar with no fraction yet would sweep; it is the still word 加载中 instead.
+          child: s.fraction == null ? BusyMark(spinner: bar, style: muted) : bar,
         ),
       if (mic != null)
         Padding(

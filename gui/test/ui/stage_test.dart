@@ -156,7 +156,7 @@ void main() {
         theme: th,
       ));
       expect(find.text('hi'), findsOneWidget);
-      if (th != RappTheme.westworld) {
+      if (th != RappTheme.westworld && th != RappTheme.paper) {
         expect(find.descendant(of: find.byType(Backdrop), matching: find.byType(IgnorePointer)),
             findsWidgets);
       }

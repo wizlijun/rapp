@@ -109,7 +109,7 @@ class TermRowCache {
   /// Draws one glyph run in [fg] at its columns (row coordinates: the row's top is 0).
   void _glyphs(Canvas c, GlyphRun r, Color fg, int flags) {
     final cell = _cells(r.col, r.cols);
-    if (r.kind == GlyphKind.box && drawBoxChar(c, r.text.runes.first, cell, fg, dpr: _dpr)) return;
+    if (r.kind == GlyphKind.box && drawBoxChar(c, r.text.runes.first, cell, fg, dpr: _dpr, eink: _palette!.eink)) return;
     if (r.kind == GlyphKind.run && r.text.trim().isEmpty) return;
     final p = _paragraph(r.text, fg, flags);
     // A run is placed by its first column; a single glyph is centred in its cells, so a fallback font's

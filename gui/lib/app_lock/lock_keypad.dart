@@ -34,7 +34,9 @@ class LockKeypad extends StatelessWidget {
         ],
       ],
     );
-    Widget digit(String d) => _Key(onTap: () => onDigit(d), child: Text(d));
+    // Paper draws nothing see-through: an off pad is grey keys in grey frames instead of faded.
+    final off = t.eink && !enabled;
+    Widget digit(String d) => _Key(onTap: () => onDigit(d), off: off, child: Text(d));
     final rows = [
       for (final r in const [
         ['1', '2', '3'],
@@ -46,6 +48,7 @@ class LockKeypad extends StatelessWidget {
         _Key(
           fn: true,
           onTap: onDelete,
+          off: off,
           label: '删一位',
           child: const Icon(Icons.backspace_outlined, size: 30),
         ),
@@ -53,8 +56,9 @@ class LockKeypad extends StatelessWidget {
         _Key(
           fn: true,
           onTap: onDone,
+          off: off,
           label: '确定',
-          child: Text('✓', style: TextStyle(color: t.on, fontSize: 36)),
+          child: Text('✓', style: TextStyle(color: off ? t.muted : t.on, fontSize: 36)),
         ),
       ]),
     ];
@@ -62,7 +66,7 @@ class LockKeypad extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Opacity(
-          opacity: enabled ? 1 : .22,
+          opacity: enabled || t.eink ? 1 : .22,
           child: IgnorePointer(
             ignoring: !enabled,
             child: Column(
@@ -89,12 +93,16 @@ class _Key extends StatefulWidget {
     required this.onTap,
     required this.child,
     this.fn = false,
+    this.off = false,
     this.label,
   });
 
   final VoidCallback onTap;
   final Widget child;
   final bool fn;
+
+  /// Paper's off pad: grey words in a grey frame.
+  final bool off;
   final String? label;
 
   @override
@@ -125,24 +133,24 @@ class _KeyState extends State<_Key> {
           decoration: widget.fn
               ? const BoxDecoration()
               : BoxDecoration(
-                  color: hit ? t.tint : t.bg.withValues(alpha: .8),
-                  border: Border.all(color: hit ? t.on : t.line, width: 2),
+                  color: hit ? t.pickFill : t.fade(t.bg, .8),
+                  border: Border.all(color: t.eink ? (widget.off ? t.muted : t.text) : (hit ? t.on : t.line), width: 2),
                   borderRadius: BorderRadius.circular(t.r),
                   boxShadow: hit
-                      ? [
+                      ? t.shadows([
                           BoxShadow(
                             color: t.on.withValues(alpha: .6),
                             blurRadius: 22,
                           ),
-                        ]
+                        ])
                       : null,
                 ),
           child: Center(
             child: IconTheme.merge(
-              data: IconThemeData(color: t.muted),
+              data: IconThemeData(color: t.eink && hit ? t.pickInk : t.muted),
               child: DefaultTextStyle.merge(
                 style: t.monoOf(
-                  TextStyle(fontSize: 34, color: t.text, shadows: t.textGlow),
+                  TextStyle(fontSize: 34, color: widget.off ? t.muted : (hit ? t.pickInk : t.text), shadows: t.textGlow),
                 ),
                 child: widget.child,
               ),

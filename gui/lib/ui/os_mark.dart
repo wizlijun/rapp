@@ -28,7 +28,7 @@ class OsMark extends StatelessWidget {
         child: CustomPaint(
           key: const Key('os-mark-paint'),
           size: Size.square(size * 1.3),
-          painter: OsMarkPainter(os, RappTokens.of(context).muted, size),
+          painter: OsMarkPainter(os, RappTokens.of(context).muted, size, minLine: RappTokens.of(context).eink ? 2 : 0),
         ),
       ),
     );
@@ -37,15 +37,18 @@ class OsMark extends StatelessWidget {
 
 /// Draws on a 24-unit grid scaled to the box (`size * 1.3`); outlines keep the lamp's `1.6 * size / 10` line.
 class OsMarkPainter extends CustomPainter {
-  OsMarkPainter(this.os, this.color, this.size);
+  OsMarkPainter(this.os, this.color, this.size, {this.minLine = 0});
   final DeviceOs os;
   final Color color;
   final double size;
 
+  /// The thinnest outline, in logical pixels: 2 in Paper (an e-ink screen loses thinner lines).
+  final double minLine;
+
   @override
   void paint(Canvas canvas, Size box) {
     final u = box.shortestSide / 24;
-    final line = 1.6 * size / 10 / u;
+    final line = math.max(1.6 * size / 10, minLine) / u;
     canvas.save();
     canvas.translate((box.width - 24 * u) / 2, (box.height - 24 * u) / 2);
     canvas.scale(u);
@@ -91,7 +94,7 @@ class OsMarkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(OsMarkPainter old) => old.os != os || old.color != color || old.size != size;
+  bool shouldRepaint(OsMarkPainter old) => old.os != os || old.color != color || old.size != size || old.minLine != minLine;
 }
 
 /// Built once: a spinning lamp beside the mark repaints it every frame, and the path ops are not free.

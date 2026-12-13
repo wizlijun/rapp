@@ -66,7 +66,8 @@ class PhoneReplyBar extends StatelessWidget {
     if (h == null) return button;
     return ValueListenableBuilder<double>(
       valueListenable: h.buttonOpacity,
-      builder: (context, o, child) => Opacity(opacity: o, child: child),
+      // Paper draws nothing see-through: the button is there or gone.
+      builder: (context, o, child) => Opacity(opacity: RappTokens.of(context).eink ? (o < .5 ? 0.0 : 1.0) : o, child: child),
       child: button,
     );
   }

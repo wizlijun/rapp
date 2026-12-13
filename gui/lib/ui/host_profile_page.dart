@@ -40,7 +40,7 @@ class _HostProfilePageState extends State<HostProfilePage> {
       body: p == null
           ? Center(
               child: problem == null
-                  ? const CircularProgressIndicator()
+                  ? const BusyMark(spinner: CircularProgressIndicator())
                   : Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(problem, textAlign: TextAlign.center, style: TextStyle(color: t.muted)),

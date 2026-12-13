@@ -37,7 +37,7 @@ void main() {
 
   group('the box', () {
     test('each tier by how full it is, in the theme\'s own text, muted and line', () {
-      for (final theme in RappTheme.values) {
+      for (final theme in RappTheme.values.where((th) => th != RappTheme.paper)) {
         final t = tokensFor(theme);
         expect(modelBoxLook(info('claude-fable-5-2', effort: 'high'), t),
             ModelBoxLook(fill: t.muted.withValues(alpha: .42), border: t.muted, text: t.text), reason: '$theme top');
@@ -55,7 +55,20 @@ void main() {
       }
     });
 
-    for (final theme in RappTheme.values) {
+    // SF-261213-10: Paper has no faint fills. 顶级 a solid black block with white words, 强 a solid frame, 中 a dashed
+    // one, 轻 no frame; ? a solid orange frame and orange words. All four and ? told apart without colour.
+    test('Paper: the tiers by shape, nothing see-through', () {
+      final t = tokensFor(RappTheme.paper);
+      expect(modelBoxLook(info('claude-fable-5-2', effort: 'high'), t), ModelBoxLook(fill: t.text, border: t.text, text: t.bg));
+      expect(modelBoxLook(info('claude-opus-5-5', effort: 'high'), t), ModelBoxLook(border: t.text, text: t.text));
+      expect(modelBoxLook(info('claude-sonnet-5-5', effort: 'high'), t), ModelBoxLook(border: t.text, dashed: true, text: t.text));
+      expect(modelBoxLook(info('claude-haiku-5-5', effort: 'medium'), t), ModelBoxLook(border: Colors.transparent, text: t.muted));
+      final warn = ModelBoxLook(border: t.warn, text: t.warn);
+      expect(modelBoxLook(info(null), t), warn);
+      expect(modelBoxLook(info('mystery-9'), t), warn);
+    });
+
+    for (final theme in RappTheme.values.where((th) => th != RappTheme.paper)) {
       testWidgets('drawn: 17 high, 12 px at 500, 4 a side, corners at most 3 ($theme)', (tester) async {
         final t = tokensFor(theme);
         for (final (model, effort) in [('claude-fable-5-2', 'high'), ('claude-opus-5-5', 'high'), ('claude-sonnet-5-5', 'high')]) {

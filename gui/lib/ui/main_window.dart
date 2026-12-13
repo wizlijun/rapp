@@ -464,7 +464,8 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                 key: const Key('scrim'),
                                 behavior: HitTestBehavior.opaque,
                                 onTap: state.closePanel,
-                                child: ColoredBox(color: t.bg.withValues(alpha: .6)),
+                                // Paper: no dimming layer (nothing see-through); the scrim still takes the tap.
+                                child: ColoredBox(color: t.eink ? Colors.transparent : t.bg.withValues(alpha: .6)),
                               ),
                             ),
                           ),

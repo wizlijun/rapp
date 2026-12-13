@@ -137,7 +137,11 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
+    _eink = Theme.of(context).extension<RappTokens>()?.eink == true;
   }
+
+  /// Paper: the level bars lie still (a live waveform is a smear on e-ink).
+  bool _eink = false;
 
   void _onExit(AnimationStatus s) {
     if (s == AnimationStatus.dismissed && !_up) _hold.showing = false;
@@ -218,7 +222,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
   }
 
   void _onLevel() {
-    if (!_hold.holding || _hold.pick == VoicePick.cancel) return;
+    if (!_hold.holding || _hold.pick == VoicePick.cancel || _eink) return;
     if (mounted) setState(() => _levels = [..._levels.skip(1), _voice.level.value]);
   }
 
@@ -412,7 +416,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             color: on ? t.accent : Color.alphaBlend(t.raise.first, t.float.first),
-            border: Border.all(color: on ? t.accent : t.line),
+            border: t.frame(on ? t.accent : t.line),
             borderRadius: BorderRadius.circular(t.r),
           ),
           child: Row(
@@ -435,7 +439,8 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
       VoicePick.cancel => (t.raise.first, t.muted, t.line),
       VoicePick.edit => (t.float.first, t.text, t.text),
     };
-    final style = TextStyle(color: ink, fontSize: 17, height: 1.35);
+    // Paper: bold, so the four-line cut is measured as it is drawn.
+    final style = TextStyle(color: ink, fontSize: 17, height: 1.35, fontWeight: t.eink ? FontWeight.w700 : null);
     // Holding: the live words. Going out: the last of them (a cancel has cleared the recogniser's).
     final said = _hold.holding ? (_said = _hold.fixedText) : _said;
     final words = said.isEmpty ? voiceWaiting(voice) : voiceTail(said, style, width - 32, MediaQuery.textScalerOf(context));
@@ -450,6 +455,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
           right: true,
           radius: t.r,
           tail: false,
+          stroke: t.stroke,
         ),
         child: SizedBox(
           width: width,
@@ -466,7 +472,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
                           children: [
                             WidgetSpan(
                               alignment: PlaceholderAlignment.middle,
-                              child: SizedBox(width: 1.5, height: 20, child: ColoredBox(color: t.text)),
+                              child: SizedBox(width: t.eink ? 2 : 1.5, height: 20, child: ColoredBox(color: t.text)),
                             ),
                           ],
                         ),
@@ -482,7 +488,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
                       level: voice.level.value,
                       levels: _levels,
                       color: ink,
-                      still: pick == VoicePick.cancel || !voice.ready,
+                      still: pick == VoicePick.cancel || !voice.ready || t.eink,
                     ),
                   ),
                 ),

@@ -208,7 +208,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
         decoration: t
             .floatBox(border: t.line)
             .copyWith(
-              boxShadow: const [BoxShadow(color: Color(0x8C000000), blurRadius: 32, offset: Offset(0, 12))],
+              boxShadow: t.shadows(const [BoxShadow(color: Color(0x8C000000), blurRadius: 32, offset: Offset(0, 12))]),
             ),
         padding: const EdgeInsets.all(6),
         // The keys work from either field, and on iPad with a hardware keyboard before any field has focus.
@@ -303,7 +303,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                               _close();
                               state.showDevice(id);
                             },
-                            child: Text('设备详情 ›', style: TextStyle(color: t.on)),
+                            child: Text('设备详情 ›', style: TextStyle(color: t.info)),
                           ),
                         ),
                       ],
@@ -328,6 +328,9 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final session = _session(a.app);
     final picked = index == _pick && (_keyed || !_touch);
+    // Paper: the picked row is a solid black block, everything on it white.
+    final block = picked && t.eink;
+    final quiet = block ? small?.copyWith(color: t.pickInk) : small;
     final word = switch (session?.lamp) {
       null => picked
           ? (a.app == termsEntry ? state.favoriteVerb(AppRef(id, termsEntry, termsEntryName)) : '打开')
@@ -359,11 +362,21 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
               if (on && _pickApp != a.app) setState(() => _pickApp = a.app);
             },
             child: Ink(
-              decoration: picked ? t.raiseBox(border: Colors.transparent) : null,
+              decoration: block
+                  ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r))
+                  : picked
+                      ? t.raiseBox(border: Colors.transparent)
+                      : null,
               padding: EdgeInsets.only(left: 8 + indent),
               child: Row(
                 children: [
-                  StatusLamp(session?.lamp ?? Lamp.notOpened),
+                  if (block)
+                    ColorFiltered(
+                      colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn),
+                      child: StatusLamp(session?.lamp ?? Lamp.notOpened),
+                    )
+                  else
+                    StatusLamp(session?.lamp ?? Lamp.notOpened),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Row(
@@ -373,27 +386,27 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                             shown,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: tappable ? t.text : t.muted),
+                            style: TextStyle(color: block ? t.pickInk : (tappable ? t.text : t.muted)),
                           ),
                         ),
                         // A labelled app: its own name in small type after the label's title (spec §7.6).
                         if (shown != a.name) ...[
                           const SizedBox(width: 6),
                           Flexible(
-                            child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                            child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
                           ),
                         ],
                       ],
                     ),
                   ),
-                  if (word.isNotEmpty) Text(word, style: small),
+                  if (word.isNotEmpty) Text(word, style: quiet),
                   IconButton(
                     key: Key('open-apps-star-${a.app}'),
                     tooltip: favWord,
                     padding: EdgeInsets.zero,
                     constraints: BoxConstraints(minWidth: _rowHeight, minHeight: _rowHeight),
                     iconSize: 16,
-                    icon: Icon(fav ? Icons.star : Icons.star_border, color: fav ? t.accent : t.muted),
+                    icon: Icon(fav ? Icons.star : Icons.star_border, color: block ? t.pickInk : (fav ? t.accent : t.muted)),
                     onPressed: () => state.toggleFavorite(id, a.app, a.name),
                   ),
                 ],

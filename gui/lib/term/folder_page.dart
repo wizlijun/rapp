@@ -146,7 +146,7 @@ class _FolderPageState extends State<FolderPage> {
           child: Container(
             constraints: BoxConstraints(minHeight: tap, minWidth: double.infinity),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
+            decoration: BoxDecoration(border: Border(top: t.side())),
             alignment: Alignment.centerLeft,
             child: Text(text, style: style?.copyWith(color: t.text)),
           ),
@@ -186,7 +186,7 @@ class _FolderPageState extends State<FolderPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
-              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line))),
+              decoration: BoxDecoration(border: Border(bottom: t.side())),
               child: Row(children: [
                 InkWell(
                   key: const Key('folder-back'),

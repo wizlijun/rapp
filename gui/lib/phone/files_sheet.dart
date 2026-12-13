@@ -102,7 +102,7 @@ class _FilesSheetState extends State<_FilesSheet> {
                   child: Container(
                     constraints: const BoxConstraints(minHeight: phoneTap, minWidth: double.infinity),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
+                    decoration: BoxDecoration(border: Border(top: t.side(t.line))),
                     alignment: Alignment.centerLeft,
                     child: Text(text, style: style?.copyWith(color: t.text)),
                   ),
@@ -110,7 +110,7 @@ class _FilesSheetState extends State<_FilesSheet> {
         );
     return SafeArea(
       child: DecoratedBox(
-        decoration: t.floatBox().copyWith(border: Border(top: BorderSide(color: t.line)), borderRadius: BorderRadius.zero),
+        decoration: t.floatBox().copyWith(border: Border(top: t.side(t.line)), borderRadius: BorderRadius.zero),
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
           child: _failed

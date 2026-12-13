@@ -37,7 +37,7 @@ class RenameEntry extends StatelessWidget {
     return IconButton(
       key: const Key('edit-name'),
       tooltip: '改名',
-      icon: Icon(Icons.edit, size: 20, color: on ? t.text : t.muted.withValues(alpha: 0.5)),
+      icon: Icon(Icons.edit, size: 20, color: on ? t.text : t.fade(t.muted, 0.5)),
       onPressed: on ? onPressed : null,
     );
   }
