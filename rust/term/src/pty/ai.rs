@@ -238,6 +238,10 @@ pub struct Record {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// The CLI's session (Claude Code's `session_id`, agy's `conversation_id`): which of its sessions runs in this terminal
+    /// (SF-261213-07). A record of an older relay has none.
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 /// Where `rapp statusline` writes the record of the terminal `key`.
@@ -434,7 +438,7 @@ mod tests {
 
     #[test]
     fn a_record_counts_only_for_its_own_program_run() {
-        let r = Record { at: 100, prog: "claude".into(), model: Some("m".into()), effort: None };
+        let r = Record { at: 100, prog: "claude".into(), model: Some("m".into()), effort: None, session: None };
         assert!(fresh(&r, "claude", 100));
         assert!(fresh(&r, "claude", 100 + SLACK));
         assert!(!fresh(&r, "claude", 101 + SLACK));
