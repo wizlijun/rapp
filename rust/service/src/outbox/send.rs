@@ -87,6 +87,16 @@ impl Conn {
         }
     }
 
+    /// `POST path` with `body` as JSON: the status of anything below 500 and up to [`REPLY_MAX`] of the reply; a 5xx and
+    /// I/O errors are an `Err`.
+    pub async fn post_json(&mut self, path: &str, body: &Value) -> Result<(u16, Bytes), &'static str> {
+        let (status, reply) = self.ask_up_to(Method::POST, path, Bytes::from(body.to_string()), REPLY_MAX, "application/json").await?;
+        match status {
+            0..=499 => Ok((status, reply)),
+            _ => Err("status"),
+        }
+    }
+
     /// One request; the status and up to [`REPLY_MAX`] of the body (read to the end so the
     /// connection can carry the next request).
     async fn ask(&mut self, method: Method, path: &str, body: Bytes) -> Result<(u16, Bytes), &'static str> {
@@ -152,6 +162,8 @@ pub(crate) mod fake {
         pub statuses: VecDeque<u16>,
         /// Posts get 503 while this is on.
         pub down: bool,
+        /// What `GET /v1/routes` says.
+        pub routes: Value,
     }
 
     pub struct Fake {
@@ -166,7 +178,7 @@ pub(crate) mod fake {
     impl Fake {
         pub fn new(name: &'static str) -> Arc<Fake> {
             Arc::new(Fake {
-                rules: Mutex::new(Rules { name, put_status: 204, statuses: VecDeque::new(), down: false }),
+                rules: Mutex::new(Rules { name, put_status: 204, statuses: VecDeque::new(), down: false, routes: serde_json::json!({"routes": []}) }),
                 got: Mutex::new(vec![]),
                 puts: Mutex::new(vec![]),
                 tick: watch::channel(0).0,
@@ -202,6 +214,10 @@ pub(crate) mod fake {
             if head.method == Method::GET && head.uri.path() == "/v1/health" {
                 let name = self.rules.lock().unwrap().name;
                 return reply(200, serde_json::json!({"name": name, "v": 1}).to_string());
+            }
+            if head.method == Method::GET && head.uri.path() == "/v1/routes" {
+                let routes = self.rules.lock().unwrap().routes.to_string();
+                return reply(200, routes);
             }
             if head.method == Method::PUT {
                 let put = Put {

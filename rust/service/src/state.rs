@@ -133,6 +133,8 @@ pub struct State {
     pub sinks: crate::sink::Sinks,
     /// Sends this device's session states to the chosen state service.
     pub outbox: crate::outbox::Outbox,
+    /// The project records this device holds, sends to the chosen center service and pulled from it (`<local>/gather/`).
+    pub gather: crate::gather::Gather,
     /// The programs run beside this service (`services.json`): the state service.
     pub companions: crate::companion::Companions,
     /// This device's own shares, served on their numbers.

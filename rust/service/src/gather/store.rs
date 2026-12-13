@@ -6,7 +6,7 @@
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const PENDING: &str = "pending.ndjson";
@@ -68,18 +68,34 @@ fn load(dir: &Path, name: &str) -> (Vec<Rec>, usize) {
     (recs, lines.len())
 }
 
-/// Appends `bytes` to `<dir>/<name>` (0600 when new) in one write, on disk before it returns.
+/// Appends `bytes` to `<dir>/<name>` (0600 when new) in one write, on disk before it returns. A file whose last line is
+/// cut (a write that failed halfway) gets its end first, so `bytes` start a line of their own; a write that fails is
+/// cut back off where it can be.
 fn append(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     if bytes.is_empty() {
         return Ok(());
     }
     let mut opts = fs::OpenOptions::new();
-    opts.create(true).append(true);
+    opts.create(true).read(true).append(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     let mut f = opts.open(dir.join(name))?;
-    f.write_all(bytes)?;
-    f.sync_data()
+    let len = f.metadata()?.len();
+    let mut last = 0u8;
+    if len > 0 {
+        f.seek(SeekFrom::Start(len - 1))?;
+        f.read_exact(std::slice::from_mut(&mut last))?;
+    }
+    let mut out = Vec::with_capacity(bytes.len() + 1);
+    if len > 0 && last != b'\n' {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(bytes);
+    if let Err(e) = f.write_all(&out).and_then(|()| f.sync_data()) {
+        let _ = f.set_len(len);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Replaces `<dir>/<name>` whole (0600, through a temp file and a rename).
@@ -317,6 +333,24 @@ mod tests {
         s.hold(vec![rec("p2", "p", "P2")]).unwrap();
         s.take_page("s1", vec![pulled("c", "C", 3)], 3, 101).unwrap();
         assert_eq!(ids(&Store::open(dir).records(None)), ["a", "b", "c", "p1", "p2"]);
+    }
+
+    /// A write that failed halfway in this run (after `open` mended the files) leaves a cut line: what comes next
+    /// starts a line of its own, not glued onto it.
+    #[test]
+    fn a_cut_line_left_in_this_run_is_not_glued_onto() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("gather");
+        let mut s = Store::open(dir.clone());
+        s.hold(vec![rec("a", "p", "A")]).unwrap();
+        s.take_page("s1", vec![pulled("c1", "C1", 1)], 1, 100).unwrap();
+        for f in [CACHE, PENDING] {
+            let mut o = fs::OpenOptions::new().append(true).open(dir.join(f)).unwrap();
+            o.write_all(br#"{"id":"cut","sc"#).unwrap();
+        }
+        s.hold(vec![rec("b", "p", "B")]).unwrap();
+        s.take_page("s1", vec![pulled("c2", "C2", 2)], 2, 101).unwrap();
+        assert_eq!(ids(&Store::open(dir).records(None)), ["c1", "c2", "a", "b"]);
     }
 
     #[test]

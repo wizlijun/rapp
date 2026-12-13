@@ -2304,6 +2304,7 @@ dependencies = [
  "quinn",
  "rand 0.9.5",
  "rapp-applock",
+ "rapp-center",
  "rapp-client-core",
  "rapp-conn",
  "rapp-gather",
