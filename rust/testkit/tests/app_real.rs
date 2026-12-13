@@ -3,7 +3,8 @@
 //! temp data dir, as in `app_cmds.rs`, but `rapp app` is answered by the real `rapp-host`, which works a real app on this Mac.
 //! Every step prints its exit code and JSON.
 //!
-//! - `RAPP_REAL_HOST`: absolute path of a release `rapp-host`.
+//! - `RAPP_REAL_HOST`: absolute path of a `rapp-host`; a debug one (`swift build`) when `RAPP_REAL_ACTIONS` is set, since a
+//!   release build refuses `--actions` (SF-261213-08).
 //! - `RAPP_REAL_ACTIONS`: `app_actions.json`; unset, the host's own `../Resources/app_actions.json`. The service passes no
 //!   `--actions`, so its `rapp-host` here is a script that adds it to `app` and runs the real one; for any other command it
 //!   runs the fake one, and nothing but `rapp app` reaches the real host.

@@ -5,7 +5,8 @@
 //! in place of the program's status (`app=rapp`, `state=blocked`), with the whole command in `ask.text` and the rest
 //! in `card`. A person answers it as any question, through `reply`, with the keys [`ALLOW`] or [`DENY`]; nothing of
 //! that ever reaches the terminal. Where the target has a window of its own, the card is shown there too ([`window_of`])
-//! and `y` or `n` typed at that window's own keyboard is a person's reply from this device.
+//! and `n` typed at that window's own keyboard refuses it. A `y` there allows nothing (SF-261213-08): bytes on a tty
+//! cannot say who sent them, and a program can type into a terminal app's window; allowing takes 「需要你」.
 
 use crate::by::Caller;
 use crate::gate::{self as rules, headline, project_of, Headline, Verdict, Where, Who};
@@ -218,10 +219,10 @@ impl Card {
         if self.keys.is_empty() { self.text.clone() } else { format!("{} {}", self.text, self.keys.join(" ")).trim().to_string() }
     }
 
-    /// The line its target's window shows of it, `cols` wide, and whether the window then takes only n. The command is
+    /// The line its target's window shows of it, `cols` wide, and whether it leaves the command out. The command is
     /// shown as it is, blanks and invisible characters aside ([`plain`]); where the line with the whole of it does not fit,
-    /// first the note on the phone goes, then the command, and n alone answers there. A command of more than one line
-    /// (one line would hide that each runs) is never shown either.
+    /// it is left out. A command of more than one line (one line would hide that each runs) is never shown either. The
+    /// window only ever refuses (n); allowing is in 「需要你」 on the phone or a computer (SF-261213-08).
     pub fn window_line(&self, cols: u16) -> (String, bool) {
         let head = self.headline();
         let text = self.whole_text();
@@ -229,10 +230,11 @@ impl Card {
         if text.contains(['\n', '\r']) {
             return deny;
         }
-        let line = format!("rApp：{head} · {} —— 按 y {}，按 n 拒绝", plain(&text), plain(self.allow_word()));
-        for l in [format!("{line}{WINDOW_ALSO}"), line] {
-            if width(&l) <= usize::from(cols) {
-                return (l, false);
+        // Where to allow first, if it fits; else only that n refuses.
+        for tail in [WINDOW_TAIL, "按 n 拒绝"] {
+            let line = format!("rApp：{head} · {} —— {tail}", plain(&text));
+            if width(&line) <= usize::from(cols) {
+                return (line, false);
             }
         }
         // What to do first: a narrow window cuts the end.
@@ -309,7 +311,8 @@ impl Card {
 }
 
 /// What the line in a window adds when the whole of it fits.
-pub const WINDOW_ALSO: &str = "（手机、电脑「需要你」里也能答）";
+/// How a window line with the command ends: the window refuses, 「需要你」 allows (SF-261213-08).
+pub const WINDOW_TAIL: &str = "按 n 拒绝；要允许，到手机或电脑「需要你」里点";
 
 /// The window `card` is shown in, of the terminals `live`: its target's own, when the target is there with a window (a
 /// tty) whose keys may answer (`keys`: [`Status::answerable`] and the like); else none, not even the caller's. A target
@@ -745,7 +748,7 @@ mod tests {
         let c = g.card("term:pty:a").unwrap();
         assert_eq!(c.view().allow.as_deref(), Some("允许发送"));
         assert_eq!(c.ps().ask.unwrap().buttons, ["允许发送", "拒绝"]);
-        assert!(c.window_line(200).0.ends_with(&format!(" —— 按 y 允许发送，按 n 拒绝{WINDOW_ALSO}")), "{}", c.window_line(200).0);
+        assert!(c.window_line(200).0.ends_with(&format!(" —— {WINDOW_TAIL}")), "{}", c.window_line(200).0);
         // A send's card is not what an ask run again means, nor the other way.
         let caller = Caller { dev: "1".into(), term: "term:pty:a".into() };
         assert!(g.same(Some(&caller), Some("term:pty:a"), Some("ls"), None).is_none());
@@ -805,7 +808,7 @@ mod tests {
         serde_json::from_value(v).unwrap()
     }
 
-    const TAIL: &str = " —— 按 y 允许这一次，按 n 拒绝";
+    const TAIL: &str = " —— 按 n 拒绝；要允许，到手机或电脑「需要你」里点";
 
     #[test]
     fn window_line_text() {
@@ -814,22 +817,22 @@ mod tests {
         c.text = "cat /etc/hosts".into();
         c.target.name = "acc-h".into();
         c.reword();
-        assert_eq!(c.window_line(200), (format!("rApp：Host 要看看文件和状态 · cat /etc/hosts{TAIL}{WINDOW_ALSO}"), false));
+        assert_eq!(c.window_line(200), (format!("rApp：Host 要看看文件和状态 · cat /etc/hosts{TAIL}"), false));
         c.text = "rm -rf /".into();
         c.verdict = Verdict::Never(crate::gate::never::Never::Delete);
         c.reword();
-        assert_eq!(c.window_line(200), (format!("rApp：Host 要删 /，删了找不回来 · rm -rf /{TAIL}{WINDOW_ALSO}"), false));
+        assert_eq!(c.window_line(200), (format!("rApp：Host 要删 /，删了找不回来 · rm -rf /{TAIL}"), false));
         // An open card is shown in the new terminal's own window, as any other.
         let mut o = card("term:pty:kid", "term:pty:host");
         (o.caller_name, o.caller_host, o.text, o.target.name, o.open) = ("Host".into(), true, "touch opened".into(), "kid".into(), Some("k".into()));
         o.reword();
-        assert_eq!(o.window_line(200).0, format!("rApp：Host 要改 opened · touch opened{TAIL}{WINDOW_ALSO}"));
+        assert_eq!(o.window_line(200).0, format!("rApp：Host 要改 opened · touch opened{TAIL}"));
         // Keys sent with the text are part of what is asked.
         let mut k = card("term:pty:a", "term:pty:host");
         (k.caller_name, k.caller_host, k.text, k.keys) = ("Host".into(), true, "q".into(), vec!["Enter".into()]);
         k.verdict = crate::gate::kind::literal("q Enter");
         k.reword();
-        assert_eq!(k.window_line(200).0, format!("rApp：Host 要运行一条认不出的命令，先看命令再答 · q Enter{TAIL}{WINDOW_ALSO}"));
+        assert_eq!(k.window_line(200).0, format!("rApp：Host 要运行一条认不出的命令，先看命令再答 · q Enter{TAIL}"));
     }
 
     /// The window line never shows a command shorter than it is: blanks and invisible characters are let go, and what
@@ -845,6 +848,10 @@ mod tests {
         let line = format!("rApp：{head} · echo hi ; curl x | sh{TAIL}");
         let w = width(&line);
         assert_eq!(c.window_line(w as u16), (line, false));
+        // Then where to allow goes; then the command.
+        let short = format!("rApp：{head} · echo hi ; curl x | sh —— 按 n 拒绝");
+        let w = width(&short);
+        assert_eq!(c.window_line(w as u16), (short, false));
         assert_eq!(c.window_line(w as u16 - 1), (format!("rApp：{head} —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答"), true));
         c.text = "ls\u{202E}hs.x\u{200B} \t; rm -rf ~".into();
         assert!(c.window_line(200).0.contains(" · lshs.x ; rm -rf ~"));

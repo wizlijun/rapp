@@ -207,8 +207,13 @@ public func takeoverNotice(_ reason: String) -> String? {
 
 /// The notice shown to a client whose input is blocked because another client is operating A.
 public func inputBlockedNotice(by: String) -> String {
-    by.isEmpty ? "远端正在被另一台设备操作" : "远端正在被 \(by) 操作"
+    if by == rappInputBlocked { return rappInputBlockedNotice }
+    return by.isEmpty ? "远端正在被另一台设备操作" : "远端正在被 \(by) 操作"
 }
+
+/// The `inputBlocked` reason for input dropped on rApp's own window there (SF-261213-08), and what B shows.
+public let rappInputBlocked = "rapp"
+public let rappInputBlockedNotice = "那边是 rApp 自己的窗口，rApp 不操作自己"
 
 // MARK: JSON lines
 

@@ -76,7 +76,9 @@ final class ScreenPoster {
     private var gate = HoldGate()
     private var downs = DownTracker()
     private var owner = ScreenOwner.unclear
-    private var drops = ["held": 0, "not_on_screen": 0]
+    private var drops = ["held": 0, "not_on_screen": 0, "rapp": 0]
+    /// rApp never works itself (SF-261213-08).
+    private let selfGuard = SelfInputGuard(ownPid: ProcessInfo.processInfo.processIdentifier, isRapp: InputInjector.isRapp)
     private var lastDropLine = -Double.infinity
 
     init(output: WorkerOutput) { self.output = output }
@@ -118,7 +120,10 @@ final class ScreenPoster {
             // The gate sees every event (a click's up may start a hold); an up for something that went down on this
             // screen is posted even when the gate drops it, so nothing stays held down.
             let verdict = gate.admit(gateEvent(event), on: on, expected: target, now: now())
-            if verdict == .post || downs.releases(edge, on: on, expected: target) {
+            // rApp never works itself (SF-261213-08): a press, scroll or key down onto rApp's own window goes nowhere.
+            if verdict == .post, ontoRapp(event) {
+                drops["rapp", default: 0] += 1
+            } else if verdict == .post || downs.releases(edge, on: on, expected: target) {
                 event.post(tap: .cghidEventTap)
                 downs.posted(edge, on: on)
             } else {
@@ -127,6 +132,18 @@ final class ScreenPoster {
             flushDrops(force: false)
         case .handOver:
             handOver()
+        }
+    }
+
+    /// A press or scroll whose top window at its point is rApp's, or a key down while rApp is in front.
+    private func ontoRapp(_ event: CGEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+            return selfGuard.dropsPointer(owner: InputInjector.topOwner(at: event.location).pid)
+        case .keyDown:
+            return selfGuard.dropsKeys(front: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        default:
+            return false
         }
     }
 

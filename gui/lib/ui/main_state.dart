@@ -169,9 +169,6 @@ String hostCronText(Map pending) {
   return 'Host 加了一条定时命令「$name」（${pending['when'] ?? ''}），等你看过再批准';
 }
 
-/// Why a computer cannot approve another device's job: the Host's harness reaches this machine's service.
-const hostCronElsewhereText = '这台设备的定时任务要在手机上批准，或者到那台电脑上批准';
-
 /// Writes this machine's approval of job [job] at [sig] (a person's, in this app) as the service's record: one file a
 /// job in [localDir]'s `host-cron/`, which the Host's sandbox does not open. One file each: nothing another writer
 /// wrote at the same time is lost.
@@ -327,6 +324,9 @@ const otherUserCardText = '别的用户在用屏幕，只能看';
 
 /// The `inputBlocked` reason a Mac host sends for it, every second while it lasts (reserved, as `elevated`).
 const otherUserBy = 'other user';
+
+/// What B shows when its input would land on rApp's own window there (SF-261213-08): rApp never works itself.
+const rappBlockedHint = '那边是 rApp 自己的窗口，rApp 不操作自己';
 
 /// How long view only outlasts the host's last `other user`.
 const otherUserQuiet = Duration(seconds: 3);
@@ -2717,14 +2717,16 @@ class MainState extends ChangeNotifier {
   Future<Map<String, dynamic>> hostCron(String deviceId, Map body) =>
       _hostAsk(deviceId, (m, dev) => m.hostCron(_body(body), device: dev), (h) => h.hostCron(deviceId, _body(body)));
 
+  /// Where this app approves from, as the device records it: `desktop` (a computer's app), `phone` or `tablet`.
+  String get approveUi => caps.hasService ? 'desktop' : (phoneForm ? 'phone' : 'tablet');
+
   /// Approves device [deviceId]'s command job [job] as it is at [sig] (cron spec §10): this machine's here, in its own
-  /// data directory (not through its service, which the Host's harness reaches); another device's through the hub,
-  /// which that device takes from a key-trusted one only. A computer does not approve another device's. Null when it
-  /// is done, else why not.
+  /// data directory (not through its service, which the Host's harness reaches); another device's through this app's
+  /// own hub (a computer's too: never through its service), which that device takes from a key-trusted one only, with
+  /// where it was approved from ([approveUi]). Null when it is done, else why not.
   Future<String?> approveHostCron(String deviceId, String job, String sig) async {
     if (sig.isEmpty) return '这条任务不用批准';
-    if (caps.hasService) {
-      if (deviceId != localLoadId) return hostCronElsewhereText;
+    if (caps.hasService && deviceId == localLoadId) {
       try {
         approveLocalHostCron(data.localDir, job, sig);
       } catch (e) {
@@ -2732,9 +2734,9 @@ class MainState extends ChangeNotifier {
       }
     } else {
       final h = hub;
-      if (h == null) return '没连上，等连上再批准';
+      if (h == null || !hubUsable) return '没连上，等连上再批准';
       try {
-        final r = await h.hostCron(deviceId, {'act': 'approve', 'job': job, 'rev': sig});
+        final r = await h.hostCron(deviceId, {'act': 'approve', 'job': job, 'rev': sig, 'ui': approveUi});
         if (r['ok'] == false) return '没批准成：${r['error'] ?? '未知错误'}';
       } catch (e) {
         return '没批准成：$e';
@@ -10701,6 +10703,8 @@ String inputBlockedHint(String by) {
   if (by == otherUserBy) return otherUserViewOnlyText;
   if (by == 'elevated') return elevatedBlockedHint;
   if (by == 'sas') return sasBlockedHint;
+  // Input there would land on rApp's own window (SF-261213-08).
+  if (by == 'rapp') return rappBlockedHint;
   return by.isEmpty ? '远端正在被另一台设备操作' : '远端正在被 $by 操作';
 }
 
