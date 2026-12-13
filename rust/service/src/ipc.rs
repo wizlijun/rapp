@@ -262,7 +262,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         watching_terms = Some(cmd["device"].clone());
                         continue;
                     }
-                    // The `rapp term` commands; `term_open` is the app's.
+                    // The `rapp term` commands; `term_open` is the app's. The process at the other end tells the terminal one was
+                    // run in when its `RAPP_TERM` is no more.
                     "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" | "term_park" | "term_resume"
                     | "term_keep" | "term_hist" | "term_show" => {
                         let mut gone = false;
@@ -270,7 +271,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                             left(lines.get_mut()).await;
                             gone = true;
                         };
-                        let reply = crate::term_cmd::handle(state, &cmd, left).await;
+                        let reply = crate::term_cmd::handle(state, &cmd, peer_pid, left).await;
                         if gone {
                             // Closed altogether, most likely.
                             let _ = write_json(&mut w, &reply).await;

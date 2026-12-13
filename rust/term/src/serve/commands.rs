@@ -114,6 +114,24 @@ impl<'a> Asker<'a> {
     }
 }
 
+/// The caller a command is done for ([`Worker::by_process`]).
+pub(super) struct ByProcess {
+    pub(super) caller: Option<Caller>,
+    /// The terminal the process that ran it runs in, when that one and not the given one is the caller.
+    moved: Option<String>,
+}
+
+impl ByProcess {
+    /// The answer `v`, with the terminal it was done for as `caller` when that is not the one the service gave: its trace has
+    /// that one.
+    pub(super) fn told(&self, mut v: Value) -> Value {
+        if let Some(term) = &self.moved {
+            v["caller"] = json!(term);
+        }
+        v
+    }
+}
+
 /// What a `say` sends; with `answer`, as the answer to the question that began the state of that number. With `seq`,
 /// only while the state has that one (the Host component's, for the screen it just read).
 #[derive(Deserialize, Debug)]
@@ -427,16 +445,91 @@ impl Worker {
     /// Which terminal `term` is, and its state.
     pub(super) async fn find(&self, term: &str) -> Value {
         match self.resolve(term).await {
-            Ok(st) => {
-                let mut v = json!({ "ok": true, "term": pty_id(&st), "name": st.name, "st": st.st() });
-                // Another device's open asked by the Host is refused on this side (model tier spec §3).
-                if self.is_host(&st) {
-                    v["host_agent"] = json!(true);
-                }
-                v
-            }
+            Ok(st) => self.found(&st),
             Err(e) => e,
         }
+    }
+
+    /// What [`Worker::find`] says of the terminal `st`.
+    fn found(&self, st: &Status) -> Value {
+        let mut v = json!({ "ok": true, "term": pty_id(st), "name": st.name, "st": st.st() });
+        // Another device's open asked by the Host is refused on this side (model tier spec §3).
+        if self.is_host(st) {
+            v["host_agent"] = json!(true);
+        }
+        v
+    }
+
+    /// [`Worker::find`] of the terminal a command for another device was run in, `term` (its `RAPP_TERM`): when that is no
+    /// terminal here, the one the process `pid` that ran it runs in ([`Worker::run_in`]); `busy` when that one does not
+    /// answer now. A program keeps the `RAPP_TERM` it was started with when it is taken up again in another terminal (host
+    /// send spec §4.1).
+    pub(super) async fn find_caller(&self, term: &str, pid: Option<u32>) -> Value {
+        let v = self.find(term).await;
+        let Some(pid) = pid.filter(|_| v["error"] == code::NOT_FOUND && is_term(term)) else { return v };
+        match self.run_in(pid).await {
+            Ok(Some(st)) => self.found(&st),
+            Ok(None) => v,
+            Err(e) => json!({ "error": e }),
+        }
+    }
+
+    /// The terminal process `pid` runs in: the nearest of its ancestors that holds a terminal here (its socket or port file
+    /// is there), whether that answers or not. None when it runs in none; [`code::BUSY`] when that one gives no status now,
+    /// as a busy holder started inside another terminal may: the one further out is not the terminal it runs in.
+    pub(super) async fn run_in(&self, pid: u32) -> Result<Option<Status>, &'static str> {
+        let dir = &self.opts.pty_dir;
+        let endpoint = |p: u32| local::endpoint_path(dir, p).ok().filter(|e| e.exists());
+        let parent = |p: u32| crate::pty::fg::proc_of(p).map(|p| p.ppid);
+        let token = local::token(dir).map_err(|_| code::BUSY)?;
+        let mut below = pid;
+        // Each time one further up; deeper than any real tree.
+        for _ in 0..256 {
+            let Some(holder) = crate::pty::window_card::holder_above(below, parent, |p| endpoint(p).is_some()) else { break };
+            below = holder;
+            let Some(path) = endpoint(holder) else { continue };
+            match local::status(&path, &token).await {
+                Ok(st) => return Ok(Some(st)),
+                // A file left by a holder long gone, whose pid this ancestor has now: no holder.
+                Err(Probe::Gone) => continue,
+                Err(_) => return Err(code::BUSY),
+            }
+        }
+        Ok(None)
+    }
+
+    /// The caller of a command that process `pid` ran (the service's IPC peer): the given one (its `RAPP_TERM`) while that
+    /// is a terminal here, live or silent, or when the process runs in none; else the terminal it runs in
+    /// ([`Worker::run_in`]). A program keeps the `RAPP_TERM` it was started with when it is taken up again in another
+    /// terminal (host send spec §4.1); one with none is a person's, and stays so. Only a caller of this device (`here`, no
+    /// `far`) is looked for; one that is known here, as it mostly is, costs no scan. The error is the answer: `busy` when the
+    /// terminal the process runs in does not answer now.
+    pub(super) async fn by_process(&self, here: &str, caller: Option<Caller>, far: Option<&Far>, pid: Option<u32>) -> Result<ByProcess, Value> {
+        let kept = |caller| Ok(ByProcess { caller, moved: None });
+        let (Some(given), Some(pid), None) = (&caller, pid, far) else { return kept(caller) };
+        if given.dev != here || self.held_now(&given.term) {
+            return kept(caller);
+        }
+        let st = match self.run_in(pid).await {
+            Ok(Some(st)) => st,
+            Ok(None) => return kept(caller),
+            Err(e) => return Err(json!({ "error": e })),
+        };
+        let term = pty_id(&st);
+        // One this worker has not seen yet may live all the same.
+        if term == given.term || super::scan_told(&self.opts.pty_dir, &self.seen).await.live.iter().any(|s| pty_id(s) == given.term) {
+            return kept(caller);
+        }
+        let dev = given.dev.clone();
+        Ok(ByProcess { caller: Some(Caller { dev, term: term.clone() }), moved: Some(term) })
+    }
+
+    /// Whether the terminal `term` is held here as last seen: its holder still has its socket and lives. It may not answer
+    /// just now.
+    fn held_now(&self, term: &str) -> bool {
+        let Some(id) = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none()) else { return false };
+        let pid = super::lock(&self.seen).get(&id.name).copied();
+        pid.is_some_and(|pid| local::endpoint_path(&self.opts.pty_dir, pid).is_ok_and(|p| p.exists()) && saved::pid_alive(pid))
     }
 
     /// A scan; with a holder that gave no answer, again up to three times. One that only closed the connection gave none

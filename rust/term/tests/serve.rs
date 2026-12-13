@@ -890,6 +890,68 @@ async fn whose_finds_the_terminal_of_a_child() {
     w.stop().await;
 }
 
+/// The first process `pid` started, once there is one.
+async fn first_child(pid: i32) -> i32 {
+    let end = Instant::now() + WAIT;
+    loop {
+        if let Some(p) = children_of(pid).into_iter().next() {
+            return p;
+        }
+        assert!(Instant::now() < end, "nothing under {pid}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A program keeps the `RAPP_TERM` it was started with when it is taken up again in another terminal (host send spec §4.1).
+/// Told the process that ran it (`caller_pid`), a command whose caller is no more is the terminal that process runs in: the
+/// nearest holder above it. One started inside that terminal which does not answer makes it `busy`, never the terminal further
+/// out. A live caller stays the caller, wherever the process runs; one in no terminal stays as it was.
+#[tokio::test]
+async fn a_stale_caller_is_the_terminal_its_process_runs_in() {
+    let w = Worker::start(None).await;
+    let (first, boss) = window(&w, "boss", CAT).await;
+    let (_other, other) = window(&w, "other", CAT).await;
+    let (mut kid_win, kid) = child(&w, "kid", CAT, &boss, "boss").await;
+    drop(first);
+    wait_gone(&w, &boss).await;
+    // Opened again under its name, with a shell that runs a sleep: two levels below its holder.
+    let again_win = Window::start(&w.pty_dir(), &["--name", "boss", "--", "/bin/sh", "-c", "sleep 30; true"]);
+    let again = id_of(&w.pty_dir(), "boss").await;
+    let shell = first_child(again_win.pid() as i32).await;
+    let sleep = first_child(shell).await;
+    let from = |mut req: Value, pid: i32| {
+        req["caller_pid"] = json!(pid);
+        req
+    };
+    let find = |pid: Option<i32>| json!({"op": "find", "term": boss, "caller_pid": pid});
+    // A holder its shell started that does not answer: the sleep runs in that one.
+    let sock = w.pty_dir().join(format!("pty/{shell}.sock"));
+    let silent = tokio::net::UnixListener::bind(&sock).unwrap();
+    let busy = json!({"error": "busy"});
+    assert_eq!(one(&w, json!({"op": "whose", "pid": sleep})).await, busy);
+    assert_eq!(one(&w, from(end_own(Some(&boss), &kid), sleep)).await, busy);
+    assert_eq!(one(&w, find(Some(sleep))).await, busy);
+    drop(silent);
+    // Its file left behind is no holder.
+    assert_eq!(one(&w, json!({"op": "whose", "pid": sleep})).await, json!({"ok": true, "term": again, "name": "boss"}));
+    std::fs::remove_file(&sock).unwrap();
+    // Without the process, or one in no terminal: as before.
+    let no_caller = json!({"error": "no caller", "term": kid});
+    assert_eq!(one(&w, end_own(Some(&boss), &kid)).await, no_caller);
+    assert_eq!(one(&w, from(end_own(Some(&boss), &kid), std::process::id() as i32)).await, no_caller);
+    assert_eq!(one(&w, find(None)).await, json!({"error": "not found"}));
+    // A live caller stays the caller.
+    assert_eq!(one(&w, from(end_own(Some(&other), &kid), sleep)).await, json!({"error": "not own", "term": kid}));
+    // For another device's command, the terminal it runs in.
+    let found = one(&w, find(Some(sleep))).await;
+    assert_eq!((&found["ok"], &found["term"], &found["name"]), (&json!(true), &json!(again), &json!("boss")));
+    // The one opened again under the name of the one that opened it: its own; the answer says whose it was.
+    assert_eq!(one(&w, from(end_own(Some(&boss), &kid), sleep)).await, json!({"ok": true, "term": kid, "caller": again}));
+    kid_win.wait_exit();
+    drop(again_win);
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn end_reaches_holder() {
     let w = Worker::start(None).await;

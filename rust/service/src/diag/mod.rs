@@ -293,7 +293,7 @@ pub async fn start(state: &Arc<State>, asked: Option<&str>, macos: bool) -> Valu
     // As a person's: no caller (spec §3).
     let name = term_name(&run);
     let cmd = json!({"cmd": "term_open_cmd", "name": name, "cwd": dir, "argv": argv});
-    let opened = crate::term_cmd::handle(state, &cmd, std::future::pending()).await;
+    let opened = crate::term_cmd::handle(state, &cmd, None, std::future::pending()).await;
     if opened["ok"] != true {
         // No run that waits for plans nobody writes.
         let _ = std::fs::remove_dir_all(&dir);

@@ -161,7 +161,7 @@ fn parse_send(args: &[String]) -> Result<(What, bool), String> {
 pub fn send_exit(code: &str) -> i32 {
     match code {
         "usage" | "empty" | "too long" => 2,
-        "no host" => 1,
+        "no host" | "down" => 1,
         "self" => 5,
         "starting" | "blocked" | "working" | "typed" | "busy" | "changed" | "not_running" => 3,
         c => crate::term::exit(c),
@@ -181,6 +181,7 @@ fn sent_not(r: &Value) -> (String, String) {
         "no host" => "没有在岗的 Host；在「Host」设置里打开它，或者用 rapp term send 送给具体的终端".to_string(),
         "self" => "这是 Host 自己的终端，不能给自己送".into(),
         "starting" => "Host 刚启动，过一会再送".into(),
+        "down" => "Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑".into(),
         "blocked" => "Host 在等人回答，现在不收；等它答完再送".into(),
         "working" => "Host 在忙，现在不收；加 --wait 秒 可以等它停下".into(),
         "typed" => "有人刚在 Host 的终端里打过字，现在不送，免得插话".into(),
@@ -767,6 +768,7 @@ mod tests {
             ("no host", 1),
             ("self", 5),
             ("starting", 3),
+            ("down", 1),
             ("blocked", 3),
             ("working", 3),
             ("typed", 3),
@@ -788,6 +790,8 @@ mod tests {
         assert_eq!(said(json!({"error": "no host"})), "没有在岗的 Host；在「Host」设置里打开它，或者用 rapp term send 送给具体的终端");
         assert_eq!(said(json!({"error": "no host", "device": "234567891", "device_name": "mini"})), "mini：没有在岗的 Host；在「Host」设置里打开它，或者用 rapp term send 送给具体的终端");
         assert_eq!(said(json!({"error": "self"})), "这是 Host 自己的终端，不能给自己送");
+        assert_eq!(said(json!({"error": "down"})), "Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑");
+        assert_eq!(said(json!({"error": "down", "device": "234567891", "device_name": "mini"})), "mini：Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑");
         assert_eq!(said(json!({"error": "working"})), "Host 在忙，现在不收；加 --wait 秒 可以等它停下");
         assert_eq!(said(json!({"error": "changed"})), said(json!({"error": "busy"})));
         assert_eq!(sent_not(&json!({"error": "not_running"})), ("not_running".into(), crate::NOT_RUNNING.into()));
@@ -818,7 +822,7 @@ mod tests {
         for code in ["starting", "blocked", "working", "typed", "busy", "changed"] {
             assert!(waits_out(code), "{code}");
         }
-        for code in ["no host", "self", "too long", "empty", "not_running", "unsure", "offline", "unknown device"] {
+        for code in ["no host", "down", "self", "too long", "empty", "not_running", "unsure", "offline", "unknown device"] {
             assert!(!waits_out(code), "{code}");
         }
     }

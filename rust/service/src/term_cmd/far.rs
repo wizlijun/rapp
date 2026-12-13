@@ -14,6 +14,7 @@ use crate::term::{finish, Within};
 use rapp_conn::dial::reply_wait;
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok, read_json, write_json, MAX_LINE};
+use rapp_net::log::Lvl;
 use rapp_net::msg::{FarCaller, Op};
 use rapp_term::by::{Caller, Far};
 use rapp_term::id::TermId;
@@ -62,8 +63,9 @@ const FAR_HOLD: u64 = 10;
 const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent", "card", "notes", "ai", "need"];
 
 /// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
-/// it sees a request it has closed, which keeps it from what it has not begun.
-pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Output = ()>) -> Value {
+/// it sees a request it has closed, which keeps it from what it has not begun. `peer_pid`, the process that ran it, goes
+/// with the lookup of its caller here ([`called`]).
+pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, peer_pid: Option<u32>, left: impl Future<Output = ()>) -> Value {
     let verb = match Verb::far(cmd) {
         Ok(verb) => verb,
         Err(e) => return err(e),
@@ -72,6 +74,8 @@ pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Ou
     let traced = verb.traced(cmd);
     // While the other device may be changing something.
     let sent = AtomicBool::new(false);
+    // The terminal of this device it was done for, when that is not the one `RAPP_TERM` names.
+    let took = std::sync::Mutex::new(None);
     let silent = |unsent: &str| err(if sent.load(Ordering::Relaxed) { code::UNSURE } else { unsent });
     let v = if own.is_none() && traced.is_some() {
         err(NO_ID)
@@ -80,26 +84,41 @@ pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Ou
         tokio::select! {
             biased;
             () = left => silent(LEFT),
-            r = timeout(all, done_there(state, id, verb, cmd, &sent)) => match r {
+            r = timeout(all, done_there(state, id, verb, cmd, peer_pid, &sent, &took)) => match r {
                 Ok(r) => r.unwrap_or_else(|e| err(&e)),
                 Err(_) => silent(OFFLINE),
             },
         }
     };
     if let (Some(op), Some(own)) = (traced, &own) {
-        trace(state, own, op, caller(cmd, own).as_ref(), Some(id), &v);
+        let took = took.into_inner().unwrap_or_else(|e| e.into_inner());
+        let caller = caller(cmd, own).map(|c| Caller { term: took.unwrap_or(c.term), ..c });
+        trace(state, own, op, caller.as_ref(), Some(id), &v);
     }
     v
 }
 
-/// [`ask`], however long it takes; the error is why the other device gave no answer, or was not asked.
-async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent: &AtomicBool) -> Result<Value, String> {
+/// [`ask`], however long it takes; the error is why the other device gave no answer, or was not asked. `took` gets the
+/// terminal the caller was taken for when that is another than the given one.
+async fn done_there(
+    state: &Arc<State>,
+    id: &str,
+    verb: &Verb,
+    cmd: &Value,
+    peer_pid: Option<u32>,
+    sent: &AtomicBool,
+    took: &std::sync::Mutex<Option<String>>,
+) -> Result<Value, String> {
     let traced = verb.traced(cmd);
     let mut host = false;
     let who = match term_id(&cmd["caller"]).filter(|_| traced.is_some()) {
-        Some(term) => called(state, term).await?.map(|(name, h)| {
+        Some(given) => called(state, given, peer_pid).await?.map(|(term, name, h)| {
             host = h;
-            FarCaller { term: term.into(), name, gone: None }
+            if term != given {
+                state.log.event(Lvl::Info, "term_caller_by_process", json!({"given": given, "term": term}));
+                *took.lock().unwrap_or_else(|e| e.into_inner()) = Some(term.clone());
+            }
+            FarCaller { term, name, gone: None }
         }),
         None => None,
     };
@@ -126,7 +145,7 @@ async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent
     // It is the caller's if the terminal that opened it is gone: to be looked up here, and then asked for once more.
     let refused = |e: &str| anew(verb, &json!({"ok": false, "error": e, "term": r["term"]}));
     let Some(parent) = term_id(&r["parent"]) else { return Ok(refused(code::NOT_OWN)) };
-    match called(state, parent).await {
+    match called(state, parent, None).await {
         Ok(None) => {
             let again = op(Some(FarCaller { gone: Some(parent.into()), ..who }));
             Ok(anew(verb, &send(state, id, &again, sent).await?))
@@ -187,13 +206,18 @@ fn crew_without_model(argv: &Value) -> bool {
     words.is_some_and(|w| rapp_term::ai_start::crew_without_model(&w))
 }
 
-/// What this device's terminal `term` is called, and whether it is the Host's; none when it is gone, `busy` when that
-/// cannot be told now.
-async fn called(state: &Arc<State>, term: &str) -> Result<Option<(String, bool)>, &'static str> {
-    let req = json!({"op": "find", "term": term});
+/// This device's terminal `term` by its id, what it is called and whether it is the Host's; none when it is gone, `busy`
+/// when that cannot be told now. With `pid`, the process that ran a command in it: when `term` (its `RAPP_TERM`) is gone,
+/// the terminal that process runs in, which serve finds within the same lookup (host send spec §4.1).
+async fn called(state: &Arc<State>, term: &str, pid: Option<u32>) -> Result<Option<(String, String, bool)>, &'static str> {
+    let mut req = json!({"op": "find", "term": term});
+    if let Some(pid) = pid {
+        req["caller_pid"] = json!(pid);
+    }
     let r = timeout(LOOK_WAIT, crate::term::local(state, &req, LOOK_WAIT)).await.map_err(|_| code::BUSY)?;
     match r["name"].as_str() {
-        Some(name) if r["ok"] == true => Ok(Some((name.into(), r["host_agent"] == true))),
+        // Serve says which one it found; one of before this, only of the given one.
+        Some(name) if r["ok"] == true => Ok(Some((term_id(&r["term"]).unwrap_or(term).into(), name.into(), r["host_agent"] == true))),
         _ if r["error"] == code::NOT_FOUND => Ok(None),
         _ => Err(code::BUSY),
     }
@@ -556,6 +580,34 @@ pub(crate) mod tests {
             true => json!({"ok": true, "term": ME, "name": "boss", "st": null}),
             false => json!({"error": code::NOT_FOUND}),
         })
+    }
+
+    /// A command for another device run by a process whose `RAPP_TERM` is no more (host send spec §4.1): the lookup of its
+    /// caller here goes with that process, within the time the command has; what serve finds is the caller there and in the
+    /// trace.
+    #[tokio::test]
+    async fn a_stale_caller_is_found_by_its_process() {
+        let stale = "term:pty:00000000000000dd";
+        let mut b = fake(done);
+        let mut a = dev(|req| {
+            Some(match req["caller_pid"] == 42 {
+                true => json!({"ok": true, "term": CHILD, "name": "kid", "st": null}),
+                false => json!({"error": code::NOT_FOUND}),
+            })
+        })
+        .await;
+        knows(&a, &b.key, b.port);
+        let end = json!({"cmd": "term_end", "device": OTHER, "caller": stale, "term": "w"});
+        let r = crate::term_cmd::handle(&a.svc.state, &end, Some(42), std::future::pending()).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(all(&mut a.asked), [json!({"op": "find", "term": stale, "caller_pid": 42})]);
+        let there = json!({"op": "term_cmd", "cmd": "end", "caller": {"term": CHILD, "name": "kid"}, "args": {"term": "w"}});
+        assert_eq!(all(&mut b.asked), [json!("ping"), there]);
+        assert_eq!(a.lines()[0]["caller"]["term"], CHILD);
+        // Without it: no caller, as before.
+        assert_eq!(a.ask(end).await["error"], code::NO_CALLER);
+        assert_eq!(all(&mut a.asked), [json!({"op": "find", "term": stale})]);
+        assert!(all(&mut b.asked).is_empty());
     }
 
     /// An answer that does for each of the commands.
