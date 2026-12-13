@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
-import '../store_build.dart';
 import 'system_font.dart';
 
 /// The four themes. The names here are only the code's and the prefs file's; people see [themeLabel], a thing
@@ -51,7 +50,6 @@ class RappTokens extends ThemeExtension<RappTokens> {
     required this.monoFallback,
     required this.monoBody,
     required this.labelSpacing,
-    this.overviewArt,
     this.textSize = fallbackTextSize,
     this.eink = false,
     Color? info,
@@ -128,13 +126,6 @@ class RappTokens extends ThemeExtension<RappTokens> {
   /// The one text size (the system's, see [systemTextSize]); only the big dashboard numbers differ.
   final double textSize;
 
-  /// File name of the overview's bottom-right illustration, under [themeAssetDir].
-  /// Null: the theme has none.
-  final String? overviewArt;
-
-  /// The asset key of [overviewArt], or null (always in the App Store build, which does not ship the pictures).
-  String? get overviewArtAsset => storeBuild || overviewArt == null ? null : '$themeAssetDir/$overviewArt';
-
   static RappTokens of(BuildContext context) =>
       Theme.of(context).extension<RappTokens>()!;
 
@@ -158,7 +149,7 @@ class RappTokens extends ThemeExtension<RappTokens> {
   BoxDecoration floatBox({Color? border}) => _box(float, border);
 
   @override
-  RappTokens copyWith({Color? bg, Color? text, String? overviewArt, double? textSize}) => RappTokens(
+  RappTokens copyWith({Color? bg, Color? text, double? textSize}) => RappTokens(
     bg: bg ?? this.bg,
     panel: panel,
     raise: raise,
@@ -181,7 +172,6 @@ class RappTokens extends ThemeExtension<RappTokens> {
     monoFallback: monoFallback,
     monoBody: monoBody,
     labelSpacing: labelSpacing,
-    overviewArt: overviewArt ?? this.overviewArt,
     textSize: textSize ?? this.textSize,
     eink: eink,
     info: info,
@@ -193,9 +183,6 @@ class RappTokens extends ThemeExtension<RappTokens> {
   RappTokens lerp(ThemeExtension<RappTokens>? other, double t) =>
       t < 0.5 || other is! RappTokens ? this : other;
 }
-
-/// Where theme images live (listed in pubspec.yaml).
-const themeAssetDir = 'assets/themes';
 
 const _font = 'Inter';
 const _fontFallback = [
@@ -268,7 +255,6 @@ RappTokens tokensFor(RappTheme theme) {
         monoFallback: _monoFallback,
         monoBody: true,
         labelSpacing: 0.06,
-        overviewArt: 'overview_matrix.png',
       );
     case RappTheme.avatar:
       const on = Color(0xFF6FE3FF);
@@ -303,7 +289,6 @@ RappTokens tokensFor(RappTheme theme) {
         monoFallback: _monoFallback,
         monoBody: false,
         labelSpacing: 0.06,
-        overviewArt: 'overview_avatar.png',
       );
     case RappTheme.westworld:
       const on = Color(0xFFFFFFFF);
@@ -329,7 +314,6 @@ RappTokens tokensFor(RappTheme theme) {
         monoFallback: _monoFallback,
         monoBody: false,
         labelSpacing: 0.12,
-        overviewArt: 'overview_westworld.png',
       );
     case RappTheme.paper:
       return RappTokens(

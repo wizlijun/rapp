@@ -62,7 +62,6 @@ void main() {
     expect(w.textGlow, isEmpty);
     expect(w.monoBody, isFalse);
     expect(w.labelSpacing, 0.12);
-    expect(w.overviewArt, 'overview_westworld.png');
     // The new members change nothing here: no e-ink, 1 px lines, info and ok are the lamp colour, nothing faded.
     expect(w.eink, isFalse);
     expect(w.stroke, 1);
@@ -88,8 +87,6 @@ void main() {
     expect(p.accentInk, const Color(0xFFFFFFFF));
     expect(p.glow, isEmpty);
     expect(p.textGlow, isEmpty);
-    expect(p.overviewArt, isNull); // SF-261213-12: no overview picture
-    expect(p.overviewArtAsset, isNull);
     for (final c in [p.bg, p.line, p.text, p.muted, p.on, p.accent, p.accentInk, p.tint, p.warn, p.danger, p.info, p.ok, ...p.panel, ...p.raise, ...p.float]) {
       expect(c.a, 1.0, reason: _hex(c));
     }

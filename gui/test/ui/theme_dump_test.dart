@@ -17,7 +17,7 @@ void main() {
       b.writeln('== $name label=${themeLabel(th)}');
       b.writeln('bg=${t.bg} panel=${t.panel} raise=${t.raise} float=${t.float} line=${t.line} text=${t.text} muted=${t.muted}');
       b.writeln('on=${t.on} accent=${t.accent} accentInk=${t.accentInk} tint=${t.tint} warn=${t.warn} danger=${t.danger}');
-      b.writeln('r=${t.r} glow=${t.glow} textGlow=${t.textGlow} font=${t.font} mono=${t.mono} monoBody=${t.monoBody} spacing=${t.labelSpacing} art=${t.overviewArt}');
+      b.writeln('r=${t.r} glow=${t.glow} textGlow=${t.textGlow} font=${t.font} mono=${t.mono} monoBody=${t.monoBody} spacing=${t.labelSpacing}');
       b.writeln('panelBox=${t.panelBox()} raiseBox=${t.raiseBox()} floatBox=${t.floatBox()}');
       for (final p in [TargetPlatform.macOS, TargetPlatform.iOS]) {
         b.writeln('-- themeData $p');
