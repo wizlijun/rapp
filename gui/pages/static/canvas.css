@@ -15,7 +15,7 @@ html, body {
 }
 
 /* The page handles every gesture itself: panning, pinching, dragging. */
-#stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; }
+#stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 
 /* Every node sits where the scene puts it, in canvas coordinates. */
@@ -129,6 +129,37 @@ a.node { text-decoration: none; color: inherit; }
 .edge.derived path { stroke-dasharray: 5 4; }
 .edge text { fill: var(--muted); font-size: 11px; text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 .edges marker path { fill: var(--muted); }
+
+/* The card the app marked (select): its report is open. Over every border a card may have. */
+.node.picked { border: 2px solid var(--attention) !important; }
+
+/* Zoomed far out (B12): cards are blocks in their tone's colour, the words go, and the frames' names lie over the world at
+   their own size. */
+.lod .fh, .lod .card > *, .lod .lane, .lod .tick, .lod .tnode > * { visibility: hidden; }
+.lod .card > .tone { visibility: visible; width: auto; right: 0; }
+.lod .card.more { color: transparent; }
+.labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.flabel { position: absolute; box-sizing: border-box; padding: 3px 6px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
+.flabel .a { font-size: 11px; line-height: 15px; font-weight: 600; color: var(--on); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flabel .b { font-size: 10px; line-height: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The zoom bar: − 74% + 适合, bottom right, clear of the home indicator. */
+.zoom {
+  position: absolute; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 4;
+  display: flex; align-items: center; height: 36px; box-sizing: border-box; border: 1px solid var(--line); background: var(--panel);
+}
+.zoom button {
+  appearance: none; -webkit-appearance: none; margin: 0; border: 0; border-radius: 0; background: none;
+  padding: 0 11px; height: 34px; color: var(--muted); font: 13px/34px var(--font); cursor: pointer;
+}
+.zoom button.v { color: var(--text); border-left: 1px solid var(--line); border-right: 1px solid var(--line); cursor: default; }
+
+/* The line of help on a touch screen, until the first pan or zoom. */
+.hint {
+  position: absolute; left: 16px; right: 16px; bottom: calc(104px + env(safe-area-inset-bottom)); z-index: 3;
+  color: var(--muted); font-size: 12.5px; line-height: 1.6; text-align: center; pointer-events: none;
+}
+.hint[hidden] { display: none; }
 
 /* A scene with nothing on it. */
 .empty {

@@ -1,10 +1,11 @@
 // The canvas page (project canvas spec §10): it only draws. The shell gives it a scene and patches through window.rapp; the
 // only ways back are two navigations, rapp-do:open (a card tapped) and rapp-do:place (a frame dragged or sized).
 import { applyCanvasTheme, DEFAULT_THEME, type CanvasTheme } from '../theme'
-import { drawDiagram } from './diagram'
 import { arrowDefs, drawEdge, drawFrame, drawNode, isMore, redecorate, type DrawCtx } from './draw'
 import { Store } from './store'
 import type { CanvasApi, CanvasEdge, CanvasNode } from './types'
+import { createView, LOD_BELOW, STEP, zoomAt, type Bounds, type View } from './view'
+import { cornerText } from './words'
 
 export interface CanvasDeps {
   /** Where the page tells the shell: a navigation. */
@@ -35,6 +36,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   const labels = el('div', { className: 'labels' })
   const zoom = el('div', { className: 'zoom' })
   const hint = el('div', { className: 'hint', hidden: true })
+  hint.append(el('div', { textContent: '两指张开放大，拖动平移' }), el('div', { textContent: '点卡片看汇报；正在干活的卡片点了进终端' }))
   // Only the page knows a scene has nothing on it (B2).
   const empty = el('div', { className: 'empty', hidden: true, textContent: '这张画布上还没有图。在电脑上运行 rapp canvas add 加一个。' })
   stage.append(world, labels, zoom, hint, empty)
@@ -48,6 +50,12 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   const page = { drag: false, touch: false }
   /** The colours the page is in now: the last ones the app gave. */
   let theme: CanvasTheme = DEFAULT_THEME
+  /** The node the app marked (select): kept across set, patch and theme while it is drawn. */
+  let picked: string | null = null
+  /** The canvas the last set came from; a set from another one (or the first) fits the window. */
+  let shown: { from: string | undefined } | null = null
+  /** The person has panned or zoomed once: the line of help stays away. */
+  let helped = false
 
   const layerOf = (n: CanvasNode) => (n.type === 'group' ? frames : nodes)
   const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag, theme })
@@ -66,12 +74,17 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     return { lanes, diagram, more }
   }
 
+  /** The one way a node is drawn (set, patch, theme), marked when it is the one the app picked. */
   const draw = (n: CanvasNode, c: DrawCtx): HTMLElement => {
-    if (n.type !== 'group') return drawNode(n, c)
-    const { lanes, diagram, more } = inside(n.id)
-    const e = drawFrame(n, lanes, diagram, c)
-    // The "+N" sits at the right end of the title bar (R13): the corner's words make room for it.
-    e.classList.toggle('more', more)
+    let e: HTMLElement
+    if (n.type !== 'group') e = drawNode(n, c)
+    else {
+      const { lanes, diagram, more } = inside(n.id)
+      e = drawFrame(n, lanes, diagram, c)
+      // The "+N" sits at the right end of the title bar (R13): the corner's words make room for it.
+      e.classList.toggle('more', more)
+    }
+    if (n.id === picked) e.classList.add('picked')
     return e
   }
 
@@ -102,6 +115,90 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     if (next) edgeEls.set(id, next)
     else edgeEls.delete(id)
   }
+
+  // ---- the view: pan, zoom, fit; the zoom bar; the frames' names when zoomed far out (B10–B12) -------------------------
+
+  /** Around every node; nothing when there is none. */
+  const bounds = (): Bounds => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (const n of store.nodes.values()) {
+      x0 = Math.min(x0, n.x)
+      y0 = Math.min(y0, n.y)
+      x1 = Math.max(x1, n.x + n.width)
+      y1 = Math.max(y1, n.y + n.height)
+    }
+    return x0 === Infinity ? { x: 0, y: 0, width: 0, height: 0 } : { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+  }
+
+  /** Each frame's name and corner words over the world, at their size whatever the zoom (B12): only when zoomed far out. */
+  const labelEls = new Map<string, HTMLElement>()
+  /** The labels' words are those of the scene now. */
+  let labelsFresh = false
+  const drawLabels = () => {
+    const v = control.get()
+    if (v.scale >= LOD_BELOW) {
+      if (labelEls.size) labels.replaceChildren()
+      labelEls.clear()
+      labelsFresh = false
+      return
+    }
+    if (!labelsFresh) {
+      labelEls.clear()
+      const ref = now()
+      for (const n of store.nodes.values()) {
+        if (n.type !== 'group') continue
+        const f = el('div', { className: 'flabel' })
+        f.append(el('div', { className: 'a', textContent: n.label ?? '' }), el('div', { className: 'b', textContent: cornerText(n, inside(n.id).diagram, ref) }))
+        labelEls.set(n.id, f)
+      }
+      labels.replaceChildren(...labelEls.values())
+      labelsFresh = true
+    }
+    for (const [id, f] of labelEls) {
+      const n = store.nodes.get(id)!
+      Object.assign(f.style, { left: `${v.x + n.x * v.scale}px`, top: `${v.y + n.y * v.scale}px`, maxWidth: `${n.width * v.scale}px` })
+    }
+  }
+  /** The scene changed: the labels' words again. */
+  const relabel = () => {
+    labelsFresh = false
+    drawLabels()
+  }
+
+  const percent = el('button', { type: 'button', textContent: '100%' })
+  const onView = (v: View) => {
+    percent.textContent = `${Math.round(v.scale * 100)}%`
+    if (control.touched() && !helped) {
+      helped = true
+      hint.hidden = true
+    }
+    drawLabels()
+  }
+  const control = createView(stage, world, (v) => onView(v))
+  const fitAll = () => control.fitTo(bounds())
+
+  /** The zoom bar's − and +: about the middle of the window. */
+  const zoomBy = (factor: number) => control.set(zoomAt(control.get(), factor, stage.clientWidth / 2, stage.clientHeight / 2))
+  const button = (text: string, label: string, act: () => void) => {
+    const b = el('button', { type: 'button', textContent: text })
+    b.setAttribute('aria-label', label)
+    b.addEventListener('click', act)
+    return b
+  }
+  percent.className = 'v'
+  zoom.append(button('−', '缩小', () => zoomBy(1 / STEP)), percent, button('+', '放大', () => zoomBy(STEP)), button('适合', '适合窗口', fitAll))
+
+  // A press that panned or pinched is not a tap: what it started on does not open.
+  stage.addEventListener('click', (e) => {
+    if (!control.moved()) return
+    e.preventDefault()
+    e.stopPropagation()
+  }, true)
+
+  // A new window size: fitted again until the person has moved the view.
+  document.defaultView?.addEventListener('resize', () => {
+    if (shown && !control.touched()) fitAll()
+  })
 
   return {
     set(scene, opts) {
@@ -137,6 +234,13 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
         }
       }
       edges.replaceChildren(defs, ...lines)
+      hint.hidden = !page.touch || helped
+      labelsFresh = false
+      const from = scene.rapp?.from
+      if (!shown || shown.from !== from) {
+        shown = { from }
+        fitAll()
+      } else drawLabels()
     },
     patch(p) {
       const changed = store.apply(p)
@@ -166,21 +270,27 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       const named = new Set(changed.nodes)
       for (const id of changed.frames) if (!named.has(id)) redecorateFrame(id, c)
       empty.hidden = store.nodes.size > 0
+      relabel()
     },
     theme(t) {
       theme = t
       applyCanvasTheme(document.documentElement.style, t)
       // Pele bakes the colours into the drawing: each text diagram is drawn again in place, everything else stays.
+      const c = ctx()
       for (const n of store.nodes.values()) {
         if (n.rapp?.role !== 'diagram') continue
         const old = nodeEls.get(n.id)
         if (!old) continue
-        const next = drawDiagram(n, t, document)
+        const next = draw(n, c)
         old.replaceWith(next)
         nodeEls.set(n.id, next)
       }
     },
-    fit() {},
-    select() {},
+    fit: fitAll,
+    select(id) {
+      if (picked !== null) nodeEls.get(picked)?.classList.remove('picked')
+      picked = id
+      if (id !== null) nodeEls.get(id)?.classList.add('picked')
+    },
   }
 }
