@@ -22,6 +22,7 @@ import 'session_model.dart';
 import '../hub_client.dart' show TermPs;
 import '../term/term_id.dart' show isTermApp, termDisplayName;
 import '../terminal_apps.dart' show guiAppName;
+import 'alert_marks.dart';
 import 'card_detail.dart';
 import 'card_lines.dart';
 import 'card_menu.dart'
@@ -166,11 +167,7 @@ class _LabelDialogState extends State<LabelDialog> {
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  _error!,
-                  key: const Key('label-error'),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
+                child: alertText(context, _error!, kind: AlertKind.fault, key: const Key('label-error')),
               ),
           ],
         ),

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// Where a menu opened at global point [p] goes, inside [context]'s overlay.
 RelativeRect menuAt(BuildContext context, Offset p) {
@@ -615,6 +616,7 @@ Future<T?> showRappMenu<T>(
         );
   return showMenu<T>(
     context: c,
+    popUpAnimationStyle: popupMotion(c),
     position: position,
     constraints: constraints,
     items: [

@@ -10,6 +10,7 @@ import 'ai_usage_source.dart';
 import 'controls.dart';
 import 'tab_chip.dart';
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// The colour of a quota level, the same as the 余力 row's: 正常 secondary, 注意 orange, 危险 red.
 Color aiColour(RappTokens t, AiLevel l) => switch (l) {
@@ -44,6 +45,7 @@ Future<void> showAiUsageDetail(BuildContext context, AiUsageSource source,
   }
   return showDialog<void>(
     context: context,
+    animationStyle: popupMotion(context),
     builder: (ctx) {
       final t = RappTokens.of(ctx);
       final size = MediaQuery.sizeOf(ctx);

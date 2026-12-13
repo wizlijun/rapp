@@ -8,6 +8,7 @@ import '../embed/voice_input.dart';
 import 'controls.dart';
 import 'side_panel.dart' show settingsRowHeight;
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// The engine's name as the row shows it.
 String voiceEngineLabel(String engine) => switch (engine) {
@@ -70,6 +71,7 @@ String micModeNote(String mode) =>
 Future<bool> confirmModelDownload(BuildContext context, int size) async =>
     await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (context) => AlertDialog(
         title: const Text('下载离线语音模型？'),
         content: Text('X-ASR 中英文语音模型，约 ${_mb(size)} MB。下好后在这台设备上识别，录音不上传。\n\n'
@@ -90,6 +92,7 @@ Future<bool> confirmModelDownload(BuildContext context, int size) async =>
 Future<bool> confirmModelDelete(BuildContext context) async =>
     await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (context) => AlertDialog(
         title: const Text('删除离线语音模型？'),
         content: const Text('删除后用系统识别。想再用，要重新下载。'),

@@ -11,6 +11,15 @@
 
 ## 待办
 
+- [x] SF-261213-15 | 2026-12-13 | 主题 · Paper 的键盘焦点、弹出不淡入、选中文字底色，Bull 剩下的提醒形状 | 已完成：合并提交 4e002f93（2026-12-13，本机 main，未发版；真机未验）。Host 自定(东家 2026-12-13 授权)。Paper：按 Tab、方向键移动时，焦点项外面一圈 3px 不透明黑框（输入框用自己的 3px 黑框），点一下就收起；对话框、菜单、底部弹层第一帧就完整显示，不淡入（所有打开处都传了 popupMotion，测试扫 lib/ 兜底；定时任务对话框的下拉在 Paper 下换成 app 自己的下拉）；输入框选中底色是不透明浅灰 #C8C8C8，黑字 12.5:1。Bull：access_log、access_setup、sync_section、local_section、llm_settings_row、LabelDialog、reply_card、diag_sheet 的警告带 ⚠、出错带 ✕ 和黄框；放行页 ⚠ 画成 49px 的问题一起修了；放行页的建议数、Host 设置页 ASK 大数字是计数不是提醒，没改。Hologram、Terminal、Carbon 的 ThemeData 逐字相同，Terminal/Carbon 15 对截图逐像素相同。报告 `/Users/bruce/rapp/agent/250068177/crew/theme-polish-report.md`，截图 `/Users/bruce/rapp/agent/250068177/crew/theme-polish-shots/`（测试渲染，不是真机）。
+  - 来源:SF-261213-10、SF-261213-11 两个小弟报告里自己写的「没做到」(`/Users/bruce/rapp/agent/250068177/crew/sf-261213-10-report.md`「我定的细处」「没验证的」,`sf-261213-11-report.md`「没验证的」第 2 条)。
+  - 一、Paper 下键盘焦点看得见:Mac/Windows 上用 Tab、方向键移动时,当前焦点项有 3 逻辑像素黑色实线框(或黑底白字),不用半透明。按钮、列表行、卡片、输入框都要。
+  - 二、Paper 下对话框、菜单、底部弹层出现和消失不做淡入淡出,直接出现;统一处理,不逐个漏。
+  - 三、Paper 下输入框选中文字的底色改成不透明(浅灰实色或反白),选中的字看得清;做不到写明原因。
+  - 四、Bull 下还只上色、没加图标或边框的提醒(trust_page、diag_sheet 2 处、reply_card、Host 设置页大数字、access_log/access_setup、sync_section、local_section、llm_settings_row、session_block):警告走 alertText 加 ⚠,出错加 ✕ 和黄框;只是数字强调、不是提醒的保持原样并写明原因。
+  - 不变:Hologram、Terminal、Carbon 一点不变。
+  - 任务单 `/Users/bruce/rapp/agent/250068177/crew/theme-polish-task.md`,报告 `theme-polish-report.md`(同目录)。
+
 - [ ] SF-261213-14 | 2026-12-13 | 应用锁 · Windows 上锁屏的输入焦点和只能输数字 | 等 Host 接手。
   - 现象(用户 2026-12-13,Windows):锁屏时输入焦点有问题,进了锁屏不能直接打字;而且只能输数字。
   - 要求一:一进锁屏,焦点就在密码输入框上,不用先点一下就能打字。
@@ -19,7 +28,7 @@
   - 线索(只读代码,没在 Windows 上验证,接手的人先核实):锁屏在 `gui/lib/app_lock/lock_screen.dart`,输入框在 `gui/lib/app_lock/pin_input.dart`。它不用 TextField,靠自己的 `Focus`(`autofocus` + 第一帧后 `requestFocus`)收键盘;`_lock.touch` 为真时默认显示数字键盘(`_Keys.digits`)。Windows 上可能是窗口本身没拿到键盘焦点,或者带触屏的 Windows 机器被当成 `touch`,只给了数字键盘。spec `docs/superpowers/specs/2026-12-12-rapp-app-lock-design.md`。
   - 改了 `cfg(windows)` 或 Windows 专用代码的,按 CLAUDE.md 在 Windows 机器上过门禁再合并。
 
-- [ ] SF-261213-13 | 2026-12-13 | Host 设置 · 顶部数字区、头像弧形字和手机上的省略号 | 小弟在做。Host 自定(东家 2026-12-13 授权)。
+- [x] SF-261213-13 | 2026-12-13 | Host 设置 · 顶部数字区、头像弧形字和手机上的省略号 | 已完成:合并提交 a1af4399(功能提交 1d9403e1、d00c2763、1fa68d9b,2026-12-13,本机 main,未发版)。Host 自定(东家 2026-12-13 授权)。数字区相邻标签至少隔 8(实测 20 以上),英文小字放不下就不显示;弧形字排在刻度环外;手机上版本行、「版本」「Host 目录」可折两行,底栏分两行,「默认」放不下排到方块下面。手机首页各页没有被截断的字。报告 `/Users/bruce/rapp/agent/250068177/crew/host-header-fixes-report.md`。
   - 来源:SF-261213-09 的小弟看截图时顺带发现(报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-09-report.md`「没验证的」最后一条)。
   - 现状 1:Host 设置页顶部数字区,窄一些的两栏宽度(如 Duo 横屏 951)上「今天工时 WORK」和「用满率 LOAD」挤在一起,英文小字被切一半、贴着下一个中文标签,看着像「WOR用满率」。手机上也一样。
   - 要改成:不管哪种两栏宽度,相邻两个标签之间都留出间距(至少 8);放不下时英文小字(DAY/WORK/LOAD/ASK)先省掉,不压中文标签和数字。

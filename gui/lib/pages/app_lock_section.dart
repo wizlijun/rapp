@@ -9,6 +9,7 @@ import '../hub_client.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import 'section_card.dart';
+import '../ui/popup_motion.dart';
 
 /// The app's lock and its wipe, for the settings below the root Navigator. Absent (tests, 看演示): no 应用锁.
 class AppLockScope extends InheritedWidget {
@@ -139,6 +140,7 @@ class _AppLockSectionState extends State<AppLockSection> {
     final pc = _lock.touch ? '设备' : '电脑';
     final yes = await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (c) => AlertDialog(
         title: const Text('清除并退出？'),
         content: Text('会删掉这台$pc上的 rApp 数据，然后退出。'),

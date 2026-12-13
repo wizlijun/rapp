@@ -15,6 +15,7 @@ import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, allProjectsTag, freeZoneTag, hasProject, inScope;
 import 'tokens.dart';
 import 'workspace_store.dart' show AppRef, Project;
+import 'popup_motion.dart';
 
 /// Whose projects a menu's projects part ticks: a session card's ([ProjectTarget.session]), a layout card's
 /// ([ProjectTarget.layout]) or a device column's ([ProjectTarget.device]).
@@ -186,7 +187,7 @@ String projectsSummary(List<String> tags, List<Project> projects, {bool Function
 /// Asks for a new project's name: one field (Enter makes it), 「取消」 and 「建立」; an empty name keeps it open. The name;
 /// null when cancelled.
 Future<String?> askNewProjectName(BuildContext context) =>
-    showDialog<String>(context: context, builder: (_) => const _NewProjectDialog());
+    showDialog<String>(context: context, animationStyle: popupMotion(context), builder: (_) => const _NewProjectDialog());
 
 class _NewProjectDialog extends StatefulWidget {
   const _NewProjectDialog();

@@ -345,10 +345,12 @@ void main() {
       testWidgets('outcome replaces the buttons; failed has 进去看', (tester) async {
         r.outcomes[_id] = const ReplyOutcome('没成功，进去看看', failed: true);
         await tester.pumpWidget(host(th, actions(item(), approve())));
-        expect(find.text('没成功，进去看看'), findsOneWidget);
+        // Rich text too: in Bull the word is a warning with ⚠ before it (SF-261213-15).
+        final word = find.textContaining('没成功，进去看看', findRichText: true);
+        expect(word, findsOneWidget);
         expect(find.text('允许'), findsNothing);
         expect(find.text('进去看'), findsOneWidget);
-        expect(tester.getRect(find.text('没成功，进去看看')).height, greaterThan(0));
+        expect(tester.getRect(word).height, greaterThan(0));
       });
 
       testWidgets('go-look only when reply is none', (tester) async {

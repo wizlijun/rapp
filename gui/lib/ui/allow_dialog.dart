@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../shares.dart';
 import 'controls.dart';
 import 'tokens.dart';
+import 'popup_motion.dart';
 
 /// Asks who may use a port. Null: cancelled. `[]`: every device. Otherwise the ticked
 /// fingerprints, in the order of [candidates], then those of [current] that are not among them.
@@ -13,6 +14,7 @@ Future<List<String>?> showAllowDialog(
   required List<Device> current,
 }) => showDialog<List<String>>(
   context: context,
+  animationStyle: popupMotion(context),
   builder: (_) => AllowDialog(candidates: candidates, current: current),
 );
 

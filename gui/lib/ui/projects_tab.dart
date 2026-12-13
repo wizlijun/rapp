@@ -11,6 +11,7 @@ import 'projects.dart';
 import 'session_model.dart';
 import 'tokens.dart';
 import 'workspace_store.dart';
+import 'popup_motion.dart';
 
 class ProjectsTab extends StatefulWidget {
   const ProjectsTab({super.key, required this.state});
@@ -180,6 +181,7 @@ Future<void> _pickMinTier(BuildContext context, MainState s, Project p) async {
       );
   final picked = await showDialog<(Tier?,)>(
     context: context,
+    animationStyle: popupMotion(context),
     builder: (ctx) => SimpleDialog(
       title: const Text('至少用哪一档'),
       children: [

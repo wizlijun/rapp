@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
+import '../ui/popup_motion.dart';
 
 /// Whether to end a terminal running [fg] (null: the device did not name it); false on 取消 or a tap outside.
 Future<bool> confirmEndTerm(BuildContext context, String? fg) async =>
-    await showDialog<bool>(context: context, builder: (_) => EndTermDialog(fg: fg)) == true;
+    await showDialog<bool>(context: context, animationStyle: popupMotion(context), builder: (_) => EndTermDialog(fg: fg)) == true;
 
 /// 「结束终端」 of text terminal [key]: asks first when a program is running, then ends it.
 Future<void> askEndTerm(BuildContext context, MainState state, String key) =>
