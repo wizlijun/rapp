@@ -93,6 +93,29 @@
 4. 应用给的 `live` 只有 `state`（老版本的应用、会话还没起名字）：卡片照画，名字退回标题，不出现「undefined」「null」或多余的「 · 」。→ Task 4 `a live card with only a state`。
 5. 拖着容器时来了改动包（新记录进了这个容器，或者这个容器本身被重发）：拖动不断，松手发出的 `place` 仍按按下时的位置加上移动的距离算，新进来的卡片也跟着一起挪。→ Task 7 `a patch during a drag does not drop the drag`。
 
+
+## 执行前定的（预检，2026-12-14）
+
+这些压过下面各任务里和它冲突的写法。
+
+- R1：「+N」节点按 `rapp.record === ''` 认，不按编号结尾 `/more`（卡片编号可以以 /more 结尾）。
+- R2：文本图容器按 `rapp.source.file` 认，不按 `template === 'mermaid'`；没有 `count` 时右上角不写字。
+- R3：时间刻度和卡片用同一种映射（点卡片在 `[lo, hi − CARD_W]` 上，和 Rust 的 derive 一致）；`layout.ts` 加 `CARD_W`、`CARD_H`，数值照 rust/canvas/src/derive.rs。
+- R4：正在工作的卡片在 56 高里排 3 行：第 1 行标题小字（U19），第 2 行状态灯 + 名字 + 状态词，第 3 行最近一句（一行，超出省略）；完整的最近一句也放进 `title`/`aria-label`。§10.1 要的「最近一句话」在卡片上看得见。
+- R5：`select` 选中的节点在 `set` 之后如果还在，保留选中框。
+- R6：`set(scene, opts)` 一进来先应用 `opts.theme`、`opts.drag`、`opts.touch`（Task 2 做，带一条测试）；后面的任务直接用。
+- R7：Task 8 在审阅修改或 `git merge main` 之后，从它的第 1 步重新打包并重新提交 `gui/assets/pages/`，再跑测试。
+- R8：加一份真推导出来的场景做测试样本（`rapp canvas show -o` 或 rust/canvas/tests/example.rs 写出的 progress.scene.canvas），一条冒烟测试用它；Task 8 的截图也用它。
+- R9：「今天」从可注入的 `deps.now()` 取，不从场景的 `rapp.at` 取（改动包不带它）。
+- R10：Task 6 滚轮那条测试的期望值 (640, 330) 只在新 `mount()` 之后成立；测试里先重新 mount 再测。
+- R11：`liveWord` 没有 `word` 时只按 `state` 退回，不抄 Dart 的 `programPart` 表。
+- R12：不用 `CSS.escape`；元素按 Map 和 `dataset.node` 找。
+- R13：容器标题栏右端给「+N」留位置，不和右上角的字叠在一起。
+- R14：卡片的 `data.value` 不是文字或数字时，用 `JSON.stringify` 显示。
+- R15：1000 张卡片那条测试顺带断言没有读 `offsetWidth`/`offsetHeight`（可选）。
+- R16：Task 2 先画一条占位的连线路径，Task 3 换成真的。
+- 文字更正：Task 8 的测试文件是 9 个；`defs` 归 Task 3；Kotlin 的 `Uri.getQueryParameter` 遇到这些地址会抛错，安卓外壳要自己解码（计划 C 照此做）。
+
 ---
 
 ### Task 1: 多页打包、共用主题、画布页的骨架
