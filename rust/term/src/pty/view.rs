@@ -450,6 +450,7 @@ mod tests {
             window_answer: std::sync::Mutex::new(None),
             window_off: std::sync::atomic::AtomicU64::new(0),
             nested: false,
+            start_dir: Default::default(),
             convo: Mutex::default(),
         };
         (Arc::new(sh), rx)

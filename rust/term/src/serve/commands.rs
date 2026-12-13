@@ -663,11 +663,17 @@ impl Worker {
 
     /// The screen of the terminal `term` as text, with `lines` rows of history before it.
     pub(super) async fn read(&self, term: &str, lines: u32) -> Value {
-        self.page(term, lines).await.map(|(_, v)| v).unwrap_or_else(|e| e)
+        // The directories are for `paths` only: a screen goes to other devices, a directory does not.
+        let mut v = self.page(term, lines).await.map(|(_, v)| v).unwrap_or_else(|e| e);
+        if let Some(o) = v.as_object_mut() {
+            o.remove("dirs");
+        }
+        v
     }
 
-    /// What is written like a path on the screen of `term` (see [`crate::paths::written`]), and the foreground
-    /// program's directory. Errors are those of [`Self::read`].
+    /// What is written like a path on the screen of `term` (see [`crate::paths::written`]), the foreground program's
+    /// directory (`cwd`), and with it the shell's and the one it opened in (`cwds`, in that order, each once). Errors are
+    /// those of [`Self::read`].
     pub(super) async fn paths(&self, term: &str) -> Value {
         let (st, v) = match self.page(term, 0).await {
             Ok(r) => r,
@@ -675,7 +681,14 @@ impl Worker {
         };
         let cols = v["cols"].as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
         let paths = crate::paths::written(v["text"].as_str().unwrap_or(""), cols, cfg!(windows));
-        json!({ "ok": true, "term": pty_id(&st), "cwd": st.cwd, "paths": paths })
+        // Every directory a relative path may be written from, the program's first (SF-261213-30).
+        let mut cwds: Vec<&str> = Vec::new();
+        for d in [st.cwd.as_deref(), v["dirs"]["shell"].as_str(), v["dirs"]["opened"].as_str()].into_iter().flatten() {
+            if !d.is_empty() && !cwds.contains(&d) {
+                cwds.push(d);
+            }
+        }
+        json!({ "ok": true, "term": pty_id(&st), "cwd": st.cwd, "cwds": cwds, "paths": paths })
     }
 
     /// The screen of `term` as the holder answers it, with the terminal's status; the error is the answer.

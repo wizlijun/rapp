@@ -426,6 +426,33 @@ void main() {
     expect((api.gets.length, api.previews.length, lists), (0, 0, 0));
   });
 
+  test('a relative path in full-width brackets is got by its absolute path (SF-261213-30)', () => fakeAsync((a) {
+        const p = 'stat/x.md';
+        const f = TermFile(addr: 'rapp://111/t/r/stat/x.md', path: '/r/stat/x.md', size: 10, seen: [p]);
+        final t = targetsIn('报告在（$p）', files: [f]).single.target as FileTarget;
+        expect(t.written, p);
+        o.open(t, view: view, confirm: (_, {required there}) async => BigFile.cancel);
+        a.flushMicrotasks();
+        expect(api.asked, [('111', 'rapp://111/t/r/stat/x.md')]);
+        api.gets.single.got(const GotFile('/c/x.md'));
+        a.flushMicrotasks();
+      }));
+
+  testWidgets('a relative folder opens one level, by its absolute path (SF-261213-30)', (t) async {
+    late BuildContext context;
+    await t.pumpWidget(wrap(Builder(builder: (c) {
+      context = c;
+      return const SizedBox();
+    })));
+    const stat = TermFile(addr: 'rapp://111/t/r/stat', path: '/r/stat', seen: ['stat/'], dir: true);
+    final target = targetsIn('目录（stat/）', files: [stat]).single.target;
+    openTarget(context, target, o);
+    await t.pumpAndSettle();
+    expect(find.byType(FolderPage), findsOneWidget);
+    expect(api.dirs, ['rapp://111/t/r/stat']);
+    expect((api.gets.length, api.previews.length), (0, 0));
+  });
+
   test('a file from a folder page is not looked for on the screen', () => fakeAsync((a) {
         final asked = <String>[];
         meant = (w) async {

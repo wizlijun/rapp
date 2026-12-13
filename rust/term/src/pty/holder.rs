@@ -323,6 +323,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         window_off: AtomicU64::new(0),
         // Before this holder's own socket/port file is there; one above it is another's.
         nested: super::window_card::under_holder(pid, &opts.dir),
+        start_dir: Default::default(),
         // Where it went on with a timeline: only that tells what became of it. `run_unix`/`run_win` takes it back while that is off.
         convo: Mutex::new(super::convo::Now {
             known: restoring.as_ref().and_then(|r| r.convo.clone()).filter(|_| timeline),
@@ -358,6 +359,10 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     let reported = fill.as_ref().is_some_and(|f| f.reported);
     let prefill_text = fill.map(|f| f.text);
     let start_dir = restoring.as_ref().and_then(|r| r.cwd.as_ref()).map(PathBuf::from).filter(|d| d.is_dir());
+    // Where it opens, as below: a path on its screen may be written from there (SF-261213-30).
+    if let Some(d) = opts.cwd.clone().or_else(|| start_dir.clone()).or_else(home_dir) {
+        let _ = shared.start_dir.set(d);
+    }
 
     #[cfg(unix)]
     {
@@ -1888,14 +1893,18 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
 /// What a `read` answers.
 fn read_page(shared: &Shared, lines: u32) -> serde_json::Value {
     // The state first: the screen is then as new or newer, save for the output the pump is just dealing with.
-    let st = {
+    let (st, shell) = {
         let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
         let line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
-        shared.st_told(&ps, &line)
+        (shared.st_told(&ps, &line), line.cwd.clone())
     };
     let p = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).page(lines);
+    // Where a relative path on it may be written from, besides the program's directory of the status (SF-261213-30): the
+    // directory its shell reported and the one it opened in. The worker keeps them to itself.
+    let opened = shared.start_dir.get().map(|p| p.to_string_lossy().into_owned());
     serde_json::json!({
         "ok": true, "st": st, "cols": p.cols, "rows": p.rows, "cx": p.cx, "cy": p.cy, "text": p.text, "cut": p.cut,
+        "dirs": {"shell": shell, "opened": opened},
     })
 }
 
@@ -2428,6 +2437,7 @@ mod tests {
             window_answer: Mutex::new(None),
             window_off: AtomicU64::new(0),
             nested: false,
+            start_dir: Default::default(),
             convo: Mutex::default(),
         };
         (sh, rx)

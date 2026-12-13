@@ -2949,6 +2949,35 @@ async fn paths_of_a_running_terminal() {
     w.stop().await;
 }
 
+/// SF-261213-30: besides the program's directory, the one the terminal opened in, after it and once.
+#[tokio::test]
+async fn paths_say_where_the_terminal_opened() {
+    let w = Worker::start(None).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let (opened, dir) = (tmp.path().canonicalize().unwrap(), tmp.path().canonicalize().unwrap().join("sub"));
+    std::fs::create_dir(&dir).unwrap();
+    let script = format!("cd '{}' && echo ./x.md; exec cat", dir.display());
+    let args = ["--name", "t", "--cwd", opened.to_str().unwrap(), "--", "/bin/sh", "-c", &script];
+    let win = Window::start(&w.pty_dir(), &args);
+    id_of(&w.pty_dir(), "t").await;
+    win.wait_output("./x.md");
+    let canon = |v: &Value| v.as_str().and_then(|c| Path::new(c).canonicalize().ok());
+    let end = Instant::now() + WAIT;
+    let v = loop {
+        let v = one(&w, json!({"op": "paths", "term": "t"})).await;
+        if canon(&v["cwd"]).as_deref() == Some(dir.as_path()) || Instant::now() > end {
+            break v;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let cwds: Vec<_> = v["cwds"].as_array().unwrap_or_else(|| panic!("{v}")).iter().map(canon).collect();
+    assert_eq!(cwds, [Some(dir.clone()), Some(opened.clone())], "{v}");
+    // A screen read keeps them to itself.
+    let r = one(&w, json!({"op": "read", "term": "t", "lines": 0})).await;
+    assert_eq!((&r["ok"], r.get("dirs")), (&json!(true), None), "{r}");
+    w.stop().await;
+}
+
 /// An open waits its turn; nothing is opened for one who left meanwhile.
 #[tokio::test]
 async fn an_asker_that_left_opens_nothing() {
