@@ -35,6 +35,8 @@ pub enum What {
     Cron(crate::host_cron::Cmd),
     /// `rapp host rename` (english-names spec §4.3): without `yes` only the list.
     Rename { yes: bool },
+    /// `rapp host lessons` (lesson-used spec §4): how often each numbered lesson was used.
+    Lessons,
 }
 
 #[derive(Debug, PartialEq, Default)]
@@ -43,7 +45,7 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、rename 或 cron";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
@@ -80,6 +82,7 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
         "rules" => none(What::Rules, &words)?,
         "patrol" => none(What::Patrol { dry }, &words)?,
         "profile" => none(What::Profile, &words)?,
+        "lessons" => none(What::Lessons, &words)?,
         "rename" => none(What::Rename { yes }, &words)?,
         "install" => {
             let h = harness.ok_or("要写 --harness <程序名>，比如 --harness claude")?;
@@ -305,6 +308,12 @@ pub async fn run(what: What, o: Opts) {
             out.ok(v, &text)
         }
         What::Rename { yes } => rename_cmd(out, &dir, yes),
+        What::Lessons => {
+            let (t, rules) = rapp_patrol::lessons::report(&dir, rapp_patrol::lessons::today()).unwrap_or_else(|e| fail_of(out, &e));
+            let rules = json!({"uses": rules.uses, "days": rules.days, "demote_days": rules.demote_days, "ask": rules.ask});
+            let text = rapp_patrol::lessons::text(&t);
+            out.ok(json!({"lessons": t.lessons, "ends": t.ends, "none": t.none, "rules": rules}), text.trim_end())
+        }
         What::Install { harness } => {
             // The `local/` this rapp reads its token from and reaches the service through.
             let local = crate::ipc::local_dir();
@@ -522,6 +531,8 @@ mod tests {
         assert_eq!(p("install --harness agy").unwrap().0, h("agy"));
         assert_eq!(p("install --harness gemini").unwrap().0, h("gemini"), "one the table does not have");
         assert_eq!(p("profile").unwrap().0, What::Profile);
+        assert_eq!(p("lessons --json --dir x").unwrap(), (What::Lessons, Opts { dir: Some(PathBuf::from("x")), json: true }));
+        assert!(p("lessons 3").is_err());
         assert_eq!(p("rename").unwrap().0, What::Rename { yes: false });
         assert_eq!(p("rename --yes --json --dir x").unwrap(), (What::Rename { yes: true }, Opts { dir: Some(PathBuf::from("x")), json: true }));
         assert_eq!(p("profile --json --dir x").unwrap(), (What::Profile, Opts { dir: Some(PathBuf::from("x")), json: true }));
@@ -604,7 +615,7 @@ mod tests {
 
     #[test]
     fn the_usage_has_the_host_lines() {
-        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host rename [--yes]", "rapp host cron list", "rapp host cron add", "rapp host cron runs"] {
+        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host lessons", "rapp host rename [--yes]", "rapp host cron list", "rapp host cron add", "rapp host cron runs"] {
             assert!(crate::args::USAGE.contains(w), "{w}");
         }
     }

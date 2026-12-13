@@ -2310,7 +2310,18 @@ async fn only_the_opener_ends_it() {
     }
     // Whether it is there comes first.
     assert_eq!(one(&w, end_own(None, "nobody")).await, json!({"error": "not found"}));
+    // Only checked (lesson-used spec §1): the same answers, and the opener's ends nothing.
+    let check = |who: Option<&str>, term: &str| {
+        let mut r = end_own(who, term);
+        r["check"] = json!(true);
+        r
+    };
+    assert_eq!(one(&w, check(Some(&other), &kid)).await, refused("not own", &kid));
+    assert_eq!(one(&w, check(None, &kid)).await, refused("no caller", &kid));
+    assert_eq!(one(&w, check(None, "nobody")).await, json!({"error": "not found"}));
+    assert_eq!(one(&w, check(Some(&boss), &kid)).await, json!({"ok": true, "term": kid, "name": "kid", "checked": true}));
     assert!(a.alive() && b.alive() && c.alive());
+    assert_eq!(end_of(&w, &kid), None, "not ended");
     // By its name too.
     assert_eq!(one(&w, end_own(Some(&boss), "kid")).await, json!({"ok": true, "term": kid}));
     c.wait_exit();
