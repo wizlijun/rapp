@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../mobile_channel.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
+import '../ui/popup_motion.dart';
 
 /// Whether this device has the built-in browser, whose data the row clears: a phone or tablet.
 bool get webDataHere => touchPlatform(defaultTargetPlatform);
@@ -41,6 +42,7 @@ class _WebDataRowState extends State<WebDataRow> {
     final metrics = ControlMetrics.maybeOf(context);
     final sure = await showDialog<bool>(
           context: context,
+          animationStyle: popupMotion(context),
           builder: (c) => ControlMetrics(
             minHeight: metrics?.minHeight,
             child: AlertDialog(

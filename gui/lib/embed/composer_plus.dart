@@ -19,6 +19,7 @@ import '../ui/tokens.dart';
 import 'app_profile.dart';
 import 'remote_session.dart';
 import 'session_port.dart';
+import '../ui/popup_motion.dart';
 
 /// macOS modifier bits, as the runner's `key` takes them.
 const commandBit = 1048576;
@@ -173,6 +174,7 @@ class _ComposerPlusState extends State<ComposerPlus> {
     final key = widget.historyKey;
     showDialog<void>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (dialog) => Dialog(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560, maxHeight: 640),

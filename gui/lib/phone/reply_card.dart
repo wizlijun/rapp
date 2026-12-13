@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../ui/alert_marks.dart';
 import '../ui/command_fold.dart';
 import '../ui/tokens.dart';
 import '../user_input.dart';
@@ -229,7 +230,9 @@ class ReplyActions extends StatelessWidget {
     final word = Container(
       constraints: const BoxConstraints(minHeight: phonePrimaryTap),
       alignment: Alignment.centerLeft,
-      child: Text(o.word, style: style.copyWith(color: o.failed ? t.warn : t.text, fontWeight: FontWeight.w600)),
+      child: o.failed
+          ? alertText(context, o.word, key: const Key('reply-failed'), style: style.copyWith(fontWeight: FontWeight.w600))
+          : Text(o.word, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
     );
     if (!o.failed || onGoLook == null) return word;
     return Row(children: [

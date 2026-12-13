@@ -18,6 +18,7 @@ import '../ui/session_block.dart' show LabelEdit, SessionCard;
 import '../ui/tokens.dart';
 import 'layout_geometry.dart';
 import 'layout_model.dart';
+import '../ui/popup_motion.dart';
 
 /// 「k 格 · 设备名…」: the cell count, then the devices of its sessions in cell order, … after two.
 String layoutSecondLine(MainState state, Layout l) {
@@ -74,7 +75,7 @@ class LayoutCard extends StatelessWidget {
             key: const Key('layout-delete'),
             label: '删除…',
             onPick: (c, _) async {
-              final yes = await showDialog<bool>(context: c, builder: (_) => DeleteLayoutDialog(name: title)) == true;
+              final yes = await showDialog<bool>(context: c, animationStyle: popupMotion(c), builder: (_) => DeleteLayoutDialog(name: title)) == true;
               if (!yes) return;
               try {
                 state.deleteLayout(layout.id);

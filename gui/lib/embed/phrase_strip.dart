@@ -24,6 +24,7 @@ import 'remote_session.dart';
 import 'session_port.dart';
 import 'strip_cmds.dart';
 import 'strip_tools.dart';
+import '../ui/popup_motion.dart';
 
 /// What a command says in 命令▾ when no AI tool it knows is in front.
 const noToolHint = '这里没有认得的 AI 工具，发不了命令';
@@ -72,6 +73,7 @@ final go = use ?? (it) => useStripItem(state: state, session: session, port: por
   (String, String)? said;
   return showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: popupMotion(context),
     isScrollControlled: true,
     backgroundColor: RappTokens.of(context).bg,
     builder: (sheet) => StatefulBuilder(

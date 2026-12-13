@@ -6,6 +6,7 @@ import 'card_lines.dart';
 import 'controls.dart' show RappButton;
 import 'tokens.dart';
 import 'alert_marks.dart';
+import 'popup_motion.dart';
 
 /// What the detail shows: [lines] (title, kind, its facts, the message), then [facts] the caller adds (a device, a
 /// program's own title under a label, the traffic), then the [note].
@@ -43,6 +44,7 @@ Future<void> showCardDetail(BuildContext context, CardDetail detail, {required O
   if (wide) {
     await showDialog<void>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (c) => AlertDialog(
         key: const Key('card-detail'),
         scrollable: true,
@@ -53,6 +55,7 @@ Future<void> showCardDetail(BuildContext context, CardDetail detail, {required O
   } else {
     await showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: popupMotion(context),
       showDragHandle: true,
       isScrollControlled: true,
       builder: (c) => SafeArea(

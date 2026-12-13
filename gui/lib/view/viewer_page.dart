@@ -25,6 +25,7 @@ import 'show_copy.dart';
 import 'video_page.dart';
 import 'web_page.dart' show openLink;
 import '../ui/alert_marks.dart';
+import '../ui/popup_motion.dart';
 
 /// Shows [f], which is Markdown, a picture or text ([viewKindOf]), or the preview of a video, over everything; done when
 /// its page, one of the browser's, leaves.
@@ -36,6 +37,7 @@ Future<void> openViewer(BuildContext context, ViewFile f) =>
 Future<bool> askForOriginal(BuildContext context, String name, int size, {required String key}) async =>
     await showDialog<bool>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (c) => ControlMetrics(
         minHeight: phoneTap,
         child: AlertDialog(
@@ -250,6 +252,7 @@ class _ViewerPageState extends State<ViewerPage> {
 
   Future<T?> _sheet<T>(Widget child) => showModalBottomSheet<T>(
         context: context,
+        sheetAnimationStyle: popupMotion(context),
         isScrollControlled: true,
         backgroundColor: RappTokens.of(context).float.first,
         elevation: 0,

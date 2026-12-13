@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import '../ui/main_state.dart';
 import '../ui/session_switcher.dart';
 import 'layout_model.dart';
+import '../ui/popup_motion.dart';
 
 /// Asks for a session; its key, or null on a tap outside. [title] heads the dialog.
 Future<String?> showSessionPicker(BuildContext context, MainState state, {String? title}) => showDialog<String>(
       context: context,
+      animationStyle: popupMotion(context),
       builder: (context) => AlertDialog(
         title: title == null ? null : Text(title),
         contentPadding: const EdgeInsets.fromLTRB(4, 12, 4, 8),

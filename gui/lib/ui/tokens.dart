@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
+import 'paper_focus.dart';
 import 'system_font.dart';
 
 /// The themes. The names here are only the code's and the prefs file's; people see [themeLabel], a thing
@@ -420,6 +421,10 @@ const paperBlue = Color(0xFF0039B3);
 const paperGreen = Color(0xFF006B1A);
 const paperOrange = Color(0xFFA04800);
 
+/// Selected words in an input (SF-261213-15): a solid light grey, drawn under the words (Flutter paints a selection
+/// before the text), so they stay black on grey (12.5:1), never on a see-through wash.
+const paperSelection = Color(0xFFC8C8C8);
+
 /// The colours Paper may draw words in: black, the grey, the four colours, and white (only on a solid block).
 const paperWords = [paperBlack, paperGrey, paperRed, paperBlue, paperGreen, paperOrange, paperWhite];
 
@@ -431,9 +436,10 @@ const paperColours = [paperRed, paperBlue, paperGreen, paperOrange];
 MediaQueryData paperMedia(MediaQueryData data, RappTheme theme) =>
     theme == RappTheme.paper ? data.copyWith(disableAnimations: true, boldText: true) : data;
 
-/// [child] under [paperMedia] for [theme]: put right under the MaterialApp (its builder).
+/// [child] under [paperMedia] for [theme]: put right under the MaterialApp (its builder). Paper also frames the
+/// keyboard focus there ([PaperFocusRing]), over every page, dialog and menu.
 Widget paperScope(BuildContext context, RappTheme theme, Widget child) => theme == RappTheme.paper
-    ? MediaQuery(data: paperMedia(MediaQuery.of(context), theme), child: child)
+    ? MediaQuery(data: paperMedia(MediaQuery.of(context), theme), child: PaperFocusRing(child: child))
     : child;
 
 /// A page change with no motion (Paper): the new page is simply there.
@@ -796,7 +802,9 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
             trackBorderColor: const WidgetStatePropertyAll(Colors.transparent),
           )
         : null,
-    textSelectionTheme: ink ? TextSelectionThemeData(cursorColor: t.text, selectionHandleColor: t.text) : null,
+    textSelectionTheme: ink
+        ? TextSelectionThemeData(cursorColor: t.text, selectionColor: paperSelection, selectionHandleColor: t.text)
+        : null,
     inputDecorationTheme: InputDecorationTheme(
       isDense: true,
       // A single line is at least as tall as a control (a multi-line field just grows); the

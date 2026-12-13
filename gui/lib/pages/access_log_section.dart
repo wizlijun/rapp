@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../access_log.dart';
 import 'section_card.dart';
+import '../ui/alert_marks.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 
@@ -77,7 +78,7 @@ class _AccessLogSectionState extends State<AccessLogSection> {
       action: IconButton(tooltip: '刷新', icon: Icon(Icons.refresh, size: 20, color: RappTokens.of(context).text), onPressed: _load),
       children: [
         if (_error != null)
-          Text('读取失败：$_error', style: TextStyle(color: warn))
+          alertText(context, '读取失败：$_error', kind: AlertKind.fault, key: const Key('access-log-error'))
         else if (rows == null)
           const Text('读取中…')
         else if (rows.isEmpty)
@@ -99,14 +100,14 @@ class _AccessLogSectionState extends State<AccessLogSection> {
   }
 
   Widget _row(HistoryRow r, Color warn) {
-    final style = r.warn ? TextStyle(color: warn) : null;
     final detail = [r.path, r.app, r.duration, r.result].where((s) => s.isNotEmpty).join(' · ');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SizedBox(width: 110, child: Text(r.time, style: TextStyle(color: RappTokens.of(context).eink ? RappTokens.of(context).muted : Colors.grey))),
         Expanded(child: SelectableText(r.who)),
-        Expanded(child: Text(detail, style: style)),
+        // A refused visit reads as a warning; the other themes keep the error colour it always had.
+        Expanded(child: r.warn ? alertText(context, detail, plain: warn, key: const Key('access-log-refused')) : Text(detail)),
       ]),
     );
   }
