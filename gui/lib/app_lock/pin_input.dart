@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../ui/secure_text_field.dart' show SecureInput;
 import '../ui/tokens.dart';
 import 'lock_keypad.dart';
 
@@ -26,10 +28,23 @@ TextInputConfiguration _imeConfig(Brightness brightness) =>
 /// The most characters a password can have; a longer one is never typed in.
 const _maxRunes = 20;
 
+/// A phone or tablet: only there does the on-screen number pad come first. A computer types on its own keyboard,
+/// touch screen or not (a Windows tablet, a touch laptop): letters and symbols at once, nothing to tap first.
+bool get _handheld => switch (defaultTargetPlatform) {
+  TargetPlatform.iOS || TargetPlatform.android => true,
+  _ => false,
+};
+
+/// Windows: an input method in Chinese mode takes the letter keys before Flutter sees them (only digits got
+/// through), and what it types is dropped unless a text input is attached. So the field listens there too while it
+/// has focus; [SecureInput] turns the input method to English meanwhile.
+bool get _imeAttached => defaultTargetPlatform == TargetPlatform.windows;
+
 /// A password typed into the lock's framed field: dots as it is typed, Enter or 「✓」 hands it to [onSubmit].
-/// Characters come from a real keyboard through its own [Focus] (no TextField: there is no Overlay up here); on
-/// [touch] devices also from the on-screen number pad, or from the system keyboard after 「ABC」. A real key folds
-/// the pad away; a tap on the field brings it back.
+/// Characters come from a real keyboard through its own [Focus] (no TextField: there is no Overlay up here), which
+/// has the keys as soon as the field shows; on Windows also from the input method. On [touch] phones and tablets
+/// also from the on-screen number pad, or from the system keyboard after 「ABC」. A real key folds the pad away; a
+/// tap on the field brings it back. While it has the keys the input method is kept out ([SecureInput]).
 class PinInput extends StatefulWidget {
   const PinInput({
     super.key,
@@ -43,6 +58,7 @@ class PinInput extends StatefulWidget {
     this.links = const [],
   });
 
+  /// A touch device: the number pad first. Counts only on a phone or tablet; a computer never shows the pad.
   final bool touch;
 
   /// What the empty field says.
@@ -76,10 +92,17 @@ class _PinInputState extends State<PinInput>
   final _focus = FocusNode(debugLabel: 'lock');
   String _typed = '';
   bool _busy = false;
-  late _Keys _keys = widget.touch ? _Keys.digits : _Keys.none;
+  late _Keys _keys = _touch ? _Keys.digits : _Keys.none;
   _Keys _lastKeys = _Keys.digits;
   TextInputConnection? _ime;
   late final AnimationController _flow, _shake;
+  late final AppLifecycleListener _life;
+
+  /// True between our [SecureInput.begin] and its end.
+  bool _secure = false;
+
+  /// The on-screen keys are in play: a touch phone or tablet.
+  bool get _touch => widget.touch && _handheld;
 
   @override
   void initState() {
@@ -92,9 +115,41 @@ class _PinInputState extends State<PinInput>
       vsync: this,
       duration: const Duration(milliseconds: 400),
     );
+    _focus.addListener(_focusChanged);
+    _life = AppLifecycleListener(onResume: _takeKeysLater);
+    _takeKeysLater(always: true);
+  }
+
+  /// After this frame, the keys come here: nothing to tap first. Unless [always], only when nothing has them (parked
+  /// at a scope as the window came back, or nowhere); a field elsewhere that has them keeps them.
+  void _takeKeysLater({bool always = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
+      if (!mounted || _focus.hasFocus) return;
+      final now = FocusManager.instance.primaryFocus;
+      if (always || now == null || now is FocusScopeNode) _focus.requestFocus();
     });
+  }
+
+  void _focusChanged() {
+    final has = _focus.hasFocus;
+    if (has != _secure) {
+      _secure = has;
+      has ? SecureInput.begin() : SecureInput.end();
+    }
+    if (_imeAttached && !_touch) has ? _openIme() : _closeIme();
+  }
+
+  /// Windows: what the input method types comes in through [updateEditingValue].
+  void _openIme() {
+    _ime ??= TextInput.attach(this, _imeConfig(Theme.of(context).brightness));
+    _ime!
+      ..setEditingState(_value)
+      ..show();
+  }
+
+  void _closeIme() {
+    _ime?.close();
+    _ime = null;
   }
 
   @override
@@ -113,11 +168,17 @@ class _PinInputState extends State<PinInput>
     if (old.enabled && !widget.enabled) {
       _typed = ''; // rebuilt right after this
       _ime?.setEditingState(_value);
+    } else if (!old.enabled && widget.enabled) {
+      _takeKeysLater(always: true); // the wait is over: type at once
     }
   }
 
   @override
   void dispose() {
+    _life.dispose();
+    _focus.removeListener(_focusChanged);
+    // Taken away with the keys still here: no blur comes.
+    if (_secure) SecureInput.end();
     _ime?.close();
     _ime = null;
     _flow.dispose();
@@ -173,7 +234,7 @@ class _PinInputState extends State<PinInput>
     if (hw.isMetaPressed || (hw.isControlPressed && !hw.isAltPressed)) {
       return KeyEventResult.ignored;
     }
-    if (widget.touch && _keys == _Keys.digits) {
+    if (_touch && _keys == _Keys.digits) {
       // a real keyboard: the pad steps aside
       setState(() => _keys = _Keys.none);
     }
@@ -208,7 +269,11 @@ class _PinInputState extends State<PinInput>
   /// A tap on the field: the keys put away come back.
   void _showKeys() {
     _focus.requestFocus();
-    if (!widget.touch || _keys != _Keys.none) return;
+    if (!_touch) {
+      if (_imeAttached && _ime == null && _focus.hasFocus) _openIme();
+      return;
+    }
+    if (_keys != _Keys.none) return;
     if (_lastKeys == _Keys.letters) {
       _letters();
     } else {
@@ -250,7 +315,7 @@ class _PinInputState extends State<PinInput>
     // The system put its keyboard away: a tap on the field brings it back.
     _ime?.connectionClosedReceived();
     _ime = null;
-    if (mounted) setState(() => _keys = _Keys.none);
+    if (mounted && _touch) setState(() => _keys = _Keys.none);
   }
 
   // ---- the look
@@ -274,7 +339,7 @@ class _PinInputState extends State<PinInput>
               0.0,
               math.min(phone ? 342.0 : 650.0, box.maxWidth - 48),
             );
-            final pad = widget.touch && _keys == _Keys.digits;
+            final pad = _touch && _keys == _Keys.digits;
             final showPrompt = widget.keepPrompt && _typed.isNotEmpty;
             return Stack(
               children: [
@@ -308,7 +373,7 @@ class _PinInputState extends State<PinInput>
                       Wrap(
                         alignment: WrapAlignment.center,
                         children: [
-                          if (widget.touch && _keys == _Keys.letters)
+                          if (_touch && _keys == _Keys.letters)
                             LockLink('123', onTap: _digits, underline: false),
                           ...widget.links,
                         ],
