@@ -21,7 +21,7 @@
   - 要改成:先在 Host 设置和手机首页各页找全;能放下的改排法放下(换行、缩短说法),确实放不下的保留省略号并写明为什么。
   - 只改布局,不改颜色。
 
-- [ ] SF-261213-12 | 2026-12-13 | 全景 · 去掉各主题的背景图 | 等 Host 接手。
+- [x] SF-261213-12 | 2026-12-13 | 全景 · 去掉各主题的背景图 | 已完成：合并提交 991047cb（功能提交 c4e9bad9，2026-12-13，本机 main，未发版；真机未验）。所有主题的全景都没有右下角插画了；三张图从仓库删掉，pubspec 不再列 assets/themes/，release 资源清单里没有它们；SF-261213-05 的「背景图贴底」代码和测试一起去掉；App Store 版挪走主题图的打包步骤也删了。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-12-report.md`。
   - 现状:全景页右下角有一张主题插画(`gui/lib/ui/overview.dart` 的 `OverviewArt`;`gui/lib/ui/tokens.dart` 里 Terminal、Hologram、Ink 各配一张:`overview_matrix.png`、`overview_avatar.png`、`overview_westworld.png`,在 `gui/assets/themes/`)。App Store 版本来就不带。
   - 要求:所有主题都去掉这张背景图,图片文件也不再随包发出。
   - 原因(用户 2026-12-13):一是版权;二是放在后面干扰视觉。
