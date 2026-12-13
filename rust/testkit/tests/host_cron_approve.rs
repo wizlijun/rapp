@@ -48,6 +48,7 @@ async fn a_service() -> (TestService, tempfile::TempDir) {
         host: Some(rapp_service::HostOpts { checks: false, ..rapp_service::HostOpts::system() }),
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap();

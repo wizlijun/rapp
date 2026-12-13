@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-applock"
-version = "0.15.212"
+version = "0.15.213"
 dependencies = [
  "anyhow",
  "argon2",
