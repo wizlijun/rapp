@@ -20,9 +20,9 @@ All team members use multi-factor authentication (MFA) for GitHub and SignPath a
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-rApp has no user accounts, no telemetry, no advertising, and no crash-reporting SDKs. Full details are published in the [rApp Privacy Policy](https://rapphub.com/privacy.html). Specifically:
+rApp is a personal distributed console application for managing the user's own AI development machines and local agents. It does **not** operate a hosted remote-access service, has no user accounts, no telemetry, no advertising, and no crash-reporting SDKs. Full details are published in the [rApp Privacy Policy](https://rapphub.com/privacy.html). Specifically:
 
-- **Device-to-device sessions**: Screen streams, input events, clipboard transfers, file transfers, and terminal sessions travel only between the user's own paired devices (directly on the LAN or via a relay configured by the user), end-to-end encrypted, and require explicit device pairing / password authentication.
+- **User-owned device-to-device console sessions**: All session traffic (terminal/app views, input, clipboard, and files) travels strictly between the user's own paired machines (directly on the LAN or via a self-hosted/user-configured relay), end-to-end encrypted, and requires explicit local pairing and password authentication. rApp does not provide third-party remote-support or hosted remote-access services.
 - **Update checks**: When automatic updates are enabled (or when the user runs `rapp update`), rApp queries GitHub Releases (`github.com/wizlijun/rapp`) to check for and download newer versions. GitHub may log standard HTTP request metadata (such as IP addresses) under GitHub's privacy policy.
 - **Optional user-initiated services**: Downloading offline speech models (from GitHub, Hugging Face, or ModelScope) or configuring a custom LLM endpoint occurs only when explicitly enabled or configured by the user.
 
