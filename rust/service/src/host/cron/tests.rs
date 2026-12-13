@@ -186,33 +186,8 @@ fn a_look_runs_what_is_approved_and_shows_what_waits() {
 }
 
 #[test]
-fn an_approval_from_another_device_records_where_it_came_from() {
-    let r = rig();
-    r.host(|f| f.add(cmd_job("backup", "make backup"), Who::Host, T));
-    let sig = r.job(&r.list(), "backup")["sig"].as_str().unwrap().to_string();
-    let by = json!({"by": "1a2b3c4d", "name": "mac-b", "id": "234567891", "peer": "127.0.0.1:1", "path": "lan"});
-    let from = approver(&by, Some("desktop"));
-    assert_eq!(from, json!({"via": "device", "fp": "1a2b3c4d", "device": "mac-b", "id": "234567891", "ui": "desktop"}));
-    // A screen it does not know, or none: left out; the rest is the connection's.
-    assert!(approver(&by, Some("phone\n伪造")).get("ui").is_none());
-    assert!(approver(&by, None).get("ui").is_none());
-    act_at_from(&r.dir, Some(&r.ap), "approve", Some("backup"), Some(&sig), None, T, Some(&from)).unwrap();
-    let edits = std::fs::read_to_string(r.dir.join(cron::EDITS)).unwrap();
-    let line: Value = serde_json::from_str(edits.lines().last().unwrap()).unwrap();
-    assert_eq!((&line["act"], &line["by"], &line["from"]), (&json!("approve"), &json!("owner"), &from), "{line}");
-    // This machine's app wrote its record itself: noted at the next look as approved in the app.
-    r.host(|f| f.add(cmd_job("other", "make other"), Who::Host, T));
-    let f = cron::load(&r.dir).unwrap().0;
-    Approved::add(&r.ap, f.find("other").unwrap()).unwrap();
-    r.look(T + 1);
-    let edits = std::fs::read_to_string(r.dir.join(cron::EDITS)).unwrap();
-    let line: Value = serde_json::from_str(edits.lines().last().unwrap()).unwrap();
-    assert_eq!((&line["jobId"], &line["from"]), (&json!("other"), &json!({"via": "app"})), "{line}");
-}
-
-#[test]
 fn only_a_person_approves() {
-    let op = |act: &str| Op::HostCron { act: act.into(), job: Some("b".into()), rev: Some("s".into()), jobs: None, ui: None };
+    let op = |act: &str| Op::HostCron { act: act.into(), job: Some("b".into()), rev: Some("s".into()), jobs: None };
     assert!(refused(&op("approve"), true));
     assert!(!refused(&op("approve"), false), "another device, key-trusted");
     assert!(!refused(&op("reject"), true), "no is always fine");
