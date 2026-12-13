@@ -2080,6 +2080,8 @@ version = "0.15.223"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "yaml-rust2",
 ]
 

@@ -2,8 +2,10 @@
 //! later, the derivation from records to a scene. No I/O and no configuration, so the commands,
 //! the hub and the phone libraries all link the same copy (D27).
 
+pub mod bundle;
 pub mod doc;
 pub mod edit;
+pub mod fs;
 pub mod schema;
 pub mod template;
 
