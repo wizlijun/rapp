@@ -146,6 +146,20 @@ void main() {
       expect(ai.asked, ['refresh']);
     });
 
+    testWidgets('概览 shows 工时 and 忙碌, 工时 first, named as 今日算力 names them (SF-261213-27)', (tester) async {
+      await show(tester);
+      // Today 690 / 372 min, this week 2940 / 1710, this month 10800 / 6120 (the fixture).
+      expect(find.text('工时'), findsOneWidget);
+      expect(find.text('忙碌'), findsOneWidget);
+      expect(find.text('忙碌时长'), findsNothing);
+      for (final (work, busy) in [('11.5h', '6.2h'), ('49.0h', '28.5h'), ('180h', '102h')]) {
+        expect(find.text(work), findsOneWidget, reason: work);
+        expect(find.text(busy), findsOneWidget, reason: busy);
+        expect(tester.getCenter(find.text(work)).dy, lessThan(tester.getCenter(find.text(busy)).dy), reason: '工时 first');
+      }
+      expect(tester.getCenter(find.text('工时')).dy, lessThan(tester.getCenter(find.text('忙碌')).dy));
+    });
+
     testWidgets('概览 of an old reading says how old; offline shows no quota', (tester) async {
       final m = aiSnapshot();
       ((m['subscriptions'] as List)[1] as Map)['windows'] = [
@@ -512,7 +526,7 @@ void main() {
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', ...aiSnapshot()});
       expect(find.descendant(of: find.byKey(const Key('column-m1')), matching: find.byKey(const Key('ai-card-m1'))), findsOneWidget);
       expect(textOf(tester, 'ai-quota-m1'), '额度 Claude 剩 38% · Codex 剩 82% · agy 未接入额度');
-      expect(textOf(tester, 'ai-today-m1'), r'今天 7 个任务 · 忙碌 6.2h · ≈$41.3');
+      expect(textOf(tester, 'ai-today-m1'), r'今天 7 个任务 · 工时 11.5h · 忙碌 6.2h · ≈$41.3');
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', 'gone': true});
       expect(find.byKey(const Key('ai-quota-m1')), findsNothing);
       expect(textOf(tester, 'ai-today-m1'), endsWith('离线 · 截至 ${aiClock(now)}'));
