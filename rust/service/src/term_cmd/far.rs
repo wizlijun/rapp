@@ -31,6 +31,8 @@ use tokio::time::timeout;
 /// How long one command may take in all: the CLI waits 150 s for an open or a resume and 75 s for any other.
 const OPEN_ALL: Duration = Duration::from_secs(146);
 const ALL: Duration = Duration::from_secs(72);
+/// The same for `rapp host send --on`: the way found and the whole reply (60 s), well within the CLI's 110 s.
+const HOST_SEND_ALL: Duration = Duration::from_secs(97);
 /// How long serve here has to say whether a terminal is there, its start included; that takes it about 8 s at most.
 const LOOK_WAIT: Duration = Duration::from_secs(10);
 /// How long finding the way to the other device may take: a connection that is dead and does not know it yet costs 20 s.
@@ -143,7 +145,7 @@ pub async fn host_send(state: &Arc<State>, id: &str, caller: Option<(String, Str
     let caller = caller.map(|(term, name)| FarCaller { term, name, gone: None });
     let op = Op::TermCmd { cmd: HOST_SEND.into(), caller, args: json!({"text": text}) };
     let sent = AtomicBool::new(false);
-    let r = match timeout(ALL, host_sent(state, id, &op, &sent)).await {
+    let r = match timeout(HOST_SEND_ALL, host_sent(state, id, &op, &sent)).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => return err(&e),
         Err(_) => return err(if sent.load(Ordering::Relaxed) { code::UNSURE } else { OFFLINE }),
@@ -336,21 +338,32 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
 /// one, and the terminal there it was run in, if any. Behind the gate of the terminal requests, and no other: nobody here
 /// is asked. The audit record has the device it came from; the access record what came of it, without the words.
 async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Option<FarCaller>, args: &Value) -> anyhow::Result<()> {
-    use crate::host::send::{here, From};
+    use crate::host::send::{here_unless, refuse, From};
+    let own = state.cfg.lock().unwrap().id.clone();
+    let device = Some(sender_name(state, peer));
+    let from = match spoken_for(peer, caller, own.as_deref()) {
+        Some((c, far)) => From::Term { device, name: far.name, num: c.term },
+        None => From::Cli { device },
+    };
+    let text = args["text"].as_str().unwrap_or_default();
+    let mut gone = false;
     let r = match crate::term::allowed(state) {
-        Err(e) => err(&e),
+        // Refused, and audited all the same (spec §7.12).
+        Err(e) => refuse(state, &from, peer.id.as_deref(), text, &e),
+        // Once the asker is gone nothing is begun for it.
         Ok(_) => {
-            let own = state.cfg.lock().unwrap().id.clone();
-            let device = Some(sender_name(state, peer));
-            let from = match spoken_for(peer, caller, own.as_deref()) {
-                Some((c, far)) => From::Term { device, name: far.name, num: c.term },
-                None => From::Cli { device },
+            let left = async {
+                closed(&mut s).await;
+                gone = true;
             };
-            here(state, from, None, peer.id.clone(), args["text"].as_str().unwrap_or_default()).await
+            here_unless(state, from, None, peer.id.clone(), text, left).await
         }
     };
     let result = if r["ok"] == true { "ok" } else { r["error"].as_str().unwrap_or(BAD_REPLY) };
     log_request(state, peer, json!({"op": "term_cmd", "cmd": HOST_SEND}), &json!({"error": result}));
+    if gone {
+        return Ok(());
+    }
     finish(&mut s, &r).await?;
     taken(&mut s, TAKE_WAIT).await;
     Ok(())
@@ -1185,6 +1198,17 @@ pub(crate) mod tests {
         assert!(PING_WAIT > rapp_conn::dial::REPLY_WAIT + Duration::from_secs(10));
     }
 
+    /// `rapp host send --on`: the way found and the whole reply fit into the time of this service, and that, with the
+    /// terminal it was run in looked up first, into the CLI's (`HOST_SEND_CALL`, 110 s); the other device answers before
+    /// this one gives up.
+    #[test]
+    fn a_host_send_has_time_for_its_reply() {
+        let op = Op::TermCmd { cmd: HOST_SEND.into(), caller: None, args: json!({}) };
+        assert!(PING_WAIT + reply_wait(&op) < HOST_SEND_ALL, "{HOST_SEND_ALL:?}");
+        assert!(LOOK_WAIT + HOST_SEND_ALL < Duration::from_secs(110), "{HOST_SEND_ALL:?}");
+        assert!(crate::host::send::MOST + SPARE <= reply_wait(&op));
+    }
+
     #[tokio::test]
     async fn a_long_screen_comes_from_another_device() {
         const LEN: usize = 300_000;
@@ -1332,7 +1356,11 @@ pub(crate) mod tests {
         // Terminals off here: refused like the other commands.
         std::fs::write(b.dir.path().join("local/term.json"), r#"{"allow":false}"#).unwrap();
         assert_eq!(told(&b, Some(ID), op(Value::Null)).await["error"], "terminal sessions are off");
-        assert_eq!(sends(&b).len(), 5);
+        // Audited all the same (spec §7.12).
+        let lines = sends(&b);
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        let off = (lines[5].device.as_deref(), lines[5].text.as_deref(), lines[5].decision.as_str());
+        assert_eq!(off, (Some(ID), Some("x（来自 Mac-A 的命令行，不用回话）"), "terminal sessions are off"));
         // Nothing of it went to rapp-term; the access record has what came of it.
         assert!(all(&mut b.asked).is_empty());
         let log = b.service_log();

@@ -538,8 +538,8 @@ impl Host {
                 self.restart(ctx, o).await?;
                 Some(true)
             }
-            Do::Send { line } => {
-                let out = self.host_send(ctx, &line, o.until).await?;
+            Do::Send { line, left } => {
+                let out = self.host_send(ctx, &line, o.until, &left).await?;
                 let _ = o.reply.send(out);
                 Some(false)
             }
@@ -1058,10 +1058,14 @@ impl Host {
 
     /// `rapp host send` (host-send spec §4): `line` to the Host's terminal (the one marked as the Host Agent's), now, if
     /// `plan::can_send` lets it; the answer for `send::here`, with the status it went to when that is known. A line asked
-    /// for `until` is not sent later: whoever asked has been told it was not. None when the component is to stop.
-    async fn host_send(&mut self, ctx: &Ctx, line: &str, until: Instant) -> Option<Value> {
+    /// for `until` is not sent later: whoever asked has been told it was not; nor once `left`: nobody waits for it.
+    /// None when the component is to stop.
+    async fn host_send(&mut self, ctx: &Ctx, line: &str, until: Instant, left: &AtomicBool) -> Option<Value> {
         if Instant::now() >= until {
             return Some(rapp_net::line::err(send::BUSY));
+        }
+        if left.load(Ordering::Relaxed) {
+            return Some(rapp_net::line::err(send::LEFT));
         }
         let (terms, _) = unless_stopped(ctx, self.terms()).await?;
         let Some(row) = terms.into_iter().find(|r| r.host_agent) else { return Some(rapp_net::line::err(plan::NO_HOST)) };
@@ -1073,6 +1077,10 @@ impl Host {
                 return Some(rapp_net::line::err(e));
             }
         };
+        // The look took a while.
+        if left.load(Ordering::Relaxed) {
+            return Some(rapp_net::line::err(send::LEFT));
+        }
         let r = match how {
             // As a wake goes.
             plan::SendHow::Reply { seq } => match self.reply(ctx, json!({"term": row.id, "text": line, "seq": seq})).await? {

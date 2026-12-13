@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const CALL: Duration = Duration::from_secs(30);
+/// How long `rapp host send` waits for the service: for another device it takes up to 97 s, after it looked up the
+/// terminal it was run in (`far.rs`'s `HOST_SEND_ALL`).
+const HOST_SEND_CALL: Duration = Duration::from_secs(110);
 /// How long the Host's name is asked of the service.
 const NAME_WAIT: Duration = Duration::from_secs(2);
 /// The exit code of a patrol after which the Host is to look (as bin/host's).
@@ -229,8 +232,7 @@ async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: Stri
     let cmd = json!({"cmd": "host_send", "device": on, "caller": caller, "text": text});
     let until = std::time::Instant::now() + Duration::from_secs(wait.unwrap_or(0));
     loop {
-        // The service may take as long for another device as for `rapp term send`.
-        let r = match ipc::ask(cmd.clone(), crate::term::CALL).await {
+        let r = match ipc::ask(cmd.clone(), HOST_SEND_CALL).await {
             Ok(Some(r)) => r,
             Ok(None) => json!({"ok": false, "error": "unsure"}),
             Err(Gone) => json!({"ok": false, "error": "not_running"}),
@@ -725,6 +727,14 @@ mod tests {
             let e = p(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");
         }
+    }
+
+    /// The service may take 97 s for another device after it looked up the terminal it was run in (`far.rs`'s
+    /// `a_host_send_has_time_for_its_reply`): the answer is there before this gives up.
+    #[test]
+    fn send_waits_for_another_device() {
+        assert_eq!(HOST_SEND_CALL, Duration::from_secs(110));
+        assert!(HOST_SEND_CALL > crate::term::CALL);
     }
 
     #[test]

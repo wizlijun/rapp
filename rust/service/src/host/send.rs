@@ -9,6 +9,8 @@ use rapp_net::audit;
 use rapp_net::line::err;
 use rapp_net::log::Lvl;
 use serde_json::{json, Value};
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -23,6 +25,8 @@ pub const TOO_LONG: &str = "too long";
 pub const SELF: &str = "self";
 /// The component did not get to it in time, and sent nothing: worth trying again.
 pub const BUSY: &str = "busy";
+/// Whoever asked went away (another device hung up) before the component began to send it: nothing went.
+pub const LEFT: &str = "left";
 /// What the audit says of a line that went.
 const SENT: &str = "sent";
 
@@ -32,6 +36,9 @@ pub const MAX: usize = rapp_term::pty::reply::MAX_TEXT;
 const TAKE_WAIT: Duration = Duration::from_secs(20);
 /// Beyond that: the send itself, and a margin.
 const SEND_WAIT: Duration = Duration::from_secs(32);
+/// The most [`here`] takes for a line, when it is asked: what another device must wait for (`far.rs` tests it).
+#[cfg(test)]
+pub(crate) const MOST: Duration = TAKE_WAIT.saturating_add(SEND_WAIT);
 
 /// Who sent a line, as the Host is told (§3). `device`: the sender's device as the Host's device names it; none for this one.
 #[derive(Clone, Debug, PartialEq)]
@@ -111,9 +118,20 @@ async fn elsewhere(state: &Arc<State>, from: &From, (id, name): (&str, &str), ca
 /// to when that is known), or `{"error"}`. `caller_term`: the terminal of this device it comes from, if any; `device`: the
 /// id of the device it comes from, none for this one.
 pub async fn here(state: &Arc<State>, from: From, caller_term: Option<String>, device: Option<String>, text: &str) -> Value {
+    here_unless(state, from, caller_term, device, text, std::future::pending()).await
+}
+
+/// [`here`], until `left` completes (whoever asked went away): after that the component begins no send of it.
+pub async fn here_unless(
+    state: &Arc<State>,
+    from: From,
+    caller_term: Option<String>,
+    device: Option<String>,
+    text: &str,
+    left: impl Future<Output = ()>,
+) -> Value {
     let device = device.as_deref();
-    let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let target = host.as_ref().and_then(|h| Some(audit::Term { id: h.term.clone()?, name: h.name.clone(), cwd: None }));
+    let target = host_term(state);
     let line = match line(text, &from) {
         Ok(l) => l,
         Err(e) => return refused(state, &from, target, text, e, device),
@@ -124,7 +142,7 @@ pub async fn here(state: &Arc<State>, from: From, caller_term: Option<String>, d
     if caller_term.as_deref() == Some(target.id.as_str()) {
         return refused(state, &from, Some(target), &line, SELF, device);
     }
-    let out = ask(state, line.clone()).await;
+    let out = ask(state, line.clone(), left).await;
     // The terminal it went to, as the component saw it then.
     let target = audit::Term { id: out["term"].as_str().unwrap_or(&target.id).to_string(), ..target };
     let code = out["error"].as_str();
@@ -135,21 +153,51 @@ pub async fn here(state: &Arc<State>, from: From, caller_term: Option<String>, d
     }
 }
 
-/// The component sends `line`, or says why not.
-async fn ask(state: &Arc<State>, line: String) -> Value {
+/// A line from `from` that is not asked for at all, for `code` (terminals are off on this device): audited as any other.
+/// `device` as for [`here`].
+pub fn refuse(state: &State, from: &From, device: Option<&str>, text: &str, code: &str) -> Value {
+    let line = line(text, from).unwrap_or_else(|_| text.into());
+    refused(state, from, host_term(state), &line, code, device)
+}
+
+/// The Host's terminal, as the component saw it last.
+fn host_term(state: &State) -> Option<audit::Term> {
+    let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    host.and_then(|h| Some(audit::Term { id: h.term?, name: h.name, cwd: None }))
+}
+
+/// The component sends `line`, or says why not. Once `left` completes it is not handed over, and the component is told
+/// not to begin; what it answers is still waited for, as it may have begun.
+pub(crate) async fn ask(state: &Arc<State>, line: String, left: impl Future<Output = ()>) -> Value {
     let until = Instant::now() + TAKE_WAIT;
     let Some(tx) = state.host_ctl.sender() else { return err(NO_HOST) };
     let (reply, answer) = oneshot::channel();
-    let order = Order { what: Do::Send { line }, until, reply };
-    if !matches!(tokio::time::timeout_at(until, tx.send(order)).await, Ok(Ok(()))) {
+    let gone = Arc::new(AtomicBool::new(false));
+    let order = Order { what: Do::Send { line, left: gone.clone() }, until, reply };
+    tokio::pin!(left);
+    let handed = tokio::select! {
+        biased;
+        () = &mut left => return err(LEFT),
+        r = tokio::time::timeout_at(until, tx.send(order)) => r,
+    };
+    if !matches!(handed, Ok(Ok(()))) {
         return err(BUSY);
     }
-    match tokio::time::timeout_at(until + SEND_WAIT, answer).await {
-        Ok(Ok(v)) => v,
-        // Its run ended (switched off, new settings) before it got to it.
-        Ok(Err(_)) => err(NO_HOST),
-        Err(_) => err(BUSY),
+    let answer = async {
+        match tokio::time::timeout_at(until + SEND_WAIT, answer).await {
+            Ok(Ok(v)) => v,
+            // Its run ended (switched off, new settings) before it got to it.
+            Ok(Err(_)) => err(NO_HOST),
+            Err(_) => err(BUSY),
+        }
+    };
+    tokio::pin!(answer);
+    tokio::select! {
+        biased;
+        v = &mut answer => return v,
+        () = left => gone.store(true, Ordering::Relaxed),
     }
+    answer.await
 }
 
 fn refused(state: &State, from: &From, target: Option<audit::Term>, line: &str, code: &str, device: Option<&str>) -> Value {
@@ -209,5 +257,35 @@ mod tests {
         assert_eq!(line(&(fits + "x"), &From::Cli { device: None }), Err(TOO_LONG));
         assert_eq!(line("", &term), Err(EMPTY));
         assert_eq!(line(" \t", &term), Err(EMPTY));
+    }
+
+    /// The asker gone (another device hung up): a line that is not the component's yet is not handed over; one it has is
+    /// marked, so that it begins nothing, and its answer is still waited for, for the audit.
+    #[tokio::test]
+    async fn a_line_whose_asker_left_is_not_begun() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let state = d.svc.state.clone();
+        let (_, mut orders) = state.host_ctl.open();
+        assert_eq!(ask(&state, "x".into(), async {}).await, err(LEFT));
+        assert!(orders.try_recv().is_err());
+        let (go, gone) = oneshot::channel::<()>();
+        let asked = tokio::spawn(async move {
+            let left = async {
+                let _ = gone.await;
+            };
+            ask(&state, "x".into(), left).await
+        });
+        let o = orders.recv().await.unwrap();
+        let Do::Send { line, left } = o.what else { panic!("not a line") };
+        assert_eq!((line.as_str(), left.load(Ordering::Relaxed)), ("x", false));
+        drop(go);
+        let marked = async {
+            while !left.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), marked).await.unwrap();
+        o.reply.send(err(LEFT)).unwrap();
+        assert_eq!(asked.await.unwrap(), err(LEFT));
     }
 }
