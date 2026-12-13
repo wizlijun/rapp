@@ -200,6 +200,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "hosts" => hosts(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
+                    "gather_add" => crate::gather::add_ipc(state, &cmd).await,
+                    "gather_ls" => crate::gather::ls_ipc(state, &cmd).await,
                     "auth_give" => crate::auth::give(state, &cmd).await,
                     "auth_take" => crate::auth::take(state, &cmd),
                     "auth_get" => crate::auth::get(state, &cmd).await,
