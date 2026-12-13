@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/composer_editor.dart';
 import 'package:rapp/embed/flutter_editor.dart';
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/user_input.dart';
 import 'package:rapp_rime/rapp_rime.dart';
 
 import '../ui/helpers.dart';
@@ -90,6 +91,17 @@ void main() {
       await tester.enterText(find.byType(TextField), 'r');
       expect(log.letters, ['r']);
       expect(f.controller!.text, 'r');
+    });
+
+    testWidgets('on-screen keyboard typing tells the app lock (no key event comes with it)', (tester) async {
+      await open(tester);
+      var heard = 0;
+      onUserInput = () => heard++;
+      addTearDown(() => onUserInput = null);
+      tester.testTextInput.updateEditingValue(
+          const TextEditingValue(text: '你', selection: TextSelection.collapsed(offset: 1)));
+      await tester.pump();
+      expect(heard, 1);
     });
 
     testWidgets('composing r (Chinese keyboard) with onLetter true: no composing range left, text unchanged', (tester) async {

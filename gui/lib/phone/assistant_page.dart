@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ui/tokens.dart';
+import '../user_input.dart';
 import 'assistant_store.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
@@ -144,6 +145,8 @@ class _AssistantPageState extends State<AssistantPage> {
                       maxLines: 4,
                       style: style.copyWith(color: t.text),
                       decoration: const InputDecoration(hintText: '写一句，记下来'),
+                      // On-screen keyboard typing: no key event, so the app lock's idle count hears of it here.
+                      onChanged: (_) => userInput(),
                     ),
                   ),
                   const SizedBox(width: 12),

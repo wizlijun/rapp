@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../user_input.dart';
 import 'state_rules.dart' show stateRulesLimit;
 import 'clip_sync.dart' show ClipKeys;
 import 'composer_hotkey.dart';
@@ -598,6 +599,9 @@ bool goesWhileLocked(String method, Map<String, Object?> args) => switch (method
       _ => true,
     };
 
+/// The calls that carry the user's own input to A (the app lock's idle count hears of them, [userInput]).
+const sentByUser = {'mouse', 'scroll', 'key', 'key_event', 'composer_send', 'clip_pick', 'menu_pick', 'drop_files'};
+
 /// The runner's embedded sessions. Every method is one channel call with the same name in
 /// snake case; [invoke] carries it (the real channel, or a fake that records it).
 abstract class SessionPort {
@@ -612,6 +616,7 @@ abstract class SessionPort {
 
   void _send(String method, Map<String, Object?> args) {
     if (_locked && !goesWhileLocked(method, args)) return;
+    if (sentByUser.contains(method)) userInput();
     // Fire and forget: the runner ignores calls for sessions it no longer has.
     unawaited(invoke(method, args).then<void>((_) {}, onError: (Object _) {}));
   }
@@ -873,6 +878,8 @@ abstract class SessionPort {
 class ChannelSessionPort extends SessionPort {
   ChannelSessionPort([MethodChannel channel = const MethodChannel('rapp/session')]) : _channel = channel {
     _channel.setMethodCallHandler((call) async {
+      // The runner saw input that never reached Flutter (a detached window, keys it routes itself), at most every 5 s.
+      if (call.method == 'activity') return userInput();
       final e = parseSessionEvent(call.method, call.arguments);
       if (e != null) _events.add(e);
     });

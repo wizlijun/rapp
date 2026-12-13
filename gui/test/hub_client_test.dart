@@ -63,10 +63,11 @@ void main() {
         expect(t.sent.last, {'cmd': 'lock_status', 'req': anything});
         t.emit({
           'event': 'lock', 'state': 'waiting', 'owner': 'public', 'fails': 6, 'wait_secs': 60,
-          'lock_after_secs': 60, 'quick': false, 'public': true, 'req': t.sent.last['req'],
+          'lock_after_secs': 60, 'idle_after_secs': 180, 'quick': false, 'public': true, 'req': t.sent.last['req'],
         });
         final s = await f;
         expect((s.state, s.owner, s.fails, s.waitSecs, s.lockAfterSecs, s.quick, s.public), ('waiting', 'public', 6, 60, 60, false, true));
+        expect(s.idleAfterSecs, 180);
       });
 
       test('lockSetup sends owner and pin, none for skipped, and throws the rule refusal', () async {
