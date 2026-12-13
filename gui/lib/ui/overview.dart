@@ -107,7 +107,7 @@ const _cellWidth = 150.0;
 /// Below this, the first row's blocks stop sharing the width and scroll sideways at [_cellWidth].
 const _minCellWidth = 108.0;
 
-/// Height of the counts row and of the project/resource row.
+/// Height of the counts row and of the project row.
 const _bandHeight = 88 + 2 * _gap;
 
 /// The corner illustration's largest side, in logical pixels.
@@ -162,9 +162,9 @@ class Overview extends StatelessWidget {
         final otherCount = outProjects.length + (includeFreeZone ? 1 : 0);
         final projectsFirst = state.prefs.first == FirstLayer.project;
         return Stack(children: [
-          Positioned.fill(child: OverviewArt(projectsFirst: projectsFirst)),
+          const Positioned.fill(child: OverviewArt()),
           // The page scrolls up and down; the wall wraps its columns into rows when they do not fit across
-          // (iPad spec §7.2). With room to spare the project/resource row still sits at the bottom.
+          // (iPad spec §7.2). With room to spare the project row still sits at the bottom.
           CustomScrollView(key: const Key('overview'), slivers: [
             SliverToBoxAdapter(
               child: scoped
@@ -307,28 +307,26 @@ class Overview extends StatelessWidget {
   }
 }
 
-/// The theme's illustration ([RappTokens.overviewArt]), behind the device wall's bottom-right corner,
-/// just above the project/resource row. Decoration only: it takes no pointer events, is hidden from
-/// screen readers, and a missing or unreadable file paints nothing.
+/// The theme's illustration ([RappTokens.overviewArt]) in the page's bottom-right corner, its bottom edge on the
+/// page's bottom edge whichever way the project row goes (SF-261213-05); at the bottom the project cells paint over
+/// it. Decoration only: it takes no pointer events, is hidden from screen readers, and a missing or unreadable file
+/// paints nothing.
 class OverviewArt extends StatelessWidget {
-  const OverviewArt({super.key, this.projectsFirst = false});
-
-  /// The project row is above the wall, so the wall's corner is the bottom edge.
-  final bool projectsFirst;
+  const OverviewArt({super.key});
 
   @override
   Widget build(BuildContext context) {
     final asset = RappTokens.of(context).overviewArtAsset;
     if (asset == null) return const SizedBox.shrink();
     return LayoutBuilder(builder: (context, c) {
-      // Between the counts row and the project/resource row; at most 45% of the width.
+      // Leaves room for the counts row and the project row; at most 45% of the width.
       final side = math.min(overviewArtMaxSide, math.min(c.maxWidth * .45, c.maxHeight - 2 * _bandHeight));
       if (side < 48) return const SizedBox.shrink();
       final px = (side * MediaQuery.devicePixelRatioOf(context)).round();
       return Stack(children: [
         Positioned(
           right: _gap,
-          bottom: projectsFirst ? 0 : _bandHeight,
+          bottom: 0,
           width: side,
           height: side,
           child: IgnorePointer(
@@ -1634,40 +1632,28 @@ class _OpenAppsLink extends StatelessWidget {
 }
 
 const _projectCellWidth = 200.0;
-const _resourcesWidth = 300.0;
 
-/// Projects (scrolling) on the left, the resources cell pinned to the right (K13); no projects, no cell.
+/// The project row: 自由区 and the projects, scrolling sideways. No projects (or in a scope, where they are 其他 N 个
+/// 项目 under the wall): nothing at all (project spec §5). Clips and transfers are on the panel's 资源 tab
+/// (SF-261213-05).
 class _ThirdLayer extends StatelessWidget {
   const _ThirdLayer({required this.state});
   final MainState state;
 
   @override
   Widget build(BuildContext context) {
-    // In a scope the projects are 其他 N 个项目 under the wall; only the resources stay here.
     final projects = state.scope.filters ? const <Project>[] : orderedProjects(state.projects);
+    if (projects.isEmpty) return const SizedBox.shrink();
     return SizedBox(
-      height: 88 + 2 * _gap,
-      child: Row(children: [
-        Expanded(
-          // No projects: nothing here, not even a word (project spec §5).
-          child: projects.isEmpty
-              ? const SizedBox.shrink()
-              : ListView.separated(
-                  key: const Key('ov-projects'),
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.all(_gap),
-                  itemCount: projects.length + 1,
-                  separatorBuilder: (_, _) => const SizedBox(width: _gap),
-                  itemBuilder: (_, i) => i == 0
-                      ? _FreeZoneCell(state: state)
-                      : _ProjectCell(state: state, project: projects[i - 1]),
-                ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(0, _gap, _gap, _gap),
-          child: _ResourcesCell(state: state),
-        ),
-      ]),
+      height: _bandHeight,
+      child: ListView.separated(
+        key: const Key('ov-projects'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.all(_gap),
+        itemCount: projects.length + 1,
+        separatorBuilder: (_, _) => const SizedBox(width: _gap),
+        itemBuilder: (_, i) => i == 0 ? _FreeZoneCell(state: state) : _ProjectCell(state: state, project: projects[i - 1]),
+      ),
     );
   }
 }
@@ -1775,29 +1761,6 @@ class _ProjectCell extends StatelessWidget {
         Wrap(spacing: 6, runSpacing: 4, children: [
           for (final m in project.members) StatusLamp(state.memberLamp(m)),
         ]),
-      ]),
-    );
-  }
-}
-
-class _ResourcesCell extends StatelessWidget {
-  const _ResourcesCell({required this.state});
-  final MainState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    final clips = clipSummary(state.resources.clips);
-    final transfers = transferSummary(state.resources.running);
-    return _Cell(
-      cellKey: 'ov-resources',
-      width: _resourcesWidth,
-      label: '$clips，$transfers',
-      onTap: () => state.showPanel(PanelTab.resources),
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(clips, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
-        const SizedBox(height: 4),
-        Text(transfers, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted)),
       ]),
     );
   }

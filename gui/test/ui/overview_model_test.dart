@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/ai_usage_model.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/load_model.dart';
@@ -7,17 +6,10 @@ import 'package:rapp/ui/device_os.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview_model.dart';
-import 'package:rapp/ui/resources_state.dart';
 import 'package:rapp/ui/session_model.dart';
 
 SessionEntry se(String id, Lamp lamp, {String app = 'a', String path = ''}) => SessionEntry(
     sid: 1, id: id, app: app, appName: app, device: id, path: path, lamp: lamp);
-
-ClipEntry clip(int n, {bool pinned = false}) =>
-    ClipEntry(n, 'k', 1, n, ClipKind.text, 't', 's', DateTime(2026))..pinned = pinned;
-
-TransferRow tr(bool down, String name, int done, int total) =>
-    TransferRow(1, 1, 1, 'k', down, name, 's', done, total, TransferState.running);
 
 void main() {
   test('counts each lamp', () {
@@ -149,19 +141,6 @@ void main() {
     expect(windowsWord(0), isNull);
     expect(windowsWord(1), isNull);
     expect(windowsWord(2), '2 个窗口');
-  });
-
-  test('clip summary', () {
-    expect(clipSummary([]), '还没有剪贴板条目');
-    expect(clipSummary([for (var i = 0; i < 3; i++) clip(i)]), '剪贴板 3 条');
-    expect(clipSummary([for (var i = 0; i < 12; i++) clip(i, pinned: i < 3)]), '剪贴板 12 条，固定 3 条');
-  });
-
-  test('transfer summary', () {
-    expect(transferSummary([]), '没有进行中的传输');
-    expect(transferSummary([tr(true, 'app.log', 429, 1000)]), '下载 app.log 42%');
-    expect(transferSummary([tr(false, 'x.txt', 0, 0)]), '上传 x.txt 0%');
-    expect(transferSummary([tr(true, 'a', 1, 2), tr(true, 'b', 1, 2), tr(false, 'c', 1, 2)]), '3 个传输');
   });
 
   test('each column carries its version: local from the hub, hosts from their app list, else none', () {
