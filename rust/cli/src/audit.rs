@@ -51,6 +51,16 @@ fn decision_word(d: &str) -> &str {
         "opened" => "放开",
         "closed" => "收回",
         "sent" => "送到了",
+        // Why a line did not go to a Host (`host_send`).
+        "no host" => "没有 Host",
+        "self" => "给自己送",
+        "starting" => "Host 刚启动",
+        "blocked" => "Host 在等人回答",
+        "working" => "Host 在忙",
+        "typed" => "有人刚打过字",
+        "busy" | "changed" => "状态刚变",
+        "too long" => "太长",
+        "empty" => "空的",
         o => o,
     }
 }
@@ -147,11 +157,24 @@ mod tests {
         assert_eq!(via_word("app"), "操作 app");
     }
 
-    /// A line to a Host: sent, or why not as it is.
+    /// A line to a Host: sent, or why not in plain words.
     #[test]
     fn a_host_send_line_says_so() {
         assert_eq!((via_word("host_send"), decision_word("sent")), ("给 Host 送话", "送到了"));
-        assert_eq!(decision_word("blocked"), "blocked");
+        for (code, word) in [
+            ("no host", "没有 Host"),
+            ("self", "给自己送"),
+            ("starting", "Host 刚启动"),
+            ("blocked", "Host 在等人回答"),
+            ("working", "Host 在忙"),
+            ("typed", "有人刚打过字"),
+            ("busy", "状态刚变"),
+            ("changed", "状态刚变"),
+            ("too long", "太长"),
+            ("empty", "空的"),
+        ] {
+            assert_eq!(decision_word(code), word, "{code}");
+        }
     }
 
     /// A person's line says which device they answered on, by name when this device knows it; one with no device (an

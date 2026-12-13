@@ -848,9 +848,7 @@ fn not_yet(mem: &Mem, now: u64) -> Option<&'static str> {
 /// Whether a line from `rapp host send` may go to the Host, `row` (its terminal), and how; else the error: in
 /// the order of the host-send spec's §4, rules 5–8 (typing is looked at before work, as a Host at work may take it).
 pub fn can_send(row: &TermRow, mem: &Mem, now: u64) -> Result<SendHow, &'static str> {
-    if mem.run.is_none() {
-        return Err(NO_HOST);
-    }
+    // A Host whose program is not running (yet) is starting: it may come, and `--wait` waits for it.
     let why = not_yet(mem, now);
     if why == Some(STARTING) {
         return Err(STARTING);
@@ -2016,8 +2014,9 @@ mod tests {
         let cases = [
             ("just started", idle(), None, 10, Err(STARTING)),
             ("just started, at a question", host("blocked", 7, T0), None, 10, Err(STARTING)),
-            ("not running", prompt(), None, 100, Err(NO_HOST)),
-            ("not running, typed at", prompt(), Some(90), 100, Err(NO_HOST)),
+            // Its program is not running (yet): it may be starting, and --wait waits for it.
+            ("not running", prompt(), None, 100, Err(STARTING)),
+            ("not running, typed at", prompt(), Some(90), 100, Err(STARTING)),
             ("at a question", host("blocked", 7, T0), None, 100, Err(BLOCKED)),
             ("no status", host_without_status(), None, 100, Err(BLOCKED)),
             ("at a question, typed at", host("blocked", 7, T0), Some(90), 100, Err(BLOCKED)),

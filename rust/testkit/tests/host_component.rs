@@ -1388,7 +1388,7 @@ async fn host_send_reaches_an_idle_host() {
     assert_eq!(a.lines("got"), ["写 ok（来自本机命令行，不用回话）"]);
     // The tries before it was there are refused, and audited too.
     let audit = send_audit(&a);
-    let sent: Vec<&Value> = audit.iter().filter(|l| l["decision"] != "no host").collect();
+    let sent: Vec<&Value> = audit.iter().filter(|l| !matches!(l["decision"].as_str(), Some("no host" | "starting"))).collect();
     assert_eq!(sent.len(), 1, "{audit:?}");
     assert_eq!((&sent[0]["target"]["id"], &sent[0]["decision"]), (&json!(term), &json!("sent")), "{audit:?}");
     assert_eq!(sent[0]["text"], "写 ok（来自本机命令行，不用回话）");
