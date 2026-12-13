@@ -2306,6 +2306,7 @@ dependencies = [
  "rapp-applock",
  "rapp-client-core",
  "rapp-conn",
+ "rapp-gather",
  "rapp-net",
  "rapp-patrol",
  "rapp-ports",
