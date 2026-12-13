@@ -511,6 +511,44 @@ fn news(seen: &mut HashMap<String, Option<u64>>, recs: Vec<Rec>) -> Vec<Rec> {
     out
 }
 
+/// What `watch` prints of `news`: for `--json` every one (an agent needs to see what went); for people one line each,
+/// not the `gone` ones (`ls` does not show them either).
+fn watch_out(news: Vec<Rec>, pending: &BTreeSet<String>, json: bool, tz: impl Fn(u64) -> String) -> String {
+    let mut s = String::new();
+    for r in news {
+        if json {
+            s.push_str(&format!("{}\n", Value::Object(r)));
+        } else if r.get("gone") != Some(&Value::Bool(true)) {
+            s.push_str(&text_lines(&[r], pending, &tz));
+        }
+    }
+    s
+}
+
+/// What `add`, `link` and `move` end with: the line on stdout (`--json`), the one on stderr, and the exit code.
+#[derive(Debug, PartialEq)]
+struct Said {
+    stdout: Option<Value>,
+    stderr: Option<&'static str>,
+    code: i32,
+}
+
+/// `why`: what the local service said (`queued`, `no_center`, `too_old`…); None: there is no service. `ids`: what
+/// was kept. Kept but not sent is said on stderr for people, and with `--strict` also for `--json` and exits
+/// `NOT_SENT`. Nothing to hand over (`add --stdin` with no records) is queued: nothing waits.
+fn said(why: Option<&str>, ids: &[Value], json: bool, strict: bool) -> Said {
+    let Some(why) = why else {
+        return Said { stdout: json.then(|| json!({"sink": false, "why": "no_service", "ids": ids})), stderr: Some(NO_SERVICE), code: NOT_SENT };
+    };
+    let sent = why == "queued";
+    let stderr = (!sent && (strict || !json)).then_some(match why {
+        "no_center" => "记在本机了：没有中心服务可收",
+        "too_old" => "记在本机了：中心服务版本旧，还不能用",
+        _ => "记在本机了，还没有送出",
+    });
+    Said { stdout: json.then(|| json!({"sink": sent, "why": why, "ids": ids})), stderr, code: if strict && !sent { NOT_SENT } else { 0 } }
+}
+
 /// IPC `gather_add`; `session` is `RAPP_TERM`, `who` is `--who`.
 fn add_cmd(recs: &[Rec], session: Option<&str>, who: Option<&str>) -> Value {
     let mut c = json!({"cmd": "gather_add", "records": recs});
@@ -590,29 +628,23 @@ async fn give(out: Out, recs: Vec<Rec>, who: Option<&str>, session: Option<&str>
             }
             Ok(r) => out.fail("failed", &format!("{part}没有记下：{}", say::plain(r["error"].as_str().unwrap_or(""))), None),
             Err(Gone) => {
-                if out.json {
-                    println!("{}", json!({"sink": false, "why": "no_service", "ids": ids}));
+                let s = said(None, &ids, out.json, strict);
+                if let Some(v) = s.stdout {
+                    println!("{v}");
                 }
-                eprintln!("{part}没有记下：{NO_SERVICE}");
-                std::process::exit(NOT_SENT)
+                eprintln!("{part}没有记下：{}", s.stderr.unwrap_or(NO_SERVICE));
+                std::process::exit(s.code)
             }
         }
     }
-    let sent = why == "queued";
-    if out.json {
-        println!("{}", json!({"sink": sent, "why": why, "ids": ids}));
+    let s = said(Some(&why), &ids, out.json, strict);
+    if let Some(v) = s.stdout {
+        println!("{v}");
     }
-    if !sent && (strict || !out.json) {
-        eprintln!(
-            "{}",
-            match why.as_str() {
-                "no_center" => "记在本机了：没有中心服务可收",
-                "too_old" => "记在本机了：中心服务版本旧，还不能用",
-                _ => "记在本机了，还没有送出",
-            }
-        );
+    if let Some(e) = s.stderr {
+        eprintln!("{e}");
     }
-    std::process::exit(if strict && !sent { NOT_SENT } else { 0 })
+    std::process::exit(s.code)
 }
 
 async fn ls(out: Out, a: LsArgs) -> ! {
@@ -681,13 +713,7 @@ async fn watch(out: Out, word: &str) -> ! {
                 seen = Some(s);
             }
             Some(s) => {
-                for r in news(s, recs) {
-                    if out.json {
-                        println!("{}", Value::Object(r));
-                    } else {
-                        print!("{}", text_lines(&[r], &pending, short_time));
-                    }
-                }
+                print!("{}", watch_out(news(s, recs), &pending, out.json, short_time));
                 let _ = std::io::Write::flush(&mut std::io::stdout());
             }
         }
@@ -712,10 +738,8 @@ pub async fn run(what: What, json: bool) {
                 Some(w) => Some(scope_id(out, &w).await),
                 None => None,
             };
+            // No records (empty, or blank lines only) is nothing to do: `give` says so as queued and exits 0.
             let recs = stdin_records(&text, scope.as_deref()).unwrap_or_else(|m| out.fail("usage", &format!("什么都没有记：{m}"), None));
-            if recs.is_empty() {
-                out.fail("usage", "没有读到记录", None);
-            }
             give(out, recs, None, session.as_deref(), strict).await
         }
         What::Link { scope, from, to, rel, text, layer, strict } => {
@@ -1064,6 +1088,64 @@ mod tests {
         assert!(news(&mut seen, vec![r("a", Some(1)), r("b", Some(2))]).is_empty());
         assert_eq!(ids(&news(&mut seen, vec![r("a", Some(3)), r("b", Some(2)), r("c", Some(4))])), ["a", "c"]);
         assert_eq!(ids(&news(&mut seen, vec![r("a", None)])), ["a"]);
+    }
+
+    #[test]
+    fn watch_hides_gone_from_people_only() {
+        let mut seen = HashMap::new();
+        let recs = vec![
+            rec(json!({"id":"a","at":1,"layer":"project","kind":"item","title":"在","by":{"who":"host"},"seq":1})),
+            rec(json!({"id":"b","at":2,"layer":"project","kind":"item","title":"删了","gone":true,"by":{"who":"host"},"seq":2})),
+        ];
+        let got = news(&mut seen, recs);
+        assert_eq!(ids(&got), ["a", "b"]);
+        let text = watch_out(got.clone(), &BTreeSet::new(), false, tz);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.contains("在") && !text.contains("删了"), "{text}");
+        let json_lines: Vec<Value> = watch_out(got, &BTreeSet::new(), true, tz).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(json_lines.iter().map(|v| v["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(json_lines[1]["gone"], json!(true));
+    }
+
+    /// What `add` shows for each answer of the local service, with and without `--json` and `--strict`.
+    #[test]
+    fn add_outcome_table() {
+        let ids = [json!("d-1-a")];
+        let out = |sink: bool, why: &str| Some(json!({"sink": sink, "why": why, "ids": ids}));
+        let kept_no_center = Some("记在本机了：没有中心服务可收");
+        let kept_old = Some("记在本机了：中心服务版本旧，还不能用");
+        #[rustfmt::skip]
+        let table: [(Option<&str>, bool, bool, Said); 16] = [
+            // why, --json, --strict → stdout, stderr, exit code
+            (Some("queued"), false, false, Said { stdout: None, stderr: None, code: 0 }),
+            (Some("queued"), false, true, Said { stdout: None, stderr: None, code: 0 }),
+            (Some("queued"), true, false, Said { stdout: out(true, "queued"), stderr: None, code: 0 }),
+            (Some("queued"), true, true, Said { stdout: out(true, "queued"), stderr: None, code: 0 }),
+            (Some("no_center"), false, false, Said { stdout: None, stderr: kept_no_center, code: 0 }),
+            (Some("no_center"), false, true, Said { stdout: None, stderr: kept_no_center, code: NOT_SENT }),
+            (Some("no_center"), true, false, Said { stdout: out(false, "no_center"), stderr: None, code: 0 }),
+            (Some("no_center"), true, true, Said { stdout: out(false, "no_center"), stderr: kept_no_center, code: NOT_SENT }),
+            (Some("too_old"), false, false, Said { stdout: None, stderr: kept_old, code: 0 }),
+            (Some("too_old"), false, true, Said { stdout: None, stderr: kept_old, code: NOT_SENT }),
+            (Some("too_old"), true, false, Said { stdout: out(false, "too_old"), stderr: None, code: 0 }),
+            (Some("too_old"), true, true, Said { stdout: out(false, "too_old"), stderr: kept_old, code: NOT_SENT }),
+            (None, false, false, Said { stdout: None, stderr: Some(NO_SERVICE), code: NOT_SENT }),
+            (None, false, true, Said { stdout: None, stderr: Some(NO_SERVICE), code: NOT_SENT }),
+            (None, true, false, Said { stdout: out(false, "no_service"), stderr: Some(NO_SERVICE), code: NOT_SENT }),
+            (None, true, true, Said { stdout: out(false, "no_service"), stderr: Some(NO_SERVICE), code: NOT_SENT }),
+        ];
+        for (why, json, strict, want) in table {
+            assert_eq!(said(why, &ids, json, strict), want, "{why:?} json={json} strict={strict}");
+        }
+    }
+
+    /// `add --stdin` with nothing in it: nothing waits, so it is queued, exit 0.
+    #[test]
+    fn empty_stdin_is_nothing_to_do() {
+        assert!(stdin_records("", None).unwrap().is_empty());
+        assert!(stdin_records("\n  \n\t\n", Some("p")).unwrap().is_empty());
+        assert_eq!(said(Some("queued"), &[], true, true), Said { stdout: Some(json!({"sink": true, "why": "queued", "ids": []})), stderr: None, code: 0 });
+        assert_eq!(said(Some("queued"), &[], false, false), Said { stdout: None, stderr: None, code: 0 });
     }
 
     #[test]

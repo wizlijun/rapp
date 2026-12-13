@@ -39,13 +39,13 @@ fn shape(rec: &Map<String, Value>) -> Result<(), String> {
     }
     match rec.get("at") {
         None => return Err("缺 at".into()),
-        Some(v) if v.as_u64().is_none() => return Err("at 必须是不小于 0 的整数".into()),
+        Some(v) if v.as_u64().is_none() => return Err("at 要写成 Unix 秒：0 或正整数".into()),
         Some(_) => {}
     }
     let by = match rec.get("by") {
         None => return Err("缺 by".into()),
         Some(Value::Object(by)) => by,
-        Some(_) => return Err("by 必须是一组键值".into()),
+        Some(_) => return Err(r#"by 写错了，要写成 {"device":…,"who":…}"#.into()),
     };
     need_str_in(by, "by.", "device")?;
     need_str_in(by, "by.", "who")?;
@@ -65,7 +65,7 @@ fn shape(rec: &Map<String, Value>) -> Result<(), String> {
         let link = match rec.get("link") {
             None => return Err("缺 link".into()),
             Some(Value::Object(l)) => l,
-            Some(_) => return Err("link 必须是一组键值".into()),
+            Some(_) => return Err(r#"link 写错了，要写成 {"from":…,"to":…,"rel":…}"#.into()),
         };
         if ty == Some("card") {
             return Err("卡片不能带 link".into());
@@ -85,17 +85,17 @@ fn shape(rec: &Map<String, Value>) -> Result<(), String> {
     }
     if let Some(v) = rec.get("until") {
         if v.as_u64().is_none() {
-            return Err("until 必须是不小于 0 的整数".into());
+            return Err("until 要写成 Unix 秒：0 或正整数".into());
         }
     }
     if let Some(v) = rec.get("value") {
         if !v.is_number() {
-            return Err("value 必须是数".into());
+            return Err("value 要写成一个数".into());
         }
     }
     if let Some(v) = rec.get("ref") {
         let Value::Object(r) = v else {
-            return Err("ref 必须是一组键值".into());
+            return Err(r#"ref 写错了，要写成 {"url":…} 这样"#.into());
         };
         for k in ["session", "url", "file", "commit"] {
             opt_str_in(r, "ref.", k)?;
@@ -103,7 +103,7 @@ fn shape(rec: &Map<String, Value>) -> Result<(), String> {
     }
     if let Some(v) = rec.get("fields") {
         if !v.is_object() {
-            return Err("fields 必须是一组键值".into());
+            return Err(r#"fields 写错了，要写成 {"名字":…} 这样"#.into());
         }
     }
     if let Some(v) = rec.get("gone") {
@@ -165,7 +165,7 @@ fn opt_str(m: &Map<String, Value>, k: &str) -> Result<(), String> {
 
 fn opt_str_in(m: &Map<String, Value>, at: &str, k: &str) -> Result<(), String> {
     match m.get(k) {
-        Some(v) if !v.is_string() => Err(format!("{at}{k} 必须是文字")),
+        Some(v) if !v.is_string() => Err(format!("{at}{k} 要写成一段字")),
         _ => Ok(()),
     }
 }

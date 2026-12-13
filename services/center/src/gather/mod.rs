@@ -80,7 +80,7 @@ impl LedgerBlock for GatherBlock {
         let mut out = Vec::with_capacity(list.len());
         for (i, r) in list.into_iter().enumerate() {
             let n = i + 1;
-            let Value::Object(mut r) = r else { return Err(format!("第 {n} 条：不是一组键值")) };
+            let Value::Object(mut r) = r else { return Err(format!("第 {n} 条：要写成 {{…}} 这样的一条记录")) };
             r.remove("seq");
             if let Err(b) = check(&r) {
                 return Err(match b.id {
