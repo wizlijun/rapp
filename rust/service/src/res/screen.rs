@@ -440,7 +440,7 @@ mod tests {
         let ups = above(&deep, &t.home);
         assert_eq!((ups.len(), ups.contains(&t.repo)), (8, false));
         assert_eq!(t.means("stat/x.md", &[&deep], None), None);
-        assert_eq!(t.means("stat/x.md", &[&deep.parent().unwrap().to_path_buf()], None).unwrap().0, t.repo.join("stat/x.md"));
+        assert_eq!(t.means("stat/x.md", &[deep.parent().unwrap()], None).unwrap().0, t.repo.join("stat/x.md"));
     }
 
     /// Cause ③ of SF-261213-30: the rules of res/check.rs hold for what is found this way, and the first place that has the
