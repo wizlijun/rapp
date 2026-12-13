@@ -1313,7 +1313,8 @@ void main() {
     expect(find.byKey(const Key('block-m2/com.x.Mail')), findsNothing);
   });
 
-  testWidgets('常用 not open go one level in under the card of how they open: 桌面, or 终端 for a terminal', (tester) async {
+  testWidgets('★ go one level in right under the card of how they open: 桌面, or 终端 for a terminal (SF-261213-21)',
+      (tester) async {
     twoApps();
     await boot(tester, apps: ['m1/com.x.Safari']);
     s.hub!.termLists['m1'] = const TermList('m1');
@@ -1324,7 +1325,8 @@ void main() {
     double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
     expect(inside('column-m1-desk', find.byKey(const Key('ov-favorite-m1/com.x.Notes'))), findsOneWidget);
     expect(x('ov-favorite-m1/com.x.Notes'), x('ov-default-m1/desktop:') + termIndent);
-    expect(y('block-m1/com.x.Safari'), lessThan(y('ov-favorite-m1/com.x.Notes')));
+    // Pinned: right under 桌面, above what is open (SF-261213-21; before, after it).
+    expect(y('ov-favorite-m1/com.x.Notes'), lessThan(y('block-m1/com.x.Safari')));
     expect(inside('column-m1-term', find.byKey(const Key('ov-favorite-m1/term:pty:z'))), findsOneWidget);
     expect(x('ov-favorite-m1/term:pty:z'), x('ov-default-m1/terms:') + termIndent);
     expect(find.text('常用'), findsNothing);

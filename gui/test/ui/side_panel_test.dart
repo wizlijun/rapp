@@ -858,16 +858,22 @@ void main() {
     expect(s.panel, isNull);
   });
 
-  testWidgets('an open favorite leaves the 常用 group and comes back when it ends', (tester) async {
+  testWidgets('an open favorite stays in its 常用 place as its session card, and is a 常用 card again when it ends',
+      (tester) async {
     s.toggleFavorite('111', 'com.apple.Notes', 'Notes');
     s.togglePanel();
     await tester.pumpWidget(wrap(panel()));
     await open(tester, 1, 'com.apple.Notes');
-    expect(find.byKey(const Key('favorite-111/com.apple.Notes')), findsNothing);
+    // SF-261213-21: pinned; the same place, now the session's card, and not once more among the sessions.
+    final card = find.byKey(const Key('favorite-111/com.apple.Notes'));
+    expect(card, findsOneWidget);
+    expect(find.ancestor(of: card, matching: find.byType(SessionBlock)), findsOneWidget);
+    expect(find.byKey(const Key('session-111/com.apple.Notes')), findsNothing);
     t.emit({'event': 'closed', 'sid': 1});
     await tester.runAsync(flush);
     await tester.pump();
-    expect(find.byKey(const Key('favorite-111/com.apple.Notes')), findsOneWidget);
+    expect(find.ancestor(of: card, matching: find.byType(FavoriteBlock)), findsOneWidget);
+    expect(find.ancestor(of: card, matching: find.byType(SessionBlock)), findsNothing);
   });
 
   testWidgets('in a project the panel lists its members that are not open: dashed 打开, as the overview', (tester) async {

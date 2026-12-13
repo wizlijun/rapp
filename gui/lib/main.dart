@@ -406,7 +406,7 @@ class _Shell with WindowListener, TrayListener {
   /// Both menus list the open sessions and the idle 常用 by host; each is rebuilt only when it changes.
   Future<void> _updateMenu() async {
     final favorites =
-        menuFavorites(state.idleFavorites, hostName: state.deviceName, offline: state.deviceOffline);
+        menuFavorites(state.favorites, hostName: state.deviceName, offline: state.deviceOffline);
     if (_trayReady) {
       final items = trayItems(state.entries, favorites: favorites, folded: state.prefs.foldedDevices);
       final shape = _shapeOf(items);
