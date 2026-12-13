@@ -1,0 +1,324 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>就地写作条 · 效果图（修订版）</title><style>
+*{box-sizing:border-box}
+:root{--bg:#0C1418;--panel:#111D23;--raise:#1A2B33;--line:rgba(150,225,255,.38);--soft:rgba(150,225,255,.16);--text:#E9FAFF;--muted:#93C9DD;--on:#6FE3FF;--accent:#FF9A3D;--ok:#7DE39B;--bad:#FF6B6B;--r:6px;--font:Inter,-apple-system,'PingFang SC','Hiragino Sans GB',sans-serif;--mono:'JetBrains Mono','SF Mono',Menlo,'PingFang SC',monospace}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 var(--font);width:1320px}
+section{width:1320px;height:780px;padding:28px 36px;position:relative;overflow:hidden;border-bottom:1px solid var(--soft)}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:15px;margin:0 0 10px;color:var(--on);font-weight:600}
+.sub{color:var(--muted);margin:0 0 18px}
+.m{color:var(--muted)}.b{font-weight:600}.a{color:var(--accent)}.ok{color:var(--ok)}.bad{color:var(--bad)}
+.row{display:flex;gap:18px;align-items:flex-start}
+.col{display:flex;flex-direction:column;gap:10px}
+.frame{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);position:relative;flex:none;overflow:hidden}
+.cap{font-size:13px;color:var(--muted);margin-top:6px;line-height:1.4}
+.step{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--on);color:#04202A;font-weight:700;font-size:13px;margin-right:6px;flex:none}
+.step.o{background:var(--accent);color:#2A1400}
+.arrow{align-self:center;color:var(--muted);font-size:22px;flex:none}
+.lane{border:1px dashed var(--soft);border-radius:10px;padding:14px 16px 12px;margin-bottom:16px}
+.lane h3{margin:0 0 10px;font-size:15px}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid var(--line);color:var(--muted);margin-left:6px;vertical-align:1px}
+.tag.hot{border-color:var(--accent);color:var(--accent)}
+.tag.good{border-color:var(--ok);color:var(--ok)}
+/* terminal */
+.term{font:13px/20px var(--mono);padding:10px 12px;background:#071015;color:#CFEFFA;height:100%}
+.term .p{color:var(--ok)}
+.cur{display:inline-block;width:8px;height:16px;background:var(--on);vertical-align:-3px}
+.pre{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;color:var(--text)}
+/* candidate bar (local IME) */
+.cand{position:absolute;background:#F5F7F8;color:#1B1F22;border-radius:7px;box-shadow:0 6px 20px rgba(0,0,0,.45);font:14px/1 var(--font);padding:6px 8px;white-space:nowrap;text-shadow:none}
+.cand .py{font-size:12px;color:#6B7378;margin:0 0 5px 2px}
+.cand span{margin-right:12px}.cand span.s{background:#2F7CF6;color:#fff;border-radius:4px;padding:2px 5px;margin-left:-5px;margin-right:7px}
+.cand i{font-style:normal;color:#8A9297;font-size:11px;margin-right:2px}.cand span.s i{color:rgba(255,255,255,.8)}
+.cand.remote{background:#D9DDDF;filter:blur(.6px) grayscale(1);opacity:.85}
+/* composer panel */
+.comp{position:absolute;left:10px;right:10px;bottom:10px;height:92px;border:1px solid var(--on);border-radius:var(--r);background:var(--raise);padding:8px 10px;font-size:13px}
+.comp .hint{position:absolute;right:10px;bottom:6px;font-size:11px;color:var(--muted)}
+/* chat app mock */
+.win{background:#EDEFF1;color:#222;height:100%;position:relative;font-size:13px}
+.win .bar{height:26px;background:#DADDE0;display:flex;align-items:center;padding:0 10px;gap:6px;font-size:12px;color:#555}
+.dot{width:10px;height:10px;border-radius:50%;background:#bbb;display:inline-block}
+.bub{background:#fff;border-radius:6px;padding:6px 10px;display:inline-block;margin:8px 12px;max-width:60%}
+.bub.me{background:#95EC69;float:right;clear:both}.win .bub{display:table}
+.input{position:absolute;left:0;right:0;bottom:0;height:120px;background:#F7F7F7;border-top:1px solid #ddd;padding:10px 12px}
+.mark{position:absolute;border:2px dashed var(--accent);border-radius:4px}
+.marklbl{position:absolute;font-size:11px;color:var(--accent);background:rgba(12,20,24,.85);padding:1px 6px;border-radius:3px}
+/* menu */
+.menu{width:330px;background:#13222A;border:1px solid var(--line);border-radius:8px;padding:6px 0;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.menu .h{font-size:12px;color:var(--muted);padding:8px 14px 4px}
+.menu .i{padding:7px 14px;display:flex;align-items:center;gap:8px}
+.menu .i.dis{color:var(--muted)}
+.menu .i.new{background:rgba(255,154,61,.10);border-left:3px solid var(--accent);padding-left:11px}
+.menu hr{border:0;border-top:1px solid var(--soft);margin:5px 0}
+.sw{width:34px;height:20px;border-radius:10px;background:#2A3A42;position:relative;flex:none;border:1px solid var(--line)}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted)}
+.sw.on{background:var(--accent);border-color:var(--accent)}.sw.on::after{left:16px;background:#fff}
+.badge{position:absolute;font-size:12px;padding:2px 8px;border-radius:10px;background:rgba(255,154,61,.18);border:1px solid var(--accent);color:var(--accent)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:13px}
+.seg span{padding:5px 12px}.seg span.sel{background:var(--raise);color:var(--on);font-weight:600}
+/* flow chart */
+.node{position:absolute;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:8px 12px;font-size:14px;text-align:center}
+.node.q{background:#13222A;border-color:var(--on)}
+.node.out{border-radius:20px;font-weight:600}
+.node.local{border-color:var(--ok);color:var(--ok)}
+.node.key{border-color:var(--muted)}
+.node.txt{border-color:var(--accent);color:var(--accent)}
+.lbl{position:absolute;font-size:12px;color:var(--muted);background:var(--bg);padding:0 4px}
+svg.lines{position:absolute;left:0;top:0;pointer-events:none}
+#f3 .node{display:flex;flex-direction:column;justify-content:center;align-items:center;padding-top:0;padding-bottom:0}#f3 .node.txt{align-items:flex-start}
+/* ipad */
+.pad{background:#0A1115;border:2px solid #34454D;border-radius:18px;padding:10px;position:relative}
+.kb{position:absolute;left:10px;right:10px;bottom:10px;height:150px;background:#2B3135;border-radius:0 0 10px 10px;padding:8px;display:grid;grid-template-columns:repeat(10,1fr);gap:5px}
+.kb b{background:#596166;border-radius:4px;color:#eee;font:500 13px/26px var(--font);text-align:center;height:26px}
+.kbbar{position:absolute;left:10px;right:10px;bottom:160px;height:30px;background:#E9ECEE;color:#222;font-size:14px;display:flex;align-items:center;gap:14px;padding:0 10px}
+.kbbar .py{color:#666;font-size:12px}
+.note{font-size:13px;color:var(--muted)}
+.cap,.note,.cmp td{word-break:keep-all;overflow-wrap:anywhere}
+ul.tight{margin:6px 0 0 0;padding-left:18px}ul.tight li{margin:3px 0}
+body.only section{display:none}body.only section.show{display:block}
+/* ---- 就地写作条 ---- */
+.ib{position:absolute;background:#13232B;border:1px solid var(--accent);border-radius:5px;box-shadow:0 4px 16px rgba(0,0,0,.45);font:13px/20px var(--mono);color:var(--text);text-shadow:none}
+.ib .l{padding:3px 8px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.ib .t{flex:1;min-width:0;overflow:hidden}
+.ib .loc{font:11px/1 var(--font);color:var(--accent);border:1px solid rgba(255,154,61,.6);border-radius:8px;padding:2px 6px;flex:none}
+.ib .k{font:11px/1 var(--font);color:var(--muted);flex:none}
+.ib .cr{border-top:1px dashed rgba(150,225,255,.25);padding:4px 8px;font:13px/18px var(--font);white-space:nowrap;color:#CFEFFA}
+.ib .cr .py{color:var(--muted);margin-right:10px;font-family:var(--mono);font-size:12px}
+.ib .cr span{margin-right:12px}.ib .cr span.s{color:#04202A;background:var(--on);border-radius:3px;padding:0 5px;margin-left:-5px;margin-right:7px}
+.ib .cr i{font-style:normal;color:var(--muted);font-size:11px;margin-right:2px}.ib .cr span.s i{color:#04202A}
+.ib .ct{display:inline-block;width:2px;height:15px;background:var(--accent);vertical-align:-3px}
+.mk{background:rgba(111,227,255,.18);border-radius:3px;padding:0 2px}
+.strip{position:absolute;font:12px/1 var(--font);padding:5px 9px;border-radius:5px;background:#13232B;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.strip b{color:var(--text);font-weight:600}
+.strip .btn2{display:inline-block;margin-left:8px;padding:2px 8px;border:1px solid var(--line);border-radius:4px;color:var(--text)}
+.ghost{color:rgba(207,239,250,.35)}
+.late{color:var(--bad)}
+.vb{position:absolute;background:rgba(12,20,24,.92);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;color:var(--text)}
+.vb .bars{display:inline-block;letter-spacing:1px;color:var(--on);margin-right:6px}
+#f6 .vgrid{display:grid;grid-template-columns:repeat(3,400px);gap:16px 20px}#f6 .vgrid>.col{gap:0;min-width:0}
+.cmp{width:100%;border-collapse:collapse;font-size:13px}.cmp td{padding:7px 8px;border-top:1px solid var(--soft);vertical-align:top}.cmp tr:first-child td{border-top:0;color:var(--muted)}
+</style></head><body>
+<script>const q=new URLSearchParams(location.search).get('only');if(q){document.body.classList.add('only');addEventListener('DOMContentLoaded',()=>{const s=document.getElementById(q);if(s)s.classList.add('show')})}</script>
+
+<!-- ============ 图 1 ============ -->
+<section id="f1">
+<h1>图 1　在远端终端里回一句中文：现在 vs 就地写作条</h1>
+<p class="sub">场景：远端 Claude Code 问「要我先改哪里？」，你想回「先修复登录页」然后回车。</p>
+<div class="lane">
+<h3>现在 <span class="tag">写作版 · 先换挡，眼睛去画面底部</span></h3>
+<div class="row">
+ <div class="col"><div class="frame" style="width:262px;height:180px"><div class="term"><span class="p">claude</span> › 要我先改哪里？<br><span class="p">›</span> <span class="cur"></span></div></div>
+  <div class="cap"><span class="step o">1</span>按 ⌃⏎ 打开写作版</div></div>
+ <div class="arrow">→</div>
+ <div class="col"><div class="frame" style="width:262px;height:180px"><div class="term"><span class="p">claude</span> › 要我先改哪里？<br><span class="p">›</span></div>
+   <div class="comp" style="height:70px">先修复<span class="pre">denglu</span><div class="hint">Enter 发送</div></div></div>
+  <div class="cap"><span class="step o">2</span>眼睛移到底部的写作版里组字</div></div>
+ <div class="arrow">→</div>
+ <div class="col"><div class="frame" style="width:262px;height:180px"><div class="term"><span class="p">claude</span> › 要我先改哪里？<br><span class="p">›</span> 先修复登录页<span class="cur"></span></div></div>
+  <div class="cap"><span class="step o">3</span>回车发送，再回到画面</div></div>
+</div></div>
+<div class="lane" style="border-color:rgba(255,154,61,.45)">
+<h3>以后 <span class="tag hot">切到中文就在光标处起笔 · 字先留在本机 · 回车才发</span></h3>
+<div class="row">
+ <div class="col"><div class="frame" style="width:364px;height:200px"><div class="term"><span class="p">claude</span> › 要我先改哪里？<br><span class="p">›</span></div>
+   <div class="ib" style="left:28px;top:30px;width:320px"><div class="l"><span class="t">先修复<span class="pre">denglu</span><span class="ct"></span></span><span class="loc">本机</span></div>
+    <div class="cr"><span class="py">deng lu</span><span class="s"><i>1</i>登录</span><span><i>2</i>登陆</span><span><i>3</i>灯笼</span></div></div></div>
+  <div class="cap"><span class="step">1</span>⌃空格切到拼音，直接在终端里打。写作条就出现在光标那一行；候选固定在它的下一行，眼睛不用动</div></div>
+ <div class="arrow">→</div>
+ <div class="col"><div class="frame" style="width:364px;height:200px"><div class="term"><span class="p">claude</span> › 要我先改哪里？<br><span class="p">›</span></div>
+   <div class="ib" style="left:28px;top:30px;width:320px"><div class="l"><span class="t">先修复登录页<span class="ct"></span></span><span class="loc">本机</span></div></div>
+   <div class="note" style="position:absolute;left:28px;top:70px;width:320px">上屏的字留在条里，可以随便改，不走网络。<br>⏎ 发送　⌃⏎ 展开成写作版　Esc 收起（留作草稿）</div></div>
+  <div class="cap"><span class="step">2</span>上屏的字留在本机，改字零延迟，网络慢也不影响</div></div>
+ <div class="arrow">→</div>
+ <div class="col"><div class="frame" style="width:364px;height:200px"><div class="term"><span class="p">claude</span> › 要我先改哪里？<br><span class="p">›</span> 先修复登录页<br><span class="p">claude</span> › 好的，先看 login.tsx …<br><span class="p">›</span> <span class="cur"></span></div></div>
+  <div class="cap"><span class="step">3</span>回车：整句一次发出，按 app 配置补回车；本机切回英文，接着按 y / n 照旧</div></div>
+</div></div>
+</section>
+
+<!-- ============ 图 2 ============ -->
+<section id="f2">
+<h1>图 2　就地写作条长什么样</h1>
+<p class="sub">它就是写作版，只是换个样子：同一个原生编辑器、同一份文字。贴在你正在看的位置，候选固定在下一行。</p>
+<div class="row" style="gap:30px">
+ <div class="frame" style="width:680px;height:420px"><div class="term" style="font-size:14px;line-height:22px">~/app $ git log --oneline -3<br>a1c9e02 fix: token refresh<br>77b01de feat: login page<br>~/app $ git commit -m "<span class="cur" style="opacity:0"></span></div>
+  <div class="ib" style="left:206px;top:76px;width:460px"><div class="l"><span class="t">修复登录页的<span class="mk">跳转</span><span class="pre">wenti</span><span class="ct"></span></span><span class="loc">本机</span></div>
+   <div class="cr"><span class="py">wen ti</span><span class="s"><i>1</i>问题</span><span><i>2</i>文体</span><span><i>3</i>问</span><span><i>4</i>温</span></div></div>
+  <div class="lbl" style="left:206px;top:146px;background:none;color:var(--accent)">↑ 组字和候选在条的下一行，位置固定</div>
+  <div class="strip" style="left:206px;top:182px">⏎ <b>发送</b>　⌃⏎ <b>展开</b>　Esc <b>收起</b>　⌘Z <b>撤销</b></div>
+ </div>
+ <div class="col" style="width:538px;gap:14px">
+  <div><h2>① 位置</h2><div class="note">终端：从终端光标那一格开始，盖住这一行的右半边。<br>串流画面：这个 app 标记过的输入区 → 最后一次点击的位置 → 画面底部中间。</div></div>
+  <div><h2>② 条里的字</h2><div class="note">上屏的字（<span style="color:var(--text)">修复登录页的</span>）在本机，没发出去；右边小标「本机」提醒还没发。<br>跟写作版一样，文字只有一份，在编辑器里；Dart 不逐键镜像。</div></div>
+  <div><h2>③ 组字行</h2><div class="note">拼音和候选画在条的下一行，复用 Sumi 的候选绘制；空间不够时退回系统候选框。眼睛停在一处。</div></div>
+  <div><h2>④ 什么时候出现</h2><div class="note">画面或终端有焦点、本机输入源是中文、按下第一个字母时。<br>本机是英文：不出现，按键照旧直接发（y / n / vim / 连发）。</div></div>
+  <div><h2>⑤ 变成写作版</h2><div class="note">⌃⏎：条展开成写作版面板，文字、光标、撤销都带过去；附件、长文、常用语在面板里。</div></div>
+ </div>
+</div>
+</section>
+
+<!-- ============ 图 3 ============ -->
+<section id="f3">
+<h1>图 3　一个键往哪儿走（修订）</h1>
+<p class="sub">按顺序判断，命中就停。「用远端输入法」打开时，所有键原样发给 A。按住说话的快捷键在最前面，由语音先拿走。</p>
+<div style="position:relative;height:640px">
+<svg class="lines" width="1248" height="640"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="rgba(150,225,255,.7)"/></marker></defs>
+<g stroke="rgba(150,225,255,.5)" stroke-width="1.5" fill="none" marker-end="url(#ah)">
+<path d="M180 46 V78"/><path d="M180 120 V158"/><path d="M180 200 V238"/><path d="M180 280 V318"/><path d="M180 360 V398"/>
+<path d="M330 100 H558"/><path d="M330 180 H558"/><path d="M330 260 H558"/><path d="M330 340 H558"/><path d="M330 420 H558"/><path d="M180 440 V519 H558"/>
+<path d="M830 100 H878"/><path d="M830 260 H878"/><path d="M830 519 H878"/>
+</g></svg>
+<div class="node out" style="left:110px;top:8px;width:140px;height:38px">按下一个键</div>
+<div class="node q" style="left:30px;top:80px;width:300px;height:40px">① 写作条在、且有焦点？</div>
+<div class="node q" style="left:30px;top:160px;width:300px;height:40px">② 带 ⌘ 或 ⌃ 的组合键？</div>
+<div class="node q" style="left:30px;top:240px;width:300px;height:40px">③ 控制键？回车 Tab ⌫ Esc 方向 F 键</div>
+<div class="node q" style="left:30px;top:320px;width:300px;height:40px">④ 只按了修饰键？</div>
+<div class="node q" style="left:30px;top:400px;width:300px;height:40px">⑤ 本机输入源是英文（ASCII）？</div>
+<div class="lbl" style="left:400px;top:91px">是</div><div class="lbl" style="left:400px;top:171px">是</div><div class="lbl" style="left:400px;top:251px">是</div><div class="lbl" style="left:400px;top:331px">是</div><div class="lbl" style="left:400px;top:411px">是</div><div class="lbl" style="left:190px;top:470px">否：中文输入源 ⑥</div>
+<div class="node local" style="left:560px;top:80px;width:270px;height:40px">交给写作条（本机编辑器）</div>
+<div class="node key" style="left:560px;top:160px;width:270px;height:40px">发键码（和今天一样）</div>
+<div class="node key" style="left:560px;top:240px;width:270px;height:40px">发键码（和今天一样）</div>
+<div class="node local" style="left:560px;top:312px;width:270px;height:56px"><div>本机输入法看得到<br><span class="note">保住单按 Shift 切中英</span></div></div>
+<div class="node key" style="left:560px;top:400px;width:270px;height:40px">发键码（y / n / vim / 连发不变）</div>
+<div class="node local" style="left:560px;top:499px;width:270px;height:40px">打开写作条，这一下进拼音</div>
+<div class="node txt" style="left:880px;top:52px;width:340px;height:96px;text-align:left;font-size:13px"><div>条里的规则和写作版一样：<br>组字中 ⏎ Esc ⌫ 数字 空格归输入法；<br>不组字时 ⏎ 发送、Esc 收起、⌫ 删条里的字；<br>条里有字时打的英文也进条里，顺序不乱</div></div>
+<div class="node txt" style="left:880px;top:232px;width:340px;height:56px;text-align:left;font-size:13px"><div>例外：写作条里 ⌘Z / ⌘A / ⌘V 归条；<br>⌃C 先收起条（字留作草稿）再发给 A</div></div>
+<div class="node txt" style="left:880px;top:481px;width:340px;height:76px;text-align:left;font-size:13px"><div>字留在本机，<b>回车才发</b>：<br>走写作版的发送路（发送中 / 重试 / 放回），<br>进输入历史，按 app 配置补回车</div></div>
+<div style="position:absolute;left:30px;top:590px;width:1190px" class="note">按下和抬起成对：抬起只发给已经按键码发出过的按下；输入法吃掉的键不发抬起；失去焦点时全部释放（沿用现在的逻辑）。</div>
+</div>
+</section>
+
+<!-- ============ 图 4 ============ -->
+<section id="f4">
+<h1>图 4　串流画面：写作条贴在输入区，⌃⏎ 展开成写作版</h1>
+<p class="sub">候选框和上屏的字都在本机。A 什么也没收到，直到你按回车。</p>
+<div class="row" style="gap:26px">
+ <div class="col"><div class="frame" style="width:600px;height:440px"><div class="win"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>　微信（A 上的串流窗口）</div>
+   <div class="bub">今晚有空吗？</div><div class="bub me">有</div><div class="bub" style="clear:both">那一起吃饭？</div>
+   <div class="input"></div>
+   <div class="mark" style="left:6px;top:316px;width:586px;height:116px"></div><div class="marklbl" style="left:12px;top:298px">标记的输入区</div>
+   <div class="ib" style="left:16px;top:326px;width:566px;font-family:var(--font)"><div class="l"><span class="t">好啊，晚上七点老地方<span class="pre">jian</span><span class="ct"></span></span><span class="loc">本机</span></div>
+    <div class="cr"><span class="py">jian</span><span class="s"><i>1</i>见</span><span><i>2</i>件</span><span><i>3</i>间</span><span><i>4</i>建</span></div></div>
+   <div class="strip" style="left:16px;top:400px">⏎ <b>发送</b>　⌃⏎ <b>展开</b>　Esc <b>收起</b></div>
+  </div></div>
+  <div class="cap">写作条盖在 A 的输入框上，字体跟随主题。回车后整句走写作版的发送路，条缩掉，焦点回到画面。</div></div>
+ <div class="col" style="width:620px">
+  <div class="frame" style="width:620px;height:250px"><div class="win"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>　微信</div>
+   <div class="bub">那一起吃饭？</div></div>
+   <div class="comp" style="height:120px;font-size:14px;line-height:22px">好啊，晚上七点老地方见。<br>顺便把上次说的那本书带给你<span class="ct" style="display:inline-block;width:2px;height:15px;background:var(--accent);vertical-align:-3px"></span><div class="hint">＋　发送</div></div></div>
+  <div class="cap">按 ⌃⏎：条展开成写作版面板（浮动、可拖），文字和光标原样带过去；附件、常用语、长文在这里写。再按 ⌃⏎ 回到画面，写作版照现在的规则。</div>
+  <div class="frame" style="width:620px;padding:12px 16px;margin-top:6px">
+   <h2>app 配置 › 在画面上打中文</h2>
+   <span class="seg"><span class="sel">就地写作条</span><span>打开写作版</span><span>上屏就发（仅局域网）</span></span>
+   <div class="note" style="margin-top:8px">默认「就地写作条」。「上屏就发」：每上屏一段立刻写进 A，只在局域网或直连时生效，网络变差自动退回写作条。</div>
+  </div>
+ </div>
+</div>
+</section>
+
+<!-- ============ 图 5 ============ -->
+<section id="f5">
+<h1>图 5　网络不好时：为什么字要先留在本机</h1>
+<p class="sub">同样打「先修复登录页的跳转问题」，中继、延迟约 400ms、画面 15fps 灰阶。</p>
+<div class="row" style="gap:26px">
+ <div class="col" style="width:380px"><h2>上一版「上屏就发」 <span class="tag" style="border-color:var(--bad);color:var(--bad)">不选作默认</span></h2>
+  <div class="frame" style="width:380px;height:200px"><div class="term"><span class="p">›</span> 先修复登录<span class="ghost">…</span></div>
+   <div class="cand" style="left:40px;top:50px"><div class="py">tiao zhuan</div><span class="s"><i>1</i>跳转</span><span><i>2</i>条状</span></div>
+   <div class="note" style="position:absolute;left:12px;bottom:10px;right:12px"><span class="late">「页的」还在路上</span>：画面上只看到一半，<br>不知道发出去没有，容易重打 → 重复</div></div>
+  <div class="cap">改字要发退格给 A，也要等一个来回；断线时已发的几段收不回、没发的可能丢。</div></div>
+ <div class="col" style="width:380px"><h2>就地写作条 <span class="tag good">默认</span></h2>
+  <div class="frame" style="width:380px;height:200px"><div class="term"><span class="p">›</span></div>
+   <div class="ib" style="left:22px;top:8px;width:340px"><div class="l"><span class="t">先修复登录页的跳转问题<span class="ct"></span></span><span class="loc">本机</span></div></div>
+   <div class="note" style="position:absolute;left:12px;bottom:10px;right:12px">打字、改字、看字全在本机，零延迟。<br>网络只在按回车那一刻参与。</div></div>
+  <div class="cap">回车后条立刻清空，可以接着写下一句；发送在后台进行。</div></div>
+ <div class="col" style="width:400px"><h2>发出去之后</h2>
+  <div class="frame" style="width:400px;height:200px"><div class="term"><span class="p">›</span> <span class="cur"></span></div>
+   <div class="strip" style="left:14px;top:40px">发送中：先修复登录页的跳转问题</div>
+   <div class="strip" style="left:14px;top:78px;border-color:var(--bad)">没发出去：远程没有回应 <span class="btn2">重试</span><span class="btn2">放回</span></div>
+   <div class="strip" style="left:14px;top:126px;border-color:var(--accent)">断线了：条里的字留作草稿，重连后按 ⏎ 再发</div></div>
+  <div class="cap">沿用写作版的「发送即取走」：发送中 / 重试 / 放回输入框。<br>断线时不自动补发，避免重复。</div></div>
+</div>
+</section>
+
+<!-- ============ 图 6 ============ -->
+<section id="f6">
+<h1>图 6　语音和写作条：说的、打的落在同一处</h1>
+<p class="sub">rApp 按住说话（右 ⌥ 或按钮）、系统听写、豆包 / 讯飞这类语音输入法，结果都进同一个写作条，按同样的规则发出、进历史。</p>
+<div class="vgrid">
+ <div class="col"><div class="frame" style="width:400px;height:200px"><div class="term"><span class="p">›</span></div>
+   <div class="ib" style="left:22px;top:8px;width:360px"><div class="l"><span class="t">先修复登录页，<span class="mk">另外把注册页的按钮也改一下</span><span class="ct"></span></span></div></div>
+   <div class="vb" style="left:12px;top:60px;right:12px;white-space:nowrap"><span class="bars">▂▅▇▅▃</span>按住说话…「另外把注册页的按钮也改一下」</div></div>
+  <div class="cap"><b>条里有字时说话</b>：结果接在光标处，和打的字连成一句，回车一起发（AI 整理照旧在发送前）</div></div>
+ <div class="col"><div class="frame" style="width:400px;height:200px"><div class="term"><span class="p">›</span></div>
+   <div class="ib" style="left:22px;top:8px;width:360px"><div class="l"><span class="t">先修复<span class="pre">denglu</span><span class="ct"></span></span></div><div class="cr"><span class="py">deng lu</span><span class="s"><i>1</i>登录</span><span><i>2</i>登陆</span></div></div>
+   <div class="vb" style="left:22px;top:92px;width:360px"><span class="bars">▂▅▇▅▃</span>说话中…结果等组字结束再插入</div></div>
+  <div class="cap"><b>组字中开始说话</b>：拼音不动；你上屏或取消后，语音结果再按顺序插入（同写作版「组字结束后按顺序执行」）</div></div>
+ <div class="col"><div class="frame" style="width:400px;height:200px"><div class="term"><span class="p">›</span> <span class="cur"></span></div>
+   <div class="vb" style="left:22px;top:40px;width:360px"><span class="bars">▂▅▇▅▃</span>「帮我看一下测试为什么挂了」</div>
+   <div class="note" style="position:absolute;left:22px;top:100px;width:360px">松手：直接发给 A（和现在一样）</div></div>
+  <div class="cap"><b>条不在时说话</b>：行为不变，按住说话松手就发，进历史，按 app 配置补回车</div></div>
+ <div class="col"><div class="frame" style="width:400px;height:200px"><div class="term"><span class="p">›</span></div>
+   <div class="ib" style="left:22px;top:8px;width:360px"><div class="l"><span class="t">把超时改成三十秒<span class="pre">然后重新跑一遍</span><span class="ct"></span></span><span class="loc">豆包</span></div></div>
+   <div class="note" style="position:absolute;left:22px;top:52px;width:360px">豆包、讯飞、系统听写：边说边以组字（下划线）<span style="white-space:nowrap">出现在条里，说完上屏。</span></div></div>
+  <div class="cap"><b>语音输入法</b>：写作条是原生文字控件，它们能直接写进来；说的话在本机改，不会把半句发到远端</div></div>
+ <div class="col"><div class="frame" style="width:400px;height:200px;padding:14px 16px"><h2 style="margin-bottom:6px">豆包直发：去重</h2>
+   <div class="note">今天：画面上没地方打字，豆包把字留在剪贴板，rApp 读剪贴板发给 A。<br>以后：同一次说话，<b style="color:var(--text)">写作条已经收到文字，就不再从剪贴板发一遍</b>；条不在时照旧读剪贴板。</div></div>
+  <div class="cap"><b>防重复</b>：一次说话只落一处</div></div>
+ <div class="col"><div class="frame" style="width:400px;height:200px;padding:14px 16px"><h2 style="margin-bottom:6px">粘贴型（Typeless、Wispr）</h2>
+   <div class="note">它们说完模拟 ⌘V。<br>写作条有焦点：粘进条里，回车再发。<br>写作条不在：⌘V 照旧发给 A（先同步剪贴板）。</div></div>
+  <div class="cap"><b>⌘V 跟着焦点走</b></div></div>
+</div>
+</section>
+
+<!-- ============ 图 7 ============ -->
+<section id="f7">
+<h1>图 7　手机直打和听写：中文、听写先进本机条</h1>
+<p class="sub">iPad / iPhone / 安卓没接实体键盘时的直打。英文字符照旧按键码直发；拼音和听写会改前面的字，所以先留在本机。</p>
+<div class="row" style="gap:26px">
+ <div class="col"><div class="pad" style="width:520px;height:470px">
+   <div class="frame" style="position:absolute;left:10px;right:10px;top:10px;height:250px"><div class="term" style="font-size:14px;line-height:22px"><span class="p">claude</span> › 要我先改哪里？<br><span class="p">›</span></div>
+    <div class="ib" style="left:26px;top:40px;width:450px;font-family:var(--font)"><div class="l"><span class="t">先修复登录页，<span class="pre">然后把测试也补上</span><span class="ct"></span></span><span class="loc">本机</span></div></div>
+    <div class="strip" style="left:26px;top:84px">⏎ <b>发送</b>　收键盘 = 留作草稿</div></div>
+   <div class="kbbar"><span class="py">🎤 听写中…</span><span>系统可能改写前面几个字</span></div>
+   <div class="kb"><b>q</b><b>w</b><b>e</b><b>r</b><b>t</b><b>y</b><b>u</b><b>i</b><b>o</b><b>p</b><b>a</b><b>s</b><b>d</b><b>f</b><b>g</b><b>h</b><b>j</b><b>k</b><b>l</b><b>⌫</b><b>⇧</b><b>z</b><b>x</b><b>c</b><b>v</b><b>b</b><b>n</b><b>m</b><b>🌐</b><b>⏎</b></div>
+  </div><div class="cap">系统听写边说边改，改动发生在本机条里；说完按 ⏎ 整句发出</div></div>
+ <div class="col" style="width:700px">
+  <div class="frame" style="padding:14px 18px;width:700px">
+   <h2>直打时每种输入去哪</h2>
+   <table class="cmp">
+    <tr><td style="width:170px">输入</td><td>去向</td><td style="width:190px">理由</td></tr>
+    <tr><td>英文字母、数字、⌫、⏎</td><td>按键码直发（2026-11-29 直打规格不变）</td><td>终端单键、密码框</td></tr>
+    <tr><td>拼音组字后上屏</td><td class="a">进本机写作条，⏎ 发送</td><td>可以改，网络不影响</td></tr>
+    <tr><td>系统听写</td><td class="a">进本机写作条</td><td>听写会改已出现的字</td></tr>
+    <tr><td>emoji、粘贴</td><td>进本机写作条</td><td>和中文同一路，顺序不乱</td></tr>
+   </table>
+  </div>
+  <div class="frame" style="padding:14px 18px;width:700px">
+   <h2>撤回上一版</h2>
+   <div class="note">上一版建议手机直打的中文改走类型 5 直接写入：听写改前面的字时，已经写进 A 的收不回，会出现乱字；也没有回执。改为先进本机条，发送照旧走写作版的路。</div>
+  </div>
+ </div>
+</div>
+</section>
+
+<!-- ============ 图 8 ============ -->
+<section id="f8">
+<h1>图 8　出口：「用远端输入法」开关（沿用上一版）</h1>
+<p class="sub">游戏、远程桌面套远程桌面、需要 A 自己联想词库的场合：一键改回按键原样发过去，由 A 的输入法组字。</p>
+<div class="row" style="gap:32px">
+ <div class="col"><h2>串流菜单 › 远端输入法</h2>
+  <div class="menu" style="width:370px"><div class="h">远端输入法</div>
+   <div class="i new"><span style="flex:1">用远端输入法<br><span class="m" style="font-size:12px">按键原样发过去，写作条不出现</span></span><span class="sw"></span></div>
+   <div class="i dis">现在：英文（ABC）</div><div class="i">切回 拼音<span class="m" style="font-size:12px">　同时打开上面的开关</span></div>
+   <div class="i">记为这个 app 的默认</div>
+   <hr><div class="h">输入区</div><div class="i">标记输入区（再点一下画面）</div></div>
+  <div class="cap" style="width:370px">关（默认）：本机中文 → 就地写作条；A 保持英文。</div></div>
+ <div class="col"><h2>开关打开时</h2>
+  <div class="frame" style="width:420px;height:300px"><div class="win"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>　某游戏（A 上的串流窗口）</div>
+   <div class="input" style="height:90px">nihao</div>
+   <div class="cand remote" style="left:40px;top:160px"><div class="py">ni hao</div><span class="s"><i>1</i>你好</span><span><i>2</i>拟好</span><span><i>3</i>你</span></div></div>
+   <div class="badge" style="right:10px;top:34px">远端输入法</div></div>
+  <div class="cap" style="width:420px">右上角状态区出现小标「远端输入法」。候选框是 A 的，在画面里，会受网络和画质影响。</div></div>
+ <div class="col" style="width:390px"><h2>三种方式怎么选</h2>
+  <div class="note" style="line-height:1.8"><b style="color:var(--text)">就地写作条</b>：日常回话、终端里打中文（默认）<br><b style="color:var(--text)">写作版</b>：长文、带附件、要先改好再发（⌃⏎）<br><b style="color:var(--text)">用远端输入法</b>：游戏、要用 A 的词库、写作条打不进去的场合</div></div>
+</div>
+</section>
+</body></html>

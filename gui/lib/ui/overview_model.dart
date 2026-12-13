@@ -5,7 +5,6 @@ import '../load_model.dart';
 import 'device_os.dart';
 import 'lamp.dart';
 import 'main_state.dart';
-import 'resources_state.dart';
 import 'session_model.dart';
 import 'terms_entry.dart';
 import 'workspace_store.dart';
@@ -214,21 +213,6 @@ String badgeName(String name) {
 
 /// K2: only from two windows on.
 String? windowsWord(int n) => n >= 2 ? '$n 个窗口' : null;
-
-/// Count only; never titles or contents (C8).
-String clipSummary(List<ClipEntry> clips) {
-  if (clips.isEmpty) return '还没有剪贴板条目';
-  final pinned = clips.where((c) => c.pinned).length;
-  return pinned == 0 ? '剪贴板 ${clips.length} 条' : '剪贴板 ${clips.length} 条，固定 $pinned 条';
-}
-
-String transferSummary(List<TransferRow> running) {
-  if (running.isEmpty) return '没有进行中的传输';
-  if (running.length > 1) return '${running.length} 个传输';
-  final t = running.single;
-  final pct = t.total > 0 ? t.done * 100 ~/ t.total : 0;
-  return '${t.down ? '下载' : '上传'} ${t.name} $pct%';
-}
 
 /// The two cards every remote device column starts with (user, 2026-11-30): 终端, then 桌面. [term] is the 终端
 /// entry when the device lists terminals; [desk] the open desktop session, else [deskRef] the card that opens it when

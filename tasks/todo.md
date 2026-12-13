@@ -105,6 +105,7 @@
 - [x] 0.15.211 装好后实测（2026-12-13，普通终端）：`rapp app ls` 带 `trusted:true`（辅助功能授权跟着服务走）；Antigravity「rapp-probe」send 出卡、东家点允许后发出，wait done，read 取回 OK-61；全文只在 `~/rapp/local/app-log`
 - [x] Host 终端实测「允许使用」（2026-12-13）：第一句出卡、东家点允许使用后发出（approved），第二句不出卡直接发出（记录里 approval=trusted），两句都取回；放行记在 trust.json 的 app:250068177/antigravity-app
 - [x] Host 发给 Grok Bot 每句都出卡（2026-12-13）：两句各出一张卡，没有「允许使用」；第一句东家点允许，因 Grok 当月额度用完按发送没反应，字清掉、返回 4；第二句拒绝返回 6
+- [x] Host 对 Claude 整条链路（2026-12-13，「ACC-2 回复测试」）：出卡、东家点头后发出，wait done，read 取回 OK-91
 - [ ] Grok 额度恢复后补一次 Grok 发、等、取的整条链路
 - [ ] Grok Bot 当月额度用完了（界面 Monthly spend limit reached），恢复后整条链路再走一遍；Claude 也走一遍整条链路
 - [ ] 发版说明提一句：旧版 app 上，Host 的「允许使用」卡片按钮还显示「允许这一次」，点了会长期放行

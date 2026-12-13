@@ -971,6 +971,7 @@ void main() {
     final more = find.byKey(const Key('column-m1-term-more'));
     expect(find.descendant(of: more, matching: find.text('还有 2 个')), findsOneWidget);
     await tester.ensureVisible(more);
+    await tester.pump();
     await tester.tap(more);
     await tester.pump();
     expect(shown(), 8);
@@ -981,6 +982,7 @@ void main() {
     await tester.pump();
     expect(shown(), 8, reason: 'it stays open');
     await tester.ensureVisible(more);
+    await tester.pump(); // lay out at the new scroll offset before tapping
     await tester.tap(more);
     await tester.pump();
     expect(shown(), 6);
@@ -2259,7 +2261,8 @@ void main() {
     expect(find.byKey(const Key('block-m1/a1')), findsOneWidget);
     expect(find.byKey(const Key('block-m1/a2')), findsOneWidget);
     expect(find.byKey(Key('ov-project-${p.a}')), findsNothing);
-    expect(find.byKey(const Key('ov-resources')), findsOneWidget);
+    expect(find.byKey(const Key('ov-resources')), findsNothing);
+    expect(find.byKey(const Key('ov-projects')), findsNothing);
     expect(find.text('其他 2 个项目'), findsOneWidget);
     expect(find.byKey(const Key('ov-project-free-zone')), findsNothing);
     expect(find.byKey(Key('ov-project-${p.b}')), findsNothing);
@@ -2604,30 +2607,35 @@ void main() {
     expect(tester.widget<StatusLamp>(lamps.at(1)).kind, Lamp.notOpened);
   });
 
-  testWidgets('no projects: no project cell and no words about it; the resources cell stays (project spec §5)',
-      (tester) async {
+  testWidgets('no projects: no project cell and no words about it (project spec §5)', (tester) async {
     await boot(tester, apps: ['m1/a']);
     await show(tester);
     expect(find.textContaining('还没有项目'), findsNothing);
     expect(find.textContaining('项目'), findsNothing);
     expect(find.byKey(const Key('ov-no-projects')), findsNothing);
     expect(find.byKey(const Key('ov-projects')), findsNothing);
-    expect(find.byKey(const Key('ov-resources')), findsOneWidget);
+    expect(find.byKey(const Key('ov-resources')), findsNothing);
   });
 
-  testWidgets('the resources cell sums clips and transfers and opens the resources tab', (tester) async {
+  testWidgets('no resources cell: no clip count and no transfer line on the overview (SF-261213-05)', (tester) async {
     await boot(tester, apps: ['m1/a']);
     port.emit(const ClipsEvent(1, [ClipRow(3, 's4-secret-title', true), ClipRow(2, 'x2', true), ClipRow(1, 'x1', true)]));
     await tester.runAsync(flush);
     await s.togglePin(s.resources.clips.first);
     port.emit(const TransferProgressEvent(1, 7, true, 'a.log', 42, 100, TransferState.running, null, null));
-    await show(tester);
-    expect(inside('ov-resources', find.text('剪贴板 3 条，固定 1 条')), findsOneWidget);
-    expect(inside('ov-resources', find.text('下载 a.log 42%')), findsOneWidget);
-    expect(inside('ov-resources', find.textContaining('s4-secret-title')), findsNothing);
-    expect(find.textContaining('s4-secret-title'), findsNothing);
-    await tester.tap(find.byKey(const Key('ov-resources')));
-    expect(s.panel, PanelTab.resources);
+    s.createProject('写周报');
+    for (final first in FirstLayer.values) {
+      s.setFirst(first);
+      await show(tester);
+      expect(find.byKey(const Key('ov-resources')), findsNothing, reason: '$first');
+      expect(find.textContaining('剪贴板'), findsNothing, reason: '$first');
+      expect(find.textContaining('a.log'), findsNothing, reason: '$first');
+      expect(find.textContaining('传输'), findsNothing, reason: '$first');
+      expect(find.textContaining('s4-secret-title'), findsNothing, reason: '$first');
+    }
+    // Still there: the panel's 资源 tab has them.
+    expect(s.resources.clips, hasLength(3));
+    expect(s.resources.running, hasLength(1));
   });
 
   testWidgets('overview: projects row above the device wall when projects come first', (tester) async {
@@ -2649,27 +2657,60 @@ void main() {
     expect(rectOf(tester, 'ov-project-${b.id}').left, lessThan(rectOf(tester, 'ov-project-${a.id}').left));
   });
 
-  testWidgets('the resources cell stays at the right edge', (tester) async {
-    await boot(tester);
-    for (var i = 0; i < 12; i++) {
+  testWidgets('the corner illustration sits on the page bottom, at the right, either way the project row goes (SF-261213-05)',
+      (tester) async {
+    await boot(tester, apps: ['m1/a']);
+    s.createProject('写周报');
+    for (final first in FirstLayer.values) {
+      s.setFirst(first);
+      await show(tester);
+      await tester.pump(const Duration(seconds: 1));
+      final page = rectOf(tester, 'overview');
+      final art = tester.getRect(find.byKey(const Key('overview-art')));
+      expect(art.bottom, closeTo(page.bottom, 1), reason: '$first');
+      expect(art.right, closeTo(page.right - 12, 1), reason: '$first');
+      expect(art.width, overviewArtMaxSide, reason: '$first');
+      final row = rectOf(tester, 'ov-project-${s.projects.single.id}');
+      if (first == FirstLayer.device) {
+        expect(row.top, greaterThan(rectOf(tester, 'wall').bottom), reason: 'the project row stays at the bottom');
+      } else {
+        expect(row.bottom, lessThan(rectOf(tester, 'wall').top));
+      }
+    }
+  });
+
+  testWidgets('project cells under the corner illustration show and take taps (SF-261213-05)', (tester) async {
+    await boot(tester, apps: ['m1/a']);
+    for (var i = 0; i < 6; i++) {
       s.createProject('项目$i');
     }
     await show(tester);
-    final right = rectOf(tester, 'overview').right - 12;
-    expect(rectOf(tester, 'ov-resources').right, right);
-    final first = s.projects.first.id;
-    final before = rectOf(tester, 'ov-project-$first').left;
-    await tester.drag(find.byKey(Key('ov-project-$first')), const Offset(-100, 0));
+    await tester.pump(const Duration(seconds: 1));
+    final art = tester.getRect(find.byKey(const Key('overview-art')));
+    final under = [
+      for (final p in s.projects)
+        if (find.byKey(Key('ov-project-${p.id}')).evaluate().isNotEmpty &&
+            art.contains(tester.getCenter(find.byKey(Key('ov-project-${p.id}')))))
+          p,
+    ];
+    expect(under, isNotEmpty, reason: 'some project cell lies under the illustration');
+    for (final p in under) {
+      final c = tester.getCenter(find.byKey(Key('ov-project-${p.id}')));
+      final res = HitTestResult();
+      tester.binding.hitTestInView(res, c, tester.view.viewId);
+      expect(res.path.any((e) => e.target is RenderImage), isFalse, reason: p.name);
+      expect(inside('ov-project-${p.id}', find.text(p.name)), findsOneWidget);
+    }
+    await tester.tap(find.byKey(Key('ov-project-${under.last.id}')));
     await tester.pump();
-    expect(rectOf(tester, 'ov-project-$first').left, lessThan(before));
-    expect(rectOf(tester, 'ov-resources').right, right);
+    expect(s.panel, PanelTab.projects);
   });
 
   testWidgets('third-row cells are at least 48 tall', (tester) async {
     await boot(tester);
     s.createProject('p');
     await show(tester);
-    for (final k in ['ov-project-${s.projects.single.id}', 'ov-resources']) {
+    for (final k in ['ov-project-${s.projects.single.id}']) {
       expect(tester.getSize(find.byKey(Key(k))).height, greaterThanOrEqualTo(48), reason: k);
     }
     s.projects.clear();
