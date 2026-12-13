@@ -1,6 +1,7 @@
 //! The input history of every device (`inputs`): records by `id`, each given a growing `seq`;
 //! the same `id` again replaces the record under a new `seq`. Kept for good in append-only files,
-//! one per month; only a user's `drop` deletes whole months. Its API is `api/inputs.md`.
+//! one per month; only a user's `drop` deletes whole months. Its API is `api/inputs.md`; its
+//! requests are served by [`ledger_http`](crate::ledger_http).
 
 #[cfg(test)]
 use std::fs; // for tests.rs, which reads the month files
@@ -9,25 +10,21 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use hyper::body::Incoming;
-use hyper::{Method, Request, Response, StatusCode};
-use serde_json::{json, Map, Value};
+use hyper::Request;
+use serde_json::{Map, Value};
 
 use crate::builtin::{Builtin, Disk, Fut};
-use crate::entry::{now, reply, Body, Ctx};
+use crate::entry::{now, Ctx};
 use crate::ledger::{id_of, Entry, Ledger};
-use crate::web::{bad, not_allowed, not_found, param_u64, read_object, reply_raw, save_failed, too_large, MAX_BODY};
+#[cfg(test)]
+use crate::ledger_http::LIMIT_DEFAULT; // for tests.rs
+#[cfg(test)]
+use serde_json::json; // for tests.rs
+use crate::ledger_http::{route, LedgerBlock};
 use crate::Log;
 
 pub use crate::ledger::is_month;
 pub use rapp_gather::utc_month;
-
-/// The most an `add` body may take.
-pub const MAX_ADD_BODY: usize = 4 * 1024 * 1024;
-/// The most records one `add` may carry.
-pub const MAX_RECORDS: usize = 2000;
-/// `since` without a `limit`, and the most it gives at once.
-pub const LIMIT_DEFAULT: u64 = 1000;
-pub const LIMIT_MAX: u64 = 5000;
 
 /// The input history: a ledger whose records have no tag and come wrapped (`{"seq":n,"rec":{…}}`).
 struct Inputs(Ledger);
@@ -63,6 +60,7 @@ impl Inputs {
     }
 
     /// Records as `(id, month, record serialized)`.
+    #[cfg(test)]
     fn add(&mut self, recs: Vec<(String, String, String)>) -> std::io::Result<u64> {
         self.0.add(recs.into_iter().map(|(id, month, rec)| Entry { id, month, tag: None, rec }).collect())
     }
@@ -89,7 +87,7 @@ impl InputsBlock {
 
 impl Builtin for InputsBlock {
     fn name(&self) -> &'static str {
-        "inputs"
+        Self::NAME
     }
 
     fn version(&self) -> u32 {
@@ -101,7 +99,7 @@ impl Builtin for InputsBlock {
     }
 
     fn handle<'a>(&'a self, cx: &'a Ctx, req: Request<Incoming>, rest: &'a str) -> Fut<'a> {
-        Box::pin(self.route(cx, req, rest))
+        Box::pin(route(self, cx, req, rest))
     }
 
     fn open(&self, dir: Option<PathBuf>, log: &Log) {
@@ -115,97 +113,28 @@ impl Builtin for InputsBlock {
     }
 }
 
-impl InputsBlock {
-    async fn route(&self, cx: &Ctx, req: Request<Incoming>, rest: &str) -> Response<Body> {
-        let Some(path) = rest.strip_prefix("/v1/") else { return not_found() };
-        let want = match path {
-            "add" | "drop" => Method::POST,
-            "since" | "months" => Method::GET,
-            _ => return not_found(),
-        };
-        if *req.method() != want {
-            return not_allowed();
-        }
-        match path {
-            "add" => self.add(cx, req).await,
-            "drop" => self.drop_months(cx, req).await,
-            "since" => self.since(&req),
-            _ => reply(StatusCode::OK, self.lock().months()),
-        }
+impl LedgerBlock for InputsBlock {
+    const NAME: &'static str = "inputs";
+
+    fn with_ledger<R>(&self, f: impl FnOnce(&mut Ledger) -> R) -> R {
+        f(&mut self.lock())
     }
 
-    async fn add(&self, cx: &Ctx, req: Request<Incoming>) -> Response<Body> {
-        let mut body = match read_object(req, MAX_ADD_BODY).await {
-            Ok(b) => b,
-            Err(r) => return r.reply(),
-        };
-        let Some(Value::Array(list)) = body.remove("records") else { return bad() };
-        if list.len() > MAX_RECORDS {
-            return too_large();
-        }
+    /// Each record an object with a non-empty string `id`, else the batch is a plain bad request.
+    fn entries(&self, list: Vec<Value>) -> Result<Vec<Entry>, String> {
         let received = utc_month(now());
         let mut recs = Vec::with_capacity(list.len());
         for r in list {
-            let Value::Object(r) = r else { return bad() };
-            let Some(id) = id_of(&r).map(str::to_string) else { return bad() };
+            let Value::Object(r) = r else { return Err("bad request".into()) };
+            let Some(id) = id_of(&r).map(str::to_string) else { return Err("bad request".into()) };
             let month = month_of(&r, &received);
-            recs.push((id, month, Value::Object(r).to_string()));
+            recs.push(Entry { id, month, tag: None, rec: Value::Object(r).to_string() });
         }
-        let n = recs.len();
-        let added = {
-            let mut i = self.lock();
-            let r = i.add(recs);
-            if let (Ok(seq), true) = (&r, n > 0) {
-                cx.publish([json!({"what": "inputs.added", "seq": seq})]);
-            }
-            r
-        };
-        match added {
-            Ok(seq) => {
-                cx.log.emit("inputs", json!({"added": n}));
-                reply(StatusCode::OK, json!({ "seq": seq }))
-            }
-            Err(e) => {
-                cx.log.emit("save_failed", json!({"block": "inputs", "kind": format!("{:?}", e.kind())}));
-                save_failed()
-            }
-        }
+        Ok(recs)
     }
 
-    fn since(&self, req: &Request<Incoming>) -> Response<Body> {
-        let q = req.uri().query();
-        let (Ok(after), Ok(limit)) = (param_u64(q, "seq"), param_u64(q, "limit")) else { return bad() };
-        let limit = limit.unwrap_or(LIMIT_DEFAULT);
-        if limit == 0 {
-            return bad();
-        }
-        reply_raw(StatusCode::OK, self.lock().since(after.unwrap_or(0), limit.min(LIMIT_MAX)))
-    }
-
-    async fn drop_months(&self, cx: &Ctx, req: Request<Incoming>) -> Response<Body> {
-        let body = match read_object(req, MAX_BODY).await {
-            Ok(b) => b,
-            Err(r) => return r.reply(),
-        };
-        let Some(before) = body.get("before").and_then(Value::as_str).filter(|b| is_month(b)) else { return bad() };
-        let dropped = {
-            let mut i = self.lock();
-            let r = i.drop_before(before);
-            if r.is_ok() {
-                cx.publish([json!({"what": "inputs.dropped", "before": before})]);
-            }
-            r
-        };
-        match dropped {
-            Ok(n) => {
-                cx.log.emit("inputs", json!({"dropped": n}));
-                reply(StatusCode::OK, json!({ "dropped": n }))
-            }
-            Err(e) => {
-                cx.log.emit("save_failed", json!({"block": "inputs", "kind": format!("{:?}", e.kind())}));
-                save_failed()
-            }
-        }
+    fn since(&self, _query: Option<&str>, after: u64, limit: u64) -> Option<String> {
+        Some(self.lock().since(after, limit))
     }
 }
 

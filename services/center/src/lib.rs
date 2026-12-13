@@ -9,6 +9,7 @@ mod entry;
 pub mod gather;
 pub mod inputs;
 mod ledger;
+mod ledger_http;
 pub mod pins;
 pub mod prefs;
 pub mod rules;
