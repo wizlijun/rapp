@@ -68,7 +68,8 @@ void main() {
     env(TargetPlatform.macOS, (a, port, st) {
       port.emit(WindowsEvent(1, [rw(7)]));
       st.focusPicture(1);
-      expect(lastFocus(port), {'sid': 1, 'compose': true, 'voice': true, 'bar': true});
+      // INLINE-BAR is off by default (2026-12-13): the runner is not told to hold a key for the bar.
+      expect(lastFocus(port), {'sid': 1, 'compose': true, 'voice': true});
     });
   });
 

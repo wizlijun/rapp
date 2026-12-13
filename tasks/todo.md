@@ -96,7 +96,7 @@
 
 ## 未经实机验证（交给用户验收）
 
-### 项目画布第 1 段：设备上验收（feat/canvas-gather，合并 ________，2026-12-13）
+### 项目画布第 1 段：设备上验收（feat/canvas-gather，2026-12-14 合进本机 main）
 
 规格 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md` §15 第 1 段的 9 条里，3、4、5、7、8 在测试里验过（`rust/gather`、`services/center/tests/gather.rs`、`rust/service/src/gather/tests.rs`、`rust/cli/src/gather.rs`），下面 4 条要在真设备上做。推的记录用 `--scope free`（个人层），别往东家的项目里推测试记录。
 
@@ -104,6 +104,19 @@
 - [ ] 2 真断网：设备关 Wi-Fi 或拔网线，推 10 条：`add` 什么都不打印（设了中心服务，就算断着网也算排上了队）；`ls` 里这 10 条标题后面带「（未送出）」。联网后再 `ls`：10 条都在、不再带「（未送出）」，没有重复也没有少（在另一台设备上也数一遍）。
 - [ ] 6 阅读页：`rapp gather ls --md > gather.md`，在手机或 iPad 的阅读页里打开，表格排得齐、中文标题和 `|` 等符号显示正常。
 - [ ] 9 旧中心服务：对着还没升级的已装中心服务推一条：命令写「记在本机了：中心服务版本旧，还不能用」；`ls` 开头写「中心服务版本旧，还不能用，下面是本机有的」，记录还在；中心服务升级后这条自己补交上去。
+
+### 手机键盘按钮分三下（SF-261213-26，fix/sf-261213-26，2026-12-13）
+
+只在 widget 测试里验过（`gui/test/phone/session_reading_test.dart` 的「⌨ three ways」、`session_view_test.dart` 的 pad 那条），真机没试。准备：手机打开一个终端会话（阅读视图），再打开一个画面 app（比如 Safari）；手机别连蓝牙键盘。
+
+- [ ] iPhone：点右上角「打字输入」：只起系统键盘，画面换成原样终端，没有输入板、没有按键区；打 `ls` 回车，远端直接收到。按钮变成「输入板」。
+- [ ] iPhone：起键盘后 5 秒内再点「输入板」：输入板出来，键盘一直在（不闪一下收起再弹），字打进输入板。按钮变成「收起」。
+- [ ] iPhone：起键盘后等 5 秒以上，按钮自己变成「收键盘」；点它：键盘收掉，回到阅读视图，按钮回到「打字输入」；再点又是只起系统键盘。
+- [ ] iPhone：输入板开着、键盘在时点「收起」：输入板收掉、键盘留着直打，按钮又是「输入板」；5 秒内点回到输入板，过 5 秒点全收。
+- [ ] iPhone：在 Safari 画面上做一遍前三条（直打的字进远端 app）。
+- [ ] 安卓手机：同 iPhone 前三条；另外起键盘后按系统返回键收键盘：按钮回到「打字输入」、回到阅读视图。
+- [ ] 连着蓝牙键盘的手机：点「打字输入」直接出输入板（不进直打）。
+- [ ] iPad：「输入」照旧，点一下就出输入板。
 
 ### 回到前台自动重连各台设备（SF-261213-25，fix/sf-261213-25，2026-12-13）
 
@@ -215,6 +228,7 @@
 ### rapp app 第二期第一段：清空、按键（feat/app-keys，2026-12-13）
 
 - 2026-12-13 真机（执行层）：Claude、Grok Bot 过了，结果见验收文档；还剩：Antigravity 整套（在试验对话 rapp-probe 里，先 peek 核对对话名）、窗口最小化时按键、发版后装好的 rApp 上 key enter 出卡、Grok 额度恢复后的回车
+- 2026-12-13 装好的 0.15.222，Antigravity「rapp-probe」空框：clear 回 0（已经是空的）、esc 回 0、delete 回 0（一个键没按）、enter 回 2「输入框是空的」没出卡；send 出卡点允许后发出，wait done，read 取回 OK-121。Host 和本机终端同时跑时：一次 delete 回 3「过一会儿再试」（排队撞车，单独重跑回 0），Host 的 send 回 11；Host 的 read 取走了本机终端那句的回复（读回复按 app 不按终端，规格如此；10 分钟内再读给 repeat）。还剩 Antigravity 上有 Host 留下的字时的删除、清空、先清后发、key enter 出卡（造留下的字要有人在发话时动鼠标）
 
 规格 `docs/superpowers/specs/2026-12-13-rapp-app-keys-design.md`，计划 `docs/superpowers/plans/2026-12-13-rapp-app-keys.md`，验收清单 `docs/superpowers/specs/2026-12-13-rapp-app-keys-acceptance.md`。
 

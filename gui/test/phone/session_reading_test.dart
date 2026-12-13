@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/attach_strip.dart';
+import 'package:rapp/embed/direct_keys.dart' show DirectKeys;
+import 'package:rapp/keyboard_attached.dart' show keyboardAttached;
 import 'package:rapp/embed/geometry.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/composer_model.dart' show VoiceAi, VoiceOrigin;
@@ -131,6 +133,7 @@ void main() {
       bool card = false,
       bool attach = false,
       bool reply = true,
+      DateTime Function()? clock,
       Size size = const Size(390, 844)}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -163,7 +166,8 @@ void main() {
         llmApi: llm = _Llm(),
         voice: withVoice ? voice : null,
         stateSync: sync,
-        unlockStore: UnlockStore(supported: false, memory: false));
+        unlockStore: UnlockStore(supported: false, memory: false),
+        clock: clock);
     s.probes['m1'] = DeviceProbe(Lamp.active, '在线', apps: AppList('m1', 'lan', const [], capabilities: {'reply': true, 'res': attach}));
     nav = PhoneNav(s, send: (target, {seq, text, enter = false, keys = const []}) async {
       sent.add({'seq': seq, 'text': text, 'enter': enter, 'keys': keys});
@@ -431,12 +435,138 @@ void main() {
     expect(r.top, 0);
     expect(tester.getRect(find.byKey(const Key('phone-voice'))).width, greaterThan(300), reason: '按住说话 has the row');
     expect(find.bySemanticsLabel('打字输入'), findsOneWidget);
+    // ⌨ twice: the system keyboard first (直打), the text area within 5 s (SF-261213-26).
+    await tester.tap(sq);
+    await tester.pump();
     await tester.tap(sq);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(s.currentRemote!.composer.open, isTrue);
     expect(find.byKey(const Key('composer-field')), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  // SF-261213-26: ⌨ by how often it is pressed. First the system keyboard alone (直打); again within 5 s, the text
+  // area; again after 5 s, everything away. The 5 s count from 直打 beginning, by the state's clock.
+  group('⌨ three ways', () {
+    final type = find.byKey(const Key('composer-open'));
+    final catcher = find.byType(DirectKeys);
+    late DateTime now;
+
+    Future<void> start(WidgetTester tester) async {
+      now = DateTime(2026, 12, 13, 10);
+      await boot(tester, clock: () => now);
+      expect(find.bySemanticsLabel('打字输入'), findsOneWidget);
+    }
+
+    Future<void> press(WidgetTester tester) async {
+      await tester.tap(type);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    testWidgets('the first press is the system keyboard alone, typing to the remote', (tester) async {
+      await start(tester);
+      await press(tester);
+      final c = s.currentRemote!.composer;
+      expect(c.direct, isTrue);
+      expect(c.open, isFalse);
+      expect(catcher, findsOneWidget, reason: 'the catcher holds the soft keyboard');
+      expect(find.byKey(const Key('composer-field')), findsNothing, reason: 'no text area');
+      expect(find.byKey(const Key('dock-quick')), findsNothing, reason: 'none of our keys');
+      expect(find.bySemanticsLabel('输入板'), findsOneWidget, reason: 'the next press opens the text area');
+      expect(find.byType(TermStage), findsOneWidget, reason: 'the terminal it types into is on show');
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('again within 5 s: the text area', (tester) async {
+      await start(tester);
+      await press(tester);
+      now = now.add(const Duration(milliseconds: 4900));
+      await tester.pump(const Duration(milliseconds: 4900));
+      expect(find.bySemanticsLabel('输入板'), findsOneWidget);
+      await press(tester);
+      final c = s.currentRemote!.composer;
+      expect(c.open, isTrue);
+      expect(c.direct, isFalse);
+      expect(catcher, findsNothing);
+      expect(find.byKey(const Key('composer-field')), findsOneWidget);
+      expect(find.bySemanticsLabel('收起'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('again after 5 s: everything away, the view as it was', (tester) async {
+      await start(tester);
+      expect(find.byType(PhoneReadingView), findsOneWidget);
+      await press(tester);
+      now = now.add(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.bySemanticsLabel('收键盘'), findsOneWidget, reason: 'the words change when the 5 s end');
+      await press(tester);
+      final c = s.currentRemote!.composer;
+      expect(c.direct, isFalse);
+      expect(c.open, isFalse);
+      expect(catcher, findsNothing);
+      expect(find.byKey(const Key('composer-field')), findsNothing);
+      expect(find.bySemanticsLabel('打字输入'), findsOneWidget);
+      expect(find.byType(PhoneReadingView), findsOneWidget, reason: 'back to the reading view 直打 left');
+      // And it starts over: the next press is the system keyboard again.
+      await press(tester);
+      expect(c.direct, isTrue);
+      expect(c.open, isFalse);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('the clock at the press decides, not the words on show', (tester) async {
+      await start(tester);
+      await press(tester);
+      now = now.add(const Duration(seconds: 7)); // the frame with the new words has not come yet
+      await press(tester);
+      expect(s.currentRemote!.composer.direct, isFalse);
+      expect(s.currentRemote!.composer.open, isFalse);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('with the text area open: 收起', (tester) async {
+      await start(tester);
+      await press(tester);
+      await press(tester);
+      final c = s.currentRemote!.composer;
+      expect(c.open, isTrue);
+      await press(tester);
+      expect(c.open, isFalse);
+      expect(c.direct, isFalse, reason: 'no soft keyboard up here: 收起 puts all away, as before');
+      expect(find.bySemanticsLabel('打字输入'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('with the soft keyboard up, 收起 keeps it typing (直打) and the 5 s start over', (tester) async {
+      await start(tester);
+      await press(tester);
+      await press(tester);
+      final c = s.currentRemote!.composer;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump();
+      now = now.add(const Duration(seconds: 30));
+      await press(tester);
+      expect(c.direct, isTrue);
+      expect(find.bySemanticsLabel('输入板'), findsOneWidget);
+      await press(tester);
+      expect(c.open, isTrue);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a hardware keyboard has no 直打: the text area at once', (tester) async {
+      await start(tester);
+      keyboardAttached.value = true;
+      addTearDown(() => keyboardAttached.value = false);
+      await press(tester);
+      final c = s.currentRemote!.composer;
+      expect(c.open, isTrue);
+      expect(c.direct, isFalse);
+      expect(find.byKey(const Key('composer-field')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+    });
   });
 
   testWidgets('edge swipe returns only in reading view', (tester) async {
@@ -818,6 +948,9 @@ void main() {
       expect(tester.getRect(newest).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('phone-voice'))).top),
           reason: '$n closed');
       // ⌨ with the soft keyboard up: above the text area, the bar and the keyboard.
+      // ⌨ twice: the system keyboard first (直打), the text area within 5 s (SF-261213-26).
+      await tester.tap(find.byKey(const Key('composer-open')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('composer-open')));
       tester.view.viewInsets = FakeViewPadding(bottom: size.height * 0.4);
       await settle(tester);

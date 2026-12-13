@@ -19,7 +19,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
-import '../embed/composer_panel.dart' show composerToggle, stageLine;
+import '../embed/composer_model.dart' show ComposerModel;
+import '../embed/composer_panel.dart' show ComposerToggle, composerToggle, stageLine;
+import '../keyboard_attached.dart' show keyboardAttached;
 import '../embed/picture.dart';
 import '../embed/remote_session.dart';
 import '../embed/session_port.dart';
@@ -77,6 +79,12 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   String? _rawKey;
   /// Seen in the last build: the composer was in 直打 (the edge into it shows the stage, once).
   bool _wasDirect = false;
+  /// 直打 turned [_raw] on: its end turns it off again (nothing open, the view as it was).
+  bool _rawByDirect = false;
+  /// When 直打 began, by the state's clock: ⌨ opens the text area within [phoneDirectSwitch] of it, puts the keyboard
+  /// away after (SF-261213-26).
+  DateTime? _directAt;
+  Timer? _relabel;
   double _drag = 0;
 
   MainState get _s => widget.state;
@@ -101,6 +109,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   @override
   void dispose() {
     widget.onImmersive?.call(false);
+    _relabel?.cancel();
     _enter.dispose();
     _stackCover.dispose();
     super.dispose();
@@ -124,6 +133,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
           if (_rawKey != key) {
             _rawKey = key;
             _raw = false;
+            _rawByDirect = false;
           }
           // Subscribed here, in the builder, so it follows the session when it is replaced (a reconnect).
           return ListenableBuilder(
@@ -132,7 +142,20 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
               final model = _termModel();
               // 直打 types into the terminal: show it, not the reading view (which has nothing to type into).
               final direct = _s.currentRemote?.composer.direct ?? false;
-              if (direct && !_wasDirect && model != null) _raw = true;
+              if (direct && !_wasDirect) {
+                if (model != null && !_raw) _raw = _rawByDirect = true;
+                _directAt = _s.now();
+                _relabel?.cancel();
+                // The button's words change when the window ends.
+                _relabel = Timer(phoneDirectSwitch, () {
+                  if (mounted) setState(() {});
+                });
+              } else if (!direct && _wasDirect) {
+                if (_rawByDirect) _raw = _rawByDirect = false;
+                _directAt = null;
+                _relabel?.cancel();
+                _relabel = null;
+              }
               _wasDirect = direct;
               final rs = _s.currentRemote;
               final live = rs != null && !rs.detached && _s.hubProblem == null && _s.current != null;
@@ -178,7 +201,12 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   }
 
   Widget _rawToggle() => PhoneFloatButton(
-      key: const Key('raw-toggle'), label: _raw ? '看阅读视图' : '看原样', onPressed: () => setState(() => _raw = !_raw));
+      key: const Key('raw-toggle'),
+      label: _raw ? '看阅读视图' : '看原样',
+      onPressed: () => setState(() {
+            _raw = !_raw;
+            _rawByDirect = false;
+          }));
 
   /// 「⋯」: Esc, ⌃C and the commands (8b), the strip's 命令 sheet with the two keys on top.
   Widget _moreButton(RemoteSession rs) => PhoneFloatButton(
@@ -191,10 +219,41 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
         },
       );
 
-  /// ⌨: the text area and the system keyboard, nothing else (8b). 收起 while open, 收键盘 in 直打 (one key, as the
-  /// Pad's 输入, direct keyboard spec §4.3).
+  /// Within this of 直打 beginning, ⌨ opens the text area; after it, ⌨ puts the keyboard away (SF-261213-26).
+  static const phoneDirectSwitch = Duration(seconds: 5);
+
+  bool get _directFresh {
+    final at = _directAt;
+    return at != null && _s.now().difference(at) < phoneDirectSwitch;
+  }
+
+  /// ⌨, one key by how often it is pressed (SF-261213-26): first the system keyboard alone, typing to the remote
+  /// (直打, direct keyboard spec); pressed again within [phoneDirectSwitch], the text area (8b); later, everything put
+  /// away. 收起 while the text area is open, as the Pad's 输入. A hardware keyboard, or a session that takes no keys,
+  /// has no 直打: the text area at once.
   Widget _typeButton(BuildContext context, RemoteSession rs) {
-    final toggle = composerToggle(context, rs.composer, off: '打字输入');
+    final c = rs.composer;
+    final ComposerToggle toggle;
+    if (c.open) {
+      toggle = composerToggle(context, c);
+    } else if (c.direct) {
+      toggle = _directFresh
+          ? (label: '输入板', icon: Icons.edit_note, active: true, onPressed: () => _directAgain(c))
+          : (label: '收键盘', icon: Icons.keyboard_hide_outlined, active: true, onPressed: () => _directAgain(c));
+    } else {
+      toggle = (
+        label: '打字输入',
+        icon: Icons.keyboard_outlined,
+        active: false,
+        onPressed: () {
+          if (keyboardAttached.value || _s.sendBlocked(rs.sid)) {
+            c.open = true;
+          } else {
+            c.beginDirect();
+          }
+        },
+      );
+    }
     return PhoneFloatButton(
       key: const Key('composer-open'),
       label: toggle.label,
@@ -202,6 +261,15 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
       active: toggle.active,
       onPressed: toggle.onPressed,
     );
+  }
+
+  /// ⌨ in 直打: the clock at the press decides, not the words on show (they change on the next frame at most).
+  void _directAgain(ComposerModel c) {
+    if (_directFresh) {
+      c.open = true;
+    } else {
+      c.endDirect();
+    }
   }
 
   /// What covers the body's bottom: the reply stack, the text area's block, the soft keyboard, whichever reaches

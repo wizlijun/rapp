@@ -17,6 +17,9 @@ import 'helpers.dart';
 const _chrome = 'com.google.Chrome';
 
 void main() {
+  // INLINE-BAR is off by default since 2026-12-13; these tests are the bar's own, so it is on here.
+  setUp(() => inlineBarOn = true);
+  tearDown(() => inlineBarOn = false);
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('apps'));
   tearDown(() => dir.deleteSync(recursive: true));
@@ -123,7 +126,6 @@ void main() {
 
   testWidgets('INLINE-BAR switched off: no 在画面上打中文 on the page', (tester) async {
     inlineBarOn = false;
-    addTearDown(() => inlineBarOn = true);
     await open(tester, storeWith(), appId: _chrome);
     expect(find.text('在画面上打中文'), findsNothing);
     expect(find.byKey(const Key('chinese-note')), findsNothing);
