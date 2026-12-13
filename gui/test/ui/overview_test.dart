@@ -702,6 +702,54 @@ void main() {
     expect(inside('column-m2', find.text('离线')), findsOneWidget);
   });
 
+  testWidgets('a column dragged by its name onto another takes its place; kept here only, the hub never hears of it',
+      (tester) async {
+    hosts = [
+      {'id': 'm1', 'name': 'mini'},
+      {'id': 'm2', 'name': 'air'},
+      {'id': 'm3', 'name': 'studio'},
+    ];
+    await boot(tester);
+    await show(tester);
+    double x(String k) => tester.getTopLeft(find.byKey(Key(k))).dx;
+    expect(x('column-m1'), lessThan(x('column-m3')));
+    final before = t.sent.length;
+    final g = await tester.startGesture(tester.getCenter(inside('column-m3', find.text('studio'))));
+    await g.moveBy(const Offset(-30, 0));
+    await tester.pump();
+    await g.moveTo(tester.getCenter(find.byKey(const Key('column-m1'))));
+    await tester.pump();
+    expect(find.byKey(const Key('wall-drop-m1')), findsOneWidget, reason: 'the target is outlined');
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(s.prefs.deviceOrder, ['local', 'm3', 'm1', 'm2']);
+    expect(x('column-m3'), lessThan(x('column-m1')));
+    expect(x('column-m1'), lessThan(x('column-m2')));
+    expect(t.sent.skip(before).where((m) => '$m'.contains('m3')), isEmpty, reason: 'a setting of this screen only');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('on a touch screen a sideways drag moves a column; the page still scrolls under an upward one',
+      (tester) async {
+    hosts = [
+      {'id': 'm1', 'name': 'mini'},
+      {'id': 'm2', 'name': 'air'},
+    ];
+    await boot(tester);
+    await show(tester);
+    final name = inside('column-m2', find.text('air'));
+    await tester.drag(name, const Offset(0, -40));
+    await tester.pumpAndSettle();
+    expect(s.prefs.deviceOrder, isEmpty, reason: 'not a move');
+    final g = await tester.startGesture(tester.getCenter(name));
+    await g.moveBy(const Offset(-30, 0));
+    await tester.pump();
+    await g.moveTo(tester.getCenter(find.byKey(const Key('column-m1'))));
+    await tester.pump();
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(s.prefs.deviceOrder, ['local', 'm2', 'm1']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('each column shows its system mark left of the lamp, offline too', (tester) async {
     hosts = [
       {'id': 'm1', 'name': 'A', 'os': 'windows'},

@@ -3,10 +3,11 @@
 import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals, setEquals;
 import 'package:flutter/material.dart';
 
 import '../embed/traffic_label.dart';
+import '../layout/layout_area.dart' show SlopDraggable;
 import '../host_presence.dart';
 import '../host_profile_model.dart' show HostProfilesScope;
 import '../hub_client.dart' show TermRow;
@@ -135,7 +136,8 @@ class Overview extends StatelessWidget {
         // scope its own; the rest fold into each column's 其他 N.
         final wall = state.wallEntries;
         final split = scoped ? state.splitByScope(wall, (e) => e.key) : (inside: wall, outside: const <SessionEntry>[]);
-        List<DeviceColumn> columnsOf(List<SessionEntry> es) => deviceColumns(
+        // In the order the user dragged the devices to (this screen's own setting, never synced).
+        List<DeviceColumn> columnsOf(List<SessionEntry> es) => inDeviceOrder(deviceColumns(
               hosts: hosts,
               probes: state.probes,
               folded: state.prefs.foldedDevices,
@@ -145,7 +147,7 @@ class Overview extends StatelessWidget {
               localVersion: state.hub?.version,
               localOs: state.localOs,
               localName: monitor?.status?.name,
-            );
+            ), state.prefs.deviceOrder, (c) => c.id ?? 'local');
         // In a scope: 本机 always, a device tagged with the project (or 自由区) always (only the scope's things in
         // the column), any other device while something of the scope is open on it (here, elsewhere, or a terminal).
         final scopeCols = columnsOf(split.inside)
@@ -204,7 +206,10 @@ class Overview extends StatelessWidget {
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: _gap),
               sliver: SliverToBoxAdapter(
-                child: _Wall(items: [
+                child: _Wall(
+                    // Dropped on another device, a device takes its place.
+                    onMove: (key, target) => state.moveDevice(key, target, [for (final c in cols) c.id ?? 'local']),
+                    items: [
                   for (final c in cols)
                     // Filtered: only the sessions that are kept, every device open.
                     if (filter != null)
@@ -689,8 +694,11 @@ const deckFlight = Duration(milliseconds: 420);
 /// when they do not fit across. A device that folds shrinks into a card and flies to its place in the deck; one that
 /// opens flies back out to its column. Nothing flies when the system asks for less motion.
 class _Wall extends StatefulWidget {
-  const _Wall({required this.items});
+  const _Wall({required this.items, this.onMove});
   final List<WallItem> items;
+
+  /// Device [key] was dragged onto device [target] ([_DeviceDrag]); null: the wall takes no drops.
+  final void Function(String key, String target)? onMove;
 
   @override
   State<_Wall> createState() => _WallState();
@@ -744,7 +752,10 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
     final now = {for (final i in widget.items) i.key: i.folded};
     // Only a fold or an open moves things; a device coming or going (another scope) does not fly.
     final changed = [for (final i in old.items) if (now[i.key] != null && now[i.key] != i.folded) i.key];
-    if (changed.isEmpty || MediaQuery.disableAnimationsOf(context)) return;
+    // The same devices in another order (one was dragged): they slide to their new places.
+    final keys = [for (final i in widget.items) i.key], oldKeys = [for (final i in old.items) i.key];
+    final reordered = !listEquals(keys, oldKeys) && setEquals(keys.toSet(), oldKeys.toSet());
+    if ((changed.isEmpty && !reordered) || MediaQuery.disableAnimationsOf(context)) return;
     // Still laid out where they were: the frame that moves them has not been built yet.
     final before = <String, Rect>{
       for (final i in old.items)
@@ -788,12 +799,35 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
       child: KeyedSubtree(key: _keyOf(i.key, i.folded), child: i.child),
     );
     final shift = _shifts[i.key];
-    if (shift == null) return placed;
+    if (shift == null) return _target(i, placed);
     // Painted from where it was to where it is; laid out (and tapped) where it is.
-    return AnimatedBuilder(
-      animation: _move,
-      builder: (context, child) => Transform.translate(offset: shift * (1 - _p), child: child),
-      child: placed,
+    return _target(
+      i,
+      AnimatedBuilder(
+        animation: _move,
+        builder: (context, child) => Transform.translate(offset: shift * (1 - _p), child: child),
+        child: placed,
+      ),
+    );
+  }
+
+  /// [child] (device [i]) taking a device dragged onto it: outlined while one is over it.
+  Widget _target(WallItem i, Widget child) {
+    final onMove = widget.onMove;
+    if (onMove == null) return child;
+    return DragTarget<_DeviceKey>(
+      onWillAcceptWithDetails: (d) => d.data.key != i.key,
+      onAcceptWithDetails: (d) => onMove(d.data.key, i.key),
+      builder: (context, over, _) {
+        if (over.isEmpty) return child;
+        final t = RappTokens.of(context);
+        return DecoratedBox(
+          key: Key('wall-drop-${i.key}'),
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(border: Border.all(color: t.accent, width: 2), borderRadius: BorderRadius.circular(t.r)),
+          child: child,
+        );
+      },
     );
   }
 
@@ -919,50 +953,95 @@ class _FoldedColumn extends StatelessWidget {
     final warn = col.offline ? null : alert;
     final state = warn?.text ?? col.word;
     final face = col.offline ? t.muted : t.text;
-    return SizedBox(
-      key: Key('column-$key'),
-      width: _foldedWidth,
-      height: _foldedHeight,
-      child: Tooltip(
-        message: '$name · $state',
-        excludeFromSemantics: true,
-        child: CardGestures(
-          label: '展开 $name，$state',
-          onTap: onOpen,
-          tapKey: Key('column-$key-folded'),
-          menu: menu,
-          more: false,
-          radius: BorderRadius.circular(t.r),
-          child: ExcludeSemantics(
-            child: Container(
-              decoration: t.panelBox(border: warn == null ? t.line : (warn.danger ? t.danger : t.warn)),
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              child: Column(children: [
-                const Spacer(),
-                // About the name's height (15) and the warning sign's (16), so no part outweighs the rest.
-                OsMark(col.os, key: Key('os-mark-$key'), size: 13),
-                const Spacer(),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    short,
-                    key: Key('column-$key-badge-name'),
-                    maxLines: 1,
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: face),
+    return _DeviceDrag(
+      dragKey: key,
+      name: name,
+      child: SizedBox(
+        key: Key('column-$key'),
+        width: _foldedWidth,
+        height: _foldedHeight,
+        child: Tooltip(
+          message: '$name · $state',
+          excludeFromSemantics: true,
+          child: CardGestures(
+            label: '展开 $name，$state',
+            onTap: onOpen,
+            tapKey: Key('column-$key-folded'),
+            menu: menu,
+            more: false,
+            radius: BorderRadius.circular(t.r),
+            child: ExcludeSemantics(
+              child: Container(
+                decoration: t.panelBox(border: warn == null ? t.line : (warn.danger ? t.danger : t.warn)),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                child: Column(children: [
+                  const Spacer(),
+                  // About the name's height (15) and the warning sign's (16), so no part outweighs the rest.
+                  OsMark(col.os, key: Key('os-mark-$key'), size: 13),
+                  const Spacer(),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      short,
+                      key: Key('column-$key-badge-name'),
+                      maxLines: 1,
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: face),
+                    ),
                   ),
-                ),
-                const Spacer(),
-                if (warn != null)
-                  Icon(Icons.warning_amber_rounded,
-                      key: Key('column-$key-alert'), size: 16, color: warn.danger ? t.danger : t.warn)
-                else
-                  StatusLamp(col.lamp),
-              ]),
+                  const Spacer(),
+                  if (warn != null)
+                    Icon(Icons.warning_amber_rounded,
+                        key: Key('column-$key-alert'), size: 16, color: warn.danger ? t.danger : t.warn)
+                  else
+                    StatusLamp(col.lamp),
+                ]),
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+/// The key of a device being dragged on the wall (`local` for 本机).
+class _DeviceKey {
+  const _DeviceKey(this.key);
+  final String key;
+}
+
+/// Drags device [dragKey] ([name]) to another place on 全景: dropped on another device, it takes that one's place. A
+/// mouse drags once it has moved as far as a finger would ([SlopDraggable]), so a click still taps; a finger drags
+/// sideways, so the page still scrolls up and down under it.
+class _DeviceDrag extends StatelessWidget {
+  const _DeviceDrag({required this.dragKey, required this.name, required this.child});
+  final String dragKey;
+  final String name;
+  final Widget child;
+
+  static bool get _touch => switch (defaultTargetPlatform) {
+        TargetPlatform.iOS || TargetPlatform.android => true,
+        _ => false,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final feedback = Material(
+      type: MaterialType.transparency,
+      child: Container(
+        key: Key('wall-drag-$dragKey'),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: t.panelBox(border: t.accent),
+        child: Text(name, style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
+      ),
+    );
+    final lifted = Opacity(opacity: .4, child: child);
+    final data = _DeviceKey(dragKey);
+    return _touch
+        ? Draggable<_DeviceKey>(
+            data: data, affinity: Axis.horizontal, feedback: feedback, childWhenDragging: lifted, child: child)
+        : SlopDraggable<_DeviceKey>(data: data, feedback: feedback, childWhenDragging: lifted, child: child);
   }
 }
 
@@ -1292,10 +1371,12 @@ class _Column extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (menu == null)
-              heading
-            else
-              CardGestures(label: col.name, menu: menu, more: false, child: heading),
+            // The heading drags the column to another place on the wall.
+            _DeviceDrag(
+              dragKey: colKey,
+              name: col.name,
+              child: menu == null ? heading : CardGestures(label: col.name, menu: menu, more: false, child: heading),
+            ),
             if (col.prelogin)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
