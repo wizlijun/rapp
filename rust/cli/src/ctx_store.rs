@@ -5,6 +5,16 @@ use std::path::{Path, PathBuf};
 
 pub use rapp_ctx::local::{load_local, save_local, Here};
 
+/// This device's id: `id` in `<local>/service.json`, written by the service on its first run.
+pub fn own_device_id(local: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(local.join("service.json")).ok()?).ok()?;
+    match &v["id"] {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
 /// The first directory from `from` upwards that holds `.git` (a directory or a file).
 pub fn repo_root(from: &Path) -> Option<PathBuf> {
     from.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
@@ -224,6 +234,17 @@ mod tests {
         fs::write(sm.join(".git"), "gitdir: mods/x\n").unwrap();
         assert!(!linked_worktree(&sm));
         assert_eq!(origin(&sm), Origin::Url("git@github.com:acme/hemory-vault.git".into()));
+    }
+    #[test]
+    fn own_device_id_comes_from_service_json() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(own_device_id(t.path()), None);
+        fs::write(t.path().join("service.json"), r#"{"id":"123456789","secret":"s"}"#).unwrap();
+        assert_eq!(own_device_id(t.path()).as_deref(), Some("123456789"));
+        fs::write(t.path().join("service.json"), r#"{"id":250068177}"#).unwrap();
+        assert_eq!(own_device_id(t.path()).as_deref(), Some("250068177"));
+        fs::write(t.path().join("service.json"), r#"{"id":""}"#).unwrap();
+        assert_eq!(own_device_id(t.path()), None);
     }
     #[test]
     fn picks_by_name_then_id_prefix() {

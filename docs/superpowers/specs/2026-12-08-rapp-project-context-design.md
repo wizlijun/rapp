@@ -123,7 +123,7 @@ entries:
 | 项目 → 上下文仓库的地址 | 中心服务的一份新文档，名字叫 `context` | 你所有的设备 |
 | 项目 → 本机目录 | 这台设备的 `local/ctx.json` | 只有这台 |
 
-- `context` 文档的内容：`{"v":1,"projects":{"<项目 id>":{"repo":"<仓库地址>"}}}`。
+- `context` 文档的内容：`{"v":1,"projects":{"<项目 id>":{"repo":"<仓库地址>","devices":["<设备 id>",…]}}}`。`devices` 是有这个项目本机目录的设备，`rapp ctx here` 加上本机的 id，只记 id 不记路径（画布规格 D28）；旧版只读 `repo`，多出的键不影响它。
 - `local/ctx.json` 的内容：`{"v":1,"projects":{"<项目 id>":{"dir":"<绝对路径>","repo":"<仓库地址>"}}}`。`repo` 是一份本机副本，中心服务连不上时用。
 - 项目的名字和 id 来自现有的项目数据：先读中心服务的 `workspace` 文档，读不到就读 `shared/workspace.json`。
 - **不改 `workspace.json`。** 这是模型定的。原因：界面每次保存都整份重写它，不认识的字段会被丢掉。[^code] 中心服务的文档名是开放的，老版本的 app 会忽略不认识的名字，所以新开一份最安全。[^code]

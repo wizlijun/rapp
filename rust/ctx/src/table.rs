@@ -140,11 +140,12 @@ struct Draft {
     read_only: Option<bool>,
     note: Option<String>,
     class: Option<Class>,
+    class_line: usize,
 }
 
 impl Draft {
     fn finish(self) -> Result<Entry, Bad> {
-        let Draft { start, use_, kind, where_, where_line, read_only, note, class } = self;
+        let Draft { start, use_, kind, where_, where_line, read_only, note, class, class_line } = self;
         let (Some(use_), Some(kind), Some(where_)) = (use_, kind, where_) else {
             return bad(start, "这一项缺 use、kind 或 where");
         };
@@ -153,6 +154,9 @@ impl Draft {
         }
         if kind == Kind::Dir && escapes_repo(&where_) {
             return bad(where_line, "dir 的路径要在仓库里面，不能用 .. 、绝对路径或 ~");
+        }
+        if class == Some(Class::Canvas) && kind != Kind::Dir {
+            return bad(class_line, "class: canvas 只能用在 kind: dir 的行");
         }
         Ok(Entry { use_, kind, where_, read_only: read_only.unwrap_or(false), note: note.unwrap_or_default(), class })
     }
@@ -284,6 +288,7 @@ pub fn parse(text: &str) -> Result<Table, Bad> {
                     canvas_lines.push(n);
                 }
                 d.class = Some(c);
+                d.class_line = n;
             }
             _ => return bad(n, "不认识的键，只认 use、kind、where、read-only、note、class"),
         }
@@ -551,6 +556,13 @@ mod tests {
     fn two_canvas_rows_refused() {
         let e = parse("---\nentries:\n  - use: a\n    class: canvas\n    kind: dir\n    where: a/\n  - use: b\n    kind: dir\n    class: canvas\n    where: b/\n---\n").unwrap_err();
         assert_eq!(e, Bad { line: 9, why: "class: canvas 只能有一行".into() });
+    }
+    #[test]
+    fn canvas_class_needs_a_dir_row() {
+        let e = parse("---\nentries:\n  - use: 画布\n    class: canvas\n    kind: git\n    where: git@h:a/b.git\n---\n").unwrap_err();
+        assert_eq!(e, Bad { line: 4, why: "class: canvas 只能用在 kind: dir 的行".into() });
+        let e = parse("---\nentries:\n  - use: 画布\n    kind: api\n    where: https://h/api\n    class: canvas\n---\n").unwrap_err();
+        assert_eq!(e.line, 6);
     }
     #[test]
     fn old_tables_still_parse() {

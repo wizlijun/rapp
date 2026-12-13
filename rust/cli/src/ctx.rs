@@ -273,6 +273,20 @@ pub fn context_from(data: &Value) -> BTreeMap<String, String> {
     out
 }
 
+/// Project id to the ids of the devices that have its repo (`devices`, canvas spec D28). Only
+/// string elements count; a missing or malformed list is no entry. Only the tests read it so far.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn context_devices(data: &Value) -> BTreeMap<String, Vec<String>> {
+    let Some(projects) = data.get("projects").and_then(Value::as_object) else { return BTreeMap::new() };
+    projects
+        .iter()
+        .filter_map(|(id, e)| {
+            let list: Vec<String> = e.get("devices")?.as_array()?.iter().filter_map(Value::as_str).map(str::to_string).collect();
+            (!list.is_empty()).then(|| (id.clone(), list))
+        })
+        .collect()
+}
+
 /// The center service's projects, None when it has none in a shape this version knows. Its document is
 /// `projects`, `workspace` before (dropped from 2027-01-08, projects spec §5): the later one counts.
 async fn center_projects(url: &str) -> Result<Option<Vec<Project>>, Why> {
@@ -416,14 +430,17 @@ pub fn absolute(cwd: &Path, given: Option<&str>) -> PathBuf {
     out
 }
 
-/// `doc` with this project's `repo` set; every other project and unknown field stays. A null or
-/// non-object document starts as `{"v":1,"projects":{}}`. Without `replace`, a clean address
-/// already there that differs is refused: Err holds it.
-pub fn change_context(doc: Value, id: &str, repo: &str, replace: bool) -> Result<Value, String> {
+/// `doc` with this project's `repo` set (when given) and `device` added to its `devices` (when
+/// given, once; a non-list there starts over as an empty one); every other project and unknown
+/// field stays. A null or non-object document starts as `{"v":1,"projects":{}}`. Without
+/// `replace`, a clean address already there that differs from `repo` is refused: Err holds it.
+pub fn change_context(doc: Value, id: &str, repo: Option<&str>, device: Option<&str>, replace: bool) -> Result<Value, String> {
     let mut doc = if doc.is_object() { doc } else { json!({"v": 1, "projects": {}}) };
-    let existing = context_from(&doc).remove(id);
-    if let Some(e) = existing.filter(|e| e != repo && !replace) {
-        return Err(e);
+    if let Some(repo) = repo {
+        let existing = context_from(&doc).remove(id);
+        if let Some(e) = existing.filter(|e| e != repo && !replace) {
+            return Err(e);
+        }
     }
     if !doc.get("projects").is_some_and(Value::is_object) {
         doc["projects"] = json!({});
@@ -432,7 +449,18 @@ pub fn change_context(doc: Value, id: &str, repo: &str, replace: bool) -> Result
     if !slot.is_object() {
         *slot = json!({});
     }
-    slot["repo"] = json!(repo);
+    if let Some(repo) = repo {
+        slot["repo"] = json!(repo);
+    }
+    if let Some(device) = device {
+        if !slot["devices"].is_array() {
+            slot["devices"] = json!([]);
+        }
+        let list = slot["devices"].as_array_mut().expect("just made a list");
+        if !list.iter().any(|d| d.as_str() == Some(device)) {
+            list.push(json!(device));
+        }
+    }
     Ok(doc)
 }
 
@@ -444,10 +472,10 @@ pub enum CenterErr {
     Unreachable(Why),
 }
 
-/// Writes this project's repo into the center service's `context` document.
-pub(crate) async fn write_center(url: &str, id: &str, repo: &str, replace: bool, now: u64) -> Result<(), CenterErr> {
+/// Writes this project's repo and/or this device's id into the center service's `context` document.
+pub(crate) async fn write_center(url: &str, id: &str, repo: Option<&str>, device: Option<&str>, replace: bool, now: u64) -> Result<(), CenterErr> {
     let refused = std::cell::RefCell::new(None);
-    let change = |doc: Value| match change_context(doc.clone(), id, repo, replace) {
+    let change = |doc: Value| match change_context(doc.clone(), id, repo, device, replace) {
         Ok(next) => {
             *refused.borrow_mut() = None;
             next
@@ -972,9 +1000,12 @@ async fn here(out: Out, project: String, dir: Option<String>, repo: Option<Strin
         Err(why) => (None, Some(why)),
     };
     let plan = here_plan(&dir, repo.as_deref(), replace, center_repo.as_deref()).unwrap_or_else(|e| refuse(e));
-    if let (true, None, Ok(url)) = (plan.write_center, &unsynced, &center) {
+    // This device's id goes in every time (A27); the address only when it should change.
+    let device = crate::ctx_store::own_device_id(&crate::ipc::local_dir());
+    if let (true, None, Ok(url)) = (plan.write_center || device.is_some(), &unsynced, &center) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        match write_center(url, &picked.id, &plan.repo, replace, now).await {
+        let repo = plan.write_center.then_some(plan.repo.as_str());
+        match write_center(url, &picked.id, repo, device.as_deref(), replace, now).await {
             Ok(()) => {}
             Err(CenterErr::Differs(theirs)) => refuse(HereErr::Differs { center: theirs, here: plan.repo.clone() }),
             Err(CenterErr::Unreachable(why)) => unsynced = Some(why),
@@ -1386,26 +1417,52 @@ mod tests {
     #[test]
     fn change_context_sets_only_this_project() {
         let doc = json!({"v":1,"keep":7,"projects":{"other":{"repo":"r2","x":1},"mine":{"note":"n"}}});
-        let out = change_context(doc, "mine", "r1", false).unwrap();
+        let out = change_context(doc, "mine", Some("r1"), None, false).unwrap();
         assert_eq!(out, json!({"v":1,"keep":7,"projects":{"other":{"repo":"r2","x":1},"mine":{"note":"n","repo":"r1"}}}));
     }
 
     #[test]
     fn change_context_starts_from_nothing() {
         let want = json!({"v":1,"projects":{"mine":{"repo":"r1"}}});
-        assert_eq!(change_context(Value::Null, "mine", "r1", false), Ok(want.clone()));
-        assert_eq!(change_context(json!([1]), "mine", "r1", false), Ok(want));
+        assert_eq!(change_context(Value::Null, "mine", Some("r1"), None, false), Ok(want.clone()));
+        assert_eq!(change_context(json!([1]), "mine", Some("r1"), None, false), Ok(want));
     }
 
     #[test]
     fn change_context_refuses_an_address_written_in_between() {
         let doc = json!({"v":1,"projects":{"mine":{"repo":"r-other"}}});
-        assert_eq!(change_context(doc.clone(), "mine", "r1", false), Err("r-other".to_string()));
-        assert_eq!(change_context(doc.clone(), "mine", "r-other", false), Ok(doc.clone()));
-        assert_eq!(change_context(doc, "mine", "r1", true).unwrap()["projects"]["mine"]["repo"], "r1");
+        assert_eq!(change_context(doc.clone(), "mine", Some("r1"), None, false), Err("r-other".to_string()));
+        assert_eq!(change_context(doc.clone(), "mine", Some("r-other"), None, false), Ok(doc.clone()));
+        assert_eq!(change_context(doc.clone(), "mine", Some("r1"), None, true).unwrap()["projects"]["mine"]["repo"], "r1");
+        // A device alone never touches the address, so it is never refused.
+        assert_eq!(change_context(doc, "mine", None, Some("7"), false).unwrap()["projects"]["mine"], json!({"repo":"r-other","devices":["7"]}));
         // An address with a password is not a clean one: it is overwritten.
         let bad = json!({"projects":{"mine":{"repo":"https://u:p@h/x"}}});
-        assert_eq!(change_context(bad, "mine", "r1", false).unwrap()["projects"]["mine"]["repo"], "r1");
+        assert_eq!(change_context(bad, "mine", Some("r1"), None, false).unwrap()["projects"]["mine"]["repo"], "r1");
+    }
+
+    #[test]
+    fn change_context_adds_this_device_once() {
+        let doc = json!({"v":1,"projects":{"p":{"repo":"git@h:a/a.git","x":1},"q":{"repo":"r"}}});
+        let once = change_context(doc, "p", None, Some("250068177"), false).unwrap();
+        let twice = change_context(once.clone(), "p", None, Some("250068177"), false).unwrap();
+        assert_eq!(once, twice);
+        assert_eq!(twice, json!({"v":1,"projects":{"p":{"repo":"git@h:a/a.git","x":1,"devices":["250068177"]},"q":{"repo":"r"}}}));
+        let not_a_list = json!({"projects":{"p":{"repo":"r","devices":"bad"}}});
+        assert_eq!(change_context(not_a_list, "p", None, Some("250068177"), false).unwrap()["projects"]["p"]["devices"], json!(["250068177"]));
+        let other = json!({"projects":{"p":{"repo":"r","devices":["462920235", 5]}}});
+        assert_eq!(change_context(other, "p", None, Some("250068177"), false).unwrap()["projects"]["p"]["devices"], json!(["462920235", 5, "250068177"]));
+        // Both at once, from nothing.
+        assert_eq!(change_context(Value::Null, "p", Some("r1"), Some("1"), false), Ok(json!({"v":1,"projects":{"p":{"repo":"r1","devices":["1"]}}})));
+    }
+
+    #[test]
+    fn context_from_tolerates_devices() {
+        let d = json!({"projects":{"a":{"repo":"git@h:a/a.git","devices":["1"]},"b":{"repo":"r","devices":"x"},"c":{"devices":["2", 3, null]}}});
+        assert_eq!(context_from(&d).get("a").map(String::as_str), Some("git@h:a/a.git"));
+        let devices = context_devices(&d);
+        assert_eq!(devices, BTreeMap::from([("a".to_string(), vec!["1".to_string()]), ("c".to_string(), vec!["2".to_string()])]));
+        assert!(context_devices(&Value::Null).is_empty());
     }
 
     /// The table alone, asking `center` if there is one.
@@ -1510,7 +1567,7 @@ mod tests {
             no_content(),
         ])
         .await;
-        assert_eq!(write_center(&url, "mine", "r1", false, 20).await, Ok(()));
+        assert_eq!(write_center(&url, "mine", Some("r1"), None, false, 20).await, Ok(()));
         let last = body_of(&seen.lock().unwrap()[2]);
         assert_eq!(last["data"], json!({"v":1,"projects":{"mine":{"repo":"r1"},"other":{"repo":"r2"}}}));
     }
@@ -1523,7 +1580,7 @@ mod tests {
             no_content(),
         ])
         .await;
-        assert_eq!(write_center(&url, "mine", "r1", false, 20).await, Ok(()));
+        assert_eq!(write_center(&url, "mine", Some("r1"), None, false, 20).await, Ok(()));
         assert_eq!(body_of(&seen.lock().unwrap()[2])["data"], json!({"v":1,"projects":{"mine":{"repo":"r1"}}}));
     }
 
@@ -1534,8 +1591,19 @@ mod tests {
             no_content(),
         ])
         .await;
-        assert_eq!(write_center(&url, "mine", "r1", false, 20).await, Err(CenterErr::Differs("r-other".into())));
-        assert!(matches!(write_center("http://127.0.0.1:1", "mine", "r1", false, 20).await, Err(CenterErr::Unreachable(why)) if why.to_string().contains("连不上")));
+        assert_eq!(write_center(&url, "mine", Some("r1"), None, false, 20).await, Err(CenterErr::Differs("r-other".into())));
+        assert!(matches!(write_center("http://127.0.0.1:1", "mine", Some("r1"), None, false, 20).await, Err(CenterErr::Unreachable(why)) if why.to_string().contains("连不上")));
+    }
+
+    #[tokio::test]
+    async fn the_center_step_adds_this_device_and_keeps_the_address() {
+        let (url, seen) = serve(vec![
+            ok_json(r#"{"at":7,"data":{"v":1,"projects":{"mine":{"repo":"r-other","devices":["9"]}}}}"#),
+            no_content(),
+        ])
+        .await;
+        assert_eq!(write_center(&url, "mine", None, Some("1"), false, 20).await, Ok(()));
+        assert_eq!(body_of(&seen.lock().unwrap()[1])["data"], json!({"v":1,"projects":{"mine":{"repo":"r-other","devices":["9","1"]}}}));
     }
 
     use crate::ctx_table::Table;
