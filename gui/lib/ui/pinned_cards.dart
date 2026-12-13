@@ -42,7 +42,7 @@ typedef Pin = ({AppRef favorite, SessionEntry? entry});
 }
 
 /// The ★ [favorites] that have no session in [entries], in ★ order: what a list shows as a 常用 card to open.
-List<AppRef> idleOf(Iterable<AppRef> favorites, Iterable<SessionEntry> entries) => [
+List<AppRef> idleFavoritesOf(Iterable<AppRef> favorites, Iterable<SessionEntry> entries) => [
       for (final p in pinFavorites(favorites, entries).pins)
         if (p.entry == null) p.favorite,
     ];

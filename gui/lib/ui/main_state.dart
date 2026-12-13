@@ -8632,8 +8632,8 @@ class MainState extends ChangeNotifier {
   /// ([pinFavorites] lays each over the sessions, so an open one is its session's card in the ★'s place).
   ({List<AppRef> inside, List<AppRef> outside}) get scopeStars => splitByScope(workspace.favorites, (f) => f.key);
 
-  /// Favourites with no session (pending, open or labelled) in [listed], in favourite order ([idleOf]).
-  List<AppRef> get idleFavorites => idleOf(workspace.favorites, listed);
+  /// Favourites with no session (pending, open or labelled) in [listed], in favourite order ([idleFavoritesOf]).
+  List<AppRef> get idleFavorites => idleFavoritesOf(workspace.favorites, listed);
 
   // ---- projects ----
   List<Project> get projects => workspace.projects;

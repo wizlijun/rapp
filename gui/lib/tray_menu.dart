@@ -85,7 +85,7 @@ List<MenuItem> dockItems(List<SessionEntry> sessions,
 List<MenuItem> _body(List<SessionEntry> allSessions, List<MenuFavorite> allFavorites, Set<String> folded) {
   final sessions = [for (final e in allSessions) if (!folded.contains(e.id)) e];
   // A ★ with a session listed here is that session's line, not a second one (SF-261213-21).
-  final idle = {for (final a in idleOf([for (final f in allFavorites) f.app], sessions)) a.key};
+  final idle = {for (final a in idleFavoritesOf([for (final f in allFavorites) f.app], sessions)) a.key};
   final favorites = [for (final f in allFavorites) if (!folded.contains(f.app.device) && idle.contains(f.app.key)) f];
   if (sessions.isEmpty && favorites.isEmpty) return [MenuItem(label: '没有打开的会话', disabled: true)];
   final hosts = <String, _Host>{};

@@ -184,7 +184,7 @@ void main() {
       final r = pinFavorites([f('desktop:'), f('a'), f('a')], [e('desktop:'), e('a')], taken: {'m1/desktop:'});
       expect([for (final p in r.pins) p.favorite.bundle], ['a']);
       expect([for (final x in r.rest) x.app], ['desktop:']);
-      expect(idleOf([f('a'), f('b')], [e('a')]).map((x) => x.bundle), ['b']);
+      expect(idleFavoritesOf([f('a'), f('b')], [e('a')]).map((x) => x.bundle), ['b']);
     });
   });
 
