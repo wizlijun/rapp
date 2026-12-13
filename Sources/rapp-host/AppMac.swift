@@ -126,6 +126,9 @@ final class MacAppDriver: AppDriver {
         for _ in 0..<max(0, count) { key(51, flags: []) }
     }
 
+    /// Escape, posted to the app's process like the other keys.
+    func dismissPopup() { key(53, flags: []) }
+
     func press(_ path: [Int]) -> Bool {
         guard let e = ax.element(at: path) else { return false }
         return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success
