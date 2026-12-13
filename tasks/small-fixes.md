@@ -11,6 +11,11 @@
 
 ## 待办
 
+- [ ] SF-261213-17 | 2026-12-13 | rapp app send · 往 Antigravity 打字途中丢焦点（退出码 13），留下半截字清不掉 | Host 自定（东家 2026-12-13 授权）。
+  - 现象：Host 用 `rapp app send antigravity-app … -- '<约 500 字>'` 发消息，两次都报退出码 13「打字途中输入框没了焦点，停下没打完。输入框里还留着字」；再发报 10「输入框里有没发出去的字」，只能请东家手动清。两次消息都带「 /Users/...」和「#F2845C」。记录见 `/Users/bruce/rapp/agent/250068177/lab/notes.md` 12-13 两条。
+  - 改法：一、打字途中不再只凭「辅助功能说焦点在哪」就停：焦点读数不对时，再读一次输入框，字照常进框就接着打（弹出的补全菜单会让焦点读数指向菜单，字其实还在进框）；字真的不进框了才停。二、停下时把自己打进去的字清干净、输入框恢复成发之前的样子（发之前一定是空的），提示里写明已清掉；补全菜单挡着时先按一次 Esc 收起再删。三、框里留着的字正好是这次要发的话的开头（上次没打完的），没人在用时先清掉再重打；别的字照旧不碰、报 10。不用剪贴板。
+  - 任务单 `/Users/bruce/rapp/agent/250068177/crew/appsend-task.md`，报告 `appsend-report.md`（同目录）。不在真的 Antigravity 里试；真机步骤写进 todo。
+
 - [x] SF-261213-15 | 2026-12-13 | 主题 · Paper 的键盘焦点、弹出不淡入、选中文字底色，Bull 剩下的提醒形状 | 已完成：合并提交 4e002f93（2026-12-13，本机 main，未发版；真机未验）。Host 自定(东家 2026-12-13 授权)。Paper：按 Tab、方向键移动时，焦点项外面一圈 3px 不透明黑框（输入框用自己的 3px 黑框），点一下就收起；对话框、菜单、底部弹层第一帧就完整显示，不淡入（所有打开处都传了 popupMotion，测试扫 lib/ 兜底；定时任务对话框的下拉在 Paper 下换成 app 自己的下拉）；输入框选中底色是不透明浅灰 #C8C8C8，黑字 12.5:1。Bull：access_log、access_setup、sync_section、local_section、llm_settings_row、LabelDialog、reply_card、diag_sheet 的警告带 ⚠、出错带 ✕ 和黄框；放行页 ⚠ 画成 49px 的问题一起修了；放行页的建议数、Host 设置页 ASK 大数字是计数不是提醒，没改。Hologram、Terminal、Carbon 的 ThemeData 逐字相同，Terminal/Carbon 15 对截图逐像素相同。报告 `/Users/bruce/rapp/agent/250068177/crew/theme-polish-report.md`，截图 `/Users/bruce/rapp/agent/250068177/crew/theme-polish-shots/`（测试渲染，不是真机）。
   - 来源:SF-261213-10、SF-261213-11 两个小弟报告里自己写的「没做到」(`/Users/bruce/rapp/agent/250068177/crew/sf-261213-10-report.md`「我定的细处」「没验证的」,`sf-261213-11-report.md`「没验证的」第 2 条)。
   - 一、Paper 下键盘焦点看得见:Mac/Windows 上用 Tab、方向键移动时,当前焦点项有 3 逻辑像素黑色实线框(或黑底白字),不用半透明。按钮、列表行、卡片、输入框都要。
