@@ -11,6 +11,15 @@
 
 ## 待办
 
+- [ ] SF-261213-15 | 2026-12-13 | 主题 · Paper 的键盘焦点、弹出不淡入、选中文字底色，Bull 剩下的提醒形状 | 小弟在做。Host 自定(东家 2026-12-13 授权)。
+  - 来源:SF-261213-10、SF-261213-11 两个小弟报告里自己写的「没做到」(`/Users/bruce/rapp/agent/250068177/crew/sf-261213-10-report.md`「我定的细处」「没验证的」,`sf-261213-11-report.md`「没验证的」第 2 条)。
+  - 一、Paper 下键盘焦点看得见:Mac/Windows 上用 Tab、方向键移动时,当前焦点项有 3 逻辑像素黑色实线框(或黑底白字),不用半透明。按钮、列表行、卡片、输入框都要。
+  - 二、Paper 下对话框、菜单、底部弹层出现和消失不做淡入淡出,直接出现;统一处理,不逐个漏。
+  - 三、Paper 下输入框选中文字的底色改成不透明(浅灰实色或反白),选中的字看得清;做不到写明原因。
+  - 四、Bull 下还只上色、没加图标或边框的提醒(trust_page、diag_sheet 2 处、reply_card、Host 设置页大数字、access_log/access_setup、sync_section、local_section、llm_settings_row、session_block):警告走 alertText 加 ⚠,出错加 ✕ 和黄框;只是数字强调、不是提醒的保持原样并写明原因。
+  - 不变:Hologram、Terminal、Carbon 一点不变。
+  - 任务单 `/Users/bruce/rapp/agent/250068177/crew/theme-polish-task.md`,报告 `theme-polish-report.md`(同目录)。
+
 - [ ] SF-261213-14 | 2026-12-13 | 应用锁 · Windows 上锁屏的输入焦点和只能输数字 | 等 Host 接手。
   - 现象(用户 2026-12-13,Windows):锁屏时输入焦点有问题,进了锁屏不能直接打字;而且只能输数字。
   - 要求一:一进锁屏,焦点就在密码输入框上,不用先点一下就能打字。
