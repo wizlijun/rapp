@@ -4639,3 +4639,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.213-omarchy-x86_64.tar.gz`（41,932,948 bytes，`c3c219fb116c355f3c29c15ec848f869a26282909e6a51b9e4e409903895b378`）
   - `rapp-omarchy-0.15.213-1-x86_64.pkg.tar.zst`（39,460,384 bytes，`2a3a9dd8b519366fa43752d7a5e9007f29cdaaf932c6c494c1cf9a9920454da7`）
   - `rapp-0.15.213-omarchy-x86_64-SHA256SUMS`（211 bytes，`66954aeef8682f0b43c2559022c3ff531622749b912e45ae86065e7a9259eeee`）
+
+## Linux 0.15.214 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.214`（GitHub Release ID `480041531`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015214-parity.md`），涵盖应用锁上锁后右键菜单「粘贴」不再通过 `clip_hold` 交出本机剪贴板（`fix/app-lock-clip-hold`）以及撤回 `SF-261213-08`。
+- 验证结果：27-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 单测全过（`rapp-service` `host::cron::tests` 14/14、`rapp-patrol` 26/26、`rapp-cli` 17/17）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `+513/513` 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.214`（Release ID `480041531`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.214-omarchy-x86_64.tar.gz`（41,924,011 bytes，`3a7cc26a1d46ac8535fa9a9c2b3d1946a794d6306435ea7a0c124d1a741e2295`）
+  - `rapp-omarchy-0.15.214-1-x86_64.pkg.tar.zst`（39,445,703 bytes，`ed4aa5498e40ee276e15e2cf7505a7e000a5f8bb177058cfa3f0cb342bc8e194`）
+  - `rapp-0.15.214-omarchy-x86_64-SHA256SUMS`（211 bytes，`d11dff2a21864ff1878986d0276687489d9dc70d1392d1e50ad3adc2ac76548b`）
