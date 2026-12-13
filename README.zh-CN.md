@@ -7,7 +7,7 @@ rApp 将远程 Mac 上的应用汇入一个工作台，让你在眼前这台电�
 
 推荐使用 Omarchy 平板电脑。
 
-[官网与下载](https://rapphub.com/?lang=zh) · [发布记录](https://github.com/wizlijun/rapp/releases) · [English](README.md)
+[官网与下载](https://rapphub.com/?lang=zh) · [发布记录](https://github.com/wizlijun/rapp/releases) · [代码签名政策](CODE_SIGNING.md) · [English](README.md)
 
 ## 安装
 
@@ -125,6 +125,13 @@ Linux 0.14.13 在应用画面和文字终端支持本地按住说话：长按右
 程序状态：用 `rapp-term run` 开的文本终端里，通过 OSC 7501 报告状态的 CLI，其状态（在干活、等确认、在提问、出错）显示在会话列表里，等你处理的会话进“需要你”。rApp 只读报告、答 CLI 的探测；只有你发的话、点的按钮才会输入到 CLI 里。被控端上需要 Claude Code ≥ 2.1.295、Codex ≥ 0.163.0、agy ≥ 1.4.0 或 OpenCode ≥ 2.4.5。OpenCode 不报告要你确认什么，rApp 从它的屏幕上读出命令；手机上的按钮和它屏幕上的一样；点「总是允许」，先看清以后不再问哪些命令，再确定。改文件和显示不全的命令，要打开会话再允许。在 `local/term.json` 里写 `"programStatus": false` 可对新开的会话关掉。
 
 多个文字终端：在文字终端里按 ⌘T（非 macOS 为 Ctrl+Shift+T），在同一目录、同一个 shell 里新开一个终端，被控 Mac 上是 Terminal 的新标签页，标题为 `<目录> · <程序>`。⌘W 或会话菜单的「结束终端」会结束这个终端（有程序在跑时先确认），标签页随之自动关闭；「关闭」只是不再查看，终端继续在被控端运行。
+
+## 代码签名政策（Code signing policy）
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **提交者、审核人与签名审批人**：[@wizlijun](https://github.com/wizlijun)
+- **隐私政策**：除用户或安装/运维人员明确请求外，本程序不会向其他网络系统传输任何信息。详见[隐私政策](https://rapphub.com/privacy.html)与完整[代码签名政策](CODE_SIGNING.md)。
 
 ## 许可证
 
