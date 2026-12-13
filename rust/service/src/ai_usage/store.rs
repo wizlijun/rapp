@@ -85,6 +85,10 @@ pub struct Task {
     /// the middle of a session changes at once (SF-261211-02: the Host card's title).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<(i64, String)>,
+    /// The rapp terminal it was last seen running in (`term:pty:<key>`), kept after it ends; none when that was never known
+    /// for sure (SF-261213-07).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_in: Option<String>,
 }
 
 fn is_default(u: &Use) -> bool {
@@ -175,6 +179,9 @@ impl Task {
         }
         if let Some((_, m)) = &self.model {
             v["model"] = json!(m);
+        }
+        if let Some(t) = &self.ran_in {
+            v["ran_in"] = json!(t);
         }
         if self.sub != Use::default() {
             v["subtasks"] = json!({"tokens": self.sub.tokens.json(), "usd": with_cost.then_some(self.sub.usd)});
@@ -306,6 +313,16 @@ impl Store {
         if let Some(t) = self.tasks.get_mut(id) {
             if t.label.as_deref() != Some(label) {
                 t.label = Some(label.to_string());
+                self.tasks_dirty = true;
+            }
+        }
+    }
+
+    /// Records that task `id` runs in the rapp terminal `term`.
+    pub fn ran_in(&mut self, id: &str, term: &str) {
+        if let Some(t) = self.tasks.get_mut(id) {
+            if t.ran_in.as_deref() != Some(term) {
+                t.ran_in = Some(term.to_string());
                 self.tasks_dirty = true;
             }
         }
