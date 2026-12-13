@@ -142,7 +142,9 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver {
     _readOff(frame).then((text) {
       _reading = false;
       if (text != null) _finish(ScanRead(text));
-    }, onError: (_) => _reading = false);
+    }, onError: (_) {
+      _reading = false;
+    });
   }
 
   @override

@@ -271,7 +271,7 @@ close-line delivery).
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.214); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.220); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
@@ -309,7 +309,7 @@ Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp connect`, `rapp pipe`, `ra
 (`--agy`), `rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json` / `--strict`),
 `rapp res` (`add` / `card` / `toc` / `ls` / `get` / `put` / `link`, with `--json`), `rapp ctx` (`ls` / `here` / `init` / `speak on|off`),
 `rapp auth` (`give` / `take` / `ls` / `run`), `rapp trust` (`ls` / `close`), `rapp audit` (`--days N` / `--json`),
-`rapp app` (`ls` / `send` / `wait` / `read`), `rapp lock` (`set` / `off` / `public on|off`), `rapp wipe`,
+`rapp app` (`ls` / `send` / `wait` / `read` / `clear` / `key`), `rapp lock` (`set` / `off` / `public on|off`), `rapp wipe`,
 `rapp diag` (`show` / `apply` / `log` / `prompt`), `rapp screen` (`status` / `install` / `uninstall`, macOS),
 or `rapp update` (`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux
 online self-replacement is disabled (`not_launchd`, exit 7) and directs to the
