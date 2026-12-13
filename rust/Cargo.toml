@@ -20,6 +20,8 @@ hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 sha2 = "0.10"
+# Templates are YAML (canvas spec D29). Without `encoding`: only text (`&str`) is parsed, never bytes.
+yaml-rust2 = { version = "0.13", default-features = false }
 rand = "0.9"
 tempfile = "3"
 ring = "0.17"

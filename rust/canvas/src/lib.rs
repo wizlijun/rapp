@@ -5,5 +5,6 @@
 pub mod doc;
 pub mod edit;
 pub mod schema;
+pub mod template;
 
 pub use doc::{frame_of, parse_last, Canvas, Edge, Filter, Frame, Node, Rec, Source};

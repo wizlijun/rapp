@@ -12,14 +12,14 @@ use serde_json::{Map, Value};
 
 use crate::doc::parse_last;
 
-/// Collects problems, each prefixed with what it is about.
-struct Ck<'a> {
-    who: String,
-    out: &'a mut Vec<String>,
+/// Collects problems, each prefixed with what it is about. The template check uses it too.
+pub(crate) struct Ck<'a> {
+    pub(crate) who: String,
+    pub(crate) out: &'a mut Vec<String>,
 }
 
 impl Ck<'_> {
-    fn bad(&mut self, what: impl std::fmt::Display) {
+    pub(crate) fn bad(&mut self, what: impl std::fmt::Display) {
         if self.who.is_empty() {
             self.out.push(what.to_string());
         } else {
@@ -29,7 +29,7 @@ impl Ck<'_> {
 
     /// `m[key]`, when it is there and of type `ty`. Says what is wrong otherwise; `need` makes a
     /// missing key a problem. `path` is what the message calls the object, empty for none.
-    fn get<'v>(&mut self, m: &'v Map<String, Value>, path: &str, key: &str, ty: Ty, need: bool) -> Option<&'v Value> {
+    pub(crate) fn get<'v>(&mut self, m: &'v Map<String, Value>, path: &str, key: &str, ty: Ty, need: bool) -> Option<&'v Value> {
         let name = if path.is_empty() { key.to_string() } else { format!("{path}.{key}") };
         let Some(v) = m.get(key) else {
             if need {
@@ -46,12 +46,12 @@ impl Ck<'_> {
         }
     }
 
-    fn obj<'v>(&mut self, m: &'v Map<String, Value>, path: &str, key: &str, need: bool) -> Option<&'v Map<String, Value>> {
+    pub(crate) fn obj<'v>(&mut self, m: &'v Map<String, Value>, path: &str, key: &str, need: bool) -> Option<&'v Map<String, Value>> {
         self.get(m, path, key, Ty::Obj, need).and_then(Value::as_object)
     }
 
     /// Each item of the list `m[key]` is of type `ty`.
-    fn list(&mut self, m: &Map<String, Value>, path: &str, key: &str, ty: Ty) {
+    pub(crate) fn list(&mut self, m: &Map<String, Value>, path: &str, key: &str, ty: Ty) {
         let Some(items) = self.get(m, path, key, Ty::Arr, false).and_then(Value::as_array) else { return };
         for (i, v) in items.iter().enumerate() {
             if let Some(why) = ty.why_not(v) {
@@ -62,7 +62,7 @@ impl Ck<'_> {
 }
 
 #[derive(Clone, Copy)]
-enum Ty {
+pub(crate) enum Ty {
     Str,
     /// A string that is not empty.
     Name,
@@ -72,6 +72,9 @@ enum Ty {
     Obj,
     Arr,
     Bool,
+    Num,
+    /// Anything: only that the key is there.
+    Any,
     StrOrNum,
     Color,
     /// The number 1: the version.
@@ -96,6 +99,7 @@ impl Ty {
             Ty::Obj if !v.is_object() => fail("要是对象"),
             Ty::Arr if !v.is_array() => fail("要是列表"),
             Ty::Bool if !v.is_boolean() => fail("要是 true 或 false"),
+            Ty::Num if !v.is_number() => fail("要是数"),
             Ty::StrOrNum if !v.is_string() && !v.is_number() => fail("要是文字或数"),
             Ty::Color if !v.as_str().is_some_and(is_color) => fail("要是 1 到 6，或者 #rrggbb 这样的颜色"),
             Ty::V1 if v.as_i64() != Some(1) => Some(format!("是 {v}，这一版只认 1")),
