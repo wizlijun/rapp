@@ -1,5 +1,5 @@
-// 今日算力's menu (SF-261213-23): 刷新 on top, then every device of the sum, one row each (name, busy time, tasks,
-// when it was read; greyed when left out). It opens under the block, from its left edge to the right, like a dropdown;
+// 今日算力's menu (SF-261213-23): 刷新 on top, then every device of the sum, one row each (name, 工时 / 忙碌 as the
+// block says them (SF-261213-27), tasks, when it was read; greyed when left out). It opens under the block, from its left edge to the right, like a dropdown;
 // from its right edge to the left when the right has no room.
 import 'dart:async';
 import 'dart:math' as math;
@@ -157,7 +157,12 @@ class ComputeMenu extends StatelessWidget {
                           style: base.copyWith(color: colour, fontWeight: FontWeight.w600)),
                     ),
                     const SizedBox(width: 8),
-                    Text('忙 ${aiHours(r.busyMin)}', style: base.copyWith(color: colour)),
+                    // The two numbers are never cut; the name gives way.
+                    Text(computePair(r.workMin, r.busyMin),
+                        key: Key('compute-pair-${r.id ?? 'local'}'),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: base.copyWith(color: colour)),
                   ]),
                   const SizedBox(height: 2),
                   Text(line, key: Key('compute-line-${r.id ?? 'local'}'), style: small),
@@ -213,6 +218,11 @@ class ComputeMenu extends StatelessWidget {
                         key: const Key('compute-summed'), style: small),
                   ),
                 Divider(height: 1, thickness: 1, color: t.line),
+                // What the two numbers of every row are.
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                  child: Text(computeWords, key: const Key('compute-head'), textAlign: TextAlign.end, style: small),
+                ),
                 Flexible(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.symmetric(vertical: 4),

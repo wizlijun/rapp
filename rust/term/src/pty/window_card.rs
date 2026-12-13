@@ -120,18 +120,23 @@ pub fn under_holder(pid: u32, term_dir: &std::path::Path) -> bool {
 
 /// Whether one of `pid`'s ancestors (by `parent`, up to the first process) is `holder`.
 pub fn descends(pid: u32, parent: impl Fn(u32) -> Option<u32>, holder: impl Fn(u32) -> bool) -> bool {
+    holder_above(pid, parent, holder).is_some()
+}
+
+/// The first of `pid`'s ancestors (by `parent`, up to the first process) that is `holder`; never `pid` itself.
+pub fn holder_above(pid: u32, parent: impl Fn(u32) -> Option<u32>, holder: impl Fn(u32) -> bool) -> Option<u32> {
     let mut p = pid;
     // Deeper than any real tree; a loop in what `parent` says ends too.
     for _ in 0..256 {
         match parent(p) {
             Some(up) if up > 1 && up != p => p = up,
-            _ => return false,
+            _ => return None,
         }
         if holder(p) {
-            return true;
+            return Some(p);
         }
     }
-    false
+    None
 }
 
 /// The bytes that draw `line` over the last of `rows` rows, reversed and as wide as the window's `cols`: cut between
@@ -284,6 +289,27 @@ mod tests {
         assert!(!descends(10, parent, |_| false));
         assert!(!descends(20, parent, |p| p == 99), "a loop ends");
         assert!(!descends(77, parent, |_| true), "no such process");
+    }
+
+    #[test]
+    fn the_walk_stops_at_256() {
+        // Every process has a parent one above it: deeper than any real tree.
+        let asked = std::cell::Cell::new(0u32);
+        let up = |p: u32| {
+            asked.set(asked.get() + 1);
+            Some(p + 1)
+        };
+        assert_eq!(holder_above(10, up, |p| p == 10 + 300), None);
+        assert_eq!(asked.get(), 256);
+        // A loop in what the parents say ends too.
+        let tree = std::collections::HashMap::from([(20, 21), (21, 22), (22, 20)]);
+        assert_eq!(holder_above(20, |p| tree.get(&p).copied(), |_| false), None);
+        // The first holder from the process up, never the process itself.
+        let tree = std::collections::HashMap::from([(10, 9), (9, 8), (8, 7), (7, 1)]);
+        let parent = |p: u32| tree.get(&p).copied();
+        assert_eq!(holder_above(10, parent, |p| p == 8 || p == 7), Some(8));
+        assert_eq!(holder_above(10, parent, |p| p == 10), None);
+        assert_eq!(holder_above(10, parent, |p| p == 1), None, "not the first process");
     }
 
     /// A process whose parent has a holder's socket in the terminal directory runs under a holder.

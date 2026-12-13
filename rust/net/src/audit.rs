@@ -17,6 +17,8 @@ pub mod via {
     pub const ANSWER: &str = "answer";
     pub const TRUST: &str = "trust";
     pub const HOST_START: &str = "host_start";
+    /// A line to a Host (`rapp host send`), sent or refused: `decision` says which, and why not.
+    pub const HOST_SEND: &str = "host_send";
     /// A person asked to let a command of a terminal use an app of a computer (`rapp app`), on that terminal's own card.
     pub const APP: &str = "app";
 }

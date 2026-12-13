@@ -704,20 +704,21 @@ typedef AiQuotaPart = ({String text, bool stale});
   return (text: '额度 ${parts.map((p) => p.text).join(' · ')}', level: level, parts: parts);
 }
 
-/// The card's second line: 「今天 7 个任务 · 忙碌 6.2h · ≈$41.3」; 「统计中…」 while backfilling; offline adds
-/// 「离线 · 截至 18:20」.
+/// The card's second line: 「今天 7 个任务 · 工时 12.4h · 忙碌 6.2h · ≈$41.3」 (工时 first, as 今日算力 says them);
+/// 「统计中…」 while backfilling; offline puts 「离线 · 截至 18:20」 first.
 String aiTodayLine(AiUsage u, {bool offline = false}) {
-  final parts = <String>[];
+  // Offline goes first: a long line is cut at its end, and that it is offline matters most (SF-261213-27).
+  final parts = <String>[if (offline) '离线 · 截至 ${aiClock(aiTime(u.at))}'];
   if (u.backfilling) {
     parts.add('统计中…');
   } else {
     final d = u.today ?? const AiPeriod();
     parts.add('今天 ${d.tasks} 个任务');
+    parts.add('工时 ${aiHours(d.workMin)}');
     parts.add('忙碌 ${aiHours(d.busyMin)}');
     final c = aiCostWord(d.cost, currency: u.currency, perUsd: u.perUsd);
     if (c != null) parts.add(c);
   }
-  if (offline) parts.add('离线 · 截至 ${aiClock(aiTime(u.at))}');
   return parts.join(' · ');
 }
 

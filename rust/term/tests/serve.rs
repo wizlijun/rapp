@@ -863,6 +863,33 @@ async fn end_unknown_term_is_no_such() {
     w.stop().await;
 }
 
+/// The pids of the processes `pid` started.
+fn children_of(pid: i32) -> Vec<i32> {
+    let out = std::process::Command::new("pgrep").args(["-P", &pid.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect()
+}
+
+#[tokio::test]
+async fn whose_finds_the_terminal_of_a_child() {
+    let w = Worker::start(None).await;
+    let win = Window::start(&w.pty_dir(), &["--name", "t", "--", "/bin/sh", "-c", "sleep 30; true"]);
+    let id = id_of(&w.pty_dir(), "t").await;
+    // The sleep the shell in the terminal started: two levels below its holder.
+    let end = Instant::now() + WAIT;
+    let sleep = loop {
+        if let Some(p) = win.children().into_iter().flat_map(children_of).next() {
+            break p;
+        }
+        assert!(Instant::now() < end, "no sleep under {}", win.pid());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(w.ask(json!({"op": "whose", "pid": sleep})).await, [json!({"ok": true, "term": id, "name": "t"})]);
+    // This test runs in no terminal of the worker.
+    assert_eq!(w.ask(json!({"op": "whose", "pid": std::process::id()})).await, [json!({"error": "not found"})]);
+    assert_eq!(w.ask(json!({"op": "whose", "pid": 0})).await, [json!({"error": "not found"})]);
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn end_reaches_holder() {
     let w = Worker::start(None).await;

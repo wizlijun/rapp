@@ -7,6 +7,7 @@ use super::cron;
 use super::ledger::Books;
 use super::login;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
+use super::send;
 use super::upgrade;
 use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade, Why};
 use crate::state::State;
@@ -537,6 +538,11 @@ impl Host {
                 self.restart(ctx, o).await?;
                 Some(true)
             }
+            Do::Send { line, left } => {
+                let out = self.host_send(ctx, &line, o.until, &left).await?;
+                let _ = o.reply.send(out);
+                Some(false)
+            }
         }
     }
 
@@ -986,11 +992,16 @@ impl Host {
     /// box. Somebody who types just between the look and the patrol gets both in one line; none did for
     /// `Waits::others`. Else the refusal stays. None as for `reply`.
     async fn push_to_empty_box(&self, ctx: &Ctx, term: &str, text: &str) -> Option<Result<(), String>> {
+        Some(self.say_to_empty_box(ctx, term, text).await?.map(drop))
+    }
+
+    /// `push_to_empty_box`, with the status the line went to.
+    async fn say_to_empty_box(&self, ctx: &Ctx, term: &str, text: &str) -> Option<Result<Option<u64>, String>> {
         let page = unless_stopped(ctx, self.ask(json!({"op": "read", "term": term}), term::ASK_WAIT)).await?;
         let Some(seq) = page.ok().and_then(|p| plan::empty_box(&p)) else { return Some(Err(plan::TYPED.into())) };
         // `here` is for answers only.
         let say = json!({"op": "say", "here": "", "term": term, "text": text, "enter": true, "seq": seq});
-        Some(self.send(ctx, say).await?.map_err(plan::say_error))
+        Some(self.send(ctx, say).await?.map(|()| Some(seq)).map_err(plan::say_error))
     }
 
     /// The Host's first line after `host_init` (`settings::greet_path`), once it is there: sent as the line of `say` is,
@@ -1028,6 +1039,11 @@ impl Host {
     /// A request that sends something to a terminal. None when the component is to stop: nothing was asked for. One
     /// under way then still has `LAST_REPLY` to end.
     async fn send(&self, ctx: &Ctx, what: Value) -> Option<Result<(), String>> {
+        Some(self.send_for(ctx, what).await?.map(drop))
+    }
+
+    /// `send`, with rapp-term's answer.
+    async fn send_for(&self, ctx: &Ctx, what: Value) -> Option<Result<Value, String>> {
         if ctx.is_stopped() {
             return None;
         }
@@ -1037,7 +1053,73 @@ impl Host {
             Some(r) => r,
             None => tokio::time::timeout(LAST_REPLY, ask).await.unwrap_or_else(|_| Err("stopped".into())),
         };
-        Some(r.map(drop))
+        Some(r)
+    }
+
+    /// `rapp host send` (host-send spec §4): `line` to the Host's terminal (the one marked as the Host Agent's), now, if
+    /// `plan::can_send` lets it; the answer for `send::here_unless`, with the status it went to when that is known. A line asked
+    /// for `until` is not sent later: whoever asked has been told it was not; nor once `left`: nobody waits for it.
+    /// None when the component is to stop.
+    async fn host_send(&mut self, ctx: &Ctx, line: &str, until: Instant, left: &AtomicBool) -> Option<Value> {
+        if Instant::now() >= until {
+            return Some(rapp_net::line::err(send::BUSY));
+        }
+        if left.load(Ordering::Relaxed) {
+            return Some(rapp_net::line::err(send::LEFT));
+        }
+        let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
+        // A look that could not tell is no answer that there is no Host.
+        let Some(row) = terms.into_iter().find(|r| r.host_agent) else { return Some(rapp_net::line::err(send::no_row(busy))) };
+        let asked = now();
+        let how = match plan::can_send(&row, &self.mem, asked) {
+            Ok(how) => how,
+            Err(e) => {
+                self.ended("host_send", &Err(e.into()));
+                return Some(rapp_net::line::err(e));
+            }
+        };
+        // The look took a while.
+        if left.load(Ordering::Relaxed) {
+            return Some(rapp_net::line::err(send::LEFT));
+        }
+        // Whoever asked waits so long for the answer: none is begun after that, and it is not sent.
+        let late = || send::too_late(until, Instant::now());
+        if late() {
+            return Some(rapp_net::line::err(send::BUSY));
+        }
+        let r = match how {
+            // As a wake goes.
+            plan::SendHow::Reply { seq } => match self.reply(ctx, json!({"term": row.id, "text": line, "seq": seq})).await? {
+                Err(e) if e == plan::TYPED && !late() => self.say_to_empty_box(ctx, &row.id, line).await?,
+                r => r.map(|()| Some(seq)),
+            },
+            // At work, its status changes too fast to send for one: not over what somebody left in its box.
+            plan::SendHow::Say => {
+                let page = unless_stopped(ctx, self.ask(json!({"op": "read", "term": row.id}), term::ASK_WAIT)).await?;
+                match page.ok().and_then(|p| plan::empty_box(&p)) {
+                    None => Err(plan::TYPED.to_string()),
+                    Some(_) if late() => Err(send::BUSY.into()),
+                    Some(_) => {
+                        let say = json!({"op": "say", "here": "", "term": row.id, "text": line, "enter": true});
+                        match self.send_for(ctx, say).await? {
+                            Ok(v) => Ok(v["seq"].as_u64()),
+                            // It came to a question meanwhile.
+                            Err(e) if e == rapp_term::serve::commands::code::ASKING => Err(plan::BLOCKED.into()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                }
+            }
+        };
+        let ended = r.as_ref().map(drop).map_err(Clone::clone);
+        self.ended("host_send", &ended);
+        if plan::maybe_sent(&ended) {
+            self.mem.own_input(asked, now(), r.as_ref().ok().copied().flatten());
+        }
+        Some(match r {
+            Ok(seq) => json!({"ok": true, "term": row.id, "seq": seq}),
+            Err(e) => rapp_net::line::err(&e),
+        })
     }
 
     /// A look at the Host's screen for a sign-in its AI tool wants (host-component spec, AI 工具要重新登录), while it is

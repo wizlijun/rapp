@@ -101,7 +101,8 @@ pub enum Op {
         keys: Vec<String>,
     },
     /// `rapp term` from a terminal of another device: `cmd` is `ls`, `find`, `open`, `send`, `read` or `end`, `args` what it
-    /// takes; `caller` is the terminal it was typed in. An older device answers "unknown op" and does nothing.
+    /// takes; `caller` is the terminal it was typed in. `host_send` (`rapp host send --on`) is a line to the Host of the
+    /// device, `args` `{"text"}`. An older device answers "unknown op" and does nothing.
     TermCmd {
         cmd: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -456,12 +457,12 @@ pub enum Op {
 }
 
 impl Op {
-    /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice; a second
-    /// `host_act` restarts the Host again or runs another round; an app's `send` says the same thing twice, and its `clear`
-    /// and `key` press keys twice.
+    /// Whether it may go out at most once: done twice, an `open` makes two terminals, a `send` types twice and a `host_send`
+    /// says its line twice; a second `host_act` restarts the Host again or runs another round; an app's `send` says the same
+    /// thing twice, and its `clear` and `key` press keys twice.
     pub fn once(&self) -> bool {
         match self {
-            Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"),
+            Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume" | "host_send"),
             Op::AppCmd { verb, .. } => matches!(verb.as_str(), "send" | "clear" | "key"),
             Op::ResLink { .. } => true,
             Op::HostAct { .. } => true,
@@ -893,12 +894,12 @@ mod tests {
 
     #[test]
     fn term_cmd_wire() {
-        for cmd in ["ls", "find", "open", "send", "read", "end", "park", "resume"] {
+        for cmd in ["ls", "find", "open", "send", "read", "end", "park", "resume", "host_send"] {
             let v = json!({"op":"term_cmd","cmd":cmd,"args":{"name":"w"}});
             let op = Op::TermCmd { cmd: cmd.into(), caller: None, args: json!({"name":"w"}) };
             assert_eq!(serde_json::to_value(&op).unwrap(), v);
             assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
-            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end" | "park" | "resume"), "{cmd}");
+            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end" | "park" | "resume" | "host_send"), "{cmd}");
         }
         let v = json!({"op":"term_cmd","cmd":"end","caller":{"term":"term:pty:a","name":"boss"},"args":{"term":"term:pty:k"}});
         let caller = FarCaller { term: "term:pty:a".into(), name: "boss".into(), gone: None };
