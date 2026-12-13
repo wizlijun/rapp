@@ -435,14 +435,116 @@ final class AppSendTests: XCTestCase {
         XCTAssertEqual(d.input, "Run the probe ag")
     }
 
-    func testFocusLostMidTypingStopsAndClears() throws {
+    func testFocusReadLostMidTypingWhileKeysStillLandIsSetAgainAndSends() throws {
         let d = anti()
         d.afterCall = { [unowned d] call in if case .type = call { d.focused = false } }
         let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
-        guard case .failed(.write, _, let why) = r else { return XCTFail("\(r)") }
-        XCTAssertTrue(why.contains("焦点"), why)
-        XCTAssertEqual(d.calls, [.focus, .type("Run the probe ag"), .focus, .backspace(16)])
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
+        XCTAssertEqual(d.calls, [
+            .focus, .type("Run the probe ag"), .focus, .type("ain and tell me "), .focus, .type("the time"), .press,
+        ])
+    }
+
+    // MARK: - SF-261213-17: focus lost while typing into Antigravity
+
+    func testWordsAlreadyInTheBoxAreReportedBeforeSendingAndNothingIsAdded() throws {
+        let d = anti()
+        d.input = "Ask Mia first"
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .humanBusy("输入框里有没发出去的字"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(d.input, "Ask Mia first")
+    }
+
+    func testTheStartOfThisMessageLeftInTheBoxIsClearedAndTypedAgain() throws {
+        let d = anti()
+        d.input = "Run the pro"
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
+        XCTAssertEqual(d.calls, [.focus, .backspace(11), .focus, .type("Run the probe"), .press])
+        XCTAssertEqual(d.turns.last?.paragraphs, ["Run the probe"])
+    }
+
+    func testTheStartOfThisMessageLeftWhileSomeoneUsesTheAppIsNotTouched() throws {
+        let d = anti()
+        d.input = "Run the pro"
+        d.frontmost = [false, true]
+        d.idle = [5]
+        guard case .humanBusy = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        else { return XCTFail() }
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(d.input, "Run the pro")
+    }
+
+    func testKeysGoingAstrayMidTypingAreClearedAndTheBoxIsAsBefore() throws {
+        let d = anti()
+        // After the first piece the focus goes somewhere else and stays: keys no longer reach the box.
+        d.afterCall = { [unowned d] call in
+            if case .type = call { d.focused = false; d.typeIgnored = true }
+        }
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .failed(.write, .noEffect, let why) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(why, "打字途中输入框没了焦点，字也不进输入框了，停下没打完。打进去的字已经清掉，输入框和发之前一样")
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe ag"), .focus, .type("ain and tell me "), .focus, .backspace(16)])
         XCTAssertEqual(d.input, "")
+        XCTAssertFalse(d.calls.contains(.press))
+    }
+
+    func testKeysGoingAstrayWithNoWayBackSayTheWordsAreLeft() throws {
+        let d = anti()
+        d.afterCall = { [unowned d] call in
+            if case .type = call { d.focused = false; d.typeIgnored = true; d.focusFails = true }
+        }
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .failed(.write, .partial, let why) = r else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.hasSuffix("输入框里还留着字"), why)
+        // No Backspace without the focus; one Escape to close a menu, then nothing.
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe ag"), .focus, .type("ain and tell me "),
+                                 .focus, .dismissPopup, .focus])
+        XCTAssertEqual(d.input, "Run the probe ag")
+    }
+
+    /// Antigravity's box as Host saw it on 2026-12-13: a path after a blank and a colour code.
+    private let pathAndColour = "Please read /Users/x/notes.md and #F2845C"
+
+    func testPathAndColourWithAMenuThatTakesOnlyTheFocusReadAreTypedAndSent() throws {
+        let d = anti()
+        d.menu = .readsFocus
+        d.menuTriggers = ["/", "#"]
+        let r = performSend(pathAndColour, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
+        XCTAssertEqual(d.calls, [
+            .focus, .type("Please read /Use"), .focus, .type("rs/x/notes.md an"), .type("d #F2845C"), .press,
+        ])
+        XCTAssertEqual(d.turns.last?.paragraphs, [pathAndColour])
+    }
+
+    func testPathWithAMenuThatTakesTheKeysIsClosedClearedAndNamed() throws {
+        let d = anti()
+        d.menu = .takesKeys
+        d.menuTriggers = ["/", "#"]
+        let r = performSend("Look at /Users/x/rapp/notes.md and #F2845C", chat: "rapp-probe",
+                            profile: try antiProfile(), driver: d)
+        guard case .failed(.write, .noEffect, let why) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(why, "打字途中输入框没了焦点，字也不进输入框了，停下没打完。停在「/Users/x」，多半是「/」弹出了补全菜单。"
+                       + "打进去的字已经清掉，输入框和发之前一样")
+        XCTAssertEqual(d.calls, [.focus, .type("Look at /Users/x"), .focus, .dismissPopup, .focus, .backspace(9)])
+        XCTAssertEqual(d.input, "")
+        XCTAssertFalse(d.menuOpen)
+    }
+
+    func testClearingNeverUsesAnythingButKeysAndSetValue() throws {
+        // The driver has no clipboard; this only pins the calls a typed send may make.
+        let d = anti()
+        d.menu = .takesKeys
+        _ = performSend("Look at /Users/x/rapp/notes.md", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let allowed: (FakeCall) -> Bool = {
+            switch $0 {
+            case .focus, .dismissPopup, .type, .backspace, .press, .activateAndReturn: return true
+            default: return false
+            }
+        }
+        XCTAssertTrue(d.calls.allSatisfy(allowed), "\(d.calls)")
     }
 
     func testCutWindowAtTheFirstLookIsUnverifiableAndTouchesNothing() throws {
