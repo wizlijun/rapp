@@ -183,6 +183,9 @@ async fn kept_ones_are_not_among_the_eight() {
     assert!(said.contains("常驻最多 4 个，没有标"), "{said}");
     let said = r.refused(None, &["keep", &kept[0], "--off"], 5).await;
     assert!(said.contains("标常驻"), "{said}");
+    // What the report shows (SF-261213-28 acceptance): `cargo test --test term_cmds kept_ones -- --nocapture`.
+    println!("rapp term ls:\n{}", r.ok(None, &["ls"]).await);
+    println!("rapp term ls --json:\n{}", r.ok(None, &["ls", "--json"]).await);
     for row in r.ls().await {
         let want = if kept.contains(&row.id) { "常驻" } else { "-" };
         assert_eq!(row.keep, want, "{row:?}");

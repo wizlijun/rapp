@@ -917,7 +917,7 @@ impl Worker {
         note: Option<&str>,
         gone: impl Future<Output = ()>,
     ) -> Value {
-        let How { hold, no_pin, keep } = how;
+        let How { hold, keep, .. } = how;
         tokio::pin!(gone);
         // The Host names the model of each 小弟 it sends off (model tier spec §3); a person need not.
         let from_host = who.as_ref().is_some_and(|w| w.far.is_none() && super::lock(&self.host).as_deref() == Some(w.caller.term.as_str()));
@@ -928,7 +928,7 @@ impl Worker {
         if let Some(card) = self.gate.same(who.map(|w| w.caller), None, None, Some(&key)) {
             return self.open_result(&card.target.id, card.wid, hold, gone.as_mut()).await;
         }
-        let (st, line) = match self.open_for(who, name, cwd, argv, no_pin, keep, gone.as_mut()).await {
+        let (st, line) = match self.open_for(who, name, cwd, argv, how, gone.as_mut()).await {
             Ok(x) => x,
             Err(e) => return json!({ "error": e }),
         };
@@ -954,8 +954,7 @@ impl Worker {
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
-        no_pin: bool,
-        keep: bool,
+        How { no_pin, keep, .. }: How,
         gone: Pin<&mut impl Future<Output = ()>>,
     ) -> Result<(Status, Option<String>), String> {
         // As for `open_named`: one that `run` would change is no good.
