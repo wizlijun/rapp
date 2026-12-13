@@ -14,6 +14,7 @@ import 'package:rapp/embed/local_ime.dart';
 import 'package:rapp/embed/flutter_editor.dart';
 import 'package:rapp/embed/geometry.dart';
 import 'package:rapp/embed/input_dock.dart' show desktopComposerAt, dockMove;
+import 'package:rapp/embed/inline_bar.dart';
 import 'package:rapp/embed/key_bar.dart';
 import 'package:rapp/embed/modifier_latch.dart';
 import 'package:rapp/embed/panel_place.dart';
@@ -21,6 +22,7 @@ import 'package:rapp/embed/picture.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/history/history_list.dart';
+import 'package:rapp/embed/voice_button.dart' show sendVoice;
 import 'package:rapp/embed/voice_ring.dart' show VoicePick;
 import 'package:rapp/embed/voice_tidy_card.dart';
 import 'package:rapp/hub_client.dart';
@@ -2312,6 +2314,244 @@ void main() {
       await tester.pump();
       expect(find.text('写给 Safari · ↑ 上一条'), findsOneWidget);
       expect(find.text('写给 Safari'), findsNothing);
+    });
+
+    // ---- 就地写作条 (inline-ime spec 2026-12-13) ----
+    group('inline bar', () {
+      final barFinder = find.byKey(const Key('composer-bar'));
+
+      // A key typed with a Chinese local input method on the picture: the runner held it and asks for the bar.
+      Future<void> imeKey(WidgetTester tester) async {
+        port.emit(const ComposeKeyEvent(1, ime: true));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+      }
+
+      testWidgets('a Chinese key on the picture: the bar at the last press, the caret in it, then the replay',
+          (tester) async {
+        RemoteSession.barsOpened = 0; // the first bars of a launch
+        await showPicture(tester);
+        await tester.tapAt(const Offset(300, 250));
+        await tester.pump(kDoubleTapTimeout);
+        port.calls.clear();
+        await imeKey(tester);
+        final rs = es.currentRemote!;
+        expect(rs.composer.barShown, isTrue);
+        expect(barFinder, findsOneWidget);
+        expect(find.byKey(const Key('composer-box')), findsNothing); // the panel's own frame is not up
+        expect(rs.composer.editorFocused, isTrue);
+        expect(es.pictureFocused, isNull);
+        expect(callsOf('compose_replay'), [
+          {'sid': 1}
+        ]);
+        // On the press: centred on it, its first line on the press's row.
+        final r = tester.getRect(barFinder);
+        expect(r.center.dx, moreOrLessEquals(300, epsilon: 1));
+        expect(r.top, lessThan(250));
+        expect(r.top + 51, greaterThan(250));
+        // Its label and, for the first bars of a launch, the keys.
+        expect(find.byKey(const Key('bar-tag')), findsOneWidget);
+        expect(find.text('本机'), findsOneWidget);
+        expect(tester.widget<Text>(find.byKey(const Key('bar-note'))).data, barKeysHint);
+        // The 快捷区 is not under it.
+        expect(find.byType(KeyBar), findsNothing);
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('nothing clicked: the bar at the bottom centre', (tester) async {
+        await showPicture(tester);
+        await imeKey(tester);
+        final r = tester.getRect(barFinder);
+        expect(r.center.dx, moreOrLessEquals(400, epsilon: 1));
+        expect(r.bottom, greaterThan(400));
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('用远端输入法 on, a password field, no panel here: the key opens nothing', (tester) async {
+        await showPicture(tester);
+        final rs = es.currentRemote!;
+        rs.setRemoteIme(true);
+        await imeKey(tester);
+        expect(rs.composer.open, isFalse);
+        expect(callsOf('compose_replay'), isEmpty);
+        rs.setRemoteIme(false);
+        await imeKey(tester);
+        expect(rs.composer.barShown, isTrue);
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('「打开写作版」: the key opens the writing panel instead', (tester) async {
+        await showPicture(tester);
+        final rs = es.currentRemote!;
+        rs.setProfile(const ResolvedProfile(chinese: ChineseOnPicture.panel));
+        await imeKey(tester);
+        expect(rs.composer.open, isTrue);
+        expect(rs.composer.barShown, isFalse);
+        expect(find.byKey(const Key('composer-box')), findsOneWidget);
+        expect(callsOf('compose_replay'), hasLength(1));
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('「上屏就发」 is not built yet: the bar', (tester) async {
+        await showPicture(tester);
+        final rs = es.currentRemote!;
+        rs.setProfile(const ResolvedProfile(chinese: ChineseOnPicture.live));
+        await imeKey(tester);
+        expect(rs.composer.barShown, isTrue);
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('Esc folds the bar, the words stay; the next Chinese key brings them back', (tester) async {
+        await showPicture(tester);
+        await imeKey(tester);
+        await tester.enterText(fieldFinder, '修复');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        final rs = es.currentRemote!;
+        expect(rs.composer.open, isFalse);
+        expect(barFinder, findsNothing); // at once, no fold
+        expect(callsOf('composer_send'), isEmpty);
+        await imeKey(tester);
+        expect(text(tester), '修复');
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('⏎ sends it all the writing panel\'s way, the bar folds once it is in, and Return follows',
+          (tester) async {
+        await showPicture(tester);
+        await imeKey(tester);
+        await tester.enterText(fieldFinder, '修复');
+        port.calls.clear();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(callsOf('composer_send').single['pieces'], [
+          {'text': '修复'}
+        ]);
+        expect(text(tester), isEmpty);
+        expect(tester.widget<Text>(find.byKey(const Key('bar-tag'))).data, barSending);
+        final rs = es.currentRemote!;
+        rs.apply(const ComposerStateEvent(1, done: ComposerDone(1, null)));
+        await tester.pump();
+        expect(rs.composer.open, isFalse);
+        expect(callsOf('key').where((k) => k['keyCode'] == 36), hasLength(1)); // the Return after
+        await tester.pump();
+        expect(es.pictureFocused, 1); // the keys are the picture's again: the next y / n goes to A
+        await tester.pump(const Duration(seconds: 60)); // the send's own timers
+      });
+
+      testWidgets('what did not go: 重试 and 放回 on the bar', (tester) async {
+        await showPicture(tester);
+        await imeKey(tester);
+        await tester.enterText(fieldFinder, '修复');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        es.currentRemote!.apply(const ComposerStateEvent(1, done: ComposerDone(0, '没有发出去')));
+        await tester.pump();
+        expect(find.byKey(const Key('bar-retry')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('bar-put-back')));
+        await tester.pump();
+        expect(text(tester), '修复');
+        await tester.pump(const Duration(seconds: 60)); // the send's own timers
+      });
+
+      testWidgets('⏎ on an empty bar folds it, and A gets the Return', (tester) async {
+        await showPicture(tester);
+        await imeKey(tester);
+        port.calls.clear();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(es.currentRemote!.composer.open, isFalse);
+        expect(callsOf('composer_send'), isEmpty);
+        expect(callsOf('key').where((k) => k['keyCode'] == 36), hasLength(1));
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('⌃C folds the bar with its words kept, then A gets ⌃C', (tester) async {
+        await showPicture(tester);
+        await imeKey(tester);
+        await tester.enterText(fieldFinder, '修');
+        port.calls.clear();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        final rs = es.currentRemote!;
+        expect(rs.composer.open, isFalse);
+        expect(callsOf('key'), [
+          {'sid': 1, 'keyCode': 8, 'modifiers': 1 << 18}
+        ]);
+        await imeKey(tester);
+        expect(text(tester), '修');
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('⌃C in the writing panel is not the bar\'s', (tester) async {
+        await showPicture(tester);
+        es.composerKey();
+        await tester.pump();
+        await tester.pump();
+        port.calls.clear();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(es.currentRemote!.composer.open, isTrue);
+        expect(callsOf('key'), isEmpty);
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('⌃⏎ turns the bar into the writing panel, the same editor and words', (tester) async {
+        await showPicture(tester);
+        await imeKey(tester);
+        await tester.enterText(fieldFinder, '修复一下');
+        final before = field(tester).controller;
+        es.composerKey();
+        await tester.pump();
+        await tester.pump();
+        final rs = es.currentRemote!;
+        expect(rs.composer.open, isTrue);
+        expect(rs.composer.barShown, isFalse);
+        expect(barFinder, findsNothing);
+        expect(find.byKey(const Key('composer-box')), findsOneWidget);
+        expect(identical(field(tester).controller, before), isTrue);
+        expect(text(tester), '修复一下');
+        expect(fieldFocused(tester), isTrue);
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('a press on the picture or the window going away folds the bar, the words stay', (tester) async {
+        await showPicture(tester);
+        await imeKey(tester);
+        await tester.enterText(fieldFinder, '修');
+        final rs = es.currentRemote!;
+        es.focusPicture(1);
+        await tester.pump();
+        expect(rs.composer.open, isFalse);
+        await imeKey(tester);
+        expect(text(tester), '修');
+        es.imeLifecycle(AppLifecycleState.inactive);
+        await tester.pump();
+        expect(rs.composer.open, isFalse);
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      testWidgets('voice with the bar up: the words go in at its caret, nothing is sent yet', (tester) async {
+        await showPicture(tester);
+        await imeKey(tester);
+        await tester.enterText(fieldFinder, '修复');
+        field(tester).controller!.selection = const TextSelection.collapsed(offset: 1);
+        await tester.pump();
+        port.calls.clear();
+        final rs = es.currentRemote!;
+        expect(sendVoice(state: es, session: rs, port: port, text: '好'), isNull);
+        await tester.pump();
+        expect(text(tester), '修好复');
+        expect(callsOf('composer_send'), isEmpty);
+        expect(callsOf('paste'), isEmpty);
+        expect(rs.composer.barShown, isTrue);
+        await tester.pump(const Duration(seconds: 2));
+      });
     });
   });
 

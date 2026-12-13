@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart' show RenderMetaData;
 import '../ui/tokens.dart';
 import 'app_profile.dart';
 import 'composer_panel.dart' show panelWidth;
+import 'inline_bar.dart';
 import 'panel_place.dart';
 import 'remote_session.dart';
 
@@ -108,7 +109,17 @@ class FloatingComposer extends StatefulWidget {
       this.scale = 1,
       this.keyboard = 0,
       this.place,
-      this.onPullClose});
+      this.onPullClose,
+      this.pin,
+      this.barLine = 51,
+      this.barMinWidth = 380});
+
+  /// 就地写作条: the block stands at this anchor (stage coordinates) as [barRect] lays it out, and does not move by a
+  /// drag; null: the session's place. The child stays the same element either way (its editor keeps its text).
+  final BarAnchor? pin;
+
+  /// The bar's first line's height and its least width, for [pin].
+  final double barLine, barMinWidth;
 
   /// iOS: pulled down past its lowest place (or flung down there), the panel asks to collapse. Null: no pull.
   final VoidCallback? onPullClose;
@@ -289,10 +300,13 @@ class _FloatingComposerState extends State<FloatingComposer> with SingleTickerPr
         ),
       ),
     );
+    final pin = widget.pin;
     return LayoutBuilder(builder: (context, c) {
       _stage = c.biggest;
       return CustomMultiChildLayout(
-        delegate: _Place(_drag ?? _at.inContent(_stage), panelWidth(_stage.width, widget.scale), widget.keyboard),
+        delegate: pin != null
+            ? _Pin(pin, widget.barLine, widget.barMinWidth, widget.keyboard)
+            : _Place(_drag ?? _at.inContent(_stage), panelWidth(_stage.width, widget.scale), widget.keyboard),
         children: [
           LayoutId(
             id: _block,
@@ -312,7 +326,8 @@ class _FloatingComposerState extends State<FloatingComposer> with SingleTickerPr
                     onEnter: (_) => setState(() => _hover = true),
                     onExit: (_) => setState(() => _hover = false),
                     child: RawGestureDetector(
-                      gestures: {
+                      // A pinned bar is not moved: a drag on it would save the panel's own place.
+                      gestures: pin != null ? const {} : {
                         PanelPan: GestureRecognizerFactoryWithHandlers<PanelPan>(
                           () => PanelPan(debugOwner: this),
                           (r) => r
@@ -344,7 +359,8 @@ class _FloatingComposerState extends State<FloatingComposer> with SingleTickerPr
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           ?gripRow,
-                          Flexible(child: widget.child),
+                          // Keyed: the grip coming or going (the bar has none) never remounts the panel.
+                          Flexible(key: const ValueKey('float-child'), child: widget.child),
                         ],
                       ),
                     ),
@@ -384,4 +400,29 @@ class _Place extends MultiChildLayoutDelegate {
   @override
   bool shouldRelayout(_Place old) =>
       old.bc != bc || old.width != width || old.keyboard != keyboard;
+}
+
+/// The pinned bar ([FloatingComposer.pin]): its width from the anchor, then its place from its height.
+class _Pin extends MultiChildLayoutDelegate {
+  _Pin(this.anchor, this.line, this.minWidth, this.keyboard);
+
+  final BarAnchor anchor;
+  final double line, minWidth, keyboard;
+
+  Rect _rect(Size stage, double height) => barRect(
+      anchor: anchor, stage: stage, height: height, line: line, minWidth: minWidth, keyboard: keyboard, margin: composerMargin);
+
+  @override
+  void performLayout(Size size) {
+    final width = _rect(size, 0).width;
+    final block = layoutChild(
+        _block,
+        BoxConstraints(
+            minWidth: width, maxWidth: width, maxHeight: math.max(0, size.height - 2 * composerMargin - keyboard)));
+    positionChild(_block, _rect(size, block.height).topLeft);
+  }
+
+  @override
+  bool shouldRelayout(_Pin old) =>
+      old.anchor != anchor || old.line != line || old.minWidth != minWidth || old.keyboard != keyboard;
 }

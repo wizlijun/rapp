@@ -14,6 +14,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../embed/direct_input.dart';
+import '../embed/inline_bar.dart';
 import '../embed/key_bar.dart' show sendLatchedLetter, termWire;
 import '../embed/key_bar_keys.dart' show barKeys;
 import '../embed/modifier_latch.dart';
@@ -281,6 +282,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     widget.session.termSent = _sentInput;
     widget.session.termDirect = _direct;
     widget.session.termDrop = this;
+    widget.session.barAnchor = _barAnchor;
     _focus.addListener(_onFocus);
     _focusSeen = widget.state.termFocusTick;
     widget.state.addListener(_onState);
@@ -322,6 +324,12 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       widget.session.termDirect = _direct;
       if (old.session.termDrop == this) old.session.termDrop = null;
       widget.session.termDrop = this;
+      if (old.session.barAnchor == _barAnchor) old.session.barAnchor = null;
+      widget.session.barAnchor = _barAnchor;
+      if (_focus.hasFocus) {
+        widget.state.termKeys(old.session, false);
+        widget.state.termKeys(widget.session, true);
+      }
       _focusIfWanted();
       // The element is reused for another session: a hold of the hotkey was on the old one, and ends there with its
       // words kept. A reconnect's new session is the same terminal (one record): the hold goes on, and its release
@@ -358,6 +366,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (widget.session.termSent == _sentInput) widget.session.termSent = null;
     if (widget.session.termDirect == _direct) widget.session.termDirect = null;
     if (widget.session.termDrop == this) widget.session.termDrop = null;
+    if (widget.session.barAnchor == _barAnchor) widget.session.barAnchor = null;
+    if (_focus.hasFocus) widget.state.termKeys(widget.session, false);
     widget.state.removeListener(_onState);
     _voiceEnds?.cancel();
     _gateTimer?.cancel();
@@ -532,7 +542,69 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   void _onFocus() {
     // Losing the keyboard interrupts a hold (R7).
     if (!_focus.hasFocus && _gateOn) _gateFeed(VoiceGateInput.resign);
+    final on = _focus.hasFocus;
+    widget.state.termKeys(widget.session, on);
+    if (on) {
+      // The keys came back to the terminal (a click on it): its bar folds, the words stay (inline-ime §4.2).
+      final c = widget.session.composer;
+      if (c.barShown) c.collapse();
+      if (!_mac) widget.state.refreshLocalAscii();
+    }
     setState(() => _ver++);
+  }
+
+  // ---- 就地写作条 (inline-ime spec) ----
+
+  /// The cursor cell in window coordinates, and the terminal's right edge: where the bar goes (§4.1). Reading history,
+  /// the cursor row is off the view: the last row in view instead.
+  BarAnchor? _barAnchor() {
+    final m = _model;
+    final box = mounted ? context.findRenderObject() : null;
+    if (m == null || box is! RenderBox || !box.hasSize || m.screen.isEmpty) return null;
+    final cw = _zoomed.cellW, ch = _zoomed.cellH;
+    final rowTop = _zfit.top + (m.cy + m.offset) * ch;
+    final double top = rowTop.clamp(0.0, math.max(0.0, _stage.height - ch));
+    final double left = (_zfit.left + m.cx * cw).clamp(0.0, math.max(0.0, _stage.width - cw));
+    final right = math.min(_zfit.left + m.cols * cw, _stage.width);
+    final cell = Rect.fromLTWH(left, top, cw, ch);
+    return BarAtCell(
+        Rect.fromPoints(box.localToGlobal(cell.topLeft), box.localToGlobal(cell.bottomRight)),
+        right: box.localToGlobal(Offset(right, top)).dx);
+  }
+
+  static final _controlKeys = {
+    LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter, LogicalKeyboardKey.tab, LogicalKeyboardKey.backspace,
+    LogicalKeyboardKey.delete, LogicalKeyboardKey.escape, LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowDown,
+    LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.home, LogicalKeyboardKey.end,
+    LogicalKeyboardKey.pageUp, LogicalKeyboardKey.pageDown, LogicalKeyboardKey.insert, //
+    LogicalKeyboardKey.f1, LogicalKeyboardKey.f2, LogicalKeyboardKey.f3, LogicalKeyboardKey.f4, LogicalKeyboardKey.f5,
+    LogicalKeyboardKey.f6, LogicalKeyboardKey.f7, LogicalKeyboardKey.f8, LogicalKeyboardKey.f9, LogicalKeyboardKey.f10,
+    LogicalKeyboardKey.f11, LogicalKeyboardKey.f12,
+  };
+
+  static final _modifierKeys = {
+    LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight, LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.controlRight, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight,
+    LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.metaRight, LogicalKeyboardKey.capsLock, LogicalKeyboardKey.fn,
+  };
+
+  /// INLINE-BAR. Where [e] goes by the inline-ime rules (§4.3), where this stage decides them itself: off macOS (there the runner
+  /// holds the opening key before Flutter sees it). Alt counts as a chord: a terminal's Alt-letter is a key.
+  KeyWay _keyWay(KeyEvent e) {
+    final k = HardwareKeyboard.instance;
+    final rs = widget.session;
+    return keyWay(
+      barFocused: false,
+      remoteIme: rs.remoteIme,
+      commandOrControl: k.isControlPressed || k.isMetaPressed || k.isAltPressed,
+      controlKey: _controlKeys.contains(e.logicalKey),
+      modifierOnly: _modifierKeys.contains(e.logicalKey),
+      character: e.character,
+      localAscii: widget.state.localAscii,
+      repeat: e is KeyRepeatEvent,
+      allowed: widget.state.barAllowed(rs) && _canInput && !widget.frozen && rs.keyLatch.flags == 0,
+      choice: rs.profile.chinese,
+    );
   }
 
   // ---- hold-to-talk hotkey ----
@@ -1083,6 +1155,15 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   KeyEventResult _termKey(FocusNode node, KeyEvent e) {
     debugTermKeySeen?.call(e);
     if (e is KeyUpEvent) return KeyEventResult.ignored;
+    if (!_mac) {
+      // The input source may have changed by the next key (Windows and Linux have no word of it).
+      widget.state.refreshLocalAscii();
+      final way = _keyWay(e);
+      if (way == KeyWay.openBar || way == KeyWay.openPanel) {
+        widget.state.openTermBar(widget.session, e.character!);
+        return KeyEventResult.handled;
+      }
+    }
     final k = HardwareKeyboard.instance;
     final windows = defaultTargetPlatform == TargetPlatform.windows;
     if (e.logicalKey == LogicalKeyboardKey.keyC) {

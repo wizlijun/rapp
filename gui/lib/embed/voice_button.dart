@@ -117,6 +117,14 @@ String? sendVoice({
     return hint;
   }
 
+  // The bar is up (inline-ime §4.5): the words go in at its caret, after a composition ends (the editor queues them),
+  // and go with the rest on ⏎. Offline too: they wait there.
+  if (c.barShown && !state.isDetaching(session.sid)) {
+    c.insert(t);
+    if (voice.ai != null) c.pendingAi = voice.ai;
+    if (voice.ai == null && voice.heard != null) c.pendingHeard = session.secureFocus ? null : voice.heard;
+    return null;
+  }
   if (state.isDetaching(session.sid)) return keep(voiceBlocked);
   if (state.sendBlocked(session.sid)) {
     c.open = true; // offline: the words wait where they can be seen, and go from there once it is back (voice-keep)

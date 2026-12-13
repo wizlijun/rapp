@@ -20,6 +20,7 @@ import '../ui/rule_snack.dart';
 import '../ui/tokens.dart';
 import 'focus_gray.dart';
 import 'geometry.dart';
+import 'inline_bar.dart';
 import 'pointer.dart';
 import 'remote_session.dart';
 import 'session_port.dart';
@@ -242,6 +243,7 @@ class _PictureState extends State<Picture> implements TouchSink {
       return false;
     }
     if (bit == 0 || _button != null) return false;
+    if (bit == kPrimaryButton) _lastPress = e.localPosition;
     _takeFocus();
     widget.state.focusPicture(_sid);
     _button = bit == kPrimaryButton ? 'left' : 'right';
@@ -393,6 +395,24 @@ class _PictureState extends State<Picture> implements TouchSink {
     _zoom = widget.session.zoomOf(widget.window.id)..addListener(_zoomed);
     widget.session.composer.addListener(_settleSoon);
     FocusManager.instance.addListener(_settleSoon);
+    widget.session.barAnchor = _barAnchor;
+  }
+
+  /// Where the last press on the picture landed (stage coordinates): the inline bar's place when no text box is marked.
+  Offset? _lastPress;
+
+  /// Where the inline bar goes (inline-ime §4.1), in window coordinates: on the marked text box when this picture
+  /// shows it, else at the last press; null: the writing panel's place.
+  BarAnchor? _barAnchor() {
+    final box = mounted ? context.findRenderObject() : null;
+    if (box is! RenderBox || !box.hasSize) return null;
+    final c = widget.session.inputClick();
+    if (c != null && c.window == _win.id && !_fit.isEmpty) {
+      final r = fromRemoteRect(Rect.fromLTWH(c.at.dx, c.at.dy, 0, 0), _fit, _win);
+      return BarAtPoint(box.localToGlobal(r.topLeft));
+    }
+    final p = _lastPress;
+    return p == null ? null : BarAtPoint(box.localToGlobal(p));
   }
 
   bool _settleQueued = false;
@@ -439,6 +459,11 @@ class _PictureState extends State<Picture> implements TouchSink {
       old.session.composer.removeListener(_settleSoon);
       widget.session.composer.addListener(_settleSoon);
     }
+    if (!identical(old.session, widget.session)) {
+      if (old.session.barAnchor == _barAnchor) old.session.barAnchor = null;
+      _lastPress = null;
+    }
+    widget.session.barAnchor = _barAnchor;
     // A held-back press belongs to the window it landed on; never send it to another.
     if (old.window.id != widget.window.id || old.session.sid != widget.session.sid) _touch.dropPending();
     if (old.window.id != widget.window.id || !identical(old.session, widget.session)) {
@@ -467,6 +492,7 @@ class _PictureState extends State<Picture> implements TouchSink {
     // Off the stage (全景, another screen): A's thumbnails want the whole window.
     widget.session.view.unlimited();
     widget.session.composer.removeListener(_settleSoon);
+    if (widget.session.barAnchor == _barAnchor) widget.session.barAnchor = null;
     FocusManager.instance.removeListener(_settleSoon);
     _touch.dispose();
     _focus.dispose();
