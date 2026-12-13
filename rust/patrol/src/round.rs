@@ -595,6 +595,14 @@ pub fn view_rules(dir: &Path) -> Result<Vec<String>, String> {
     Ok(rules::diff(old.as_ref(), &rules::marks(dir, &cfg.watch_paths(dir))))
 }
 
+/// Whether the watched file `key` (`/`-separated, from the Host directory) changed since the last round: false before
+/// any round, and for a file not watched (no round sees it).
+pub fn rule_changed(dir: &Path, key: &str) -> bool {
+    let Ok(cfg) = Config::load(dir) else { return false };
+    let Some(old) = Store::of(dir).load::<Marks>(RULES) else { return false };
+    old.get(key) != rules::marks(dir, &cfg.watch_paths(dir)).get(key)
+}
+
 /// The files `written` (by `rapp host install`), and all under a directory in it (a place it began to watch), as they
 /// are now become the last round's, so that they wake nobody; other changes still do. Only once there was a round.
 pub fn refresh_rules(dir: &Path, written: &[PathBuf]) -> Result<(), String> {
@@ -732,6 +740,24 @@ mod tests {
 
     fn today() -> chrono::NaiveDate {
         chrono::Local::now().date_naive()
+    }
+
+    /// notemd-share spec §3: the round that finds the Host's Claude Code settings changed; what install puts back is not.
+    #[test]
+    fn a_changed_rule_file_is_told_until_it_is_taken_as_it_is() {
+        let t = tempfile::tempdir().unwrap();
+        let (d, key) = (t.path(), ".claude/settings.json");
+        std::fs::create_dir_all(d.join(".claude")).unwrap();
+        std::fs::write(d.join(key), "{}").unwrap();
+        assert!(!rule_changed(d, key), "no round yet");
+        init(d, &[], "host", today()).unwrap();
+        assert!(!rule_changed(d, key));
+        std::fs::write(d.join(key), r#"{"permissions":{"ask":[]}}"#).unwrap();
+        assert!(rule_changed(d, key));
+        assert!(!rule_changed(d, "CLAUDE.md"), "another file");
+        assert_eq!(crate::install::ask_share(d).unwrap().len(), 2);
+        assert!(!rule_changed(d, key), "what was put back wakes nobody");
+        assert!(!rule_changed(d, "not-watched.json"));
     }
 
     #[test]

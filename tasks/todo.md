@@ -4581,3 +4581,8 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.211-omarchy-x86_64.tar.gz`（41,554,251 bytes，`0f2c8986a0461c3958ade5c6315c3adf3c74e2364e14836bab92f2825fdd2f36`）
   - `rapp-omarchy-0.15.211-1-x86_64.pkg.tar.zst`（39,138,326 bytes，`0662568a0613d2ec95922f84e6e8406cca50aeecdb80d7d89263d19b78953c3b`）
   - `rapp-0.15.211-omarchy-x86_64-SHA256SUMS`（211 bytes，`63cf849335b08d830dc396d34e70ccd893fa61c04d7d678e050ff9bdf5635363`）
+
+## `notemd share` 永远要问：实机验收（2026-12-13，规格 `2026-12-13-rapp-notemd-share-always-ask-design.md`，计划同名）
+
+- [ ] 发版后，留给 Host 和东家：Host 的 `.claude/settings.json` 的 `allow` 里有 `Bash(notemd share *)` 时，让 Host 运行 `notemd share <文件>` → 东家手机上照样出确认卡片；不点就发不出去。
+- [ ] 发版后，已经在用的 Claude Code Host：重开一次 Host，看 `.claude/settings.json` 的 `permissions.ask` 补上了 `Bash(notemd share *)`、`Bash(notemd * share *)`，手机上收到一条「…分享笔记前要先问你，这条设置刚才缺了，已经补上…」。
