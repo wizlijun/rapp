@@ -67,6 +67,7 @@ import '../embed/app_state.dart';
 import '../embed/state_rules.dart';
 import '../embed/strip_tools.dart';
 import '../embed/composer_model.dart';
+import '../embed/inline_bar.dart';
 import '../embed/modifier_latch.dart';
 import '../term/attach_source.dart' show clipboardText;
 import '../term/open_file.dart';
@@ -512,6 +513,9 @@ class MainState extends ChangeNotifier {
     unawaited(recorder.sweep());
     unawaited(history.refresh()); // never throws; the panel's ↑ has what is read by then
     _bindDictation();
+    // The key that opens a terminal's inline bar is held by the runner (macOS): it is replayed there. Only a runner
+    // that held one is ever asked.
+    termPort?.replayVia = port;
     // Only the window in use, with this app in front, takes a remote's copies (SF-261212-04).
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       final now = WidgetsBinding.instance.lifecycleState;
@@ -548,6 +552,14 @@ class MainState extends ChangeNotifier {
       imeIntent?.appResumed();
     } else {
       imeIntent?.appInactive();
+      foldBars();
+    }
+  }
+
+  /// The window lost the keys: every inline bar folds, its words kept as the draft (inline-ime §4.2).
+  void foldBars() {
+    for (final rs in remote.values) {
+      if (rs.composer.barShown) rs.composer.collapse();
     }
   }
 
@@ -3095,7 +3107,11 @@ class MainState extends ChangeNotifier {
     final rs = currentRemote;
     if (overview || logs || rs == null || !rs.composerAllowed) return; // no panel in the overview to take the caret
     final c = rs.composer;
-    if (!c.open) {
+    if (c.barShown) {
+      // ⌃⏎ on the bar: the writing panel, with the same text, caret and undo (inline-ime §4.2).
+      c.expandBar();
+      c.wantFocus();
+    } else if (!c.open) {
       c.open = true;
       c.wantFocus();
     } else if (!c.editorFocused) {
@@ -3113,12 +3129,90 @@ class MainState extends ChangeNotifier {
     final keep = focused && session.composer.keepImeOnFocus;
     if (focused) session.composer.keepImeOnFocus = false;
     imeIntent?.focus(session.sid, focused, keepIme: keep);
+    _barFocused(session, focused);
     if (focused) {
-      session.setAutoEnglish(true);
+      // 用远端输入法 stays as it is: the send itself switches A to English (prepareInput).
+      session.setAutoEnglish(!session.remoteIme);
       blurPicture();
     } else if (pictureFocused == session.sid) {
       notifyListeners();
     }
+  }
+
+  // ---- 就地写作条 (inline-ime spec) ----
+
+  /// What the macOS runner was last told: the session whose bar has the caret, and the terminal whose stage has the
+  /// keys with its bar allowed.
+  Object? _barFocusSent, _termFocusSent;
+
+  /// The runner holds the voice hotkey in a bar with the caret as on the picture (inline-ime §4.5).
+  void _barFocused(RemoteSession rs, bool focused) {
+    if (defaultTargetPlatform != TargetPlatform.macOS) return;
+    final sid = focused && rs.composer.barShown ? rs.sid : (_barFocusSent == rs.sid ? null : _barFocusSent);
+    if (sid == _barFocusSent && focused == (sid != null)) return;
+    _barFocusSent = sid;
+    port?.barFocus(sid, voice: sid != null && voice != null);
+  }
+
+  /// The inline bar may open on a key typed with a Chinese local input method: the panel is allowed, 用远端输入法 is
+  /// off, and the session is on the stage. Offline too: the words wait in the bar (inline-ime §4.4).
+  bool barAllowed(RemoteSession rs) => rs.composerAllowed && !rs.remoteIme && !rs.detached;
+
+  /// [rs]'s terminal stage took ([on]) or lost the keys: the macOS runner holds the opening key for its bar.
+  void termKeys(RemoteSession rs, bool on) {
+    if (defaultTargetPlatform != TargetPlatform.macOS) return;
+    final sid = on && barAllowed(rs) ? rs.sid : (_termFocusSent == rs.sid ? null : _termFocusSent);
+    if (sid == _termFocusSent) return;
+    _termFocusSent = sid;
+    port?.termFocus(sid);
+  }
+
+  /// ⌃C on the bar (inline-ime §4.3): A gets it as a key, the terminal as Ctrl-C.
+  void interruptRemote(RemoteSession rs) {
+    if (termPort?.owns(rs.sid) == true) {
+      termPort!.sendKeys(rs.sid, const ['Ctrl-c']);
+      rs.termSent?.call();
+    } else {
+      portOf(rs.sid)?.key(rs.sid, _kVkC, _cgControl);
+    }
+  }
+
+  static const _kVkC = 8, _cgControl = 1 << 18;
+
+  /// The local input source as last read: ASCII or not; null while unknown (it counts as ASCII). Windows and Linux
+  /// terminals read it ([refreshLocalAscii]); on macOS the runner reads it itself, at the key.
+  bool? localAscii;
+  DateTime? _asciiAt;
+  bool _asciiReading = false;
+
+  /// Reads the local input source again, at most every 300 ms.
+  void refreshLocalAscii() {
+    final ime = imeIntent?.ime;
+    if (ime == null || _asciiReading) return;
+    final now = DateTime.now();
+    if (_asciiAt != null && now.difference(_asciiAt!) < const Duration(milliseconds: 300)) return;
+    _asciiAt = now;
+    _asciiReading = true;
+    ime.current().timeout(const Duration(milliseconds: 500)).then((c) => localAscii = c?.ascii, onError: (Object _) {
+      localAscii = null;
+    }).whenComplete(() => _asciiReading = false);
+  }
+
+  /// A key typed with a Chinese local input method on [rs]'s terminal stage where no runner holds the key (Windows,
+  /// Linux): the bar (or the panel) opens and [ch] goes in as typed, with no replay (type-to-compose's Linux rule).
+  void openTermBar(RemoteSession rs, String ch) {
+    rs.openInline();
+    rs.composer.typeLetters(ch);
+    if (rs.composer.barShown) _tagBar(rs);
+  }
+
+  /// The label for the bar now opening for [rs]: the input method's name when it is one people know (豆包…).
+  void _tagBar(RemoteSession rs) {
+    final ime = imeIntent?.ime;
+    if (ime == null) return;
+    ime.current().timeout(const Duration(milliseconds: 500)).then((c) {
+      if (rs.composer.barShown) rs.composer.tagBar(barTagOf(c?.id));
+    }, onError: (Object _) {});
   }
 
   /// Bumped when the terminal stage of [termFocusSid] should take the keyboard; the stage follows it.
@@ -3152,6 +3246,9 @@ class MainState extends ChangeNotifier {
   /// A press on [sid]'s picture: keys go to A from now on.
   void focusPicture(Object sid) {
     if (overview || logs || !_liveSid(sid)) return;
+    // A press on the picture or terminal folds its bar; the words stay as the draft (inline-ime §4.2).
+    final bar = remote[sid]?.composer;
+    if (bar != null && bar.barShown) bar.collapse();
     if (termPort?.owns(sid) == true) {
       // A terminal's keys are the stage's own (its Focus), not the runner's.
       _wantTermFocus(sid);
@@ -3208,16 +3305,34 @@ class MainState extends ChangeNotifier {
     return rs.composerAllowed;
   }
 
+  /// What the runner was last told about [pictureFocused]'s inline bar.
+  bool _barSent = false;
+
+  /// A key typed with a Chinese local input method on [sid]'s picture opens the inline bar (or the panel): an app
+  /// window on the stage of the macOS runner, its panel allowed, 用远端输入法 off (inline-ime §4.3).
+  bool _barFor(Object sid) {
+    if (defaultTargetPlatform != TargetPlatform.macOS) return false;
+    final rs = remote[sid];
+    if (rs == null || termPort?.owns(sid) == true) return false;
+    return barAllowed(rs);
+  }
+
   void _sendFocus(Object sid) {
     _composeSent = _composeFor(sid);
     _voiceSent = _voiceFor(sid);
-    portOf(sid)?.pictureFocus(sid, compose: _composeSent, voice: _voiceSent);
+    _barSent = _barFor(sid);
+    portOf(sid)?.pictureFocus(sid, compose: _composeSent, voice: _voiceSent, bar: _barSent);
   }
 
   /// A session changed (profile, current tab): the focused picture's compose is sent again if it moved.
   void _syncCompose() {
+    final term = remote[_termFocusSent];
+    if (term != null && !barAllowed(term)) termKeys(term, false);
     final sid = pictureFocused;
-    if (sid == null || (_composeFor(sid) == _composeSent && _voiceFor(sid) == _voiceSent)) return;
+    if (sid == null ||
+        (_composeFor(sid) == _composeSent && _voiceFor(sid) == _voiceSent && _barFor(sid) == _barSent)) {
+      return;
+    }
     _sendFocus(sid);
   }
 
@@ -4737,6 +4852,7 @@ class MainState extends ChangeNotifier {
     // Allocate marks in the shared model before handing an insertion to the native editor.
     final text = e is ComposerInsertEvent ? rs.composer.plainText(e.insert.text ?? '') : null;
     rs.apply(e); // a first frame or a visibility change re-applies the rates in notifyListeners
+    if (e is ComposeKeyEvent && e.ime && rs.composer.barShown) _tagBar(rs);
     if (e is ComposerInsertEvent && portOf(rs.sid)?.supportsInlineNativeComposer == true) {
       final ids = e.insert.blocks.map((b) => b.n).toSet();
       portOf(rs.sid)?.nativeComposerInsert(rs.sid, text,
@@ -7226,6 +7342,15 @@ class MainState extends ChangeNotifier {
     }
   }
 
+  /// The stage session's 「用远端输入法」 as its app's default (inline-ime §4.7).
+  void rememberRemoteIme() {
+    final rs = currentRemote;
+    if (rs == null || rs.appId.isEmpty) return;
+    profiles.setRemoteIme(rs.appId, rs.appName, rs.remoteIme);
+    hint = '已记为 ${profiles.resolve(rs.appId).name ?? rs.appName} 的默认';
+    notifyListeners();
+  }
+
   void rememberStream() {
     final rs = currentRemote;
     if (rs == null) return;
@@ -8247,6 +8372,8 @@ class MainState extends ChangeNotifier {
       // One key may start both (右 ⌥): 豆包 has it, or the words would go twice.
       ..onStart = (sid) {
         if (voice != null && voice!.phase != VoicePhase.idle) voiceKey(sid, VoiceKeyPhase.cancel);
+        final c = remote[sid]?.composer;
+        _dictationBar.started(sid, c != null && c.barShown ? c.changes : null);
       }
       ..onText = _dictated
       ..onPasteAccess = (denied) {
@@ -8260,17 +8387,36 @@ class MainState extends ChangeNotifier {
       ..setEnabled(prefs.dictationDirect);
   }
 
-  /// The session on the stage with the keys, a picture or a text terminal, where the writing panel is allowed.
+  /// The session on the stage with the keys, a picture or a text terminal, where the writing panel is allowed; or the
+  /// one whose inline bar has the caret (inline-ime §4.5).
   Object? _dictationTarget() {
     final p = pictureFocused;
-    final rs = p != null ? remote[p] : remote.values.where((r) => r.termFocused?.call() ?? false).firstOrNull;
+    final rs = p != null
+        ? remote[p]
+        : remote.values.where((r) => r.termFocused?.call() ?? false).firstOrNull ??
+            remote.values.where((r) => r.composer.barShown && r.composer.editorFocused).firstOrNull;
     return rs == null || rs.detached || !rs.composerAllowed ? null : rs.sid;
   }
 
-  /// At once and as 豆包 wrote it (no AI 整理, no fixing); Return follows the app's 「直接回车且隐藏」.
+  /// 豆包's clipboard copy and the bar: the words it already typed there are not sent again.
+  final _dictationBar = DictationIntoBar();
+
+  /// At once and as 豆包 wrote it (no AI 整理, no fixing); Return follows the app's 「直接回车且隐藏」. With the bar up,
+  /// into the bar instead, unless the input method already wrote them there (inline-ime §4.5).
   void _dictated(Object sid, String text) {
     final rs = remote[sid], p = portOf(sid);
     if (rs == null || p == null) return;
+    final c = rs.composer;
+    switch (_dictationBar.done(sid, barUp: c.barShown, changes: c.changes)) {
+      case DictationWay.drop:
+        dictation?.log('kept in the bar: the input method wrote it there');
+        return;
+      case DictationWay.intoBar:
+        c.insert(text);
+        return;
+      case DictationWay.send:
+        break;
+    }
     final kept = sendVoice(state: this, session: rs, port: p, text: text);
     if (kept == null) return;
     hint = kept;

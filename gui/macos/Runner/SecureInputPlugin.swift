@@ -188,3 +188,14 @@ final class LocalImePlugin {
     return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
   }
 }
+
+/// The local input source at a key (inline-ime §4.3): an ASCII keyboard layout, or an input method (拼音, 豆包…) whose
+/// printable keys open the inline bar. Unknown counts as ASCII, so an English key never changes (G6).
+enum LocalInputSource {
+  static func isASCII() -> Bool {
+    guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+          let raw = TISGetInputSourceProperty(current, kTISPropertyInputSourceType) else { return true }
+    let type = Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue()
+    return CFEqual(type, kTISTypeKeyboardLayout)
+  }
+}

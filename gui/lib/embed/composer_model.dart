@@ -376,6 +376,9 @@ class ComposerModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The editor has no text now (the draft without one).
+  bool get empty => _editor?.isEmpty ?? _draft.isEmpty;
+
   /// Bumped on each change the editor reports: a recording that wrote into the bar is told from one that did not.
   int changes = 0;
 
@@ -495,6 +498,9 @@ class ComposerModel extends ChangeNotifier {
   bool _copyPending = false;
   bool _disposed = false;
   bool _taking = false;
+
+  /// Disposed with its session: nothing more is done with it.
+  bool get disposed => _disposed;
 
   /// A send is waiting: for attachments on their way, or for the editor's text (an input method still composing).
   bool get taking => _taking || _wait != null;

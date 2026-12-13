@@ -14,6 +14,7 @@ import '../ui/tokens.dart';
 import 'app_profile.dart' show InputPoint, defaultComposerAt;
 import 'composer_float.dart' show FloatingComposer, composerNoDrag;
 import 'direct_keys.dart';
+import 'inline_bar.dart';
 import 'key_bar.dart';
 import 'panel_place.dart';
 import 'remote_session.dart';
@@ -124,6 +125,25 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
   bool _reduced = false;
 
   bool get _wanted => widget.session.composer.open && widget.session.composerAllowed;
+
+  /// The text area that is up, or went last, is the bar: it comes and goes at once, never folding.
+  bool get _bar => widget.session.composer.bar != null;
+
+  /// The dock's own box: a bar's anchor comes in window coordinates.
+  final _root = GlobalKey(debugLabel: 'input-dock');
+
+  /// [a] in the dock's (the stage's) coordinates, as the dock lay at the last frame.
+  BarAnchor _local(BarAnchor a) {
+    final box = _root.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return a;
+    return switch (a) {
+      BarAtCell(:final cell, :final right) => BarAtCell(
+          Rect.fromPoints(box.globalToLocal(cell.topLeft), box.globalToLocal(cell.bottomRight)),
+          right: box.globalToLocal(Offset(right, cell.top)).dx),
+      BarAtPoint(:final at) => BarAtPoint(box.globalToLocal(at)),
+      BarAtRest() => a,
+    };
+  }
   bool get _quickHidden => !widget.quick || quickHidden(widget.state, widget.session);
 
   @override
@@ -170,6 +190,13 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
     final c = widget.session.composer;
     final v = _shown.value;
     final o = _opacity(v);
+    if (_bar) {
+      // The bar: there at once, gone at once (its text stays in the draft).
+      _fadeLine(0, open ? 1 : 0, 0);
+      if (!open && !c.direct) c.releaseFocus();
+      _shown.value = open ? 1 : 0;
+      return;
+    }
     if (open) {
       // Back before the close was over: the panel is the one still there, so it takes the caret itself.
       if (!_shown.isDismissed) c.wantFocus();
@@ -220,7 +247,9 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
           final s = widget.session;
           final k = widget.keyboard;
           final textMounted = _open || !_shown.isDismissed;
-          final quickMounted = !_hidden || !_quick.isDismissed;
+          // The bar stands alone where the eyes are: the 快捷区 is not under it.
+          final bar = _open ? s.composer.bar : null;
+          final quickMounted = bar == null && (!_hidden || !_quick.isDismissed);
           // A terminal's 复制 copies its stage's selection here; an app's sends ⌘C.
           final copy = widget.port is TermSessionPort ? () => s.termCopy?.call() : null;
           final buttons = stackButtonCount(s, voice: widget.voice, quick: widget.quick);
@@ -245,8 +274,11 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
                     keyboard: k,
                     place: panelPlaceOf(s),
                     onPlace: (p) => st.placeComposer(s, p),
-                    onPullClose: ios && _open ? () => s.composer.fold(softKeyboard: softKeyboardUp(context)) : null,
-                    grip: textMounted || quickMounted,
+                    onPullClose: ios && _open && bar == null ? () => s.composer.fold(softKeyboard: softKeyboardUp(context)) : null,
+                    grip: bar == null && (textMounted || quickMounted),
+                    pin: bar == null ? null : _local(bar.anchor),
+                    barLine: barLineHeight(st.composerScale),
+                    barMinWidth: barMinWidth(RappTokens.of(context).textSize, st.composerScale),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -304,6 +336,7 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
           final stack = widget.stack(context, bottom, c.biggest, upright);
           final direct = ios && s.composerAllowed && s.composer.direct;
           return ClipRect(
+            key: _root,
             child: Stack(
               // iOS: the stack over the block (it stands above it); the desktop's corner row under the block.
               children: [

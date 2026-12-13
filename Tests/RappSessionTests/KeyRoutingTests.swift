@@ -206,6 +206,60 @@ final class KeyTrackerRouteTests: XCTestCase {
         XCTAssertFalse(isComposeKey(characters: "\u{F700}", flags: [], isRepeat: false))  // up arrow
     }
 
+    // MARK: inline bar (inline-ime §4.3 rule 6)
+
+    private func bar(_ c: String?, _ flags: KeyFlags = [], repeat r: Bool = false, terminal: Bool = false,
+                     secure: Bool = false, reserved: Bool = false, ascii: Bool = false, on: Bool = true,
+                     down: Bool = true) -> Bool {
+        inlineBarStart(keyDown: down, barOn: on, characters: c, flags: flags, isRepeat: r, terminal: terminal,
+                       remoteSecure: secure, reserved: reserved, localASCII: { ascii })
+    }
+
+    func testInlineBarOpensOnPrintableKeysWithAChineseSource() {
+        XCTAssertTrue(bar("x"))
+        XCTAssertTrue(bar("X", [.shift]))
+        XCTAssertTrue(bar("x", [.capsLock]))
+        XCTAssertTrue(bar(","))
+        XCTAssertTrue(bar("2"))
+        XCTAssertTrue(bar("≈", [.option]), "⌥ on a picture: only ⌘ and ⌃ are chords (spec rule 2)")
+        XCTAssertTrue(bar("x", terminal: true))
+    }
+
+    func testInlineBarLeavesEnglishAndChordsAlone() {
+        // G6: an ASCII source sends the key as today; the source is not even asked otherwise.
+        XCTAssertFalse(bar("y", ascii: true))
+        XCTAssertFalse(bar("x", [.command]))
+        XCTAssertFalse(bar("x", [.control]))
+        XCTAssertFalse(bar("x", [.function]))
+        XCTAssertFalse(bar("x", [.option], terminal: true), "a terminal's Alt-letter is a key")
+        XCTAssertFalse(bar("x", repeat: true))
+        XCTAssertFalse(bar("x", secure: true))
+        XCTAssertFalse(bar("x", reserved: true))
+        XCTAssertFalse(bar("x", on: false))
+        XCTAssertFalse(bar("x", down: false))
+        XCTAssertFalse(bar(" "))
+        XCTAssertFalse(bar("\r"))
+        XCTAssertFalse(bar("\u{1b}"))
+        XCTAssertFalse(bar("\u{7f}"))
+        XCTAssertFalse(bar("\u{F700}"))  // up arrow
+        XCTAssertFalse(bar("\u{F704}"))  // F1
+        XCTAssertFalse(bar("ab"))
+        XCTAssertFalse(bar(""))
+        XCTAssertFalse(bar(nil))
+    }
+
+    func testInlineBarAsksTheSourceLast() {
+        var asked = 0
+        _ = inlineBarStart(keyDown: true, barOn: true, characters: "x", flags: [.command], isRepeat: false,
+                           localASCII: { asked += 1; return false })
+        _ = inlineBarStart(keyDown: true, barOn: false, characters: "x", flags: [], isRepeat: false,
+                           localASCII: { asked += 1; return false })
+        XCTAssertEqual(asked, 0)
+        XCTAssertTrue(inlineBarStart(keyDown: true, barOn: true, characters: "x", flags: [], isRepeat: false,
+                                     localASCII: { asked += 1; return false }))
+        XCTAssertEqual(asked, 1)
+    }
+
     func testHoldQueuesLaterEventsInOrder() {
         var h = ComposeHold<String>()
         h.start(sid: 7, "n", now: 0)

@@ -150,6 +150,12 @@ class AppProfileStore extends ChangeNotifier {
     _commit();
   }
 
+  /// 「用远端输入法」 as the app's default (the stream menu's 「记为这个 app 的默认」, inline-ime §4.7).
+  void setRemoteIme(String appId, String appName, bool on) {
+    _target(appId, appName).remoteIme = on;
+    _commit();
+  }
+
   /// Marks the app's text box ([p]), or clears the mark (null).
   void setInputPoint(String appId, String appName, InputPoint? p) {
     _target(appId, appName).input = p;

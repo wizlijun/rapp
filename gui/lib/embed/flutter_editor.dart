@@ -247,6 +247,18 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
     }
     // The writing panel's shortcut is the window's (it moves the caret to the picture): not the editor's key.
     if (!_composing && composerHotkey.matches(e, hw)) return KeyEventResult.ignored;
+    // ⌃C with nothing selected: the bar's (it folds, A gets the ⌃C); a selection is still copied.
+    if (k == LogicalKeyboardKey.keyC &&
+        e is KeyDownEvent &&
+        !_composing &&
+        hw.isControlPressed &&
+        !hw.isShiftPressed &&
+        !hw.isAltPressed &&
+        !hw.isMetaPressed &&
+        _controller.selection.isCollapsed &&
+        (handlers?.onInterrupt?.call() ?? false)) {
+      return KeyEventResult.handled;
+    }
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
       // Ctrl+Enter when it is not the shortcut: neither a send nor a newline, as before.
       if (!_composing && hw.isControlPressed && !hw.isShiftPressed && !hw.isAltPressed && !hw.isMetaPressed) {

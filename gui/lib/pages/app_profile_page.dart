@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../embed/app_profile.dart';
+import '../embed/inline_bar.dart';
 import '../embed/app_state.dart';
 import '../embed/session_port.dart';
 import '../embed/state_rules.dart';
@@ -125,6 +126,8 @@ class _AppProfilePageState extends State<AppProfilePage> {
       _draft.composer == null &&
       _draft.recordInput == null &&
       _draft.typeToCompose == null &&
+      _draft.chinese == null &&
+      _draft.remoteIme == null &&
       _draft.focusPane == null &&
       _draft.rime == null &&
       _draft.phrases == null &&
@@ -331,6 +334,8 @@ class _AppProfilePageState extends State<AppProfilePage> {
     final composer = d.composer ?? b.composer;
     final recordInput = d.recordInput ?? b.recordInput;
     final typeToCompose = d.typeToCompose ?? b.typeToCompose;
+    final chinese = d.chinese ?? b.chinese;
+    final remoteIme = d.remoteIme ?? b.remoteIme;
     final focusPane = d.focusPane ?? b.focusPane;
     final rime = d.rime ?? b.rime;
     final phrases = d.phrases ?? b.phrases;
@@ -441,6 +446,36 @@ class _AppProfilePageState extends State<AppProfilePage> {
             value: typeToCompose,
             dim: d.typeToCompose == null,
             onChanged: (v) => _set(() => d.typeToCompose = v),
+          ),
+          // inline-ime §4.6: what a key typed with a Chinese input method on this device opens.
+          _label(t, '在画面上打中文'),
+          for (final c in ChineseOnPicture.values)
+            RappChoice(
+              key: Key('chinese-${c.name}'),
+              label: chineseLabels[c]!,
+              selected: chinese == c,
+              dim: d.chinese == null,
+              onTap: () => _set(() => d.chinese = c),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 4),
+            child: Text(
+              chinese == ChineseOnPicture.live
+                  ? '上屏就发：每上屏一段就发出，不进输入历史。这一版还没做好，先按「就地写作条」处理'
+                  : chinese == ChineseOnPicture.panel
+                      ? '本机切到中文后按字母，打开写作版，字母进拼音'
+                      : '本机切到中文后按字母，在光标处出现一行写作条，回车才发出',
+              key: const Key('chinese-note'),
+              style: TextStyle(color: t.muted),
+            ),
+          ),
+          RappSwitchRow(
+            switchKey: const Key('remote-ime-switch'),
+            label: '用远端输入法',
+            note: '按键原样发过去，由远端的输入法打字；写作条不出现',
+            value: remoteIme,
+            dim: d.remoteIme == null,
+            onChanged: (v) => _set(() => d.remoteIme = v),
           ),
           // 常用语 live on the iOS key bar; the field stays harmless in the file elsewhere.
           if (touchPlatform(defaultTargetPlatform))

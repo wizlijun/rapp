@@ -23,6 +23,7 @@ import 'composer_model.dart';
 import 'app_profile.dart';
 import 'composer_plus.dart';
 import 'flutter_editor.dart';
+import 'inline_bar.dart';
 import 'input_dock.dart';
 import 'key_bar.dart';
 import 'native_editor.dart';
@@ -106,6 +107,10 @@ class ComposerPanel extends StatefulWidget {
 
 class _ComposerPanelState extends State<ComposerPanel> {
   late final ComposerEditor _ed;
+
+  /// The editor's view keeps its element (a native view, its text, caret, undo and composition) when the panel turns
+  /// into the bar and back (⌃⏎): only the frame around it changes.
+  final _edKey = GlobalKey(debugLabel: 'composer-editor');
   late final RemoteSession _s;
   late final ComposerModel _m;
   late final Future<void> _attached;
@@ -145,6 +150,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
       onArrow: _arrow,
       onZoom: widget.state.zoomKey,
       onLetter: (l) => touchPlatform(defaultTargetPlatform) && sendLatchedLetter(widget.state, _s, widget.port, l),
+      onInterrupt: _interrupt,
     );
     _attached = _m.attach(_ed);
     final saved = _m.caret;
@@ -186,6 +192,9 @@ class _ComposerPanelState extends State<ComposerPanel> {
       _m.caret = (text: se.text, sel: se.selection);
     }
     _m.detach(ed).whenComplete(ed.dispose);
+    // The bar going away with its session (a switch, the stage gone): it folds, the words stay (inline-ime §4.2).
+    final m = _m;
+    if (m.barShown) scheduleMicrotask(() => !m.disposed && m.barShown ? m.collapse() : null);
     super.dispose();
   }
 
@@ -276,10 +285,21 @@ class _ComposerPanelState extends State<ComposerPanel> {
           port.composerSend(_s.sid, pieces);
         }
       case SubmitReturn():
+        // An empty bar folds, and the Return goes on to A as if the bar was not there.
+        if (_m.barShown) _m.collapse();
         if (!_blocked) _s.pressReturn();
       case SubmitNothing():
         break;
     }
+  }
+
+  /// ⌃C on the bar (inline-ime §4.3): the bar folds with its words kept as the draft, then A gets the ⌃C. Not the
+  /// writing panel's.
+  bool _interrupt() {
+    if (!_m.barShown) return false;
+    _m.collapse();
+    if (!_blocked) widget.state.interruptRemote(_s);
+    return true;
   }
 
   void _retry(Outgoing o) {
@@ -414,6 +434,83 @@ class _ComposerPanelState extends State<ComposerPanel> {
   /// The zoom (⌘= / ⌘- / ⌘0): every size below is its default times this.
   double get _k => widget.state.composerScale;
 
+  /// 就地写作条 (inline-ime §4.1): the same editor in one line, an accent border (the words are still here), its label
+  /// on the right; under it one faint line: why it waits (offline, a note), else the keys for the first bars.
+  /// What is being sent, or did not go, takes the label's place, so the bar itself never moves off the row.
+  Widget _barView(BuildContext context, RappTokens t, EditorStyle style, double k) {
+    final b = _m.bar!;
+    final small = TextStyle(color: t.muted, fontSize: t.textSize * .85);
+    final failed = _m.failed.isEmpty ? null : _m.failed.first;
+    final Widget side;
+    if (failed != null) {
+      side = Row(mainAxisSize: MainAxisSize.min, spacing: 4, children: [
+        Flexible(
+          child: Text(failed.failure ?? '没有发出去',
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.accent)),
+        ),
+        RappButton.secondary(
+            key: const Key('bar-retry'),
+            label: '重试',
+            size: 32,
+            onPressed: _m.sending || _m.taking || _blocked ? null : () => _retry(failed)),
+        RappButton.secondary(key: const Key('bar-put-back'), label: '放回', size: 32, onPressed: () => _putBack(failed)),
+      ]);
+    } else {
+      side = Text(_m.inFlight != null ? barSending : b.tag, key: const Key('bar-tag'), style: small);
+    }
+    final note = _blocked ? barOfflineNote : _m.hint ?? (b.hint ? barKeysHint : null);
+    final line = barLineHeight(k) - 2 * barBorder;
+    return Column(
+      key: const Key('composer-bar'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: t.bg,
+            borderRadius: BorderRadius.circular(t.r),
+            border: Border.all(color: t.accent, width: barBorder),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: MetaData(
+                  metaData: composerTextArea,
+                  behavior: HitTestBehavior.translucent,
+                  child: MediaQuery.withNoTextScaling(
+                    child: KeyedSubtree(
+                      key: _edKey,
+                      child: _ed.view(
+                        context,
+                        style: style,
+                        hint: '写给 $_to',
+                        maxHeight: math.max(line, math.min(widget.maxHeight, line * 4)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              // The label sits on the first line, whatever the editor grows to (the candidate row, more lines).
+              ConstrainedBox(
+                constraints: BoxConstraints(minHeight: line, maxWidth: 260 * k),
+                child: Align(alignment: Alignment.centerRight, widthFactor: 1, child: side),
+              ),
+            ],
+          ),
+        ),
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, left: 4),
+            child: Text(note,
+                key: const Key('bar-note'), maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // A press anywhere on the panel takes key focus from the picture (R24).
@@ -438,6 +535,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
             hintColor: t.muted,
             cursor: t.text,
           );
+          if (_m.barShown) return _barView(context, t, style, k);
           // Inside the border; the editor never gets less than one line.
           final inner = math.max(line + 2 * pad, widget.maxHeight - _border);
           final inFlight = _m.inFlight;
@@ -528,11 +626,14 @@ class _ComposerPanelState extends State<ComposerPanel> {
                                   child: LayoutBuilder(
                                     // The font size is already zoomed: the editor takes no text scale on top.
                                     builder: (context, c) => MediaQuery.withNoTextScaling(
-                                      child: _ed.view(
-                                        context,
-                                        style: style,
-                                        hint: _m.canRecall ? '写给 $_to · ↑ 上一条' : '写给 $_to',
-                                        maxHeight: math.max(line, c.maxHeight),
+                                      child: KeyedSubtree(
+                                        key: _edKey,
+                                        child: _ed.view(
+                                          context,
+                                          style: style,
+                                          hint: _m.canRecall ? '写给 $_to · ↑ 上一条' : '写给 $_to',
+                                          maxHeight: math.max(line, c.maxHeight),
+                                        ),
                                       ),
                                     ),
                                   ),

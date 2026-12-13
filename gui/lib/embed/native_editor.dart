@@ -66,6 +66,8 @@ class NativeEditor implements ComposerEditor {
         return handlers?.onArrow(call.arguments as bool) ?? false;
       case 'toggleFocus':
         onToggleFocus();
+      case 'interrupt':
+        handlers?.onInterrupt?.call();
       case 'shortcut':
         onShortcut?.call(call.arguments as String);
     }

@@ -72,6 +72,15 @@ const barHintTimes = 3;
 /// The bar is at least this many Chinese characters wide (spec §4.1: 20).
 const barMinChars = 20;
 
+/// The bar's border, each side.
+const barBorder = 1.5;
+
+/// The bar's first line: the editor's one line (48, its insets included) and the border, at the panel's zoom.
+double barLineHeight(double scale) => 48 * scale + 2 * barBorder;
+
+/// The bar's least width: [barMinChars] characters of [textSize] at the zoom, its padding and its label.
+double barMinWidth(double textSize, double scale) => barMinChars * textSize * scale + 96;
+
 /// The label for local input method [id] (a TIS id on macOS, `fcitx5` / `ibus:<engine>` on Linux): the name of a
 /// voice or third-party input method people know by name, else [barLocalTag].
 String barTagOf(String? id) {
