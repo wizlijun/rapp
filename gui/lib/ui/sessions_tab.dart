@@ -8,13 +8,13 @@ import 'inventory_list.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
 import 'session_block.dart';
+import 'pinned_cards.dart';
 import 'session_model.dart';
 import 'session_row.dart' show SessionGroupTitle;
 import 'tab_chip.dart';
 import 'term_restore_dialog.dart' show showTermRestore;
 import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
-import 'workspace_store.dart' show AppRef;
 
 class SessionsTab extends StatelessWidget {
   const SessionsTab({super.key, required this.state});
@@ -26,13 +26,32 @@ class SessionsTab extends StatelessWidget {
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
-        final groups = state.groups;
-        final outside = state.outsideEntries;
-        final elsewhere = state.splitByScope(state.elsewhereEntries, (e) => e.key);
-        final idle = state.scopeFavorites;
-        final others = outside.length + elsewhere.outside.length + idle.outside.length;
+        final allGroups = state.groups;
+        final allOutside = state.outsideEntries;
+        final allElsewhere = state.splitByScope(state.elsewhereEntries, (e) => e.key);
+        // ★ pinned in 常用, in ★ order (SF-261213-21): an open one (here, 别处开着, labelled, a member) is its
+        // session's card there, and that session is not once more in its group or under 别处开着.
+        final stars = state.scopeStars;
+        final inPins = pinFavorites(stars.inside, [for (final g in allGroups) ...g.entries, ...allElsewhere.inside]);
+        final outPins = pinFavorites(stars.outside, [...allOutside, ...allElsewhere.outside]);
+        final pinned = {
+          for (final p in [...inPins.pins, ...outPins.pins])
+            if (p.entry case final e?) e.key,
+        };
+        bool free(SessionEntry e) => !pinned.contains(e.key);
+        final groups = [
+          for (final g in allGroups)
+            if (g.entries.where(free).toList() case final es when es.isNotEmpty)
+              SessionGroup(g.title, es, projectId: g.projectId),
+        ];
+        final outside = allOutside.where(free).toList();
+        final elsewhere = (inside: allElsewhere.inside.where(free).toList(), outside: allElsewhere.outside.where(free).toList());
+        final others = outside.length + elsewhere.outside.length + outPins.pins.length;
         final waiting = others > 0 &&
-            state.waitingOutside([for (final e in outside) e.key, for (final e in elsewhere.outside) e.key]);
+            state.waitingOutside([
+              for (final e in allOutside) e.key,
+              for (final e in allElsewhere.outside) e.key,
+            ]);
         final outsideGroups = standLast(groupSessions(outside, state.grouping, projects: state.projects));
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -68,14 +87,14 @@ class SessionsTab extends StatelessWidget {
               child: state.inventory ? InventoryList(state: state) : ListView(
                 padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
                 children: [
-                  if (groups.isEmpty && outside.isEmpty)
+                  if (allGroups.isEmpty && allOutside.isEmpty)
                     Padding(
                       padding: const EdgeInsets.all(2),
                       child: Text(noSessionsWords, style: TextStyle(color: t.muted)),
                     ),
                   ..._groups(groups, 'session'),
                   ..._elsewhere(elsewhere.inside, ''),
-                  ..._favorites(context, idle.inside, ''),
+                  ..._favorites(context, inPins.pins, ''),
                   // Keyed: the list finds it by key whatever comes and goes above it, so it stays open.
                   OtherFold(
                     key: const ValueKey('other-fold-list'),
@@ -85,7 +104,7 @@ class SessionsTab extends StatelessWidget {
                     children: [
                       ..._groups(outsideGroups, 'other', outside: true),
                       ..._elsewhere(elsewhere.outside, 'other-', outside: true),
-                      ..._favorites(context, idle.outside, 'other-', outside: true),
+                      ..._favorites(context, outPins.pins, 'other-', outside: true),
                     ],
                   ),
                 ],
@@ -136,24 +155,32 @@ class SessionsTab extends StatelessWidget {
 
   /// 常用, split by how it opens as the overview's groups are (SF-261212-13): 「终端 · 常用」 (the 终端 entry's ★,
   /// text terminals), then 「桌面 · 常用」 (what opens streamed). Keys start with [prefix]. An [outside] one takes the
-  /// scope to its session's first.
-  List<Widget> _favorites(BuildContext context, List<AppRef> favorites, String prefix, {bool outside = false}) {
-    bool term(AppRef f) => f.bundle == termsEntry || isTermApp(f.bundle);
+  /// scope to its session's first. Each ★ in ★ order; an open one is its session's card (SF-261213-21).
+  List<Widget> _favorites(BuildContext context, List<Pin> pins, String prefix, {bool outside = false}) {
+    bool term(Pin p) => p.favorite.bundle == termsEntry || isTermApp(p.favorite.bundle);
     return [
-      ..._favoriteGroup(context, '终端 · 常用', 'term', [for (final f in favorites) if (term(f)) f], prefix, outside),
-      ..._favoriteGroup(context, '桌面 · 常用', 'desk', [for (final f in favorites) if (!term(f)) f], prefix, outside),
+      ..._favoriteGroup(context, '终端 · 常用', 'term', [for (final p in pins) if (term(p)) p], prefix, outside),
+      ..._favoriteGroup(context, '桌面 · 常用', 'desk', [for (final p in pins) if (!term(p)) p], prefix, outside),
     ];
   }
 
   List<Widget> _favoriteGroup(
-          BuildContext context, String title, String kind, List<AppRef> favorites, String prefix, bool outside) =>
+          BuildContext context, String title, String kind, List<Pin> pins, String prefix, bool outside) =>
       [
-        if (favorites.isNotEmpty) ...[
+        if (pins.isNotEmpty) ...[
           SessionGroupTitle(title, key: Key('${prefix}group-favorites-$kind')),
-          for (final f in favorites)
+          for (final (favorite: f, :entry) in pins)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: FavoriteBlock(
+              child: entry != null
+                  ? SessionBlock(
+                      state: state,
+                      entry: entry,
+                      keyPrefix: '${prefix}favorite',
+                      showDevice: true,
+                      outside: outside,
+                    )
+                  : FavoriteBlock(
                 state: state,
                 favorite: f,
                 label: state.labelOf(f),

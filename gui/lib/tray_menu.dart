@@ -4,6 +4,7 @@ import 'package:tray_manager/tray_manager.dart';
 
 import 'ui/lamp.dart';
 import 'ui/main_state.dart';
+import 'ui/pinned_cards.dart';
 import 'ui/session_model.dart';
 import 'ui/workspace_store.dart';
 
@@ -83,7 +84,9 @@ List<MenuItem> dockItems(List<SessionEntry> sessions,
 /// favourites know it is offline; those are greyed, the sessions stay clickable.
 List<MenuItem> _body(List<SessionEntry> allSessions, List<MenuFavorite> allFavorites, Set<String> folded) {
   final sessions = [for (final e in allSessions) if (!folded.contains(e.id)) e];
-  final favorites = [for (final f in allFavorites) if (!folded.contains(f.app.device)) f];
+  // A ★ with a session listed here is that session's line, not a second one (SF-261213-21).
+  final idle = {for (final a in idleOf([for (final f in allFavorites) f.app], sessions)) a.key};
+  final favorites = [for (final f in allFavorites) if (!folded.contains(f.app.device) && idle.contains(f.app.key)) f];
   if (sessions.isEmpty && favorites.isEmpty) return [MenuItem(label: '没有打开的会话', disabled: true)];
   final hosts = <String, _Host>{};
   for (final g in groupSessions(sessions, Grouping.device)) {
