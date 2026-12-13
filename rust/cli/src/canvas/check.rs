@@ -42,12 +42,17 @@ fn skill_path(place: &Place, name: &str) -> String {
 /// what only segment 3 can, a text diagram outside the repo or not readable, a `class` that is
 /// not one of the seven. Warnings: a `class` the entry table has no row for, the canvas
 /// directory not registered (or another one), a skill not there, the repo bound to no project.
-/// `skills` says whether a file (relative to the repo root) is there.
-pub fn check_all(place: &Place, bundle: &Bundle, table: Option<&Table>, skills: &dyn Fn(&str) -> bool) -> Vec<Finding> {
+/// `skills` says whether a file (relative to the repo root) is there. `read`: the entry table as
+/// `read_table` gave it; one that is there but cannot be read is one warning, not also「没有入口表」.
+pub fn check_all(place: &Place, bundle: &Bundle, read: Result<Option<&Table>, &Bad>, skills: &dyn Fn(&str) -> bool) -> Vec<Finding> {
     let mut out = Vec::new();
+    let table = read.ok().flatten();
     match serde_json::from_str::<Value>(&bundle.source.text) {
         Ok(doc) => out.extend(check_canvas(&doc).into_iter().map(|why| error(None, why))),
-        Err(e) => return vec![error(None, format!("第 {} 行第 {} 列读不懂", e.line(), e.column()))],
+        Err(e) => {
+            let unread = read.err().map(table_finding);
+            return std::iter::once(error(None, format!("第 {} 行第 {} 列读不懂", e.line(), e.column()))).chain(unread).collect();
+        }
     }
     // A source that has the schema's faults may not read as a canvas at all; they are said above.
     if let Ok(source) = Canvas::parse(&bundle.source.text) {
@@ -62,9 +67,11 @@ pub fn check_all(place: &Place, bundle: &Bundle, table: Option<&Table>, skills: 
             }
         }
     }
-    match table {
-        None => out.push(warning(None, "没有入口表（CONTEXT.md），画布目录和数据从哪来都没登记：先 rapp ctx init".into())),
-        Some(t) => match rapp_ctx::canvas_dir_in(t) {
+    match read {
+        // There, but not readable: said once, not also as missing.
+        Err(b) => out.push(table_finding(b)),
+        Ok(None) => out.push(warning(None, "没有入口表（CONTEXT.md），画布目录和数据从哪来都没登记：先 rapp ctx init".into())),
+        Ok(Some(t)) => match rapp_ctx::canvas_dir_in(t) {
             None => out.push(warning(None, "入口表里没有登记画布目录".into())),
             Some(d) if d != place.canvas_dir => out.push(warning(None, format!("入口表里登记的画布目录是 {d}，这张画布不在那里"))),
             Some(_) => {}
@@ -258,12 +265,8 @@ pub(super) fn check(env: &Env, file: &str) -> ! {
     let out = &env.out;
     let place = env.locate(file);
     let bundle = load(&place.repo, &place.rel).unwrap_or_else(|e| out.fail("failed", &format!("{}：{}", plain(file), load_why(&e)), None));
-    let (table, bad) = match read_table(&place.repo) {
-        Ok(t) => (t, None),
-        Err(b) => (None, Some(table_finding(&b))),
-    };
-    let mut found = check_all(&place, &bundle, table.as_ref(), &|p| has_file(&place.repo, p));
-    found.extend(bad);
+    let table = read_table(&place.repo);
+    let found = check_all(&place, &bundle, table.as_ref().map(Option::as_ref), &|p| has_file(&place.repo, p));
     let errors = found.iter().any(|f| f.error);
     if out.json {
         let list = |error: bool| -> Vec<Value> {
@@ -325,8 +328,7 @@ pub(super) mod tests {
 
     fn findings(place: &Place) -> Vec<Finding> {
         let bundle = rapp_canvas::fs::load(&place.repo, &place.rel).unwrap();
-        let table = read_table(&place.repo).unwrap();
-        check_all(place, &bundle, table.as_ref(), &|p| has_file(&place.repo, p))
+        check_all(place, &bundle, read_table(&place.repo).as_ref().map(Option::as_ref), &|p| has_file(&place.repo, p))
     }
 
     /// Rewrites the example's container `c2` with `f` and saves it.
@@ -434,6 +436,10 @@ pub(super) mod tests {
         );
         let bad = Finding { node: None, why: "CONTEXT.md 第 3 行：x".into(), error: false };
         assert_eq!(table_finding(&rapp_ctx::table::Bad { line: 3, why: "x".into() }), bad);
+        // One that is there but cannot be read is said once, not also as missing.
+        std::fs::write(place.repo.join("CONTEXT.md"), format!("---\nentries:\n{}---\n", CANVAS_ROW.replace("class: canvas", "class: board"))).unwrap();
+        let got = findings(&place);
+        assert!(got.len() == 1 && got[0].why.starts_with("CONTEXT.md 第 ") && !got[0].error, "{got:?}");
         let _ = Path::new("");
     }
 

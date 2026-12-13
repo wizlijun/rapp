@@ -79,7 +79,7 @@ rapp gather ls --scope <项目|free> [--layer project|personal] [--kind 词]… 
 rapp gather watch --scope <项目|free> [--json]   一直运行，来一条打印一条
 （--layer 不写是 personal；时间写 Unix 秒、now，或 2026-12-13T20:00:00+09:00；--last 写 30m、8h、7d、2w）
 rapp canvas new <文件>                 建一张空画布，顺手在 CONTEXT.md 里登记画布目录
-rapp canvas add <文件> --template <模板> --label <标题> [--class 类别]… [--kind 词]… [--file 文本图] [--json]   加一个容器
+rapp canvas add <文件> --template <模板> --label <标题> [--class 类别]… [--kind 词]… [--file 文本图] [--json]   加一个容器（--file 写相对仓库根的路径）
 rapp canvas set <文件> <容器> [--rules 要求] [--skill 技能] [--template 模板] [--json]   改容器的要求、技能或模板
 rapp canvas check <文件> [--json]       查画布、它用到的模板和数据来源
 rapp canvas rules <文件> [--json]       列出每个容器的要求和技能，给 Host 读

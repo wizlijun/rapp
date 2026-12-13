@@ -140,10 +140,19 @@ pub struct EdgeRule {
 /// one), the line when YAML gave one, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateErr {
-    /// Empty when the fault is the container's `params`, not the file's.
+    /// Empty when the fault is the container's `params`, not the file's, or when there is no
+    /// such template (`missing`).
     pub file: String,
     pub line: Option<usize>,
     pub why: String,
+    pub missing: bool,
+}
+
+impl TemplateErr {
+    /// There is no template of that name: neither in the canvas directory nor built in.
+    pub fn is_missing(&self) -> bool {
+        self.missing
+    }
 }
 
 impl fmt::Display for TemplateErr {
@@ -161,7 +170,8 @@ impl fmt::Display for TemplateErr {
 /// key, an alias, and a number JSON cannot hold (`.nan`, `.inf`) are refused. The line is
 /// the one yaml-rust2 gives, 1-based.
 pub fn yaml_to_json(text: &str) -> Result<Value, (Option<usize>, String)> {
-    let docs = YamlLoader::load_from_str(text).map_err(|e| (Some(e.marker().line()), format!("YAML 读不懂：{}", e.info())))?;
+    // yaml-rust2's words are English: only where (its column is 0-based).
+    let docs = YamlLoader::load_from_str(text).map_err(|e| (Some(e.marker().line()), format!("第 {} 列读不懂", e.marker().col() + 1)))?;
     // The loader quietly copies what an alias points to, so the aliases are looked for apart.
     let mut aliases = FirstAlias(None);
     if Parser::new_from_str(text).load(&mut aliases, true).is_ok() {
@@ -491,8 +501,8 @@ fn tone_of_value(t: &Map<String, Value>) -> Tone {
 
 /// One template file: YAML, then the check. The line is there when YAML gave one.
 pub fn parse(file: &str, text: &str) -> Result<Template, TemplateErr> {
-    let v = yaml_to_json(text).map_err(|(line, why)| TemplateErr { file: file.into(), line, why })?;
-    from_value(&v).map_err(|why| TemplateErr { file: file.into(), line: None, why })
+    let v = yaml_to_json(text).map_err(|(line, why)| TemplateErr { file: file.into(), line, why, missing: false })?;
+    from_value(&v).map_err(|why| TemplateErr { file: file.into(), line: None, why, missing: false })
 }
 
 /// A container's `params` over its template (A4): objects merge key by key, all the way down;
@@ -524,13 +534,14 @@ pub fn resolve(
     unreadable: &BTreeMap<String, String>,
     params: &Map<String, Value>,
 ) -> Result<Template, TemplateErr> {
-    let err = |file: &str, line, why: String| TemplateErr { file: file.into(), line, why };
-    let missing = |file: &str| err(file, None, format!("没有叫 {name} 的模板"));
+    let err = |file: &str, line, why: String| TemplateErr { file: file.into(), line, why, missing: false };
+    // No file is named: for an id, the person never wrote one.
+    let missing = || TemplateErr { file: String::new(), line: None, why: format!("没有叫 {name} 的模板"), missing: true };
     let unread = |file: &str| unreadable.get(file).map(|why| err(file, None, why.clone()));
     let (file, text) = if name.contains('/') || name.ends_with(".yaml") {
         match canvas_templates.get(name) {
             Some(text) => (name.to_string(), text.as_str()),
-            None => return Err(unread(name).unwrap_or_else(|| missing(name))),
+            None => return Err(unread(name).unwrap_or_else(missing)),
         }
     } else {
         let path = format!("templates/{name}.yaml");
@@ -538,7 +549,7 @@ pub fn resolve(
             (Some(text), _, _) => (path, text.as_str()),
             (None, Some(e), _) => return Err(e),
             (None, None, Some((_, text))) => (format!("内置的 {name}"), *text),
-            (None, None, None) => return Err(missing(&path)),
+            (None, None, None) => return Err(missing()),
         }
     };
     let raw = yaml_to_json(text).map_err(|(line, why)| err(&file, line, why))?;
@@ -767,11 +778,23 @@ mod tests {
         assert_eq!(resolve("templates/board.yaml", &dir, &none(), &Map::new()).unwrap(), t);
         assert_eq!(resolve("mine/flow.yaml", &dir, &none(), &Map::new()).unwrap().id, "flow");
 
+        // A template named by id is no file the person wrote: none is named.
         let e = resolve("nope", &dir, &none(), &Map::new()).unwrap_err();
-        assert!(e.why.contains("没有叫 nope 的模板"), "{e}");
+        assert_eq!((e.to_string(), e.is_missing()), ("没有叫 nope 的模板".into(), true));
         let e = resolve("templates/nope.yaml", &dir, &none(), &Map::new()).unwrap_err();
-        assert!(e.why.contains("没有叫 templates/nope.yaml 的模板"), "{e}");
+        assert_eq!((e.to_string(), e.is_missing()), ("没有叫 templates/nope.yaml 的模板".into(), true));
+        let mut broken = dir.clone();
+        broken.insert("templates/board.yaml".into(), "id: [".into());
+        assert!(!resolve("board", &broken, &none(), &Map::new()).unwrap_err().is_missing());
         assert!(resolve(MERMAID, &dir, &none(), &Map::new()).is_err());
+    }
+
+    /// A YAML fault is told by line and column, in Chinese only: yaml-rust2's words are English.
+    #[test]
+    fn yaml_fault_is_line_and_column_only() {
+        let (line, why) = yaml_to_json("id: board\nlayout: {x: [}\n").unwrap_err();
+        assert_eq!(line, Some(2));
+        assert!(why.starts_with('第') && why.ends_with("列读不懂") && !why.chars().any(|c| c.is_ascii_alphabetic()), "{why}");
     }
 
     #[test]

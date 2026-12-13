@@ -48,9 +48,9 @@ pub struct Edge {
 
 impl Canvas {
     /// Reads a document. Only the JSON Canvas shape is needed here; `schema::check_canvas` says
-    /// what else is wrong with it.
+    /// what else is wrong with it. A fault is told by line and column only (serde's words are English).
     pub fn parse(text: &str) -> Result<Canvas, String> {
-        serde_json::from_str(text).map_err(|e| format!("画布文件第 {} 行读不懂：{e}", e.line()))
+        serde_json::from_str(text).map_err(|e| format!("画布文件第 {} 行第 {} 列读不懂", e.line(), e.column()))
     }
 
     pub fn to_value(&self) -> Value {
@@ -193,6 +193,12 @@ mod tests {
 
     const SOURCE: &str = include_str!("../../../docs/superpowers/specs/2026-12-13-rapp-project-canvas-schema/examples/progress.canvas");
     const SCENE: &str = include_str!("../../../docs/superpowers/specs/2026-12-13-rapp-project-canvas-schema/examples/progress.scene.canvas");
+
+    /// The fault is told by line and column, in Chinese only: serde's words are English.
+    #[test]
+    fn parse_fault_is_line_and_column_only() {
+        assert_eq!(Canvas::parse("{\n  \"nodes\": [}").unwrap_err(), "画布文件第 2 行第 13 列读不懂");
+    }
 
     #[test]
     fn round_trip_keeps_unknown_keys() {

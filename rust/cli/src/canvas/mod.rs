@@ -256,8 +256,7 @@ fn parse_source(file: &str, text: &str) -> Result<Canvas, String> {
 
 fn edit_err(e: EditErr, id: &str) -> String {
     match e {
-        // Only the part before serde's words.
-        EditErr::BadJson(s) => format!("没有改：画布文件{}", s.split_once('：').map_or(s.as_str(), |(head, _)| head)),
+        EditErr::BadJson(s) => format!("没有改：画布文件{s}"),
         EditErr::NotFound => format!("没有容器 {}", plain(id)),
         EditErr::NotFrame => format!("{} 不是容器", plain(id)),
         EditErr::NotInteger(k) => format!("容器的 {k} 不是整数"),
@@ -313,7 +312,7 @@ fn template_ok(place: &Place, bundle: &rapp_canvas::bundle::Bundle, name: &str, 
     }
     resolve(name, &templates, &unreadable, params).map(|_| ()).map_err(|e| {
         let mut line = plain(&e.to_string());
-        if e.why.starts_with("没有叫") {
+        if e.is_missing() {
             let ids: Vec<&str> = BUILTIN.iter().map(|(id, _)| *id).collect();
             line.push_str(&format!("\n内置的模板：{}", ids.join("、")));
         }
@@ -627,7 +626,7 @@ mod tests {
     fn source_errors_show_only_the_place() {
         let e = parse_source("a.canvas", "{\n  \"nodes\": [\n    oops\n  ]\n}").unwrap_err();
         assert_eq!(e, "a.canvas 第 3 行第 5 列读不懂");
-        assert_eq!(edit_err(EditErr::BadJson("第 3 行读不懂：expected value at line 3 column 5".into()), "c2"), "没有改：画布文件第 3 行读不懂");
+        assert_eq!(edit_err(EditErr::BadJson("第 3 行第 5 列读不懂".into()), "c2"), "没有改：画布文件第 3 行第 5 列读不懂");
         assert_eq!(edit_err(EditErr::NotFound, "c2"), "没有容器 c2");
         assert_eq!(edit_err(EditErr::NotFrame, "t1"), "t1 不是容器");
     }

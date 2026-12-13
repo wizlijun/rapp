@@ -109,7 +109,7 @@ fn parse(text: &str) -> Result<Value, EditErr> {
 }
 
 fn bad(e: serde_json::Error) -> EditErr {
-    EditErr::BadJson(format!("第 {} 行读不懂：{e}", e.line()))
+    EditErr::BadJson(format!("第 {} 行第 {} 列读不懂", e.line(), e.column()))
 }
 
 fn compact(node: &Value) -> String {

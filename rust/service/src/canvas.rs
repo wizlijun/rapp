@@ -3,12 +3,15 @@
 //! container. Asked by another device with the four `Op`s, by this device's app and commands over the IPC; the repo is
 //! the project's directory in this device's `ctx.json`, and nothing outside it is read or written.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
+use rapp_canvas::bundle::{wanted_templates, Bundle};
+use rapp_canvas::doc::Canvas;
 use rapp_canvas::edit::{self, EditErr};
 use rapp_canvas::fs;
 use rapp_conn::Pipe;
@@ -28,6 +31,38 @@ pub const PROJECT_FILE_MAX: u64 = 768 * 1024;
 pub const BUNDLE_MAX: usize = 900 * 1024;
 /// How long an answer may take before the asker is told `slow`.
 const SLOW: Duration = Duration::from_secs(5);
+
+/// Held by every op that reads or writes a repo's files: a poll never reads a source half written, and two moves at once
+/// do not lose one. It also keeps what `canvas_files` saw last of each canvas (by its full path): the paths its package
+/// was read from with their time and size, and the digest.
+static FILES: Mutex<BTreeMap<PathBuf, Look>> = Mutex::new(BTreeMap::new());
+
+type Stamp = Option<(SystemTime, u64)>;
+/// One look at a canvas: each path its package was read from with its stamp, and the package's digest.
+type Look = (Vec<(PathBuf, Stamp)>, String);
+
+/// A file changed this recently may change again within the same time stamp: a look then is not kept.
+const RACY: Duration = Duration::from_secs(2);
+
+fn files_lock() -> MutexGuard<'static, BTreeMap<PathBuf, Look>> {
+    FILES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn stamp(p: &Path) -> Stamp {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// Every path package `b` was read from, also the ones that were not there: the source, the templates directory (a
+/// template added or taken away), each template and each text diagram.
+fn read_from(repo: &Path, b: &Bundle) -> Vec<PathBuf> {
+    let dir = repo.join(Path::new(&b.source.path).parent().unwrap_or(Path::new("")));
+    let named = Canvas::parse(&b.source.text).map(|d| wanted_templates(&d)).unwrap_or_default();
+    let mut out = vec![repo.join(&b.source.path), dir.join("templates")];
+    out.extend(b.templates.keys().chain(b.unreadable.keys()).chain(&named).map(|k| dir.join(k)));
+    out.extend(b.files.keys().map(|f| repo.join(f)));
+    out
+}
 
 /// What one of the four ops gets, read from (or, for `canvas_place`, written to) the repo of its project; `home` is the
 /// data root (`ctx.json` is in its `local/`). Plain file I/O: call it off the async threads.
@@ -56,9 +91,27 @@ fn list(repo: &Path) -> Result<Value, &'static str> {
     Ok(ok(json!({"canvas_dir": dir, "canvases": canvases})))
 }
 
+/// The package of `file`. A repo where nothing it was read from changed since the last look is answered from that look,
+/// reading only the files' times and sizes (D30).
 fn files(repo: &Path, file: &str, have: Option<&str>) -> Result<Value, &'static str> {
+    let mut seen = files_lock();
+    let key = repo.join(file);
+    let same = |(paths, digest): &Look| have == Some(digest) && paths.iter().all(|(p, s)| stamp(p) == *s);
+    if let (Some(have), true) = (have, seen.get(&key).is_some_and(same)) {
+        return Ok(ok(json!({"digest": have, "unchanged": true})));
+    }
     let bundle = fs::load(repo, file).map_err(|e| e.word())?;
     let digest = bundle.digest();
+    let stamps: Vec<(PathBuf, Stamp)> = read_from(repo, &bundle).into_iter().map(|p| {
+        let s = stamp(&p);
+        (p, s)
+    }).collect();
+    let now = SystemTime::now();
+    if stamps.iter().any(|(_, s)| s.is_some_and(|(m, _)| now.duration_since(m).map_or(true, |d| d < RACY))) {
+        seen.remove(&key);
+    } else {
+        seen.insert(key, (stamps, digest.clone()));
+    }
     if have == Some(digest.as_str()) {
         return Ok(ok(json!({"digest": digest, "unchanged": true})));
     }
@@ -72,6 +125,7 @@ fn files(repo: &Path, file: &str, have: Option<&str>) -> Result<Value, &'static 
 /// A file as bytes (a picture too). One whose reply would not fit in a `FILES_LINE` is `too_big` as well: in base64
 /// a file of `PROJECT_FILE_MAX` is the whole line by itself.
 fn one_file(repo: &Path, path: &str) -> Result<Value, &'static str> {
+    let _held = files_lock();
     let bytes = fs::read_bytes(repo, path, PROJECT_FILE_MAX).map_err(|e| e.word())?;
     let r = ok(json!({"path": path, "size": bytes.len(), "data": data_encoding::BASE64.encode(&bytes)}));
     if serde_json::to_vec(&r).map_or(usize::MAX, |b| b.len()) > FILES_LINE {
@@ -82,6 +136,7 @@ fn one_file(repo: &Path, path: &str) -> Result<Value, &'static str> {
 
 /// `edit::place` on the source, written back where it is; the reply has the package's digest after the write.
 fn place(repo: &Path, file: &str, node: &str, [x, y, width, height]: [i64; 4]) -> Result<Value, &'static str> {
+    let _held = files_lock();
     let path = fs::inside(repo, file).map_err(|e| e.word())?;
     let text = fs::read_text(repo, file, fs::FILE_MAX).map_err(|e| e.word())?;
     let out = edit::place(&text, node, x, y, width, height).map_err(|e| match e {
@@ -355,6 +410,53 @@ mod tests {
         let outside = Op::CanvasPlace { project: "p1".into(), file: "../x.canvas".into(), node: "c1".into(), x: 0, y: 0, width: 1, height: 1 };
         assert_eq!(f.ask(outside)["error"], "outside");
         assert_eq!(stdfs::read_to_string(&path).unwrap(), "{ not json");
+    }
+
+    /// Two moves at once, of two containers, both land: neither writes over what the other wrote.
+    #[test]
+    fn two_places_at_once_both_land() {
+        let f = std::sync::Arc::new(Fix::new());
+        let path = f.repo.path().join("canvas/progress.canvas");
+        for round in 0..30 {
+            let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let go = |node: &'static str| {
+                let (f, gate) = (f.clone(), gate.clone());
+                std::thread::spawn(move || {
+                    gate.wait();
+                    f.place(node, round, round, 1000 + round, 300)
+                })
+            };
+            let (a, b) = (go("c1"), go("c2"));
+            assert_eq!((a.join().unwrap()["ok"].clone(), b.join().unwrap()["ok"].clone()), (json!(true), json!(true)));
+            let doc: Value = serde_json::from_str(&stdfs::read_to_string(&path).unwrap()).unwrap();
+            for id in ["c1", "c2"] {
+                let n = doc["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap();
+                assert_eq!((&n["x"], &n["width"]), (&json!(round), &json!(1000 + round)), "round {round}: {id}");
+            }
+        }
+    }
+
+    /// An unchanged repo is answered from what was seen last: the files' times and sizes, not their text (D30). Any file
+    /// the package is read from changing is a new package.
+    #[test]
+    fn files_of_an_unchanged_repo_come_from_the_last_look() {
+        let f = Fix::new();
+        let r = f.repo.path();
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        let age = |p: &str| stdfs::File::open(r.join(p)).unwrap().set_modified(old).unwrap();
+        for p in ["canvas/progress.canvas", "canvas/templates/board.yaml", "canvas/templates", "docs/arch.mmd"] {
+            age(p);
+        }
+        let d1 = f.files("canvas/progress.canvas", None)["digest"].as_str().unwrap().to_string();
+        // Same size and time: taken as the same file, without reading it.
+        let arch = stdfs::read_to_string(r.join("docs/arch.mmd")).unwrap();
+        stdfs::write(r.join("docs/arch.mmd"), arch.replace("hub", "hbb")).unwrap();
+        age("docs/arch.mmd");
+        assert_eq!(f.files("canvas/progress.canvas", Some(&d1))["unchanged"], true);
+        // A new time is a new package.
+        stdfs::write(r.join("docs/arch.mmd"), arch.replace("hub", "hcc")).unwrap();
+        let r2 = f.files("canvas/progress.canvas", Some(&d1));
+        assert!(r2.get("bundle").is_some() && r2["digest"] != d1.as_str(), "{r2}");
     }
 
     /// The four ops reach this module from another device (not "unknown op"), past the same gate as the Host's settings,
