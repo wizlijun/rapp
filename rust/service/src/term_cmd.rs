@@ -326,6 +326,32 @@ pub(crate) fn target(state: &State, device: &Value) -> Result<Option<(String, St
     }
 }
 
+/// The terminal of this device that process `pid` runs in, by its id and name (rapp-term's `whose`); none when it runs in
+/// none, or serve cannot say.
+#[cfg_attr(not(test), expect(dead_code, reason = "host_send calls it (host send plan, Task 3)"))]
+pub(crate) async fn whose(state: &Arc<State>, pid: u32) -> Option<(String, String)> {
+    let v = crate::term::ask(state, &json!({"op": "whose", "pid": pid})).await.ok()?;
+    let term = term_id(&v["term"]).filter(|_| v["ok"] == true)?;
+    Some((term.into(), v["name"].as_str().unwrap_or_default().into()))
+}
+
+/// Who runs a command on this device, as `(id, name, number)`: the number is what `rapp term ls` shows first, the id. The
+/// live terminal `rapp_term` (the command's `RAPP_TERM`) names; when it names none, the one the process `peer_pid` runs in
+/// (host send spec §4.1: `RAPP_TERM` stays as it was when a program is taken up again in another terminal); none: no
+/// terminal, the command line.
+#[cfg_attr(not(test), expect(dead_code, reason = "host_send calls it (host send plan, Task 3)"))]
+pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_pid: Option<u32>) -> Option<(String, String, String)> {
+    if let Some(term) = rapp_term.filter(|t| is_id(t)) {
+        if let Ok(v) = crate::term::ask(state, &json!({"op": "told"})).await {
+            if let Some(row) = v["terms"].as_array().into_iter().flatten().find(|r| r["id"] == term) {
+                return Some((term.into(), row["name"].as_str().unwrap_or_default().into(), term.into()));
+            }
+        }
+    }
+    let (term, name) = whose(state, peer_pid?).await?;
+    Some((term.clone(), name, term))
+}
+
 /// What serve is asked for `verb` with `args` (its [`Verb::args`]) on this device, `here`; `far` goes with a `caller` on another.
 fn request(verb: &Verb, args: Value, here: &str, caller: Option<&Caller>, far: Option<&Far>) -> Result<Value, &'static str> {
     let mut req = args;
@@ -1079,4 +1105,31 @@ pub(crate) mod tests {
         assert!(r["used_error"].as_str().is_some_and(|e| !e.is_empty()), "{r}");
     }
 
+    /// Serve's answers for [`caller_of`]: `ME` is a live terminal called boss, and process 42 runs in `CHILD`.
+    fn callers(req: &Value) -> Option<Value> {
+        Some(match req["op"].as_str() {
+            Some("told") => json!({"ok": true, "busy": false, "terms": [{"id": ME, "name": "boss"}]}),
+            Some("whose") if req["pid"] == 42 => json!({"ok": true, "term": CHILD, "name": "kid"}),
+            _ => json!({"error": "not found"}),
+        })
+    }
+
+    #[tokio::test]
+    async fn the_caller_is_its_rapp_term_else_the_terminal_its_process_runs_in() {
+        let d = dev(callers).await;
+        let s = &d.svc.state;
+        let row = |id: &str, name: &str| Some((id.to_string(), name.to_string(), id.to_string()));
+        assert_eq!(caller_of(s, Some(ME), Some(42)).await, row(ME, "boss"));
+        assert_eq!(caller_of(s, Some(ME), None).await, row(ME, "boss"));
+        // One that is no more (taken up again in another terminal), not an id, or none: by the process.
+        let stale = "term:pty:00000000000000cc";
+        assert_eq!(caller_of(s, Some(stale), Some(42)).await, row(CHILD, "kid"));
+        assert_eq!(caller_of(s, Some("boss"), Some(42)).await, row(CHILD, "kid"));
+        assert_eq!(caller_of(s, None, Some(42)).await, row(CHILD, "kid"));
+        assert_eq!(whose(s, 42).await, Some((CHILD.to_string(), "kid".to_string())));
+        // In no terminal: the command line.
+        assert_eq!(caller_of(s, Some(stale), None).await, None);
+        assert_eq!(caller_of(s, None, Some(7)).await, None);
+        assert_eq!(caller_of(s, None, None).await, None);
+    }
 }
