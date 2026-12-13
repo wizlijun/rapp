@@ -105,8 +105,12 @@ class _AiUsageCardState extends State<AiUsageCard> {
                         overflow: TextOverflow.ellipsis,
                         style: small?.copyWith(color: stale ? t.muted : fresh),
                       ),
+                    // Offline it has no quota line: today's numbers may take three (离线 · 截至, then 工时 and 忙碌 whole).
                     Text(today,
-                        key: Key('ai-today-$id'), maxLines: 2, overflow: TextOverflow.ellipsis, style: small?.copyWith(color: t.muted)),
+                        key: Key('ai-today-$id'),
+                        maxLines: widget.offline ? 3 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: small?.copyWith(color: t.muted)),
                   ]),
                 ),
                 if (onTap != null) Icon(Icons.chevron_right, size: 16, color: t.muted),

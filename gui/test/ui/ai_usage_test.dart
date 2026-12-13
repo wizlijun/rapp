@@ -530,6 +530,7 @@ void main() {
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', 'gone': true});
       expect(find.byKey(const Key('ai-quota-m1')), findsNothing);
       expect(textOf(tester, 'ai-today-m1'), startsWith('离线 · 截至 ${aiClock(now)} · 今天'), reason: 'offline first: a long line loses its end');
+      expect(tester.widget<Text>(find.byKey(const Key('ai-today-m1'))).maxLines, 3, reason: 'no quota line: room for 工时 and 忙碌');
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', ...aiSnapshot()});
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', 'off': true});
       expect(find.byKey(const Key('ai-card-m1')), findsNothing);
