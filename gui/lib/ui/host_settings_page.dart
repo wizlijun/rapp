@@ -816,7 +816,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final (left, right) = switch (tab) {
       '档案' => (_identity(context, d, p), _workload(context, p)),
       '岗位' => (_postLeft(context, d), _watch(context, d, short)),
-      modelsTab => (_modelsLeft(context), _modelsUses(context)),
+      modelsTab => (_modelsLeft(context, wide), _modelsUses(context)),
       _ => (_patrolLeft(context, d, short), _schedule(context, d)),
     };
     // 盯着的文件 needs more room on a short tablet: its chips would not fit a narrow column.
@@ -832,7 +832,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
               child: Text(line, key: const Key('host-line'), style: _base(context).copyWith(color: t.warn)),
             ),
           if (models && line == null) ?_modelsBanner(context),
-          if (wide)
+          // 模型: the matrix across the page, 「哪类活用哪一档」 under it (SF-261213-03, plan A).
+          if (models) ...[
+            left,
+            const SizedBox(height: 16),
+            right,
+          ] else if (wide)
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(flex: flexLeft, child: left),
               const SizedBox(width: 32),
@@ -959,8 +964,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     );
   }
 
-  // 模型 (model tier spec §5): MODELS.md's rows and tiers on the left, 「哪类活用哪一档」 on the right. Each edit is
-  // written at once and confirmed with it: the page's 写入 is not for these.
+  // 模型 (model tier spec §5): MODELS.md's rows as a matrix, a maker a line and a tier a column, across the page;
+  // 「哪类活用哪一档」 under it (SF-261213-03, plan A). Each edit is written at once and confirmed with it: the page's 写入
+  // is not for these.
 
   /// Why the 模型 tab is greyed; null when it can be used.
   String? get _modelsLine {
@@ -1023,18 +1029,28 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     );
   }
 
-  Widget _modelsLeft(BuildContext context) {
+  /// The matrix; [wide]: the makers' column has room for the icon and the name on one line.
+  Widget _modelsLeft(BuildContext context, bool wide) {
     final m = _models;
     final t = RappTokens.of(context);
     final rows = m?.rows ?? const <HostModelRow>[];
+    final edit = _rowsEditable;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _Head(
         '模型',
         'MODELS',
-        trailing: TextButton(key: const Key('models-add'), onPressed: _rowsEditable ? _addModel : null, child: const Text('＋ 加一个')),
+        trailing: TextButton(key: const Key('models-add'), onPressed: edit ? _addModel : null, child: const Text('＋ 加一个')),
       ),
-      if (m != null && rows.isEmpty) Text(hostModelsEmptyText, style: _base(context).copyWith(color: t.muted)),
-      for (final r in rows) _ModelRow(row: r, onTap: _rowsEditable ? () => _editModel(r) : null),
+      if (m != null && rows.isEmpty)
+        Text(hostModelsEmptyText, style: _base(context).copyWith(color: t.muted))
+      else if (rows.isNotEmpty)
+        _ModelMatrix(
+          key: const Key('models-matrix'),
+          lines: hostModelMatrix(rows),
+          wide: wide,
+          onModel: edit ? _editModel : null,
+          onAdd: edit ? _addModelAt : null,
+        ),
     ]);
   }
 
@@ -1124,6 +1140,19 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final now = _models;
     if (picked == null || now == null || !mounted) return;
     final row = HostModelRow(picked.pick.vendor.name, picked.pick.model, picked.pick.effort.abbr, picked.tier.name);
+    if (now.rows.any(row.sameAs)) return;
+    await _sendModels(rows: [...now.rows, row]);
+  }
+
+  /// An empty cell's 「＋」: [vendor]'s models only; the pick goes into [tier].
+  Future<void> _addModelAt(Vendor vendor, Tier tier) async {
+    final table = ModelTable.current, m = _models;
+    if (table == null || m == null) return;
+    final choices = hostModelChoices(table, m.rows).where((g) => g.vendor == vendor).toList();
+    final picked = await showDialog<PickOption>(context: context, builder: (_) => _ModelAddDialog(choices: choices, into: tier));
+    final now = _models;
+    if (picked == null || now == null || !mounted) return;
+    final row = HostModelRow(picked.pick.vendor.name, picked.pick.model, picked.pick.effort.abbr, tier.name);
     if (now.rows.any(row.sameAs)) return;
     await _sendModels(rows: [...now.rows, row]);
   }
@@ -2020,43 +2049,170 @@ String hostModelLabel(HostModelRow r) {
   return '$name · ${r.effort}';
 }
 
-/// One row of the 模型 tab: the maker's icon (else its name), the model and depth, the tier in a card mark's box.
-class _ModelRow extends StatelessWidget {
-  const _ModelRow({required this.row, this.onTap});
-  final HostModelRow row;
-  final VoidCallback? onTap;
+/// The 模型 tab's matrix (SF-261213-03, plan A): the four tiers' boxes over four columns, 强 (each maker's default) on a
+/// faint ground with 「默认」; a line for each maker, its icon and name first (icon over a small name where [wide] is
+/// false); in each cell the models of that maker and tier, the deepest on top, each tapped on its own ([onModel]). An
+/// empty cell of a maker the table knows has a faint 「＋」 ([onAdd]); one the table does not know has neither icon nor
+/// 「＋」. A name too long for its cell wraps, its last word kept with 「· depth」.
+class _ModelMatrix extends StatelessWidget {
+  const _ModelMatrix({super.key, required this.lines, required this.wide, this.onModel, this.onAdd});
+  final List<HostModelLine> lines;
+  final bool wide;
+  final void Function(HostModelRow)? onModel;
+  final void Function(Vendor, Tier)? onAdd;
+
+  /// The makers' column when not [wide]: the icon over the name.
+  static const narrowVendorWidth = 76.0;
+  static const _vendorIcon = 16.0, _vendorGap = 8.0, _vendorRight = 18.0, _rowMin = 48.0, _headHeight = 44.0;
+
+  static String vendorName(HostModelLine l) => switch (l.known) { final v? => ModelTable.current?.vendorNames[v] ?? l.vendor, _ => l.vendor };
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final base = _base(context);
-    final vendor = vendorOf(row.vendor);
-    final tier = tierOf(row.tier);
-    return InkWell(
-      key: Key('models-row-${row.vendor}/${row.model}·${row.effort}'),
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(t.r),
-      child: SizedBox(
-        height: 44,
-        child: Row(children: [
-          SizedBox(width: 22, child: vendor == null ? null : Align(alignment: Alignment.centerLeft, child: VendorMark(vendor, size: 16))),
-          if (vendor == null) Text('${row.vendor} · ', style: base.copyWith(color: t.muted)),
-          Expanded(
-            child: Text(hostModelLabel(row),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: onTap == null ? t.muted : t.text)),
+    final small = base.copyWith(fontSize: (base.fontSize ?? 15) - 2, color: t.muted);
+    final ground = t.muted.withValues(alpha: .06);
+    // The makers' column: as wide as the widest icon and name, where they share a line.
+    var vendorWidth = narrowVendorWidth;
+    if (wide) {
+      final scaler = MediaQuery.textScalerOf(context);
+      vendorWidth = 0;
+      for (final l in lines) {
+        final p = TextPainter(text: TextSpan(text: vendorName(l), style: base), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)
+          ..layout();
+        final w = (l.known == null ? 0 : _vendorIcon + _vendorGap) + p.width + _vendorRight;
+        p.dispose();
+        if (w > vendorWidth) vendorWidth = w.ceilToDouble();
+      }
+    }
+    Widget cell(Tier tier, Widget child, {Key? key}) => Expanded(
+          child: Container(key: key, color: tier == Tier.strong ? ground : null, child: child),
+        );
+    final head = SizedBox(
+      height: _headHeight,
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(width: vendorWidth),
+        for (final tier in Tier.values)
+          cell(
+            tier,
+            key: Key('models-head-${tier.name}'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(children: [
+                ModelTierBox(tier),
+                if (tier == Tier.strong) ...[
+                  const SizedBox(width: 8),
+                  Flexible(child: Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, overflow: TextOverflow.fade, style: small)),
+                ],
+              ]),
+            ),
           ),
-          if (tier != null) ModelTierBox(tier) else Text(row.tier, style: base.copyWith(color: t.muted)),
-          SizedBox(width: 24, child: onTap == null ? null : Icon(Icons.chevron_right, color: t.muted, size: 20)),
-        ]),
-      ),
+      ]),
     );
+    Widget vendor(HostModelLine l) {
+      final known = l.known;
+      final name = vendorName(l);
+      final Widget inner;
+      if (wide) {
+        inner = Row(children: [
+          if (known != null) ...[VendorMark(known, size: _vendorIcon), const SizedBox(width: _vendorGap)],
+          Flexible(
+            child: Text(name,
+                key: Key('models-vendor-name-${l.vendor}'), maxLines: 1, softWrap: false, style: base.copyWith(color: known == null ? t.muted : t.text)),
+          ),
+        ]);
+      } else {
+        inner = Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          if (known != null) ...[VendorMark(known, size: _vendorIcon), const SizedBox(height: 3)],
+          Text(name,
+              key: Key('models-vendor-name-${l.vendor}'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: small.copyWith(fontSize: math.min(11.0, small.fontSize ?? 11))),
+        ]);
+      }
+      return SizedBox(
+        key: Key('models-vendor-${l.vendor}'),
+        width: vendorWidth,
+        child: Padding(padding: EdgeInsets.only(right: wide ? _vendorRight : 4), child: Align(alignment: wide ? Alignment.centerLeft : Alignment.center, child: inner)),
+      );
+    }
+
+    Widget model(HostModelRow r) {
+      final words = hostModelCellName(r);
+      final cut = words.lastIndexOf(' ');
+      // The last word and 「· depth」 do not part: no-break spaces, and no break after a hyphen in the word.
+      final last = words.substring(cut + 1).replaceAll('-', '-\u{2060}');
+      return InkWell(
+        key: Key('models-row-${r.vendor}/${r.model}·${r.effort}'),
+        onTap: onModel == null ? null : () => onModel!(r),
+        borderRadius: BorderRadius.circular(t.r),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          child: Text.rich(
+            TextSpan(children: [
+              if (cut > 0) TextSpan(text: words.substring(0, cut + 1)),
+              TextSpan(text: last),
+              TextSpan(text: '\u{a0}·\u{a0}${r.effort}', style: TextStyle(color: t.muted)),
+            ]),
+            semanticsLabel: hostModelCellText(r),
+            style: base.copyWith(color: onModel == null ? t.muted : t.text),
+          ),
+        ),
+      );
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      head,
+      for (final l in lines)
+        DecoratedBox(
+          key: Key('models-line-${l.vendor}'),
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: _rowMin),
+            child: IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                vendor(l),
+                for (final tier in Tier.values)
+                  cell(
+                    tier,
+                    key: Key('models-cell-${l.vendor}-${tier.name}'),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        for (final r in l.cells[tier]!) model(r),
+                        if (l.cells[tier]!.isEmpty && l.known != null && onAdd != null)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: InkWell(
+                              key: Key('models-add-${l.vendor}-${tier.name}'),
+                              onTap: () => onAdd!(l.known!, tier),
+                              borderRadius: BorderRadius.circular(t.r),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                child: Text('＋', semanticsLabel: '加一个${vendorName(l)}的模型到${tierWord(tier)}档', style: base.copyWith(color: t.muted.withValues(alpha: .55))),
+                              ),
+                            ),
+                          ),
+                      ]),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+        ),
+    ]);
   }
 }
 
-/// 「加一个」's chooser: each maker under its icon, 强·H and 中·H first, the rare depths under 「更多」, folded.
+/// 「加一个」's chooser: each maker under its icon, 强·H and 中·H first, the rare depths under 「更多」, folded. With [into]
+/// (an empty cell's 「＋」): one maker, the pick goes into that tier, so no tier box; the models the table has in that
+/// tier first.
 class _ModelAddDialog extends StatefulWidget {
-  const _ModelAddDialog({required this.choices});
+  const _ModelAddDialog({required this.choices, this.into});
   final List<({Vendor vendor, List<PickOption> first, List<PickOption> more})> choices;
+  final Tier? into;
 
   @override
   State<_ModelAddDialog> createState() => _ModelAddDialogState();
@@ -2064,6 +2220,12 @@ class _ModelAddDialog extends StatefulWidget {
 
 class _ModelAddDialogState extends State<_ModelAddDialog> {
   final _open = <Vendor>{};
+
+  /// [os] with those the table has in [_ModelAddDialog.into] first, else as they are.
+  List<PickOption> _first(List<PickOption> os) => switch (widget.into) {
+        final i? => [...os.where((o) => o.tier == i), ...os.where((o) => o.tier != i)],
+        _ => os,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -2076,14 +2238,13 @@ class _ModelAddDialogState extends State<_ModelAddDialog> {
         onPressed: () => Navigator.of(context).pop(o),
         child: Row(children: [
           Expanded(child: Text('$name · ${o.pick.effort.abbr}')),
-          const SizedBox(width: 12),
-          ModelTierBox(o.tier),
+          if (widget.into == null) ...[const SizedBox(width: 12), ModelTierBox(o.tier)],
         ]),
       );
     }
 
     return SimpleDialog(
-      title: const Text('加一个模型'),
+      title: Text(switch (widget.into) { final i? => '加到${tierWord(i)}档', _ => '加一个模型' }),
       // Above the page's foot (「重新上岗…」), so that its last line is never under it; the list scrolls.
       insetPadding: const EdgeInsets.fromLTRB(40, 24, 40, 24 + _statusBarHeight),
       children: [
@@ -2097,10 +2258,10 @@ class _ModelAddDialogState extends State<_ModelAddDialog> {
                 Text(table?.vendorNames[g.vendor] ?? g.vendor.name, style: TextStyle(color: t.muted)),
               ]),
             ),
-            for (final o in g.first) option(o),
+            for (final o in _first(g.first)) option(o),
             if (g.more.isNotEmpty)
               if (_open.contains(g.vendor))
-                for (final o in g.more) option(o)
+                for (final o in _first(g.more)) option(o)
               else
                 SimpleDialogOption(
                   key: Key('models-add-more-${g.vendor.name}'),
