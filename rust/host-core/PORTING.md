@@ -28,7 +28,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | Swift | What it does | host-core | Test |
 |---|---|---|---|
 | `Sources/rapp-host/AppAX.swift:1-130` | Reads an app's window into the tree `rapp app` judges (largest window, `AXManualAccessibility` first, 1 s timeout, depth 80, 30000 nodes; a read that hit either limit is marked `cut`) and keeps the element at each path for the steps. | not on Windows yet: `rapp app` 第一期 runs on the Mac only | - |
-| `Sources/rapp-host/AppMac.swift:1-228` | `rapp-host app` on the Mac: `MacAppDriver` (set value, focus set and read back, keys posted to the app's process, press, restore / minimize, activate and give the front back, uptime clock), `MacAppHost` (running apps, version, the lock file per app waited for at most 90 s), `runApp`. | not on Windows yet: `rapp app` 第一期 runs on the Mac only | - |
+| `Sources/rapp-host/AppMac.swift:1-231` | `rapp-host app` on the Mac: `MacAppDriver` (set value, focus set and read back, keys posted to the app's process (Escape closes a completion menu), press, restore / minimize, activate and give the front back, uptime clock), `MacAppHost` (running apps, version, the lock file per app waited for at most 90 s), `runApp`. | not on Windows yet: `rapp app` 第一期 runs on the Mac only | - |
 | `Sources/rapp-host/AppStateWatcher.swift:1-17` | Reads the target app's version for state-rule packs. | `session::hints` `start_app_state` (version from platform: `TargetOps::version`) | `state_rules::rule_pack`, `host_session::state_rules_report` |
 | `Sources/rapp-host/AppStateWatcher.swift:18-52` | The watcher: one engine per session, its thread and limits. | `session::hints` `AppState::new`, `run` | `host_session::state_rules_report` |
 | `Sources/rapp-host/AppStateWatcher.swift:53-88` | `setRules`: decodes a pack, refuses one too large or for another app, with Swift's texts. | `session::hints` `Session::state_rules`, `AppState::set_rules` | `host_session::oversized_rules_are_rejected_with_swift_text`, `state_rules::rule_pack` |
@@ -236,11 +236,11 @@ e669f56ff9a49750a9db2e17ea1f3b08f6a251488819d851d5573f0864a3a9d3  Sources/rapp-h
 89ec06578c09941aca07ce1652b2784b1f4194f8a44e5c4d4bdf521cf3203f02  Sources/rapp-host/WindowTracker.swift
 18a1c2a1dc57e781b3ce26d89fdcd79a091d7012cc6484591843994e87c8667e  Sources/RappCore/AppActions/AppProfile.swift
 f625fae8e77ad18354f0fb3f16a998a994661f227b56649bc1cdf014b63be2b7  Sources/RappCore/AppActions/ReplyWatch.swift
-50c6046e52313968449b368695ec28048458c4bcd32eb954d52588e0f0433efd  Sources/RappCore/AppActions/SendTransaction.swift
+f91c574b840a9f54290d80ddb1bdb29ad76a6dca94f7e831fee72dc79a09836b  Sources/RappCore/AppActions/SendTransaction.swift
 318b3b738f8f8caf8a2e062f5d79f55412dbef19adabac47908f784558f171d4  Sources/RappCore/AppActions/Turns.swift
 fbd01c7adac491c760fece282733bc9210be760552f990df91ef367f8cfe0374  Sources/RappCore/AppActions/UITree.swift
 9bb76c661b106860774afd25c0110d8bd42efa784a865326449aa152cbc37420  Sources/RappCore/AppActions/AppRequest.swift
-37fea40590a620f55fc67487791ccae8151565ee0bcaad8670d9b668726612e3  Sources/rapp-host/AppMac.swift
+87ffad57f6916868e69150f48ddf0f17c929ab5eadacb1a53f167c58cacc5b18  Sources/rapp-host/AppMac.swift
 91e1f7a31ac193b868626d2a1a3a7f9ae8650951c1b3922d44043ce65dc3cf2d  Sources/RappCore/Clipboard.swift
 eace8dd21e12fed32b17e9802d4b9135b21675813948efd2ea68caf180525e77  Sources/RappCore/Console.swift
 dadb12db5264f249d58ee765d8b09a838cdfb33492e2f829c8ec1a86244ba838  Sources/RappCore/DataPaths.swift

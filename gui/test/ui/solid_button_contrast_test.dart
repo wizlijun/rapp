@@ -2,7 +2,8 @@
 // 4.5:1 in every theme, once the button has settled. Material fades a label in over 200 ms when a button turns on
 // (a text field gets its first character, say); a picture taken in that first frame shows the fill with no words,
 // which is what the SF-261213-14 shots caught. These tests measure after the fade, and the first test shows the
-// fade itself, so the next person who sees an empty button in a shot knows why.
+// fade itself, so the next person who sees an empty button in a shot knows why. Paper has no fade (SF-261213-20):
+// there the first frame must read too.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -72,6 +73,8 @@ void main() {
       print('$label 确定: first frame ${contrast(first.fg, first.fill).toStringAsFixed(2)}:1, '
           'settled ${r.toStringAsFixed(2)}:1 (words ${_hex(settled.fg)} on ${_hex(settled.fill)})');
       expect(r, greaterThanOrEqualTo(4.5));
+      // Paper has no fade (SF-261213-20): the words read in the very first frame.
+      if (theme == RappTheme.paper) expect(contrast(first.fg, first.fill), greaterThanOrEqualTo(4.5));
     });
 
     final buttons = <String, Widget Function()>{
