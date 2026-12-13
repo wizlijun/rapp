@@ -202,14 +202,14 @@ impl Verb {
 /// and for another device `device_name`, what that is called here. Once `left` completes (its asker is gone), nothing more
 /// is asked of serve. One that serve has already is closed, which keeps it from an open or a send it has not begun, not
 /// from an end; its answer is still waited for, so that the trace has it. `peer_pid`, the process at the other end of the
-/// IPC, tells the terminal it was run in when its `RAPP_TERM` is no more ([`run_in`]).
+/// IPC, goes to serve with the caller: a program keeps the `RAPP_TERM` it was started with when it is taken up again in
+/// another terminal (host send spec §4.1), and serve, which looks the caller up anyway, then takes the terminal that process
+/// runs in. Its answer says so (`caller`), for the trace only.
 pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left: impl Future<Output = ()>) -> Value {
     tokio::pin!(left);
-    let run_in = run_in(state, cmd, peer_pid).await;
-    let cmd = run_in.as_ref().unwrap_or(cmd);
     let to = target(state, &cmd["device"]);
     if let Ok(Some((device, name))) = &to {
-        let mut v = far::ask(state, device, cmd, left).await;
+        let mut v = far::ask(state, device, cmd, peer_pid, left).await;
         (v["device"], v["device_name"]) = (json!(device), json!(name));
         return v;
     }
@@ -227,15 +227,19 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
         if verb.word == "open" && !cmd["cwd_here"].is_null() {
             args["cwd"] = cmd["cwd_here"].clone();
         }
-        Ok((verb, request(verb, args, id.as_deref().unwrap_or_default(), caller.as_ref(), None)?))
+        let mut req = request(verb, args, id.as_deref().unwrap_or_default(), caller.as_ref(), None)?;
+        if let (true, Some(_), Some(pid)) = (verb.acts, &caller, peer_pid) {
+            req["caller_pid"] = json!(pid);
+        }
+        Ok((verb, req))
     });
     let lessons = match (&asked, caller.as_ref()) {
-        (Ok((verb, _)), Some(caller)) if verb.word == "end" => lessons_asked(state, caller).await,
+        (Ok((verb, req)), Some(caller)) if verb.word == "end" => lessons_asked(state, caller, !req["caller_pid"].is_null()).await,
         _ => None,
     };
     let mut v = match asked {
         Ok((verb, req)) => match lessons {
-            Some((dir, entries)) => end_with_lessons(state, verb, &req, &cmd["used"], dir, entries, left).await,
+            Some(asked) => end_with_lessons(state, verb, &req, &cmd["used"], asked, left).await,
             None => crate::term::local_watched(state, &req, Within::Up(verb.wait_for(&req)), left, verb.silent()).await,
         },
         Err(e) => err(e),
@@ -243,6 +247,7 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
     if let Some(verb) = verb {
         to_the_host(state, verb, &mut v);
     }
+    let caller = done_for(state, caller, &mut v);
     if let (Some(op), Some(id)) = (traced, &id) {
         trace(state, id, op, caller.as_ref(), None, &v);
     }
@@ -262,31 +267,58 @@ fn to_the_host(state: &State, verb: &Verb, v: &mut Value) {
     }
 }
 
-/// The Host's directory and the lessons it must name, when `caller` is this device's Host's terminal and its directory asks
-/// for them (lesson-used spec §1: `rapp-host.json`'s `lessons.ask`, a lessons file with numbered entries). Whether the
-/// terminal to end is the caller's is serve's to say.
-async fn lessons_asked(state: &State, caller: &Caller) -> Option<(std::path::PathBuf, Vec<rapp_patrol::lessons::Entry>)> {
-    let dir = {
+/// The caller serve did it for, as the trace has it: the given one, or the terminal the process that ran the command runs
+/// in when serve took that one (its answer's `caller`, which is taken out of it).
+fn done_for(state: &State, caller: Option<Caller>, v: &mut Value) -> Option<Caller> {
+    let took = v.as_object_mut().and_then(|o| o.remove("caller"));
+    match (caller, took.as_ref().and_then(term_id)) {
+        (Some(given), Some(term)) if given.term != term => {
+            state.log.event(Lvl::Info, "term_caller_by_process", json!({"given": given.term, "term": term}));
+            Some(Caller { term: term.into(), ..given })
+        }
+        (caller, _) => caller,
+    }
+}
+
+/// Lessons the Host must name for an end (lesson-used spec §1): its directory, the numbered entries, and, when the caller
+/// was not given as the Host's terminal, that terminal: serve may still take it for the caller ([`handle`]).
+struct LessonsAsked {
+    dir: std::path::PathBuf,
+    entries: Vec<rapp_patrol::lessons::Entry>,
+    only_for: Option<String>,
+}
+
+/// The lessons, when `caller` is this device's Host's terminal and its directory asks for them (lesson-used spec §1:
+/// `rapp-host.json`'s `lessons.ask`, a lessons file with numbered entries); with `by_process` (serve is told the
+/// process that ran the command) also for another caller, which serve may find to be the Host's terminal by that process.
+/// Whether the terminal to end is the caller's is serve's to say.
+async fn lessons_asked(state: &State, caller: &Caller, by_process: bool) -> Option<LessonsAsked> {
+    let (dir, only_for) = {
         let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner());
-        let host = host.as_ref().filter(|h| h.term.as_deref() == Some(caller.term.as_str()))?;
-        host.dir.clone()
+        let host = host.as_ref()?;
+        let term = host.term.as_deref()?;
+        match term == caller.term {
+            true => (host.dir.clone(), None),
+            false if by_process => (host.dir.clone(), Some(term.to_string())),
+            false => return None,
+        }
     };
     let d = dir.clone();
     let entries = tokio::task::spawn_blocking(move || rapp_patrol::lessons::asked(&d)).await.ok()??;
-    Some((dir, entries))
+    Some(LessonsAsked { dir, entries, only_for })
 }
 
-/// An end by the Host of `dir`, which must name which of `entries` it used (lesson-used spec §1, §2): serve says first
-/// whether the terminal is the Host's to end, then `used` is looked at; ended, one line goes to `used.jsonl`. Nothing is
-/// written for an end that was refused or may not have happened. A line that cannot be written leaves the end as it is,
-/// with `used_error`.
+/// An end by the Host, which must name which of the entries it used (lesson-used spec §1, §2): serve says first whether
+/// the terminal is the Host's to end, and for whom it would end it; then `used` is looked at; ended, one line goes to
+/// `used.jsonl`. Nothing is written for an end that was refused or may not have happened. A line that cannot be written
+/// leaves the end as it is, with `used_error`. An end that serve would do for another caller than the Host's terminal
+/// (`only_for`) is done as any.
 async fn end_with_lessons(
     state: &Arc<State>,
     verb: &Verb,
     req: &Value,
     used: &Value,
-    dir: std::path::PathBuf,
-    entries: Vec<rapp_patrol::lessons::Entry>,
+    LessonsAsked { dir, entries, only_for }: LessonsAsked,
     mut left: std::pin::Pin<&mut impl Future<Output = ()>>,
 ) -> Value {
     let mut check = req.clone();
@@ -295,13 +327,16 @@ async fn end_with_lessons(
     if checked["ok"] != true {
         return checked;
     }
+    if only_for.is_some_and(|host| term_id(&checked["caller"]) != Some(host.as_str())) {
+        return crate::term::local_watched(state, req, Within::Up(verb.wait_for(req)), left, verb.silent()).await;
+    }
     let used: Option<Vec<u32>> = used.as_array().and_then(|a| a.iter().map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok())).collect());
     let Some(used) = used else {
-        return json!({"ok": false, "error": NO_USED, "term": checked["term"], "lessons": entries});
+        return json!({"ok": false, "error": NO_USED, "term": checked["term"], "lessons": entries, "caller": checked["caller"]});
     };
     let unknown = rapp_patrol::lessons::unknown(&used, &entries);
     if !unknown.is_empty() {
-        return json!({"ok": false, "error": BAD_USED, "term": checked["term"], "unknown": unknown, "lessons": entries});
+        return json!({"ok": false, "error": BAD_USED, "term": checked["term"], "unknown": unknown, "lessons": entries, "caller": checked["caller"]});
     }
     let mut v = crate::term::local_watched(state, req, Within::Up(verb.wait_for(req)), left, verb.silent()).await;
     if v["ok"] == true {
@@ -358,9 +393,13 @@ pub(crate) async fn whose(state: &Arc<State>, pid: u32) -> Option<(String, Strin
 /// Who runs a command on this device, as `(id, name, number)`: the number is what `rapp term ls` shows first, the id. The
 /// live terminal `rapp_term` (the command's `RAPP_TERM`) names; when it names none, the one the process `peer_pid` runs in
 /// (host send spec §4.1: `RAPP_TERM` stays as it was when a program is taken up again in another terminal); none: no
-/// terminal, the command line.
+/// terminal, the command line. So it is while terminal sessions are off.
 /// Both lookups together take `LOOK_WAIT` at most: what is not known by then is the command line.
 pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_pid: Option<u32>) -> Option<(String, String, String)> {
+    // Off, no terminal of this device runs anything; nor is a worker started to say so.
+    if !crate::term::usable(state) {
+        return None;
+    }
     let until = tokio::time::Instant::now() + LOOK_WAIT;
     if let Some(term) = rapp_term.filter(|t| is_id(t)) {
         let told = tokio::time::timeout_at(until, crate::term::ask_for(state, &json!({"op": "told"}), LOOK_WAIT)).await;
@@ -372,27 +411,6 @@ pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_
     }
     let (term, name) = tokio::time::timeout_at(until, whose(state, peer_pid?)).await.ok()??;
     Some((term.clone(), name, term))
-}
-
-/// `cmd` with the terminal it was run in as its caller, when the one its `RAPP_TERM` names (`caller`) is not live here: a
-/// program keeps the `RAPP_TERM` it was started with when it is taken up again in another terminal (host send spec §4.1).
-/// That is then the one the process at the other end (`peer_pid`) runs in ([`caller_of`]): the terminal whose holder it
-/// runs under, never another. None when it stays as it was: for a command whose caller serve is not told, one with no
-/// caller (the command line), one without a peer (TCP), and when neither lookup finds one (serve then answers for the given
-/// one, as before: `no caller`).
-async fn run_in(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>) -> Option<Value> {
-    if !Verb::of(cmd).is_some_and(|v| v.acts) {
-        return None;
-    }
-    let given = term_id(&cmd["caller"])?;
-    let (term, ..) = caller_of(state, Some(given), Some(peer_pid?)).await?;
-    if term == given {
-        return None;
-    }
-    state.log.event(Lvl::Info, "term_caller_by_process", json!({"given": given, "term": term}));
-    let mut cmd = cmd.clone();
-    cmd["caller"] = json!(term);
-    Some(cmd)
 }
 
 /// What serve is asked for `verb` with `args` (its [`Verb::args`]) on this device, `here`; `far` goes with a `caller` on another.
@@ -1194,58 +1212,76 @@ pub(crate) mod tests {
         assert_eq!(caller_of(s, None, None).await, None);
     }
 
-    /// Serve's for a command run by a process: [`callers`], and every other request is done for `CHILD`.
-    fn done_for(req: &Value) -> Option<Value> {
-        match req["op"].as_str() {
-            Some("told" | "whose") => callers(req),
-            _ => Some(json!({"ok": true, "term": CHILD})),
-        }
-    }
-
-    /// What serve was asked, by `op`, up to and with the request itself (the first op that is no lookup), and that one.
-    async fn lookups_then(d: &mut Dev) -> (Vec<String>, Value) {
-        let mut ops = Vec::new();
-        loop {
-            let req = d.next().await;
-            let op = req["op"].as_str().unwrap_or_default().to_string();
-            ops.push(op.clone());
-            if op != "told" && op != "whose" {
-                return (ops, req);
-            }
-        }
+    /// While terminal sessions are off no terminal of this device runs anything: `host send` is from the command line, and
+    /// no worker is started to say so (here: serve is asked nothing).
+    #[tokio::test]
+    async fn with_terminals_off_the_caller_is_the_command_line() {
+        let mut d = dev(callers).await;
+        std::fs::write(crate::term::path(&d.svc.state), r#"{"allow":false}"#).unwrap();
+        assert_eq!(caller_of(&d.svc.state, Some(ME), Some(42)).await, None);
+        assert_eq!(caller_of(&d.svc.state, None, Some(42)).await, None);
+        assert!(d.asked.try_recv().is_err());
     }
 
     /// A program keeps the `RAPP_TERM` it was started with when it is taken up again in another terminal (host send spec
-    /// §4.1). A live one is the caller, whoever runs it; one that is no more, the terminal the process at the other end runs
-    /// in; in none, the given one as before (serve says `no caller`). Never looked up without a caller, without a peer, or
-    /// for a command whose caller serve is not told.
+    /// §4.1). Serve is told the process at the other end (`caller_pid`) with the caller, and looks that up as it does anyway:
+    /// nothing is asked first. When it took the terminal that process runs in, its answer says so: the trace has that one,
+    /// the answer not. Not told without a caller, without a peer, or for a command whose caller serve is not told.
     #[tokio::test]
-    async fn a_stale_rapp_term_is_the_terminal_its_process_runs_in() {
+    async fn serve_is_told_the_process_that_ran_it() {
         let stale = "term:pty:00000000000000cc";
         let end = |caller: Option<&str>| json!({"cmd": "term_end", "term": "w", "caller": caller});
-        // `RAPP_TERM`, the peer, the caller serve is told, and what it is asked first.
-        type Case<'a> = (Option<&'a str>, Option<u32>, Option<&'a str>, &'a [&'a str]);
+        // `RAPP_TERM`, the peer, what serve is told of the caller and its process, the one it took, and the one in the trace.
+        type Case<'a> = (Option<&'a str>, Option<u32>, (Option<&'a str>, Option<u64>), Option<&'static str>, Option<&'a str>);
         let cases: [Case; 6] = [
-            (Some(ME), Some(42), Some(ME), &["told"]),
-            (Some(stale), Some(42), Some(CHILD), &["told", "whose"]),
-            (Some(stale), Some(7), Some(stale), &["told", "whose"]),
-            (Some(stale), None, Some(stale), &[]),
-            (None, Some(42), None, &[]),
-            (Some("boss"), Some(42), None, &[]),
+            (Some(ME), Some(42), (Some(ME), Some(42)), None, Some(ME)),
+            (Some(stale), Some(42), (Some(stale), Some(42)), Some(CHILD), Some(CHILD)),
+            (Some(stale), Some(7), (Some(stale), Some(7)), None, Some(stale)),
+            (Some(stale), None, (Some(stale), None), None, Some(stale)),
+            (None, Some(42), (None, None), None, None),
+            (Some("boss"), Some(42), (None, None), None, None),
         ];
-        for (caller, pid, want, lookups) in cases {
-            let mut d = dev(done_for).await;
-            assert_eq!(d.ask_from(end(caller), pid).await["ok"], true, "{caller:?} {pid:?}");
-            let (ops, req) = lookups_then(&mut d).await;
-            assert_eq!(ops[..ops.len() - 1], *lookups, "{caller:?} {pid:?}");
-            assert_eq!((req["op"].as_str(), req["caller"]["term"].as_str()), (Some("end_own"), want), "{caller:?} {pid:?}");
-            // The trace has the same one.
-            assert_eq!(d.lines()[0]["caller"]["term"].as_str(), want, "{caller:?} {pid:?}");
+        for (caller, pid, told, took, traced) in cases {
+            let mut d = dev(move |_| Some(json!({"ok": true, "term": CHILD, "caller": took}))).await;
+            let r = d.ask_from(end(caller), pid).await;
+            assert_eq!((&r["ok"], r.get("caller")), (&json!(true), None), "{caller:?} {pid:?}");
+            let req = d.next().await;
+            assert_eq!(req["op"], "end_own", "{caller:?} {pid:?}");
+            assert_eq!((req["caller"]["term"].as_str(), req["caller_pid"].as_u64()), told, "{caller:?} {pid:?}");
+            assert!(d.asked.try_recv().is_err(), "one request: {caller:?} {pid:?}");
+            assert_eq!(d.lines()[0]["caller"]["term"].as_str(), traced, "{caller:?} {pid:?}");
         }
-        // A command that changes nothing is not told who asks: nothing is looked up for it.
-        let mut d = dev(done_for).await;
+        // A command that changes nothing is not told who asks.
+        let mut d = dev(|_| Some(json!({"ok": true, "term": CHILD}))).await;
         d.ask_from(json!({"cmd": "term_read", "term": "w", "caller": stale}), Some(42)).await;
-        assert_eq!(lookups_then(&mut d).await.0, ["read"]);
+        let req = d.next().await;
+        assert_eq!((req["op"].as_str(), req.get("caller"), req.get("caller_pid")), (Some("read"), None, None));
+    }
+
+    /// The Host taken up again in another terminal keeps its old `RAPP_TERM`: serve takes the terminal it runs in, the Host's
+    /// (its check says so), and the Host names its lessons all the same. Another caller's end is done as any once checked; one
+    /// without its process is not checked first.
+    #[tokio::test]
+    async fn the_host_by_its_process_names_its_lessons_too() {
+        let stale = "term:pty:00000000000000cc";
+        let mut for_host = checked_ok();
+        for_host["caller"] = json!(ME);
+        let (mut d, host) = host_dev("{}", LESSONS, for_host, json!({"ok": true, "term": CHILD, "caller": ME})).await;
+        let r = d.ask_from(end_by(stale, Value::Null), Some(42)).await;
+        assert_eq!((&r["error"], r.get("caller")), (&json!(NO_USED), None), "{r}");
+        let asked = all_asked(&mut d).await;
+        assert_eq!((asked.len(), &asked[0]["check"], &asked[0]["caller_pid"]), (1, &json!(true), &json!(42)));
+        assert_eq!(d.ask_from(end_by(stale, json!([3])), Some(42)).await["ok"], true);
+        assert_eq!(used_lines(&host)[0]["lessons"], json!([3]));
+        assert!(d.lines().iter().all(|l| l["caller"]["term"] == ME));
+        // Another's.
+        let (mut d, host) = host_dev("{}", LESSONS, checked_ok(), json!({"ok": true, "term": CHILD})).await;
+        assert_eq!(d.ask_from(end_by(stale, Value::Null), Some(42)).await, json!({"ok": true, "term": CHILD, "device": ID}));
+        let asked = all_asked(&mut d).await;
+        assert_eq!((asked.len(), &asked[0]["check"], asked[1].get("check")), (2, &json!(true), None), "{asked:?}");
+        assert_eq!(d.ask(end_by(stale, Value::Null)).await["ok"], true);
+        assert_eq!(all_asked(&mut d).await.len(), 1);
+        assert!(used_lines(&host).is_empty());
     }
 
     /// Serve that does not answer: both lookups give up together after `LOOK_WAIT`, so the far send still has its whole

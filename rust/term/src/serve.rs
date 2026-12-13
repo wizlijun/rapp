@@ -229,8 +229,9 @@ enum Req {
     OpenNamed { name: String, cwd: String },
     /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
-    /// The terminal that process `pid` runs in: the first of its ancestors that is a terminal's holder. For this machine's
-    /// own service, like `Saved`: it tells who ran a command that came in by its local socket.
+    /// The terminal that process `pid` runs in: the nearest of its ancestors that is a terminal's holder, `busy` when that one
+    /// does not answer ([`Worker::run_in`]). For this machine's own service, like `Saved`: it tells who ran a command that
+    /// came in by its local socket.
     Whose { pid: u32 },
     /// The terminal the Host component looks after, by id; none: no terminal is. Every row of it then has
     /// `host_agent`. For this machine's own service, like `Saved`; kept in memory only.
@@ -242,11 +243,21 @@ enum Req {
     // device's id, `caller` the terminal the command was run in, `far` what its device says of it when that is another one,
     // `term` an id or a name.
     Told,
-    Find { term: String },
+    /// With `caller_pid`, for the caller of a command to another device: when `term` is no terminal here any more, the one
+    /// that process runs in ([`Worker::find_caller`]).
+    Find {
+        term: String,
+        #[serde(default)]
+        caller_pid: Option<u32>,
+    },
     OpenCmd {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         #[serde(default)]
@@ -268,6 +279,10 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         term: String,
@@ -299,6 +314,10 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         term: String,
@@ -311,6 +330,10 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         term: String,
@@ -322,6 +345,10 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         term: String,
@@ -793,27 +820,37 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::Find { term } => {
+            Req::Find { term, caller_pid } => {
                 let v = match cfg {
-                    Ok(_) => self.find(&term).await,
+                    Ok(_) => self.find_caller(&term, caller_pid).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, far, name, cwd, argv, hold, no_pin, note } => {
+            Req::OpenCmd { here, caller, caller_pid, far, name, cwd, argv, hold, no_pin, note } => {
                 self.heard_here(&here);
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, no_pin, note.as_deref(), closed(&mut r)).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => {
+                            let who = commands::Asker::new(&here, c.caller.as_ref(), far.as_ref());
+                            c.told(self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, no_pin, note.as_deref(), closed(&mut r)).await)
+                        }
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::Say { here, caller, far, term, text } => {
+            Req::Say { here, caller, caller_pid, far, term, text } => {
                 self.heard_here(&here);
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.say(who, &here, &term, &text, closed(&mut r)).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => {
+                            let who = commands::Asker::new(&here, c.caller.as_ref(), far.as_ref());
+                            c.told(self.say(who, &here, &term, &text, closed(&mut r)).await)
+                        }
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -848,27 +885,33 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::EndOwn { here, caller, far, term, check } => {
+            Req::EndOwn { here, caller, caller_pid, far, term, check } => {
                 self.heard_here(&here);
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.end_own(who, &term, check).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => c.told(self.end_own(commands::Asker::new(&here, c.caller.as_ref(), far.as_ref()), &term, check).await),
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::ParkCmd { here, caller, far, term, force } => {
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
+            Req::ParkCmd { here, caller, caller_pid, far, term, force } => {
                 let v = match cfg {
-                    Ok(_) => self.park_cmd(who, &term, force).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => c.told(self.park_cmd(commands::Asker::new(&here, c.caller.as_ref(), far.as_ref()), &term, force).await),
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::ResumeCmd { here, caller, far, term, run } => {
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
+            Req::ResumeCmd { here, caller, caller_pid, far, term, run } => {
                 let v = match cfg {
-                    Ok(_) => self.resume_cmd(who, &term, run).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => c.told(self.resume_cmd(commands::Asker::new(&here, c.caller.as_ref(), far.as_ref()), &term, run).await),
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -1101,14 +1144,13 @@ impl Worker {
         json!({ "ok": true, "busy": busy, "terms": terms })
     }
 
-    /// The live terminal that process `pid` runs in, by its id and name; [`NOT_FOUND`] when it runs in none.
+    /// The terminal that process `pid` runs in, by its id and name ([`Worker::run_in`]); [`NOT_FOUND`] when it runs in none,
+    /// `busy` when the one it runs in does not answer now: never one further out.
     async fn whose(&self, pid: u32) -> Value {
-        let (statuses, _) = self.sure_statuses().await;
-        let parent = |p: u32| crate::pty::fg::proc_of(p).map(|p| p.ppid);
-        let holder = crate::pty::window_card::holder_above(pid, parent, |p| statuses.iter().any(|s| s.pid == p));
-        match holder.and_then(|h| statuses.iter().find(|s| s.pid == h)) {
-            Some(s) => json!({ "ok": true, "term": pty_id(s), "name": s.name }),
-            None => json!({ "error": NOT_FOUND }),
+        match self.run_in(pid).await {
+            Ok(Some(s)) => json!({ "ok": true, "term": pty_id(&s), "name": s.name }),
+            Ok(None) => json!({ "error": NOT_FOUND }),
+            Err(e) => json!({ "error": e }),
         }
     }
 
