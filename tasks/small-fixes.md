@@ -11,6 +11,15 @@
 
 ## 待办
 
+- [ ] SF-261214-01 | 2026-12-14 | 安全 · Host 能绕开批准的 4 个老漏洞 | Host 定了做法，SF-261213-08 合进后再派。
+  - 来源：SF-261213-08 第一轮安全审查的第 1–4 条（原文在 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-08-report.md`），都是原来就有的，不是那一条带来的。
+  - ① 本机接口给得出设备密码和共享钥匙（`connect`、`show_key`），Host 拿去配对一台假设备，就能批准任何设备的任务。补法：`connect`、`show_key`、`set_password`、`set_relay` 移出本机接口，只留 app 的路；新设备用密码配对时「需要你」出提醒。
+  - ② Claude Code 没开沙箱时，Host 能直接写 `local/host-cron/` 批准自己的任务；Codex、OpenCode 挡不住读。补法：启动 Host 时查沙箱，Claude Code 没开沙箱就不启动并说明；Codex / OpenCode 在 Host 设置页写明挡不住。
+  - ③ Host 用 `rapp term` 开的终端不在它的沙箱里，在里面开一个新 agent 就能读 `local/`。补法：Host 用 `rapp term` 开的终端里开 agent（claude、codex 等）一律出卡片问东家。
+  - ④ 已批准的命令任务调用的脚本，Host 改了不用重新批准，而且跑在服务的子进程里、没有沙箱。补法：已批准的命令任务在禁读写 `local/` 的沙箱里跑。
+  - 动手前先做一次影响盘点：`rapp connect`、扫码加设备、连接串复制粘贴这些现有用法会不会坏，写进报告再改。
+  - 本次（SF-261213-08）不做。
+
 - [ ] SF-261213-28 | 2026-12-14 | Host · 同时开 8 个终端的上限，不算长期常驻的那些 | 已转交 Host（2026-12-14）；细节 Host 自定，不用再问。
   - 要求（用户 2026-12-14）：Host 并行开终端最多 8 个的限制，要把长期常驻的卡片（一直开着、不是在干一件活的终端）去掉不算。8 个只管正在干活的小弟。
   - 现状：`rust/term/src/serve/commands.rs` 75 行 `MAX_CHILDREN = 8`，1140 行起 `opener` 数「这个终端开的、还活着的」全部终端，满 8 个报 `too many`（CLI 提示在 `rust/cli/src/term.rs` 333 行「最多同时 8 个」）；Host 的派活技能 SKILL.md 第 94 行也写「同时开着的终端不超过 8 个」；规格 `docs/superpowers/specs/2026-12-09-rapp-host-agent-terminal-design.md` 128 行。
