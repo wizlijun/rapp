@@ -231,6 +231,13 @@ pub(crate) mod fake {
                 self.tick.send_modify(|n| *n += 1);
                 return reply(status, String::new());
             }
+            if head.method == Method::POST && head.uri.path() == "/gather/v1/add" {
+                // A center service with `gather` (its `routes` say so): the body is one line; 200 after the statuses.
+                let status = self.rules.lock().unwrap().statuses.pop_front().unwrap_or(200);
+                self.got.lock().unwrap().push(Got { status, lines: vec![serde_json::from_slice(&body).unwrap_or_default()] });
+                self.tick.send_modify(|n| *n += 1);
+                return reply(status, if status / 100 == 2 { "{}".into() } else { "{\"error\":\"no\"}".into() });
+            }
             assert_eq!(head.method, Method::POST);
             assert_eq!(head.uri.path(), "/v1/events");
             assert_eq!(head.headers[HOST], "rapp-state");

@@ -55,6 +55,28 @@ impl Dial for ToFake {
     }
 }
 
+/// Reaches the fake while there is one, then the address: an old center service upgraded in place.
+#[derive(Clone)]
+struct Swap {
+    old: Arc<Mutex<Option<Arc<Fake>>>>,
+    /// How many times the fake was dialled.
+    old_dials: Arc<std::sync::atomic::AtomicUsize>,
+    to: To,
+}
+
+impl Dial for Swap {
+    async fn dial(&self) -> Result<rapp_conn::Pipe, DialErr> {
+        let old = self.old.lock().unwrap().clone();
+        match old {
+            Some(f) => {
+                self.old_dials.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(f.pipe())
+            }
+            None => self.to.dial().await,
+        }
+    }
+}
+
 /// A center service in memory, on a port of its own; aborting the handle stops it.
 async fn center() -> (SocketAddr, tokio::task::JoinHandle<anyhow::Result<()>>) {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -334,4 +356,73 @@ async fn a_new_center_is_pulled_from_the_start() {
     let titles: Vec<&str> = r["records"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect();
     assert_eq!(titles, ["b1"], "{r}");
     assert_eq!(g.with(|s| s.cursor().1), 1);
+}
+
+
+/// Waits until `f`; ten seconds and the test fails, saying `what`.
+async fn until(what: &str, f: impl Fn() -> bool) {
+    let wait = async {
+        while !f() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait).await.expect(what);
+}
+
+/// Only 400 and 413 set a batch aside (plan P8); any other 4xx (a 404 from a route not there yet, a 429) is tried again
+/// later, like a 5xx.
+#[tokio::test]
+async fn only_400_and_413_are_refused() {
+    for (status, refused) in [(404, false), (429, false), (413, true), (400, true)] {
+        let d = tempfile::tempdir().unwrap();
+        let g = Gather::new(d.path().join("gather"));
+        added(&g, &[card("a")], true);
+        let f = Fake::new("rapp-state");
+        {
+            let mut r = f.rules.lock().unwrap();
+            r.routes = json!({"routes": [{"name": "gather"}]});
+            r.statuses.push_back(status);
+        }
+        let got = round(&g, &ToFake(f.clone()), &Log::none()).await;
+        assert_eq!(f.got.lock().unwrap().len(), 1, "{status}: one add");
+        let left = g.with(|s| s.pending().len());
+        let aside = std::fs::read_to_string(d.path().join("gather").join(REFUSED)).unwrap_or_default();
+        if refused {
+            assert_eq!((got, left, aside.lines().count()), (Ok(Round::Done), 0, 1), "{status}");
+        } else {
+            assert_eq!((got, left, aside.lines().count()), (Err("status"), 1, 0), "{status}");
+        }
+    }
+}
+
+/// A center service found too old and then upgraded: `gather_ls` sees it at once, and what is held goes without
+/// waiting out `OLD_AGAIN`.
+#[tokio::test]
+async fn an_upgraded_center_is_used_at_once() {
+    use std::sync::atomic::Ordering;
+    let d = tempfile::tempdir().unwrap();
+    let g = Gather::new(d.path().join("gather"));
+    let (addr, _svc) = center().await;
+    let swap = Swap { old: Arc::new(Mutex::new(Some(Fake::new("rapp-state")))), old_dials: Default::default(), to: To::at(addr) };
+    let (_tell, changes) = tokio::sync::watch::channel(0u64);
+    let dest = || Some(swap.clone());
+    let log = Log::none();
+    let drive = async {
+        until("never too old", || g.status() == Status::TooOld).await;
+        let r = added(&g, &[card("升级前")], true);
+        assert_eq!((&r["sink"], &r["why"]), (&json!(false), &json!("too_old")), "{r}");
+        // The add woke the sender: it looks at the old one again (and finds it still old) before the upgrade.
+        until("never looked again", || swap.old_dials.load(Ordering::SeqCst) >= 2).await;
+        *swap.old.lock().unwrap() = None;
+        let r = g.ls(Some(&swap), None).await;
+        assert_eq!((&r["from"], r.get("why")), (&json!("center"), None), "{r}");
+        assert_eq!(g.status(), Status::Ok);
+        until("never sent", || g.with(|s| s.pending().is_empty())).await;
+        let all = all_at(addr).await;
+        assert_eq!(all.iter().map(|r| r["title"].as_str().unwrap()).collect::<Vec<_>>(), ["升级前"]);
+    };
+    tokio::select! {
+        () = run(&g, changes, dest, &log) => panic!("run ended"),
+        () = drive => {}
+    }
 }

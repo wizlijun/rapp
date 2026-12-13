@@ -14,6 +14,7 @@ use rapp_gather::{MAX_ADD_BODY, MAX_RECORDS};
 use rapp_net::line::{err, ok};
 use rapp_net::log::{Log, Lvl};
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -129,7 +130,7 @@ impl Gather {
         let mut held = Vec::with_capacity(recs.len());
         for (i, r) in recs.iter().enumerate() {
             let n = i + 1;
-            let Value::Object(r) = r else { return err(&format!("第 {n} 条：不是一组键值")) };
+            let Value::Object(r) = r else { return err(&format!("第 {n} 条：要写成 {{…}} 这样的一条记录")) };
             let mut r = fill(r.clone(), cx, now);
             // The service's; one sent is dropped there anyway.
             r.remove("seq");
@@ -164,12 +165,10 @@ impl Gather {
         };
         let mut v = self.with(|s| {
             let in_scope = |r: &Rec| scope.is_none_or(|sc| r.get("scope").and_then(Value::as_str) == Some(sc));
-            let mut pending: Vec<Value> = Vec::new();
-            for id in s.pending().iter().filter(|r| in_scope(r)).filter_map(|r| r.get("id")) {
-                if !pending.contains(id) {
-                    pending.push(id.clone());
-                }
-            }
+            let held = s.pending();
+            let mut seen = HashSet::new();
+            let pending: Vec<&str> =
+                held.iter().filter(|r| in_scope(r)).filter_map(|r| r.get("id").and_then(Value::as_str)).filter(|id| seen.insert(*id)).collect();
             let from = if why.is_none() { "center" } else { "local" };
             ok(json!({"records": s.records(scope), "pending": pending, "from": from, "synced_at": s.synced_at()}))
         });
@@ -179,18 +178,20 @@ impl Gather {
         v
     }
 
-    /// Pulls from the service `d` reaches, after making sure it has `gather`; false: it has not.
+    /// Pulls from the service `d` reaches, after making sure it has `gather`; false: it has not. One found too old
+    /// before is looked at again: once upgraded, the sending task is woken and does not wait out `OLD_AGAIN`.
     async fn look<D: Dial>(&self, d: &D) -> Result<bool, &'static str> {
-        if self.status() == Status::TooOld {
-            return Ok(false);
-        }
         let mut c = open(d).await?;
-        if self.status() != Status::Ok {
+        let was = self.status();
+        if was != Status::Ok {
             if !has_gather(&mut c).await? {
                 self.set_status(Status::TooOld);
                 return Ok(false);
             }
             self.set_status(Status::Ok);
+            if was == Status::TooOld {
+                self.wake.notify_one();
+            }
         }
         self.pull(&mut c).await?;
         Ok(true)
@@ -311,8 +312,8 @@ enum Round {
 }
 
 /// One round: connect, look at the routes, send what is held in batches. A 2xx takes the batch off `pending` (only
-/// then: a reply lost on the way sends it again, which only replaces it); a 4xx sets it aside (plan P8); a 5xx or a
-/// drop ends the round. Once anything was taken, one pull, so `gather_ls` still has it.
+/// then: a reply lost on the way sends it again, which only replaces it); a 400 or a 413 sets it aside (plan P8);
+/// any other status or a drop ends the round, and the batch is sent again later. Once anything was taken, one pull, so `gather_ls` still has it.
 async fn round<D: Dial>(g: &Gather, d: &D, log: &Log) -> Result<Round, &'static str> {
     let mut c = open(d).await?;
     if !has_gather(&mut c).await? {
@@ -334,7 +335,7 @@ async fn round<D: Dial>(g: &Gather, d: &D, log: &Log) -> Result<Round, &'static 
                 g.with(|s| s.sent(n)).map_err(|_| "disk")?;
                 taken = true;
             }
-            400..=499 => {
+            400 | 413 => {
                 log.event(Lvl::Warn, "gather_refused", json!({"n": n, "status": status}));
                 g.with(|s| s.refuse(n)).map_err(|_| "disk")?;
             }
@@ -350,7 +351,7 @@ async fn round<D: Dial>(g: &Gather, d: &D, log: &Log) -> Result<Round, &'static 
 
 /// The sending task, for as long as the service runs: a round when it starts, when the chosen center service changes
 /// and when `gather_add` held something; after a failure, again after `backoff`; an old service is looked at again
-/// after `OLD_AGAIN`.
+/// after `OLD_AGAIN`, or sooner when `gather_add` held something or `gather_ls` found it upgraded.
 pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let dial = || dest(&state);
@@ -367,29 +368,33 @@ async fn run<D: Dial>(g: &Gather, mut changes: watch::Receiver<u64>, dial: impl 
     let mut fails = 0;
     loop {
         changes.borrow_and_update();
-        let wait = match dial() {
+        // How long to wait at most, and whether `wake` ends it sooner.
+        let (wait, wakes) = match dial() {
             None => {
                 g.set_status(Status::NoCenter);
-                None
+                (None, true)
             }
             Some(d) => match round(g, &d, log).await {
                 Ok(Round::Done) => {
                     fails = 0;
-                    None
+                    (None, true)
                 }
                 Ok(Round::TooOld) => {
                     fails = 0;
-                    Some(OLD_AGAIN)
+                    (Some(OLD_AGAIN), true)
                 }
                 Err(_) => {
                     fails += 1;
-                    Some(backoff(fails))
+                    (Some(backoff(fails)), false)
                 }
             },
         };
-        let until: std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> = match wait {
-            None => Box::pin(g.wake.notified()),
-            Some(t) => Box::pin(tokio::time::sleep(t)),
+        let until: std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> = match (wait, wakes) {
+            (None, _) => Box::pin(g.wake.notified()),
+            (Some(t), true) => Box::pin(async move {
+                let _ = timeout(t, g.wake.notified()).await;
+            }),
+            (Some(t), false) => Box::pin(tokio::time::sleep(t)),
         };
         tokio::select! {
             () = until => {}
