@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 扫码加设备 (SF-261213-18). Asked for on first scan; a device without a camera still installs. -->
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- 「汇报位置」 (pos report spec §7.2): asked for when it is switched on; only while in use, never in the background. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-feature android:name="android.hardware.camera.any" android:required="false" tools:replace="android:required"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application
