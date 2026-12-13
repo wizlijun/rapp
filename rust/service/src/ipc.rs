@@ -124,7 +124,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     state: &Arc<State>,
     stream: S,
     token: &str,
-    #[expect(unused_variables, reason = "host_send reads it (host send plan, Task 3)")] peer_pid: Option<u32>,
+    peer_pid: Option<u32>,
 ) -> Result<()> {
     let (r, mut w) = tokio::io::split(stream);
     // `Lines::next_line` is cancel-safe, so it can sit in `select!` with the change feed.
@@ -220,6 +220,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" => crate::host::settings::ipc(state, &cmd).await,
+                    // `rapp host send`: the process at the other end tells which terminal it runs in.
+                    "host_send" => crate::host::send::ipc(state, &cmd, peer_pid).await,
                     // 主机资源诊断 (resource-diag spec §8).
                     "diag" if cmd["device"].is_string() => diag_at(state, &cmd).await,
                     "diag" => crate::diag::ipc(state, &cmd).await,

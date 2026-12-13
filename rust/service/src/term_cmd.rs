@@ -328,7 +328,6 @@ pub(crate) fn target(state: &State, device: &Value) -> Result<Option<(String, St
 
 /// The terminal of this device that process `pid` runs in, by its id and name (rapp-term's `whose`); none when it runs in
 /// none, or serve cannot say.
-#[cfg_attr(not(test), expect(dead_code, reason = "host_send calls it (host send plan, Task 3)"))]
 pub(crate) async fn whose(state: &Arc<State>, pid: u32) -> Option<(String, String)> {
     let v = crate::term::ask(state, &json!({"op": "whose", "pid": pid})).await.ok()?;
     let term = term_id(&v["term"]).filter(|_| v["ok"] == true)?;
@@ -339,7 +338,6 @@ pub(crate) async fn whose(state: &Arc<State>, pid: u32) -> Option<(String, Strin
 /// live terminal `rapp_term` (the command's `RAPP_TERM`) names; when it names none, the one the process `peer_pid` runs in
 /// (host send spec §4.1: `RAPP_TERM` stays as it was when a program is taken up again in another terminal); none: no
 /// terminal, the command line.
-#[cfg_attr(not(test), expect(dead_code, reason = "host_send calls it (host send plan, Task 3)"))]
 pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_pid: Option<u32>) -> Option<(String, String, String)> {
     if let Some(term) = rapp_term.filter(|t| is_id(t)) {
         if let Ok(v) = crate::term::ask(state, &json!({"op": "told"})).await {

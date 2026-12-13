@@ -276,7 +276,13 @@ impl Default for Waits {
 const SHELLS: [&str; 11] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "cmd", "powershell", "pwsh"];
 
 /// The state of a program that is at work.
-const WORKING: &str = "working";
+/// The status of a Host at work; also why `rapp host send` refused a line (host-send spec §4, rule 7).
+pub const WORKING: &str = "working";
+/// Why `rapp host send` refused a line (host-send spec §4): no Host runs (rule 3), it is just starting (rule 5), it is at
+/// a question or has no status (rule 6; a question's status too).
+pub const NO_HOST: &str = "no host";
+pub const STARTING: &str = "starting";
+pub const BLOCKED: &str = "blocked";
 
 /// A wake waits for the Host's work to end, but no longer than this: its status may be stuck.
 pub const WAKE_WORKING_MAX: u64 = 30 * 60;
@@ -681,10 +687,14 @@ impl Mem {
         self.start_fails
     }
 
-    /// A line `rapp host send` sent at `asked` was answered at `now`: the input it makes is the component's own, not
-    /// somebody's typing. Nothing else changes: it was no patrol.
-    pub fn own_input(&mut self, asked: u64, now: u64) {
+    /// A line `rapp host send` sent at `asked` was answered at `now`, for the status `seq` when that is known: the input
+    /// it makes is the component's own, not somebody's typing; and a patrol refused at that status for that input is no
+    /// sign of words left in the box (`pushed`), as after a patrol of its own.
+    pub fn own_input(&mut self, asked: u64, now: u64, seq: Option<u64>) {
         self.sent = Some((asked, now));
+        if seq.is_some() {
+            self.pushed_seq = seq;
+        }
     }
 
     /// The reminder was sent.
@@ -827,7 +837,7 @@ pub enum SendHow {
 /// running), or somebody typed into its terminal lately. Both waking it and `rapp host send` wait for these.
 fn not_yet(mem: &Mem, now: u64) -> Option<&'static str> {
     if mem.run.as_ref().is_none_or(|run| within(Some(run.began), mem.waits.first_push, now)) {
-        Some("starting")
+        Some(STARTING)
     } else if within(mem.others, mem.waits.others, now) {
         Some(TYPED)
     } else {
@@ -838,12 +848,15 @@ fn not_yet(mem: &Mem, now: u64) -> Option<&'static str> {
 /// Whether a line from `rapp host send` may go to the Host, `row` (its terminal), and how; else the error: in
 /// the order of the host-send spec's §4, rules 5–8 (typing is looked at before work, as a Host at work may take it).
 pub fn can_send(row: &TermRow, mem: &Mem, now: u64) -> Result<SendHow, &'static str> {
+    if mem.run.is_none() {
+        return Err(NO_HOST);
+    }
     let why = not_yet(mem, now);
-    if why == Some("starting") {
-        return Err("starting");
+    if why == Some(STARTING) {
+        return Err(STARTING);
     }
     // Without a status there is no telling a question from an input box.
-    let Some(ps) = row.ps.as_ref().filter(|ps| ps.state != "blocked") else { return Err("blocked") };
+    let Some(ps) = row.ps.as_ref().filter(|ps| ps.state != BLOCKED) else { return Err(BLOCKED) };
     if let Some(why) = why {
         return Err(why);
     }
@@ -2001,18 +2014,19 @@ mod tests {
     fn can_send_follows_the_spec_table() {
         let idle = || host("idle", 7, T0);
         let cases = [
-            ("just started", idle(), None, 10, Err("starting")),
-            ("just started, at a question", host("blocked", 7, T0), None, 10, Err("starting")),
-            ("not running", prompt(), None, 100, Err("starting")),
-            ("at a question", host("blocked", 7, T0), None, 100, Err("blocked")),
-            ("no status", host_without_status(), None, 100, Err("blocked")),
-            ("at a question, typed at", host("blocked", 7, T0), Some(90), 100, Err("blocked")),
-            ("typed at 299 s ago", idle(), Some(100), 399, Err("typed")),
+            ("just started", idle(), None, 10, Err(STARTING)),
+            ("just started, at a question", host("blocked", 7, T0), None, 10, Err(STARTING)),
+            ("not running", prompt(), None, 100, Err(NO_HOST)),
+            ("not running, typed at", prompt(), Some(90), 100, Err(NO_HOST)),
+            ("at a question", host("blocked", 7, T0), None, 100, Err(BLOCKED)),
+            ("no status", host_without_status(), None, 100, Err(BLOCKED)),
+            ("at a question, typed at", host("blocked", 7, T0), Some(90), 100, Err(BLOCKED)),
+            ("typed at 299 s ago", idle(), Some(100), 399, Err(TYPED)),
             ("typed at 301 s ago", idle(), Some(100), 401, Ok(SendHow::Reply { seq: 7 })),
-            ("working, no app", host_of("working", None), None, 100, Err("working")),
-            ("working, codex", host_of("working", Some("codex")), None, 100, Err("working")),
+            ("working, no app", host_of("working", None), None, 100, Err(WORKING)),
+            ("working, codex", host_of("working", Some("codex")), None, 100, Err(WORKING)),
             ("working, Claude Code", host_of("working", Some("claude-code")), None, 100, Ok(SendHow::Say)),
-            ("working, Claude Code, typed at", host_of("working", Some("claude-code")), Some(90), 100, Err("typed")),
+            ("working, Claude Code, typed at", host_of("working", Some("claude-code")), Some(90), 100, Err(TYPED)),
             ("idle", idle(), None, 100, Ok(SendHow::Reply { seq: 7 })),
         ];
         for (what, row, typed, t, want) in cases {
@@ -2027,7 +2041,7 @@ mod tests {
         let at = |input: Option<u64>| TermRow { input, ..host("idle", 7, T0) };
         let mut mem = Mem::new(Waits::default(), T0);
         mem.see(&c, &[at(None)], false, true, t - 1);
-        mem.own_input(t, t);
+        mem.own_input(t, t, None);
         let row = at(Some(t));
         mem.see(&c, std::slice::from_ref(&row), false, true, t + 1);
         assert_eq!((mem.others, mem.unsent, mem.pushed_seq), (None, None, None));
@@ -2037,7 +2051,34 @@ mod tests {
         mem.see(&c, &[at(None)], false, true, t - 1);
         mem.see(&c, std::slice::from_ref(&row), false, true, t + 1);
         assert_eq!(mem.others, Some(t));
-        assert_eq!(can_send(&row, &mem, t + 1), Err("typed"));
+        assert_eq!(can_send(&row, &mem, t + 1), Err(TYPED));
+    }
+
+    /// A line sent to an idle Host that keeps its status: a patrol at that status is refused for it (`typed`), as after
+    /// a patrol of the component's own; that is no sign of words left in the box, and nobody is reminded of any.
+    #[test]
+    fn a_host_send_at_a_status_that_stays_is_no_unsent_input() {
+        let c = cfg();
+        let t = T0 + 100;
+        let at = |input: Option<u64>| TermRow { input, ..host("idle", 7, T0) };
+        let run = |seq: Option<u64>| {
+            let mut mem = Mem::new(Waits::default(), T0);
+            mem.wake = Some("巡检：x".into());
+            mem.see(&c, &[at(None)], false, true, t - 1);
+            mem.own_input(t, t, seq);
+            let row = at(Some(t));
+            mem.see(&c, std::slice::from_ref(&row), false, true, t + 1);
+            mem.pushed(Err(TYPED.into()), t + 2, t + 2);
+            let later = t + 2 + Waits::default().unsent;
+            (mem.unsent, next(&c, std::slice::from_ref(&row), &mem, later))
+        };
+        let (unsent, actions) = run(Some(7));
+        assert_eq!(unsent, None);
+        assert!(!actions.iter().any(|a| matches!(a, Action::Remind { .. }) || *a == Action::Degraded(UNSENT_INPUT.into())), "{actions:?}");
+        // Not knowing the status it went to, a refusal there is taken as words in the box.
+        let (unsent, actions) = run(None);
+        assert_eq!(unsent, Some(t + 2));
+        assert!(actions.contains(&Action::Degraded(UNSENT_INPUT.into())), "{actions:?}");
     }
 
     #[test]

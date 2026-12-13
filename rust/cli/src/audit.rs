@@ -34,6 +34,7 @@ fn via_word(v: &str) -> &str {
         "trust" => "放行记录",
         "host_start" => "启动 Host",
         "app" => "操作 app",
+        "host_send" => "给 Host 送话",
         o => o,
     }
 }
@@ -49,6 +50,7 @@ fn decision_word(d: &str) -> &str {
         "answered" => "人答了",
         "opened" => "放开",
         "closed" => "收回",
+        "sent" => "送到了",
         o => o,
     }
 }
@@ -143,6 +145,13 @@ mod tests {
     #[test]
     fn an_app_line_says_so() {
         assert_eq!(via_word("app"), "操作 app");
+    }
+
+    /// A line to a Host: sent, or why not as it is.
+    #[test]
+    fn a_host_send_line_says_so() {
+        assert_eq!((via_word("host_send"), decision_word("sent")), ("给 Host 送话", "送到了"));
+        assert_eq!(decision_word("blocked"), "blocked");
     }
 
     /// A person's line says which device they answered on, by name when this device knows it; one with no device (an

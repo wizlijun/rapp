@@ -2,7 +2,7 @@
 //! effect, or why not after a bounded wait. `apply` after a write (a look now, a round now for the patrol's part, a line to
 //! the Host for what it reads itself), `onboard` (立即上岗: its terminal opened now) and `restart` (重新上岗: its terminal
 //! ended and opened again, taking up its conversation). The component does the work (`component.rs`); this takes the
-//! request to it and waits.
+//! request to it and waits. `rapp host send` (`send.rs`) gives it its line the same way.
 
 use crate::components::{off_reply, Why};
 use crate::state::State;
@@ -40,6 +40,8 @@ pub(crate) enum Do {
     Apply(Vec<String>),
     Onboard,
     Restart,
+    /// `rapp host send` (`send.rs`): `line` to the Host now, if it can take it (`plan::can_send`).
+    Send { line: String },
 }
 
 /// One request to the component's run: answered on `reply` once it took effect, or not by `until`.
@@ -73,7 +75,7 @@ impl Ctl {
         }
     }
 
-    fn sender(&self) -> Option<mpsc::Sender<Order>> {
+    pub(crate) fn sender(&self) -> Option<mpsc::Sender<Order>> {
         self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, tx)| tx.clone())
     }
 }

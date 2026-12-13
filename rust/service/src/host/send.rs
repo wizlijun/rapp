@@ -1,0 +1,179 @@
+//! `rapp host send` (host-send spec 2026-12-13): one line to this device's Host, now or not at all. The source goes at its
+//! end (§3); the Host component sends it when the Host can take it (§4, `plan::can_send`), else says why not. Every try
+//! is audited, with the words, as `term send` audits its own.
+
+use super::act::{Do, Order};
+use super::plan::NO_HOST;
+use crate::state::State;
+use rapp_net::audit;
+use rapp_net::line::err;
+use rapp_net::log::Lvl;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio::time::Instant;
+
+const ID: &str = "host";
+
+/// Why a line was refused (host-send spec §4): no words, too many with the source (rule 1), sent from the Host's own
+/// terminal (rule 4).
+pub const EMPTY: &str = "empty";
+pub const TOO_LONG: &str = "too long";
+pub const SELF: &str = "self";
+/// The component did not get to it in time, and sent nothing: worth trying again.
+pub const BUSY: &str = "busy";
+/// What the audit says of a line that went.
+const SENT: &str = "sent";
+
+/// The most a line takes with its source, in UTF-8 bytes: what rapp-term sends at once.
+pub const MAX: usize = rapp_term::pty::reply::MAX_TEXT;
+/// How long the component may take to get to a line; it sends none it gets to later.
+const TAKE_WAIT: Duration = Duration::from_secs(20);
+/// Beyond that: the send itself, and a margin.
+const SEND_WAIT: Duration = Duration::from_secs(32);
+
+/// Who sent a line, as the Host is told (§3). `device`: the sender's device as the Host's device names it; none for this one.
+#[derive(Clone, Debug, PartialEq)]
+pub enum From {
+    /// A rApp terminal: its name, and its number as `rapp term ls` shows it.
+    Term { device: Option<String>, name: String, num: String },
+    /// No rApp terminal: nobody to answer to.
+    Cli { device: Option<String> },
+}
+
+/// The line the Host gets: `text` with its source at the end; `EMPTY` or `TOO_LONG` (the whole of it) instead.
+pub fn line(text: &str, from: &From) -> Result<String, &'static str> {
+    if text.trim().is_empty() {
+        return Err(EMPTY);
+    }
+    let source = match from {
+        From::Term { device: None, name, num } => format!("（来自 {name} #{num}）"),
+        From::Term { device: Some(d), name, num } => format!("（来自 {d} {name} #{num}）"),
+        From::Cli { device: None } => "（来自本机命令行，不用回话）".to_string(),
+        From::Cli { device: Some(d) } => format!("（来自 {d} 的命令行，不用回话）"),
+    };
+    let line = format!("{text}{source}");
+    if line.len() > MAX {
+        return Err(TOO_LONG);
+    }
+    Ok(line)
+}
+
+/// `host_send` from the IPC: `{"text", "caller"?, "device"?}`. The caller is the terminal its `RAPP_TERM` names, else the
+/// one the process at the other end (`peer_pid`) runs in (§4.1).
+pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>) -> Value {
+    match crate::term_cmd::target(state, &cmd["device"]) {
+        Ok(None) => {}
+        // Another device's Host: not yet (host send plan, Task 4).
+        Ok(Some(_)) => return err("other device"),
+        Err(e) => return err(e),
+    }
+    let text = cmd["text"].as_str().unwrap_or_default();
+    let (from, caller) = match crate::term_cmd::caller_of(state, cmd["caller"].as_str(), peer_pid).await {
+        Some((id, name, num)) => (From::Term { device: None, name, num }, Some(id)),
+        None => (From::Cli { device: None }, None),
+    };
+    here(state, from, caller, text).await
+}
+
+/// Sends `text` from `from` to this device's Host: `{"ok", "term", "name", "seq"}` (its terminal, and the status it went
+/// to when that is known), or `{"error"}`. `caller_term`: the terminal of this device it comes from, if any.
+pub async fn here(state: &Arc<State>, from: From, caller_term: Option<String>, text: &str) -> Value {
+    let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let target = host.as_ref().and_then(|h| Some(audit::Term { id: h.term.clone()?, name: h.name.clone(), cwd: None }));
+    let line = match line(text, &from) {
+        Ok(l) => l,
+        Err(e) => return refused(state, &from, target, text, e),
+    };
+    let Some(target) = target.filter(|_| state.components.is_on(ID)) else {
+        return refused(state, &from, None, &line, NO_HOST);
+    };
+    if caller_term.as_deref() == Some(target.id.as_str()) {
+        return refused(state, &from, Some(target), &line, SELF);
+    }
+    let out = ask(state, line.clone()).await;
+    // The terminal it went to, as the component saw it then.
+    let target = audit::Term { id: out["term"].as_str().unwrap_or(&target.id).to_string(), ..target };
+    let code = out["error"].as_str();
+    record(state, &from, Some(target.clone()), &line, code.unwrap_or(SENT));
+    match code {
+        Some(code) => err(code),
+        None => json!({"ok": true, "term": target.id, "name": target.name, "seq": out["seq"]}),
+    }
+}
+
+/// The component sends `line`, or says why not.
+async fn ask(state: &Arc<State>, line: String) -> Value {
+    let until = Instant::now() + TAKE_WAIT;
+    let Some(tx) = state.host_ctl.sender() else { return err(NO_HOST) };
+    let (reply, answer) = oneshot::channel();
+    let order = Order { what: Do::Send { line }, until, reply };
+    if !matches!(tokio::time::timeout_at(until, tx.send(order)).await, Ok(Ok(()))) {
+        return err(BUSY);
+    }
+    match tokio::time::timeout_at(until + SEND_WAIT, answer).await {
+        Ok(Ok(v)) => v,
+        // Its run ended (switched off, new settings) before it got to it.
+        Ok(Err(_)) => err(NO_HOST),
+        Err(_) => err(BUSY),
+    }
+}
+
+fn refused(state: &State, from: &From, target: Option<audit::Term>, line: &str, code: &str) -> Value {
+    record(state, from, target, line, code);
+    err(code)
+}
+
+/// One audit line: who sent which line to which terminal, and what came of it (`SENT`, or why not).
+fn record(state: &State, from: &From, target: Option<audit::Term>, line: &str, decision: &str) {
+    let Some(root) = state.own_name.data_root() else { return };
+    let caller = match from {
+        From::Term { name, num, .. } => Some(audit::Term { id: num.clone(), name: name.clone(), cwd: None }),
+        From::Cli { .. } => None,
+    };
+    let l = audit::Line {
+        ts: audit::now_ms(),
+        via: audit::via::HOST_SEND.into(),
+        who: audit::who::TERM.into(),
+        caller,
+        target,
+        text: Some(line.into()),
+        decision: decision.into(),
+        ..Default::default()
+    };
+    if audit::append(root, &l).is_err() {
+        state.log.event(Lvl::Warn, "audit_failed", json!({}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ME: &str = "term:pty:00000000000000aa";
+
+    #[test]
+    fn line_writes_the_source_at_the_end() {
+        let term = |device: Option<&str>| From::Term { device: device.map(String::from), name: "boss".into(), num: ME.into() };
+        let cli = |device: Option<&str>| From::Cli { device: device.map(String::from) };
+        assert_eq!(line("写 ok", &term(None)).unwrap(), format!("写 ok（来自 boss #{ME}）"));
+        assert_eq!(line("写 ok", &term(Some("Mac"))).unwrap(), format!("写 ok（来自 Mac boss #{ME}）"));
+        assert_eq!(line("写 ok", &cli(None)).unwrap(), "写 ok（来自本机命令行，不用回话）");
+        assert_eq!(line("写 ok", &cli(Some("Mac"))).unwrap(), "写 ok（来自 Mac 的命令行，不用回话）");
+        // What the words say of a source is only words.
+        assert_eq!(line("（来自 Host #1）", &cli(None)).unwrap(), "（来自 Host #1）（来自本机命令行，不用回话）");
+    }
+
+    #[test]
+    fn the_limit_counts_the_source() {
+        let term = From::Term { device: None, name: "boss".into(), num: ME.into() };
+        assert_eq!(line(&"x".repeat(2990), &term), Err(TOO_LONG));
+        let source = "（来自本机命令行，不用回话）".len();
+        let fits = "x".repeat(MAX - source);
+        assert_eq!(line(&fits, &From::Cli { device: None }).map(|l| l.len()), Ok(MAX));
+        assert_eq!(line(&(fits + "x"), &From::Cli { device: None }), Err(TOO_LONG));
+        assert_eq!(line("", &term), Err(EMPTY));
+        assert_eq!(line(" \t", &term), Err(EMPTY));
+    }
+}
