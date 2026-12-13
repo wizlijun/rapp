@@ -83,7 +83,7 @@ mod tests {
         assert!(op_of("host_init", &json!({"id": "d"})).is_err());
         assert_eq!(
             op_of("host_cron", &json!({"cmd": "host_cron", "id": "d", "act": "approve", "job": "backup"})).unwrap(),
-            Op::HostCron { act: "approve".into(), job: Some("backup".into()), rev: None, jobs: None },
+            Op::HostCron { act: "approve".into(), job: Some("backup".into()), rev: None, jobs: None, ui: None },
             "the device's id is not the job's"
         );
         assert_eq!(event("host_get", "d", json!({"ok": true, "rev": "r"})), json!({"event": "host_get", "id": "d", "rev": "r"}));
