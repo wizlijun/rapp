@@ -422,7 +422,8 @@ class _MetricsRow extends StatelessWidget {
       _MetricCell(
         cellKey: 'count-compute',
         mark: Icon(Icons.bolt, size: 14, color: t.muted),
-        title: '今日算力',
+        // 工时 first, then 忙碌 (SF-261213-27): the title names the two numbers, as 设备 忙/在线 does.
+        title: '今日算力 工时/忙碌',
         value: compute.value,
         muted: compute.value == '—',
         sub: compute.sub,

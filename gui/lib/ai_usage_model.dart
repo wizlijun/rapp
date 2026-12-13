@@ -704,7 +704,7 @@ typedef AiQuotaPart = ({String text, bool stale});
   return (text: '额度 ${parts.map((p) => p.text).join(' · ')}', level: level, parts: parts);
 }
 
-/// The card's second line: 「今天 7 个任务 · 忙碌 6.2h · ≈$41.3」; 「统计中…」 while backfilling; offline adds
+/// The card's second line: 「今天 7 个任务 · 工时 11.5h · 忙碌 6.2h · ≈$41.3」; 「统计中…」 while backfilling; offline adds
 /// 「离线 · 截至 18:20」.
 String aiTodayLine(AiUsage u, {bool offline = false}) {
   final parts = <String>[];
@@ -713,6 +713,7 @@ String aiTodayLine(AiUsage u, {bool offline = false}) {
   } else {
     final d = u.today ?? const AiPeriod();
     parts.add('今天 ${d.tasks} 个任务');
+    parts.add('工时 ${aiHours(d.workMin)}');
     parts.add('忙碌 ${aiHours(d.busyMin)}');
     final c = aiCostWord(d.cost, currency: u.currency, perUsd: u.perUsd);
     if (c != null) parts.add(c);

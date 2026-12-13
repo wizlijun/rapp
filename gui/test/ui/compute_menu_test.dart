@@ -1,8 +1,9 @@
 // 今日算力's menu (SF-261213-23): 刷新 makes every device read again; the menu opens under the block, to the right
-// when there is room.
+// when there is room. The block and each row say 工时 then 忙碌 (SF-261213-27).
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ai_usage_model.dart' show aiUnix;
 import 'package:rapp/hub_client.dart';
@@ -27,9 +28,12 @@ void main() {
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
   // A snapshot of today (the viewer's day) made at [at].
-  Map<String, dynamic> snap(int at, {int busy = 372}) {
+  Map<String, dynamic> snap(int at, {int busy = 372, int work = 690}) {
     final base = aiSnapshot(at: at);
-    return {...base, 'today': {...(base['today'] as Map<String, dynamic>), 'date': '2026-12-13', 'busy_min': busy}};
+    return {
+      ...base,
+      'today': {...(base['today'] as Map<String, dynamic>), 'date': '2026-12-13', 'busy_min': busy, 'work_min': work},
+    };
   }
 
   setUp(() {
@@ -42,7 +46,8 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  Future<void> boot(WidgetTester tester, List<Map<String, String>> hosts, {double width = 1194}) async {
+  Future<void> boot(WidgetTester tester, List<Map<String, String>> hosts,
+      {double width = 1194, Map<String, Map<String, dynamic>> snaps = const {}}) async {
     tester.view.physicalSize = Size(width, 834);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -67,7 +72,7 @@ void main() {
       }
     });
     for (final h in hosts) {
-      t.emit({'event': 'ai_usage', 'id': h['id'], ...snap(nowU - 60)});
+      t.emit({'event': 'ai_usage', 'id': h['id'], ...snaps[h['id']] ?? snap(nowU - 60)});
     }
     await tester.runAsync(() async {
       for (var i = 0; i < 4; i++) {
@@ -173,4 +178,60 @@ void main() {
     expect(find.byKey(const Key('compute-menu')), findsNothing);
     expect(find.byType(AiUsageDetail), findsOneWidget);
   });
+
+  Text textOf(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(Key(key)));
+
+  testWidgets('the block says 工时 / 忙碌, 工时 first: one device, two added up, one of them offline (SF-261213-27)',
+      (tester) async {
+    await boot(tester, [
+      {'id': 'm1', 'name': 'mini'},
+    ], snaps: {'m1': snap(nowU - 60, work: 690, busy: 372)});
+    expect(find.text('今日算力 工时/忙碌'), findsOneWidget);
+    expect(textOf(tester, 'count-compute-value').data, '11.5h / 6.2h');
+
+    await tester.pumpWidget(const SizedBox());
+    s.dispose();
+    await boot(tester, [
+      {'id': 'm1', 'name': 'mini'},
+      {'id': 'm2', 'name': 'air'},
+    ], snaps: {'m1': snap(nowU - 60, work: 690, busy: 372), 'm2': snap(nowU - 60, work: 300, busy: 120)});
+    // 690 + 300 min of 工时, 372 + 120 min of 忙碌.
+    expect(textOf(tester, 'count-compute-value').data, '16.5h / 8.2h');
+    await open(tester);
+    expect(textOf(tester, 'compute-times-m1').data, '工时 11.5h / 忙碌 6.2h');
+    expect(textOf(tester, 'compute-times-m2').data, '工时 5.0h / 忙碌 2.0h');
+
+    // air goes offline: its last numbers of today still count, in the block and on its row.
+    t.emit({'event': 'ai_usage', 'id': 'm2', 'gone': true});
+    await settle(tester);
+    expect(textOf(tester, 'count-compute-value').data, '16.5h / 8.2h');
+    expect(textOf(tester, 'compute-times-m2').data, '工时 5.0h / 忙碌 2.0h');
+    expect(textOf(tester, 'compute-line-m2').data, contains('离线'));
+  });
+
+  for (final (what, width) in [('phone', 390.0), ('iPad portrait', 820.0), ('iPad landscape', 1194.0)]) {
+    testWidgets('$what: both times are whole in the block, shrunk rather than cut', (tester) async {
+      await boot(tester, [
+        {'id': 'm1', 'name': 'mini'},
+        {'id': 'm2', 'name': 'air'},
+      ], width: width, snaps: {'m1': snap(nowU - 60, work: 6000, busy: 1400), 'm2': snap(nowU - 60, work: 5990, busy: 1420)});
+      // A phone's first row scrolls sideways: bring the block in.
+      if (find.byKey(const Key('count-compute')).evaluate().isEmpty) {
+        await tester.scrollUntilVisible(find.byKey(const Key('count-compute')), 100,
+          scrollable: find.descendant(of: find.byKey(const Key('counts')), matching: find.byType(Scrollable)));
+      }
+      // Over 100 h: whole hours.
+      final value = find.byKey(const Key('count-compute-value'));
+      expect(tester.widget<Text>(value).data, '200h / 47.0h');
+      final para = tester.renderObject<RenderParagraph>(value);
+      expect(para.didExceedMaxLines, isFalse);
+      expect(para.size.width, greaterThanOrEqualTo(para.getMaxIntrinsicWidth(double.infinity) - 0.5),
+          reason: 'laid out whole, not cut');
+      final cell = tester.getRect(find.byKey(const Key('count-compute')));
+      final drawn = tester.getRect(value);
+      expect(drawn.left, greaterThanOrEqualTo(cell.left));
+      expect(drawn.right, lessThanOrEqualTo(cell.right), reason: 'shrunk to fit the block');
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

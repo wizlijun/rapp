@@ -157,10 +157,10 @@ void main() {
     });
 
     test('today, backfilling and offline', () {
-      expect(aiTodayLine(snap()), r'今天 7 个任务 · 忙碌 6.2h · ≈$41.3');
+      expect(aiTodayLine(snap()), r'今天 7 个任务 · 工时 11.5h · 忙碌 6.2h · ≈$41.3');
       expect(aiTodayLine(snap(aiSnapshot(backfilling: true))), '统计中…');
       final at = DateTime(2026, 12, 1, 18, 20);
-      expect(aiTodayLine(snap(aiSnapshot(at: aiUnix(at))), offline: true), r'今天 7 个任务 · 忙碌 6.2h · ≈$41.3 · 离线 · 截至 18:20');
+      expect(aiTodayLine(snap(aiSnapshot(at: aiUnix(at))), offline: true), r'今天 7 个任务 · 工时 11.5h · 忙碌 6.2h · ≈$41.3 · 离线 · 截至 18:20');
     });
   });
 
