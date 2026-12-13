@@ -245,7 +245,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         reply
                     }
                     // `rapp app`, for this device or another.
-                    "app_ls" | "app_send" | "app_wait" | "app_read" => {
+                    "app_ls" | "app_send" | "app_wait" | "app_read" | "app_clear" | "app_key" => {
                         let mut gone = false;
                         let left = async {
                             left(lines.get_mut()).await;

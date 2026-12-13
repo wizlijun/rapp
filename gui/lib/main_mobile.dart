@@ -207,7 +207,7 @@ Future<void> mainMobile({
     gate();
     wipeWhenDue(appLock, wipe!);
     unawaited(appLock.refresh());
-    final away = AwayWatch(appLock);
+    final away = AwayWatch(appLock, onBack: state.devicesBack);
     AppLifecycleListener(onStateChange: away.lifecycle);
     watchInput(appLock);
   }
