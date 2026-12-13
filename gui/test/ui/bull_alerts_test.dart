@@ -515,6 +515,23 @@ void main() {
       await close(tester);
     });
   });
+
+  testWidgets('alert_marks.dart Bull: the ⚠ is as big as the words where it is placed, not where it was made (trust_page)',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(bull, textSize: 13, platform: TargetPlatform.macOS),
+      // Made above the Scaffold, as trust_page does: MaterialApp's own default style there is 48.
+      home: Builder(builder: (outside) {
+        final warning = alertText(outside, '放行记录读不了', key: const Key('outside-made'));
+        return Scaffold(body: Center(child: warning));
+      }),
+    ));
+    final icon = find.descendant(of: find.byKey(const Key('outside-made')), matching: find.byIcon(alertWarnIcon));
+    final words = DefaultTextStyle.of(tester.element(find.byKey(const Key('outside-made')))).style.fontSize!;
+    // ignore: avoid_print
+    print('⚠ ${tester.getSize(icon)} beside words of $words');
+    expect(tester.getSize(icon).height, words + 1);
+  });
 }
 
 /// A center service that says how much it keeps (§7.10).
