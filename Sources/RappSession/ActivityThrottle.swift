@@ -11,6 +11,15 @@ public struct ActivityThrottle {
     self.every = every
   }
 
+  /// How often a Mac with rApp behind other apps looks at the system's last input (`inputWhileBehind`).
+  public static let behindEvery: TimeInterval = 5
+
+  /// rApp is open but behind another app: any input on the computer in the last `behindEvery` seconds
+  /// (`secondsSinceLastInput`, from the system) means someone is there, so it counts as activity.
+  public static func inputWhileBehind(secondsSinceLastInput s: TimeInterval) -> Bool {
+    s >= 0 && s < behindEvery
+  }
+
   /// True when a call may go now. `now`: seconds on a monotonic clock (`systemUptime`); one that went back starts over.
   public mutating func pass(at now: TimeInterval) -> Bool {
     if let last, now >= last, now - last < every { return false }

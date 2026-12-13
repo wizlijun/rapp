@@ -12,6 +12,15 @@ final class ActivityThrottleTests: XCTestCase {
     XCTAssertTrue(t.pass(at: 200))
   }
 
+  func testInputOnTheComputerWhileBehindCountsWithinFiveSeconds() {
+    XCTAssertTrue(ActivityThrottle.inputWhileBehind(secondsSinceLastInput: 0))
+    XCTAssertTrue(ActivityThrottle.inputWhileBehind(secondsSinceLastInput: 4.9))
+    XCTAssertFalse(ActivityThrottle.inputWhileBehind(secondsSinceLastInput: 5))
+    XCTAssertFalse(ActivityThrottle.inputWhileBehind(secondsSinceLastInput: 600))
+    XCTAssertFalse(ActivityThrottle.inputWhileBehind(secondsSinceLastInput: -1))
+    XCTAssertFalse(ActivityThrottle.inputWhileBehind(secondsSinceLastInput: .nan))
+  }
+
   func testAClockThatWentBackStartsOver() {
     var t = ActivityThrottle(every: 5)
     XCTAssertTrue(t.pass(at: 50))

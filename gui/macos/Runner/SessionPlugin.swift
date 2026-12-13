@@ -139,6 +139,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   private var keyMonitor: Any?
   /// Clicks, drags, moves and wheels in any of rApp's windows, for the app lock (detached windows never pass Flutter).
   private var mouseMonitor: Any?
+  /// While rApp is not the active app: every 5 s, input anywhere on the Mac since the last look counts as activity.
+  private var behindTimer: Timer?
+  private var activeObservers = [NSObjectProtocol]()
   /// 「附件」's open file picker, one per session.
   private var panels = [Int64: NSOpenPanel]()
   /// Hold-to-talk on the stage picture: decides, in front of the main window's key routing, which
@@ -192,6 +195,8 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     if let scaleObserver { NotificationCenter.default.removeObserver(scaleObserver) }
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+    behindTimer?.invalidate()
+    activeObservers.forEach { NotificationCenter.default.removeObserver($0) }
     #endif
   }
 
@@ -570,6 +575,15 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       self?.noteActivity()
       return event
     }
+    // rApp behind another app (spec §5 没操作): working there means someone is at the Mac, so the idle count goes on
+    // only while nobody touches the computer at all.
+    activeObservers = [
+      NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil,
+                                             queue: .main) { [weak self] _ in self?.watchBehind(true) },
+      NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                             queue: .main) { [weak self] _ in self?.watchBehind(false) },
+    ]
+    watchBehind(!NSApp.isActive)
     // Key focus leaving the main window or a detached one: A gets the releases (R15).
     resignObserver = NotificationCenter.default.addObserver(
       forName: NSWindow.didResignKeyNotification, object: nil, queue: .main
@@ -721,6 +735,19 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// The session whose stage picture has keyboard focus, if it is live and on the stage.
   private var mainTargetSid: Int64? {
     focusedSid.flatMap { live[$0] != nil && detached[$0] == nil ? $0 : nil }
+  }
+
+  /// On main: starts or stops looking at the system's last input while rApp is behind other apps.
+  private func watchBehind(_ on: Bool) {
+    behindTimer?.invalidate()
+    behindTimer = nil
+    guard on else { return }
+    let timer = Timer(timeInterval: ActivityThrottle.behindEvery, repeats: true) { [weak self] _ in
+      let since = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+      if ActivityThrottle.inputWhileBehind(secondsSinceLastInput: since) { self?.noteActivity() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    behindTimer = timer
   }
 
   /// A main-window key event past the voice gate: the compose hold, type-to-compose, then A or rapp.
