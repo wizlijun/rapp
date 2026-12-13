@@ -10174,9 +10174,9 @@ class MainState extends ChangeNotifier {
 
   /// 自由区: the sessions in no project, grouped by project so they sit together; it stops on the
   /// current session if it is one of them, else the first. Its last layout comes back (§4.5), or [layout] when one
-  /// is picked with it; opens nothing else. Lands on 全景 unless [layout] was picked or [toOverview] is false.
+  /// is picked with it; opens nothing else. Lands on 全景 unless [layout] was picked or [toOverview] is false, also
+  /// when it is the scope already, as [switchProject] does (SF-261214-01).
   void switchFreeZone({String? layout, bool toOverview = true}) {
-    if (freeZone) return;
     _leave();
     _setScope(null, true, layout: layout);
     grouping = Grouping.project;

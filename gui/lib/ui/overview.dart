@@ -303,7 +303,7 @@ class Overview extends StatelessWidget {
                       child: _ProjectGrid(key: const Key('ov-other-projects'), children: [
                         if (includeFreeZone) _FreeZoneCell(state: state),
                         for (final p in outProjects)
-                          _ProjectCell(state: state, project: p, onTap: () => state.switchProject(p.id)),
+                          _ProjectCell(state: state, project: p),
                       ]),
                     ),
                   ],
@@ -1718,8 +1718,9 @@ class _ProjectGrid extends StatelessWidget {
   }
 }
 
-/// The project row: 自由区 and the projects, in rows like the device wall (SF-261213-24). No projects (or in a scope,
-/// where they are 其他 N 个项目 under the wall): nothing at all (project spec §5). Clips and transfers are on the
+/// The project row: 自由区 first, then the projects, in rows like the device wall (SF-261213-24); a tap on any goes to
+/// its 全景 (SF-261214-01). No projects (or in a scope, where they are 其他 N 个项目 under the wall): nothing at all
+/// (project spec §5). Clips and transfers are on the
 /// panel's 资源 tab (SF-261213-05).
 class _ThirdLayer extends StatelessWidget {
   const _ThirdLayer({required this.state, this.width});
@@ -1815,13 +1816,12 @@ class _FreeZoneCell extends StatelessWidget {
   }
 }
 
+/// A project's cell, here and under 其他 N 个项目: a tap goes to the project, on its 全景 (SF-261214-01), as the
+/// 自由区 cell does.
 class _ProjectCell extends StatelessWidget {
-  const _ProjectCell({required this.state, required this.project, this.onTap});
+  const _ProjectCell({required this.state, required this.project});
   final MainState state;
   final Project project;
-
-  /// Default: show it in the projects tab. 其他 N 个项目 switches to it instead.
-  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1829,7 +1829,7 @@ class _ProjectCell extends StatelessWidget {
     return _Cell(
       cellKey: 'ov-project-${project.id}',
       label: project.name,
-      onTap: onTap ?? () => state.showProject(project.id),
+      onTap: () => state.switchProject(project.id),
       child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(
           project.name,
