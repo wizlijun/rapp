@@ -1333,7 +1333,8 @@ void main() {
     expect(find.text('未设'), findsNWidgets(10));
     expect(find.byKey(const Key('soul-radar')), findsOneWidget);
     expect(find.text(soulNoteText), findsOneWidget);
-    expect(find.text('实验'), findsWidgets);
+    // A feature now, not an experiment (SF-261213-02): no 「实验」 label on the tab or by the radar.
+    expect(find.text('实验'), findsNothing);
     expectFits(tester, '灵魂矩阵 landscape');
     await show(tester, FakeLink(), size: const Size(834, 1194));
     expect([for (final w in tester.widgetList<InkWell>(find.byWidgetPredicate((w) => w is InkWell && '${w.key}'.contains('host-tab-')))) '${w.key}'],
@@ -1342,6 +1343,7 @@ void main() {
     await tester.pump();
     expect(find.byType(StepSlider), findsNWidgets(12));
     expectFits(tester, '灵魂矩阵 portrait');
+    expect(find.text('实验'), findsNothing);
   });
 
   testWidgets('soul matrix: a slider is one change, and 写入 sends SOUL.md on its own', (tester) async {

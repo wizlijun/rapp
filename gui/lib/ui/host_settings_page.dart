@@ -924,7 +924,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         Expanded(
           flex: 2,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const _Head('四组平均', 'AVERAGE', trailing: _Experiment()),
+            const _Head('四组平均', 'AVERAGE'),
             SizedBox(height: 260, child: radar),
             const SizedBox(height: 8),
             note,
@@ -941,7 +941,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           SizedBox.square(dimension: side, child: radar),
           const SizedBox(width: 16),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const _Experiment(), const SizedBox(height: 8), note]),
+            child: note,
           ),
         ]),
       ]);
@@ -1728,7 +1728,6 @@ class _TopBar extends StatelessWidget {
                         decoration: x == tab ? t.raiseBox(border: t.text) : null,
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           Text(x, style: base.copyWith(color: t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
-                          if (x == soulTab) ...[const SizedBox(width: 6), const _Experiment()],
                         ]),
                       ),
                     ),
@@ -2419,21 +2418,6 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RingPainter o) => o.t != t || o.lit != lit || o.label != label || o.style != style;
-}
-
-/// The 「实验」 label: the soul matrix is an experiment (spec §1).
-class _Experiment extends StatelessWidget {
-  const _Experiment();
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.warn)),
-      child: Text('实验', maxLines: 1, style: _base(context).copyWith(color: t.warn, height: 1.3)),
-    );
-  }
 }
 
 /// The soul matrix's 4 groups on a radar: each axis is a group (top, right, bottom, left), its point the average level
