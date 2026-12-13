@@ -59,6 +59,10 @@ import 'tokens.dart';
 const _gap = 12.0;
 const _colWidth = 220.0;
 
+/// At most this many columns stand in a row of the wall, an open 本机 counting as one (SF-261213-06): on a wide Mac
+/// window 6 or 7 at the least width cut the cards' traffic short.
+const _maxCols = 5;
+
 /// How the wall lays out a row of [width] pixels (SF-261212-01, SF-261212-17, SF-261213-01): [deck] is the width of
 /// the deck at the far left (本机's open column when [localOpen], else one folded card while there are [cards], else 0),
 /// [col] the width of every open device column, and [rows] how many of the [open] device columns stand in each row
@@ -67,7 +71,8 @@ const _colWidth = 220.0;
 /// The first row holds as many columns as fit at [min] ([_colWidth]) with [gap] between, but never more than are open,
 /// and stretches them to fill the width however few are open; an open 本机 counts as one of its columns and is as wide
 /// as they are. The rows after it are filled in order (5 where 4 fit are 4 + 1) and keep the first row's width: a
-/// shorter row leaves the right empty, its columns under the first row's.
+/// shorter row leaves the right empty, its columns under the first row's. However wide, a row holds at most [most]
+/// ([_maxCols]) columns, an open 本机 one of them (SF-261213-06).
 typedef WallPlan = ({double deck, double col, List<int> rows});
 
 WallPlan wallPlan(double width,
@@ -76,13 +81,14 @@ WallPlan wallPlan(double width,
     bool cards = false,
     double gap = _gap,
     double min = _colWidth,
-    double card = _foldedWidth}) {
-  int fit(double w) => w.isFinite ? math.max(1, ((w + gap) / (min + gap)).floor()) : open;
+    double card = _foldedWidth,
+    int most = _maxCols}) {
+  int fit(double w) => math.max(1, math.min(most, w.isFinite ? ((w + gap) / (min + gap)).floor() : most));
   List<int> rows(int most) => [for (var left = open; left > 0; left -= most) math.min(left, most)];
   double share(double w, int n) => math.max(0.0, (w - (n - 1) * gap) / n);
 
   if (localOpen) {
-    if (!width.isFinite) return (deck: min, col: min, rows: rows(math.max(1, open)));
+    if (!width.isFinite) return (deck: min, col: min, rows: rows(math.max(1, most - 1)));
     if (open <= 0) return (deck: width, col: width, rows: const []);
     final r = rows(math.max(1, fit(width) - 1));
     final col = share(width, r.first + 1);

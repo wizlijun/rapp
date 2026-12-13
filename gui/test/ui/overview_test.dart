@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show Tristate;
 
 import 'package:rapp/paths.dart';
@@ -2870,7 +2871,8 @@ void main() {
       expect(mid, greaterThan(now));
     });
 
-    // SF-261212-17, SF-261213-01: however many devices are open, every device column is as wide as the first row's,
+    // SF-261212-17, SF-261213-01, SF-261213-06: however many devices are open, every device column is as wide as the
+    // first row's, a row holds at most 5 columns (an open 本机 one of them),
     // and the first row fills the wall from edge to edge (12 from the screen's edges, 12 between columns); a shorter
     // row after it starts at the left under the first row's columns and leaves the right empty. On the Duo (unfolded,
     // landscape with and without the right inset, portrait), the iPad and Mac windows.
@@ -2885,7 +2887,7 @@ void main() {
       ('Mac 2400', 2400.0),
     ]) {
       for (final localOpen in [false, true]) {
-        for (final n in [1, 2, 3, 4, 5, 7]) {
+        for (final n in [1, 2, 3, 4, 5, 6, 7, 11]) {
           testWidgets('$what, $n open${localOpen ? ', 本机 open' : ''}: every column as wide as the first row\'s',
               (tester) async {
             hosts = [for (var i = 1; i <= n; i++) {'id': 'm$i', 'name': 'dev$i'}];
@@ -2934,9 +2936,13 @@ void main() {
             }
             // The first row holds as many as fit at 220 (or all, if fewer); the rows after it are full but the last.
             // (An open 本机 takes one of the wall's places, whatever width it got.)
+            // At most 5 a row, an open 本机 one of them (SF-261213-06).
             final fit = localOpen
-                ? (((wall.width + 12) / 232).floor() - 1).clamp(1, n)
-                : (((wall.right - start) + 12) / 232).floor();
+                ? (math.min(5, ((wall.width + 12) / 232).floor()) - 1).clamp(1, n)
+                : math.min(5, (((wall.right - start) + 12) / 232).floor());
+            for (final row in rows) {
+              expect(row.length + (localOpen ? 1 : 0), lessThanOrEqualTo(5), reason: 'at most 5 columns a row');
+            }
             expect(rows.first.length, n < fit ? n : fit);
             for (var i = 0; i < rows.length; i++) {
               if (i < rows.length - 1) expect(rows[i].length, rows.first.length);
