@@ -1300,6 +1300,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         id: 'dir',
         label: 'Host 目录',
         value: _dir.isEmpty ? '—' : _dir,
+        lines: 2,
         onTap: comp
             ? () async {
                 final v = await _askText(context, 'Host 目录', _dir, hint: '完整的路径');
@@ -1426,6 +1427,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         id: 'version',
         label: '版本',
         value: n == 0 ? '—' : '第 $n 版 · $since 起',
+        lines: 2,
         trailing: TextButton(
           key: const Key('host-version-up'),
           onPressed: host && d.since.isNotEmpty ? () => _versionUp(d) : null,
@@ -1940,8 +1942,8 @@ class _ActChip extends StatelessWidget {
   }
 }
 
-/// The height of [_StatusBar].
-const _statusBarHeight = 36.0;
+/// The height of [_StatusBar] on one line; under [_narrowAt] it takes two ([_statusBarNarrowHeight]).
+const _statusBarHeight = 36.0, _statusBarNarrowHeight = 64.0;
 
 /// The page's foot: the last and next round, 「立即上岗」 or 「重新上岗…」 (apply-now spec §4), and that the Host cannot
 /// change this page.
@@ -1958,6 +1960,28 @@ class _StatusBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = _mono(context, _base(context).fontSize ?? 15, t.muted);
+    final act = _ActChip(
+      key: Key(atWork ? 'host-restart' : 'host-onboard-now'),
+      label: atWork ? '重新上岗…' : '立即上岗',
+      onTap: switch (onAct) { final f? => () => f(atWork), _ => null },
+    );
+    // A phone: the rounds get the first line to themselves, the rest goes under them (one line cut both short).
+    if (MediaQuery.sizeOf(context).width < _narrowAt) {
+      return SizedBox(
+        height: _statusBarNarrowHeight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Text(rounds, key: const Key('host-rounds'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+            Row(children: [
+              Expanded(child: Text('Host 不能改这一页', key: const Key('host-readonly'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+              const SizedBox(width: 12),
+              act,
+            ]),
+          ]),
+        ),
+      );
+    }
     return SizedBox(
       height: _statusBarHeight,
       child: Padding(
@@ -1965,13 +1989,9 @@ class _StatusBar extends StatelessWidget {
         child: Row(children: [
           Expanded(child: Text(rounds, key: const Key('host-rounds'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
           const SizedBox(width: 12),
-          _ActChip(
-            key: Key(atWork ? 'host-restart' : 'host-onboard-now'),
-            label: atWork ? '重新上岗…' : '立即上岗',
-            onTap: switch (onAct) { final f? => () => f(atWork), _ => null },
-          ),
+          act,
           const SizedBox(width: 12),
-          Flexible(child: Text('Host 不能改这一页', maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+          Flexible(child: Text('Host 不能改这一页', key: const Key('host-readonly'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
         ]),
       ),
     );
@@ -2104,13 +2124,14 @@ class _ModelMatrix extends StatelessWidget {
             key: Key('models-head-${tier.name}'),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Row(children: [
-                ModelTierBox(tier),
-                if (tier == Tier.strong) ...[
-                  const SizedBox(width: 8),
-                  Flexible(child: Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, overflow: TextOverflow.fade, style: small)),
-                ],
-              ]),
+              // 默认 beside the box where it fits whole, else under it (a phone's narrow column).
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(spacing: 8, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  ModelTierBox(tier),
+                  if (tier == Tier.strong) Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
+                ]),
+              ),
             ),
           ),
       ]),
@@ -2324,8 +2345,11 @@ class _SwitchRow extends StatelessWidget {
 }
 
 class _ListRow extends StatelessWidget {
-  const _ListRow({required this.id, required this.label, required this.value, this.onTap, this.leading, this.trailing});
+  const _ListRow({required this.id, required this.label, required this.value, this.onTap, this.leading, this.trailing, this.lines = 1});
   final String id, label, value;
+
+  /// How many lines the value may take before it is cut (two fit the row's 56).
+  final int lines;
   final VoidCallback? onTap;
   final Widget? leading, trailing;
 
@@ -2343,7 +2367,11 @@ class _ListRow extends StatelessWidget {
           SizedBox(width: 120, child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted))),
           if (leading != null) ...[leading!, const SizedBox(width: 10)],
           Expanded(
-            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: onTap == null && trailing == null ? t.muted : t.text)),
+            child: Text(value,
+                key: Key('host-row-$id-value'),
+                maxLines: lines,
+                overflow: TextOverflow.ellipsis,
+                style: base.copyWith(color: onTap == null && trailing == null ? t.muted : t.text)),
           ),
           ?trailing,
           if (onTap != null) Icon(Icons.chevron_right, color: t.muted, size: 20),
@@ -2394,11 +2422,13 @@ class _Band extends StatelessWidget {
         ? child
         : MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(key: key, onTap: f, child: child));
     final ring = SizedBox.square(
-      dimension: short ? 80 : 128,
+      dimension: short ? 84 : 128,
       child: CustomPaint(
         key: const Key('host-ring'),
-        painter: _RingPainter(t, up == null ? 0 : (up / 100).clamp(0.0, 1.0).toDouble(), 'HOST ID $deviceId', _tag(context)),
-        child: Center(child: HostAvatar(name: shown, id: deviceId, bytes: avatar, size: short ? 48 : 78)),
+        painter: HostRingPainter(t, up == null ? 0 : (up / 100).clamp(0.0, 1.0).toDouble(), 'HOST ID $deviceId',
+            // A line box as tall as the letters: the ring is laid out by it, so the tag sits outside the ticks.
+            _tag(context).copyWith(fontSize: short ? 10 : 12, height: 1)),
+        child: Center(child: HostAvatar(name: shown, id: deviceId, bytes: avatar, size: short ? 44 : 78)),
       ),
     );
     final v = p?.version;
@@ -2416,8 +2446,9 @@ class _Band extends StatelessWidget {
     final who = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
       tap(const Key('host-name-tap'), onIdentity, nameText),
       SizedBox(height: short ? 0 : 4),
+      // Portrait has the height for a second line (a phone's width cuts it at one).
       Text(v == null ? deviceName : ['第 ${v.n} 版', if (v.note?.trim() case final n? when n.isNotEmpty) n, deviceName].join(' · '),
-          maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
+          key: const Key('host-version-line'), maxLines: wide ? 1 : 2, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
       SizedBox(height: short ? 2 : 8),
       if (tight)
         Row(children: [onDutyChip, const SizedBox(width: 8), Flexible(child: callChip)])
@@ -2444,7 +2475,9 @@ class _Band extends StatelessWidget {
             tap(const Key('host-ring-tap'), onIdentity, ring),
             SizedBox(width: tight ? 12 : 16),
             Expanded(child: who),
-            tap(const Key('host-vitals'), onWork, Row(children: [for (final x in vitals) SizedBox(width: tight ? vital : 112, child: x)])),
+            tap(const Key('host-vitals'), onWork, Row(children: [
+              for (final x in vitals) SizedBox(width: tight ? vital : 112, child: Padding(padding: const EdgeInsets.only(right: _vitalGap), child: x)),
+            ])),
             SizedBox(width: tight ? 12 : 16),
             SizedBox(width: tight ? 176 : 200, child: days),
           ]),
@@ -2465,12 +2498,18 @@ class _Band extends StatelessWidget {
           ]),
         ),
         const SizedBox(height: 8),
-        Row(children: [for (final x in vitals) Expanded(child: x)]),
+        Row(children: [
+          for (final (i, x) in vitals.indexed)
+            Expanded(child: Padding(padding: EdgeInsets.only(right: i == vitals.length - 1 ? 0 : _vitalGap), child: x)),
+        ]),
         if (narrow) ...[const SizedBox(height: 8), days],
       ]),
     );
   }
 }
+
+/// The space between two of the band's numbers: their labels never touch.
+const _vitalGap = 12.0;
 
 class _Vital extends StatelessWidget {
   const _Vital(this.name, this.en, this.number, this.unit, {this.short = false});
@@ -2484,11 +2523,28 @@ class _Vital extends StatelessWidget {
     final n = int.tryParse(number);
     final warn = en == 'ASK' && n != null && n > 0;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-        Text(name, maxLines: 1, style: base.copyWith(color: t.muted)),
-        const SizedBox(width: 6),
-        Flexible(child: Text(en, maxLines: 1, softWrap: false, overflow: TextOverflow.clip, style: _tag(context))),
-      ]),
+      // The English tag only when it fits whole: a narrow number drops it, the Chinese name stays.
+      LayoutBuilder(builder: (context, c) {
+        final nameStyle = base.copyWith(color: t.muted), tag = _tag(context);
+        final scaler = MediaQuery.textScalerOf(context);
+        double width(String s, TextStyle style) {
+          final p = TextPainter(text: TextSpan(text: s, style: style), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)..layout();
+          final w = p.width;
+          p.dispose();
+          return w;
+        }
+
+        final withTag = width(name, nameStyle) + 6 + width(en, tag) <= c.maxWidth;
+        return Row(
+            key: Key('host-vital-$en'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Flexible(child: Text(name, maxLines: 1, softWrap: false, overflow: TextOverflow.clip, style: nameStyle)),
+              if (withTag) ...[const SizedBox(width: 6), Text(en, maxLines: 1, softWrap: false, style: tag)],
+            ]);
+      }),
       // A long number shrinks rather than spill into its neighbour.
       FittedBox(
         fit: BoxFit.scaleDown,
@@ -2540,10 +2596,14 @@ class _Days extends StatelessWidget {
   }
 }
 
+/// One letter of the ring's tag: its box's centre, the angle it is turned by (its top faces out), its size.
+typedef HostRingGlyph = ({Offset center, double angle, Size size});
+
 /// The on-duty ring around the avatar: ticks only, today's share of them lit, and `HOST ID` with the device id along the upper
-/// left (spec §3.1, §3.7: the maze's outer ring is its inner edge).
-class _RingPainter extends CustomPainter {
-  _RingPainter(this.t, this.lit, this.label, this.style);
+/// left (spec §3.1, §3.7: the maze's outer ring is its inner edge). The tag runs outside the ticks, its letters' outer edge
+/// on the box's edge; the ticks take what is left inside it (SF-261213-13: the tag used to sit on the ring).
+class HostRingPainter extends CustomPainter {
+  HostRingPainter(this.t, this.lit, this.label, this.style);
   final RappTokens t;
   final double lit;
   final String label;
@@ -2551,39 +2611,68 @@ class _RingPainter extends CustomPainter {
 
   static const ticks = 60;
 
+  /// A tick's stroke; its round cap reaches half of it past each end.
+  static const stroke = 2.0;
+
+  /// Between the ticks' caps and the tag's letters.
+  static const gap = 2.0;
+
+  List<TextPainter> _letters() =>
+      [for (final ch in label.characters) TextPainter(text: TextSpan(text: ch, style: style), textDirection: TextDirection.ltr)..layout()];
+
+  /// Where the ticks run (from the centre, without their caps) and where each letter of the tag goes, in a box of [s].
+  ({double inner, double outer, List<HostRingGlyph> glyphs}) geometry(Size s) {
+    final letters = _letters();
+    final o = s.center(Offset.zero);
+    final r = s.shortestSide / 2;
+    final h = letters.fold<double>(0, (a, p) => math.max(a, p.height));
+    final outer = r - h - gap - stroke / 2;
+    final inner = outer - r * .10;
+    final tr = r - h / 2;
+    final space = style.letterSpacing ?? 0;
+    final total = letters.fold<double>(0, (a, p) => a + p.width + space);
+    var at = -3 * math.pi / 4 - total / tr / 2;
+    final glyphs = <HostRingGlyph>[];
+    for (final p in letters) {
+      final w = p.width + space;
+      final mid = at + w / tr / 2;
+      glyphs.add((center: o + Offset(math.cos(mid), math.sin(mid)) * tr, angle: mid + math.pi / 2, size: p.size));
+      at += w / tr;
+    }
+    for (final p in letters) {
+      p.dispose();
+    }
+    return (inner: inner, outer: outer, glyphs: glyphs);
+  }
+
   @override
   void paint(Canvas c, Size s) {
     final o = s.center(Offset.zero);
-    final r = s.width / 2;
-    final inner = r * .68, outer = r * .78;
+    final g = geometry(s);
     final on = (lit * ticks).round();
     for (var i = 0; i < ticks; i++) {
       final a = -math.pi / 2 + 2 * math.pi * i / ticks;
       final d = Offset(math.cos(a), math.sin(a));
-      c.drawLine(o + d * inner, o + d * outer, Paint()
+      c.drawLine(o + d * g.inner, o + d * g.outer, Paint()
         ..color = i < on ? t.on : t.line
-        ..strokeWidth = 2
+        ..strokeWidth = stroke
         ..strokeCap = StrokeCap.round);
     }
     // The tag, letter by letter along an arc centred on the upper left.
-    final painters = [for (final ch in label.characters) TextPainter(text: TextSpan(text: ch, style: style), textDirection: TextDirection.ltr)..layout()];
-    final tr = r * .9;
-    final total = painters.fold<double>(0, (a, p) => a + p.width + (style.letterSpacing ?? 0));
-    var at = -3 * math.pi / 4 - total / tr / 2;
-    for (final p in painters) {
-      final w = p.width + (style.letterSpacing ?? 0);
-      final mid = at + w / tr / 2;
+    final letters = _letters();
+    for (final (i, p) in letters.indexed) {
+      final x = g.glyphs[i];
       c.save();
-      c.translate(o.dx + tr * math.cos(mid), o.dy + tr * math.sin(mid));
-      c.rotate(mid + math.pi / 2);
+      c.translate(x.center.dx, x.center.dy);
+      c.rotate(x.angle);
       p.paint(c, Offset(-p.width / 2, -p.height / 2));
       c.restore();
-      at += w / tr;
+      p.dispose();
     }
   }
 
   @override
-  bool shouldRepaint(covariant _RingPainter o) => o.t != t || o.lit != lit || o.label != label || o.style != style;
+  bool shouldRepaint(covariant HostRingPainter o) => o.t != t || o.lit != lit || o.label != label || o.style != style;
 }
 
 /// The soul matrix's 4 groups on a radar: each axis is a group (top, right, bottom, left), its point the average level

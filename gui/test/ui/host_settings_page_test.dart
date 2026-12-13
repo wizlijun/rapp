@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -20,6 +21,7 @@ import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/components_page.dart';
 import 'package:rapp/ui/host_onboard.dart';
 import 'package:rapp/ui/host_profile_page.dart';
+import 'package:rapp/ui/host_avatar.dart';
 import 'package:rapp/ui/host_cron_dialog.dart';
 import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -618,6 +620,91 @@ void main() {
         expect(tester.widget<FilledButton>(find.byKey(const Key('host-write'))).onPressed, isNotNull);
       });
     }
+  });
+
+  group('the band and phone widths (SF-261213-13)', () {
+    const twoColumns = [
+      ('Duo landscape 951x669', Size(951, 669), FakeViewPadding(bottom: 34), TargetPlatform.android),
+      ('iPad landscape 1194x834', Size(1194, 834), FakeViewPadding(top: 32, bottom: 20), TargetPlatform.iOS),
+      ('Mac 1280x800', Size(1280, 800), FakeViewPadding(), TargetPlatform.macOS),
+      ('Mac 1700x1000', Size(1700, 1000), FakeViewPadding(), TargetPlatform.macOS),
+    ];
+    const upright = [
+      ('iPad portrait 834x1194', Size(834, 1194), FakeViewPadding(top: 32, bottom: 20), TargetPlatform.iOS),
+      ('phone 390x844', Size(390, 844), FakeViewPadding(top: 47, bottom: 34), TargetPlatform.iOS),
+    ];
+
+    Future<void> at(WidgetTester tester, Size size, FakeViewPadding safe, TargetPlatform platform) async {
+      tester.view.padding = safe;
+      tester.view.viewPadding = safe;
+      await show(tester, FakeLink(), size: size, platform: platform);
+      expect(tester.takeException(), isNull);
+    }
+
+    /// The single lines on screen whose text is wider than their box.
+    List<String> cut(WidgetTester tester) => [
+          for (final e in find.byType(RichText).evaluate())
+            if (e.renderObject case final RenderParagraph p when p.hasSize && (p.maxLines == 1 || !p.softWrap))
+              if ((TextPainter(text: p.text, textDirection: TextDirection.ltr, textScaler: p.textScaler)..layout()).width > p.size.width + .5)
+                p.text.toPlainText(),
+        ];
+
+    for (final (what, size, safe, platform) in twoColumns) {
+      testWidgets('$what: the numbers\' labels 8 or more apart, an English tag whole or not there', (tester) async {
+        await at(tester, size, safe, platform);
+        const tags = ['DAY', 'WORK', 'LOAD', 'ASK'];
+        final rects = [for (final x in tags) tester.getRect(find.byKey(Key('host-vital-$x')))];
+        for (var i = 1; i < rects.length; i++) {
+          expect(rects[i - 1].overlaps(rects[i]), isFalse, reason: '$what: ${tags[i - 1]} and ${tags[i]}');
+          expect(rects[i].left - rects[i - 1].right, greaterThanOrEqualTo(8), reason: '$what: ${tags[i - 1]} to ${tags[i]}');
+        }
+        for (final (i, x) in tags.indexed) {
+          final label = find.byKey(Key('host-vital-$x'));
+          for (final name in ['入职', '今天工时', '用满率', '待定']) {
+            final f = find.descendant(of: label, matching: find.text(name));
+            if (f.evaluate().isEmpty) continue;
+            expect(tester.getRect(f).width, greaterThanOrEqualTo(tester.getSize(find.text(name)).width), reason: '$what: $name whole');
+          }
+          final tag = find.descendant(of: label, matching: find.text(x));
+          if (tag.evaluate().isNotEmpty) expect(tester.getRect(tag).right, lessThanOrEqualTo(rects[i].right + .5), reason: '$what: $x whole');
+        }
+        expect(cut(tester).where((s) => tags.contains(s) || ['入职', '今天工时', '用满率', '待定'].contains(s)), isEmpty, reason: '$what: no label cut');
+      });
+    }
+
+    for (final (what, size, safe, platform) in [...twoColumns, ...upright]) {
+      testWidgets('$what: every letter of the ring\'s tag outside the ticks, the avatar inside them', (tester) async {
+        await at(tester, size, safe, platform);
+        final ring = find.byKey(const Key('host-ring'));
+        final painter = tester.widget<CustomPaint>(ring).painter! as HostRingPainter;
+        final box = tester.getSize(ring);
+        final g = painter.geometry(box);
+        final o = box.center(Offset.zero);
+        // The ticks reach to outer, and their round caps half a stroke past it.
+        final ticks = g.outer + HostRingPainter.stroke / 2;
+        expect(g.glyphs, hasLength('HOST ID dev1'.length));
+        double distance(Offset p, Offset a, Offset b) {
+          final ab = b - a;
+          final t = (((p - a).dx * ab.dx + (p - a).dy * ab.dy) / (ab.dx * ab.dx + ab.dy * ab.dy)).clamp(0.0, 1.0);
+          return (p - (a + ab * t)).distance;
+        }
+
+        for (final (i, x) in g.glyphs.indexed) {
+          final c = math.cos(x.angle), s = math.sin(x.angle);
+          Offset turn(double dx, double dy) => x.center + Offset(dx * c - dy * s, dx * s + dy * c);
+          final w = x.size.width / 2, h = x.size.height / 2;
+          final corners = [turn(-w, -h), turn(w, -h), turn(w, h), turn(-w, h)];
+          final nearest = [for (var k = 0; k < 4; k++) distance(o, corners[k], corners[(k + 1) % 4])].reduce(math.min);
+          expect(nearest, greaterThan(ticks), reason: '$what: letter $i clear of the ticks');
+          for (final p in corners) {
+            expect((p - o).distance, lessThanOrEqualTo(box.width / 2 + 1), reason: '$what: letter $i in the ring\'s box');
+          }
+        }
+        final avatar = tester.getSize(find.descendant(of: ring, matching: find.byType(HostAvatar)));
+        expect(avatar.width / 2, lessThanOrEqualTo(g.inner - HostRingPainter.stroke / 2), reason: '$what: the avatar inside the ticks');
+      });
+    }
+
   });
 
   group('pad landscape (SF-261212-14/15)', () {
