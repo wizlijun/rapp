@@ -106,6 +106,18 @@
 - [ ] **`RAPP_TERM` 换终端后变旧**（host-mail 试用 2026-12-13 发现）：Host 换终端后在新终端里 `/resume` 接回对话，进程里的 `RAPP_TERM` 还是旧终端 id，`rapp term park/end` 报 `no caller`，要手动带新编号。`host send` 用进程树兜底（规格 §4.1），`rapp term` 本身要另修
 - [ ] 带 `host send` 的版本发出来以后，sotvault 的 host-mail 技能把门铃换成 `rapp host send --on`（规格 §6）
 
+## 汇报位置：真机检查（规格 `docs/superpowers/specs/2026-12-14-rapp-pos-report-design.md`，分支 `feat/pos-report`）
+- 自动门禁已过：center `cargo test` + clippy、`flutter analyze`、`flutter test`（除 linux_detach）、iOS `PosPluginTests`、安卓 `PosHostTest`、三端 debug 编译。原生和 Dart、中心服务没有一起在真机上跑过。
+- [ ] Duo iPhone：手机设置页打开「汇报位置」→ 弹「使用期间」权限框；允许后这一行显示「HH:mm 记下：…」；中心服务数据目录 `pos/<月>.ndjson` 多一行，`device` 是这台的 id
+- [ ] 拒绝权限：这一行红字「取不到位置：没给 rApp 定位权限」+「去设置」能跳到 rApp 的定位权限；提示条只弹一次
+- [ ] 30 分钟内再点卡片不取；没挪地方过了 30 分钟再点：显示「看过，还在」，`pos/` 不多行
+- [ ] 应用锁锁着、app 在后台时不取（看状态行时间不变）
+- [ ] HONOR 安卓：同上；没有谷歌服务时只记坐标（「查不出地名」），挪 200 米以上才多一行
+- [ ] Pad：「全局设置」里有「位置」一块，同上
+- [ ] Mac：权限框显示 rApp（hardened runtime 带了 location entitlement）；「去设置」打开「隐私与安全性 › 定位服务」；锁屏时不取
+- [ ] 断开中心服务时点卡片：状态「还没交给中心服务（攒了 N 条）」；连上后补交、按时间顺序
+- [ ] 上架前看一眼 `PrivacyInfo.xcprivacy` 要不要声明位置（现在没改，位置只交给用户自己的中心服务）
+
 ## 未经实机验证（交给用户验收）
 
 ### 项目画布第 1 段：设备上验收（feat/canvas-gather，2026-12-14 合进本机 main）
