@@ -225,13 +225,16 @@ pub const ASK_SHARE: [&str; 2] = ["Bash(notemd share *)", "Bash(notemd * share *
 /// the token and the socket the `rapp` commands use, and its Read and Edit tools (Edit covers Write) are denied there;
 /// OpenCode's read and edit rules (its shell has no sandbox). Claude Code, with or without it: `ASK_SHARE`. The others
 /// have no such settings in the Host directory.
+/// What `guard` adds: where in the settings, and the entry.
+type Items = Vec<(&'static [&'static str], serde_json::Value)>;
+
 fn guard(dir: &Path, program: &str, local: Option<&Path>) -> (Vec<PathBuf>, Vec<String>) {
     use serde_json::json;
     const OFF_LOCAL: &str = "不让 Host 碰 rApp 的数据目录";
     const ASK: &str = "分享笔记前先问你";
-    let (p, items, why): (PathBuf, Vec<(&[&str], serde_json::Value)>, Vec<&str>) = match (tools::find(program).map(|t| t.program), local) {
+    let (p, items, why): (PathBuf, Items, Vec<&str>) = match (tools::find(program).map(|t| t.program), local) {
         (Some("claude"), local) => {
-            let mut items: Vec<(&[&str], serde_json::Value)> = Vec::new();
+            let mut items: Items = Vec::new();
             let mut why = Vec::new();
             if let Some(local) = local {
                 let native = local.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
@@ -665,7 +668,7 @@ mod tests {
         std::fs::create_dir_all(d.join(".claude")).unwrap();
         let mine = "{\n  // mine\n  \"model\": \"x\",\n  \"permissions\": {\n    \"allow\": [\"Bash(notemd share *)\"],\n    \"ask\": [\"Bash(git push *)\"]\n  }\n}\n";
         std::fs::write(&f, mine).unwrap();
-        assert_eq!(install(d, &h, None).unwrap().guarded, [f.clone()]);
+        assert_eq!(install(d, &h, None).unwrap().guarded, std::slice::from_ref(&f));
         let once = std::fs::read_to_string(&f).unwrap();
         let v = jsonc::value(&jsonc::parse(&once).unwrap());
         assert_eq!(v["permissions"]["ask"], serde_json::json!(["Bash(git push *)", ASK_SHARE[0], ASK_SHARE[1]]));
