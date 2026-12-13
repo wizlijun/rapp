@@ -281,25 +281,33 @@ void main() {
   group('remote input method', () {
     const pinyin = InputSourceEvent(1, 'im.pinyin', '拼音', false);
     const abc = InputSourceEvent(1, 'kl.abc', 'ABC', true);
-    const note = '直接打字不会自动切英文，打开写作版后恢复';
 
-    testWidgets('切回 pauses auto English and still selects the method', (tester) async {
+    testWidgets('切回 turns 用远端输入法 on and still selects the method', (tester) async {
       await open(tester, events: [pinyin, abc]);
       await tester.pump();
-      expect(find.text(note), findsNothing);
+      expect(rs.remoteIme, isFalse);
       expect(rs.lastInputMethod?.id, 'im.pinyin');
       await tester.ensureVisible(find.text('切回 拼音'));
       await tester.tap(find.text('切回 拼音'));
       await tester.pump();
+      expect(rs.remoteIme, isTrue);
       expect(rs.autoEnglish, isFalse);
       expect(called('select_input', {'sid': 1, 'id': 'im.pinyin'}), isTrue);
     });
 
-    testWidgets('while paused the group says so on a greyed row', (tester) async {
+    testWidgets('用远端输入法: a switch, said beside the traffic while on, and off again', (tester) async {
       await open(tester, events: [pinyin, abc]);
-      rs.setAutoEnglish(false);
+      expect(find.byKey(const Key('remote-ime-tag')), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('remote-ime')));
+      await tester.tap(find.byKey(const Key('remote-ime')));
       await tester.pump();
-      expect(find.text(note), findsOneWidget);
+      expect(rs.remoteIme, isTrue);
+      expect(rs.autoEnglish, isFalse); // the keys go as they are: A is not switched to English before them
+      expect(find.byKey(const Key('remote-ime-tag')), findsOneWidget);
+      rs.setRemoteIme(false);
+      await tester.pump();
+      expect(rs.autoEnglish, isTrue);
+      expect(find.byKey(const Key('remote-ime-tag')), findsNothing);
     });
   });
 
@@ -607,7 +615,8 @@ void main() {
       expect(find.text('远程剪贴板'), findsOneWidget);
       expect(find.text(preset), findsNothing);
       expect(find.text('远程菜单'), findsNothing);
-      expect(find.text('远端输入法'), findsNothing); // the host never said
+      expect(find.byKey(const Key('remote-ime')), findsOneWidget); // the switch is this device's
+      expect(find.textContaining('现在：'), findsNothing); // the host never said
       rs.apply(const InputSourceEvent(1, 'im', '拼音', false));
       await tester.pump();
       expect(find.text('现在：拼音'), findsOneWidget);

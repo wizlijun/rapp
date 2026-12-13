@@ -50,8 +50,14 @@ public enum ChannelCommand: Equatable {
     case reveal(path: String)
     /// The session whose picture has keyboard focus; nil for none. `compose`: a letter key on it
     /// opens the writing panel (type-to-compose) instead of going to A. `voice`: holding the voice
-    /// hotkey on it starts voice input (macOS).
-    case pictureFocus(sid: Int64?, compose: Bool, voice: Bool)
+    /// hotkey on it starts voice input (macOS). `bar`: a printable key typed with a Chinese (not ASCII) local input
+    /// source opens the inline bar (inline-ime §4.3).
+    case pictureFocus(sid: Int64?, compose: Bool, voice: Bool, bar: Bool = false)
+    /// The text terminal whose stage has the keys and whose inline bar may open; nil for none (macOS).
+    case termFocus(sid: Int64?)
+    /// The session whose inline bar has the caret; nil for none. `voice`: holding the voice hotkey there starts voice
+    /// input, as on the picture (macOS).
+    case barFocus(sid: Int64?, voice: Bool)
     /// The clipboard (SF-261212-04): `sid` is the session in use (its picture on the stage), `carrier` the session
     /// of the same machine that has its clipboard (usually `sid`); nil for none. `keys`: how that machine reads the
     /// keys; `clipSet`: its host takes `clipSet`; `clipMenu`: its host takes `clipHold` (the right-click menu's paste,
@@ -119,7 +125,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
                               "detach", "attach", "raise_detached", "set_detached_hidden", "fetch_clip", "copy_local", "drop_copy", "reveal",
                               "pin_save", "pin_load", "set_hidden", "close_window", "select_input", "auto_english",
                               "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "set_composer_hotkey", "voice_end",
-                              "clipboard_active", "set_locked"]
+                              "clipboard_active", "term_focus", "bar_focus", "set_locked"]
     guard known.contains(method) else { throw ChannelError.unknown(method) }
     guard let map = args as? [String: Any] else { throw ChannelError.bad(method) }
     let a = Args(method: method, map: map)
@@ -128,7 +134,16 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
         guard let raw = map["sid"] else { throw ChannelError.bad(method) }
         let compose = map["compose"] is NSNull ? false : try a.optionalBool("compose")
         let voice = map["voice"] is NSNull ? false : try a.optionalBool("voice")
-        return .pictureFocus(sid: raw is NSNull ? nil : try a.int("sid"), compose: compose, voice: voice)
+        let bar = map["bar"] is NSNull ? false : try a.optionalBool("bar")
+        return .pictureFocus(sid: raw is NSNull ? nil : try a.int("sid"), compose: compose, voice: voice, bar: bar)
+    }
+    if method == "term_focus" || method == "bar_focus" {
+        // `sid` is required but may be null.
+        guard let raw = map["sid"] else { throw ChannelError.bad(method) }
+        let sid = raw is NSNull ? nil : try a.int("sid")
+        if method == "term_focus" { return .termFocus(sid: sid) }
+        let voice = map["voice"] is NSNull ? false : try a.optionalBool("voice")
+        return .barFocus(sid: sid, voice: voice)
     }
     if method == "clipboard_active" {
         // `sid` and `carrier` are required but may be null; `keys`, `clip_set` and `clip_menu` default to a Mac without them.

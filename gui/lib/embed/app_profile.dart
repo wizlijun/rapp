@@ -1,6 +1,7 @@
 import 'dart:ui' show Offset, Size;
 
 import '../ui/workspace_store.dart' show oneLine;
+import 'inline_bar.dart';
 import 'session_port.dart';
 import 'stream_choice.dart';
 
@@ -135,6 +136,8 @@ class AppProfile {
     this.composer,
     this.recordInput,
     this.typeToCompose,
+    this.chinese,
+    this.remoteIme,
     this.focusPane,
     this.rime,
     this.phrases,
@@ -156,6 +159,12 @@ class AppProfile {
 
   /// False: a letter key on this app's picture goes to A instead of opening the writing panel.
   bool? typeToCompose;
+
+  /// 「在画面上打中文」: what a key typed on the picture with a Chinese local input method opens (inline-ime §4.6).
+  ChineseOnPicture? chinese;
+
+  /// 「用远端输入法」 as this app's default: keys go as they are, A's input method composes (inline-ime §4.7).
+  bool? remoteIme;
 
   /// Whether the 智能 preset grays what is outside the focused pane; null inherits (true).
   bool? focusPane;
@@ -193,6 +202,8 @@ class AppProfile {
         composer: composer,
         recordInput: recordInput,
         typeToCompose: typeToCompose,
+        chinese: chinese,
+        remoteIme: remoteIme,
         focusPane: focusPane,
         rime: rime,
         phrases: phrases,
@@ -216,6 +227,8 @@ class AppProfile {
         if (composer != null) 'composer': composer,
         if (recordInput != null) 'recordInput': recordInput,
         if (typeToCompose != null) 'typeToCompose': typeToCompose,
+        if (chinese != null) 'chinese': chineseToJson(chinese!),
+        if (remoteIme != null) 'remoteIme': remoteIme,
         if (focusPane != null) 'focusPane': focusPane,
         if (rime != null) 'rime': rime,
         if (phrases != null) 'phrases': phrases,
@@ -272,6 +285,8 @@ class AppProfile {
       composer: j['composer'] is bool ? j['composer'] as bool : null,
       recordInput: j['recordInput'] is bool ? j['recordInput'] as bool : null,
       typeToCompose: j['typeToCompose'] is bool ? j['typeToCompose'] as bool : null,
+      chinese: chineseFromJson(j['chinese']),
+      remoteIme: j['remoteIme'] is bool ? j['remoteIme'] as bool : null,
       focusPane: j['focusPane'] is bool ? j['focusPane'] as bool : null,
       rime: j['rime'] is bool ? j['rime'] as bool : null,
       phrases: j['phrases'] is bool ? j['phrases'] as bool : null,
@@ -309,6 +324,8 @@ class ResolvedProfile {
     this.composer = true,
     this.recordInput = true,
     this.typeToCompose = true,
+    this.chinese = ChineseOnPicture.bar,
+    this.remoteIme = false,
     this.focusPane = true,
     this.rime = true,
     this.phrases = false,
@@ -331,6 +348,12 @@ class ResolvedProfile {
 
   /// Whether a letter key on the picture opens the writing panel (type-to-compose).
   final bool typeToCompose;
+
+  /// What a key typed with a Chinese local input method opens (inline-ime §4.6).
+  final ChineseOnPicture chinese;
+
+  /// 「用远端输入法」 starts on for this app (inline-ime §4.7).
+  final bool remoteIme;
 
   /// Whether the 智能 preset grays what is outside the focused pane.
   final bool focusPane;
@@ -392,6 +415,8 @@ ResolvedProfile resolveProfile(String appId, {required List<AppProfile> mine, re
     composer: pick((p) => p.composer) ?? true,
     recordInput: pick((p) => p.recordInput) ?? true,
     typeToCompose: pick((p) => p.typeToCompose) ?? true,
+    chinese: pick((p) => p.chinese) ?? ChineseOnPicture.bar,
+    remoteIme: pick((p) => p.remoteIme) ?? false,
     focusPane: pick((p) => p.focusPane) ?? true,
     rime: pick((p) => p.rime) ?? true,
     phrases: pick((p) => p.phrases) ?? false,

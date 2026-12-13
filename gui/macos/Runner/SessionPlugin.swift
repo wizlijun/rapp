@@ -104,6 +104,14 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   private var composeOn = false
   /// Dart's `picture_focus` voice flag for `focusedSid`: holding the voice hotkey there starts voice input (macOS).
   private var voiceOn = false
+  /// INLINE-BAR. Dart's `picture_focus` bar flag for `focusedSid`: a printable key typed with a Chinese local input source opens
+  /// the inline bar (inline-ime §4.3) instead of going to A.
+  private var barOn = false
+  /// The text terminal whose stage has the keys and whose inline bar may open (Dart's `term_focus`).
+  private var termBarSid: Int64?
+  /// The session whose inline bar has the caret with voice input set up (Dart's `bar_focus`): the voice hotkey held
+  /// there starts voice input, as on the picture.
+  private var barVoiceSid: Int64?
   /// Sessions whose A focus is in a password field (v13 `secure_focus`): no type-to-compose there,
   /// decided here so the very first key of a password never opens the panel.
   private var secure = Set<Int64>()
@@ -372,14 +380,23 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       if let sid { clipOf[sid] = (carrier ?? sid, keys, clipSet, clipMenu) }
       applyClipboard()
       result(nil)
-    case let .pictureFocus(sid, compose, voice):
-      hold.focus(sid, compose: compose)
+    case let .pictureFocus(sid, compose, voice, bar):
+      hold.focus(sid, compose: compose || bar)
       if sid != focusedSid {
         releaseKeys()
         focusedSid = sid
       }
       composeOn = compose && sid != nil
       voiceOn = voice && sid != nil
+      barOn = bar && sid != nil
+      result(nil)
+    case let .termFocus(sid):
+      // A hold for another terminal's bar is dropped; nil is the bar's own caret taking the keys: the hold stays.
+      if let sid { hold.focus(sid) }
+      termBarSid = sid
+      result(nil)
+    case let .barFocus(sid, voice):
+      barVoiceSid = voice ? sid : nil
       result(nil)
     #if os(macOS)
     case let .setComposerHotkey(hotkey):
@@ -593,7 +610,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       guard main || self.detached.values.contains(where: { $0.owns(window) }) else { return }
       if main {
         // The gate forgets what is held (a recording is cancelled); A never saw a swallowed hotkey down.
-        self.gateFeed(.resign, targetSid: self.mainTargetSid)
+        self.gateFeed(.resign, targetSid: self.gateTargetSid)
         self.gateHeld = nil
         self.gateTimer?.cancel()
         self.gateTimer = nil
@@ -716,11 +733,12 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       return event
     case .main:
       let targetSid = mainTargetSid
-      // The voice gate first: the hotkey held for voice input never reaches A.
+      // The voice gate first: the hotkey held for voice input never reaches A. An inline bar with the caret holds it
+      // too (its session's voice input), while its keys stay rApp's.
       let input: VoiceGateInput = down
         ? .down(event.keyCode, KeyFlags(event.modifierFlags), isRepeat: event.type == .keyDown && event.isARepeat)
         : .up(event.keyCode)
-      let step = gateFeed(input, targetSid: targetSid)
+      let step = gateFeed(input, targetSid: gateTargetSid)
       if step.arm { gateHeld = event }
       return step.pass ? routeMain(event, down: down, targetSid: targetSid) : nil
     case let .detached(sid):
@@ -735,6 +753,23 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// The session whose stage picture has keyboard focus, if it is live and on the stage.
   private var mainTargetSid: Int64? {
     focusedSid.flatMap { live[$0] != nil && detached[$0] == nil ? $0 : nil }
+  }
+
+  /// Whose voice input the hotkey starts: the focused picture's, else the session whose inline bar has the caret.
+  private var gateTargetSid: Int64? { mainTargetSid ?? barVoiceSid }
+
+  /// Where a key typed with a Chinese local input source opens the inline bar (inline-ime §4.3 rule 6), if anywhere:
+  /// the focused picture when Dart armed it, else the text terminal whose stage has the keys.
+  private func inlineTarget(_ targetSid: Int64?) -> (sid: Int64, terminal: Bool)? {
+    if let sid = targetSid { return barOn ? (sid, false) : nil }
+    return termBarSid.map { ($0, true) }
+  }
+
+  /// The voice hotkey's own combo or the writing panel's shortcut: never the bar's opening key.
+  private func reservedKey(_ event: NSEvent) -> Bool {
+    let mods = KeyFlags(event.modifierFlags).intersection([.control, .option, .shift, .command])
+    if case let .holdCombo(code, combo) = gate.hotkey, code == event.keyCode, combo == mods { return true }
+    return keys.composer.matches(keyCode: event.keyCode, flags: mods)
   }
 
   /// On main: starts or stops looking at the system's last input while rApp is behind other apps.
@@ -759,6 +794,17 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     case .dropped: releaseKeys()  // a release that sat in the hold is gone: nothing stays stuck on A
     case .notHolding: break
     }
+    if down, event.type == .keyDown, let bar = inlineTarget(targetSid),
+       inlineBarStart(keyDown: true, barOn: true, characters: event.characters, flags: KeyFlags(event.modifierFlags),
+                      isRepeat: event.isARepeat, terminal: bar.terminal,
+                      remoteSecure: !bar.terminal && secure.contains(bar.sid), reserved: reservedKey(event),
+                      localASCII: { LocalInputSource.isASCII() }) {
+      // Chinese typed here (inline-ime): the key never reaches A or the terminal; Dart opens the bar (or the panel)
+      // with the caret, then asks for it back, so the local input method composes it.
+      hold.start(sid: bar.sid, event, now: now)
+      channel.invokeMethod("compose_key", arguments: ["sid": bar.sid, "ime": true])
+      return nil
+    }
     if let sid = composeStart(keyDown: down && event.type == .keyDown, composeOn: composeOn,
                               targetSid: targetSid, characters: event.characters,
                               flags: KeyFlags(event.modifierFlags), isRepeat: event.isARepeat,
@@ -779,13 +825,24 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// a phase goes to Dart as `voice_key`. `targetSid`: the stage picture's session (`mainTargetSid`).
   @discardableResult
   private func gateFeed(_ input: VoiceGateInput, targetSid: Int64?) -> VoiceGateStep {
-    let step = gate.handle(input, at: ProcessInfo.processInfo.systemUptime, ready: voiceOn && targetSid != nil)
+    let ready = targetSid != nil && (targetSid == mainTargetSid ? voiceOn : targetSid == barVoiceSid)
+    let step = gate.handle(input, at: ProcessInfo.processInfo.systemUptime, ready: ready)
     if step.flush {
       gateTimer?.cancel()
       gateTimer = nil
       if let held = gateHeld {
         gateHeld = nil
-        _ = routeMain(held, down: true, targetSid: targetSid)
+        if let main = mainTargetSid {
+          _ = routeMain(held, down: true, targetSid: main)
+        } else {
+          // Held in an inline bar: the key is the bar's after all, after the event in hand.
+          DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.replaying = true
+            NSApp.sendEvent(held)
+            self.replaying = false
+          }
+        }
       }
     }
     // A hold_combo starts on its key down with no arm before it: the start names the session then.
@@ -795,7 +852,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       let timer = DispatchWorkItem { [weak self] in
         guard let self else { return }
         self.gateTimer = nil
-        self.gateFeed(.elapsed, targetSid: self.mainTargetSid)
+        self.gateFeed(.elapsed, targetSid: self.gateTargetSid)
       }
       gateTimer = timer
       DispatchQueue.main.asyncAfter(deadline: .now() + VoiceKeyGate.holdDelay, execute: timer)

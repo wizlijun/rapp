@@ -76,6 +76,36 @@
         "name": "rapp-0.15.220-macos-x86_64.zip",
         "size": 42879358,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.220/rapp-0.15.220-macos-x86_64.zip"
+      },
+      {
+        "name": "rapp-0.15.220-omarchy-x86_64-SHA256SUMS",
+        "size": 211,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.220/rapp-0.15.220-omarchy-x86_64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.220-omarchy-x86_64.tar.gz",
+        "size": 40809069,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.220/rapp-0.15.220-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.220-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.220/rapp-0.15.220-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.220-windows-x64-setup.exe",
+        "size": 34255533,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.220/rapp-0.15.220-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.220-windows-x64.zip",
+        "size": 50508842,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.220/rapp-0.15.220-windows-x64.zip"
+      },
+      {
+        "name": "rapp-omarchy-0.15.220-1-x86_64.pkg.tar.zst",
+        "size": 38280496,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.220/rapp-omarchy-0.15.220-1-x86_64.pkg.tar.zst"
       }
     ]
   },

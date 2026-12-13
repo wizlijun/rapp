@@ -27,6 +27,7 @@ class EditorHandlers {
     required this.onArrow,
     this.onZoom,
     this.onLetter,
+    this.onInterrupt,
   });
 
   /// The text changed (no text attached).
@@ -49,6 +50,10 @@ class EditorHandlers {
 
   /// ⌘= / ⌘- / ⌘0 (Ctrl elsewhere) with the caret here.
   final ValueChanged<ZoomKey>? onZoom;
+
+  /// ⌃C with nothing composed (and, off macOS, nothing selected): true when it is taken (the bar folds and A gets the
+  /// ⌃C, inline-ime §4.3); false leaves it to the editor.
+  final bool Function()? onInterrupt;
 
   /// A single ASCII letter about to go in by typing (soft keyboard, including a composing one; hardware key
   /// before Rime). true: it is dropped.

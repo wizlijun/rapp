@@ -272,6 +272,7 @@ class TopBar extends StatelessWidget {
       onToggleDetach: state.canToggleDetach ? state.toggleDetach : null,
       detachNote: state.detachInLayout ? '在布局里，不能分离' : null,
       onRememberStream: state.rememberStream,
+      onRememberRemoteIme: state.rememberRemoteIme,
       onOpenProfile: () => openAppProfilePage(context, state.profiles,
           appId: cur.app,
           appName: cur.appName,

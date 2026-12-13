@@ -178,6 +178,12 @@ class TermSessionPort extends SessionPort {
   /// Who puts the attachments on the terminal's device; MainState sets it.
   FilesApi? files;
 
+  /// The macOS runner, which holds the key that opened a terminal's inline bar (inline-ime): the replay goes there.
+  SessionPort? replayVia;
+
+  @override
+  void composeReplay(Object sid) => replayVia?.composeReplay(sid);
+
   final _events = StreamController<SessionEvent>.broadcast();
   final _terms = <Object, _Term>{};
   bool _disposed = false;

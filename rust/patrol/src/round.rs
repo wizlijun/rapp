@@ -671,6 +671,33 @@ pub fn init(dir: &Path, rows: &[Row], name: &str, today: NaiveDate) -> Result<In
     Ok(Init { config_written, terms: rows.len(), decide: items.len(), rules: marks.len(), imported, old_names: rename::old_in_use(dir, &cfg) })
 }
 
+/// A Host at work whose directory lost `rapp-host.json`, or never had one (its component switched on by hand, its
+/// directory moved): the default config is written so the patrol can run, with `name` and the first day the ledger
+/// has (else `today`) as its start. Never over a file that is there; whether one was written.
+pub fn heal(dir: &Path, name: &str, today: NaiveDate) -> Result<bool, String> {
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    let s = Store::of(dir);
+    let _lock = s.lock()?;
+    let path = dir.join(crate::config::FILE);
+    if path.exists() {
+        return Ok(false);
+    }
+    let since = first_day(dir).filter(|d| *d <= today).unwrap_or(today);
+    store::write_atomic(&path, Config::default_json_in(Some(dir), name, since).as_bytes())?;
+    Ok(true)
+}
+
+/// The first day the ledger has: its first day row, else the day of its first gap in attendance.
+fn first_day(dir: &Path) -> Option<NaiveDate> {
+    let day = crate::ledger::days(dir).iter().filter_map(|r| NaiveDate::parse_from_str(&r.date, "%Y-%m-%d").ok()).min();
+    day.or_else(|| {
+        let from = crate::ledger::gaps(dir).iter().map(|g| g.from).min()?;
+        chrono::DateTime::from_timestamp(i64::try_from(from).ok()?, 0).map(|t| t.with_timezone(&chrono::Local).date_naive())
+    })
+}
+
 /// `rapp host emit`, before sending: the report to send, or none when it is the same as last time and was delivered.
 pub fn emit_prepare(dir: &Path, key: &str, level: &str, content: &str, force: bool, now: &Now) -> Result<Option<Emit>, String> {
     Config::load(dir)?;
@@ -772,6 +799,31 @@ mod tests {
         let old = std::fs::read(h.dir().join(crate::config::FILE)).unwrap();
         assert!(!init(h.dir(), &[], "work", today()).unwrap().config_written);
         assert_eq!(std::fs::read(h.dir().join(crate::config::FILE)).unwrap(), old);
+    }
+
+    /// A Host at work without rapp-host.json gets the default, starting on the ledger's first day; never twice.
+    #[test]
+    fn heal_writes_missing_config() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        let day = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        std::fs::create_dir_all(d.join(".rapp-host")).unwrap();
+        std::fs::write(d.join(".rapp-host/days.jsonl"), "{\"date\":\"2026-12-12\",\"at\":1}\nnot json\n{\"date\":\"2026-12-11\",\"at\":1}\n").unwrap();
+        assert!(heal(d, "Kenji", day("2026-12-13")).unwrap());
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(d.join(crate::config::FILE)).unwrap()).unwrap();
+        assert_eq!(v["profile"], json!({"name": "Kenji", "since": "2026-12-11"}));
+        Config::load(d).unwrap();
+        // There now: left as it is.
+        std::fs::write(d.join(crate::config::FILE), "{}").unwrap();
+        assert!(!heal(d, "Kenji", day("2026-12-13")).unwrap());
+        assert_eq!(std::fs::read_to_string(d.join(crate::config::FILE)).unwrap(), "{}");
+        // No ledger: today. A directory that is not there: nothing written.
+        let t = tempfile::tempdir().unwrap();
+        assert!(heal(t.path(), "H", day("2026-12-13")).unwrap());
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(t.path().join(crate::config::FILE)).unwrap()).unwrap();
+        assert_eq!(v["profile"]["since"], "2026-12-13");
+        assert!(!heal(&t.path().join("gone"), "H", day("2026-12-13")).unwrap());
+        assert!(!t.path().join("gone").exists());
     }
 
     fn keys(sent: &[(String, String)]) -> Vec<&str> {

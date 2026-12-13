@@ -275,7 +275,11 @@ class ComposerInsertEvent extends SessionEvent {
 /// A compose letter on [sid]'s picture (type-to-compose): the runner held the key; open the writing panel,
 /// take the caret, then ask for it back with [SessionPort.composeReplay].
 class ComposeKeyEvent extends SessionEvent {
-  const ComposeKeyEvent(super.sid);
+  const ComposeKeyEvent(super.sid, {this.ime = false});
+
+  /// The key was typed with a Chinese (not ASCII) local input method, on a picture or text terminal that takes it
+  /// (inline-ime §4.3 rule 6): the bar, or the panel when the app says so, opens for it.
+  final bool ime;
 }
 
 /// The voice hotkey on [sid]'s picture moved: [phase] is what the native gate decided (hold started, released,
@@ -542,7 +546,7 @@ SessionEvent? parseSessionEvent(String method, Object? args) {
         if (m['text'] == null && m['blocks'] == null && m['status'] == null) return null;
         return ComposerInsertEvent(sid, _paste(m));
       case 'compose_key':
-        return ComposeKeyEvent(sid);
+        return ComposeKeyEvent(sid, ime: m['ime'] == true);
       case 'voice_key':
         final phase = VoiceKeyPhase.values.asNameMap()[m['phase']];
         return phase == null ? null : VoiceKeyEvent(sid, phase);
@@ -687,8 +691,17 @@ abstract class SessionPort {
 
   /// The session whose picture has keyboard focus; null for none.
   /// [compose]: a letter on this picture opens the writing panel (sent only when true).
-  void pictureFocus(Object? sid, {bool compose = false, bool voice = false}) =>
-      _send('picture_focus', {'sid': sid, if (compose) 'compose': true, if (voice) 'voice': true});
+  /// [bar]: a printable key typed with a Chinese local input method opens the inline bar (inline-ime §4.3).
+  void pictureFocus(Object? sid, {bool compose = false, bool voice = false, bool bar = false}) => _send(
+      'picture_focus', {'sid': sid, if (compose) 'compose': true, if (voice) 'voice': true, if (bar) 'bar': true});
+
+  /// The text terminal [sid]'s stage has the keys and its inline bar may open (null: none). The macOS runner holds
+  /// a printable key typed with a Chinese local input method there and asks for the bar (`compose_key`, `ime`).
+  void termFocus(Object? sid) => _send('term_focus', {'sid': sid});
+
+  /// The inline bar of [sid] has the caret (null: none): the voice hotkey held there starts voice input (macOS), as
+  /// on the picture. [voice]: voice input is set up.
+  void barFocus(Object? sid, {bool voice = false}) => _send('bar_focus', {'sid': sid, if (voice) 'voice': true});
 
   /// Tells native which key starts hold-to-talk on the picture (macOS).
   void setVoiceHotkey(VoiceHotkey h) => _send('set_voice_hotkey', {'hotkey': h.toJson()});

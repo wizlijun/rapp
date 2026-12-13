@@ -906,15 +906,21 @@ async fn the_patrol_runs_in_the_service_and_wakes_the_host_with_the_facts() {
     assert!(service_log.contains("host_patrol") && !service_log.contains("答复"), "{service_log}");
 }
 
-/// With `patrol` on and no rules in the Host's directory, it says so and the Host is looked after as before.
+/// With `patrol` on and no rules in the Host's directory (switched on by hand, the file deleted), the default rules are
+/// written and the patrol runs: the Host is never left off duty for want of `rapp host init`.
 #[tokio::test]
-async fn the_patrol_without_rules_says_so() {
+async fn the_patrol_without_rules_writes_them() {
     let a = Rig::start(host_opts(), |root| {
         saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
     })
     .await;
+    let dir = a.root.join("agent").join(ID);
     a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
-    a.wait_item_fix("degraded", Some("Host 还没上岗，在 Host 卡片上点「上岗」"), Some("或者在 Host 目录里运行 rapp host init")).await;
+    a.until("the rules are written", |_| dir.join("rapp-host.json").is_file()).await;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("rapp-host.json")).unwrap()).unwrap();
+    assert!(v["profile"]["since"].is_string(), "{v}");
+    a.until("the first round", |_| dir.join(".rapp-host/terms.json").is_file()).await;
+    a.wait_item("running", None).await;
 }
 
 /// Waits for an `emit` that `f` takes.

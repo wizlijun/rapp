@@ -208,6 +208,32 @@ public func composeStart(keyDown: Bool, composeOn: Bool, targetSid: Int64?, char
     return sid
 }
 
+/// One printable character that starts writing in the inline bar: not a space (with nothing composed a space is a
+/// space: a pager's page key, a game's jump), not a control character, not AppKit's function-key private codes.
+public func opensInlineBar(_ characters: String?) -> Bool {
+    guard let s = characters, s.unicodeScalars.count == 1, let u = s.unicodeScalars.first?.value else { return false }
+    if u <= 0x20 || u == 0x7f { return false }
+    if u >= 0x80 && u < 0xa0 { return false }
+    if u >= 0xF700 && u <= 0xF8FF { return false }
+    return true
+}
+
+/// Whether a key on the focused picture or text terminal opens the inline writing bar (inline-ime spec 2026-12-13
+/// §4.3, rule 6; the Dart twin is `keyWay` in inline_bar.dart): a first press (not a repeat) of one printable
+/// character (`opensInlineBar`) with neither ⌘ nor ⌃ nor Fn — nor ⌥ on a text terminal, whose Alt-letter is a key —
+/// while the local input source is not ASCII. Never with A's focus in a password field (`remoteSecure`), never the
+/// voice or writing-panel hotkey's own key (`reserved`). `localASCII` is asked last, only when the rest holds.
+// INLINE-BAR: 就地写作条第一期，随时可能撤下来（见 gui/lib/embed/inline_bar.dart 开头）。只在 Dart 要条时才用到。
+public func inlineBarStart(keyDown: Bool, barOn: Bool, characters: String?, flags: KeyFlags, isRepeat: Bool,
+                           terminal: Bool = false, remoteSecure: Bool = false, reserved: Bool = false,
+                           localASCII: () -> Bool) -> Bool {
+    guard keyDown, barOn, !isRepeat, !remoteSecure, !reserved else { return false }
+    var chords: KeyFlags = [.command, .control, .function]
+    if terminal { chords.insert(.option) }
+    guard flags.intersection(chords).isEmpty, opensInlineBar(characters) else { return false }
+    return !localASCII()
+}
+
 /// What `ComposeHold.add` did with an event.
 public enum HoldAdd: Equatable {
     /// Queued behind the letter.

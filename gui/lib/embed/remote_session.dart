@@ -10,6 +10,7 @@ import '../hub_client.dart' show TermPs;
 import 'app_state.dart';
 import 'composer_model.dart';
 import 'direct_input.dart' show DirectStroke;
+import 'inline_bar.dart';
 import 'geometry.dart' show contentSize;
 import 'modifier_latch.dart';
 import 'resize_policy.dart';
@@ -88,6 +89,43 @@ class RemoteSession extends ChangeNotifier {
   /// A terminal stage takes a direct-typing stroke (soft keyboard, 直打) as a hardware key. Null while no stage is mounted.
   void Function(DirectStroke stroke)? termDirect;
 
+  /// Where the inline bar goes now (inline-ime §4.1), in window coordinates: a terminal stage's cursor cell, or a
+  /// picture's marked text box or last click. Set by the stage that is mounted; null (or a null answer): the
+  /// writing panel's own place.
+  BarAnchor? Function()? barAnchor;
+
+  /// Bars opened in this launch, for the key hint under the first few.
+  static int barsOpened = 0;
+
+  /// 「用远端输入法」 (inline-ime §4.7): every key goes to A as it is and A's input method composes; no inline bar,
+  /// and A is not switched to English before a key. Starts as the app's profile says.
+  bool get remoteIme => _remoteIme ?? profile.remoteIme;
+  bool? _remoteIme;
+
+  void setRemoteIme(bool on) {
+    if (remoteIme == on && _remoteIme != null) return;
+    _remoteIme = on;
+    setAutoEnglish(!on);
+    if (on && composer.barShown) composer.collapse();
+    notifyListeners();
+  }
+
+  /// A key typed with a Chinese local input method (inline-ime §4.3 rule 6): the bar opens at [barAnchor] (or, the
+  /// app set to 「打开写作版」, the writing panel), takes the caret, and the held key is replayed into it. The local
+  /// input method is left as the user set it. [tag]: the input method's label, when known.
+  void openInline({String tag = barLocalTag}) {
+    onComposeKey?.call();
+    composer.keepImeOnFocus = true;
+    if (profile.chinese == ChineseOnPicture.panel) {
+      composer.open = true;
+    } else {
+      // 上屏就发 is not built yet: the bar, as 就地写作条 (inline-ime, 实现偏差).
+      composer.openBar(
+          InlineBar(anchor: barAnchor?.call() ?? const BarAtRest(), tag: tag, hint: barsOpened++ < barHintTimes));
+    }
+    composer.wantFocus();
+  }
+
   /// A terminal stage takes the files dropped on it or on its writing panel. Null while no stage is mounted.
   FileDropTarget? termDrop;
 
@@ -105,7 +143,8 @@ class RemoteSession extends ChangeNotifier {
   void _composerChanged() {
     final open = composer.open;
     if (open && !_wasOpen) {
-      if (!composeArmed && !composer.openedByLetter) {
+      // The bar is not the user opening the panel: a letter-opened panel's decline stands.
+      if (!composeArmed && !composer.openedByLetter && !composer.barShown) {
         composeArmed = true;
         notifyListeners();
       }
@@ -199,6 +238,12 @@ class RemoteSession extends ChangeNotifier {
       return;
     }
     if (!hardwareKeyboard()) composer.releaseFocus();
+    if (composer.barShown) {
+      // The bar (inline-ime §4.4): Return as the app says, and the bar folds unless the next words are already in it.
+      if (profile.afterSend == AfterSend.pressReturn) pressReturn?.call();
+      if (composer.empty) composer.collapse();
+      return;
+    }
     if (profile.afterSend != AfterSend.pressReturn) return;
     pressReturn?.call();
     composer.collapse();
@@ -292,6 +337,8 @@ class RemoteSession extends ChangeNotifier {
 
   /// A new profile for this session: windows are filtered again.
   void setProfile(ResolvedProfile p) {
+    // Not changed by hand in this session: the app's default for 用远端输入法 holds, and with it the English switch.
+    if (_remoteIme == null && p.remoteIme != _profile.remoteIme) setAutoEnglish(!p.remoteIme);
     _profile = p;
     _refilter();
     notifyListeners();
@@ -509,6 +556,12 @@ class RemoteSession extends ChangeNotifier {
         composer.open = true;
         if (e.letter) composer.keepImeOnFocus = true;
         composer.wantFocus();
+      case ComposeKeyEvent(ime: true):
+        // A key typed with a Chinese local input method: the bar (or the panel) opens and the key goes into it.
+        // Not when no panel is allowed here, A's focus is in a password field, or the remote input method is in use.
+        if (!composerAllowed || secureFocus || remoteIme) break;
+        composer.replayPending = true;
+        openInline();
       case ComposeKeyEvent():
         // A letter on the picture (type-to-compose): the panel opens, takes the caret, then asks for the letter.
         // Not when the panel is off here (the tab just became noComposer): the runner drops its hold when

@@ -68,6 +68,32 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## 就地写作条第一期：真机检查（已合并，INLINE-BAR，随时可能撤下来）
+
+- 撤下来的办法：规格 `2026-12-13-rapp-inline-ime-design.md` 末尾「撤下来」。先关总开关 `inlineBarOn`，要删再 revert 那次合并。
+
+规格：`docs/superpowers/specs/2026-12-13-rapp-inline-ime-design.md` §8，偏差见同一份规格末尾。这一期只构建、没启动 app，下面都没在真机上过。
+
+- [ ] macOS rApp 终端，本机 ABC：`y`、`n`、`hjkl`、按住方向键，行为和以前一样
+- [ ] 同上，⌃空格切拼音后打 `xiufu`：条出现在光标那一行，候选在条的下一行（Sumi 候选或系统候选框，记下是哪种）；空格上屏后终端还没收到；回车后终端收到「修复」并补回车，本机切回 ABC
+- [ ] 组字中按 Esc、回车、2：拼音取消、英文上屏、选第二个候选，终端都没收到东西
+- [ ] 条里有字时按 ⌃C：条收起、字留草稿，终端收到 Ctrl-C；再起笔，草稿还在
+- [ ] ⌃⏎ 展开成写作版：文字、光标、撤销都带过去
+- [ ] 第一个字母：系统拼音、鼠须管、搜狗各打一次，第一个字母进了拼音、没有丢
+- [ ] 串流微信，标记过输入区：条盖在输入区上；没标记时出现在上次点击的位置；都没有时在画面底部中间。回车后 A 的输入框收到整句，A 的剪贴板恢复原样
+- [ ] `RAPP_FORCE_PATH` 强制走中继打一长句：打字、改字不卡；回车后「发送中」，条能接着写
+- [ ] 发送中拔网线：显示「没发出去」加「重试 / 放回」，重连后不自动补发；条里没发的字显示断线提示，字还在
+- [ ] 条里有字时按住右 ⌥ 说话：结果插在光标处，回车一起发，历史里是一整条
+- [ ] 组字中按住说话：上屏后语音结果接在后面，顺序对
+- [ ] 豆包说一句（条在）：字进条里，A 只收到一次；条不在时照旧读剪贴板直发
+- [ ] 系统听写（按两下 Fn）在条里能用
+- [ ] Typeless 或 Wispr：条在时粘进条里，不在时发给 A
+- [ ] 「用远端输入法」打开：条不出现，A 的拼音在画面里组字，流量旁出现「远端输入法」；关上后恢复；「记为这个 app 的默认」后重开会话还是开着
+- [ ] 点画面、切会话、切到别的 app：条收起、字留着；组字中切走时，半截拼音是取消还是上屏（规格偏差 6）
+- [ ] Linux（Fcitx5）rApp 终端：上面终端的 1–5 各跑一遍；刚切到中文后的第一个键是不是还按英文发出（规格偏差 2）
+- [ ] Windows rApp 终端：英文键行为不变；写作条不会自动出现（规格偏差 2），⌃⏎ 照旧
+- 不做的：「上屏就发」（只有选项）、手机直打（§4.8）
+
 ## 未经实机验证（交给用户验收）
 
 ### 回到前台自动重连各台设备（SF-261213-25，fix/sf-261213-25，2026-12-13）
@@ -4747,3 +4773,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.214-omarchy-x86_64.tar.gz`（41,924,011 bytes，`3a7cc26a1d46ac8535fa9a9c2b3d1946a794d6306435ea7a0c124d1a741e2295`）
   - `rapp-omarchy-0.15.214-1-x86_64.pkg.tar.zst`（39,445,703 bytes，`ed4aa5498e40ee276e15e2cf7505a7e000a5f8bb177058cfa3f0cb342bc8e194`）
   - `rapp-0.15.214-omarchy-x86_64-SHA256SUMS`（211 bytes，`d11dff2a21864ff1878986d0276687489d9dc70d1392d1e50ad3adc2ac76548b`）
+
+## Linux 0.15.220 版本跟随对齐发布（合并覆盖 0.15.215–0.15.220，2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.220`（GitHub Release ID `480300734`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015220-parity.md`），合并覆盖 `0.15.215`–`0.15.220`（`Paper`/`Bull`/`Carbon` 5 套主题与收尾、移除 3 张全景插画使包体减重约 1.3 MB 至 `85` 文件、`feat/app-lock-idle` 10 分钟/3 分钟空闲自动上锁、`SF-261213-14` 直接输密码去桌面数字键盘、`SF-261213-18` 本机页 60 秒二维码加设备及修复 Dart 3.14 `qr_scan_page.dart:145` 静态警告、`SF-261213-19` 语音面板自适应位置、`SF-261213-20` Paper 按钮直切、`SF-261213-21` 统一 `★` 钉住 `pinFavorites`、`SF-261213-22/23/24` 设备菜单 Host 单项/今日算力精确汇总/项目区 `rowPlan`、`SF-261213-25` 回到前台/窗口恢复/解锁安静重连、`SF-261213-09/13` Host 设置页返工、以及 `feat/app-keys` `rapp app clear`/`key` 并补齐 `test-linux-launcher.py` 回归校验）。`v0.15.215`–`v0.15.219` 均已核实无残留 Linux 资产。
+- 验证结果：27-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-cli app` 24/24、`rapp-service app_cmd::` 81/81 / `app_left::` 8/8，及本轮覆盖的 `rapp-applock` 44/44、`rapp-hub --test lock` 17/17、`rapp-cli --test lock` 12/12、`rapp-service ai_usage::` 59/59）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且本轮相关测试全过（`0.15.220` 4 组 `+480/480`）；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`85` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.220`（Release ID `480300734`，全平台共 12 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.220-omarchy-x86_64.tar.gz`（40,809,069 bytes，`da8c046d3aeebd53117b81d67f268b052be029222841f0fc55cf4f05d180b6f1`）
+  - `rapp-omarchy-0.15.220-1-x86_64.pkg.tar.zst`（38,280,496 bytes，`fd0903973eed11e9241f33b7e386be64fa1903417053ab87627c3f329f818d8e`）
+  - `rapp-0.15.220-omarchy-x86_64-SHA256SUMS`（211 bytes，`5f60db48a4cdf8957c42eeb2d81f3a937e707004e68e383bf78c5b31101a97b0`）

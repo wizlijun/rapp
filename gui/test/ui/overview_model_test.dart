@@ -162,4 +162,24 @@ void main() {
     expect(cols.map((c) => c.os),
         [DeviceOs.ipad, DeviceOs.omarchy, DeviceOs.linux, DeviceOs.unknown, DeviceOs.unknown]);
   });
+
+  group('device order (全景, dragged)', () {
+    test('inDeviceOrder: the saved order first, the rest after in the order they came; none saved leaves them', () {
+      String key(String k) => k;
+      expect(inDeviceOrder(['local', 'a', 'b', 'c'], const [], key), ['local', 'a', 'b', 'c']);
+      expect(inDeviceOrder(['local', 'a', 'b', 'c'], ['c', 'local', 'gone'], key), ['c', 'local', 'a', 'b']);
+    });
+
+    test('movedDeviceOrder: the dropped device takes the target\'s place, either way', () {
+      const shown = ['local', 'a', 'b', 'c'];
+      expect(movedDeviceOrder(const [], shown, 'c', 'a'), ['local', 'c', 'a', 'b']);
+      expect(movedDeviceOrder(const [], shown, 'local', 'b'), ['a', 'b', 'local', 'c']);
+      expect(movedDeviceOrder(const [], shown, 'a', 'a'), shown);
+    });
+
+    test('movedDeviceOrder: a device not on the wall now keeps its place; a new one joins at the end', () {
+      // x is in another project, so not shown; d is new.
+      expect(movedDeviceOrder(['a', 'x', 'b'], ['a', 'b', 'd'], 'd', 'a'), ['d', 'a', 'x', 'b']);
+    });
+  });
 }

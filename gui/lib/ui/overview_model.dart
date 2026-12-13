@@ -210,3 +210,32 @@ DeviceDefaults deviceDefaults(String id, {required List<SessionEntry> entries, T
     deskRef: desk == null && app != null ? AppRef(id, app.app, app.name) : null,
   );
 }
+
+/// [items] in the order the user dragged the devices to on 全景 ([order], keys as [keyOf] gives them, `local` for
+/// 本机): those it names by their place there, then the rest in the order they came (a device seen for the first time
+/// stands last). An empty [order] leaves them as they are.
+List<T> inDeviceOrder<T>(List<T> items, List<String> order, String Function(T) keyOf) {
+  if (order.isEmpty) return items;
+  final at = {for (final (i, k) in order.indexed) k: i};
+  final indexed = [for (final (i, x) in items.indexed) (i, x)];
+  indexed.sort((a, b) {
+    final pa = at[keyOf(a.$2)], pb = at[keyOf(b.$2)];
+    if (pa != null && pb != null) return pa.compareTo(pb);
+    if (pa != null) return -1;
+    if (pb != null) return 1;
+    return a.$1.compareTo(b.$1);
+  });
+  return [for (final (_, x) in indexed) x];
+}
+
+/// [order] after device [key] was dropped on device [target]: it takes [target]'s place, which moves one back (after
+/// it when [key] stood before it, else before it). [shown] are the keys on the wall in their order; those [order] does
+/// not have yet join it at its end first, so the devices not on the wall now (another project) keep their places.
+List<String> movedDeviceOrder(List<String> order, List<String> shown, String key, String target) {
+  final all = [...order, for (final k in shown) if (!order.contains(k)) k];
+  final from = all.indexOf(key), to = all.indexOf(target);
+  if (from < 0 || to < 0 || from == to) return all;
+  all.removeAt(from);
+  all.insert(to, key);
+  return all;
+}

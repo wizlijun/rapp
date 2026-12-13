@@ -256,6 +256,11 @@ typedef NS_ENUM(NSInteger, RappDrag) {
         else if([key isEqual:@"0"] && flags==NSEventModifierFlagCommand)zoom=@"zoom0";
         if(zoom){if(owner.event)owner.event(@"shortcut",zoom,nil);return;}
     }
+    // ⌃C with nothing composed: the inline bar's (it folds, A gets the ⌃C); the writing panel ignores it, as AppKit did.
+    if(flags==NSEventModifierFlagControl && !self.hasMarkedText && [event.charactersIgnoringModifiers.lowercaseString isEqual:@"c"]){
+        if(!event.isARepeat && owner.event)owner.event(@"interrupt",nil,nil);
+        return;
+    }
     if(!self.hasMarkedText && RappIsHotkey(event.keyCode, flags)){
         if(!event.isARepeat && owner.event)owner.event(@"toggleFocus",nil,nil);
         return;

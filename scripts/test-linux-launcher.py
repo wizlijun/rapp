@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
                          (['app', 'send', 'mac/claude', 'hello', '--json'], 'rapp-cli'),
                          (['app', 'wait', 'mac/claude', '--hold', '30', '--json'], 'rapp-cli'),
                          (['app', 'read', 'mac/claude', '--json'], 'rapp-cli'),
+                         (['app', 'clear', 'mac/claude', '--json'], 'rapp-cli'),
+                         (['app', 'key', 'mac/claude', 'enter', '--hold', '30', '--json'], 'rapp-cli'),
                          (['update'], 'rapp-cli'),
                          (['update', 'status', '--json'], 'rapp-cli'),
                          (['update', 'check', '--timeout', '5', '--json'], 'rapp-cli'),

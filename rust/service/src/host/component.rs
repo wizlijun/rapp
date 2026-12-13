@@ -70,8 +70,8 @@ const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5
 /// How long the patrol's work on the Host's files may take: a disk that hangs keeps no look waiting longer.
 const FILES_WAIT: Duration = Duration::from_secs(10);
 /// Shown while the patrol is on and the Host's directory has no rules.
-pub const NO_RULES_SAY: &str = "Host 还没上岗，在 Host 卡片上点「上岗」";
-pub const NO_RULES_FIX: &str = "或者在 Host 目录里运行 rapp host init";
+pub const NO_RULES_SAY: &str = "Host 的设置文件不见了，也没能自动补上";
+pub const NO_RULES_FIX: &str = "看看 Host 目录在不在、能不能写；或者在 Host 目录里运行 rapp host init";
 
 pub fn no_rules() -> Why {
     Why::with_fix(NO_RULES_SAY, NO_RULES_FIX)
@@ -1311,17 +1311,29 @@ impl Host {
         if !forced && self.next_round.is_some_and(|t| now.epoch < t) {
             return;
         }
-        let (dir, minute) = (self.cfg.dir.clone(), self.opts.minute);
+        let (dir, minute, name) = (self.cfg.dir.clone(), self.opts.minute, self.cfg.name.clone());
         let at = now.clone();
         let share = self.claude_host();
         let begun = off_thread(move || {
+            // A Host at work without its rules (switched on by hand, its directory moved, the file deleted): the
+            // default is written, so the patrol runs without the owner having to find `rapp host init`.
+            let healed = (!dir.join(rapp_patrol::config::FILE).exists()).then(|| round::heal(&dir, &name, at.at.date()));
             // The round that finds the Host's Claude Code settings changed puts back what asks before notemd share
             // (notemd-share spec §3); before the round takes its lock, which `refresh_rules` takes too.
             let fixed = (share && round::rule_changed(&dir, CLAUDE_SETTINGS)).then(|| rapp_patrol::install::ask_share(&dir));
             let b = begin(&dir, at, minute, forced);
-            (b, round::wakes(&dir), fixed)
+            (b, round::wakes(&dir), healed, fixed)
         })
         .await;
+        let begun = begun.map(|(b, w, healed, fixed)| {
+            match healed {
+                Some(Ok(true)) => self.state.log.event(Lvl::Info, "host_heal", json!({"ok": true})),
+                // Why never goes to the log: it names the directory.
+                Some(Err(_)) => self.state.log.event(Lvl::Warn, "host_heal", json!({"ok": false})),
+                _ => {}
+            }
+            (b, w, fixed)
+        });
         let ended = |r: Result<Value, String>| forced.then_some(r);
         let Some((begun, queued, fixed)) = begun else {
             self.patrol_why = Some(PATROL_SLOW.into());

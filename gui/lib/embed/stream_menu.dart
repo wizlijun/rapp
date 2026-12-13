@@ -45,6 +45,7 @@ class StreamMenuAnchor extends StatefulWidget {
     this.onToggleDetach,
     this.detachNote,
     this.onRememberStream,
+    this.onRememberRemoteIme,
     this.onOpenProfile,
     this.forcedRelay,
     this.onToggleRoute,
@@ -121,6 +122,9 @@ class StreamMenuAnchor extends StatefulWidget {
 
   /// 「记为这个 app 的默认」 and 「app 配置…」; null greys the item.
   final VoidCallback? onRememberStream;
+
+  /// 「用远端输入法」 as the app's default.
+  final VoidCallback? onRememberRemoteIme;
   final VoidCallback? onOpenProfile;
 
   /// Whether this session's host is forced onto the relay; null hides 「改走中继」/「恢复自动选路」 (no relay set).
@@ -187,6 +191,7 @@ class _StreamMenuAnchorState extends State<StreamMenuAnchor> {
         onToggleDetach: widget.onToggleDetach,
         detachNote: widget.detachNote,
         onRememberStream: widget.onRememberStream,
+        onRememberRemoteIme: widget.onRememberRemoteIme,
         onOpenProfile: widget.onOpenProfile,
         forcedRelay: widget.forcedRelay,
         onToggleRoute: widget.onToggleRoute,
@@ -211,19 +216,29 @@ class _StreamMenuAnchorState extends State<StreamMenuAnchor> {
             )
           : ListenableBuilder(
         listenable: widget.session,
-        builder: (context, _) => TrafficLabel(
-          key: const Key('traffic'),
-          bytesPerSecond: widget.session.bytesPerSecond,
-          word: sessionTrafficWord(
-            path: widget.path,
-            saving: widget.session.saving,
-            wholeMs: widget.session.rttMs,
-            net: widget.net,
-          ),
-          open: widget.open,
-          onTap: widget.onToggle,
-          onSecondaryTap: widget.onToggle,
-        ),
+        builder: (context, _) {
+          final traffic = TrafficLabel(
+            key: const Key('traffic'),
+            bytesPerSecond: widget.session.bytesPerSecond,
+            word: sessionTrafficWord(
+              path: widget.path,
+              saving: widget.session.saving,
+              wholeMs: widget.session.rttMs,
+              net: widget.net,
+            ),
+            open: widget.open,
+            onTap: widget.onToggle,
+            onSecondaryTap: widget.onToggle,
+          );
+          // 用远端输入法 on (inline-ime §4.7): said beside the traffic, so a key that goes as it is surprises no one.
+          if (!widget.session.remoteIme || widget.port is TermSessionPort) return traffic;
+          final t = RappTokens.of(context);
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('远端输入法', key: const Key('remote-ime-tag'), style: TextStyle(color: t.accent, fontSize: 12)),
+            const SizedBox(width: 8),
+            Flexible(child: traffic),
+          ]);
+        },
       ),
     );
   }
@@ -310,6 +325,7 @@ class StreamMenu extends StatefulWidget {
     this.onToggleDetach,
     this.detachNote,
     this.onRememberStream,
+    this.onRememberRemoteIme,
     this.onOpenProfile,
     this.forcedRelay,
     this.onToggleRoute,
@@ -361,6 +377,9 @@ class StreamMenu extends StatefulWidget {
   final VoidCallback? onToggleDetach;
   final String? detachNote;
   final VoidCallback? onRememberStream;
+
+  /// 「用远端输入法」 as the app's default.
+  final VoidCallback? onRememberRemoteIme;
   final VoidCallback? onOpenProfile;
   final bool? forcedRelay;
   final VoidCallback? onToggleRoute;
@@ -597,19 +616,29 @@ class _StreamMenuState extends State<StreamMenu> {
               : null,
         ),
       if (widget.clips.isNotEmpty) _Item('全部剪贴板', onTap: () => _then(widget.onAllClips)),
+      _head(t, '远端输入法'),
+      // inline-ime §4.7: on, every key goes as it is and A's input method composes; off, Chinese typed here goes into
+      // the bar on this device.
+      _Item('用远端输入法（按键原样发过去）',
+          key: const Key('remote-ime'),
+          checked: _s.remoteIme,
+          onTap: () => _then(() => _s.setRemoteIme(!_s.remoteIme))),
       if (src != null) ...[
-        _head(t, '远端输入法'),
         _Item('现在：${src.ascii ? '英文（${src.name}）' : src.name}', enabled: false),
         _Item('切到英文', enabled: !src.ascii, onTap: () => _then(() => _s.selectInput(''))),
         if (back != null)
           _Item('切回 ${back.name}',
               enabled: src.id != back.id,
               onTap: () => _then(() {
-                    _s.setAutoEnglish(false);
+                    _s.setRemoteIme(true);
                     _s.selectInput(back.id);
                   })),
-        if (!_s.autoEnglish) _Item('直接打字不会自动切英文，打开写作版后恢复', enabled: false),
       ],
+      if (_s.appId.isNotEmpty && _s.remoteIme != _s.profile.remoteIme)
+        _Item('记为这个 app 的默认',
+            key: const Key('remote-ime-remember'),
+            enabled: widget.onRememberRemoteIme != null,
+            onTap: () => _then(widget.onRememberRemoteIme!)),
       _head(t, '输入区'),
       _Item(marked ? '重新标记输入区（再点一下画面）' : '标记输入区（再点一下画面）',
           enabled: widget.onMarkInput != null, onTap: () => _then(widget.onMarkInput!)),

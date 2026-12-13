@@ -299,6 +299,18 @@ void main() {
     expect(UiPrefs().foldedDevices, isEmpty);
   });
 
+  test('device_order round-trips, drops non-strings and repeats, and is left out while empty', () {
+    expect(UiPrefs().deviceOrder, isEmpty);
+    UiPrefs().save(tmp.path);
+    expect(File('${tmp.path}/gui.json').readAsStringSync(), isNot(contains('device_order')));
+    final p = UiPrefs()..deviceOrder.addAll(['m2', 'local', 'm1']);
+    p.save(tmp.path);
+    expect(File('${tmp.path}/gui.json').readAsStringSync(), contains('"device_order":["m2","local","m1"]'));
+    expect(UiPrefs.load(tmp.path).deviceOrder, ['m2', 'local', 'm1']);
+    File('${tmp.path}/gui.json').writeAsStringSync('{"device_order":["a",3,"b","a"]}');
+    expect(UiPrefs.load(tmp.path).deviceOrder, ['a', 'b']);
+  });
+
   test('needs_log: on by default, round-trips, and an old load_snooze is dropped', () {
     expect(UiPrefs().needsLog, isTrue);
     final p = UiPrefs()..needsLog = false;

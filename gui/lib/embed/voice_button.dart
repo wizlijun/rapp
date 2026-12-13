@@ -116,6 +116,14 @@ String? sendVoice({
 
   // The app locked: nothing goes, not even to a key's own destination; the words wait in the draft (voice-keep).
   if (state.appLocked) return keep(voiceBlocked);
+  // The bar is up (inline-ime §4.5): the words go in at its caret, after a composition ends (the editor queues them),
+  // and go with the rest on ⏎. Offline too: they wait there.
+  if (c.barShown && !state.isDetaching(session.sid)) {
+    c.insert(t);
+    if (voice.ai != null) c.pendingAi = voice.ai;
+    if (voice.ai == null && voice.heard != null) c.pendingHeard = session.secureFocus ? null : voice.heard;
+    return null;
+  }
   // A key with its own destination (a phone card's reply path) takes the words as they are.
   final own = ownSend ? state.voiceSends[session.sid] : null;
   if (own != null) return own(t, voice);

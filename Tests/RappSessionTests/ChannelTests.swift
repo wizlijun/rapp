@@ -321,6 +321,21 @@ final class ChannelTests: XCTestCase {
         XCTAssertThrowsError(try channelCommand("clipboard_active", ["sid": 3, "carrier": 3, "clip_set": "yes"]))
     }
 
+    func testPictureFocusBarAndTheInlineBarsFocus() throws {
+        XCTAssertEqual(try channelCommand("picture_focus", ["sid": 3, "bar": true]),
+                       .pictureFocus(sid: 3, compose: false, voice: false, bar: true))
+        XCTAssertEqual(try channelCommand("picture_focus", ["sid": 3, "bar": NSNull()]),
+                       .pictureFocus(sid: 3, compose: false, voice: false))
+        XCTAssertThrowsError(try channelCommand("picture_focus", ["sid": 3, "bar": "yes"]))
+        XCTAssertEqual(try channelCommand("term_focus", ["sid": 7]), .termFocus(sid: 7))
+        XCTAssertEqual(try channelCommand("term_focus", ["sid": NSNull()]), .termFocus(sid: nil))
+        XCTAssertThrowsError(try channelCommand("term_focus", [:]))
+        XCTAssertEqual(try channelCommand("bar_focus", ["sid": 7, "voice": true]), .barFocus(sid: 7, voice: true))
+        XCTAssertEqual(try channelCommand("bar_focus", ["sid": 7]), .barFocus(sid: 7, voice: false))
+        XCTAssertEqual(try channelCommand("bar_focus", ["sid": NSNull()]), .barFocus(sid: nil, voice: false))
+        XCTAssertThrowsError(try channelCommand("bar_focus", [:]))
+    }
+
     /// SF-261212-06: `clip_menu` (the host takes `clipHold`) defaults to false.
     func test_SF261212_06_clipboardActiveClipMenu() throws {
         XCTAssertEqual(try channelCommand("clipboard_active", ["sid": 3, "carrier": 3, "clip_set": true, "clip_menu": true]),
