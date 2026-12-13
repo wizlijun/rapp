@@ -106,6 +106,20 @@
 - [ ] **`RAPP_TERM` 换终端后变旧**（host-mail 试用 2026-12-13 发现）：Host 换终端后在新终端里 `/resume` 接回对话，进程里的 `RAPP_TERM` 还是旧终端 id，`rapp term park/end` 报 `no caller`，要手动带新编号。`host send` 用进程树兜底（规格 §4.1），`rapp term` 本身要另修
 - [ ] 带 `host send` 的版本发出来以后，sotvault 的 host-mail 技能把门铃换成 `rapp host send --on`（规格 §6）
 
+## 锁屏、应用锁、折叠都不挡别的设备用服务（SF-261213-29，分支 `fix/sf-261213-29`）
+
+两台电脑 A、B，同一把 key、A 已经用设备密码登录过 B，B 开着 Host。testkit 已过（`host_component` 的 `a_locked_*`、`reply_term` 的 `reply_term_reaches_a_folded_device`），下面是真机：
+
+- [ ] ① B 锁屏（⌃⌘Q 或 Win+L）：A 的终端里 `rapp host send --on B '在吗'` 立刻送到；`rapp term send B/<Host 终端> 'x'` 送到；`rapp term read B/<Host 终端>` 看得到。全程 A 上不弹「输入系统密码」
+- [ ] ② 还是 B 锁屏：A 的 rApp 里点开 B 的 Host 卡片（文字终端），能看能打字，不出锁屏横条；再点 B 的「桌面」，照旧出「远程电脑已锁屏；输入系统密码解锁」
+- [ ] ③ B 锁屏时 A 上 `rapp app send B/claude …`：照旧拒绝，说「电脑锁着屏，先解锁」（操作窗口要解锁，这条是对的）
+- [ ] ④ B 的「应用锁」锁着（B 的 rApp 停在应用锁的输密码页）：重复 ①，照样送到；B 的界面还是锁着的，没被打开
+- [ ] ⑤ B 锁着应用锁、B 上的 Host 弹出要人点的确认（「需要你」）：B 本机不能点（锁着）；到 A 或手机上的「需要你」里答，送到
+- [ ] ⑥ A 在总览里把 B 折叠成竖条：重复 ① 照样送到；送完 B 还是竖条，没有展开，托盘菜单里也还是不列 B
+- [ ] ⑦ 把 B 标成「公共电脑」：A 上 `rapp term send B/…` 说「B：那台是公共电脑，不让别的设备连进来」；取消公共电脑后恢复
+- [ ] ⑧ 换一台没用设备密码登录过 B 的设备 C（同一把 key）：C 上 `rapp host send --on B 'x'` 说「还没在 rApp 里登录过那台设备；点开它，输一次它的设备密码（不是开机密码），再试」；C 的 rApp 添加 B 不填密码时提示「要输入对方电脑的设备密码（在那台电脑的「本机」页，不是开机密码）」
+- [ ] ⑨ Windows：没人登录（停在登录界面）时，A 上 `rapp term ls <那台 Windows>` 说「那台电脑还没登录，登录以后再试」，不要求输解锁密码（Mac 没有这台，交 Windows 机器上验）
+
 ## 未经实机验证（交给用户验收）
 
 ### 手机键盘按钮分三下（SF-261213-26，fix/sf-261213-26，2026-12-13）
