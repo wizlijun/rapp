@@ -12,6 +12,10 @@
 //! and gives them to `rapp-host app` with the next send, clear or key of that app (`left`, `leftTitle`): only those words, in
 //! that conversation, are the Host's to clear. What the box held goes no further than the record.
 //!
+//! A key presses delete, enter and esc in the box (at most [`KEYS_MAX`]); one with an enter is a send of what the box holds:
+//! the keys before it go first, the box is read (`peek`), the owner is asked with those words, and the enter goes only on
+//! exactly them ([`enter_steps`]). The record on the Mac the app is on has what the box held before and after the keys.
+//!
 //! A send is not made until the owner said yes on the terminal it was typed in, on the device it was typed on ([`nod`]): a card
 //! with the whole text, or for the Host an app it had let through. Only the words they said yes to go; without a yes nothing
 //! goes, to this device or another.
@@ -125,9 +129,22 @@ const VOIDED: &str = "卡片被别的请求替掉了，这句话没发";
 const NOT_KEYED: &str = "那台设备只接受你自己配好钥匙的设备发来的话";
 const PENDING_UNREADABLE: &str = "待取记录读不出来，先不发";
 const INVISIBLE: &str = "这句话里有看不见的控制字符，去掉再发";
+/// What `key` says when its keys will not do; and when an enter from another device comes without the words the owner saw.
+const BAD_KEYS: &str = "只能按 delete、enter、esc";
+const TOO_MANY_KEYS: &str = "一次最多按 20 个键";
+const ENTER_LAST: &str = "enter 只能放在最后，只能有一个";
+const NO_KEYS: &str = "要写要按的键";
+const NO_EXPECT: &str = "按回车要带上东家看过的字";
+/// An enter not pressed yet after keys that were: run again as it was, they would be pressed again.
+const KEYS_WAITING: &str = "前面的键按过了，回车还在等东家点头。接着等只写 enter 再运行一次";
+const KEYS_EXPIRED: &str = "卡片过期了。前面的键按过了，只写 enter 再运行一次会重新请东家点头";
 
 /// What a device not key-trusted is told of a send it asked for: nothing was done.
 const NOT_KEY_TRUSTED: &str = "not key-trusted";
+
+/// The most keys one `key` presses, and the ones it may: delete (one character back), enter, esc.
+const KEYS_MAX: usize = 20;
+const KEY_NAMES: [&str; 3] = ["delete", "enter", "esc"];
 
 /// The commands: the four of the first part; `clear` and `key`; and `peek`, which reads the box for the owner to be asked,
 /// between services and of `rapp-host app` only.
@@ -216,6 +233,21 @@ impl Verb {
     fn recorded(self) -> bool {
         matches!(self, Verb::Send | Verb::Read | Verb::Clear | Verb::Key)
     }
+}
+
+/// The keys `keys` of a `key`: 1 to [`KEYS_MAX`] of [`KEY_NAMES`], an enter last and only once; or the usage failure that says
+/// what is wrong with them.
+fn keys_of(keys: &Value) -> Result<Vec<String>, Value> {
+    let Some(all) = keys.as_array().filter(|k| !k.is_empty()) else { return Err(fail("usage", 2, NO_KEYS)) };
+    if all.len() > KEYS_MAX {
+        return Err(fail("usage", 2, TOO_MANY_KEYS));
+    }
+    let named = |k: &Value| k.as_str().filter(|k| KEY_NAMES.contains(k)).map(String::from);
+    let Some(keys) = all.iter().map(named).collect::<Option<Vec<String>>>() else { return Err(fail("usage", 2, BAD_KEYS)) };
+    if keys[..keys.len() - 1].iter().any(|k| k == "enter") {
+        return Err(fail("usage", 2, ENTER_LAST));
+    }
+    Ok(keys)
 }
 
 /// Whether `verb` with `keys` may send words to the app: a send, or a key with `enter` among its keys. Without a proper
@@ -350,6 +382,8 @@ async fn handled(state: &Arc<State>, cmd: &Value, at: &When) -> Value {
     let refused = match verb {
         Verb::Send | Verb::Clear | Verb::Key if who.caller.is_none() => Some(fail("no_caller", 5, NO_CALLER)),
         Verb::Send | Verb::Key if !hold_ok(&cmd["hold"]) => Some(fail("usage", 2, BAD_HOLD)),
+        // Keys that will not do are refused before anything is asked, here or there.
+        Verb::Key => keys_of(&cmd["keys"]).err(),
         _ => None,
     };
     let mut v = match (target(state, &cmd["device"]), refused) {
@@ -413,6 +447,11 @@ pub(crate) async fn local(state: &Arc<State>, verb: Verb, args: &Value, who: &Wh
     if let Some(o) = r.as_object_mut() {
         o.remove("boxEnd");
         o.remove("boxLeft");
+        // What the box held before and after the keys is the record's; a peek's box is for the card of the device that asked.
+        if verb == Verb::Key {
+            o.remove("box");
+            o.remove("boxBefore");
+        }
     }
     r
 }
@@ -441,6 +480,21 @@ async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When
     if matches!(verb, Verb::Clear | Verb::Key | Verb::Peek) && chat.is_none() {
         return fail("usage", 2, NO_CHAT);
     }
+    let keys = match verb {
+        Verb::Key => match keys_of(&args["keys"]) {
+            Ok(keys) => keys,
+            Err(r) => return r,
+        },
+        _ => Vec::new(),
+    };
+    let enter = keys.last().is_some_and(|k| k == "enter");
+    // From another device an enter comes with the words the owner was asked about there, or it is not pressed.
+    if enter && !who.asks && !args["expect"].is_string() {
+        return fail("usage", 2, NO_EXPECT);
+    }
+    if verb == Verb::Key {
+        said.keys = Some(keys.clone());
+    }
     let apps = ls().await;
     if apps["ok"] != true {
         return apps;
@@ -458,8 +512,16 @@ async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When
         (Verb::Send, Some((text, chat)), _) => send(state, &id, (text, chat), who, at, said).await,
         (Verb::Wait, ..) => wait(state, &id, &args["seconds"], at).await,
         (Verb::Clear, _, Some(chat)) => clear(state, &id, chat, who, at, said).await,
-        // Task 6 of the plan: the keys and the box read for the owner.
-        (Verb::Key | Verb::Peek, ..) => fail("usage", 2, UNKNOWN_CMD),
+        // Typed here with an enter: the owner is asked here with what the box holds before it is pressed.
+        (Verb::Key, _, Some(chat)) if enter && who.asks => enter_here(state, (&id, chat), row(&apps, &id), args, who, at, said).await,
+        (Verb::Key, _, Some(chat)) => {
+            let step = match who.asks {
+                true => json!({"chat": chat, "keys": keys}),
+                false => json!({"chat": chat, "keys": keys, "expect": args["expect"], "thenEnter": args["thenEnter"]}),
+            };
+            key(state, &id, &step, who, at, said).await
+        }
+        (Verb::Peek, _, Some(chat)) => peek(state, &id, chat, at).await,
         _ => read(state, &id, at, said).await,
     }
 }
@@ -467,12 +529,8 @@ async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When
 /// The send of `text` to `chat` in the app `id`, unless one is still to be read; kept to be waited for and read.
 async fn send(state: &State, id: &str, (text, chat): (&str, &str), who: &Who, at: &When, said: &mut Said) -> Value {
     let Some(_one) = one_at_a_time(state, id, at).await else { return fail("busy", 11, BUSY_NOW) };
-    let now = now_ms();
-    // One that cannot be read may hold a send nobody has read: not taken for none.
-    match keep_strict(state, |all| all.sent.get(id).is_some_and(|p| now - p.at < PENDING_FOR)) {
-        None => return fail("pending_unreadable", 3, PENDING_UNREADABLE),
-        Some(true) => return fail("busy", 11, NOT_TAKEN),
-        Some(false) => {}
+    if let Some(r) = not_taken(state, id) {
+        return r;
     }
     // Not begun when it could not be seen to its end: the answer would have to be "unsure".
     if at.left().is_some_and(|left| left < SEND_LEAST) {
@@ -516,6 +574,167 @@ async fn clear(state: &State, id: &str, chat: &str, who: &Who, at: &When, said: 
     settle_left(state, id, &r, who.caller.as_deref());
     said.chat = Some(r["title"].as_str().unwrap_or(chat).into());
     said.text = r["cleared"].as_str().filter(|_| r["ok"] == true).map(Into::into);
+    r
+}
+
+/// Why nothing may be sent to the app `id` now: a send nobody has read yet, or a record of them that cannot be read, which
+/// may hold one.
+fn not_taken(state: &State, id: &str) -> Option<Value> {
+    let now = now_ms();
+    match keep_strict(state, |all| all.sent.get(id).is_some_and(|p| now - p.at < PENDING_FOR)) {
+        None => Some(fail("pending_unreadable", 3, PENDING_UNREADABLE)),
+        Some(true) => Some(fail("busy", 11, NOT_TAKEN)),
+        Some(false) => None,
+    }
+}
+
+/// One run of the keys of `args` (`keys`, `chat`; `expect` with an enter; `thenEnter`: an enter is to follow) in the app
+/// `id`. With an enter, or one to follow, not while a send is still to be read. What the box holds after is kept in place of
+/// what the Host left; the record has the keys and the box before and after them. An enter that sent the words is a send:
+/// kept to be waited for and read.
+async fn key(state: &State, id: &str, args: &Value, who: &Who, at: &When, said: &mut Said) -> Value {
+    let chat = args["chat"].as_str().unwrap_or_default();
+    let keys = &args["keys"];
+    let enter = may_send(Verb::Key, keys);
+    let expect = args["expect"].as_str().filter(|_| enter);
+    let then = !enter && args["thenEnter"] == true;
+    (said.keys, said.chat) = (serde_json::from_value(keys.clone()).ok(), Some(chat.into()));
+    let Some(_one) = one_at_a_time(state, id, at).await else { return fail("busy", 11, BUSY_NOW) };
+    if enter || then {
+        if let Some(r) = not_taken(state, id) {
+            return r;
+        }
+    }
+    if at.left().is_some_and(|left| left < SEND_LEAST) {
+        return fail("busy", 11, LATE);
+    }
+    if enter {
+        // As for a send: once the words may have gone, the reply read before is not given again.
+        keep(state, |all| {
+            all.read.remove(id);
+        });
+    }
+    let mut req = json!({"verb": "key", "app": id, "chat": chat, "keys": keys});
+    if let Some(expect) = expect {
+        req["expect"] = json!(expect);
+    }
+    if then {
+        req["thenEnter"] = json!(true);
+    }
+    let r = ran(state, Verb::Key, with_left(state, id, req), SEND_WAIT, at).await;
+    settle_left(state, id, &r, who.caller.as_deref());
+    let title = r["title"].as_str();
+    said.chat = Some(title.unwrap_or(chat).into());
+    (said.before, said.after) = (r["boxBefore"].as_str().map(Into::into), r["box"].as_str().map(Into::into));
+    if let (Some(text), Some(title)) = (expect, title.filter(|_| r["ok"] == true && r["sent"] == true)) {
+        said.text = Some(text.into());
+        let p = Pending {
+            text: text.into(),
+            chat: title.into(),
+            minimize: r["wasMinimized"] == true,
+            caller: who.caller.clone(),
+            origin: who.from.clone(),
+            at: now_ms(),
+        };
+        keep(state, |all| {
+            all.sent.insert(id.into(), p);
+        });
+    }
+    r
+}
+
+/// The box of the app `id` in `chat` read, for the owner to be asked before an enter: only the Host's words are given; none
+/// while a send is still to be read. Nothing is pressed, and nothing is begun.
+async fn peek(state: &State, id: &str, chat: &str, at: &When) -> Value {
+    let Some(_one) = one_at_a_time(state, id, at).await else { return fail("busy", 11, BUSY_NOW) };
+    if let Some(r) = not_taken(state, id) {
+        return r;
+    }
+    let kept = crate::app_left::get(&state.home, id, now_ms());
+    let mut req = json!({"verb": "peek", "app": id, "chat": chat});
+    if let Some(l) = &kept {
+        (req["left"], req["leftTitle"]) = (json!(l.text), json!(l.title));
+    }
+    let r = ran(state, Verb::Peek, req, SEND_WAIT, at).await;
+    // What it read is the Host's still, as the terminal that left it.
+    settle_left(state, id, &r, kept.as_ref().and_then(|l| l.caller.as_deref()));
+    r
+}
+
+/// A key with an enter, of the device `device` (its id, and what it is called here), for the app `app` (its row of `ls`):
+/// the keys before the enter (`thenEnter`), then the box read (`peek`), then the owner asked here with what it holds ([`nod`]),
+/// then the enter on exactly those words (`expect`). `step` does one of them, here or there; the enter's has how the owner
+/// said yes (`approval`). The answer of the step that stopped, or of the enter; how the owner said yes; the words, once sent.
+async fn enter_steps<S, F>(state: &Arc<State>, (device, called): (&str, &str), app: &Value, cmd: &Value, who: &Who,
+                           mut step: S) -> (Value, Option<&'static str>, Option<String>)
+where
+    S: FnMut(Verb, Value) -> F,
+    F: Future<Output = Value>,
+{
+    if app["running"] == false {
+        return (fail("not_running", 1, NOT_RUNNING), None, None);
+    }
+    let keys = keys_of(&cmd["keys"]).unwrap_or_default();
+    let before = keys.split_last().map_or(&[][..], |(_, before)| before);
+    if !before.is_empty() {
+        let r = step(Verb::Key, json!({"keys": before, "thenEnter": true})).await;
+        if r["ok"] != true {
+            return (r, None, None);
+        }
+    }
+    let r = step(Verb::Peek, json!({})).await;
+    if r["ok"] != true {
+        return (r, None, None);
+    }
+    let Some(words) = r["box"].as_str().filter(|b| !b.is_empty()).map(String::from) else {
+        return (fail("bad_reply", 3, HOST_FAILED), None, None);
+    };
+    let approval = match nod(state, (device, called), app, &json!({"text": words, "chat": cmd["chat"], "hold": cmd["hold"]}), who).await {
+        Ok(approval) => approval,
+        Err(mut r) => {
+            // Run again as it was, the keys before would be pressed again.
+            match r["error"].as_str() {
+                Some("waiting") if !before.is_empty() => r["detail"] = json!(KEYS_WAITING),
+                Some("expired") if !before.is_empty() => r["detail"] = json!(KEYS_EXPIRED),
+                _ => {}
+            }
+            return (r, None, None);
+        }
+    };
+    let r = step(Verb::Key, json!({"keys": ["enter"], "expect": words, "approval": approval})).await;
+    let sent = (r["ok"] == true && r["sent"] == true).then_some(words);
+    (r, Some(approval), sent)
+}
+
+/// [`enter_steps`] for the app `id` of this Mac in `chat`, typed here; each step done here, none in the record of its own. The
+/// line of the command has what the box held before the first key and after the last.
+async fn enter_here(state: &Arc<State>, (id, chat): (&str, &str), app: &Value, args: &Value, who: &Who, at: &When,
+                    said: &mut Said) -> Value {
+    let here = (who.from.clone().unwrap_or_default(), state.cfg.lock().unwrap().name.clone());
+    let seen: Mutex<(Option<String>, Option<String>)> = Mutex::new((None, None));
+    let step = |verb: Verb, mut a: Value| {
+        let seen = &seen;
+        async move {
+            if verb == Verb::Peek {
+                return peek(state, id, chat, at).await;
+            }
+            a["chat"] = json!(chat);
+            let mut s = Said::default();
+            let r = key(state, id, &a, who, at, &mut s).await;
+            let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.0.is_none() {
+                seen.0 = s.before;
+            }
+            if s.after.is_some() {
+                seen.1 = s.after;
+            }
+            r
+        }
+    };
+    let (r, approval, sent) = enter_steps(state, (&here.0, &here.1), app, args, who, step).await;
+    (said.before, said.after) = seen.into_inner().unwrap_or_else(|e| e.into_inner());
+    (said.approval, said.text) = (approval, sent);
+    said.chat = Some(r["title"].as_str().unwrap_or(chat).into());
     r
 }
 
@@ -622,10 +841,11 @@ fn kept_with<T, F: FnOnce(&mut Store) -> T>(state: &State, strict: bool, change:
 
 /// The reply of `rapp-host app` to `request` for `verb`, with its exit code as `code`; given `wait`, and no later than the deadline
 /// of `at`. Once it has a send (or an enter, [`may_send`]), anything but a proper reply may have come after the button: that
-/// one is "unsure". Anything but `ls` cannot be called back once it is begun.
+/// one is "unsure". Anything but `ls` and `peek` cannot be called back once it is begun.
 async fn ran(state: &State, verb: Verb, request: Value, wait: Duration, at: &When) -> Value {
     let wait = at.left().map_or(wait, |left| wait.min(left));
-    if verb != Verb::Ls {
+    // A list and a peek change nothing: an asker that goes takes the rest with it.
+    if !matches!(verb, Verb::Ls | Verb::Peek) {
         at.start();
     }
     let sends = may_send(verb, &request["keys"]);
@@ -818,6 +1038,11 @@ async fn ask(state: &Arc<State>, (id, name): (&str, &str), verb: Verb, cmd: &Val
             }
             Err(r) => r,
         },
+        Verb::Key if may_send(verb, &cmd["keys"]) => {
+            let (r, approval, sent) = enter_there(state, (id, name), cmd, &who, at).await;
+            (said.approval, who.approval, said.text) = (approval, approval.map(Into::into), sent);
+            r
+        }
         _ => once(state, id, verb, cmd, &who, at).await,
     };
     if verb.recorded() {
@@ -829,7 +1054,10 @@ async fn ask(state: &Arc<State>, (id, name): (&str, &str), verb: Verb, cmd: &Val
             Verb::Clear => said.text = r["cleared"].as_str().filter(|_| r["ok"] == true).map(Into::into),
             _ => {}
         }
-        if matches!(verb, Verb::Send | Verb::Clear) {
+        if verb == Verb::Key {
+            said.keys = keys_of(&cmd["keys"]).ok();
+        }
+        if matches!(verb, Verb::Send | Verb::Clear | Verb::Key) {
             said.chat = r["title"].as_str().or(cmd["chat"].as_str()).map(Into::into);
         }
         record(state, verb, &who, Some(id), &said, &r);
@@ -840,16 +1068,54 @@ async fn ask(state: &Arc<State>, (id, name): (&str, &str), verb: Verb, cmd: &Val
 /// The list of the device `id` (called `name` here), then the owner asked here ([`nod`]) for the send `cmd` to the app it
 /// names there: how they said yes, or why it is not to go. A list whose answer was lost did nothing.
 async fn nod_there(state: &Arc<State>, (id, name): (&str, &str), cmd: &Value, who: &Who, at: &When) -> Result<&'static str, Value> {
-    let Some(query) = cmd["app"].as_str().filter(|a| !a.is_empty()) else { return Err(fail("usage", 2, NO_APP_GIVEN)) };
+    if !cmd["app"].as_str().is_some_and(|a| !a.is_empty()) {
+        return Err(fail("usage", 2, NO_APP_GIVEN));
+    }
     if !cmd["text"].is_string() || !cmd["chat"].is_string() {
         return Err(fail("usage", 2, NO_TEXT));
     }
+    let (apps, app) = found_there(state, id, cmd, who, at).await?;
+    nod(state, (id, name), row(&apps, &app), cmd, who).await
+}
+
+/// The list of the device `id`, and the id of the app `cmd` names in it; or why there is none. A list whose answer was lost
+/// did nothing.
+async fn found_there(state: &Arc<State>, id: &str, cmd: &Value, who: &Who, at: &When) -> Result<(Value, String), Value> {
+    let Some(query) = cmd["app"].as_str().filter(|a| !a.is_empty()) else { return Err(fail("usage", 2, NO_APP_GIVEN)) };
     let apps = once(state, id, Verb::Ls, &json!({}), who, at).await;
     if apps["ok"] != true {
         return Err(if apps["code"] == UNSURE_CODE { fail("offline", 3, OFFLINE) } else { apps });
     }
     let Some(app) = find(&apps, query) else { return Err(fail("no_app", 12, NO_APP)) };
-    nod(state, (id, name), row(&apps, &app), cmd, who).await
+    Ok((apps, app))
+}
+
+/// [`enter_steps`] for the key `cmd` with an enter, to the device `id` (called `name` here): the app found in its list, each
+/// step a command there, the enter with how the owner said yes here.
+async fn enter_there(state: &Arc<State>, (id, name): (&str, &str), cmd: &Value, who: &Who, at: &When)
+                     -> (Value, Option<&'static str>, Option<String>) {
+    if !cmd["app"].as_str().is_some_and(|a| !a.is_empty()) {
+        return (fail("usage", 2, NO_APP_GIVEN), None, None);
+    }
+    if !cmd["chat"].is_string() {
+        return (fail("usage", 2, NO_CHAT), None, None);
+    }
+    let (apps, app) = match found_there(state, id, cmd, who, at).await {
+        Ok(found) => found,
+        Err(r) => return (r, None, None),
+    };
+    let step = |verb: Verb, a: Value| {
+        let mut c = json!({"app": cmd["app"], "chat": cmd["chat"]});
+        for (k, v) in a.as_object().into_iter().flatten() {
+            c[k] = v.clone();
+        }
+        let mut who = who.clone();
+        if let Some(approval) = a["approval"].as_str() {
+            who.approval = Some(approval.into());
+        }
+        async move { once(state, id, verb, &c, &who, at).await }
+    };
+    enter_steps(state, (id, name), row(&apps, &app), cmd, who, step).await
 }
 
 /// `cmd` for the device `id`, from `who` here, once: its answer made anew.
@@ -869,7 +1135,7 @@ async fn once(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who, 
         return fail("too_long", 2, TOO_LONG);
     }
     match timeout(PING_WAIT + reply_wait(&op) + SPARE, there(state, id, &op, &sent, at)).await {
-        Ok(Ok(r)) => anew(verb, &r),
+        Ok(Ok(r)) => anew(verb, &cmd["keys"], &r),
         Ok(Err(r)) => r,
         Err(_) => gave_up(verb, sends, sent.load(Ordering::Relaxed)),
     }
@@ -888,7 +1154,7 @@ fn gave_up(verb: Verb, sends: bool, sent: bool) -> Value {
 
 /// The reply of the device `id` to `op`, `ok` or not; the error is the answer when there is none. Until it is here, `sent` says
 /// whether `op` may have got there. From then on it is begun (`at`), unless it is a list, which changes nothing: the send it
-/// may come before is not begun until the owner said yes.
+/// may come before is not begun until the owner said yes. Nor is a peek, which only reads the box for the owner to be asked.
 async fn there(state: &State, id: &str, op: &Op, sent: &AtomicBool, at: &When) -> Result<Value, Value> {
     if op.once() {
         // It goes out once only, so the way is found first, for what may go again.
@@ -898,7 +1164,7 @@ async fn there(state: &State, id: &str, op: &Op, sent: &AtomicBool, at: &When) -
             return Ok(pong);
         }
     }
-    if !matches!(op, Op::AppCmd { verb, .. } if verb == Verb::Ls.word()) {
+    if !matches!(op, Op::AppCmd { verb, .. } if verb == Verb::Ls.word() || verb == Verb::Peek.word()) {
         at.start();
     }
     sent.store(true, Ordering::Relaxed);
@@ -955,9 +1221,11 @@ fn plain(s: &str, max: usize) -> bool {
     !s.is_empty() && !s.contains(char::is_control) && s.chars().count() <= max
 }
 
-/// The reply `r` of another device to `verb` with nothing but what this one knows of it. A success without what it is for is
-/// none: a send may have gone all the same. A refusal without a code of the host's is the service's there, which did nothing.
-fn anew(verb: Verb, r: &Value) -> Value {
+/// The reply `r` of another device to `verb` with `keys` with nothing but what this one knows of it. A success without what it
+/// is for is none: a send (or an enter, [`may_send`]) may have gone all the same. A refusal without a code of the host's is the
+/// service's there, which did nothing.
+fn anew(verb: Verb, keys: &Value, r: &Value) -> Value {
+    let sends = may_send(verb, keys);
     if r["ok"] != true {
         if matches!(r["error"].as_str(), Some("unknown op" | "bad request")) {
             return fail("old", 3, OLD);
@@ -968,7 +1236,7 @@ fn anew(verb: Verb, r: &Value) -> Value {
         let error = r["error"].as_str().filter(|e| plain(e, 64)).map_or("failed".into(), snake);
         let code = r["code"].as_i64().filter(|c| *c != 0 && (HOST_CODES.contains(c) || *c == UNSURE_CODE));
         // A code this does not know is the host's all the same: a send may have gone.
-        if code.is_none() && verb == Verb::Send && !r["code"].is_null() {
+        if code.is_none() && sends && !r["code"].is_null() {
             return unsure();
         }
         let Some(code) = code else {
@@ -994,7 +1262,7 @@ fn anew(verb: Verb, r: &Value) -> Value {
         return v;
     }
     if !verb.whole(r) {
-        return if verb == Verb::Send { unsure() } else { fail("bad_reply", 3, HOST_FAILED) };
+        return if sends { unsure() } else { fail("bad_reply", 3, HOST_FAILED) };
     }
     let mut v = json!({"ok": true, "code": 0});
     for k in verb.told() {
@@ -1190,6 +1458,11 @@ exit "$(cat "$d/app-$verb.code")"
 
     fn now_ms() -> i64 {
         chrono::Utc::now().timestamp_millis()
+    }
+
+    /// [`super::anew`] of a command without keys.
+    fn anew(verb: Verb, r: &Value) -> Value {
+        super::anew(verb, &Value::Null, r)
     }
 
     #[tokio::test]
@@ -2497,5 +2770,368 @@ exit "$(cat "$d/app-$verb.code")"
         let log = b.service_log();
         let results: Vec<Value> = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["op"] == "app_cmd").map(|l| l["result"].clone()).collect();
         assert_eq!(results, [json!("not key-trusted"), json!("not key-trusted"), json!("not key-trusted"), json!("ok")], "{log}");
+    }
+
+    // ---- rapp app key: the keys, and the box read for the owner before an enter (plan 2026-12-13-rapp-app-keys, Task 6).
+
+    fn key(keys: &[&str]) -> Value {
+        json!({"cmd": "app_key", "caller": ME, "app": "claude", "chat": CHAT, "keys": keys})
+    }
+
+    /// What `rapp-host app` says of two deletes on the Host's words.
+    fn deleted() -> Value {
+        json!({"ok": true, "title": TITLE, "keysPressed": 2, "box": "zq-留", "boxBefore": "zq-留下", "boxChars": 4, "boxMine": true,
+            "boxChanged": false, "restored": false, "boxEnd": "mine", "boxLeft": "zq-留"})
+    }
+
+    fn peeked() -> Value {
+        json!({"ok": true, "title": TITLE, "box": "zq-留下", "boxMine": true, "restored": false})
+    }
+
+    fn entered() -> Value {
+        json!({"ok": true, "title": TITLE, "keysPressed": 1, "box": "", "boxBefore": "zq-留下", "boxChars": 0, "boxMine": false,
+            "boxChanged": false, "sent": true, "wasMinimized": false, "restored": false, "boxEnd": "empty"})
+    }
+
+    #[tokio::test]
+    async fn keys_are_checked_before_anything() {
+        let (a, b) = two().await;
+        let many = vec!["delete"; 21];
+        for (keys, detail) in [
+            (json!([]), NO_KEYS),
+            (json!(["tab"]), BAD_KEYS),
+            (json!(["delete", 7]), BAD_KEYS),
+            (json!(["Enter"]), BAD_KEYS),
+            (json!(many), TOO_MANY_KEYS),
+            (json!(["enter", "delete"]), ENTER_LAST),
+            (json!(["enter", "enter"]), ENTER_LAST),
+            (json!("delete"), NO_KEYS),
+            (Value::Null, NO_KEYS),
+        ] {
+            let mut cmd = key(&[]);
+            cmd["keys"] = keys.clone();
+            let r = app(&a, cmd.clone()).await;
+            assert_eq!(r, json!({"ok": false, "error": "usage", "code": 2, "detail": detail, "device": ID}), "{keys}");
+            let r = app(&a, there(cmd)).await;
+            assert_eq!(r, far(json!({"ok": false, "error": "usage", "code": 2, "detail": detail})), "{keys}");
+        }
+        assert!(asked(&a).is_empty() && asked(&b).is_empty());
+        assert!(records(&a).is_empty());
+        assert_eq!(keys_of(&json!(vec!["delete"; 20])).unwrap().len(), 20);
+        assert_eq!(keys_of(&json!(["esc", "delete", "enter"])).unwrap(), ["esc", "delete", "enter"]);
+    }
+
+    #[tokio::test]
+    async fn a_key_without_enter_is_one_run_and_asks_nobody() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下", 0);
+        says(&d, "key", &deleted(), 0);
+        let r = app(&d, key(&["delete", "delete"])).await;
+        let want = json!({"ok": true, "code": 0, "title": TITLE, "keysPressed": 2, "boxChars": 4, "boxMine": true, "boxChanged": false,
+            "restored": false, "device": ID});
+        assert_eq!(r, want);
+        let got = asked(&d);
+        assert_eq!(verbs(&got), ["ls", "key"]);
+        let req = json!({"verb": "key", "app": "claude-desktop", "chat": CHAT, "keys": ["delete", "delete"], "left": "zq-留下", "leftTitle": TITLE});
+        assert_eq!(got[1], req);
+        assert_eq!(left(&d)["claude-desktop"]["text"], "zq-留");
+        let lines = records(&d);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let l = &lines[0];
+        assert_eq!((&l["op"], &l["keys"], &l["before"], &l["after"]), (&json!("key"), &json!(["delete", "delete"]), &json!("zq-留下"), &json!("zq-留")));
+        assert_eq!((&l["code"], &l["text"], &l["approval"], &l["chat"], &l["app"]), (&json!(0), &Value::Null, &Value::Null, &json!(TITLE), &json!("claude-desktop")));
+        assert!(asks(&mut d).is_empty());
+        assert_eq!(pending(&d), json!({}));
+        assert!(!d.service_log().contains("zq-留"));
+    }
+
+    #[tokio::test]
+    async fn enter_reads_the_box_asks_the_owner_with_it_then_presses() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下", 0);
+        says(&d, "peek", &peeked(), 0);
+        says(&d, "key", &entered(), 0);
+        let r = app(&d, key(&["enter"])).await;
+        let want = json!({"ok": true, "code": 0, "title": TITLE, "keysPressed": 1, "boxChars": 0, "boxMine": false, "boxChanged": false,
+            "sent": true, "wasMinimized": false, "restored": false, "device": ID});
+        assert_eq!(r, want);
+        let got = asked(&d);
+        assert_eq!(verbs(&got), ["ls", "peek", "key"]);
+        assert_eq!(got[1], json!({"verb": "peek", "app": "claude-desktop", "chat": CHAT, "left": "zq-留下", "leftTitle": TITLE}));
+        let req = json!({"verb": "key", "app": "claude-desktop", "chat": CHAT, "keys": ["enter"], "expect": "zq-留下", "left": "zq-留下",
+            "leftTitle": TITLE});
+        assert_eq!(got[2], req);
+        let title = format!("boss 要往 Mac-A 的 Claude（对话「{CHAT}」）发一句话");
+        assert_eq!(asks(&mut d), [ask_of(&format!("app:{ID}/claude-desktop"), true, &title, "zq-留下", 100)]);
+        let p = &pending(&d)["claude-desktop"];
+        assert_eq!((&p["text"], &p["chat"], &p["minimize"], &p["caller"], &p["origin"]), (&json!("zq-留下"), &json!(TITLE), &json!(false), &json!(ME), &json!(ID)));
+        assert_eq!(left(&d), json!({}));
+        // One line, of the command: how the owner said yes and what went; what the box held before and after.
+        let lines = records(&d);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let l = &lines[0];
+        assert_eq!((&l["op"], &l["keys"], &l["approval"], &l["text"], &l["code"]), (&json!("key"), &json!(["enter"]), &json!("approved"), &json!("zq-留下"), &json!(0)));
+        assert_eq!((&l["before"], &l["after"], &l["chat"]), (&json!("zq-留下"), &json!(""), &json!(TITLE)));
+        assert!(!d.service_log().contains("zq-留下"));
+        // It is a send like any: its reply is read.
+        let r = app(&d, read()).await;
+        assert_eq!((&r["code"], &r["reply"]), (&json!(0), &json!(REPLY)));
+        assert_eq!(asked(&d)[1], json!({"verb": "read", "app": "claude-desktop", "text": "zq-留下", "chat": TITLE, "minimizeAfter": false}));
+    }
+
+    #[tokio::test]
+    async fn keys_before_enter_run_first_and_say_an_enter_follows() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下x", 0);
+        says(&d, "peek", &peeked(), 0);
+        // The host says the same of both: a first step that says "sent" is no send all the same.
+        says(&d, "key", &entered(), 0);
+        assert_eq!(app(&d, key(&["delete", "enter"])).await["code"], 0);
+        let got = asked(&d);
+        assert_eq!(verbs(&got), ["ls", "key", "peek", "key"]);
+        assert_eq!((&got[1]["keys"], &got[1]["thenEnter"], &got[1]["expect"]), (&json!(["delete"]), &json!(true), &Value::Null));
+        assert_eq!((&got[3]["keys"], &got[3]["thenEnter"], &got[3]["expect"]), (&json!(["enter"]), &Value::Null, &json!("zq-留下")));
+        assert_eq!(asks(&mut d).len(), 1);
+        assert_eq!(pending(&d)["claude-desktop"]["text"], "zq-留下");
+        let lines = records(&d);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!((&lines[0]["keys"], &lines[0]["text"]), (&json!(["delete", "enter"]), &json!("zq-留下")));
+    }
+
+    #[tokio::test]
+    async fn enter_when_the_owner_says_no_presses_nothing() {
+        let (mut d, says_) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下", 0);
+        says(&d, "peek", &peeked(), 0);
+        says(&d, "key", &entered(), 0);
+        says_.lock().unwrap().ask = json!({"error": "denied", "why": "denied", "term": ME});
+        let r = app(&d, key(&["enter"])).await;
+        assert_eq!(r, json!({"ok": false, "error": "denied", "code": 6, "detail": DENIED, "device": ID}));
+        assert_eq!(verbs(&asked(&d)), ["ls", "peek"]);
+        assert_eq!(asks(&mut d).len(), 1);
+        assert_eq!(pending(&d), json!({}));
+        assert_eq!(left(&d)["claude-desktop"]["text"], "zq-留下");
+        let l = records(&d).pop().unwrap();
+        assert_eq!((&l["op"], &l["code"], &l["approval"], &l["text"]), (&json!("key"), &json!(6), &Value::Null, &Value::Null));
+    }
+
+    /// Review Focus 1: run again with the same keys, an enter that still waits would delete once more.
+    #[tokio::test]
+    async fn enter_that_still_waits_after_keys_says_to_run_enter_alone() {
+        let (d, says_) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下", 0);
+        says(&d, "peek", &peeked(), 0);
+        says(&d, "key", &deleted(), 0);
+        for (answer, error, after_keys, alone) in [
+            (json!({"error": "waiting", "term": ME}), "waiting", KEYS_WAITING, WAITING),
+            (json!({"error": "denied", "why": "expired", "term": ME}), "expired", KEYS_EXPIRED, EXPIRED),
+        ] {
+            says_.lock().unwrap().ask = answer;
+            let r = app(&d, key(&["delete", "enter"])).await;
+            assert_eq!(r, json!({"ok": false, "error": error, "code": 7, "detail": after_keys, "device": ID}));
+            let r = app(&d, key(&["enter"])).await;
+            assert_eq!(r, json!({"ok": false, "error": error, "code": 7, "detail": alone, "device": ID}));
+        }
+        assert_eq!(KEYS_WAITING, "前面的键按过了，回车还在等东家点头。接着等只写 enter 再运行一次");
+        assert_eq!(KEYS_EXPIRED, "卡片过期了。前面的键按过了，只写 enter 再运行一次会重新请东家点头");
+    }
+
+    #[tokio::test]
+    async fn enter_while_a_send_is_pending_is_eleven_and_asks_nobody() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        assert_eq!(app(&d, send(SECRET)).await["code"], 0);
+        asked(&d);
+        asks(&mut d);
+        says(&d, "peek", &peeked(), 0);
+        says(&d, "key", &deleted(), 0);
+        for keys in [&["enter"][..], &["delete", "enter"]] {
+            let r = app(&d, key(keys)).await;
+            assert_eq!(r, json!({"ok": false, "error": "busy", "code": 11, "detail": NOT_TAKEN, "device": ID}), "{keys:?}");
+            assert_eq!(verbs(&asked(&d)), ["ls"], "{keys:?}");
+            assert!(asks(&mut d).is_empty(), "{keys:?}");
+        }
+        assert_eq!(pending(&d)["claude-desktop"]["text"], SECRET);
+        // Keys without an enter are not held by it.
+        assert_eq!(app(&d, key(&["delete"])).await["code"], 0);
+    }
+
+    #[tokio::test]
+    async fn enter_on_words_that_are_not_the_hosts_is_two_and_asks_nobody() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下", 0);
+        let not_mine = json!({"ok": false, "error": "not_mine", "detail": "框里不是你留下的字，没动", "restored": false, "boxEnd": "other",
+            "title": TITLE});
+        says(&d, "peek", &not_mine, 2);
+        says(&d, "key", &entered(), 0);
+        let r = app(&d, key(&["enter"])).await;
+        assert_eq!(r, json!({"ok": false, "error": "not_mine", "detail": "框里不是你留下的字，没动", "restored": false, "title": TITLE, "code": 2,
+            "device": ID}));
+        assert_eq!(verbs(&asked(&d)), ["ls", "peek"]);
+        assert!(asks(&mut d).is_empty());
+        assert_eq!(left(&d), json!({}));
+        assert_eq!(pending(&d), json!({}));
+    }
+
+    /// Review Focus 5: an enter that does not show is pressed once, and nobody knows whether it went.
+    #[tokio::test]
+    async fn enter_unconfirmed_is_four_and_goes_once() {
+        let (d, _) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下", 0);
+        says(&d, "peek", &peeked(), 0);
+        let unconfirmed = json!({"ok": false, "error": "step", "detail": "按了一次回车，字还在输入框里，没有再按", "step": "send", "result": "疑似没生效",
+            "check": "noEffect", "pressed": true, "keysPressed": 1, "restored": false, "boxEnd": "mine", "boxLeft": "zq-留下", "title": TITLE});
+        says(&d, "key", &unconfirmed, 13);
+        let r = app(&d, key(&["enter"])).await;
+        // As a send that stopped after its button: the error as the host said it, the code 4.
+        assert_eq!((&r["code"], &r["error"], &r["pressed"], &r["keysPressed"]), (&json!(4), &json!("step"), &json!(true), &json!(1)), "{r}");
+        assert!(r.get("boxLeft").is_none() && r.get("boxEnd").is_none(), "{r}");
+        let got = asked(&d);
+        assert_eq!(verbs(&got), ["ls", "peek", "key"]);
+        assert_eq!(got.iter().filter(|g| g["keys"] == json!(["enter"])).count(), 1);
+        assert_eq!(pending(&d), json!({}));
+        // The words are the Host's still.
+        assert_eq!(left(&d)["claude-desktop"]["text"], "zq-留下");
+        assert_eq!(records(&d).pop().unwrap()["code"], 4);
+    }
+
+    #[tokio::test]
+    async fn an_enter_without_a_proper_answer_is_unsure() {
+        let (d, _) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下", 0);
+        says(&d, "peek", &peeked(), 0);
+        says_text(&d, "key", "not json\n", 0);
+        assert_eq!(app(&d, key(&["enter"])).await, json!({"ok": false, "error": "unsure", "code": 4, "detail": UNSURE, "device": ID}));
+        assert_eq!(pending(&d), json!({}));
+        // Without an enter it is the host's failure: nothing may have gone.
+        assert_eq!(app(&d, key(&["delete"])).await["code"], 3);
+        // A success without its count is none.
+        says(&d, "key", &json!({"ok": true, "title": TITLE}), 0);
+        assert_eq!(app(&d, key(&["enter"])).await["code"], 4);
+    }
+
+    #[tokio::test]
+    async fn esc_alone_needs_no_card() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        let esc = json!({"ok": true, "title": TITLE, "keysPressed": 1, "box": "东家的字", "boxBefore": "东家的字", "boxChars": 4, "boxMine": false,
+            "boxChanged": false, "restored": false, "boxEnd": "other"});
+        says(&d, "key", &esc, 0);
+        assert_eq!(app(&d, key(&["esc"])).await["code"], 0);
+        assert_eq!(verbs(&asked(&d)), ["ls", "key"]);
+        assert!(asks(&mut d).is_empty());
+        let l = records(&d).pop().unwrap();
+        assert_eq!((&l["keys"], &l["before"], &l["after"]), (&json!(["esc"]), &json!("东家的字"), &json!("东家的字")));
+    }
+
+    #[tokio::test]
+    async fn enter_on_another_mac_asks_here_and_presses_there() {
+        let (mut a, _) = mac_with(ID, "Mac-A").await;
+        let (mut b, _) = mac_with(OTHER, "Mac-B").await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        leave(&b, "zq-留下", 0);
+        says(&b, "peek", &peeked(), 0);
+        says(&b, "key", &entered(), 0);
+        let r = app(&a, there(key(&["enter"]))).await;
+        let want = json!({"ok": true, "code": 0, "title": TITLE, "keysPressed": 1, "boxChars": 0, "boxMine": false, "boxChanged": false,
+            "sent": true, "wasMinimized": false, "restored": false});
+        assert_eq!(r, far(want));
+        assert!(asked(&a).is_empty());
+        // Each command there finds the app by its list first.
+        let got = asked(&b);
+        assert_eq!(verbs(&got), ["ls", "ls", "peek", "ls", "key"]);
+        let req = json!({"verb": "key", "app": "claude-desktop", "chat": CHAT, "keys": ["enter"], "expect": "zq-留下", "left": "zq-留下",
+            "leftTitle": TITLE});
+        assert_eq!(got[4], req);
+        let title = format!("boss 要往 Mac-B 的 Claude（对话「{CHAT}」）发一句话");
+        assert_eq!(asks(&mut a), [ask_of(&format!("app:{OTHER}/claude-desktop"), true, &title, "zq-留下", 100)]);
+        assert!(asks(&mut b).is_empty());
+        let p = &pending(&b)["claude-desktop"];
+        assert_eq!((&p["text"], &p["caller"], &p["origin"]), (&json!("zq-留下"), &json!(ME), &json!(ID)));
+        assert_eq!(left(&b), json!({}));
+        let (here, there_) = (records(&a), records(&b));
+        assert_eq!((here.len(), there_.len()), (1, 1), "{here:?} {there_:?}");
+        let (h, t) = (&here[0], &there_[0]);
+        assert_eq!((&h["op"], &h["keys"], &h["approval"], &h["text"], &h["to"], &h["app"]), (&json!("key"), &json!(["enter"]), &json!("approved"), &json!("zq-留下"), &json!(OTHER), &json!("claude")));
+        assert!(h.get("before").is_none() && h.get("after").is_none(), "{h}");
+        assert_eq!((&t["op"], &t["keys"], &t["approval"], &t["text"], &t["from"]), (&json!("key"), &json!(["enter"]), &json!("approved"), &json!("zq-留下"), &json!(ID)));
+        assert_eq!((&t["before"], &t["after"]), (&json!("zq-留下"), &json!("")));
+        for d in [&a, &b] {
+            assert!(!d.service_log().contains("zq-留下"));
+        }
+        let r = app(&a, there(read())).await;
+        assert_eq!((&r["code"], &r["reply"]), (&json!(0), &json!(REPLY)));
+    }
+
+    #[tokio::test]
+    async fn keys_before_an_enter_on_another_mac_go_first_and_a_wait_says_to_run_enter_alone() {
+        let (mut a, says_) = mac_with(ID, "Mac-A").await;
+        let (b, _) = mac_with(OTHER, "Mac-B").await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        leave(&b, "zq-留下", 0);
+        says(&b, "peek", &peeked(), 0);
+        says(&b, "key", &deleted(), 0);
+        says_.lock().unwrap().ask = json!({"error": "waiting", "term": ME});
+        let r = app(&a, there(key(&["delete", "enter"]))).await;
+        assert_eq!(r, far(json!({"ok": false, "error": "waiting", "code": 7, "detail": KEYS_WAITING})));
+        let got = asked(&b);
+        assert_eq!(verbs(&got), ["ls", "ls", "key", "ls", "peek"]);
+        assert_eq!((&got[2]["keys"], &got[2]["thenEnter"]), (&json!(["delete"]), &json!(true)));
+        assert_eq!(asks(&mut a).len(), 1);
+        // There, the line of the delete; here, the line of the command.
+        assert_eq!(records(&b).pop().unwrap()["keys"], json!(["delete"]));
+        assert_eq!(records(&a).pop().unwrap()["keys"], json!(["delete", "enter"]));
+        // An app not running there: nothing is pressed, nobody is asked.
+        let mut cmd = there(key(&["delete", "enter"]));
+        cmd["app"] = json!("grok");
+        assert_eq!(app(&a, cmd.clone()).await, far(json!({"ok": false, "error": "not_running", "code": 1, "detail": NOT_RUNNING})));
+        cmd["app"] = json!("gpt");
+        assert_eq!(app(&a, cmd).await, far(json!({"ok": false, "error": "no_app", "code": 12, "detail": NO_APP})));
+        assert_eq!(verbs(&asked(&b)), ["ls", "ls"]);
+        assert!(asks(&mut a).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_asker_that_goes_while_the_card_for_an_enter_waits_presses_nothing() {
+        let (mut d, says_) = mac_with(ID, "Mac-A").await;
+        leave(&d, "zq-留下", 0);
+        says(&d, "peek", &peeked(), 0);
+        says(&d, "key", &entered(), 0);
+        says_.lock().unwrap().ask = Value::Null;
+        let c = d.client(&[key(&["enter"])]).await;
+        while d.next().await["op"] != "ask" {}
+        drop(c);
+        assert_eq!(d.next().await, "left");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(verbs(&asked(&d)), ["ls", "peek"]);
+        assert_eq!(pending(&d), json!({}));
+    }
+
+    /// From another device, an enter comes with the words the owner saw, or is not pressed.
+    #[tokio::test]
+    async fn an_enter_from_another_device_without_its_words_is_two() {
+        let b = mac(OTHER, "Mac-B").await;
+        let fp = b.svc.state.identity.fp;
+        let op = app_op("key", json!({"app": "claude", "chat": CHAT, "keys": ["enter"], "caller": ME, "approval": "approved"}));
+        assert_eq!(served(&b, Some(fp), op).await, json!({"ok": false, "error": "usage", "code": 2, "detail": NO_EXPECT}));
+        let op = app_op("key", json!({"app": "claude", "chat": CHAT, "keys": ["tab"], "caller": ME}));
+        assert_eq!(served(&b, Some(fp), op).await["detail"], BAD_KEYS);
+        assert!(asked(&b).is_empty());
+    }
+
+    #[test]
+    fn a_far_key_answer_carries_no_box_text() {
+        let r = anew(Verb::Key, &json!({"ok": true, "code": 0, "keysPressed": 1, "box": "秘密", "boxBefore": "秘密x", "boxChars": 2}));
+        assert_eq!(r, json!({"ok": true, "code": 0, "keysPressed": 1, "boxChars": 2}));
+        assert_eq!(anew(Verb::Peek, &json!({"ok": true, "box": "zq"}))["box"], "zq");
+        let r = anew(Verb::Key, &json!({"ok": false, "error": "human", "code": 10, "keysPressed": 2, "box": "秘密", "boxLeft": "秘密"}));
+        assert_eq!(r, json!({"ok": false, "error": "human", "code": 10, "keysPressed": 2}));
+        // One with an enter whose answer is not a proper one may have sent the words, as a send may.
+        let enter = json!(["enter"]);
+        assert_eq!(super::anew(Verb::Key, &enter, &json!({"ok": true, "title": "t"})), unsure());
+        assert_eq!(super::anew(Verb::Key, &enter, &json!({"ok": false, "error": "new_thing", "code": 99})), unsure());
+        let delete = json!(["delete"]);
+        assert_eq!(super::anew(Verb::Key, &delete, &json!({"ok": true, "title": "t"}))["code"], 3);
+        assert_eq!(super::anew(Verb::Key, &delete, &json!({"ok": false, "error": "new_thing", "code": 99}))["code"], 3);
     }
 }
