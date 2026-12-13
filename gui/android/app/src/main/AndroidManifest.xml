@@ -8,6 +8,7 @@
     <!-- 扫码加设备 (SF-261213-18). Asked for on first scan; a device without a camera still installs. -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera.any" android:required="false" tools:replace="android:required"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application
         android:label="rApp"
         android:allowBackup="false"
