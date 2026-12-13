@@ -59,15 +59,16 @@ import 'tokens.dart';
 const _gap = 12.0;
 const _colWidth = 220.0;
 
-/// How the wall shares a row of [width] pixels (SF-261212-01, SF-261212-17): [deck] is the width of the deck at the far
-/// left (本机's open column when [localOpen], else one folded card while there are [cards], else 0), and [rows] how many
-/// of the [open] device columns stand in each row right of it.
+/// How the wall lays out a row of [width] pixels (SF-261212-01, SF-261212-17, SF-261213-01): [deck] is the width of
+/// the deck at the far left (本机's open column when [localOpen], else one folded card while there are [cards], else 0),
+/// [col] the width of every open device column, and [rows] how many of the [open] device columns stand in each row
+/// right of the deck.
 ///
-/// A row holds as many columns as fit at [min] ([_colWidth]) with [gap] between, but never more than are open, and
-/// the rows are balanced (no row has two more than another): 5 where 4 fit are 3 + 2, not 4 + 1. Every row then
-/// stretches its columns to fill the width, however few are open; an open 本机 counts as one of the first row's and
-/// is as wide as they are.
-typedef WallPlan = ({double deck, List<int> rows});
+/// The first row holds as many columns as fit at [min] ([_colWidth]) with [gap] between, but never more than are open,
+/// and stretches them to fill the width however few are open; an open 本机 counts as one of its columns and is as wide
+/// as they are. The rows after it are filled in order (5 where 4 fit are 4 + 1) and keep the first row's width: a
+/// shorter row leaves the right empty, its columns under the first row's.
+typedef WallPlan = ({double deck, double col, List<int> rows});
 
 WallPlan wallPlan(double width,
     {required int open,
@@ -77,20 +78,19 @@ WallPlan wallPlan(double width,
     double min = _colWidth,
     double card = _foldedWidth}) {
   int fit(double w) => w.isFinite ? math.max(1, ((w + gap) / (min + gap)).floor()) : open;
-  List<int> rows(int most) {
-    if (open <= 0) return const [];
-    final n = (open + most - 1) ~/ most;
-    return [for (var r = 0; r < n; r++) open ~/ n + (r < open % n ? 1 : 0)];
-  }
+  List<int> rows(int most) => [for (var left = open; left > 0; left -= most) math.min(left, most)];
+  double share(double w, int n) => math.max(0.0, (w - (n - 1) * gap) / n);
 
   if (localOpen) {
-    if (!width.isFinite) return (deck: min, rows: rows(math.max(1, open)));
-    if (open <= 0) return (deck: width, rows: const []);
+    if (!width.isFinite) return (deck: min, col: min, rows: rows(math.max(1, open)));
+    if (open <= 0) return (deck: width, col: width, rows: const []);
     final r = rows(math.max(1, fit(width) - 1));
-    final across = r.first + 1;
-    return (deck: math.max(0.0, (width - (across - 1) * gap) / across), rows: r);
+    final col = share(width, r.first + 1);
+    return (deck: col, col: col, rows: r);
   }
-  return (deck: cards ? card : 0.0, rows: rows(math.max(1, fit(width - (cards ? card + gap : 0)))));
+  final across = width - (cards ? card + gap : 0);
+  final r = rows(math.max(1, fit(across)));
+  return (deck: cards ? card : 0.0, col: r.isEmpty ? 0.0 : (across.isFinite ? share(across, r.first) : min), rows: r);
 }
 
 /// The width the wall gave the open device columns; [_Column] reads it instead of the least width.
@@ -820,17 +820,20 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
                 ]),
               )
             : null;
-        // Right of the deck: the open columns row by row, each row's columns sharing its whole width.
-        final across = box.maxWidth - (deck != null && open.isNotEmpty ? plan.deck + _gap : 0);
+        // Right of the deck: the open columns row by row, all as wide as the first row's. The first row shares its
+        // whole width (Expanded, so no rounding leaves a sliver or wraps); a shorter row after it leaves the right empty.
         final rows = <Widget>[];
         var at = 0;
         for (final n in plan.rows) {
-          final width = (across - (n - 1) * _gap) / n;
-          if (rows.isNotEmpty) rows.add(const SizedBox(height: _gap));
+          final first = rows.isEmpty;
+          if (!first) rows.add(const SizedBox(height: _gap));
           rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             for (var j = 0; j < n; j++) ...[
               if (j > 0) const SizedBox(width: _gap),
-              Expanded(child: _ColumnWidth(width: width, child: _place(open[at + j]))),
+              if (first)
+                Expanded(child: _ColumnWidth(width: plan.col, child: _place(open[at + j])))
+              else
+                SizedBox(width: plan.col, child: _ColumnWidth(width: plan.col, child: _place(open[at + j]))),
             ],
           ]));
           at += n;
