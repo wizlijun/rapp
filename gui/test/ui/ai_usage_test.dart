@@ -529,7 +529,7 @@ void main() {
       expect(textOf(tester, 'ai-today-m1'), r'今天 7 个任务 · 工时 11.5h · 忙碌 6.2h · ≈$41.3');
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', 'gone': true});
       expect(find.byKey(const Key('ai-quota-m1')), findsNothing);
-      expect(textOf(tester, 'ai-today-m1'), endsWith('离线 · 截至 ${aiClock(now)}'));
+      expect(textOf(tester, 'ai-today-m1'), startsWith('离线 · 截至 ${aiClock(now)} · 今天'), reason: 'offline first: a long line loses its end');
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', ...aiSnapshot()});
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', 'off': true});
       expect(find.byKey(const Key('ai-card-m1')), findsNothing);
