@@ -78,6 +78,14 @@ rapp gather move <id> --layer project|personal [--json]   把一条换一层，�
 rapp gather ls --scope <项目|free> [--layer project|personal] [--kind 词]… [--key 键的开头] [--last 7d] [--json|--md]   列出记下的事，新的在前
 rapp gather watch --scope <项目|free> [--json]   一直运行，来一条打印一条
 （--layer 不写是 personal；时间写 Unix 秒、now，或 2026-12-13T20:00:00+09:00；--last 写 30m、8h、7d、2w）
+rapp canvas new <文件>                 建一张空画布，顺手在 CONTEXT.md 里登记画布目录
+rapp canvas add <文件> --template <模板> --label <标题> [--class 类别]… [--kind 词]… [--file 文本图] [--json]   加一个容器
+rapp canvas set <文件> <容器> [--rules 要求] [--skill 技能] [--template 模板] [--json]   改容器的要求、技能或模板
+rapp canvas check <文件> [--json]       查画布、它用到的模板和数据来源
+rapp canvas rules <文件> [--json]       列出每个容器的要求和技能，给 Host 读
+rapp canvas show <文件> [--at 时间] [-o 另存的文件]   算出现在的画面（JSON Canvas）
+rapp canvas export <文件> <容器> --as mermaid-kanban|mermaid-timeline|markdown|csv   导出一个容器
+（容器里 last 写 8h、30d、2w、1m；这里的 m 是月）
 rapp auth give <设备> <目录> [--for 时长] [--move] [--json]   在金库那台：把通行包给一台设备，默认 7 天（30m、8h、3d）
                                      （--move：金库从别的设备换到了这台）
 rapp auth take <设备> [--json]         收回；通行证本身要在金库里撤
@@ -156,6 +164,8 @@ pub enum Cmd {
     Ctx { what: crate::ctx::What, json: bool },
     /// `rapp gather add|link|move|ls|watch` (project-canvas spec §6.3).
     Gather { what: crate::gather::What, json: bool },
+    /// `rapp canvas new|add|set|check|rules|show|export` (project-canvas spec §11).
+    Canvas { what: crate::canvas::What, json: bool },
     /// `rapp auth give|take|ls|run`: passes to the key vault.
     Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
@@ -250,6 +260,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "auth" => crate::auth::parse(rest).map(|(what, json)| Cmd::Auth { what, json }),
         "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
         "gather" => crate::gather::parse(rest).map(|(what, json)| Cmd::Gather { what, json }),
+        "canvas" => crate::canvas::parse(rest).map(|(what, json)| Cmd::Canvas { what, json }),
         "emit" => emit(rest),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
@@ -463,6 +474,17 @@ mod tests {
         assert_eq!(p("gather watch --scope rapp --json"), Ok(Cmd::Gather { what: watch, json: true }));
         assert_eq!(p("gather"), Err("要写 add、link、move、ls 或 watch".into()));
         assert_eq!(p("gather push"), Err("不认识的命令：gather push".into()));
+    }
+
+    #[test]
+    fn canvas_commands() {
+        let new = crate::canvas::What::New { file: "canvas/a.canvas".into() };
+        assert_eq!(p("canvas new canvas/a.canvas --json"), Ok(Cmd::Canvas { what: new, json: true }));
+        assert_eq!(p("canvas"), Err("要写 new、add、set、check、rules、show 或 export".into()));
+        for v in ["new", "add", "set", "check", "rules", "show", "export"] {
+            assert!(USAGE.contains(&format!("\nrapp canvas {v} ")), "{v}");
+        }
+        assert!(USAGE.contains("这里的 m 是月"));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 mod app;
 mod args;
 mod auth;
+mod canvas;
 mod center;
 mod emit;
 mod gather;
@@ -112,7 +113,7 @@ async fn main() {
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather" | "canvas")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -210,6 +211,7 @@ async fn main() {
         Cmd::Auth { what, json } => auth::run(what, json).await,
         Cmd::Ctx { what, json } => ctx::run(what, json).await,
         Cmd::Gather { what, json } => gather::run(what, json).await,
+        Cmd::Canvas { what, json } => canvas::run(what, json).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,
         Cmd::Audit { days, json } => audit::run(days, json),
