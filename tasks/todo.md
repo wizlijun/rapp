@@ -117,6 +117,16 @@
 - [ ] 6 阅读页：`rapp gather ls --md > gather.md`，在手机或 iPad 的阅读页里打开，表格排得齐、中文标题和 `|` 等符号显示正常。
 - [ ] 9 旧中心服务：对着还没升级的已装中心服务推一条：命令写「记在本机了：中心服务版本旧，还不能用」；`ls` 开头写「中心服务版本旧，还不能用，下面是本机有的」，记录还在；中心服务升级后这条自己补交上去。
 
+### 项目画布第 2 段 A：Rust（feat/canvas-p2）
+
+规格 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md` §15 第 2 段的 14 条里，计划 A（只有 Rust，不碰 `gui/`）在测试里验了两处，其余都要应用，交给计划 C 的设备验收。
+
+- 已验 7：`rapp canvas show -o` 存下的场景合 `canvas.schema.json`。Rust 里按 schema 写的检查（`rust/canvas/src/schema.rs`，`check` 也用它），加上门禁里用 uv 跑的 JSON Schema 校验器核 `rust/canvas/tests/example.rs` 写出的 `rust/target/tmp/progress.scene.canvas`，打印 ok。
+- 已验 3 的 Rust 一半：`place` 只改这个容器的 4 个数，别的字节不动（`rust/canvas/src/edit.rs` 的 `place_touches_only_the_frame_numbers`，`rust/service/src/canvas.rs` 的 `place_writes_only_four_numbers`）。
+- [ ] 计划 C 设备验收：1、2、3 的拖动和重新打开、4、5、6、8、9、10、11、12、13、14，都要画布页和应用。
+- 交叉编译：iOS（`cargo check -p rapp-hub-ffi --target aarch64-apple-ios`）、安卓（cargo-ndk check，和 `scripts/build-android.sh debug` 出了 APK）都过了，没有没跑成的。
+- 注意：「最近多久」里的 `m` 两处意思不同。画布容器的 `last` 里 `m` 是 30 天（计划 A14，看项目用不到分钟）；`rapp gather ls --last` 的 `m` 还是分钟（第 1 段 P5）。命令说明里写了。
+
 ### 手机键盘按钮分三下（SF-261213-26，fix/sf-261213-26，2026-12-13）
 
 只在 widget 测试里验过（`gui/test/phone/session_reading_test.dart` 的「⌨ three ways」、`session_view_test.dart` 的 pad 那条），真机没试。准备：手机打开一个终端会话（阅读视图），再打开一个画面 app（比如 Safari）；手机别连蓝牙键盘。
