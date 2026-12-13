@@ -267,7 +267,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: items.isEmpty
                     ? Text('没有等你的。', style: big)
                     : Text.rich(TextSpan(style: big, children: [
-                        TextSpan(text: '${items.length}', style: TextStyle(color: t.accent)),
+                        // How many wait: the attention colour (Bull's yellow, the accent elsewhere).
+                        TextSpan(text: '${items.length}', style: TextStyle(color: t.attention)),
                         const TextSpan(text: ' 件等你'),
                       ])),
               ),

@@ -80,22 +80,16 @@ Widget needsBlock(BuildContext context, String text, {Key? key, TextStyle? style
     decoration: BoxDecoration(color: t.attention, borderRadius: BorderRadius.circular(t.r)),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      child: Text.rich(
-        TextSpan(children: [
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Icon(alertNeedsIcon, size: size, color: t.attentionInk),
-            ),
-          ),
-          TextSpan(text: text),
-        ]),
-        key: key,
-        style: s,
-        maxLines: maxLines,
-        overflow: maxLines == null ? null : TextOverflow.ellipsis,
-      ),
+      // The words stay a plain Text (found by its words); the bell sits beside them.
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: Icon(alertNeedsIcon, size: size, color: t.attentionInk),
+        ),
+        Flexible(
+          child: Text(text, key: key, style: s, maxLines: maxLines, overflow: maxLines == null ? null : TextOverflow.ellipsis),
+        ),
+      ]),
     ),
   );
 }

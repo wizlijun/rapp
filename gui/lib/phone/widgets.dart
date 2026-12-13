@@ -225,6 +225,10 @@ class PhoneRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
+    // Bull: a row that waits for you shows its source on a yellow block with a bell (SF-261213-11).
+    Widget source() => item.kind == HomeKind.waiting && t.alertShapes
+        ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item), style: style, maxLines: null))
+        : Text(_source(item), style: style?.copyWith(color: t.text));
     // Q2: two rows to tap are 12 apart.
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -251,11 +255,11 @@ class PhoneRow extends StatelessWidget {
                       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                         if (model case final m?) ...[
-                          Expanded(child: Text(_source(item), style: style?.copyWith(color: t.text))),
+                          Expanded(child: source()),
                           const SizedBox(width: modelMarkTitleGap),
                           modelMarkOnLine(context, m, style),
                         ] else
-                          Flexible(child: Text(_source(item), style: style?.copyWith(color: t.text))),
+                          Flexible(child: source()),
                       ]),
                       if (item.line.isNotEmpty) Text(item.line, style: style?.copyWith(color: t.muted)),
                       if (item.by case final words?) Text(words, style: style?.copyWith(color: t.muted)),
