@@ -92,7 +92,7 @@ impl LedgerBlock for GatherBlock {
             let id = r.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
             let month = utc_month(r.get("at").and_then(Value::as_u64).unwrap_or_default());
             let tag = scope_of(&r);
-            out.push(Entry { id, month, tag, rec: Value::Object(r).to_string() });
+            out.push(Entry { id, month, tag, got: None, rec: Value::Object(r).to_string() });
         }
         Ok(out)
     }

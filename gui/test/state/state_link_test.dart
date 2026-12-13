@@ -101,15 +101,16 @@ void main() {
                     {'name': 'inputs', 'kind': 'builtin', 'v': 1},
                     {'name': 'pins', 'kind': 'builtin', 'v': 1},
                     {'name': 'rules', 'kind': 'builtin', 'v': 1},
+                    {'name': 'pos', 'kind': 'builtin', 'v': 1},
                   ],
                 }
               : {...health(), 'size': {'prefs': 10, 'inputs': 20}});
       expect(await link.health(), isTrue);
-      expect([link.prefs, link.prefsOpen, link.prefsProjects, link.inputs, link.pins, link.rules], [true, true, true, true, true, true]);
+      expect([link.prefs, link.prefsOpen, link.prefsProjects, link.inputs, link.pins, link.rules, link.pos], [true, true, true, true, true, true, true]);
       expect(link.size, {'prefs': 10, 'inputs': 20});
       handler = (r) => json(r, r.uri.path == '/v1/routes' ? withPrefs : health());
       await link.health();
-      expect([link.prefsOpen, link.prefsProjects, link.inputs, link.pins, link.rules], [false, false, false, false, false]);
+      expect([link.prefsOpen, link.prefsProjects, link.inputs, link.pins, link.rules, link.pos], [false, false, false, false, false, false]);
       expect(link.size, isEmpty);
     });
 

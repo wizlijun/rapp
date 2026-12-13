@@ -26,6 +26,9 @@ import rapp_rime
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RappSpeech") {
       SpeechPlugin.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RappPos") {
+      PosPlugin.register(with: registrar)
+    }
     // Type-to-compose's held keys go through the built-in input method first; what it declines is typed as text.
     SessionPlugin.replayHook = { p in
       RappRimePlugin.shared?.replay(hid: p.hid, characters: p.characters, modifiers: p.modifiers) ?? false

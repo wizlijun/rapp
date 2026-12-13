@@ -37,6 +37,7 @@ class MainFlutterWindow: NSWindow {
     SpeechPlugin.register(with: flutterViewController.registrar(forPlugin: "RappSpeech"), window: self)
 
     ComposerPlugin.register(with: flutterViewController.registrar(forPlugin: "RappComposer"))
+    PosPlugin.register(with: flutterViewController.registrar(forPlugin: "RappPos"))
     if !SingleInstance.isConnectionManager {
       DictationPlugin.register(with: flutterViewController.registrar(forPlugin: "RappDictation"), window: self)
       AttachPlugin.register(with: flutterViewController.registrar(forPlugin: "RappAttach"), view: flutterViewController.view)

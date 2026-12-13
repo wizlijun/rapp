@@ -86,7 +86,8 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left: i
     };
     let text = cmd["text"].as_str().unwrap_or_default();
     let again = cmd["again"] == true;
-    let caller = crate::term_cmd::caller_of(state, cmd["caller"].as_str(), peer_pid).await;
+    // The terminal it runs in did not answer: neither the source nor `self` can be told, so nothing is sent (§4.1).
+    let Ok(caller) = crate::term_cmd::caller_of(state, cmd["caller"].as_str(), peer_pid).await else { return err(BUSY) };
     let from = match &caller {
         Some((_, name, num)) => From::Term { device: None, name: name.clone(), num: num.clone() },
         None => From::Cli { device: None },

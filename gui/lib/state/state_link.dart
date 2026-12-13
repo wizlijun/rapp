@@ -70,6 +70,9 @@ class StateLink {
   /// The `inputs`, `pins` and `rules` builtins (v1) are there (sync spec §7.0).
   bool inputs = false, pins = false, rules = false;
 
+  /// The `pos` builtin (v1) is there: the location log (pos report spec §10).
+  bool pos = false;
+
   /// Bytes each builtin keeps, from the last [health] (`size`); empty from a service that does not say.
   Map<String, int> size = const {};
 
@@ -77,7 +80,7 @@ class StateLink {
   Future<bool> health() async {
     prefs = false;
     devices = false;
-    prefsOpen = prefsProjects = inputs = pins = rules = false;
+    prefsOpen = prefsProjects = inputs = pins = rules = pos = false;
     size = const {};
     try {
       final j = await _getJson(_uri('/v1/health'));
@@ -97,10 +100,11 @@ class StateLink {
           inputs = has('inputs');
           pins = has('pins');
           rules = has('rules');
+          pos = has('pos');
         } catch (_) {
           prefs = false;
           devices = false;
-          prefsOpen = prefsProjects = inputs = pins = rules = false;
+          prefsOpen = prefsProjects = inputs = pins = rules = pos = false;
         }
       }
       return true;

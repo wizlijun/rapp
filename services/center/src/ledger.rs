@@ -1,8 +1,10 @@
 //! A ledger: records by `id`, each given a growing `seq`; the same `id` again replaces the record
-//! under a new `seq`. Kept for good in append-only files, one per month (lines
-//! `{"seq":n,"rec":{…}}`); only `drop_before` deletes whole months. `inputs` keeps its records here.
+//! under a new `seq` (or, for a ledger that keeps the first, is skipped). Kept for good in
+//! append-only files, one per month (lines `{"seq":n,"rec":{…}}`, or `{"seq":n,"got":t,"rec":{…}}`
+//! when the block stamps when it received them); only `drop_before` deletes whole months.
+//! `inputs`, `gather` and `pos` keep their records here.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -18,6 +20,8 @@ struct Live {
     month: String,
     /// What `since` can pick it by.
     tag: Option<String>,
+    /// When the service received it (Unix seconds), for blocks that stamp it.
+    got: Option<u64>,
     /// The record, serialized.
     rec: String,
     /// The bytes of its line.
@@ -32,11 +36,13 @@ struct Month {
     bytes: u64,
 }
 
-/// A record for `add`: its `id`, its month (`YYYY-MM`), its tag and the record serialized.
+/// A record for `add`: its `id`, its month (`YYYY-MM`), its tag, when it was received (only for
+/// blocks that stamp it: it goes in its line and in a wrapped `since`) and the record serialized.
 pub(crate) struct Entry {
     pub id: String,
     pub month: String,
     pub tag: Option<String>,
+    pub got: Option<u64>,
     pub rec: String,
 }
 
@@ -52,6 +58,8 @@ pub(crate) struct Ledger {
     dir: Option<PathBuf>,
     /// The builtin's name, for log lines and `meta.json`.
     block: &'static str,
+    /// The same `id` again is skipped, not taken under a new `seq`.
+    keep_first: bool,
 }
 
 /// `YYYY-MM`, month 01 to 12.
@@ -69,8 +77,16 @@ pub(crate) fn id_of(rec: &Map<String, Value>) -> Option<&str> {
     rec.get("id").and_then(Value::as_str).filter(|i| !i.is_empty())
 }
 
-fn line(seq: u64, rec: &str) -> String {
-    format!("{{\"seq\":{seq},\"rec\":{rec}}}\n")
+/// `{"seq":n,"rec":{…}}`, with `"got":t` between when there is one.
+fn wrapped(seq: u64, got: Option<u64>, rec: &str) -> String {
+    match got {
+        Some(t) => format!("{{\"seq\":{seq},\"got\":{t},\"rec\":{rec}}}"),
+        None => format!("{{\"seq\":{seq},\"rec\":{rec}}}"),
+    }
+}
+
+fn line(seq: u64, got: Option<u64>, rec: &str) -> String {
+    wrapped(seq, got, rec) + "\n"
 }
 
 /// `rec` (an object, serialized) with `"seq":seq` as its first key. `rec` must not have a `seq`
@@ -101,14 +117,32 @@ impl Ledger {
             months: BTreeMap::new(),
             dir: None,
             block,
+            keep_first: false,
         }
     }
 
-    /// Makes `new` the one of `id` unless a newer one is there. `count_bytes`: its line adds to the
-    /// month's bytes (not when the bytes are a file's size, read at start).
+    /// A ledger where the same `id` again is skipped: the first record of an `id` is kept for good.
+    pub(crate) fn keeping_first(block: &'static str) -> Ledger {
+        Ledger { keep_first: true, ..Ledger::new(block) }
+    }
+
+    /// Whether the same `id` again is skipped.
+    pub(crate) fn keeps_first(&self) -> bool {
+        self.keep_first
+    }
+
+    /// The highest `seq` given out.
+    pub(crate) fn last(&self) -> u64 {
+        self.last
+    }
+
+    /// Makes `new` the one of `id` unless a newer one is there (with `keep_first`, an older one).
+    /// `count_bytes`: its line adds to the month's bytes (not when the bytes are a file's size,
+    /// read at start).
     fn insert(&mut self, id: String, new: Live, count_bytes: bool) {
         if let Some(old) = self.by_id.get(&id) {
-            if old.seq >= new.seq {
+            let kept = if self.keep_first { old.seq <= new.seq } else { old.seq >= new.seq };
+            if kept {
                 return;
             }
             self.by_seq.remove(&old.seq);
@@ -165,7 +199,8 @@ impl Ledger {
                     (Some(seq), Some(rec)) if id_of(rec).is_some() => {
                         let rec_s = Value::Object(rec.clone()).to_string();
                         let id = id_of(rec).unwrap_or_default().to_string();
-                        let live = Live { seq, month: month.to_string(), tag: tag_of(rec), rec: rec_s, len: l.len() as u64 + 1 };
+                        let got = v.as_ref().and_then(|v| v["got"].as_u64());
+                        let live = Live { seq, month: month.to_string(), tag: tag_of(rec), got, rec: rec_s, len: l.len() as u64 + 1 };
                         self.insert(id, live, false);
                     }
                     _ => skipped += 1,
@@ -177,13 +212,18 @@ impl Ledger {
         }
     }
 
-    /// Gives each record the next `seq` and keeps it (appended to its month's file first). Ok: the
-    /// last `seq` given (the highest so far when there are none).
-    pub(crate) fn add(&mut self, recs: Vec<Entry>) -> std::io::Result<u64> {
+    /// Gives each record the next `seq` and keeps it (appended to its month's file first). With
+    /// `keep_first`, records whose `id` is known (or came earlier in `recs`) are left out first and
+    /// take no `seq`. Ok: the last `seq` given (the highest so far when there are none).
+    pub(crate) fn add(&mut self, mut recs: Vec<Entry>) -> std::io::Result<u64> {
+        if self.keep_first {
+            let mut seen = HashSet::new();
+            recs.retain(|e| !self.by_id.contains_key(&e.id) && seen.insert(e.id.clone()));
+        }
         let first = self.last + 1;
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
         for (i, e) in recs.iter().enumerate() {
-            lines.entry(&e.month).or_default().push_str(&line(first + i as u64, &e.rec));
+            lines.entry(&e.month).or_default().push_str(&line(first + i as u64, e.got, &e.rec));
         }
         // Moved on even when a write fails, so no seq is given twice.
         self.last += recs.len() as u64;
@@ -198,15 +238,16 @@ impl Ledger {
         let in_memory = self.dir.is_none();
         for (i, e) in recs.into_iter().enumerate() {
             let seq = first + i as u64;
-            let len = line(seq, &e.rec).len() as u64;
-            self.insert(e.id, Live { seq, month: e.month, tag: e.tag, rec: e.rec, len }, in_memory);
+            let len = line(seq, e.got, &e.rec).len() as u64;
+            self.insert(e.id, Live { seq, month: e.month, tag: e.tag, got: e.got, rec: e.rec, len }, in_memory);
         }
         Ok(self.last)
     }
 
     /// A `since` reply, serialized: up to `limit` records after `after`, only those of `tag` when
-    /// there is one. Each is `{"seq":n,"rec":{…}}`, or with `flat` the record with `"seq":n` in
-    /// it. Its `seq` is the last record's, or the highest given when there are none.
+    /// there is one. Each is `{"seq":n,"rec":{…}}` (`{"seq":n,"got":t,"rec":{…}}` when it was
+    /// stamped), or with `flat` the record with `"seq":n` in it. Its `seq` is the last record's, or
+    /// the highest given when there are none.
     pub(crate) fn since(&self, after: u64, limit: u64, tag: Option<&str>, flat: bool) -> String {
         let mut it = self
             .by_seq
@@ -216,7 +257,7 @@ impl Ledger {
         let mut recs = Vec::new();
         let mut seq = self.last;
         for (s, l) in it.by_ref().take(limit as usize) {
-            recs.push(if flat { with_seq(s, &l.rec) } else { format!("{{\"seq\":{s},\"rec\":{}}}", l.rec) });
+            recs.push(if flat { with_seq(s, &l.rec) } else { wrapped(s, l.got, &l.rec) });
             seq = s;
         }
         let more = it.next().is_some();
@@ -272,7 +313,7 @@ mod tests {
 
     fn entry(id: &str, tag: &str) -> Entry {
         let rec = json!({"id": id, "scope": tag}).to_string();
-        Entry { id: id.to_string(), month: "2026-12".to_string(), tag: Some(tag.to_string()), rec }
+        Entry { id: id.to_string(), month: "2026-12".to_string(), tag: Some(tag.to_string()), got: None, rec }
     }
 
     fn since(l: &Ledger, after: u64, limit: u64, tag: Option<&str>, flat: bool) -> Value {
