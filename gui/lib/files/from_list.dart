@@ -208,7 +208,7 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
       key: Key('from-${f.path}'),
       margin: EdgeInsets.only(bottom: gap),
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(border: Border.all(color: t.line), borderRadius: BorderRadius.circular(t.r)),
+      decoration: BoxDecoration(border: t.frame(), borderRadius: BorderRadius.circular(t.r)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

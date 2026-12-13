@@ -142,7 +142,9 @@ class CardDetailView extends StatelessWidget {
                   width: double.infinity,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: t.line.withValues(alpha: 0.25),
+                    // Paper: a frame, not a see-through ground.
+                    color: t.eink ? null : t.line.withValues(alpha: 0.25),
+                    border: t.eink ? t.frame() : null,
                     borderRadius: BorderRadius.circular(t.r),
                   ),
                   child: Text(message),

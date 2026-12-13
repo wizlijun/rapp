@@ -16,7 +16,7 @@ class Backdrop extends StatelessWidget {
     final Widget? layer = switch (theme) {
       RappTheme.matrix => CustomPaint(painter: _Scanlines(t.line, t.bg)),
       RappTheme.avatar => _Blobs(t.on),
-      RappTheme.westworld => null,
+      RappTheme.westworld || RappTheme.paper => null,
       // Bull: no scan lines, they tire the eyes.
       RappTheme.bull => null,
     };

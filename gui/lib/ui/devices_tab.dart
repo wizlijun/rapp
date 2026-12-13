@@ -143,7 +143,7 @@ class _DevicesTabState extends State<DevicesTab> {
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(RappTokens.of(context).r),
-                    border: Border.all(color: RappTokens.of(context).line),
+                    border: RappTokens.of(context).frame(),
                   ),
                   child: AddDeviceForm(
                     hub: state.hub!,
@@ -184,6 +184,8 @@ class _DevicesTabState extends State<DevicesTab> {
   Widget _topRow(BuildContext context, List<HubHost> hosts, String? sel) {
     final t = RappTokens.of(context);
     final label = sel == null ? (hosts.isEmpty ? '还没有其他设备' : '其他设备') : _label(sel);
+    // Paper draws a picked box as a solid black block: what is in it goes white (the lamp keeps its shape).
+    final block = t.eink && sel != null;
     final picker = RappDropdown<String>(
         key: const Key('device-picker'),
         expand: true,
@@ -195,11 +197,16 @@ class _DevicesTabState extends State<DevicesTab> {
         dim: sel == null,
         current: sel,
         label: Row(children: [
-          if (sel != null) ...[StatusLamp(_lamp(sel)), const SizedBox(width: 8)],
+          if (sel != null) ...[
+            block
+                ? ColorFiltered(colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn), child: StatusLamp(_lamp(sel)))
+                : StatusLamp(_lamp(sel)),
+            const SizedBox(width: 8),
+          ],
           Expanded(child: Text(label, key: const Key('device-picker-label'))),
           if (hosts.isNotEmpty) ...[
             const SizedBox(width: 6),
-            Text('${hosts.length} 台', style: TextStyle(color: t.muted, fontWeight: FontWeight.normal)),
+            Text('${hosts.length} 台', style: TextStyle(color: block ? t.pickInk : t.muted, fontWeight: FontWeight.normal)),
           ],
         ]),
         items: [
@@ -664,7 +671,7 @@ class _AppRow extends StatelessWidget {
       key: Key('app-$app'),
       height: 68,
       child: CustomPaint(
-        foregroundPainter: dashed ? DashedOutline(t.line, t.r) : null,
+        foregroundPainter: dashed ? DashedOutline(t.line, t.r, width: t.stroke) : null,
         child: Container(
           decoration: dashed
               ? t.panelBox(border: Colors.transparent)

@@ -76,7 +76,8 @@ class FoldMore extends StatelessWidget {
     final row = indent == 0 ? inkRow : Padding(padding: EdgeInsets.only(left: indent), child: inkRow);
     Widget body() {
       final c = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: children);
-      return dim ? Opacity(opacity: 0.6, child: c) : c;
+      // Paper draws nothing see-through: there the row's own words (「其他 N」) say it is outside the scope.
+      return dim && !tk.eink ? Opacity(opacity: 0.6, child: c) : c;
     }
 
     return Column(

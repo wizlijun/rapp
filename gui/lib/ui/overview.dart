@@ -565,6 +565,10 @@ class _MetricCell extends StatelessWidget {
     final radius = BorderRadius.circular(t.r);
     final backdrop = alert == null ? null : rowBackdrop(alert!, t);
     final caption = Theme.of(context).textTheme.bodySmall;
+    // Paper: a block whose filter is on is solid black, everything on it white.
+    final block = selected && t.eink;
+    Color ink(Color c) => block ? t.pickInk : c;
+    final shownMark = block ? ColorFiltered(colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn), child: mark) : mark;
     // A number or a rate shrinks to fit a narrow block; a name is cut with an ellipsis.
     Widget fit(Widget w) => name ? w : FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: w);
     final body = Padding(
@@ -574,14 +578,14 @@ class _MetricCell extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            mark,
+            shownMark,
             const SizedBox(width: 6),
             // Narrow blocks shrink the words rather than cut them.
             Expanded(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: Text(title, maxLines: 1, style: caption?.copyWith(color: t.muted)),
+                child: Text(title, maxLines: 1, style: caption?.copyWith(color: ink(t.muted))),
               ),
             ),
           ]),
@@ -596,20 +600,24 @@ class _MetricCell extends StatelessWidget {
               fontSize: small ? 20 : 30,
               height: small ? 1.65 : 1.1,
               fontWeight: FontWeight.w600,
-              color: muted ? t.muted : t.text,
+              color: ink(muted ? t.muted : t.text),
             ),
           )),
           Text(sub,
               key: Key('$cellKey-sub'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: caption?.copyWith(color: subColour ?? t.muted)),
+              style: caption?.copyWith(color: ink(subColour ?? t.muted))),
         ],
       ),
     );
     final frame = Container(
       key: Key('frame-$cellKey'),
-      decoration: selected ? t.raiseBox(border: t.select) : t.panelBox(border: alert != null ? t.attention : t.line),
+      decoration: block
+          ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text))
+          : selected
+              ? t.raiseBox(border: t.select)
+              : t.panelBox(border: alert != null ? t.attention : t.line),
       child: Stack(children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop)),
         body,
@@ -818,13 +826,13 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
                   angle: turn,
                   child: DecoratedBox(
                     decoration: t.panelBox(border: t.text).copyWith(
-                      boxShadow: [
+                      boxShadow: t.shadows([
                         BoxShadow(
                           color: const Color(0x66000000),
                           blurRadius: 18 * math.sin(math.pi * p),
                           offset: Offset(0, 8 * math.sin(math.pi * p)),
                         ),
-                      ],
+                      ]),
                     ),
                   ),
                 ),
@@ -1561,7 +1569,7 @@ class _OpenAppsLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final color = enabled ? t.on : t.muted.withValues(alpha: 0.6);
+    final color = enabled ? t.info : t.fade(t.muted, 0.6);
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: color);
     return Builder(builder: (anchor) {
       final onTap = enabled ? () => showOpenAppsMenu(anchor, state, id) : null;

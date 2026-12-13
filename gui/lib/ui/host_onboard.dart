@@ -261,7 +261,7 @@ class _HostOnboardState extends State<HostOnboard> {
     final content = Column(mainAxisSize: widget.page ? MainAxisSize.max : MainAxisSize.min, children: [
       _head(context),
       Flexible(fit: widget.page ? FlexFit.tight : FlexFit.loose, child: body),
-      Divider(height: 1, color: t.line),
+      Divider(height: t.stroke, color: t.line),
       _foot(context),
     ]);
     return PopScope(

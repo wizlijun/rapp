@@ -190,8 +190,19 @@ class _Bar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lit = ((headroom ?? 0) / 10).round().clamp(0, 10);
+    // Paper: the line colour is black, as dark as a lit 正常 segment, so an unlit segment is only a 2-high foot.
+    final paper = Theme.of(context).extension<RappTokens>()?.eink ?? false;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       for (var i = 0; i < 10; i++)
+        if (paper && i >= lit)
+          Container(
+            width: 5,
+            height: 10,
+            margin: EdgeInsets.only(right: i == 9 ? 0 : 1),
+            alignment: Alignment.bottomCenter,
+            child: Container(height: 2, color: off),
+          )
+        else
         Container(
           width: 5,
           height: 10,
@@ -456,7 +467,7 @@ class _LoadDetailState extends State<LoadDetail> {
       type: MaterialType.transparency,
       child: Container(
         decoration: t.floatBox(border: t.line).copyWith(
-          boxShadow: const [BoxShadow(color: Color(0x8C000000), blurRadius: 32, offset: Offset(0, 12))],
+          boxShadow: t.shadows(const [BoxShadow(color: Color(0x8C000000), blurRadius: 32, offset: Offset(0, 12))]),
         ),
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         child: SingleChildScrollView(
@@ -507,21 +518,27 @@ class Sparkline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      CustomPaint(painter: _SparkPainter(values, max, colour), size: const Size(80, 16));
+      CustomPaint(
+        painter: _SparkPainter(values, max, colour, width: (Theme.of(context).extension<RappTokens>()?.eink ?? false) ? 2 : 1),
+        size: const Size(80, 16),
+      );
 }
 
 class _SparkPainter extends CustomPainter {
-  _SparkPainter(this.values, this.max, this.colour);
+  _SparkPainter(this.values, this.max, this.colour, {this.width = 1});
   final List<double?> values;
   final double max;
   final Color colour;
+
+  /// The line's width: 2 in Paper.
+  final double width;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (values.length < 2 || max <= 0) return;
     final paint = Paint()
       ..color = colour
-      ..strokeWidth = 1
+      ..strokeWidth = width
       ..style = PaintingStyle.stroke;
     final path = Path();
     var pen = false;
@@ -539,5 +556,5 @@ class _SparkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_SparkPainter old) => old.colour != colour || old.max != max || !listEquals(old.values, values);
+  bool shouldRepaint(_SparkPainter old) => old.colour != colour || old.max != max || old.width != width || !listEquals(old.values, values);
 }

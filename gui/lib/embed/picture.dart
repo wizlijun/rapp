@@ -498,7 +498,9 @@ class _PictureState extends State<Picture> implements TouchSink {
               // A float-coloured disc behind the × so it reads over any picture; the hit area stays control-height.
               icon: DecoratedBox(
                 key: ValueKey('popup-close-disc-${p.win.id}'),
-                decoration: BoxDecoration(shape: BoxShape.circle, color: t.float.first.withValues(alpha: .85)),
+                // Paper: opaque, with a frame so the white disc shows on a white picture.
+                decoration: BoxDecoration(
+                    shape: BoxShape.circle, color: t.fade(t.float.first, .85), border: t.eink ? t.frame() : null),
                 child: const SizedBox.square(dimension: 28, child: Icon(Icons.close, size: 18)),
               ),
               iconSize: 20,
@@ -670,7 +672,7 @@ class _PictureState extends State<Picture> implements TouchSink {
                         key: const Key('picture-focus'),
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            border: Border.all(color: t.on),
+                            border: t.frame(t.on),
                           ),
                         ),
                       ),
@@ -737,7 +739,8 @@ Widget? _inputMarkAt(RappTokens t, RemoteSession session, RemoteWindow win, Rect
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           border: Border.all(color: t.accent, width: 2),
-          color: t.accent.withValues(alpha: 0.25),
+          // Paper: the ring alone (nothing see-through).
+          color: t.eink ? null : t.accent.withValues(alpha: 0.25),
         ),
       ),
     ),

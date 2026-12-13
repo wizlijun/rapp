@@ -135,7 +135,7 @@ class TopBar extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: gap),
               decoration: BoxDecoration(
                 color: t.bg,
-                border: Border(bottom: BorderSide(color: t.line)),
+                border: Border(bottom: t.side(t.line)),
               ),
               child: Row(
                 children: [
@@ -323,17 +323,23 @@ class TopBar extends StatelessWidget {
           excludeFromSemantics: true,
           borderRadius: radius,
           child: DecoratedBox(
-            decoration: open ? t.raiseBox(border: t.select) : BoxDecoration(borderRadius: radius),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: arrow ? 4 : 0),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(child: child),
-                    if (arrow) Icon(Icons.arrow_drop_down, size: 18, color: t.muted),
-                  ],
+            decoration: open
+                ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text)) : t.raiseBox(border: t.select))
+                : BoxDecoration(borderRadius: radius),
+            child: _picked(
+              t,
+              open,
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: arrow ? 4 : 0),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(child: child),
+                      if (arrow) Icon(Icons.arrow_drop_down, size: 18, color: t.muted),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -398,11 +404,24 @@ class TopBar extends StatelessWidget {
       // DecoratedBox, not Container: the border adds no padding (the row reserves exactly 48)
       // and the subtree stays the same when toggled, so keyboard focus survives.
       child: DecoratedBox(
-        decoration: on ? t.raiseBox(border: t.select) : const BoxDecoration(),
-        child: _icon('overview-button', Icons.grid_view, '全景', state.toggleOverview),
+        decoration: on
+            ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text)) : t.raiseBox(border: t.select))
+            : const BoxDecoration(),
+        child: _picked(t, on, _icon('overview-button', Icons.grid_view, '全景', state.toggleOverview)),
       ),
     );
   }
+
+  /// [child] on a picked block: in Paper all of it white on the solid black (whatever colours its parts have);
+  /// elsewhere as it is.
+  /// Paper keeps the filter in the tree either way (a no-op one when not picked), so toggling keeps focus.
+  static Widget _picked(RappTokens t, bool picked, Widget child) => t.eink
+      ? ColorFiltered(
+          colorFilter: picked
+              ? ColorFilter.mode(t.pickInk, BlendMode.srcIn)
+              : const ColorFilter.mode(Colors.transparent, BlendMode.dst),
+          child: child)
+      : child;
 
   /// Every icon in the bar is drawn at this size (the network and traffic marks match its ink).
   static const iconSize = barIconSize;

@@ -98,6 +98,10 @@ class VoiceTidy extends ChangeNotifier {
   /// fraction of one (measured 2026-11-21); shown as it lands it reads as all at once. Zero: at once.
   final double revealRate;
   final Duration revealMax;
+
+  /// The AI's words come out at once whatever [revealMax] says: set by the card in Paper, whose e-ink screen
+  /// would smear a typewriter.
+  bool revealAtOnce = false;
   static const _tick = Duration(milliseconds: 16);
   final void Function(String line)? log;
 
@@ -504,7 +508,7 @@ class VoiceTidy extends ChangeNotifier {
       notifyListeners();
     }
     final waiting = _target.length - _n;
-    if (waiting > 0 && revealMax <= Duration.zero) {
+    if (waiting > 0 && (revealMax <= Duration.zero || revealAtOnce)) {
       _n = _target.length;
       _shown = String.fromCharCodes(_target);
       notifyListeners();

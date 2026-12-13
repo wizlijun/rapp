@@ -42,7 +42,7 @@ Future<AttachKind?> showAttachSheet(BuildContext context, {required List<AttachK
       return SafeArea(
         child: DecoratedBox(
           decoration: t.floatBox().copyWith(
-              border: Border(top: BorderSide(color: t.line)), borderRadius: BorderRadius.zero),
+              border: Border(top: t.side(t.line)), borderRadius: BorderRadius.zero),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,

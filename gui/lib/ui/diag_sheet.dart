@@ -246,7 +246,7 @@ class _DiagSheetState extends State<DiagSheet> {
               child: Text(s, key: const Key('diag-said'), style: TextStyle(color: t.muted, fontSize: t.textSize - 1)),
             ),
           if (!fatal) ...[
-            Divider(height: 1, thickness: 1, color: t.line),
+            Divider(height: t.stroke, thickness: t.stroke, color: t.line),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
               child: Wrap(spacing: 8, runSpacing: 8, children: [
@@ -274,7 +274,7 @@ class _DiagSheetState extends State<DiagSheet> {
     if (_busy || run == null) {
       return [
         Row(children: [
-          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          const BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))),
           const SizedBox(width: 10),
           Expanded(child: Text('正在开始…', style: muted)),
         ]),
@@ -288,7 +288,7 @@ class _DiagSheetState extends State<DiagSheet> {
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Padding(
               padding: EdgeInsets.only(top: 3),
-              child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              child: BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -331,7 +331,7 @@ class _DiagSheetState extends State<DiagSheet> {
     final Widget? action = done != null
         ? Text('已执行 · ${diagHm(done)}', key: Key('diag-done-${p.n}'), style: TextStyle(color: t.on, fontWeight: FontWeight.w600))
         : busy
-            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+            ? const BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
             : p.pause && p.runnable
                 ? RappButton.primary(
                     key: Key('diag-apply-${p.n}'),
@@ -367,7 +367,7 @@ class _DiagSheetState extends State<DiagSheet> {
             key: Key('diag-steps-${p.n}'),
             margin: const EdgeInsets.only(top: 6),
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(border: Border.all(color: t.line), borderRadius: BorderRadius.circular(t.r)),
+            decoration: BoxDecoration(border: t.frame(), borderRadius: BorderRadius.circular(t.r)),
             child: SelectableText(p.steps, style: t.monoOf(TextStyle(color: t.text, fontSize: t.textSize - 1))),
           ),
         if (p.note case final n?)
@@ -523,7 +523,7 @@ class _PromptDialogState extends State<_PromptDialog> {
           Text('AI 工具分析时照这段话做。rApp 会在后面补上读数、定时任务和方案的写法，这部分不用写。', style: TextStyle(color: t.muted)),
           const SizedBox(height: 10),
           if (p == null && _error == null)
-            const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+            const Center(child: BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))))
           else if (p != null)
             TextField(
               key: const Key('diag-prompt-text'),
@@ -597,7 +597,7 @@ class _LogDialogState extends State<_LogDialog> {
         child: _error != null
             ? alertText(context, _error!, key: const Key('diag-log-error'))
             : records == null
-                ? const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+                ? const Center(child: BusyMark(spinner: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))))
                 : records.isEmpty
                     ? Text('还没有执行过方案', key: const Key('diag-log-empty'), style: TextStyle(color: t.muted))
                     : SingleChildScrollView(
@@ -607,7 +607,7 @@ class _LogDialogState extends State<_LogDialog> {
                               key: Key('diag-record-$i'),
                               padding: const EdgeInsets.symmetric(vertical: 8),
                               decoration: BoxDecoration(
-                                  border: i == 0 ? null : Border(top: BorderSide(color: t.line))),
+                                  border: i == 0 ? null : Border(top: t.side())),
                               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                                 Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Expanded(

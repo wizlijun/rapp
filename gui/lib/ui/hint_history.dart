@@ -37,6 +37,9 @@ class HintAnchor extends StatelessWidget {
       }
       final open = state.corner == Corner.hints;
       final radius = BorderRadius.circular(t.r);
+      // Paper: open is a solid block with white words, not a frame.
+      final block = open && t.eink;
+      final ink = block ? t.pickInk : t.muted;
       return Align(
         alignment: Alignment.centerRight,
         child: CornerPopover(
@@ -57,7 +60,11 @@ class HintAnchor extends StatelessWidget {
                 onTap: () => state.toggleCorner(Corner.hints),
                 borderRadius: radius,
                 child: DecoratedBox(
-                  decoration: open ? t.raiseBox(border: t.select) : BoxDecoration(borderRadius: radius),
+                  decoration: block
+                      ? BoxDecoration(color: t.pickFill, borderRadius: radius)
+                      : open
+                          ? t.raiseBox(border: t.select)
+                          : BoxDecoration(borderRadius: radius),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minWidth: buttonWidth, minHeight: 48),
                     child: Padding(
@@ -66,8 +73,8 @@ class HintAnchor extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          if (text.isNotEmpty) Flexible(child: _line(t, text)),
-                          Icon(Icons.arrow_drop_down, key: const Key('hint-arrow'), size: 18, color: t.muted),
+                          if (text.isNotEmpty) Flexible(child: _line(t, text, color: ink)),
+                          Icon(Icons.arrow_drop_down, key: const Key('hint-arrow'), size: 18, color: ink),
                         ],
                       ),
                     ),
@@ -81,13 +88,13 @@ class HintAnchor extends StatelessWidget {
     });
   }
 
-  Widget _line(RappTokens t, String text) => Text(
+  Widget _line(RappTokens t, String text, {Color? color}) => Text(
         text,
         key: const Key('hint-text'),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         textAlign: TextAlign.right,
-        style: TextStyle(color: t.muted),
+        style: TextStyle(color: color ?? t.muted),
       );
 }
 

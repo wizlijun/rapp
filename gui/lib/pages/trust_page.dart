@@ -346,7 +346,7 @@ class _TrustPageState extends State<TrustPage> {
     return Container(
       key: Key('trust-line-$i'),
       padding: const EdgeInsets.symmetric(vertical: 6),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line))),
+      decoration: BoxDecoration(border: Border(bottom: t.side(t.line))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('${_when(l.ts)}  $who$where  ${_decisions[l.decision] ?? l.decision}', style: style.copyWith(color: t.text)),
         if (l.text != null) Text(l.text!, maxLines: 3, overflow: TextOverflow.ellipsis, style: t.monoOf(style.copyWith(color: t.text))),

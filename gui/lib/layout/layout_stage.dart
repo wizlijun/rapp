@@ -203,7 +203,7 @@ class _ZoomMap extends StatelessWidget {
         child: Container(
           width: size.width,
           height: size.height,
-          decoration: BoxDecoration(color: t.bg.withValues(alpha: .85), borderRadius: BorderRadius.circular(4)),
+          decoration: BoxDecoration(color: t.fade(t.bg, .85), borderRadius: BorderRadius.circular(4)),
           child: ExcludeSemantics(
             child: Stack(children: [
               for (final cell in cellsOf(layout.root))
@@ -227,8 +227,9 @@ class _ZoomMap extends StatelessWidget {
       key: Key('zoom-map-cell-${cell.n}'),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: focused ? t.tint : null,
-        border: Border.all(color: focused ? t.accent : t.line),
+        // Paper: the focus cell is a solid black block with white words; a cell that needs you has a red frame.
+        color: focused ? t.pickFill : null,
+        border: t.frame(t.eink ? (focused ? t.text : (needsYou ? t.accent : t.line)) : (focused ? t.accent : t.line)),
         borderRadius: BorderRadius.circular(2),
       ),
       child: Text('${cell.n}',
@@ -237,7 +238,7 @@ class _ZoomMap extends StatelessWidget {
             fontSize: 11,
             height: 1,
             fontWeight: needsYou || focused ? FontWeight.w700 : FontWeight.w400,
-            color: needsYou ? t.accent : (focused ? t.text : t.muted),
+            color: needsYou ? t.accent : (focused ? t.pickInk : t.muted),
           )),
     );
   }
@@ -302,7 +303,8 @@ class _CellView extends StatelessWidget {
     final scale = focused || ref == null ? null : _scaleOf(context, state, ref.key, box);
     return Stack(fit: StackFit.expand, children: [
       body,
-      if (!focused)
+      // Paper draws no see-through layer: the focus cell's frame and its number's black block tell it apart.
+      if (!focused && !RappTokens.of(context).eink)
         Positioned.fill(
           key: Key('cell-dim-$n'),
           // Brightness 0.75 (D16); the press goes through to the body, which wakes the cell.
@@ -397,7 +399,15 @@ class _TitleStrip extends StatelessWidget {
               onDoubleTap: state.toggleLayoutZoom,
               child: Row(children: [
                 const SizedBox(width: 8),
-                Text('$n', style: TextStyle(fontWeight: FontWeight.w700, color: focused ? t.accent : t.text)),
+                if (t.eink && focused)
+                  // Paper: the focus cell's number is a solid black block with white words.
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    color: t.pickFill,
+                    child: Text('$n', style: TextStyle(fontWeight: FontWeight.w700, color: t.pickInk)),
+                  )
+                else
+                  Text('$n', style: TextStyle(fontWeight: FontWeight.w700, color: focused ? t.accent : t.text)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(title,
@@ -490,8 +500,8 @@ class _SmallBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     return Material(
-      color: t.bg.withValues(alpha: .85),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6), side: BorderSide(color: t.line)),
+      color: t.fade(t.bg, .85),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6), side: t.side(t.line)),
       child: InkWell(
         key: const Key('cell-small'),
         onTap: onTap,

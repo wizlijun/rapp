@@ -134,6 +134,15 @@ class _NewTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final tile = InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(t.r),
+      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Icon(Icons.add, size: 18, color: t.muted),
+        const SizedBox(width: 6),
+        Text('新建布局 ▾', style: TextStyle(color: t.muted)),
+      ]),
+    );
     return Semantics(
       button: true,
       label: '新建布局',
@@ -141,18 +150,14 @@ class _NewTile extends StatelessWidget {
       child: SizedBox(
         width: width,
         height: 44,
-        child: CustomPaint(
-          foregroundPainter: DashedOutline(t.line, t.r),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(t.r),
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(Icons.add, size: 18, color: t.muted),
-              const SizedBox(width: 6),
-              Text('新建布局 ▾', style: TextStyle(color: t.muted)),
-            ]),
-          ),
-        ),
+        // Paper: DashedOutline's 1 px dashes are lost on e-ink; a solid frame [RappTokens.stroke] wide instead.
+        child: t.eink
+            ? DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(border: t.frame(t.line), borderRadius: BorderRadius.circular(t.r)),
+                child: tile,
+              )
+            : CustomPaint(foregroundPainter: DashedOutline(t.line, t.r), child: tile),
       ),
     );
   }
@@ -184,9 +189,16 @@ class _Movable extends StatelessWidget {
     final t = RappTokens.of(context);
     final feedback = Material(
       type: MaterialType.transparency,
-      child: Opacity(opacity: .85, child: SizedBox(width: width, child: card)),
+      child: t.eink ? SizedBox(width: width, child: card) : Opacity(opacity: .85, child: SizedBox(width: width, child: card)),
     );
-    final lifted = Opacity(opacity: .4, child: card);
+    // Paper draws nothing faded: the card's place while it is dragged is an empty frame.
+    final lifted = t.eink
+        ? DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(color: t.bg, border: t.frame(t.muted), borderRadius: BorderRadius.circular(t.r)),
+            child: card,
+          )
+        : Opacity(opacity: .4, child: card);
     final drag = _touch ? card : _SlopDraggable(data: id, feedback: feedback, childWhenDragging: lifted, child: card);
     return SizedBox(
       width: width,

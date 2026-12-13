@@ -78,6 +78,8 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
     final radius = BorderRadius.circular(t.r);
     final back = n == 0 ? null : rowBackdrop(lamp, t);
     final border = open ? t.select : (sessions || terms ? t.attention : (n > 0 ? t.line : Colors.transparent));
+    // Paper: open is a solid black block, the lamp and the count white on it.
+    final block = open && t.eink;
     // Bull: what waits is a solid yellow block with a bell, never the theme's red.
     final loud = t.alertShapes && (sessions || terms);
     return Semantics(
@@ -95,19 +97,21 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
           child: Container(
             width: 48, // fixed: the bar reserves exactly this; a long count scales down instead of growing
             constraints: const BoxConstraints(minHeight: 48),
-            decoration: BoxDecoration(borderRadius: radius, border: Border.all(color: border), color: loud ? t.attention : null),
+            decoration: BoxDecoration(color: block ? t.pickFill : (loud ? t.attention : null), borderRadius: radius, border: t.frame(border)),
             child: ClipRRect(
               borderRadius: radius,
               child: DecoratedBox(
                 decoration: (loud ? null : back) ?? const BoxDecoration(),
                 child: Container(
-                  constraints: const BoxConstraints(minHeight: 46),
+                  constraints: BoxConstraints(minHeight: 48 - 2 * t.stroke),
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   alignment: Alignment.center,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (loud)
+                      if (block)
+                        ColorFiltered(colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn), child: StatusLamp(lamp))
+                      else if (loud)
                         Icon(alertNeedsIcon, key: const Key('needs-bell'), size: 16, color: t.attentionInk)
                       else
                         StatusLamp(lamp),
@@ -123,7 +127,7 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
                                 fontFamily: t.mono,
                                 fontFamilyFallback: t.monoFallback,
                                 fontWeight: loud ? FontWeight.w700 : FontWeight.w600,
-                                color: loud ? t.attentionInk : t.text,
+                                color: block ? t.pickInk : (loud ? t.attentionInk : t.text),
                                 shadows: loud ? const [] : null,
                               ),
                             ),

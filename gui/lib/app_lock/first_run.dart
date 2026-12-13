@@ -221,7 +221,7 @@ class _Choice extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: t.bg.withValues(alpha: .8),
+            color: t.fade(t.bg, .8),
             border: Border.all(color: t.text, width: 2),
             borderRadius: BorderRadius.circular(t.r),
           ),

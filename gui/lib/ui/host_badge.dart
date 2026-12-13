@@ -45,7 +45,7 @@ class HostBadge extends StatelessWidget {
     return Container(
       key: const Key('host-badge'),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(border: Border.all(color: t.muted), borderRadius: BorderRadius.circular(4)),
+      decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(4)),
       child: Text('Host', maxLines: 1, style: style.copyWith(color: t.muted, fontWeight: FontWeight.w600)),
     );
   }

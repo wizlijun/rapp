@@ -228,16 +228,27 @@ class _TermAppsState extends State<TermApps> {
         child: Container(
           height: 48,
           padding: EdgeInsets.only(left: 12, right: handle == null ? 12 : 2),
-          decoration: held ? t.floatBox(border: t.accent) : first ? t.raiseBox(border: t.select) : t.panelBox(),
+          // Paper: the first (the one 新建 uses) is a solid black block, everything on it white.
+          decoration: held
+              ? t.floatBox(border: t.accent)
+              : first
+                  ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text)) : t.raiseBox(border: t.select))
+                  : t.panelBox(),
           child: Row(children: [
             Expanded(
               child: Text(app,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: t.text, fontWeight: first ? FontWeight.w600 : null)),
+                  style: TextStyle(color: first && !held ? t.pickInk : t.text, fontWeight: first ? FontWeight.w600 : null)),
             ),
-            if (first) ...[const SizedBox(width: 8), Text('新建时用', style: TextStyle(color: t.muted))],
-            if (handle != null) ...[const SizedBox(width: 8), handle],
+            if (first) ...[const SizedBox(width: 8), Text('新建时用', style: TextStyle(color: t.eink && !held ? t.pickInk : t.muted))],
+            if (handle != null) ...[
+              const SizedBox(width: 8),
+              if (first && !held && t.eink)
+                ColorFiltered(colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn), child: handle)
+              else
+                handle,
+            ],
           ]),
         ),
       );
@@ -246,7 +257,7 @@ class _TermAppsState extends State<TermApps> {
   Widget _install(RappTokens t, TermSuggestion s) => Padding(
         padding: const EdgeInsets.only(bottom: 6),
         child: CustomPaint(
-          foregroundPainter: DashedOutline(t.line, t.r),
+          foregroundPainter: DashedOutline(t.line, t.r, width: t.stroke),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
             child: Row(children: [

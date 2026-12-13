@@ -158,15 +158,16 @@ class _PhoneHoldButtonState extends State<PhoneHoldButton> {
     final style = Theme.of(context).textTheme.bodyMedium;
     final enabled = widget.onSend != null;
     final text = _armed ? holdConfirmLabel : widget.label;
-    final Color bg;
-    final Color fg;
+    Color bg;
+    Color fg;
     Color border;
     if (_pressed) {
       bg = t.accent;
       fg = t.accentInk;
       border = t.accent;
     } else if (_armed) {
-      bg = t.tint;
+      // Paper: white with a 3 px red frame and red words (no pale fill).
+      bg = t.eink ? t.bg : t.tint;
       fg = t.accent;
       border = t.accent;
     } else if (widget.primary) {
@@ -178,8 +179,15 @@ class _PhoneHoldButtonState extends State<PhoneHoldButton> {
       fg = t.text;
       border = t.line;
     }
+    // Paper draws nothing faded: an off button is grey words in a grey frame.
+    final off = t.eink && !enabled;
+    if (off) {
+      bg = t.bg;
+      fg = t.muted;
+      border = t.muted;
+    }
     return Opacity(
-      opacity: enabled ? 1 : 0.4,
+      opacity: enabled || t.eink ? 1 : 0.4,
       child: Semantics(
         button: true,
         enabled: enabled,
@@ -196,7 +204,7 @@ class _PhoneHoldButtonState extends State<PhoneHoldButton> {
             key: const Key('hold-box'),
             constraints: const BoxConstraints(minHeight: phonePrimaryTap),
             padding: EdgeInsets.symmetric(horizontal: widget.dense ? 4 : 16, vertical: 8),
-            decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(t.r), border: Border.all(color: border)),
+            decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(t.r), border: t.eink && _armed && !off ? Border.all(color: border, width: 3) : t.frame(border)),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [

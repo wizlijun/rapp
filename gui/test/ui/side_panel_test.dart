@@ -170,7 +170,7 @@ void main() {
       await tester.tap(find.byKey(const Key('theme-dropdown')));
       await tester.pumpAndSettle();
       final labels = [for (final th in themeOrder) themeLabel(th)];
-      expect(labels, ['Hologram', 'Terminal', 'Ink', 'Bull']);
+      expect(labels, ['Hologram', 'Terminal', 'Carbon', 'Paper', 'Bull']);
       final ys = [
         for (final l in labels)
           tester.getTopLeft(find.text(l).last).dy,
@@ -212,7 +212,7 @@ void main() {
       await tester.pumpAndSettle();
       final box = tester.renderObject<RenderParagraph>(find.text('Terminal').first).text.style!;
       expect((box.fontSize, box.fontWeight), (12.0, FontWeight.w600));
-      final row = tester.renderObject<RenderParagraph>(find.text('Ink')).text.style!;
+      final row = tester.renderObject<RenderParagraph>(find.text('Carbon')).text.style!;
       expect(row.fontSize, 12);
     });
   });
@@ -231,7 +231,7 @@ void main() {
     await tester.pumpWidget(wrap(panel(), disableAnimations: true));
     await tester.tap(find.byKey(const Key('theme-dropdown')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Ink').last);
+    await tester.tap(find.text('Carbon').last);
     await tester.pumpAndSettle();
     expect(s.prefs.theme, RappTheme.westworld);
     expect(UiPrefs.load('${tmp.path}/devices/dev1').theme, RappTheme.westworld);

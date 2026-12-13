@@ -45,22 +45,23 @@ String inboundWho(ServiceSession s, String? Function(String id) known) {
   return declared != null && declared.isNotEmpty ? declared : s.peer;
 }
 
-/// How long since [since] (Unix seconds), rounded down; unknown or in the future reads 0 秒.
-String inboundAge(Object? since, DateTime now) {
+/// How long since [since] (Unix seconds), rounded down; unknown or in the future reads 0 秒. [minutes] (Paper, whose
+/// e-ink screen redraws slowly and ticks once a minute): under a minute reads 不到 1 分钟.
+String inboundAge(Object? since, DateTime now, {bool minutes = false}) {
   final secs = since is num ? now.millisecondsSinceEpoch ~/ 1000 - since.toInt() : 0;
   final d = secs < 0 ? 0 : secs;
-  if (d < 60) return '$d 秒';
+  if (d < 60) return minutes ? '不到 1 分钟' : '$d 秒';
   if (d < 3600) return '${d ~/ 60} 分钟';
   return '${d ~/ 3600} 小时';
 }
 
 /// The card's second line.
-String inboundSubtitle(ServiceSession s, String? Function(String id) known, DateTime now) =>
-    inboundOthers(s, known, now).join(' · ');
+String inboundSubtitle(ServiceSession s, String? Function(String id) known, DateTime now, {bool minutes = false}) =>
+    inboundOthers(s, known, now, minutes: minutes).join(' · ');
 
 /// Who is in, for how long, and 传文件 when it carries files: the end of the card's second line.
-List<String> inboundOthers(ServiceSession s, String? Function(String id) known, DateTime now) =>
-    [inboundWho(s, known), inboundAge(s.since, now), if (s.side) '传文件'];
+List<String> inboundOthers(ServiceSession s, String? Function(String id) known, DateTime now, {bool minutes = false}) =>
+    [inboundWho(s, known), inboundAge(s.since, now, minutes: minutes), if (s.side) '传文件'];
 
 /// This machine's labels, and how to change them (over the local service): the 本机 column's cards show them and
 /// their menu changes them (spec §7.4).
@@ -81,7 +82,7 @@ class LocalLabels {
 }
 
 /// 正在被接入 · N and one card per session, then the labelled sessions nobody is in on (with [labels]); nothing at
-/// all when there are neither. The ages tick once a second while someone is in.
+/// all when there are neither. The ages tick once a second while someone is in (once a minute in Paper).
 class InboundGroup extends StatefulWidget {
   const InboundGroup({
     super.key,
@@ -108,9 +109,12 @@ class InboundGroup extends StatefulWidget {
 class _InboundGroupState extends State<InboundGroup> {
   Timer? _tick;
 
+  /// Whether [_tick] ticks by the minute (Paper).
+  bool _byMinute = false;
+
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     _follow();
   }
 
@@ -121,11 +125,14 @@ class _InboundGroupState extends State<InboundGroup> {
   }
 
   void _follow() {
-    if (widget.sessions.isEmpty) {
+    final byMinute = RappTokens.of(context).eink;
+    if (widget.sessions.isEmpty || byMinute != _byMinute) {
       _tick?.cancel();
       _tick = null;
-    } else {
-      _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
+    }
+    _byMinute = byMinute;
+    if (widget.sessions.isNotEmpty) {
+      _tick ??= Timer.periodic(byMinute ? const Duration(minutes: 1) : const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
       });
     }
@@ -180,7 +187,7 @@ class _InboundGroupState extends State<InboundGroup> {
           _InboundCard(
             session: s,
             title: inboundTitle(s.app),
-            others: inboundOthers(s, widget.known, now),
+            others: inboundOthers(s, widget.known, now, minutes: t.eink),
             spoken: '${inboundWho(s, widget.known)}${s.side ? '，传文件' : ''}',
             onKick: () => _kick(s.sid),
             labels: labels,
