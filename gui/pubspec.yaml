@@ -38,9 +38,10 @@ flutter:
     - assets/state_rules.json
     - assets/model_tiers.json
     - assets/licenses/
-    # The reader, built from gui/pages (npm run build there).
+    # The built-in pages, built from gui/pages (npm run build there).
     - assets/pages/reader/
     - assets/pages/reader/fonts/
+    - assets/pages/canvas/
   # The terminal's font (no ligatures) and its symbol fallback, so every console draws the grid the same way.
   fonts:
     - family: JetBrains Mono

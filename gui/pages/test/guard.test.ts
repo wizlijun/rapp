@@ -2,7 +2,7 @@
 // The anti-goals of the built-in browser spec §3 that a reading of the source can hold: no script channel into the app, no
 // third-party web view, androidx.webkit only for the web pages' own store (profiles), no @moraya/core, and a page that loads
 // nothing from the network.
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -76,5 +76,28 @@ describe('the shipped reader loads nothing from the network', () => {
     expect(css).not.toMatch(/url\(\s*["']?(https?:)?\/\//)
     expect(css).not.toMatch(/@import/)
     expect(css).not.toContain('url()')
+  })
+})
+
+describe('the shipped canvas loads nothing from the network', () => {
+  const dir = join(gui, 'assets/pages/canvas')
+  const html = readFileSync(join(dir, 'index.html'), 'utf8')
+  const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1] ?? ''
+  it('has the policy of the plan', () => {
+    expect(csp).toBe("default-src 'none'; script-src rapp-app: file:; style-src rapp-app: file: 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+  })
+  it('no source in it names the web', () => {
+    for (const part of csp.split(';')) expect(part, part).not.toMatch(/https?:|\*|'unsafe-eval'/)
+  })
+  it('no inline script', () => {
+    expect(html).not.toMatch(/<script(?![^>]*\ssrc=)/)
+  })
+  it('its style loads nothing', () => {
+    const css = readFileSync(join(dir, 'canvas.css'), 'utf8')
+    expect(css).not.toMatch(/url\(/)
+    expect(css).not.toMatch(/@import/)
+  })
+  it('has no fonts of its own', () => {
+    expect(existsSync(join(dir, 'fonts'))).toBe(false)
   })
 })

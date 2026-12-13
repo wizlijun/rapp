@@ -4,8 +4,11 @@
 import type { Marked, Token } from 'marked'
 import { extractTocHeadings, type TocHeading } from './headings'
 import { headingName, resolveRef } from './links'
-import { renderPeleSvg, type PeleRenderOptions } from './pele-renderer'
+import { renderPeleSvg } from './pele-renderer'
 import { createMarked, joinSoftBreaks, renderText, sanitize, splitFrontmatter } from './render'
+import { appearance, applyTheme, DEFAULT_THEME, type Theme } from './theme'
+
+export type { Theme } from './theme'
 
 export interface Doc {
   kind: 'markdown' | 'text'
@@ -29,17 +32,6 @@ export interface BesideState {
   toc: Companion | null
 }
 
-/** The app's colours (RappTokens), which the page takes for its own. */
-export interface Theme {
-  bg: string
-  text: string
-  muted: string
-  line: string
-  raise: string
-  link: string
-  warn: string
-}
-
 export type Panel = 'outline' | 'card'
 
 export interface Reader {
@@ -55,24 +47,6 @@ const HEADINGS = 'h1, h2, h3, h4, h5, h6'
 /** Wider than this, the outline stands on the right; narrower, it comes up from below. */
 const WIDE = 700
 const TOLD_FOR = 3000
-
-/** Until the app says otherwise: the app's themes are all dark. */
-const DEFAULT_THEME: Theme = {
-  bg: '#121212', text: '#f4f4f2', muted: '#a3a3a0', line: '#3a3a3a', raise: '#1e1e1e', link: '#6fb8ff', warn: '#ff9f0a',
-}
-
-/** Diagrams in the app's colours. */
-function appearance(t: Theme): NonNullable<PeleRenderOptions['appearance']> {
-  return {
-    theme: 'dark',
-    themeVariables: {
-      background: t.bg, primaryColor: t.link, primaryTextColor: t.text, primaryBorderColor: t.muted,
-      lineColor: t.text, secondaryColor: t.raise, tertiaryColor: t.line,
-    },
-  }
-}
-
-const COLOURS: (keyof Theme)[] = ['bg', 'text', 'muted', 'line', 'raise', 'link', 'warn']
 
 export function createReader(document: Document): Reader {
   const window = document.defaultView!
@@ -270,8 +244,7 @@ export function createReader(document: Document): Reader {
 
   function setTheme(t: Theme) {
     theme = t
-    const style = document.documentElement.style
-    for (const name of COLOURS) style.setProperty(`--${name}`, t[name])
+    applyTheme(document.documentElement.style, t)
   }
 
   /** The heading the text is at, marked in the outline. */

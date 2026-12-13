@@ -1,0 +1,395 @@
+{
+  "edges": [
+    {
+      "fromNode": "c2/k/item:RAPP-261213-02",
+      "fromSide": "right",
+      "id": "c2/l/250068177-1797160200-01",
+      "label": "depends",
+      "rapp": {
+        "record": "250068177-1797160200-01",
+        "rel": "depends",
+        "role": "link",
+        "v": 1
+      },
+      "toEnd": "arrow",
+      "toNode": "c2/k/item:RAPP-261213-01",
+      "toSide": "left"
+    }
+  ],
+  "nodes": [
+    {
+      "height": 300,
+      "id": "c1",
+      "label": "谁在何时交付",
+      "rapp": {
+        "data": {
+          "count": 3,
+          "latest": 1797157200,
+          "x": {
+            "axis": "time",
+            "from": 1794182400,
+            "scale": "week",
+            "to": 1797206400
+          }
+        },
+        "role": "frame",
+        "rules": "每做完一件事推一条 delivery，带上会话编号。",
+        "source": {
+          "gather": {
+            "kind": [
+              "delivery",
+              "milestone"
+            ],
+            "last": "30d",
+            "layers": [
+              "project",
+              "personal"
+            ]
+          }
+        },
+        "template": "lanes",
+        "v": 1
+      },
+      "type": "group",
+      "width": 960,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "height": 80,
+      "id": "c1/y/Mac 上的 Host",
+      "rapp": {
+        "axis": "y",
+        "data": {
+          "count": 1,
+          "label": "Mac 上的 Host"
+        },
+        "frame": "c1",
+        "role": "lane",
+        "v": 1,
+        "value": "Mac 上的 Host"
+      },
+      "text": "Mac 上的 Host 1",
+      "type": "text",
+      "width": 140,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "height": 80,
+      "id": "c1/y/Windows 上的 Host",
+      "rapp": {
+        "axis": "y",
+        "data": {
+          "count": 1,
+          "label": "Windows 上的 Host"
+        },
+        "frame": "c1",
+        "role": "lane",
+        "v": 1,
+        "value": "Windows 上的 Host"
+      },
+      "text": "Windows 上的 Host 1",
+      "type": "text",
+      "width": 140,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "height": 80,
+      "id": "c1/y/你",
+      "rapp": {
+        "axis": "y",
+        "data": {
+          "count": 1,
+          "label": "你"
+        },
+        "frame": "c1",
+        "role": "lane",
+        "v": 1,
+        "value": "你"
+      },
+      "text": "你 1",
+      "type": "text",
+      "width": 140,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "color": "4",
+      "height": 56,
+      "id": "c1/r/250068177-1797150000-01",
+      "rapp": {
+        "data": {
+          "at": 1797150000,
+          "badge": "delivery",
+          "lane": {
+            "y": "Mac 上的 Host"
+          },
+          "title": "会话历史第 2 段验收通过"
+        },
+        "frame": "c1",
+        "key": "task:session-park",
+        "record": "250068177-1797150000-01",
+        "ref": {
+          "session": "250068177/1796734500T00"
+        },
+        "role": "card",
+        "style": {
+          "tone": "ok"
+        },
+        "v": 1
+      },
+      "text": "**会话历史第 2 段验收通过**\ndelivery",
+      "type": "text",
+      "width": 200,
+      "x": 729,
+      "y": 40
+    },
+    {
+      "color": "4",
+      "height": 56,
+      "id": "c1/r/462920235-1797153600-01",
+      "rapp": {
+        "data": {
+          "at": 1797153600,
+          "badge": "delivery",
+          "lane": {
+            "y": "Windows 上的 Host"
+          },
+          "title": "Windows 门禁跑通"
+        },
+        "frame": "c1",
+        "record": "462920235-1797153600-01",
+        "ref": {
+          "commit": "3cf4f280",
+          "session": "462920235/1797150900T02"
+        },
+        "role": "card",
+        "style": {
+          "tone": "ok"
+        },
+        "v": 1
+      },
+      "text": "**Windows 门禁跑通**\ndelivery",
+      "type": "text",
+      "width": 200,
+      "x": 730,
+      "y": 120
+    },
+    {
+      "color": "4",
+      "height": 56,
+      "id": "c1/r/250068177-1797157200-01",
+      "rapp": {
+        "data": {
+          "at": 1797157200,
+          "badge": "milestone",
+          "lane": {
+            "y": "你"
+          },
+          "title": "0.16 定方向"
+        },
+        "frame": "c1",
+        "key": "milestone:0.16",
+        "record": "250068177-1797157200-01",
+        "role": "card",
+        "style": {
+          "tone": "ok"
+        },
+        "v": 1
+      },
+      "text": "**0.16 定方向**\nmilestone",
+      "type": "text",
+      "width": 200,
+      "x": 730,
+      "y": 200
+    },
+    {
+      "height": 320,
+      "id": "c2",
+      "label": "0.16 的工作项",
+      "rapp": {
+        "data": {
+          "count": 2,
+          "latest": 1797163600
+        },
+        "params": {
+          "limits": {
+            "per": {
+              "doing": 3
+            }
+          }
+        },
+        "role": "frame",
+        "rules": "工作项的状态变了，用同一个 key 再推一条 item。",
+        "skill": "gather-issues",
+        "source": {
+          "gather": {
+            "class": [
+              "issues"
+            ],
+            "kind": [
+              "item"
+            ],
+            "layers": [
+              "project"
+            ]
+          }
+        },
+        "template": "board",
+        "v": 1
+      },
+      "type": "group",
+      "width": 960,
+      "x": 0,
+      "y": 340
+    },
+    {
+      "height": 32,
+      "id": "c2/x/todo",
+      "rapp": {
+        "axis": "x",
+        "data": {
+          "count": 1,
+          "label": "待办"
+        },
+        "frame": "c2",
+        "role": "lane",
+        "v": 1,
+        "value": "todo"
+      },
+      "text": "待办 1",
+      "type": "text",
+      "width": 230,
+      "x": 20,
+      "y": 380
+    },
+    {
+      "height": 32,
+      "id": "c2/x/doing",
+      "rapp": {
+        "axis": "x",
+        "data": {
+          "count": 1,
+          "label": "进行中",
+          "limit": 3
+        },
+        "frame": "c2",
+        "role": "lane",
+        "v": 1,
+        "value": "doing"
+      },
+      "text": "进行中 1 / 3",
+      "type": "text",
+      "width": 230,
+      "x": 250,
+      "y": 380
+    },
+    {
+      "height": 32,
+      "id": "c2/x/review",
+      "rapp": {
+        "axis": "x",
+        "data": {
+          "count": 0,
+          "label": "评审"
+        },
+        "frame": "c2",
+        "role": "lane",
+        "v": 1,
+        "value": "review"
+      },
+      "text": "评审 0",
+      "type": "text",
+      "width": 230,
+      "x": 480,
+      "y": 380
+    },
+    {
+      "height": 32,
+      "id": "c2/x/done",
+      "rapp": {
+        "axis": "x",
+        "data": {
+          "count": 0,
+          "label": "完成"
+        },
+        "frame": "c2",
+        "role": "lane",
+        "v": 1,
+        "value": "done"
+      },
+      "text": "完成 0",
+      "type": "text",
+      "width": 230,
+      "x": 710,
+      "y": 380
+    },
+    {
+      "height": 56,
+      "id": "c2/k/item:RAPP-261213-02",
+      "rapp": {
+        "data": {
+          "at": 1797160100,
+          "lane": {
+            "x": "todo"
+          },
+          "sub": "Windows 上的 Host",
+          "title": "rapp gather 的 4 条命令"
+        },
+        "frame": "c2",
+        "key": "item:RAPP-261213-02",
+        "record": "250068177-1797160100-01",
+        "role": "card",
+        "v": 1
+      },
+      "text": "**rapp gather 的 4 条命令**\nWindows 上的 Host",
+      "type": "text",
+      "width": 200,
+      "x": 35,
+      "y": 424
+    },
+    {
+      "height": 56,
+      "id": "c2/k/item:RAPP-261213-01",
+      "rapp": {
+        "data": {
+          "at": 1797163600,
+          "badge": "High",
+          "lane": {
+            "x": "doing"
+          },
+          "sub": "Mac 上的 Host",
+          "title": "中心服务加 gather"
+        },
+        "frame": "c2",
+        "key": "item:RAPP-261213-01",
+        "record": "250068177-1797163600-01",
+        "role": "card",
+        "v": 1
+      },
+      "text": "**中心服务加 gather**\nMac 上的 Host · High",
+      "type": "text",
+      "width": 200,
+      "x": 265,
+      "y": 424
+    },
+    {
+      "height": 120,
+      "id": "t1",
+      "text": "## 0.16\n先做汇聚，再做画布。",
+      "type": "text",
+      "width": 280,
+      "x": 1000,
+      "y": 0
+    }
+  ],
+  "rapp": {
+    "at": 1797164000,
+    "from": "canvas/progress.canvas",
+    "kind": "scene",
+    "seq": 9,
+    "v": 1
+  }
+}
