@@ -102,7 +102,7 @@
   - [ ] 第 9 条：B 的 Host 在忙（不是 Claude Code）时从 A 送，退出 3；B 装老版本 rapp，退出 1（`no host`）
   - [ ] 第 10 条：`rapp term send <Host 终端> 'x'` 照旧送到，stderr 多一句「给 Host 送话可以用 rapp host send…」；`--json` 时没有
   - [ ] 第 12 条：`rapp audit` 两边都有这次送字的记录，成功和拒绝都有，拒绝原因是中文
-- 已知：Host 的程序退出后再也起不来时，`host send` 也一直说「Host 刚启动」（程序没在跑算 `starting`），`--wait` 要等到时才拒绝。真遇上再看要不要分出「Host 没在跑」
+- [x] Host 的程序退出后再也起不来时，`host send` 不再一直说「Host 刚启动」：启动连着失败、目录不在、90 秒内没有启动时回 `down`（「Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑」，退出 1，`--wait` 不等）；正在起来的照旧 `starting`（规格 §4 第 4a 条、§9 第 12 条；分支 `fix/host-send-followups`）
 - [ ] **`RAPP_TERM` 换终端后变旧**（host-mail 试用 2026-12-13 发现）：Host 换终端后在新终端里 `/resume` 接回对话，进程里的 `RAPP_TERM` 还是旧终端 id，`rapp term park/end` 报 `no caller`，要手动带新编号。`host send` 用进程树兜底（规格 §4.1），`rapp term` 本身要另修
 - [ ] 带 `host send` 的版本发出来以后，sotvault 的 host-mail 技能把门铃换成 `rapp host send --on`（规格 §6）
 
