@@ -370,7 +370,15 @@ fn cards(f: &Frame, filter: &Filter, input: &Input) -> Drawn {
     for (k, p) in all.iter().enumerate().skip(hidden) {
         let (i, j) = cells[k];
         let place = place(&main, p, slots[k], col(i), row(j));
-        nodes.push(card_node(f, &t, p, place));
+        // The card's lanes by value, so an export need not guess them from where it sits: a full
+        // cell's cards run past its bottom.
+        let mut lane = Map::new();
+        for (axis, cat, ls, n) in [("x", x_cat, &xl, i), ("y", y_cat, &yl, j)] {
+            if let Some(l) = ls.get(n).filter(|_| cat) {
+                lane.insert(axis.into(), head_value(l));
+            }
+        }
+        nodes.push(card_node(f, &t, p, lane, place));
     }
     if hidden > 0 {
         let place = Place { x: f.x + f.width - PAD - MORE_W, y: f.y + 6, w: MORE_W, h: MORE_H };
@@ -504,17 +512,21 @@ fn lane_node(f: &Frame, axis: &str, lane: &Lane, limit: Option<u64>, place: Plac
         text.push_str(&format!(" / {n}"));
         data["limit"] = json!(n);
     }
-    // The schema takes a string or a number.
-    let value = match &lane.value {
-        v @ (Value::String(_) | Value::Number(_)) => v.clone(),
-        v => Value::String(canon(v)),
-    };
-    let mut ext = json!({"v": 1, "role": "lane", "frame": f.id, "axis": axis, "value": value, "data": data});
+    let mut ext = json!({"v": 1, "role": "lane", "frame": f.id, "axis": axis, "value": head_value(lane), "data": data});
     let over = limit.is_some_and(|n| lane.count as u64 > n);
     if over {
         ext["style"] = json!({"tone": "bad"});
     }
     text_node(format!("{}/{axis}/{}", f.id, lane.id_part), place, text, over.then_some("1"), ext)
+}
+
+/// A lane head's `rapp.value`, and a card's `data.lane` value for it: the schema takes a string or
+/// a number.
+fn head_value(lane: &Lane) -> Value {
+    match &lane.value {
+        v @ (Value::String(_) | Value::Number(_)) => v.clone(),
+        v => Value::String(canon(v)),
+    }
 }
 
 /// Markdown's own characters in a title, escaped.
@@ -529,7 +541,7 @@ fn escape(s: &str) -> String {
     out
 }
 
-fn card_node(f: &Frame, t: &Template, p: &Pick, place: Place) -> Node {
+fn card_node(f: &Frame, t: &Template, p: &Pick, lane: Map<String, Value>, place: Place) -> Node {
     let r = p.rec;
     let c = &t.card;
     let title = shown(r, Some(&c.title)).unwrap_or_default();
@@ -565,6 +577,9 @@ fn card_node(f: &Frame, t: &Template, p: &Pick, place: Place) -> Node {
     });
     if let Some(u) = until {
         data.insert("until".into(), json!(u));
+    }
+    if !lane.is_empty() {
+        data.insert("lane".into(), Value::Object(lane));
     }
 
     let tone = t.tone.as_ref().and_then(|tn| tone_of(tn, r));

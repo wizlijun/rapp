@@ -127,6 +127,18 @@ fn progress_example_matches_in_shape() {
         let (c, l) = (scene.node(card).unwrap(), lane(v));
         assert!(c.x >= l.x && c.x + c.width <= l.x + l.width, "{card} is not in {v}");
     }
+    // Each card names its lanes by value, on the category axes only (not in the hand-written
+    // example: exports read it).
+    let lanes = [
+        ("c1/r/250068177-1797150000-01", json!({"y": "Mac 上的 Host"})),
+        ("c1/r/462920235-1797153600-01", json!({"y": "Windows 上的 Host"})),
+        ("c1/r/250068177-1797157200-01", json!({"y": "你"})),
+        ("c2/k/item:RAPP-261213-02", json!({"x": "todo"})),
+        ("c2/k/item:RAPP-261213-01", json!({"x": "doing"})),
+    ];
+    for (card, want) in lanes {
+        assert_eq!(scene.node(card).unwrap().ext().unwrap()["data"]["lane"], want, "{card}");
+    }
 
     // The scene's own header, its shape, and no live anywhere.
     assert_eq!(scene.rest["rapp"], json!({"v": 1, "kind": "scene", "from": "canvas/progress.canvas", "at": 1797164000, "seq": 9}));

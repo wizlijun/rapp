@@ -1,6 +1,7 @@
 //! The second segment's exports (canvas spec §12, A19): one container of a scene as a Mermaid
 //! `kanban` or `timeline`, a Markdown table or CSV. Only the scene is read (A9): a card's lanes
-//! are the lane heads its top-left corner falls in, and its texts and times are its `rapp.data`.
+//! are the lane heads whose `rapp.value` its `data.lane` names, and its texts and times are its
+//! `rapp.data`.
 
 use std::cmp::Ordering;
 
@@ -84,14 +85,17 @@ impl<'a> Table<'a> {
     fn of(scene: &'a Canvas, frame: &str) -> Table<'a> {
         let ext_str = |n: &'a Node, k: &str| n.ext().and_then(|e| e.get(k)).and_then(Value::as_str);
         let mine = |n: &&'a Node| ext_str(n, "frame") == Some(frame);
-        let lanes = |axis: &str| -> Vec<(i64, &'a str)> {
+        let lanes = |axis: &str| -> Vec<(Option<&'a Value>, &'a str)> {
             let heads = scene.nodes.iter().filter(mine).filter(|n| n.role() == Some("lane") && ext_str(n, "axis") == Some(axis));
             let label = |n: &'a Node| n.ext().and_then(|e| e.get("data")).and_then(|d| d.get("label")).and_then(Value::as_str);
-            heads.map(|n| (if axis == "x" { n.x } else { n.y }, label(n).unwrap_or_default())).collect()
+            heads.map(|n| (n.ext().and_then(|e| e.get("value")), label(n).unwrap_or_default())).collect()
         };
         let (xl, yl) = (lanes("x"), lanes("y"));
-        // The last lane that starts at or before the card's corner.
-        let lane = |ls: &[(i64, &str)], pos: i64| (!ls.is_empty()).then(|| ls.iter().rposition(|(lo, _)| *lo <= pos).unwrap_or(0));
+        // The lane whose value the card's `data.lane` names on this axis.
+        let lane = |ls: &[(Option<&Value>, &str)], data: &Map<String, Value>, axis: &str| {
+            let v = data.get("lane").and_then(|l| l.get(axis))?;
+            ls.iter().position(|(head, _)| *head == Some(v))
+        };
         let mut cards: Vec<Card> = scene
             .nodes
             .iter()
@@ -100,11 +104,11 @@ impl<'a> Table<'a> {
             .filter_map(|n| {
                 let data = n.ext()?.get("data")?.as_object()?;
                 let record = ext_str(n, "record")?;
-                Some(Card { x: lane(&xl, n.x), y: lane(&yl, n.y), data, record, key: ext_str(n, "key") })
+                Some(Card { x: lane(&xl, data, "x"), y: lane(&yl, data, "y"), data, record, key: ext_str(n, "key") })
             })
             .collect();
         cards.sort_by(|a, b| (a.x, a.y, a.at(), a.record).cmp(&(b.x, b.y, b.at(), b.record)));
-        let labels = |ls: Vec<(i64, &'a str)>| ls.into_iter().map(|(_, l)| l).collect();
+        let labels = |ls: Vec<(Option<&'a Value>, &'a str)>| ls.into_iter().map(|(_, l)| l).collect();
         Table { xs: labels(xl), ys: labels(yl), cards }
     }
 
@@ -169,7 +173,7 @@ fn markdown(t: &Table, tz: &dyn Fn(u64) -> String) -> String {
     head.extend(extra.iter().map(|(name, _)| *name));
     head.push("时间");
 
-    let row = |cells: Vec<String>| format!("| {} |\n", cells.iter().map(|c| one_line(c).replace('|', "\\|")).collect::<Vec<_>>().join(" | "));
+    let row = |cells: Vec<String>| format!("| {} |\n", cells.iter().map(|c| one_line(c).replace('\\', "\\\\").replace('|', "\\|")).collect::<Vec<_>>().join(" | "));
     let mut out = row(head.iter().map(|h| h.to_string()).collect());
     out.push_str(&row(vec!["---".into(); head.len()]));
     for c in &t.cards {
@@ -422,5 +426,45 @@ mod tests {
         for f in [Format::MermaidKanban, Format::MermaidTimeline, Format::Markdown, Format::Csv] {
             assert_eq!(Format::parse(f.word()), Ok(f));
         }
+    }
+
+    #[test]
+    fn overfull_cell_keeps_its_rows() {
+        let risk = |id: &str, prob: u64, impact: u64| {
+            rec(json!({"v": 1, "id": id, "at": NOW - 100, "scope": "rapp", "layer": "project", "kind": "risk",
+                       "title": id, "key": format!("risk:{id}"), "state": "open", "fields": {"prob": prob, "impact": impact}}))
+        };
+        let rs = vec![risk("a", 1, 5), risk("b", 1, 5), risk("c", 1, 5), risk("d", 2, 3)];
+        let frame = json!({"id": "r1", "type": "group", "x": 0, "y": 800, "width": 960, "height": 320, "label": "风险",
+                           "rapp": {"v": 1, "role": "frame", "template": "risk", "source": {"gather": {}}}});
+        let c = scene_with(&rs, vec![frame]);
+        // The cell (1, 5) is too short for three cards: the later ones run into the rows below.
+        let ys: Vec<i64> = ["a", "b", "c"].iter().map(|k| c.node(&format!("r1/k/risk:{k}")).unwrap().y).collect();
+        assert!(ys[2] >= c.node("r1/y/3").unwrap().y, "{ys:?}");
+        assert_eq!(c.node("r1/k/risk:c").unwrap().ext().unwrap()["data"]["lane"], json!({"x": 1, "y": 5}));
+
+        let csv = run(&c, "r1", "csv").unwrap();
+        let rows: Vec<(&str, &str, &str)> = csv
+            .lines()
+            .skip(1)
+            .map(|l| {
+                let f: Vec<&str> = l.split(',').collect();
+                (f[0], f[1], f[2])
+            })
+            .collect();
+        assert_eq!(rows, [("1", "5", "a"), ("1", "5", "b"), ("1", "5", "c"), ("2", "3", "d")], "{csv}");
+        let md = run(&c, "r1", "markdown").unwrap();
+        let rows: Vec<&str> = md.lines().skip(2).collect();
+        assert!(rows[..3].iter().all(|r| r.starts_with("| 1 | 5 | ")), "{md}");
+        assert!(rows[3].starts_with("| 2 | 3 | d |"), "{md}");
+    }
+
+    #[test]
+    fn markdown_escapes_backslashes() {
+        let mut rs = records();
+        rs.push(rec(json!({"v": 1, "id": "s-1797163700-01", "at": 1_797_163_700u64, "scope": "rapp", "layer": "project",
+                           "kind": "item", "src": "issues", "title": "a\\", "key": "item:slash", "state": "todo"})));
+        let md = run(&scene(&rs), "c2", "markdown").unwrap();
+        assert!(md.contains("| 待办 | a\\\\ |  |  | "), "{md}");
     }
 }
