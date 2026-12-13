@@ -11,7 +11,7 @@ Buildless HTML, CSS and JavaScript. Preview from the repository root:
 python3 -m http.server 4173 --bind 127.0.0.1 --directory website
 ```
 
-Open http://127.0.0.1:4173/. English is the default; `?lang=ja` and `?lang=zh` link directly to the other languages. The theme selector offers MATRIX (default), WESTWORLD, and AVATAR from the existing app palettes.
+Open http://127.0.0.1:4173/. English is the default; `?lang=ja` and `?lang=zh` link directly to the other languages. The theme selector offers the app's five themes with the app's names and colours: Hologram (default), Terminal, Carbon, Paper (black on white, for colour e-ink screens) and Bull (warm red on deep warm black).
 
 Downloads are resolved independently per platform from the public GitHub releases API, including pagination. Drafts and prereleases are excluded. Exact asset URLs are used, rather than `/releases/latest/download`, because macOS and Linux packages can belong to different releases. `releases.json` is a verified fallback snapshot refreshed for 0.15.214; refresh it before publication. If GitHub cannot be reached, the version label says the list is saved. The Android tablet package, `rapp-<version>-android-arm64.apk` (Android 14+, arm64), gets its own row; it is never the main download, which only offers desktop systems. The Linux package is specifically for Omarchy / Arch x86_64, not all Linux distributions.
 

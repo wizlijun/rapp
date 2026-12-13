@@ -20,7 +20,7 @@ const copy = {
     relayTitle: 'Your relay. Your rules.',
     e2e: 'End-to-end encrypted.',
     relayNote: 'rApp 0.6+ on both devices · Open UDP 22026 · Save the key printed at install',
-    script: 'View script ↗', releases: 'Releases ↗', theme: 'Theme', themes: { matrix: 'Terminal', westworld: 'Ink', avatar: 'Hologram' },
+    script: 'View script ↗', releases: 'Releases ↗', theme: 'Theme', themes: { avatar: 'Hologram', matrix: 'Terminal', westworld: 'Carbon', paper: 'Paper', bull: 'Bull' },
     copied: 'Copied', copy: 'Copy install command',
     legacy: 'Linux v0.5.2 uses legacy connections. The E2E relay requires rApp 0.6+ on both devices.',
     cached: 'Saved release list', unsupported: 'Choose a supported platform below.',
@@ -44,7 +44,7 @@ const copy = {
     relayTitle: '自分の中継サーバーを、自由に。',
     e2e: 'エンドツーエンド暗号化。',
     relayNote: '両端に rApp 0.6 以降が必要 · UDP 22026 を開放 · インストール時のキーを保存',
-    script: 'スクリプト ↗', releases: 'リリース ↗', theme: 'テーマ', themes: { matrix: 'Terminal', westworld: 'Ink', avatar: 'Hologram' },
+    script: 'スクリプト ↗', releases: 'リリース ↗', theme: 'テーマ', themes: { avatar: 'Hologram', matrix: 'Terminal', westworld: 'Carbon', paper: 'Paper', bull: 'Bull' },
     copied: 'コピーしました', copy: 'インストールコマンドをコピー',
     legacy: 'Linux v0.5.2 は旧接続方式です。E2E 中継には両端で rApp 0.6 以降が必要です。',
     cached: '保存済みリリース一覧', unsupported: '下から対応プラットフォームを選択してください。',
@@ -68,7 +68,7 @@ const copy = {
     relayTitle: '自己的中继，自己掌握。',
     e2e: '端到端加密。',
     relayNote: '两端均需 rApp 0.6+ · 开放 UDP 22026 · 保存安装时显示的 key',
-    script: '查看脚本 ↗', releases: '发布记录 ↗', theme: '主题', themes: { matrix: 'Terminal', westworld: 'Ink', avatar: 'Hologram' },
+    script: '查看脚本 ↗', releases: '发布记录 ↗', theme: '主题', themes: { avatar: 'Hologram', matrix: 'Terminal', westworld: 'Carbon', paper: 'Paper', bull: 'Bull' },
     copied: '已复制', copy: '复制安装命令',
     legacy: 'Linux v0.5.2 使用旧连接方式；E2E 新中继需要两端均为 rApp 0.6+。',
     cached: '已保存的版本列表', unsupported: '请从下方选择支持的平台。',
@@ -293,7 +293,11 @@ document.querySelectorAll('[data-language]').forEach(el => el.addEventListener('
 }));
 
 $('#theme').value = document.documentElement.dataset.theme;
-$('#theme').addEventListener('change', event => { document.documentElement.dataset.theme = event.target.value; });
+$('#theme').addEventListener('change', event => {
+  document.documentElement.dataset.theme = event.target.value;
+  // The browser's own bar takes the page's colour, white under Paper.
+  document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
+});
 
 $('#copy').addEventListener('click', async () => {
   try {
