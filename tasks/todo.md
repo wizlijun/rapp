@@ -107,6 +107,20 @@
   - [ ] 还没解决的一半：旧终端开的小弟，`by` 记的是旧终端。新终端名字一样（「重新打开的父终端」那条）才能收；当时旧的叫「森太一」、新的叫「森·太一」，所以带对编号也报 `not own`。要不要让 Host 的新终端接管 Host 旧终端开的小弟，待定
 - [ ] 带 `host send` 的版本发出来以后，sotvault 的 host-mail 技能把门铃换成 `rapp host send --on`（规格 §6）
 
+## 锁屏、应用锁、折叠都不挡别的设备用服务（SF-261213-29，分支 `fix/sf-261213-29`）
+
+两台电脑 A、B，同一把 key、A 已经用设备密码登录过 B，B 开着 Host。testkit 已过（`host_component` 的 `a_locked_*`、`reply_term` 的 `reply_term_reaches_a_folded_device`），下面是真机：
+
+- [ ] ① B 锁屏（⌃⌘Q 或 Win+L）：A 的终端里 `rapp host send --on B '在吗'` 立刻送到；`rapp term send B/<Host 终端> 'x'` 送到；`rapp term read B/<Host 终端>` 看得到。全程 A 上不弹「输入系统密码」
+- [ ] ② 还是 B 锁屏：A 的 rApp 里点开 B 的 Host 卡片（文字终端），能看能打字，不出锁屏横条；再点 B 的「桌面」，照旧出「远程电脑已锁屏；输入系统密码解锁」
+- [ ] ③ B 锁屏时 A 上 `rapp app send B/claude …`：照旧拒绝，说「电脑锁着屏，先解锁」（操作窗口要解锁，这条是对的）
+- [ ] ④ B 的「应用锁」锁着（B 的 rApp 停在应用锁的输密码页）：重复 ①，照样送到；B 的界面还是锁着的，没被打开
+- [ ] ⑤ B 锁着应用锁、B 上的 Host 弹出要人点的确认（「需要你」）：B 本机不能点（锁着）；到 A 或手机上的「需要你」里答，送到
+- [ ] ⑥ A 在总览里把 B 折叠成竖条：重复 ① 照样送到；送完 B 还是竖条，没有展开，托盘菜单里也还是不列 B
+- [ ] ⑦ 把 B 标成「公共电脑」：A 上 `rapp term send B/…` 说「B：那台是公共电脑，不让别的设备连进来」；取消公共电脑后恢复
+- [ ] ⑧ 换一台没用设备密码登录过 B 的设备 C（同一把 key）：C 上 `rapp host send --on B 'x'` 说「还没在 rApp 里登录过那台设备；点开它，输一次它的设备密码（不是开机密码），再试」；C 的 rApp 添加 B 不填密码时提示「要输入对方电脑的设备密码（在那台电脑的「本机」页，不是开机密码）」
+- [ ] ⑨ Windows：没人登录（停在登录界面）时，A 上 `rapp term ls <那台 Windows>` 说「那台电脑还没登录，登录以后再试」，不要求输解锁密码（Mac 没有这台，交 Windows 机器上验）
+
 ## 汇报位置：真机检查（规格 `docs/superpowers/specs/2026-12-14-rapp-pos-report-design.md`，分支 `feat/pos-report`）
 - 自动门禁已过：center `cargo test` + clippy、`flutter analyze`、`flutter test`（除 linux_detach）、iOS `PosPluginTests`、安卓 `PosHostTest`、三端 debug 编译。原生和 Dart、中心服务没有一起在真机上跑过。
 - [ ] Duo iPhone：手机设置页打开「汇报位置」→ 弹「使用期间」权限框；允许后这一行显示「HH:mm 记下：…」；中心服务数据目录 `pos/<月>.ndjson` 多一行，`device` 是这台的 id

@@ -55,6 +55,11 @@ impl Rig {
 
     /// [`Rig::start`] on the device of `windows`.
     async fn start_on(windows: Windows, opts: HostOpts, prepare: impl FnOnce(&Path)) -> Rig {
+        Rig::start_with(windows, opts, None, prepare).await
+    }
+
+    /// [`Rig::start_on`] with the app lock's places.
+    async fn start_with(windows: Windows, opts: HostOpts, applock: Option<rapp_applock::wipe::Places>, prepare: impl FnOnce(&Path)) -> Rig {
         let (root, at) = (&windows.root, windows.root.display());
         std::fs::create_dir_all(root.join("agent").join(&windows.id)).unwrap();
         script(
@@ -73,7 +78,7 @@ impl Rig {
         prepare(root);
         // The AI tool's status command runs here, not in the user's own home.
         let opts = HostOpts { home: Some(root.clone()), ..opts };
-        let svc = windows.service(Some(opts)).await;
+        let svc = windows.service_with(Some(opts), applock).await;
         Rig { svc, windows }
     }
 
@@ -1590,4 +1595,158 @@ async fn host_send_reaches_the_other_devices_host() {
     let r = send().await;
     assert_eq!((&r["error"], &r["device"]), (&json!("no host"), &json!(B)), "{r}");
     assert_eq!(b.lines("got").len(), 1, "{:?}", b.lines("got"));
+}
+
+
+// ---- 对方锁屏、应用锁上，给它的 Host 发话照样送到（SF-261213-29） ----
+
+/// A (no Host) and B, whose Host is the script and stays idle after a line (`still`); A knows B as `mini` with a direct way.
+/// `set_up` has B's windows before its service starts.
+struct Pair {
+    // Before A's windows: dropped, it stops.
+    a_svc: Service,
+    a: Windows,
+    b: Rig,
+}
+
+const OTHER: &str = "234567891";
+
+async fn pair_with(set_up: impl FnOnce(&Windows), applock: Option<rapp_applock::wipe::Places>) -> Pair {
+    let key = rapp_wire::Key::new_local();
+    let more = json!({"key": key.to_string()});
+    let windows = Windows::of(OTHER, &more);
+    set_up(&windows);
+    let b = Rig::start_with(windows, host_opts(), applock, |root| {
+        std::fs::write(root.join("still"), "").unwrap();
+        saved(root, send_settings(root, "host.sh"));
+    })
+    .await;
+    let a = Windows::of(ID, &more);
+    let a_svc = a.service(None).await;
+    common::devices::knows(&a.home(), &b.svc, OTHER, &key, &[a_addr(&b.svc).to_string()]).await;
+    Pair { a_svc, a, b }
+}
+
+impl Pair {
+    /// `host_send` to B from A, asked again while B's Host is not there yet or just starting.
+    async fn host_send(&self, text: &str) -> Value {
+        let end = Instant::now() + LONG;
+        loop {
+            let r = ipc_once(&self.a_svc, &self.a.home(), json!({"cmd": "host_send", "device": "mini", "text": text})).await;
+            if !matches!(r["error"].as_str(), Some("no host" | "starting")) || Instant::now() >= end {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// `rapp term <args>` run on A, in none of its terminals: its exit code, what it printed and what it said wrong.
+    async fn term(&self, args: &[&str]) -> (i32, String, String) {
+        let mut c = tokio::process::Command::new(cli_bin());
+        c.arg("term").args(args).env("RAPP_LOCAL", self.a.home()).env_remove("RAPP_TERM").stdin(std::process::Stdio::null());
+        let o = tokio::time::timeout(LONG * 4, c.output()).await.expect("it ends").unwrap();
+        (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into(), String::from_utf8_lossy(&o.stderr).into())
+    }
+
+    /// The whole round to B's Host: `rapp host send --on`, then `rapp term send` to its terminal, and `rapp term read`
+    /// shows that line.
+    async fn host_gets_both(&self) {
+        let r = self.host_send("一").await;
+        assert_eq!((&r["ok"], &r["device"]), (&json!(true), &json!(OTHER)), "{r}");
+        self.b.until("the first line", |b| !b.lines("got").is_empty()).await;
+        let (code, out, err) = self.term(&["send", "mini/host", "zqsecond"]).await;
+        // A tip on the side that `rapp host send` is there for this.
+        assert!(code == 0 && err.lines().all(|l| l.contains("rapp host send")), "send: {code} {out:?} {err:?}");
+        self.b.until("the second line", |b| b.lines("got").len() >= 2).await;
+        assert_eq!(self.b.lines("got"), ["一（来自 test-a 的命令行，不用回话）", "zqsecond"]);
+        let end = Instant::now() + LONG;
+        loop {
+            let (code, out, err) = self.term(&["read", "mini/host"]).await;
+            assert!(code == 0 && err.is_empty(), "read: {code} {out:?} {err:?}");
+            if out.contains("zqsecond") {
+                break;
+            }
+            assert!(Instant::now() < end, "never on the screen: {out}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
+/// B's own screen is locked (the fake platform of host-core, which serves its desktop): its desktop says so to whoever
+/// opens it, which is what has the app ask for the system password; a line to its Host goes all the same.
+#[tokio::test]
+async fn a_locked_screen_stops_the_desktop_but_not_a_line_to_the_host() {
+    let p = pair_with(
+        |w| {
+            let host = w.bins().join("rapp-host");
+            std::fs::remove_file(&host).unwrap();
+            std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-host-core"), &host).unwrap();
+            std::fs::write(w.bins().join("locked"), "").unwrap();
+        },
+        None,
+    )
+    .await;
+
+    // The desktop: `screenLocked` on.
+    use rapp_client_core::protocol::{decode, Address, Incoming};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let ep = b_endpoint();
+    let (conn, r) = direct(&ep, a_addr(&p.b.svc), json!({"op": "auth", "password": PASSWORD, "name": "test-a"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let mut s = rapp_net::quic::bi(conn.open_bi().await.unwrap());
+    rapp_net::line::write_json(&mut s, &json!({"op": "open", "app": "desktop:"})).await.unwrap();
+    let r: Value = rapp_net::line::read_json(&mut s).await.unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    let token = r["token"].as_str().unwrap().to_string();
+    let address = Address { host: "127.0.0.1".into(), port: 0, app: "desktop:".into(), token, mode: 1, fps: 15 };
+    s.write_all(&address.hello(1.0)).await.unwrap();
+    let locked = tokio::time::timeout(LONG, async {
+        loop {
+            let mut head = [0u8; 5];
+            s.read_exact(&mut head).await.unwrap();
+            let mut payload = vec![0u8; u32::from_le_bytes(head[1..].try_into().unwrap()) as usize];
+            s.read_exact(&mut payload).await.unwrap();
+            if let Ok(Incoming::ScreenLocked(on)) = decode(head[0], &payload) {
+                return on;
+            }
+        }
+    })
+    .await
+    .expect("the desktop says whether the screen is locked");
+    assert!(locked, "the desktop of B is locked");
+
+    p.host_gets_both().await;
+    drop(s);
+    conn.close(0u32.into(), b"done");
+}
+
+/// B's app lock is set and locked: what comes in from A is served as ever, and the lock stays as it was. Only a public
+/// computer refuses A, and says so.
+#[tokio::test]
+async fn a_locked_app_does_not_stop_a_line_to_the_host() {
+    let marker = tempfile::tempdir().unwrap();
+    let places = rapp_applock::wipe::Places {
+        data_root: marker.path().join("root"),
+        marker_dir: marker.path().to_path_buf(),
+        log_dir: marker.path().join("logs"),
+        legacy_dir: marker.path().join("old"),
+    };
+    let p = pair_with(
+        |w| {
+            let lock = rapp_applock::Lock::new(&w.home(), OTHER);
+            lock.setup(rapp_applock::Owner::Mine, Some("135790")).unwrap();
+            assert_eq!(lock.status().state, rapp_applock::State::Locked);
+        },
+        Some(places),
+    )
+    .await;
+    p.host_gets_both().await;
+    assert_eq!(rapp_applock::Lock::new(&p.b.home(), OTHER).status().state, rapp_applock::State::Locked, "still locked there");
+
+    rapp_applock::wipe::set_public(marker.path(), true).unwrap();
+    let r = p.host_send("三").await;
+    assert_eq!(r["error"], "public device", "{r}");
+    let (code, out, err) = p.term(&["send", "mini/host", "zqthird"]).await;
+    assert_eq!((code, out.as_str(), err.as_str()), (3, "", "mini：那台是公共电脑，不让别的设备连进来\n"));
+    assert_eq!(p.b.lines("got").len(), 2, "{:?}", p.b.lines("got"));
 }

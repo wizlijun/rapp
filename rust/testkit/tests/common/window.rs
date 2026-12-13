@@ -77,6 +77,11 @@ impl Windows {
     }
 
     pub async fn service(&self, host: Option<HostOpts>) -> Service {
+        self.service_with(host, None).await
+    }
+
+    /// [`Windows::service`] with the app lock's places (`Opts::applock`): the public mark is looked at there.
+    pub async fn service_with(&self, host: Option<HostOpts>, applock: Option<rapp_applock::wipe::Places>) -> Service {
         let home = self.home();
         Service::start(rapp_service::Opts {
             home: home.clone(),
@@ -101,7 +106,7 @@ impl Windows {
             host,
             resident: None,
             prelogin: false,
-            applock: None,
+            applock,
         })
         .await
         .unwrap()
