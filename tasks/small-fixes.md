@@ -11,6 +11,15 @@
 
 ## 待办
 
+- [ ] SF-261213-11 | 2026-12-13 | 主题 · 新加一套红色主题(看涨红) | 待定,先别做。
+  - 起因:Terminal 主题通体绿色(`gui/lib/ui/tokens.dart` 的 `RappTheme.matrix`)。在中国股民看来绿色是下跌的颜色,不吉利。
+  - 要求:做一套红色配色,界面看上去全是「看涨」的红。
+  - 用户提醒:红色一般是警告色,只是在中国有特别的意义。红色主题里,警告、出错、「需要你」这些提醒仍要一眼能和普通的红区分开。
+  - 待定:
+    - 是新加一套、和 Terminal 并存,还是改 Terminal。
+    - 主题叫什么名字。
+    - 警告和出错在红色主题里用什么颜色或什么方式区分。
+
 - [ ] SF-261213-10 | 2026-12-13 | 主题 · 新加 Paper(白底,彩色墨水屏用),Ink 改名 Night | 等 Host 接手。
   - 现状:主题有 Hologram、Terminal、Ink 三套(`gui/lib/ui/tokens.dart`,Ink 在代码里叫 `RappTheme.westworld`)。Ink 是黑底白字,强调色红。
   - 名字(用户 2026-12-13 定):现在的 Ink 改名「Night」,样子不变;新主题叫「Paper」。理由:Ink 让人以为是墨水屏用的,其实它是黑底、为 OLED 上长时间用着舒服;阅读类 app 里白底/黑底常叫 Paper / Night。代码注释「kind to e-ink screens」一起改正。不用 Ink、Ink Black、Ink White 的叫法。
