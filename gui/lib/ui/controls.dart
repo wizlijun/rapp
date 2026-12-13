@@ -809,7 +809,7 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
       ? BoxDecoration(borderRadius: radius, border: t.frame())
       : t.eink
           ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.pickFill))
-          : t.raiseBox(border: t.text);
+          : t.raiseBox(border: t.select);
 
   /// The box in two halves that fill it edge to edge, a line between them.
   Widget _splitBox(BuildContext context, RappTokens t, DropdownSplit split, Widget label, {required bool strong}) {

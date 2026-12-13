@@ -10,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 import 'app_lock/app_lock.dart';
 import 'app_lock/system_auth.dart';
 import 'app_lock/away.dart';
+import 'app_lock/idle.dart';
 import 'app_lock/lock_screen.dart';
 import 'app_lock/wipe_flow.dart';
 import 'cm_page.dart';
@@ -222,6 +223,7 @@ Future<void> main(List<String> args) async {
     gate();
     unawaited(appLock.refresh());
     away = AwayWatch(appLock)..listen();
+    watchInput(appLock);
   }
   // A tapped link to another device's own address leases its port through the service, else the hub (localhost-lease spec).
   linkLeases = leaseApiFor(hub: hub, monitor: monitor);

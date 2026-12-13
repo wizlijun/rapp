@@ -265,7 +265,7 @@ class MenuCornerButton extends StatelessWidget {
               decoration: open
                   ? (t.eink
                       ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.pickFill))
-                      : t.raiseBox(border: t.text))
+                      : t.raiseBox(border: t.select))
                   : BoxDecoration(borderRadius: radius, border: t.frame(Colors.transparent)),
               child: Center(
                 heightFactor: 1, // as tall as the row (48 at least), never the whole parent

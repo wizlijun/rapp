@@ -8,6 +8,7 @@ import '../hub_client.dart';
 import '../ui/tokens.dart';
 import 'app_lock.dart';
 import 'first_run.dart';
+import 'idle.dart';
 import 'lock_keypad.dart';
 import 'pin_input.dart';
 import 'wipe_flow.dart';
@@ -25,7 +26,7 @@ Duration unlockDuration(BuildContext context) =>
     : const Duration(milliseconds: 800);
 
 /// Puts the lock screen over [child] while [lock] is blocked: [child] then takes no taps and no focus, and screen
-/// readers do not read it. Sits above the
+/// readers do not read it. Shows the idle lock's notice ([IdleNotice]) while it counts down. Sits above the
 /// Navigator, so nothing in it needs an Overlay.
 class LockGate extends StatelessWidget {
   const LockGate({
@@ -62,6 +63,7 @@ class LockGate extends StatelessWidget {
               child: ExcludeSemantics(excluding: blocked, child: child),
             ),
           ),
+          IdleNotice(lock: lock),
           _Cover(
             lock: lock,
             blocked: blocked,

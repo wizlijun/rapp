@@ -211,11 +211,11 @@ void main() {
     }
   });
 
-  test('every theme has an opaque bg, a lamp glow (not Paper), and sane flags', () {
+  test('every theme has an opaque bg, a lamp glow (not Paper, not Bull), and sane flags', () {
     for (final th in RappTheme.values) {
       final t = tokensFor(th);
       expect(t.bg.a, 1.0, reason: '$th');
-      expect(t.glow.isEmpty, th == RappTheme.paper, reason: '$th');
+      expect(t.glow.isEmpty, th == RappTheme.paper || th == RappTheme.bull, reason: '$th');
       expect(t.monoBody, th == RappTheme.matrix, reason: '$th');
       expect(
         t.textGlow.isNotEmpty,
@@ -268,6 +268,7 @@ void main() {
       'Terminal',
       'Carbon',
       'Paper',
+      'Bull',
     ]);
   });
   test('themeDataFor carries the tokens and 48px buttons', () {

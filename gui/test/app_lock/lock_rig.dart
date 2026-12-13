@@ -5,11 +5,13 @@ import 'package:rapp/hub_client.dart';
 
 import '../fakes.dart';
 
-/// A `lock` event as the hub writes it.
+/// A `lock` event as the hub writes it. [idle] is 0 unless a test is about the idle lock: its timer would outlive
+/// the widget tests that never close the lock.
 Map<String, dynamic> lockEvent(
   String state, {
   String? owner = 'mine',
   int after = 300,
+  int idle = 0,
   int wait = 0,
   bool public = false,
   bool wipeNeeded = false,
@@ -20,6 +22,7 @@ Map<String, dynamic> lockEvent(
   'fails': 0,
   'wait_secs': wait,
   'lock_after_secs': after,
+  'idle_after_secs': idle,
   'quick': false,
   'public': public,
   'wipe_needed': wipeNeeded,
@@ -119,10 +122,11 @@ class LockRig {
   String? setupError;
   var now = DateTime(2026, 12, 13, 9);
 
-  AppLock lock({bool touch = false, SystemAuth? auth}) => AppLock(
+  /// [clock]: the test's own (fake async's), for the idle count's timers; else [now].
+  AppLock lock({bool touch = false, SystemAuth? auth, Clock? clock}) => AppLock(
     hub,
     touch: touch,
-    clock: Clock(() => now),
+    clock: clock ?? Clock(() => now),
     auth: auth ?? const UnavailableSystemAuth(),
   );
 

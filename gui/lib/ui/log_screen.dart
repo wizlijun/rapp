@@ -289,7 +289,7 @@ class _LogScreenState extends State<LogScreen> {
             decoration: block
                 ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text))
                 : selected
-                    ? t.raiseBox(border: t.text)
+                    ? t.raiseBox(border: t.select)
                     : BoxDecoration(borderRadius: radius, border: t.frame(zero ? t.line : t.muted)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
@@ -376,7 +376,7 @@ class _LogScreenState extends State<LogScreen> {
       key: const Key('log-around-bar'),
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.only(left: 12),
-      decoration: t.raiseBox(border: t.text),
+      decoration: t.raiseBox(border: t.select),
       child: Row(children: [
         Expanded(child: Text('前后 1 分钟$span', style: TextStyle(color: t.text, fontWeight: FontWeight.w600))),
         RappButton.secondary(key: const Key('log-around-close'), label: '× 返回', onPressed: m.leaveAround),

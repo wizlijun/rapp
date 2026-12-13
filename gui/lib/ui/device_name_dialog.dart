@@ -6,6 +6,7 @@ import '../service_client.dart' show ServiceException;
 import 'controls.dart' show RappButton;
 import 'lifecycle.dart' show disconnectWord;
 import 'tokens.dart';
+import 'alert_marks.dart';
 
 /// What the service's `bad name` means, in words.
 const deviceNameRule = '名字不能为空，不能有控制字符，最长 64 个字符';
@@ -84,7 +85,7 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
           if (_error case final e?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text(e, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              child: alertText(context, e, kind: AlertKind.fault),
             ),
         ]),
         actions: [

@@ -68,7 +68,19 @@ fn owner_name(o: Option<Owner>) -> Value {
 }
 
 pub fn status_json(s: &Status) -> Value {
-    json!({"state": state_name(s.state), "owner": owner_name(s.owner), "fails": s.fails, "wait_secs": s.wait_secs})
+    json!({
+        "state": state_name(s.state), "owner": owner_name(s.owner), "fails": s.fails, "wait_secs": s.wait_secs,
+        "lock_after_secs": s.lock_after_secs, "idle_after_secs": s.idle_after_secs,
+    })
+}
+
+/// "5 分钟", "90 秒".
+fn span(secs: u64) -> String {
+    if secs.is_multiple_of(60) {
+        format!("{} 分钟", secs / 60)
+    } else {
+        format!("{secs} 秒")
+    }
 }
 
 /// The status in words, one or two sentences.
@@ -77,9 +89,19 @@ pub fn status_line(s: &Status) -> String {
         Some(Owner::Public) => "这台有锁，是公共电脑。",
         _ => "这台有锁，是你自己的电脑。",
     };
+    // When it locks by itself: away so long, or open with nobody using it so long.
+    let who = if s.lock_after_secs > 0 && s.idle_after_secs > 0 {
+        format!(
+            "{who}\n离开 {}，或 {}没操作，就锁上。",
+            span(s.lock_after_secs),
+            span(s.idle_after_secs)
+        )
+    } else {
+        who.to_string()
+    };
     match s.state {
         State::None | State::Skipped => "这台没有上锁。".into(),
-        State::Locked => who.into(),
+        State::Locked => who,
         State::Waiting => format!("{who}\n连错 {} 次，还要等 {} 秒。", s.fails, s.wait_secs),
         State::Broken => "这台的锁记录坏了，只能清除（rapp wipe）。".into(),
     }
@@ -524,6 +546,7 @@ mod tests {
             fails,
             wait_secs,
             lock_after_secs: 0,
+            idle_after_secs: 0,
             quick: false,
         }
     }
@@ -548,17 +571,33 @@ mod tests {
             "这台有锁，是你自己的电脑。\n连错 5 次，还要等 30 秒。"
         );
         assert!(status_line(&st(State::Broken, None, 0, 0)).contains("rapp wipe"));
+        let mine = Status {
+            lock_after_secs: 300,
+            idle_after_secs: 600,
+            ..st(State::Locked, Some(Owner::Mine), 0, 0)
+        };
+        assert_eq!(
+            status_line(&mine),
+            "这台有锁，是你自己的电脑。\n离开 5 分钟，或 10 分钟没操作，就锁上。"
+        );
     }
 
     #[test]
-    fn status_json_has_the_four_fields() {
+    fn status_json_has_its_fields() {
+        let public = Status {
+            lock_after_secs: 60,
+            idle_after_secs: 180,
+            ..st(State::Waiting, Some(Owner::Public), 6, 60)
+        };
         assert_eq!(
-            status_json(&st(State::Waiting, Some(Owner::Public), 6, 60)),
-            json!({"state": "waiting", "owner": "public", "fails": 6, "wait_secs": 60})
+            status_json(&public),
+            json!({"state": "waiting", "owner": "public", "fails": 6, "wait_secs": 60,
+                "lock_after_secs": 60, "idle_after_secs": 180})
         );
         assert_eq!(
             status_json(&st(State::None, None, 0, 0)),
-            json!({"state": "none", "owner": null, "fails": 0, "wait_secs": 0})
+            json!({"state": "none", "owner": null, "fails": 0, "wait_secs": 0,
+                "lock_after_secs": 0, "idle_after_secs": 0})
         );
     }
 

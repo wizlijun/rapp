@@ -22,6 +22,7 @@ import 'share_link.dart' show shareMenu;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, ViewerPage, openViewer;
 import 'web_page.dart';
+import '../ui/alert_marks.dart';
 
 export 'doc_companions.dart' show readCopy;
 
@@ -253,7 +254,7 @@ class _ReaderPageState extends State<ReaderPage> {
             if (stale != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Text(stale, style: style?.copyWith(color: t.warn)),
+                child: alertText(context, stale, style: style),
               ),
             if (said != null && card == null)
               Padding(

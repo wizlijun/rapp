@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../keyboard_attached.dart';
+import '../user_input.dart';
 import '../ui/main_state.dart';
 import 'direct_input.dart';
 import 'direct_send.dart';
@@ -235,6 +236,8 @@ class _DirectKeysState extends State<DirectKeys> with TextInputClient, WidgetsBi
 
   @override
   void updateEditingValue(TextEditingValue value) {
+    // The soft keyboard gives no key events, and pinyin being composed sends nothing yet: the app lock hears of it here.
+    userInput();
     final c = value.composing;
     if (c.isValid && !c.isCollapsed) {
       _value = value; // composing (pinyin): sent once it is committed
@@ -259,6 +262,7 @@ class _DirectKeysState extends State<DirectKeys> with TextInputClient, WidgetsBi
 
   @override
   void performAction(TextInputAction action) {
+    userInput();
     // iOS's return types a newline into the field as well, which the edit sends; Android's comes only as the action.
     if (defaultTargetPlatform != TargetPlatform.android) return;
     if (_enters > 0) {

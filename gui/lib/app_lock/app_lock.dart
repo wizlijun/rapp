@@ -7,6 +7,9 @@ import 'package:flutter/foundation.dart';
 import '../hub_client.dart';
 import 'system_auth.dart';
 
+/// How long before the idle lock its notice comes up ([AppLock.idleNotice]).
+const idleWarnLead = Duration(seconds: 30);
+
 /// Whether the app is open or held behind the lock screen. Only this run's state lives here (open or not, when it went
 /// away, the wait being counted down); every rule (the password, wrong tries, waits, how long away locks) is the
 /// hub's, read through [refresh] and the answers of [submit].
@@ -16,7 +19,9 @@ class AppLock extends ChangeNotifier {
     required this.touch,
     Clock? clock,
     this.auth = const UnavailableSystemAuth(),
-  }) : _clock = clock ?? const Clock();
+  }) : _clock = clock ?? const Clock() {
+    addListener(_idleSync);
+  }
 
   final HubClient _hub;
   final Clock _clock;
@@ -217,14 +222,88 @@ class AppLock extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The app went away (background, minimised, the system locked or slept).
-  void away() => _awayAt ??= _clock.now();
+  /// The app went away (background, minimised, the system locked or slept). The idle count stops meanwhile.
+  void away() {
+    _awayAt ??= _clock.now();
+    _idleSync();
+  }
 
-  /// The app is back: away as long as [LockStatus.lockAfterSecs] or longer locks it.
+  /// The app is back: away as long as [LockStatus.lockAfterSecs] or longer locks it. Still open, the idle count
+  /// starts again from now: coming back is attention.
   void back() {
     final at = _awayAt;
     _awayAt = null;
     if (at != null) _lockIfPast(at);
+    _idleSync();
+  }
+
+  // ---- Idle (spec §5 没操作): open and in front, with no keyboard, mouse, touch or scroll reaching the app for
+  // [LockStatus.idleAfterSecs], it locks; [idleWarnLead] before, [idleNotice] counts down. A changing remote screen is
+  // not input. Never a wipe, a public phone's neither.
+
+  DateTime? _inputAt; // the last input while the idle count runs; null: it does not
+  Timer? _idleTimer;
+  final _idleNotice = ValueNotifier<int?>(null);
+
+  /// Seconds until the idle lock while its notice is up; null otherwise.
+  ValueListenable<int?> get idleNotice => _idleNotice;
+
+  bool get _idleCounts =>
+      (_status?.idleAfterSecs ?? 0) > 0 && !blocked && _awayAt == null;
+
+  /// Somebody used the app (a key, the mouse, a touch, a scroll, typing that goes to a remote): the idle count starts
+  /// again, and its notice goes.
+  void touched() {
+    if (_inputAt == null) return;
+    _inputAt = _clock.now();
+    if (_idleNotice.value != null) _idleCheck();
+  }
+
+  /// Starts the idle count where it should run and is not running yet, stops it where it should not, and re-arms it
+  /// (the limit may have changed with the status).
+  void _idleSync() {
+    if (!_idleCounts) {
+      _idleTimer?.cancel();
+      _idleTimer = null;
+      _inputAt = null;
+      _idleNotice.value = null;
+      return;
+    }
+    _inputAt ??= _clock.now();
+    _idleCheck();
+  }
+
+  /// Where the idle count stands now: locks at the limit, else shows the countdown or hides it, and sets one timer
+  /// for the next thing to happen (the notice, its next second, the lock). Input meanwhile only moves [_inputAt]; the
+  /// timer finds that out when it fires.
+  void _idleCheck() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    final at = _inputAt;
+    if (at == null || !_idleCounts) return;
+    final left = Duration(seconds: _status!.idleAfterSecs) - _clock.now().difference(at);
+    if (left <= Duration.zero) {
+      _inputAt = null;
+      _idleNotice.value = null;
+      lockNow();
+      return;
+    }
+    if (left > idleWarnLead) {
+      _idleNotice.value = null;
+      _idleTimer = Timer(left - idleWarnLead, _idleCheck);
+      return;
+    }
+    final secs = (left.inMilliseconds / 1000).ceil();
+    _idleNotice.value = secs;
+    // Again when the shown number goes down by one.
+    _idleTimer = Timer(left - Duration(seconds: secs - 1), _idleCheck);
+  }
+
+  @override
+  void dispose() {
+    _idleTimer?.cancel();
+    _idleNotice.dispose();
+    super.dispose();
   }
 
   /// Called every few seconds while the app runs: a wall clock that jumped past the timeout since the last tick (a

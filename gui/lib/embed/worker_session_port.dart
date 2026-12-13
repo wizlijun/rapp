@@ -12,6 +12,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../user_input.dart';
 import 'session_port.dart';
 import 'state_rules.dart' show stateRulesLimit;
 import 'modifier_latch.dart';
@@ -33,6 +34,12 @@ void _streamTrace(SessionHost host, int worker, String stage, String detail) {
     'stream-trace ${DateTime.now().microsecondsSinceEpoch} worker=$worker $stage $detail',
   );
 }
+
+/// What a native (Linux) session window sends for the user's own input.
+const _nativeByUser = {
+  'key', 'mouse', 'scroll', 'select_window', 'draft', 'composer_send', 'composer_action', 'drop_files',
+  'composer_paste', 'composer_attach', 'host_notice_action',
+};
 
 class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
   WorkerSessionPort(
@@ -176,6 +183,8 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     if (locked && !goesWhileLocked(call.method, args)) return null;
     args['sid'] = sid;
     if (s.detached && const {'key', 'mouse', 'scroll', 'select_window'}.contains(call.method)) _touchDetached(sid!);
+    // A native window's input never passed through Flutter: the app lock's idle count hears of it here.
+    if (_nativeByUser.contains(call.method)) userInput();
     if (call.method == 'window_visible') {
       final visible = args['visible'];
       if (s.detached && visible is bool) {

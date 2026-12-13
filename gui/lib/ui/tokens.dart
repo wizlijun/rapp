@@ -3,17 +3,19 @@ import 'package:flutter/material.dart';
 
 import 'system_font.dart';
 
-/// The four themes. The names here are only the code's and the prefs file's; people see [themeLabel], a thing
+/// The themes. The names here are only the code's and the prefs file's; people see [themeLabel], a thing
 /// each one looks like, the same word in every language (the films' names are not ours to use). Default is [RappTheme.matrix].
 /// [RappTheme.westworld] is shown as Carbon (it was Ink; the saved name stays, so who picked Ink has Carbon).
 /// [RappTheme.paper] is Paper, for colour e-ink screens (SF-261213-10): see [RappTokens.eink].
-enum RappTheme { avatar, matrix, westworld, paper }
+/// [RappTheme.bull] is Bull (SF-261213-11): Terminal's layout in the red a Chinese stock screen shows on an up day.
+enum RappTheme { avatar, matrix, westworld, paper, bull }
 
 const themeOrder = [
   RappTheme.avatar,
   RappTheme.matrix,
   RappTheme.westworld,
   RappTheme.paper,
+  RappTheme.bull,
 ];
 
 String themeLabel(RappTheme t) => switch (t) {
@@ -21,6 +23,7 @@ String themeLabel(RappTheme t) => switch (t) {
   RappTheme.matrix => 'Terminal', // an old CRT terminal: glowing green on black
   RappTheme.westworld => 'Carbon', // black and white, easy on the eyes for long hours on OLED screens
   RappTheme.paper => 'Paper', // black on white with four strong colours, for colour e-ink screens
+  RappTheme.bull => 'Bull', // a stock screen on an up day: warm red on a deep warm black
 };
 
 /// Colour / shape tokens (design language section 4). Components read these
@@ -54,9 +57,18 @@ class RappTokens extends ThemeExtension<RappTokens> {
     this.eink = false,
     Color? info,
     Color? ok,
+    Color? attention,
+    Color? attentionInk,
+    Color? fault,
+    Color? select,
+    this.alertShapes = false,
   })  : float = float ?? panel,
         info = info ?? on,
-        ok = ok ?? on;
+        ok = ok ?? on,
+        attention = attention ?? accent,
+        attentionInk = attentionInk ?? accentInk,
+        fault = fault ?? accent,
+        select = select ?? text;
 
   /// Paper, for colour e-ink screens (SF-261213-10): white paper, black ink, four strong colours. Such a screen
   /// washes colours out, shows grey as dither and redraws slowly, so in this theme nothing is see-through, nothing
@@ -90,6 +102,21 @@ class RappTokens extends ThemeExtension<RappTokens> {
   /// [tint] under [text].
   Color get pickFill => eink ? text : tint;
   Color get pickInk => eink ? bg : text;
+
+  /// What waits for the person (需要你, 等你, 已断开); [attentionInk] reads on it as a fill. Every theme but Bull
+  /// uses [accent]: there the accent is not a colour that also means "all is well".
+  final Color attention, attentionInk;
+
+  /// Something went wrong (出错, an error message); the colour scheme's error. [accent] in every theme but Bull.
+  final Color fault;
+
+  /// The frame round a picked or open thing on its raised fill; [text] in every theme but Bull.
+  final Color select;
+
+  /// Bull (SF-261213-11): red is the theme's own colour there, so a warning, an error and 需要你 are told apart by
+  /// shape as well as colour: ⚠ before a warning, ✕ and a 2 px frame in [warn] round an error, a bell on a solid
+  /// [attention] block for 需要你 (see alert_marks.dart). Off: they are only coloured, as they always were.
+  final bool alertShapes;
 
   final Color bg, line, text, muted, on, accent, accentInk, tint;
 
@@ -176,6 +203,11 @@ class RappTokens extends ThemeExtension<RappTokens> {
     eink: eink,
     info: info,
     ok: ok,
+    attention: attention,
+    attentionInk: attentionInk,
+    fault: fault,
+    select: select,
+    alertShapes: alertShapes,
   );
 
   // Themes are switched discretely, not animated.
@@ -344,6 +376,36 @@ RappTokens tokensFor(RappTheme theme) {
         // No picture in the overview's corner (SF-261213-12): none is made for Paper.
         eink: true,
       );
+    case RappTheme.bull:
+      return RappTokens(
+        bg: bullBg,
+        panel: const [bullPanel],
+        raise: const [bullPick],
+        line: bullLine,
+        text: bullText,
+        muted: bullMuted,
+        on: bullRed,
+        accent: bullRed,
+        accentInk: bullBg,
+        tint: bullPick,
+        warn: bullYellow,
+        danger: bullWhite,
+        attention: bullYellow,
+        attentionInk: bullBlack,
+        fault: bullWhite,
+        select: bullRed,
+        alertShapes: true,
+        r: 2,
+        // No glow, no blur, no scan lines: they tire the eyes over a long day.
+        glow: const [],
+        textGlow: const [],
+        font: _font,
+        fontFallback: _fontFallback,
+        mono: _mono,
+        monoFallback: _monoFallback,
+        monoBody: false,
+        labelSpacing: 0.06,
+      );
   }
 }
 
@@ -399,6 +461,20 @@ class BusyMark extends StatelessWidget {
     return Text(word, key: const Key('busy-word'), maxLines: 1, softWrap: false, style: (style ?? const TextStyle()).copyWith(color: t.muted));
   }
 }
+
+/// Bull's colours (SF-261213-11), after a stock screen's up-day red, toned to be looked at all day: a deep warm black
+/// (pure black makes red words shimmer), pale rose words, the saturated red only on words, lines and small blocks.
+/// A warning, an error and 需要你 are never red: yellow, white, and a solid yellow block. Tested in bull_theme_test.dart.
+const bullBg = Color(0xFF140A0A);
+const bullPanel = Color(0xFF1E0F0E);
+const bullLine = Color(0xFF4A1F1C);
+const bullPick = Color(0xFF3A1512);
+const bullText = Color(0xFFF2C4BC);
+const bullMuted = Color(0xFFC08A82);
+const bullRed = Color(0xFFFF5A4E);
+const bullYellow = Color(0xFFFFD54A);
+const bullWhite = Color(0xFFFFFFFF);
+const bullBlack = Color(0xFF000000);
 
 /// The one line height of every text style.
 const _lineHeight = 1.4;
@@ -523,8 +599,8 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
           surface: t.bg,
           primary: t.text,
           onPrimary: t.bg,
-          error: t.accent,
-          onError: t.accentInk,
+          error: t.fault,
+          onError: t.fault == t.accent ? t.accentInk : bullBlack,
           outline: t.line,
           onSurface: t.text,
           onSurfaceVariant: t.muted,
