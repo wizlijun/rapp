@@ -63,6 +63,21 @@ fn decision_word(d: &str) -> &str {
         "empty" => "空的",
         "left" => "送话的一方已经走了",
         "terminal sessions are off" => "终端功能没开",
+        // What the sending side can record of another device (`far::host_send`).
+        "offline" => "对方不在线",
+        "unsure" => "不知道送到没有",
+        "bad arguments" => "参数不对",
+        "old device" | "old version" => "对方版本旧",
+        "not_running" => "服务没在跑",
+        "unknown device" | "unknown name" => "不认识这台设备",
+        "no key" => "本机还没有接入",
+        "not trusted" | "host key mismatch" | "bad key" | "key changed" | "relay identity mismatch" => "对方的身份对不上",
+        "password required" | "bad password" => "对方要先输密码",
+        "bad reply" => "对方的回答看不懂",
+        "not own" => "不是它开的终端",
+        "not found" => "找不到 Host 的终端",
+        "gone" => "Host 的终端已经结束",
+        "asking" => "Host 在等人回答",
         o => o,
     }
 }
@@ -176,6 +191,17 @@ mod tests {
             ("empty", "空的"),
             ("left", "送话的一方已经走了"),
             ("terminal sessions are off", "终端功能没开"),
+            ("offline", "对方不在线"),
+            ("unsure", "不知道送到没有"),
+            ("bad arguments", "参数不对"),
+            ("old device", "对方版本旧"),
+            ("old version", "对方版本旧"),
+            ("not_running", "服务没在跑"),
+            ("unknown device", "不认识这台设备"),
+            ("no key", "本机还没有接入"),
+            ("not trusted", "对方的身份对不上"),
+            ("password required", "对方要先输密码"),
+            ("bad reply", "对方的回答看不懂"),
         ] {
             assert_eq!(decision_word(code), word, "{code}");
         }

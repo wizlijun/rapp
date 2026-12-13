@@ -220,8 +220,22 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" => crate::host::settings::ipc(state, &cmd).await,
-                    // `rapp host send`: the process at the other end tells which terminal it runs in.
-                    "host_send" => crate::host::send::ipc(state, &cmd, peer_pid).await,
+                    // `rapp host send`: the process at the other end tells which terminal it runs in. Once the command line
+                    // hangs up (Ctrl-C) no send of it is begun, and another device is no longer asked.
+                    "host_send" => {
+                        let mut gone = false;
+                        let left = async {
+                            left(lines.get_mut()).await;
+                            gone = true;
+                        };
+                        let reply = crate::host::send::ipc(state, &cmd, peer_pid, left).await;
+                        if gone {
+                            // Closed altogether, most likely.
+                            let _ = write_json(&mut w, &reply).await;
+                            return Ok(());
+                        }
+                        reply
+                    }
                     // 主机资源诊断 (resource-diag spec §8).
                     "diag" if cmd["device"].is_string() => diag_at(state, &cmd).await,
                     "diag" => crate::diag::ipc(state, &cmd).await,

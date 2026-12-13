@@ -1057,7 +1057,7 @@ impl Host {
     }
 
     /// `rapp host send` (host-send spec §4): `line` to the Host's terminal (the one marked as the Host Agent's), now, if
-    /// `plan::can_send` lets it; the answer for `send::here`, with the status it went to when that is known. A line asked
+    /// `plan::can_send` lets it; the answer for `send::here_unless`, with the status it went to when that is known. A line asked
     /// for `until` is not sent later: whoever asked has been told it was not; nor once `left`: nobody waits for it.
     /// None when the component is to stop.
     async fn host_send(&mut self, ctx: &Ctx, line: &str, until: Instant, left: &AtomicBool) -> Option<Value> {
@@ -1067,8 +1067,9 @@ impl Host {
         if left.load(Ordering::Relaxed) {
             return Some(rapp_net::line::err(send::LEFT));
         }
-        let (terms, _) = unless_stopped(ctx, self.terms()).await?;
-        let Some(row) = terms.into_iter().find(|r| r.host_agent) else { return Some(rapp_net::line::err(plan::NO_HOST)) };
+        let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
+        // A look that could not tell is no answer that there is no Host.
+        let Some(row) = terms.into_iter().find(|r| r.host_agent) else { return Some(rapp_net::line::err(send::no_row(busy))) };
         let asked = now();
         let how = match plan::can_send(&row, &self.mem, asked) {
             Ok(how) => how,
@@ -1081,10 +1082,15 @@ impl Host {
         if left.load(Ordering::Relaxed) {
             return Some(rapp_net::line::err(send::LEFT));
         }
+        // Whoever asked waits so long for the answer: none is begun after that, and it is not sent.
+        let late = || send::too_late(until, Instant::now());
+        if late() {
+            return Some(rapp_net::line::err(send::BUSY));
+        }
         let r = match how {
             // As a wake goes.
             plan::SendHow::Reply { seq } => match self.reply(ctx, json!({"term": row.id, "text": line, "seq": seq})).await? {
-                Err(e) if e == plan::TYPED => self.say_to_empty_box(ctx, &row.id, line).await?,
+                Err(e) if e == plan::TYPED && !late() => self.say_to_empty_box(ctx, &row.id, line).await?,
                 r => r.map(|()| Some(seq)),
             },
             // At work, its status changes too fast to send for one: not over what somebody left in its box.
@@ -1092,6 +1098,7 @@ impl Host {
                 let page = unless_stopped(ctx, self.ask(json!({"op": "read", "term": row.id}), term::ASK_WAIT)).await?;
                 match page.ok().and_then(|p| plan::empty_box(&p)) {
                     None => Err(plan::TYPED.to_string()),
+                    Some(_) if late() => Err(send::BUSY.into()),
                     Some(_) => {
                         let say = json!({"op": "say", "here": "", "term": row.id, "text": line, "enter": true});
                         match self.send_for(ctx, say).await? {

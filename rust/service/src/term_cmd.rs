@@ -32,6 +32,9 @@ const OTHER_DEVICE: &str = "other device";
 const OLD_DEVICE: &str = "old device";
 /// The other device was not reached, and did nothing.
 const OFFLINE: &str = "offline";
+/// How long serve here has to say whether a terminal is there, its start included; that takes it about 8 s at most. Also
+/// what [`caller_of`] takes at most, for both its lookups together.
+const LOOK_WAIT: Duration = Duration::from_secs(10);
 /// This device has no key to reach others with.
 const NO_KEY: &str = "no key";
 /// This device has no id yet, so nobody can be said to have done this.
@@ -353,15 +356,18 @@ pub(crate) async fn whose(state: &Arc<State>, pid: u32) -> Option<(String, Strin
 /// live terminal `rapp_term` (the command's `RAPP_TERM`) names; when it names none, the one the process `peer_pid` runs in
 /// (host send spec §4.1: `RAPP_TERM` stays as it was when a program is taken up again in another terminal); none: no
 /// terminal, the command line.
+/// Both lookups together take `LOOK_WAIT` at most: what is not known by then is the command line.
 pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_pid: Option<u32>) -> Option<(String, String, String)> {
+    let until = tokio::time::Instant::now() + LOOK_WAIT;
     if let Some(term) = rapp_term.filter(|t| is_id(t)) {
-        if let Ok(v) = crate::term::ask(state, &json!({"op": "told"})).await {
+        let told = tokio::time::timeout_at(until, crate::term::ask_for(state, &json!({"op": "told"}), LOOK_WAIT)).await;
+        if let Ok(Ok(v)) = told {
             if let Some(row) = v["terms"].as_array().into_iter().flatten().find(|r| r["id"] == term) {
                 return Some((term.into(), row["name"].as_str().unwrap_or_default().into(), term.into()));
             }
         }
     }
-    let (term, name) = whose(state, peer_pid?).await?;
+    let (term, name) = tokio::time::timeout_at(until, whose(state, peer_pid?)).await.ok()??;
     Some((term.clone(), name, term))
 }
 
@@ -1157,5 +1163,18 @@ pub(crate) mod tests {
         assert_eq!(caller_of(s, Some(stale), None).await, None);
         assert_eq!(caller_of(s, None, Some(7)).await, None);
         assert_eq!(caller_of(s, None, None).await, None);
+    }
+
+    /// Serve that does not answer: both lookups give up together after `LOOK_WAIT`, so the far send still has its whole
+    /// time within the CLI's (far.rs `a_host_send_has_time_for_its_reply`).
+    #[tokio::test]
+    async fn the_caller_is_looked_up_within_look_wait() {
+        let d = dev(|_| None).await;
+        tokio::time::pause();
+        let began = tokio::time::Instant::now();
+        assert_eq!(caller_of(&d.svc.state, Some(ME), Some(42)).await, None);
+        let took = began.elapsed();
+        tokio::time::resume();
+        assert!(took <= LOOK_WAIT + Duration::from_millis(100), "{took:?}");
     }
 }

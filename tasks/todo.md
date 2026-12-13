@@ -98,7 +98,7 @@
 - [x] 写实现计划（`docs/superpowers/plans/2026-12-13-rapp-host-send.md`），按规格 §5 做：CLI `send`、IPC `host_send`、`far.rs` 新动作、`plan.rs` 判断函数、审计、`term send` 的提示、派活技能一节（实现时定的见规格 §9）
 - 实机检查（规格 §7 里单测和端到端没覆盖的）：
   - [ ] 第 2 条：Host 是真的 Claude Code、正在干活时送，退出 0；那一行作为插话进了这一轮，正在跑的命令没被打断。Host 换成 codex、在干活：退出 3；带 `--wait 600`，停下后送进去
-  - [ ] 第 8 条：两台真机都有 Host，A 的 rApp 终端里 `rapp host send --on B '…'`，B 收到「…（来自 A <终端名> #<编号>）」；B 的 Host 照技能 `rapp term send A/<编号>` 回话，A 的终端收到。再反过来从 B 送 A 一遍
+  - [ ] 第 8 条：两台真机都有 Host，A 的 rApp 终端里 `rapp host send --on B '…'`，B 收到「…（来自 A <终端名> #<A 的设备编号>/<编号>）」；B 的 Host 照技能 `rapp term send <# 后面那一串>` 回话，A 的终端收到。再反过来从 B 送 A 一遍
   - [ ] 第 9 条：B 的 Host 在忙（不是 Claude Code）时从 A 送，退出 3；B 装老版本 rapp，退出 1（`no host`）
   - [ ] 第 10 条：`rapp term send <Host 终端> 'x'` 照旧送到，stderr 多一句「给 Host 送话可以用 rapp host send…」；`--json` 时没有
   - [ ] 第 12 条：`rapp audit` 两边都有这次送字的记录，成功和拒绝都有，拒绝原因是中文

@@ -229,7 +229,7 @@ async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: Stri
         send_failed(json, &json!({"error": "too long"}));
     }
     let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
-    let cmd = json!({"cmd": "host_send", "device": on, "caller": caller, "text": text});
+    let mut cmd = json!({"cmd": "host_send", "device": on, "caller": caller, "text": text});
     let until = std::time::Instant::now() + Duration::from_secs(wait.unwrap_or(0));
     loop {
         let r = answer_of(&cmd["device"], ipc::ask(cmd.clone(), HOST_SEND_CALL).await);
@@ -246,7 +246,14 @@ async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: Stri
             send_failed(json, &r);
         }
         tokio::time::sleep(left.min(SEND_AGAIN)).await;
+        again(&mut cmd);
     }
+}
+
+/// Marks `cmd` as asked once more: the services record such a try only when it says something new, so that `--wait`
+/// does not fill the audit with the same refusal every 2 seconds.
+fn again(cmd: &mut Value) {
+    cmd["again"] = json!(true);
 }
 
 /// The answer to `host_send` for the device `on` (as it was given; null for this one): none at all is `unsure`, and names
@@ -708,6 +715,13 @@ mod tests {
             let e = p(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");
         }
+    }
+
+    #[test]
+    fn a_try_again_says_so() {
+        let mut cmd = json!({"cmd": "host_send", "text": "x"});
+        again(&mut cmd);
+        assert_eq!(cmd, json!({"cmd": "host_send", "text": "x", "again": true}));
     }
 
     #[test]
