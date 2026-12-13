@@ -28,7 +28,7 @@
   - 线索(只读代码,没在 Windows 上验证,接手的人先核实):锁屏在 `gui/lib/app_lock/lock_screen.dart`,输入框在 `gui/lib/app_lock/pin_input.dart`。它不用 TextField,靠自己的 `Focus`(`autofocus` + 第一帧后 `requestFocus`)收键盘;`_lock.touch` 为真时默认显示数字键盘(`_Keys.digits`)。Windows 上可能是窗口本身没拿到键盘焦点,或者带触屏的 Windows 机器被当成 `touch`,只给了数字键盘。spec `docs/superpowers/specs/2026-12-12-rapp-app-lock-design.md`。
   - 改了 `cfg(windows)` 或 Windows 专用代码的,按 CLAUDE.md 在 Windows 机器上过门禁再合并。
 
-- [ ] SF-261213-13 | 2026-12-13 | Host 设置 · 顶部数字区、头像弧形字和手机上的省略号 | 小弟在做。Host 自定(东家 2026-12-13 授权)。
+- [x] SF-261213-13 | 2026-12-13 | Host 设置 · 顶部数字区、头像弧形字和手机上的省略号 | 已完成:合并提交 a1af4399(功能提交 1d9403e1、d00c2763、1fa68d9b,2026-12-13,本机 main,未发版)。Host 自定(东家 2026-12-13 授权)。数字区相邻标签至少隔 8(实测 20 以上),英文小字放不下就不显示;弧形字排在刻度环外;手机上版本行、「版本」「Host 目录」可折两行,底栏分两行,「默认」放不下排到方块下面。手机首页各页没有被截断的字。报告 `/Users/bruce/rapp/agent/250068177/crew/host-header-fixes-report.md`。
   - 来源:SF-261213-09 的小弟看截图时顺带发现(报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-09-report.md`「没验证的」最后一条)。
   - 现状 1:Host 设置页顶部数字区,窄一些的两栏宽度(如 Duo 横屏 951)上「今天工时 WORK」和「用满率 LOAD」挤在一起,英文小字被切一半、贴着下一个中文标签,看着像「WOR用满率」。手机上也一样。
   - 要改成:不管哪种两栏宽度,相邻两个标签之间都留出间距(至少 8);放不下时英文小字(DAY/WORK/LOAD/ASK)先省掉,不压中文标签和数字。
