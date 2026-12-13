@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest'
+import { openUrl } from '../src/canvas/urls'
+import { lampOf, liveWord } from '../src/canvas/words'
+import type { CanvasNode, Live } from '../src/canvas/types'
+import { el, exampleScene, mount } from './canvas-helpers'
+
+const ID = 'c2/k/item:RAPP-261213-01'
+const node = (id: string) => exampleScene().nodes.find((n) => n.id === id)!
+const q = (sel: string) => el(ID)!.querySelector<HTMLElement>(sel)
+const text = (sel: string) => q(sel)?.textContent
+const box = (e: HTMLElement) => [e.style.left, e.style.top, e.style.width, e.style.height]
+/** The card with live, or without it when live is undefined; extra changes the node too. */
+const withLive = (live: Live | undefined, extra: (n: CanvasNode) => void = () => {}): CanvasNode => {
+  const n = node(ID)
+  if (live) n.rapp!.live = live
+  extra(n)
+  return n
+}
+const upsert = (n: CanvasNode) => ({ v: 1 as const, seq: 2, upsert: { nodes: [n] } })
+
+const WORKING: Live = { state: 'working', name: 'canvas-derive', msg: '在跑 cargo test，过了 212 条', app: 'claude', device: 'mini-mac', word: '在干活 40%' }
+
+describe('live cards', () => {
+  it('a working card looks like the overview card', () => {
+    const { api } = mount()
+    const before = box(el(ID)!)
+    api.patch(upsert(withLive(WORKING)))
+    const e = el(ID)! as HTMLAnchorElement
+    expect(e.matches('a.card.live')).toBe(true)
+    expect(box(e)).toEqual(before)
+    // R4: three lines in the card's height: the title small, lamp + name + status, the latest message.
+    expect([...e.children].map((c) => c.className)).toEqual(['lt', 't', 'm', 'flow'])
+    expect(text('.lt')).toBe('中心服务加 gather')
+    expect(q('.t .lamp.on')).not.toBeNull()
+    expect(text('.t .nm')).toBe('canvas-derive')
+    expect(text('.t .s')).toBe('>_ claude · 在干活 40% · mini-mac')
+    expect(text('.t .go')).toBe('›')
+    expect(text('.m')).toBe('在跑 cargo test，过了 212 条')
+    expect(e.title).toBe('在跑 cargo test，过了 212 条')
+    expect(e.classList.contains('blocked')).toBe(false)
+    expect(e.getAttribute('href')).toBe(openUrl(ID))
+    expect(e.getAttribute('aria-label')).toBe('进入终端：canvas-derive，在干活 40%，在跑 cargo test，过了 212 条')
+    expect(q('.tone')).toBeNull()
+    expect(q('.bd')).toBeNull()
+  })
+
+  it('a live card in a card of the usual height still shows the message', () => {
+    const { api } = mount()
+    api.patch(upsert(withLive(WORKING, (n) => { n.height = 56 })))
+    expect(el(ID)!.style.height).toBe('56px')
+    expect(text('.m')).toBe('在跑 cargo test，过了 212 条')
+  })
+
+  it('a blocked card asks for you', () => {
+    const { api } = mount()
+    const blocked: Live = { state: 'blocked', kind: 'permission', name: 'canvas-page', app: 'codex', device: 'MacBook' }
+    api.patch(upsert(withLive(blocked)))
+    expect(el(ID)!.classList.contains('blocked')).toBe(true)
+    expect(q('.lamp.wait')).not.toBeNull()
+    expect(text('.s .att')).toBe('等确认')
+    expect(text('.s')).toBe('>_ codex · 等确认 · MacBook')
+    expect(q('.flow')).toBeNull()
+    expect(el(ID)!.getAttribute('aria-label')).toBe('进入终端：canvas-page，等确认')
+    for (const [kind, word] of [['question', '在提问'], ['auth', '要登录'], [undefined, '在等你']] as const) {
+      api.patch(upsert(withLive({ ...blocked, kind })))
+      expect(text('.s .att')).toBe(word)
+    }
+  })
+
+  it('state words without word', () => {
+    expect(['working', 'error', 'done', 'idle', 'zzz'].map((state) => liveWord({ state } as Live)))
+      .toEqual(['在干活', '出错', '完成', '空闲', '在干活'])
+    expect(liveWord({ state: 'working', word: '' })).toBe('在干活')
+    expect(liveWord({ state: 'blocked', word: '等确认 2' })).toBe('等确认 2')
+    expect(['working', 'blocked', 'error', 'done', 'idle', 'zzz'].map(lampOf)).toEqual(['on', 'wait', 'err', 'idle', 'idle', 'idle'])
+  })
+
+  it('a live card with only a state', () => {
+    const { api } = mount()
+    api.patch(upsert(withLive({ state: 'idle' })))
+    const e = el(ID)!
+    expect(text('.nm')).toBe('中心服务加 gather')
+    expect(text('.s')).toBe('>_ 空闲')
+    expect(q('.lamp.idle')).not.toBeNull()
+    expect(q('.m')).toBeNull()
+    expect(e.hasAttribute('title')).toBe(false)
+    expect(e.getAttribute('aria-label')).toBe('进入终端：中心服务加 gather，空闲')
+    for (const bad of ['undefined', 'null', '· ·']) expect(e.textContent).not.toContain(bad)
+  })
+
+  it('what a session says is text, not markup', () => {
+    const { api } = mount()
+    api.patch(upsert(withLive({ state: 'error', name: '<img src=x onerror=alert(1)>', msg: '**粗**' })))
+    expect(q('img')).toBeNull()
+    expect(q('strong')).toBeNull()
+    expect(text('.nm')).toBe('<img src=x onerror=alert(1)>')
+    expect(text('.m')).toBe('**粗**')
+    expect(q('.lamp.err')).not.toBeNull()
+  })
+
+  it('live comes and goes without moving', () => {
+    const { api } = mount()
+    const other = el('c2/k/item:RAPP-261213-02')!
+    const before = box(el(ID)!)
+    api.patch(upsert(withLive(WORKING)))
+    expect(el(ID)!.classList.contains('live')).toBe(true)
+    expect(box(el(ID)!)).toEqual(before)
+    // The session ended (acceptance 13): the patch takes live away and it is a record's card again.
+    api.patch(upsert(withLive(undefined)))
+    const e = el(ID)!
+    expect(e.classList.contains('live')).toBe(false)
+    expect(e.hasAttribute('title')).toBe(false)
+    expect(text('.bd')).toBe('High')
+    expect(box(e)).toEqual(before)
+    expect(el('c2/k/item:RAPP-261213-02')).toBe(other)
+  })
+
+  it('personal live card keeps its mark', () => {
+    const { api } = mount()
+    api.patch(upsert(withLive(WORKING, (n) => { n.rapp!.style = { personal: true } })))
+    const e = el(ID)!
+    expect(e.classList.contains('personal')).toBe(true)
+    expect(q('.ear')).not.toBeNull()
+    expect(text('.pc')).toBe('个人')
+  })
+})

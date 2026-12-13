@@ -2,6 +2,7 @@
 // decoration, lane heads, cards, what people wrote, and edges. What records say is set as text, never as markup.
 import { renderMarkdown } from '../render'
 import { CARD_H, CARD_W, PAD, pos, timeSpan } from './layout'
+import { drawLive } from './live'
 import { localTime, ticks } from './time'
 import type { CanvasEdge, CanvasNode, Side } from './types'
 import { openUrl } from './urls'
@@ -31,7 +32,7 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' && Number
 /** A value from a record as words (R14): text and numbers as they are, anything else as JSON. */
 const shown = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : JSON.stringify(v) ?? '')
 
-function make(document: Document, tag: string, className: string, text?: string): HTMLElement {
+export function make(document: Document, tag: string, className: string, text?: string): HTMLElement {
   const e = document.createElement(tag)
   e.className = className
   if (text !== undefined) e.textContent = text
@@ -141,7 +142,10 @@ export function drawNode(node: CanvasNode, ctx: DrawCtx): HTMLElement {
   const role = node.rapp?.role
   let e: HTMLElement
   if (role === 'lane') e = drawLane(node, ctx.document)
-  else if (role === 'card') e = isMore(node) ? make(ctx.document, 'div', 'node card more', str(node.rapp!.data?.title) ?? '') : drawCard(node, ctx)
+  else if (role === 'card') {
+    if (isMore(node)) e = make(ctx.document, 'div', 'node card more', str(node.rapp!.data?.title) ?? '')
+    else e = node.rapp!.live ? drawLive(node, ctx) : drawCard(node, ctx)
+  }
   else if (role === 'diagram') {
     e = make(ctx.document, 'div', 'node diagram')
     const pre = ctx.document.createElement('pre')

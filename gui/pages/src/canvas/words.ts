@@ -1,6 +1,6 @@
-// The words on a container's title bar (plan B, B6, B7 and R2).
+// The words on a container's title bar (plan B, B6, B7 and R2), and a session card's status word and lamp (§10.1).
 import { localTime } from './time'
-import type { CanvasNode } from './types'
+import type { CanvasNode, Live } from './types'
 
 const NAMES: Record<string, string> = {
   lanes: '时间线',
@@ -36,4 +36,27 @@ export function cornerText(frame: CanvasNode, diagram: CanvasNode | undefined, r
   if (typeof data.count !== 'number') return ''
   const latest = typeof data.latest === 'number' ? `，最新 ${localTime(data.latest, ref)}` : ''
   return `${data.count} 条${latest}`
+}
+
+/** A session card's status word: the app's (the overview card's) when it gave one, else from the state alone (R11). */
+export function liveWord(l: Live): string {
+  if (typeof l.word === 'string' && l.word) return l.word
+  switch (l.state) {
+    case 'blocked':
+      switch (l.kind) {
+        case 'permission': return '等确认'
+        case 'question': return '在提问'
+        case 'auth': return '要登录'
+        default: return '在等你'
+      }
+    case 'error': return '出错'
+    case 'done': return '完成'
+    case 'idle': return '空闲'
+    default: return '在干活'
+  }
+}
+
+/** A session card's lamp: lit at work, a diamond when it waits for you, red on an error, else a ring. */
+export function lampOf(state: string): 'on' | 'wait' | 'idle' | 'err' {
+  return state === 'working' ? 'on' : state === 'blocked' ? 'wait' : state === 'error' ? 'err' : 'idle'
 }
