@@ -107,6 +107,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// Sessions whose A focus is in a password field (v13 `secure_focus`): no type-to-compose there,
   /// decided here so the very first key of a password never opens the panel.
   private var secure = Set<Int64>()
+  /// The app is locked (Dart's `set_locked`): no key and no voice hotkey goes to any session; the keys stay rApp's,
+  /// so what is typed on the lock screen never reaches A.
+  private var locked = false
   /// Windows the GUI hides per session (set_hidden); detached windows leave them out.
   private var hidden = [Int64: Set<UInt32>]()
   /// The banner each session's detached windows show (Dart's `set_banner`), kept for a later detach.
@@ -433,6 +436,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     case let .stateRules(sid, json):
       live[sid]?.session.send(.stateRules(json))
       result(nil)
+    case let .setLocked(on):
+      setLocked(on)
+      result(nil)
     case let .dismissCover(sid, id):
       live[sid]?.session.send(.dismissCover(id))
       result(nil)
@@ -654,7 +660,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// (`routeDetachedKey`), any other window's (panels, sheets) or none is rapp's (finding v).
   private func route(_ event: NSEvent) -> NSEvent? {
     let event = normalizedEvent(event)
-    if replaying { return event }
+    if replaying || locked { return event }
     let down: Bool
     switch event.type {
     case .keyDown: down = true
@@ -781,6 +787,32 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   }
   #endif
 
+  /// On main: the app locked or opened. Locking lets go of everything first: a voice hold on the hotkey ends as a
+  /// resign would end it, a held compose letter is dropped, A gets the releases of what it holds, and the picture has
+  /// no focus. The writing panel's editor gives the keys back to Flutter, where the lock screen is. From then on
+  /// `route` (and `handle` on iOS) leave every key to rApp until it opens.
+  private func setLocked(_ on: Bool) {
+    guard on != locked else { return }
+    locked = on
+    guard on else { return }
+    #if os(macOS)
+    gateFeed(.resign, targetSid: mainTargetSid)
+    gateHeld = nil
+    gateTimer?.cancel()
+    gateTimer = nil
+    hold = .init()
+    if let window = view?.window, let host = window.contentViewController?.view, window.firstResponder !== host {
+      window.makeFirstResponder(host)
+    }
+    #else
+    hold = .init()
+    #endif
+    releaseKeys()
+    focusedSid = nil
+    composeOn = false
+    voiceOn = false
+  }
+
   /// A release for every key A still holds, to the session that got the presses (nothing stays stuck on A).
   private func releaseKeys() {
     #if os(macOS)
@@ -820,6 +852,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   }
 
   private func handle(_ key: UIKey, down: Bool) -> Bool {
+    if locked { return false }  // the lock screen's
     let press = HeldPress(hid: key.keyCode.rawValue, characters: key.characters, modifiers: key.modifierFlags.rawValue,
                           down: down)
     let now = ProcessInfo.processInfo.systemUptime

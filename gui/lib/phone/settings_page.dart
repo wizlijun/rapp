@@ -1,10 +1,11 @@
-/// The settings page: theme, this device, 中心服务 (V1b Task 7), 超过多大先问, 取到本机的文件, 语音识别, 开源许可; on Android also 版本与升级.
+/// The settings page: theme, 应用锁, this device, 中心服务 (V1b Task 7), 超过多大先问, 取到本机的文件, 语音识别, 开源许可; on Android also 版本与升级.
 library;
 
 import 'package:flutter/material.dart';
 
 import '../files/from_list.dart' show FromSizeRow;
 import '../pages/android_update_section.dart';
+import '../pages/app_lock_section.dart';
 import '../pages/ios_local_section.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/trust_page.dart' show TrustSettingsRow, openTrustDevicesPage, trustSources;
@@ -66,6 +67,7 @@ class SettingsPage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    const AppLockSection(),
                     if (hub != null)
                       IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data, names: state.names),
                     if (state.stateSync != null) StateSection(sync: state.stateSync!, shareLink: state.shareLinkDoc),

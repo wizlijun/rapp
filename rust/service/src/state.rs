@@ -103,6 +103,10 @@ pub struct State {
     pub update_opts: Option<crate::UpdateOpts>,
     /// Set to true once a new version is in place; `main` then stops and exits 0.
     pub restart: watch::Sender<bool>,
+    /// The app lock's places (`Opts::applock`); None: never public, `wipe` is refused.
+    pub applock: Option<rapp_applock::wipe::Places>,
+    /// Set by the IPC `wipe`; `main` then stops, wipes and exits.
+    pub wipe: watch::Sender<bool>,
     /// This device's certificate and key (`device.crt` / `device.key`).
     pub identity: Arc<Identity>,
     /// The devices that may connect without a key (`paired.json`).
@@ -339,6 +343,11 @@ impl State {
         s.1.values().filter(|s| !s.side).map(|s| (s.worker.clone(), s.peer.clone())).collect()
     }
 
+    /// This computer is marked public: no session from another device is let in. Read each time, never cached.
+    pub fn is_public(&self) -> bool {
+        self.applock.as_ref().is_some_and(|p| rapp_applock::wipe::is_public(&p.marker_dir))
+    }
+
     pub fn status(&self) -> Value {
         let cfg = self.cfg.lock().unwrap().clone();
         let sessions: Vec<Value> = self.sessions.lock().unwrap().1.iter()
@@ -361,6 +370,7 @@ impl State {
             "no_lock": cfg.no_lock(), "no_lock_held": self.no_lock.held(),
             "paired_unreadable": self.paired.is_broken(),
             "components_unreadable": self.components.unreadable(),
+            "public": self.is_public(),
         });
         if let Some(resident) = self.resident {
             out["resident"] = json!(resident.as_str());

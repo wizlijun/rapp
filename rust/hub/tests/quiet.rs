@@ -25,6 +25,7 @@ fn opts(home: &Path, presence_every: Option<Duration>) -> Opts {
         map_ports: None,
         quiet_paused: true,
         wait_folded: false,
+        marker_dir: home.join("config"),
     }
 }
 

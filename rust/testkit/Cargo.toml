@@ -64,3 +64,4 @@ rcgen.workspace = true
 rapp-wire.workspace = true
 rapp-conn.workspace = true
 rapp-relay.workspace = true
+rapp-applock.workspace = true

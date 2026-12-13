@@ -691,6 +691,99 @@ class HubAccess {
   String toString() => 'HubAccess($relay, $hasKey, $name)';
 }
 
+/// The app lock as the hub says it (`lock`): [state] is none | skipped | locked | waiting | broken, [owner] is
+/// mine | public | skipped (null: none set).
+class LockStatus {
+  const LockStatus({
+    required this.state,
+    this.owner,
+    this.fails = 0,
+    this.waitSecs = 0,
+    this.lockAfterSecs = 0,
+    this.quick = false,
+    this.public = false,
+    this.wipeNeeded = false,
+    this.warn,
+  });
+
+  factory LockStatus.fromJson(Map<String, dynamic> m) => LockStatus(
+        state: '${m['state'] ?? 'none'}',
+        owner: m['owner'] is String ? m['owner'] as String : null,
+        fails: m['fails'] is int ? m['fails'] as int : 0,
+        waitSecs: m['wait_secs'] is int ? m['wait_secs'] as int : 0,
+        lockAfterSecs: m['lock_after_secs'] is int ? m['lock_after_secs'] as int : 0,
+        quick: m['quick'] == true,
+        public: m['public'] == true,
+        wipeNeeded: m['wipe_needed'] == true,
+        warn: m['warn'] is String ? m['warn'] as String : null,
+      );
+
+  final String state;
+  final String? owner;
+  final int fails;
+  final int waitSecs;
+
+  /// Seconds away before the app locks; 0 with no lock.
+  final int lockAfterSecs;
+
+  /// Face or fingerprint may open it.
+  final bool quick;
+
+  /// The public-computer mark is set on this device.
+  final bool public;
+
+  /// A public device whose last run ended without its wipe (killed, crashed): wipe before anything else.
+  final bool wipeNeeded;
+
+  /// A reminder about the password just set (「这么短的密码容易被试出来」); null if none.
+  final String? warn;
+}
+
+/// The answer of a lock change (`lock_done`): [ok] false is a wrong password (counted, as on the lock screen) or a
+/// wait; [wipe] the fifth wrong one on a public device. [status] is the lock after it.
+class LockDone {
+  const LockDone(this.ok, this.status, {this.warn, this.wipe = false});
+
+  factory LockDone.fromJson(Map<String, dynamic> m) => LockDone(
+        m['ok'] == true,
+        LockStatus.fromJson(m['status'] is Map ? Map<String, dynamic>.from(m['status'] as Map) : const {}),
+        warn: m['warn'] is String ? m['warn'] as String : null,
+        wipe: m['wipe'] == true,
+      );
+
+  final bool ok;
+
+  /// The wipe is due (the wipe flow takes it from here).
+  final bool wipe;
+  final LockStatus status;
+  final String? warn;
+}
+
+/// What a password (or a face / fingerprint) came to (`lock_checked`): [result] is open | wrong | waiting | wipe | broken |
+/// not_allowed. [left] is how many more wrong ones until the wait (or, on a public device, the wipe); [waitSecs] how long
+/// to wait. [wiped]: the hub itself wiped (a phone); on a PC the GUI hands a `wipe` over to `rapp wipe --yes`.
+class LockChecked {
+  const LockChecked(this.result, {this.left, this.waitSecs, this.wiped = false, this.failed = const []});
+
+  factory LockChecked.fromJson(Map<String, dynamic> m) => LockChecked(
+        '${m['result']}',
+        left: m['left'] is int ? m['left'] as int : null,
+        waitSecs: m['wait_secs'] is int ? m['wait_secs'] as int : null,
+        wiped: m['wiped'] == true,
+        failed: [for (final f in (m['failed'] as List? ?? const [])) '$f'],
+      );
+
+  final String result;
+  final int? left;
+  final int? waitSecs;
+  final bool wiped;
+
+  /// What a wipe by the hub could not delete.
+  final List<String> failed;
+
+  bool get open => result == 'open';
+}
+
 class _Pending {
   _Pending(this.event);
   final String event; // the reply event that resolves this request
@@ -853,6 +946,40 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   /// The last 4 characters of the key [setAccess] saved in this run, for 本机's 显示; never the whole key.
   String? keyTail;
+
+  /// The app lock as it stands. The password commands below never log or keep the password.
+  Future<LockStatus> lockStatus() async => LockStatus.fromJson(await _request({'cmd': 'lock_status'}, 'lock'));
+
+  /// First setup, only where no lock is set (else a [HubException] `锁已经设过了`): [owner] is mine | public | skipped ([pin] null
+  /// for skipped). Throws `too short` / `too long` when the password breaks the rules.
+  Future<LockStatus> lockSetup(String owner, String? pin) async =>
+      LockStatus.fromJson(await _request({'cmd': 'lock_setup', 'owner': owner, 'pin': ?pin}, 'lock'));
+
+  /// Counts a wrong password; each call is one try.
+  Future<LockChecked> lockCheck(String pin) async =>
+      LockChecked.fromJson(await _request({'cmd': 'lock_check', 'pin': pin}, 'lock_checked'));
+
+  /// Face or fingerprint passed: does not count as a try.
+  Future<LockChecked> lockQuickPassed() async => LockChecked.fromJson(await _request({'cmd': 'lock_quick_passed'}, 'lock_checked'));
+
+  /// The four below answer a [LockDone]: `ok` false is a wrong password or a wait; the new status is in it.
+  Future<LockDone> lockChange(String oldPin, String newPin) async =>
+      LockDone.fromJson(await _request({'cmd': 'lock_change', 'old': oldPin, 'new': newPin}, 'lock_done'));
+
+  Future<LockDone> lockOff(String pin) async => LockDone.fromJson(await _request({'cmd': 'lock_off', 'pin': pin}, 'lock_done'));
+
+  Future<LockDone> lockOwner(String owner, String pin) async =>
+      LockDone.fromJson(await _request({'cmd': 'lock_owner', 'owner': owner, 'pin': pin}, 'lock_done'));
+
+  Future<LockDone> lockQuick(bool on, String pin) async =>
+      LockDone.fromJson(await _request({'cmd': 'lock_quick', 'on': on, 'pin': pin}, 'lock_done'));
+
+  /// Wipes this device (the app on a phone; a PC refuses: it goes through `rapp wipe`). The list is what could not be
+  /// deleted; empty is done.
+  Future<List<String>> wipe() async {
+    final m = await _request({'cmd': 'wipe'}, 'wiped');
+    return [for (final f in (m['failed'] as List? ?? const [])) '$f'];
+  }
 
   /// The relay and key state as the hub reads `service.json` (iOS only; elsewhere the service owns them).
   Future<HubAccess> access() async => HubAccess.fromJson(await _request({'cmd': 'access'}, 'access'));

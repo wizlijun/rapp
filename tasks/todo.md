@@ -4518,6 +4518,26 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 - [ ] 10. 手机首页卡片「说一句」时断网：发不出去的话出现在那个终端的输入框里。
 - 没做：断线期间 Mac / Linux / Windows 应用画面上用快捷键开始新的录音（画面断线时失焦，快捷键起不来；按「按住说话」按钮可以）。
 
+## 应用锁（feat/app-lock，第一期，未合并）
+
+规格 `docs/superpowers/specs/2026-12-12-rapp-app-lock-design.md`（第 10 节验收），计划 `docs/superpowers/plans/2026-12-13-rapp-app-lock-p1.md`。自动门禁已过（cargo test / clippy / flutter analyze / flutter test / build-android debug / swift test）。
+
+实机检查：
+- [ ] 1. Mac：锁着时在远端画面和原生输入框里打字，什么都到不了远端；点锁屏盖住的输入框位置，输入框不拿焦点。
+- [ ] 2. Duo / iPhone / 安卓：多任务切换器里的预览是遮住的。
+- [ ] 3. 面容 / 指纹：Duo、iPhone、Mac Touch ID、Windows Hello 各解锁一次；关锁、改密码、换归属仍必须输密码。
+- [ ] 4. Duo：默认参数下 lock_check 耗时 ≤ 1 秒；慢了就停下来报告，不要先调参数。
+- [ ] 5. 公共电脑走一遍（只在备用机或备用账号上做；用 RAPP_HOME 起的实例会共用 platform_config_dir 的标记，别在主账号上试）：不能被远程连、关窗口即清除；`kill -9` 后下次启动先清除；公共电脑上更新退出也清除。
+- [ ] 6. 自己的电脑：连错 5 次等 30 秒、再错翻倍；公共电脑连错 5 次清除。
+- [ ] 7. 上架版：首次选「以后再说」能进演示，审核流程不被挡。
+
+还没过的门禁：
+- [ ] Windows：`scripts/check-windows.ps1`（涉及 service、svc-macos、cli 的 cmdkey、`unlock_channel.cpp`、`system_channel`、`flutter_window`）。
+- [ ] Linux：编一次 `rapp_desktop.cc`。
+- [ ] iOS：`scripts/build-ios.sh` 编一次。
+
+已知限制：没有 hub 就没有锁；命令行不上锁；有磁盘访问权限的人能直接读文件。
+
 ## 模型档位标记（SF-261212-19，feat/model-tier-marks，2026-12-13 合进本机 main 1fb3c704，未发版）实机检查
 
 规格 `docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md`（在主目录里还没进 git），计划 `docs/superpowers/plans/2026-12-12-rapp-model-tier-marks.md`。自动测试都过了，下面的都没在真机看过。

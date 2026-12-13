@@ -1,4 +1,4 @@
-// The side panel's 全局设置 beyond the switches: 版本升级 and 数据目录. They are about rApp on this machine as a
+// The side panel's 全局设置 beyond the switches: 应用锁, 版本升级 and 数据目录. They are about rApp on this machine as a
 // whole, not about the service the 本机 page controls, so they live with the other settings.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +9,7 @@ import '../platform_caps.dart';
 import '../service_client.dart';
 import '../state/share_link_doc.dart';
 import '../state/state_sync.dart';
+import 'app_lock_section.dart';
 import 'data_section.dart';
 import 'linux_update_section.dart';
 import 'local_section.dart' show UpdateHooks, openInstallerPage;
@@ -64,6 +65,7 @@ class GlobalSections extends StatelessWidget {
       builder: (context, _) {
         final update = m.status?.update;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const AppLockSection(),
           if (linux)
             LinuxUpdateSection(openPage: openPage)
           else if (update != null && caps.onlineUpdate)

@@ -13,6 +13,7 @@ dependencies:
   ffi: ^2.2.0
   flutter:
     sdk: flutter
+  local_auth: ^3.0.3
   markdown: ^7.3.0
   rapp_rime:
     path: packages/rapp_rime

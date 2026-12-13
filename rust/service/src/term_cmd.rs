@@ -384,6 +384,7 @@ pub(crate) mod tests {
             host: None,
             resident: None,
             prelogin: false,
+            applock: None,
         }
     }
 
