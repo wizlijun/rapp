@@ -560,6 +560,32 @@ void main() {
       expect(r.statuses, isEmpty);
     });
 
+    test('SF-261212-06 the app locks while a right press is being decided: no clip_hold, the press still goes', () async {
+      final r = Rig()..watch();
+      r.host.copy('L');
+      await r.start(1, clipMenu: true);
+      r.host.gate = Completer<void>();
+      await r.mouse(1, 'down', 'right');
+      await r.settle();
+      expect(r.sent, isEmpty);
+      r.port.setLocked(true);
+      r.host.gate!.complete();
+      r.host.gate = null;
+      await r.settle();
+      expect(r.sentCmd('clip_hold'), isEmpty, reason: 'nothing of this device\'s clipboard goes while locked');
+      expect(r.order, ['mouse:down:right'], reason: 'the press came before the lock; its release still goes');
+    });
+
+    test('SF-261212-06 locked: a right press goes nowhere, so no clip_hold either', () async {
+      final r = Rig();
+      r.host.copy('L');
+      await r.start(1, clipMenu: true);
+      r.port.setLocked(true);
+      r.port.mouse(1, 1, 'down', 'right', 1, 1, 1);
+      await r.settle();
+      expect(r.sent, isEmpty);
+    });
+
     test('SF-261212-06 #5 a right press queued behind a paste holds too, after the paste', () async {
       final r = Rig();
       r.host.copy('L');
