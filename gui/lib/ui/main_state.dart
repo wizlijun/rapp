@@ -4590,6 +4590,12 @@ class MainState extends ChangeNotifier {
     for (final p in hub!.takePresence()) {
       if (p.online) back.add(p.id);
       if (probes[p.id]?.lamp == Lamp.connecting) continue;
+      // Just back (SF-261213-25): a device that was online and now fails a probe may only be waiting for the network
+      // to come up again. It is connected quietly; only if that fails is it offline.
+      if (!p.online && _settling && !deviceFolded(p.id) && probes[p.id]?.lamp != Lamp.offline) {
+        unawaited(_quietReconnect(p.id));
+        continue;
+      }
       final wasOffline = probes[p.id]?.lamp == Lamp.offline;
       _setOnline(p.id, p.online, error: p.error);
       if (p.online) _readMissingApps(p.id, refresh: wasOffline);
@@ -5230,6 +5236,16 @@ class MainState extends ChangeNotifier {
       if (rs.detached && !rs.scopeHidden) portOf(rs.sid)?.setDetachedHidden(rs.sid, locked);
     }
     notifyListeners(); // the clipboard follows, and every gate reading [sendBlocked]
+    if (!locked) {
+      // What the network took down while the lock was up opens now (SF-261213-25), then the devices are looked at.
+      if (_reopenOnUnlock) {
+        _reopenOnUnlock = false;
+        for (final id in {for (final r in _records.values) r.id}) {
+          if (!deviceFolded(id)) _reopenDropped(id);
+        }
+      }
+      devicesBack();
+    }
   }
 
   /// What ends view only [otherUserQuiet] after the host's last `other user`, by sid.
@@ -5942,6 +5958,11 @@ class MainState extends ChangeNotifier {
       if (auto) return; // nothing automatic connects to a folded device
       _openForUser(r.id); // the user's own 「重连」 opens the device, and so this session
     }
+    // The app lock is up (SF-261213-25): nothing automatic opens a session behind it; opening the lock does.
+    if (auto && _appLocked) {
+      _reopenOnUnlock = true;
+      return;
+    }
     if (!auto) _stopRetry(r);
     r.stopped = false;
     r.lastSid = r.sid;
@@ -6076,11 +6097,137 @@ class MainState extends ChangeNotifier {
       if (!_retryTimers.containsKey(r.key)) _planRetry(r);
     }
     notifyListeners();
+    devicesBack();
   }
 
   /// The network changed under the app (iOS `pathChanged`: Wi-Fi to another Wi-Fi, to cellular, back
   /// after a loss): the hub starts over on a new socket.
   void netChanged() => hub?.netChanged();
+
+  // ---- back in front: devices connected again, quietly (SF-261213-25) ----
+
+  /// Two rounds of [devicesBack] are at least this far apart: switching away and back within it starts no second one.
+  static const quietRoundGap = Duration(seconds: 10);
+
+  /// How long a device of [devicesBack] shows 「连接中」 at most before it shows offline and why.
+  static const quietDeviceWait = Duration(seconds: 15);
+
+  /// How long [_quietReconnect] waits after a failed try before the next, within [quietDeviceWait].
+  static const quietTryEvery = Duration(seconds: 3);
+
+  DateTime? _quietRoundAt;
+  final Set<String> _quietBusy = {};
+
+  /// Within [quietDeviceWait] after a round: a device presence finds gone is connected quietly before it is offline.
+  bool _settling = false;
+  Timer? _settleTimer;
+
+  /// A session the network took down wanted to open while the app lock was up ([reconnect]): it opens when the lock
+  /// opens ([setAppLocked]).
+  bool _reopenOnUnlock = false;
+
+  /// The app is back in front, its window restored, the screen or the system awake, the app lock opened: every
+  /// device not connected now is connected again without a word ([_quietReconnect]), and on those online the sessions
+  /// the network took down open again ([_reopenDropped]). A device the user folded is left alone; one connected or
+  /// being connected is not touched, nor is any open session. One round per [quietRoundGap]. 本机 is not a device of
+  /// the hub and goes on as before.
+  void devicesBack() {
+    if (_disposed || !hubUsable || backgrounded) return;
+    final now = _now();
+    final last = _quietRoundAt;
+    if (last != null && now.difference(last) < quietRoundGap && !now.isBefore(last)) return;
+    _quietRoundAt = now;
+    _settling = true;
+    _settleTimer?.cancel();
+    _settleTimer = Timer(quietDeviceWait, () => _settling = false);
+    for (final h in hub!.hosts) {
+      final id = h.id;
+      if (deviceFolded(id)) continue;
+      switch (probes[id]?.lamp) {
+        case Lamp.active:
+          _reopenDropped(id);
+        case Lamp.connecting:
+          break; // being connected already: once at a time
+        default:
+          unawaited(_quietReconnect(id));
+      }
+    }
+  }
+
+  /// Connects to device [id] anew like 「重连」 ([reconnectDevice]), but says nothing: its lamp shows 「连接中」 meanwhile,
+  /// a try that fails on the network is tried again every [quietTryEvery], and only after [quietDeviceWait] (or an
+  /// answer no new try changes, a password say) is it offline and why. Online, the sessions the network took down
+  /// open again. One at a time per device.
+  Future<void> _quietReconnect(String id) async {
+    if (_disposed || !hubUsable || deviceFolded(id) || probes[id]?.lamp == Lamp.connecting) return;
+    if (!_quietBusy.add(id)) return;
+    probes[id] = DeviceProbe(Lamp.connecting, lampWord(Lamp.connecting), apps: probes[id]?.apps);
+    notifyListeners();
+    var over = false;
+    Object? why;
+    final done = Completer<AppList?>();
+    final deadline = Timer(quietDeviceWait, () {
+      over = true;
+      if (!done.isCompleted) done.complete(null);
+    });
+    unawaited(() async {
+      var fresh = true;
+      while (!over && !_disposed) {
+        final h = hub;
+        if (h == null || !hubUsable || deviceFolded(id)) break;
+        try {
+          final apps = await h.apps(id, fresh: fresh);
+          if (!done.isCompleted) done.complete(apps);
+          return;
+        } catch (e) {
+          why = e;
+          if (!autoReconnects('$e')) break; // not the network: another try says the same
+        }
+        fresh = false;
+        if (over) break;
+        await Future<void>.delayed(quietTryEvery);
+      }
+      if (!done.isCompleted) done.complete(null);
+    }());
+    final apps = await done.future;
+    deadline.cancel();
+    _quietBusy.remove(id);
+    if (_disposed || deviceFolded(id)) return; // folded meanwhile: forgotten with the rest
+    if (apps == null) {
+      _setOnline(id, false, error: '${why ?? 'connect timed out'}');
+    } else {
+      _takeApps(id, apps);
+      if (installedApps.containsKey(id)) {
+        _installedAt.remove(id);
+        loadInstalled(id);
+      }
+      _reopenDropped(id);
+    }
+    _remap();
+    _openCells();
+    notifyListeners();
+  }
+
+  /// The sessions on device [id] the network took down open again, as 「重连」 opens them: not one the user closed, not
+  /// one another device took over, not one already planned to open. With the app lock up they wait for it to open.
+  void _reopenDropped(String id) {
+    final down = [
+      for (final r in _records.values)
+        if (r.id == id &&
+            r.phase == Phase.disconnected &&
+            !r.ending &&
+            !r.userDisconnect &&
+            autoReconnects(r.reason) &&
+            !_retryTimers.containsKey(r.key))
+          r,
+    ];
+    if (down.isEmpty) return;
+    if (_appLocked) {
+      _reopenOnUnlock = true;
+      return;
+    }
+    _retryNow(down);
+  }
 
   /// The system is short of memory (iOS, Android): frozen sessions off the stage let go of their pictures.
   /// The one on the stage keeps its last frame (spec §9.1).
@@ -7899,12 +8046,7 @@ class MainState extends ChangeNotifier {
     try {
       final apps = await hub!.apps(id, fresh: fresh);
       if (deviceFolded(id)) return; // folded while it was asked: forgotten with the rest
-      for (final a in apps.apps) {
-        _appNames['$id/${a.app}'] = a.name;
-      }
-      _setOnline(id, true, apps: apps);
-      unawaited(hub!.terms(id).then((_) {}, onError: (_) {}));
-      if (apps.followsScreen && hub != null) _trackScreens(); // it may follow its screen now: a desktop opened before moves
+      _takeApps(id, apps);
     } catch (e) {
       if (deviceFolded(id)) return;
       _setOnline(id, false, error: '$e');
@@ -7912,6 +8054,16 @@ class MainState extends ChangeNotifier {
     _remap();
     _openCells();
     notifyListeners();
+  }
+
+  /// Device [id] answered what it can do: it is online, its apps are named, its terminals asked for.
+  void _takeApps(String id, AppList apps) {
+    for (final a in apps.apps) {
+      _appNames['$id/${a.app}'] = a.name;
+    }
+    _setOnline(id, true, apps: apps);
+    unawaited(hub!.terms(id).then((_) {}, onError: (_) {}));
+    if (apps.followsScreen && hub != null) _trackScreens(); // it may follow its screen now: a desktop opened before moves
   }
 
   /// 「重连」 in a device column's 「⋯」: connects to [id] anew and reads all it says of itself again. Its live sessions go
@@ -10139,6 +10291,7 @@ class MainState extends ChangeNotifier {
     dictation?.dispose();
     _imeResume?.dispose();
     _clipboardLife?.dispose();
+    _settleTimer?.cancel();
     imeIntent?.dispose();
     _voiceKeys.close();
     _voiceEnds.close();
