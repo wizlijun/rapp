@@ -300,7 +300,7 @@ class _CardMenuBodyState extends State<_CardMenuBody> {
     final wide = widget.wide;
     final t = RappTokens.of(context);
     final theme = Theme.of(context);
-    final rule = Divider(height: 9, thickness: 1, color: t.line);
+    final rule = Divider(height: 9, thickness: t.stroke, color: t.line);
     final g = cardMenuGroups(menu);
     final groups = [
       for (final (list, danger) in [(g.first, false), (g.own, false), (g.notes, false), (g.danger, true)])

@@ -73,7 +73,7 @@ class HostAvatar extends StatelessWidget {
                 key: const Key('host-avatar-idle'),
                 width: lampSize * .8,
                 height: lampSize * .8,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: t.on.withValues(alpha: .4)),
+                decoration: BoxDecoration(shape: BoxShape.circle, color: t.eink ? t.muted : t.on.withValues(alpha: .4)),
               ),
             ),
           )
@@ -127,9 +127,14 @@ class MazePainter extends CustomPainter {
   /// What the maze is drawn from.
   String get seed => id;
 
-  /// Ink is for e-ink screens: crisp, no halo.
-  bool get glows => t.on != const Color(0xFFFFFFFF);
-  Color a(double alpha) => t.on.withValues(alpha: alpha);
+  /// The black-and-white theme (its [RappTokens.on] is white) and Paper draw crisp lines, no halo.
+  bool get glows => !t.eink && t.on != const Color(0xFFFFFFFF);
+
+  /// [t.on] at [alpha]; solid in Paper.
+  Color a(double alpha) => t.fade(t.on, alpha);
+
+  /// A line [w] wide, never under [RappTokens.stroke] in Paper.
+  double wide(double w) => t.eink ? math.max(t.stroke, w) : w;
 
   Paint line(double w, Color c) => Paint()
     ..style = PaintingStyle.stroke
@@ -160,7 +165,7 @@ class MazePainter extends CustomPainter {
     final rng = _Rng(id);
     final small = z < 30;
     final rings = mazeRings(z);
-    final w = small ? 1.3 : (z / 64).clamp(1.0, 2.0);
+    final w = wide(small ? 1.3 : (z / 64).clamp(1.0, 2.0));
     final outer = r - w / 2 - (small ? .3 : z * .02);
     final inner = small ? r * .42 : r * .28;
     final step = rings == 1 ? 0.0 : (outer - inner) / (rings - 1);
@@ -197,8 +202,11 @@ class MazePainter extends CustomPainter {
   /// The [hostCardAvatarSize] maze (host-card spec §4): three thin rings, one opening each (the outer one's from the
   /// id, the middle one's across from it, the inner one's to a side), two short walls between the outer two rings and
   /// one between the inner two, away from the openings; the middle left clear (radius about 4.6) for the card's lamp.
+  ///
+  /// In Paper the lines are 2 wide and three rings do not fit apart in 22 px: the outer and the inner ring only, with
+  /// one wall between them.
   void _paintCard(Canvas c, Size s) {
-    const w = 1.0;
+    final w = wide(1.0);
     const opening = 3.4; // along the ring
     final z = s.width, r = z / 2, o = s.center(Offset.zero);
     final rng = _Rng(id);
@@ -214,7 +222,7 @@ class MazePainter extends CustomPainter {
       a0 + math.pi + (rng.d() - .5) * .6,
       a0 + (rng.b() ? 1 : -1) * (math.pi / 2 + (rng.d() - .5) * .4),
     ];
-    for (var i = 0; i < 3; i++) {
+    for (final i in t.eink ? const [0, 2] : const [0, 1, 2]) {
       final rr = radii[i];
       final gap = opening / rr;
       final col = i == 0 ? a(.75) : a(.95);
@@ -229,14 +237,17 @@ class MazePainter extends CustomPainter {
       return ang;
     }
 
-    final walls = <(double, int)>[
-      (wallAt(a0 + 1.0 + rng.d() * .5, [opens[0], opens[1]]), 0),
-      (wallAt(a0 - 1.9 - rng.d() * .5, [opens[0], opens[1]]), 0),
-      (wallAt(opens[1] + 1.4 + rng.d() * .5, [opens[1], opens[2]]), 1),
-    ];
-    for (final (ang, ring) in walls) {
+    // (angle, outer ring, inner ring)
+    final walls = t.eink
+        ? <(double, int, int)>[(wallAt(a0 + 1.0 + rng.d() * .5, [opens[0], opens[2]]), 0, 2)]
+        : <(double, int, int)>[
+            (wallAt(a0 + 1.0 + rng.d() * .5, [opens[0], opens[1]]), 0, 1),
+            (wallAt(a0 - 1.9 - rng.d() * .5, [opens[0], opens[1]]), 0, 1),
+            (wallAt(opens[1] + 1.4 + rng.d() * .5, [opens[1], opens[2]]), 1, 2),
+          ];
+    for (final (ang, out, inn) in walls) {
       final d = Offset(math.cos(ang), math.sin(ang));
-      lit(c, z, line(w, a(.95)), (p) => c.drawLine(o + d * radii[ring + 1], o + d * radii[ring], p));
+      lit(c, z, line(w, a(.95)), (p) => c.drawLine(o + d * radii[inn], o + d * radii[out], p));
     }
     if (dot) lit(c, z, fill(t.on), (p) => c.drawCircle(o, 1.6, p));
   }

@@ -444,13 +444,16 @@ void main() {
         await boot(tester);
         await tester.pumpWidget(app(th, SettingsPage(state: s, nav: nav)));
         await tester.pump();
-        for (final n in ['Hologram', 'Terminal', 'Ink']) {
+        for (final n in ['Hologram', 'Terminal', 'Carbon', 'Paper']) {
           expect(tester.getSize(find.ancestor(of: find.text(n), matching: find.byType(InkWell)).first).height,
               greaterThanOrEqualTo(56));
         }
-        await tester.tap(find.text('Ink'));
+        await tester.tap(find.text('Carbon'));
         await tester.pump();
         expect(s.prefs.theme, RappTheme.westworld);
+        await tester.tap(find.text('Paper'));
+        await tester.pump();
+        expect(s.prefs.theme, RappTheme.paper);
         await tester.scrollUntilVisible(find.text('手机和展开后的 Pad 界面用同一个主题。'), 200,
             scrollable: find.byType(Scrollable).first);
         expect(find.byKey(const Key('licenses-settings')), findsOneWidget);

@@ -189,6 +189,8 @@ class LockScreen extends StatefulWidget {
 class _LockScreenState extends State<LockScreen> {
   String? _note;
   Timer? _tick;
+  // Paper: the minutes of a wait last shown; the screen is redrawn only when they change.
+  int? _waitMinutes;
   bool _asking = false;
   bool _forgot = false; // 忘了密码's question is up
   bool _avail = false,
@@ -327,13 +329,24 @@ class _LockScreenState extends State<LockScreen> {
       _tick?.cancel();
       _tick = null;
       _note = null;
+      _waitMinutes = null;
       if (!_asking) {
         _asking = true;
         _lock.refresh().whenComplete(() => _asking = false);
       }
     }
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final left = _lock.waitLeft;
+    if (RappTokens.of(context).eink && left > 0) {
+      // An e-ink screen redraws slowly: the wait is shown in minutes and redrawn once a minute.
+      final m = _minutes(left);
+      if (m == _waitMinutes) return;
+      _waitMinutes = m;
+    }
+    setState(() {});
   }
+
+  static int _minutes(int seconds) => (seconds / 60).ceil();
 
   Future<bool> _submit(String pin) async {
     final LockChecked r;
@@ -389,8 +402,11 @@ class _LockScreenState extends State<LockScreen> {
         touch: _lock.touch,
         enabled: left == 0 && _lock.wipe == null,
         prompt: '输入密码',
-        note: left > 0 ? '输错太多次，$left 秒后再试' : _note,
-        drain: left > 0 && _lock.waitTotal > 0 ? left / _lock.waitTotal : null,
+        note: left > 0
+            ? (t.eink ? '输错太多次，不到 ${_minutes(left)} 分钟就能再试' : '输错太多次，$left 秒后再试')
+            : _note,
+        // Paper: no bar shrinking every second.
+        drain: left > 0 && _lock.waitTotal > 0 && !t.eink ? left / _lock.waitTotal : null,
         links: [
           LockLink(
             '忘了密码',
@@ -409,7 +425,7 @@ class _LockScreenState extends State<LockScreen> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          _Wall(tint: t.tint),
+          if (!t.eink) _Wall(tint: t.tint),
           body,
         ],
       ),
@@ -508,7 +524,7 @@ class _WayOut extends StatelessWidget {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: t.bg.withValues(alpha: .8),
+                  color: t.fade(t.bg, .8),
                   border: Border.all(color: t.danger, width: phone ? 3 : 4),
                   borderRadius: BorderRadius.circular(t.r),
                 ),

@@ -116,9 +116,6 @@ const _minCellWidth = 108.0;
 /// Height of the counts row and of the project row.
 const _bandHeight = 88 + 2 * _gap;
 
-/// The corner illustration's largest side, in logical pixels.
-const overviewArtMaxSide = 440.0;
-
 class Overview extends StatelessWidget {
   const Overview({super.key, required this.state, this.monitor});
   final MainState state;
@@ -167,189 +164,146 @@ class Overview extends StatelessWidget {
         final includeFreeZone = scope.kind == ScopeKind.project;
         final otherCount = outProjects.length + (includeFreeZone ? 1 : 0);
         final projectsFirst = state.prefs.first == FirstLayer.project;
-        return Stack(children: [
-          const Positioned.fill(child: OverviewArt()),
-          // The page scrolls up and down; the wall wraps its columns into rows when they do not fit across
-          // (iPad spec §7.2). With room to spare the project row still sits at the bottom.
-          CustomScrollView(key: const Key('overview'), slivers: [
+        // The page scrolls up and down; the wall wraps its columns into rows when they do not fit across
+        // (iPad spec §7.2). With room to spare the project row still sits at the bottom.
+        return CustomScrollView(key: const Key('overview'), slivers: [
+          SliverToBoxAdapter(
+            child: scoped
+                ? _MetricsRow(
+                    state: state,
+                    entries: inScoped,
+                    scopeName: scope.projectId == null
+                        ? '自由区'
+                        : state.projects.where((p) => p.id == scope.projectId).firstOrNull?.name ?? '',
+                    cols: scopeCols)
+                : _MetricsRow(state: state, entries: entries),
+          ),
+          if (filter != null) SliverToBoxAdapter(child: _FilterLine(state: state, filter: filter, count: kept!.length)),
+          if (state.noDevicesYet)
             SliverToBoxAdapter(
-              child: scoped
-                  ? _MetricsRow(
-                      state: state,
-                      entries: inScoped,
-                      scopeName: scope.projectId == null
-                          ? '自由区'
-                          : state.projects.where((p) => p.id == scope.projectId).firstOrNull?.name ?? '',
-                      cols: scopeCols)
-                  : _MetricsRow(state: state, entries: entries),
-            ),
-            if (filter != null) SliverToBoxAdapter(child: _FilterLine(state: state, filter: filter, count: kept!.length)),
-            if (state.noDevicesYet)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(_gap, 0, _gap, _gap),
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 420),
-                      child: LanStart(
-                        onAdd: () {
-                          state.askAddDevice();
-                          state.showPanel(PanelTab.devices);
-                        },
-                        onAccess: state.relaySet || state.hub == null
-                            ? null
-                            : () => openAccessPage(context, state.hub!),
-                        onDemo: state.openDemo,
-                      ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(_gap, 0, _gap, _gap),
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: LanStart(
+                      onAdd: () {
+                        state.askAddDevice();
+                        state.showPanel(PanelTab.devices);
+                      },
+                      onAccess: state.relaySet || state.hub == null
+                          ? null
+                          : () => openAccessPage(context, state.hub!),
+                      onDemo: state.openDemo,
                     ),
                   ),
                 ),
               ),
-            if (projectsFirst) SliverToBoxAdapter(child: _ThirdLayer(state: state)),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: _gap),
-              sliver: SliverToBoxAdapter(
-                child: _Wall(items: [
-                  for (final c in cols)
-                    // Filtered: only the sessions that are kept, every device open.
-                    if (filter != null)
-                      (
-                        key: c.id ?? 'local',
-                        folded: false,
-                        child: _Column(state: state, col: c, monitor: monitor, scoped: scoped, filtered: true),
-                      )
-                    // 本机 folds to a card while nobody is connected in (always on iPad/Duo); every other device folds
-                    // when the user folds it, and stays so (fewer to read).
-                    else if (c.id == null)
-                      state.localColumnOpen(
-                              inbound: monitor?.status?.sessions.isNotEmpty ?? false,
-                              terms: MainState.localTermRows(monitor?.localTerms).isNotEmpty)
-                          ? (
-                              key: 'local',
-                              folded: false,
-                              child: _Column(
-                                  state: state,
-                                  col: c,
-                                  monitor: monitor,
-                                  scoped: scoped,
-                                  onFold: () => state.openLocalColumn(false)),
-                            )
-                          : (
-                              key: 'local',
-                              folded: true,
-                              child: _FoldedColumn(
-                                  col: c,
-                                  alert: badgeAlert(state.columnLoad(null, local: monitor), state.aiUsageOf(null)),
-                                  onOpen: () => state.openLocalColumn(true),
-                                  menu: _columnMenu(context, state, c,
-                                      monitor: monitor, onOpen: () => state.openLocalColumn(true))),
-                            )
-                    else if (state.deviceFolded(c.id!))
-                      (
-                        key: c.id!,
-                        folded: true,
-                        child: _FoldedColumn(
-                            col: c,
-                            alert: badgeAlert(state.columnLoad(c.id, offline: c.offline), state.aiUsageOf(c.id)),
-                            onOpen: () => state.foldDevice(c.id!, false),
-                            menu: _columnMenu(context, state, c,
-                                monitor: monitor, onOpen: () => state.foldDevice(c.id!, false))),
-                      )
-                    else
-                      (
-                        key: c.id!,
-                        folded: false,
-                        child: _Column(
-                            state: state,
-                            col: c,
-                            monitor: monitor,
-                            scoped: scoped,
-                            others: [for (final e in split.outside) if (e.id == c.id) e],
-                            onFold: () => state.foldDevice(c.id!, true)),
-                      ),
-                ]),
-              ),
             ),
-            if (otherCount > 0)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(_gap, _gap, _gap, 0),
-                  // Keyed: it stays open whatever changes around it.
-                  child: OtherFold(
-                    key: const ValueKey('ov-other-fold-widget'),
-                    foldKey: 'ov-other-fold',
-                    count: otherCount,
-                    label: '其他 $otherCount 个项目',
-                    waiting: (includeFreeZone && state.freeZoneWaiting) || outProjects.any((p) => state.projectWaiting(p.id)),
-                    resetToken: state.scopeEpoch,
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: _gap),
-                          child: Wrap(spacing: _gap, runSpacing: _gap, children: [
-                            if (includeFreeZone) _FreeZoneCell(state: state),
-                            for (final p in outProjects)
-                              _ProjectCell(state: state, project: p, onTap: () => state.switchProject(p.id)),
-                          ]),
-                        ),
+          if (projectsFirst) SliverToBoxAdapter(child: _ThirdLayer(state: state)),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: _gap),
+            sliver: SliverToBoxAdapter(
+              child: _Wall(items: [
+                for (final c in cols)
+                  // Filtered: only the sessions that are kept, every device open.
+                  if (filter != null)
+                    (
+                      key: c.id ?? 'local',
+                      folded: false,
+                      child: _Column(state: state, col: c, monitor: monitor, scoped: scoped, filtered: true),
+                    )
+                  // 本机 folds to a card while nobody is connected in (always on iPad/Duo); every other device folds
+                  // when the user folds it, and stays so (fewer to read).
+                  else if (c.id == null)
+                    state.localColumnOpen(
+                            inbound: monitor?.status?.sessions.isNotEmpty ?? false,
+                            terms: MainState.localTermRows(monitor?.localTerms).isNotEmpty)
+                        ? (
+                            key: 'local',
+                            folded: false,
+                            child: _Column(
+                                state: state,
+                                col: c,
+                                monitor: monitor,
+                                scoped: scoped,
+                                onFold: () => state.openLocalColumn(false)),
+                          )
+                        : (
+                            key: 'local',
+                            folded: true,
+                            child: _FoldedColumn(
+                                col: c,
+                                alert: badgeAlert(state.columnLoad(null, local: monitor), state.aiUsageOf(null)),
+                                onOpen: () => state.openLocalColumn(true),
+                                menu: _columnMenu(context, state, c,
+                                    monitor: monitor, onOpen: () => state.openLocalColumn(true))),
+                          )
+                  else if (state.deviceFolded(c.id!))
+                    (
+                      key: c.id!,
+                      folded: true,
+                      child: _FoldedColumn(
+                          col: c,
+                          alert: badgeAlert(state.columnLoad(c.id, offline: c.offline), state.aiUsageOf(c.id)),
+                          onOpen: () => state.foldDevice(c.id!, false),
+                          menu: _columnMenu(context, state, c,
+                              monitor: monitor, onOpen: () => state.foldDevice(c.id!, false))),
+                    )
+                  else
+                    (
+                      key: c.id!,
+                      folded: false,
+                      child: _Column(
+                          state: state,
+                          col: c,
+                          monitor: monitor,
+                          scoped: scoped,
+                          others: [for (final e in split.outside) if (e.id == c.id) e],
+                          onFold: () => state.foldDevice(c.id!, true)),
+                    ),
+              ]),
+            ),
+          ),
+          if (otherCount > 0)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(_gap, _gap, _gap, 0),
+                // Keyed: it stays open whatever changes around it.
+                child: OtherFold(
+                  key: const ValueKey('ov-other-fold-widget'),
+                  foldKey: 'ov-other-fold',
+                  count: otherCount,
+                  label: '其他 $otherCount 个项目',
+                  waiting: (includeFreeZone && state.freeZoneWaiting) || outProjects.any((p) => state.projectWaiting(p.id)),
+                  resetToken: state.scopeEpoch,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: _gap),
+                        child: Wrap(spacing: _gap, runSpacing: _gap, children: [
+                          if (includeFreeZone) _FreeZoneCell(state: state),
+                          for (final p in outProjects)
+                            _ProjectCell(state: state, project: p, onTap: () => state.switchProject(p.id)),
+                        ]),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
-            if (!projectsFirst)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Align(alignment: Alignment.bottomCenter, child: _ThirdLayer(state: state)),
-              )
-            else
-              const SliverToBoxAdapter(child: SizedBox(height: _gap)),
-          ]),
+            ),
+          if (!projectsFirst)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Align(alignment: Alignment.bottomCenter, child: _ThirdLayer(state: state)),
+            )
+          else
+            const SliverToBoxAdapter(child: SizedBox(height: _gap)),
         ]);
       },
     );
-  }
-}
-
-/// The theme's illustration ([RappTokens.overviewArt]) in the page's bottom-right corner, its bottom edge on the
-/// page's bottom edge whichever way the project row goes (SF-261213-05); at the bottom the project cells paint over
-/// it. Decoration only: it takes no pointer events, is hidden from screen readers, and a missing or unreadable file
-/// paints nothing.
-class OverviewArt extends StatelessWidget {
-  const OverviewArt({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final asset = RappTokens.of(context).overviewArtAsset;
-    if (asset == null) return const SizedBox.shrink();
-    return LayoutBuilder(builder: (context, c) {
-      // Leaves room for the counts row and the project row; at most 45% of the width.
-      final side = math.min(overviewArtMaxSide, math.min(c.maxWidth * .45, c.maxHeight - 2 * _bandHeight));
-      if (side < 48) return const SizedBox.shrink();
-      final px = (side * MediaQuery.devicePixelRatioOf(context)).round();
-      return Stack(children: [
-        Positioned(
-          right: _gap,
-          bottom: 0,
-          width: side,
-          height: side,
-          child: IgnorePointer(
-            child: ExcludeSemantics(
-              child: Image.asset(
-                asset,
-                key: const Key('overview-art'),
-                fit: BoxFit.contain,
-                cacheWidth: px,
-                filterQuality: FilterQuality.medium,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
-            ),
-          ),
-        ),
-      ]);
-    });
   }
 }
 
@@ -611,6 +565,10 @@ class _MetricCell extends StatelessWidget {
     final radius = BorderRadius.circular(t.r);
     final backdrop = alert == null ? null : rowBackdrop(alert!, t);
     final caption = Theme.of(context).textTheme.bodySmall;
+    // Paper: a block whose filter is on is solid black, everything on it white.
+    final block = selected && t.eink;
+    Color ink(Color c) => block ? t.pickInk : c;
+    final shownMark = block ? ColorFiltered(colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn), child: mark) : mark;
     // A number or a rate shrinks to fit a narrow block; a name is cut with an ellipsis.
     Widget fit(Widget w) => name ? w : FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: w);
     final body = Padding(
@@ -620,14 +578,14 @@ class _MetricCell extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            mark,
+            shownMark,
             const SizedBox(width: 6),
             // Narrow blocks shrink the words rather than cut them.
             Expanded(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: Text(title, maxLines: 1, style: caption?.copyWith(color: t.muted)),
+                child: Text(title, maxLines: 1, style: caption?.copyWith(color: ink(t.muted))),
               ),
             ),
           ]),
@@ -642,20 +600,24 @@ class _MetricCell extends StatelessWidget {
               fontSize: small ? 20 : 30,
               height: small ? 1.65 : 1.1,
               fontWeight: FontWeight.w600,
-              color: muted ? t.muted : t.text,
+              color: ink(muted ? t.muted : t.text),
             ),
           )),
           Text(sub,
               key: Key('$cellKey-sub'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: caption?.copyWith(color: subColour ?? t.muted)),
+              style: caption?.copyWith(color: ink(subColour ?? t.muted))),
         ],
       ),
     );
     final frame = Container(
       key: Key('frame-$cellKey'),
-      decoration: selected ? t.raiseBox(border: t.text) : t.panelBox(border: alert != null ? t.accent : t.line),
+      decoration: block
+          ? BoxDecoration(color: t.pickFill, borderRadius: radius, border: t.frame(t.text))
+          : selected
+              ? t.raiseBox(border: t.text)
+              : t.panelBox(border: alert != null ? t.accent : t.line),
       child: Stack(children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop)),
         body,
@@ -864,13 +826,13 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
                   angle: turn,
                   child: DecoratedBox(
                     decoration: t.panelBox(border: t.text).copyWith(
-                      boxShadow: [
+                      boxShadow: t.shadows([
                         BoxShadow(
                           color: const Color(0x66000000),
                           blurRadius: 18 * math.sin(math.pi * p),
                           offset: Offset(0, 8 * math.sin(math.pi * p)),
                         ),
-                      ],
+                      ]),
                     ),
                   ),
                 ),
@@ -1607,7 +1569,7 @@ class _OpenAppsLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final color = enabled ? t.on : t.muted.withValues(alpha: 0.6);
+    final color = enabled ? t.info : t.fade(t.muted, 0.6);
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: color);
     return Builder(builder: (anchor) {
       final onTap = enabled ? () => showOpenAppsMenu(anchor, state, id) : null;

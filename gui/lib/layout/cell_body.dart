@@ -176,7 +176,7 @@ class CellBody extends StatelessWidget {
       final word = routeWord(cur.path, forced: state.forcedRelay(cur.id));
       final path = word.isEmpty ? null : word;
       body = ShrinkToFit(CustomPaint(
-        foregroundPainter: _DashedBorder(t.line),
+        foregroundPainter: _DashedBorder(t.line, width: t.stroke),
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(
@@ -266,14 +266,17 @@ class ShrinkToFit extends StatelessWidget {
 }
 
 class _DashedBorder extends CustomPainter {
-  _DashedBorder(this.color);
+  _DashedBorder(this.color, {this.width = 1});
   final Color color;
+
+  /// [RappTokens.stroke]: 2 in Paper.
+  final double width;
 
   @override
   void paint(Canvas canvas, Size size) {
     final p = Paint()
       ..color = color
-      ..strokeWidth = 1;
+      ..strokeWidth = width;
     const dash = 6.0, gap = 4.0;
     void line(Offset a, Offset b) {
       final d = b - a;
@@ -292,5 +295,5 @@ class _DashedBorder extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DashedBorder o) => o.color != color;
+  bool shouldRepaint(_DashedBorder o) => o.color != color || o.width != width;
 }

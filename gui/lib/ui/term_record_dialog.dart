@@ -80,7 +80,7 @@ class _TermRecordDialogState extends State<TermRecordDialog> {
                 Container(
                   margin: const EdgeInsets.only(top: 4),
                   padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(border: Border.all(color: t.line), borderRadius: BorderRadius.circular(t.r)),
+                  decoration: BoxDecoration(border: t.frame(t.line), borderRadius: BorderRadius.circular(t.r)),
                   child: Text(body, style: TextStyle(fontFamily: t.mono, fontFamilyFallback: t.monoFallback)),
                 ),
             ],

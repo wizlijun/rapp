@@ -299,11 +299,13 @@ class _Stripe extends StatelessWidget {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium!;
     return CustomPaint(
-      painter: _StripePainter(t.warn),
+      // Paper: no see-through stripes (the painter draws nothing); the warn frame is 3 px instead.
+      painter: _StripePainter(t.warn, bare: t.eink),
       child: Container(
         constraints: const BoxConstraints(minHeight: phoneTap),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(border: Border.all(color: t.warn), borderRadius: BorderRadius.circular(t.r)),
+        decoration: BoxDecoration(
+            border: t.eink ? Border.all(color: t.warn, width: 3) : Border.all(color: t.warn), borderRadius: BorderRadius.circular(t.r)),
         child: Row(children: [
           Text('△', style: style.copyWith(color: t.warn, fontWeight: FontWeight.w700)),
           const SizedBox(width: 8),
@@ -317,11 +319,15 @@ class _Stripe extends StatelessWidget {
 }
 
 class _StripePainter extends CustomPainter {
-  const _StripePainter(this.color);
+  const _StripePainter(this.color, {this.bare = false});
   final Color color;
+
+  /// Paper: nothing see-through, so nothing at all.
+  final bool bare;
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (bare) return;
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, Paint()..color = color.withValues(alpha: 0.10));
@@ -342,5 +348,5 @@ class _StripePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_StripePainter old) => old.color != color;
+  bool shouldRepaint(_StripePainter old) => old.color != color || old.bare != bare;
 }

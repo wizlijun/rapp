@@ -135,7 +135,14 @@ class _LayoutEditorState extends State<_LayoutEditor> {
           color: Colors.transparent,
           child: SizedBox(width: 64, height: keyBarKeyHeight, child: KeyFace(label: _faceOf(id), lit: true)),
         ),
-        childWhenDragging: Opacity(opacity: .3, child: face),
+        // Paper draws nothing faded: the key's place while it is dragged is an empty frame.
+        childWhenDragging: t.eink
+            ? DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(color: t.bg, border: t.frame(t.muted), borderRadius: BorderRadius.circular(t.r)),
+                child: face,
+              )
+            : Opacity(opacity: .3, child: face),
         child: face,
       ),
     );
@@ -160,7 +167,7 @@ class _LayoutEditorState extends State<_LayoutEditor> {
                 if (id == 'more') {
                   // Drawn where the bar will draw it; not selectable, not deletable.
                   return Opacity(
-                      key: const Key('layout-more'), opacity: .5, child: KeyFace(label: barKeys['more']!.label));
+                      key: const Key('layout-more'), opacity: t.eink ? 1 : .5, child: KeyFace(label: barKeys['more']!.label));
                 }
                 return _cell(t, r, rows[r].indexOf(id), id);
               },
@@ -169,7 +176,10 @@ class _LayoutEditorState extends State<_LayoutEditor> {
           const SizedBox(width: keyBarGap),
           SizedBox(
             width: keyBarKeyHeight,
-            child: Opacity(
+            // Paper draws nothing faded: with no room the ＋ is left out.
+            child: t.eink && !room
+                ? null
+                : Opacity(
               opacity: room ? 1 : .4,
               child: KeyFace(
                 key: Key('layout-add-$r'),

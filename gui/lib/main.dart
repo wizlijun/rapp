@@ -336,15 +336,17 @@ class _App extends StatelessWidget {
         theme: themeDataFor(st.prefs.theme, textSize: textSize),
         themeMode: ThemeMode.dark,
         // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.
-        builder: (_, child) {
+        builder: (context, child) {
           final app = HostProfilesScope(
             profiles: st.hostProfiles,
             child: HostSettingsScope(link: MainStateHostLink(st), child: child!),
           );
           final l = lock;
           final w = wipe;
-          if (l == null || w == null) return app;
-          return LockGate(lock: l, onForgot: w, onWipe: w, child: AppLockScope(lock: l, wipe: w, child: app));
+          // Paper: no motion for show, bold words (paperMedia), over the lock screen too.
+          if (l == null || w == null) return paperScope(context, st.prefs.theme, app);
+          return paperScope(context, st.prefs.theme,
+              LockGate(lock: l, onForgot: w, onWipe: w, child: AppLockScope(lock: l, wipe: w, child: app)));
         },
         home: home,
       ),

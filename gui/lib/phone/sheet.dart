@@ -52,7 +52,7 @@ Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
       return SafeArea(
         child: DecoratedBox(
           decoration: t.floatBox().copyWith(
-              border: Border(top: BorderSide(color: t.line)), borderRadius: BorderRadius.zero),
+              border: Border(top: t.side(t.line)), borderRadius: BorderRadius.zero),
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

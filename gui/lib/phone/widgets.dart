@@ -146,11 +146,15 @@ class PhoneButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
-    final deco = primary
-        ? BoxDecoration(color: t.text, borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.text))
-        : t.raiseBox();
+    // Paper draws nothing faded: an off button is grey words in a grey frame.
+    final off = t.eink && onPressed == null;
+    final deco = off
+        ? t.raiseBox(border: t.muted)
+        : primary
+            ? BoxDecoration(color: t.text, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text))
+            : t.raiseBox();
     return Opacity(
-      opacity: onPressed == null ? 0.4 : 1,
+      opacity: onPressed == null && !t.eink ? 0.4 : 1,
       child: Semantics(
         button: true,
         enabled: onPressed != null,
@@ -169,7 +173,7 @@ class PhoneButton extends StatelessWidget {
               label,
               textAlign: TextAlign.center,
               softWrap: true,
-              style: style?.copyWith(color: primary ? t.bg : t.text, fontWeight: FontWeight.w600),
+              style: style?.copyWith(color: off ? t.muted : (primary ? t.bg : t.text), fontWeight: FontWeight.w600),
             ),
           ),
         ),
@@ -237,7 +241,7 @@ class PhoneRow extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(minHeight: phoneTap),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line.withValues(alpha: 0.5)))),
+            decoration: BoxDecoration(border: Border(bottom: t.side(t.fade(t.line, 0.5)))),
             child: Row(
               children: [
                 StatusLamp(item.lamp),
@@ -293,9 +297,10 @@ class PhoneCard extends StatelessWidget {
     final style = Theme.of(context).textTheme.bodyMedium;
     final waiting = item.kind == HomeKind.waiting;
     final deco = BoxDecoration(
-      color: waiting ? t.tint : t.panel.first,
+      // Paper: no pale fill; a card that needs you has a 3 px red frame (its source line is red too).
+      color: waiting && !t.eink ? t.tint : t.panel.first,
       borderRadius: BorderRadius.circular(t.r),
-      border: Border.all(color: waiting ? t.accent : t.line),
+      border: t.eink && waiting ? Border.all(color: t.accent, width: 3) : t.frame(waiting ? t.accent : t.line),
     );
     final open = item.sessionKey == null && item.need?.kind != NeedKind.hostSuggest && item.need?.kind != NeedKind.hostCron ? null : onOpen;
     return Semantics(

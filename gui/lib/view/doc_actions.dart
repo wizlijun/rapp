@@ -53,7 +53,7 @@ class DocBar extends StatelessWidget {
     return Container(
       key: const Key('doc-bar'),
       height: topBarHeight,
-      decoration: BoxDecoration(color: t.bg, border: Border(bottom: BorderSide(color: t.line))),
+      decoration: BoxDecoration(color: t.bg, border: Border(bottom: t.side())),
       child: Row(children: [
         _button(DocAction.back, onBack),
         Expanded(

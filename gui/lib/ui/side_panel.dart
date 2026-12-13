@@ -84,10 +84,10 @@ class SidePanel extends StatelessWidget {
           width: width,
           decoration: BoxDecoration(
             color: t.bg,
-            border: Border(right: BorderSide(color: t.text)),
-            boxShadow: const [
+            border: Border(right: t.side(t.text)),
+            boxShadow: t.shadows(const [
               BoxShadow(color: Color(0x99000000), blurRadius: 24),
-            ],
+            ]),
           ),
           child: Material(
             type: MaterialType.transparency,
@@ -182,17 +182,20 @@ class SidePanel extends StatelessWidget {
   Size _minimumTabSize(BuildContext context) {
     var width = 48.0;
     var height = 48.0;
+    final frame = RappTokens.of(context).stroke;
+    // Paper sets every word in bold (MediaQuery.boldText): measure that too.
+    final weights = [FontWeight.w400, FontWeight.w600, if (MediaQuery.boldTextOf(context)) FontWeight.bold];
     for (final tab in PanelTab.values) {
       // Selected and unselected glyphs can have different widths with real fonts.
-      for (final weight in [FontWeight.w400, FontWeight.w600]) {
+      for (final weight in weights) {
         final painter = TextPainter(
           text: TextSpan(text: _tabLabel(tab), style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: weight)),
           textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context),
           locale: Localizations.maybeLocaleOf(context), maxLines: 1,
         )..layout();
-        // TabChip has 12px padding and a 1px border on each side.
-        width = math.max(width, (painter.width + 26).ceilToDouble());
-        height = math.max(height, (painter.height + 2).ceilToDouble());
+        // TabChip has 12px padding and a 1px border (2 in Paper) on each side.
+        width = math.max(width, (painter.width + 24 + 2 * frame).ceilToDouble());
+        height = math.max(height, (painter.height + 2 * frame).ceilToDouble());
         painter.dispose();
       }
     }
@@ -236,7 +239,7 @@ class _Footer extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: t.line)),
+        border: Border(top: t.side(t.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

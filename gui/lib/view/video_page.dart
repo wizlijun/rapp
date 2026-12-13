@@ -150,7 +150,7 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
                 _top('done', '完成', () => closeBrowser(context), style),
               ]),
             ),
-            Divider(height: 1, color: t.line),
+            Divider(height: t.stroke, color: t.line),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),

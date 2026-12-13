@@ -123,11 +123,13 @@ double _snap(double v, double dpr) => (v * dpr).round() / dpr;
 
 /// Draws a box-drawing or block character into [cell]. Returns false for runes
 /// it does not know, so the caller can fall back to the font.
-bool drawBoxChar(Canvas c, int rune, Rect cell, Color color, {double dpr = 1.0}) {
+/// [eink] (Paper): lines at least 2 wide, and the shades ░▒▓ a pattern of solid 2 px squares, not see-through.
+bool drawBoxChar(Canvas c, int rune, Rect cell, Color color, {double dpr = 1.0, bool eink = false}) {
   final paint = Paint()
     ..color = color
     ..isAntiAlias = false;
   void fill(double l, double t, double r, double b, [double? alpha]) {
+    if (alpha != null && eink) return _shade(c, Rect.fromLTRB(l, t, r, b), alpha, paint);
     final p = alpha == null ? paint : (Paint()..color = color.withValues(alpha: alpha)..isAntiAlias = false);
     c.drawRect(Rect.fromLTRB(l, t, r, b), p);
   }
@@ -164,13 +166,13 @@ bool drawBoxChar(Canvas c, int rune, Rect cell, Color color, {double dpr = 1.0})
     return true;
   }
   if (rune >= 0xE0B0 && rune <= 0xE0BF) {
-    _powerline(c, rune, cell, color, dpr);
+    _powerline(c, rune, cell, color, dpr, eink: eink);
     return true;
   }
   final arms = _arms[rune];
   if (arms == null) return false;
 
-  final thin = math.max(_snap(math.max(1.0, cell.width / 8), dpr), 1 / dpr);
+  final thin = math.max(_snap(math.max(eink ? 2.0 : 1.0, cell.width / 8), dpr), 1 / dpr);
   // Width of one stroke and the half extent of an arm across its axis.
   double stroke(int w) => w == _h ? thin * 2 : thin;
   double half(int w) => w == _d ? thin * 1.5 : stroke(w) / 2;
@@ -247,13 +249,27 @@ void _braille(Canvas c, int bits, Rect cell, Paint paint, double dpr) {
   }
 }
 
+/// A shade (░ .25, ▒ .5, ▓ .75) in Paper: solid 2 px squares on a 4 px grid, one, two (a checker) or three of
+/// each four, so nothing is see-through.
+void _shade(Canvas c, Rect r, double alpha, Paint paint) {
+  const s = 2.0;
+  final n = (alpha * 4).round();
+  for (var y = r.top, row = 0; y < r.bottom; y += s, row++) {
+    for (var x = r.left, col = 0; x < r.right; x += s, col++) {
+      final k = (row & 1) * 2 + (col & 1); // 0..3 in each 2×2 square
+      final on = switch (n) { 1 => k == 0, 2 => k == 0 || k == 3, 3 => k != 3, _ => true };
+      if (on) c.drawRect(Rect.fromLTRB(x, y, math.min(x + s, r.right), math.min(y + s, r.bottom)), paint);
+    }
+  }
+}
+
 /// The Powerline separators U+E0B0–E0BF, edge to edge so they meet the next cell's background without a seam.
-void _powerline(Canvas c, int rune, Rect r, Color color, double dpr) {
+void _powerline(Canvas c, int rune, Rect r, Color color, double dpr, {bool eink = false}) {
   final solid = Paint()..color = color;
   final line = Paint()
     ..color = color
     ..style = PaintingStyle.stroke
-    ..strokeWidth = math.max(1 / dpr, _snap(math.max(1.0, r.width / 8), dpr));
+    ..strokeWidth = math.max(1 / dpr, _snap(math.max(eink ? 2.0 : 1.0, r.width / 8), dpr));
   final l = r.left, t = r.top, rt = r.right, b = r.bottom, cy = r.center.dy;
   void fill(List<Offset> pts) => c.drawPath(Path()..addPolygon(pts, true), solid);
   void stroke(List<Offset> pts) => c.drawPath(Path()..addPolygon(pts, false), line);

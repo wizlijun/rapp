@@ -714,7 +714,7 @@ Widget voiceHint(VoiceHold hold, {double? maxWidth}) => Builder(
       decoration: BoxDecoration(
         // The raise colour on the opaque float surface, as the stage buttons: no picture shows through.
         color: Color.alphaBlend(t.raise.first, t.float.first),
-        border: Border.all(color: t.line),
+        border: t.frame(),
         borderRadius: BorderRadius.circular(t.r),
       ),
       child: Padding(
