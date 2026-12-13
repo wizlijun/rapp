@@ -317,14 +317,16 @@ class SessionCard extends StatelessWidget {
     final mark = model;
     // The mark's right end 8 from the border, lined up with the 「⋯」 under it (the body's 2 and 6 here); its words
     // centred on the title's first line where the title wraps.
+    // On Paper's black block the title goes white; the mark draws its own white look (a white filter over it would
+    // turn 顶级's block and its words into one white patch).
     final Widget firstLine = mark == null
-        ? titleText
+        ? ink(titleText)
         : Row(
             crossAxisAlignment: titleWrap ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             children: [
-              Expanded(child: titleText),
+              Expanded(child: ink(titleText)),
               const SizedBox(width: modelMarkTitleGap),
-              if (titleWrap) modelMarkOnLine(context, mark, titleStyle) else ModelMark(mark),
+              if (titleWrap) modelMarkOnLine(context, mark, titleStyle, onBlock: block) else ModelMark(mark, onBlock: block),
             ],
           );
     // The Host's avatar takes its own width, with as much room on its left (inside the border) as between it and the
@@ -374,7 +376,7 @@ class SessionCard extends StatelessWidget {
                       child: Padding(
                         // Lined up with the second line's text, not the controls' row.
                         padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : (mark == null ? 8 : 6)),
-                        child: ink(firstLine),
+                        child: firstLine,
                       ),
                     ),
                     secondRow,

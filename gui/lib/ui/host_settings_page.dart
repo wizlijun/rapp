@@ -1809,8 +1809,10 @@ class _TopBar extends StatelessWidget {
               fixedSize: const Size(96, 46),
               backgroundColor: t.accent,
               foregroundColor: t.accentInk,
-              disabledBackgroundColor: t.line,
+              // Paper: not a dark block with grey words (unreadable on e-ink) but the paper in a grey frame.
+              disabledBackgroundColor: t.eink ? t.bg : t.line,
               disabledForegroundColor: t.muted,
+              side: t.eink && !dirty ? t.side(t.muted) : null,
             ),
             child: Text(writing ? '写入中' : '写入'),
           ),

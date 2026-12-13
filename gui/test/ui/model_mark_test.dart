@@ -66,6 +66,13 @@ void main() {
       final warn = ModelBoxLook(border: t.warn, text: t.warn);
       expect(modelBoxLook(info(null), t), warn);
       expect(modelBoxLook(info('mystery-9'), t), warn);
+      // On a picked card's black block: white, 顶级 a white block with black words.
+      expect(modelBoxLook(info('claude-fable-5-2', effort: 'high'), t, onBlock: true), ModelBoxLook(fill: t.bg, border: t.bg, text: t.text));
+      expect(modelBoxLook(info('claude-opus-5-5', effort: 'high'), t, onBlock: true), ModelBoxLook(border: t.bg, text: t.bg));
+      expect(modelBoxLook(info(null), t, onBlock: true), ModelBoxLook(border: t.bg, text: t.bg));
+      // Not on Paper, onBlock changes nothing.
+      final c = tokensFor(RappTheme.westworld);
+      expect(modelBoxLook(info('claude-fable-5-2', effort: 'high'), c, onBlock: true), modelBoxLook(info('claude-fable-5-2', effort: 'high'), c));
     });
 
     for (final theme in RappTheme.values.where((th) => th != RappTheme.paper)) {
