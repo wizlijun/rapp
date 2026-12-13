@@ -28,6 +28,8 @@ fn caps(graphical: bool) -> Value {
     // Installed apps: graphical macOS and Windows hosts (Linux requires host permissions `platform: linux` + `applications: true`).
     if graphical && cfg!(any(target_os = "macos", windows)) {
         c["installed"] = json!(true);
+        // The remote menu's "Paste" takes the controller's text: macOS and Windows picture sessions.
+        c["clip_menu"] = json!(true);
     }
     c
 }

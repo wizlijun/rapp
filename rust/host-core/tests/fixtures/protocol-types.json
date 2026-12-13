@@ -174,6 +174,10 @@
       {
         "case" : "clipSet",
         "type" : 45
+      },
+      {
+        "case" : "clipHold",
+        "type" : 46
       }
     ]
   }

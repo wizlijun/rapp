@@ -78,6 +78,7 @@ impl InputYield {
         let blocking = now < self.blocked_until;
         match m {
             Message::Text(_)
+            | Message::ClipHold(_)
             | Message::Scroll { .. }
             | Message::Paste { .. }
             | Message::MenuPick(_)

@@ -12,6 +12,7 @@ mod clip;
 mod hints;
 mod input;
 pub mod intake;
+pub mod menu_paste;
 pub mod server;
 #[allow(clippy::module_inception)] // `session::session::Session`, Swift's `Server` session
 pub mod session;

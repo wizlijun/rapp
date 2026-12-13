@@ -148,7 +148,17 @@ fn capabilities_from(graphical: bool, terminal: bool, perms: &Value, prelogin: b
     let mac = cfg!(target_os = "macos") && perms["platform"].is_null();
     let win = cfg!(windows) && (perms["platform"].is_null() || perms["platform"] == "windows");
     let linux_apps = cfg!(target_os = "linux") && perms["platform"] == "linux" && perms["applications"] == true;
+    let caps = with_clip_menu(caps, graphical && !prelogin && (mac || win));
     with_installed(caps, graphical && !prelogin && (mac || win || linux_apps))
+}
+
+/// `clip_menu`: the host takes `clipHold` and writes it when its own menu's "Paste" is clicked (macOS and
+/// Windows picture sessions; Linux hosts never get it).
+fn with_clip_menu(mut caps: Value, supported: bool) -> Value {
+    if supported {
+        caps["clip_menu"] = json!(true);
+    }
+    caps
 }
 
 /// `installed`: `list_installed` works here (macOS, Windows, and Linux desktop hosts with application capture).
@@ -1051,6 +1061,21 @@ mod os_tests {
         assert_eq!(capabilities_from(true, false, &json!({}), false)["clip_set"], true);
         assert!(capabilities_from(false, true, &json!({}), false).get("clip_set").is_none());
         assert!(capabilities_from(true, true, &json!({}), true).get("clip_set").is_none());
+    }
+
+    #[test]
+    fn sf_261212_06_clip_menu_on_mac_and_windows_pictures_only() {
+        use super::capabilities_from;
+        use serde_json::json;
+        let here = cfg!(any(target_os = "macos", windows)).then(|| json!(true));
+        assert_eq!(capabilities_from(true, false, &json!({}), false).get("clip_menu").cloned(), here);
+        assert!(capabilities_from(false, true, &json!({}), false).get("clip_menu").is_none());
+        assert!(capabilities_from(true, true, &json!({}), true).get("clip_menu").is_none());
+        let windows = json!({"platform": "windows", "applications": true});
+        assert_eq!(capabilities_from(true, true, &windows, false).get("clip_menu").cloned(), cfg!(windows).then(|| json!(true)));
+        // Linux hosts, even with application capture, never take it.
+        let linux = json!({"platform": "linux", "applications": true});
+        assert!(capabilities_from(true, true, &linux, false).get("clip_menu").is_none());
     }
 
     #[test]

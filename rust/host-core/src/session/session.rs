@@ -1,7 +1,7 @@
 //! One client session (`Server.swift:233-1300`, `Session`). All state lives on the session
 //! thread; see `session/mod.rs` for the threads around it.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +26,7 @@ use crate::wintable::{capture_region, region_change};
 
 use super::intake::{bad_data_reason, read_timeout, READ_SLICE};
 use super::clip::ClipState;
+use super::menu_paste::MenuPaste;
 use super::server::{Inner, SessionHandle, TransferSlot};
 use super::hints::{AppStateHandle, FocusPane};
 use super::tracker::window_table;
@@ -61,6 +62,8 @@ pub enum Timer {
     Hints,
     /// The clipboard restore check after a paste burst (`session/clip.rs`).
     PasteRestore,
+    /// A menu paste's write gets this long before its press goes in anyway (`session/clip.rs`).
+    MenuPasteWait,
 }
 
 /// The platform handles a session uses after its target opened. Each is shared so a
@@ -173,6 +176,12 @@ pub struct Session {
 
     // Clipboard, paste, transfers (`session/clip.rs`).
     pub(crate) clip: Option<ClipState>,
+    /// The text B handed over for the remote menu's "Paste" (`clipHold`, SF-261212-06).
+    pub(crate) menu_paste: MenuPaste,
+    /// A menu paste's text is being written: the left press that picked "Paste" waits for it.
+    pub(crate) menu_wait: Option<super::clip::MenuWait>,
+    /// What B sent while `menu_wait` is set: handled, in order, once the press went in.
+    pub(crate) deferred: VecDeque<Message>,
     /// Shared with the server: where side connections find this session's store.
     pub(crate) transfers_slot: TransferSlot,
 
@@ -268,6 +277,9 @@ impl Session {
             app_state: None,
             pending_rules: None,
             clip: None,
+            menu_paste: MenuPaste::new(),
+            menu_wait: None,
+            deferred: VecDeque::new(),
             transfers_slot,
             bytes_this_second: 0,
             frames_this_second: 0,
@@ -409,6 +421,7 @@ impl Session {
             Timer::FocusTick => self.focus_tick(),
             Timer::Hints => self.hints_tick(),
             Timer::PasteRestore => self.paste_restore_check(),
+            Timer::MenuPasteWait => self.menu_paste_timed_out(),
         }
     }
 
@@ -417,6 +430,16 @@ impl Session {
     /// Every message from B. No wildcard arm: a new protocol message must be placed here
     /// (the test below checks this agrees with `DISPOSITION`).
     pub(crate) fn handle(&mut self, message: Message) {
+        // While a menu paste's text is being written (SF-261212-06), everything from B waits behind it, in order.
+        if self.menu_wait.is_some() {
+            self.deferred.push_back(message);
+            return;
+        }
+        self.process(message);
+    }
+
+    /// One message from B, in turn (Swift's `process`).
+    pub(crate) fn process(&mut self, message: Message) {
         // Every command from B passes one gate; only input can be held back (R7).
         if gated(&message) && !(self.started && !self.failing && self.admit(&message)) {
             return;
@@ -435,6 +458,7 @@ impl Session {
             Message::Move { window, x, y } => self.move_window(window, x, y),
             Message::Paste { seq, source } => self.paste(seq, source, false),
             Message::ClipSet { seq, source } => self.paste(seq, source, true),
+            Message::ClipHold(text) => self.clip_hold(text),
             Message::SelectInput { id } => self.select_input(&id),
             Message::FrameAck { processing_ms } => {
                 let now = self.now();
@@ -1076,6 +1100,9 @@ impl Session {
         self.alive.store(false, Ordering::SeqCst);
         self.timers.clear();
         // Each part stops what it started. The paster goes first, as in Swift (`paster.end`).
+        self.menu_paste.end();
+        self.menu_wait = None;
+        self.deferred.clear();
         self.stop_clipboard();
         self.stop_capture();
         // Nothing B pressed stays pressed on A (`releaseAll`).
@@ -1123,6 +1150,7 @@ fn gated(m: &Message) -> bool {
             | Message::Scroll { .. }
             | Message::Paste { .. }
             | Message::ClipSet { .. }
+            | Message::ClipHold(_)
             | Message::Focus(_)
             | Message::MenuPick(_)
             | Message::SetStream { .. }
@@ -1276,6 +1304,7 @@ mod tests {
             Message::StateRules("{}".into()),
             Message::AppState("{}".into()),
             Message::ClipSet { seq: 2, source: PasteSource::Text("x".into()) },
+            Message::ClipHold("x".into()),
         ]
     }
 
