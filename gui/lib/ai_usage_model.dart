@@ -307,6 +307,7 @@ class AiDetected {
 class AiUsage {
   const AiUsage({
     this.at = 0,
+    this.utcOffset,
     this.backfilling = false,
     this.currency = 'USD',
     this.perUsd = 1,
@@ -322,6 +323,10 @@ class AiUsage {
 
   /// Unix seconds the device made it.
   final int at;
+
+  /// Seconds the device's clock is ahead of UTC (Tokyo 32400): which day its [today] covers. Null from a service
+  /// before 2026-12-13.
+  final int? utcOffset;
 
   /// Still reading the logs already there: 统计中….
   final bool backfilling;
@@ -342,6 +347,7 @@ class AiUsage {
 
   static AiUsage fromJson(Map m) => AiUsage(
         at: _i(m['at']),
+        utcOffset: _in(m['utc_offset']),
         backfilling: m['backfilling'] == true,
         currency: _s(m['currency']) ?? 'USD',
         perUsd: _dn(m['per_usd']) ?? 1,

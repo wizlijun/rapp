@@ -13,11 +13,13 @@ import '../hub_client.dart' show TermRow;
 import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
 import 'ai_usage_card.dart' show aiUsageCardOf, openAiUsageDetail;
+import 'compute_menu.dart' show showComputeMenu;
+import 'compute_today.dart' show computeToday;
 import 'card_detail.dart' show CardDetail;
 import 'card_lines.dart' show cardLines;
 import 'card_menu.dart' show CardGestures, CardMenu, CardMenuAction, cardMoreGlyphSize, showCardMenu;
 import 'components_page.dart' show componentsSourceOf, openComponentsPage;
-import 'controls.dart' show RappButton, RappMenuItem, menuAt, showRappMenu;
+import 'controls.dart' show RappButton;
 import 'inbound.dart';
 import 'lan_start.dart';
 import 'lamp.dart';
@@ -25,7 +27,7 @@ import 'device_os.dart';
 import 'device_name_dialog.dart';
 import '../pages/rename_device.dart' show renameDevice, renameFailedText, upgradeServiceText;
 import '../state/device_names.dart' show DeviceNames;
-import '../ai_usage_model.dart' show AiLevel, AiPeriod, AiUsage, aiHours, aiQuotaLine;
+import '../ai_usage_model.dart' show AiLevel, AiUsage, aiQuotaLine;
 import '../load_model.dart' show LoadLevel, DeviceLoad, tightestWord;
 import 'load_row.dart';
 import 'no_lock_toggle.dart';
@@ -334,12 +336,11 @@ class _MetricsRow extends StatelessWidget {
     final online = scope == null ? state.onlineDevices : scope.where((c) => c.id != null && c.lamp == Lamp.active).length;
     final c = overviewCounts(entries, online: online, devices: devices);
     final load = tightestLoad(scope == null ? state.deviceLoads.values : [for (final id in ids) ?state.deviceLoad(id)]);
-    final compute = computeToday(scope == null
-        ? [for (final d in state.aiDeviceUsages) d.usage]
-        : [
-            for (final id in ids)
-              if (state.aiUsageOf(id) case (usage: final u, offline: false)) u,
-          ]);
+    // 今日算力 (SF-261213-23): every device of the scope, offline ones with their last numbers of today.
+    final aiInputs = state.aiComputeInputs(ids: scope == null ? null : ids);
+    final compute = computeToday(aiInputs, state.now());
+    // Their tasks, where counting a session once or another time zone needs them.
+    WidgetsBinding.instance.addPostFrameCallback((_) => state.wantAiDayTasks(aiInputs));
     final traffic = !state.embeds
         ? null
         : scope == null
@@ -351,13 +352,6 @@ class _MetricsRow extends StatelessWidget {
     // A filter block taps while it has something to show, and always while it is the one on (to turn it off).
     void Function(BuildContext)? filterTap(WallFilter f, int n) =>
         n != 0 || filter == f ? (_) => state.toggleWallFilter(f) : null;
-    // 今日算力's devices, as the block sums them: this machine as null.
-    final aiDevices = scope == null
-        ? [for (final d in state.aiDeviceUsages) (id: d.id == state.localLoadId ? null : d.id, name: d.name, usage: d.usage)]
-        : [
-            for (final id in ids)
-              if (state.aiUsageOf(id) case (usage: final u, offline: false)) (id: id, name: state.deviceName(id), usage: u),
-          ];
     // 本机 is always up; the lamp goes out when no device of the scope (in 全部: no added one) is.
     final allOff = scope == null ? devices > 1 && online <= 1 : online == 0;
     final cells = <Widget>[
@@ -413,25 +407,12 @@ class _MetricsRow extends StatelessWidget {
         value: compute.value,
         muted: compute.value == '—',
         sub: compute.sub,
-        onTap: aiDevices.isEmpty
+        onTap: aiInputs.isEmpty
             ? null
             : (cell) async {
-                if (aiDevices.length == 1) return openAiUsageDetail(cell, state, aiDevices.single.id);
-                // Several devices: which one first.
-                final box = cell.findRenderObject() as RenderBox;
-                final i = await showRappMenu<int>(
-                  cell,
-                  position: menuAt(cell, box.localToGlobal(Offset(0, box.size.height))),
-                  items: [
-                    for (final (i, d) in aiDevices.indexed)
-                      RappMenuItem<int>(
-                        key: Key('compute-device-${d.id ?? 'local'}'),
-                        value: i,
-                        label: '${d.name} · ${aiHours((d.usage.today ?? const AiPeriod()).busyMin)}',
-                      ),
-                  ],
-                );
-                if (i != null && cell.mounted) await openAiUsageDetail(cell, state, aiDevices[i].id);
+                if (aiInputs.length == 1) return openAiUsageDetail(cell, state, aiInputs.single.id);
+                // Several devices: each one's numbers, 刷新, and its detail on a tap; a dropdown under the block.
+                await showComputeMenu(cell, state, ids: scope == null ? null : ids);
               },
       ),
       _MetricCell(

@@ -47,14 +47,6 @@ void main() {
     expect(tightestLoad([]), isNull);
   });
 
-  test('computeToday adds tasks, busy time and cost over devices', () {
-    AiUsage u(int tasks, int busy, double equiv, {bool backfilling = false}) => AiUsage(
-        backfilling: backfilling, today: AiPeriod(tasks: tasks, busyMin: busy, cost: AiCost(equiv: equiv)));
-    expect(computeToday([]), (value: '—', sub: ''));
-    expect(computeToday([u(3, 120, 10), u(4, 252, 31.3)]), (value: '6.2h', sub: '7 个任务 · ≈\$41.3'));
-    expect(computeToday([u(3, 120, 10), u(0, 0, 0, backfilling: true)]), (value: '—', sub: '统计中…'));
-  });
-
   test('waiting is counted when present', () {
     final c = overviewCounts([se('m', Lamp.waiting), se('m', Lamp.offline), se('m', Lamp.notOpened)],
         online: 1, devices: 1);
