@@ -453,11 +453,12 @@ pub enum Op {
 
 impl Op {
     /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice; a second
-    /// `host_act` restarts the Host again or runs another round; an app's `send` says the same thing twice.
+    /// `host_act` restarts the Host again or runs another round; an app's `send` says the same thing twice, and its `clear`
+    /// and `key` press keys twice.
     pub fn once(&self) -> bool {
         match self {
             Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"),
-            Op::AppCmd { verb, .. } => verb == "send",
+            Op::AppCmd { verb, .. } => matches!(verb.as_str(), "send" | "clear" | "key"),
             Op::ResLink { .. } => true,
             Op::HostAct { .. } => true,
             // A second `start` opens a second terminal; a second `apply` is refused, but is recorded as a failure.
@@ -908,13 +909,14 @@ mod tests {
 
     #[test]
     fn app_cmd_wire() {
-        for verb in ["ls", "send", "wait", "read"] {
+        for verb in ["ls", "send", "wait", "read", "clear", "key", "peek"] {
             let v = json!({"op":"app_cmd","verb":verb,"args":{"app":"claude","text":"hi","chat":"c"}});
             let op = Op::AppCmd { verb: verb.into(), args: json!({"app":"claude","text":"hi","chat":"c"}) };
             assert_eq!(serde_json::to_value(&op).unwrap(), v);
             assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
-            // Only a `send` types into the app: done twice, it says the same thing twice.
-            assert_eq!(op.once(), verb == "send", "{verb}");
+            // A `send`, a `clear` and a `key` change the app: done twice, a send says the same thing twice and a key
+            // presses twice.
+            assert_eq!(op.once(), matches!(verb, "send" | "clear" | "key"), "{verb}");
         }
         let v = json!({"op":"app_cmd","verb":"ls","args":{}});
         let op = Op::AppCmd { verb: "ls".into(), args: json!({}) };

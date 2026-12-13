@@ -126,8 +126,17 @@ final class MacAppDriver: AppDriver {
         for _ in 0..<max(0, count) { key(51, flags: []) }
     }
 
-    /// Escape, posted to the app's process like the other keys.
-    func dismissPopup() { key(53, flags: []) }
+    /// Delete, Return or Esc, down and up, posted to the app's process like every other key.
+    func pressKey(_ key: BoxKey) {
+        switch key {
+        case .delete: self.key(51, flags: [])
+        case .enter: self.key(36, flags: [])
+        case .esc: self.key(53, flags: [])
+        }
+    }
+
+    /// Escape, posted to the app's process like the other keys: closes a completion menu that holds the focus.
+    func dismissPopup() { pressKey(.esc) }
 
     func press(_ path: [Int]) -> Bool {
         guard let e = ax.element(at: path) else { return false }

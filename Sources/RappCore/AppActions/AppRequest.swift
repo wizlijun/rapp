@@ -2,7 +2,7 @@ import Foundation
 
 /// One request to `rapp-host app`: a JSON object on standard input.
 public struct AppRequest: Codable, Equatable {
-    /// ls | send | wait | read
+    /// ls | send | wait | read | clear | key | peek
     public var verb: String
     public var app: String?
     public var text: String?
@@ -11,11 +11,21 @@ public struct AppRequest: Codable, Equatable {
     public var seconds: Double?
     /// read: minimize the window again after a reply was read.
     public var minimizeAfter: Bool?
+    /// key: delete | enter | esc, as the Host wrote them (`parseKeys`).
+    public var keys: [String]?
+    /// send, clear, key, peek: the words the service wrote down as left by the Host, and the conversation they
+    /// were left in. Only both together count.
+    public var left: String?
+    public var leftTitle: String?
+    /// key with enter: the words the owner saw on the card; Return is pressed only on exactly these.
+    public var expect: String?
 
     public init(verb: String, app: String? = nil, text: String? = nil, chat: String? = nil,
-                seconds: Double? = nil, minimizeAfter: Bool? = nil) {
+                seconds: Double? = nil, minimizeAfter: Bool? = nil,
+                keys: [String]? = nil, left: String? = nil, leftTitle: String? = nil, expect: String? = nil) {
         self.verb = verb; self.app = app; self.text = text; self.chat = chat
         self.seconds = seconds; self.minimizeAfter = minimizeAfter
+        self.keys = keys; self.left = left; self.leftTitle = leftTitle; self.expect = expect
     }
 }
 
@@ -65,25 +75,46 @@ public struct AppReply {
 }
 
 /// Answers one request (spec 0.1). Every reply has `ok`; a failure has `error` and a Chinese `detail`.
-/// The message and the reply text never go into `detail`.
+/// The message and the reply text never go into `detail`. Every `key` reply says how many keys were pressed.
 public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host: AppHost) -> AppReply {
+    let reply = answer(request, profiles: profiles, host: host)
+    guard request.verb == "key", reply.fields["keysPressed"] == nil else { return reply }
+    return AppReply(reply.fields.merging(["keysPressed": 0]) { $1 }, exit: reply.exit)
+}
+
+private func answer(_ request: AppRequest, profiles: [AppProfile], host: AppHost) -> AppReply {
+    let onBox: Bool
     switch request.verb {
     case "ls": return list(profiles, host)
-    case "send", "wait", "read": break
-    default: return failure(.usage, "不认识「\(request.verb)」，只能是 ls、send、wait、read")
+    case "send", "wait", "read": onBox = false
+    case "clear", "key", "peek": onBox = true
+    default: return failure(.usage, "不认识「\(request.verb)」，只能是 ls、send、wait、read、clear、key、peek")
     }
 
-    // Fields.
+    // Fields, all checked before any window is touched.
     var missing: [String] = []
     if request.app.map(isBlank) ?? true { missing.append("app") }
-    if request.text == nil { missing.append("text") }
+    if !onBox, request.text == nil { missing.append("text") }
     if request.chat == nil { missing.append("chat") }
+    if request.verb == "key", request.keys == nil { missing.append("keys") }
     if !missing.isEmpty { return failure(.usage, "少了 " + missing.joined(separator: "、")) }
-    let app = request.app!, text = request.text!, chat = request.chat!
-    if isBlank(text) { return failure(.usage, "要发的话是空的") }
+    let app = request.app!, text = request.text ?? "", chat = request.chat!
+    if !onBox, isBlank(text) { return failure(.usage, "要发的话是空的") }
     if isBlank(chat) { return failure(.usage, "没写是哪个对话") }
+    var keys: [BoxKey] = []
+    if request.verb == "key" {
+        switch parseKeys(request.keys!) {
+        case .failure(let e): return failure(.usage, e.reason)
+        case .success(let k): keys = k
+        }
+        if keys.contains(.enter), request.expect.map(isBlank) ?? true {
+            return failure(.usage, "按回车要带上东家看过的字")
+        }
+    }
+    // Only both together are the Host's words.
+    let left = request.left.flatMap { text in request.leftTitle.map { LeftText(title: $0, text: text) } }
     var seconds: Double = 0
-    if request.verb != "send" {
+    if request.verb == "wait" || request.verb == "read" {
         let (standard, most): (Double, Double) = request.verb == "wait" ? (20, 600) : (15, 60)
         let asked = request.seconds ?? standard
         guard asked.isFinite, asked > 0 else { return failure(.usage, "等多久要写一个大于 0 的秒数") }
@@ -108,9 +139,12 @@ public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host
     let job = Job(profile: profile, d: d, host: host, text: text, chat: chat, seconds: seconds)
     let reply: AppReply
     switch request.verb {
-    case "send": reply = host.exclusive(profile) { job.send(version: running.version) } ?? lockRefused()
+    case "send": reply = host.exclusive(profile) { job.send(version: running.version, left: left) } ?? lockRefused()
     case "wait": reply = job.wait()
-    default: reply = host.exclusive(profile) { job.read(minimizeAfter: request.minimizeAfter == true) } ?? lockRefused()
+    case "read": reply = host.exclusive(profile) { job.read(minimizeAfter: request.minimizeAfter == true) } ?? lockRefused()
+    default:
+        let box = BoxJob(profile: profile, d: d, chat: chat, left: left)
+        reply = host.exclusive(profile) { box.run(request.verb, keys: keys, expect: request.expect) } ?? lockRefused()
     }
     // Past the common checks every reply says whether this request restored the window.
     guard reply.fields["restored"] == nil else { return reply }
@@ -120,11 +154,15 @@ public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host
 private enum AppError: String {
     case notRunning = "not_running", noWindow = "no_window", usage, refused, permission, locked, lock, human, busy
     case noApp = "no_app", step, chat, switched, foreign, timeout
+    /// The box holds no words of the Host; nothing was done to it.
+    case notMine = "not_mine"
+    /// The box no longer reads the card's words; Return was not pressed.
+    case changed
 
     var exit: Int32 {
         switch self {
         case .notRunning, .noWindow: return 1
-        case .usage, .refused: return 2
+        case .usage, .refused, .notMine, .changed: return 2
         case .permission, .locked, .lock: return 3
         case .human: return 10
         case .busy: return 11
@@ -153,6 +191,38 @@ private func success(_ fields: [String: Any]) -> AppReply {
     var f = fields
     f["ok"] = true
     return AppReply(f, exit: 0)
+}
+
+/// Where a send, clear or key stopped: the step, the check (Chinese `result`, `check` for programs), and whether
+/// Send or Return was pressed (then what happened is unknown: never send again).
+private func stepFields(_ step: SendStep, _ result: CheckResult, pressed: Bool) -> [String: Any] {
+    ["step": step.rawValue, "result": result.rawValue, "check": result.key, "pressed": pressed]
+}
+
+/// A step that did not check out, before anything was sent: the text refused (2), no window (1), another
+/// conversation (14), or a step (13).
+private func stepFailure(_ step: SendStep, _ result: CheckResult, _ why: String, _ extra: [String: Any]) -> AppReply {
+    let at = extra.merging(stepFields(step, result, pressed: false)) { $1 }
+    switch step {
+    case .text: return failure(.refused, why, at)
+    case .window: return failure(.noWindow, why, at)
+    case .chat: return failure(.chat, why, at)
+    case .input, .write, .send, .clear, .focus, .key: return failure(.step, why, at)
+    }
+}
+
+/// What the box held at the end (`boxEnd`, and `boxLeft` when it is the Host's words) and the conversation, for
+/// every send, clear, key and peek reply. The service takes them out before anyone else sees the reply.
+private func boxFields(_ end: BoxEnd?, title: String?) -> [String: Any] {
+    var f: [String: Any] = [:]
+    switch end {
+    case .mine(let s)?: f["boxEnd"] = "mine"; f["boxLeft"] = s
+    case .empty?: f["boxEnd"] = "empty"
+    case .other?: f["boxEnd"] = "other"
+    case nil: break
+    }
+    if let title, !title.isEmpty { f["title"] = title }
+    return f
 }
 
 /// Nobody has touched this Mac for a minute: windows may be restored or minimized.
@@ -190,6 +260,66 @@ private func list(_ profiles: [AppProfile], _ host: AppHost) -> AppReply {
     return success(["apps": apps, "trusted": trusted])
 }
 
+// MARK: - clear, key, peek
+
+private struct BoxJob {
+    let profile: AppProfile
+    let d: AppDriver
+    let chat: String
+    let left: LeftText?
+
+    /// Called inside the lock. A window this run restored is minimized again afterwards, whatever came of it,
+    /// unless someone is there now.
+    func run(_ verb: String, keys: [BoxKey], expect: String?) -> AppReply {
+        let wasMinimized = d.isMinimized
+        let r: BoxReport
+        switch verb {
+        case "clear": r = performClear(chat: chat, left: left, profile: profile, driver: d)
+        case "key": r = performKeys(keys, chat: chat, left: left, expect: expect, profile: profile, driver: d)
+        default: r = performPeek(chat: chat, left: left, profile: profile, driver: d)
+        }
+        let restored = wasMinimized && !d.isMinimized
+        var extra = boxFields(r.end, title: r.title).merging(["restored": restored]) { $1 }
+        if verb == "key" { extra["keysPressed"] = r.pressed }
+        let reply: AppReply
+        switch r.outcome {
+        case .cleared(let s):
+            reply = success(extra.merging(["already": s.isEmpty, "chars": s.count, "cleared": s]) { $1 })
+        case .keys(let changed):
+            reply = success(extra.merging(keyBox(r)) { $1 }.merging(["boxChanged": changed]) { $1 })
+        case .sent:
+            reply = success(extra.merging(keyBox(r)) { $1 }.merging([
+                "boxChanged": false, "sent": true, "wasMinimized": wasMinimized,
+            ]) { $1 })
+        case .peeked(let s): reply = success(extra.merging(["box": s, "boxMine": true]) { $1 })
+        case .humanBusy(let why): reply = failure(.human, why, extra)
+        case .appBusy:
+            reply = failure(.busy, "\(profile.name) 正在回答，等它说完再\(verb == "clear" ? "清" : "按")", extra)
+        case .notMine(let why): reply = failure(.notMine, why, extra)
+        case .changed(let why): reply = failure(.changed, why, extra)
+        case .failed(let step, let result, let why): reply = stepFailure(step, result, why, extra)
+        case .unconfirmed(let result, let why):
+            reply = failure(.step, why, extra.merging(stepFields(.send, result, pressed: true)) { $1 })
+        }
+        if restored, nobodyAround(d) { d.minimize() }
+        return reply
+    }
+
+    /// The box before and after the keys (full text: only the device's own app-log keeps it), its length in
+    /// characters, and whether it is the Host's words.
+    private func keyBox(_ r: BoxReport) -> [String: Any] {
+        let box: String
+        switch r.end {
+        case .mine(let s)?: box = s
+        case .empty?: box = ""
+        default: box = r.box ?? ""
+        }
+        var mine = false
+        if case .mine? = r.end { mine = true }
+        return ["boxBefore": r.before ?? "", "box": box, "boxChars": boxWords(box).count, "boxMine": mine]
+    }
+}
+
 // MARK: - send, wait, read
 
 private struct Job {
@@ -201,13 +331,13 @@ private struct Job {
     let seconds: Double
 
     /// Called inside the lock.
-    func send(version: String) -> AppReply {
+    func send(version: String, left: LeftText?) -> AppReply {
         let wasMinimized = d.isMinimized
-        let outcome = performSend(text, chat: chat, profile: profile, driver: d)
+        let report = performSendReporting(text, chat: chat, profile: profile, driver: d, left: left)
         let restored = wasMinimized && !d.isMinimized
-        let extra: [String: Any] = ["restored": restored]
+        let extra = boxFields(report.end, title: report.title).merging(["restored": restored]) { $1 }
         let reply: AppReply
-        switch outcome {
+        switch report.outcome {
         case .sent(let title):
             return success(extra.merging([
                 "id": profile.id, "title": title, "wasMinimized": wasMinimized,
@@ -217,24 +347,11 @@ private struct Job {
         case .appBusy: reply = failure(.busy, "\(profile.name) 正在回答，等它说完再发", extra)
         case .unconfirmed(let result, let why):
             reply = failure(.step, why, extra.merging(stepFields(.send, result, pressed: true)) { $1 })
-        case .failed(let step, let result, let why):
-            let at = extra.merging(stepFields(step, result, pressed: false)) { $1 }
-            switch step {
-            case .text: reply = failure(.refused, why, at)
-            case .window: reply = failure(.noWindow, why, at)
-            case .chat: reply = failure(.chat, why, at)
-            case .input, .write, .send: reply = failure(.step, why, at)
-            }
+        case .failed(let step, let result, let why): reply = stepFailure(step, result, why, extra)
         }
         // Put back the window this send restored, unless someone is there now.
         if restored, nobodyAround(d) { d.minimize() }
         return reply
-    }
-
-    /// Where a send stopped: the step, the check (Chinese `result`, `check` for programs), and whether Send was
-    /// pressed (then what happened is unknown: never send again).
-    private func stepFields(_ step: SendStep, _ result: CheckResult, pressed: Bool) -> [String: Any] {
-        ["step": step.rawValue, "result": result.rawValue, "check": result.key, "pressed": pressed]
     }
 
     /// Only the restore and the putting back take the lock; the watching does not.

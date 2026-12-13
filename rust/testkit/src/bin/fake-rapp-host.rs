@@ -187,7 +187,8 @@ fn app() -> ! {
 }
 
 /// What a working `rapp-host app` says to `req` (`verb`), and its exit code: three apps, all running; a send that went; a reply
-/// that is the text sent, after `回复：`.
+/// that is the text sent, after `回复：`; a box that is empty for a clear and after keys (an enter sent it), and holds
+/// `zq-留下的字`, the Host's, for a peek.
 fn app_reply(verb: &str, req: &serde_json::Value) -> (String, i32) {
     use serde_json::json;
     let row = |id: &str, name: &str, confirm: bool| {
@@ -201,6 +202,17 @@ fn app_reply(verb: &str, req: &serde_json::Value) -> (String, i32) {
             "confirmEach": false, "restored": false}),
         "wait" => json!({"ok": true, "state": "done", "restored": false}),
         "read" => json!({"ok": true, "state": "done", "reply": format!("回复：{}", req["text"].as_str().unwrap_or_default()), "restored": false}),
+        "clear" => json!({"ok": true, "title": req["chat"], "already": true, "chars": 0, "cleared": "", "restored": false, "boxEnd": "empty"}),
+        "key" => {
+            let keys = req["keys"].as_array().cloned().unwrap_or_default();
+            let mut v = json!({"ok": true, "title": req["chat"], "keysPressed": keys.len(), "boxBefore": "", "box": "", "boxChars": 0,
+                "boxMine": false, "boxChanged": false, "restored": false, "boxEnd": "empty"});
+            if keys.iter().any(|k| k == "enter") {
+                (v["sent"], v["wasMinimized"]) = (json!(true), json!(false));
+            }
+            v
+        }
+        "peek" => json!({"ok": true, "title": req["chat"], "box": "zq-留下的字", "boxMine": true, "restored": false}),
         _ => return (json!({"ok": false, "error": "usage", "detail": "看不懂这个请求"}).to_string(), 2),
     };
     (v.to_string(), 0)

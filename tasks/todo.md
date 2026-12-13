@@ -177,6 +177,27 @@
 - [ ] 装好的 rApp 由服务拉起 `rapp-host app` 时，辅助功能授权是否跟着走（发版后真机验）
 - [ ] 没测：窗口在另一个桌面；没开始的新对话（单测有）
 
+### rapp app 第二期第一段：清空、按键（feat/app-keys，2026-12-13）
+
+- 2026-12-13 真机（执行层）：Claude、Grok Bot 过了，结果见验收文档；还剩：Antigravity 整套（在试验对话 rapp-probe 里，先 peek 核对对话名）、窗口最小化时按键、发版后装好的 rApp 上 key enter 出卡、Grok 额度恢复后的回车
+
+规格 `docs/superpowers/specs/2026-12-13-rapp-app-keys-design.md`，计划 `docs/superpowers/plans/2026-12-13-rapp-app-keys.md`，验收清单 `docs/superpowers/specs/2026-12-13-rapp-app-keys-acceptance.md`。
+
+- [ ] 1. `send` 中途动鼠标留下字，`clear` 回 0「清掉了 N 个字」、框空了；三个 app 各 3 次
+- [ ] 2. 框里是手打的字：`clear`、`key … delete`、`key … enter` 都回 2，字一个没少
+- [ ] 3. 留下字后直接 `send` 新话：0，对话里只有新话
+- [ ] 4. 留下字后 `key … delete,delete`：0「按了 2 个键，输入框里还有 M 个字」；接着 `clear` 仍回 0
+- [ ] 5. 留下字后 `key … enter`：Claude、Antigravity 第一次出卡（「允许使用」），Grok Bot 每次出卡（「允许发送」）；点允许后 0，`wait`、`read` 取回回复
+- [ ] 6. 一次按几个键时中途动鼠标：10，说明里写按到了第几个
+- [ ] 8. 卡片出来后、点允许前手动改框里的字：2「框里的字变了，没按回车」，回车没按
+- [ ] 9. 最小化的 Claude 上 `key … delete`：还原、激活一次再切回，删一个字，又最小化；前台不变
+- [ ] 7. 前台是别的 app 时 `key`：前台不变，键只落在目标 app 的输入框
+- [ ] Claude、Grok Bot 设空值能不能清干净（清不干净回 Task 3 补删除键，先加测试）
+- [ ] 三个 app 上回车是不是发送
+- [ ] `local/app-log`：`clear` 两端有原文，`key` 只在 app 所在设备有框里的字；服务日志里没有正文
+- [ ] Grok Bot 额度用完时，它的各项记下来另测
+- [ ] 发版说明提一句：Host 能清掉自己留在输入框里的字，能按删除、回车、Esc
+
 ### 内置浏览器 · 一个浏览器（feat/web-browser，2026-12-10）
 iPhone、iPad、安卓手机、安卓平板各过一遍：
 1. 终端里点 https://example.com：应用里开，顶栏写 example.com，有「前进」「在浏览器打开」「分享」「完成」；网页里的链接在本页走。 — iPhone 通过（2026-12-11）

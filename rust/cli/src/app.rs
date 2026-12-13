@@ -1,8 +1,8 @@
-//! `rapp app ls|send|wait|read` (plan 2026-12-13-rapp-app-commands-b-commands, Task 6): a program works a graphical app on a
-//! Mac, this one or another, through the local service's IPC. The service answers with what `rapp-host app` said and the exit
-//! code as `code`; this only reads the command line, asks a wait in parts, and prints. With `--json` stdout has exactly one JSON
+//! `rapp app ls|send|wait|read` (plan 2026-12-13-rapp-app-commands-b-commands, Task 6), and `clear|key` (plan
+//! 2026-12-13-rapp-app-keys, Task 7): a program works a graphical app on a Mac, this one or another, through the local service's
+//! IPC. The service answers with what `rapp-host app` said and the exit code as `code`; this only reads the command line, asks a wait in parts, and prints. With `--json` stdout has exactly one JSON
 //! object, the answer, either way. Neither the words sent nor the reply are in any message of this but the reply that `read`
-//! prints.
+//! prints; of what the box holds, `clear` and `key` print only how many characters.
 
 use crate::ipc::{self, Gone};
 use crate::say::plain;
@@ -10,7 +10,7 @@ use crate::term::{named, one_line, put};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-pub const VERBS: [&str; 4] = ["ls", "send", "wait", "read"];
+pub const VERBS: [&str; 6] = ["ls", "send", "wait", "read", "clear", "key"];
 
 /// `[<设备>/]<app>`: an app of this device without `device`; `app` as it was typed, which the service matches.
 #[derive(Debug, PartialEq)]
@@ -27,6 +27,11 @@ pub enum What {
     /// `timeout`: for all of it, in seconds.
     Wait { at: At, timeout: u64 },
     Read { at: At },
+    /// What the Host left in the box of `chat`, cleared.
+    Clear { at: At, chat: String },
+    /// `keys` pressed in the box of `chat` in this order, as written: the service knows which there are and how many.
+    /// `hold`: as for a send, the time the owner has for the card of an enter.
+    Key { at: At, chat: String, hold: Option<u64>, keys: Vec<String> },
 }
 
 /// The longest `--hold`, as the service takes it.
@@ -49,6 +54,8 @@ const NO_CALLER: &str = "要在 rApp 的终端里运行这个命令";
 const UNSURE: &str = "不知道发出去没有，先去 app 里看一眼，别直接重发";
 const READ_UNSURE: &str = "不知道取到没有，再取一次";
 const SILENT: &str = "rApp 服务没有回话，过一会儿再试";
+const KEY_UNSURE: &str = "没等到回话，不知道按了没有，先 rapp app ls 看看再说";
+const CLEAR_UNSURE: &str = "不知道清掉没有，用同样的参数再清一次";
 const OLD_SERVICE: &str = "本机的 rApp 服务版本旧，重开 rApp 再试";
 const REPEATED: &str = "这是上一次取过的回复";
 
@@ -75,6 +82,15 @@ fn at_of(s: &str) -> Result<At, String> {
     Ok(At { device: device.map(Into::into), app: app.into() })
 }
 
+/// The keys of `k,k…`, each without the blanks around it: which names there are and how many is the service's to say.
+fn keys_of(s: &str) -> Result<Vec<String>, String> {
+    let keys: Vec<String> = s.split(',').map(|k| k.trim().to_string()).collect();
+    if keys.iter().any(String::is_empty) {
+        return Err("键之间用逗号隔开，不能有空的".into());
+    }
+    Ok(keys)
+}
+
 /// The options and words behind `verb`. The error never has a word of what was to be sent.
 pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     const CHAT: &str = "--chat 后面要写对话名";
@@ -89,8 +105,8 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     while let Some(a) = it.next() {
         match (verb, a.as_str()) {
             (_, "--json") => json = true,
-            ("send", "--chat") => chat = Some(value(&mut it).ok_or(CHAT)?.clone()),
-            ("send", "--hold") => {
+            ("send" | "clear" | "key", "--chat") => chat = Some(value(&mut it).ok_or(CHAT)?.clone()),
+            ("send" | "key", "--hold") => {
                 hold = Some(value(&mut it).and_then(|v| v.parse().ok()).filter(|h| HOLDS.contains(h)).ok_or(HOLD_ERROR)?);
             }
             ("wait", "--timeout") => timeout = value(&mut it).and_then(|v| v.parse().ok()).filter(|&t| t >= 1).ok_or(TIMEOUT_ERROR)?,
@@ -115,6 +131,15 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
         return Ok((What::Send { at, chat, hold, text }, json));
     }
     words.extend(tail.unwrap_or_default().iter().cloned());
+    if verb == "key" {
+        let at = at_of(words.first().ok_or("要写 app")?)?;
+        if let Some(extra) = words.get(2) {
+            return Err(format!("多写了：{}", plain(extra)));
+        }
+        let chat = chat.ok_or("要写 --chat 对话名")?;
+        let keys = keys_of(words.get(1).ok_or("要写要按的键")?)?;
+        return Ok((What::Key { at, chat, hold, keys }, json));
+    }
     if let Some(extra) = words.get(1) {
         return Err(format!("多写了：{}", plain(extra)));
     }
@@ -123,6 +148,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
         "ls" if word.as_deref() == Some("") => return Err("设备不能是空的".into()),
         "ls" => What::Ls { device: word },
         "wait" => What::Wait { at: at_of(&word.ok_or("要写 app")?)?, timeout },
+        "clear" => What::Clear { at: at_of(&word.ok_or("要写 app")?)?, chat: chat.ok_or("要写 --chat 对话名")? },
         _ => What::Read { at: at_of(&word.ok_or("要写 app")?)? },
     };
     Ok((what, json))
@@ -155,11 +181,15 @@ fn failed(error: &str, code: i32, detail: &str) -> Value {
     json!({"ok": false, "error": error, "code": code, "detail": detail})
 }
 
-/// The answer when the service had the command `verb` and said nothing in time: what may have been done is not known.
-fn unanswered(verb: &str) -> Value {
+/// The answer when the service had the command `verb` (`cmd`) and said nothing in time: what may have been done is not known.
+fn unanswered(verb: &str, cmd: &Value) -> Value {
     match verb {
         "send" => failed("unsure", 4, UNSURE),
         "read" => failed("unsure", 4, READ_UNSURE),
+        "clear" => failed("unsure", 4, CLEAR_UNSURE),
+        // An enter may have sent the box; keys without one sent nothing.
+        "key" if cmd["keys"].as_array().is_some_and(|k| k.iter().any(|k| k == "enter")) => failed("unsure", 4, UNSURE),
+        "key" => failed("unsure", 3, KEY_UNSURE),
         _ => failed("busy", 3, SILENT),
     }
 }
@@ -201,8 +231,27 @@ fn printed(verb: &str, r: &Value) -> String {
             state => format!("{}\n", plain(state)),
         },
         "read" => r["reply"].as_str().unwrap_or_default().lines().map(|l| plain(l) + "\n").collect(),
+        "clear" if r["already"] == true => "输入框本来就是空的\n".into(),
+        "clear" => format!("清掉了 {} 个字\n", r["chars"].as_u64().unwrap_or_default()),
+        "key" => pressed(r),
         _ => String::new(),
     }
+}
+
+/// What a `key` that went through prints: how many were pressed, then what came of it, and that the box changed after an Esc.
+fn pressed(r: &Value) -> String {
+    let chars = r["boxChars"].as_u64().unwrap_or_default();
+    let box_now = if r["sent"] == true {
+        format!("发出去了，对话「{}」", plain(r["title"].as_str().unwrap_or_default()))
+    } else if chars == 0 {
+        "输入框空了".into()
+    } else if r["boxMine"] == true {
+        format!("输入框里还有 {chars} 个字")
+    } else {
+        format!("输入框里有 {chars} 个字，不算你留下的")
+    };
+    let changed = if r["boxChanged"] == true { "。按 Esc 后框里的字变了" } else { "" };
+    format!("按了 {} 个键，{box_now}{changed}\n", r["keysPressed"].as_u64().unwrap_or_default())
 }
 
 /// What goes to stderr before what the success `r` of `verb` prints: that the reply was read before.
@@ -219,6 +268,8 @@ fn segment(left: Duration) -> u64 {
 fn patience(what: &What) -> Duration {
     match what {
         What::Send { hold, .. } => CALL + Duration::from_secs(hold.unwrap_or(HOLD)),
+        // An enter is asked of the owner for as long as a send.
+        What::Key { hold, .. } => CALL + Duration::from_secs(hold.unwrap_or(HOLD)),
         _ => CALL,
     }
 }
@@ -255,9 +306,10 @@ pub fn bad_usage(json: bool, line: &str) -> ! {
 
 /// The service's answer to `cmd` for `verb`, or why there is none as one.
 async fn ask(verb: &str, cmd: Value, wait: Duration) -> Value {
+    let none = unanswered(verb, &cmd);
     match ipc::ask(cmd, wait).await {
         Ok(Some(r)) => r,
-        Ok(None) => unanswered(verb),
+        Ok(None) => none,
         Err(Gone) => gone(),
     }
 }
@@ -294,6 +346,14 @@ pub async fn run(what: What, json: bool) -> ! {
         }
         What::Wait { .. } => ("wait", Value::Null),
         What::Read { at } => ("read", json!({"cmd": "app_read", "device": at.device, "caller": caller, "app": at.app})),
+        What::Clear { at, chat } => ("clear", json!({"cmd": "app_clear", "device": at.device, "caller": caller, "app": at.app, "chat": chat})),
+        What::Key { at, chat, hold, keys } => {
+            let mut cmd = json!({"cmd": "app_key", "device": at.device, "caller": caller, "app": at.app, "chat": chat, "keys": keys});
+            if let Some(h) = hold {
+                cmd["hold"] = json!(h);
+            }
+            ("key", cmd)
+        }
     };
     // Who asks is a terminal of rApp's; the owner is asked on it.
     if verb != "ls" && caller.is_none() {
@@ -396,9 +456,65 @@ mod tests {
     }
 
     #[test]
+    fn clear_and_key_forms() {
+        assert_eq!(p("clear", &["claude", "--chat", "周报"]), Ok((What::Clear { at: at(None, "claude"), chat: "周报".into() }, false)));
+        assert_eq!(
+            p("key", &["mac-b/claude", "--chat", "c", "delete, enter", "--json"]),
+            Ok((What::Key { at: at(Some("mac-b"), "claude"), chat: "c".into(), hold: None, keys: vec!["delete".into(), "enter".into()] }, true))
+        );
+        // The names and how many are the service's to check.
+        assert_eq!(
+            p("key", &["claude", "--chat", "c", "--hold", "2", "enter"]),
+            Ok((What::Key { at: at(None, "claude"), chat: "c".into(), hold: Some(2), keys: vec!["enter".into()] }, false))
+        );
+        assert_eq!(p("key", &["claude", "--chat", "c", "--hold", "601", "enter"]), Err("--hold 后面要写秒数，1 到 600".into()));
+        assert_eq!(
+            p("key", &["--json", "claude", "--chat", "c", "--", "tab"]),
+            Ok((What::Key { at: at(None, "claude"), chat: "c".into(), hold: None, keys: vec!["tab".into()] }, true))
+        );
+    }
+
+    #[test]
+    fn clear_and_key_refuse_what_they_cannot_do() {
+        for (verb, args, said) in [
+            ("clear", &[][..], "要写 app"),
+            ("clear", &["claude"], "要写 --chat 对话名"),
+            ("clear", &["claude", "--chat"], "--chat 后面要写对话名"),
+            ("clear", &["claude", "--chat", ""], "--chat 后面要写对话名"),
+            ("clear", &["claude", "--chat", "--json"], "--chat 后面要写对话名"),
+            ("clear", &["claude", "--chat", "c", "grok"], "多写了：grok"),
+            ("clear", &["mac/", "--chat", "c"], "要写成 [<设备>/]<app>，app 写名字或编号"),
+            ("clear", &["claude", "--chat", "c", "--hold", "3"], "不认识的选项：--hold"),
+            ("key", &[], "要写 app"),
+            ("key", &["claude", "delete"], "要写 --chat 对话名"),
+            ("key", &["claude", "--chat", "", "delete"], "--chat 后面要写对话名"),
+            ("key", &["claude", "--chat", "c"], "要写要按的键"),
+            ("key", &["claude", "--chat", "c", "delete", "enter"], "多写了：enter"),
+            ("key", &["claude", "--chat", "c", "delete,,enter"], "键之间用逗号隔开，不能有空的"),
+            ("key", &["claude", "--chat", "c", "delete, "], "键之间用逗号隔开，不能有空的"),
+            ("key", &["claude", "--chat", "c", ""], "键之间用逗号隔开，不能有空的"),
+            ("key", &["/claude", "--chat", "c", "esc"], "要写成 [<设备>/]<app>，app 写名字或编号"),
+        ] {
+            assert_eq!(p(verb, args), Err(said.into()), "{verb} {args:?}");
+        }
+    }
+
+    #[test]
+    fn what_clear_and_key_print() {
+        assert_eq!(printed("clear", &json!({"ok": true, "already": true})), "输入框本来就是空的\n");
+        assert_eq!(printed("clear", &json!({"ok": true, "already": false, "chars": 8})), "清掉了 8 个字\n");
+        assert_eq!(printed("key", &json!({"ok": true, "keysPressed": 2, "boxChars": 11, "boxMine": true})), "按了 2 个键，输入框里还有 11 个字\n");
+        assert_eq!(printed("key", &json!({"ok": true, "keysPressed": 1, "sent": true, "title": "周报"})), "按了 1 个键，发出去了，对话「周报」\n");
+        assert_eq!(printed("key", &json!({"ok": true, "keysPressed": 1, "boxChars": 3, "boxMine": false})), "按了 1 个键，输入框里有 3 个字，不算你留下的\n");
+        assert_eq!(printed("key", &json!({"ok": true, "keysPressed": 1, "boxChars": 0, "boxChanged": true})), "按了 1 个键，输入框空了。按 Esc 后框里的字变了\n");
+    }
+
+    #[test]
     fn asked_finds_its_commands_and_json() {
         let a = |v: &[&str]| asked(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(a(&["app", "send", "x", "--json"]), Some(true));
+        assert_eq!(a(&["app", "clear", "x", "--json"]), Some(true));
+        assert_eq!(a(&["app", "key", "x", "--json"]), Some(true));
         assert_eq!(a(&["app", "ls"]), Some(false));
         assert_eq!(a(&["app", "send", "x", "--", "--json"]), Some(false));
         assert_eq!(a(&["app", "frob", "--json"]), None);
@@ -436,10 +552,14 @@ mod tests {
 
     #[test]
     fn no_answer_is_unsure_for_what_may_have_been_done() {
-        assert_eq!(unanswered("send"), json!({"ok": false, "error": "unsure", "code": 4, "detail": "不知道发出去没有，先去 app 里看一眼，别直接重发"}));
-        assert_eq!(unanswered("read"), json!({"ok": false, "error": "unsure", "code": 4, "detail": "不知道取到没有，再取一次"}));
+        assert_eq!(unanswered("send", &json!({})), json!({"ok": false, "error": "unsure", "code": 4, "detail": "不知道发出去没有，先去 app 里看一眼，别直接重发"}));
+        assert_eq!(unanswered("read", &json!({})), json!({"ok": false, "error": "unsure", "code": 4, "detail": "不知道取到没有，再取一次"}));
+        assert_eq!(unanswered("clear", &json!({})), json!({"ok": false, "error": "unsure", "code": 4, "detail": "不知道清掉没有，用同样的参数再清一次"}));
+        assert_eq!(unanswered("key", &json!({"keys": ["delete", "enter"]})), unanswered("send", &json!({})));
+        let not_known = json!({"ok": false, "error": "unsure", "code": 3, "detail": "没等到回话，不知道按了没有，先 rapp app ls 看看再说"});
+        assert_eq!(unanswered("key", &json!({"keys": ["delete", "esc"]})), not_known);
         for verb in ["ls", "wait"] {
-            assert_eq!(unanswered(verb), json!({"ok": false, "error": "busy", "code": 3, "detail": "rApp 服务没有回话，过一会儿再试"}));
+            assert_eq!(unanswered(verb, &json!({})), json!({"ok": false, "error": "busy", "code": 3, "detail": "rApp 服务没有回话，过一会儿再试"}));
         }
         assert_eq!(gone(), json!({"ok": false, "error": "not_running", "code": 3, "detail": crate::NOT_RUNNING}));
     }
@@ -495,5 +615,8 @@ mod tests {
         assert_eq!(patience(&What::Wait { at: at(None, "c"), timeout: 600 }), Duration::from_secs(230));
         assert_eq!(patience(&send(at(None, "c"), "c", None, "x")), Duration::from_secs(330));
         assert_eq!(patience(&send(at(None, "c"), "c", Some(600), "x")), Duration::from_secs(830));
+        assert_eq!(patience(&What::Clear { at: at(None, "c"), chat: "c".into() }), Duration::from_secs(230));
+        assert_eq!(patience(&What::Key { at: at(None, "c"), chat: "c".into(), hold: None, keys: vec!["enter".into()] }), Duration::from_secs(330));
+        assert_eq!(patience(&What::Key { at: at(None, "c"), chat: "c".into(), hold: Some(2), keys: vec!["enter".into()] }), Duration::from_secs(232));
     }
 }

@@ -1,5 +1,5 @@
 #![cfg(target_os = "macos")]
-//! `rapp app ls|send|wait|read` as a program in a terminal runs them (plan 2026-12-13-rapp-app-commands-b-commands, Task 6): the
+//! `rapp app ls|send|wait|read|clear|key` as a program in a terminal runs them (plan 2026-12-13-rapp-app-commands-b-commands, Task 6): the
 //! real `rapp-cli`, service and `rapp-term` with its cards, and the fake `rapp-host`, whose `app` answers as a working one
 //! does and keeps each request in `app.log`. The owner answers a card from another device, as the phone does.
 
@@ -102,10 +102,8 @@ async fn an_allowed_send_is_waited_for_and_read() {
     assert_eq!(verbs(&r), ["ls", "ls", "send"]);
     assert_eq!(asked(&r)[2], json!({"verb": "send", "app": "claude-desktop", "text": SECRET, "chat": CHAT}));
 
-    // Another before the reply is taken: the owner says yes, and it does not go.
+    // Another before the reply is taken: it does not go, and the owner is not asked.
     let other = ["send", "Claude", "--chat", CHAT, "--hold", "2", "zq-又一句"];
-    assert_eq!(app(&r, Some(&a), &other).await.code, 7);
-    answer(&r, &a, "Rapp-Allow-Once", "zq-又一句").await;
     let busy = app(&r, Some(&a), &other).await;
     assert_eq!((busy.code, &*busy.out, &*busy.err), (11, "", "上一句还没取走\n"), "{busy:?}");
     assert_eq!(verbs(&r).iter().filter(|v| *v == "send").count(), 1);
@@ -151,4 +149,51 @@ async fn a_send_the_owner_says_no_to_does_not_go() {
     let no = app(&r, Some(&a), &send).await;
     assert_eq!((no.code, &*no.out, &*no.err), (6, "东家没同意，这句话没发\n", ""), "{no:?}");
     assert_eq!(verbs(&r), ["ls", "ls"]);
+}
+
+/// `clear` and `key` (plan 2026-12-13-rapp-app-keys, Task 7): only from a terminal of rApp's; keys the service will not press are
+/// 2; an enter is a send of what the box holds, asked of the owner with it, and its reply is waited for and read as one.
+#[tokio::test]
+async fn clear_and_keys_through_the_service() {
+    let r = rig().await;
+    let no = "要在 rApp 的终端里运行这个命令";
+    for args in [&["clear", "claude", "--chat", CHAT][..], &["key", "claude", "--chat", CHAT, "delete"]] {
+        let ran = app(&r, None, args).await;
+        assert_eq!((ran.code, &*ran.out, &*ran.err), (5, "", &*format!("{no}\n")), "{ran:?}");
+        let mut json = args.to_vec();
+        json.push("--json");
+        let ran = app(&r, None, &json).await;
+        assert_eq!((ran.code, one(&ran)), (5, json!({"ok": false, "error": "no_caller", "code": 5, "detail": no})), "{args:?}");
+    }
+    assert!(asked(&r).is_empty(), "{:?}", asked(&r));
+
+    let a = r.open(None, &["--name", "a"]).await;
+    let clear = app(&r, Some(&a), &["clear", "claude", "--chat", CHAT]).await;
+    assert_eq!((clear.code, &*clear.out, &*clear.err), (0, "输入框本来就是空的\n", ""), "{clear:?}");
+    let delete = app(&r, Some(&a), &["key", "claude", "--chat", CHAT, "delete"]).await;
+    assert_eq!((delete.code, &*delete.out, &*delete.err), (0, "按了 1 个键，输入框空了\n", ""), "{delete:?}");
+    let tab = app(&r, Some(&a), &["key", "claude", "--chat", CHAT, "tab"]).await;
+    assert_eq!((tab.code, &*tab.out, &*tab.err), (2, "", "只能按 delete、enter、esc\n"), "{tab:?}");
+    assert_eq!(verbs(&r), ["ls", "clear", "ls", "key"]);
+
+    // An enter: the box is read and the owner asked with what it holds; once they say yes it is pressed, and it is a send.
+    let enter = ["key", "claude", "--chat", CHAT, "--hold", "2", "enter"];
+    let waits = app(&r, Some(&a), &enter).await;
+    assert_eq!((waits.code, &*waits.out, &*waits.err), (7, "还在等东家点头，用同样的参数再运行一次接着等\n", ""), "{waits:?}");
+    answer(&r, &a, "Rapp-Allow-Once", "zq-留下的字").await;
+    let sent = app(&r, Some(&a), &enter).await;
+    assert_eq!((sent.code, &*sent.out, &*sent.err), (0, &*format!("按了 1 个键，发出去了，对话「{CHAT}」\n"), ""), "{sent:?}");
+    assert_eq!(
+        asked(&r).last().unwrap(),
+        &json!({"verb": "key", "app": "claude-desktop", "chat": CHAT, "keys": ["enter"], "expect": "zq-留下的字"})
+    );
+    assert_eq!(verbs(&r).iter().filter(|v| *v == "key").count(), 2);
+
+    // Until its reply is taken nothing more goes, and the owner is not asked.
+    let other = ["send", "claude", "--chat", CHAT, "--hold", "2", "zq-又一句"];
+    let busy = app(&r, Some(&a), &other).await;
+    assert_eq!((busy.code, &*busy.out, &*busy.err), (11, "", "上一句还没取走\n"), "{busy:?}");
+    assert!(!verbs(&r).iter().any(|v| v == "send"));
+    let read = app(&r, Some(&a), &["read", "claude"]).await;
+    assert_eq!((read.code, &*read.out, &*read.err), (0, "回复：zq-留下的字\n", ""), "{read:?}");
 }
