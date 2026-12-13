@@ -47,6 +47,7 @@ import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
 import '../term/link_api.dart';
 import '../state/inputs_sync.dart';
+import '../canvas/gather_records.dart';
 import '../pos/pos_channel.dart';
 import '../pos/pos_reporter.dart';
 import 'card_menu.dart' as card_menu show onCardAction;
@@ -10306,6 +10307,9 @@ class MainState extends ChangeNotifier {
   late final PinsSync pinsSync;
   late final InputsSync inputsSync;
 
+  /// The records the canvases draw, by project (canvas plan C7).
+  late final GatherRecords gatherRecords;
+
   /// 汇报位置 (pos report spec): iOS, Android and macOS only; null elsewhere, and then there is no switch either.
   PosReporter? posReporter;
 
@@ -10333,7 +10337,8 @@ class MainState extends ChangeNotifier {
       log: syncLog,
     );
     history.onRemoved = inputsSync.removed;
-    for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
+    gatherRecords = GatherRecords(localDir: data.localDir, log: syncLog, clock: _now);
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
       p.addListener(notifyListeners);
       stateSync?.addPart(p);
     }
@@ -10627,7 +10632,7 @@ class MainState extends ChangeNotifier {
     names?.removeListener(_onNames);
     names?.dispose();
     quickSync?.dispose();
-    for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
       stateSync?.parts.remove(p);
       p.dispose();
     }
