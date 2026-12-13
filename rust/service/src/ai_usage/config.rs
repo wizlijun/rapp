@@ -147,13 +147,22 @@ fn later_dir(id: &str, home: &Path) -> PathBuf {
 
 /// Whether the executable `name` is on this user's usual paths.
 pub fn on_path(name: &str, home: &Path) -> bool {
+    find_program(name, home).is_some()
+}
+
+/// Where `name` is: on `PATH`, else where the CLIs' installers put it under `home` (opencode's in `.opencode/bin`), else
+/// the usual system places.
+pub fn find_program(name: &str, home: &Path) -> Option<PathBuf> {
     let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    for d in [".local/bin", ".npm-global/bin", ".bun/bin", ".cargo/bin", ".claude/local"] {
+    for d in [".local/bin", ".npm-global/bin", ".bun/bin", ".cargo/bin", ".claude/local", ".opencode/bin"] {
         dirs.push(home.join(d));
     }
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
-    dirs.iter().any(|d| d.join(&exe).is_file() || (cfg!(windows) && d.join(format!("{name}.cmd")).is_file()))
+    dirs.iter().find_map(|d| {
+        let names = [Some(exe.clone()), cfg!(windows).then(|| format!("{name}.cmd"))];
+        names.into_iter().flatten().map(|n| d.join(n)).find(|p| p.is_file())
+    })
 }
 
 /// The newest modification time of anything right under `dir` and one level below.

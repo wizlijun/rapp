@@ -1048,6 +1048,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final t = RappTokens.of(context);
     final rows = m?.rows ?? const <HostModelRow>[];
     final edit = _rowsEditable;
+    // A maker's empty cells have 「＋」 where there is a model of it to add.
+    final addable = {
+      for (final g in _modelChoices(rows))
+        if (g.first.isNotEmpty || g.more.isNotEmpty) g.vendor,
+    };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _Head(
         '模型',
@@ -1063,6 +1068,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           wide: wide,
           onModel: edit ? _editModel : null,
           onAdd: edit ? _addModelAt : null,
+          addable: addable,
         ),
     ]);
   }
@@ -1108,65 +1114,62 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     if (r.said == null) _comps?.refresh().catchError((_) {});
   }
 
-  /// A row tapped: its tier, or 删除.
+  /// The models the Host's AI tool lists itself (opencode, agy), where the device says them (SF-261214-02).
+  HostToolModels? get _toolModels => hostToolModels(_got?['model_list']);
+
+  /// What the choosers offer, but the rows [have]: the tool's own list, else the table.
+  List<HostModelGroup> _modelChoices(List<HostModelRow> have) => switch (ModelTable.current) {
+        final table? => hostModelChoices(table, have, tool: _toolModels),
+        _ => const [],
+      };
+
+  /// A model tapped (SF-261214-02): the models of its maker to put in its place, in its cell's tier, it checked; then
+  /// 「放到别的档」 and 删掉.
   Future<void> _editModel(HostModelRow r) async {
-    final picked = await showDialog<String>(
+    final m = _models;
+    if (m == null) return;
+    final tier = tierOf(r.tier) ?? Tier.strong;
+    final choices = _modelChoices([for (final x in m.rows) if (!x.sameAs(r)) x]).where((g) => g.vendor == r.vendor).toList();
+    final act = await showDialog<_ModelAct>(
       context: context,
       animationStyle: popupMotion(context),
-      builder: (ctx) => SimpleDialog(
-        title: Text(hostModelLabel(r)),
-        children: [
-          for (final tier in Tier.values)
-            SimpleDialogOption(
-              key: Key('models-tier-${tier.name}'),
-              onPressed: () => Navigator.of(ctx).pop(tier.name),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(children: [
-                  ModelTierBox(tier),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text('${tierWord(tier)}档')),
-                  if (r.tier == tier.name) const Icon(Icons.check, size: 18),
-                ]),
-              ),
-            ),
-          SimpleDialogOption(
-            key: const Key('models-delete'),
-            onPressed: () => Navigator.of(ctx).pop(''),
-            child: const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: Text('删除这一行')),
-          ),
-        ],
-      ),
+      builder: (_) => _ModelPickDialog(choices: choices, into: tier, current: r),
     );
-    final m = _models;
-    if (picked == null || m == null || !mounted || picked == r.tier) return;
+    final now = _models;
+    if (act == null || now == null || !mounted) return;
+    final HostModelRow? put = switch (act) {
+      (pick: final o?, move: _, delete: _) => o.row(tier),
+      (pick: _, move: final t?, delete: _) => r.withTier(t.name),
+      _ => null,
+    };
+    if (put != null && put.sameAs(r) && put.tier == r.tier) return;
     await _sendModels(rows: [
-      for (final x in m.rows)
-        if (!x.sameAs(r)) x else if (picked.isNotEmpty) x.withTier(picked),
+      for (final x in now.rows)
+        if (!x.sameAs(r)) x else ?put,
     ]);
   }
 
-  /// 「加一个」: a model·depth of the table, in the tier the table puts it.
+  /// 「加一个」: a model·depth in the tier the table puts it.
   Future<void> _addModel() async {
-    final table = ModelTable.current, m = _models;
-    if (table == null || m == null) return;
-    final picked = await showDialog<PickOption>(context: context, animationStyle: popupMotion(context), builder: (_) => _ModelAddDialog(choices: hostModelChoices(table, m.rows)));
-    final now = _models;
+    final m = _models;
+    if (m == null) return;
+    final act = await showDialog<_ModelAct>(context: context, animationStyle: popupMotion(context), builder: (_) => _ModelPickDialog(choices: _modelChoices(m.rows)));
+    final now = _models, picked = act?.pick;
     if (picked == null || now == null || !mounted) return;
-    final row = HostModelRow(picked.pick.vendor.name, picked.pick.model, picked.pick.effort.abbr, picked.tier.name);
+    final row = picked.row(picked.tier);
     if (now.rows.any(row.sameAs)) return;
     await _sendModels(rows: [...now.rows, row]);
   }
 
   /// An empty cell's 「＋」: [vendor]'s models only; the pick goes into [tier].
-  Future<void> _addModelAt(Vendor vendor, Tier tier) async {
-    final table = ModelTable.current, m = _models;
-    if (table == null || m == null) return;
-    final choices = hostModelChoices(table, m.rows).where((g) => g.vendor == vendor).toList();
-    final picked = await showDialog<PickOption>(context: context, animationStyle: popupMotion(context), builder: (_) => _ModelAddDialog(choices: choices, into: tier));
-    final now = _models;
+  Future<void> _addModelAt(String vendor, Tier tier) async {
+    final m = _models;
+    if (m == null) return;
+    final choices = _modelChoices(m.rows).where((g) => g.vendor == vendor).toList();
+    final act = await showDialog<_ModelAct>(context: context, animationStyle: popupMotion(context), builder: (_) => _ModelPickDialog(choices: choices, into: tier));
+    final now = _models, picked = act?.pick;
     if (picked == null || now == null || !mounted) return;
-    final row = HostModelRow(picked.pick.vendor.name, picked.pick.model, picked.pick.effort.abbr, tier.name);
+    final row = picked.row(tier);
     if (now.rows.any(row.sameAs)) return;
     await _sendModels(rows: [...now.rows, row]);
   }
@@ -2095,23 +2098,19 @@ class _CronRow extends StatelessWidget {
   }
 }
 
-/// How a row of the 模型 tab names its model: the table's name (else its id as it is) and the depth: 「Opus 5.5 · H」.
-String hostModelLabel(HostModelRow r) {
-  final name = ModelTable.current?.model(r.model)?.name ?? r.model;
-  return '$name · ${r.effort}';
-}
-
 /// The 模型 tab's matrix (SF-261213-03, plan A): the four tiers' boxes over four columns, 强 (each maker's default) on a
 /// faint ground with 「默认」; a line for each maker, its icon and name first (icon over a small name where [wide] is
 /// false); in each cell the models of that maker and tier, the deepest on top, each tapped on its own ([onModel]). An
-/// empty cell of a maker the table knows has a faint 「＋」 ([onAdd]); one the table does not know has neither icon nor
-/// 「＋」. A name too long for its cell wraps, its last word kept with 「· depth」.
+/// empty cell has a faint 「＋」 ([onAdd]) where its maker has a model to add ([addable]: the table's makers, or the
+/// makers of the Host's AI tool's own list); a maker the table does not know has no icon. A name too long for its cell
+/// wraps, its last word kept with 「· depth」.
 class _ModelMatrix extends StatelessWidget {
-  const _ModelMatrix({super.key, required this.lines, required this.wide, this.onModel, this.onAdd});
+  const _ModelMatrix({super.key, required this.lines, required this.wide, this.onModel, this.onAdd, this.addable = const {}});
   final List<HostModelLine> lines;
   final bool wide;
   final void Function(HostModelRow)? onModel;
-  final void Function(Vendor, Tier)? onAdd;
+  final void Function(String, Tier)? onAdd;
+  final Set<String> addable;
 
   /// The makers' column when not [wide]: the icon over the name.
   static const narrowVendorWidth = 76.0;
@@ -2268,12 +2267,12 @@ class _ModelMatrix extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         for (final r in l.cells[tier]!) model(r),
-                        if (l.cells[tier]!.isEmpty && l.known != null && onAdd != null)
+                        if (l.cells[tier]!.isEmpty && addable.contains(l.vendor) && onAdd != null)
                           Align(
                             alignment: Alignment.centerLeft,
                             child: InkWell(
                               key: Key('models-add-${l.vendor}-${tier.name}'),
-                              onTap: () => onAdd!(l.known!, tier),
+                              onTap: () => onAdd!(l.vendor, tier),
                               borderRadius: BorderRadius.circular(t.r),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -2292,69 +2291,139 @@ class _ModelMatrix extends StatelessWidget {
   }
 }
 
-/// 「加一个」's chooser: each maker under its icon, 强·H and 中·H first, the rare depths under 「更多」, folded. With [into]
-/// (an empty cell's 「＋」): one maker, the pick goes into that tier, so no tier box; the models the table has in that
-/// tier first.
-class _ModelAddDialog extends StatefulWidget {
-  const _ModelAddDialog({required this.choices, this.into});
-  final List<({Vendor vendor, List<PickOption> first, List<PickOption> more})> choices;
+/// What [_ModelPickDialog] gives back: a model·depth picked, a tier to move the tapped one to, or 删掉 it.
+typedef _ModelAct = ({HostModelOption? pick, Tier? move, bool delete});
+
+/// The model chooser of the 模型 tab: each maker under its icon, the rare depths under 「更多」, folded. 「加一个」 (no
+/// [into]): every maker, each option with the tier box it goes into. An empty cell's 「＋」 ([into]): one maker, the pick
+/// goes into that tier, those the table has in it first. A model tapped ([current], SF-261214-02): the same as 「＋」 for
+/// its cell, it checked, then 「放到别的档」 (the four tiers) and 删掉.
+class _ModelPickDialog extends StatefulWidget {
+  const _ModelPickDialog({required this.choices, this.into, this.current});
+  final List<HostModelGroup> choices;
   final Tier? into;
+  final HostModelRow? current;
 
   @override
-  State<_ModelAddDialog> createState() => _ModelAddDialogState();
+  State<_ModelPickDialog> createState() => _ModelPickDialogState();
 }
 
-class _ModelAddDialogState extends State<_ModelAddDialog> {
-  final _open = <Vendor>{};
+class _ModelPickDialogState extends State<_ModelPickDialog> {
+  final _open = <String>{};
+  late final List<HostModelGroup> _groups;
 
-  /// [os] with those the table has in [_ModelAddDialog.into] first, else as they are.
-  List<PickOption> _first(List<PickOption> os) => switch (widget.into) {
+  @override
+  void initState() {
+    super.initState();
+    final c = widget.current;
+    var groups = widget.choices;
+    if (c != null) {
+      final has = groups.any((g) => [...g.first, ...g.more].any((o) => o.isRow(c)));
+      // The tapped model is one of the list: a row the list does not have (another tool's, written by hand) on top.
+      if (!has) {
+        final own = HostModelOption(
+            vendor: c.vendor, model: c.model, effort: effortOfAbbr(c.effort) ?? Effort.high, name: hostModelCellName(c), tier: widget.into ?? Tier.strong);
+        final at = groups.indexWhere((g) => g.vendor == c.vendor);
+        groups = at < 0
+            ? [(vendor: c.vendor, first: [own], more: const <HostModelOption>[]), ...groups]
+            : [for (final (i, g) in groups.indexed) i == at ? (vendor: g.vendor, first: [own, ...g.first], more: g.more) : g];
+      }
+      // Under 「更多」: open.
+      for (final g in groups) {
+        if (g.more.any((o) => o.isRow(c))) _open.add(g.vendor);
+      }
+    }
+    _groups = groups;
+  }
+
+  /// [os] with those the table has in [_ModelPickDialog.into] first, else as they are.
+  List<HostModelOption> _first(List<HostModelOption> os) => switch (widget.into) {
         final i? => [...os.where((o) => o.tier == i), ...os.where((o) => o.tier != i)],
         _ => os,
       };
+
+  void _done(_ModelAct a) => Navigator.of(context).pop(a);
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final table = ModelTable.current;
-    Widget option(PickOption o) {
-      final name = table?.model(o.pick.model)?.name ?? o.pick.model;
+    final current = widget.current, into = widget.into;
+    String makerName(String v) => switch (vendorOf(v)) { final k? => table?.vendorNames[k] ?? v, _ => v };
+    Widget option(HostModelOption o) {
+      final on = current != null && o.isRow(current);
       return SimpleDialogOption(
-        key: Key('models-add-option-${o.pick}'),
-        onPressed: () => Navigator.of(context).pop(o),
+        key: Key('models-add-option-${o.id}'),
+        onPressed: () => _done((pick: o, move: null, delete: false)),
         child: Row(children: [
-          Expanded(child: Text('$name · ${o.pick.effort.abbr}')),
-          if (widget.into == null) ...[const SizedBox(width: 12), ModelTierBox(o.tier)],
+          Expanded(child: Text(o.label, style: on ? const TextStyle(fontWeight: FontWeight.w600) : null)),
+          if (into == null) ...[const SizedBox(width: 12), ModelTierBox(o.tier)],
+          if (on) ...[const SizedBox(width: 12), const Icon(Icons.check, key: Key('models-current'), size: 18)],
         ]),
       );
     }
 
+    final title = switch ((current, into)) {
+      (final c?, final i?) => '${makerName(c.vendor)} · ${tierWord(i)}档',
+      (null, final i?) => '加到${tierWord(i)}档',
+      _ => '加一个模型',
+    };
     return SimpleDialog(
-      title: Text(switch (widget.into) { final i? => '加到${tierWord(i)}档', _ => '加一个模型' }),
+      title: Text(title),
       // Above the page's foot (「重新上岗…」), so that its last line is never under it; the list scrolls.
       insetPadding: const EdgeInsets.fromLTRB(40, 24, 40, 24 + _statusBarHeight),
       children: [
-        for (final g in widget.choices)
+        for (final g in _groups)
           if (g.first.isNotEmpty || g.more.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
-              child: Row(children: [
-                VendorMark(g.vendor, size: 16),
-                const SizedBox(width: 8),
-                Text(table?.vendorNames[g.vendor] ?? g.vendor.name, style: TextStyle(color: t.muted)),
-              ]),
-            ),
+            // A tapped model's maker is in the title.
+            if (current == null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
+                child: Row(children: [
+                  if (vendorOf(g.vendor) case final v?) ...[VendorMark(v, size: 16), const SizedBox(width: 8)],
+                  Text(makerName(g.vendor), style: TextStyle(color: t.muted)),
+                ]),
+              ),
             for (final o in _first(g.first)) option(o),
             if (g.more.isNotEmpty)
               if (_open.contains(g.vendor))
                 for (final o in _first(g.more)) option(o)
               else
                 SimpleDialogOption(
-                  key: Key('models-add-more-${g.vendor.name}'),
+                  key: Key('models-add-more-${g.vendor}'),
                   onPressed: () => setState(() => _open.add(g.vendor)),
                   child: Text('更多 ▾', style: TextStyle(color: t.muted)),
                 ),
           ],
+        if (current != null) ...[
+          const Divider(height: 16),
+          // Second to the models: a model put in the wrong column.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 16, 4),
+            child: Row(children: [
+              Expanded(child: Text('放到别的档', style: TextStyle(color: t.muted))),
+              for (final tier in Tier.values)
+                InkWell(
+                  key: Key('models-tier-${tier.name}'),
+                  onTap: () => _done((pick: null, move: tier, delete: false)),
+                  borderRadius: BorderRadius.circular(t.r),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                    child: Semantics(
+                      selected: current.tier == tier.name,
+                      label: '${tierWord(tier)}档',
+                      child: Opacity(opacity: current.tier == tier.name ? 1 : .55, child: ModelTierBox(tier)),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+          SimpleDialogOption(
+            key: const Key('models-delete'),
+            onPressed: () => _done((pick: null, move: null, delete: true)),
+            child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text('删掉 ${hostModelCellText(current)}')),
+          ),
+        ],
       ],
     );
   }
