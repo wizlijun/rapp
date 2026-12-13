@@ -5,8 +5,10 @@
 
 pub mod bundle;
 pub mod derive;
+pub mod diff;
 pub mod doc;
 pub mod edit;
+pub mod export;
 pub mod fs;
 pub mod schema;
 mod select;

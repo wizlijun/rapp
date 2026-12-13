@@ -653,7 +653,7 @@ fn ceil_to(t: i64, scale: Scale) -> i64 {
 }
 
 /// The date of a day number (days since 1970-01-01): Howard Hinnant's `civil_from_days`.
-fn civil(z: i64) -> (i64, i64, i64) {
+pub(crate) fn civil(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
