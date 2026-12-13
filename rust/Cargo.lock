@@ -2051,6 +2051,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapp-canvas"
+version = "0.15.223"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rapp-center"
 version = "0.15.223"
 dependencies = [

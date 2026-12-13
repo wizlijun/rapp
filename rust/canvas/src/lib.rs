@@ -1,0 +1,8 @@
+//! The project canvas (canvas spec §7–§9): its document, the checks against the schema, and,
+//! later, the derivation from records to a scene. No I/O and no configuration, so the commands,
+//! the hub and the phone libraries all link the same copy (D27).
+
+pub mod doc;
+pub mod schema;
+
+pub use doc::{frame_of, parse_last, Canvas, Edge, Filter, Frame, Node, Rec, Source};
