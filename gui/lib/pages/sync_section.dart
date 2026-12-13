@@ -15,7 +15,7 @@ import 'section_card.dart';
 import '../ui/popup_motion.dart';
 
 /// Where a reminder starts (bytes), per builtin and for all of them (§7.10).
-const centerSizeLines = {'prefs': 16 << 20, 'inputs': 500 << 20, 'pins': 64 << 20, 'rules': 64 << 20};
+const centerSizeLines = {'prefs': 16 << 20, 'inputs': 500 << 20, 'pins': 64 << 20, 'rules': 64 << 20, 'gather': 500 << 20};
 const centerSizeTotalLine = 1 << 30;
 
 String bytesText(int b) {
@@ -47,7 +47,7 @@ List<String> sinkIds(Map<String, Object?> reply) => [
 /// The devices whose center service this device has a share of (mobile: the hub's maps).
 List<String> centerIdsOf(List<PortMap> maps) => {for (final p in maps) if (p.kind == 'state') p.id}.toList()..sort();
 
-const _blockNames = {'prefs': '设置', 'inputs': '输入历史', 'pins': '钉住的文字', 'rules': '状态规则', 'state': '状态', 'devices': '设备名'};
+const _blockNames = {'prefs': '设置', 'inputs': '输入历史', 'pins': '钉住的文字', 'rules': '状态规则', 'state': '状态', 'devices': '设备名', 'gather': '项目数据'};
 
 String _stateText(SyncState s, DateTime? since) => switch (s) {
       SyncState.synced => '已同步',
