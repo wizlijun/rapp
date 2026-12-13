@@ -2124,3 +2124,198 @@ fn a_window_that_will_not_move_is_logged() {
     let close = format!("close {id}");
     wait_log(&platform, |l| l.contains(&close));
 }
+
+
+// MARK: The remote menu's "Paste" (SF-261212-06)
+
+const RIGHT: u8 = 1;
+
+/// A clipboard session and the id of its window. The window is at (240, 100) on a display at the origin,
+/// so window point (100, 100) is (340, 200) on A.
+fn menu_ready(host: &Host) -> (Controller, u32) {
+    let mut c = ready(host, 0);
+    let id = match c.wait_for(|m| matches!(m, Incoming::Windows(l) if !l.is_empty())) {
+        Incoming::Windows(l) => l[0].id,
+        _ => unreachable!(),
+    };
+    c.wait_for(|m| matches!(m, Incoming::ScreenLocked(false)));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while host.platform().clip_polls() < 2 {
+        assert!(Instant::now() < deadline, "the clipboard watcher never polled");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    (c, id)
+}
+
+/// An enabled "Paste" item under window point (100, 100).
+fn paste_item_at_100(platform: &FakePlatform) {
+    platform.set_paste_item(Some(rapp_host_core::Rect::new(330.0, 190.0, 40.0, 20.0)));
+}
+
+fn send_clip_hold(c: &mut Controller, text: &str) {
+    c.send(&Message::ClipHold(text.to_string()).encoded());
+}
+
+fn press(c: &mut Controller, button: u8, window: u32, x: f32, y: f32) {
+    c.send(&client::mouse(DOWN, button, window, x, y, 1));
+    c.send(&client::mouse(UP, button, window, x, y, 1));
+}
+
+/// Everything sent before it has been handled.
+fn sync(c: &mut Controller, seq: u32) {
+    c.send(&client::ping(seq));
+    c.wait_for(|m| matches!(m, Incoming::Pong(s) if *s == seq));
+}
+
+fn index_of(log: &[String], line: &str) -> usize {
+    log.iter().position(|l| l == line).unwrap_or_else(|| panic!("no {line:?} in {log:?}"))
+}
+
+fn writes(log: &[String]) -> usize {
+    log.iter().filter(|l| l.starts_with("clipboard write")).count()
+}
+
+#[test]
+fn sf_261212_06_right_press_only_holds() {
+    let (platform, host) = serve();
+    let (mut c, id) = menu_ready(&host);
+    paste_item_at_100(&platform);
+    platform.set_clipboard(text_clip("remote copy"));
+    let before = platform.change_count();
+    platform.clear_log();
+
+    send_clip_hold(&mut c, "local");
+    press(&mut c, RIGHT, id, 100.0, 100.0);
+    sync(&mut c, 1);
+    let log = wait_log(&platform, |l| l.iter().any(|x| x == "mouse up right 340,200 1"));
+    assert_eq!(platform.change_count(), before, "{log:?}");
+    assert_eq!(writes(&log), 0, "{log:?}");
+    // The right press never asks what is under it.
+    assert!(!log.iter().any(|l| l.starts_with("paste_item_at")), "{log:?}");
+    assert_eq!(current_text(&platform).as_deref(), Some("remote copy"));
+}
+
+#[test]
+fn sf_261212_06_paste_item_writes_before_the_press() {
+    let (platform, host) = serve();
+    let (mut c, id) = menu_ready(&host);
+    paste_item_at_100(&platform);
+    platform.set_clipboard(text_clip("remote copy"));
+    let before = platform.change_count();
+    platform.clear_log();
+
+    send_clip_hold(&mut c, "local");
+    // The right press opens the menu somewhere else; "Paste" is then clicked.
+    press(&mut c, RIGHT, id, 300.0, 300.0);
+    press(&mut c, LEFT, id, 100.0, 100.0);
+    // What comes after the click waits behind the write, in order.
+    c.send(&client::key(36, 0, true));
+    c.send(&client::key(36, 0, false));
+    let log = wait_log(&platform, |l| l.iter().any(|x| x == "key 36 up"));
+    let written = index_of(&log, "clipboard write text 5");
+    let down = index_of(&log, "mouse down left 340,200 1");
+    let up = index_of(&log, "mouse up left 340,200 1");
+    let key = index_of(&log, "key 36 down");
+    assert!(written < down && down < up && up < key, "{log:?}");
+    assert_eq!(current_text(&platform).as_deref(), Some("local"));
+    assert_eq!(platform.change_count(), before + 1);
+    // Written like `clipSet`: no key, nothing saved or restored, no answer, not announced as a copy of A's.
+    assert!(
+        !log.iter().any(|l| l == "paste_key" || l == "activate" || l == "clipboard snapshot" || l == "clipboard restore"),
+        "{log:?}"
+    );
+    assert_eq!(c.quiet_for(host_time(3.0), |m| !matches!(m, Incoming::Pasted { .. }) && !is_clip(m)), Ok(()));
+    assert_eq!(current_text(&platform).as_deref(), Some("local"));
+    let e = host.wait_event_where(|e| is_transfer(e, "b_to_a", "text"));
+    assert_eq!(e["bytes"], 5);
+}
+
+/// What happens between the right press and the click on "Paste".
+type Between = fn(&mut Controller, u32);
+
+/// Another item, the menu closed by a click outside, Esc or typed text, or 10 s without a click: nothing is
+/// written, and a later click on "Paste" writes nothing either.
+#[test]
+fn sf_261212_06_other_item_closed_menu_or_ten_seconds_write_nothing() {
+    let cases: [(&str, Between); 4] = [
+        ("another item or outside the menu", |c, id| press(c, LEFT, id, 300.0, 300.0)),
+        ("Esc", |c, _| {
+            c.send(&client::key(53, 0, true));
+            c.send(&client::key(53, 0, false));
+        }),
+        ("10 s", |_, _| std::thread::sleep(host_time(10.5))),
+        ("typed text", |c, _| c.send(&client::packet(5, b"a".to_vec()))),
+    ];
+    for (name, between) in cases {
+        let (platform, host) = serve();
+        let (mut c, id) = menu_ready(&host);
+        paste_item_at_100(&platform);
+        platform.set_clipboard(text_clip("remote copy"));
+        let before = platform.change_count();
+        platform.clear_log();
+
+        send_clip_hold(&mut c, "local");
+        press(&mut c, RIGHT, id, 300.0, 300.0);
+        between(&mut c, id);
+        press(&mut c, LEFT, id, 100.0, 100.0);
+        sync(&mut c, 1);
+        let log = wait_log(&platform, |l| l.iter().any(|x| x == "mouse up left 340,200 1"));
+        assert_eq!(writes(&log), 0, "{name}: {log:?}");
+        assert_eq!(platform.change_count(), before, "{name}: {log:?}");
+        assert_eq!(current_text(&platform).as_deref(), Some("remote copy"), "{name}");
+    }
+}
+
+/// A click without the right press first, an empty or too long text: nothing is written.
+#[test]
+fn sf_261212_06_no_right_press_empty_or_long_text_write_nothing() {
+    let long = "x".repeat(60_001);
+    let cases: [(&str, &str, bool); 3] = [("no right press", "local", false), ("empty", "", true), ("over 60000 bytes", &long, true)];
+    for (name, text, right) in cases {
+        let (platform, host) = serve();
+        let (mut c, id) = menu_ready(&host);
+        paste_item_at_100(&platform);
+        platform.set_clipboard(text_clip("remote copy"));
+        let before = platform.change_count();
+        platform.clear_log();
+
+        send_clip_hold(&mut c, text);
+        if right {
+            press(&mut c, RIGHT, id, 300.0, 300.0);
+        }
+        press(&mut c, LEFT, id, 100.0, 100.0);
+        sync(&mut c, 1);
+        let log = wait_log(&platform, |l| l.iter().any(|x| x == "mouse up left 340,200 1"));
+        assert_eq!(writes(&log), 0, "{name}: {log:?}");
+        assert_eq!(platform.change_count(), before, "{name}: {log:?}");
+        assert!(!log.iter().any(|l| l.starts_with("paste_item_at")), "{name}: {log:?}");
+    }
+}
+
+/// Another screen's desktop session carries no clipboard: what it is handed is dropped.
+#[test]
+fn sf_261212_06_session_without_clipboard_writes_nothing() {
+    let platform = FakePlatform::new();
+    two_displays(&platform);
+    // An item under window point (100, 200) (the fake puts every target's display at the origin).
+    platform.set_paste_item(Some(rapp_host_core::Rect::new(90.0, 190.0, 40.0, 20.0)));
+    let host = Host::start(platform.clone(), "desktop:2", TOKEN);
+    let mut c = Controller::connect(host.port());
+    c.hello(TOKEN, "desktop:2", "B", 0, 15);
+    let id = match c.wait_for(|m| matches!(m, Incoming::Windows(l) if !l.is_empty())) {
+        Incoming::Windows(l) => l[0].id,
+        _ => unreachable!(),
+    };
+    platform.set_clipboard(text_clip("remote copy"));
+    let before = platform.change_count();
+    platform.clear_log();
+
+    send_clip_hold(&mut c, "local");
+    press(&mut c, RIGHT, id, 300.0, 300.0);
+    press(&mut c, LEFT, id, 100.0, 200.0);
+    sync(&mut c, 1);
+    let log = wait_log(&platform, |l| l.iter().any(|x| x == "mouse up left 100,200 1"));
+    assert_eq!(writes(&log), 0, "{log:?}");
+    assert_eq!(platform.change_count(), before, "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("paste_item_at")), "{log:?}");
+}
