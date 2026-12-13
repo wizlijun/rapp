@@ -11,7 +11,7 @@
 
 ## 待办
 
-- [ ] SF-261213-20 | 2026-12-13 | 主题 · Paper 下按钮颜色直接切换，不做 200ms 字色渐变 | Host 自定（东家 2026-12-13 授权）。
+- [x] SF-261213-20 | 2026-12-13 | 主题 · Paper 下按钮颜色直接切换，不做 200ms 字色渐变 | 已完成：合并提交 3866c855（功能提交 c716f3e9，2026-12-13，本机 main，未发版；真机未验）。Host 自定（东家 2026-12-13 授权）。Paper 的按钮主题统一设「不渐变」，所有 RappButton 和 Material 按钮（实心、文字、描边、图标、菜单行、分段）不能点↔能点、按下时第一帧就是最终颜色；chip 没有主题可管，6 处 chip 都接上 chipMotion，选中也直接切换。被控端密码「确定」打进第一个字的第一帧 21:1（以前 1.66:1）。其他 4 个主题照旧渐变。测试 `gui/test/ui/paper_button_snap_test.dart`。开关、勾选框的滑动不在本单范围，没改。报告 `/Users/bruce/rapp/agent/250068177/crew/paper-btn-report.md`。
   - 来源：SF-261213-16 查出，按钮从「不能点」变「能点」时底色立刻变，字色由 Material 用 200ms 渐变过来，第一帧字和底同色；Paper 第一帧是黑底深灰字，很难辨认。Paper 要求关掉所有过渡，墨水屏刷新慢，可能停在这一帧。
   - 要求：Paper 下所有按钮（RappButton 各样式、FilledButton/TextButton/OutlinedButton、IconButton 等 Material 按钮）状态变化（不能点↔能点、按下、选中）时颜色直接切换，第一帧就是最终颜色；一处管全部。
   - 不变：Hologram、Terminal、Carbon、Bull 照旧有渐变。
