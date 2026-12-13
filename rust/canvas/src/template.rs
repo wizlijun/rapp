@@ -514,23 +514,29 @@ pub fn merge(base: &Value, params: &Map<String, Value>) -> Value {
 /// canvas directory's template files by path relative to it (`templates/board.yaml`). A name with
 /// a `/` or ending in `.yaml` is such a path (A6); any other name is an id, looked up as
 /// `templates/<id>.yaml` first and among the built-in ones after. A canvas file that is broken is
-/// an error, never a fall back to the built-in one (A3).
+/// an error, never a fall back to the built-in one (A3); so is one in `unreadable` (there but
+/// not packed: too big, not text, past the limit), keyed like `canvas_templates`, with its reason.
 pub fn resolve(
     name: &str,
     canvas_templates: &BTreeMap<String, String>,
+    unreadable: &BTreeMap<String, String>,
     params: &Map<String, Value>,
 ) -> Result<Template, TemplateErr> {
     let err = |file: &str, line, why: String| TemplateErr { file: file.into(), line, why };
     let missing = |file: &str| err(file, None, format!("没有叫 {name} 的模板"));
+    let unread = |file: &str| unreadable.get(file).map(|why| err(file, None, why.clone()));
     let (file, text) = if name.contains('/') || name.ends_with(".yaml") {
-        let text = canvas_templates.get(name).ok_or_else(|| missing(name))?;
-        (name.to_string(), text.as_str())
+        match canvas_templates.get(name) {
+            Some(text) => (name.to_string(), text.as_str()),
+            None => return Err(unread(name).unwrap_or_else(|| missing(name))),
+        }
     } else {
         let path = format!("templates/{name}.yaml");
-        match (canvas_templates.get(&path), BUILTIN.iter().find(|(id, _)| *id == name)) {
-            (Some(text), _) => (path, text.as_str()),
-            (None, Some((_, text))) => (format!("内置的 {name}"), *text),
-            (None, None) => return Err(missing(&path)),
+        match (canvas_templates.get(&path), unread(&path), BUILTIN.iter().find(|(id, _)| *id == name)) {
+            (Some(text), _, _) => (path, text.as_str()),
+            (None, Some(e), _) => return Err(e),
+            (None, None, Some((_, text))) => (format!("内置的 {name}"), *text),
+            (None, None, None) => return Err(missing(&path)),
         }
     };
     let raw = yaml_to_json(text).map_err(|(line, why)| err(&file, line, why))?;
@@ -604,7 +610,7 @@ mod tests {
     }
 
     fn builtin(id: &str) -> Template {
-        resolve(id, &none(), &Map::new()).unwrap()
+        resolve(id, &none(), &none(), &Map::new()).unwrap()
     }
 
     #[test]
@@ -709,18 +715,18 @@ mod tests {
 
     #[test]
     fn params_merge_deep() {
-        let t = resolve("board", &none(), &obj(json!({"limits": {"per": {"doing": 3}}}))).unwrap();
+        let t = resolve("board", &none(), &none(), &obj(json!({"limits": {"per": {"doing": 3}}}))).unwrap();
         assert_eq!(t.limits.cards, 200);
         assert_eq!(t.limits.per["doing"], 3);
 
-        let t = resolve("board", &none(), &obj(json!({"layout": {"x": {"category": "kind"}}}))).unwrap();
+        let t = resolve("board", &none(), &none(), &obj(json!({"layout": {"x": {"category": "kind"}}}))).unwrap();
         let Axis::Category { field, values, labels } = &t.x else { panic!("{:?}", t.x) };
         assert_eq!(field, "kind");
         assert_eq!(values.len(), 4);
         assert_eq!(labels["done"], "完成");
         assert_eq!(t.y, Axis::Order { field: "at".into() });
 
-        let t = resolve("board", &none(), &obj(json!({"export": ["markdown"]}))).unwrap();
+        let t = resolve("board", &none(), &none(), &obj(json!({"export": ["markdown"]}))).unwrap();
         assert_eq!(t.export, ["markdown"]);
 
         let base = json!({"a": {"b": 1, "c": [1, 2]}, "d": 1});
@@ -728,7 +734,7 @@ mod tests {
         assert_eq!(merged, json!({"a": {"b": 1, "c": [3]}, "d": {"e": 2}}));
         assert_eq!(merge(&base, &Map::new()), base);
 
-        let e = resolve("board", &none(), &obj(json!({"limits": {"cards": 0}}))).unwrap_err();
+        let e = resolve("board", &none(), &none(), &obj(json!({"limits": {"cards": 0}}))).unwrap_err();
         assert!(e.why.contains("limits.cards"), "{e}");
     }
 
@@ -737,38 +743,53 @@ mod tests {
         let mut dir = none();
         dir.insert("templates/board.yaml".into(), "id: board\nv: 1\ntitle: 我的看板\nlayout: {structure: none}\n".into());
         dir.insert("mine/flow.yaml".into(), "id: flow\nv: 1\nlayout: {structure: none}\n".into());
-        let t = resolve("board", &dir, &Map::new()).unwrap();
+        let t = resolve("board", &dir, &none(), &Map::new()).unwrap();
         assert_eq!(t.title.as_deref(), Some("我的看板"));
         assert_eq!(t.x, Axis::None);
-        assert_eq!(resolve("lanes", &dir, &Map::new()).unwrap(), builtin("lanes"));
-        assert_eq!(resolve("templates/board.yaml", &dir, &Map::new()).unwrap(), t);
-        assert_eq!(resolve("mine/flow.yaml", &dir, &Map::new()).unwrap().id, "flow");
+        assert_eq!(resolve("lanes", &dir, &none(), &Map::new()).unwrap(), builtin("lanes"));
+        assert_eq!(resolve("templates/board.yaml", &dir, &none(), &Map::new()).unwrap(), t);
+        assert_eq!(resolve("mine/flow.yaml", &dir, &none(), &Map::new()).unwrap().id, "flow");
 
-        let e = resolve("nope", &dir, &Map::new()).unwrap_err();
+        let e = resolve("nope", &dir, &none(), &Map::new()).unwrap_err();
         assert!(e.why.contains("没有叫 nope 的模板"), "{e}");
-        let e = resolve("templates/nope.yaml", &dir, &Map::new()).unwrap_err();
+        let e = resolve("templates/nope.yaml", &dir, &none(), &Map::new()).unwrap_err();
         assert!(e.why.contains("没有叫 templates/nope.yaml 的模板"), "{e}");
-        assert!(resolve(MERMAID, &dir, &Map::new()).is_err());
+        assert!(resolve(MERMAID, &dir, &none(), &Map::new()).is_err());
     }
 
     #[test]
     fn broken_override_is_an_error_not_the_builtin() {
         let mut dir = none();
         dir.insert("templates/board.yaml".into(), "id: board\nv: 1\nlayout: {x: [}\ncard: {title: title}\n".into());
-        let e = resolve("board", &dir, &Map::new()).unwrap_err();
+        let e = resolve("board", &dir, &none(), &Map::new()).unwrap_err();
         assert_eq!(e.file, "templates/board.yaml");
         assert_eq!(e.line, Some(3), "{e}");
         // Other containers go on with the built-in ones.
-        assert!(resolve("lanes", &dir, &Map::new()).is_ok());
+        assert!(resolve("lanes", &dir, &none(), &Map::new()).is_ok());
 
         dir.insert("templates/board.yaml".into(), "id: other\nv: 1\nlayout: {structure: none}\n".into());
-        let e = resolve("board", &dir, &Map::new()).unwrap_err();
+        let e = resolve("board", &dir, &none(), &Map::new()).unwrap_err();
         assert_eq!(e.file, "templates/board.yaml");
         assert!(e.why.contains("模板的 id 要和文件名一样"), "{e}");
 
         dir.insert("templates/board.yaml".into(), "id: board\nv: 1\nlayout: {structure: none}\nlimits: {cards: 0}\n".into());
-        let e = resolve("board", &dir, &Map::new()).unwrap_err();
+        let e = resolve("board", &dir, &none(), &Map::new()).unwrap_err();
         assert!(e.why.contains("limits.cards"), "{e}");
+    }
+
+    #[test]
+    fn unreadable_override_is_an_error_not_the_builtin() {
+        let dir = none();
+        let mut bad = none();
+        bad.insert("templates/board.yaml".into(), "超过 256 KiB".into());
+        bad.insert("mine/flow.yaml".into(), "不是文字".into());
+        let e = resolve("board", &dir, &bad, &Map::new()).unwrap_err();
+        assert_eq!(e.file, "templates/board.yaml");
+        assert!(e.why.contains("超过 256 KiB"), "{e}");
+        let e = resolve("mine/flow.yaml", &dir, &bad, &Map::new()).unwrap_err();
+        assert_eq!(e.file, "mine/flow.yaml");
+        assert!(e.why.contains("不是文字"), "{e}");
+        assert!(resolve("lanes", &dir, &bad, &Map::new()).is_ok());
     }
 
     #[test]

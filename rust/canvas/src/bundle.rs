@@ -28,6 +28,11 @@ pub struct Bundle {
     /// read from disk.
     #[serde(default)]
     pub modified: BTreeMap<String, u64>,
+    /// Template files that are there but could not be packed, keyed as in `templates`, with a
+    /// short reason (`超过 256 KiB`). `template::resolve` reports them rather than fall back to
+    /// the built-in template of the same id (A3).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unreadable: BTreeMap<String, String>,
 }
 
 impl Bundle {
@@ -98,6 +103,7 @@ mod tests {
             files: [("docs/arch.mmd".to_string(), Some("graph TD\n".to_string())), ("docs/gone.mmd".to_string(), None)]
                 .into(),
             modified: [("docs/arch.mmd".to_string(), 1_765_000_000)].into(),
+            unreadable: BTreeMap::new(),
         }
     }
 
@@ -117,6 +123,13 @@ mod tests {
         old.as_object_mut().unwrap().remove("modified");
         let back: Bundle = serde_json::from_value(old).unwrap();
         assert!(back.modified.is_empty());
+
+        // `unreadable` is written only when there is something in it.
+        let mut with = b.clone();
+        with.unreadable.insert("templates/board.yaml".into(), "超过 256 KiB".into());
+        let v = serde_json::to_value(&with).unwrap();
+        assert_eq!(v["unreadable"], json!({"templates/board.yaml": "超过 256 KiB"}));
+        assert_eq!(serde_json::from_value::<Bundle>(v).unwrap(), with);
     }
 
     #[test]
@@ -128,6 +141,9 @@ mod tests {
         assert_eq!(d, b.clone().digest());
         let mut other = b.clone();
         other.modified.insert("docs/arch.mmd".into(), 1_765_000_001);
+        assert_ne!(other.digest(), d);
+        let mut other = b.clone();
+        other.unreadable.insert("templates/x.yaml".into(), "不是文字".into());
         assert_ne!(other.digest(), d);
     }
 }

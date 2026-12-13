@@ -38,6 +38,16 @@ impl LoadErr {
     }
 }
 
+/// Why a template file is in `Bundle::unreadable`.
+fn reason(e: &LoadErr) -> String {
+    match e {
+        LoadErr::TooBig => format!("超过 {} KiB", FILE_MAX / 1024),
+        LoadErr::NotText => "不是文字".into(),
+        LoadErr::Outside => "不在画布目录里".into(),
+        LoadErr::NotFound | LoadErr::Io(_) => "读不出来".into(),
+    }
+}
+
 impl From<std::io::Error> for LoadErr {
     fn from(e: std::io::Error) -> Self {
         match e.kind() {
@@ -77,11 +87,12 @@ pub fn read_text(root: &Path, rel: &str, max: u64) -> Result<String, LoadErr> {
 }
 
 fn read_at(path: &Path, max: u64) -> Result<Vec<u8>, LoadErr> {
-    let file = std::fs::File::open(path)?;
-    let meta = file.metadata()?;
+    // Looked at before opening: opening a FIFO would wait for a writer.
+    let meta = std::fs::metadata(path)?;
     if !meta.is_file() {
         return Err(LoadErr::Io("not a file".into()));
     }
+    let file = std::fs::File::open(path)?;
     if meta.len() > max {
         return Err(LoadErr::TooBig);
     }
@@ -112,8 +123,9 @@ fn tidy_dir(dir: &str) -> &str {
 
 /// Everything a canvas is drawn from (D30). `file` is relative to the repo root; the canvas
 /// directory is the one it is in. Its `templates/*.yaml` all go in (not deeper, by name, at
-/// most `TEMPLATES_MAX`, any too big or unreadable left out), and so does each template the
-/// document names by a path inside that directory; each text diagram is read from the repo, and
+/// most `TEMPLATES_MAX`), and so does each template the document names by a path inside that
+/// directory; a template file that is there but cannot go in is named in `unreadable` with the
+/// reason, so it is not mistaken for missing (A3). Each text diagram is read from the repo, and
 /// is `None` when it cannot be. A source that is not JSON is packed all the same: deriving and
 /// `check` say what is wrong with it.
 pub fn load(repo: &Path, file: &str) -> Result<Bundle, LoadErr> {
@@ -124,29 +136,42 @@ pub fn load(repo: &Path, file: &str) -> Result<Bundle, LoadErr> {
     let doc = Canvas::parse(&text).ok();
 
     let mut templates = BTreeMap::new();
+    let mut unreadable = BTreeMap::new();
     if let Ok(tdir) = inside(repo, &join(&dir, "templates")) {
         let mut names: Vec<String> = std::fs::read_dir(tdir)
             .map(|it| it.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
             .unwrap_or_default();
         names.retain(|n| n.ends_with(".yaml"));
         names.sort();
-        for name in names.into_iter().take(TEMPLATES_MAX) {
+        for (i, name) in names.into_iter().enumerate() {
             let key = format!("templates/{name}");
-            if let Ok(t) = read_text(repo, &join(&dir, &key), FILE_MAX) {
-                templates.insert(key, t);
+            if i >= TEMPLATES_MAX {
+                unreadable.insert(key, format!("模板太多，只读前 {TEMPLATES_MAX} 个"));
+                continue;
             }
+            match read_text(repo, &join(&dir, &key), FILE_MAX) {
+                Ok(t) => templates.insert(key, t),
+                Err(e) => unreadable.insert(key, reason(&e)),
+            };
         }
     }
     let mut files = BTreeMap::new();
     let mut modified = BTreeMap::new();
     if let Some(doc) = &doc {
         for key in wanted_templates(doc) {
-            if templates.contains_key(&key) || escapes(&key) {
+            if templates.contains_key(&key) || unreadable.contains_key(&key) {
                 continue;
             }
-            if let Ok(t) = read_text(repo, &join(&dir, &key), FILE_MAX) {
-                templates.insert(key, t);
+            if escapes(&key) {
+                unreadable.insert(key, reason(&LoadErr::Outside));
+                continue;
             }
+            match read_text(repo, &join(&dir, &key), FILE_MAX) {
+                Ok(t) => templates.insert(key, t),
+                // A missing one is `resolve`'s「没有叫 … 的模板」.
+                Err(LoadErr::NotFound) => None,
+                Err(e) => unreadable.insert(key, reason(&e)),
+            };
         }
         for f in wanted_files(doc) {
             let got = inside(repo, &f).and_then(|p| Ok((text_at(&p, FILE_MAX)?, mtime(&p))));
@@ -163,7 +188,7 @@ pub fn load(repo: &Path, file: &str) -> Result<Bundle, LoadErr> {
             }
         }
     }
-    Ok(Bundle { source: SourceFile { path, text }, templates, files, modified })
+    Ok(Bundle { source: SourceFile { path, text }, templates, files, modified, unreadable })
 }
 
 fn mtime(path: &Path) -> Option<u64> {
@@ -342,6 +367,81 @@ mod tests {
         assert_eq!(canvases(r, "canvas/"), ["canvas/a.canvas", "canvas/b.canvas"]);
         assert!(canvases(r, "none").is_empty());
         assert!(canvases(r, "../").is_empty());
+    }
+
+    fn resolve_board(b: &Bundle) -> Result<crate::template::Template, crate::template::TemplateErr> {
+        crate::template::resolve("board", &b.templates, &b.unreadable, &serde_json::Map::new())
+    }
+
+    #[test]
+    fn unreadable_templates_are_named_not_dropped() {
+        let dir = repo();
+        let r = dir.path();
+        let p = "canvas/progress.canvas";
+        assert!(resolve_board(&load(r, p).unwrap()).is_ok());
+
+        let mut big = board().to_string();
+        big.push_str(&format!("# {}\n", "x".repeat(300 * 1024)));
+        stdfs::write(r.join("canvas/templates/board.yaml"), big).unwrap();
+        let b = load(r, p).unwrap();
+        assert!(b.templates.is_empty());
+        assert_eq!(b.unreadable["templates/board.yaml"], "超过 256 KiB");
+        let e = resolve_board(&b).unwrap_err();
+        assert_eq!(e.file, "templates/board.yaml");
+        assert!(e.why.contains("超过"), "{e}");
+
+        stdfs::write(r.join("canvas/templates/board.yaml"), [0xff, 0xfe, b'\n']).unwrap();
+        let b = load(r, p).unwrap();
+        assert_eq!(b.unreadable["templates/board.yaml"], "不是文字");
+        assert!(resolve_board(&b).unwrap_err().why.contains("不是文字"));
+    }
+
+    #[test]
+    fn templates_past_the_limit_are_named() {
+        let dir = repo();
+        let r = dir.path();
+        for i in 0..TEMPLATES_MAX {
+            stdfs::write(r.join(format!("canvas/templates/a{i:02}.yaml")), "id: a\n").unwrap();
+        }
+        let b = load(r, "canvas/progress.canvas").unwrap();
+        assert_eq!(b.templates.len(), TEMPLATES_MAX);
+        assert!(!b.templates.contains_key("templates/board.yaml"));
+        assert_eq!(b.unreadable["templates/board.yaml"], "模板太多，只读前 50 个");
+        assert!(resolve_board(&b).is_err());
+    }
+
+    #[test]
+    fn unreadable_template_named_by_path() {
+        let dir = repo();
+        let r = dir.path();
+        stdfs::create_dir_all(r.join("canvas/mine")).unwrap();
+        stdfs::write(r.join("canvas/mine/burn.yaml"), [0xff, 0xfe]).unwrap();
+        let mut doc: Value = serde_json::from_str(&source_text()).unwrap();
+        doc["nodes"].as_array_mut().unwrap().push(json!({
+            "id": "p1", "type": "group", "x": 0, "y": 0, "width": 10, "height": 10,
+            "rapp": {"v": 1, "role": "frame", "template": "mine/burn.yaml", "source": {"gather": {}}}
+        }));
+        stdfs::write(r.join("canvas/progress.canvas"), doc.to_string()).unwrap();
+        let b = load(r, "canvas/progress.canvas").unwrap();
+        assert_eq!(b.unreadable, [("mine/burn.yaml".to_string(), "不是文字".to_string())].into());
+    }
+
+    #[test]
+    fn only_plain_files_are_read() {
+        let dir = repo();
+        let r = dir.path();
+        assert!(matches!(read_bytes(r, "docs", FILE_MAX), Err(LoadErr::Io(_))));
+    }
+
+    /// A FIFO would block an `open` until someone writes to it; it is refused before that.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_without_waiting() {
+        let dir = repo();
+        let r = dir.path();
+        let made = std::process::Command::new("mkfifo").arg(r.join("docs/pipe")).status().unwrap();
+        assert!(made.success());
+        assert!(matches!(read_bytes(r, "docs/pipe", FILE_MAX), Err(LoadErr::Io(_))));
     }
 
     #[test]

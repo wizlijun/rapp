@@ -1,6 +1,7 @@
 //! The project canvas (canvas spec §7–§9): its document, the checks against the schema, and,
-//! later, the derivation from records to a scene. No I/O and no configuration, so the commands,
-//! the hub and the phone libraries all link the same copy (D27).
+//! later, the derivation from records to a scene. No configuration and no network: the only I/O
+//! is `fs`, which reads a canvas's files from a repo. So the commands, the hub and the phone
+//! libraries all link the same copy (D27).
 
 pub mod bundle;
 pub mod doc;
