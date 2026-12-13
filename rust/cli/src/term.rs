@@ -12,7 +12,7 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, Lines};
 
-pub const VERBS: [&str; 10] = ["ls", "open", "send", "read", "wait", "end", "park", "resume", "hist", "show"];
+pub const VERBS: [&str; 11] = ["ls", "open", "send", "read", "wait", "end", "park", "resume", "keep", "hist", "show"];
 /// The most bytes one `send` takes: `pty::reply::MAX_TEXT` of rapp-term.
 pub(crate) const MAX_TEXT: usize = 3000;
 /// The most rows of history one `read` takes: `wire::MAX_HISTORY` of rapp-term.
@@ -39,6 +39,8 @@ const USAGE: &str = "usage";
 const FAILED: &str = "failed";
 
 const WORKING: &str = "working";
+/// What the last column of `ls` says of a terminal that stays.
+const KEPT: &str = "常驻";
 /// What `wait` says of a terminal without a state.
 const UNKNOWN: &str = "unknown";
 
@@ -47,8 +49,17 @@ pub enum What {
     Ls { device: Option<String> },
     /// `cwd` as it was typed; none is the current directory, on another device the home there.
     /// `hold`: how long to wait for a person when the command must be let through (exec-permission spec §4.6).
-    /// `no_pin`: its program's conversation gets no id of rApp's.
-    Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String>, hold: Option<u64>, no_pin: bool, note: Option<String> },
+    /// `no_pin`: its program's conversation gets no id of rApp's. `keep`: it stays, and does not count among the 8 at work.
+    Open {
+        device: Option<String>,
+        name: Option<String>,
+        cwd: Option<String>,
+        argv: Vec<String>,
+        hold: Option<u64>,
+        no_pin: bool,
+        note: Option<String>,
+        keep: bool,
+    },
     /// `allow_once`, `deny`: the answers to a permission question (§4.5); `note`: why, or an opinion (§4.4, §4.8).
     Send { at: Session, text: String, enter: bool, keys: Vec<String>, answer: Option<u64>, gate: Gate },
     Read { at: Session, lines: u32 },
@@ -58,6 +69,8 @@ pub enum What {
     End { at: Session, used: Option<Vec<u32>> },
     /// `force`: also while its program works or asks.
     Park { at: Session, force: bool },
+    /// Mark it as one that stays (not among the 8 at work), or with `off` as one that does not.
+    Keep { at: Session, off: bool },
     /// `run`: the command it pre-types is run at once.
     Resume { at: Session, run: bool },
     Hist { device: Option<String> },
@@ -110,6 +123,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     let (mut lines, mut after, mut timeout) = (0, None, TIMEOUT);
     let mut gate = Gate::default();
     let (mut no_pin, mut force, mut run) = (false, false, false);
+    let (mut keep, mut off) = (false, false);
     let mut used = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -119,6 +133,8 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
             ("open", "--name") => name = Some(value(&mut it, "--name 后面要写名字")?),
             ("open", "--cwd") => cwd = Some(value(&mut it, "--cwd 后面要写目录")?),
             ("open", "--no-pin") => no_pin = true,
+            ("open", "--keep") => keep = true,
+            ("keep", "--off") => off = true,
             ("park", "--force") => force = true,
             ("end", "--used") => {
                 const HOW: &str = "--used 后面写用到的经验序号，用逗号分开，比如 --used 3,4；一条也没用到写 --used none";
@@ -176,7 +192,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     }
     let what = match verb {
         "open" if !words.is_empty() => return Err("要运行的命令写在 -- 后面".into()),
-        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec(), hold: gate.hold, no_pin, note: gate.note },
+        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec(), hold: gate.hold, no_pin, note: gate.note, keep },
         "send" => {
             words.extend(tail.filter(|t| !t.is_empty()).map(|t| t.join(" ")));
             let mut words = words.into_iter();
@@ -222,6 +238,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
                 "wait" => What::Wait { at, after, timeout },
                 "show" => What::Show { at },
                 "park" => What::Park { at, force },
+                "keep" => What::Keep { at, off },
                 "resume" => What::Resume { at, run },
                 _ => What::End { at, used },
             }
@@ -337,9 +354,11 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
             "这个确认框只收按键，没有送。先用 rapp term read 看有哪些选项，再把文字写成选项前面的那个字符，比如 1；要按别的键就写 '' --no-enter --keys 键"
         }
         "empty" => "没有东西可送；写文字或 --keys，或者去掉 --no-enter",
-        "no caller" => "不知道是哪个终端在运行这条命令；收起、接回、结束和答复，要在开它的那个 rApp 终端里运行",
-        "not own" => "这个终端不是当前终端开的；收起、接回、结束和答复，要在开它的那个终端里运行",
-        "too many" => "当前终端开的终端太多，最多同时 8 个；先用 rapp term end 结束不用的",
+        "no caller" => "不知道是哪个终端在运行这条命令；收起、接回、结束、答复和标常驻，要在开它的那个 rApp 终端里运行",
+        "not own" => "这个终端不是当前终端开的；收起、接回、结束、答复和标常驻，要在开它的那个终端里运行",
+        "too many" => "当前终端开的、在干活的终端太多：同时在干活的不超过 8 个，常驻的不算（常驻最多 4 个）；先用 rapp term end 结束不用的",
+        "keep full" if verb == "keep" => "常驻最多 4 个，没有标；先用 rapp term keep <编号> --off 取消一个，或者 rapp term end 结束不用的常驻终端",
+        "keep full" => "常驻最多 4 个，没有开终端；先用 rapp term keep <编号> --off 取消一个，或者 rapp term end 结束不用的常驻终端",
         "invalid name" => "名字不能用，没有开终端；不能有冒号、句点和控制字符",
         "no such directory" => "没有这个目录，没有开终端；用 --cwd 写一个有的目录",
         "no prompt" => "新终端一直没有停在空的提示符，启动命令没有运行，终端已经关掉；没有 rApp 钩子的 shell 不能带启动命令",
@@ -622,13 +641,14 @@ fn who(by: &Value, cell: fn(&Value) -> String) -> String {
     }
 }
 
-/// The lines of `ls`: id, name, state, its number, program, directory, who opened it.
+/// The lines of `ls`: id, name, state, its number, program, directory, who opened it, whether it stays (`常驻`, else `-`).
 fn table(r: &Value) -> String {
     let line = |t: &Value| {
         let by = who(&t["by"], cell);
         let st = &t["st"];
         let cells = [&t["id"], &t["name"], &st["state"], &st["seq"], &t["fg"], &t["cwd"]].map(cell);
-        format!("{}\t{by}\n", cells.join("\t"))
+        let keep = if t["keep"] == true { KEPT } else { "-" };
+        format!("{}\t{by}\t{keep}\n", cells.join("\t"))
     };
     r["terms"].as_array().into_iter().flatten().map(line).collect()
 }
@@ -970,7 +990,7 @@ pub async fn run(what: What, json: bool) {
             }
             done(json, &r, &table(&r))
         }
-        What::Open { device, name, cwd, argv, hold, no_pin, note } => {
+        What::Open { device, name, cwd, argv, hold, no_pin, note, keep } => {
             // Another device goes by what was typed. Which one `device` means, the service knows.
             let here = absolute(cwd.as_deref());
             if here.is_none() && device.is_none() {
@@ -986,6 +1006,9 @@ pub async fn run(what: What, json: bool) {
             }
             if no_pin {
                 cmd["no_pin"] = json!(true);
+            }
+            if keep {
+                cmd["keep"] = json!(true);
             }
             if let Some(n) = &note {
                 cmd["note"] = json!(n);
@@ -1044,6 +1067,14 @@ pub async fn run(what: What, json: bool) {
                 cmd["force"] = json!(true);
             }
             let r = must(json, "park", cmd, CALL).await;
+            done(json, &r, &at_line(&r))
+        }
+        What::Keep { at, off } => {
+            let mut cmd = json!({"cmd": "term_keep", "device": at.device, "caller": caller, "term": at.term});
+            if off {
+                cmd["off"] = json!(true);
+            }
+            let r = must(json, "keep", cmd, CALL).await;
             done(json, &r, &at_line(&r))
         }
         What::Resume { at, run } => {
@@ -1114,8 +1145,16 @@ mod tests {
             hold: None,
             no_pin: false,
             note: None,
+            keep: false,
         };
         for (args, what, json) in [
+            (
+                &["open", "--keep", "--", "claude"][..],
+                What::Open { device: None, name: None, cwd: None, argv: words(&["claude"]), hold: None, no_pin: false, note: None, keep: true },
+                false,
+            ),
+            (&["keep", "w"], What::Keep { at: here("w"), off: false }, false),
+            (&["keep", "mini/w", "--off", "--json"], What::Keep { at: Session { device: Some("mini".into()), term: "w".into() }, off: true }, true),
             (&["ls"][..], What::Ls { device: None }, false),
             (&["ls", "mini", "--json"], What::Ls { device: Some("mini".into()) }, true),
             (&["open"], open(None, None, None, &[]), false),
@@ -1152,13 +1191,16 @@ mod tests {
             (&["resume", "w", "--json"], What::Resume { at: here("w"), run: false }, true),
             (
                 &["open", "--no-pin", "--", "claude"],
-                What::Open { device: None, name: None, cwd: None, argv: words(&["claude"]), hold: None, no_pin: true, note: None },
+                What::Open { device: None, name: None, cwd: None, argv: words(&["claude"]), hold: None, no_pin: true, note: None, keep: false },
                 false,
             ),
         ] {
             assert_eq!(p(args), Ok((what, json)), "{args:?}");
         }
         assert_eq!(p(&["park"]), Err("要写会话".into()));
+        assert_eq!(p(&["keep"]), Err("要写会话".into()));
+        assert_eq!(p(&["keep", "w", "--force"]), Err("不认识的选项：--force".into()));
+        assert_eq!(p(&["park", "w", "--keep"]), Err("不认识的选项：--keep".into()));
         assert_eq!(p(&["resume"]), Err("要写会话".into()));
         assert_eq!(p(&["resume", "w", "--force"]), Err("不认识的选项：--force".into()));
         assert_eq!(p(&["park", "w", "--run"]), Err("不认识的选项：--run".into()));
@@ -1451,11 +1493,15 @@ mod tests {
         assert_eq!(line("resume", json!({"error": "live", "term": "term:pty:a"})), "这个终端还开着，不用接回");
         assert_eq!(line("park", json!({"error": "live", "term": "term:pty:a"})), "这个终端还开着");
         assert_eq!(line("resume", json!({"error": "not found"})), "没有这个终端的记录；结束了的用 rapp term hist 看");
-        for verb in ["park", "resume", "end", "send"] {
+        for verb in ["park", "resume", "end", "send", "keep"] {
             for code in ["not own", "no caller"] {
-                assert!(line(verb, json!({"error": code})).contains("收起、接回、结束和答复"), "{verb} {code}");
+                assert!(line(verb, json!({"error": code})).contains("收起、接回、结束、答复和标常驻"), "{verb} {code}");
             }
         }
+        assert!(line("open", json!({"error": "too many"})).contains("同时在干活的不超过 8 个，常驻的不算（常驻最多 4 个）"));
+        assert!(line("open", json!({"error": "keep full"})).starts_with("常驻最多 4 个，没有开终端"));
+        assert!(line("keep", json!({"error": "keep full", "term": "term:pty:a"})).starts_with("常驻最多 4 个，没有标"));
+        assert_eq!((exit("too many"), exit("keep full")), (3, 3));
         for verb in ["park", "resume"] {
             assert_eq!(line(verb, json!({"error": "unsupported"})), "这个系统上还不能收起和接回终端");
             assert!(line(verb, json!({"error": "unsure"})).contains("rapp term ls"), "{verb}");
@@ -1482,13 +1528,13 @@ mod tests {
     fn ls_lines() {
         let r = json!({"ok": true, "busy": false, "terms": [
             {"id": "term:pty:a", "name": "w", "st": {"state": "working", "seq": 12}, "fg": "claude", "cwd": "/Users/b/x",
-             "by": {"dev": "123456789", "term": "term:pty:b", "name": "boss"}},
+             "by": {"dev": "123456789", "term": "term:pty:b", "name": "boss"}, "keep": true},
             {"id": "term:pty:b", "name": "bo\u{1b}[31m\tss\n", "fg": "", "cwd": "/a\tb"},
         ]});
         assert_eq!(
             table(&r),
-            "term:pty:a\tw\tworking\t12\tclaude\t/Users/b/x\t123456789/term:pty:b(boss)\n\
-             term:pty:b\tbo[31mss\t-\t-\t-\t/ab\t-\n"
+            "term:pty:a\tw\tworking\t12\tclaude\t/Users/b/x\t123456789/term:pty:b(boss)\t常驻\n\
+             term:pty:b\tbo[31mss\t-\t-\t-\t/ab\t-\t-\n"
         );
         assert_eq!(table(&json!({"ok": true, "terms": []})), "");
     }

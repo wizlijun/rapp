@@ -41,6 +41,9 @@ pub struct TermRow {
     /// Whether it is the Host Agent terminal: the one this machine's Host component looks after (`mark_host`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub host_agent: bool,
+    /// Whether it was opened to stay (`rapp term open --keep`): not counted among the terminals of the one that opened it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
     /// The AI CLI in front and the model and effort it runs on, as far as known (model-tier spec §4); none for any other program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<crate::pty::ai::Ai>,
