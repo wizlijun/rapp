@@ -48,7 +48,7 @@
 - A7：模板有 `edges` 键时（起步模板里只有 `board`），第 2 段就把同一容器里两张卡片之间的关系画成边（`examples/progress.scene.canvas` 有这条边）；按关系摆位置的 `connected` 结构仍是第 3 段。
 - A8：推导不写 `style.fresh`（第 3 段）。
 - A9：卡片的 `data` 除了标题、副标题、角标、数值、单位，还带 `at`（有 `until` 时也带），导出只读场景就够（§13「读 `rapp canvas show` 输出的场景」）。
-- A10：§7.3 表里没有的两种节点：文本图 `<容器>/d`（`role: diagram`）；「+N」`<容器>/more`（`role: card`，`record: ""`，`data: {"title":"+N","more":N}`），放在容器标题栏右上角，不压卡片。
+- A10：§7.3 表里没有的两种节点：文本图 `<容器>/d`（`role: diagram`，`data` 有 `format`、`source`、`path`，有修改时间时还有 `modified`）；「+N」`<容器>/more`（`role: card`，`record: ""`，`data: {"title":"+N","more":N}`），放在容器标题栏右上角，不压卡片。
 - A11（审计划时改过：没有时间窗的容器，时间轴的终点取卡片里最晚的时间，不取「现在」，所以数据不变时位置不随日子变）：摆放的算法见 Task 8（常数、时间轴的范围、栏和格、排序位、时间轴上的错行）。要点：卡片的坐标只由它自己的记录、它所在的栏或格、容器的轴范围决定，和别的卡片无关；排序轴上按名次排，晚到的记录只让后面的卡片各下移一位、次序不变。
 - A12：分类值按规范化的字符串比：字符串原样，数按最短写法（`3.0` 写成 `3`），布尔写 `true`/`false`。所以 `3` 和 `"3"` 进同一栏。缺这个字段的进值为 `""`、名字「（无）」的栏，排最后；`values` 没列出的值按首次出现（最早的 `at`，再按值）排在列出的后面。
 - A13：栏头「数量 / 上限」，数量**大于**上限时 `style.tone` 是 `bad`、`color` 是 `"1"`。
@@ -257,7 +257,7 @@ add_node：`nodes` 是空数组 `[]` 时整段换成 `[\n    <节点>\n  ]`；�
 - Consumes: Task 3 `Canvas`、`frame_of`、`Source`；Task 5 `MERMAID`。
 - Produces（`rapp_canvas::bundle`）：
   - `pub struct SourceFile { pub path: String /* 相对仓库根，用 / */, pub text: String }`
-  - `pub struct Bundle { pub source: SourceFile, pub templates: BTreeMap<String, String> /* 键相对画布目录 */, pub files: BTreeMap<String, Option<String>> /* 键是 source.file 原样，没有这个文件是 None */ }`，`#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]`。JSON 的样子 `{"source":{"path","text"},"templates":{…},"files":{…}}`，就是 hub `canvas_derive` 收的、取文件通道回的
+  - `pub struct Bundle { pub source: SourceFile, pub templates: BTreeMap<String, String> /* 键相对画布目录 */, pub files: BTreeMap<String, Option<String>> /* 键是 source.file 原样，没有这个文件是 None */, #[serde(default)] pub modified: BTreeMap<String, u64> /* 和 files 同键：文件的修改时间（Unix 秒），读盘时填；计划 B 的「改于 <时间>」要用（审计划 B 时加） */ }`，`#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]`。JSON 的样子 `{"source":{"path","text"},"templates":{…},"files":{…}}`，就是 hub `canvas_derive` 收的、取文件通道回的
   - `impl Bundle { pub fn digest(&self) -> String }`：`serde_json::to_vec(self)` 的 sha256，64 位小写十六进制（`BTreeMap` 保证顺序固定）
   - `pub fn wanted_files(source: &Canvas) -> Vec<String>`：每个 `Source::File` 的路径，去重、排序
   - `pub fn wanted_templates(source: &Canvas) -> Vec<String>`：按 A6 是路径的 `template`，去重、排序
@@ -387,7 +387,7 @@ m 个纵轴栏：row_h = max(1, (B - T') / m)，同理。一张卡片落在 (它
   - `per_limit_lane_turns_bad`：`board` 加 `params` 上限 3，4 张 doing → `<c>/x/doing` 的 `text == "进行中 4 / 3"`、`style.tone == "bad"`、`color == "1"`；3 张时 `text == "进行中 3 / 3"`，没有 `style` 和 `color`。
   - `text_and_preset_colors`：`c2/k/item:RAPP-261213-01` 的 `text == "**中心服务加 gather**\nMac 上的 Host · High"`；`metrics` 容器里 `testrun` 那条的 `text == "**主干的测试**\n97.5 %"`、`data.value == 97.5`、`color == "4"`（passed → ok）、`style.personal == true`；`risk` 容器里 `mitigating` 的卡片 `style.tone == "idle"` 且没有 `color`；`warn` 是 `"3"`，`bad` 是 `"1"`。
   - `markdown_is_escaped_in_text`：标题 `a*b_[c]` → `text` 以 `**a\*b\_\[c\]**` 开头，`data.title` 是原样的 `a*b_[c]`。
-  - `diagram_frame_carries_the_source`：`source.file: "docs/arch.mmd"`、`template: "mermaid"` 的容器，`files` 里有原文 → 节点 `<c>/d`，`data.format == "mermaid"`、`data.source` 是原文、`data.path == "docs/arch.mmd"`，`text` 是三个反引号加 `mermaid`、换行、原文、换行、三个反引号；`files` 里是 `None` → 没有 `<c>/d`，容器 `data.error == "找不到 docs/arch.mmd"`。
+  - `diagram_frame_carries_the_source`：`source.file: "docs/arch.mmd"`、`template: "mermaid"` 的容器，`files` 里有原文 → 节点 `<c>/d`，`data.format == "mermaid"`、`data.source` 是原文、`data.path == "docs/arch.mmd"`、`data.modified` 等于 `bundle.modified` 里这个文件的时间（没有就不写），`text` 是三个反引号加 `mermaid`、换行、原文、换行、三个反引号；`files` 里是 `None` → 没有 `<c>/d`，容器 `data.error == "找不到 docs/arch.mmd"`。
   - `frame_problems_do_not_stop_the_rest`：一个容器 `template: "nope"`、一个用画布目录里 `structure: matrix` 的模板 → 这两个容器有 `data.error`、没有子节点；`problems` 两条，`node` 是它们的 `id`；第三个容器的卡片照常。
   - `live_is_never_derived`：记录带 `ref.session` → 卡片的 `rapp.ref.session` 照抄，任何节点都没有 `rapp.live`。
   - `source_scene_nodes_are_dropped`：源文件里混了一个 `role: "card"` 的节点 → 场景里没有它，`problems` 有一条点名它。
