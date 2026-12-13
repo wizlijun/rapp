@@ -7,6 +7,7 @@ pub mod devices;
 pub mod disk;
 mod entry;
 pub mod inputs;
+mod ledger;
 pub mod pins;
 pub mod prefs;
 pub mod rules;
