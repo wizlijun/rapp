@@ -370,6 +370,7 @@ pub(super) mod tests {
             window_card: Mutex::new(None),
             window_off: AtomicU64::new(0),
             nested: false,
+            start_dir: Default::default(),
             window_answer: Mutex::new(None),
             convo: Mutex::default(),
         };

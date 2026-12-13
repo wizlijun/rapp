@@ -273,6 +273,11 @@ mod tests {
     fn chinese_next_to_a_path() {
         assert!(w("写到docs/a.md了").contains(&"docs/a.md".to_string()));
         assert!(w("看 文档/说明.md").contains(&"文档/说明.md".to_string()));
+        // SF-261213-30: the full-width brackets are no part of it.
+        let p = "stat/2026-12-13-writing-structure-report.md";
+        assert_eq!(w(&format!("（{p}）")), [p]);
+        assert_eq!(w(&format!("报告写好了（{p}）。")), [p]);
+        assert_eq!(w("（stat/）"), ["stat/"]);
     }
     #[test]
     fn a_path_over_two_rows() {
