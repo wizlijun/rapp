@@ -2070,7 +2070,8 @@ class _ModelMatrix extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final base = _base(context);
+    // No letter spacing, as on the cards' marks (and the mock): Material's 0.5 would wrap names that fit.
+    final base = _base(context).copyWith(letterSpacing: 0);
     final small = base.copyWith(fontSize: (base.fontSize ?? 15) - 2, color: t.muted);
     final ground = t.muted.withValues(alpha: .06);
     // The makers' column: as wide as the widest icon and name, where they share a line.
