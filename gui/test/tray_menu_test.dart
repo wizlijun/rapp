@@ -113,4 +113,13 @@ void main() {
     expect(labels(dockItems([e('m2', 'gpu', 'Notes')], favorites: [f('m2', 'gpu', 'Mail')], folded: {'m2'})), ['没有打开的会话']);
     expect(labels(trayItems(sessions, favorites: favorites)), contains('gpu'));
   });
+
+  test('a ★ with a session is that session\'s line only; the tray and the Dock alike (SF-261213-21)', () {
+    final sessions = [e('1', 'air', 'Notes')];
+    final favs = [f('1', 'air', 'Notes'), f('1', 'air', 'Safari')];
+    for (final items in [trayItems(sessions, favorites: favs), dockItems(sessions, favorites: favs)]) {
+      expect([for (final i in items) if (i.key?.endsWith('1/Notes') ?? false) i.key], ['${sessionKeyPrefix}1/Notes']);
+      expect([for (final i in items) if (i.key?.endsWith('1/Safari') ?? false) i.key], ['${favKeyPrefix}1/Safari']);
+    }
+  });
 }
