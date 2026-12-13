@@ -6,6 +6,12 @@ import 'package:flutter/material.dart';
 import 'tokens.dart';
 import 'waits.dart';
 
+/// How long it has waited: 「12 秒」; in minutes (「不到 1 分钟」「3 分钟」) when [minutes] (Paper).
+String waitedFor(Duration d, {bool minutes = false}) {
+  if (!minutes) return '${d.inSeconds} 秒';
+  return d.inMinutes < 1 ? '不到 1 分钟' : '${d.inMinutes} 分钟';
+}
+
 /// The card over the stage while something slow is waited for (a new text terminal, a restore): a spinner, what it
 /// is, on what, how many seconds so far and what else waits; then a failure's words for a few seconds. It takes no
 /// taps and no keys: everything under it goes on working.
@@ -19,6 +25,21 @@ class WaitCard extends StatefulWidget {
 
 class _WaitCardState extends State<WaitCard> {
   Timer? _tick;
+
+  /// Paper: the time so far is in minutes and ticks once a minute (an e-ink screen redraws slowly).
+  bool _eink = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final eink = RappTokens.of(context).eink;
+    if (eink != _eink) {
+      _eink = eink;
+      _tick?.cancel();
+      _tick = null;
+      _keepTicking();
+    }
+  }
 
   @override
   void initState() {
@@ -55,7 +76,7 @@ class _WaitCardState extends State<WaitCard> {
       _tick?.cancel();
       _tick = null;
     } else {
-      _tick ??= Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+      _tick ??= Timer.periodic(Duration(seconds: _eink ? 60 : 1), (_) => setState(() {}));
     }
   }
 
@@ -92,13 +113,13 @@ class _WaitCardState extends State<WaitCard> {
                 if (outcome != null && first != null) const SizedBox(height: 12),
                 if (first != null)
                   Row(mainAxisSize: MainAxisSize.min, children: [
-                    SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: t.on)),
+                    BusyMark(spinner: SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: t.on))),
                     const SizedBox(width: 12),
                     Flexible(
                       child: Text(first.what, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text, fontSize: 18)),
                     ),
                     const SizedBox(width: 16),
-                    Text('${clock.now().difference(first.started).inSeconds} 秒', style: small),
+                    Text(waitedFor(clock.now().difference(first.started), minutes: t.eink), style: small),
                   ]),
                 if (first?.detail case final d?)
                   Padding(

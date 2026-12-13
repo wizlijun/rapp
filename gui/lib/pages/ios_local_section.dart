@@ -13,7 +13,7 @@ import '../ui/access_setup.dart';
 import '../ui/controls.dart';
 import '../ui/prefs.dart';
 import '../ui/resources_state.dart' show sizeText;
-import '../ui/tokens.dart' show controlGapOf;
+import '../ui/tokens.dart' show RappTokens, controlGapOf;
 import '../state/device_names.dart';
 import 'local_section.dart' show keyMask;
 import 'rename_device.dart';
@@ -149,7 +149,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
   Widget _row(String label, Widget value, {Widget? trailing}) => ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
         child: Row(children: [
-          SizedBox(width: 72, child: Text(label, style: const TextStyle(color: Colors.grey))),
+          SizedBox(width: 72, child: Text(label, style: TextStyle(color: RappTokens.of(context).eink ? RappTokens.of(context).muted : Colors.grey))),
           Expanded(child: value),
           ?trailing,
         ]),

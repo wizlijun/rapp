@@ -9,7 +9,7 @@ import '../quick/quick_sync.dart';
 import '../state/center_part.dart';
 import '../state/rules_sync.dart';
 import '../ui/main_state.dart';
-import '../ui/tokens.dart' show ControlMetrics;
+import '../ui/tokens.dart' show BusyMark, ControlMetrics;
 import 'section_card.dart';
 
 /// Where a reminder starts (bytes), per builtin and for all of them (§7.10).
@@ -349,7 +349,7 @@ class _RulesHistoryPageState extends State<RulesHistoryPage> {
                   for (final p in _packs()) ListTile(title: Text(p), onTap: () => _show(p)),
                 ])
               : versions == null
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Center(child: BusyMark(spinner: CircularProgressIndicator()))
                   : ListView(children: [
                       ListTile(leading: const Icon(Icons.arrow_back), title: const Text('全部规则'), onTap: () => setState(() => _open = null)),
                       for (final (i, v) in versions.indexed)

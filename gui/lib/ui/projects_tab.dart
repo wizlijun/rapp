@@ -212,7 +212,8 @@ class _ProjectCardState extends State<_ProjectCard> {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: current
-          ? t.panelBox().copyWith(border: Border.all(color: t.text, width: 2))
+          // Paper's every frame is 2 already: the current project's is twice that.
+          ? t.panelBox().copyWith(border: Border.all(color: t.text, width: t.eink ? 4 : 2))
           : t.panelBox(border: t.line),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -342,7 +343,7 @@ class _MemberRow extends StatelessWidget {
         container: true,
         label: '$title，$status',
         child: CustomPaint(
-          foregroundPainter: dashed ? DashedOutline(t.line, t.r) : null,
+          foregroundPainter: dashed ? DashedOutline(t.line, t.r, width: t.stroke) : null,
           child: Container(
             decoration: dashed
                 ? t.panelBox(border: Colors.transparent)

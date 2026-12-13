@@ -182,8 +182,9 @@ class _Thumb extends StatelessWidget {
               child: DecoratedBox(
                 key: Key('layout-thumb-${layout.id}-${c.n}'),
                 decoration: BoxDecoration(
-                  color: c.ref == null ? null : t.tint,
-                  border: Border.all(color: t.muted),
+                  // Paper: a filled cell is solid black (its tint paints nothing).
+                  color: c.ref == null ? null : t.pickFill,
+                  border: t.frame(t.muted),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),

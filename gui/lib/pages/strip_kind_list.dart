@@ -59,8 +59,9 @@ class StripKindList<T extends StripItem> extends StatelessWidget {
             background: Container(
               alignment: Alignment.centerRight,
               padding: const EdgeInsets.only(right: 16),
-              color: Colors.red.withValues(alpha: .7),
-              child: const Text('删除', style: TextStyle(color: Colors.white)),
+              // Paper: solid red with white words, nothing see-through.
+              color: t.eink ? t.accent : Colors.red.withValues(alpha: .7),
+              child: Text('删除', style: TextStyle(color: t.eink ? t.accentInk : Colors.white)),
             ),
             onDismissed: (_) => state.setStripItems([
               for (final it in state.quick.phrases)

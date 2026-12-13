@@ -104,7 +104,7 @@ class _AccessLogSectionState extends State<AccessLogSection> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(width: 110, child: Text(r.time, style: const TextStyle(color: Colors.grey))),
+        SizedBox(width: 110, child: Text(r.time, style: TextStyle(color: RappTokens.of(context).eink ? RappTokens.of(context).muted : Colors.grey))),
         Expanded(child: SelectableText(r.who)),
         Expanded(child: Text(detail, style: style)),
       ]),

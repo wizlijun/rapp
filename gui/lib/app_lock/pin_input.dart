@@ -390,11 +390,11 @@ class _PinInputState extends State<PinInput>
       padding: const EdgeInsets.symmetric(horizontal: 16),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: t.bg.withValues(alpha: .8),
+        color: t.fade(t.bg, .8),
         border: Border.all(color: frame, width: edge),
         borderRadius: BorderRadius.circular(t.r),
         boxShadow: _busy
-            ? [BoxShadow(color: t.on.withValues(alpha: .6), blurRadius: 28)]
+            ? t.shadows([BoxShadow(color: t.on.withValues(alpha: .6), blurRadius: 28)])
             : null,
       ),
       child: inside,
@@ -420,6 +420,7 @@ class _PinInputState extends State<PinInput>
                     r: t.r,
                     full: _busy,
                     still: !_flow.isAnimating,
+                    glow: !t.eink,
                   ),
                 ),
               ),
@@ -446,12 +447,16 @@ class _Flow extends CustomPainter {
     required this.r,
     required this.full,
     required this.still,
+    this.glow = true,
   }) : super(repaint: run);
 
   final Animation<double> run;
   final Color color;
   final double r;
   final bool full, still;
+
+  /// The soft see-through halo under the line; off in Paper.
+  final bool glow;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -470,9 +475,8 @@ class _Flow extends CustomPainter {
       ..strokeWidth = 4
       ..color = color;
     if (full) {
-      canvas
-        ..drawPath(path, glow)
-        ..drawPath(path, line);
+      if (this.glow) canvas.drawPath(path, glow);
+      canvas.drawPath(path, line);
       return;
     }
     final m = path.computeMetrics().first;
@@ -480,9 +484,8 @@ class _Flow extends CustomPainter {
     final from = ((run.value + .38) % 1) * len, to = from + .14 * len;
     final dash = m.extractPath(from, math.min(to, len));
     if (to > len) dash.addPath(m.extractPath(0, to - len), Offset.zero);
-    canvas
-      ..drawPath(dash, glow)
-      ..drawPath(dash, line);
+    if (this.glow) canvas.drawPath(dash, glow);
+    canvas.drawPath(dash, line);
   }
 
   @override
@@ -490,5 +493,6 @@ class _Flow extends CustomPainter {
       old.color != color ||
       old.r != r ||
       old.full != full ||
-      old.still != still;
+      old.still != still ||
+      old.glow != glow;
 }

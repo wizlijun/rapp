@@ -77,6 +77,8 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
     final radius = BorderRadius.circular(t.r);
     final back = n == 0 ? null : rowBackdrop(lamp, t);
     final border = open ? t.text : (sessions || terms ? t.accent : (n > 0 ? t.line : Colors.transparent));
+    // Paper: open is a solid black block, the lamp and the count white on it.
+    final block = open && t.eink;
     return Semantics(
       button: true,
       selected: open,
@@ -92,19 +94,22 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
           child: Container(
             width: 48, // fixed: the bar reserves exactly this; a long count scales down instead of growing
             constraints: const BoxConstraints(minHeight: 48),
-            decoration: BoxDecoration(borderRadius: radius, border: Border.all(color: border)),
+            decoration: BoxDecoration(color: block ? t.pickFill : null, borderRadius: radius, border: t.frame(border)),
             child: ClipRRect(
               borderRadius: radius,
               child: DecoratedBox(
                 decoration: back ?? const BoxDecoration(),
                 child: Container(
-                  constraints: const BoxConstraints(minHeight: 46),
+                  constraints: BoxConstraints(minHeight: 48 - 2 * t.stroke),
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   alignment: Alignment.center,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      StatusLamp(lamp),
+                      if (block)
+                        ColorFiltered(colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn), child: StatusLamp(lamp))
+                      else
+                        StatusLamp(lamp),
                       if (n > 0) ...[
                         const SizedBox(width: 6),
                         Flexible(
@@ -117,7 +122,7 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
                                 fontFamily: t.mono,
                                 fontFamilyFallback: t.monoFallback,
                                 fontWeight: FontWeight.w600,
-                                color: t.text,
+                                color: block ? t.pickInk : t.text,
                               ),
                             ),
                           ),
