@@ -8,7 +8,7 @@
 
 **Tech Stack:** Dart/Flutter（`MethodChannel`、`UiKitView`/`AndroidView`/`AppKitView`、fake_async），Swift（WebKit，iOS 和 macOS 两个 Runner 共用一个文件），Kotlin（`android.webkit.WebView`），计划 A 的 hub 命令和 IPC，计划 B 的画布页（`gui/assets/pages/canvas/`）。
 
-**Spec:** `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md`（§7、§9、§10、§10.1、§15 第 2 段验收 1–14、§16、§17、§18 的 U16–U20 和 D27–D35）；效果图 `docs/superpowers/specs/2026-12-14-rapp-project-canvas-mocks/`（读 `index.html` 的说明和 `mock.js`、`mock.css`，**不要打开 PNG**）；计划 A `docs/superpowers/plans/2026-12-14-rapp-canvas-p2a-rust.md`（Task 6 `Bundle`、Task 8 场景、Task 9 改动包、Task 13 取文件的 4 个操作和错误词、Task 14 hub 的 6 条命令）；计划 B `docs/superpowers/plans/2026-12-14-rapp-canvas-p2b-page.md` 的「页面和外壳之间的约定」和 B1–B19；代码调研 `.superpowers/canvas-p2-research.md`（§1、§2、§3、§4、§5、§8、§11、§12；行号在 main f97779bd 上读的，动手前核对自己用到的那几处）。
+**Spec:** `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md`（§7、§9、§10、§10.1、§15 第 2 段验收 1–14、§16、§17、§18 的 U17–U21 和 D27–D35）；效果图 `docs/superpowers/specs/2026-12-14-rapp-project-canvas-mocks/`（读 `index.html` 的说明和 `mock.js`、`mock.css`，**不要打开 PNG**）；计划 A `docs/superpowers/plans/2026-12-14-rapp-canvas-p2a-rust.md`（Task 6 `Bundle`、Task 8 场景、Task 9 改动包、Task 13 取文件的 4 个操作和错误词、Task 14 hub 的 6 条命令）；计划 B `docs/superpowers/plans/2026-12-14-rapp-canvas-p2b-page.md` 的「页面和外壳之间的约定」和 B1–B19；代码调研 `.superpowers/canvas-p2-research.md`（§1、§2、§3、§4、§5、§8、§11、§12；行号在 main f97779bd 上读的，动手前核对自己用到的那几处）。
 
 本计划只做 D35 的 C 份：改 `gui/lib/`、`gui/test/`、`gui/ios/`、`gui/android/`、`gui/macos/`，新建 `gui/darwin/`；不改 `rust/`、`gui/pages/`、`gui/assets/pages/`（计划 A、B 已做完并合并）。在同一个分支 `feat/canvas-p2` 上接着计划 B 做；开工前核对 `gui/assets/pages/canvas/index.html` 在、`rust/hub/src/canvas.rs` 在。
 
@@ -25,15 +25,15 @@
 - 会话的状态变了，应用发一个改动包，只换这张卡片的 `live`。会话结束了，改动包去掉 `live`，卡片变回历史的卡片。都在 3 秒内。`live` 只换卡片的画法，不换位置和大小。（§10.1）
 - 会话在别的设备上也一样。进入终端走现有的打开远端会话的路。会话所在的设备不在线时，卡片算历史的卡片。（§10.1、D33）
 - 汇报是这条记录自己的内容：`title`、`text`、时间、谁做的、会话编号，加上它的链接。`file` 在阅读页里开，`url` 在内置浏览器里开，`commit` 显示提交号。会话结束以后没有进入终端的入口。（§10.1）
-- 汇报里，§5.3 约定的种类词和状态词显示中文；不认识的词原样显示。（U19）
+- 汇报里，§5.3 约定的种类词和状态词显示中文；不认识的词原样显示。（U20）
 - 应用自己从中心服务拉记录、收 `gather.added`，再交给 hub 推导和比出改动包。向有项目目录的设备要画布目录里的文件，场景在本地算。那台设备不在线时，用上次取到的文件照样随记录更新。（D27）
 - 应用按中心服务 `context` 文档里这个项目的 `devices` 找在线的设备要文件；列表空时再问贴了这个项目「#」的设备。（D28）
 - 别的设备每 3 秒问一次文件变没变（带上次的摘要，没变只回一句）。（D30）
 - 手机上点汇报里的文件，向有仓库的设备取这个文件（只许取项目目录里的），在阅读页里开。（D31）
 - 空画布页上不写「跟 Host 说」。（D32）
-- iPhone 的入口：手机首页「在干活」下面加一段「画布」，每个有画布的项目一行。（U16）
-- Mac 的画布页默认嵌在主窗口里，和串流窗口一样，顶栏菜单里能「分离成独立窗口」「放回主窗口」。（U17）
-- 第 2 段全平台都做（U20）；本计划做 Mac、iPhone、iPad、安卓，Windows、Linux 是计划 D（D34、D35）。
+- iPhone 的入口：手机首页「在干活」下面加一段「画布」，每个有画布的项目一行。（U17）
+- Mac 的画布页默认嵌在主窗口里，和串流窗口一样，顶栏菜单里能「分离成独立窗口」「放回主窗口」。（U18）
+- 第 2 段全平台都做（U21）；本计划做 Mac、iPhone、iPad、安卓，Windows、Linux 是计划 D（D34、D35）。
 - 没有画布目录的项目，界面写明怎么建，不报错。（验收 10）
 - 页面和外壳之间只有计划 B 的约定：外壳调 `window.rapp.set/patch/theme/fit/select`；页面回外壳只有两种导航。不加脚本消息通道（`gui/pages/test/guard.test.ts` 守着）。
 - 给人看的字照 CLAUDE.md「写给用户看的文字」：中文、短句、不用行话、事实照抄、一句一件事；用界面上的词。
@@ -52,7 +52,7 @@
 - C9：同一时间整个应用只开一张画布（`MainState.canvas`）；它的推导和比较一个接一个跑（hub 的回复按事件名对，不会串）；每次换画布、关画布都加一代，旧一代的回复丢掉。
 - C10：`live` 的取法：这台设备的终端列表（本机的从本机服务，别的从 hub）里有这一行、没结束、设备在线，才有 `live`。`state`、`kind`、`msg`、`app` 取这一行程序报的状态；程序没报状态时 `state` 是 `idle`。`word` 是总览卡片第二行的状态字：有程序状态时 `programPart(ps).text`，没有时 `lampWord(termLamp(row, now))`。`name` 是总览卡片的标题（会话开着的用 `entryFor(key)` 那张卡片的标题，没开的用标签，再没有用 `termDisplayName(row.shown, row.host)`）。`device` 是 `deviceName(device)`。同一个容器里同一个会话的卡片按 `(data.at, 节点 id)` 取最大的那张。
 - C11：汇报里的会话一行写「<设备名> · <编号>」（编号去掉 `term:pty:`），后面一行小字：会话还开着写「还开着」、结束了写「已经结束」、设备不在线写「设备不在线」。历史的卡片不管会话开没开，汇报里都没有进终端的按钮（§10.1）。
-- C12：U19 的词表（Task 10 的 `kindWord`、`stateWord`）。谁做的：`by.name`，没有时 `host` 写「Host」、`person` 写「有人」、`program` 写「程序」。
+- C12：U20 的词表（Task 10 的 `kindWord`、`stateWord`）。谁做的：`by.name`，没有时 `host` 写「Host」、`person` 写「有人」、`program` 写「程序」。
 - C13：汇报里的文件：每个平台都经 `project_file` 取到 `files/from/<设备 id>/project/<项目 id>/<路径>`，再 `openView`。手机、平板是阅读页；Mac 没有阅读页（`readerHere` 只在 iOS、安卓），是 Flutter 的查看页，按钮写「打开 ›」，别处写「在阅读页打开 ›」。网址照 `openLink`：手机、平板进内置浏览器，Mac 交给系统浏览器。提交号显示前 8 位，「复制」复制整个。
 - C14：入口。Mac、iPad：项目范围（不是「全部」，不是「自由区」）的全景第一行，「项目」后面一格「画布」，任何项目都有，按摘要写（Task 11）。手机：首页「画布」一段只列有画布的项目，每个项目一行（多张画布的写名字排第一的那张，进去以后在 ▾ 里换），超过 3 行收起成「还有 N 个」；一个都没有就不出这一段。摘要每 60 秒刷新一次，回到前台、项目变了、连上中心服务时马上刷新，存盘，启动时就有。「N 个图」是源文件里容器的个数；「最新」是这个项目里最晚一条卡片记录（不算 `gone`）的时间。
 - C15：手机首页没有画布的项目不出现，所以手机上的空页只在「这一行点进去时画布已经没了」才看得到；验收 10 在 Mac、iPad 上验。
@@ -362,7 +362,7 @@
   - `typedef EnterTerm = void Function(BuildContext context, String device, String term, String name);`
   - `class CanvasPage extends StatefulWidget { const CanvasPage({super.key, required this.state, required this.controller, required this.host, required this.onEnter, this.onBack}); }`：`host` 是 `CanvasHost.embedded`（Mac，C20 的栏）或 `browser`（`DocBar`，`onDone: () => closeBrowser(context)`）。从上到下：栏、条子（`controller.strip` 不是 null 时一行，`key: canvas-strip`）、主体：`status` 是 `ready` 时 `pane.view()`（分离着时是占位，C2，`key: canvas-away`，字「画布在独立窗口里」，按钮「切到窗口」`canvas-raise`、「放回主窗口」`canvas-attach`），否则 `CanvasEmpty`；Mac 上右边是汇报栏（C17）。`onOpen`：`OpenTerminal` → `onEnter`；`OpenReport` → Mac 开汇报栏（分离着时先 `pane.raise()`）、别处 `showModalBottomSheet`，都先 `pane.select(node)`，关的时候 `select(null)`；`OpenFile` → `fetchFile` 后 `openView`，失败按下面的词说；`OpenLink` → `openLink(context, url)`。主题变了（`didChangeDependencies` 里 `RappTokens` 不同）调 `controller.theme()`。收到 `CanvasFailed`：主体换成一行「画布页出错了，关掉再开一次」。
   - 栏：标题是 `canvasName(controller.file)`，`canvases.length > 1` 时后面一个「▾」（`key: canvas-switch`），点开列出每张画布的名字（`key: canvas-pick-<文件>`），选了 `switchTo`；「适合窗口」→ `pane.fit()`；Mac 的「⋯」（`key: canvas-more`）里一项：没分离写「分离成独立窗口」（`key: canvas-detach`），分离着写「放回主窗口」（同一个键）。
-  - `String kindWord(String kind)`、`String stateWord(String state)`（C12、U19）：
+  - `String kindWord(String kind)`、`String stateWord(String state)`（C12、U20）：
 
     | 词 | 中文 | 词 | 中文 | 词 | 中文 |
     | --- | --- | --- | --- | --- | --- |
@@ -477,7 +477,7 @@
   - 12（Mac、iPhone）会话状态变了（让 Claude Code 等确认），卡片 3 秒内跟着变，位置不动。
   - 13（Mac、iPhone）结束会话，3 秒内卡片变回历史的卡片，点它只看到汇报；会话所在设备断网，卡片也变回历史的。
   - 14（任一台）同一个会话推 3 条，只有最新一条是会话卡片。
-  - U16、U17：手机首页「画布」一段在「在干活」和「我的设备」之间；Mac 上分离、放回、关独立窗口。
+  - U17、U18：手机首页「画布」一段在「在干活」和「我的设备」之间；Mac 上分离、放回、关独立窗口。
   - 另记：C15（手机上的空页几乎看不到）；C13（Mac 没有阅读页）；Task 11 Step 5 没做成的冒烟（如有）。
   提交 `docs(todo): 项目画布第 2 段 C 的设备验收`。
 - [ ] **Step 3:** 整支分支（从计划 B 合并之后算起）交给一个新的审阅 agent（opus），按规格 §9、§10、§10.1、§15、§18 和本计划（含 C1–C20 和 Review Focus）核对；改完再跑 Step 1。

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Dart/Flutter（`MethodChannel`、post-frame 回调）；Windows：C++17、Win32、WebView2 SDK `Microsoft.Web.WebView2` 1.0.4370.26（静态 loader）、WRL；Linux：C++17、GTK3、`webkit2gtk-4.1`、`dlopen`；测试：Dart `flutter_test`、头文件单测（`c++ -std=c++17`）、Linux 上 Xvfb 里跑的原生测试。
 
-**Spec:** `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md`（§10、§10.1、§15 第 2 段验收、§18 的 U17、U20、D34、D35）；计划 B `docs/superpowers/plans/2026-12-14-rapp-canvas-p2b-page.md` 的「页面和外壳之间的约定」和 B15；计划 C `docs/superpowers/plans/2026-12-14-rapp-canvas-p2c-app.md`（Task 6 `CanvasPane` 和通道、Task 7 `CanvasDecide`/`CanvasPages` 的规矩、Task 9 macOS 外壳、C1–C3、C17–C20）；`CLAUDE.md`「合并与发版」。
+**Spec:** `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md`（§10、§10.1、§15 第 2 段验收、§18 的 U18、U21、D34、D35）；计划 B `docs/superpowers/plans/2026-12-14-rapp-canvas-p2b-page.md` 的「页面和外壳之间的约定」和 B15；计划 C `docs/superpowers/plans/2026-12-14-rapp-canvas-p2c-app.md`（Task 6 `CanvasPane` 和通道、Task 7 `CanvasDecide`/`CanvasPages` 的规矩、Task 9 macOS 外壳、C1–C3、C17–C20）；`CLAUDE.md`「合并与发版」。
 
 本计划只做 D35 的 D 份，接在计划 C 合并之后。开工前核对：`gui/lib/canvas/canvas_pane.dart`、`gui/darwin/CanvasWeb.swift`、`gui/assets/pages/canvas/index.html` 都在，`PlatformCaps.canvas` 在 `windows`、`linux` 上是 `none`。
 
@@ -32,8 +32,8 @@
 - 外壳现在对 `rapp-do:` 一律不接（§2）。只为画布页放开这 2 个动作，只在人刚点过、刚拖过时才接；阅读页、副本页、网页照旧不接。（§10）
 - `open`：`rapp-do:open?node=<编号>`，人点了一张卡片；`place`：`rapp-do:place?node=<编号>&x=…&y=…&width=…&height=…`，人拖完或拉完一个容器。编号里的斜杠、空格和中文做百分号编码。（§10）
 - 电脑和平板上能拖容器。手机上只看、只点。（§10、D17）
-- U17：Mac 的画布页默认嵌在主窗口里，和串流窗口一样，顶栏菜单里能「分离成独立窗口」「放回主窗口」。（本计划在 Windows、Linux 上照做）
-- U20：第 2 段全平台都做：Mac、iPhone、iPad、安卓、Windows、Linux。
+- U18：Mac 的画布页默认嵌在主窗口里，和串流窗口一样，顶栏菜单里能「分离成独立窗口」「放回主窗口」。（本计划在 Windows、Linux 上照做）
+- U21：第 2 段全平台都做：Mac、iPhone、iPad、安卓、Windows、Linux。
 - D34：Windows 用 WebView2，Linux 用 WebKitGTK，各写一个外壳，和 iOS、安卓一样只认 `rapp-do:open`、`rapp-do:place`。Windows 的部分要在 Windows 机器上过门禁再合并（CLAUDE.md）。
 - 页面和外壳之间只有计划 B 的约定：外壳调 `window.rapp.set/patch/theme/fit/select`，页面加载完才调；页面回外壳只有两种导航。不加任何脚本消息通道（`gui/pages/test/guard.test.ts` 守着；本计划把 Windows、Linux 的 C++ 也加进去）。
 - 通道照计划 C Task 6：`rapp/canvas`，场景、改动包、主题以 JSON 字符串传，原生回 Dart 只有 `event {id, what, url?}`；原生不重放，页面每次加载完发 `ready`，Dart 收到整张 `set`（C5）。
@@ -178,7 +178,7 @@
   - Linux 机器：开 `feat/canvas-linux`，做 Task 8–10，跑 Task 10 的门禁再合并、推送。
   - 两台的设备验收（Task 7 Step 3、Task 10 Step 3）做完在这里打勾。
   - 已知限制：不经路由的浮层（提示气泡）在 Windows、Linux 上会被画布盖住（DD2）。
-- [ ] **Step 3:** 整段（从计划 C 合并之后算起）交给一个新的审阅 agent（opus），按规格 §10、§18 的 U17、U20、D34，计划 B 的约定，计划 C 的 C1–C5、C18–C20 和本计划的 DD1–DD11、Review Focus 核对；改完再跑 Step 1。
+- [ ] **Step 3:** 整段（从计划 C 合并之后算起）交给一个新的审阅 agent（opus），按规格 §10、§18 的 U18、U21、D34，计划 B 的约定，计划 C 的 C1–C5、C18–C20 和本计划的 DD1–DD11、Review Focus 核对；改完再跑 Step 1。
 - [ ] **Step 4:** `git merge main` 解冲突，再跑 `flutter analyze`、`flutter test`；在本机 `main`（`/Users/bruce/git/rapp`）`git merge --no-ff feat/canvas-p2 -m "merge: 项目画布第 2 段 D：Windows、Linux 外壳的共用部分（feat/canvas-p2）"`。不推送：发版 session 会把 `main` 推上去。回填 Step 2 的提交号。
 
 ### Task 5（Windows 机器）: WebView2 进 CMake；网页视图嵌进主窗口、装上画布页、运行脚本
@@ -200,7 +200,7 @@
   - `ParentMoved()`：每个 controller `NotifyParentWindowPositionChanged()`；`FlutterWindow::MessageHandler` 在 `WM_MOVE` 时调
   - `FlutterWindow::OnCreate`：`!is_cm_` 时在别的通道后面建 `canvas_channel_`；`OnDestroy` 里在 `flutter_controller_` 之前释放它
 
-- [ ] **Step 1: 先验证 4 件事**（一张临时的测试画布，结果写进本任务的提交说明）：(a) 主窗口里网页视图盖在 Flutter 上面，看得见、点得到，Flutter 重画时不把它盖掉；被盖掉就给 Flutter 的视图窗口（`flutter_controller_->view()->GetNativeWindow()`）加 `WS_CLIPSIBLINGS` 再试；还不行就停下来报告用户（退路是 Windows 上画布只开在独立窗口里，和 U17 不符，要用户定）。(b) `rapp-app://canvas/index.html` 和它引的脚本、样式在现在的 CSP 下都加载了（页面里有 `window.rapp`）；不行就停下来报告（DD3）。(c) 页面里 `location.assign('rapp-do:open?node=a')` 走到 `NavigationStarting`。(d) 点一张卡片、按住容器拖 6 秒再松手，`IsUserInitiated` 各是什么；宿主窗口收不收得到 `WM_PARENTNOTIFY`（`WM_LBUTTONDOWN`）。(c)、(d) Task 6 要用。
+- [ ] **Step 1: 先验证 4 件事**（一张临时的测试画布，结果写进本任务的提交说明）：(a) 主窗口里网页视图盖在 Flutter 上面，看得见、点得到，Flutter 重画时不把它盖掉；被盖掉就给 Flutter 的视图窗口（`flutter_controller_->view()->GetNativeWindow()`）加 `WS_CLIPSIBLINGS` 再试；还不行就停下来报告用户（退路是 Windows 上画布只开在独立窗口里，和 U18 不符，要用户定）。(b) `rapp-app://canvas/index.html` 和它引的脚本、样式在现在的 CSP 下都加载了（页面里有 `window.rapp`）；不行就停下来报告（DD3）。(c) 页面里 `location.assign('rapp-do:open?node=a')` 走到 `NavigationStarting`。(d) 点一张卡片、按住容器拖 6 秒再松手，`IsUserInitiated` 各是什么；宿主窗口收不收得到 `WM_PARENTNOTIFY`（`WM_LBUTTONDOWN`）。(c)、(d) Task 6 要用。
 - [ ] **Step 2: 写测试**：`platform_caps_test.dart` 加 `Windows has the canvas in the main window`：`PlatformCaps.forOs('windows').canvas == CanvasHost.embedded`（计划 C 加的 `canvas` 断言按平台分开）。
 - [ ] **Step 3:** 实现上面的接口和行为。
 - [ ] **Step 4:** `cd gui; flutter test test\platform_caps_test.dart` 通过；`flutter build windows --debug` 编过（第一次会下载 SDK；下不了就设 `RAPP_WEBVIEW2_NUPKG`）；`dumpbin /dependents build\windows\x64\runner\Debug\rapp-gui.exe` 里没有 `WebView2Loader.dll`；`build\windows\x64\runner\Debug\LICENSE.WebView2.txt` 在。
@@ -240,7 +240,7 @@
 
 - [ ] **Step 1:** `test-windows-package.ps1` 照 `LICENSE.ConPTY.txt` 那条加一条：包里有 `LICENSE.WebView2.txt`、开头是 `Copyright (C) Microsoft Corporation.`；包里没有 `WebView2Loader.dll`。
 - [ ] **Step 2: 门禁**：`scripts\check-windows.ps1 -Build`，屏幕上每步 `ok`，日志最后一行 `EXIT=0`。
-- [ ] **Step 3: 设备验收**（照规格 §15 第 2 段，在 Windows 上做，结果写进任务单）：1 打开看到 2 个容器；2 推一条记录 3 秒内多一张卡片；3 拖容器只改 4 个数，重开位置还在；4 历史的卡片只看汇报，网址交给系统浏览器，文件在查看页打开；6 本机有仓库时改 Mermaid 文件 3 秒内更新；8 看板超上限栏头变色；9 个人层的标记；10 没有画布目录时写明怎么建；11、12、13 会话卡片跟着会话变，结束后变回历史的卡片；U17 分离、放回、关独立窗口；没有 WebView2 运行时（找一台没装的机器；找不到就写「没验」）显示「这台电脑缺少 WebView2」。
+- [ ] **Step 3: 设备验收**（照规格 §15 第 2 段，在 Windows 上做，结果写进任务单）：1 打开看到 2 个容器；2 推一条记录 3 秒内多一张卡片；3 拖容器只改 4 个数，重开位置还在；4 历史的卡片只看汇报，网址交给系统浏览器，文件在查看页打开；6 本机有仓库时改 Mermaid 文件 3 秒内更新；8 看板超上限栏头变色；9 个人层的标记；10 没有画布目录时写明怎么建；11、12、13 会话卡片跟着会话变，结束后变回历史的卡片；U18 分离、放回、关独立窗口；没有 WebView2 运行时（找一台没装的机器；找不到就写「没验」）显示「这台电脑缺少 WebView2」。
 - [ ] **Step 4:** `git fetch origin; git merge origin/main` 进 `feat/canvas-win`，再跑 Step 2；在 `D:\git\rapp` 的 `main` 上 `git merge --no-ff feat/canvas-win -m "merge: 项目画布 Windows 外壳（feat/canvas-win）"`。由 Windows 集成 session 推到 `origin/main`（`platform_caps.dart` 是共用的 Dart，发版 session 会算一次 macOS 改动）。不改版本号、不打 tag。
 
 ### Task 8（Linux 机器）: `FlView` 进 `GtkOverlay`；`librapp_canvas.so` 的装载和缺 WebKitGTK 时的退路；网页视图嵌进主窗口

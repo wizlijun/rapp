@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript（不用 Svelte、不用画布库），esbuild 0.28.2，vitest 5.1.2 + jsdom 31.0.1，pele 1.13.0（已有），marked/DOMPurify（已有的 `renderMarkdown`）。
 
-**Spec:** `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md`（§7.3、§8、§10、§10.1、§15 第 2 段验收 1–14、§17、§18 的 U16–U20 和 D27–D35）；schema 目录 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-schema/`（`canvas.schema.json` 含 `live`、`patch.schema.json`、`examples/progress.scene.canvas`、`examples/patch.json`）；效果图 `docs/superpowers/specs/2026-12-14-rapp-project-canvas-mocks/`（看 `mock.js`、`mock.css`、`index.html` 的说明，**不要打开 PNG**）；场景的形状和节点编号见计划 A `docs/superpowers/plans/2026-12-14-rapp-canvas-p2a-rust.md` 的 Task 8（场景的组装、卡片节点、栏节点、文本图 `<容器>/d`、「+N」`<容器>/more`、推导的边）和 A10、A13、A16；代码调研 `.superpowers/canvas-p2-research.md` §2、§3、§7。
+**Spec:** `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md`（§7.3、§8、§10、§10.1、§15 第 2 段验收 1–14、§17、§18 的 U17–U21 和 D27–D35）；schema 目录 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-schema/`（`canvas.schema.json` 含 `live`、`patch.schema.json`、`examples/progress.scene.canvas`、`examples/patch.json`）；效果图 `docs/superpowers/specs/2026-12-14-rapp-project-canvas-mocks/`（看 `mock.js`、`mock.css`、`index.html` 的说明，**不要打开 PNG**）；场景的形状和节点编号见计划 A `docs/superpowers/plans/2026-12-14-rapp-canvas-p2a-rust.md` 的 Task 8（场景的组装、卡片节点、栏节点、文本图 `<容器>/d`、「+N」`<容器>/more`、推导的边）和 A10、A13、A16；代码调研 `.superpowers/canvas-p2-research.md` §2、§3、§7。
 
 本计划只做 D35 的 B 份：只改 `gui/pages/`、`gui/assets/pages/`、`gui/test/pages_digest_test.dart`、`gui/pubspec.yaml` 的资源一行。不写外壳（Swift、Kotlin、C++）、不写 Dart 的应用代码：那是计划 C、D。计划 B 接在计划 A 之后、在同一个分支 `feat/canvas-p2` 上做。
 
@@ -22,11 +22,11 @@
 - 只有导航这一条路：不加任何脚本消息通道（`gui/pages/test/guard.test.ts` 守着 iOS 的 `messageHandlers`、安卓的 `addJavascriptInterface` 等）。（浏览器规格 §4.4）
 - 电脑和平板上能拖容器；手机上只看、只点。（§10、D17）
 - 个人层的卡片带标记，一眼分得出。（§10、U7）
-- 正在工作的卡片（场景里带 `rapp.live`）画成当前的会话卡片：名字、状态、最近一句话；最上面多一行小字写这件事的标题，下面照总览的会话卡片（§10.1、U18）。`live` 只换卡片的画法，不换位置和大小（§10.1、U4）。画布页自己照 `live` 画，不嵌应用的控件（§10.1）。
+- 正在工作的卡片（场景里带 `rapp.live`）画成当前的会话卡片：名字、状态、最近一句话；最上面多一行小字写这件事的标题，下面照总览的会话卡片（§10.1、U19）。`live` 只换卡片的画法，不换位置和大小（§10.1、U4）。画布页自己照 `live` 画，不嵌应用的控件（§10.1）。
 - 一个容器最多 200 张卡片，更早的折叠成一张「+N」（§9）；一张画布有好几个容器。页面按这个量设计：每个节点一个元素、事件委托、画的时候不读布局。
 - 栏头「数量 / 上限」，超了变色（§8、验收 8；计划 A A13：数量**大于**上限才算超）。
 - 容器角上显示「N 条，最新 <时间>」（§9）；文本图容器写「改于 <时间>」（效果图 2）。
-- 第 2 段全平台都做（U20）：同一份页面给 Mac、iPhone、iPad、安卓、Windows、Linux 的外壳用；打包目标照阅读页 `safari16`、`chrome100`。
+- 第 2 段全平台都做（U21）：同一份页面给 Mac、iPhone、iPad、安卓、Windows、Linux 的外壳用；打包目标照阅读页 `safari16`、`chrome100`。
 - 给人看的字照 CLAUDE.md「写给用户看的文字」：中文、短句、不用行话、事实照抄。
 - 机器的规矩：`npm`、`vitest`、`flutter test` 一律 `nice -n 19`，同一时间只跑一个；同一个 worktree 里别的 agent 可能在跑 Rust，不碰 `rust/`；不改版本号、不打 tag、不推送。
 - 改了 `gui/pages` 要 `npm ci && npm run build` 并提交产物，否则 `test/build.test.ts` 和 `gui/test/pages_digest_test.dart` 不过（`build.mjs` 第 1–2 行）。
@@ -67,7 +67,7 @@
 
 - B1：页面的 API 和两种导航照上面的约定。`open` 也给 JSON Canvas 的 `file`、`link` 节点（人写的）；栏、容器、文本图、「+N」不是链接。
 - B2：汇报栏（效果图 7）、手机上「画面来自 mini-mac」那一条、没有画布时的空页（效果图 5）、入口（效果图 1）都是应用原生画的（计划 C）。页面只给 `select(id)` 描白边。页面只在拿到一张**没有任何节点**的场景时写一行「这张画布上还没有图。在电脑上运行 rapp canvas add 加一个。」：只有页面知道场景是空的。
-- B3：正在工作的卡片照效果图 6 加 U18：最上面一行小字是 `data.title`；第二行灯、名字（`live.name`，没有用标题）、`›`；第三行 `>_ <app> · <状态字> · <device>`（缺的部分不写，不出现「undefined」）；第四行 `msg`。卡片框不变大：高度小于 68 的卡片不显示 `msg` 那一行。在干活的底边有流光；等确认的白边、底色、菱形灯（`blocked`）。个人层的标记照留。
+- B3：正在工作的卡片照效果图 6 加 U19：最上面一行小字是 `data.title`；第二行灯、名字（`live.name`，没有用标题）、`›`；第三行 `>_ <app> · <状态字> · <device>`（缺的部分不写，不出现「undefined」）；第四行 `msg`。卡片框不变大：高度小于 68 的卡片不显示 `msg` 那一行。在干活的底边有流光；等确认的白边、底色、菱形灯（`blocked`）。个人层的标记照留。
 - B4：时间轴的刻度由页面画：用容器 `rapp.data.x`（或 `data.y`）的 `from`、`to`，和计划 A Task 8 同一个 `pos(t)` 公式；这根轴的两端 `lo`、`hi` 从场景里取（有另一根轴的栏时，`lo` = 那些栏的右边 + `GAP` 12，否则 `lo` = 容器左边 + `PAD` 20；`hi` = 容器右边 − `PAD` 20；纵向同理用上下边和 `LABEL` 40、`HEAD_H` 32）。常数在 `src/canvas/layout.ts` 注明「和 rust/canvas/src/derive.rs 的同名常数一致，改要一起改」。刻度最多 8 个，按本地时区对齐。刻度只是装饰，不决定任何卡片的位置。
 - B5：时间都按设备的本地时区写，以场景的 `rapp.at` 为「今天」：同一天写 `HH:MM`，同一年写 `MM-DD HH:MM`，否则 `YYYY-MM-DD HH:MM`。
 - B6：文本图容器的角上写「改于 <时间>」用文本图节点的 `rapp.data.modified`（Unix 秒）。计划 A 的 `Bundle` 带 `modified`（按 `files` 的键，文件的修改时间，Unix 秒，读盘时填），推导把它写进文本图节点的 `data.modified`；没有这个键时（文件不在、或包里没给）角上写文件路径 `data.path`。
@@ -220,7 +220,7 @@
 - [ ] **Step 5:** `nice -n 19 npx vitest run test/canvas-*.test.ts` 全过；typecheck 无错。
 - [ ] **Step 6:** 提交 `feat(pages): 画布页按角色画容器、栏、卡片和连线`。
 
-### Task 4: 正在工作的卡片（§10.1、U18）
+### Task 4: 正在工作的卡片（§10.1、U19）
 
 **Files:**
 - Create: `gui/pages/src/canvas/live.ts`、`gui/pages/test/canvas-live.test.ts`

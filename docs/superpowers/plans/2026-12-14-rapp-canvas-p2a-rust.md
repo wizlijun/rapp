@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust（serde、serde_json、yaml-rust2、sha2、tokio），现有的 `rapp-net` `Op`/`line`、rapp-service 的 `peer.rs`/`ipc.rs`/`forward::admit`、hub 的 `Hub::request`、命令的 `Out`。
 
-**Spec:** `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md`（§4–§12、§15 第 2 段、§16、§17、§18 的 U16–U20 和 D27–D35）；schema 目录 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-schema/`（`canvas.schema.json`、`template.schema.json`、`patch.schema.json`、`templates/*.yaml`、`examples/*`）；上下文规格 `docs/superpowers/specs/2026-12-08-rapp-project-context-design.md`。代码调研：`.superpowers/canvas-p2-research.md`（行号在 main f97779bd 上读的，动手前核对自己用到的那几处）。
+**Spec:** `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md`（§4–§12、§15 第 2 段、§16、§17、§18 的 U17–U21 和 D27–D35）；schema 目录 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-schema/`（`canvas.schema.json`、`template.schema.json`、`patch.schema.json`、`templates/*.yaml`、`examples/*`）；上下文规格 `docs/superpowers/specs/2026-12-08-rapp-project-context-design.md`。代码调研：`.superpowers/canvas-p2-research.md`（行号在 main f97779bd 上读的，动手前核对自己用到的那几处）。
 
 本计划只做 D35 的 A 份：不改 `gui/`，不改 `gui/pages/`。应用一侧（取记录、收 `gather.added`、加 `live`、1 秒合并、拦 `rapp-do:`）在计划 B、C。
 
