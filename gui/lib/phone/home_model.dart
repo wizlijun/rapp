@@ -30,7 +30,7 @@ library;
 import 'dart:math' as math;
 
 import '../hub_client.dart';
-import '../model_tier.dart' show AiRun;
+import '../model_tier.dart' show AiRun, aiRunOfRow;
 import '../term/term_id.dart';
 import '../ui/crew.dart';
 import '../ui/lamp.dart';
@@ -393,7 +393,7 @@ HomeModel buildHome({
             pointsEid: pts?.$3,
             files: local?.files ?? 0,
             hostAgent: local?.hostAgent ?? false,
-            ai: isTerm ? local?.ai ?? AiRun.fromJson(sr?['ai']) : null,
+            ai: isTerm ? local?.ai ?? aiRunOfRow(sr?['ai'], sr?['fg']) : null,
           ),
           0,
         );
@@ -687,7 +687,7 @@ HomeModel buildHome({
       seq: _int(r['seq']),
       key: isApp ? '$dev/$session' : sessionKeyOf(dev, session),
       hostAgent: r['host_agent'] == true,
-      ai: isApp ? null : AiRun.fromJson(r['ai']),
+      ai: isApp ? null : aiRunOfRow(r['ai'], r['fg']),
     );
   }
 
