@@ -2242,6 +2242,7 @@ dependencies = [
  "quinn",
  "rand 0.9.5",
  "rapp-applock",
+ "rapp-canvas",
  "rapp-conn",
  "rapp-net",
  "rapp-ports",

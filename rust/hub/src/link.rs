@@ -19,7 +19,7 @@ use rapp_conn::res::dir::RES_DIR_LINE;
 use rapp_conn::relay::{refused_key, Found, RelayConn};
 use rapp_conn::{e2e_connect, quic_facts, read_welcome, send_hello_with, Accepted, Me, Pipe, Role};
 use rapp_net::addr::{is_private, split_host_ref};
-use rapp_net::line::{read_json, read_json_max, write_json, LineTooLong, HISTORY_LINE, MAX_LINE, PROFILE_LINE};
+use rapp_net::line::{read_json, read_json_max, write_json, LineTooLong, FILES_LINE, HISTORY_LINE, MAX_LINE, PROFILE_LINE};
 use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use rapp_net::quic::{bi, connect, ALPN_PEER};
@@ -158,8 +158,8 @@ fn reply_wait(op: &Op) -> Duration {
     }
 }
 
-/// The longest reply line read for `op`: the load history, a session's list or folder and the Host's profile with its avatar are
-/// longer than an ordinary reply.
+/// The longest reply line read for `op`: the load history, a session's list or folder, the Host's profile with its avatar and
+/// a canvas's files are longer than an ordinary reply.
 fn reply_limit(op: &Op) -> usize {
     match op {
         Op::WatchLoad | Op::Load { history: true, .. } => HISTORY_LINE,
@@ -167,6 +167,7 @@ fn reply_limit(op: &Op) -> usize {
         Op::ResDir { .. } => RES_DIR_LINE,
         Op::HostProfile { .. } => PROFILE_LINE,
         Op::Diag { .. } => HISTORY_LINE,
+        Op::CanvasList { .. } | Op::CanvasFiles { .. } | Op::ProjectFile { .. } => FILES_LINE,
         _ => MAX_LINE,
     }
 }
@@ -1364,7 +1365,7 @@ mod tests {
     use super::{OPEN_TERM_WAIT, REPLY_WAIT, RESUME_TERM_WAIT, RES_LINK_WAIT, RES_OPEN_WAIT};
     use rapp_net::msg::Op;
     use super::{link_kept, reply_limit, spares, Link};
-    use rapp_net::line::{LineTooLong, HISTORY_LINE, MAX_LINE, PROFILE_LINE};
+    use rapp_net::line::{LineTooLong, FILES_LINE, HISTORY_LINE, MAX_LINE, PROFILE_LINE};
 
     /// One tap on 新建 opened two windows: the hub sent `open_term` again on a new link after a slow answer.
     #[test]
@@ -1578,6 +1579,38 @@ mod tests {
         assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
         assert_eq!(reply_limit(&Op::HostProfile { avatar: None }), PROFILE_LINE);
         assert_eq!(reply_limit(&Op::ResDir { term: "t".into(), path: "/a".into() }), super::RES_DIR_LINE);
+    }
+
+    /// The canvas's files and one project file come back in one reply of up to 1 MiB (plan A18), and so may a long list
+    /// of canvases; moving a container answers a digest.
+    #[test]
+    fn canvas_replies_may_be_long() {
+        let files = Op::CanvasFiles { project: "p".into(), file: "canvas/a.canvas".into(), digest: None };
+        let file = Op::ProjectFile { project: "p".into(), path: "docs/a.md".into() };
+        let list = Op::CanvasList { project: "p".into() };
+        for op in [&files, &file, &list] {
+            assert_eq!(reply_limit(op), FILES_LINE, "{op:?}");
+        }
+        let place = Op::CanvasPlace { project: "p".into(), file: "canvas/a.canvas".into(), node: "c1".into(), x: 0, y: 0, width: 1, height: 1 };
+        assert_eq!(reply_limit(&place), MAX_LINE);
+    }
+
+    /// A reply past 64 KiB to `canvas_files` is read whole, where the same line to a `ping` is refused.
+    #[tokio::test]
+    async fn a_long_canvas_reply_gets_through() {
+        use tokio::io::AsyncWriteExt;
+        let text = "x".repeat(200 * 1024);
+        let line = format!("{}\n", serde_json::json!({"ok": true, "digest": "ab", "bundle": {"source": {"path": "canvas/a.canvas", "text": text}}}));
+        let files = Op::CanvasFiles { project: "p".into(), file: "canvas/a.canvas".into(), digest: None };
+        for (op, whole) in [(&files, true), (&Op::Ping, false)] {
+            let (mut a, mut b) = tokio::io::duplex(1 << 21);
+            a.write_all(line.as_bytes()).await.unwrap();
+            let r = rapp_net::line::read_json_max(&mut b, reply_limit(op)).await;
+            assert_eq!(r.is_ok(), whole, "{op:?}");
+            if whole {
+                assert_eq!(r.unwrap()["bundle"]["source"]["text"].as_str().unwrap().len(), 200 * 1024);
+            }
+        }
     }
 
     #[test]

@@ -788,6 +788,8 @@ fn reply_limit(op: &Op) -> usize {
         Op::HostProfile { .. } => rapp_net::line::PROFILE_LINE,
         // Eight plans or a hundred records of resource diag, in Chinese.
         Op::Diag { .. } => rapp_net::line::HISTORY_LINE,
+        // A canvas's files, one project file, a long list of canvases (plan A18).
+        Op::CanvasList { .. } | Op::CanvasFiles { .. } | Op::ProjectFile { .. } => rapp_net::line::FILES_LINE,
         _ => MAX_LINE,
     }
 }
@@ -970,6 +972,37 @@ mod tests {
         assert_eq!(reply_limit(&Op::ResGet { term: "t".into(), path: "/p".into(), offset: 0, ui: false }), MAX_LINE);
         assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
         assert_eq!(reply_limit(&Op::HostProfile { avatar: Some("t".into()) }), rapp_net::line::PROFILE_LINE);
+    }
+
+    /// The canvas's files and one project file come back in one reply of up to 1 MiB (plan A18), and so may a long list
+    /// of canvases; moving a container answers a digest.
+    #[test]
+    fn canvas_replies_may_be_long() {
+        let files = Op::CanvasFiles { project: "p".into(), file: "canvas/a.canvas".into(), digest: None };
+        let file = Op::ProjectFile { project: "p".into(), path: "docs/a.md".into() };
+        let list = Op::CanvasList { project: "p".into() };
+        for op in [&files, &file, &list] {
+            assert_eq!(reply_limit(op), rapp_net::line::FILES_LINE, "{op:?}");
+        }
+        let place = Op::CanvasPlace { project: "p".into(), file: "canvas/a.canvas".into(), node: "c1".into(), x: 0, y: 0, width: 1, height: 1 };
+        assert_eq!(reply_limit(&place), MAX_LINE);
+    }
+
+    /// A reply past 64 KiB to `project_file` is read whole by `ask`, where the same line to a `ping` is refused.
+    #[tokio::test]
+    async fn a_long_canvas_reply_gets_through() {
+        let data = "x".repeat(200 * 1024);
+        let line = format!("{}\n", json!({"ok": true, "path": "docs/a.md", "size": 1, "data": data}));
+        let file = Op::ProjectFile { project: "p".into(), path: "docs/a.md".into() };
+        for (op, whole) in [(&file, true), (&Op::Ping, false)] {
+            let (mut a, mut b) = tokio::io::duplex(1 << 21);
+            b.write_all(line.as_bytes()).await.unwrap();
+            let r = ask(&mut a, op).await;
+            assert_eq!(r.is_ok(), whole, "{op:?}");
+            if whole {
+                assert_eq!(r.unwrap()["data"].as_str().unwrap().len(), 200 * 1024);
+            }
+        }
     }
 
     fn term_cmd(cmd: &str) -> Op {
