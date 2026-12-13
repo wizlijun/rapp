@@ -8,6 +8,9 @@ pub mod doc;
 pub mod edit;
 pub mod fs;
 pub mod schema;
+// Task 8's layout is its user; until then only the tests call it.
+#[allow(dead_code)]
+mod select;
 pub mod template;
 
 pub use doc::{frame_of, parse_last, Canvas, Edge, Filter, Frame, Node, Rec, Source};

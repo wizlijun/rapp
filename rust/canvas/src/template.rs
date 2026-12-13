@@ -140,6 +140,7 @@ pub struct EdgeRule {
 /// one), the line when YAML gave one, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateErr {
+    /// Empty when the fault is the container's `params`, not the file's.
     pub file: String,
     pub line: Option<usize>,
     pub why: String,
@@ -148,6 +149,7 @@ pub struct TemplateErr {
 impl fmt::Display for TemplateErr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.line {
+            _ if self.file.is_empty() => write!(f, "{}", self.why),
             Some(line) => write!(f, "{} 第 {line} 行：{}", self.file, self.why),
             None => write!(f, "{}：{}", self.file, self.why),
         }
@@ -546,7 +548,13 @@ pub fn resolve(
             return Err(err(&file, None, format!("模板的 id 要和文件名一样：文件是 {stem}.yaml，id 是 {id}")));
         }
     }
-    from_value(&merge(&raw, params)).map_err(|why| err(&file, None, why))
+    // The template is checked as it is first, so a fault the params bring is laid at the
+    // container's door, not the file's.
+    let alone = from_value(&raw).map_err(|why| err(&file, None, why))?;
+    if params.is_empty() {
+        return Ok(alone);
+    }
+    from_value(&merge(&raw, params)).map_err(|why| err("", None, format!("这个容器的 params：{why}")))
 }
 
 /// A record's tone: `map` by the canonical string of the field (A12); for a number, the first
@@ -736,6 +744,15 @@ mod tests {
 
         let e = resolve("board", &none(), &none(), &obj(json!({"limits": {"cards": 0}}))).unwrap_err();
         assert!(e.why.contains("limits.cards"), "{e}");
+        // Only the params are wrong: they are the container's, not the template file's.
+        assert_eq!(e.file, "");
+        assert_eq!(e.to_string(), "这个容器的 params：limits.cards 不能小于 1");
+        // A template that is wrong on its own is the file's fault, params or not.
+        let mut dir = none();
+        dir.insert("templates/board.yaml".into(), "id: board\nv: 1\nlayout: {structure: none}\nlimits: {cards: 0}\n".into());
+        let e = resolve("board", &dir, &none(), &obj(json!({"title": "x"}))).unwrap_err();
+        assert_eq!(e.file, "templates/board.yaml");
+        assert!(!e.why.contains("params"), "{e}");
     }
 
     #[test]
