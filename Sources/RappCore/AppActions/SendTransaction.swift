@@ -101,6 +101,7 @@ private enum Words {
     static let unsentWords = "输入框里有没发出去的字"
     static let keysLost = "打字途中输入框没了焦点，字也不进输入框了，停下没打完"
     static let clearedMine = "。打进去的字已经清掉，输入框和发之前一样"
+    static let leftoverStuck = "输入框里是上次没打完的这句话，没能清掉，没有打字"
     static let newChat = "这是还没开始的新对话，发出第一句后名字会变。先在里面发一句，再用改后的名字"
     static let cut = "窗口里的内容太多，没读全，没法核实，先不动手"
 }
@@ -188,13 +189,17 @@ private final class SendRun {
         guard let first = box(in: window) else { return .humanBusy(Words.unsentWords) }
         var activated = false
         if !isBlank(first.value) {
-            guard profile.write == .type, startsMessage(first.value) else { return .humanBusy(Words.unsentWords) }
+            guard profile.write == .type, isLeftover(first.value) else { return .humanBusy(Words.unsentWords) }
             if restored && profile.activateAfterRestore {
                 if d.humanIdleSeconds() < humanWindowSeconds { return .humanBusy(Words.personNearby) }
                 d.activateAndReturn()
                 activated = true
             }
-            guard clearMine() == .empty else { return .humanBusy(Words.unsentWords) }
+            let cleared = clearMine()
+            if cleared != .empty {
+                if humanUsingApp(d) { return .humanBusy(Words.personInApp, leftOurText: true) }
+                return fail(.write, Words.leftoverStuck, cleared)
+            }
         }
 
         // 8. Write.
@@ -318,12 +323,15 @@ private final class SendRun {
         let start = d.now()
         if typingStart == nil { typingStart = start }
         var typed = ""
+        // The box's path in the latest read: a menu can add elements before it.
+        var path = b.path
         for (i, piece) in typingChunks(text).enumerated() {
             if d.humanIdleSeconds() < d.now() - start {
                 return .humanBusy(i == 0 ? Words.personNearby : Words.personWhileTyping, leftOurText: i > 0)
             }
-            if !d.isFocused(b.path) {
-                guard let path = landed(typed) else { return lostKeys(typed) }
+            if !d.isFocused(path) {
+                guard let now = landed(typed) else { return lostKeys(typed) }
+                path = now
                 _ = d.focus(path)
             }
             d.type(piece)
@@ -342,12 +350,13 @@ private final class SendRun {
         return nil
     }
 
-    /// Typing stopped because the keys no longer reach the box: clear what was typed and say where it stopped.
+    /// Typing stopped because the keys no longer reach the box: clear what was typed and say which word most
+    /// likely opened a menu (the last typed word starting with "/", "@" or "#").
     private func lostKeys(_ typed: String) -> SendOutcome {
         var why = Words.keysLost
-        let lastWord = typed.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
-        if let c = lastWord.first, "/@#".contains(c) {
-            why += "。停在「\(lastWord.suffix(20))」，多半是「\(c)」弹出了补全菜单"
+        if let word = typed.split(whereSeparator: \.isWhitespace).last(where: { $0.first.map { "/@#".contains($0) } ?? false }),
+           let c = word.first {
+            why += "。多半是「\(word.prefix(20))」里的「\(c)」弹出了补全菜单"
         }
         let cleared = clearMine()
         return fail(.write, cleared == .empty ? why + Words.clearedMine : why, cleared)
@@ -401,10 +410,10 @@ private final class SendRun {
     /// words, as a completion menu does). A read cut short is never acted on. Then reads what is left.
     private func clearMine() -> Cleared {
         if humanUsingApp(d) { return see(readBox()) }
-        guard let b = readBox() else { return .unreadable }
+        guard let (w, b) = readWindowBox() else { return .unreadable }
         let had = trimmed(b.value)
         if had.isEmpty { return see(b) }
-        guard isOurs(had) else { return see(b) }
+        guard isOurs(had, in: w) else { return see(b) }
         switch profile.write {
         case .setValue:
             _ = d.setValue("", at: b.path)
@@ -414,6 +423,12 @@ private final class SendRun {
         }
     }
 
+    /// A fresh, whole read of the window and its box; nil when either is missing or the read was cut short.
+    private func readWindowBox() -> (UINode, Box)? {
+        guard case .window(let w) = look(), let b = box(in: w) else { return nil }
+        return (w, b)
+    }
+
     /// Deletes a typed message with Backspace. Keys go to whatever holds the focus in the app, so the focus is
     /// set and read back first; when that fails, one Escape closes a completion menu that may hold it, and the
     /// focus is set once more; still not focused, nothing is pressed. After every round the box is read again;
@@ -421,9 +436,16 @@ private final class SendRun {
     private func erase(_ start: Box) -> Cleared {
         var b = start
         var escaped = false
-        for _ in 0..<3 {
+        for round in 0..<3 {
             let n = trimmed(b.value).unicodeScalars.count
             if n == 0 { return .empty }
+            // Every later round asks again: nobody came into the app, and what is left is still ours.
+            if round > 0 {
+                if humanUsingApp(d) { return see(readBox()) }
+                guard let (w, now) = readWindowBox() else { return .unreadable }
+                guard isOurs(trimmed(now.value), in: w) else { return see(now) }
+                b = now
+            }
             if !d.focus(b.path) {
                 guard !escaped else { return .left }
                 escaped = true
@@ -479,9 +501,20 @@ private final class SendRun {
         return !h.isEmpty && Array(loose(text).unicodeScalars).starts(with: h.unicodeScalars)
     }
 
-    private func isOurs(_ had: String) -> Bool {
+    /// Words left in the box before writing are a send's own leftover: the start of this message, at least one
+    /// typing piece long (a send stops only between pieces), or the whole message when it is shorter. A person's
+    /// short draft that happens to start the same way is not.
+    private func isLeftover(_ had: String) -> Bool {
+        let need = min(typingChunkLength, loose(text).count)
+        return startsMessage(had) && loose(had).count >= need
+    }
+
+    /// Ours: the start of the message; or, for a typed message, anything when nobody has touched the Mac since
+    /// typing began and the window still shows the conversation it is sent to.
+    private func isOurs(_ had: String, in window: UINode) -> Bool {
         if startsMessage(had) { return true }
         guard profile.write == .type, let start = typingStart else { return false }
+        guard case .same = checkChat(in: window) else { return false }
         return d.humanIdleSeconds() >= d.now() - start
     }
 

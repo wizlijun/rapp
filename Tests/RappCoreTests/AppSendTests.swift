@@ -458,22 +458,33 @@ final class AppSendTests: XCTestCase {
 
     func testTheStartOfThisMessageLeftInTheBoxIsClearedAndTypedAgain() throws {
         let d = anti()
-        d.input = "Run the pro"
-        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        d.input = "Run the probe ag"
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: "rapp-probe"))
-        XCTAssertEqual(d.calls, [.focus, .backspace(11), .focus, .type("Run the probe"), .press])
-        XCTAssertEqual(d.turns.last?.paragraphs, ["Run the probe"])
+        XCTAssertEqual(d.calls, [
+            .focus, .backspace(16), .focus, .type("Run the probe ag"), .type("ain and tell me "), .type("the time"), .press,
+        ])
+        XCTAssertEqual(d.turns.last?.paragraphs, [long])
+    }
+
+    func testAShortDraftThatStartsTheSameWayIsSomeonesWords() throws {
+        let d = anti()
+        d.input = "Run the"
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .humanBusy("输入框里有没发出去的字"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(d.input, "Run the")
     }
 
     func testTheStartOfThisMessageLeftWhileSomeoneUsesTheAppIsNotTouched() throws {
         let d = anti()
-        d.input = "Run the pro"
+        d.input = "Run the probe ag"
         d.frontmost = [false, true]
         d.idle = [5]
-        guard case .humanBusy = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
-        else { return XCTFail() }
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .humanBusy("有人正在用这个应用，先不动它", leftOurText: true))
         XCTAssertEqual(d.calls, [])
-        XCTAssertEqual(d.input, "Run the pro")
+        XCTAssertEqual(d.input, "Run the probe ag")
     }
 
     func testKeysGoingAstrayMidTypingAreClearedAndTheBoxIsAsBefore() throws {
@@ -526,11 +537,57 @@ final class AppSendTests: XCTestCase {
         let r = performSend("Look at /Users/x/rapp/notes.md and #F2845C", chat: "rapp-probe",
                             profile: try antiProfile(), driver: d)
         guard case .failed(.write, .noEffect, let why) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(why, "打字途中输入框没了焦点，字也不进输入框了，停下没打完。停在「/Users/x」，多半是「/」弹出了补全菜单。"
+        XCTAssertEqual(why, "打字途中输入框没了焦点，字也不进输入框了，停下没打完。多半是「/Users/x」里的「/」弹出了补全菜单。"
                        + "打进去的字已经清掉，输入框和发之前一样")
         XCTAssertEqual(d.calls, [.focus, .type("Look at /Users/x"), .focus, .dismissPopup, .focus, .backspace(9)])
         XCTAssertEqual(d.input, "")
         XCTAssertFalse(d.menuOpen)
+    }
+
+    func testMenuHintNamesTheTriggerWordEvenWhenTypingWentPastIt() throws {
+        let d = anti()
+        d.menu = .takesKeys
+        d.menuTriggers = ["#"]
+        let r = performSend("See #F2845C please, then more words", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .failed(.write, .noEffect, let why) = r else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.contains("多半是「#F2845C」里的「#」弹出了补全菜单"), why)
+        XCTAssertEqual(d.calls, [.focus, .type("See #F2845C plea"), .focus, .dismissPopup, .focus, .backspace(5)])
+        XCTAssertEqual(d.input, "")
+    }
+
+    func testSomeoneTypingWhileClearingStopsTheClearing() throws {
+        let d = anti()
+        var erased = false
+        d.afterCall = { [unowned d] call in
+            switch call {
+            case .type: d.focused = false; d.typeIgnored = true
+            case .backspace where !erased:
+                erased = true
+                d.input = "Mia's note"
+                d.frontmost = [true]
+                d.idle = [1]
+            default: break
+            }
+        }
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .failed(.write, .partial, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls.filter { if case .backspace = $0 { return true } else { return false } }, [.backspace(16)])
+        XCTAssertEqual(d.input, "Mia's note")
+    }
+
+    func testAnotherConversationShowingAfterTheKeysWentAstrayIsNotCleared() throws {
+        let d = anti()
+        d.afterCall = { [unowned d] call in
+            if case .type = call {
+                d.focused = false; d.typeIgnored = true
+                d.title = "Budget - sotvault - Antigravity"
+                d.input = "their draft"
+            }
+        }
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .failed(.write, .partial, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe ag")])
+        XCTAssertEqual(d.input, "their draft")
     }
 
     func testClearingNeverUsesAnythingButKeysAndSetValue() throws {
