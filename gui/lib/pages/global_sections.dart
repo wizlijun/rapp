@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../data_relocate.dart';
 import '../paths.dart';
 import '../platform_caps.dart';
+import '../pos/pos_reporter.dart';
+import '../pos/pos_settings_row.dart';
 import '../service_client.dart';
 import '../state/share_link_doc.dart';
 import '../state/state_sync.dart';
@@ -27,7 +29,11 @@ class GlobalSections extends StatelessWidget {
     this.shareLink,
     this.openPage = openInstallerPage,
     this.platform,
+    this.pos,
   });
+
+  /// 汇报位置; null where there is none (not macOS, tests).
+  final PosReporter? pos;
 
   final ServiceMonitor monitor;
 
@@ -79,6 +85,7 @@ class GlobalSections extends StatelessWidget {
               onOpenPage: (page) => openPage(page).catchError((_) {}),
             ),
           if (stateSync != null) StateSection(sync: stateSync!, shareLink: shareLink),
+          if (pos != null) PosSection(reporter: pos!),
           DataSection(data: data, relocate: relocate),
         ]);
       },

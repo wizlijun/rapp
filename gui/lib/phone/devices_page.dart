@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../ui/add_device_form.dart';
+import '../ui/card_menu.dart' show cardActed;
 import '../ui/ai_usage_card.dart' show aiUsageCardOf;
 import '../ui/device_os.dart';
 import '../ui/lamp.dart';
@@ -73,6 +74,7 @@ class _DeviceListState extends State<DeviceList> {
       _enter.arm(device: e.id, key: e.key, stopped: e.standby == Standby.stopped);
     } else {
       _enter.cancel();
+      cardActed();
       widget.nav.enter(e.key);
     }
   }

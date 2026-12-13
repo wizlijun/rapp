@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../ui/access_setup.dart' show openAccessPage;
+import '../ui/card_menu.dart' show cardActed;
 import '../ui/host_badge.dart';
 import '../ui/host_card_menu.dart' show hostCardMenu, hostLabels;
 import '../ui/host_slot.dart' show hostLookOf;
@@ -125,6 +126,7 @@ class _HomeScreenState extends State<HomeScreen> {
   HomeModel _model() => phoneHomeModel(_s, _nav);
 
   void _goLook(HomeItem item) {
+    cardActed();
     setState(() => _nav.cameFrom = null);
     final need = item.need;
     final key = item.sessionKey;
@@ -594,7 +596,12 @@ class _HomeScreenState extends State<HomeScreen> {
       ModelMarkInfo? model}) {
     return InkWell(
       key: rowKey,
-      onTap: key == null ? null : () => _nav.enter(key),
+      onTap: key == null
+          ? null
+          : () {
+              cardActed();
+              _nav.enter(key);
+            },
       child: Container(
         constraints: const BoxConstraints(minHeight: phoneTap),
         padding: EdgeInsets.only(left: termIndent * depth, top: 8, bottom: 8),

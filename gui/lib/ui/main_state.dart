@@ -47,6 +47,9 @@ import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
 import '../term/link_api.dart';
 import '../state/inputs_sync.dart';
+import '../pos/pos_channel.dart';
+import '../pos/pos_reporter.dart';
+import 'card_menu.dart' as card_menu show onCardAction;
 import '../state/needs_quiet.dart';
 import '../state/panes_sync.dart';
 import '../state/pins_sync.dart';
@@ -10301,6 +10304,13 @@ class MainState extends ChangeNotifier {
   late final PinsSync pinsSync;
   late final InputsSync inputsSync;
 
+  /// 汇报位置 (pos report spec): iOS, Android and macOS only; null elsewhere, and then there is no switch either.
+  PosReporter? posReporter;
+
+  /// The system says this computer is away (the screen locked, the session switched, asleep): set by the macOS shell
+  /// from the app lock's `rapp/system_lock` reasons. Phones and tablets go by [_appInFront].
+  bool Function() systemAway = () => false;
+
   void _setUpSync() {
     appsDoc = AppsDoc(store: () => profiles, deviceDir: () => data.prefsDir());
     profiles.onCommit = appsDoc.saved;
@@ -10324,6 +10334,30 @@ class MainState extends ChangeNotifier {
     for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
       p.addListener(notifyListeners);
       stateSync?.addPart(p);
+    }
+    // Not in tests: they play every platform on one machine, and the switch would turn up where it is not.
+    final posOs = Platform.environment.containsKey('FLUTTER_TEST')
+        ? null
+        : Platform.isIOS
+        ? 'ios'
+        : Platform.isAndroid
+            ? 'android'
+            : Platform.isMacOS
+                ? 'macos'
+                : null;
+    if (posOs != null) {
+      final pos = posReporter = PosReporter(
+        localDir: data.localDir,
+        device: () => data.deviceId(),
+        os: posOs,
+        source: PosChannel(),
+        // In front, the app lock open, the computer not locked (spec §6, 3–5).
+        canFetch: () => !_disposed && _appInFront && !_appLocked && !systemAway(),
+        onError: say,
+        log: syncLog,
+      );
+      stateSync?.addPart(pos);
+      card_menu.onCardAction = pos.onCardAction;
     }
   }
 
@@ -10594,6 +10628,11 @@ class MainState extends ChangeNotifier {
     for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
       stateSync?.parts.remove(p);
       p.dispose();
+    }
+    if (posReporter case final pos?) {
+      stateSync?.parts.remove(pos);
+      if (card_menu.onCardAction == pos.onCardAction) card_menu.onCardAction = null;
+      pos.dispose();
     }
     profiles.removeListener(_onProfiles);
     _portSub?.cancel();
