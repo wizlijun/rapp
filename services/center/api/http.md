@@ -8,7 +8,7 @@ changes). What else the service has is in `GET /v1/routes` (`api/routes.md`).
 
 ## GET /v1/health
 
-200 `{"name":"rapp-state","service":"rapp-center","v":2,"routes":true,"size":{"state":n,"prefs":n,"devices":n,"inputs":n,"pins":n,"rules":n}}`
+200 `{"name":"rapp-state","service":"rapp-center","v":2,"routes":true,"size":{"state":n,"prefs":n,"devices":n,"inputs":n,"gather":n,"pins":n,"rules":n,"pos":n}}`
 
 `name` stays `rapp-state` for what checks it; `routes: true` says `GET /v1/routes` is there.
 `size`: the bytes each builtin takes in the data directory (its file, or every file in its
@@ -85,6 +85,7 @@ data: {"what":"device","fp":"<fp>","id":"<device id>","device":"<device name>"}
 - `inputs.added`, `inputs.dropped`, `pins.item`, `pins.gone`, `rules.pack`: the `inputs`,
   `pins` and `rules` builtins' changes, without content (`api/inputs.md`, `api/pins.md`,
   `api/rules.md`).
+- `pos.added`: the `pos` builtin took records, without content (`api/pos.md`).
 
 A watcher that falls more than 256 changes behind is disconnected. After any disconnect, fetch `GET /v1/state` and `GET /v1/queue` again: changes made while away are not replayed. To miss nothing, open the watch first and fetch once it says hello, holding the pushes that come meanwhile and applying them after the fetched state.
 

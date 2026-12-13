@@ -17,6 +17,7 @@ mod diag;
 #[cfg(target_os = "macos")]
 pub mod daemon_link;
 mod forward;
+pub mod gather;
 mod host;
 mod id_change;
 pub mod forward_log;
@@ -477,6 +478,7 @@ impl Service {
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
+            gather: gather::Gather::new(opts.home.join("gather")),
             home: opts.home,
             bin_dir: opts.bin_dir,
             gui: opts.gui,
@@ -573,6 +575,7 @@ impl Service {
             spawn_forward_sums(state.clone(), opts.forward_sum_every),
             sink::spawn(state.clone()),
             outbox::spawn(state.clone()),
+            gather::spawn(state.clone()),
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
             auth::spawn(state.clone()),
@@ -668,6 +671,7 @@ impl Service {
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
+            gather: gather::Gather::new(opts.home.join("gather")),
             home: opts.home,
             // Prelogin ignores `RAPP_BIN_DIR` and config paths (Plan F Task 7).
             bin_dir: None,

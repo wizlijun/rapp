@@ -2058,6 +2058,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rapp-gather",
  "serde",
  "serde_json",
  "tempfile",
@@ -2073,6 +2074,7 @@ dependencies = [
  "libc",
  "rapp-applock",
  "rapp-conn",
+ "rapp-gather",
  "rapp-net",
  "rapp-patrol",
  "rapp-svc-macos",
@@ -2122,6 +2124,13 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+]
+
+[[package]]
+name = "rapp-gather"
+version = "0.15.223"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -2296,8 +2305,10 @@ dependencies = [
  "quinn",
  "rand 0.9.5",
  "rapp-applock",
+ "rapp-center",
  "rapp-client-core",
  "rapp-conn",
+ "rapp-gather",
  "rapp-net",
  "rapp-patrol",
  "rapp-ports",

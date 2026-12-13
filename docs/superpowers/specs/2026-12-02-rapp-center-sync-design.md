@@ -101,6 +101,7 @@
 | `inputs` | 输入历史，所有设备的 | 自己写的照旧在 `devices/<id>/inputs/`；别台的缓存在 `local/inputs-cache/` | §7.6 |
 | `pins` | 钉住的文字 | 照旧在 `clipboard/*.md` | §7.7 |
 | `rules` | 我的状态规则，每个文件的每一版都留着 | 照旧在 `shared/state_rules/` | §7.5 |
+| `gather` | 项目画布的记录（2026-12-13 加） | 没送出的在 `local/gather/pending.ndjson`；拉回来的在 `local/gather/cache.ndjson` | `2026-12-13-rapp-project-canvas-design.md` §6 |
 
 不在清单里的一律不同步。以后加一样：在这张表加一行、写一个适配器，不用动服务端。
 
