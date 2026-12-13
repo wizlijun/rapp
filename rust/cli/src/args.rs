@@ -71,8 +71,8 @@ rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
 rapp ctx speak on|off                  让这个项目里的 Agent 写给人的话说人话：往 AGENTS.md / CLAUDE.md 写一节，或去掉
-rapp gather add --scope <项目|free> --kind <词> --title <一句话> [--layer project|personal] [--key 键] [--state 词] [--text 说明] [--url 网址] [--file 路径] [--commit 提交] [--src 类别] [--at 时间] [--until 时间] [--value 数 --unit 单位] [--who host|person|program] [--json] [--strict]   把一件事记进项目
-rapp gather add --stdin [--scope <项目|free>] [--json] [--strict]   一行一条 JSON，批量记
+rapp gather add --scope <项目|free> --kind <词> --title <一句话> [--layer project|personal] [--key 键] [--state 词] [--text 说明] [--url 网址] [--file 路径] [--commit 提交] [--src 类别] [--at 时间] [--until 时间] [--value 数 --unit 单位] [--who host|person|program] [--session <设备>/<终端>] [--json] [--strict]   把一件事记进项目
+rapp gather add --stdin [--scope <项目|free>] [--session <设备>/<终端>] [--json] [--strict]   一行一条 JSON，批量记
 rapp gather link --scope <项目|free> --from <键> --to <键> [--rel depends] [--text 字] [--layer project|personal] [--json] [--strict]   记下两件事的关系
 rapp gather move <id> --layer project|personal [--json]   把一条换一层，比如从个人层放进项目
 rapp gather ls --scope <项目|free> [--layer project|personal] [--kind 词]… [--key 键的开头] [--last 7d] [--json|--md]   列出记下的事，新的在前

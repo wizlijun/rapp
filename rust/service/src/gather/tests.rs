@@ -18,7 +18,7 @@ fn card(title: &str) -> Value {
 }
 
 fn cx() -> Ctx<'static> {
-    Ctx { device: "250068177", session: None, who: Who::Person, name: "mac" }
+    Ctx { device: "250068177", session: None, ref_session: None, who: Who::Person, name: "mac" }
 }
 
 fn ids(recs: &[Value]) -> Vec<String> {
@@ -107,7 +107,7 @@ fn added(g: &Gather, recs: &[Value], has_dest: bool) -> Value {
 #[test]
 fn fill_adds_device_id_session_who_name() {
     let rec = card("做完了").as_object().unwrap().clone();
-    let cx = Ctx { device: "250068177", session: Some("term:pty:a"), who: Who::Host, name: "boss" };
+    let cx = Ctx { device: "250068177", session: Some("term:pty:a"), ref_session: None, who: Who::Host, name: "boss" };
     let got = fill(rec, &cx, 5);
     assert_eq!(got["by"], json!({"device": "250068177", "who": "host", "name": "boss"}));
     assert_eq!(got["ref"], json!({"session": "250068177/term:pty:a"}));
@@ -128,6 +128,51 @@ fn fill_adds_device_id_session_who_name() {
     assert!(got.get("ref").is_none());
     let got = fill(card("t").as_object().unwrap().clone(), &Ctx { session: None, ..cx }, 5);
     assert!(got.get("ref").is_none());
+}
+
+#[test]
+fn ref_session_forms() {
+    let none = |_: &str| None;
+    assert_eq!(ref_session("term:pty:7", "250068177", none), Ok("250068177/term:pty:7".into()));
+    let mac_b = |d: &str| (d == "mac-b").then(|| "462920235".to_string());
+    assert_eq!(ref_session("mac-b/term:pty:7", "250068177", mac_b), Ok("462920235/term:pty:7".into()));
+    assert_eq!(ref_session("nope/term:pty:7", "250068177", mac_b), Err("不认识设备 nope".into()));
+    assert_eq!(ref_session("mac-b/", "250068177", mac_b), Err("--session 要写成 <设备>/<终端>".into()));
+    assert_eq!(ref_session("/term:pty:7", "250068177", mac_b), Err("--session 要写成 <设备>/<终端>".into()));
+}
+
+#[test]
+fn fill_uses_given_session_over_own_terminal() {
+    let cx = Ctx { device: "250068177", session: Some("term:pty:a"), ref_session: Some("462920235/term:pty:7"), who: Who::Host, name: "boss" };
+    let got = fill(card("t").as_object().unwrap().clone(), &cx, 5);
+    assert_eq!(got["ref"], json!({"session": "462920235/term:pty:7"}));
+    assert_eq!(got["by"], json!({"device": "250068177", "who": "host", "name": "boss"}));
+    // Given without a terminal of its own, it is still the one.
+    let got = fill(card("t").as_object().unwrap().clone(), &Ctx { session: None, ..cx }, 5);
+    assert_eq!(got["ref"], json!({"session": "462920235/term:pty:7"}));
+    // A record's own `ref.session` is kept; a link gets no `ref`.
+    let mine = json!({"v": 1, "at": 1, "scope": "rapp", "layer": "project", "kind": "item", "title": "t", "ref": {"session": "111111111/term:pty:z"}});
+    let got = fill(mine.as_object().unwrap().clone(), &cx, 5);
+    assert_eq!(got["ref"], json!({"session": "111111111/term:pty:z"}));
+    let link = json!({"scope": "rapp", "layer": "project", "link": {"from": "a", "to": "b", "rel": "depends"}});
+    assert!(fill(link.as_object().unwrap().clone(), &cx, 5).get("ref").is_none());
+}
+
+/// `gather_add` with `for_session`: a device it does not know holds nothing; one it knows (by name) is the session's.
+#[tokio::test]
+async fn unknown_session_device_holds_nothing() {
+    use crate::term_cmd::tests::{dev, OTHER};
+    let d = dev(|_| Some(json!({"terms": []}))).await;
+    let r = add_ipc(&d.svc.state, &json!({"cmd": "gather_add", "records": [card("a")], "for_session": "nope/term:pty:7"})).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("不认识设备"), "{r}");
+    let gather = d.dir.path().join("local").join("gather");
+    assert!(Store::open(gather.clone()).pending().is_empty());
+    let r = add_ipc(&d.svc.state, &json!({"cmd": "gather_add", "records": [card("b")], "for_session": "Mac-B/term:pty:7"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let held = Store::open(gather).pending();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0]["ref"], json!({"session": format!("{OTHER}/term:pty:7")}));
 }
 
 #[test]
