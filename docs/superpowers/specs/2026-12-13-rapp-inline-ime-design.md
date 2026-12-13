@@ -295,3 +295,18 @@
 10. **「打开写作版」这个选项**在本机是中文时生效，和 `typeToCompose`（管本机英文时）互不影响。
 11. **条在时，快捷区不显示**，条单独站在眼睛看的地方。
 12. **豆包直发去重**的判断是「这次说话期间条里的字变过」：变过就当输入法已经写进条里，不再从剪贴板发；没变过就把剪贴板里的字插到条的光标处，也不直接发。
+
+## 撤下来
+
+第一期随时可能撤下来。属于它的代码都标着 `INLINE-BAR`（`grep -rn INLINE-BAR gui/lib Sources gui/macos`）。
+
+**先关（不删代码）**
+- 总开关 `inlineBarOn`，在 `gui/lib/embed/inline_bar.dart` 开头。改成 `false`，或者构建时加 `--dart-define=RAPP_INLINE_BAR=false`。
+- 关了以后：终端和 macOS 串流画面都不开写作条，macOS runner 不截键（它只在 Dart 发来 `term_focus` 或 `picture_focus` 带 `bar` 时才截，这两处都经过唯一的入口 `MainState.barAllowed`），按键和合并前一样；app 配置页不显示「在画面上打中文」。
+- 关了还留着的：串流菜单的「用远端输入法」开关、配置页的「用远端输入法」、豆包去重（条不在时照旧直发）。它们不开条，不影响按键。
+- 有测试守着关的样子：`term_stage_keys_test.dart`、`app_profile_page_test.dart` 里的「INLINE-BAR switched off」。
+
+**再删（整段撤掉）**
+- 第一期是一次 `--no-ff` 合并进 main 的（提交信息「merge: 就地写作条第一期…（feat/inline-ime）」）。撤掉它：`git revert -m 1 <那次合并的提交>`。
+- 之后有别的改动碰过同样的文件，revert 会有冲突，按 `INLINE-BAR` 标记逐处删。
+- apps.json 里已经存下的 `chinese`、`remoteIme` 两个字段不用清：`AppProfile.fromJson` 按名字取字段，不认识的就不看（合并前的代码已核对过）。

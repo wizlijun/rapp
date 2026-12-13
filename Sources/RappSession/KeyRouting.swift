@@ -223,6 +223,7 @@ public func opensInlineBar(_ characters: String?) -> Bool {
 /// character (`opensInlineBar`) with neither ⌘ nor ⌃ nor Fn — nor ⌥ on a text terminal, whose Alt-letter is a key —
 /// while the local input source is not ASCII. Never with A's focus in a password field (`remoteSecure`), never the
 /// voice or writing-panel hotkey's own key (`reserved`). `localASCII` is asked last, only when the rest holds.
+// INLINE-BAR: 就地写作条第一期，随时可能撤下来（见 gui/lib/embed/inline_bar.dart 开头）。只在 Dart 要条时才用到。
 public func inlineBarStart(keyDown: Bool, barOn: Bool, characters: String?, flags: KeyFlags, isRepeat: Bool,
                            terminal: Bool = false, remoteSecure: Bool = false, reserved: Bool = false,
                            localASCII: () -> Bool) -> Bool {

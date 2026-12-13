@@ -68,7 +68,9 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
-## 就地写作条第一期：真机检查（分支 feat/inline-ime）
+## 就地写作条第一期：真机检查（已合并，INLINE-BAR，随时可能撤下来）
+
+- 撤下来的办法：规格 `2026-12-13-rapp-inline-ime-design.md` 末尾「撤下来」。先关总开关 `inlineBarOn`，要删再 revert 那次合并。
 
 规格：`docs/superpowers/specs/2026-12-13-rapp-inline-ime-design.md` §8，偏差见同一份规格末尾。这一期只构建、没启动 app，下面都没在真机上过。
 

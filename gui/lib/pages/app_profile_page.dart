@@ -447,28 +447,31 @@ class _AppProfilePageState extends State<AppProfilePage> {
             dim: d.typeToCompose == null,
             onChanged: (v) => _set(() => d.typeToCompose = v),
           ),
-          // inline-ime §4.6: what a key typed with a Chinese input method on this device opens.
-          _label(t, '在画面上打中文'),
-          for (final c in ChineseOnPicture.values)
-            RappChoice(
-              key: Key('chinese-${c.name}'),
-              label: chineseLabels[c]!,
-              selected: chinese == c,
-              dim: d.chinese == null,
-              onTap: () => _set(() => d.chinese = c),
+          // INLINE-BAR (inline-ime §4.6): what a key typed with a Chinese input method on this device opens. Gone while
+          // the bar is switched off.
+          if (inlineBarOn) ...[
+            _label(t, '在画面上打中文'),
+            for (final c in ChineseOnPicture.values)
+              RappChoice(
+                key: Key('chinese-${c.name}'),
+                label: chineseLabels[c]!,
+                selected: chinese == c,
+                dim: d.chinese == null,
+                onTap: () => _set(() => d.chinese = c),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 4),
+              child: Text(
+                chinese == ChineseOnPicture.live
+                    ? '上屏就发：每上屏一段就发出，不进输入历史。这一版还没做好，先按「就地写作条」处理'
+                    : chinese == ChineseOnPicture.panel
+                        ? '本机切到中文后按字母，打开写作版，字母进拼音'
+                        : '本机切到中文后按字母，在光标处出现一行写作条，回车才发出',
+                key: const Key('chinese-note'),
+                style: TextStyle(color: t.muted),
+              ),
             ),
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 4),
-            child: Text(
-              chinese == ChineseOnPicture.live
-                  ? '上屏就发：每上屏一段就发出，不进输入历史。这一版还没做好，先按「就地写作条」处理'
-                  : chinese == ChineseOnPicture.panel
-                      ? '本机切到中文后按字母，打开写作版，字母进拼音'
-                      : '本机切到中文后按字母，在光标处出现一行写作条，回车才发出',
-              key: const Key('chinese-note'),
-              style: TextStyle(color: t.muted),
-            ),
-          ),
+          ],
           RappSwitchRow(
             switchKey: const Key('remote-ime-switch'),
             label: '用远端输入法',

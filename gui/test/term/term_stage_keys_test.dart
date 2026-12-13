@@ -690,6 +690,19 @@ void main() {
       expect(session.composer.open, isFalse);
     }, variant: linuxOnly);
 
+    testWidgets('INLINE-BAR switched off: a Chinese key goes to the terminal as before the bar was merged', (t) async {
+      inlineBarOn = false;
+      addTearDown(() => inlineBarOn = true);
+      model.apply(scr(['\$ ']));
+      await show(t);
+      await focusStage(t);
+      state.localAscii = false;
+      await chord(t, [], LogicalKeyboardKey.keyX);
+      expect(sent(), ['type:x']);
+      expect(session.composer.open, isFalse);
+      expect(state.barAllowed(session), isFalse);
+    }, variant: linuxOnly);
+
     testWidgets('Chinese local input: chords, Alt-letters, control keys and a space stay keys', (t) async {
       model.apply(scr(['\$ ']));
       await show(t);

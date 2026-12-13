@@ -588,7 +588,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.metaRight, LogicalKeyboardKey.capsLock, LogicalKeyboardKey.fn,
   };
 
-  /// Where [e] goes by the inline-ime rules (§4.3), where this stage decides them itself: off macOS (there the runner
+  /// INLINE-BAR. Where [e] goes by the inline-ime rules (§4.3), where this stage decides them itself: off macOS (there the runner
   /// holds the opening key before Flutter sees it). Alt counts as a chord: a terminal's Alt-letter is a key.
   KeyWay _keyWay(KeyEvent e) {
     final k = HardwareKeyboard.instance;

@@ -121,6 +121,14 @@ void main() {
     expect(saved, contains('"remoteIme": true'));
   });
 
+  testWidgets('INLINE-BAR switched off: no 在画面上打中文 on the page', (tester) async {
+    inlineBarOn = false;
+    addTearDown(() => inlineBarOn = true);
+    await open(tester, storeWith(), appId: _chrome);
+    expect(find.text('在画面上打中文'), findsNothing);
+    expect(find.byKey(const Key('chinese-note')), findsNothing);
+  });
+
   testWidgets('focus-pane switch saves into apps.json', (tester) async {
     final store = storeWith();
     await open(tester, store, appId: _chrome);

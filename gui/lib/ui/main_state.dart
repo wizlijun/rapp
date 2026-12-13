@@ -3156,7 +3156,8 @@ class MainState extends ChangeNotifier {
 
   /// The inline bar may open on a key typed with a Chinese local input method: the panel is allowed, 用远端输入法 is
   /// off, and the session is on the stage. Offline too: the words wait in the bar (inline-ime §4.4).
-  bool barAllowed(RemoteSession rs) => rs.composerAllowed && !rs.remoteIme && !rs.detached;
+  /// INLINE-BAR: the one gate of the bar. Off ([inlineBarOn]), no stage opens it and the macOS runner holds no key.
+  bool barAllowed(RemoteSession rs) => inlineBarOn && rs.composerAllowed && !rs.remoteIme && !rs.detached;
 
   /// [rs]'s terminal stage took ([on]) or lost the keys: the macOS runner holds the opening key for its bar.
   void termKeys(RemoteSession rs, bool on) {

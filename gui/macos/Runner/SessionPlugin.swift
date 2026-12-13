@@ -104,7 +104,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   private var composeOn = false
   /// Dart's `picture_focus` voice flag for `focusedSid`: holding the voice hotkey there starts voice input (macOS).
   private var voiceOn = false
-  /// Dart's `picture_focus` bar flag for `focusedSid`: a printable key typed with a Chinese local input source opens
+  /// INLINE-BAR. Dart's `picture_focus` bar flag for `focusedSid`: a printable key typed with a Chinese local input source opens
   /// the inline bar (inline-ime §4.3) instead of going to A.
   private var barOn = false
   /// The text terminal whose stage has the keys and whose inline bar may open (Dart's `term_focus`).

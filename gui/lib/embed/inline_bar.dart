@@ -1,8 +1,16 @@
 // 就地写作条 (inline-ime spec 2026-12-13): the writing panel's editor in one line, where the eyes are — the text
 // terminal's cursor row, or on a streamed picture the marked text box, the last click, or the bottom centre.
 // This file holds what is pure: where a key goes (§4.3), where the bar sits (§4.1), and its small label.
+//
+// INLINE-BAR: 就地写作条第一期，随时可能撤下来。凡是标着 INLINE-BAR 的地方都属于它（`grep -rn INLINE-BAR`）；
+// 怎么撤，见规格 docs/superpowers/specs/2026-12-13-rapp-inline-ime-design.md 末尾的「撤下来」。
 import 'dart:math' as math;
 import 'dart:ui';
+
+/// INLINE-BAR 总开关。false：哪里都不再开写作条（终端、macOS 串流画面都一样，macOS runner 也不再截键），按键和
+/// 合并以前一样；app 配置页不显示「在画面上打中文」。不改代码也能关：构建时加 `--dart-define=RAPP_INLINE_BAR=false`。
+/// 不是常量，测试可以改它。
+bool inlineBarOn = const bool.fromEnvironment('RAPP_INLINE_BAR', defaultValue: true);
 
 /// Where the bar was asked to stand, in global (window) coordinates.
 sealed class BarAnchor {
