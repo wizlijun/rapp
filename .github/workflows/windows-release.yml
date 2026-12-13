@@ -67,6 +67,8 @@ jobs:
       - name: Build Flutter Windows release
         shell: pwsh
         working-directory: gui
+        env:
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
         run: |
           flutter pub get
           flutter build windows --release
