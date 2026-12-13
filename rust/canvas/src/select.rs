@@ -144,9 +144,10 @@ pub(crate) fn select<'a>(frame: &Frame, filter: &Filter, t: &Template, records: 
     Selected { cards: picks, links }
 }
 
-/// The value a card has on a category axis's field; none when it is missing or null.
+/// The value a card has on a category axis's field; none when it is missing, null or `""`
+/// (A12: those cards share the lane 「（无）」).
 fn value_on<'a>(field: &str, rec: &'a Rec) -> Option<&'a Value> {
-    path_value(rec, field).filter(|v| !v.is_null())
+    path_value(rec, field).filter(|v| !v.is_null() && v.as_str() != Some(""))
 }
 
 /// The lane a record falls in: the `id_part` of its lane, `""` when it lacks the field or the
@@ -167,7 +168,8 @@ pub(crate) fn lanes(axis: &Axis, cards: &[Pick]) -> Vec<Lane> {
     let mut out: Vec<Lane> = Vec::new();
     for v in values {
         let part = canon(v);
-        if !out.iter().any(|l| l.id_part == part) {
+        // A listed `""` is the lane of the cards without the field, and that one comes last.
+        if !part.is_empty() && !out.iter().any(|l| l.id_part == part) {
             out.push(Lane { value: v.clone(), label: label(&part), id_part: part, count: 0 });
         }
     }
@@ -488,5 +490,32 @@ mod tests {
         );
         assert!(lanes(&lanes_t.x, &s.cards).is_empty());
         assert!(lanes(&Axis::None, &s.cards).is_empty());
+    }
+
+    #[test]
+    fn empty_value_is_the_none_lane() {
+        let t = template("risk");
+        let (f, _) = frame("c2");
+        let rs = vec![risk("a", 10, Some(json!(""))), risk("b", 20, Some(json!(2))), risk("c", 30, None), risk("d", 40, Some(json!(9)))];
+        let s = select(&f, &Filter::default(), &t, &rs, "p", &now());
+        let ls = lanes(&t.x, &s.cards);
+        // "" is not a lane of its own: it joins the cards without the field, last.
+        assert_eq!(
+            lane_parts(&ls),
+            [
+                ("1".into(), "1".into(), 0),
+                ("2".into(), "2".into(), 1),
+                ("3".into(), "3".into(), 0),
+                ("4".into(), "4".into(), 0),
+                ("5".into(), "5".into(), 0),
+                ("9".into(), "9".into(), 1),
+                ("".into(), "（无）".into(), 2)
+            ]
+        );
+        assert_eq!(lane_of(&t.x, s.cards[0].rec), "");
+        // A listed "" does not put the lane anywhere but last either.
+        let ax = Axis::Category { field: "fields.prob".into(), values: vec![json!(""), json!(2)], labels: BTreeMap::new() };
+        let parts: Vec<_> = lanes(&ax, &s.cards).iter().map(|l| (l.id_part.clone(), l.label.clone())).collect();
+        assert_eq!(parts, [("2".into(), "2".into()), ("9".into(), "9".into()), ("".into(), "（无）".into())]);
     }
 }
