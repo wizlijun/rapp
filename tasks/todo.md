@@ -4796,3 +4796,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.220-omarchy-x86_64.tar.gz`（40,809,069 bytes，`da8c046d3aeebd53117b81d67f268b052be029222841f0fc55cf4f05d180b6f1`）
   - `rapp-omarchy-0.15.220-1-x86_64.pkg.tar.zst`（38,280,496 bytes，`fd0903973eed11e9241f33b7e386be64fa1903417053ab87627c3f329f818d8e`）
   - `rapp-0.15.220-omarchy-x86_64-SHA256SUMS`（211 bytes，`5f60db48a4cdf8957c42eeb2d81f3a937e707004e68e383bf78c5b31101a97b0`）
+
+## Linux 0.15.223 版本跟随对齐发布（合并覆盖 0.15.221–0.15.223，2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.223`（GitHub Release ID `480502751`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015223-parity.md`），合并覆盖 `0.15.221`–`0.15.223`（`feat/inline-ime` 就地写作条第一期、`feat/overview-device-order` 总览拖动设备列排序、`fix/host-missing-config` Host 缺 `rapp-host.json` 自动补默认设置、`feat/site-themes` 官网 5 主题对齐，以及 `fix/sf-261213-26` 手机键盘按钮三击切换）。`v0.15.221` / `v0.15.222` 均已核实无残留 Linux 资产。
+- 验证结果：27-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；`rapp-patrol` 223/223 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且相关测试全过（`0.15.221` 12 组 `+838/838`、`0.15.223` 4 组 `+701/701`）；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`85` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.223`（Release ID `480502751`，全平台共 12 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.223-omarchy-x86_64.tar.gz`（40,831,057 bytes，`8cea82bf373164b695bc47038c550fa0bac48072962e3fb1da11b8b9b074f8f0`）
+  - `rapp-omarchy-0.15.223-1-x86_64.pkg.tar.zst`（38,316,804 bytes，`f7ce0b311e6770cf3bd808df86039a0fce5b023d2aea9d97dd0a4700a1a46fb9`）
+  - `rapp-0.15.223-omarchy-x86_64-SHA256SUMS`（211 bytes，`18f821561b19b46bbbfbd25fb9c5da1eb16cc31d303650cd4c9e1b6bdaed46bf`）
