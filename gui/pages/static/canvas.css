@@ -84,7 +84,8 @@ a.node { text-decoration: none; color: inherit; }
 .card .s .sub { overflow: hidden; text-overflow: ellipsis; }
 .card .s .lk { margin-left: auto; display: flex; gap: 4px; }
 .card .lk span { font-size: 10.5px; border: 1px solid var(--line); padding: 0 4px; line-height: 14px; }
-.card .bd { position: absolute; right: 8px; top: 6px; font-size: 10.5px; color: var(--bg); background: var(--muted); padding: 0 5px; line-height: 15px; font-weight: 600; }
+/* Floated before the title (drawn first), so the title's ellipsis stops short of it. */
+.card .bd { float: right; margin: 1px 0 0 6px; font-size: 10.5px; color: var(--bg); background: var(--muted); padding: 0 5px; line-height: 15px; font-weight: 600; }
 .card .tone { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
 .tone.ok { background: var(--ok); }
 .tone.warn { background: var(--warn); }
@@ -93,7 +94,9 @@ a.node { text-decoration: none; color: inherit; }
 .card.personal { clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
 .card.personal .ear { position: absolute; right: 0; top: 0; width: 14px; height: 14px; background: linear-gradient(225deg, transparent 50%, var(--line) 50%); }
 .card.personal .pc { position: absolute; right: 18px; top: 6px; font-size: 10.5px; color: var(--on); border: 1px solid var(--on); padding: 0 4px; line-height: 14px; }
-.card.personal .bd { right: 52px; }
+.card.personal .bd { margin-right: 40px; }
+.card.personal:not(.live) .t { padding-right: 40px; }
+.card.personal .bd + .t { padding-right: 0; }
 /* A card at work (§10.1, R4): the overview's session card in the card's place, three lines in its 56 px: the record's title
    small, the lamp with the session's name and status, the last thing it said. At work its bottom edge shimmers. */
 .card.live { background: var(--raise); border-color: var(--text); padding: 5px 9px 5px 11px; }

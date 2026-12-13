@@ -46,9 +46,11 @@
 | `select(id)` | 节点编号或 `null` | 给这张卡片描白边（应用打开它的汇报时）；`null` 去掉 |
 
 - `opts.drag`：`true` 时能拖、能拉容器（电脑、平板）；不写或 `false` 时只看、只点（手机，D17）。
+- `set(scene)` 不带 `opts`：保留上一次的主题、`drag`、`touch`。`set(scene, {})`：主题照旧，`drag`、`touch` 都回到 `false`。所以外壳每次 `set` 要么不给 `opts`，要么给全 `drag`、`touch`。
 - `opts.touch`：`true` 时（手机、平板）第一次手势之前在下面显示一行操作提示。
 - `CanvasTheme`：阅读页的 7 个键 `bg text muted line raise link warn`（`gui/lib/view/reader.dart` 的 `pageTheme`），另加 6 个可选键 `on panel ok attention danger tint`，取 `RappTokens` 的同名色（`panel` 取 `panel.first`；`tint` 带透明度，写成 `rgba(r,g,b,a)`）。没给的退回：`on`←`text`，`panel`←`raise`，`ok`←`link`，`attention`←`text`，`danger`←`warn`，`tint`←`raise`。
-- `rapp.live` 里页面读的键：`state`（必有）、`kind`、`name`、`msg`（规格），外加应用加的 3 个可选键：`word`（总览卡片第二行的状态字，即 Dart `programPart(ps)` 的文字，如「等确认」「在干活 40%」）、`app`（程序名，如 `claude`）、`device`（设备的显示名）。schema 的 `live` 不禁止多的键。有 `word` 用 `word`，没有时页面按 `programPart` 的同一张表自己算（Task 4）。
+- `rapp.live` 里页面读的键：`state`（必有）、`kind`、`name`、`msg`（规格），外加应用加的 3 个可选键：`word`（总览卡片第二行的状态字，即 Dart `programPart(ps)` 的文字，如「等确认」「在干活 40%」）、`app`（程序名，如 `claude`）、`device`（设备的显示名）。schema 的 `live` 不禁止多的键。有 `word` 用 `word`，没有时页面只按 `state` 退回一个状态字（预检 R11，不抄 `programPart` 的表）。
+- 正在工作的卡片的排法以预检 R4 为准（56 高里 3 行：标题小字；灯、名字、状态字；最近一句），B3 里「高度小于 68 不显示 `msg`」不再适用：最近一句总在第 3 行，完整的在 `title`/`aria-label` 里。
 
 **页面到外壳**（只有导航；外壳在 `decidePolicyFor` / `shouldOverrideUrlLoading` 拦下，只认这两种，其余一律取消）：
 
@@ -67,7 +69,7 @@
 
 - B1：页面的 API 和两种导航照上面的约定。`open` 也给 JSON Canvas 的 `file`、`link` 节点（人写的）；栏、容器、文本图、「+N」不是链接。
 - B2：汇报栏（效果图 7）、手机上「画面来自 mini-mac」那一条、没有画布时的空页（效果图 5）、入口（效果图 1）都是应用原生画的（计划 C）。页面只给 `select(id)` 描白边。页面只在拿到一张**没有任何节点**的场景时写一行「这张画布上还没有图。在电脑上运行 rapp canvas add 加一个。」：只有页面知道场景是空的。
-- B3：正在工作的卡片照效果图 6 加 U19：最上面一行小字是 `data.title`；第二行灯、名字（`live.name`，没有用标题）、`›`；第三行 `>_ <app> · <状态字> · <device>`（缺的部分不写，不出现「undefined」）；第四行 `msg`。卡片框不变大：高度小于 68 的卡片不显示 `msg` 那一行。在干活的底边有流光；等确认的白边、底色、菱形灯（`blocked`）。个人层的标记照留。
+- B3：正在工作的卡片照效果图 6 加 U19：最上面一行小字是 `data.title`；第二行灯、名字（`live.name`，没有用标题）、`›`；第三行 `>_ <app> · <状态字> · <device>`（缺的部分不写，不出现「undefined」）；第四行 `msg`。卡片框不变大：高度小于 68 的卡片不显示 `msg` 那一行（这一句和四行的排法已被预检 R4 取代：56 高里排 3 行，最近一句在第 3 行）。在干活的底边有流光；等确认的白边、底色、菱形灯（`blocked`）。个人层的标记照留。
 - B4：时间轴的刻度由页面画：用容器 `rapp.data.x`（或 `data.y`）的 `from`、`to`，和计划 A Task 8 同一个 `pos(t)` 公式；这根轴的两端 `lo`、`hi` 从场景里取（有另一根轴的栏时，`lo` = 那些栏的右边 + `GAP` 12，否则 `lo` = 容器左边 + `PAD` 20；`hi` = 容器右边 − `PAD` 20；纵向同理用上下边和 `LABEL` 40、`HEAD_H` 32）。常数在 `src/canvas/layout.ts` 注明「和 rust/canvas/src/derive.rs 的同名常数一致，改要一起改」。刻度最多 8 个，按本地时区对齐。刻度只是装饰，不决定任何卡片的位置。
 - B5：时间都按设备的本地时区写，以场景的 `rapp.at` 为「今天」：同一天写 `HH:MM`，同一年写 `MM-DD HH:MM`，否则 `YYYY-MM-DD HH:MM`。
 - B6：文本图容器的角上写「改于 <时间>」用文本图节点的 `rapp.data.modified`（Unix 秒）。计划 A 的 `Bundle` 带 `modified`（按 `files` 的键，文件的修改时间，Unix 秒，读盘时填），推导把它写进文本图节点的 `data.modified`；没有这个键时（文件不在、或包里没给）角上写文件路径 `data.path`。
@@ -101,7 +103,7 @@
 - R1：「+N」节点按 `rapp.record === ''` 认，不按编号结尾 `/more`（卡片编号可以以 /more 结尾）。
 - R2：文本图容器按 `rapp.source.file` 认，不按 `template === 'mermaid'`；没有 `count` 时右上角不写字。
 - R3：时间刻度和卡片用同一种映射（点卡片在 `[lo, hi − CARD_W]` 上，和 Rust 的 derive 一致）；`layout.ts` 加 `CARD_W`、`CARD_H`，数值照 rust/canvas/src/derive.rs。
-- R4：正在工作的卡片在 56 高里排 3 行：第 1 行标题小字（U19），第 2 行状态灯 + 名字 + 状态词，第 3 行最近一句（一行，超出省略）；完整的最近一句也放进 `title`/`aria-label`。§10.1 要的「最近一句话」在卡片上看得见。
+- R4（取代 B3 的「小于 68 不显示 msg」和四行排法）：正在工作的卡片在 56 高里排 3 行：第 1 行标题小字（U19），第 2 行状态灯 + 名字 + 状态词，第 3 行最近一句（一行，超出省略）；完整的最近一句也放进 `title`/`aria-label`。§10.1 要的「最近一句话」在卡片上看得见。
 - R5：`select` 选中的节点在 `set` 之后如果还在，保留选中框。
 - R6：`set(scene, opts)` 一进来先应用 `opts.theme`、`opts.drag`、`opts.touch`（Task 2 做，带一条测试）；后面的任务直接用。
 - R7：Task 8 在审阅修改或 `git merge main` 之后，从它的第 1 步重新打包并重新提交 `gui/assets/pages/`，再跑测试。

@@ -4,7 +4,7 @@
 // scene again when it cannot). Escape, or the system taking the pointer (pointercancel), puts everything back.
 import type { CanvasNode } from './types'
 import { placeUrl } from './urls'
-import type { View } from './view'
+import { PAN_SLOP, type View } from './view'
 
 /** The least a container is sized to, in canvas units: what the shell accepts. */
 export const MIN_W = 200, MIN_H = 120
@@ -197,9 +197,12 @@ export function wireDrag(host: DragHost): Dragger {
     const d = drag
     if (!d || e.pointerId !== d.pointer) return
     e.stopPropagation()
-    d.dx = (e.clientX - d.from.x) / d.scale
-    d.dy = (e.clientY - d.from.y) / d.scale
-    if (!d.ghost && d.dx === 0 && d.dy === 0) return
+    const sx = e.clientX - d.from.x
+    const sy = e.clientY - d.from.y
+    // Not a drag until the pointer has gone as far as the view's pan needs: a jittery tap on a title bar does nothing.
+    if (!d.ghost && Math.hypot(sx, sy) <= PAN_SLOP) return
+    d.dx = sx / d.scale
+    d.dy = sy / d.scale
     look(d)
   }, true)
 

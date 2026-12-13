@@ -117,6 +117,41 @@ describe('canvas drag', () => {
     expect(go).not.toHaveBeenCalled()
   })
 
+  it('a jittery tap on a title bar sends nothing', () => {
+    const { go } = mount({ ...BIG, drag: true })
+    // Within 6 screen pixels: no drag look, and letting go sends nothing.
+    drag(fh(), 460, 1020, 4, 4, true)
+    expect(document.querySelectorAll('.ghost, .dragging, .tip')).toHaveLength(0)
+    expect(el('c2')!.style.transform).toBe('')
+    pointer('pointerup', fh(), { clientX: 464, clientY: 1024 })
+    expect(go).not.toHaveBeenCalled()
+    expect(el('c2')!.style.left).toBe('0px')
+    // At 51% the 6 pixels are still on the screen, not on the canvas.
+    button('−').click()
+    button('−').click()
+    button('−').click()
+    expect(viewOf().scale).toBeCloseTo(0.512, 6)
+    drag(fh(), 460, 1020, 5, 0)
+    expect(go).not.toHaveBeenCalled()
+    // Past it, the drag starts and counts from where the pointer went down.
+    drag(fh(), 460, 1020, 7, 0, true)
+    expect(document.querySelectorAll('.ghost')).toHaveLength(1)
+    pointer('pointerup', fh(), { clientX: 467, clientY: 1020 })
+    expect(go).toHaveBeenCalledTimes(1)
+    expect(go.mock.calls[0][0]).toMatch(/^rapp-do:place\?node=c2&x=14&y=340&width=960&height=320$/)
+  })
+
+  it('set without options keeps drag and touch; set with {} turns them off', () => {
+    const { api } = mount({ ...BIG, drag: true, touch: true })
+    const hint = () => document.querySelector<HTMLElement>('.hint')!
+    api.set(exampleScene())
+    expect(document.querySelectorAll('.handle').length).toBeGreaterThan(0)
+    expect(hint().hidden).toBe(false)
+    api.set(exampleScene(), {})
+    expect(document.querySelectorAll('.handle')).toHaveLength(0)
+    expect(hint().hidden).toBe(true)
+  })
+
   it('drag disabled when the flag is off', () => {
     const { go } = mount(BIG)
     expect(document.querySelectorAll('.grip')).toHaveLength(0)
