@@ -167,6 +167,19 @@
 - [ ] 兼容：这次合并以前的 rapp 不认入口表里带 `class` 的一行，整张 `CONTEXT.md` 都拒掉。所以一个仓库跑过 `rapp canvas new` 以后，还没升级的机器（Linux、Windows）在这个仓库里 `rapp ctx ls`、`rapp ctx here` 会失败。发版说明要写一句兼容性。
 - 注意：「最近多久」里的 `m` 两处意思不同。画布容器的 `last` 里 `m` 是 30 天（计划 A14，看项目用不到分钟）；`rapp gather ls --last` 的 `m` 还是分钟（第 1 段 P5）。命令说明里写了。
 
+### 项目画布第 2 段 B：画布页（feat/canvas-p2）
+
+计划 B 只做页面（`gui/pages/src/canvas/`，产物 `gui/assets/pages/canvas/`），外壳和应用归计划 C、D。§15 第 2 段的 14 条里，页面这一半在 vitest 里验过的：
+
+- 已验 8：栏头「数量 / 上限」，数量大于上限时变色（`test/canvas-draw.test.ts` 的 `lane heads count and limit`、`a bad lane without a limit only changes colour`）。
+- 已验 9：个人层的卡片有标记，正在工作的也留着（`canvas-draw.test.ts` 的 `personal cards are marked`，`canvas-live.test.ts` 的 `personal live card keeps its mark`）。
+- 已验 12、13 的页面一半：改动包给卡片加上 `live`、又去掉，卡片换画法，位置和大小不动（`canvas-live.test.ts` 的 `live comes and goes without moving`）。3 秒内、合成改动包是应用的事。
+- [ ] 计划 C 设备验收：1–6、10、11、12、13 的 3 秒和点进终端、14，都要外壳和应用。
+- [ ] 计划 C：外壳在 `place` 写回源文件失败时，要再 `set` 一次原来的场景，页面才会把容器挪回去（页面已经乐观地挪了）。
+- [ ] 计划 C：安卓外壳自己解码 `rapp-do:` 地址里的编号，`Uri.getQueryParameter` 遇到这种不透明地址会抛错（预检的文字更正）。
+- [ ] 计划 D：画布页的 CSP（B15）只认 `rapp-app:` 和 `file:`。Windows、Linux 的外壳要是用别的 scheme 装页面，同时改 `gui/pages/static/canvas.html` 的这一行和 `test/guard.test.ts`。
+- 外壳每次 `set`：不给 `opts` 就保留上次的主题、拖动、触摸；给了 `opts`，没写的 `drag`、`touch` 当 `false`。
+
 ### 手机键盘按钮分三下（SF-261213-26，fix/sf-261213-26，2026-12-13）
 
 只在 widget 测试里验过（`gui/test/phone/session_reading_test.dart` 的「⌨ three ways」、`session_view_test.dart` 的 pad 那条），真机没试。准备：手机打开一个终端会话（阅读视图），再打开一个画面 app（比如 Safari）；手机别连蓝牙键盘。
