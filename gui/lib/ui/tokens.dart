@@ -4,20 +4,23 @@ import 'package:flutter/material.dart';
 import '../store_build.dart';
 import 'system_font.dart';
 
-/// The three themes. The names here are only the code's and the prefs file's; people see [themeLabel], a thing
+/// The four themes. The names here are only the code's and the prefs file's; people see [themeLabel], a thing
 /// each one looks like, the same word in every language (the films' names are not ours to use). Default is [RappTheme.matrix].
-enum RappTheme { avatar, matrix, westworld }
+/// [RappTheme.paper] is Paper, for colour e-ink screens (SF-261213-10): see [RappTokens.eink].
+enum RappTheme { avatar, matrix, westworld, paper }
 
 const themeOrder = [
   RappTheme.avatar,
   RappTheme.matrix,
   RappTheme.westworld,
+  RappTheme.paper,
 ];
 
 String themeLabel(RappTheme t) => switch (t) {
   RappTheme.avatar => 'Hologram', // ice blue on see-through panels
   RappTheme.matrix => 'Terminal', // an old CRT terminal: glowing green on black
   RappTheme.westworld => 'Ink', // black and white, kind to e-ink screens
+  RappTheme.paper => 'Paper', // black on white with four strong colours, for colour e-ink screens
 };
 
 /// Colour / shape tokens (design language section 4). Components read these
@@ -49,7 +52,45 @@ class RappTokens extends ThemeExtension<RappTokens> {
     required this.labelSpacing,
     this.overviewArt,
     this.textSize = fallbackTextSize,
-  }) : float = float ?? panel;
+    this.eink = false,
+    Color? info,
+    Color? ok,
+  })  : float = float ?? panel,
+        info = info ?? on,
+        ok = ok ?? on;
+
+  /// Paper, for colour e-ink screens (SF-261213-10): white paper, black ink, four strong colours. Such a screen
+  /// washes colours out, shows grey as dither and redraws slowly, so in this theme nothing is see-through, nothing
+  /// has a shadow or a gradient, lines are at least [stroke] wide, a highlight is a solid block with white bold
+  /// words, nothing moves for show (the app runs with reduced motion and bold text, see [paperMedia]) and a
+  /// spinner is the word 加载中 ([BusyMark]).
+  final bool eink;
+
+  /// Links and information (Paper's blue); the other themes use [on].
+  final Color info;
+
+  /// Success and online (Paper's green); the other themes use [on].
+  final Color ok;
+
+  /// The width of a frame or a rule: 2 in Paper (an e-ink screen loses thinner ones), 1 elsewhere.
+  double get stroke => eink ? 2 : 1;
+
+  /// A frame in [color] (default [line]) [stroke] wide.
+  Border frame([Color? color]) => Border.all(color: color ?? line, width: stroke);
+
+  /// One side of [frame].
+  BorderSide side([Color? color]) => BorderSide(color: color ?? line, width: stroke);
+
+  /// [c] at [alpha]; in Paper, which draws nothing see-through, [c] itself.
+  Color fade(Color c, double alpha) => eink ? c : c.withValues(alpha: alpha);
+
+  /// [s], or none in Paper.
+  List<BoxShadow> shadows(List<BoxShadow> s) => eink ? const [] : s;
+
+  /// A selected or highlighted thing's fill and words: Paper's solid black block with white words; elsewhere
+  /// [tint] under [text].
+  Color get pickFill => eink ? text : tint;
+  Color get pickInk => eink ? bg : text;
 
   final Color bg, line, text, muted, on, accent, accentInk, tint;
 
@@ -107,7 +148,7 @@ class RappTokens extends ThemeExtension<RappTokens> {
             )
           : null,
       borderRadius: BorderRadius.circular(r),
-      border: Border.all(color: border ?? line),
+      border: frame(border),
     );
   }
 
@@ -141,6 +182,9 @@ class RappTokens extends ThemeExtension<RappTokens> {
     labelSpacing: labelSpacing,
     overviewArt: overviewArt ?? this.overviewArt,
     textSize: textSize ?? this.textSize,
+    eink: eink,
+    info: info,
+    ok: ok,
   );
 
   // Themes are switched discretely, not animated.
@@ -286,6 +330,88 @@ RappTokens tokensFor(RappTheme theme) {
         labelSpacing: 0.12,
         overviewArt: 'overview_westworld.png',
       );
+    case RappTheme.paper:
+      return RappTokens(
+        bg: paperWhite,
+        panel: const [paperWhite],
+        raise: const [paperWhite],
+        line: paperBlack,
+        text: paperBlack,
+        muted: paperGrey,
+        on: paperGreen,
+        accent: paperRed,
+        accentInk: paperWhite,
+        // A highlight is a solid block ([RappTokens.pickFill]), never a pale ground: this tint paints nothing.
+        tint: paperWhite,
+        warn: paperOrange,
+        danger: paperRed,
+        info: paperBlue,
+        ok: paperGreen,
+        r: 2,
+        glow: const [],
+        textGlow: const [],
+        font: _font,
+        fontFallback: _fontFallback,
+        mono: _mono,
+        monoFallback: _monoFallback,
+        monoBody: false,
+        labelSpacing: 0.12,
+        overviewArt: 'overview_paper.png',
+        eink: true,
+      );
+  }
+}
+
+/// Paper's colours (SF-261213-10). Colour e-ink washes colours out and darkens them, so the four colours are full,
+/// deep and pure, each at least 6:1 on the white paper (and white words at least 6:1 on them); the grey is a dark
+/// one, since a pale grey turns to dither. Tested in tokens_test.dart.
+const paperWhite = Color(0xFFFFFFFF);
+const paperBlack = Color(0xFF000000);
+const paperGrey = Color(0xFF333333);
+const paperRed = Color(0xFFC8000A);
+const paperBlue = Color(0xFF0039B3);
+const paperGreen = Color(0xFF006B1A);
+const paperOrange = Color(0xFFA04800);
+
+/// The colours Paper may draw words in: black, the grey, the four colours, and white (only on a solid block).
+const paperWords = [paperBlack, paperGrey, paperRed, paperBlue, paperGreen, paperOrange, paperWhite];
+
+/// Paper's colours other than black, grey and white: words in them are bold.
+const paperColours = [paperRed, paperBlue, paperGreen, paperOrange];
+
+/// What Paper asks of the screen: no motion for show, every word bold (colour words above all must be bold
+/// on colour e-ink, and the body a step heavier than in the other themes). Other themes: [data] as it is.
+MediaQueryData paperMedia(MediaQueryData data, RappTheme theme) =>
+    theme == RappTheme.paper ? data.copyWith(disableAnimations: true, boldText: true) : data;
+
+/// [child] under [paperMedia] for [theme]: put right under the MaterialApp (its builder).
+Widget paperScope(BuildContext context, RappTheme theme, Widget child) => theme == RappTheme.paper
+    ? MediaQuery(data: paperMedia(MediaQuery.of(context), theme), child: child)
+    : child;
+
+/// A page change with no motion (Paper): the new page is simply there.
+class _NoTransition extends PageTransitionsBuilder {
+  const _NoTransition();
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation,
+          Animation<double> secondaryAnimation, Widget child) =>
+      child;
+}
+
+/// Something is loading: [spinner], or in Paper the still word 加载中, since a spinner on e-ink is a smear redrawn
+/// many times a second.
+class BusyMark extends StatelessWidget {
+  const BusyMark({super.key, required this.spinner, this.style});
+  final Widget spinner;
+  final TextStyle? style;
+
+  static const word = '加载中';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<RappTokens>();
+    if (t == null || !t.eink) return spinner;
+    return Text(word, key: const Key('busy-word'), maxLines: 1, softWrap: false, style: (style ?? const TextStyle()).copyWith(color: t.muted));
   }
 }
 
@@ -351,29 +477,76 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
   final t = tokensFor(theme).copyWith(textSize: textSize);
   final family = t.monoBody ? t.mono : t.font;
   final fallback = t.monoBody ? t.monoFallback : t.fontFallback;
-  final scheme = ColorScheme.dark(
-    surface: t.bg,
-    primary: t.text,
-    onPrimary: t.bg,
-    error: t.accent,
-    onError: t.accentInk,
-    outline: t.line,
-    onSurface: t.text,
-    onSurfaceVariant: t.muted,
-  );
-  OutlineInputBorder outline(Color c) => OutlineInputBorder(
+  final ink = t.eink;
+  final scheme = ink
+      // Every surface Material picks for a dialog, a menu or a sheet is the paper; nothing is tinted.
+      ? ColorScheme.light(
+          surface: t.bg,
+          primary: t.text,
+          onPrimary: t.bg,
+          secondary: t.text,
+          onSecondary: t.bg,
+          tertiary: t.text,
+          onTertiary: t.bg,
+          primaryContainer: t.text,
+          onPrimaryContainer: t.bg,
+          secondaryContainer: t.text,
+          onSecondaryContainer: t.bg,
+          error: t.accent,
+          onError: t.accentInk,
+          outline: t.line,
+          outlineVariant: t.line,
+          onSurface: t.text,
+          onSurfaceVariant: t.muted,
+          surfaceTint: Colors.transparent,
+          surfaceDim: t.bg,
+          surfaceBright: t.bg,
+          surfaceContainerLowest: t.bg,
+          surfaceContainerLow: t.bg,
+          surfaceContainer: t.bg,
+          surfaceContainerHigh: t.bg,
+          surfaceContainerHighest: t.bg,
+          inverseSurface: t.text,
+          onInverseSurface: t.bg,
+          shadow: Colors.transparent,
+          scrim: Colors.transparent,
+        )
+      : ColorScheme.dark(
+          surface: t.bg,
+          primary: t.text,
+          onPrimary: t.bg,
+          error: t.accent,
+          onError: t.accentInk,
+          outline: t.line,
+          onSurface: t.text,
+          onSurfaceVariant: t.muted,
+        );
+  OutlineInputBorder outline(Color c, [double? width]) => OutlineInputBorder(
         borderRadius: BorderRadius.circular(t.r),
-        borderSide: BorderSide(color: c),
+        borderSide: ink ? BorderSide(color: c, width: width ?? t.stroke) : BorderSide(color: c),
       );
-  final button = ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
-    shape: WidgetStatePropertyAll(
-      RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.r)),
-    ),
-  );
+  final button = ink
+      ? ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.r)),
+          ),
+          elevation: const WidgetStatePropertyAll(0),
+          shadowColor: const WidgetStatePropertyAll(Colors.transparent),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          splashFactory: NoSplash.splashFactory,
+        )
+      : ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.r)),
+          ),
+        );
+  final noShadow = ink ? Colors.transparent : null;
+  final framed = RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.r), side: t.side(t.text));
   return ThemeData(
     useMaterial3: true,
-    brightness: Brightness.dark,
+    brightness: ink ? Brightness.light : Brightness.dark,
     platform: plat,
     visualDensity: touch ? VisualDensity.standard : VisualDensity.compact,
     materialTapTargetSize: touch ? MaterialTapTargetSize.padded : MaterialTapTargetSize.shrinkWrap,
@@ -382,7 +555,7 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
     canvasColor: t.bg,
     fontFamily: family,
     fontFamilyFallback: fallback,
-    textTheme: _withShadows(_oneSize(Typography.material2021().white
+    textTheme: _withShadows(_oneSize((ink ? Typography.material2021().black : Typography.material2021().white)
         .apply(
           fontFamily: family,
           fontFamilyFallback: fallback,
@@ -399,33 +572,143 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
         ), textSize), t.textGlow),
     filledButtonTheme: FilledButtonThemeData(style: button),
     elevatedButtonTheme: ElevatedButtonThemeData(style: button),
-    outlinedButtonTheme: OutlinedButtonThemeData(style: button),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+        style: ink ? button.copyWith(side: WidgetStatePropertyAll(t.side(t.text))) : button),
     textButtonTheme: TextButtonThemeData(style: button),
     iconButtonTheme: IconButtonThemeData(style: button),
     // Switch and checkbox rows as tall as a dropdown or a button (48 touch, 40 with a pointer via the
     // density), not Material's 56 / 72.
     listTileTheme: const ListTileThemeData(minTileHeight: 48, minVerticalPadding: 4),
     switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.accentInk : t.muted),
-      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.accent : t.line),
-      trackOutlineColor: WidgetStatePropertyAll(t.line),
+      // Paper: off is a white thumb in a black frame on white; on is a white thumb on a solid black track.
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected)
+          ? t.accentInk
+          : (ink ? t.text : t.muted)),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected)
+          ? (ink ? t.text : t.accent)
+          : (ink ? t.bg : t.line)),
+      trackOutlineColor: WidgetStatePropertyAll(ink ? t.text : t.line),
+      trackOutlineWidth: ink ? WidgetStatePropertyAll(t.stroke) : null,
+      overlayColor: ink ? const WidgetStatePropertyAll(Colors.transparent) : null,
     ),
     checkboxTheme: CheckboxThemeData(
       fillColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? t.accent : Colors.transparent),
-      checkColor: WidgetStatePropertyAll(t.accentInk),
-      side: BorderSide(color: t.line),
+          (s) => s.contains(WidgetState.selected) ? (ink ? t.text : t.accent) : Colors.transparent),
+      checkColor: WidgetStatePropertyAll(ink ? t.bg : t.accentInk),
+      side: ink ? t.side(t.text) : BorderSide(color: t.line),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.r / 2)),
+      overlayColor: ink ? const WidgetStatePropertyAll(Colors.transparent) : null,
     ),
+    radioTheme: ink
+        ? RadioThemeData(
+            fillColor: WidgetStatePropertyAll(t.text),
+            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          )
+        : null,
     popupMenuTheme: PopupMenuThemeData(
       color: t.bg,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(t.r),
-        side: BorderSide(color: t.text),
+        side: ink ? t.side(t.text) : BorderSide(color: t.text),
       ),
-      elevation: 8,
-      shadowColor: Colors.black,
+      elevation: ink ? 0 : 8,
+      shadowColor: ink ? Colors.transparent : Colors.black,
+      surfaceTintColor: noShadow,
     ),
+    // Paper: Material's own see-through washes (hover, press, splash) and shadows are off; dialogs and sheets
+    // stand on a 2 px black frame instead of a shadow and a dimmed page; rules are 2 px black.
+    splashFactory: ink ? NoSplash.splashFactory : null,
+    hoverColor: noShadow,
+    highlightColor: noShadow,
+    splashColor: noShadow,
+    focusColor: noShadow,
+    shadowColor: noShadow,
+    disabledColor: ink ? t.muted : null,
+    dividerColor: ink ? t.line : null,
+    dividerTheme: ink ? DividerThemeData(color: t.line, thickness: t.stroke, space: 8) : null,
+    pageTransitionsTheme: ink
+        ? const PageTransitionsTheme(builders: {
+            TargetPlatform.android: _NoTransition(),
+            TargetPlatform.iOS: _NoTransition(),
+            TargetPlatform.macOS: _NoTransition(),
+            TargetPlatform.windows: _NoTransition(),
+            TargetPlatform.linux: _NoTransition(),
+            TargetPlatform.fuchsia: _NoTransition(),
+          })
+        : null,
+    dialogTheme: ink
+        ? DialogThemeData(
+            backgroundColor: t.bg,
+            surfaceTintColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            elevation: 0,
+            shape: framed,
+            barrierColor: Colors.transparent,
+          )
+        : null,
+    bottomSheetTheme: ink
+        ? BottomSheetThemeData(
+            backgroundColor: t.bg,
+            surfaceTintColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            elevation: 0,
+            modalElevation: 0,
+            modalBackgroundColor: t.bg,
+            modalBarrierColor: Colors.transparent,
+            shape: framed,
+          )
+        : null,
+    menuTheme: ink
+        ? MenuThemeData(
+            style: MenuStyle(
+              backgroundColor: WidgetStatePropertyAll(t.bg),
+              surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+              shadowColor: const WidgetStatePropertyAll(Colors.transparent),
+              elevation: const WidgetStatePropertyAll(0),
+              side: WidgetStatePropertyAll(t.side(t.text)),
+            ),
+          )
+        : null,
+    cardTheme: ink
+        ? CardThemeData(color: t.bg, surfaceTintColor: Colors.transparent, shadowColor: Colors.transparent, elevation: 0, shape: framed)
+        : null,
+    appBarTheme: ink
+        ? AppBarTheme(
+            backgroundColor: t.bg,
+            foregroundColor: t.text,
+            surfaceTintColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+          )
+        : null,
+    tooltipTheme: ink
+        ? TooltipThemeData(
+            decoration: BoxDecoration(color: t.text, borderRadius: BorderRadius.circular(t.r)),
+            textStyle: TextStyle(color: t.bg, fontWeight: FontWeight.w700),
+            waitDuration: const Duration(milliseconds: 500),
+            exitDuration: Duration.zero,
+          )
+        : null,
+    snackBarTheme: ink
+        ? SnackBarThemeData(
+            backgroundColor: t.text,
+            contentTextStyle: TextStyle(color: t.bg, fontWeight: FontWeight.w700),
+            actionTextColor: t.bg,
+            elevation: 0,
+          )
+        : null,
+    progressIndicatorTheme: ink
+        ? ProgressIndicatorThemeData(color: t.text, linearTrackColor: t.bg, circularTrackColor: t.bg)
+        : null,
+    scrollbarTheme: ink
+        ? ScrollbarThemeData(
+            thumbColor: WidgetStatePropertyAll(t.text),
+            trackColor: const WidgetStatePropertyAll(Colors.transparent),
+            trackBorderColor: const WidgetStatePropertyAll(Colors.transparent),
+          )
+        : null,
+    textSelectionTheme: ink ? TextSelectionThemeData(cursorColor: t.text, selectionHandleColor: t.text) : null,
     inputDecorationTheme: InputDecorationTheme(
       isDense: true,
       // A single line is at least as tall as a control (a multi-line field just grows); the
@@ -438,7 +721,7 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
       floatingLabelBehavior: FloatingLabelBehavior.always,
       border: outline(t.line),
       enabledBorder: outline(t.line),
-      focusedBorder: outline(t.text),
+      focusedBorder: outline(t.text, ink ? 3 : null),
       errorBorder: outline(scheme.error),
       focusedErrorBorder: outline(scheme.error),
       errorStyle: TextStyle(color: scheme.error),

@@ -77,7 +77,7 @@ class TermRowCache {
       return _metrics!.style
           .copyWith(
             color: fg,
-            fontWeight: flags & bold != 0 ? FontWeight.bold : null,
+            fontWeight: flags & bold != 0 || _palette!.eink ? FontWeight.bold : null,
             fontStyle: flags & italic != 0 ? FontStyle.italic : null,
           )
           .getTextStyle();
@@ -92,6 +92,11 @@ class TermRowCache {
     final p = _palette!;
     var fg = p.resolve(s.fg, foreground: true), bg = p.resolve(s.bg, foreground: false);
     if (s.flags & reverse != 0) (fg, bg) = (bg, fg);
+    if (p.eink) {
+      // No blended greys on e-ink: dim black is the dark grey, a dim colour stays itself.
+      if (s.flags & dim != 0 && fg == p.fg) fg = p.base16[7];
+      return (p.onGround(bg == p.bg ? p.glyph(fg) : fg, bg), bg);
+    }
     if (s.flags & dim != 0) fg = Color.lerp(bg, fg, 0.6)!;
     return (fg, bg);
   }
@@ -162,7 +167,7 @@ class TermRowCache {
     final runs = layoutRow(line);
     final bg0 = _palette!.bg;
     final h = _metrics!.cellH;
-    final thick = math.max(1.0, _snap(h / 14, _dpr));
+    final thick = math.max(_palette!.eink ? 2.0 : 1.0, _snap(h / 14, _dpr));
     for (final r in runs) {
       final (_, bg) = _colors(r.style);
       if (bg != bg0) c.drawRect(_cells(r.col, r.cols), Paint()..color = bg);
@@ -263,18 +268,25 @@ class TermPainter extends CustomPainter {
 
     final s = selection;
     if (s != null) {
-      final paint = Paint()..color = palette.fg.withValues(alpha: 0.3);
+      // Paper draws nothing see-through: the selection is a 2 px frame round each row's part.
+      final paint = palette.eink
+          ? (Paint()
+            ..color = palette.fg
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2)
+          : (Paint()..color = palette.fg.withValues(alpha: 0.3));
       final b0 = math.min(s.anchor.x, s.head.x), b1 = math.max(s.anchor.x, s.head.x);
       for (var y = math.max(s.anchor.y, topY); y <= s.head.y && y < m.rows; y++) {
         if (_top(y) >= gridH) break;
         final c0 = s.block ? b0 : (y == s.anchor.y ? s.anchor.x : 0);
         final c1 = s.block ? b1 : (y == s.head.y ? s.head.x : m.cols - 1);
         final top = snap(_top(y));
-        canvas.drawRect(Rect.fromLTRB(snap(c0 * cw), top, snap((c1 + 1) * cw), top + ch), paint);
+        final r = Rect.fromLTRB(snap(c0 * cw), top, snap((c1 + 1) * cw), top + ch);
+        canvas.drawRect(palette.eink ? r.deflate(1) : r, paint);
       }
     }
 
-    final thick = math.max(1.0, snap(ch / 14));
+    final thick = math.max(palette.eink ? 2.0 : 1.0, snap(ch / 14));
     for (final l in links) {
       if (!visible(l.y)) continue;
       final y = snap(_top(l.y) + math.min(cache._baseline + thick, ch - thick));
@@ -305,7 +317,7 @@ class TermPainter extends CustomPainter {
     final x = math.min(m.cx + (_underCursor()?.width ?? 1), m.cols - 1);
     canvas.save();
     canvas.translate(snap(x * metrics.cellW), snap(_top(m.cy)));
-    final muted = Color.lerp(palette.bg, palette.fg, 0.6)!;
+    final muted = palette.eink ? palette.base16[7] : Color.lerp(palette.bg, palette.fg, 0.6)!;
     cache._glyphs(canvas, const GlyphRun(0, 1, '…', TermStyle(), GlyphKind.single), muted, 0);
     canvas.restore();
   }
@@ -319,9 +331,10 @@ class TermPainter extends CustomPainter {
     final paint = Paint()..color = palette.fg;
     final line = math.max(1.0, snap(2));
     if (!focused) {
-      canvas.drawRect(r.deflate(0.5), paint
+      final w = palette.eink ? 2.0 : 1.0;
+      canvas.drawRect(r.deflate(w / 2), paint
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1);
+        ..strokeWidth = w);
       return;
     }
     switch (m.shape) {

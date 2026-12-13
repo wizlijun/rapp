@@ -356,9 +356,9 @@ class _MobileApp extends StatelessWidget {
         theme: themeDataFor(theme, textSize: fallbackTextSize),
         themeMode: ThemeMode.dark,
         // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.
-        builder: state == null && lock == null
+        builder: state == null && lock == null && theme != RappTheme.paper
             ? null
-            : (_, child) {
+            : (context, child) {
                 var app = child!;
                 if (state case final st?) {
                   app = HostProfilesScope(
@@ -370,7 +370,8 @@ class _MobileApp extends StatelessWidget {
                   if (settings && wipe != null) app = AppLockScope(lock: l, wipe: wipe!, child: app);
                   app = AwayCover(lock: l, child: LockGate(lock: l, onForgot: wipe, onWipe: wipe, child: app));
                 }
-                return app;
+                // Paper: no motion for show, bold words (paperMedia), over the lock screen too.
+                return paperScope(context, theme, app);
               },
         home: home,
       );
