@@ -61,6 +61,8 @@ fn decision_word(d: &str) -> &str {
         "busy" | "changed" => "状态刚变",
         "too long" => "太长",
         "empty" => "空的",
+        "left" => "送话的一方已经走了",
+        "terminal sessions are off" => "终端功能没开",
         o => o,
     }
 }
@@ -172,6 +174,8 @@ mod tests {
             ("changed", "状态刚变"),
             ("too long", "太长"),
             ("empty", "空的"),
+            ("left", "送话的一方已经走了"),
+            ("terminal sessions are off", "终端功能没开"),
         ] {
             assert_eq!(decision_word(code), word, "{code}");
         }

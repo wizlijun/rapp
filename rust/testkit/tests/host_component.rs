@@ -1382,6 +1382,8 @@ async fn host_send_reaches_an_idle_host() {
     let a = Rig::start(host_opts(), |root| saved(root, send_settings(root, "host.sh"))).await;
     let r = host_send(&a, json!({"text": "写 ok"})).await;
     assert_eq!((&r["ok"], &r["name"]), (&json!(true), &json!("host")), "{r}");
+    // Which device it is about, as `term send`'s answer says (spec §2, `--json`).
+    assert_eq!(r["device"], json!(a.id), "{r}");
     let term = r["term"].as_str().unwrap().to_string();
     assert!(term.starts_with("term:pty:"), "{r}");
     a.until("the line", |a| !a.lines("got").is_empty()).await;
@@ -1421,7 +1423,7 @@ async fn host_send_refuses_a_blocked_host() {
 async fn host_send_with_the_component_off_is_no_host() {
     let a = Rig::start(host_opts(), |_| {}).await;
     let r = a.ipc(json!({"cmd": "host_send", "text": "x"})).await;
-    assert_eq!(r["error"], "no host", "{r}");
+    assert_eq!((&r["error"], &r["device"]), (&json!("no host"), &json!(a.id)), "{r}");
     // Nor with words that are not there, or too many: those are said first.
     let r = a.ipc(json!({"cmd": "host_send", "text": " "})).await;
     assert_eq!(r["error"], "empty", "{r}");

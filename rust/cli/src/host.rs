@@ -232,11 +232,7 @@ async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: Stri
     let cmd = json!({"cmd": "host_send", "device": on, "caller": caller, "text": text});
     let until = std::time::Instant::now() + Duration::from_secs(wait.unwrap_or(0));
     loop {
-        let r = match ipc::ask(cmd.clone(), HOST_SEND_CALL).await {
-            Ok(Some(r)) => r,
-            Ok(None) => json!({"ok": false, "error": "unsure"}),
-            Err(Gone) => json!({"ok": false, "error": "not_running"}),
-        };
+        let r = answer_of(&cmd["device"], ipc::ask(cmd.clone(), HOST_SEND_CALL).await);
         if r["ok"] == true {
             if json {
                 crate::term::put(&crate::term::one_line(&r));
@@ -250,6 +246,17 @@ async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: Stri
             send_failed(json, &r);
         }
         tokio::time::sleep(left.min(SEND_AGAIN)).await;
+    }
+}
+
+/// The answer to `host_send` for the device `on` (as it was given; null for this one): none at all is `unsure`, and names
+/// that device as `rapp term send` names it.
+fn answer_of(on: &Value, asked: Result<Option<Value>, Gone>) -> Value {
+    match asked {
+        Ok(Some(r)) => r,
+        Ok(None) if on.is_null() => json!({"ok": false, "error": "unsure"}),
+        Ok(None) => json!({"ok": false, "error": "unsure", "device": on, "device_name": on}),
+        Err(Gone) => json!({"ok": false, "error": "not_running"}),
     }
 }
 
@@ -777,6 +784,18 @@ mod tests {
         assert_eq!(sent_to(&json!({"ok": true, "term": "term:pty:00000000000000aa", "name": "host", "seq": 3})), "送到了 Host（host #term:pty:00000000000000aa）");
         let far = json!({"ok": true, "term": "term:pty:00000000000000aa", "name": "host", "device": "234567891", "device_name": "mini"});
         assert_eq!(sent_to(&far), "送到了 Host（mini host #term:pty:00000000000000aa）");
+    }
+
+    /// No answer from another device: the line says which one, as `rapp term send`'s does.
+    #[test]
+    fn send_unsure_names_the_device() {
+        let r = answer_of(&json!("mini"), Ok(None));
+        assert_eq!(r, json!({"ok": false, "error": "unsure", "device": "mini", "device_name": "mini"}));
+        assert!(sent_not(&r).1.starts_with("mini：没有等到回应"), "{r}");
+        assert_eq!(answer_of(&Value::Null, Ok(None)), json!({"ok": false, "error": "unsure"}));
+        assert_eq!(answer_of(&json!("mini"), Err(Gone)), json!({"ok": false, "error": "not_running"}));
+        let ok = json!({"ok": true, "term": "t", "device": "234567891", "device_name": "mini"});
+        assert_eq!(answer_of(&json!("mini"), Ok(Some(ok.clone()))), ok);
     }
 
     /// Only the refusals of a Host that cannot take a line now are waited out (spec §4: rules 5 to 9).

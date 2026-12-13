@@ -68,8 +68,8 @@ pub fn line(text: &str, from: &From) -> Result<String, &'static str> {
 }
 
 /// `host_send` from the IPC: `{"text", "caller"?, "device"?}`. The caller is the terminal its `RAPP_TERM` names, else the
-/// one the process at the other end (`peer_pid`) runs in (§4.1). With another device, that one's Host, and the answer says
-/// which device it is about (`device`, `device_name`), as `term send`'s does.
+/// one the process at the other end (`peer_pid`) runs in (§4.1). With another device, that one's Host. The answer says
+/// which device it is about (`device`; for another one `device_name` too), as `term send`'s does.
 pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>) -> Value {
     let to = match crate::term_cmd::target(state, &cmd["device"]) {
         Ok(to) => to,
@@ -82,7 +82,11 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>) -> Valu
         None => From::Cli { device: None },
     };
     match to {
-        None => here(state, from, caller.map(|c| c.0), None, text).await,
+        None => {
+            let mut v = here(state, from, caller.map(|c| c.0), None, text).await;
+            v["device"] = json!(state.cfg.lock().unwrap().id.clone());
+            v
+        }
         Some((id, name)) => {
             let mut v = elsewhere(state, &from, (&id, &name), caller.map(|(term, name, _)| (term, name)), text).await;
             (v["device"], v["device_name"]) = (json!(id), json!(name));
@@ -257,6 +261,17 @@ mod tests {
         assert_eq!(line(&(fits + "x"), &From::Cli { device: None }), Err(TOO_LONG));
         assert_eq!(line("", &term), Err(EMPTY));
         assert_eq!(line(" \t", &term), Err(EMPTY));
+    }
+
+    /// A line for this device says so, as `term send`'s answer does (spec §2, `--json`): refused or not.
+    #[tokio::test]
+    async fn an_answer_here_has_this_device() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let id = crate::term_cmd::tests::ID;
+        for cmd in [json!({"cmd": "host_send", "text": "x"}), json!({"cmd": "host_send", "device": id, "text": " "})] {
+            let r = ipc(&d.svc.state, &cmd, None).await;
+            assert_eq!(r["device"], id, "{cmd}: {r}");
+        }
     }
 
     /// The asker gone (another device hung up): a line that is not the component's yet is not handed over; one it has is
