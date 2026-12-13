@@ -101,7 +101,8 @@ class GatherRecords extends CenterPart {
     if (_failing.remove(project) != null) _notify();
   }
 
-  /// [project]'s records by `seq`, oldest first, one per `id` (the newest). Empty when it is not watched.
+  /// [project]'s records by `seq`, oldest first, one per `id` (the newest). Empty when it is not watched. The maps are
+  /// the ones kept here: read them, never change them.
   List<Map<String, Object?>> of(String project) {
     final p = _projects[project];
     if (p == null) return const [];
@@ -168,6 +169,8 @@ class GatherRecords extends CenterPart {
     _queued[project] = fresh || (was ?? false);
     if (was != null) return;
     _chain = _chain.then((_) {
+      // Queued before an attach, detach or suspend: the slot (if any) belongs to the pull queued after it.
+      if (gen != _gen) return null;
       final f = _queued.remove(project);
       if (f == null) return null;
       return _pull(project, gen, fresh: f);
@@ -179,18 +182,28 @@ class GatherRecords extends CenterPart {
     final p = _projects[project];
     if (link == null || gen != _gen || p == null) return;
     // From 0 (a new service, or months dropped): gather into a new set and swap at the end, so nothing goes blank
-    // while it comes.
+    // while it comes. Otherwise each page is merged as it comes and counts even when a later one fails.
     Map<String, Map<String, Object?>>? into = fresh ? {} : null;
+    final was = (store: p.store, seq: p.seq);
     var store = p.store, seq = fresh ? 0 : p.seq;
-    var changed = false;
+    var changed = false, failed = false, stale = false;
     while (true) {
-      final (st, j) = await link.call('GET', '/gather/v1/since', query: {'seq': '$seq', 'limit': '5000', 'scope': project});
-      if (gen != _gen || !identical(_projects[project], p)) return;
+      (int, Object?) reply;
+      try {
+        reply = await link.call('GET', '/gather/v1/since', query: {'seq': '$seq', 'limit': '5000', 'scope': project});
+      } catch (e) {
+        reply = (0, null);
+        log('gather_fetch', {'error': '$e'});
+      }
+      if (gen != _gen || !identical(_projects[project], p)) {
+        stale = true;
+        break;
+      }
+      final (st, j) = reply;
       if (st != 200 || j is! Map) {
-        log('gather_fetch', {'status': st});
-        _failing[project] ??= clock();
-        _notify();
-        return;
+        if (st != 0) log('gather_fetch', {'status': st});
+        failed = true;
+        break;
       }
       if (j['store'] != store) {
         final first = store == null && seq == 0 && into == null;
@@ -217,25 +230,35 @@ class GatherRecords extends CenterPart {
         }
       }
       if (j['seq'] is int) seq = j['seq'] as int;
-      if (into == null) p.seq = seq; // incremental pages count as they come
+      if (into == null) {
+        // Incremental pages count as they come.
+        p.store = store;
+        p.seq = seq;
+      }
       if (j['more'] != true) break;
     }
-    if (into != null && !_same(into, p.byId)) {
-      p.byId = into;
-      changed = true;
+    if (!stale && !failed && into != null) {
+      if (!_same(into, p.byId)) {
+        p.byId = into;
+        changed = true;
+      }
+      p.store = store;
+      p.seq = seq;
     }
-    if (p.store != store || p.seq != seq) p.dirty = true;
-    p.store = store;
-    p.seq = seq;
-    final wasFailing = _failing.remove(project) != null;
+    // Bookkeeping on every way out, so what was merged shows and is kept.
     if (changed) {
       p.sorted = null;
-      p.dirty = true;
-      log('gather_fetched', {'count': p.byId.length, 'seq': seq});
+      log('gather_fetched', {'count': p.byId.length, 'seq': p.seq});
       if (!_changed.isClosed) _changed.add(project);
     }
-    if (p.dirty) _saveTimer ??= Timer(save, _flush);
-    if (changed || wasFailing) _notify();
+    if (changed || p.store != was.store || p.seq != was.seq) p.dirty = true;
+    if (p.dirty && !_disposed) _saveTimer ??= Timer(save, _flush);
+    var failing = false;
+    if (!stale) {
+      failing = failed ? _failing[project] == null : _failing.remove(project) != null;
+      if (failed) _failing[project] ??= clock();
+    }
+    if (changed || failing) _notify();
   }
 
   _Project _load(String project) {

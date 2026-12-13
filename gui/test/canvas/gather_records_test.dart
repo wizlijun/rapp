@@ -17,12 +17,19 @@ class FakeGather extends StateLink {
 
   /// While set, a call waits for it.
   Completer<void>? gate;
+
+  /// The next call throws, as a dropped connection does.
+  bool throwNext = false;
   final calls = <({String method, String path, Map<String, String> query})>[];
 
   @override
   Future<(int, Object?)> call(String method, String path, {Map<String, String>? query, Object? body}) async {
     calls.add((method: method, path: path, query: {...?query}));
     await gate?.future;
+    if (throwNext) {
+      throwNext = false;
+      throw const StateLinkError(0);
+    }
     if (replies.isEmpty) return (500, null);
     return replies.removeAt(0);
   }
@@ -167,6 +174,68 @@ void main() {
     await g.settled;
     expect(link.calls.map((c) => c.query['seq']).toList(), ['0', '0']);
     expect(g.of('p').map((r) => r['id']).toList(), ['b']);
+  });
+
+  test('a pull queued before a reconnect is not lost', () async {
+    final link = FakeGather()
+      ..replies.addAll([
+        (200, page([rec('a', 1)], seq: 1)),
+        (200, page([rec('a', 1), rec('b', 2)], seq: 2)),
+      ]);
+    final g = GatherRecords(localDir: tmp.path);
+    addTearDown(g.dispose);
+    final gate = link.gate = Completer<void>();
+    unawaited(g.attach(link));
+    g.watch('p');
+    await pumpEventQueue();
+    expect(link.calls, hasLength(1), reason: 'a pull on the way');
+    g.onPush({'what': 'gather.added', 'seq': 2});
+    g.suspend();
+    unawaited(g.attach(link));
+    gate.complete();
+    await g.settled;
+    expect(link.calls, hasLength(2), reason: 'the pull queued by the new attach ran');
+    expect(g.of('p').map((r) => r['id']).toList(), ['a', 'b']);
+  });
+
+  test('a page that fails later keeps the pages before it', () async {
+    final link = FakeGather()
+      ..replies.addAll([
+        (200, page([rec('a', 1), rec('b', 2)], seq: 2, more: true)),
+        (500, null),
+      ]);
+    final g = GatherRecords(localDir: tmp.path, save: Duration.zero);
+    addTearDown(g.dispose);
+    final changed = <String>[];
+    final sub = g.changed.listen(changed.add);
+    addTearDown(sub.cancel);
+    await g.attach(link);
+    g.watch('p');
+    await g.settled;
+    await pumpEventQueue();
+    expect(g.of('p').map((r) => r['id']).toList(), ['a', 'b']);
+    expect(changed, ['p']);
+    expect(g.items.single.state, SyncState.pending);
+    final j = jsonDecode(File('${tmp.path}/gather-cache/p.json').readAsStringSync()) as Map;
+    expect(j['seq'], 2);
+    expect((j['records'] as List), hasLength(2));
+  });
+
+  test('a call that throws shows pending', () async {
+    final link = FakeGather()
+      ..throwNext = true
+      ..replies.add((200, page([rec('a', 1)], seq: 1)));
+    final g = GatherRecords(localDir: tmp.path);
+    addTearDown(g.dispose);
+    await g.attach(link);
+    g.watch('p');
+    await g.settled;
+    expect(g.items.single.state, SyncState.pending);
+    expect(g.of('p'), isEmpty);
+    g.onPush({'what': 'gather.added', 'seq': 1});
+    await g.settled;
+    expect(g.items.single.state, SyncState.synced);
+    expect(g.of('p').map((r) => r['id']).toList(), ['a']);
   });
 
   test('kept on disk and read back', () {
