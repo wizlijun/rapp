@@ -151,13 +151,13 @@
 | 方法和路径 | 做什么 |
 | --- | --- |
 | `GET /who/v1/all` | 当前的表：`{"store","seq","entries":{"<id>":{"v":<版本号>,"at":<毫秒>,"rec":{…}}},"seen":{"<id>":{"state","at"}}}`。删掉的条目不在里面 |
-| `PUT /who/v1/entry/<id>` | body 是整条记录。新的一版，`v` 加 1，回 `{"v":n}`；推 `{"what":"who.changed","id","v"}` |
-| `DELETE /who/v1/entry/<id>` | 写一版「删了」，表里不再有它，历史里还在；推 `who.changed` |
+| `PUT /who/v1/entry/<id>?base=<v>` | body 是整条记录。新的一版，`v` 加 1，回 `{"v":n}`；推 `{"what":"who.changed","id","v"}`。给了 `base` 而它不是现在的版本（`0` 表示应当还没有）：409 `{"v":<现在的>}`，什么都不改。读、改、写回的人（`duty add`、Host 组件抄范围）都带 `base`，409 就重读重来一次 |
+| `DELETE /who/v1/entry/<id>?base=<v>` | 写一版「删了」，表里不再有它，历史里还在；推 `who.changed`。没有这条：404。`base` 同上 |
 | `GET /who/v1/log?id=<id>&since=<毫秒>` | 历史，新的在前，最多 500 版；`id`、`since` 都可省（省了就是整张目录的改动） |
-| `POST /who/v1/seen` | body `{"items":[{"id","state":"up"|"down","at"}]}`。只改「活着没有」（§6.3） |
+| `POST /who/v1/seen` | body `{"items":[{"id","state":"up"|"down","at"}]}`。只改「活着没有」（§6.3）。表里没有的 `id` 不理。回 `{"flipped":[{"id","state"}]}`：这一次翻了的；有翻的推 `{"what":"who.seen","ids":[…]}` |
 
 - 写入时服务只核对：`id` 合乎 §5.1 / §5.2 的样子、记录是对象、`device` 和 `id` 里的设备编号一致、大小。字段内容不核对（CLI 核对，§7.2），以后加字段不用改服务。
-- 每一版服务记下 `at`（服务收到的时间）和 `by`（写的那台设备编号，取自请求经过的本机服务，见 §6.4）。
+- 每一版服务记下 `at`（服务收到的时间）和 `by`（写的那台设备编号）。实现时定：CLI 和 `rapp center prefs` 一样直接连中心服务，中间没有本机服务能替它作证，所以 `by` 就取记录的 `device`（§6.4 已经要求两者一致）。
 
 ### 6.2 存盘
 
@@ -281,7 +281,7 @@ Host 组件每一轮巡检顺手跑一次 `rapp who check` 的同一段代码，
 | 改什么 | 在哪 |
 | --- | --- |
 | `who` 块 | `services/center/src/who/`（新），`builtin.rs` 的 `table` 加一行，`api/who.md`、`api/samples/who.ndjson`，`/v1/health` 的 `size.who` |
-| 本机服务转发 | 照 `gather` 的路，CLI → 本机服务 IPC → 中心服务；`by` 由本机服务填 |
+| 中心服务怎么连 | 读写（`ls`、`show`、`log`、`put`、`rm`、`duty`）：CLI 照 `rapp center prefs`，从本机服务的 IPC 拿到中心服务地址后直接连。`check`、`scan`、抄范围：在本机服务里做（`rust/service/src/who/`），巡检和 CLI 走同一段代码，CLI 经 IPC `who_check`、`who_scan` 调用 |
 | CLI | `rust/cli/src/who.rs`（新），`args.rs` 加 `rapp who` 一段和 `--help` |
 | 巡检 | Host 组件（`rust/service/src/host/component.rs`）每轮跑 check；`rust/patrol` 把 up→down 写进叫醒 |
 | 技能和样板 | `integrations/host/rapp-host-who.md`（新）、`rapp-host-dispatch.md` 一句、`integrations/host/docs/PATROL.md` 一行；`rapp host install` 拷新技能 |
