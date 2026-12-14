@@ -15,6 +15,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_model.dart';
+import 'package:rapp/ui/lamp.dart' show Lamp;
 import 'package:rapp/ui/sessions_tab.dart';
 import 'package:rapp/ui/card_lines.dart' show programPart;
 
@@ -181,7 +182,7 @@ void main() {
     expect(s.listed.where((e) => e.app == 'b'), hasLength(1));
   });
 
-  testWidgets('a labelled terminal that is gone says CLI · 已停止 and 启动, and starts a new one that takes its label', (
+  testWidgets('a labelled terminal that is gone stands as no card (SF-261215-01); 启动 of its entry takes its label', (
     tester,
   ) async {
     await boot(tester);
@@ -218,12 +219,11 @@ void main() {
     });
     await showOverview(tester);
     const key = 'block-m1/term:pty:old';
-    expect(inside(key, find.text('后端')), findsOneWidget);
-    expect(inside(key, find.textContaining('已停止')), findsOneWidget);
-    expect(inside(key, find.byKey(const Key('card-kind-cli'))), findsOneWidget);
-    expect(inside(key, find.text('启动')), findsOneWidget);
+    expect(find.byKey(const Key(key)), findsNothing);
+    expect(find.textContaining('已停止'), findsNothing);
 
-    await tester.tap(find.byKey(const Key(key)));
+    // 重开 of a layout cell still starts one from it (layout_state_test), with its label.
+    await tester.runAsync(() => s.openStandby(_stopped('m1', 'term:pty:old')));
     await settle(tester);
     final open = t.sent.singleWhere((m) => m['cmd'] == 'open_term');
     expect(open['label_from'], 'term:pty:old');
@@ -526,12 +526,10 @@ void main() {
       expect(inside('block-m1/term:pty:live', find.byTooltip('approve cargo test')), findsOneWidget);
       expect(inside('block-m1/term:pty:live', find.text('对齐 0.15.44')), findsOneWidget);
 
+      // Gone: no card (SF-261215-01); started again (重开 of a layout cell) it opens in ghostty with its label.
       const goneKey = 'block-m1/term:pty:gone';
-      expect(inside(goneKey, find.text('巡检脚本')), findsOneWidget);
-      expect(inside(goneKey, find.textContaining('已停止')), findsOneWidget);
-      expect(inside(goneKey, find.text('启动')), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key(goneKey)));
+      expect(find.byKey(const Key(goneKey)), findsNothing);
+      await tester.runAsync(() => s.openStandby(_stopped('m1', 'term:pty:gone')));
       await settle(tester);
       final open = t.sent.singleWhere((m) => m['cmd'] == 'open_term');
       expect((open['app'], open['label_from']), ('ghostty', 'term:pty:gone'));
@@ -607,3 +605,15 @@ void main() {
   });
 
 }
+
+/// A gone labelled terminal's entry, as 重开 of a layout cell goes by.
+SessionEntry _stopped(String id, String app) => SessionEntry(
+      sid: null,
+      id: id,
+      app: app,
+      appName: app,
+      device: id,
+      path: '',
+      lamp: Lamp.notOpened,
+      standby: Standby.stopped,
+    );

@@ -13,7 +13,7 @@ import 'main_state.dart' show MainState;
 import 'model_mark.dart' show modelMarkOf;
 import 'card_detail.dart';
 import 'card_lines.dart';
-import 'card_menu.dart' show CardMenu, detailAction, termResetAction;
+import 'card_menu.dart' show CardMenu, CardMenuAction, detailAction, termResetAction;
 import 'session_block.dart' show HostLook, SessionCard;
 import 'term_tree.dart';
 import 'tokens.dart';
@@ -41,7 +41,11 @@ class LocalTerms extends StatelessWidget {
     this.onAnswer,
     this.onReset,
     this.modelPolicy,
+    this.onQuit,
   });
+
+  /// 「退出」 of a row (SF-261215-01); null: the menu has no such row.
+  final CardMenuAction Function(TermRow row)? onQuit;
 
   /// The tiers of this machine's Host's 模型策略 for the rows' model marks; null: the table's own.
   final ModelPolicy? modelPolicy;
@@ -171,6 +175,7 @@ class LocalTerms extends StatelessWidget {
     return termRowCard(
       context,
       r,
+      quit: onQuit?.call(r),
       by: by,
       onTap: front == null ? null : () => front(r.id),
       onReset: reset == null ? null : () => reset(r.id),
@@ -201,6 +206,7 @@ Widget termRowCard(
   CardMenu Function(CardDetail detail)? menu,
   VoidCallback? onReset,
   ModelPolicy? policy,
+  CardMenuAction? quit,
 }) {
   final t = RappTokens.of(context);
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
@@ -232,7 +238,11 @@ Widget termRowCard(
     onTap: onTap,
     working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
     menu: menu?.call(detail) ??
-        CardMenu(detail: detail, primary: detailAction(detail), actions: [if (onReset != null) termResetAction(onReset)]),
+        CardMenu(
+            detail: detail,
+            primary: detailAction(detail),
+            actions: [if (onReset != null) termResetAction(onReset)],
+            destructive: [?quit]),
     host: host,
     model: model,
     keep: r.keep,

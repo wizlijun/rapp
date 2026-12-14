@@ -33,6 +33,7 @@ import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
 import 'working_line.dart';
 import 'workspace_store.dart' show AppRef;
+import 'card_quit.dart' show quitAction;
 
 const sessionBlockHeight = 56.0;
 
@@ -723,6 +724,7 @@ class SessionBlock extends StatelessWidget {
             actions: [if (verb != null && canAct) openAction(verb, onTap), if (reset != null) termResetAction(reset)],
             labels: labels,
             projects: tagged ? ProjectTarget.session(state, entry.key, MainState.appRefOf(entry)) : null,
+            destructive: [quitAction(state, entry)],
           );
     final card = KeyedSubtree(
       key: Key('$keyPrefix-${entry.key}'),

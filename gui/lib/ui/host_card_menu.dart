@@ -50,6 +50,12 @@ CardMenu hostCardMenu(MainState state, String deviceId,
           label: '下岗…',
           onPick: (c, _) => retireHost(c, state, deviceId),
         ),
+        // The one every card has, in the same place (SF-261215-01): as 下岗, and its terminal leaves 恢复终端.
+        CardMenuAction(
+          key: const Key('menu-quit'),
+          label: '退出',
+          onPick: (c, _) => retireHost(c, state, deviceId, quit: true),
+        ),
       ],
     );
 
@@ -67,6 +73,10 @@ LabelEdit? hostLabels(MainState state, String deviceId, TermRow row) {
   );
 }
 
+/// 「退出」's question on the Host's card: it always asks, whatever the Host is doing.
+String hostQuitQuestion(String name) =>
+    'Host「$name」退出后不再巡检，要重新上岗才回来。它的终端会关掉，正在做的会停下，恢复终端里也不再有它。目录和档案留着。';
+
 String hostRetireQuestion(String name) =>
     '让$name下岗？它的终端会关掉，正在做的会停下。目录、档案、它开的终端都留着，以后在设备菜单里点『唤醒』就回来。';
 
@@ -82,6 +92,7 @@ Future<void> retireHost(
   String deviceId, {
   ComponentsSource? source,
   Future<void> Function(String deviceId, String termId)? endOnDevice,
+  bool quit = false,
 }) async {
   if (_retiring.contains(deviceId)) return;
   final presence = state.hostPresenceOf(deviceId);
@@ -96,7 +107,7 @@ Future<void> retireHost(
     final ok = await showDialog<bool>(
       context: context,
       animationStyle: popupMotion(context),
-      builder: (_) => _RetireDialog(name: presence.name),
+      builder: (_) => _RetireDialog(name: presence.name, quit: quit),
     );
     if (ok != true) return;
     // Its terminal as it is now, not when the menu opened: the component may have opened another one meanwhile. Read
@@ -124,6 +135,7 @@ Future<void> retireHost(
       }
       // A record of that terminal (a view open) goes the way 结束终端 takes it off.
       await state.endTerm('$deviceId/$termId');
+      if (quit) await state.forgetQuitHost(deviceId, termId);
     } catch (e) {
       state.say('Host 已下岗，但它的终端没关掉：${_why(e)}');
     }
@@ -133,8 +145,11 @@ Future<void> retireHost(
 }
 
 class _RetireDialog extends StatefulWidget {
-  const _RetireDialog({required this.name});
+  const _RetireDialog({required this.name, this.quit = false});
   final String name;
+
+  /// 退出 (SF-261215-01) rather than 下岗.
+  final bool quit;
 
   @override
   State<_RetireDialog> createState() => _RetireDialogState();
@@ -160,7 +175,7 @@ class _RetireDialogState extends State<_RetireDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        content: Text(hostRetireQuestion(widget.name)),
+        content: Text(widget.quit ? hostQuitQuestion(widget.name) : hostRetireQuestion(widget.name)),
         actions: [
           RappButton.quiet(
             key: const Key('host-retire-cancel'),
@@ -170,7 +185,7 @@ class _RetireDialogState extends State<_RetireDialog> {
           ),
           RappButton.danger(
             key: const Key('host-retire-ok'),
-            label: '下岗',
+            label: widget.quit ? '退出' : '下岗',
             onPressed: () => Navigator.pop(context, true),
           ),
         ],

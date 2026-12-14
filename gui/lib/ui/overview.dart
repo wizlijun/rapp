@@ -54,7 +54,8 @@ import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
 import 'pinned_cards.dart';
-import 'session_model.dart' show SessionEntry;
+import 'session_model.dart' show SessionEntry, Standby;
+import 'card_quit.dart' show quitLocalAction;
 import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
 import 'term_tree.dart' show openedByHost, termIndent;
@@ -1301,6 +1302,7 @@ class _Column extends StatelessWidget {
                 ? null
                 : (r, keys) => state.hub?.replyTerm(localId, r.id, seq: r.ps?.seq, keys: keys),
             onReset: state.resetLocalTerm,
+            onQuit: localId == null ? null : (r) => quitLocalAction(state, localId, r),
           );
     final localStrain = id == null ? state.strainOf(state.localLoadId ?? '', load?.headroom) : null;
     final hostCard = hostDevice == null
@@ -1386,10 +1388,20 @@ class _Column extends StatelessWidget {
       required bool Function(T) matters,
       required List<Widget> Function(List<T> part, {required bool under}) cards,
       List<Widget> pins = const [],
+      bool Function(T)? placeholder,
     }) {
       if (card == null && items.isEmpty && pins.isEmpty) return null;
-      // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
-      final plan = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', items, keyOf, matters);
+      // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place. The
+      // placeholders (a pinned member whose terminal is gone, SF-261215-01) never take a place before what runs:
+      // after it, while the column has room ([MainState.wallShown]), the rest at the end of 「还有 N 个」.
+      final last = placeholder == null ? const [] : [for (final i in items) if (placeholder(i)) i];
+      final live = last.isEmpty ? items : [for (final i in items) if (!last.contains(i)) i];
+      final planned = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', live, keyOf, matters);
+      final room = planned.folded.isNotEmpty ? 0 : math.max(0, MainState.wallShown - planned.shown.length);
+      final plan = (
+        shown: [...planned.shown, ...last.take(room).cast<T>()],
+        folded: [...planned.folded, ...last.skip(room).cast<T>()],
+      );
       final under = card != null;
       final more = name == null ? colKey : '$colKey-$name';
       return Column(
@@ -1449,6 +1461,7 @@ class _Column extends StatelessWidget {
                         by: by,
                         onTap: switch (localWiring?.onFront) { final f? => () => f(r.id), _ => null },
                         onReset: switch (localWiring?.onReset) { final f? => () => f(r.id), _ => null },
+                        quit: localWiring?.onQuit?.call(r),
                         strain: localStrain!,
                         now: state.now(),
                         onAnswer: switch (localWiring?.onAnswer) { final a? => (keys) => a(r, keys), _ => null },
@@ -1461,6 +1474,7 @@ class _Column extends StatelessWidget {
             items: [...crewIn, ...crewOut],
             keyOf: (e) => e.key,
             matters: state.entryMatters,
+            placeholder: (e) => e.standby == Standby.stopped,
             cards: (part, {required under}) => blocks(part, under: under, host: crewOf));
     // Under the counts row's filter there are no cards: one list, as before the groups (spec: 照原来的位置平排).
     final termGroup = group<SessionEntry>(filtered ? null : 'term',
@@ -1468,6 +1482,7 @@ class _Column extends StatelessWidget {
         items: [for (final e in rest) if (filtered || isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
+            placeholder: (e) => e.standby == Standby.stopped,
         cards: blocks,
         pins: [for (final p in pinned.pins) if (termFavorite(p.favorite)) pinCard(p)]);
     final deskGroup = filtered
@@ -1481,6 +1496,7 @@ class _Column extends StatelessWidget {
         items: [for (final e in rest) if (!isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
+            placeholder: (e) => e.standby == Standby.stopped,
         cards: blocks,
         pins: [for (final p in pinned.pins) if (!termFavorite(p.favorite)) pinCard(p)]);
     final groups = [?hostGroup, ?termGroup, ?deskGroup];
@@ -1596,6 +1612,7 @@ class _Column extends StatelessWidget {
                 onFront: localWiring!.onFront,
                 onAnswer: localWiring.onAnswer,
                 onReset: localWiring.onReset,
+                onQuit: localWiring.onQuit,
                 modelPolicy: localId == null ? null : state.modelPolicyOf(localId),
               ),
             ),

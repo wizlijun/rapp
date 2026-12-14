@@ -135,7 +135,9 @@ void main() {
     final m = hostCardMenu(st, 'd1', detail: detail);
     expect(m.primary!.key, const Key('host-menu-settings'));
     expect(m.primary!.label, '设置…');
-    expect(m.destructive.map((a) => (a.key, a.label)), [(const Key('host-menu-retire'), '下岗…')]);
+    // 退出 last, as on every card (SF-261215-01).
+    expect(m.destructive.map((a) => (a.key, a.label)),
+        [(const Key('host-menu-retire'), '下岗…'), (const Key('menu-quit'), '退出')]);
     // 重新上岗… among its own rows; 下岗… stays last.
     expect(m.actions.map((a) => (a.key, a.label)), [(const Key('host-menu-restart'), '重新上岗…')]);
     // It follows its device's column: no projects part (card-menu spec §5.2).
