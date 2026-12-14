@@ -169,7 +169,7 @@ String connectionFailureHint(String raw, {int? peerPort, bool relayed = false}) 
   final timeout = lower.contains('timed out') || lower.contains('timeout') || lower.contains('no reply');
   final connection = lower == 'timed out' || lower == 'timeout' || lower == 'no reply' ||
       lower.startsWith('connect ') || lower.startsWith('connection ') || lower.startsWith('relay unreachable:') || lower.startsWith('relay:');
-  if (lower.contains('password required')) return '要输入对方电脑的密码（在那台电脑的「本机」页）';
+  if (lower.contains('password required')) return '要输入对方电脑的设备密码（在那台电脑的「本机」页，不是开机密码）';
   if (!timeout || !connection) return disconnectWord(raw);
   if (relayed || lower.startsWith('relay unreachable:') || lower.startsWith('relay:')) {
     return '连接超时，原因尚未确定。请确认对方在线、ID 正确，并检查中继接入点、网络隔离及防火墙是否允许访问中继配置的端口。';

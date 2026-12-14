@@ -26,6 +26,7 @@
 		A1000000000000000000F009 /* RappCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F008 /* RappCore */; };
 		A1000000000000000000F00B /* SessionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F00A /* SessionPlugin.swift */; };
 		A1000000000000000000F00D /* UnlockPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F00C /* UnlockPlugin.swift */; };
+		A10000000000000000005A02 /* PosPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000005A01 /* PosPlugin.swift */; };
 		A1000000000000000000F00F /* SpeechPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F00E /* SpeechPlugin.swift */; };
 		A1000000000000000000F013 /* SpeechEngineApple.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F012 /* SpeechEngineApple.swift */; };
 		A1000000000000000000F015 /* SpeechEngineXasr.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F014 /* SpeechEngineXasr.swift */; };
@@ -83,6 +84,7 @@
 		A1000000000000000000F01C /* WebPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPreview.swift; sourceTree = "<group>"; };
 		A1000000000000000000F00A /* SessionPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SessionPlugin.swift; path = ../macos/Runner/SessionPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F00C /* UnlockPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UnlockPlugin.swift; path = ../macos/Runner/UnlockPlugin.swift; sourceTree = SOURCE_ROOT; };
+		A10000000000000000005A01 /* PosPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PosPlugin.swift; path = ../macos/Runner/PosPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F00E /* SpeechPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechPlugin.swift; path = ../macos/Runner/SpeechPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F012 /* SpeechEngineApple.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechEngineApple.swift; path = ../macos/Runner/SpeechEngineApple.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F014 /* SpeechEngineXasr.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechEngineXasr.swift; path = ../macos/Runner/SpeechEngineXasr.swift; sourceTree = SOURCE_ROOT; };
@@ -163,6 +165,7 @@
 				A1000000000000000000F01C /* WebPreview.swift */,
 				A1000000000000000000F00A /* SessionPlugin.swift */,
 				A1000000000000000000F00C /* UnlockPlugin.swift */,
+				A10000000000000000005A01 /* PosPlugin.swift */,
 				A1000000000000000000F00E /* SpeechPlugin.swift */,
 				A1000000000000000000F012 /* SpeechEngineApple.swift */,
 				A1000000000000000000F014 /* SpeechEngineXasr.swift */,
@@ -341,6 +344,7 @@
 				A1000000000000000000F01D /* WebPreview.swift in Sources */,
 				A1000000000000000000F00B /* SessionPlugin.swift in Sources */,
 				A1000000000000000000F00D /* UnlockPlugin.swift in Sources */,
+				A10000000000000000005A02 /* PosPlugin.swift in Sources */,
 				A1000000000000000000F00F /* SpeechPlugin.swift in Sources */,
 				A1000000000000000000F013 /* SpeechEngineApple.swift in Sources */,
 				A1000000000000000000F015 /* SpeechEngineXasr.swift in Sources */,

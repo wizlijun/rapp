@@ -4,7 +4,8 @@
 //! Whose a terminal is, its own device decides. What that one cannot look up, the device of the caller tells it: what the
 //! caller is called now, and whether the terminal that opened another is gone. Which device that is, only its hello says.
 
-use super::{caller, is_id, outcome, request, term_id, trace, Verb, NO_ID, OFFLINE, OLD_DEVICE, OPEN_WAIT, UNKNOWN_DEVICE, VERBS};
+use super::{caller, is_id, outcome, request, term_id, trace, Verb, LOOK_WAIT, NO_ID, OFFLINE, OLD_DEVICE, OPEN_WAIT, UNKNOWN_DEVICE, VERBS};
+use crate::host::plan::NO_HOST;
 use crate::peer::log_request;
 use crate::pipe::PipeErr;
 use crate::res::serve::taken;
@@ -13,6 +14,7 @@ use crate::term::{finish, Within};
 use rapp_conn::dial::reply_wait;
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok, read_json, write_json, MAX_LINE};
+use rapp_net::log::Lvl;
 use rapp_net::msg::{FarCaller, Op};
 use rapp_term::by::{Caller, Far};
 use rapp_term::id::TermId;
@@ -30,8 +32,8 @@ use tokio::time::timeout;
 /// How long one command may take in all: the CLI waits 150 s for an open or a resume and 75 s for any other.
 const OPEN_ALL: Duration = Duration::from_secs(146);
 const ALL: Duration = Duration::from_secs(72);
-/// How long serve here has to say whether a terminal is there, its start included; that takes it about 8 s at most.
-const LOOK_WAIT: Duration = Duration::from_secs(10);
+/// The same for `rapp host send --on`: the way found and the whole reply (60 s), well within the CLI's 110 s.
+const HOST_SEND_ALL: Duration = Duration::from_secs(97);
 /// How long finding the way to the other device may take: a connection that is dead and does not know it yet costs 20 s.
 const PING_WAIT: Duration = Duration::from_secs(33);
 /// How long the other device has to take a reply: it waits no longer for one that can be long.
@@ -48,6 +50,11 @@ const BAD_ARGS: &str = "bad arguments";
 /// The longest name of a caller that is taken from another device, in characters.
 const NAME_MAX: usize = 255;
 
+/// The `term_cmd` that is a line to the Host of the device (`rapp host send --on`, host-send spec 2026-12-13 §2).
+const HOST_SEND: &str = "host_send";
+/// What a device that has no name to go by is called in the source of a line to the Host.
+const UNNAMED: &str = "另一台设备";
+
 /// What a list says of each terminal.
 /// How long a send or an open from another device waits for a person here, at most: a request between two devices has
 /// a fixed time.
@@ -56,8 +63,9 @@ const FAR_HOLD: u64 = 10;
 const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent", "card", "notes", "ai", "need"];
 
 /// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
-/// it sees a request it has closed, which keeps it from what it has not begun.
-pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Output = ()>) -> Value {
+/// it sees a request it has closed, which keeps it from what it has not begun. `peer_pid`, the process that ran it, goes
+/// with the lookup of its caller here ([`called`]).
+pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, peer_pid: Option<u32>, left: impl Future<Output = ()>) -> Value {
     let verb = match Verb::far(cmd) {
         Ok(verb) => verb,
         Err(e) => return err(e),
@@ -66,6 +74,8 @@ pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Ou
     let traced = verb.traced(cmd);
     // While the other device may be changing something.
     let sent = AtomicBool::new(false);
+    // The terminal of this device it was done for, when that is not the one `RAPP_TERM` names.
+    let took = std::sync::Mutex::new(None);
     let silent = |unsent: &str| err(if sent.load(Ordering::Relaxed) { code::UNSURE } else { unsent });
     let v = if own.is_none() && traced.is_some() {
         err(NO_ID)
@@ -74,26 +84,41 @@ pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Ou
         tokio::select! {
             biased;
             () = left => silent(LEFT),
-            r = timeout(all, done_there(state, id, verb, cmd, &sent)) => match r {
+            r = timeout(all, done_there(state, id, verb, cmd, peer_pid, &sent, &took)) => match r {
                 Ok(r) => r.unwrap_or_else(|e| err(&e)),
                 Err(_) => silent(OFFLINE),
             },
         }
     };
     if let (Some(op), Some(own)) = (traced, &own) {
-        trace(state, own, op, caller(cmd, own).as_ref(), Some(id), &v);
+        let took = took.into_inner().unwrap_or_else(|e| e.into_inner());
+        let caller = caller(cmd, own).map(|c| Caller { term: took.unwrap_or(c.term), ..c });
+        trace(state, own, op, caller.as_ref(), Some(id), &v);
     }
     v
 }
 
-/// [`ask`], however long it takes; the error is why the other device gave no answer, or was not asked.
-async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent: &AtomicBool) -> Result<Value, String> {
+/// [`ask`], however long it takes; the error is why the other device gave no answer, or was not asked. `took` gets the
+/// terminal the caller was taken for when that is another than the given one.
+async fn done_there(
+    state: &Arc<State>,
+    id: &str,
+    verb: &Verb,
+    cmd: &Value,
+    peer_pid: Option<u32>,
+    sent: &AtomicBool,
+    took: &std::sync::Mutex<Option<String>>,
+) -> Result<Value, String> {
     let traced = verb.traced(cmd);
     let mut host = false;
     let who = match term_id(&cmd["caller"]).filter(|_| traced.is_some()) {
-        Some(term) => called(state, term).await?.map(|(name, h)| {
+        Some(given) => called(state, given, peer_pid).await?.map(|(term, name, h)| {
             host = h;
-            FarCaller { term: term.into(), name, gone: None }
+            if term != given {
+                state.log.event(Lvl::Info, "term_caller_by_process", json!({"given": given, "term": term}));
+                *took.lock().unwrap_or_else(|e| e.into_inner()) = Some(term.clone());
+            }
+            FarCaller { term, name, gone: None }
         }),
         None => None,
     };
@@ -120,7 +145,7 @@ async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent
     // It is the caller's if the terminal that opened it is gone: to be looked up here, and then asked for once more.
     let refused = |e: &str| anew(verb, &json!({"ok": false, "error": e, "term": r["term"]}));
     let Some(parent) = term_id(&r["parent"]) else { return Ok(refused(code::NOT_OWN)) };
-    match called(state, parent).await {
+    match called(state, parent, None).await {
         Ok(None) => {
             let again = op(Some(FarCaller { gone: Some(parent.into()), ..who }));
             Ok(anew(verb, &send(state, id, &again, sent).await?))
@@ -130,19 +155,69 @@ async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent
     }
 }
 
+/// `rapp host send` to the Host of the device `id`. `caller`: the terminal of this device it was run in, by id and name.
+/// The answer has what that device says of its Host (`term`, `name`, `seq`), or why it took nothing; one that does not know
+/// the command has no Host to take it (`NO_HOST`, spec §4 rule 3). `again`: `--wait` asks once more, which that device
+/// records only when it says something new. Once `left` completes (the command line hung up) the request is dropped, and
+/// that device begins nothing for it.
+pub async fn host_send(state: &Arc<State>, id: &str, caller: Option<(String, String)>, text: &str, again: bool, left: impl Future<Output = ()>) -> Value {
+    let caller = caller.map(|(term, name)| FarCaller { term, name, gone: None });
+    let mut args = json!({"text": text});
+    if again {
+        args["again"] = json!(true);
+    }
+    let op = Op::TermCmd { cmd: HOST_SEND.into(), caller, args };
+    let sent = AtomicBool::new(false);
+    let silent = |unsent: &'static str| err(if sent.load(Ordering::Relaxed) { code::UNSURE } else { unsent });
+    let r = tokio::select! {
+        biased;
+        () = left => return silent(crate::host::send::LEFT),
+        r = timeout(HOST_SEND_ALL, host_sent(state, id, &op, &sent)) => match r {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => return err(&e),
+            Err(_) => return silent(OFFLINE),
+        },
+    };
+    if r["ok"] != true {
+        return err(match refusal(&r) {
+            OLD_DEVICE => NO_HOST,
+            e => e,
+        });
+    }
+    let Some(term) = term_id(&r["term"]) else { return err(code::UNSURE) };
+    let name = r["name"].as_str().filter(|n| !n.contains(char::is_control)).unwrap_or_default();
+    json!({"ok": true, "term": term, "name": name, "seq": r["seq"].as_u64()})
+}
+
+/// [`host_send`]'s `op`, however long it takes; the error is why the other device gave no answer, or was not asked.
+async fn host_sent(state: &Arc<State>, id: &str, op: &Op, sent: &AtomicBool) -> Result<Value, String> {
+    // It goes out once, so the way is found first.
+    let pong = timeout(PING_WAIT, crate::pipe::request(state, id, &Op::Ping)).await;
+    let pong = pong.map_err(|_| OFFLINE)?.map_err(unasked)?;
+    if pong["ok"] != true {
+        return Ok(err(refusal(&pong)));
+    }
+    send(state, id, op, sent).await
+}
+
 /// Whether `argv` (as asked) is an AI CLI that names no model, which the Host may not send off.
 fn crew_without_model(argv: &Value) -> bool {
     let words: Option<Vec<String>> = argv.as_array().and_then(|a| a.iter().map(|w| w.as_str().map(String::from)).collect());
     words.is_some_and(|w| rapp_term::ai_start::crew_without_model(&w))
 }
 
-/// What this device's terminal `term` is called, and whether it is the Host's; none when it is gone, `busy` when that
-/// cannot be told now.
-async fn called(state: &Arc<State>, term: &str) -> Result<Option<(String, bool)>, &'static str> {
-    let req = json!({"op": "find", "term": term});
+/// This device's terminal `term` by its id, what it is called and whether it is the Host's; none when it is gone, `busy`
+/// when that cannot be told now. With `pid`, the process that ran a command in it: when `term` (its `RAPP_TERM`) is gone,
+/// the terminal that process runs in, which serve finds within the same lookup (host send spec §4.1).
+async fn called(state: &Arc<State>, term: &str, pid: Option<u32>) -> Result<Option<(String, String, bool)>, &'static str> {
+    let mut req = json!({"op": "find", "term": term});
+    if let Some(pid) = pid {
+        req["caller_pid"] = json!(pid);
+    }
     let r = timeout(LOOK_WAIT, crate::term::local(state, &req, LOOK_WAIT)).await.map_err(|_| code::BUSY)?;
     match r["name"].as_str() {
-        Some(name) if r["ok"] == true => Ok(Some((name.into(), r["host_agent"] == true))),
+        // Serve says which one it found; one of before this, only of the given one.
+        Some(name) if r["ok"] == true => Ok(Some((term_id(&r["term"]).unwrap_or(term).into(), name.into(), r["host_agent"] == true))),
         _ if r["error"] == code::NOT_FOUND => Ok(None),
         _ => Err(code::BUSY),
     }
@@ -229,6 +304,9 @@ fn time_here(op: &Op) -> Duration {
 pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let within = Within::All(time_here(&op));
     let Op::TermCmd { cmd, caller, args } = op else { return finish(&mut s, &err("unknown op")).await };
+    if cmd == HOST_SEND {
+        return host_send_here(state, s, peer, caller, &args).await;
+    }
     // One of a newer version, or one that is not for another device (`HERE`).
     let Some(verb) = VERBS.iter().find(|v| v.word == cmd) else { return finish(&mut s, &err("unknown op")).await };
     let here = state.cfg.lock().unwrap().id.clone();
@@ -283,9 +361,59 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
     if gone {
         return Ok(());
     }
+    super::to_the_host(state, verb, &mut r);
     finish(&mut s, &r).await?;
     taken(&mut s, TAKE_WAIT).await;
     Ok(())
+}
+
+/// A line from another device to the Host of this one (host-send spec §3): its source has the name this device has for that
+/// one, and the terminal there it was run in, if any. Behind the gate of the terminal requests, and no other: nobody here
+/// is asked. The audit record has the device it came from; the access record what came of it, without the words.
+async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Option<FarCaller>, args: &Value) -> anyhow::Result<()> {
+    use crate::host::send::{here_unless, refuse, From};
+    let own = state.cfg.lock().unwrap().id.clone();
+    let device = sender_name(state, peer);
+    let from = match spoken_for(peer, caller, own.as_deref()) {
+        // The Host answers to `<device id>/<number>` (§3).
+        Some((c, far)) => From::Term { device: Some((device, c.dev)), name: far.name, num: c.term },
+        None => From::Cli { device: Some(device) },
+    };
+    let text = args["text"].as_str().unwrap_or_default();
+    // `--wait` asking once more: recorded only when it says something new.
+    let again = args["again"] == true;
+    let mut gone = false;
+    let (r, noted) = match crate::term::allowed(state) {
+        // Refused, and audited all the same (spec §7.12).
+        Err(e) => refuse(state, &from, peer.id.as_deref(), text, &e, again),
+        // Once the asker is gone nothing is begun for it.
+        Ok(_) => {
+            let left = async {
+                closed(&mut s).await;
+                gone = true;
+            };
+            here_unless(state, from, None, peer.id.clone(), text, again, left).await
+        }
+    };
+    if noted {
+        let result = if r["ok"] == true { "ok" } else { r["error"].as_str().unwrap_or(BAD_REPLY) };
+        log_request(state, peer, json!({"op": "term_cmd", "cmd": HOST_SEND}), &json!({"error": result}));
+    }
+    if gone {
+        return Ok(());
+    }
+    finish(&mut s, &r).await?;
+    taken(&mut s, TAKE_WAIT).await;
+    Ok(())
+}
+
+/// What the device of `peer` is called here: by its name in this device's list, else by the name it gave itself, else by
+/// its id. Any of them may be anything, so only one that every list would show goes.
+fn sender_name(state: &State, peer: &Peer) -> String {
+    let fit = |n: &String| !n.is_empty() && !n.contains(char::is_control) && n.chars().count() <= NAME_MAX;
+    let listed = peer.id.as_ref().and_then(|id| crate::pipe::known_hosts(&state.home).into_iter().find(|h| &h.id == id));
+    let named = listed.map(|h| h.name).filter(fit).or_else(|| peer.name.clone().filter(fit));
+    named.or_else(|| peer.id.clone().filter(fit)).unwrap_or_else(|| UNNAMED.into())
 }
 
 /// The caller `c` on the device of `peer`, as serve takes it. None without that one's id, or with the id of this device,
@@ -454,6 +582,34 @@ pub(crate) mod tests {
         })
     }
 
+    /// A command for another device run by a process whose `RAPP_TERM` is no more (host send spec §4.1): the lookup of its
+    /// caller here goes with that process, within the time the command has; what serve finds is the caller there and in the
+    /// trace.
+    #[tokio::test]
+    async fn a_stale_caller_is_found_by_its_process() {
+        let stale = "term:pty:00000000000000dd";
+        let mut b = fake(done);
+        let mut a = dev(|req| {
+            Some(match req["caller_pid"] == 42 {
+                true => json!({"ok": true, "term": CHILD, "name": "kid", "st": null}),
+                false => json!({"error": code::NOT_FOUND}),
+            })
+        })
+        .await;
+        knows(&a, &b.key, b.port);
+        let end = json!({"cmd": "term_end", "device": OTHER, "caller": stale, "term": "w"});
+        let r = crate::term_cmd::handle(&a.svc.state, &end, Some(42), std::future::pending()).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(all(&mut a.asked), [json!({"op": "find", "term": stale, "caller_pid": 42})]);
+        let there = json!({"op": "term_cmd", "cmd": "end", "caller": {"term": CHILD, "name": "kid"}, "args": {"term": "w"}});
+        assert_eq!(all(&mut b.asked), [json!("ping"), there]);
+        assert_eq!(a.lines()[0]["caller"]["term"], CHILD);
+        // Without it: no caller, as before.
+        assert_eq!(a.ask(end).await["error"], code::NO_CALLER);
+        assert_eq!(all(&mut a.asked), [json!({"op": "find", "term": stale})]);
+        assert!(all(&mut b.asked).is_empty());
+    }
+
     /// An answer that does for each of the commands.
     fn done(_: &Value) -> Option<Value> {
         Some(json!({"ok": true, "term": CHILD, "name": "w", "seq": 3, "busy": false, "terms": [], "text": "x"}))
@@ -582,6 +738,20 @@ pub(crate) mod tests {
                 assert_eq!((&req["caller"], &req["far"]["name"]), (&json!({"dev": ID, "term": ME}), &json!(name)));
             }
         }
+    }
+
+    /// A text sent to the other device's Host says so, as one sent to this device's does (host-send spec §5).
+    #[tokio::test]
+    async fn a_send_to_the_other_devices_host_says_so() {
+        let b = dev_as(OTHER, "Mac-B", done).await;
+        let a = dev(done).await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        let send = json!({"cmd": "term_send", "device": OTHER, "caller": ME, "term": "w", "text": "x"});
+        let r = a.ask(send.clone()).await;
+        assert_eq!((&r["ok"], r.get("host_agent")), (&json!(true), None), "{r}");
+        *b.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: "/h".into(), name: "host".into(), term: Some(CHILD.into()) });
+        assert_eq!(a.ask(send).await["host_agent"], true);
     }
 
     /// The Host names the model of a 小弟 it opens on another device (model tier spec §3): refused here, where it is known to
@@ -1094,6 +1264,17 @@ pub(crate) mod tests {
         assert!(PING_WAIT > rapp_conn::dial::REPLY_WAIT + Duration::from_secs(10));
     }
 
+    /// `rapp host send --on`: the way found and the whole reply fit into the time of this service, and that, with the
+    /// terminal it was run in looked up first (`caller_of`, `LOOK_WAIT` for both its lookups together), into the CLI's
+    /// (`HOST_SEND_CALL`, 110 s); the other device answers before this one gives up.
+    #[test]
+    fn a_host_send_has_time_for_its_reply() {
+        let op = Op::TermCmd { cmd: HOST_SEND.into(), caller: None, args: json!({}) };
+        assert!(PING_WAIT + reply_wait(&op) < HOST_SEND_ALL, "{HOST_SEND_ALL:?}");
+        assert!(LOOK_WAIT + HOST_SEND_ALL < Duration::from_secs(110), "{HOST_SEND_ALL:?}");
+        assert!(crate::host::send::MOST + SPARE <= reply_wait(&op));
+    }
+
     #[tokio::test]
     async fn a_long_screen_comes_from_another_device() {
         const LEN: usize = 300_000;
@@ -1125,5 +1306,197 @@ pub(crate) mod tests {
             let mut rest = String::new();
             assert_eq!(tokio::time::timeout(SOON, c.read_line(&mut rest)).await.unwrap().unwrap(), 0, "{device}: {rest}");
         }
+    }
+
+    // ---- rapp host send to another device (host-send spec 2026-12-13 §2, §4 rule 3) ----
+
+    /// `host_send` at the IPC of `a`.
+    async fn host_send(a: &Dev, cmd: Value) -> Value {
+        crate::host::send::ipc(&a.svc.state, &cmd, None, std::future::pending()).await
+    }
+
+    /// The `host_send` lines of the audit record of `d`.
+    fn sends(d: &Dev) -> Vec<rapp_net::audit::Line> {
+        let all = rapp_net::audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
+        all.into_iter().filter(|l| l.via == rapp_net::audit::via::HOST_SEND).collect()
+    }
+
+    /// A device of this version with the terminal `ME`, called boss, in its list.
+    fn boss_listed(req: &Value) -> Option<Value> {
+        Some(match req["op"] == "told" {
+            true => json!({"ok": true, "busy": false, "terms": [{"id": ME, "name": "boss"}]}),
+            false => json!({"error": code::NOT_FOUND}),
+        })
+    }
+
+    /// One that does not know the command has no Host to take it: `no host`, not `old device`.
+    #[tokio::test]
+    async fn an_old_device_is_no_host() {
+        for said in ["unknown op", "bad request"] {
+            let mut b = fake(move |_| Some(err(said)));
+            let a = dev(boss).await;
+            knows(&a, &b.key, b.port);
+            let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x"})).await;
+            assert_eq!(r, json!({"ok": false, "error": NO_HOST, "device": OTHER, "device_name": "Mac-B"}), "{said}");
+            let asked = json!({"op": "term_cmd", "cmd": HOST_SEND, "args": {"text": "x"}});
+            assert_eq!(all(&mut b.asked), [json!("ping"), asked], "{said}");
+        }
+    }
+
+    /// The terminal it was run in goes along, as this device has it; of the answer only what it says of the Host.
+    #[tokio::test]
+    async fn a_host_send_elsewhere_says_who_sends() {
+        let mut b = fake(|_| Some(json!({"ok": true, "term": CHILD, "name": "host", "seq": 3, "text": SECRET, "terms": []})));
+        let a = dev(boss_listed).await;
+        knows(&a, &b.key, b.port);
+        for device in [OTHER, "mac-b"] {
+            let r = host_send(&a, json!({"cmd": "host_send", "device": device, "caller": ME, "text": "x"})).await;
+            let want = json!({"ok": true, "term": CHILD, "name": "host", "seq": 3, "device": OTHER, "device_name": "Mac-B"});
+            assert_eq!(r, want, "{device}");
+            let asked = json!({"op": "term_cmd", "cmd": HOST_SEND, "caller": {"term": ME, "name": "boss"}, "args": {"text": "x"}});
+            assert_eq!(all(&mut b.asked), [json!("ping"), asked], "{device}");
+        }
+        // From no terminal of rApp's: no caller.
+        let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x"})).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(all(&mut b.asked)[1], json!({"op": "term_cmd", "cmd": HOST_SEND, "args": {"text": "x"}}));
+        // This side keeps a line too: which terminal, to whose Host, what came of it.
+        let lines = sends(&a);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        let caller = lines[0].caller.as_ref().unwrap();
+        assert_eq!((caller.id.as_str(), caller.name.as_str()), (ME, "boss"));
+        let target = lines[0].target.as_ref().unwrap();
+        assert_eq!((target.id.as_str(), target.name.as_str(), lines[0].decision.as_str()), (CHILD, "Mac-B/host", "sent"));
+        assert_eq!((lines[0].text.as_deref(), lines[0].device.as_deref()), (Some("x"), None));
+        assert!(lines[2].caller.is_none(), "{lines:?}");
+        // One refused there, and one not reached.
+        let b = fake(|_| Some(err("working")));
+        knows(&a, &b.key, b.port);
+        let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x"})).await;
+        assert_eq!(r, json!({"ok": false, "error": "working", "device": OTHER, "device_name": "Mac-B"}));
+        let r = host_send(&a, json!({"cmd": "host_send", "device": "234567891", "text": "x"})).await;
+        assert_eq!(r, json!({"ok": false, "error": OFFLINE, "device": "234567891", "device_name": "234567891"}));
+        let lines = sends(&a);
+        let last: Vec<(&str, &str)> = lines[3..].iter().map(|l| (l.target.as_ref().unwrap().id.as_str(), l.decision.as_str())).collect();
+        assert_eq!(last, [(OTHER, "working"), ("234567891", OFFLINE)]);
+        // A device it does not know is not asked.
+        let r = host_send(&a, json!({"cmd": "host_send", "device": "nobody", "text": "x"})).await;
+        assert_eq!(r["error"], UNKNOWN_DEVICE, "{r}");
+    }
+
+    /// Serve here: who sent it, by the name this device has for the other one, at the end of the line; the Host of this
+    /// device takes it or not, and the audit has which device it came from.
+    #[tokio::test]
+    async fn a_host_send_from_another_device_says_where_from() {
+        let mut b = dev_as(OTHER, "Mac-B", done).await;
+        let hosts = json!([{"id": ID, "name": "Mac-A"}]);
+        std::fs::write(b.dir.path().join("local/hosts.json"), hosts.to_string()).unwrap();
+        let op = |caller: Value| json!({"op": "term_cmd", "cmd": HOST_SEND, "caller": caller, "args": {"text": "x"}});
+        let me = json!({"term": ME, "name": "boss"});
+        // Its component is off: no Host.
+        assert_eq!(told(&b, Some(ID), op(me.clone())).await, err(NO_HOST));
+        assert_eq!(told(&b, Some(ID), op(Value::Null)).await, err(NO_HOST));
+        // One this device does not know is called by its id.
+        assert_eq!(told(&b, Some("234567891"), op(Value::Null)).await, err(NO_HOST));
+        // A caller with a name nobody may have goes as none.
+        assert_eq!(told(&b, Some(ID), op(json!({"term": ME, "name": "a\u{1b}[2J"}))).await, err(NO_HOST));
+        let lines = sends(&b);
+        let got: Vec<(Option<&str>, Option<&str>, &str)> =
+            lines.iter().map(|l| (l.device.as_deref(), l.text.as_deref(), l.decision.as_str())).collect();
+        let from_a = format!("x（来自 Mac-A boss #{ID}/{ME}）");
+        assert_eq!(
+            got,
+            [
+                (Some(ID), Some(from_a.as_str()), NO_HOST),
+                (Some(ID), Some("x（来自 Mac-A 的命令行，不用回话）"), NO_HOST),
+                (Some("234567891"), Some("x（来自 234567891 的命令行，不用回话）"), NO_HOST),
+                (Some(ID), Some("x（来自 Mac-A 的命令行，不用回话）"), NO_HOST),
+            ]
+        );
+        let caller = lines[0].caller.as_ref().unwrap();
+        assert_eq!((caller.id.as_str(), caller.name.as_str()), (ME, "boss"));
+        // Words that are not there, or too many with the source, are said as they are.
+        let mut long = op(Value::Null);
+        long["args"]["text"] = json!("x".repeat(3000));
+        assert_eq!(told(&b, Some(ID), long).await, err(crate::host::send::TOO_LONG));
+        // Terminals off here: refused like the other commands.
+        std::fs::write(b.dir.path().join("local/term.json"), r#"{"allow":false}"#).unwrap();
+        assert_eq!(told(&b, Some(ID), op(Value::Null)).await["error"], "terminal sessions are off");
+        // Audited all the same (spec §7.12).
+        let lines = sends(&b);
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        let off = (lines[5].device.as_deref(), lines[5].text.as_deref(), lines[5].decision.as_str());
+        assert_eq!(off, (Some(ID), Some("x（来自 Mac-A 的命令行，不用回话）"), "terminal sessions are off"));
+        // Nothing of it went to rapp-term; the access record has what came of it.
+        assert!(all(&mut b.asked).is_empty());
+        let log = b.service_log();
+        let events = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["cmd"] == HOST_SEND);
+        let mut events: Vec<Value> = events.map(|l| l["result"].clone()).collect();
+        // The log has the same line twice in a row only once.
+        events.dedup();
+        assert_eq!(events, [NO_HOST, crate::host::send::TOO_LONG, "terminal sessions are off"]);
+        assert!(!log.contains("来自"), "no words in the log: {log}");
+    }
+
+    /// The command line hung up (Ctrl-C) while the other device works on it: the request is dropped, so that one sees its
+    /// asker leave; this side says it may have gone, and records so.
+    #[tokio::test]
+    async fn a_host_send_whose_command_line_left_is_dropped() {
+        let mut b = fake(|_| None);
+        let a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        let (go, gone) = tokio::sync::oneshot::channel::<()>();
+        let cmd = json!({"cmd": "host_send", "device": OTHER, "text": "x"});
+        let state = a.svc.state.clone();
+        let asked = tokio::spawn(async move {
+            crate::host::send::ipc(&state, &cmd, None, async {
+                let _ = gone.await;
+            })
+            .await
+        });
+        assert_eq!(b.next().await, json!("ping"));
+        assert_eq!(b.next().await["cmd"], HOST_SEND);
+        drop(go);
+        assert_eq!(asked.await.unwrap()["error"], code::UNSURE);
+        assert_eq!(b.next().await, json!("left"));
+        let lines = sends(&a);
+        assert_eq!(lines.iter().map(|l| l.decision.as_str()).collect::<Vec<_>>(), [code::UNSURE]);
+        // Gone before it was asked: nothing went.
+        let r = crate::host::send::ipc(&a.svc.state, &json!({"cmd": "host_send", "device": OTHER, "text": "x"}), None, async {}).await;
+        assert_eq!(r["error"], crate::host::send::LEFT, "{r}");
+        assert!(all(&mut b.asked).is_empty());
+    }
+
+    /// `--wait` asking again from another device: the same refusal is recorded once, here and in the access record; a try
+    /// that is not one again, or another refusal, is recorded. The sending side asks with `again` and records the same way.
+    #[tokio::test]
+    async fn a_try_again_from_another_device_is_recorded_once() {
+        let b = dev_as(OTHER, "Mac-B", done).await;
+        let op = |text: &str, again: bool| json!({"op": "term_cmd", "cmd": HOST_SEND, "args": {"text": text, "again": again}});
+        for (text, again) in [("x", false), ("x", true), ("x", true), (" ", true), ("x", true)] {
+            told(&b, Some(ID), op(text, again)).await;
+        }
+        let decisions: Vec<String> = sends(&b).into_iter().map(|l| l.decision).collect();
+        assert_eq!(decisions, [NO_HOST, crate::host::send::EMPTY, NO_HOST]);
+        // Not even as a repeat of the line before.
+        let log = b.service_log();
+        let lines: Vec<Value> = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).collect();
+        let events: Vec<&Value> = lines.iter().filter(|l| l["cmd"] == HOST_SEND).map(|l| &l["result"]).collect();
+        assert_eq!(events, [NO_HOST, crate::host::send::EMPTY, NO_HOST], "{log}");
+        assert!(!lines.iter().any(|l| l["ev"] == "repeat"), "{log}");
+        // Not one again: recorded.
+        told(&b, Some(ID), op("x", false)).await;
+        assert_eq!(sends(&b).len(), 4);
+        // The sending side.
+        let mut far = fake(|_| Some(err("working")));
+        let a = dev(boss).await;
+        knows(&a, &far.key, far.port);
+        for again in [false, true, true] {
+            let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x", "again": again})).await;
+            assert_eq!(r["error"], "working", "{r}");
+        }
+        let asked: Vec<Value> = all(&mut far.asked).into_iter().filter(|v| v["cmd"] == HOST_SEND).map(|v| v["args"].clone()).collect();
+        assert_eq!(asked, [json!({"text": "x"}), json!({"text": "x", "again": true}), json!({"text": "x", "again": true})]);
+        assert_eq!(sends(&a).len(), 1);
     }
 }

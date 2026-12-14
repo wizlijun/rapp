@@ -6,6 +6,7 @@ mod app_cmd;
 mod app_left;
 mod auth;
 pub mod autolock;
+pub mod canvas;
 mod channel;
 mod cm;
 mod companion;
@@ -17,6 +18,7 @@ mod diag;
 #[cfg(target_os = "macos")]
 pub mod daemon_link;
 mod forward;
+pub mod gather;
 mod host;
 mod id_change;
 pub mod forward_log;
@@ -477,6 +479,7 @@ impl Service {
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
+            gather: gather::Gather::new(opts.home.join("gather")),
             home: opts.home,
             bin_dir: opts.bin_dir,
             gui: opts.gui,
@@ -534,6 +537,7 @@ impl Service {
             screen: screen.map(|o| Arc::new(screen::Follow::new(o))),
             host_now: Mutex::default(),
             host_ctl: crate::host::Ctl::default(),
+            host_tries: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
@@ -572,6 +576,7 @@ impl Service {
             spawn_forward_sums(state.clone(), opts.forward_sum_every),
             sink::spawn(state.clone()),
             outbox::spawn(state.clone()),
+            gather::spawn(state.clone()),
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
             auth::spawn(state.clone()),
@@ -667,6 +672,7 @@ impl Service {
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
+            gather: gather::Gather::new(opts.home.join("gather")),
             home: opts.home,
             // Prelogin ignores `RAPP_BIN_DIR` and config paths (Plan F Task 7).
             bin_dir: None,
@@ -725,6 +731,7 @@ impl Service {
             screen: None,
             host_now: Mutex::default(),
             host_ctl: crate::host::Ctl::default(),
+            host_tries: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();

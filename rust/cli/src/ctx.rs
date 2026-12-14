@@ -3,7 +3,7 @@
 
 use crate::center::Why;
 use crate::ctx_store::{common_dir, linked_worktree, load_local, origin, pick, projects_from, repo_root, save_local, Here, Origin, Pick, Project};
-use crate::ctx_table::{has_password, kind_word, mask, parse as parse_table, template, Bad, Entry, Kind, Table};
+use crate::ctx_table::{class_word, has_password, kind_word, mask, parse as parse_table, template, Bad, Entry, Kind, Table};
 use crate::out::Out;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -273,6 +273,20 @@ pub fn context_from(data: &Value) -> BTreeMap<String, String> {
     out
 }
 
+/// Project id to the ids of the devices that have its repo (`devices`, canvas spec D28). Only
+/// string elements count; a missing or malformed list is no entry. Only the tests read it so far.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn context_devices(data: &Value) -> BTreeMap<String, Vec<String>> {
+    let Some(projects) = data.get("projects").and_then(Value::as_object) else { return BTreeMap::new() };
+    projects
+        .iter()
+        .filter_map(|(id, e)| {
+            let list: Vec<String> = e.get("devices")?.as_array()?.iter().filter_map(Value::as_str).map(str::to_string).collect();
+            (!list.is_empty()).then(|| (id.clone(), list))
+        })
+        .collect()
+}
+
 /// The center service's projects, None when it has none in a shape this version knows. Its document is
 /// `projects`, `workspace` before (dropped from 2027-01-08, projects spec §5): the later one counts.
 async fn center_projects(url: &str) -> Result<Option<Vec<Project>>, Why> {
@@ -416,14 +430,17 @@ pub fn absolute(cwd: &Path, given: Option<&str>) -> PathBuf {
     out
 }
 
-/// `doc` with this project's `repo` set; every other project and unknown field stays. A null or
-/// non-object document starts as `{"v":1,"projects":{}}`. Without `replace`, a clean address
-/// already there that differs is refused: Err holds it.
-pub fn change_context(doc: Value, id: &str, repo: &str, replace: bool) -> Result<Value, String> {
+/// `doc` with this project's `repo` set (when given) and `device` added to its `devices` (when
+/// given, once; a non-list there starts over as an empty one); every other project and unknown
+/// field stays. A null or non-object document starts as `{"v":1,"projects":{}}`. Without
+/// `replace`, a clean address already there that differs from `repo` is refused: Err holds it.
+pub fn change_context(doc: Value, id: &str, repo: Option<&str>, device: Option<&str>, replace: bool) -> Result<Value, String> {
     let mut doc = if doc.is_object() { doc } else { json!({"v": 1, "projects": {}}) };
-    let existing = context_from(&doc).remove(id);
-    if let Some(e) = existing.filter(|e| e != repo && !replace) {
-        return Err(e);
+    if let Some(repo) = repo {
+        let existing = context_from(&doc).remove(id);
+        if let Some(e) = existing.filter(|e| e != repo && !replace) {
+            return Err(e);
+        }
     }
     if !doc.get("projects").is_some_and(Value::is_object) {
         doc["projects"] = json!({});
@@ -432,7 +449,18 @@ pub fn change_context(doc: Value, id: &str, repo: &str, replace: bool) -> Result
     if !slot.is_object() {
         *slot = json!({});
     }
-    slot["repo"] = json!(repo);
+    if let Some(repo) = repo {
+        slot["repo"] = json!(repo);
+    }
+    if let Some(device) = device {
+        if !slot["devices"].is_array() {
+            slot["devices"] = json!([]);
+        }
+        let list = slot["devices"].as_array_mut().expect("just made a list");
+        if !list.iter().any(|d| d.as_str() == Some(device)) {
+            list.push(json!(device));
+        }
+    }
     Ok(doc)
 }
 
@@ -444,10 +472,10 @@ pub enum CenterErr {
     Unreachable(Why),
 }
 
-/// Writes this project's repo into the center service's `context` document.
-pub(crate) async fn write_center(url: &str, id: &str, repo: &str, replace: bool, now: u64) -> Result<(), CenterErr> {
+/// Writes this project's repo and/or this device's id into the center service's `context` document.
+pub(crate) async fn write_center(url: &str, id: &str, repo: Option<&str>, device: Option<&str>, replace: bool, now: u64) -> Result<(), CenterErr> {
     let refused = std::cell::RefCell::new(None);
-    let change = |doc: Value| match change_context(doc.clone(), id, repo, replace) {
+    let change = |doc: Value| match change_context(doc.clone(), id, repo, device, replace) {
         Ok(next) => {
             *refused.borrow_mut() = None;
             next
@@ -682,7 +710,11 @@ fn table_text(project: &Option<Project>, repo: &str, dir: &Path, table: &Table, 
             if let Some(has) = seen.vault_key(e) {
                 extra.push(if has { "金库有钥匙" } else { "金库没有钥匙" }.to_string());
             }
-            let mut row = vec![plain(&e.use_), kind_word(e.kind).to_string(), place];
+            let kind = match e.class {
+                Some(c) => format!("{} · {}", kind_word(e.kind), class_word(c)),
+                None => kind_word(e.kind).to_string(),
+            };
+            let mut row = vec![plain(&e.use_), kind, place];
             if !extra.is_empty() {
                 row.push(extra.join("  "));
             }
@@ -738,6 +770,9 @@ fn json_in(v: &View, seen: Seen) -> Value {
                 .map(|r| {
                     let e = r.entry;
                     let mut o = json!({"use": e.use_, "kind": kind_word(e.kind), "where": e.where_, "read-only": e.read_only, "note": e.note});
+                    if let Some(c) = e.class {
+                        o["class"] = json!(class_word(c));
+                    }
                     if e.kind == Kind::Dir {
                         o["path"] = r.path.as_ref().map_or(Value::Null, |p| json!(p.display().to_string()));
                         o["exists"] = json!(r.exists);
@@ -965,9 +1000,12 @@ async fn here(out: Out, project: String, dir: Option<String>, repo: Option<Strin
         Err(why) => (None, Some(why)),
     };
     let plan = here_plan(&dir, repo.as_deref(), replace, center_repo.as_deref()).unwrap_or_else(|e| refuse(e));
-    if let (true, None, Ok(url)) = (plan.write_center, &unsynced, &center) {
+    // This device's id goes in every time (A27); the address only when it should change.
+    let device = crate::ctx_store::own_device_id(&crate::ipc::local_dir());
+    if let (true, None, Ok(url)) = (plan.write_center || device.is_some(), &unsynced, &center) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        match write_center(url, &picked.id, &plan.repo, replace, now).await {
+        let repo = plan.write_center.then_some(plan.repo.as_str());
+        match write_center(url, &picked.id, repo, device.as_deref(), replace, now).await {
             Ok(()) => {}
             Err(CenterErr::Differs(theirs)) => refuse(HereErr::Differs { center: theirs, here: plan.repo.clone() }),
             Err(CenterErr::Unreachable(why)) => unsynced = Some(why),
@@ -1379,26 +1417,52 @@ mod tests {
     #[test]
     fn change_context_sets_only_this_project() {
         let doc = json!({"v":1,"keep":7,"projects":{"other":{"repo":"r2","x":1},"mine":{"note":"n"}}});
-        let out = change_context(doc, "mine", "r1", false).unwrap();
+        let out = change_context(doc, "mine", Some("r1"), None, false).unwrap();
         assert_eq!(out, json!({"v":1,"keep":7,"projects":{"other":{"repo":"r2","x":1},"mine":{"note":"n","repo":"r1"}}}));
     }
 
     #[test]
     fn change_context_starts_from_nothing() {
         let want = json!({"v":1,"projects":{"mine":{"repo":"r1"}}});
-        assert_eq!(change_context(Value::Null, "mine", "r1", false), Ok(want.clone()));
-        assert_eq!(change_context(json!([1]), "mine", "r1", false), Ok(want));
+        assert_eq!(change_context(Value::Null, "mine", Some("r1"), None, false), Ok(want.clone()));
+        assert_eq!(change_context(json!([1]), "mine", Some("r1"), None, false), Ok(want));
     }
 
     #[test]
     fn change_context_refuses_an_address_written_in_between() {
         let doc = json!({"v":1,"projects":{"mine":{"repo":"r-other"}}});
-        assert_eq!(change_context(doc.clone(), "mine", "r1", false), Err("r-other".to_string()));
-        assert_eq!(change_context(doc.clone(), "mine", "r-other", false), Ok(doc.clone()));
-        assert_eq!(change_context(doc, "mine", "r1", true).unwrap()["projects"]["mine"]["repo"], "r1");
+        assert_eq!(change_context(doc.clone(), "mine", Some("r1"), None, false), Err("r-other".to_string()));
+        assert_eq!(change_context(doc.clone(), "mine", Some("r-other"), None, false), Ok(doc.clone()));
+        assert_eq!(change_context(doc.clone(), "mine", Some("r1"), None, true).unwrap()["projects"]["mine"]["repo"], "r1");
+        // A device alone never touches the address, so it is never refused.
+        assert_eq!(change_context(doc, "mine", None, Some("7"), false).unwrap()["projects"]["mine"], json!({"repo":"r-other","devices":["7"]}));
         // An address with a password is not a clean one: it is overwritten.
         let bad = json!({"projects":{"mine":{"repo":"https://u:p@h/x"}}});
-        assert_eq!(change_context(bad, "mine", "r1", false).unwrap()["projects"]["mine"]["repo"], "r1");
+        assert_eq!(change_context(bad, "mine", Some("r1"), None, false).unwrap()["projects"]["mine"]["repo"], "r1");
+    }
+
+    #[test]
+    fn change_context_adds_this_device_once() {
+        let doc = json!({"v":1,"projects":{"p":{"repo":"git@h:a/a.git","x":1},"q":{"repo":"r"}}});
+        let once = change_context(doc, "p", None, Some("250068177"), false).unwrap();
+        let twice = change_context(once.clone(), "p", None, Some("250068177"), false).unwrap();
+        assert_eq!(once, twice);
+        assert_eq!(twice, json!({"v":1,"projects":{"p":{"repo":"git@h:a/a.git","x":1,"devices":["250068177"]},"q":{"repo":"r"}}}));
+        let not_a_list = json!({"projects":{"p":{"repo":"r","devices":"bad"}}});
+        assert_eq!(change_context(not_a_list, "p", None, Some("250068177"), false).unwrap()["projects"]["p"]["devices"], json!(["250068177"]));
+        let other = json!({"projects":{"p":{"repo":"r","devices":["462920235", 5]}}});
+        assert_eq!(change_context(other, "p", None, Some("250068177"), false).unwrap()["projects"]["p"]["devices"], json!(["462920235", 5, "250068177"]));
+        // Both at once, from nothing.
+        assert_eq!(change_context(Value::Null, "p", Some("r1"), Some("1"), false), Ok(json!({"v":1,"projects":{"p":{"repo":"r1","devices":["1"]}}})));
+    }
+
+    #[test]
+    fn context_from_tolerates_devices() {
+        let d = json!({"projects":{"a":{"repo":"git@h:a/a.git","devices":["1"]},"b":{"repo":"r","devices":"x"},"c":{"devices":["2", 3, null]}}});
+        assert_eq!(context_from(&d).get("a").map(String::as_str), Some("git@h:a/a.git"));
+        let devices = context_devices(&d);
+        assert_eq!(devices, BTreeMap::from([("a".to_string(), vec!["1".to_string()]), ("c".to_string(), vec!["2".to_string()])]));
+        assert!(context_devices(&Value::Null).is_empty());
     }
 
     /// The table alone, asking `center` if there is one.
@@ -1503,7 +1567,7 @@ mod tests {
             no_content(),
         ])
         .await;
-        assert_eq!(write_center(&url, "mine", "r1", false, 20).await, Ok(()));
+        assert_eq!(write_center(&url, "mine", Some("r1"), None, false, 20).await, Ok(()));
         let last = body_of(&seen.lock().unwrap()[2]);
         assert_eq!(last["data"], json!({"v":1,"projects":{"mine":{"repo":"r1"},"other":{"repo":"r2"}}}));
     }
@@ -1516,7 +1580,7 @@ mod tests {
             no_content(),
         ])
         .await;
-        assert_eq!(write_center(&url, "mine", "r1", false, 20).await, Ok(()));
+        assert_eq!(write_center(&url, "mine", Some("r1"), None, false, 20).await, Ok(()));
         assert_eq!(body_of(&seen.lock().unwrap()[2])["data"], json!({"v":1,"projects":{"mine":{"repo":"r1"}}}));
     }
 
@@ -1527,8 +1591,19 @@ mod tests {
             no_content(),
         ])
         .await;
-        assert_eq!(write_center(&url, "mine", "r1", false, 20).await, Err(CenterErr::Differs("r-other".into())));
-        assert!(matches!(write_center("http://127.0.0.1:1", "mine", "r1", false, 20).await, Err(CenterErr::Unreachable(why)) if why.to_string().contains("连不上")));
+        assert_eq!(write_center(&url, "mine", Some("r1"), None, false, 20).await, Err(CenterErr::Differs("r-other".into())));
+        assert!(matches!(write_center("http://127.0.0.1:1", "mine", Some("r1"), None, false, 20).await, Err(CenterErr::Unreachable(why)) if why.to_string().contains("连不上")));
+    }
+
+    #[tokio::test]
+    async fn the_center_step_adds_this_device_and_keeps_the_address() {
+        let (url, seen) = serve(vec![
+            ok_json(r#"{"at":7,"data":{"v":1,"projects":{"mine":{"repo":"r-other","devices":["9"]}}}}"#),
+            no_content(),
+        ])
+        .await;
+        assert_eq!(write_center(&url, "mine", None, Some("1"), false, 20).await, Ok(()));
+        assert_eq!(body_of(&seen.lock().unwrap()[1])["data"], json!({"v":1,"projects":{"mine":{"repo":"r-other","devices":["9","1"]}}}));
     }
 
     use crate::ctx_table::Table;
@@ -1659,10 +1734,35 @@ mod tests {
     fn text_puts_note_then_read_only_then_missing() {
         let (t, ..) = world();
         let dir = t.path().to_path_buf();
-        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: "gone/".into(), read_only: true, note: "n".into() };
+        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: "gone/".into(), read_only: true, note: "n".into(), class: None };
         let out = text(&View::Table { project: None, repo: String::new(), dir, table: Table { entries: vec![e], notes: String::new() } });
         assert!(out.lines().any(|l| l.ends_with("n  只读  不在")), "{out}");
         assert!(!out.contains("约定"));
+    }
+
+    fn class_view() -> View {
+        let table = crate::ctx_table::parse("---\nentries:\n  - use: 画布\n    class: canvas\n    kind: dir\n    where: canvas/\n  - use: 需求\n    kind: api\n    where: https://ones.example/api\n---\n").unwrap();
+        View::Table { project: None, repo: String::new(), dir: "/d".into(), table }
+    }
+
+    #[test]
+    fn ls_text_shows_class() {
+        let out = text(&class_view());
+        assert!(out.lines().any(|l| l.starts_with("画布") && l.contains(" dir · canvas ")), "{out}");
+        assert!(out.lines().any(|l| l.starts_with("需求") && l.contains(" api ") && !l.contains('·')), "{out}");
+    }
+
+    #[test]
+    fn ls_json_has_class_only_when_set() {
+        let j = json(&class_view());
+        assert_eq!(j["entries"][0]["class"], "canvas");
+        assert_eq!(j["entries"][0]["kind"], "dir");
+        assert_eq!(j["entries"][1]["kind"], "api");
+        assert!(j["entries"][1].get("class").is_none(), "{j}");
+        assert!(j["entries"][1].get("path").is_none(), "{j}");
+        // An api row never asks the key vault, even when it has a key for that host.
+        let j = json_in(&class_view(), Seen { all: &[], keys: Some("ones.example") });
+        assert!(j["entries"][1].get("vault-key").is_none(), "{j}");
     }
 
     #[test]
@@ -1779,7 +1879,7 @@ mod tests {
 
     #[test]
     fn text_never_passes_terminal_escapes() {
-        let e = Entry { use_: "a\x1b[31m".into(), kind: Kind::Mcp, where_: "x\x07".into(), read_only: false, note: "n\x1b]0;t\x07".into() };
+        let e = Entry { use_: "a\x1b[31m".into(), kind: Kind::Mcp, where_: "x\x07".into(), read_only: false, note: "n\x1b]0;t\x07".into(), class: None };
         let v = View::Table { project: None, repo: "r".into(), dir: "/d".into(), table: Table { entries: vec![e], notes: "ok\x1b[2J\nline\u{9b}2\n".into() } };
         let out = text(&v);
         assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
@@ -1843,7 +1943,7 @@ mod tests {
 
     #[test]
     fn json_of_a_dir_entry_without_a_where_and_of_the_failures() {
-        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: String::new(), read_only: false, note: String::new() };
+        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: String::new(), read_only: false, note: String::new(), class: None };
         let v = View::Table { project: None, repo: String::new(), dir: "/d".into(), table: Table { entries: vec![e], notes: String::new() } };
         let j = json(&v);
         assert!(j["entries"][0]["path"].is_null());

@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>项目画布第 2 段：效果图</title>
+<style>body{margin:0;padding:32px;background:#111;color:#eee;font:15px/1.6 -apple-system,'PingFang SC',sans-serif;max-width:1500px}
+h1{font-size:22px;margin:0 0 6px}h2{font-size:18px;margin:36px 0 4px}p{margin:0 0 10px;color:#aaa}a{color:#8fd}
+.row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}figure{margin:0}img{display:block;border:1px solid #333;max-width:100%}
+.d img{width:960px}.p img{width:390px}figcaption{color:#aaa;margin-top:4px}ul{color:#bbb;margin:4px 0 12px}</style></head><body>
+<h1>项目画布第 2 段：效果图</h1>
+<p>规格：docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md。主题用默认的 Matrix。数据取自 schema 目录的样例，另补了几条让画面满一些。<a href="mock.html?s=canvas-mac">mock.html</a> 是生成这些图的页面，?s= 换场景。</p>
+
+<h2>1. 项目视角里的入口</h2>
+<p>电脑：项目视角第一行「项目」后面多一块「画布」，写画布名、图的个数和最新一条的时间；点一下打开画布。一个项目有几张画布时，进去以后在标题的 ▾ 里换。<br>
+手机：手机没有项目视角，所以首页「在干活」下面加一段「画布」，每个有画布的项目一行。</p>
+<div class="row"><figure class="d"><img src="1a-entry-mac.png"><figcaption>Mac 窗口 1280×800</figcaption></figure>
+<figure class="p"><img src="1b-entry-iphone.png"><figcaption>iPhone 390×844</figcaption></figure></div>
+
+<h2>2. Mac 上的画布</h2>
+<p>顶上是阅读页同款的栏：返回、画布名 ▾、适合窗口、关闭。三个容器：交付时间线（时间做横轴，按谁做的分行）、0.16 的工作项（看板）、数据怎么走（Mermaid 文本图）；右上角另有一段人写的文字。每个容器右上角写「N 条，最新 时间」，文本图写「改于 时间」。</p>
+<ul><li>「进行中 4 / 3」超了上限：栏头变成橙色，右边写「超了 1 张」。</li>
+<li>个人层的卡片：右上角折一个角，加一个「个人」小框。</li>
+<li>卡片左边的色条是颜色档：绿色是 ok，红色是 bad（卡住了），没有色条是 idle。卡片第二行右边的小框说明它带了什么：&gt;_ 会话、# 提交、文件、网址。</li></ul>
+<figure class="d"><img src="2-canvas-mac.png"><figcaption>Mac 窗口 1280×800，缩放 90%</figcaption></figure>
+
+<h2>3. iPhone 上的画布（只看、只点）</h2>
+<p>打开时整张画布缩到一屏。字太小时卡片只画成色块，容器的名字和「N 条，最新 时间」照常大小叠在上面。两指放大以后卡片正常显示。条子上写画面来自哪台电脑；那台不在线时，写这是几点的样子。</p>
+<div class="row"><figure class="p"><img src="3a-canvas-iphone-fit.png"><figcaption>整张画布</figcaption></figure>
+<figure class="p"><img src="3b-canvas-iphone-zoom.png"><figcaption>放大到看板；mini-mac 不在线</figcaption></figure></div>
+
+<h2>4. 拖动容器（电脑、平板）</h2>
+<p>按住容器的标题栏拖。原来的位置留一个虚线框，拖着的容器加粗边框、浮起来，右下角有一个改大小的角。提示写「松手就放在这里，别的不动」。</p>
+<figure class="d"><img src="4-drag-mac.png"><figcaption>Mac 窗口 1280×800，缩放 80%</figcaption></figure>
+
+<h2>5. 项目还没有画布</h2>
+<p>不报错，说清楚画布是什么、在哪运行哪条命令；有「复制」按钮。手机上写明要到电脑上去建。</p>
+<div class="row"><figure class="d"><img src="5a-empty-mac.png"><figcaption>Mac</figcaption></figure>
+<figure class="p"><img src="5b-empty-iphone.png"><figcaption>iPhone</figcaption></figure></div>
+
+<h2>6. 正在干活的会话卡片（规格 §10.1）</h2>
+<p>会话还开着的卡片画成总览里的会话卡片：状态灯、会话名、右边一个 ›；第二行写程序 · 状态 · 设备；第三行是最近一句话。在干活的底边有流光；等确认的用白边、底色和菱形灯，和总览「等你」一样。位置和大小不变。点一下直接进终端。</p>
+<figure class="d"><img src="6-live-ipad.png"><figcaption>iPad 横屏 1180×820，缩放 85%</figcaption></figure>
+
+<h2>7. 点一张历史卡片：看汇报</h2>
+<p>电脑上从右边滑出一栏，手机上从下面升起。内容只有这条记录自己的东西：标题、状态和种类、说明、时间、谁做的、会话编号（写「已经结束」）、提交号（能复制）；文件在阅读页打开，网址在浏览器打开。没有进终端的按钮。点的那张卡片描白边。</p>
+<div class="row"><figure class="d"><img src="7a-report-mac.png"><figcaption>Mac</figcaption></figure>
+<figure class="p"><img src="7b-report-iphone.png"><figcaption>iPhone</figcaption></figure></div>
+</body></html>

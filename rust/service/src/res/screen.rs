@@ -43,9 +43,15 @@ pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> (HashMap
     if written.is_empty() && before.is_empty() {
         return (HashMap::new(), read);
     }
-    let cwd = r["cwd"].as_str().map(PathBuf::from);
+    // Newer workers say every directory a relative path may be written from; an older one only the program's.
+    let dirs: Vec<PathBuf> = match r["cwds"].as_array() {
+        Some(d) => d.iter().filter_map(Value::as_str).map(PathBuf::from).collect(),
+        None => r["cwd"].as_str().map(PathBuf::from).into_iter().collect(),
+    };
+    let host = crate::host::settings::host_dir(state);
     let work = move || {
-        let files = found(disk, &written, cwd.as_deref(), &home, &data);
+        let starts = starts(&dirs, &home, host.as_deref());
+        let files = found(disk, &written, &starts, &home, &data);
         let off = before.into_iter().filter(|(p, _)| !files.iter().any(|(f, _)| f == p));
         let off: Vec<_> = off.map(|(p, dir)| (if dir { (disk.dir_there)(&p).then_some(0) } else { (disk.size_of)(&p) }, p, dir)).collect();
         (files, off)
@@ -61,12 +67,12 @@ pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> (HashMap
     (files.into_iter().chain(off).collect(), read)
 }
 
-/// The files and folders that `written` means and that may be handed over, links followed, in the order of `written`.
-/// Blocks.
-fn found(disk: Disk, written: &[String], cwd: Option<&Path>, home: &Path, data: &Path) -> Vec<(PathBuf, Shown)> {
+/// The files and folders that `written` means and that may be handed over, links followed, in the order of `written`. A
+/// relative one is looked for in `starts` ([`starts`]), in order. Blocks.
+fn found(disk: Disk, written: &[String], starts: &[PathBuf], home: &Path, data: &Path) -> Vec<(PathBuf, Shown)> {
     let mut files: Vec<(PathBuf, Shown)> = Vec::new();
     for w in written {
-        let Some(path) = resolve(w, cwd, home) else { continue };
+        let Some(path) = pick(w, starts, home) else { continue };
         let fitted = match (disk.fit)(&path, home, data) {
             Err("not a file") => (disk.fit_dir)(&path, home, data).map(|p| (p, 0, true)),
             f => f.map(|(p, size)| (p, size, false)),
@@ -79,6 +85,54 @@ fn found(disk: Disk, written: &[String], cwd: Option<&Path>, home: &Path, data: 
         }
     }
     files
+}
+
+/// Most levels a relative path is looked for above a directory it may be written from.
+const MAX_UP: usize = 8;
+
+/// Where a relative path on a screen is looked for, in order (SF-261213-30): `dirs` (the foreground program's directory, the
+/// one its shell reported, the one the terminal opened in), then the levels above each of them ([`above`]), then the Host's
+/// directory; each once, none on a server. Blocks: each level is asked whether it holds `.git`, nothing more.
+fn starts(dirs: &[PathBuf], home: &Path, host: Option<&Path>) -> Vec<PathBuf> {
+    let windows = cfg!(windows);
+    let near = |p: &Path| p.is_absolute() && !on_a_share(strip_verbatim_drive(&p.to_string_lossy()), windows) && !by_a_server(p);
+    let dirs: Vec<&PathBuf> = dirs.iter().filter(|d| near(d)).collect();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let ups = dirs.iter().flat_map(|d| above(d, home));
+    for p in dirs.iter().map(|d| d.to_path_buf()).chain(ups).chain(host.filter(|h| near(h)).map(Path::to_path_buf)) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The directories above `dir`, nearest first, up to its git repository's root (the first that holds `.git`) or home where
+/// there is none, at most `MAX_UP` levels; never home's own parents. None for the root of a repository, for home and what is
+/// above it, and outside home when no repository root is within reach.
+fn above(dir: &Path, home: &Path) -> Vec<PathBuf> {
+    let is_home = |p: &Path| under(p, home) && under(home, p);
+    let root = |p: &Path| p.join(".git").exists();
+    if under(home, dir) || root(dir) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for up in dir.ancestors().skip(1).take(MAX_UP) {
+        if under(home, up) && !is_home(up) {
+            break;
+        }
+        out.push(up.to_path_buf());
+        if is_home(up) || root(up) {
+            return out;
+        }
+    }
+    if under(dir, home) { out } else { Vec::new() }
+}
+
+/// The absolute path `written` means: as [`resolve`] has it when that needs no directory; a relative one in the first of
+/// `starts` that has something there (a file or a folder, links followed). None when it is in none. Blocks.
+fn pick(written: &str, starts: &[PathBuf], home: &Path) -> Option<PathBuf> {
+    resolve(written, None, home).or_else(|| starts.iter().filter_map(|s| resolve(written, Some(s), home)).find(|p| std::fs::metadata(p).is_ok()))
 }
 
 /// Where macOS looks for a server of the name that follows, and the same places by their other names.
@@ -235,7 +289,7 @@ mod tests {
             fs::write(f, "x").unwrap();
         }
         let disk = Disk { fit: crate::res::local::fit, fit_dir: crate::res::local::fit_dir, size_of: |_| None, dir_there: |_| false };
-        let look = |w: &[String], cwd| found(disk, w, cwd, &home, &data);
+        let look = |w: &[String], cwd: Option<&PathBuf>| found(disk, w, &cwd.into_iter().cloned().collect::<Vec<_>>(), &home, &data);
         let w = ["./b.md", "docs/a.md", "docs/none.md", "./docs", "~/.ssh/id", "../data/local/t", "~/h.md", "./docs/a.md"].map(String::from);
         let s = |seen: &[&str]| Shown { size: Some(1), seen: seen.iter().map(|s| s.to_string()).collect(), dir: false };
         let folder = Shown { size: Some(0), seen: vec!["./docs".into()], dir: true };
@@ -254,4 +308,163 @@ mod tests {
         let seen = |i: usize| &got[i].1.seen;
         assert_eq!((seen(0).len(), seen(0)[1].as_str(), seen(1).len()), (8, "././0.md", 1));
     }
+
+    /// A tree for SF-261213-30: `home`, a repository `home/r` with `stat/x.md`, its subfolder `home/r/sub`, and `data`.
+    struct Tree { _t: tempfile::TempDir, root: PathBuf, home: PathBuf, data: PathBuf, repo: PathBuf }
+
+    fn tree() -> Tree {
+        let t = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(t.path()).unwrap();
+        let (home, data) = (root.join("home"), root.join("data"));
+        let repo = home.join("r");
+        for d in [repo.join(".git"), repo.join("stat"), repo.join("sub/deep"), data.join("local"), home.join(".ssh")] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(repo.join("stat/x.md"), "x").unwrap();
+        Tree { _t: t, root, home, data, repo }
+    }
+
+    const DISK: Disk = Disk { fit: crate::res::local::fit, fit_dir: crate::res::local::fit_dir, size_of: |_| None, dir_there: |_| false };
+
+    impl Tree {
+        /// What `written` means to a terminal whose directories are `dirs` (program's, shell's, opened in) and Host `host`.
+        fn means(&self, written: &str, dirs: &[&Path], host: Option<&Path>) -> Option<(PathBuf, bool)> {
+            let dirs: Vec<PathBuf> = dirs.iter().map(|d| d.to_path_buf()).collect();
+            let got = found(DISK, &[written.to_string()], &starts(&dirs, &self.home, host), &self.home, &self.data);
+            got.into_iter().next().map(|(p, s)| (p, s.dir))
+        }
+    }
+
+    /// Cause ① of SF-261213-30: the program's directory not known. Before, a relative path was dropped; now the directory the
+    /// terminal opened in (or the shell's) stands in.
+    #[test]
+    fn no_program_directory_but_the_one_it_opened_in() {
+        let t = tree();
+        assert_eq!(t.means("stat/x.md", &[], None), None, "nothing known: nothing found, as before");
+        // Before: with no program directory a relative path was not even tried (`resolve_on`'s `cwd?`).
+        assert_eq!(resolve("stat/x.md", None, &t.home), None);
+        assert_eq!(t.means("stat/x.md", &[&t.repo], None), Some((t.repo.join("stat/x.md"), false)));
+    }
+
+    /// Cause ② of SF-261213-30: written from the repository's root while the program is in a folder of it.
+    #[test]
+    fn a_file_at_the_repository_root_above_the_program() {
+        let t = tree();
+        let want = Some((t.repo.join("stat/x.md"), false));
+        // Before: joined to the program's directory only, where there is no such file.
+        let before = resolve("stat/x.md", Some(&t.repo.join("sub")), &t.home).unwrap();
+        assert_eq!(crate::res::local::fit(&before, &t.home, &t.data), Err("no file"));
+        assert_eq!(t.means("stat/x.md", &[&t.repo.join("sub")], None), want);
+        assert_eq!(t.means("stat/x.md", &[&t.repo.join("sub/deep")], None), want);
+        // Full-width brackets around it are cut off on the device (paths.rs), so this is what reaches here.
+        assert_eq!(t.means("（stat/x.md）", &[&t.repo.join("sub")], None), None);
+        // A folder: one level, as tapped.
+        assert_eq!(t.means("stat", &[&t.repo.join("sub")], None), Some((t.repo.join("stat"), true)));
+        assert_eq!(t.means("stat/", &[&t.repo.join("sub")], None), Some((t.repo.join("stat"), true)));
+    }
+
+    #[test]
+    fn the_shell_directory_when_the_program_has_none_there() {
+        let t = tree();
+        let other = t.root.join("elsewhere");
+        fs::create_dir_all(&other).unwrap();
+        // The program's first; the shell's when the program's has nothing of that name.
+        assert_eq!(t.means("stat/x.md", &[&other, &t.repo, &t.home], None), Some((t.repo.join("stat/x.md"), false)));
+        fs::create_dir_all(other.join("stat")).unwrap();
+        fs::write(other.join("stat/x.md"), "o").unwrap();
+        assert_eq!(t.means("stat/x.md", &[&other, &t.repo], None), Some((other.join("stat/x.md"), false)));
+        assert_eq!(t.means("stat/x.md", &[&t.repo, &other], None), Some((t.repo.join("stat/x.md"), false)));
+    }
+
+    #[test]
+    fn two_files_of_one_name_the_first_start_wins_and_the_path_is_absolute() {
+        let t = tree();
+        // A file at the root, and one beside the program: the program's, before the levels above it.
+        let sub = t.repo.join("sub");
+        fs::create_dir_all(sub.join("stat")).unwrap();
+        fs::write(sub.join("stat/x.md"), "near").unwrap();
+        let got = t.means("stat/x.md", &[&sub], None).unwrap().0;
+        assert_eq!(got, sub.join("stat/x.md"));
+        assert!(got.is_absolute());
+        // The levels above every directory come after all the directories: the opened-in one before the program's root.
+        let opened = t.root.join("opened");
+        fs::create_dir_all(opened.join("stat")).unwrap();
+        fs::write(opened.join("stat/x.md"), "o").unwrap();
+        assert_eq!(t.means("stat/x.md", &[&t.repo.join("sub/deep"), &opened], None).unwrap().0, opened.join("stat/x.md"));
+    }
+
+    #[test]
+    fn the_host_directory_last() {
+        let t = tree();
+        let host = t.root.join("rapp/agent/7");
+        fs::create_dir_all(host.join("stat")).unwrap();
+        fs::write(host.join("stat/r.md"), "h").unwrap();
+        fs::write(host.join("stat/x.md"), "h").unwrap();
+        assert_eq!(t.means("stat/r.md", &[&t.repo.join("sub")], Some(&host)), Some((host.join("stat/r.md"), false)));
+        assert_eq!(t.means("stat/x.md", &[&t.repo.join("sub")], Some(&host)), Some((t.repo.join("stat/x.md"), false)));
+        assert_eq!(t.means("stat/r.md", &[], Some(&host)), Some((host.join("stat/r.md"), false)));
+    }
+
+    #[test]
+    fn never_above_home() {
+        let t = tree();
+        // No repository: up to home, home too, not beyond it.
+        let p = t.home.join("p/q");
+        fs::create_dir_all(&p).unwrap();
+        fs::write(t.home.join("h.md"), "h").unwrap();
+        fs::write(t.root.join("above.md"), "a").unwrap();
+        assert_eq!(t.means("h.md", &[&p], None), Some((t.home.join("h.md"), false)));
+        assert_eq!(t.means("above.md", &[&p], None), None);
+        assert_eq!(t.means("above.md", &[&t.home], None), None);
+        assert_eq!(above(&p, &t.home), [t.home.join("p"), t.home.clone()]);
+        // From home, or above it: nothing more.
+        assert_eq!((above(&t.home, &t.home), above(&t.root, &t.home)), (vec![], vec![]));
+        // Not above the repository's root either.
+        fs::write(t.home.join("r.md"), "r").unwrap();
+        assert_eq!(t.means("r.md", &[&t.repo.join("sub")], None), None);
+        assert_eq!(above(&t.repo.join("sub/deep"), &t.home), [t.repo.join("sub"), t.repo.clone()]);
+        assert_eq!(above(&t.repo, &t.home), Vec::<PathBuf>::new());
+        // Outside home, only up to a repository within reach.
+        let out = t.root.join("o/a/b");
+        fs::create_dir_all(&out).unwrap();
+        assert_eq!(above(&out, &t.home), Vec::<PathBuf>::new());
+        fs::create_dir_all(t.root.join("o/.git")).unwrap();
+        assert_eq!(above(&out, &t.home), [t.root.join("o/a"), t.root.join("o")]);
+    }
+
+    #[test]
+    fn at_most_eight_levels_up() {
+        let t = tree();
+        let deep = (0..9).fold(t.repo.clone(), |p, i| p.join(i.to_string()));
+        fs::create_dir_all(&deep).unwrap();
+        let ups = above(&deep, &t.home);
+        assert_eq!((ups.len(), ups.contains(&t.repo)), (8, false));
+        assert_eq!(t.means("stat/x.md", &[&deep], None), None);
+        assert_eq!(t.means("stat/x.md", &[deep.parent().unwrap()], None).unwrap().0, t.repo.join("stat/x.md"));
+    }
+
+    /// Cause ③ of SF-261213-30: the rules of res/check.rs hold for what is found this way, and the first place that has the
+    /// name decides: a refused one is not passed over for another.
+    #[test]
+    fn hidden_and_denied_are_still_refused() {
+        let t = tree();
+        // A hidden folder is no item, also when found above.
+        assert_eq!(t.means(".git", &[&t.repo.join("sub")], None), None);
+        // The data root's local/, from the data root and from a level above a folder in it.
+        fs::write(t.data.join("local/t"), "secret").unwrap();
+        fs::create_dir_all(t.data.join("x")).unwrap();
+        assert_eq!(t.means("local/t", &[&t.data], None), None);
+        // ~/.ssh, from home.
+        fs::write(t.home.join(".ssh/id"), "k").unwrap();
+        assert_eq!(t.means(".ssh/id", &[&t.repo.join("sub")], None), None);
+        // Refused where it is first found, though a later start has a plain one.
+        let plain = t.root.join("plain");
+        fs::create_dir_all(plain.join("local")).unwrap();
+        fs::write(plain.join("local/t"), "ok").unwrap();
+        assert_eq!(t.means("local/t", &[&t.data, &plain], None), None);
+        assert_eq!(t.means("local/t", &[&plain, &t.data], None), Some((plain.join("local/t"), false)));
+        // Cause ③ is not what failed the example: `stat/` in a repository or a Host directory is no denied place.
+        assert!(!crate::res::check::denied(&t.repo.join("stat/x.md"), &t.home, &t.data));
+    }
+
 }

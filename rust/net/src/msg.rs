@@ -101,7 +101,8 @@ pub enum Op {
         keys: Vec<String>,
     },
     /// `rapp term` from a terminal of another device: `cmd` is `ls`, `find`, `open`, `send`, `read` or `end`, `args` what it
-    /// takes; `caller` is the terminal it was typed in. An older device answers "unknown op" and does nothing.
+    /// takes; `caller` is the terminal it was typed in. `host_send` (`rapp host send --on`) is a line to the Host of the
+    /// device, `args` `{"text"}`. An older device answers "unknown op" and does nothing.
     TermCmd {
         cmd: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -392,6 +393,10 @@ pub enum Op {
         rev: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         jobs: Option<Value>,
+        /// Where an `approve` was pressed, as the app says: `desktop`, `phone` or `tablet`. Only recorded, for the owner
+        /// to read; it decides nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ui: Option<String>,
     },
     /// Have the Host component act now (Host apply-now spec 2026-12-11): `act` is `apply` (after a write: look now, a
     /// round now when `parts` has `patrol`, a line to the Host for the parts it reads itself), `onboard` (立即上岗: open its
@@ -451,15 +456,36 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rev: Option<u64>,
     },
+    /// The canvases of `project` in its repo on the device asked (canvas spec §9, D27):
+    /// `{"ok":true,"canvas_dir":"canvas/"|null,"canvases":["canvas/progress.canvas",…]}`, `canvas_dir` null and
+    /// `canvases` empty when the entry table names no canvas directory. A key-trusted device only. An older device
+    /// answers "unknown op".
+    CanvasList { project: String },
+    /// The files canvas `file` (relative to the repo root) is drawn from, in one package (D30):
+    /// `{"ok":true,"digest","bundle"}`, or `{"ok":true,"digest","unchanged":true}` when `digest` is the package's still.
+    /// A key-trusted device only. An older device answers "unknown op".
+    CanvasFiles {
+        project: String,
+        file: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
+    },
+    /// One file of `project`'s repo, by its path in the repo, as bytes (D31: nothing outside the repo):
+    /// `{"ok":true,"path","size","data":"<base64>"}`. A key-trusted device only. An older device answers "unknown op".
+    ProjectFile { project: String, path: String },
+    /// Move or resize container `node` of canvas `file`: only its four numbers change in the source (§10 `place`):
+    /// `{"ok":true,"digest"}`, the package's digest after the write. A key-trusted device only. An older device
+    /// answers "unknown op".
+    CanvasPlace { project: String, file: String, node: String, x: i64, y: i64, width: i64, height: i64 },
 }
 
 impl Op {
-    /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice; a second
-    /// `host_act` restarts the Host again or runs another round; an app's `send` says the same thing twice, and its `clear`
-    /// and `key` press keys twice.
+    /// Whether it may go out at most once: done twice, an `open` makes two terminals, a `send` types twice and a `host_send`
+    /// says its line twice; a second `host_act` restarts the Host again or runs another round; an app's `send` says the same
+    /// thing twice, and its `clear` and `key` press keys twice.
     pub fn once(&self) -> bool {
         match self {
-            Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"),
+            Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume" | "host_send"),
             Op::AppCmd { verb, .. } => matches!(verb.as_str(), "send" | "clear" | "key"),
             Op::ResLink { .. } => true,
             Op::HostAct { .. } => true,
@@ -757,11 +783,38 @@ mod tests {
     }
 
     #[test]
+    fn canvas_ops_round_trip() {
+        let both = |op: Op, j: Value| {
+            assert_eq!(serde_json::to_value(&op).unwrap(), j);
+            assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+        };
+        both(Op::CanvasList { project: "p".into() }, json!({"op":"canvas_list","project":"p"}));
+        both(
+            Op::CanvasFiles { project: "p".into(), file: "canvas/a.canvas".into(), digest: None },
+            json!({"op":"canvas_files","project":"p","file":"canvas/a.canvas"}),
+        );
+        both(
+            Op::CanvasFiles { project: "p".into(), file: "canvas/a.canvas".into(), digest: Some("ab".into()) },
+            json!({"op":"canvas_files","project":"p","file":"canvas/a.canvas","digest":"ab"}),
+        );
+        both(
+            Op::ProjectFile { project: "p".into(), path: "docs/a.md".into() },
+            json!({"op":"project_file","project":"p","path":"docs/a.md"}),
+        );
+        both(
+            Op::CanvasPlace { project: "p".into(), file: "canvas/a.canvas".into(), node: "c1".into(), x: 0, y: 0, width: 960, height: 300 },
+            json!({"op":"canvas_place","project":"p","file":"canvas/a.canvas","node":"c1","x":0,"y":0,"width":960,"height":300}),
+        );
+    }
+
+    #[test]
     fn host_get_roundtrip() {
         assert_eq!(serde_json::to_value(Op::HostGet).unwrap(), json!({"op":"host_get"}));
-        let cron = Op::HostCron { act: "put".into(), job: None, rev: Some(String::new()), jobs: Some(json!([])) };
+        let cron = Op::HostCron { act: "put".into(), job: None, rev: Some(String::new()), jobs: Some(json!([])), ui: None };
         assert_eq!(serde_json::to_value(&cron).unwrap(), json!({"op":"host_cron","act":"put","rev":"","jobs":[]}));
-        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_cron","act":"list"})).unwrap(), Op::HostCron { act: "list".into(), job: None, rev: None, jobs: None });
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_cron","act":"list"})).unwrap(), Op::HostCron { act: "list".into(), job: None, rev: None, jobs: None, ui: None });
+        let approve = json!({"op":"host_cron","act":"approve","job":"b","rev":"s","ui":"desktop"});
+        assert_eq!(serde_json::to_value(serde_json::from_value::<Op>(approve.clone()).unwrap()).unwrap(), approve);
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_get"})).unwrap(), Op::HostGet);
     }
 
@@ -889,12 +942,12 @@ mod tests {
 
     #[test]
     fn term_cmd_wire() {
-        for cmd in ["ls", "find", "open", "send", "read", "end", "park", "resume"] {
+        for cmd in ["ls", "find", "open", "send", "read", "end", "park", "resume", "host_send"] {
             let v = json!({"op":"term_cmd","cmd":cmd,"args":{"name":"w"}});
             let op = Op::TermCmd { cmd: cmd.into(), caller: None, args: json!({"name":"w"}) };
             assert_eq!(serde_json::to_value(&op).unwrap(), v);
             assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
-            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end" | "park" | "resume"), "{cmd}");
+            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end" | "park" | "resume" | "host_send"), "{cmd}");
         }
         let v = json!({"op":"term_cmd","cmd":"end","caller":{"term":"term:pty:a","name":"boss"},"args":{"term":"term:pty:k"}});
         let caller = FarCaller { term: "term:pty:a".into(), name: "boss".into(), gone: None };

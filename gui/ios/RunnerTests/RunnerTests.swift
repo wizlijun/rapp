@@ -1,3 +1,5 @@
+import CoreLocation
+import Flutter
 import UniformTypeIdentifiers
 import WebKit
 import XCTest
@@ -701,13 +703,18 @@ class ReaderTests: XCTestCase {
     }
   }
 
-  /// A web page that asks where the person is gets no for an answer: the app never asks for it.
-  func testTheAppAsksForNoLocation() throws {
+  /// The app asks where the person is only while it is in use, for 「汇报位置」 (pos report spec §7.2), never always.
+  func testTheAppAsksForLocationOnlyWhileInUse() throws {
     let info = try XCTUnwrap(Bundle.main.infoDictionary)
     XCTAssertNotNil(info["CFBundleIdentifier"], "the app's own")
-    for key in ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationUsageDescription"] {
+    XCTAssertEqual(
+      info["NSLocationWhenInUseUsageDescription"] as? String,
+      "打开「汇报位置」后，rApp 在你点卡片时记下所在位置，交给你自己的中心服务。")
+    for key in ["NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationAlwaysUsageDescription"] {
       XCTAssertNil(info[key], key)
     }
+    let modes = info["UIBackgroundModes"] as? [String] ?? []
+    XCTAssertFalse(modes.contains("location"), "no location in the background")
   }
 
   func testTheAppsPagesGiveOnlyTheirOwnFiles() throws {
@@ -775,5 +782,74 @@ class ReaderTests: XCTestCase {
     let blocked = try await js(
       "try { await fetch('https://e.test/x'); return 'fetched' } catch (e) { return 'blocked' }") as? String
     XCTAssertEqual(blocked, "blocked", "not even the app's own script reaches the network")
+  }
+}
+
+
+/// The `rapp/pos` channel's answers (pos report spec §7, plan Task 5): what Dart reads, built from what CoreLocation gives.
+class PosPluginTests: XCTestCase {
+
+  func testWhetherToAskOrFixOrFail() {
+    XCTAssertEqual(PosPlugin.gate(services: false, status: .authorizedWhenInUse), .off)
+    XCTAssertEqual(PosPlugin.gate(services: false, status: .notDetermined), .off, "the switch off comes first")
+    XCTAssertEqual(PosPlugin.gate(services: true, status: .notDetermined), .ask)
+    XCTAssertEqual(PosPlugin.gate(services: true, status: .denied), .denied)
+    XCTAssertEqual(PosPlugin.gate(services: true, status: .restricted), .denied)
+    XCTAssertEqual(PosPlugin.gate(services: true, status: .authorizedWhenInUse), .fix)
+    XCTAssertEqual(PosPlugin.gate(services: true, status: .authorizedAlways), .fix)
+  }
+
+  func testAFailureIsOneOfTheFixedCodes() {
+    XCTAssertEqual(PosPlugin.code(for: CLError(.denied)), "denied")
+    XCTAssertEqual(PosPlugin.code(for: CLError(.locationUnknown)), "timeout", "no fix to be had")
+    XCTAssertEqual(PosPlugin.code(for: CLError(.network)), "error")
+    XCTAssertEqual(PosPlugin.code(for: NSError(domain: "x", code: CLError.Code.denied.rawValue)), "error", "another domain")
+  }
+
+  func testThePlaceTakesTheAreaOfInterestBeforeTheName() {
+    XCTAssertEqual(
+      PosPlugin.place(country: "中国", province: "湖北省", city: "武汉市", areas: ["光谷软件园", "别处"], name: "关山大道 1 号"),
+      ["country": "中国", "province": "湖北省", "city": "武汉市", "poi": "光谷软件园"])
+    XCTAssertEqual(
+      PosPlugin.place(country: "中国", province: nil, city: "武汉市", areas: nil, name: "关山大道 1 号"),
+      ["country": "中国", "province": "", "city": "武汉市", "poi": "关山大道 1 号"])
+    XCTAssertEqual(
+      PosPlugin.place(country: "中国", province: "湖北省", city: "武汉市", areas: [], name: nil),
+      ["country": "中国", "province": "湖北省", "city": "武汉市", "poi": ""])
+    XCTAssertNil(PosPlugin.place(country: nil, province: "", city: nil, areas: [], name: nil), "no name at all")
+  }
+
+  func testWhatDartIsAnswered() throws {
+    let plain = PosPlugin.fix(lat: 30.5076213, lon: 114.4195649, acc: 64.6, place: nil)
+    XCTAssertEqual(plain["ok"] as? Bool, true)
+    XCTAssertEqual(plain["lat"] as? Double, 30.5076213, "Dart rounds")
+    XCTAssertEqual(plain["lon"] as? Double, 114.4195649)
+    XCTAssertEqual(plain["acc"] as? Int, 65, "whole metres")
+    XCTAssertNil(plain["place"])
+    let named = PosPlugin.fix(lat: 1, lon: 2, acc: -1, place: ["country": "中国", "province": "", "city": "", "poi": ""])
+    XCTAssertEqual(named["place"] as? [String: String], ["country": "中国", "province": "", "city": "", "poi": ""])
+    XCTAssertEqual(named["acc"] as? Int, 0, "an accuracy CoreLocation does not know")
+
+    let failed = PosPlugin.fail("busy")
+    XCTAssertEqual(failed["ok"] as? Bool, false)
+    XCTAssertEqual(failed["code"] as? String, "error")
+    XCTAssertEqual(failed["detail"] as? String, "busy")
+    XCTAssertEqual(PosPlugin.fail(code: "denied")["code"] as? String, "denied")
+    XCTAssertNil(PosPlugin.fail(code: "denied")["detail"])
+  }
+
+  /// A second fetch while one is on its way is turned down at once, and the first is left alone.
+  @MainActor func testOneFetchAtATime() {
+    let plugin = PosPlugin()
+    var first: Any?
+    var waiting = 0
+    plugin.pending = { _ in waiting += 1 }
+    plugin.handle(FlutterMethodCall(methodName: "fetch", arguments: nil)) { first = $0 }
+    XCTAssertEqual((first as? [String: Any])?["detail"] as? String, "busy")
+    XCTAssertEqual(waiting, 0, "the first one is not answered for it")
+    XCTAssertNotNil(plugin.pending)
+    var other: Any? = "unset"
+    plugin.handle(FlutterMethodCall(methodName: "nope", arguments: nil)) { other = $0 }
+    XCTAssertTrue((other as AnyObject) === (FlutterMethodNotImplemented as AnyObject))
   }
 }

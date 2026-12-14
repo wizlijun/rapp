@@ -178,6 +178,21 @@ void main() {
       ['./a/b.md', 'a/b.md'],
     );
   });
+  test('a relative path in full-width brackets: the line is the path alone, the file its absolute one (SF-261213-30)', () {
+    const p = 'stat/2026-12-13-writing-structure-report.md';
+    final f = [
+      file('/r/$p', [p]),
+    ];
+    for (final text in ['（$p）', '报告写好了（$p）。']) {
+      final t = targetsIn(text, files: f).single;
+      expect((t.start, t.end), (text.indexOf(p), text.indexOf(p) + p.length), reason: text);
+      expect(text.substring(t.start, t.end), p);
+      expect(((t.target as FileTarget).file.path, (t.target as FileTarget).written), ('/r/$p', p));
+    }
+    const dir = TermFile(addr: 'rapp://1/t/r/stat', path: '/r/stat', seen: ['stat/'], dir: true);
+    final d = targetsIn('目录（stat/）', files: [dir]).single;
+    expect((d.start, d.end, (d.target as FileTarget).file.path), (3, 8, '/r/stat'));
+  });
   test('a folder is found where it is written', () {
     const f = TermFile(addr: 'rapp://1/t/w/docs', path: '/w/docs', seen: ['docs/'], dir: true);
     final t = targetsIn('see docs/ now', files: [f]);

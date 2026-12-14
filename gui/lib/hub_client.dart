@@ -321,6 +321,7 @@ class TermRow {
       this.by,
       this.files = 0,
       this.hostAgent = false,
+      this.keep = false,
       this.card,
       this.notes = const [],
       this.first,
@@ -359,6 +360,10 @@ class TermRow {
 
   /// Whether it is the device's Host Agent terminal (its Host component looks after it); false from an old device.
   final bool hostAgent;
+
+  /// Whether it was opened to stay (`rapp term open --keep`): not among the 8 its opener may have at work; false from an old
+  /// device.
+  final bool keep;
 
   /// A card of rapp waits on it: what a terminal asks to run there, for a person to allow or not (its question is [ps],
   /// `app` `rapp`); null when none does.
@@ -606,7 +611,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             ps: termPs(r['ps'], rawMsg: _plainCard(r['card'])), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
-            card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
+            keep: r['keep'] == true, card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
             first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
             ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null }),
     ],

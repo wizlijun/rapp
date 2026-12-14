@@ -42,6 +42,8 @@ pub struct Row {
     pub fg: String,
     pub cwd: String,
     pub by: String,
+    /// `常驻` for one that stays, else `-`.
+    pub keep: String,
 }
 
 impl Rig {
@@ -192,8 +194,8 @@ impl Rig {
 
 fn rows(out: &str) -> Vec<Row> {
     let row = |l: &str| {
-        let [id, name, state, seq, fg, cwd, by] = l.split('\t').map(String::from).collect::<Vec<_>>().try_into().unwrap();
-        Row { id, name, state, seq, fg, cwd, by }
+        let [id, name, state, seq, fg, cwd, by, keep] = l.split('\t').map(String::from).collect::<Vec<_>>().try_into().unwrap();
+        Row { id, name, state, seq, fg, cwd, by, keep }
     };
     out.lines().map(row).collect()
 }

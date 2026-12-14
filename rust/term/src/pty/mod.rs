@@ -156,6 +156,8 @@ pub struct Shared {
     pub window_off: AtomicU64,
     /// This holder runs under another one ([`window_card::under_holder`]): its window never shows or answers a card.
     pub nested: bool,
+    /// The directory it was opened in, once it is known: a path on its screen may be written from there.
+    pub start_dir: std::sync::OnceLock<std::path::PathBuf>,
     /// Which conversation the program is in, as the timeline's thread found it, and as `park` tagged it (also without a timeline).
     /// Otherwise empty without a timeline, or while it is switched off.
     pub convo: Mutex<convo::Now>,

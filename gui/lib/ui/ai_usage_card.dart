@@ -13,7 +13,7 @@ import 'components_page.dart' show componentsSourceOf;
 import 'main_state.dart';
 import 'tokens.dart';
 
-/// The two lines: 「额度 Claude 剩 38% · Codex 剩 71%」 and 「今天 7 个任务 · 工时 11.5h · 忙碌 6.2h · ≈$41.3」. Offline it shows no
+/// The two lines: 「额度 Claude 剩 38% · Codex 剩 71%」 and 「今天 7 个任务 · 工时 12.4h · 忙碌 6.2h · ≈$41.3」. Offline it shows no
 /// quota (it would be out of date), only the last today's numbers with 「离线 · 截至 18:20」.
 ///
 /// Numbers more than 30 minutes old are grey: a subscription whose quota reading is that old, and the whole card when
@@ -105,8 +105,12 @@ class _AiUsageCardState extends State<AiUsageCard> {
                         overflow: TextOverflow.ellipsis,
                         style: small?.copyWith(color: stale ? t.muted : fresh),
                       ),
+                    // Offline it has no quota line: today's numbers may take three (离线 · 截至, then 工时 and 忙碌 whole).
                     Text(today,
-                        key: Key('ai-today-$id'), maxLines: 2, overflow: TextOverflow.ellipsis, style: small?.copyWith(color: t.muted)),
+                        key: Key('ai-today-$id'),
+                        maxLines: widget.offline ? 3 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: small?.copyWith(color: t.muted)),
                   ]),
                 ),
                 if (onTap != null) Icon(Icons.chevron_right, size: 16, color: t.muted),

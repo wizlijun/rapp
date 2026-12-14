@@ -1,11 +1,10 @@
 // 今日算力 (SF-261213-23): the overview's sum of every device's AI 用量 today, and each device's row of its menu.
-// Pure Dart.
+// Pure Dart. Two numbers (SF-261213-27): 工时, every task's time added up, then 忙碌, the time some task ran; 工时
+// over 忙碌 is how much ran side by side. Both come from the same devices, the same day and the same rules.
 //
-// The rules (Host 2026-12-13): 「今天」 is the viewer's local day. Two times, 工时 first (SF-261213-27): 工时 is every
-// task's time added up (tasks side by side count each), 忙碌 the time any task ran (`work_min`, `busy_min`). A
-// device's times add to the others' (it is 算力, not wall time), but a session counted on one device is not counted
-// again on another. A reading older than 30 minutes is left out and greyed. An offline device counts with the last
-// numbers it sent, when they are of today.
+// The rules (Host 2026-12-13): 「今天」 is the viewer's local day. A device's busy time adds to the others' (it is 算力,
+// not wall time), but a session counted on one device is not counted again on another. A reading older than 30
+// minutes is left out and greyed. An offline device counts with the last numbers it sent, when they are of today.
 // Costs come from each device's service, which prices them with the same table as `rapp tokens`: always 「≈」.
 import 'dart:math' as math;
 
@@ -51,10 +50,25 @@ class ComputeRow {
 
 /// The 今日算力 block and its menu.
 class ComputeToday {
-  const ComputeToday({required this.value, required this.sub, this.rows = const [], this.counted = 0, this.at});
+  const ComputeToday({
+    required this.value,
+    required this.sub,
+    this.rows = const [],
+    this.counted = 0,
+    this.at,
+    this.workMin = 0,
+    this.busyMin = 0,
+    this.subParts = const [],
+  });
 
-  /// 工时 then 忙碌 (「12.4h / 6.2h」, [computeTimes]) and 「7 个任务 · ≈$41.3」; 「—」 with nothing to count.
+  /// 工时 / 忙碌 (「12.4h / 6.2h」) and 「7 个任务 · ≈$41.3」; 「—」 with nothing to count.
   final String value, sub;
+
+  /// The sums the value says.
+  final int workMin, busyMin;
+
+  /// [sub] in its parts, most needed first (a narrow block keeps the first ones).
+  final List<String> subParts;
   final List<ComputeRow> rows;
 
   /// How many devices the sum adds.
@@ -65,6 +79,15 @@ class ComputeToday {
 
   bool get summed => counted > 1;
 }
+
+/// What the two numbers are, said under them (SF-261213-27).
+const computeWords = '工时 / 忙碌';
+
+/// What a hover or a long press on the block says.
+const computeTip = '工时是各任务时长相加，忙碌是有任务在跑的真实时间。工时比忙碌长，说明有任务在并行。';
+
+/// 「12.4h / 6.2h」: 工时 first, then 忙碌, both as [aiHours] says hours.
+String computePair(int workMin, int busyMin) => '${aiHours(workMin)} / ${aiHours(busyMin)}';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -155,9 +178,6 @@ String? computeCostWord(AiCost c, {String currency = 'USD', double perUsd = 1}) 
   return null;
 }
 
-/// 工时 then 忙碌, as the block says them under its title 「今日算力 工时/忙碌」: 「12.4h / 6.2h」.
-String computeTimes(int workMin, int busyMin) => '${aiHours(workMin)} / ${aiHours(busyMin)}';
-
 /// The 今日算力 block over [all], in their order, at [now] (the viewer's clock and time zone).
 ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
   if (all.isEmpty) return const ComputeToday(value: '—', sub: '');
@@ -208,6 +228,7 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
     if (list != null && (!same || dups.isNotEmpty)) {
       // Counted again from its tasks: the viewer's day, each session once.
       final keep = [for (final t in inDay) if (!seen.contains(t.id)) t];
+      // 工时: each kept task's time within the day, added up (as the device adds them); 忙碌: their union.
       rowWork = keep.fold(0, (n, t) => n + _workIn(t, a, b)) ~/ 60;
       rowBusy = _union([
         for (final t in keep)
@@ -267,5 +288,12 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
   final cost = computeCostWord(AiCost(real: real, equiv: equiv, unpriced: unpriced),
       currency: first.currency, perUsd: first.perUsd);
   return ComputeToday(
-      value: computeTimes(work, busy), sub: ['$tasks 个任务', ?cost].join(' · '), rows: rows, counted: counted, at: newest);
+      value: computePair(work, busy),
+      sub: ['$tasks 个任务', ?cost].join(' · '),
+      subParts: ['$tasks 个任务', ?cost],
+      rows: rows,
+      counted: counted,
+      at: newest,
+      workMin: work,
+      busyMin: busy);
 }

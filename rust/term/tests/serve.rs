@@ -863,6 +863,95 @@ async fn end_unknown_term_is_no_such() {
     w.stop().await;
 }
 
+/// The pids of the processes `pid` started.
+fn children_of(pid: i32) -> Vec<i32> {
+    let out = std::process::Command::new("pgrep").args(["-P", &pid.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect()
+}
+
+#[tokio::test]
+async fn whose_finds_the_terminal_of_a_child() {
+    let w = Worker::start(None).await;
+    let win = Window::start(&w.pty_dir(), &["--name", "t", "--", "/bin/sh", "-c", "sleep 30; true"]);
+    let id = id_of(&w.pty_dir(), "t").await;
+    // The sleep the shell in the terminal started: two levels below its holder.
+    let end = Instant::now() + WAIT;
+    let sleep = loop {
+        if let Some(p) = win.children().into_iter().flat_map(children_of).next() {
+            break p;
+        }
+        assert!(Instant::now() < end, "no sleep under {}", win.pid());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(w.ask(json!({"op": "whose", "pid": sleep})).await, [json!({"ok": true, "term": id, "name": "t"})]);
+    // This test runs in no terminal of the worker.
+    assert_eq!(w.ask(json!({"op": "whose", "pid": std::process::id()})).await, [json!({"error": "not found"})]);
+    assert_eq!(w.ask(json!({"op": "whose", "pid": 0})).await, [json!({"error": "not found"})]);
+    w.stop().await;
+}
+
+/// The first process `pid` started, once there is one.
+async fn first_child(pid: i32) -> i32 {
+    let end = Instant::now() + WAIT;
+    loop {
+        if let Some(p) = children_of(pid).into_iter().next() {
+            return p;
+        }
+        assert!(Instant::now() < end, "nothing under {pid}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A program keeps the `RAPP_TERM` it was started with when it is taken up again in another terminal (host send spec §4.1).
+/// Told the process that ran it (`caller_pid`), a command whose caller is no more is the terminal that process runs in: the
+/// nearest holder above it. One started inside that terminal which does not answer makes it `busy`, never the terminal further
+/// out. A live caller stays the caller, wherever the process runs; one in no terminal stays as it was.
+#[tokio::test]
+async fn a_stale_caller_is_the_terminal_its_process_runs_in() {
+    let w = Worker::start(None).await;
+    let (first, boss) = window(&w, "boss", CAT).await;
+    let (_other, other) = window(&w, "other", CAT).await;
+    let (mut kid_win, kid) = child(&w, "kid", CAT, &boss, "boss").await;
+    drop(first);
+    wait_gone(&w, &boss).await;
+    // Opened again under its name, with a shell that runs a sleep: two levels below its holder.
+    let again_win = Window::start(&w.pty_dir(), &["--name", "boss", "--", "/bin/sh", "-c", "sleep 30; true"]);
+    let again = id_of(&w.pty_dir(), "boss").await;
+    let shell = first_child(again_win.pid() as i32).await;
+    let sleep = first_child(shell).await;
+    let from = |mut req: Value, pid: i32| {
+        req["caller_pid"] = json!(pid);
+        req
+    };
+    let find = |pid: Option<i32>| json!({"op": "find", "term": boss, "caller_pid": pid});
+    // A holder its shell started that does not answer: the sleep runs in that one.
+    let sock = w.pty_dir().join(format!("pty/{shell}.sock"));
+    let silent = tokio::net::UnixListener::bind(&sock).unwrap();
+    let busy = json!({"error": "busy"});
+    assert_eq!(one(&w, json!({"op": "whose", "pid": sleep})).await, busy);
+    assert_eq!(one(&w, from(end_own(Some(&boss), &kid), sleep)).await, busy);
+    assert_eq!(one(&w, find(Some(sleep))).await, busy);
+    drop(silent);
+    // Its file left behind is no holder.
+    assert_eq!(one(&w, json!({"op": "whose", "pid": sleep})).await, json!({"ok": true, "term": again, "name": "boss"}));
+    std::fs::remove_file(&sock).unwrap();
+    // Without the process, or one in no terminal: as before.
+    let no_caller = json!({"error": "no caller", "term": kid});
+    assert_eq!(one(&w, end_own(Some(&boss), &kid)).await, no_caller);
+    assert_eq!(one(&w, from(end_own(Some(&boss), &kid), std::process::id() as i32)).await, no_caller);
+    assert_eq!(one(&w, find(None)).await, json!({"error": "not found"}));
+    // A live caller stays the caller.
+    assert_eq!(one(&w, from(end_own(Some(&other), &kid), sleep)).await, json!({"error": "not own", "term": kid}));
+    // For another device's command, the terminal it runs in.
+    let found = one(&w, find(Some(sleep))).await;
+    assert_eq!((&found["ok"], &found["term"], &found["name"]), (&json!(true), &json!(again), &json!("boss")));
+    // The one opened again under the name of the one that opened it: its own; the answer says whose it was.
+    assert_eq!(one(&w, from(end_own(Some(&boss), &kid), sleep)).await, json!({"ok": true, "term": kid, "caller": again}));
+    kid_win.wait_exit();
+    drop(again_win);
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn end_reaches_holder() {
     let w = Worker::start(None).await;
@@ -2922,6 +3011,35 @@ async fn paths_of_a_running_terminal() {
     w.stop().await;
 }
 
+/// SF-261213-30: besides the program's directory, the one the terminal opened in, after it and once.
+#[tokio::test]
+async fn paths_say_where_the_terminal_opened() {
+    let w = Worker::start(None).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let (opened, dir) = (tmp.path().canonicalize().unwrap(), tmp.path().canonicalize().unwrap().join("sub"));
+    std::fs::create_dir(&dir).unwrap();
+    let script = format!("cd '{}' && echo ./x.md; exec cat", dir.display());
+    let args = ["--name", "t", "--cwd", opened.to_str().unwrap(), "--", "/bin/sh", "-c", &script];
+    let win = Window::start(&w.pty_dir(), &args);
+    id_of(&w.pty_dir(), "t").await;
+    win.wait_output("./x.md");
+    let canon = |v: &Value| v.as_str().and_then(|c| Path::new(c).canonicalize().ok());
+    let end = Instant::now() + WAIT;
+    let v = loop {
+        let v = one(&w, json!({"op": "paths", "term": "t"})).await;
+        if canon(&v["cwd"]).as_deref() == Some(dir.as_path()) || Instant::now() > end {
+            break v;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let cwds: Vec<_> = v["cwds"].as_array().unwrap_or_else(|| panic!("{v}")).iter().map(canon).collect();
+    assert_eq!(cwds, [Some(dir.clone()), Some(opened.clone())], "{v}");
+    // A screen read keeps them to itself.
+    let r = one(&w, json!({"op": "read", "term": "t", "lines": 0})).await;
+    assert_eq!((&r["ok"], r.get("dirs")), (&json!(true), None), "{r}");
+    w.stop().await;
+}
+
 /// An open waits its turn; nothing is opened for one who left meanwhile.
 #[tokio::test]
 async fn an_asker_that_left_opens_nothing() {
@@ -3574,7 +3692,8 @@ async fn a_card_reaches_the_targets_window() {
     let w = Worker::start_gated(root.path()).await;
     let (_d, cwd) = real_dir();
     let cwd = Path::new(&cwd);
-    // The only test of y and n typed in a real window: where zsh is, it runs, and a zsh with no hook is a failure.
+    // The only test of y and n typed in a real window (y allows nothing, n refuses): where zsh is, it runs, and a zsh
+    // with no hook is a failure.
     let Some((mut win, id)) = prompt_window(&w, "acc", cwd).await else {
         assert!(!Path::new("/bin/zsh").exists(), "zsh is here but never came to a hooked prompt: the window's y/n went untested");
         eprintln!("note: no zsh here; the window's y/n is not tested");
@@ -3582,19 +3701,19 @@ async fn a_card_reaches_the_targets_window() {
     };
     assert_eq!(one(&w, send(None, &id, "touch made", 1)).await["error"], "waiting");
     win.wait_output("rApp：一个不在 rapp 终端里的程序 要在 ");
-    win.wait_output("里改 made · touch made —— 按 y");
+    win.wait_output("里改 made · touch made —— 按 n");
     tokio::time::sleep(Duration::from_millis(700)).await;
+    // A y there allows nothing (SF-261213-08): a program can type into the window. It is typing, which voids the card.
     win.type_in(b"y");
-    let made = cwd.join("made");
-    let end = Instant::now() + Duration::from_secs(10);
-    while !made.exists() {
-        assert!(Instant::now() < end, "never ran");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let r = one(&w, send(None, &id, "touch made", 1)).await;
-    assert_eq!(r["ok"], true, "{r}");
+    let r = one(&w, send(None, &id, "touch made", 3)).await;
+    assert_eq!((&r["error"], &r["why"]), (&json!("denied"), &json!("void")), "{r}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!cwd.join("made").exists(), "a y in the window ran it");
     let l = audit_lines(root.path()).pop().unwrap();
-    assert_eq!((&l["decision"], &l["who"], &l["device"], &l["at"], &l["via"]), (&json!("allowed_once"), &json!("person"), &json!(DEV), &json!("window"), &json!("send")), "{l}");
+    assert_eq!(l["decision"], "void", "{l}");
+    assert!(audit_lines(root.path()).iter().all(|l| l["decision"] != "allowed_once"));
+    // The y is on zsh's line: a fresh prompt for what follows.
+    win.type_in(b"\x03");
     // n: refused, and nothing runs.
     wait_named_prompt(&w, "acc").await;
     let before = win.output().matches("里改 nope · touch nope").count();
@@ -4953,5 +5072,144 @@ async fn the_host_names_the_model_of_its_crew() {
     // `find` says which is the Host's, for an open on another device to be refused there the same way.
     assert_eq!(find(&w, &boss).await["host_agent"], true);
     assert!(find(&w, &other).await.get("host_agent").is_none());
+    w.stop().await;
+}
+
+
+fn open_kept(who: &str, name: &str) -> Value {
+    json!({"op": "open_cmd", "here": DEV, "caller": caller(who), "name": name, "cwd": "/tmp", "argv": [], "keep": true})
+}
+
+fn keep_cmd(who: &str, term: &str, off: bool) -> Value {
+    json!({"op": "keep_cmd", "here": DEV, "caller": caller(who), "term": term, "off": off})
+}
+
+/// Whether the row of `id` in `rapp term ls` (`told`) has `keep`.
+async fn told_keep(w: &Worker, id: &str) -> bool {
+    let told = one(w, json!({"op": "told"})).await;
+    let row = told["terms"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned();
+    let row = row.unwrap_or_else(|| panic!("no {id} in {told}"));
+    assert!(row["keep"] == true || row.get("keep").is_none(), "{row}");
+    row["keep"] == true
+}
+
+/// The id of the terminal an open answered with.
+fn opened(v: &Value) -> String {
+    assert_eq!(v["ok"], true, "{v}");
+    v["term"].as_str().unwrap().to_string()
+}
+
+/// SF-261213-28: those opened to stay do not count among the 8; up to 4 of them.
+#[tokio::test]
+async fn kept_terminals_do_not_count_among_the_eight() {
+    let w = homed_worker().await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let mut kids = Vec::new();
+    for n in 1..=8 {
+        kids.push(child(&w, &format!("kid{n}"), CAT, &boss, "boss").await);
+    }
+    assert_eq!(one(&w, open_cmd(Some(&boss), None, "/tmp", &[])).await, json!({"error": "too many"}));
+    let mut kept = Vec::new();
+    for n in 1..=4 {
+        let id = opened(&one(&w, open_kept(&boss, &format!("stay{n}"))).await);
+        assert!(told_keep(&w, &id).await, "{id}");
+        kept.push(id);
+    }
+    assert_eq!(one(&w, open_kept(&boss, "stay5")).await, json!({"error": "keep full"}));
+    // Still none for work.
+    assert_eq!(one(&w, open_cmd(Some(&boss), None, "/tmp", &[])).await, json!({"error": "too many"}));
+    // The work ones are not marked.
+    for (_, id) in &kids {
+        assert!(!told_keep(&w, id).await, "{id}");
+    }
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    let rows = list["terms"].as_array().unwrap();
+    for r in rows {
+        assert_eq!(r["keep"] == true, kept.iter().any(|k| r["id"] == *k), "{r}");
+    }
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// SF-261213-28: `keep` frees a place among the 8, `keep --off` takes one and ends nothing; ending a kept one gives its place back.
+#[tokio::test]
+async fn keep_and_keep_off_change_the_count() {
+    let w = homed_worker().await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let mut kids = Vec::new();
+    for n in 1..=8 {
+        kids.push(child(&w, &format!("kid{n}"), CAT, &boss, "boss").await);
+    }
+    let work = || open_cmd(Some(&boss), None, "/tmp", &[]);
+    assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
+    // Kept afterwards: a place for work comes free.
+    let kid8 = kids[7].1.clone();
+    assert_eq!(one(&w, keep_cmd(&boss, &kid8, false)).await, json!({"ok": true, "term": kid8, "keep": true}));
+    assert!(told_keep(&w, &kid8).await);
+    assert_eq!(one(&w, keep_cmd(&boss, &kid8, false)).await["ok"], true, "kept twice is no error");
+    opened(&one(&w, work()).await);
+    assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
+    // Kept no more: 9 for work, none ended, and the next open waits until two have.
+    assert_eq!(one(&w, keep_cmd(&boss, &kid8, true)).await, json!({"ok": true, "term": kid8, "keep": false}));
+    assert!(!told_keep(&w, &kid8).await, "still there, not kept");
+    assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
+    for _ in 0..2 {
+        let (mut kid, id) = kids.remove(0);
+        assert_eq!(one(&w, end_own(Some(&boss), &id)).await, json!({"ok": true, "term": id}));
+        kid.wait_exit();
+    }
+    opened(&one(&w, work()).await);
+    assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
+    // A kept one ended: its place comes back.
+    let mut kept = Vec::new();
+    for n in 1..=4 {
+        kept.push(opened(&one(&w, open_kept(&boss, &format!("stay{n}"))).await));
+    }
+    assert_eq!(one(&w, open_kept(&boss, "stay5")).await, json!({"error": "keep full"}));
+    let kid3 = kids[0].1.clone();
+    assert_eq!(one(&w, keep_cmd(&boss, &kid3, false)).await, json!({"error": "keep full", "term": kid3}));
+    let gone = kept.pop().unwrap();
+    assert_eq!(one(&w, end_own(Some(&boss), &gone)).await, json!({"ok": true, "term": gone}));
+    let end = Instant::now() + WAIT;
+    loop {
+        let v = one(&w, open_kept(&boss, "stay6")).await;
+        if v["ok"] == true {
+            break;
+        }
+        assert_eq!(v, json!({"error": "keep full"}));
+        assert!(Instant::now() < end, "its place never came back");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(one(&w, open_kept(&boss, "stay7")).await, json!({"error": "keep full"}));
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// SF-261213-28: only the one that opened a terminal marks it; the marks outlive a serve started again.
+#[tokio::test]
+async fn keep_is_the_openers_and_outlives_a_restart() {
+    let w = homed_worker().await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_other, other) = window(&w, "other", CAT).await;
+    let (_kid, kid) = child(&w, "kid", CAT, &boss, "boss").await;
+    let stay = opened(&one(&w, open_kept(&boss, "stay")).await);
+    assert_eq!(one(&w, keep_cmd(&other, &kid, false)).await, json!({"error": "not own", "term": kid}));
+    assert_eq!(one(&w, keep_cmd(&other, &stay, true)).await, json!({"error": "not own", "term": stay}));
+    // Nor a person's own terminal.
+    assert_eq!(one(&w, keep_cmd(&boss, &other, false)).await, json!({"error": "not own", "term": other}));
+    assert!(!told_keep(&w, &kid).await);
+    assert!(told_keep(&w, &stay).await);
+    assert_eq!(one(&w, keep_cmd(&boss, &kid, false)).await["ok"], true);
+
+    let (_, _, code, dir) = w.stop_keeping().await;
+    assert_eq!(code, Some(0));
+    let script = dir.path().join("launch.sh");
+    let w = Worker::start_with(dir, None, None, Some(&script)).await;
+    assert!(told_keep(&w, &stay).await);
+    assert!(told_keep(&w, &kid).await);
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    assert_eq!(row(list, &stay).unwrap()["keep"], true, "{list}");
+    assert!(row(list, &boss).unwrap().get("keep").is_none(), "{list}");
+    end_all(&w.pty_dir()).await;
     w.stop().await;
 }

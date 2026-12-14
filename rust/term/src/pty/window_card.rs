@@ -1,5 +1,6 @@
-//! A rApp card shown in the holder's own window: a line over its last row, answered with y or n typed there. Only
-//! the window's own keyboard answers; bytes from viewers, `rapp term send` or the hub never reach [`take`].
+//! A rApp card shown in the holder's own window: a line over its last row, refused with n typed there; a y there allows
+//! nothing (SF-261213-08: a program can type into a terminal app's window, and the bytes cannot say who sent them).
+//! Only the window's own keyboard answers; bytes from viewers, `rapp term send` or the hub never reach [`take`].
 
 use serde::{Deserialize, Serialize};
 
@@ -34,7 +35,8 @@ impl Up {
     }
 }
 
-/// What was typed in the window to the card shown as `seq` ([`WindowCard::seq`]): y allows this once, n refuses.
+/// What was typed in the window to the card shown as `seq` ([`WindowCard::seq`]): n refuses. (`allow` stays in the
+/// status's shape; the window never gives true.)
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct WindowAnswer {
     pub seq: u64,
@@ -58,9 +60,8 @@ pub enum Take {
     Taken(WindowAnswer),
 }
 
-/// What one read `bytes` from the window's keyboard at `now_ms` is to the card `up` there: a lone y or n, once the line
-/// has been there for [`QUIET_MS`]; y only when the line showed the whole command ([`Up::whole`], not
-/// [`WindowCard::deny_only`]). Never the window's own reports.
+/// What one read `bytes` from the window's keyboard at `now_ms` is to the card `up` there: a lone n, once the line has
+/// been there for [`QUIET_MS`]. Never a y (SF-261213-08), never the window's own reports.
 pub fn take(up: Option<&Up>, bytes: &[u8], now_ms: u64) -> Take {
     let Some(u) = up else { return Take::Pass };
     if u.at == 0 || now_ms < u.at.saturating_add(QUIET_MS) || super::reports::only_reports(bytes) {
@@ -68,7 +69,6 @@ pub fn take(up: Option<&Up>, bytes: &[u8], now_ms: u64) -> Take {
     }
     let seq = u.card.seq;
     match bytes {
-        [b'y' | b'Y'] if u.whole && !u.card.deny_only => Take::Taken(WindowAnswer { seq, allow: true }),
         [b'n' | b'N'] => Take::Taken(WindowAnswer { seq, allow: false }),
         _ => Take::Pass,
     }
@@ -120,18 +120,23 @@ pub fn under_holder(pid: u32, term_dir: &std::path::Path) -> bool {
 
 /// Whether one of `pid`'s ancestors (by `parent`, up to the first process) is `holder`.
 pub fn descends(pid: u32, parent: impl Fn(u32) -> Option<u32>, holder: impl Fn(u32) -> bool) -> bool {
+    holder_above(pid, parent, holder).is_some()
+}
+
+/// The first of `pid`'s ancestors (by `parent`, up to the first process) that is `holder`; never `pid` itself.
+pub fn holder_above(pid: u32, parent: impl Fn(u32) -> Option<u32>, holder: impl Fn(u32) -> bool) -> Option<u32> {
     let mut p = pid;
     // Deeper than any real tree; a loop in what `parent` says ends too.
     for _ in 0..256 {
         match parent(p) {
             Some(up) if up > 1 && up != p => p = up,
-            _ => return false,
+            _ => return None,
         }
         if holder(p) {
-            return true;
+            return Some(p);
         }
     }
-    false
+    None
 }
 
 /// The bytes that draw `line` over the last of `rows` rows, reversed and as wide as the window's `cols`: cut between
@@ -217,18 +222,19 @@ mod tests {
     }
 
     #[test]
-    fn window_keys_take_y_and_n_only_after_half_a_second() {
+    fn window_keys_take_n_only_after_half_a_second_and_never_y() {
         let shown = up(4, 1000);
         let card = Some(&shown);
-        assert_eq!(take(card, b"y", 1600), Take::Taken(WindowAnswer { seq: 4, allow: true }));
-        assert_eq!(take(card, b"Y", 1600), Take::Taken(WindowAnswer { seq: 4, allow: true }));
+        // A y in the window allows nothing (SF-261213-08): a program can type it there.
+        assert_eq!(take(card, b"y", 1600), Take::Pass);
+        assert_eq!(take(card, b"Y", 1600), Take::Pass);
         assert_eq!(take(card, b"n", 1600), Take::Taken(WindowAnswer { seq: 4, allow: false }));
         assert_eq!(take(card, b"N", 1600), Take::Taken(WindowAnswer { seq: 4, allow: false }));
-        assert_eq!(take(card, b"y", 1300), Take::Pass);
-        assert_eq!(take(card, b"y", 1499), Take::Pass);
-        assert_eq!(take(card, b"y", 1500), Take::Taken(WindowAnswer { seq: 4, allow: true }));
+        assert_eq!(take(card, b"n", 1300), Take::Pass);
+        assert_eq!(take(card, b"n", 1499), Take::Pass);
+        assert_eq!(take(card, b"n", 1500), Take::Taken(WindowAnswer { seq: 4, allow: false }));
         // A clock that went back is no answer either.
-        assert_eq!(take(card, b"y", 900), Take::Pass);
+        assert_eq!(take(card, b"n", 900), Take::Pass);
         assert_eq!(take(card, b"x", 1600), Take::Pass);
         assert_eq!(take(card, b"yy", 1600), Take::Pass);
         assert_eq!(take(card, b"y\r", 1600), Take::Pass);
@@ -283,6 +289,27 @@ mod tests {
         assert!(!descends(10, parent, |_| false));
         assert!(!descends(20, parent, |p| p == 99), "a loop ends");
         assert!(!descends(77, parent, |_| true), "no such process");
+    }
+
+    #[test]
+    fn the_walk_stops_at_256() {
+        // Every process has a parent one above it: deeper than any real tree.
+        let asked = std::cell::Cell::new(0u32);
+        let up = |p: u32| {
+            asked.set(asked.get() + 1);
+            Some(p + 1)
+        };
+        assert_eq!(holder_above(10, up, |p| p == 10 + 300), None);
+        assert_eq!(asked.get(), 256);
+        // A loop in what the parents say ends too.
+        let tree = std::collections::HashMap::from([(20, 21), (21, 22), (22, 20)]);
+        assert_eq!(holder_above(20, |p| tree.get(&p).copied(), |_| false), None);
+        // The first holder from the process up, never the process itself.
+        let tree = std::collections::HashMap::from([(10, 9), (9, 8), (8, 7), (7, 1)]);
+        let parent = |p: u32| tree.get(&p).copied();
+        assert_eq!(holder_above(10, parent, |p| p == 8 || p == 7), Some(8));
+        assert_eq!(holder_above(10, parent, |p| p == 10), None);
+        assert_eq!(holder_above(10, parent, |p| p == 1), None, "not the first process");
     }
 
     /// A process whose parent has a holder's socket in the terminal directory runs under a holder.

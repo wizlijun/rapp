@@ -9,6 +9,7 @@ pub(crate) mod harness_models;
 mod ledger;
 pub(crate) mod login;
 pub(crate) mod plan;
+pub(crate) mod send;
 pub(crate) mod serve;
 pub(crate) mod settings;
 mod upgrade;

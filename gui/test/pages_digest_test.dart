@@ -1,5 +1,5 @@
-// The reader that ships (gui/assets/pages/reader) is built from gui/pages: its source.sha256 is the digest of that source, made
-// the way gui/pages/digest.mjs makes it. The release gate has no Node; this test is how it knows.
+// The pages that ship (gui/assets/pages/reader, gui/assets/pages/canvas) are built from gui/pages: each source.sha256 is the
+// digest of that source, made the way gui/pages/digest.mjs makes it. The release gate has no Node; this test is how it knows.
 import 'dart:convert';
 import 'dart:io';
 
@@ -29,9 +29,11 @@ String sourceDigest(Directory pages) {
 }
 
 void main() {
-  test('the shipped reader is built from the source in gui/pages', () {
-    final shipped = File('assets/pages/reader/source.sha256').readAsStringSync().trim();
-    expect(shipped, sourceDigest(Directory('pages')),
-        reason: 'gui/pages changed and was not built again: cd gui/pages && npm ci && npm run build');
-  });
+  for (final page in ['reader', 'canvas']) {
+    test('the shipped $page is built from the source in gui/pages', () {
+      final shipped = File('assets/pages/$page/source.sha256').readAsStringSync().trim();
+      expect(shipped, sourceDigest(Directory('pages')),
+          reason: 'gui/pages changed and was not built again: cd gui/pages && npm ci && npm run build');
+    });
+  }
 }

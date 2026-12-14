@@ -27,7 +27,7 @@ pub fn clean_name(s: &str) -> Option<String> {
 }
 
 /// 9 digits, the first not 0.
-fn is_id(s: &str) -> bool {
+pub(crate) fn is_id(s: &str) -> bool {
     s.len() == 9 && s.bytes().all(|b| b.is_ascii_digit()) && !s.starts_with('0')
 }
 

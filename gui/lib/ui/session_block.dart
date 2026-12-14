@@ -11,6 +11,7 @@ import '../labels.dart';
 import '../model_tier.dart' show ModelMarkInfo;
 import 'controls.dart' show DashedOutline, RappButton;
 import 'host_avatar.dart';
+import 'keep_mark.dart';
 import 'host_card_menu.dart' show hostCardMenu;
 import 'lamp.dart';
 import 'main_state.dart';
@@ -214,6 +215,7 @@ class SessionCard extends StatelessWidget {
     this.working,
     this.host,
     this.model,
+    this.keep = false,
   });
   final Key frameKey;
   final Lamp lamp;
@@ -254,6 +256,9 @@ class SessionCard extends StatelessWidget {
   /// The model the AI CLI in it is on (model-tier spec §4): its mark at the right end of the first line, the title cut
   /// first where they do not both fit; null: no AI CLI in front, no mark.
   final ModelMarkInfo? model;
+
+  /// The terminal was opened to stay ([KeepMark] after the title): it is not among the 8 its opener may have at work.
+  final bool keep;
 
   @override
   Widget build(BuildContext context) {
@@ -316,14 +321,18 @@ class SessionCard extends StatelessWidget {
     // centred on the title's first line where the title wraps.
     // On Paper's black block the title goes white; the mark draws its own white look (a white filter over it would
     // turn 顶级's block and its words into one white patch).
-    final Widget firstLine = mark == null
+    // The word for one that stays goes right after the title, before the model's mark; the title is cut first.
+    final Widget firstLine = mark == null && !keep
         ? ink(titleText)
         : Row(
             crossAxisAlignment: titleWrap ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             children: [
-              Expanded(child: ink(titleText)),
-              const SizedBox(width: modelMarkTitleGap),
-              if (titleWrap) modelMarkOnLine(context, mark, titleStyle, onBlock: block) else ModelMark(mark, onBlock: block),
+              Flexible(fit: mark == null ? FlexFit.loose : FlexFit.tight, child: ink(titleText)),
+              if (keep) ...[const SizedBox(width: 6), ink(const KeepMark())],
+              if (mark != null) ...[
+                const SizedBox(width: modelMarkTitleGap),
+                if (titleWrap) modelMarkOnLine(context, mark, titleStyle, onBlock: block) else ModelMark(mark, onBlock: block),
+              ],
             ],
           );
     // The Host's avatar takes its own width, with as much room on its left (inside the border) as between it and the
@@ -412,7 +421,13 @@ class SessionCard extends StatelessWidget {
             ),
             child: body,
           );
-    final label = [if (h != null) 'Host，$spoken' else spoken, ?model?.spoken, if (note.isNotEmpty) note, ?by].join('，');
+    final label = [
+      if (h != null) 'Host，$spoken' else spoken,
+      if (keep) KeepMark.word,
+      ?model?.spoken,
+      if (note.isNotEmpty) note,
+      ?by,
+    ].join('，');
     if (m != null) {
       final card = CardGestures(
         label: label,
@@ -742,6 +757,7 @@ class SessionBlock extends StatelessWidget {
         onTap: canAct ? onTap : null,
         host: h,
         model: model,
+        keep: _cli && state.termRowFor(entry.id, entry.app)?.keep == true,
         titleWrap: grow,
         working: _ps == null
             ? null

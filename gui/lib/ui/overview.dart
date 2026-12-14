@@ -15,7 +15,7 @@ import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
 import 'ai_usage_card.dart' show aiUsageCardOf, openAiUsageDetail;
 import 'compute_menu.dart' show showComputeMenu;
-import 'compute_today.dart' show computeToday;
+import 'compute_today.dart' show computeTip, computeToday, computeWords;
 import 'card_detail.dart' show CardDetail;
 import 'card_lines.dart' show cardLines;
 import 'card_menu.dart' show CardGestures, CardMenu, CardMenuAction, cardMoreGlyphSize, showCardMenu;
@@ -422,11 +422,14 @@ class _MetricsRow extends StatelessWidget {
       _MetricCell(
         cellKey: 'count-compute',
         mark: Icon(Icons.bolt, size: 14, color: t.muted),
-        // 工时 first, then 忙碌 (SF-261213-27): the title names the two numbers, as 设备 忙/在线 does.
-        title: '今日算力 工时/忙碌',
+        title: '今日算力',
         value: compute.value,
         muted: compute.value == '—',
         sub: compute.sub,
+        // What the two numbers are, beside the title (SF-261213-27); a narrow block drops the cost, then shrinks.
+        note: compute.counted == 0 ? null : computeWords,
+        subParts: compute.counted == 0 ? null : compute.subParts,
+        tip: computeTip,
         onTap: aiInputs.isEmpty
             ? null
             : (cell) async {
@@ -533,9 +536,22 @@ class _MetricCell extends StatelessWidget {
     this.name = false,
     this.onTap,
     this.selected = false,
+    this.subParts,
+    this.tip,
+    this.note,
   });
 
   final String cellKey;
+
+  /// [sub] in parts, most needed first: as many as fit, from the first, joined with 「 · 」; the first always (shrunk
+  /// when it alone does not fit), never cut.
+  final List<String>? subParts;
+
+  /// What a hover or a long press says about the block.
+  final String? tip;
+
+  /// Small words after [title] that say what the value is (「工时 / 忙碌」).
+  final String? note;
 
   /// A lamp, the traffic bars or an icon, before [title].
   final Widget mark;
@@ -586,7 +602,16 @@ class _MetricCell extends StatelessWidget {
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: Text(title, maxLines: 1, style: caption?.copyWith(color: ink(t.muted))),
+                child: note == null
+                    ? Text(title, maxLines: 1, style: caption?.copyWith(color: ink(t.muted)))
+                    : Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text(title, maxLines: 1, style: caption?.copyWith(color: ink(t.muted))),
+                        const SizedBox(width: 6),
+                        Text(note!,
+                            key: Key('$cellKey-note'),
+                            maxLines: 1,
+                            style: caption?.copyWith(color: ink(t.muted), fontSize: (caption.fontSize ?? 12) - 1)),
+                      ]),
               ),
             ),
           ]),
@@ -604,11 +629,15 @@ class _MetricCell extends StatelessWidget {
               color: ink(muted ? t.muted : t.text),
             ),
           )),
-          Text(sub,
-              key: Key('$cellKey-sub'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: caption?.copyWith(color: ink(subColour ?? t.muted))),
+          if (subParts case final parts? when parts.isNotEmpty)
+            _FittedParts(
+                key: Key('$cellKey-sub'), parts: parts, style: caption?.copyWith(color: ink(subColour ?? t.muted)))
+          else
+            Text(sub,
+                key: Key('$cellKey-sub'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: caption?.copyWith(color: ink(subColour ?? t.muted))),
         ],
       ),
     );
@@ -624,8 +653,8 @@ class _MetricCell extends StatelessWidget {
         body,
       ]),
     );
-    final label = [title, value, if (sub.isNotEmpty) sub].join(' ');
-    return SizedBox(
+    final label = [title, ?note, value, if (sub.isNotEmpty) sub, ?tip].join(' ');
+    final cell = SizedBox(
       key: Key(cellKey),
       height: 88,
       child: onTap == null
@@ -642,6 +671,43 @@ class _MetricCell extends StatelessWidget {
               ),
             ),
     );
+    // Hover on a desktop, a long press on a touch screen; the words are in [label] already.
+    return tip == null ? cell : Tooltip(message: tip, excludeFromSemantics: true, child: cell);
+  }
+}
+
+/// A block's line under its value, in [parts] most needed first: as many whole parts as fit the width, joined with
+/// 「 · 」; the first one always, shrunk when it alone is too wide. Never an ellipsis.
+class _FittedParts extends StatelessWidget {
+  const _FittedParts({super.key, required this.parts, this.style});
+  final List<String> parts;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style.merge(this.style);
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    return LayoutBuilder(builder: (context, box) {
+      double width(String s) {
+        final p = TextPainter(text: TextSpan(text: s, style: style), textDirection: direction, textScaler: scaler, maxLines: 1)
+          ..layout();
+        final w = p.width;
+        p.dispose();
+        return w;
+      }
+
+      var n = parts.length;
+      while (n > 1 && width(parts.take(n).join(' · ')) > box.maxWidth) {
+        n--;
+      }
+      final text = parts.take(n).join(' · ');
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(text, maxLines: 1, softWrap: false, style: style),
+      );
+    });
   }
 }
 

@@ -1,14 +1,14 @@
 // 今日算力's menu (SF-261213-23): 刷新 makes every device read again; the menu opens under the block, to the right
-// when there is room. The block and each row say 工时 then 忙碌 (SF-261213-27).
+// when there is room.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ai_usage_model.dart' show aiUnix;
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
+import 'package:rapp/ui/compute_today.dart' show computeTip;
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -28,7 +28,7 @@ void main() {
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
   // A snapshot of today (the viewer's day) made at [at].
-  Map<String, dynamic> snap(int at, {int busy = 372, int work = 690}) {
+  Map<String, dynamic> snap(int at, {int busy = 372, int work = 744}) {
     final base = aiSnapshot(at: at);
     return {
       ...base,
@@ -46,8 +46,7 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  Future<void> boot(WidgetTester tester, List<Map<String, String>> hosts,
-      {double width = 1194, Map<String, Map<String, dynamic>> snaps = const {}}) async {
+  Future<void> boot(WidgetTester tester, List<Map<String, String>> hosts, {double width = 1194}) async {
     tester.view.physicalSize = Size(width, 834);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -72,7 +71,7 @@ void main() {
       }
     });
     for (final h in hosts) {
-      t.emit({'event': 'ai_usage', 'id': h['id'], ...snaps[h['id']] ?? snap(nowU - 60)});
+      t.emit({'event': 'ai_usage', 'id': h['id'], ...snap(nowU - 60)});
     }
     await tester.runAsync(() async {
       for (var i = 0; i < 4; i++) {
@@ -179,59 +178,96 @@ void main() {
     expect(find.byType(AiUsageDetail), findsOneWidget);
   });
 
-  Text textOf(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(Key(key)));
+  // SF-261213-27: 工时 / 忙碌.
+  String textOf(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(Key(key))).data!;
 
-  testWidgets('the block says 工时 / 忙碌, 工时 first: one device, two added up, one of them offline (SF-261213-27)',
-      (tester) async {
+  // The words the block shows under its value (the one Text inside its sub line).
+  String subOf(WidgetTester tester) => tester
+      .widget<Text>(find.descendant(of: find.byKey(const Key('count-compute-sub')), matching: find.byType(Text)))
+      .data!;
+
+  testWidgets('the block says 工时 / 忙碌, 工时 first, with the words under it and what they mean on a hover', (tester) async {
     await boot(tester, [
       {'id': 'm1', 'name': 'mini'},
-    ], snaps: {'m1': snap(nowU - 60, work: 690, busy: 372)});
-    expect(find.text('今日算力 工时/忙碌'), findsOneWidget);
-    expect(textOf(tester, 'count-compute-value').data, '11.5h / 6.2h');
+    ]);
+    expect(textOf(tester, 'count-compute-value'), '12.4h / 6.2h');
+    // The words beside the title say what the two numbers are; the line under them keeps the tasks first.
+    expect(textOf(tester, 'count-compute-note'), '工时 / 忙碌');
+    expect(subOf(tester), startsWith('7 个任务'));
+    final tip = tester.widget<Tooltip>(
+        find.ancestor(of: find.byKey(const Key('count-compute')), matching: find.byType(Tooltip)).first);
+    expect(tip.message, computeTip);
+    expect(computeTip, contains('工时是各任务时长相加'));
+    expect(computeTip, contains('忙碌是有任务在跑的真实时间'));
+  });
 
-    await tester.pumpWidget(const SizedBox());
-    s.dispose();
+  testWidgets('every row of the menu has both numbers, the offline one and the out-of-date one too', (tester) async {
     await boot(tester, [
       {'id': 'm1', 'name': 'mini'},
       {'id': 'm2', 'name': 'air'},
-    ], snaps: {'m1': snap(nowU - 60, work: 690, busy: 372), 'm2': snap(nowU - 60, work: 300, busy: 120)});
-    // 690 + 300 min of 工时, 372 + 120 min of 忙碌.
-    expect(textOf(tester, 'count-compute-value').data, '16.5h / 8.2h');
-    await open(tester);
-    expect(textOf(tester, 'compute-times-m1').data, '工时 11.5h / 忙碌 6.2h');
-    expect(textOf(tester, 'compute-times-m2').data, '工时 5.0h / 忙碌 2.0h');
-
-    // air goes offline: its last numbers of today still count, in the block and on its row.
-    t.emit({'event': 'ai_usage', 'id': 'm2', 'gone': true});
+      {'id': 'm3', 'name': 'linux'},
+    ]);
+    // air's numbers are 45 minutes old; linux went offline with its numbers of today.
+    t.emit({'event': 'ai_usage', 'id': 'm2', ...snap(nowU - 45 * 60, busy: 300, work: 600)});
+    t.emit({'event': 'ai_usage', 'id': 'm3', 'gone': true});
     await settle(tester);
-    expect(textOf(tester, 'count-compute-value').data, '16.5h / 8.2h');
-    expect(textOf(tester, 'compute-times-m2').data, '工时 5.0h / 忙碌 2.0h');
-    expect(textOf(tester, 'compute-line-m2').data, contains('离线'));
+    // Counted: mini and linux, 744 + 744 min of 工时, 372 + 372 of 忙碌.
+    expect(textOf(tester, 'count-compute-value'), '24.8h / 12.4h');
+    await open(tester);
+    expect(textOf(tester, 'compute-head'), '工时 / 忙碌');
+    expect(textOf(tester, 'compute-pair-m1'), '12.4h / 6.2h');
+    expect(textOf(tester, 'compute-pair-m2'), '10.0h / 5.0h');
+    expect(textOf(tester, 'compute-line-m2'), contains('没算'));
+    expect(textOf(tester, 'compute-pair-m3'), '12.4h / 6.2h');
+    expect(textOf(tester, 'compute-line-m3'), contains('离线'));
+    // The numbers sit on the row's first line, whole, inside the menu.
+    final menu = tester.getRect(find.byKey(const Key('compute-menu')));
+    for (final id in ['m1', 'm2', 'm3']) {
+      final r = tester.getRect(find.byKey(Key('compute-pair-$id')));
+      expect(menu.contains(r.topLeft) && menu.contains(r.bottomRight - const Offset(0.01, 0.01)), isTrue, reason: id);
+    }
   });
 
-  for (final (what, width) in [('phone', 390.0), ('iPad portrait', 820.0), ('iPad landscape', 1194.0)]) {
-    testWidgets('$what: both times are whole in the block, shrunk rather than cut', (tester) async {
+  for (final width in [320.0, 390.0]) {
+    testWidgets('at ${width.toInt()} wide both numbers show whole: no ellipsis, no overflow', (tester) async {
       await boot(tester, [
         {'id': 'm1', 'name': 'mini'},
-        {'id': 'm2', 'name': 'air'},
-      ], width: width, snaps: {'m1': snap(nowU - 60, work: 6000, busy: 1400), 'm2': snap(nowU - 60, work: 5990, busy: 1420)});
-      // A phone's first row scrolls sideways: bring the block in.
-      if (find.byKey(const Key('count-compute')).evaluate().isEmpty) {
-        await tester.scrollUntilVisible(find.byKey(const Key('count-compute')), 100,
-          scrollable: find.descendant(of: find.byKey(const Key('counts')), matching: find.byType(Scrollable)));
-      }
-      // Over 100 h: whole hours.
+      ], width: width);
+      expect(tester.takeException(), isNull);
+      // The first row scrolls sideways this narrow: bring 今日算力 into view.
+      await tester.dragUntilVisible(find.byKey(const Key('count-compute')),
+          find.descendant(of: find.byKey(const Key('counts')), matching: find.byType(Scrollable)), const Offset(-80, 0));
+      await tester.pump();
       final value = find.byKey(const Key('count-compute-value'));
-      expect(tester.widget<Text>(value).data, '200h / 47.0h');
-      final para = tester.renderObject<RenderParagraph>(value);
-      expect(para.didExceedMaxLines, isFalse);
-      expect(para.size.width, greaterThanOrEqualTo(para.getMaxIntrinsicWidth(double.infinity) - 0.5),
-          reason: 'laid out whole, not cut');
+      expect(tester.widget<Text>(value).data, '12.4h / 6.2h');
+      expect(tester.widget<Text>(value).overflow, isNot(TextOverflow.ellipsis));
+      // Drawn inside its block (shrunk when it must be, never cut).
       final cell = tester.getRect(find.byKey(const Key('count-compute')));
       final drawn = tester.getRect(value);
       expect(drawn.left, greaterThanOrEqualTo(cell.left));
-      expect(drawn.right, lessThanOrEqualTo(cell.right), reason: 'shrunk to fit the block');
-      expect(tester.takeException(), isNull);
+      expect(drawn.right, lessThanOrEqualTo(cell.right));
+      // 「工时 / 忙碌」 still says what they are; the line under them drops what does not fit, whole parts only.
+      expect(textOf(tester, 'count-compute-note'), '工时 / 忙碌');
+      final note = tester.getRect(find.byKey(const Key('count-compute-note')));
+      expect(note.right, lessThanOrEqualTo(cell.right));
+      final sub = subOf(tester);
+      expect(sub, isNot(contains('…')));
+      expect(r'7 个任务 · ≈$41.3'.startsWith(sub), isTrue, reason: sub);
+      expect(sub, startsWith('7 个任务'));
+      final subRect = tester.getRect(find.descendant(of: find.byKey(const Key('count-compute-sub')), matching: find.byType(Text)));
+      expect(subRect.right, lessThanOrEqualTo(cell.right));
     });
   }
+
+  testWidgets('a block too narrow for the tasks and the cost drops the cost first, the numbers stay whole', (tester) async {
+    // The blocks share the width down to 108 each (below that they scroll sideways at 150): 6 blocks just over it.
+    await boot(tester, [
+      {'id': 'm1', 'name': 'mini'},
+    ], width: 7 * 12 + 6 * 108.5);
+    expect(tester.takeException(), isNull);
+    final sub = subOf(tester);
+    expect(sub, '7 个任务', reason: 'the cost goes first');
+    expect(textOf(tester, 'count-compute-note'), '工时 / 忙碌');
+    expect(textOf(tester, 'count-compute-value'), '12.4h / 6.2h');
+  });
 }

@@ -8,6 +8,7 @@
 
 pub mod commands;
 pub mod gate;
+pub mod kept;
 
 use crate::by::{Caller, Far};
 use crate::config::{self, TermConfig};
@@ -51,6 +52,8 @@ pub const BAD_TOKEN: &str = "bad token";
 pub const BAD_REQUEST: &str = "bad request";
 const BAD_ID: &str = "invalid term id";
 const NO_TEXT_TERMINAL: &str = "no such text terminal";
+/// `whose`: the process runs in no live terminal of this machine (or is not there, or not ours to look at).
+pub const NOT_FOUND: &str = "not found";
 /// The session's holder is there but did not answer in time: worth trying again, unlike [`NO_TEXT_TERMINAL`].
 const TERM_BUSY: &str = "text terminal busy";
 /// At most one `{"event":"activity"}` per view this often (the service only needs "used lately").
@@ -227,6 +230,10 @@ enum Req {
     OpenNamed { name: String, cwd: String },
     /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
+    /// The terminal that process `pid` runs in: the nearest of its ancestors that is a terminal's holder, `busy` when that one
+    /// does not answer ([`Worker::run_in`]). For this machine's own service, like `Saved`: it tells who ran a command that
+    /// came in by its local socket.
+    Whose { pid: u32 },
     /// The terminal the Host component looks after, by id; none: no terminal is. Every row of it then has
     /// `host_agent`. For this machine's own service, like `Saved`; kept in memory only.
     MarkHost {
@@ -237,11 +244,21 @@ enum Req {
     // device's id, `caller` the terminal the command was run in, `far` what its device says of it when that is another one,
     // `term` an id or a name.
     Told,
-    Find { term: String },
+    /// With `caller_pid`, for the caller of a command to another device: when `term` is no terminal here any more, the one
+    /// that process runs in ([`Worker::find_caller`]).
+    Find {
+        term: String,
+        #[serde(default)]
+        caller_pid: Option<u32>,
+    },
     OpenCmd {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         #[serde(default)]
@@ -258,11 +275,31 @@ enum Req {
         /// Why it is opened, for the card (`--note`).
         #[serde(default)]
         note: Option<String>,
+        /// It is opened to stay ([`kept`]).
+        #[serde(default)]
+        keep: bool,
+    },
+    /// Mark the terminal as one that stays ([`kept`]), or with `off` as one that does not.
+    KeepCmd {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        #[serde(default)]
+        caller_pid: Option<u32>,
+        #[serde(default)]
+        far: Option<Far>,
+        term: String,
+        #[serde(default)]
+        off: bool,
     },
     Say {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         term: String,
@@ -294,6 +331,10 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         term: String,
@@ -306,6 +347,10 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         term: String,
@@ -317,6 +362,10 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        /// The process that ran the command, as the service's IPC has it: when `caller` is no terminal here any more, the one
+        /// that process runs in is ([`Worker::by_process`]).
+        #[serde(default)]
+        caller_pid: Option<u32>,
         #[serde(default)]
         far: Option<Far>,
         term: String,
@@ -434,6 +483,8 @@ pub struct Worker {
     sweeping: Arc<AtomicBool>,
     /// The Host Agent terminal (`MarkHost`).
     host: Host,
+    /// The terminals opened to stay ([`kept`]).
+    kept: kept::Kept,
     /// This device's id, as the last `rapp term` command said (`here`); none since serve started until one did.
     here: Mutex<Option<String>>,
     /// The gates' cards and notes (exec-permission spec §4.4–§4.8).
@@ -448,6 +499,14 @@ fn mark_host(rows: &mut [TermRow], host: &Mutex<Option<String>>) {
     let host = lock(host);
     for r in rows {
         r.host_agent = host.as_deref() == Some(r.id.as_str());
+    }
+}
+
+/// Puts `keep` on the rows of the terminals opened to stay.
+fn mark_kept(rows: &mut [TermRow], kept: &Mutex<std::collections::BTreeSet<String>>) {
+    let kept = lock(kept);
+    for r in rows {
+        r.keep = kept.contains(&r.id);
     }
 }
 
@@ -508,6 +567,7 @@ pub async fn serve(
 impl Worker {
     pub fn new(token: String, opts: ServeOpts, events: UnboundedSender<Value>) -> Worker {
         let opts_root = opts.data_root.clone();
+        let kept = Arc::new(Mutex::new(kept::load(&opts.pty_dir)));
         // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
         let found = (!opts.recheck.is_zero()).then(|| {
             let found = opts.launchers_with.as_ref().map_or_else(|| launch::launchers(&[]), |f| f());
@@ -529,6 +589,7 @@ impl Worker {
             restoring: Default::default(),
             sweeping: Default::default(),
             host: Default::default(),
+            kept,
             here: Default::default(),
             gate: Arc::new(gate::Gate::new(opts_root)),
         };
@@ -742,6 +803,13 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
+            Req::Whose { pid } => {
+                let v = match cfg {
+                    Ok(_) => self.whose(pid).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
             Req::Saved => {
                 let v = match cfg {
                     Ok(_) => json!({ "ok": true, "saved": self.saved_local().await }),
@@ -781,27 +849,52 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::Find { term } => {
+            Req::Find { term, caller_pid } => {
                 let v = match cfg {
-                    Ok(_) => self.find(&term).await,
+                    Ok(_) => self.find_caller(&term, caller_pid).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, far, name, cwd, argv, hold, no_pin, note } => {
+            Req::OpenCmd { here, caller, caller_pid, far, name, cwd, argv, hold, no_pin, note, keep } => {
                 self.heard_here(&here);
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, no_pin, note.as_deref(), closed(&mut r)).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => {
+                            let who = commands::Asker::new(&here, c.caller.as_ref(), far.as_ref());
+                            let how = commands::How { hold, no_pin, keep };
+                            c.told(self.open_cmd(who, name.as_deref(), &cwd, &argv, how, note.as_deref(), closed(&mut r)).await)
+                        }
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::Say { here, caller, far, term, text } => {
+            Req::KeepCmd { here, caller, caller_pid, far, term, off } => {
                 self.heard_here(&here);
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.say(who, &here, &term, &text, closed(&mut r)).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => {
+                            let who = commands::Asker::new(&here, c.caller.as_ref(), far.as_ref());
+                            c.told(self.keep_cmd(who, &term, off).await)
+                        }
+                        Err(v) => v,
+                    },
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Say { here, caller, caller_pid, far, term, text } => {
+                self.heard_here(&here);
+                let v = match cfg {
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => {
+                            let who = commands::Asker::new(&here, c.caller.as_ref(), far.as_ref());
+                            c.told(self.say(who, &here, &term, &text, closed(&mut r)).await)
+                        }
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -836,27 +929,33 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::EndOwn { here, caller, far, term, check } => {
+            Req::EndOwn { here, caller, caller_pid, far, term, check } => {
                 self.heard_here(&here);
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.end_own(who, &term, check).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => c.told(self.end_own(commands::Asker::new(&here, c.caller.as_ref(), far.as_ref()), &term, check).await),
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::ParkCmd { here, caller, far, term, force } => {
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
+            Req::ParkCmd { here, caller, caller_pid, far, term, force } => {
                 let v = match cfg {
-                    Ok(_) => self.park_cmd(who, &term, force).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => c.told(self.park_cmd(commands::Asker::new(&here, c.caller.as_ref(), far.as_ref()), &term, force).await),
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::ResumeCmd { here, caller, far, term, run } => {
-                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
+            Req::ResumeCmd { here, caller, caller_pid, far, term, run } => {
                 let v = match cfg {
-                    Ok(_) => self.resume_cmd(who, &term, run).await,
+                    Ok(_) => match self.by_process(&here, caller, far.as_ref(), caller_pid).await {
+                        Ok(c) => c.told(self.resume_cmd(commands::Asker::new(&here, c.caller.as_ref(), far.as_ref()), &term, run).await),
+                        Err(v) => v,
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -921,6 +1020,7 @@ impl Worker {
         self.sweep_cards(&statuses, partial).await;
         let mut terms = pty_rows(&self.unread, &statuses, unix_now());
         mark_host(&mut terms, &self.host);
+        mark_kept(&mut terms, &self.kept);
         self.gate.apply(&mut terms);
         TermList { terms, hosts: self.hosts(&statuses).await }
     }
@@ -1089,6 +1189,16 @@ impl Worker {
         json!({ "ok": true, "busy": busy, "terms": terms })
     }
 
+    /// The terminal that process `pid` runs in, by its id and name ([`Worker::run_in`]); [`NOT_FOUND`] when it runs in none,
+    /// `busy` when the one it runs in does not answer now: never one further out.
+    async fn whose(&self, pid: u32) -> Value {
+        match self.run_in(pid).await {
+            Ok(Some(s)) => json!({ "ok": true, "term": pty_id(&s), "name": s.name }),
+            Ok(None) => json!({ "error": NOT_FOUND }),
+            Err(e) => json!({ "error": e }),
+        }
+    }
+
     /// This machine's terminal apps, the one to use first.
     async fn available_launchers(&self) -> Vec<String> {
         launch::in_order(self.found_launchers().await, &self.app_order())
@@ -1148,6 +1258,7 @@ impl Worker {
             self.sweeps().then(|| self.sweeping.clone()),
             self.seen.clone(),
             self.host.clone(),
+            self.kept.clone(),
             self.gate.clone(),
         ));
         let mut sent: Option<TermList> = None;
@@ -2045,6 +2156,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             st: s.st(),
             resume: s.resume(),
             host_agent: false,
+            keep: false,
             card: None,
             notes: vec![],
             first: s.first().map(|f| mask::outward(&plain(f.to_string()))),
@@ -2073,6 +2185,7 @@ async fn ask_pty(
     sweeping: Option<Arc<AtomicBool>>,
     seen: Seen,
     host: Host,
+    kept: kept::Kept,
     gate: Arc<gate::Gate>,
 ) {
     loop {
@@ -2082,6 +2195,7 @@ async fn ask_pty(
         }
         let mut got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
         mark_host(&mut got, &host);
+        mark_kept(&mut got, &kept);
         gate.apply(&mut got);
         {
             let mut last = lock(&rows);
@@ -2578,6 +2692,7 @@ mod tests {
             st: None,
             resume: false,
             host_agent: false,
+            keep: false,
             card: None,
             notes: vec![],
             first: None,

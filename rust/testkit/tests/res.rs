@@ -480,9 +480,14 @@ impl Rig {
     }
 
     async fn showing(&self, rows: &[&str], n: usize, dirs: bool) -> (Win, String, Vec<Value>) {
+        self.showing_in(&self.files, rows, n, dirs).await
+    }
+
+    /// `showing` by a session opened in `at`, whose program runs there.
+    async fn showing_in(&self, at: &Path, rows: &[&str], n: usize, dirs: bool) -> (Win, String, Vec<Value>) {
         let script = r#"cd "$0" && printf '%s\n' "$@"; exec cat"#;
-        let cmd = [&["/bin/sh", "-c", script, self.files.to_str().unwrap()], rows].concat();
-        let win = Win::run(&self.home.join("term"), &self.files, "screen", &cmd);
+        let cmd = [&["/bin/sh", "-c", script, at.to_str().unwrap()], rows].concat();
+        let win = Win::run(&self.home.join("term"), at, "screen", &cmd);
         let t = self.term_id("screen", &[]).await;
         let end = Instant::now() + WAIT;
         loop {
@@ -563,6 +568,28 @@ async fn a_screen_item_needs_a_person() {
     a.traced("ok", 2).await;
     c.traced("ok", 0).await;
     a.log_has_no("one.md");
+}
+
+/// SF-261213-30: `（stat/x.md）` and `（stat/）` on the screen of a session opened, and with its program, in a folder of a
+/// repository; they are at the repository's root. Both are listed by where they are, the file can be got, the folder opened.
+#[tokio::test]
+async fn a_path_written_from_the_repository_root_is_listed() {
+    let a = Rig::start().await;
+    let (sub, stat) = (a.files.join("sub"), a.files.join("stat"));
+    for d in [a.files.join(".git"), sub.clone(), stat.clone()] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let f = a.file("stat/x.md", "hello");
+    let (_win, t, items) = a.showing_in(&sub, &["报告在（stat/x.md）", "目录（stat/）"], 2, true).await;
+    let item = |p: &str| items.iter().find(|i| i["path"] == p).unwrap_or_else(|| panic!("{p}: {items:?}"));
+    let (file, folder) = (item(&f), item(stat.to_str().unwrap()));
+    assert_eq!((&file["seen"], &file["size"], &file["addr"]), (&json!(["stat/x.md"]), &json!(5), &json!(res_addr::format(&a.id, &t, &f))));
+    assert_eq!((&folder["seen"], &folder["dir"]), (&json!(["stat/"]), &json!(true)));
+    let got = a.tap(&file["addr"]).await;
+    assert_eq!((&got["ok"], &got["path"]), (&json!(true), &json!(f)), "{got}");
+    let r = a.ipc(json!({"cmd":"res_dir","addr":folder["addr"]})).await;
+    let names: Vec<&str> = r["items"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|i| i["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["x.md"], "{r}");
 }
 
 /// A folder written on the screen: another device that knows folders lists what is right in it, and a person there can

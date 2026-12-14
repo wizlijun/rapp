@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const CALL: Duration = Duration::from_secs(30);
+/// How long `rapp host send` waits for the service: for another device it takes up to 97 s, after it looked up the
+/// terminal it was run in (`far.rs`'s `HOST_SEND_ALL`).
+const HOST_SEND_CALL: Duration = Duration::from_secs(110);
 /// How long the Host's name is asked of the service.
 const NAME_WAIT: Duration = Duration::from_secs(2);
 /// The exit code of a patrol after which the Host is to look (as bin/host's).
@@ -37,6 +40,9 @@ pub enum What {
     Rename { yes: bool },
     /// `rapp host lessons` (lesson-used spec §4): how often each numbered lesson was used.
     Lessons,
+    /// `rapp host send` (host-send spec §2): `text` to the Host of this device, or of `on`; `wait`: for how many seconds
+    /// a Host that cannot take it now is waited for.
+    Send { on: Option<String>, wait: Option<u64>, text: String },
 }
 
 #[derive(Debug, PartialEq, Default)]
@@ -45,7 +51,7 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename 或 cron";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
@@ -53,6 +59,10 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     if verb == "cron" {
         let (cmd, dir, json) = crate::host_cron::parse(rest)?;
         return Ok((What::Cron(cmd), Opts { dir: dir.map(PathBuf::from), json }));
+    }
+    if verb == "send" {
+        let (what, json) = parse_send(rest)?;
+        return Ok((what, Opts { dir: None, json }));
     }
     let (mut dry, mut force, mut level, mut harness, mut words) = (false, false, None, None, Vec::new());
     let mut yes = false;
@@ -111,6 +121,151 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
         v => return Err(format!("不认识的命令：host {v}")),
     };
     Ok((what, o))
+}
+
+/// The most seconds `rapp host send --wait` takes.
+const SEND_WAIT_MAX: u64 = 3600;
+/// How often `rapp host send --wait` asks again.
+const SEND_AGAIN: Duration = Duration::from_secs(2);
+
+/// `rapp host send [--on 设备] [--wait 秒] [--json] [--] <一句话>`: after `--` all is words; the words are one argument.
+fn parse_send(args: &[String]) -> Result<(What, bool), String> {
+    let (mut on, mut wait, mut json, mut words) = (None, None, false, Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--" => {
+                words.extend(it.by_ref().cloned());
+                break;
+            }
+            "--json" => json = true,
+            "--on" => on = Some(it.next().filter(|d| !d.is_empty()).ok_or("--on 后面要写设备")?.clone()),
+            "--wait" => {
+                let s = it.next().ok_or("--wait 后面要写秒数")?;
+                let range = || format!("--wait 要在 1 到 {SEND_WAIT_MAX} 秒之间");
+                wait = Some(s.parse::<u64>().ok().filter(|n| (1..=SEND_WAIT_MAX).contains(n)).ok_or_else(range)?);
+            }
+            f if f.starts_with("--") => return Err(format!("不认识的选项：{f}")),
+            w => words.push(w.to_string()),
+        }
+    }
+    let mut w = words.into_iter();
+    let text = w.next().ok_or("要写一句话")?;
+    if let Some(extra) = w.next() {
+        return Err(format!("只能写一句话，多写了：{extra}；有空格的话整句加引号"));
+    }
+    Ok((What::Send { on, wait, text }, json))
+}
+
+/// The exit code of `rapp host send` for the error `code` (host-send spec §4): those of `rapp term`, but for a Host.
+pub fn send_exit(code: &str) -> i32 {
+    match code {
+        "usage" | "empty" | "too long" => 2,
+        "no host" | "down" => 1,
+        "self" => 5,
+        "starting" | "blocked" | "working" | "typed" | "busy" | "changed" | "not_running" => 3,
+        c => crate::term::exit(c),
+    }
+}
+
+/// Whether `--wait` waits out the refusal `code`: the Host is there and cannot take a line now (spec §4, rules 5–9).
+fn waits_out(code: &str) -> bool {
+    matches!(code, "starting" | "blocked" | "working" | "typed" | "busy" | "changed")
+}
+
+/// The code and the line for the refusal `r` of `host_send`: the spec's words, with the other device's name in front;
+/// what is not the Host's as `rapp term send` says it.
+fn sent_not(r: &Value) -> (String, String) {
+    let code = r["error"].as_str().unwrap_or_default();
+    let line = match code {
+        "no host" => "没有在岗的 Host；在「Host」设置里打开它，或者用 rapp term send 送给具体的终端".to_string(),
+        "self" => "这是 Host 自己的终端，不能给自己送".into(),
+        "starting" => "Host 刚启动，过一会再送".into(),
+        "down" => "Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑".into(),
+        "blocked" => "Host 在等人回答，现在不收；等它答完再送".into(),
+        "working" => "Host 在忙，现在不收；加 --wait 秒 可以等它停下".into(),
+        "typed" => "有人刚在 Host 的终端里打过字，现在不送，免得插话".into(),
+        "changed" | "busy" => "Host 的状态刚变了，没送；再试一次".into(),
+        "too long" => format!("太长，没有送；连同句尾的来源最多 {} 字节", crate::term::MAX_TEXT),
+        "empty" => "没有东西可送；写一句话".into(),
+        "unsure" => "没有等到回应，这句话可能已经送到了；先看看 Host 的终端，再决定要不要重送".into(),
+        _ => {
+            let (code, line) = crate::term::failure("send", r);
+            return (code.into(), line);
+        }
+    };
+    (code.into(), crate::term::named(r, &line))
+}
+
+/// What a person reads when the line went: to which device's Host, its terminal's name and number.
+fn sent_to(r: &Value) -> String {
+    let device = r["device_name"].as_str().map(|d| format!("{} ", crate::say::plain(d))).unwrap_or_default();
+    let [name, term] = [&r["name"], &r["term"]].map(|v| crate::say::plain(v.as_str().unwrap_or_default()));
+    format!("送到了 Host（{device}{name} #{term}）")
+}
+
+/// Ends `rapp host send` with the refusal `r`: as `rapp term` ends one (one line on stderr; with `--json`, the object).
+fn send_failed(json: bool, r: &Value) -> ! {
+    let (code, line) = sent_not(r);
+    if json {
+        let mut v = json!({"ok": false, "error": code, "message": line});
+        for k in ["device", "device_name"] {
+            if !r[k].is_null() {
+                v[k] = r[k].clone();
+            }
+        }
+        crate::term::put(&crate::term::one_line(&v));
+    }
+    eprintln!("{line}");
+    std::process::exit(send_exit(&code))
+}
+
+/// `rapp host send`: asks the service until the Host takes the line, or says why not; with `wait`, a Host that cannot
+/// take it now is asked again every 2 seconds until then.
+async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: String) -> ! {
+    if text.trim().is_empty() {
+        send_failed(json, &json!({"error": "empty"}));
+    }
+    if text.len() > crate::term::MAX_TEXT {
+        send_failed(json, &json!({"error": "too long"}));
+    }
+    let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
+    let mut cmd = json!({"cmd": "host_send", "device": on, "caller": caller, "text": text});
+    let until = std::time::Instant::now() + Duration::from_secs(wait.unwrap_or(0));
+    loop {
+        let r = answer_of(&cmd["device"], ipc::ask(cmd.clone(), HOST_SEND_CALL).await);
+        if r["ok"] == true {
+            if json {
+                crate::term::put(&crate::term::one_line(&r));
+            } else {
+                println!("{}", sent_to(&r));
+            }
+            std::process::exit(0)
+        }
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if !waits_out(r["error"].as_str().unwrap_or_default()) || left.is_zero() {
+            send_failed(json, &r);
+        }
+        tokio::time::sleep(left.min(SEND_AGAIN)).await;
+        again(&mut cmd);
+    }
+}
+
+/// Marks `cmd` as asked once more: the services record such a try only when it says something new, so that `--wait`
+/// does not fill the audit with the same refusal every 2 seconds.
+fn again(cmd: &mut Value) {
+    cmd["again"] = json!(true);
+}
+
+/// The answer to `host_send` for the device `on` (as it was given; null for this one): none at all is `unsure`, and names
+/// that device as `rapp term send` names it.
+fn answer_of(on: &Value, asked: Result<Option<Value>, Gone>) -> Value {
+    match asked {
+        Ok(Some(r)) => r,
+        Ok(None) if on.is_null() => json!({"ok": false, "error": "unsure"}),
+        Ok(None) => json!({"ok": false, "error": "unsure", "device": on, "device_name": on}),
+        Err(Gone) => json!({"ok": false, "error": "not_running"}),
+    }
 }
 
 /// The Host's directory: `--dir`, then `$RAPP_HOST_DIR`, then where it is run.
@@ -205,6 +360,7 @@ pub async fn run(what: What, o: Opts) {
     let cwd = std::env::current_dir().unwrap_or_default();
     let dir = dir_of(o.dir, std::env::var_os("RAPP_HOST_DIR"), cwd);
     match what {
+        What::Send { on, wait, text } => send_line(o.json, on, wait, text).await,
         What::Init => {
             if !dir.is_dir() {
                 out.fail("usage", &format!("{} 不是目录", dir.display()), None);
@@ -563,6 +719,115 @@ mod tests {
     }
 
     #[test]
+    fn a_try_again_says_so() {
+        let mut cmd = json!({"cmd": "host_send", "text": "x"});
+        again(&mut cmd);
+        assert_eq!(cmd, json!({"cmd": "host_send", "text": "x", "again": true}));
+    }
+
+    #[test]
+    fn send_parses() {
+        let send = |on: Option<&str>, wait: Option<u64>, text: &str| What::Send { on: on.map(String::from), wait, text: text.into() };
+        assert_eq!(p("send x").unwrap(), (send(None, None, "x"), Opts::default()));
+        assert_eq!(p("send -- --x").unwrap().0, send(None, None, "--x"));
+        assert_eq!(p("send --json --on b --wait 60 -- x").unwrap(), (send(Some("b"), Some(60), "x"), Opts { dir: None, json: true }));
+        assert_eq!(p("send --on b x").unwrap().0, send(Some("b"), None, "x"));
+        assert_eq!(p("send --wait 3600 x").unwrap().0, send(None, Some(3600), "x"));
+        let one = ["send".to_string(), "写 一个 ok.txt".into()];
+        assert_eq!(parse(&one).unwrap().0, send(None, None, "写 一个 ok.txt"));
+        for (bad, why) in [
+            ("send", "要写一句话"),
+            ("send a b", "只能写一句话"),
+            ("send -- a b", "只能写一句话"),
+            ("send --wait 0 x", "--wait 要在 1 到 3600"),
+            ("send --wait 3601 x", "--wait 要在 1 到 3600"),
+            ("send --wait x y", "--wait 要在 1 到 3600"),
+            ("send x --wait", "--wait 后面"),
+            ("send x --on", "--on 后面"),
+            ("send --dir d x", "不认识的选项"),
+        ] {
+            let e = p(bad).unwrap_err();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+    }
+
+    /// The service may take 97 s for another device after it looked up the terminal it was run in (`far.rs`'s
+    /// `a_host_send_has_time_for_its_reply`): the answer is there before this gives up.
+    #[test]
+    fn send_waits_for_another_device() {
+        assert_eq!(HOST_SEND_CALL, Duration::from_secs(110));
+        assert!(HOST_SEND_CALL > crate::term::CALL);
+    }
+
+    #[test]
+    fn send_exit_codes() {
+        for (code, want) in [
+            ("usage", 2),
+            ("empty", 2),
+            ("too long", 2),
+            ("no host", 1),
+            ("self", 5),
+            ("starting", 3),
+            ("down", 1),
+            ("blocked", 3),
+            ("working", 3),
+            ("typed", 3),
+            ("busy", 3),
+            ("changed", 3),
+            ("not_running", 3),
+            ("unsure", 3),
+            ("offline", 3),
+            ("unknown device", 3),
+        ] {
+            assert_eq!(send_exit(code), want, "{code}");
+        }
+    }
+
+    /// What a person reads of a refusal: the spec's words, with the other device's name in front.
+    #[test]
+    fn send_says_why_not() {
+        let said = |r: Value| sent_not(&r).1;
+        assert_eq!(said(json!({"error": "no host"})), "没有在岗的 Host；在「Host」设置里打开它，或者用 rapp term send 送给具体的终端");
+        assert_eq!(said(json!({"error": "no host", "device": "234567891", "device_name": "mini"})), "mini：没有在岗的 Host；在「Host」设置里打开它，或者用 rapp term send 送给具体的终端");
+        assert_eq!(said(json!({"error": "self"})), "这是 Host 自己的终端，不能给自己送");
+        assert_eq!(said(json!({"error": "down"})), "Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑");
+        assert_eq!(said(json!({"error": "down", "device": "234567891", "device_name": "mini"})), "mini：Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑");
+        assert_eq!(said(json!({"error": "working"})), "Host 在忙，现在不收；加 --wait 秒 可以等它停下");
+        assert_eq!(said(json!({"error": "changed"})), said(json!({"error": "busy"})));
+        assert_eq!(sent_not(&json!({"error": "not_running"})), ("not_running".into(), crate::NOT_RUNNING.into()));
+    }
+
+    #[test]
+    fn send_says_where_it_went() {
+        assert_eq!(sent_to(&json!({"ok": true, "term": "term:pty:00000000000000aa", "name": "host", "seq": 3})), "送到了 Host（host #term:pty:00000000000000aa）");
+        let far = json!({"ok": true, "term": "term:pty:00000000000000aa", "name": "host", "device": "234567891", "device_name": "mini"});
+        assert_eq!(sent_to(&far), "送到了 Host（mini host #term:pty:00000000000000aa）");
+    }
+
+    /// No answer from another device: the line says which one, as `rapp term send`'s does.
+    #[test]
+    fn send_unsure_names_the_device() {
+        let r = answer_of(&json!("mini"), Ok(None));
+        assert_eq!(r, json!({"ok": false, "error": "unsure", "device": "mini", "device_name": "mini"}));
+        assert!(sent_not(&r).1.starts_with("mini：没有等到回应"), "{r}");
+        assert_eq!(answer_of(&Value::Null, Ok(None)), json!({"ok": false, "error": "unsure"}));
+        assert_eq!(answer_of(&json!("mini"), Err(Gone)), json!({"ok": false, "error": "not_running"}));
+        let ok = json!({"ok": true, "term": "t", "device": "234567891", "device_name": "mini"});
+        assert_eq!(answer_of(&json!("mini"), Ok(Some(ok.clone()))), ok);
+    }
+
+    /// Only the refusals of a Host that cannot take a line now are waited out (spec §4: rules 5 to 9).
+    #[test]
+    fn send_waits_for_now_only() {
+        for code in ["starting", "blocked", "working", "typed", "busy", "changed"] {
+            assert!(waits_out(code), "{code}");
+        }
+        for code in ["no host", "down", "self", "too long", "empty", "not_running", "unsure", "offline", "unknown device"] {
+            assert!(!waits_out(code), "{code}");
+        }
+    }
+
+    #[test]
     fn status_prints_the_files_in_use() {
         let t = tempfile::tempdir().unwrap();
         let dir = t.path();
@@ -615,7 +880,7 @@ mod tests {
 
     #[test]
     fn the_usage_has_the_host_lines() {
-        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host lessons", "rapp host rename [--yes]", "rapp host cron list", "rapp host cron add", "rapp host cron runs"] {
+        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host lessons", "rapp host rename [--yes]", "rapp host cron list", "rapp host cron add", "rapp host cron runs", "rapp host send"] {
             assert!(crate::args::USAGE.contains(w), "{w}");
         }
     }

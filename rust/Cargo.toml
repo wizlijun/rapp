@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["wire", "conn", "relay", "net", "service", "ports", "hub", "hub-ffi", "android-ffi", "testkit", "update", "term", "client-core", "client-gtk", "cli", "patrol", "host-linux", "host-core", "speech-linux", "speech-wx", "speech-xasr", "android-speech-xasr", "host-windows", "svc-windows", "svc-macos", "applock", "../services/center"]
+members = ["wire", "conn", "relay", "net", "service", "ports", "hub", "hub-ffi", "android-ffi", "testkit", "update", "term", "client-core", "client-gtk", "cli", "patrol", "host-linux", "host-core", "speech-linux", "speech-wx", "speech-xasr", "android-speech-xasr", "host-windows", "svc-windows", "svc-macos", "applock", "gather", "ctx", "canvas", "../services/center"]
 
 [workspace.package]
-version = "0.15.223"
+version = "0.15.224"
 edition = "2021"
 publish = false
 
@@ -20,6 +20,8 @@ hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 sha2 = "0.10"
+# Templates are YAML (canvas spec D29). Without `encoding`: only text (`&str`) is parsed, never bytes.
+yaml-rust2 = { version = "0.13", default-features = false }
 rand = "0.9"
 tempfile = "3"
 ring = "0.17"
@@ -50,6 +52,9 @@ rapp-host-core = { path = "host-core" }
 rapp-svc-macos = { path = "svc-macos" }
 rapp-patrol = { path = "patrol" }
 rapp-applock = { path = "applock" }
+rapp-gather = { path = "gather" }
+rapp-ctx = { path = "ctx" }
+rapp-canvas = { path = "canvas" }
 argon2 = "0.5"
 
 [profile.release]

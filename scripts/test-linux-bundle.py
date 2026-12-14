@@ -312,7 +312,7 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                         'name': 'rapp-state', 'service': 'rapp-center', 'v': 2, 'routes': True,
                     }, (health_resp.status, health_json)
                     assert isinstance(health_size, dict) and sorted(health_size.keys()) == [
-                        'devices', 'inputs', 'pins', 'prefs', 'rules', 'state',
+                        'devices', 'gather', 'inputs', 'pins', 'pos', 'prefs', 'rules', 'state',
                     ], health_size
                     desk_http.request('GET', '/v1/routes')
                     routes_resp = desk_http.getresponse()
@@ -323,8 +323,10 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                             {'name': 'prefs', 'kind': 'builtin', 'v': 1, 'open': True, 'projects': True},
                             {'name': 'devices', 'kind': 'builtin', 'v': 1},
                             {'name': 'inputs', 'kind': 'builtin', 'v': 1},
+                            {'name': 'gather', 'kind': 'builtin', 'v': 1},
                             {'name': 'pins', 'kind': 'builtin', 'v': 1},
                             {'name': 'rules', 'kind': 'builtin', 'v': 1},
+                            {'name': 'pos', 'kind': 'builtin', 'v': 1},
                         ],
                     }, (routes_resp.status, routes_json)
                     dev_put = json.dumps({'name': 'Omarchy Test', 'at': 1700000000002})

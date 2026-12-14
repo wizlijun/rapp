@@ -2308,12 +2308,12 @@ void main() {
     t.emit({'event': 'ai_usage', 'id': 'm2', ...today(300, 120)});
     await tester.runAsync(flush);
     await show(tester);
-    expect(find.text('今日算力 工时/忙碌'), findsOneWidget);
+    expect(find.text('今日算力'), findsOneWidget);
     expect(valueOf(tester, 'count-compute').data, '15.0h / 6.0h');
     // 甲 is on mini only.
     s.switchProject(p.a);
     await show(tester);
-    expect(find.text('今日算力 工时/忙碌'), findsOneWidget);
+    expect(find.text('今日算力'), findsOneWidget);
     expect(valueOf(tester, 'count-compute').data, '10.0h / 4.0h');
   });
 

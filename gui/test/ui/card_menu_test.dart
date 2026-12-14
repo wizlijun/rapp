@@ -89,6 +89,35 @@ void main() {
     expect(openAction('打开', () {}).key, const Key('menu-open'));
   });
 
+  testWidgets('a_tap_and_a_picked_row_tell_on_card_action', (tester) async {
+    size(tester, 1000);
+    var acted = 0, tapped = 0, picked = 0;
+    onCardAction = () => acted++;
+    addTearDown(() => onCardAction = null);
+    await tester.pumpWidget(wrap(card(
+      onTap: () => tapped++,
+      menu: CardMenu(primary: act('A', onPick: (_, _) async => picked++)),
+    )));
+    await tester.tap(find.text('the card'));
+    await tester.pump();
+    expect((tapped, acted), (1, 1));
+    await tester.longPress(find.text('the card'));
+    await tester.pumpAndSettle();
+    expect(acted, 1, reason: 'opening the menu is not yet acting');
+    await tester.tap(find.text('A'));
+    await tester.pumpAndSettle();
+    expect((picked, acted), (1, 2));
+    await tester.longPress(find.text('the card'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(990, 790)); // outside: closed without a pick
+    await tester.pumpAndSettle();
+    expect(acted, 2);
+    onCardAction = () => throw StateError('x');
+    await tester.tap(find.text('the card'));
+    await tester.pump();
+    expect(tapped, 2, reason: 'a failing listener never keeps the card from opening');
+  });
+
   testWidgets('rows_order_and_danger_last_red', (tester) async {
     size(tester, 1000);
     await tester.pumpWidget(wrap(card(

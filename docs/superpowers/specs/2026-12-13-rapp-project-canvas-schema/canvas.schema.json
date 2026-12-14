@@ -112,6 +112,17 @@
             "personal": { "type": "boolean" },
             "fresh": { "type": "boolean" }
           }
+        },
+        "live": {
+          "type": "object",
+          "description": "card only, scene only: the session in ref.session is open right now and this is its newest record in the frame. Added by the app from session state, never derived from records, never written by show or export.",
+          "required": ["state"],
+          "properties": {
+            "state": { "enum": ["working", "blocked", "done", "error", "idle"] },
+            "kind": { "type": "string" },
+            "name": { "type": "string" },
+            "msg": { "type": "string" }
+          }
         }
       },
       "allOf": [

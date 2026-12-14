@@ -64,14 +64,15 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 
 pub async fn serve(state: Arc<State>, listener: TcpListener, token: String) {
     while let Ok((tcp, _)) = listener.accept().await {
-        spawn_conn(&state, tcp, &token);
+        spawn_conn(&state, tcp, &token, None);
     }
 }
 
-fn spawn_conn(state: &Arc<State>, stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static, token: &str) {
+/// `peer_pid`: the process at the other end, where the entrance can tell (the socket); none for TCP.
+fn spawn_conn(state: &Arc<State>, stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static, token: &str, peer_pid: Option<u32>) {
     let (state, token) = (state.clone(), token.to_string());
     tokio::spawn(async move {
-        if let Err(e) = conn(&state, stream, &token).await {
+        if let Err(e) = conn(&state, stream, &token, peer_pid).await {
             state.log.msg(Lvl::Warn, format!("ipc: {e:#}"));
         }
     });
@@ -83,13 +84,23 @@ fn spawn_conn(state: &Arc<State>, stream: impl AsyncRead + AsyncWrite + Send + U
 pub async fn serve_sock(state: Arc<State>, listener: tokio::net::UnixListener, token: String) {
     loop {
         match listener.accept().await {
-            Ok((sock, _)) => spawn_conn(&state, sock, &token),
+            Ok((sock, _)) => {
+                let pid = peer_pid(&sock);
+                spawn_conn(&state, sock, &token, pid)
+            }
             Err(e) => {
                 state.log.event(Lvl::Warn, "ipc_sock_accept_failed", json!({"err": e.to_string()}));
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         }
     }
+}
+
+/// The pid of the process at the other end of `sock`, which tells the terminal a command was run in when its `RAPP_TERM`
+/// is not there or no more (host send spec §4.1); none when the system does not say.
+#[cfg(unix)]
+fn peer_pid(sock: &tokio::net::UnixStream) -> Option<u32> {
+    sock.peer_cred().ok()?.pid().and_then(|p| u32::try_from(p).ok())
 }
 
 /// Binds the socket at `path`, mode 0600. An old socket there (a service that was killed) is
@@ -109,7 +120,12 @@ pub fn bind_sock(path: &std::path::Path) -> Result<tokio::net::UnixListener> {
     Ok(listener)
 }
 
-async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<State>, stream: S, token: &str) -> Result<()> {
+async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
+    state: &Arc<State>,
+    stream: S,
+    token: &str,
+    peer_pid: Option<u32>,
+) -> Result<()> {
     let (r, mut w) = tokio::io::split(stream);
     // `Lines::next_line` is cancel-safe, so it can sit in `select!` with the change feed.
     let mut lines = BufReader::new(r).lines();
@@ -184,6 +200,10 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "hosts" => hosts(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
+                    "gather_add" => crate::gather::add_ipc(state, &cmd).await,
+                    "gather_ls" => crate::gather::ls_ipc(state, &cmd).await,
+                    // The canvas file channel (canvas spec §9, D30), for this device's repos.
+                    "canvas_list" | "canvas_files" | "project_file" | "canvas_place" => crate::canvas::ipc(state, &cmd).await,
                     "auth_give" => crate::auth::give(state, &cmd).await,
                     "auth_take" => crate::auth::take(state, &cmd),
                     "auth_get" => crate::auth::get(state, &cmd).await,
@@ -204,6 +224,22 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" => crate::host::settings::ipc(state, &cmd).await,
+                    // `rapp host send`: the process at the other end tells which terminal it runs in. Once the command line
+                    // hangs up (Ctrl-C) no send of it is begun, and another device is no longer asked.
+                    "host_send" => {
+                        let mut gone = false;
+                        let left = async {
+                            left(lines.get_mut()).await;
+                            gone = true;
+                        };
+                        let reply = crate::host::send::ipc(state, &cmd, peer_pid, left).await;
+                        if gone {
+                            // Closed altogether, most likely.
+                            let _ = write_json(&mut w, &reply).await;
+                            return Ok(());
+                        }
+                        reply
+                    }
                     // 主机资源诊断 (resource-diag spec §8).
                     "diag" if cmd["device"].is_string() => diag_at(state, &cmd).await,
                     "diag" => crate::diag::ipc(state, &cmd).await,
@@ -228,15 +264,16 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         watching_terms = Some(cmd["device"].clone());
                         continue;
                     }
-                    // The `rapp term` commands; `term_open` is the app's.
+                    // The `rapp term` commands; `term_open` is the app's. The process at the other end tells the terminal one was
+                    // run in when its `RAPP_TERM` is no more.
                     "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" | "term_park" | "term_resume"
-                    | "term_hist" | "term_show" => {
+                    | "term_keep" | "term_hist" | "term_show" => {
                         let mut gone = false;
                         let left = async {
                             left(lines.get_mut()).await;
                             gone = true;
                         };
-                        let reply = crate::term_cmd::handle(state, &cmd, left).await;
+                        let reply = crate::term_cmd::handle(state, &cmd, peer_pid, left).await;
                         if gone {
                             // Closed altogether, most likely.
                             let _ = write_json(&mut w, &reply).await;
@@ -964,6 +1001,18 @@ mod tests {
     fn host_act_at_a_device_outwaits_the_request() {
         let op = rapp_net::msg::Op::HostAct { act: "restart".into(), parts: None };
         assert!(HOST_ACT_WAIT >= rapp_conn::dial::reply_wait(&op) + Duration::from_secs(10));
+    }
+
+    /// The process at the other end of the socket is known by its pid: here, this test.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_socket_tells_the_pid_at_its_other_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let l = bind_sock(&path).unwrap();
+        let _c = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let (s, _) = l.accept().await.unwrap();
+        assert_eq!(peer_pid(&s), Some(std::process::id()));
     }
 
     /// A path longer than `sun_path` (104 bytes on macOS, 108 on Linux) is an error: no panic, nothing made.

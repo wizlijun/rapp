@@ -133,6 +133,8 @@ pub struct State {
     pub sinks: crate::sink::Sinks,
     /// Sends this device's session states to the chosen state service.
     pub outbox: crate::outbox::Outbox,
+    /// The project records this device holds, sends to the chosen center service and pulled from it (`<local>/gather/`).
+    pub gather: crate::gather::Gather,
     /// The programs run beside this service (`services.json`): the state service.
     pub companions: crate::companion::Companions,
     /// This device's own shares, served on their numbers.
@@ -181,6 +183,8 @@ pub struct State {
     pub host_now: Mutex<Option<crate::host::HostNow>>,
     /// The way in to the Host component's run, for `host_act` (Host apply-now spec).
     pub host_ctl: crate::host::Ctl,
+    /// The last refusal of each that sends lines to the Host (`rapp host send --wait` asks again and again).
+    pub host_tries: crate::host::send::Tries,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }

@@ -147,6 +147,34 @@ async fn the_reopened_parent_can() {
     r.until_names(&["a", "b"]).await;
 }
 
+/// 7, run in a terminal with the id of one that is gone: a program keeps the `RAPP_TERM` it was started with when it is
+/// taken up again in another terminal (host send spec §4.1). It is the terminal it runs in, and no more than that one.
+#[tokio::test]
+async fn a_stale_rapp_term_is_the_terminal_it_runs_in() {
+    let r = Rig::start().await;
+    let (a, b) = (r.open(None, &["--name", "a"]).await, r.open(None, &["--name", "b"]).await);
+    let w = r.open(Some(&a), &["--name", "w", "--", "zsh"]).await;
+    r.ok(None, &["send", &a, "exit"]).await;
+    r.until_names(&["b", "w"]).await;
+    let again = r.open(None, &["--name", "a"]).await;
+    // In B, whose W is not: still not B's.
+    assert_eq!(end_with_id_in(&r, &b, &a, &w).await, "5");
+    assert_eq!(r.row(&w).await.by, format!("{ID}/{a}(a)"));
+    // In A opened again, which W is.
+    assert_eq!(end_with_id_in(&r, &again, &a, &w).await, "0");
+    r.until_names(&["a", "b"]).await;
+}
+
+/// The exit code of `rapp term end <w>` with `RAPP_TERM` set to `id`, typed in the terminal `at`.
+async fn end_with_id_in(r: &Rig, at: &str, id: &str, w: &str) -> String {
+    let root = r.root.display();
+    let line = format!("RAPP_TERM='{id}' RAPP_LOCAL='{root}/l' '{}' term end '{w}'; echo $? > '{root}/out'", cli_bin().display());
+    let _ = std::fs::remove_file(r.root.join("out"));
+    let seq = r.ok(None, &["send", at, &line]).await;
+    assert_eq!(r.ok(None, &["wait", at, "--after", seq.trim()]).await, "done\n");
+    std::fs::read_to_string(r.root.join("out")).unwrap().trim().to_string()
+}
+
 /// 8.
 #[tokio::test]
 async fn the_ninth() {
@@ -157,9 +185,52 @@ async fn the_ninth() {
         last = r.open(Some(&a), &["--name", "w"]).await;
     }
     let said = r.refused(Some(&a), &["open", "--name", "ninth"], 3).await;
-    assert!(said.contains("最多同时 8 个"), "{said}");
+    assert!(said.contains("同时在干活的不超过 8 个，常驻的不算（常驻最多 4 个）"), "{said}");
     assert_eq!((r.ls().await.len(), r.lines("launches").len()), (9, 9), "no window was opened for it");
     r.ok(Some(&a), &["end", &last]).await;
+    r.open(Some(&a), &["--name", "ninth"]).await;
+}
+
+/// SF-261213-28: one opened to stay (`--keep`) is not among the 8, `ls` says so, and `keep` marks one afterwards.
+#[tokio::test]
+async fn kept_ones_are_not_among_the_eight() {
+    let r = Rig::start().await;
+    let a = r.open(None, &["--name", "a"]).await;
+    let mut work = Vec::new();
+    for _ in 0..8 {
+        work.push(r.open(Some(&a), &["--name", "w"]).await);
+    }
+    r.refused(Some(&a), &["open", "--name", "ninth"], 3).await;
+    let mut kept = Vec::new();
+    for _ in 0..4 {
+        kept.push(r.open(Some(&a), &["--name", "stay", "--keep"]).await);
+    }
+    let said = r.refused(Some(&a), &["open", "--name", "stay", "--keep"], 3).await;
+    assert!(said.contains("常驻最多 4 个"), "{said}");
+    let said = r.refused(Some(&a), &["keep", &work[0]], 3).await;
+    assert!(said.contains("常驻最多 4 个，没有标"), "{said}");
+    let said = r.refused(None, &["keep", &kept[0], "--off"], 5).await;
+    assert!(said.contains("标常驻"), "{said}");
+    // What the report shows (SF-261213-28 acceptance): `cargo test --test term_cmds kept_ones -- --nocapture`.
+    println!("rapp term ls:\n{}", r.ok(None, &["ls"]).await);
+    println!("rapp term ls --json:\n{}", r.ok(None, &["ls", "--json"]).await);
+    for row in r.ls().await {
+        let want = if kept.contains(&row.id) { "常驻" } else { "-" };
+        assert_eq!(row.keep, want, "{row:?}");
+    }
+    let json: serde_json::Value = serde_json::from_str(&r.ok(None, &["ls", "--json"]).await).unwrap();
+    for t in json["terms"].as_array().unwrap() {
+        assert_eq!(t["keep"] == true, kept.iter().any(|k| *k == t["id"]), "{t}");
+    }
+    // One kept no more: 9 at work, none ended, the next open is refused; one of the work ones kept: a place comes free.
+    assert_eq!(r.ok(Some(&a), &["keep", &kept[0], "--off"]).await, format!("{ID}/{}\n", kept[0]));
+    assert_eq!(r.row(&kept[0]).await.keep, "-");
+    r.refused(Some(&a), &["open", "--name", "ninth"], 3).await;
+    r.ok(Some(&a), &["keep", &work[0]]).await;
+    assert_eq!(r.row(&work[0]).await.keep, "常驻");
+    r.refused(Some(&a), &["open", "--name", "ninth"], 3).await;
+    r.ok(Some(&a), &["end", &kept[1]]).await;
+    r.ok(Some(&a), &["keep", &work[1]]).await;
     r.open(Some(&a), &["--name", "ninth"]).await;
 }
 
