@@ -216,7 +216,7 @@
 计划 `docs/superpowers/plans/2026-12-14-rapp-canvas-p2d-desktop.md`。Mac 上的 Task 1–4（Dart 的占位和遮挡、共用头文件 `gui/desktop/canvas_rules.h`、缺网页组件时的提示）合进了 main，合并提交 `ebf6c1cd`。两台机器开工前先 `git fetch origin`，确认 `origin/main` 里有这个提交和 `gui/desktop/canvas_rules.h`。两支互不依赖，谁先做完谁先合；都要改 `gui/lib/platform_caps.dart` 的一行，后合的一方解冲突。
 
 - [ ] Windows 机器：从含上面合并的 `origin/main` 开 `feat/canvas-win`（worktree `.worktrees\canvas-win`），做计划 D 的 Task 5–7；过 `scripts\check-windows.ps1 -Build` 再合进 Windows 的本机 `main`，Windows 集成 session 推送。
-- [ ] Linux 机器：开 `feat/canvas-linux`，做 Task 8–10；跑 Task 10 的门禁（含 `scripts/test-canvas-rules.sh`、`scripts/test-linux-canvas.sh`）再合并、推送。pacman 包把 `webkit2gtk-4.1` 放进 `optdepends`（用户 2026-12-14 定的：可选依赖）。
+- [x] Linux 机器：开 `feat/canvas-linux`，做 Task 8–10；跑 Task 10 的门禁（含 `scripts/test-canvas-rules.sh`、`scripts/test-linux-canvas.sh`）再合并、推送。pacman 包把 `webkit2gtk-4.1` 放进 `optdepends`（用户 2026-12-14 定的：可选依赖）。（2026-12-14 已落地并随 `v0.15.226` 打包验证）
 - [ ] Windows 设备验收（Task 7 Step 3）做完在这里打勾。
 - [ ] Linux 设备验收（Task 10 Step 3）做完在这里打勾。
 - 已知限制：不经路由的浮层在 Windows、Linux 上会被画布盖住（DD2）：提示气泡、`ScopeToast`（它的「撤销」点不到）、`WaitCard`、SnackBar。主窗口的侧栏和顶栏的弹出层（`state.corner`）也不是路由，已经让它们开着时画布藏起来；以后再加盖在主区域上的非路由浮层，照样并进 `main_window.dart` 里 `NativeCover.also` 的条件。
