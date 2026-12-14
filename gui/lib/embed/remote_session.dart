@@ -548,13 +548,19 @@ class RemoteSession extends ChangeNotifier {
         // A clip's 「插入」: into the draft, which opens to show it. Type-to-compose letters go to the built-in
         // input method when the editor has one in use (Android with a hardware keyboard).
         // With the panel off here (the tab just became noComposer) no editor comes to take held letters: text.
+        if (e.letter && remoteIme) break;
+        if (e.letter && !composer.open) onComposeKey?.call();
         if (e.letter && composerAllowed) {
           composer.typeLetters(e.insert.text ?? '');
         } else {
           composer.apply(e.insert);
         }
-        composer.open = true;
-        if (e.letter) composer.keepImeOnFocus = true;
+        if (e.letter) {
+          composer.keepImeOnFocus = true;
+          composer.openByLetter();
+        } else {
+          composer.open = true;
+        }
         composer.wantFocus();
       case ComposeKeyEvent(ime: true):
         // A key typed with a Chinese local input method: the bar (or the panel) opens and the key goes into it.
@@ -566,7 +572,7 @@ class RemoteSession extends ChangeNotifier {
         // A letter on the picture (type-to-compose): the panel opens, takes the caret, then asks for the letter.
         // Not when the panel is off here (the tab just became noComposer): the runner drops its hold when
         // MainState sends compose:false for that picture.
-        if (!composerAllowed || !composeArmed || secureFocus) break;
+        if (!composerAllowed || !composeArmed || secureFocus || remoteIme) break;
         onComposeKey?.call();
         composer.replayPending = true;
         composer.openByLetter();

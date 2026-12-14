@@ -611,6 +611,26 @@ void main() {
       expect(rs.composer.openedByLetter, isFalse);
     });
 
+    test('a worker letter-insert closed unused also turns letters off, and remoteIme ignores letters', () async {
+      rs.apply(ComposerInsertEvent(1, const PasteResult(text: 'a'), letter: true));
+      expect(rs.composer.open, isTrue);
+      expect(rs.composer.openedByLetter, isTrue);
+      ed.value = 'a';
+      await close();
+      expect(rs.composeArmed, isFalse);
+      expect(rs.composer.draft, isEmpty);
+
+      // Re-arm by manual open, then turn on 用远端输入法: neither ComposeKeyEvent nor letter insert opens the panel.
+      rs.composer.open = true;
+      await close();
+      expect(rs.composeArmed, isTrue);
+      rs.setRemoteIme(true);
+      rs.apply(const ComposeKeyEvent(1));
+      rs.apply(ComposerInsertEvent(1, const PasteResult(text: 'n'), letter: true));
+      expect(rs.composer.open, isFalse);
+      expect(rs.composer.draft, isEmpty);
+    });
+
     test('a panel the user opened and closed empty does not turn letters off', () async {
       rs.composer.open = true;
       await close();
