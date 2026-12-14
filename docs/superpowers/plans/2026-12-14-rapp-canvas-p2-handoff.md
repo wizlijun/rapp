@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | A Rust（rapp-ctx、rapp-canvas、`rapp canvas`、`gather add --session`、取画布文件的通道、hub 推导） | `2026-12-14-rapp-canvas-p2a-rust.md` | 做完，已合进本机 main `bb4aceac` |
 | B 画布页（`gui/pages`，打包进 `gui/assets/pages/canvas`） | `2026-12-14-rapp-canvas-p2b-page.md` | 做完，已合进本机 main `8a5d1491` |
-| C 应用（Dart `gui/lib/canvas/`、全景和手机首页的入口、iOS/安卓/macOS 外壳） | `2026-12-14-rapp-canvas-p2c-app.md` | 12 个任务都做完、逐个审过；最后审阅已做（结论见下面「计划 C 合并前要修的」），**修改还没做，没合进 main** |
+| C 应用（Dart `gui/lib/canvas/`、全景和手机首页的入口、iOS/安卓/macOS 外壳） | `2026-12-14-rapp-canvas-p2c-app.md` | 做完；最后审阅的第 1、2 条修了（`48d5b40a`、`6f5e1597`），第 3、4 条和小问题记进 `tasks/todo.md`；已合进本机 main |
 | D Windows（WebView2）和 Linux（WebKitGTK）外壳 | `2026-12-14-rapp-canvas-p2d-desktop.md` | 没开始 |
 
 分支 `feat/canvas-p2`（worktree `.worktrees/canvas-p2`），写这份说明时 HEAD 是 `b4fd678e`。已推到 GitHub 的 `origin/feat/canvas-p2`（用户 2026-12-14 要求，算 CLAUDE.md「功能分支不推」的一次例外）。别的电脑：`git fetch origin && git switch feat/canvas-p2`。注意：计划 A、B 的合并提交只在这台 Mac 的本机 main 上，发版 session 推 main 之前远端 main 里没有它们。
@@ -17,11 +17,11 @@
 
 ## 接着做什么
 
-1. **计划 C 收尾**：整条分支的审阅已经做完，先修下面「计划 C 合并前要修的」两条，再审一次修改。然后照 CLAUDE.md 合并：分支上 `git merge main`，跑 `flutter analyze`、`flutter test`、`scripts/build-android.sh debug`，再在 main 上 `git merge --no-ff feat/canvas-p2`，提交信息 `merge: 项目画布第 2 段 C：应用里的画布（feat/canvas-p2）`。
+1. ~~计划 C 收尾~~：2026-12-14 做完，合进本机 main。
 2. **真机验收**：`tasks/todo.md` 里「项目画布第 2 段 C 的设备验收」「第 2 段 B」「第 2 段 A」三节。
-3. **计划 D**：开工前要用户定两件事（2026-12-14 问过，没回）：
-   - 跨机器怎么交接。建议不推功能分支：Mac 上做 D 的任务 1–4 合进 main，Windows 机器做 5–7，Linux 机器做 8–10。
-   - Linux 的 pacman 包把 `webkit2gtk-4.1` 列成可选依赖（建议）还是必装。
+3. **计划 D**：用户 2026-12-14 定了开工前的两件事：
+   - 跨机器交接：不推功能分支。Mac 上做 D 的任务 1–4 合进 main，Windows 机器做 5–7，Linux 机器做 8–10，各自从 main 开分支。
+   - Linux 的 pacman 包把 `webkit2gtk-4.1` 列成可选依赖：不装也能用 rApp，只是没有画布入口。
    - 在 D 做完之前，`PlatformCaps.canvas` 在 Windows、Linux 上是 `none`，入口不显示。
 
 ## 计划 C 合并前要修的（最后审阅，2026-12-14）
