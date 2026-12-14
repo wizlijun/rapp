@@ -5,6 +5,7 @@ pub(crate) mod act;
 pub(crate) mod check;
 pub(crate) mod component;
 pub(crate) mod cron;
+pub(crate) mod harness_models;
 mod ledger;
 pub(crate) mod login;
 pub(crate) mod plan;
