@@ -1,9 +1,11 @@
 // The canvas page's shell as the Dart side sees it (canvas spec §10, plan C C5): an abstract [CanvasPane] the
-// controller talks to, and [ChannelCanvasPane], the iOS, Android and macOS one, which speaks to the native web view over
-// the channel `rapp/canvas`. Plan D gives Windows and Linux their own [CanvasPane] by replacing [newCanvasPane].
+// controller talks to, and [ChannelCanvasPane], which speaks to the native web view over the channel `rapp/canvas`.
+// On iOS, Android and macOS the web view is a platform view; on Windows and Linux (plan D, DD1) it is a native child
+// window over Flutter, which [CanvasHole] keeps a place for and places by `frame`.
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -11,6 +13,7 @@ import '../platform_caps.dart';
 import '../ui/tokens.dart';
 import '../view/browser.dart' show platformPane;
 import '../view/reader.dart' show pageTheme;
+import 'canvas_hole.dart';
 import 'canvas_link.dart' show CanvasRect;
 
 /// The options of a whole `set` (plan B 「页面和外壳之间的约定」): always all three, since a `set` with only some of
@@ -55,9 +58,11 @@ final class CanvasDoUrl extends CanvasEvent {
   String toString() => 'CanvasDoUrl($url)';
 }
 
-/// The page could not load or its process died and could not come back.
+/// The page could not load or its process died and could not come back; [why] `runtime`: the system has no web view
+/// to show it with (WebView2 on Windows, WebKitGTK on Linux).
 final class CanvasFailed extends CanvasEvent {
-  const CanvasFailed();
+  const CanvasFailed({this.why});
+  final String? why;
 }
 
 /// The web view moved into a window of its own ([detached]) or back into the main window.
@@ -126,18 +131,25 @@ abstract class CanvasPane {
   Future<void> close();
 }
 
+/// The web view is a native child window over Flutter that the pane makes itself (`create`) and places (`frame`):
+/// Windows and Linux.
+bool get canvasNativeChild =>
+    defaultTargetPlatform == TargetPlatform.windows || defaultTargetPlatform == TargetPlatform.linux;
+
 /// Makes the pane for a canvas that opens. Tests and plan D put their own in.
 CanvasPane Function() newCanvasPane = ChannelCanvasPane.new;
 
 /// The channel every [ChannelCanvasPane] talks over; the native side answers with `event`.
 const canvasChannel = MethodChannel('rapp/canvas');
 
-/// The pane of iOS, Android and macOS: a native web view (`UiKitView`, `AndroidView`, `AppKitView` of type
-/// `rapp/canvas`) that knows it by [id]. Scenes, packages and themes go as JSON strings.
+/// A native web view that knows it by [id]: on iOS, Android and macOS a platform view (`UiKitView`, `AndroidView`,
+/// `AppKitView` of type `rapp/canvas`); on Windows and Linux ([canvasNativeChild]) one the pane asks for with `create`
+/// and places with `frame` (plan D). Scenes, packages and themes go as JSON strings.
 class ChannelCanvasPane implements CanvasPane {
   ChannelCanvasPane() : id = 'canvas-${++_made}' {
     _open[id] = this;
     canvasChannel.setMethodCallHandler(_heard);
+    if (canvasNativeChild) unawaited(_call('create'));
   }
 
   final String id;
@@ -159,7 +171,7 @@ class ChannelCanvasPane implements CanvasPane {
     final event = switch (args['what']) {
       'ready' => const CanvasReady(),
       'do' when url is String => CanvasDoUrl(url),
-      'failed' => const CanvasFailed(),
+      'failed' => CanvasFailed(why: args['why'] is String ? args['why'] as String : null),
       'detached' => const CanvasDetached(true),
       'attached' => const CanvasDetached(false),
       'closed' => const CanvasWindowClosed(),
@@ -188,6 +200,7 @@ class ChannelCanvasPane implements CanvasPane {
 
   @override
   Widget view() {
+    if (canvasNativeChild) return CanvasHole(onFrame: (f) => unawaited(_call('frame', f.toJson())));
     final params = <String, Object?>{'id': id};
     if (caps.canvas == CanvasHost.embedded) {
       return AppKitView(
@@ -219,7 +232,10 @@ class ChannelCanvasPane implements CanvasPane {
   Future<void> select(String? node) => _call('select', {'node': ?node});
 
   @override
-  bool get canDetach => caps.canvas == CanvasHost.embedded;
+  bool get canDetach => switch (defaultTargetPlatform) {
+        TargetPlatform.macOS || TargetPlatform.windows || TargetPlatform.linux => true,
+        _ => false,
+      };
 
   @override
   Future<void> detach(String title) => _call('detach', {'title': title});

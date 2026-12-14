@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
+import '../ui/native_cover.dart';
 import '../ui/tokens.dart';
 import 'app_lock.dart';
 import 'first_run.dart';
@@ -60,7 +61,16 @@ class LockGate extends StatelessWidget {
             excluding: blocked,
             child: IgnorePointer(
               ignoring: blocked,
-              child: ExcludeSemantics(excluding: blocked, child: child),
+              child: ExcludeSemantics(
+                excluding: blocked,
+                // A native view over Flutter (the Windows and Linux canvas) hides under the lock and its countdown.
+                child: ValueListenableBuilder<int?>(
+                  valueListenable: lock.idleNotice,
+                  child: child,
+                  builder: (context, notice, child) =>
+                      NativeCover(covered: blocked || notice != null, child: child!),
+                ),
+              ),
             ),
           ),
           IdleNotice(lock: lock),
