@@ -1,7 +1,8 @@
 //! rapp-center (中心服务): one port for every builtin service; today the state queue, the shared
 //! settings (`prefs`), each device's name (`devices`), the input history (`inputs`), the pinned
-//! texts (`pins`), the state rules with their history (`rules`), the project data (`gather`) and
-//! the location log (`pos`). Listens on 127.0.0.1 only.
+//! texts (`pins`), the state rules with their history (`rules`), the project data (`gather`), the
+//! location log (`pos`) and the directory of what each Host takes on (`who`). Listens on 127.0.0.1
+//! only.
 
 mod builtin;
 pub mod devices;
@@ -17,6 +18,7 @@ pub mod prefs;
 pub mod rules;
 pub mod state;
 mod web;
+mod who;
 
 use std::path::PathBuf;
 use std::sync::Arc;
