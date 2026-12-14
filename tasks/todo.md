@@ -135,6 +135,20 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 新版本发布就叫醒各台的 Host 升级（SF-261214-03，feat/update-notify，2026-12-14）
+
+两台电脑 A、B 都装了带这次改动的版本，B 开着 Host 组件、巡检开着（Host 设置 › 巡检），B 的「自动升级」照常开着。testkit 已过（`host_component` 的 `a_new_version_wakes_the_host_once`、`a_new_version_wakes_nobody_without_the_patrol`；`rapp-cli` 的 `an_install_under_way_is_waited_for_not_done_again`），下面是真机：
+
+- [ ] ① 发一个新版本。发版后 5 分钟内，B 的 Host 终端里出现一行「巡检：新版本 <新> 发布了（现在 <旧>），运行 rapp update --yes 升级，完了说一句结果」；B 的服务日志有一条 `host_new_version`
+- [ ] ② B 的 Host 照巡检技能运行 `rapp update --yes --timeout 900`，B 升到新版本；Host 说一句结果、记进 STATUS.md。B 上 `rapp update status` 当前版本是新的
+- [ ] ③ 升级前后 B 的 Host 终端、别的文本终端都还在；B 的 rApp 窗口关了又自己打开
+- [ ] ④ 同一个版本不再叫第二次：升完以后再等 10 分钟，B 的 Host 没再收到「新版本」；B 的 Host 目录里 `.rapp-host/update.json` 的 `told` 是这个版本
+- [ ] ⑤ A 没开 Host 组件（或巡检关着）：发版后 A 不叫任何人，A 照旧由「自动升级」在没人用时自己装
+- [ ] ⑥ 下载慢：B 的 Host 运行到 900 秒退出码 5 时，按技能运行 `rapp update status`，看到「下载中」就加一次性提醒 `rapp host cron add --name 升级 --at 15m …`，到点再做一遍；不报给东家
+- [ ] ⑦ B 正在自己装（「自动升级」先动手）时，Host 运行 `rapp update --yes`：打印「已经在装了，等它装好…」，最后「已升级到 …」，退出码 0
+- [ ] ⑧ 流量：B 开着 Host 一天，服务日志里 `update_check` 约 360 条（4 分钟一次）；没有 Host 的 A 还是约一小时以内一条都不多（20 小时取一次）
+- [ ] ⑨ Windows 上同样做 ①②（Windows 走 rapp-svc 换版本）
+
 ### 远程终端里的相对路径能点、能下载（SF-261213-30，fix/sf-261213-30，2026-12-14）
 
 在出问题的那台设备上（屏幕上有 `（stat/2026-12-13-writing-structure-report.md）` 的那台），两台都装上含这次改动的版本：
