@@ -19,6 +19,7 @@ import '../view/doc_actions.dart';
 import '../view/web_page.dart' show openLink;
 import 'canvas_controller.dart';
 import 'canvas_empty.dart';
+import 'canvas_examples.dart' show canvasExample, exampleMark;
 import 'canvas_index.dart' show canvasName;
 import 'canvas_pane.dart';
 import 'canvas_report.dart';
@@ -215,6 +216,7 @@ class _CanvasPageState extends State<CanvasPage> {
       );
 
   String get _title {
+    if (_c.example case final id?) return '${canvasExample(id)?.name ?? '画布'}（$exampleMark）';
     final f = _c.file;
     return f == null ? '画布' : canvasName(f);
   }
@@ -244,7 +246,7 @@ class _CanvasPageState extends State<CanvasPage> {
     );
   }
 
-  bool get _ready => _c.status == CanvasStatus.ready && !_failed;
+  bool get _ready => (_c.status == CanvasStatus.ready || _c.example != null) && !_failed;
 
   Widget _bar(BuildContext context) {
     final fit = _ready && !_detached ? () => unawaited(_pane.fit()) : null;
@@ -286,9 +288,29 @@ class _CanvasPageState extends State<CanvasPage> {
 
   /// What a strip of one or two lines says where the picture comes from (C16).
   Widget? _strip(BuildContext context) {
+    final t = RappTokens.of(context);
+    if (_c.example != null) {
+      // An example: say so, and the way back to the list.
+      return Container(
+        key: const Key('canvas-example-strip'),
+        width: double.infinity,
+        padding: const EdgeInsets.only(left: 14, right: 4),
+        decoration: BoxDecoration(color: t.panel.first, border: Border(bottom: t.side())),
+        child: Row(children: [
+          Expanded(
+            child: Text('$exampleMark：不是 ${_c.projectName} 的数据，只在这台设备上',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+          ),
+          TextButton(
+            key: const Key('canvas-example-back'),
+            onPressed: _c.closeExample,
+            child: Text('回到示例列表', style: TextStyle(color: t.text)),
+          ),
+        ]),
+      );
+    }
     final words = _c.strip;
     if (words == null) return null;
-    final t = RappTokens.of(context);
     return Container(
       key: const Key('canvas-strip'),
       width: double.infinity,
@@ -307,7 +329,7 @@ class _CanvasPageState extends State<CanvasPage> {
         child: Text('画布页出错了，关掉再开一次', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text)),
       );
     }
-    if (_c.status != CanvasStatus.ready) return CanvasEmpty(controller: _c);
+    if (_c.status != CanvasStatus.ready && _c.example == null) return CanvasEmpty(controller: _c);
     if (!_detached) return _pane.view();
     // The web view is in its own window (C2): here only where it went and the way back.
     return Center(

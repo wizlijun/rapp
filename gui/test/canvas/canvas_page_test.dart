@@ -197,6 +197,149 @@ void main() {
     expect(ctxHereWord('z', all), 'z');
   });
 
+  // ---- the examples (SF-261214-05) ----
+
+  List<String> exampleRows() => [
+        for (final id in ['board', 'devices', 'week'])
+          if (find.byKey(Key('canvas-example-$id')).evaluate().isNotEmpty) id,
+      ];
+
+  List<String> labelsOf(Map<String, Object?> scene) => [
+        for (final n in scene['nodes'] as List)
+          if ((n as Map)['type'] == 'group') '${n['label'] ?? ''}',
+      ];
+
+  testWidgets('no canvas: three examples marked 示例, one opens, a deleted one does not come back', (t) async {
+    final r = PageRig(canvases: const []);
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    // Still the way to make a real one, and the examples under it.
+    expect(find.text('rapp canvas new canvas/进度.canvas'), findsOneWidget);
+    expect(exampleRows(), ['board', 'devices', 'week']);
+    for (final name in ['项目看板', '设备和终端', '本周计划']) {
+      expect(find.text(name), findsOneWidget);
+    }
+    expect(find.descendant(of: find.byKey(const Key('canvas-examples')), matching: find.text('示例')), findsNWidgets(3));
+    expect(find.byKey(const Key('fake-pane')), findsNothing);
+    // Open one: the page draws it, its containers say 示例 and do not move.
+    final before = r.pane.sets.length;
+    await t.tap(find.byKey(const Key('canvas-example-board')));
+    await t.pump();
+    await t.pump();
+    expect(find.byKey(const Key('fake-pane')), findsOneWidget);
+    expect(find.text('项目看板（示例）'), findsOneWidget);
+    expect(find.byKey(const Key('canvas-example-strip')), findsOneWidget);
+    expect(find.text('示例：不是 rapp 的数据，只在这台设备上'), findsOneWidget);
+    expect(r.pane.sets.length, before + 1);
+    final shown = r.pane.sets.last;
+    expect(labelsOf(shown.scene), ['示例 · 项目看板']);
+    expect(shown.opts.drag, isFalse);
+    final cards = [
+      for (final n in shown.scene['nodes'] as List)
+        if (((n as Map)['rapp'] as Map?)?['role'] == 'card') ((n['rapp'] as Map)['data'] as Map)['title'],
+    ];
+    expect(cards, hasLength(7));
+    final lanes = [
+      for (final n in shown.scene['nodes'] as List)
+        if (((n as Map)['rapp'] as Map?)?['role'] == 'lane') ((n['rapp'] as Map)['data'] as Map)['label'],
+    ];
+    expect(lanes, ['待办', '在做', '做完']);
+    // A tap on an example's card goes nowhere; a drag writes nothing.
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=board%2Fr%2Ftodo-0'));
+    r.pane.emit(const CanvasDoUrl('rapp-do:place?node=board&x=10&y=10&width=700&height=300'));
+    await t.pump();
+    await t.pump();
+    expect(find.byKey(const Key('canvas-report')), findsNothing);
+    expect(r.link.of('place'), isEmpty);
+    // The other two open too.
+    await t.tap(find.byKey(const Key('canvas-example-back')));
+    await t.pump();
+    for (final (id, label) in [('devices', '示例 · 设备和终端'), ('week', '示例 · 本周计划')]) {
+      await t.tap(find.byKey(Key('canvas-example-$id')));
+      await t.pump();
+      await t.pump();
+      expect(labelsOf(r.pane.sets.last.scene), [label]);
+      await t.tap(find.byKey(const Key('canvas-example-back')));
+      await t.pump();
+    }
+    // Back to the list, then delete one: gone, and remembered on this device.
+    expect(find.byKey(const Key('fake-pane')), findsNothing);
+    await t.tap(find.byKey(const Key('canvas-example-del-board')));
+    await t.pump();
+    expect(exampleRows(), ['devices', 'week']);
+    final dir = r.dir;
+    await r.down(t, keep: true);
+    // Opened again (a new run reads the cache from disk): still gone.
+    final again = PageRig(canvases: const [], dir: dir);
+    await again.open(t);
+    await pumpPage(t, again, host: CanvasHost.embedded);
+    expect(exampleRows(), ['devices', 'week']);
+    expect(again.controller.examples.map((e) => e.id), ['devices', 'week']);
+    // All deleted: only the way to make one is left.
+    await t.tap(find.byKey(const Key('canvas-example-del-devices')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('canvas-example-del-week')));
+    await t.pump();
+    expect(find.byKey(const Key('canvas-examples')), findsNothing);
+    expect(find.text('rapp canvas new canvas/进度.canvas'), findsOneWidget);
+    await again.down(t);
+  });
+
+  testWidgets('no repo found offers the examples too, on a phone as well', (t) async {
+    final r = PageRig(repo: false);
+    await r.open(t, drag: false, touch: true);
+    await pumpPage(t, r);
+    expect(find.textContaining('rapp ctx here'), findsOneWidget);
+    expect(exampleRows(), ['board', 'devices', 'week']);
+    await t.tap(find.byKey(const Key('canvas-example-week')));
+    await t.pump();
+    await t.pump();
+    expect(find.byKey(const Key('fake-pane')), findsOneWidget);
+    expect(labelsOf(r.pane.sets.last.scene), ['示例 · 本周计划']);
+    await r.down(t);
+  });
+
+  testWidgets('a project with a canvas gets no examples and its canvas is left as it is', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.byKey(const Key('fake-pane')), findsOneWidget);
+    expect(find.byKey(const Key('canvas-examples')), findsNothing);
+    expect(r.controller.examples, isEmpty);
+    final sets = r.pane.sets.length;
+    final scene = r.pane.sets.last.scene;
+    expect(labelsOf(scene).where((l) => l.contains('示例')), isEmpty);
+    // Asking for one anyway does nothing.
+    r.controller.openExample('board');
+    await t.pump();
+    expect(r.controller.example, isNull);
+    expect(r.pane.sets.length, sets);
+    expect(r.pane.sets.last.scene, same(scene));
+    // Nothing written: no place, no hidden examples kept.
+    expect(r.link.of('place'), isEmpty);
+    expect(r.index.cache('p').hiddenExamples, isEmpty);
+    expect(r.index.cache('p').files.keys, contains(progressFile));
+    await r.down(t);
+  });
+
+  testWidgets('a canvas made while an example is open replaces it', (t) async {
+    final r = PageRig(canvases: const []);
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    await t.tap(find.byKey(const Key('canvas-example-board')));
+    await t.pump();
+    expect(r.controller.example, 'board');
+    r.link.lists['d1'] = const ListReply('canvas/', [progressFile]);
+    r.link.canvases[progressFile] = (digest: 'v1', bundle: bundleOf(progressFile));
+    // Found on the next look for the repo.
+    await t.pump(const Duration(seconds: 16));
+    await r.settle(t);
+    expect(r.controller.example, isNull);
+    expect(find.byKey(const Key('canvas-example-strip')), findsNothing);
+    expect(labelsOf(r.pane.sets.last.scene).where((l) => l.contains('示例')), isEmpty);
+    await r.down(t);
+  });
+
   testWidgets('the repo device away with nothing kept', (t) async {
     final r = PageRig();
     r.link.up.clear();
