@@ -20,19 +20,6 @@ enum WebPreview {
     case act(URL)
   }
 
-  private static var offlineRules: WKContentRuleList?
-
-  /// The rule that blocks every load from the network, made once.
-  static func offline(_ done: @escaping (WKContentRuleList?) -> Void) {
-    if let rules = offlineRules { return done(rules) }
-    let json = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp):"},"action":{"type":"block"}}]"#
-    WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "rapp-reader-offline", encodedContentRuleList: json) {
-      rules, _ in
-      offlineRules = rules
-      done(rules)
-    }
-  }
-
   /// Whether a page in the directory [dir] may load [url]: a file in or below it, links resolved, or what comes from the network
   /// or from the page itself. Never by `file:`.
   static func allowed(_ url: URL, in dir: URL) -> Bool {
@@ -564,7 +551,7 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     web.scrollView.backgroundColor = .clear
     web.addGestureRecognizer(taps)
     // Nothing from the network, whatever the page says: blocked before WebKit asks anybody.
-    WebPreview.offline { [weak self] rules in
+    WebOffline.rules { [weak self] rules in
       guard let self else { return }
       if let rules { self.web.configuration.userContentController.add(rules) }
       self.web.load(URLRequest(url: AppPages.page))

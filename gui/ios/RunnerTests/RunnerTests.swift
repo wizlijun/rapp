@@ -858,6 +858,45 @@ class ReaderTests: XCTestCase {
       "try { await fetch('https://e.test/x'); return 'fetched' } catch (e) { return 'blocked' }") as? String
     XCTAssertEqual(blocked, "blocked", "nothing from the network")
   }
+
+  /// A page whose process ended comes back once; once more only after it had stayed up 30 s since it last loaded
+  /// (the same budget as Android's `RebuildBudget`).
+  func testCanvasComesBackOncePerCrash() {
+    var now: TimeInterval = 100
+    var budget = CanvasRebuild(now: { now })
+    XCTAssertTrue(budget.crashed(), "the first crash, even before the page loaded")
+    XCTAssertFalse(budget.crashed(), "again before it loaded")
+    budget.loaded()
+    now += 29
+    XCTAssertFalse(budget.crashed(), "up less than 30 s since it loaded")
+    budget.loaded()
+    now += 30
+    XCTAssertTrue(budget.crashed(), "up 30 s: refilled")
+    XCTAssertFalse(budget.crashed(), "not loaded since")
+    budget.loaded()
+    now += 31
+    XCTAssertTrue(budget.crashed())
+  }
+
+  /// One rule keeps the app's own pages off the network: the reader and the canvas take the same list, and it compiles
+  /// (a regex WebKit refuses leaves no rule at all, and nothing blocked).
+  func testOneOfflineRuleForEveryPage() {
+    var got = [WKContentRuleList?]()
+    let made = expectation(description: "made")
+    made.expectedFulfillmentCount = 2
+    WebOffline.rules { first in
+      got.append(first)
+      made.fulfill()
+      WebOffline.rules {
+        got.append($0)
+        made.fulfill()
+      }
+    }
+    wait(for: [made], timeout: 10)
+    XCTAssertNotNil(got.first ?? nil, "the rule compiles")
+    XCTAssertTrue(got.first! === got.last!, "made once, then kept")
+    XCTAssertEqual(got.first??.identifier, WebOffline.identifier)
+  }
 }
 
 

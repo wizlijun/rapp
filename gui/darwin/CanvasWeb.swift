@@ -2,8 +2,10 @@ import Foundation
 import WebKit
 
 // The canvas page's shell that the iOS and macOS Runners share (project canvas spec §10, plan C C4): where its navigations
-// may go ([CanvasDecide]), its own files ([CanvasPages]) and the web view that shows it ([CanvasWeb]). Only Foundation and
-// WebKit: each Runner adds its own view and channel around it.
+// may go ([CanvasDecide]), its own files ([CanvasPages]), the web view that shows it ([CanvasWeb]) and how often it comes
+// back after its process ended ([CanvasRebuild]); with them the rule that keeps the app's own pages off the network
+// ([WebOffline]), which iOS's reader takes too. Only Foundation and WebKit: each Runner adds its own view and channel
+// around it.
 
 /// What becomes of a navigation of the canvas page.
 enum CanvasNav: Equatable {
@@ -87,6 +89,53 @@ final class CanvasPages: NSObject, WKURLSchemeHandler {
   func webView(_ web: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
+/// The rule that blocks every load from the network, whatever the page says: blocked before WebKit asks anybody. Made
+/// once and kept; every page of the app that must not reach the network takes this one list.
+enum WebOffline {
+  static let identifier = "rapp-offline"
+  private static var made: WKContentRuleList?
+
+  /// [done] gets the list (nil: it could not be made); on the main thread, as WebKit answers.
+  static func rules(_ done: @escaping (WKContentRuleList?) -> Void) {
+    if let made { return done(made) }
+    // One rule per scheme: WebKit's rule regexes take no `|` (a list with one compiles to nothing and blocks nothing).
+    let json = ["^https?:", "^wss?:", "^ftp:"]
+      .map { #"{"trigger":{"url-filter":"\#($0)"},"action":{"type":"block"}}"# }
+      .joined(separator: ",")
+    WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: "[\(json)]") {
+      rules, _ in
+      made = made ?? rules
+      done(made)
+    }
+  }
+}
+
+/// Whether a canvas page whose process ended is loaded again (the same budget as Android's `RebuildBudget`): once per
+/// crash, and once more only after the page had stayed up [settle] seconds since it last loaded. A page that keeps
+/// dying is not loaded over and over.
+struct CanvasRebuild {
+  private let now: () -> TimeInterval
+  private let settle: TimeInterval
+  /// When the page last loaded; nil: not since it was last loaded again.
+  private var loadedAt: TimeInterval?
+  private var spent = false
+
+  init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, settle: TimeInterval = 30) {
+    self.now = now
+    self.settle = settle
+  }
+
+  mutating func loaded() { loadedAt = now() }
+
+  /// Its process ended: true, load it again; false, it is the end.
+  mutating func crashed() -> Bool {
+    if spent, loadedAt.map({ now() - $0 < settle }) ?? true { return false }
+    spent = true
+    loadedAt = nil
+    return true
+  }
+}
+
 /// The web view of one canvas page (plan B's contract): the app's own page, which the app draws with `window.rapp`. It
 /// loads nothing from the network, leaves nothing behind, and no script message handler leads into the app: the page
 /// asks for `open` and `place` by navigating, and only right after a tap or a drag is that heard.
@@ -97,9 +146,7 @@ final class CanvasWeb: NSObject, WKNavigationDelegate {
   private let tell: ([String: Any]) -> Void
   /// The page has loaded and has `window.rapp`: until then what Dart says is dropped (it sets the whole scene on `ready`).
   private var loaded = false
-  private var reloaded = false
-
-  private static var offlineRules: WKContentRuleList?
+  private var rebuild = CanvasRebuild()
 
   /// [tapped]: whether the person tapped, clicked or dragged just now. [tell]: `ready`, `do` (url), `failed`, as
   /// `{"what": …}`.
@@ -113,28 +160,18 @@ final class CanvasWeb: NSObject, WKNavigationDelegate {
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
     web.navigationDelegate = self
+    // The app's ground shows through until the page is in: no white flash on a dark app.
     #if os(iOS)
-      // The app's ground shows through until the page is in: no white flash on a dark app.
       web.isOpaque = false
       web.backgroundColor = .clear
       web.scrollView.backgroundColor = .clear
+    #elseif os(macOS)
+      web.setValue(false, forKey: "drawsBackground")
     #endif
-    // Nothing from the network, whatever the page says: blocked before WebKit asks anybody.
-    Self.offline { [weak self] rules in
+    WebOffline.rules { [weak self] rules in
       guard let self else { return }
       if let rules { self.web.configuration.userContentController.add(rules) }
       self.web.load(URLRequest(url: CanvasPages.page))
-    }
-  }
-
-  /// The rule that blocks every load from the network, made once (the same as the reader's).
-  private static func offline(_ done: @escaping (WKContentRuleList?) -> Void) {
-    if let rules = offlineRules { return done(rules) }
-    let json = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp):"},"action":{"type":"block"}}]"#
-    WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "rapp-canvas-offline", encodedContentRuleList: json) {
-      rules, _ in
-      offlineRules = rules
-      done(rules)
     }
   }
 
@@ -183,13 +220,13 @@ final class CanvasWeb: NSObject, WKNavigationDelegate {
   /// The page's script has run by now (it is deferred): Dart sets the whole scene.
   func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
     loaded = true
+    rebuild.loaded()
     tell(["what": "ready"])
   }
 
-  /// The page's process ended, for its memory maybe: loaded again once; when it ends again Dart is told.
+  /// The page's process ended, for its memory maybe: loaded again while [rebuild] allows; else Dart is told.
   func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
     loaded = false
-    if reloaded { tell(["what": "failed"]) } else { web.reload() }
-    reloaded = true
+    if rebuild.crashed() { web.reload() } else { tell(["what": "failed"]) }
   }
 }
