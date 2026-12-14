@@ -413,7 +413,7 @@ class _MetricsRow extends StatelessWidget {
   final List<DeviceColumn>? cols;
 
   /// The 画布 block of [project]: what its canvas is like; a tap opens it.
-  Widget _canvasCell(RappTokens t, String project) {
+  _MetricCell _canvasCell(RappTokens t, String project) {
     final open = state.canvas;
     final away = open != null && open.project == project && state.canvasDetached
         ? (open.file == null ? '画布' : canvasName(open.file!))
@@ -425,7 +425,6 @@ class _MetricsRow extends StatelessWidget {
       title: '画布',
       value: words.value,
       sub: words.sub,
-      small: true,
       name: true,
       onTap: (cell) => openProjectCanvas(cell, state, project),
     );
