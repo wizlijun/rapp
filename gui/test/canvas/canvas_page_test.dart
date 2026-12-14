@@ -1,0 +1,290 @@
+// The canvas page (canvas spec §9, §10, §10.1; plan C C2, C15–C17, C20): its bar, the strip, the canvas or why there is
+// none, and where a tap goes.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_page.dart';
+import 'package:rapp/canvas/canvas_pane.dart';
+import 'package:rapp/canvas/live.dart';
+import 'package:rapp/platform_caps.dart';
+import 'package:rapp/ui/tokens.dart' show RappTheme;
+
+import '../ui/helpers.dart';
+import 'fake_canvas.dart';
+import 'page_rig.dart';
+
+void main() {
+  final entered = <(String, String, String)>[];
+  setUp(entered.clear);
+
+  Future<void> pumpPage(WidgetTester t, PageRig r, {CanvasHost host = CanvasHost.browser}) async {
+    await t.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(wrap(SizedBox(
+      width: 1200,
+      height: 900,
+      child: CanvasPage(
+        state: r.state,
+        controller: r.controller,
+        host: host,
+        onEnter: (context, device, term, name) => entered.add((device, term, name)),
+        onBack: () {},
+      ),
+    )));
+    await t.pump();
+  }
+
+  /// The shell says [e]; the page hears it after the frame it came in.
+  Future<void> say(WidgetTester t, PageRig r, CanvasEvent e) async {
+    r.pane.emit(e);
+    await t.pump();
+    await t.pump();
+  }
+
+  testWidgets('empty state on a computer names the command and copies it', (t) async {
+    final r = PageRig(canvases: const []);
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.byKey(const Key('fake-pane')), findsNothing);
+    expect(find.text('rapp 还没有画布'), findsOneWidget);
+    expect(find.text('在 rapp 的仓库里打开终端，运行：'), findsOneWidget);
+    expect(find.text('rapp canvas new canvas/进度.canvas'), findsOneWidget);
+    expect(find.text('建好以后，这里会自动显示。'), findsOneWidget);
+    await t.tap(find.byKey(const Key('canvas-copy-cmd')));
+    await t.pump();
+    expect(r.copied, ['rapp canvas new canvas/进度.canvas']);
+    expect(r.said.last, '已复制');
+    expect(find.textContaining('跟 Host 说'), findsNothing);
+    await r.down(t);
+  });
+
+  testWidgets('empty state with no canvas directory names canvas/', (t) async {
+    final r = PageRig(canvases: const [], canvasDir: null);
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.text('rapp canvas new canvas/进度.canvas'), findsOneWidget);
+    await r.down(t);
+  });
+
+  testWidgets('empty state on a phone says to do it on a computer', (t) async {
+    final r = PageRig(canvases: const []);
+    await r.open(t, drag: false, touch: true);
+    await pumpPage(t, r);
+    expect(find.text('手机上建不了。在一台有 rapp 仓库的电脑上，进到仓库里运行：'), findsOneWidget);
+    expect(find.text('在 rapp 的仓库里打开终端，运行：'), findsNothing);
+    expect(find.textContaining('跟 Host 说'), findsNothing);
+    await r.down(t);
+  });
+
+  testWidgets('no repo says rapp ctx here', (t) async {
+    final r = PageRig(repo: false);
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.text('找不到 rapp 的仓库'), findsOneWidget);
+    expect(find.text('rapp ctx here rapp'), findsOneWidget);
+    expect(find.text('运行以后，这里会自动显示。'), findsOneWidget);
+    await t.tap(find.byKey(const Key('canvas-copy-cmd')));
+    await t.pump();
+    expect(r.copied, ['rapp ctx here rapp']);
+    await r.down(t);
+  });
+
+  testWidgets('the repo device away with nothing kept', (t) async {
+    final r = PageRig();
+    r.link.up.clear();
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.text('有仓库的设备 不在线'), findsOneWidget);
+    expect(find.text('画布的文件在它上面。它上线以后，这里会自动显示。'), findsOneWidget);
+    await r.down(t);
+  });
+
+  testWidgets('a ready canvas shows the pane and fits on 适合窗口', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r);
+    expect(find.byKey(const Key('fake-pane')), findsOneWidget);
+    expect(find.text('进度'), findsOneWidget);
+    await t.tap(find.byKey(const Key('doc-fit')));
+    await t.pump();
+    expect(r.pane.calls, contains('fit'));
+    await r.down(t);
+  });
+
+  testWidgets('strip names the device; offline says the time', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r);
+    final strip = find.byKey(const Key('canvas-strip'));
+    expect(strip, findsOneWidget);
+    expect(find.descendant(of: strip, matching: find.text('rapp 的画布 · 画面来自 mini-mac')), findsOneWidget);
+    await r.down(t);
+
+    // The repo on this computer: nothing to say.
+    final here = PageRig();
+    here.link.localId = 'd1';
+    await here.open(t);
+    await pumpPage(t, here);
+    expect(find.byKey(const Key('canvas-strip')), findsNothing);
+    await here.down(t);
+  });
+
+  testWidgets('switcher lists canvases', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r);
+    await t.tap(find.byKey(const Key('canvas-switch')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('canvas-pick-canvas/进度.canvas')), findsOneWidget);
+    await t.tap(find.byKey(const Key('canvas-pick-canvas/发布.canvas')));
+    await t.pumpAndSettle();
+    expect(r.controller.file, releaseFile);
+    await r.settle(t);
+    expect(find.text('发布'), findsOneWidget);
+    await r.down(t);
+
+    final one = PageRig(canvases: const [progressFile]);
+    await one.open(t);
+    await pumpPage(t, one);
+    expect(find.byKey(const Key('canvas-switch')), findsNothing);
+    expect(find.text('进度'), findsOneWidget);
+    await one.down(t);
+  });
+
+  testWidgets('Mac menu detaches then attaches', (t) async {
+    final r = PageRig();
+    r.pane.canDetach = true;
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    await t.tap(find.byKey(const Key('canvas-more')));
+    await t.pumpAndSettle();
+    expect(find.text('分离成独立窗口'), findsOneWidget);
+    await t.tap(find.byKey(const Key('canvas-detach')));
+    await t.pumpAndSettle();
+    expect(r.pane.detachTitles, ['rapp · 进度']);
+
+    await say(t, r, const CanvasDetached(true));
+    expect(find.byKey(const Key('canvas-away')), findsOneWidget);
+    expect(find.text('画布在独立窗口里'), findsOneWidget);
+    expect(find.byKey(const Key('fake-pane')), findsNothing);
+    await t.tap(find.byKey(const Key('canvas-more')));
+    await t.pumpAndSettle();
+    expect(find.text('放回主窗口'), findsWidgets);
+    await t.tap(find.byKey(const Key('canvas-detach')));
+    await t.pumpAndSettle();
+    expect(r.pane.calls.where((c) => c == 'attach'), hasLength(1));
+
+    await t.tap(find.byKey(const Key('canvas-raise')));
+    await t.tap(find.byKey(const Key('canvas-attach')));
+    await t.pump();
+    expect(r.pane.calls, containsAllInOrder(['raise', 'attach']));
+    expect(r.pane.calls.where((c) => c == 'attach'), hasLength(2));
+
+    await say(t, r, const CanvasDetached(false));
+    expect(find.byKey(const Key('fake-pane')), findsOneWidget);
+    await r.down(t);
+  });
+
+  testWidgets('a canvas that cannot be shown says so', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r);
+    await say(t, r, const CanvasFailed());
+    expect(find.text('画布页出错了，关掉再开一次'), findsOneWidget);
+    expect(find.byKey(const Key('fake-pane')), findsNothing);
+    await r.down(t);
+  });
+
+  /// A card `c1/r/a` of the session `d1/term:pty:1`.
+  void cardA(PageRig r) => r.records.add(recordOf('a', 1, session: 'd1/term:pty:1'));
+
+  testWidgets('a history card opens the report and outlines the card', (t) async {
+    final r = PageRig();
+    cardA(r);
+    await r.open(t, drag: false, touch: true);
+    await pumpPage(t, r);
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=c1%2Fr%2Fa'));
+    await t.pumpAndSettle();
+    expect(r.pane.selects, ['c1/r/a']);
+    expect(find.text('这件事的汇报'), findsOneWidget);
+    expect(entered, isEmpty);
+    await t.tap(find.byKey(const Key('canvas-report-close')));
+    await t.pumpAndSettle();
+    expect(find.text('这件事的汇报'), findsNothing);
+    expect(r.pane.selects, ['c1/r/a', null]);
+    await r.down(t);
+  });
+
+  testWidgets('on a computer the report is a column beside the canvas', (t) async {
+    final r = PageRig();
+    cardA(r);
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=c1%2Fr%2Fa'));
+    await t.pumpAndSettle();
+    expect(find.text('这件事的汇报'), findsOneWidget);
+    expect(find.byKey(const Key('fake-pane')), findsOneWidget);
+    final pane = t.getRect(find.byKey(const Key('fake-pane')));
+    final report = t.getRect(find.byKey(const Key('canvas-report')));
+    expect(report.width, 360);
+    expect(pane.right, lessThanOrEqualTo(report.left));
+    expect(r.pane.calls, isNot(contains('showMain')));
+    await t.tap(find.byKey(const Key('canvas-report-close')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('canvas-report')), findsNothing);
+    expect(r.pane.selects, ['c1/r/a', null]);
+    await r.down(t);
+  });
+
+  testWidgets('a report from the canvas\'s own window brings the main window up', (t) async {
+    final r = PageRig();
+    r.pane.canDetach = true;
+    cardA(r);
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    await say(t, r, const CanvasDetached(true));
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=c1%2Fr%2Fa'));
+    await t.pumpAndSettle();
+    expect(r.pane.calls, contains('showMain'));
+    expect(find.text('这件事的汇报'), findsOneWidget);
+    await r.down(t);
+  });
+
+  testWidgets('a live card enters its terminal', (t) async {
+    final r = PageRig();
+    cardA(r);
+    r.lives['d1/term:pty:1'] = const CanvasLive(state: 'working', name: 'canvas-derive', word: '在干活', device: 'mini-mac');
+    await r.open(t);
+    await pumpPage(t, r);
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=c1%2Fr%2Fa'));
+    await t.pumpAndSettle();
+    expect(entered, [('d1', 'term:pty:1', 'canvas-derive')]);
+    expect(find.text('这件事的汇报'), findsNothing);
+    expect(r.pane.selects, isEmpty);
+    await r.down(t);
+  });
+
+  testWidgets('new colours go to the page', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r);
+    expect(r.pane.themes, isEmpty);
+    await t.pumpWidget(wrap(
+      SizedBox(
+        width: 1200,
+        height: 900,
+        child: CanvasPage(
+          state: r.state,
+          controller: r.controller,
+          host: CanvasHost.browser,
+          onEnter: (_, _, _, _) {},
+        ),
+      ),
+      theme: RappTheme.paper,
+    ));
+    // The colours switch halfway through the theme's change.
+    await t.pump(const Duration(milliseconds: 300));
+    expect(r.pane.themes, hasLength(1));
+    await r.down(t);
+  });
+
+}

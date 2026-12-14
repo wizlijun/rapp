@@ -58,6 +58,9 @@ class FakeCanvasLink implements CanvasLink {
 
   /// What place throws; null: it writes.
   CanvasFail? placeFail;
+
+  /// What projectFile throws; null: it gives the file.
+  CanvasFail? projectFileFail;
   final calls = <Call>[];
 
   /// While set, a files (derive) call waits for it.
@@ -90,6 +93,7 @@ class FakeCanvasLink implements CanvasLink {
   @override
   Future<Uint8List> projectFile(String device, String project, String path) async {
     calls.add((op: 'projectFile', at: elapsed(), args: [device, project, path]));
+    if (projectFileFail case final f?) throw f;
     return Uint8List.fromList(utf8.encode('# $path'));
   }
 
@@ -214,6 +218,10 @@ class FakePane implements CanvasPane {
   /// The calls throw, as a channel with no web view behind it does.
   bool broken = false;
 
+  /// What select and detach were called with.
+  final selects = <String?>[];
+  final detachTitles = <String>[];
+
   void emit(CanvasEvent e) => _events.add(e);
 
   void _note(String what) {
@@ -222,7 +230,7 @@ class FakePane implements CanvasPane {
   }
 
   @override
-  Widget view() => const SizedBox();
+  Widget view() => const SizedBox(key: Key('fake-pane'));
 
   @override
   Stream<CanvasEvent> get events => _events.stream;
@@ -249,13 +257,19 @@ class FakePane implements CanvasPane {
   Future<void> fit() async => _note('fit');
 
   @override
-  Future<void> select(String? node) async => _note('select');
+  Future<void> select(String? node) async {
+    selects.add(node);
+    _note('select');
+  }
 
   @override
-  bool get canDetach => false;
+  bool canDetach = false;
 
   @override
-  Future<void> detach(String title) async => _note('detach');
+  Future<void> detach(String title) async {
+    detachTitles.add(title);
+    _note('detach');
+  }
 
   @override
   Future<void> attach() async => _note('attach');

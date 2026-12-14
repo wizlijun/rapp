@@ -57,6 +57,7 @@ void main() {
       DocAction.share: '分享',
       DocAction.forward: '前进',
       DocAction.browser: '在浏览器打开',
+      DocAction.fit: '适合窗口',
       DocAction.done: '完成',
     });
   });
@@ -74,6 +75,19 @@ void main() {
     expect(done, 1);
     await pump(t, DocBar(title: 'a.md', onBack: () {}, items: [DocBarItem(DocAction.share, () {})]));
     expect(find.byKey(DocAction.done.key), findsNothing);
+  });
+
+  testWidgets('title child replaces the title', (t) async {
+    await pump(t, DocBar(title: '进度', titleChild: const Text('进度 ▾'), onBack: () {}, items: const []));
+    expect(find.text('进度 ▾'), findsOneWidget);
+    expect(find.text('进度'), findsNothing);
+    await pump(t, DocBar(title: '进度', onBack: () {}, items: const []));
+    expect(find.text('进度'), findsOneWidget);
+  });
+
+  test('适合窗口 has its icon and key', () {
+    expect(DocAction.fit.icon, Icons.fit_screen_outlined);
+    expect(DocAction.fit.key, const Key('doc-fit'));
   });
 
   testWidgets('its buttons are drawn as the top bar\'s', (t) async {
