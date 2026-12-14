@@ -4939,3 +4939,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.223-omarchy-x86_64.tar.gz`（40,831,057 bytes，`8cea82bf373164b695bc47038c550fa0bac48072962e3fb1da11b8b9b074f8f0`）
   - `rapp-omarchy-0.15.223-1-x86_64.pkg.tar.zst`（38,316,804 bytes，`f7ce0b311e6770cf3bd808df86039a0fce5b023d2aea9d97dd0a4700a1a46fb9`）
   - `rapp-0.15.223-omarchy-x86_64-SHA256SUMS`（211 bytes，`18f821561b19b46bbbfbd25fb9c5da1eb16cc31d303650cd4c9e1b6bdaed46bf`）
+
+## Linux 0.15.224 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.224`（GitHub Release ID `480959528`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015224-parity.md`），补齐 Linux launcher `gather` / `canvas` 子命令分发与 `host send` 校验、更新 `test-linux-bundle.py` 对 `rapp-center` 新增 `gather` 与 `pos` 路由及 `/v1/health` 的断言，并修复上游合并遗留的 `rust/Cargo.lock` 中 `rapp-canvas`/`rapp-ctx` 版本停留在 `0.15.223` 的 `--locked` 缺口；完整跟进项目画布第 1–2 段（30-crate 工作区 + `assets/pages/canvas/` 4 资产打包至 `89` 文件）、`feat/host-send`、`feat/pos-report`、`SF-261213-08b` 及 `SF-261213-27/28/29/30`。
+- 验证结果：30-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-canvas` 87/87、`rapp-center`、`rapp-ctx` 29/29、`rapp-gather` 8/8、`rapp-testkit --test host_cron_approve` 4/4）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 17 组相关测试 `+258 ~1` 全过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`89` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.224`（Release ID `480959528`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.224-omarchy-x86_64.tar.gz`（42,917,351 bytes，`2df1cc57cb5e39516a24cd2e21731c035d0fef84700495564be55ecec0e8b146`）
+  - `rapp-omarchy-0.15.224-1-x86_64.pkg.tar.zst`（39,911,904 bytes，`a1ae06bfc7d6c24c7daa39f8afc3fd87dd6e18f5047bae63c1aaa89889c4db67`）
+  - `rapp-0.15.224-omarchy-x86_64-SHA256SUMS`（211 bytes，`6a9b799a71e8765395485d48cd3bebef3f37a60ae7ca9214b97792cab062ada1`）
