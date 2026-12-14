@@ -103,8 +103,10 @@ inline std::optional<std::filesystem::path> file(std::string_view url, const std
 }
 
 /// The content type for a page file.
+/// Compares paths, not strings: on Windows `path::string()` of a non-ASCII name throws, and the runner is built
+/// without exceptions.
 inline const char *mime(const std::filesystem::path &p) {
-  const auto ext = p.extension().string();
+  const auto ext = p.extension();
   if (ext == ".html") return "text/html; charset=utf-8";
   if (ext == ".js") return "text/javascript; charset=utf-8";
   if (ext == ".css") return "text/css; charset=utf-8";

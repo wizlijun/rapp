@@ -456,9 +456,10 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                   ? _logScreen()
                               : state.canvas != null && state.canvasShown
                                   // The project's canvas fills the main area (canvas plan C1). The side panel
-                                  // is not a route: a web view over Flutter (Windows, Linux) hides under it.
+                                  // and the top bar's popovers are not routes: a web view over Flutter (Windows,
+                                  // Linux) hides while they are up, or it would cover them.
                                   ? NativeCover.also(
-                                      covered: open,
+                                      covered: open || state.corner != null,
                                       child: CanvasPage(
                                         state: state,
                                         controller: state.canvas!,

@@ -87,7 +87,6 @@ class _CanvasPageState extends State<CanvasPage> {
     super.didUpdateWidget(old);
     if (old.controller == widget.controller) return;
     _detach(old.controller);
-    _failed = _noRuntime = false;
     _report = null;
     _attach(widget.controller);
   }
@@ -118,6 +117,9 @@ class _CanvasPageState extends State<CanvasPage> {
   void _attach(CanvasController c) {
     // A page made again while the web view is in its own window shows the placeholder, not a second view.
     _detached = c.pane.detached;
+    // Failed before this page listened (a missing web view is said right after the pane is made).
+    _failed = c.pane.failed != null;
+    _noRuntime = c.pane.failed?.why == 'runtime';
     _file = c.file;
     _before = c.onOpen;
     c.onOpen = _open;

@@ -4119,7 +4119,7 @@ void main() {
     });
   }
 
-  testWidgets('the side panel covers a canvas in the main area', (tester) async {
+  testWidgets('the side panel and the top bar popovers cover a canvas in the main area', (tester) async {
     // The side panel is not a route: a native web view over Flutter (Windows, Linux) must hide for it.
     await bootCanvas(tester, 'linux', with_: embeddedOn('linux'));
     await tester.tap(find.byKey(const Key('count-canvas')));
@@ -4131,6 +4131,13 @@ void main() {
     await tester.pump();
     expect(covered(), isTrue);
     s.closePanel();
+    await tester.pump();
+    expect(covered(), isFalse);
+    // The top bar's popovers (OverlayPortal) are not routes either.
+    s.showCorner(Corner.hints);
+    await tester.pump();
+    expect(covered(), isTrue);
+    s.closeCorner();
     await tester.pump();
     expect(covered(), isFalse);
     s.closeCanvas();

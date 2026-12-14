@@ -87,6 +87,20 @@ void main() {
     await r.down(t);
   });
 
+  testWidgets('a missing web view said before the page is up still shows', (t) async {
+    // Windows and Linux say it right after the pane is made, before the page listens.
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final r = PageRig();
+    await r.open(t);
+    r.pane.emit(const CanvasFailed(why: 'runtime'));
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.text('这台电脑缺少 WebKitGTK'), findsOneWidget);
+    expect(find.byKey(const Key('fake-pane')), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+    await r.down(t);
+  });
+
   testWidgets('a crash without why still says to reopen', (t) async {
     final r = PageRig();
     await r.open(t);

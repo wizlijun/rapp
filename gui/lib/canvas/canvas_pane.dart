@@ -115,6 +115,10 @@ abstract class CanvasPane {
   /// A page made again reads it instead of placing a second view.
   bool get detached;
 
+  /// The last [CanvasFailed], until the page loads again ([CanvasReady]). A page made after it reads it: the shell may
+  /// say it before anyone listens (Windows and Linux say a missing web view right after `create`).
+  CanvasFailed? get failed;
+
   /// Moves the web view into a window of its own titled [title]; the page is not loaded again.
   Future<void> detach(String title);
 
@@ -161,6 +165,9 @@ class ChannelCanvasPane implements CanvasPane {
   @override
   bool detached = false;
 
+  @override
+  CanvasFailed? failed;
+
   /// One `event {id, what, url?}` from the native side, for the pane with that id.
   static Future<Object?> _heard(MethodCall call) async {
     if (call.method != 'event') return null;
@@ -183,6 +190,10 @@ class ChannelCanvasPane implements CanvasPane {
         pane.detached = detached;
       case CanvasWindowClosed():
         pane.detached = false;
+      case CanvasFailed():
+        pane.failed = event;
+      case CanvasReady():
+        pane.failed = null;
       default:
         break;
     }
@@ -200,7 +211,8 @@ class ChannelCanvasPane implements CanvasPane {
 
   @override
   Widget view() {
-    if (canvasNativeChild) return CanvasHole(onFrame: (f) => unawaited(_call('frame', f.toJson())));
+    // Keyed by pane: a page that switches canvases makes a new hole, which reports its place to the new pane.
+    if (canvasNativeChild) return CanvasHole(key: ValueKey(id), onFrame: (f) => unawaited(_call('frame', f.toJson())));
     final params = <String, Object?>{'id': id};
     if (caps.canvas == CanvasHost.embedded) {
       return AppKitView(

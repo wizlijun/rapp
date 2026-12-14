@@ -77,6 +77,8 @@ static void asset_paths_never_leave_the_folder() {
   require(std::string(mime("canvas.js")) == "text/javascript; charset=utf-8", "js");
   require(std::string(mime("canvas.css")) == "text/css; charset=utf-8", "css");
   require(std::string(mime("x.bin")) == "application/octet-stream", "other");
+  require(std::string(mime(fs::u8path("\xE7\x94\xBB\xE5\xB8\x83.html"))) == "text/html; charset=utf-8", "a non-ASCII name");
+  require(std::string(mime(fs::u8path("a.\xE7\x94\xBB"))) == "application/octet-stream", "a non-ASCII extension");
   fs::remove_all(tmp);
 }
 

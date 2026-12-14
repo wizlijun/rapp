@@ -211,6 +211,23 @@
   - C13：Mac 没有阅读页，汇报里的文件在 Flutter 的查看页里开。
   - iOS RunnerTests 的 `WebPreviewTests.testAPageThatFailsKeepsItsAddress` 在计划 C 开工前的 03eb501 上失败过一次，和画布无关；2026-12-14 门禁里整套 37 个都过了，单跑这条 3 遍也都过，像是负载下的偶发失败。再挂就单独查，不在本分支修。
 
+### 项目画布第 2 段 D：交给 Windows、Linux 机器
+
+计划 `docs/superpowers/plans/2026-12-14-rapp-canvas-p2d-desktop.md`。Mac 上的 Task 1–4（Dart 的占位和遮挡、共用头文件 `gui/desktop/canvas_rules.h`、缺网页组件时的提示）合进了 main，合并提交 `（合并后回填）`。两台机器开工前先 `git fetch origin`，确认 `origin/main` 里有这个提交和 `gui/desktop/canvas_rules.h`。两支互不依赖，谁先做完谁先合；都要改 `gui/lib/platform_caps.dart` 的一行，后合的一方解冲突。
+
+- [ ] Windows 机器：从含上面合并的 `origin/main` 开 `feat/canvas-win`（worktree `.worktrees\canvas-win`），做计划 D 的 Task 5–7；过 `scripts\check-windows.ps1 -Build` 再合进 Windows 的本机 `main`，Windows 集成 session 推送。
+- [ ] Linux 机器：开 `feat/canvas-linux`，做 Task 8–10；跑 Task 10 的门禁（含 `scripts/test-canvas-rules.sh`、`scripts/test-linux-canvas.sh`）再合并、推送。pacman 包把 `webkit2gtk-4.1` 放进 `optdepends`（用户 2026-12-14 定的：可选依赖）。
+- [ ] Windows 设备验收（Task 7 Step 3）做完在这里打勾。
+- [ ] Linux 设备验收（Task 10 Step 3）做完在这里打勾。
+- 已知限制：不经路由的浮层在 Windows、Linux 上会被画布盖住（DD2）：提示气泡、`ScopeToast`（它的「撤销」点不到）、`WaitCard`、SnackBar。主窗口的侧栏和顶栏的弹出层（`state.corner`）也不是路由，已经让它们开着时画布藏起来；以后再加盖在主区域上的非路由浮层，照样并进 `main_window.dart` 里 `NativeCover.also` 的条件。
+- 给原生端的（Task 5、6、8、9 写外壳时照做，审阅 2026-12-14 提的）：
+  - 窗口最小化或藏起来时，原生先把网页视图藏起来；回来以后等下一个 `shown: true` 的 `frame` 再显示。最小化时 Flutter 不出帧，应用锁这时锁上，`CanvasHole` 报不了 `shown: false`。
+  - `close` 以后还可能收到这个 `id` 的 `frame`（占位块拆掉时发的 `shown: false`），不认识的 `id` 一律不理。
+  - 缺运行时的 `failed {why: runtime}` 可以在 `create` 之后马上发：pane 会记住它，画布页挂上时读。
+  - Linux 的 `librapp_canvas.so` 目标要 `cxx_std_17`（`canvas_rules.h` 用了 `std::filesystem`、`std::optional`；Linux 模板默认是 `cxx_std_14`）。
+  - 已有的：分离出去的画布窗口在应用锁锁上时还看得见，Mac 也一样，不在这一段改。
+- 在这两支做完之前，`PlatformCaps.canvas` 在 Windows、Linux 上还是 `none`，用户看不到画布入口。
+
 ### 项目画布第 1 段：设备上验收（feat/canvas-gather，2026-12-14 合进本机 main）
 
 规格 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md` §15 第 1 段的 9 条里，3、4、5、7、8 在测试里验过（`rust/gather`、`services/center/tests/gather.rs`、`rust/service/src/gather/tests.rs`、`rust/cli/src/gather.rs`），下面 4 条要在真设备上做。推的记录用 `--scope free`（个人层），别往东家的项目里推测试记录。

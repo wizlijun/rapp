@@ -242,6 +242,15 @@ void main() {
     expect(heard.map((e) => (e as CanvasFailed).why), ['runtime', null]);
   });
 
+  test('a failure is kept for a page made later, until the page loads again', () async {
+    final p = ChannelCanvasPane();
+    expect(p.failed, isNull);
+    await fromNative({'id': p.id, 'what': 'failed', 'why': 'runtime'});
+    expect(p.failed?.why, 'runtime', reason: 'nobody listened, it is still known');
+    await fromNative({'id': p.id, 'what': 'ready'});
+    expect(p.failed, isNull);
+  });
+
   test('newCanvasPane makes channel panes until replaced', () {
     expect(newCanvasPane(), isA<ChannelCanvasPane>());
   });

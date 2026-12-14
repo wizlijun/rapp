@@ -225,9 +225,14 @@ class FakePane implements CanvasPane {
   @override
   bool detached = false;
 
+  @override
+  CanvasFailed? failed;
+
   void emit(CanvasEvent e) {
     if (e is CanvasDetached) detached = e.detached;
     if (e is CanvasWindowClosed) detached = false;
+    if (e is CanvasFailed) failed = e;
+    if (e is CanvasReady) failed = null;
     _events.add(e);
   }
 
