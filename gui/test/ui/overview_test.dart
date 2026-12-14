@@ -28,7 +28,6 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/overview_model.dart' show WallFilter;
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
-import 'package:rapp/ai_usage_model.dart' show aiUnix;
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_block.dart' show sessionBlockHeight, sessionBlockNoteHeight;
 import 'package:rapp/ui/term_tree.dart' show termIndent;
