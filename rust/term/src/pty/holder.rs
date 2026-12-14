@@ -2212,6 +2212,8 @@ mod tests {
         assert!(t.elapsed() < LATE_SIGNAL_WAIT);
     }
 
+    // `hook_cwd` is only on Windows: the update fills it there.
+    #[cfg_attr(not(windows), allow(clippy::needless_update))]
     fn fg_of(prog: &str, cwd: &str, shell: bool, pgrp: i32) -> super::super::fg::Fg {
         super::super::fg::Fg { prog: Some(prog.into()), cwd: Some(cwd.into()), shell, probed: true, pgrp: Some(pgrp), ..Default::default() }
     }
@@ -2474,6 +2476,8 @@ mod tests {
     }
 
     #[test]
+    // `hook_cwd` is only on Windows: the update fills it there.
+    #[cfg_attr(not(windows), allow(clippy::needless_update))]
     fn a_title_is_credited_to_the_program_in_front_when_it_arrives() {
         use super::super::fg::Fg;
         let (sh, _rx) = shared_with_input(30, 4);

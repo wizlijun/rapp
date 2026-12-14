@@ -469,6 +469,8 @@ pub struct Worker {
     /// The system dialogs the last failed open met.
     #[cfg(unix)]
     blamed: Mutex<sysdialog::Blamed>,
+    /// How long the steps of the last new terminal took (SF-261213-33): the `took` of its `open` answer.
+    took: Mutex<Option<Value>>,
     /// Bumped when a rename is done, so every watch hears it and a watch does not wait out its `poll` to show the new name.
     rescan: tokio::sync::watch::Sender<u64>,
     /// The holder pid of each session id seen in a scan, kept while its socket file is there: a session missing
@@ -583,6 +585,7 @@ impl Worker {
             opening: Default::default(),
             #[cfg(unix)]
             blamed: Default::default(),
+            took: Default::default(),
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
             records: Default::default(),
@@ -741,7 +744,13 @@ impl Worker {
             }
             Req::Open { shell, app, from } => {
                 let v = match self.open(shell.as_deref(), &app, from.as_deref(), closed(&mut r)).await {
-                    Ok(st) => opened(&app, &st),
+                    Ok(st) => {
+                        let mut v = opened(&app, &st);
+                        if let Some(t) = lock(&self.took).take() {
+                            v["took"] = t;
+                        }
+                        v
+                    }
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -1791,6 +1800,21 @@ impl Worker {
         tokio::task::spawn_blocking(move || with.map_or_else(sysdialog::on_screen, |f| f())).await.unwrap_or_default()
     }
 
+    /// Whether a prompt comes up on this Mac's screen within [`PROMPT_LOOK`]: macOS just said it would ask.
+    #[cfg(unix)]
+    async fn prompt_seen(&self) -> bool {
+        let end = tokio::time::Instant::now() + PROMPT_LOOK;
+        loop {
+            if !self.dialogs().await.is_empty() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= end {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
     /// The error for `dialogs`, over which an open failed; None when there are none.
     #[cfg(unix)]
     fn blame(&self, dialogs: &[sysdialog::Dialog]) -> Option<String> {
@@ -1825,11 +1849,17 @@ impl Worker {
         // that one named. One an open failed over refuses the next at once, for as long as the window of the failed one
         // may still come. Not with a test launcher.
         let watch = self.opts.dialogs_with.is_some() || cfg!(target_os = "macos") && with.is_none();
+        // Each step's time goes into the answer (`took`), so a slow one can be told apart (SF-261213-33).
+        let began = tokio::time::Instant::now();
         let before = if watch { self.dialogs().await } else { Vec::new() };
+        let looked_ms = began.elapsed().as_millis() as u64;
         let still = self.blamed.lock().unwrap_or_else(|e| e.into_inner()).of(&before, Instant::now(), LAUNCH_KEEP);
         if let Some(m) = sysdialog::message(&still) {
             return Err(m);
         }
+        // The endpoints before the window: its `run` is looked for among the new ones (and in a whole scan now and then,
+        // for one whose path an ended one had).
+        let known = local::endpoints(dir);
         let mut opening = tokio::task::spawn_blocking({
             let app = app.clone();
             move || launch::open(&app, &file, with.as_deref(), tty.as_deref(), &ours, how)
@@ -1845,23 +1875,43 @@ impl Worker {
                 }
             }
         };
+        let launched = tokio::time::Instant::now();
         let cut_off = match started {
             Ok(Ok(l)) => l == launch::Launched::CutOff,
+            // macOS would ask: said so only when a prompt is on the screen to answer, else where to allow it instead.
+            Ok(Err(e)) if launch::not_asked(&e.to_string()).is_some() => {
+                let e = e.to_string();
+                let seen = !watch || self.prompt_seen().await;
+                return Err(launch::asked_words(&e, seen).into());
+            }
             Ok(Err(e)) if e.to_string() == launch::NO_DESKTOP => return Err(launch::NO_DESKTOP.into()),
             Ok(Err(e)) if e.to_string() == launch::START_TIMEOUT => return Err(launch::START_TIMEOUT.into()),
-            Ok(Err(e)) if e.to_string() == launch::ASKING => return Err(launch::ASKING.into()),
-            Ok(Err(e)) if e.to_string() == launch::GHOSTTY_ASKING => return Err(launch::GHOSTTY_ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::GHOSTTY_DENIED => return Err(launch::GHOSTTY_DENIED.into()),
-            Ok(Err(e)) if e.to_string() == launch::ITERM_ASKING => return Err(launch::ITERM_ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::ITERM_DENIED => return Err(launch::ITERM_DENIED.into()),
             Ok(Err(e)) if e.to_string() == launch::TERMINAL_DENIED => return Err(launch::TERMINAL_DENIED.into()),
             _ => return Err("could not open the terminal window".into()),
         };
         let end = tokio::time::Instant::now() + OPEN_WAIT;
         let mut looked = tokio::time::Instant::now();
+        let mut whole = tokio::time::Instant::now();
         loop {
-            let found = local::scan(dir, token).await.into_iter().find(|s| s.ticket.as_deref() == Some(ticket));
+            let all = whole.elapsed() >= WHOLE_SCAN_EVERY;
+            let statuses = if all {
+                whole = tokio::time::Instant::now();
+                local::scan(dir, token).await
+            } else {
+                local::scan_new(dir, token, &known).await
+            };
+            let found = statuses.into_iter().find(|s| s.ticket.as_deref() == Some(ticket));
             if let Some(s) = found {
+                let ms = |from: tokio::time::Instant, to: tokio::time::Instant| (to - from).as_millis() as u64;
+                let now = tokio::time::Instant::now();
+                *lock(&self.took) = Some(json!({
+                    "look": looked_ms,
+                    "launch": ms(began, launched).saturating_sub(looked_ms),
+                    "run": ms(launched, now),
+                    "all": ms(began, now),
+                }));
                 return Ok(s);
             }
             let now = tokio::time::Instant::now();
@@ -1881,7 +1931,7 @@ impl Worker {
                 let allowed = tokio::task::spawn_blocking(move || crate::pty::consent::allowed(&asked)).await.unwrap_or(false);
                 return Err(launch::no_answer(&app, allowed).into());
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(RUN_LOOK_EVERY).await;
         }
     }
 
@@ -2236,6 +2286,18 @@ const NOT_CHANGED: &str = "the records could not be changed";
 
 /// How long a change to the records waits for the name lock. A holder has it for one scan and the binding of its socket.
 const NAME_WAIT: Duration = Duration::from_secs(3);
+
+/// How often a new window's `run` is looked for among the new endpoints (SF-261213-33: each look is of those only).
+#[cfg(unix)]
+const RUN_LOOK_EVERY: Duration = Duration::from_millis(25);
+
+/// How often that look is a whole scan all the same, for a `run` whose endpoint path an ended one had.
+#[cfg(unix)]
+const WHOLE_SCAN_EVERY: Duration = Duration::from_secs(1);
+
+/// How long a refused open looks for the prompt macOS said it would show (SF-261213-33).
+#[cfg(unix)]
+const PROMPT_LOOK: Duration = Duration::from_secs(2);
 
 /// How long `open` waits for the window's `run` to appear.
 const OPEN_WAIT: Duration = Duration::from_secs(10);

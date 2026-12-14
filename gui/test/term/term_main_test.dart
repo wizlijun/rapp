@@ -703,6 +703,148 @@ void main() {
       await settle(tester);
     });
 
+    testWidgets('new_term_cancel: 取消 on the card gives up three queued presses; the one made after all is ended',
+        (tester) async {
+      t.emit(listOf(shell: true));
+      await tester.pumpWidget(wrap(Stack(children: [window(), Positioned.fill(child: WaitCard(waits: s.waits))])));
+      await openTerm(tester, two);
+      final gates = [Completer<void>(), Completer<void>(), Completer<void>()];
+      hubAnswers(list: listOf(shell: true), gates: gates);
+      List<Map<String, dynamic>> asks() => t.sent.where((m) => m['cmd'] == 'open_term').toList();
+      final hint = s.hint, current = s.currentKey;
+      await tester.runAsync(() async {
+        for (var i = 0; i < 3; i++) {
+          unawaited(s.newTermFrom('111', app));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      });
+      await tester.pump();
+      expect(find.text('取消 3 个'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('wait-cancel')));
+      await tester.runAsync(() async {
+        for (var k = 0; k < 6; k++) {
+          await flush();
+        }
+      });
+      await tester.pump();
+      // Not waited for any more, and nothing said about it.
+      expect(s.waits.shown, isEmpty);
+      expect(s.waits.cancellable, 0);
+      expect(s.waits.outcome, isNull);
+      expect(find.byKey(const Key('wait-card')), findsNothing);
+      expect(s.hint, hint);
+      // The one under way comes after all: ended there, not shown. The queued ones are never asked for.
+      await tester.runAsync(() async {
+        for (final g in gates) {
+          g.complete();
+        }
+        for (var k = 0; k < 8; k++) {
+          await flush();
+        }
+      });
+      expect(asks(), hasLength(1));
+      expect(t.sent.where((m) => m['cmd'] == 'end_term').map((m) => m['term']), ['term:pty:n1']);
+      expect(s.currentKey, current);
+      expect(s.hint, hint);
+      await settle(tester);
+    });
+
+    testWidgets('new_term_cancel_esc: Esc gives up a ⌘T being waited for, without a word', (tester) async {
+      t.emit(listOf(shell: true));
+      await tester.pumpWidget(wrap(Stack(children: [window(), Positioned.fill(child: WaitCard(waits: s.waits))])));
+      await openTerm(tester, two);
+      final gates = [Completer<void>()];
+      hubAnswers(list: listOf(shell: true), gates: gates);
+      final hint = s.hint;
+      await tester.runAsync(() async {
+        unawaited(s.newTermFrom('111', app));
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      });
+      await tester.pump();
+      expect(find.text('取消'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.runAsync(() async {
+        for (var k = 0; k < 6; k++) {
+          await flush();
+        }
+      });
+      await tester.pump();
+      expect(s.waits.shown, isEmpty);
+      expect(s.waits.outcome, isNull);
+      expect(s.hint, hint);
+      await tester.runAsync(() async {
+        gates[0].complete();
+        for (var k = 0; k < 8; k++) {
+          await flush();
+        }
+      });
+      expect(t.sent.where((m) => m['cmd'] == 'end_term').map((m) => m['term']), ['term:pty:n1']);
+      await settle(tester);
+    });
+
+    testWidgets('new_term_made_before_cancel: one made before 取消 is shown as ever', (tester) async {
+      t.emit(listOf(shell: true));
+      await tester.pumpWidget(wrap(Stack(children: [window(), Positioned.fill(child: WaitCard(waits: s.waits))])));
+      await openTerm(tester, two);
+      hubAnswers(list: listOf(shell: true));
+      await tester.runAsync(() => s.newTermFrom('111', app));
+      await settle(tester);
+      expect(s.waits.cancelAll(), 0);
+      await settle(tester);
+      expect(s.currentKey, '111/term:pty:n1');
+      expect(t.sent.where((m) => m['cmd'] == 'end_term'), isEmpty);
+    });
+
+    testWidgets('new_term_failure_next_steps: a failed ⌘T offers 重试 and 换一个终端 app on the card', (tester) async {
+      t.emit(listOf(shell: true, launchers: const ['Terminal', 'Ghostty']));
+      await tester.pumpWidget(wrap(Stack(children: [window(), Positioned.fill(child: WaitCard(waits: s.waits))])));
+      await openTerm(tester, two);
+      final ok = t.onSend;
+      var opens = 0;
+      t.onSend = (m) {
+        ok?.call(m);
+        if (m['cmd'] == 'open_term' && ++opens == 1) {
+          t.emit({'event': 'error', 'req': m['req'], 'error': 'the terminal window did not start in 10 s'});
+        }
+      };
+      await tester.runAsync(() => s.newTermFrom('111', app));
+      await tester.pump();
+      expect(s.waits.outcome!.text, contains('10 秒没启动起来'));
+      expect(s.waits.outcome!.text, isNot(contains('授权')));
+      expect(s.waits.outcome!.actions.map((a) => a.label), ['重试', '换一个终端 app']);
+      hubAnswers(list: listOf(shell: true, launchers: const ['Terminal', 'Ghostty']));
+      await tester.tap(find.byKey(const Key('wait-action-换一个终端 app')));
+      await tester.runAsync(() async {
+        for (var k = 0; k < 6; k++) {
+          await flush();
+        }
+      });
+      final sent = t.sent.where((m) => m['cmd'] == 'open_term').toList();
+      expect(sent.map((m) => m['app']), ['Terminal', 'Ghostty']);
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('new_term_timeout_then_reason: past the wait, the device\'s own reason is still said', (tester) async {
+      t.emit(listOf(shell: true));
+      await tester.pumpWidget(wrap(window()));
+      await openTerm(tester, two);
+      s.newTermTimeout = const Duration(milliseconds: 50);
+      final ok = t.onSend;
+      Map<String, dynamic>? held;
+      t.onSend = (m) => m['cmd'] == 'open_term' ? held = m : ok?.call(m);
+      await tester.runAsync(() => s.newTermFrom('111', app));
+      expect(s.hint, '新建终端还没开出来，不知道卡在哪');
+      await tester.runAsync(() async {
+        t.emit({'event': 'error', 'req': held!['req'], 'error': 'the terminal window did not start in 10 s'});
+        for (var k = 0; k < 6; k++) {
+          await flush();
+        }
+      });
+      expect(s.hint, '终端 app 收到了，但新终端 10 秒没启动起来');
+      await tester.pump(const Duration(seconds: 10));
+    });
+
     testWidgets('a new terminal on a device with no terminal window says so and opens nothing', (tester) async {
       t.emit(listOf(shell: true));
       await tester.pumpWidget(wrap(window()));
@@ -1104,7 +1246,7 @@ void main() {
       });
       await settle(tester);
       expect(t.sent.where((m) => m['cmd'] == 'open_term'), hasLength(2));
-      expect(s.hintHistory.map((h) => h.text), contains('新建终端没有回应，请稍后再试'));
+      expect(s.hintHistory.map((h) => h.text), contains('新建终端还没开出来，不知道卡在哪'));
       expect(s.currentKey, '111/term:pty:n2');
       await tester.pump(const Duration(seconds: 1));
     });

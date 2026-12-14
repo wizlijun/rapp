@@ -17,6 +17,7 @@ class _Mon extends ServiceMonitor {
   final opens = <Map<String, String?>>[];
   final fronts = <String>[];
   final resets = <String>[];
+  final closes = <String>[];
   Object? resetError;
   Future<String> Function()? onOpen;
   String? insteadOf;
@@ -28,6 +29,9 @@ class _Mon extends ServiceMonitor {
     if (insteadOf case final a?) onInstead?.call(a);
     return onOpen?.call() ?? Future.value('term:pty:n');
   }
+
+  @override
+  Future<void> termClose(String term) async => closes.add(term);
 
   @override
   Future<void> termReset(String term) async {
@@ -167,16 +171,42 @@ void main() {
     mon.onOpen = () => Future.error(
         ServiceException('Terminal did not answer: on that Mac, allow rApp to control Terminal and System Events'));
     await s.newLocalTerm();
-    expect(s.hint, '「终端」没有回应：看看是否弹出了授权框「“rApp”想要控制“终端”」，点「允许」后再新建');
+    expect(s.hint, startsWith('「终端」没有回应，窗口没开出来'));
+    expect(s.hint, contains('到这台 Mac 的「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」和「System Events」'));
+    expect(s.hint, isNot(contains('授权')));
+  });
+
+  test('取消 gives up a 新建 on this Mac without a word; the terminal made after all is ended (SF-261213-33)', () async {
+    final gate = Completer<String>();
+    mon.onOpen = () => gate.future;
+    final hint = s.hint;
+    final first = s.newLocalTerm();
+    await Future<void>.delayed(Duration.zero);
+    expect(s.waits.cancellable, 1);
+    expect(s.waits.cancelAll(), 1);
+    await first;
+    expect(s.newLocalTermBusy, isFalse);
+    expect(s.waits.outcome, isNull);
+    expect(s.hint, hint);
+    gate.complete('term:pty:late');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(mon.closes, ['term:pty:late']);
+  });
+
+  test('a 新建 on this Mac made before 取消 stays', () async {
+    await s.newLocalTerm();
+    expect(s.waits.cancelAll(), 0);
+    expect(mon.closes, isEmpty);
   });
 
   test('a busy Mac is not told to allow anything', () async {
     const slow = 'Terminal did not answer in time: that Mac is busy, try again';
     mon.onOpen = () => Future.error(ServiceException(slow));
     await s.newLocalTerm();
-    expect(s.hint, '这台 Mac 太忙，「终端」没有及时回应：等一会再新建');
+    expect(s.hint, '「终端」没有及时回应，窗口没开出来；这台 Mac 正忙：等一会再试');
     expect(MainState.newTermWords(HubException(slow.replaceFirst('Terminal', 'Ghostty'))),
-        '被控 Mac 太忙，「Ghostty」没有及时回应：等一会再新建');
+        '「Ghostty」没有及时回应，窗口没开出来；那台 Mac 正忙：等一会再试');
   });
 
   test('a 新建 that came up in Terminal instead says why', () async {

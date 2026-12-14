@@ -293,6 +293,8 @@ mod tests {
         assert_eq!(short_dir(Path::new("/Users/u"), Path::new(d)), "…/cccccccccc/dd");
     }
 
+    // `hook_cwd` is only on Windows: the update fills it there.
+    #[cfg_attr(not(windows), allow(clippy::needless_update))]
     fn fg(prog: &str, cwd: &str, shell: bool) -> Fg {
         Fg { prog: Some(prog.into()), cwd: Some(PathBuf::from(cwd)), shell, probed: true, pgrp: None, ..Default::default() }
     }

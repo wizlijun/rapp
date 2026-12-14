@@ -305,6 +305,11 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         crate::term::local(state, &req, Duration::from_secs(30)).await
                     }
+                    // A new terminal that came after its 新建 was given up in the app (SF-261213-33): ended, as `end_term` ends one.
+                    "term_close" => {
+                        let req = json!({"op": "end", "term": cmd["term"].as_str().unwrap_or("")});
+                        crate::term::local(state, &req, Duration::from_secs(15)).await
+                    }
                     "term_front" => {
                         let req = json!({"op": "front", "term": cmd["term"].as_str().unwrap_or("")});
                         crate::term::local(state, &req, Duration::from_secs(15)).await
