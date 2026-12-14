@@ -41,8 +41,10 @@ rapp app key [设备/]<app> --chat <对话名> [--hold 秒] [--json] <键>[,<键
 （<app> 写名字或编号，比如 claude、antigravity、grok；只有 Mac 上的 app 能这样用）
 （发话前要东家在卡片上点头：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等；key 在 enter 前还有别的键，就只写 enter 再运行）
 （上一句的回复取走以前不能再发；退出码 4 是不知道发出去没有，先去 app 里看一眼，别直接重发）
-rapp update [--yes] [--timeout 秒] [--json]      立即升级到最新版
-rapp update check [--timeout 秒] [--json]       只检查（并下载），不装
+rapp update [--yes] [--proxy URL] [--timeout 秒] [--json]
+                                                 立即升级到最新版（支持 http/https/socks5/socks5h 代理）
+rapp update check [--proxy URL] [--timeout 秒] [--json]
+                                                 只检查（并下载），不装
 rapp update status [--json]                     看升级状态
 rapp update rollback [--timeout 秒] [--json]    回到上一版
 rapp center                                     看中心服务
@@ -142,7 +144,7 @@ pub enum Cmd {
     /// `rapp term restore`: no picks = all; `list` stands alone. With `forget` the picks are keys, whose records are deleted; with
     /// none nothing is, and the terminals are only not offered any more.
     TermRestore { list: bool, forget: bool, picks: Vec<String> },
-    Update { what: Upd, yes: bool, timeout: Option<u64>, json: bool },
+    Update { what: Upd, yes: bool, timeout: Option<u64>, proxy: Option<String>, json: bool },
     /// `rapp center [on|off]` (`rapp state` is the old name): None shows, Some turns the center
     /// service on or off.
     Center { on: Option<bool> },
@@ -364,17 +366,26 @@ fn is_key(s: &str) -> bool {
 }
 
 const TIMEOUT_ERROR: &str = "--timeout 后面要写秒数";
+const PROXY_ERROR: &str = "--proxy 后面要写代理地址（支持 http://、https://、socks5://、socks5h://）";
 
 fn update(args: &[String]) -> Result<Cmd, String> {
-    let (mut what, mut yes, mut timeout, mut json) = (None, false, None, false);
+    let (mut what, mut yes, mut timeout, mut proxy, mut json) = (None, false, None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
+        if let Some(raw) = a.strip_prefix("--proxy=") {
+            proxy = Some(rapp_update::validate_proxy(raw).map_err(|_| PROXY_ERROR.to_string())?);
+            continue;
+        }
         match a.as_str() {
             "--yes" => yes = true,
             "--json" => json = true,
             "--timeout" => {
                 let n = it.next().and_then(|v| v.parse::<u64>().ok()).filter(|&n| n >= 1).ok_or(TIMEOUT_ERROR)?;
                 timeout = Some(n);
+            }
+            "--proxy" => {
+                let raw = it.next().ok_or(PROXY_ERROR)?;
+                proxy = Some(rapp_update::validate_proxy(raw).map_err(|_| PROXY_ERROR.to_string())?);
             }
             flag if flag.starts_with("--") => return Err(format!("不认识的选项：{flag}")),
             word if what.is_none() => {
@@ -395,7 +406,10 @@ fn update(args: &[String]) -> Result<Cmd, String> {
     if timeout.is_some() && what == Upd::Status {
         return Err("rapp update status 不用 --timeout".into());
     }
-    Ok(Cmd::Update { what, yes, timeout, json })
+    if proxy.is_some() && !matches!(what, Upd::Install | Upd::Check) {
+        return Err("只有 rapp update 和 rapp update check 能用 --proxy".into());
+    }
+    Ok(Cmd::Update { what, yes, timeout, proxy, json })
 }
 
 fn share(args: &[String]) -> Result<Cmd, String> {
@@ -660,18 +674,43 @@ mod tests {
 
     #[test]
     fn update_commands() {
-        let u = |what, yes, timeout, json| Ok(Cmd::Update { what, yes, timeout, json });
-        assert_eq!(p("update"), u(Upd::Install, false, None, false));
-        assert_eq!(p("update --yes --timeout 30 --json"), u(Upd::Install, true, Some(30), true));
-        assert_eq!(p("update check --json"), u(Upd::Check, false, None, true));
-        assert_eq!(p("update --json check"), u(Upd::Check, false, None, true));
-        assert_eq!(p("update status"), u(Upd::Status, false, None, false));
-        assert_eq!(p("update rollback --timeout 5"), u(Upd::Rollback, false, Some(5), false));
+        let u = |what, yes, timeout, proxy: Option<&str>, json| {
+            Ok(Cmd::Update { what, yes, timeout, proxy: proxy.map(String::from), json })
+        };
+        assert_eq!(p("update"), u(Upd::Install, false, None, None, false));
+        assert_eq!(p("update --yes --timeout 30 --json"), u(Upd::Install, true, Some(30), None, true));
+        assert_eq!(
+            p("update --proxy socks5://127.0.0.1:1080"),
+            u(Upd::Install, false, None, Some("socks5://127.0.0.1:1080"), false)
+        );
+        assert_eq!(
+            p("update --proxy=http://127.0.0.1:7890 --yes"),
+            u(Upd::Install, true, None, Some("http://127.0.0.1:7890"), false)
+        );
+        assert_eq!(
+            p("update check --proxy socks5h://127.0.0.1:1080 --json"),
+            u(Upd::Check, false, None, Some("socks5h://127.0.0.1:1080"), true)
+        );
+        assert_eq!(p("update check --json"), u(Upd::Check, false, None, None, true));
+        assert_eq!(p("update --json check"), u(Upd::Check, false, None, None, true));
+        assert_eq!(p("update status"), u(Upd::Status, false, None, None, false));
+        assert_eq!(p("update rollback --timeout 5"), u(Upd::Rollback, false, Some(5), None, false));
         assert_eq!(p("update status --timeout 3").unwrap_err(), "rapp update status 不用 --timeout");
+        assert_eq!(p("update status --proxy http://127.0.0.1:7890").unwrap_err(), "只有 rapp update 和 rapp update check 能用 --proxy");
+        assert_eq!(p("update rollback --proxy socks5://127.0.0.1:1080").unwrap_err(), "只有 rapp update 和 rapp update check 能用 --proxy");
         assert_eq!(p("update check --yes").unwrap_err(), "只有 rapp update 能用 --yes");
         assert_eq!(p("update rollback --yes").unwrap_err(), "只有 rapp update 能用 --yes");
         for bad in ["update --timeout 0", "update --timeout x", "update --timeout", "update --timeout -3"] {
             assert_eq!(p(bad).unwrap_err(), "--timeout 后面要写秒数", "{bad}");
+        }
+        for bad in [
+            "update --proxy",
+            "update --proxy=",
+            "update --proxy 127.0.0.1:1080",
+            "update --proxy ftp://127.0.0.1:21",
+            "update --proxy http://",
+        ] {
+            assert_eq!(p(bad).unwrap_err(), PROXY_ERROR, "{bad}");
         }
         assert_eq!(p("update now").unwrap_err(), "不认识的命令：update now");
         assert_eq!(p("update check status").unwrap_err(), "多写了：status");

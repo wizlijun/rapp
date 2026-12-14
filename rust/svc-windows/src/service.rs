@@ -568,10 +568,10 @@ impl ServiceRuntime {
                 };
                 crate::favours::spawn_term(peer, &owner, &args, cwd.as_deref(), background)
             }
-            Request::FetchUpdate { version } => {
+            Request::FetchUpdate { version, proxy } => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();
                 let ok = Self::peer_is_owner_system_or_admin(peer, owner.as_deref());
-                crate::update::fetch(ok, &self.updater, &version)
+                crate::update::fetch_with_proxy(ok, &self.updater, &version, proxy.as_deref())
             }
             Request::ApplyUpdate { version, confirm } => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();

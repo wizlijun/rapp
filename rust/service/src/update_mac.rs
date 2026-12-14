@@ -117,8 +117,13 @@ impl Switcher for SocketSwitcher {
     }
 
     fn fetch(&self, version: &str) -> Result<(), String> {
+        self.fetch_with_proxy(version, None)
+    }
+
+    fn fetch_with_proxy(&self, version: &str, proxy: Option<&str>) -> Result<(), String> {
         let req = Request::FetchUpdate {
             version: version.to_string(),
+            proxy: proxy.map(String::from),
         };
         self.call(&req, FETCH_WAIT, "fetch-update")
     }

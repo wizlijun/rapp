@@ -171,15 +171,21 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     }
                     "update_check" if update::by_installer(state) => update::not_owner(),
                     // `wait`: reply once the check is done (`rapp update check`), not right away.
-                    "update_check" if cmd["wait"] == true => {
-                        update::check_now(state).await;
-                        ok(json!({}))
-                    }
-                    "update_check" => {
-                        let state = state.clone();
-                        tokio::spawn(async move { update::check_now(&state).await });
-                        ok(json!({}))
-                    }
+                    "update_check" if cmd["wait"] == true => match parse_update_proxy(&cmd) {
+                        Ok(proxy) => {
+                            update::check_now(state, proxy).await;
+                            ok(json!({}))
+                        }
+                        Err(e) => err(&e),
+                    },
+                    "update_check" => match parse_update_proxy(&cmd) {
+                        Ok(proxy) => {
+                            let state = state.clone();
+                            tokio::spawn(async move { update::check_now(&state, proxy).await });
+                            ok(json!({}))
+                        }
+                        Err(e) => err(&e),
+                    },
                     "update_apply" => {
                         update::apply(state, cmd["confirm_signature_change"] == true, by(&cmd), closed.clone()).await
                     }
@@ -483,6 +489,14 @@ fn by(cmd: &Value) -> update::By {
         update::By::Cli
     } else {
         update::By::Gui
+    }
+}
+
+fn parse_update_proxy(cmd: &Value) -> Result<Option<String>, String> {
+    match cmd.get("proxy") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => rapp_update::validate_proxy(raw).map(Some),
+        Some(_) => Err("代理地址不对".into()),
     }
 }
 

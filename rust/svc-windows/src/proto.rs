@@ -27,6 +27,8 @@ pub enum Request {
     Reattach,
     FetchUpdate {
         version: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proxy: Option<String>,
     },
     ApplyUpdate {
         version: String,
@@ -177,7 +179,17 @@ mod tests {
             ),
             (Request::Sas, r#"{"op":"sas"}"#),
             (Request::Reattach, r#"{"op":"reattach"}"#),
-            (Request::FetchUpdate { version: "0.16.3".into() }, r#"{"op":"fetch-update","version":"0.16.3"}"#),
+            (
+                Request::FetchUpdate { version: "0.16.3".into(), proxy: None },
+                r#"{"op":"fetch-update","version":"0.16.3"}"#,
+            ),
+            (
+                Request::FetchUpdate {
+                    version: "0.16.3".into(),
+                    proxy: Some("socks5://127.0.0.1:1080".into()),
+                },
+                r#"{"op":"fetch-update","version":"0.16.3","proxy":"socks5://127.0.0.1:1080"}"#,
+            ),
             (
                 Request::ApplyUpdate { version: "0.16.3".into(), confirm: false },
                 r#"{"op":"apply-update","version":"0.16.3","confirm":false}"#,

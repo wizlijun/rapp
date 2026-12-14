@@ -268,14 +268,23 @@ impl Updater {
     }
 
     fn manifest(&self) -> Result<Option<Manifest>, String> {
+        self.manifest_with_proxy(None)
+    }
+
+    fn manifest_with_proxy(&self, proxy: Option<&str>) -> Result<Option<Manifest>, String> {
         self.cache()?;
-        fetch::fetch_manifest_for(self.r(), &self.url(), &self.cache_dir, MACOS_PLATFORM)
+        fetch::fetch_manifest_for_with_proxy(self.r(), &self.url(), &self.cache_dir, MACOS_PLATFORM, proxy)
     }
 
     /// Download, sha256 and signature checks for `version` (after [`Updater::start_fetch`]).
     pub fn run_fetch(&self, version: &str) -> Result<(), String> {
+        self.run_fetch_with_proxy(version, None)
+    }
+
+    /// Like [`Updater::run_fetch`], optionally routing curl through `proxy`.
+    pub fn run_fetch_with_proxy(&self, version: &str, proxy: Option<&str>) -> Result<(), String> {
         let m = match self
-            .manifest()
+            .manifest_with_proxy(proxy)
             .and_then(|m| m.ok_or_else(|| "升级源里没有这台 Mac 的安装包".to_string()))
         {
             Ok(m) => m,
@@ -284,11 +293,20 @@ impl Updater {
                 return Err(e);
             }
         };
-        self.fetch_verify(version, &m)
+        self.fetch_verify_with_proxy(version, &m, proxy)
     }
 
     fn fetch_verify(&self, version: &str, m: &Manifest) -> Result<(), String> {
-        let r = self.fetch_verify_inner(version, m);
+        self.fetch_verify_with_proxy(version, m, None)
+    }
+
+    fn fetch_verify_with_proxy(
+        &self,
+        version: &str,
+        m: &Manifest,
+        proxy: Option<&str>,
+    ) -> Result<(), String> {
+        let r = self.fetch_verify_inner(version, m, proxy);
         match &r {
             Ok(app) => {
                 let mut st = self.st();
@@ -307,6 +325,7 @@ impl Updater {
         &self,
         version: &str,
         m: &Manifest,
+        proxy: Option<&str>,
     ) -> Result<PathBuf, (String, Option<&'static str>)> {
         let plain = |e: String| (e, None);
         if canonical_version(&m.version).as_deref() != Some(version) {
@@ -318,8 +337,8 @@ impl Updater {
         if let Some(p) = self.st().current.as_mut() {
             p.size = m.asset.size;
         }
-        let (zip, _) =
-            fetch::download(self.r(), &self.cache_dir, m).map_err(|f| plain(f.reason))?;
+        let (zip, _) = fetch::download_with_proxy(self.r(), &self.cache_dir, m, proxy)
+            .map_err(|f| plain(f.reason))?;
         let current = apply::designated(self.r(), &self.app).unwrap_or_default();
         let v = apply::verify(self.r(), &zip, &self.cache_dir, version, &current)
             .map_err(|f| plain(f.reason))?;

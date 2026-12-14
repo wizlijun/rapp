@@ -122,7 +122,7 @@ fn requests_carry_no_identity() {
         Request::SpawnTerm { args: vec!["run".into()], cwd: Some(r"C:\work".into()), background: true },
         Request::Sas,
         Request::Reattach,
-        Request::FetchUpdate { version: "0.16.0".into() },
+        Request::FetchUpdate { version: "0.16.0".into(), proxy: None },
         Request::ApplyUpdate { version: "0.16.0".into(), confirm: true },
         Request::Rollback,
     ];
@@ -277,6 +277,11 @@ fn update_requests_carry_only_a_version() {
     let cases = vec![
         Request::FetchUpdate {
             version: "0.16.3".into(),
+            proxy: None,
+        },
+        Request::FetchUpdate {
+            version: "0.16.3".into(),
+            proxy: Some("socks5://127.0.0.1:1080".into()),
         },
         Request::ApplyUpdate {
             version: "0.16.3".into(),
@@ -288,7 +293,7 @@ fn update_requests_carry_only_a_version() {
         },
         Request::Rollback,
     ];
-    let allowed = ["op", "version", "confirm"];
+    let allowed = ["op", "version", "confirm", "proxy"];
     for req in cases {
         let val = serde_json::to_value(&req).expect("serialize update Request");
         let obj = val.as_object().expect("Request serializes as JSON object");

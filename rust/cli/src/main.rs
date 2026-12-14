@@ -225,7 +225,7 @@ async fn main() {
         Cmd::Term { what, json } => term::run(what, json).await,
         Cmd::App { what, json } => app::run(what, json).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
-        Cmd::Update { what, yes, timeout, json } => update::run(what, yes, timeout, out::Out { json }).await,
+        Cmd::Update { what, yes, timeout, proxy, json } => update::run(what, yes, timeout, proxy, out::Out { json }).await,
         Cmd::Owner { name } => owner_cmd(name),
         Cmd::Screen { what } => screen_cmd(what),
     }

@@ -495,7 +495,7 @@ async fn run(state: &Arc<State>, o: &UpdateOpts) {
                 last = Some(Instant::now());
                 let scheduled = state.cfg.lock().unwrap().check_updates() && !by_installer(state);
                 if scheduled {
-                    pipeline(state, false).await;
+                    pipeline(state, false, None).await;
                 }
             }
             _ = idle.tick() => {
@@ -532,8 +532,9 @@ fn url_ok(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://127.0.0.1:") || url.starts_with("http://127.0.0.1/")
 }
 
-/// The 检查更新 button: forget the dismissed version and check now (K8).
-pub async fn check_now(state: &Arc<State>) {
+/// The 检查更新 button / `rapp update`: forget the dismissed version and check now (K8),
+/// optionally routing manifest fetch and download through `proxy`.
+pub async fn check_now(state: &Arc<State>, proxy: Option<String>) {
     {
         let u = state.update.lock().unwrap();
         if state.update_opts.is_none() || u.busy || u.state == "off" || u.by_installer {
@@ -547,11 +548,11 @@ pub async fn check_now(state: &Arc<State>) {
             state.log.msg(Lvl::Warn, format!("update: save cache: {e}"));
         }
     }
-    pipeline(state, true).await;
+    pipeline(state, true, proxy).await;
 }
 
 /// Check (when due or `force`), download, verify, and leave the result in `ready` (K8, K11).
-async fn pipeline(state: &Arc<State>, force: bool) {
+async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
     let Some(o) = opts(state) else { return };
     let Some(_busy) = Busy::begin(state) else { return };
     let (current, have) = {
@@ -584,7 +585,12 @@ async fn pipeline(state: &Arc<State>, force: bool) {
             u.error = None;
         });
         let dir = o.cache_dir.clone();
-        match blocking(state, move |r| up::fetch_manifest_for(r, &url, &dir, platform)).await {
+        let manifest_proxy = proxy.clone();
+        match blocking(state, move |r| {
+            up::fetch_manifest_for_with_proxy(r, &url, &dir, platform, manifest_proxy.as_deref())
+        })
+        .await
+        {
             Err(reason) => return check_failed(state, &reason, was_ready),
             Ok(m) => {
                 let latest = m.as_ref().and_then(|m| up::canonical_version(&m.version));
@@ -638,7 +644,8 @@ async fn pipeline(state: &Arc<State>, force: bool) {
     if let Some(sw) = o.switcher.clone() {
         let vv = v.clone();
         let sw_fetch = sw.clone();
-        if let Err(reason) = tokio::task::spawn_blocking(move || sw_fetch.fetch(&vv))
+        let sw_proxy = proxy.clone();
+        if let Err(reason) = tokio::task::spawn_blocking(move || sw_fetch.fetch_with_proxy(&vv, sw_proxy.as_deref()))
             .await
             .unwrap_or_else(|_| Err("fetch 任务异常".into()))
         {
@@ -693,8 +700,8 @@ async fn pipeline(state: &Arc<State>, force: bool) {
     }
 
     let progress = tokio::spawn(report_progress(state.clone(), up::part_path(&o.cache_dir, &v), m.asset.size));
-    let (dir, mm) = (o.cache_dir.clone(), m.clone());
-    let res = blocking(state, move |r| up::download(r, &dir, &mm)).await;
+    let (dir, mm, dl_proxy) = (o.cache_dir.clone(), m.clone(), proxy.clone());
+    let res = blocking(state, move |r| up::download_with_proxy(r, &dir, &mm, dl_proxy.as_deref())).await;
     progress.abort();
     let zip = match res {
         Ok((zip, bytes)) => {
