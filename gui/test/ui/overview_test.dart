@@ -349,14 +349,17 @@ void main() {
     expect(t.sent.where((m) => m['cmd'] == 'open_term').length, 2);
   });
 
-  testWidgets('a cut-off Terminal script on the host reads as a permission question on that Mac', (tester) async {
+  testWidgets('a cut-off Terminal script on the host says no window came and what to allow, not a prompt (SF-261213-33)',
+      (tester) async {
     await boot(tester);
-    expect(MainState.newTermWords(HubException('Terminal did not answer: on that Mac, allow rApp to control Terminal and System Events')),
-        contains('允许 rApp 控制“终端”'));
+    final cut = MainState.newTermWords(HubException('Terminal did not answer: on that Mac, allow rApp to control Terminal and System Events'));
+    expect(cut, contains('「终端」没有回应，窗口没开出来'));
+    expect(cut, contains('打开 rApp 下面的「终端」和「System Events」'));
+    expect(cut, isNot(contains('授权')));
     expect(MainState.newTermWords(HubException('device offline')), 'device offline');
     expect(MainState.newTermWords(HubException('text terminal busy')), '这台设备上有终端没有回应：等一会再试');
     expect(MainState.newTermWords(HubException('the records could not be changed')), '没有成功，可能只清掉了一部分：再试一次');
-    expect(MainState.newTermWords(TimeoutException('x')), '新建终端没有回应，请稍后再试');
+    expect(MainState.newTermWords(TimeoutException('x')), '新建终端还没开出来，不知道卡在哪');
   });
 
   const asking = 'macOS is asking on that Mac whether rApp may control Terminal: answer it there, then open again';

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'tokens.dart';
 import 'waits.dart';
@@ -13,8 +14,9 @@ String waitedFor(Duration d, {bool minutes = false}) {
 }
 
 /// The card over the stage while something slow is waited for (a new text terminal, a restore): a spinner, what it
-/// is, on what, how many seconds so far and what else waits; then a failure's words for a few seconds. It takes no
-/// taps and no keys: everything under it goes on working.
+/// is, on what, how many seconds so far and what else waits; then a failure's words for a few seconds. Its only taps
+/// are its buttons: 「取消」 (「取消 N 个」 for queued ones) while a wait can be given up, which Esc presses too, and a
+/// failure's next steps (SF-261213-33). Without buttons it takes no taps: everything under it goes on working.
 class WaitCard extends StatefulWidget {
   const WaitCard({super.key, required this.waits});
   final Waits waits;
@@ -45,7 +47,17 @@ class _WaitCardState extends State<WaitCard> {
   void initState() {
     super.initState();
     widget.waits.addListener(_changed);
+    HardwareKeyboard.instance.addHandler(_key);
     _keepTicking();
+  }
+
+  /// Esc is 取消 while a wait that can be given up is on the card; any other key, or Esc then, goes on as ever.
+  bool _key(KeyEvent e) {
+    if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.escape) return false;
+    final w = widget.waits;
+    if (w.shown.isEmpty || w.cancellable == 0) return false;
+    w.cancelAll();
+    return true;
   }
 
   @override
@@ -61,6 +73,7 @@ class _WaitCardState extends State<WaitCard> {
   @override
   void dispose() {
     widget.waits.removeListener(_changed);
+    HardwareKeyboard.instance.removeHandler(_key);
     _tick?.cancel();
     super.dispose();
   }
@@ -90,7 +103,11 @@ class _WaitCardState extends State<WaitCard> {
     final first = shown.firstOrNull;
     final more = w.moreLine;
     final small = TextStyle(color: t.muted, fontSize: 14);
+    final cancels = first == null ? 0 : w.cancellable;
+    final actions = outcome?.actions ?? const <WaitAction>[];
+    final buttons = cancels > 0 || actions.isNotEmpty;
     return IgnorePointer(
+      ignoring: !buttons,
       child: Align(
         alignment: const Alignment(0, -0.5),
         child: ConstrainedBox(
@@ -130,6 +147,33 @@ class _WaitCardState extends State<WaitCard> {
                   Padding(
                     padding: EdgeInsets.only(left: first == null ? 0 : 34, top: 4),
                     child: Text(more, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                  ),
+                if (cancels > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        key: const Key('wait-cancel'),
+                        onPressed: () => w.cancelAll(),
+                        child: Text(cancels > 1 ? '取消 $cancels 个' : '取消'),
+                      ),
+                    ),
+                  ),
+                if (actions.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Wrap(spacing: 8, children: [
+                      for (final a in actions)
+                        TextButton(
+                          key: Key('wait-action-${a.label}'),
+                          onPressed: () {
+                            w.dismissOutcome();
+                            a.run(context);
+                          },
+                          child: Text(a.label),
+                        ),
+                    ]),
                   ),
               ],
             ),

@@ -294,7 +294,7 @@ void main() {
         await pump();
       }
     });
-    expect(s.hint, contains('允许 rApp 控制'));
+    expect(s.hint, contains('打开 rApp 下面的「终端」'));
     expect(t.sent.where((m) => m['cmd'] == 'open'), isEmpty);
     // The list was refreshed and still holds both.
     expect(t.sent.where((m) => m['cmd'] == 'terms'), isNotEmpty);
