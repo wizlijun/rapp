@@ -28,6 +28,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/overview_model.dart' show WallFilter;
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
+import 'package:rapp/ai_usage_model.dart' show aiUnix;
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_block.dart' show sessionBlockHeight, sessionBlockNoteHeight;
 import 'package:rapp/ui/term_tree.dart' show termIndent;
@@ -2289,6 +2290,33 @@ void main() {
     s.addMember(b.id, const AppRef('m2', 'b1', 'b1'));
     return (a: a.id, b: b.id);
   }
+
+  testWidgets('今日算力 says 工时/忙碌 in 全部 and, for the project\'s devices only, in a project (SF-261213-27)',
+      (tester) async {
+    final p = await twoProjects(tester);
+    // Today as the test's clock has it (boot: 2026-11-13 12:00), a minute old.
+    final at = aiUnix(DateTime(2026, 11, 13, 12)) - 60;
+    Map<String, dynamic> today(int work, int busy) {
+      final base = aiSnapshot(at: at);
+      return {
+        ...base,
+        'today': {...(base['today'] as Map<String, dynamic>), 'date': '2026-11-13', 'work_min': work, 'busy_min': busy},
+      };
+    }
+
+    t.emit({'event': 'ai_usage', 'id': 'm1', ...today(600, 240)});
+    t.emit({'event': 'ai_usage', 'id': 'm2', ...today(300, 120)});
+    await tester.runAsync(flush);
+    await show(tester);
+    expect(find.text('今日算力'), findsOneWidget);
+    // SF-261213-32: 「x/yh」, the unit once at the end.
+    expect(valueOf(tester, 'count-compute').data, '15.0/6.0h');
+    // 甲 is on mini only.
+    s.switchProject(p.a);
+    await show(tester);
+    expect(find.text('今日算力'), findsOneWidget);
+    expect(valueOf(tester, 'count-compute').data, '10.0/4.0h');
+  });
 
   // SF-261213-32: every block of the first row, 项目 to 流量, draws its value and its title the same way.
   for (final width in [1280.0, 390.0]) {
