@@ -79,14 +79,14 @@ jobs:
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
             -File scripts/package-windows.ps1 `
             -Version "${{ steps.ver.outputs.version }}" `
-            -Out .build/windows-dist
+            -Out "${{ github.workspace }}\.build\windows-dist"
 
       - name: Run Windows package self-check
         shell: pwsh
         run: |
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
             -File scripts/test-windows-package.ps1 `
-            -Dist .build/windows-dist
+            -Dist "${{ github.workspace }}\.build\windows-dist"
 
       - name: Upload Windows x64 package artifact
         id: upload
