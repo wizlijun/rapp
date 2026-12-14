@@ -11,6 +11,10 @@
 
 ## 待办
 
+- [x] SF-261214-04 | 2026-12-14 | 文档浏览 · 分享外链页面：开头的文档信息没折叠、mermaid 图没画出来 | 已完成：合并提交 41539e920（功能提交 849ab3dae、e79be932f，2026-12-14，本机 main，未推送、未发版；真机未验，步骤在 tasks/todo.md）。报告 `/Users/bruce/rapp/agent/250068177/crew/link-page-report.md`。
+  - 东家原话（2026-12-14）：「修复 IPP 外链分享的问题：打开外链时，my mind 那块没有渲染，最顶部需要折叠的 meta 层也没有折叠。优化好后合并到 main，并尽快发一个新版本。」（「my mind」是语音把 mermaid 听错了，东家已确认是 mermaid。）
+  - 原因：外链页面由 `rust/service/src/res/link/page.rs` 把 Markdown 转成 HTML，既不认 YAML front matter（开头 66 行的 `---` 块被当成正文，变成一段原文、一串列表加一条横线），也不画图（```mermaid 块只是一段代码）。
+  - 改了什么：front matter 折成顶部的「文档信息」<details>，默认收起，展开是键值表；mermaid 块用 Pele（note.md 和 rApp 阅读页用的同一个渲染器，npm pele 1.13.0，MIT）画成图，脚本内嵌进页面、只在有图的页面带上（约 730KB），不走 CDN；画不出、脚本没跑时退回原来的代码块。flowchart、mindmap、sequence 等 Pele 支持的都能画。亮、暗两种外观都配了颜色。没有 front matter、没有图的页面和以前逐字一样。
 - [x] SF-261213-34 | 2026-12-14 | 文档浏览 · 分享外链后底部「已复制…」提示条关不掉 | 已完成：合并提交 23557e69f（功能提交 ad129b963、14c8a4c09，2026-12-14，本机 main，未推送、未发版；真机未验）。全 app 的底部提示条统一走 `sayBar`：带按钮的在按钮后加「×」（读屏念「关闭」，可 Tab 到），没人理 10 秒收起，鼠标停在上面、键盘焦点在按钮或 × 上、手指按着时暂停，放开后从头算 10 秒；复制失败显示链接那条只靠 × 关；只有字的时长不变。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-34-report.md`。已转交 Host（2026-12-14）；细节 Host 自定，不用再问。
   - 现象（用户 2026-12-14）：文档浏览窗口里点「分享外链」，底部出现一行提示（已复制链接、到什么时候有效），只有一个「分享」按钮，提示条一直不消失，必须点「分享」才能关掉。
   - 原因线索：`gui/lib/view/share_link.dart` 82–89 行，带 `SnackBarAction(label: '分享')` 的 SnackBar；新版 Flutter 里带 action 的 SnackBar 默认 `persist` 为 true，不按时间消失。复制失败时那条（30 秒，带链接）同样检查。
