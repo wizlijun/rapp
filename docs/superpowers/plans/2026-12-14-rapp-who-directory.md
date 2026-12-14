@@ -85,7 +85,7 @@
   - `put_with_stale_base_is_409`：`v` 是 2 时 `PUT ?base=1` → 409 `{"v":2}`，`all` 不变；`PUT ?base=0` 给不存在的 id → 200
   - `delete_keeps_history`：DELETE 后 `all` 没有它，`log?id=` 有 3 项、第一项 `rec` 是 null
   - `bad_ids_and_sizes`：`id` 不合法 400；`device` 不一致 400；body 超 16 KiB 413；第 2001 条新 id 413（改已有的照收）
-  - `seen_flips_only_once`：报 up → `flipped` 有它；再报 up → `flipped` 空；报 down → 有；`log` 里两行 `seen`；不在表里的 id 不理
+  - `seen_flips_only_once`：第一次报 up → `flipped` 有它（第一次也算翻转，东家定）；再报 up → `flipped` 空；报 down → 有；`log` 里两行 `seen`；不在表里的 id 不理
   - `who_reload_keeps_table`：写几版、重开块，`all` 一样、`seq` 接着涨
   - `who_reload_skips_cut_last_line`：手工在 `log.ndjson` 末尾写半行，重开后表是截断前的样子，再 PUT 一行能被下一次重开读到
   - `log_newest_first_and_capped`：写 600 版，`log` 回 500 项，第一项 `seq` 最大；`since` 只回 `at` 之后的
@@ -161,9 +161,9 @@
   - `pub(crate) async fn check(state: &Arc<State>) -> Result<CheckOut, String>`：GET `all` → 取本机设备的服务 → 逐条核对 → POST `seen`（只报 `up` 是 `Some` 的）；连不上中心服务时 `reported: false`、只给本机结果
   - `pub(crate) async fn sync_host(state: &Arc<State>, dir: &Path) -> Result<bool, String>`：读范围和 Host 名；和目录里 `host:<本机>` 的 `scope`、`name`、`device_name` 一样就不写；不一样就带 `base` PUT，保留 `duties`；409 重读重来一次；目录里没有这条且范围为空就不建
   - `pub(crate) async fn check_ipc(state, cmd) -> Value`：`{"ok":true,"rows":[{"id","title","up","note"}],"reported":bool}`
-  - `procs.rs`：`pub(crate) struct Proc { pub pid: u32, pub ppid: u32, pub comm: String }`、`pub(crate) fn list() -> Option<Vec<Proc>>`（macOS、Linux 跑 `ps`；拿不到进程表、或别的平台：`None`。`None` 时 `App`、`Process` 这一轮是 `up: None` 不报，不能当 down）
+  - `procs.rs`：`pub(crate) struct Proc { pub pid: u32, pub ppid: u32, pub comm: String }`、`pub(crate) fn list() -> Option<Vec<Proc>>`（macOS、Linux 跑 `ps`；拿不到进程表、或别的平台（含 Windows，东家 2026-12-14 定第一期不做）：`None`。`None` 时 `App`、`Process` 这一轮是 `up: None` 不报，不能当 down；Windows 上 note「这台还不支持」）
   - 核对：`Port` 连 `127.0.0.1:<port>` 超时 1 秒；`Term` 问 rapp-term `{"op":"named","name":<名字>}`：正好一个 → up，没有 → down，多个 → `None`、note「有 N 个终端叫 <名字>，认不准」；出错或回 `busy` → `None`（看不清，不报）。不用 `term_rows`：它在看不清时回空表，会被当成 down；`App` 在 `procs::list` 里找 `comm` 含 `/<名字>.app/`（macOS）或 `comm == 名字`（Linux）；`Process` 找 `comm` 的文件名等于名字
-  - `who_round`（`host/component.rs` 里 `impl Host` 的私有方法）：目录里本机没有服务也没有 Host 条目、且范围为空就什么都不做；否则先 `sync_host`，再 `check`；`flipped_down` 每个 `queue_wake(dir, "服务 <title> 停了")`，然后照 `new_version` 的写法再读一次 `round::wakes(dir)` 交给 `self.set_wake`（`patrol()` 那一支先前的 `set_wake(queued)` 是在这之前读的）；全程 `off_thread` / 超时，失败只记日志（不带内容），不影响这一轮巡检。逻辑放成 `who` 模块里的一个函数（回要叫醒的句子），`who_round` 只调它，`round_queues_wake_on_down` 测这个函数
+  - `who_round`（`host/component.rs` 里 `impl Host` 的私有方法）：目录里本机没有服务也没有 Host 条目、且范围为空就什么都不做；否则先 `sync_host`，再 `check`；`flipped_down`（只含 up→down；第一次报就是 down 的不进，东家 2026-12-14 定）每个 `queue_wake(dir, "服务 <title> 停了")`，然后照 `new_version` 的写法再读一次 `round::wakes(dir)` 交给 `self.set_wake`（`patrol()` 那一支先前的 `set_wake(queued)` 是在这之前读的）；全程 `off_thread` / 超时，失败只记日志（不带内容），不影响这一轮巡检。逻辑放成 `who` 模块里的一个函数（回要叫醒的句子），`who_round` 只调它，`round_queues_wake_on_down` 测这个函数
 
 - [ ] **Step 1: 写失败的测试**（`who/tests.rs`，假中心服务 + 假终端表，照 `gather/tests.rs`：它用 `Dial` trait 和 `outbox::send::fake`，所以要测的函数对连接和终端表留注入口，不直接拿 `&Arc<State>`）
   - `port_up_and_down`：开一个本机监听端口 → up；关掉 → down，`flipped_down` 含它的 `title`
@@ -171,7 +171,7 @@
   - `offline_center_reports_nothing`：`reported == false`，不报错
   - `sync_host_keeps_duties`：目录里 Host 条目有两条职责，`CORE.md` 范围改了 → PUT 的记录 `duties` 原样、`scope` 新；范围没变 → 不 PUT
   - `sync_host_retries_on_409`
-  - `round_queues_wake_on_down`：跑一次 `who_round` 调的那个函数之后 `round::wakes(dir)` 含「服务 <title> 停了」；第二轮仍 down 不再加
+  - `round_queues_wake_on_down`：跑一次 `who_round` 调的那个函数之后 `round::wakes(dir)` 含「服务 <title> 停了」；第二轮仍 down 不再加；一条服务第一次报就是 down：`log` 有一行 `seen`，但不叫醒
 - [ ] **Step 2:** `cargo test -p rapp-service who` → 失败
 - [ ] **Step 3:** 实现
 - [ ] **Step 4:** `cargo test -p rapp-service` → 全过
@@ -199,17 +199,17 @@
 ### Task 7: Host 设置页的「范围」
 
 **Files:**
-- Modify: `rust/net/src/msg.rs`（`Op::HostSet` 在这里定义：照 `soul` 加 `scope: Option<Value>`（`{rev, text}`，单独发），带同样的 `serde` 属性和注释；改 msg.rs 里 `HostSet` 的测试）、`rust/hub/src/host_settings.rs`（测试里写全了 `Op::HostSet` 的字段，要加 `scope: None`）、`rust/service/src/host/settings.rs`（`get_at` 回 `"scope": {"file","rev","text"}` 或 `{"error"}`；`SetReq` 加 `scope`，`set()` 里和 `soul`、`models` 一样单独一支，照 `soul_at` 写 `scope_at`；成功后调 Task 5 `who::sync_host`——`set()` 拿的是 `&State`，`sync_host` 要 `&Arc<State>`，在 `answer()`（有 `&Arc<State>`）里调或改 `set` 的参数；回 `{"ok":true,"scope":…}` / `{"ok":false,"error":"stale","scope":…}`；测试里的 `req()` 也要加 `scope: None`）、`gui/lib/host_settings_model.dart`（`HostSettingsDraft` 加 `scopeText`、`scopeRev`、`scopeProblem`，保存时带 `scope`）、`gui/lib/ui/host_settings_page.dart`（和 `_soul` 同一个分页里加 `_scope` 一块）
+- Modify: `rust/net/src/msg.rs`（`Op::HostSet` 在这里定义：照 `soul` 加 `scope: Option<Value>`（`{rev, text}`，单独发），带同样的 `serde` 属性和注释；改 msg.rs 里 `HostSet` 的测试）、`rust/hub/src/host_settings.rs`（测试里写全了 `Op::HostSet` 的字段，要加 `scope: None`）、`rust/service/src/host/settings.rs`（`get_at` 回 `"scope": {"file","rev","text"}` 或 `{"error"}`；`SetReq` 加 `scope`，`set()` 里和 `soul`、`models` 一样单独一支，照 `soul_at` 写 `scope_at`；成功后调 Task 5 `who::sync_host`——`set()` 拿的是 `&State`，`sync_host` 要 `&Arc<State>`，在 `answer()`（有 `&Arc<State>`）里调或改 `set` 的参数；回 `{"ok":true,"scope":…}` / `{"ok":false,"error":"stale","scope":…}`；测试里的 `req()` 也要加 `scope: None`）、`gui/lib/host_settings_model.dart`（`HostSettingsDraft` 加 `scopeText`、`scopeRev`、`scopeProblem`，保存时带 `scope`）、`gui/lib/ui/host_settings_page.dart`（「岗位」页加一行「范围」，点开编辑多行文字，跟页底「写入」一起提交，照 `soul` 跟着「写入」单独发的做法；东家 2026-12-14 定，不单设「保存」按钮）
 - Test: `settings.rs` 内；`gui/test/ui/host_settings_page_test.dart`
 
 **Interfaces:**
 - Consumes: Task 4 `scope::read`、`scope::set`；Task 5 `who::sync_host`
 - 旧设备：`host_get` 没有 `scope` 的设备不显示这一块（照 `HostSettingsDraft` 对 `soul` 为 null 的处理），旧设备会默默丢掉 `scope`
-- 界面文字：块标题「范围」；输入框提示「这台电脑管哪一摊。比如：公司电脑，跑 XX 公司的项目和服务」；按钮「保存」；文件被改过时照灵魂矩阵那块的说法
+- 界面文字：块标题「范围」；输入框提示「这台电脑管哪一摊。比如：公司电脑，跑 XX 公司的项目和服务」；没有单独的按钮，跟页底「写入」；文件被改过时照灵魂矩阵那块的说法
 
 - [ ] **Step 1: 写失败的测试**
   - Rust `scope_get_and_set`：`get_at` 有 `scope.rev`；带对的 `rev` 写 → `ok`，`CORE.md` 只多了这一节；错的 `rev` → `stale`
-  - Flutter `scope block saves text`：填字、点「保存」，发出的 `host_set` 里 `scope.text` 是填的字、`scope.rev` 是读到的
+  - Flutter `scope block saves text`：在「岗位」页的「范围」里填字、点页底「写入」，发出的 `host_set` 里 `scope.text` 是填的字、`scope.rev` 是读到的
   - Flutter `scope block shows stale`
 - [ ] **Step 2:** 跑这两组 → 失败
 - [ ] **Step 3:** 实现
@@ -244,7 +244,7 @@
 
 **Files:**
 - Create: `integrations/host/rapp-host-who.md`（front matter `name: rapp-host-who`、`description` 一句「派活前、收到别的 Host 托来的活、盘点这台电脑时用」；正文是规格 §8.1–§8.4，写给 Host 看的口吻，只用 `rapp` 命令）
-- Modify: `rust/patrol/src/install.rs`（`SKILLS` 变 `[&str; 3]`，加 `rapp-host-who.md`；`SHIPPED` 加两个 digest——新技能的、改过的 `rapp-host-dispatch.md` 的——数组长度 `45` 跟着改；现有测试里写死两个技能的要跟着改：`install_claude_and_codex_block_replaced` 的 `w.len() == 2`、`install_by_the_table_or_agents_md` 的 `wrote == [patrol, dispatch]`）、`integrations/host/rapp-host-dispatch.md`（开头加一句「派活前先照 rapp-host-who 查能力目录」）、`integrations/host/docs/PATROL.md`（加一行「每天第一轮：照 rapp-host-who 盘点一次」）、`docs/superpowers/specs/2026-12-10-rapp-host-glossary.md`（主表加 directory、duty、service、scope 四行，用 Global Constraints 的译法）
+- Modify: `rust/patrol/src/install.rs`（`SKILLS` 变 `[&str; 3]`，加 `rapp-host-who.md`；`SHIPPED` 加两个 digest——新技能的、改过的 `rapp-host-dispatch.md` 的——数组长度 `45` 跟着改；现有测试里写死两个技能的要跟着改：`install_claude_and_codex_block_replaced` 的 `w.len() == 2`、`install_by_the_table_or_agents_md` 的 `wrote == [patrol, dispatch]`）、`integrations/host/rapp-host-dispatch.md`（开头加一句「派活前先照 rapp-host-who 查能力目录」）、`integrations/host/docs/PATROL.md`（加一行「每天第一轮：照 rapp-host-who 盘点一次」）、`docs/superpowers/specs/2026-12-10-rapp-host-glossary.md`（主表加 directory、duty、service、scope 四行，用 Global Constraints 的译法；「和 Host 相邻、容易撞的词」一节加一行：能力目录里的「服务」和「本机服务」「中心服务」的界线——东家 2026-12-14 定保留「服务」）
 
 - [ ] **Step 1: 写失败的测试**：`install.rs` 的 `the_skills_read_and_use_only_rapp_commands` 对新技能也成立（代码块里每行以 `rapp ` 开头；正文里不能出现 `python`、`cd ` 等字样，例子别写 `{"process":"python3"}`）、`the_skills_use_new_names_and_leave_the_rename_to_the_owner` 也成立（不出现 `责任清单.md` 这类旧文件名）；新加 `who_skill_says_the_rules`：正文含「rapp who ls」「rapp host send --on」「不直接动别人电脑上的服务」「ask_owner」「## 范围」
 - [ ] **Step 2:** `cargo test -p rapp-patrol install` → 失败
