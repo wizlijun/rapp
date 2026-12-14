@@ -37,6 +37,14 @@ describe('no script channel into the app', () => {
     expect(kotlin.length).toBeGreaterThan(0)
     expect(grep(kotlin, ['addJavascriptInterface', 'addWebMessageListener', 'createWebMessageChannel', 'postWebMessage'])).toEqual([])
   })
+  it('Windows and Linux shells add no script channel', () => {
+    // gui/desktop: the rules both canvas shells share (canvas plan D).
+    const cpp = ['windows/runner', 'linux/runner', 'desktop'].flatMap(d =>
+      walk(join(gui, d), n => n.endsWith('.cpp') || n.endsWith('.cc') || n.endsWith('.h')))
+    expect(cpp.some(f => f.endsWith(join('desktop', 'canvas_rules.h')))).toBe(true)
+    expect(grep(cpp, ['add_WebMessageReceived', 'PostWebMessageAsJson', 'PostWebMessageAsString', 'AddHostObjectToScript',
+      'register_script_message_handler', 'script-message-received'])).toEqual([])
+  })
 })
 
 describe('no borrowed web views or editors', () => {
