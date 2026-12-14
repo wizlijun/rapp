@@ -588,7 +588,7 @@ void main() {
             'gone': '文件已经不在了',
             'offline': '连不上对方',
             'no session': '那个终端已经结束',
-            'not handed over': '这个文件不在清单里了，等一下再点',
+            'not handed over': '终端里已经找不到这个路径了，取不了',
             'whatever': '没有在远端打开',
           };
           for (final MapEntry(:key, :value) in words.entries) {
@@ -845,7 +845,7 @@ void main() {
         a.flushMicrotasks();
         api.gets.last.fail('not handed over');
         a.flushMicrotasks();
-        expect((lists, api.gets.length, o.note.value), (2, 4, '这个文件不在清单里了，等一下再点'));
+        expect((lists, api.gets.length, o.note.value), (2, 4, '终端里已经找不到这个路径了，取不了'));
         // Not in the list, or no list.
         for (final (l, fails) in [(<TermFile>[], false), (null, false), ([file('a.md')], true)]) {
           listed = l;
@@ -854,9 +854,19 @@ void main() {
           a.flushMicrotasks();
           api.gets.last.fail('not handed over');
           a.flushMicrotasks();
-          expect(o.note.value, '这个文件不在清单里了，等一下再点');
+          expect(o.note.value, '终端里已经找不到这个路径了，取不了');
         }
         expect(api.gets, hasLength(7));
+      }));
+
+  // SF-261213-35: a tap that cannot get its file is told why, never left without a word.
+  test('a file deleted since it was written: the tap says so', () => fakeAsync((a) {
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        api.gets.last.fail('gone');
+        a.flushMicrotasks();
+        expect((o.note.value, o.fetching), ('文件已经不在了', false));
+        expect(opened, isEmpty);
       }));
 
   test('a copy from before is opened and says when it is from', () => fakeAsync((a) {

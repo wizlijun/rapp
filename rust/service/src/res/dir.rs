@@ -4,7 +4,8 @@
 use super::check::{may_list, Ask, Refuse};
 use super::fetch::{addressed, unasked};
 use super::grants::{Grant, How};
-use super::local::{alive, asked_path, here, in_turn, now_ms, own_lack, saved, user_home};
+use super::local::{alive, asked_path, dir_there, fit, fit_dir, here, in_turn, now_ms, own_lack, saved, size_of, user_home, Disk};
+use super::screen::InHistory;
 use super::store::mtime_ms;
 use crate::state::State;
 use rapp_conn::res::dir::{listed_anew, MAX_ENTRIES};
@@ -41,7 +42,19 @@ async fn list_on(read: Read, wait: Duration, state: &Arc<State>, term: &str, pat
     };
     let (ts, asked) = (now_ms(), asked_path(path));
     let read = match alive(state, term).await {
-        Ok(()) => read_in_time(read, wait, state, term, asked.clone(), data.clone()).await,
+        Ok(()) => match read_in_time(read, wait, state, term, asked.clone(), data.clone()).await {
+            // As for a file (`local::open`): one in the history is on the list again (SF-261213-35).
+            Err(r) if r["error"] == Refuse::NotHandedOver.as_str() => {
+                let disk = Disk { fit, fit_dir, size_of, dir_there };
+                match super::screen::in_history(disk, state, term, &asked, true).await {
+                    InHistory::Listed => read_in_time(read, wait, state, term, asked.clone(), data.clone()).await,
+                    InHistory::Gone => Err(err(Refuse::Gone.as_str())),
+                    InHistory::Denied => Err(err(Refuse::Denied.as_str())),
+                    InHistory::Not => Err(r),
+                }
+            }
+            r => r,
+        },
         Err(r) => Err(r),
     };
     let (r, path) = match read {

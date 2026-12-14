@@ -41,7 +41,9 @@ String linkWords(Object e) {
     'no worker' => '连不上分享外链的服务',
     'worker failed' => '分享外链的服务出错了，等一会再试',
     'bad settings' => '分享外链的设置不对，在中心服务设置里改',
-    'not handed over' || 'needs a person' || 'gone' || 'denied' || 'offline' || 'no session' => fileWords(why),
+    // A link is not made from a tap: the history is not looked at for it.
+    'not handed over' || 'needs a person' => '这个文件不在清单里了，等一下再点',
+    'gone' || 'denied' || 'offline' || 'no session' => fileWords(why),
     _ => '没有生成链接',
   };
 }

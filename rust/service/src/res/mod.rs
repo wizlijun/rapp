@@ -11,6 +11,8 @@ pub mod preview;
 #[cfg(windows)]
 mod preview_win;
 mod screen;
+#[cfg(test)]
+mod history_tests;
 pub mod send;
 pub mod serve;
 pub mod there;
