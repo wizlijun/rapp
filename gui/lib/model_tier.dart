@@ -334,19 +334,23 @@ typedef PickOption = ({ModelPick pick, Tier tier});
 
 /// Where the model choosers put [options] (spec §5): 强·H and 中·H first, then the others as usual; MX, 0 and L go
 /// under 「更多」.
-({List<PickOption> first, List<PickOption> more}) pickerOrder(List<PickOption> options) {
-  int rank(PickOption o) => switch ((o.tier, o.pick.effort)) {
+({List<PickOption> first, List<PickOption> more}) pickerOrder(List<PickOption> options) =>
+    pickerOrderBy(options, tier: (o) => o.tier, effort: (o) => o.pick.effort);
+
+/// [pickerOrder] of any option that has a [tier] and an [effort].
+({List<T> first, List<T> more}) pickerOrderBy<T>(List<T> options, {required Tier Function(T) tier, required Effort Function(T) effort}) {
+  int rank(T o) => switch ((tier(o), effort(o))) {
         (Tier.strong, Effort.high) => 0,
         (Tier.mid, Effort.high) => 1,
         _ => 2,
       };
-  bool rare(PickOption o) => o.pick.effort == Effort.max || o.pick.effort == Effort.none || o.pick.effort == Effort.low;
-  int byTier(PickOption a, PickOption b) {
+  bool rare(T o) => effort(o) == Effort.max || effort(o) == Effort.none || effort(o) == Effort.low;
+  int byTier(T a, T b) {
     final r = rank(a).compareTo(rank(b));
     if (r != 0) return r;
-    final t = a.tier.index.compareTo(b.tier.index);
+    final t = tier(a).index.compareTo(tier(b).index);
     if (t != 0) return t;
-    return b.pick.effort.index.compareTo(a.pick.effort.index);
+    return effort(b).index.compareTo(effort(a).index);
   }
 
   final first = options.where((o) => !rare(o)).toList()..sort(byTier);

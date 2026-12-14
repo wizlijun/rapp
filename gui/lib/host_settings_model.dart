@@ -914,25 +914,139 @@ Future<({HostModels? now, String? said})> writeHostModels(Future<Map<String, dyn
   }
 }
 
-/// 「加一个」's choices: each maker of [table], its models at each depth it has, in the tier the table puts them, but
-/// those [have] lists; in [pickerOrder] (more go under 「更多」).
-List<({Vendor vendor, List<PickOption> first, List<PickOption> more})> hostModelChoices(ModelTable table, List<HostModelRow> have) {
+/// A model·depth the 模型 tab offers (「＋」, 「加一个」, a cell tapped): the maker as a row writes it ([known]: one the table
+/// has), the model as a row writes it (the table's id, or the id the Host's AI tool takes), the depth, the name to show,
+/// and the tier it goes into from 「加一个」: the table's, else that of the family the table matches, else 中.
+class HostModelOption {
+  const HostModelOption({required this.vendor, required this.model, required this.effort, required this.name, required this.tier});
+  final String vendor, model, name;
+  final Effort effort;
+  final Tier tier;
+
+  Vendor? get known => vendorOf(vendor);
+
+  /// As a key and in tests: 「anthropic/claude-opus-5-5·H」.
+  String get id => '$vendor/$model·${effort.abbr}';
+
+  /// What it says: 「Opus 5.5 · H」.
+  String get label => '$name · ${effort.abbr}';
+
+  HostModelRow row(Tier into) => HostModelRow(vendor, model, effort.abbr, into.name);
+
+  bool isRow(HostModelRow r) => r.vendor == vendor && r.model == model && r.effort == effort.abbr;
+
+  HostModelOption named(String n) => HostModelOption(vendor: vendor, model: model, effort: effort, name: n, tier: tier);
+
+  @override
+  String toString() => id;
+}
+
+/// One maker's options: those to show at once, and those under 「更多」.
+typedef HostModelGroup = ({String vendor, List<HostModelOption> first, List<HostModelOption> more});
+
+/// The models the Host's own AI tool lists (`host_get`'s `model_list`, SF-261214-02): opencode's and agy's, each id as
+/// the tool takes it and the name it shows (null: none).
+typedef HostToolModels = ({String prog, List<({String id, String? name})> models});
+
+/// [v] (`host_get`'s `model_list`) read; null when it is not there (an older device, a tool of one maker, a list not
+/// read) or has no model.
+HostToolModels? hostToolModels(Object? v) {
+  if (v is! Map || v['prog'] is! String) return null;
+  final models = [
+    for (final m in _list(v['models']))
+      if (m is Map && m['id'] is String && (m['id'] as String).trim().isNotEmpty)
+        (id: (m['id'] as String).trim(), name: m['name'] is String && (m['name'] as String).trim().isNotEmpty ? (m['name'] as String).trim() : null),
+  ];
+  return models.isEmpty ? null : (prog: v['prog'] as String, models: models);
+}
+
+final _depthTail = RegExp(r'-(none|minimal|low|medium|high|xhigh|max)$');
+
+/// The table's model that [id] is exactly (its maker's prefix, `opencode/`, and a depth at its end, agy's `-high`,
+/// left out): not a family match, so 「claude-opus-4-5」 is not 「Opus 5.5」.
+TableModel? hostTableModelOf(ModelTable? table, String id) {
+  if (table == null) return null;
+  final s = id.trim().toLowerCase();
+  final bare = s.substring(s.lastIndexOf('/') + 1);
+  return table.model(bare) ?? table.model(bare.replaceFirst(_depthTail, ''));
+}
+
+/// The choices of 「加一个」, 「＋」 and a cell, but those [have] lists: from the Host's AI tool's own list where the device
+/// gives one ([tool]; opencode, agy), else from [table] (each maker, its models at each depth it has); a maker a group.
+List<HostModelGroup> hostModelChoices(ModelTable table, List<HostModelRow> have, {HostToolModels? tool}) {
+  final options = tool == null ? _tableOptions(table) : _toolOptions(table, tool);
+  final out = <HostModelGroup>[];
+  for (final vendor in [
+    for (final v in Vendor.values)
+      if (options.any((o) => o.vendor == v.name)) v.name,
+    ...{for (final o in options) o.vendor}.where((v) => vendorOf(v) == null),
+  ]) {
+    var os = [
+      for (final o in options)
+        if (o.vendor == vendor && !have.any(o.isRow)) o,
+    ];
+    // Two providers of one model (opencode's `ones/…` and `opencode/…`): each says which.
+    os = [
+      for (final o in os)
+        if (os.where((x) => x.name == o.name && x.effort == o.effort).length > 1 && o.model.contains('/'))
+          o.named('${o.name}（${o.model.substring(0, o.model.lastIndexOf('/'))}）')
+        else
+          o,
+    ];
+    if (os.isEmpty) continue;
+    // A tool's list: each model once at H at once, its other depths under 「更多」.
+    final o = tool == null
+        ? pickerOrderBy(os, tier: (o) => o.tier, effort: (o) => o.effort)
+        : (first: os.where((o) => o.effort == Effort.high).toList(), more: os.where((o) => o.effort != Effort.high).toList());
+    out.add((vendor: vendor, first: o.first, more: o.more));
+  }
+  return out;
+}
+
+List<HostModelOption> _tableOptions(ModelTable table) {
   final defaults = ModelPolicy.defaults(table);
   return [
     for (final v in Vendor.values)
       if (table.efforts[v] case final efforts?)
-        () {
-          final options = <PickOption>[
-            for (final m in table.models.where((m) => m.vendor == v))
-              for (final e in efforts)
-                if (!have.any((r) => r.vendor == v.name && r.model == m.id && r.effort == e.abbr))
-                  (pick: ModelPick(v, m.id, e), tier: defaults.tierOf(m, e) ?? m.tier),
-          ];
-          final o = pickerOrder(options);
-          return (vendor: v, first: o.first, more: o.more);
-        }(),
+        for (final m in table.models.where((m) => m.vendor == v))
+          for (final e in efforts) HostModelOption(vendor: v.name, model: m.id, effort: e, name: m.name, tier: defaults.tierOf(m, e) ?? m.tier),
   ];
 }
+
+/// A tool's models: the maker as the table detects it, else the first word of the id (`glm`, `kimi`); each at the
+/// depth its id says (agy's `-high`), else at each depth the maker has (L M H for a maker the table does not know),
+/// else (agy, where the depth is part of the model) at H.
+List<HostModelOption> _toolOptions(ModelTable table, HostToolModels tool) {
+  final defaults = ModelPolicy.defaults(table);
+  final out = <HostModelOption>[];
+  for (final m in tool.models) {
+    final model = m.id.toLowerCase();
+    // What MODELS.md can hold.
+    if (model.length > 80 || !RegExp(r'^[a-z0-9._:/-]+$').hasMatch(model)) continue;
+    final seen = table.identify(model);
+    final exact = hostTableModelOf(table, model);
+    final known = exact?.vendor ?? seen.vendor;
+    final vendor = known?.name ?? RegExp(r'^[a-z]+').firstMatch(seen.plain)?[0] ?? 'other';
+    final depthInName = agyDepth(tool.prog, model);
+    final efforts = switch ((tool.prog, depthInName, known)) {
+      (_, final e?, _) => [e],
+      ('agy', _, _) => [Effort.high],
+      (_, _, final v?) => table.efforts[v] ?? Effort.values,
+      _ => const [Effort.low, Effort.medium, Effort.high],
+    };
+    // The tool's own name, less a depth it adds (「Gemini 4 Neon (High)」); else the id without its provider.
+    final own = m.name?.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '').trim();
+    final shown = exact?.name ?? (own != null && own.isNotEmpty && depthInName != null ? own : m.name) ?? model.substring(model.lastIndexOf('/') + 1);
+    for (final e in efforts) {
+      final tier = exact != null ? defaults.tierOf(exact, e) ?? exact.tier : seen.model?.tier ?? Tier.mid;
+      out.add(HostModelOption(vendor: vendor, model: model, effort: e, name: shown, tier: tier));
+    }
+  }
+  return out;
+}
+
+/// The depth agy's model [id] carries (`gemini-4-neon-high`); null for another tool, or an id that carries none.
+Effort? agyDepth(String prog, String id) => prog == 'agy' ? parseEffort(_depthTail.firstMatch(id)?[1]) : null;
 
 /// One line of the 模型 tab's matrix (SF-261213-03): a maker as MODELS.md names it ([known]: the table's), and its rows
 /// in each tier, the deepest first (MX XH H M L 0).
@@ -974,7 +1088,8 @@ List<HostModelLine> hostModelMatrix(List<HostModelRow> rows) {
 /// the line already shows (「DeepSeek V4 Pro」 is 「V4 Pro」; 「GPT」 and 「Gemini」 are the model's own).
 String hostModelCellName(HostModelRow r) {
   final table = ModelTable.current;
-  final name = table?.model(r.model)?.name ?? r.model;
+  // A tool's id: the table's name for it, else the id without its provider (opencode's `opencode/`).
+  final name = hostTableModelOf(table, r.model)?.name ?? r.model.substring(r.model.lastIndexOf('/') + 1);
   final maker = switch (vendorOf(r.vendor)) { final v? => table?.vendorNames[v], _ => null };
   if (maker != null && name.length > maker.length + 1 && name.toLowerCase().startsWith('${maker.toLowerCase()} ')) {
     return name.substring(maker.length + 1);

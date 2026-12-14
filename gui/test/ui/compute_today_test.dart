@@ -90,7 +90,7 @@ void main() {
     expect([for (final r in counted) r.workMin], [150, 90, 100, 30]);
     expect(byId['m2']!.workMin, 400, reason: 'left out, shown with its own numbers');
     expect((c.workMin, c.busyMin), (370, 310));
-    expect((c.value, c.sub), ('6.2h / 5.2h', '8 个任务 · ≈\$24.0'));
+    expect((c.value, c.sub), ('6.2/5.2h', '8 个任务 · ≈\$24.0'));
     expect(c.counted, 4);
     expect(c.summed, isTrue);
     expect(c.at, nowU - 10);
@@ -101,14 +101,14 @@ void main() {
       dev(null, 'Mac', usage(at: nowU, tasks: 1, busy: 30, equiv: 1)),
       dev('m1', 'mini', usage(at: nowU - 86400, date: '2026-12-12', tasks: 9, busy: 600, equiv: 90), offline: true),
     ], now);
-    expect((c.value, c.sub), ('0.5h / 0.5h', '1 个任务 · ≈\$1.0'));
+    expect((c.value, c.sub), ('0.5/0.5h', '1 个任务 · ≈\$1.0'));
     expect(c.rows[1].counted, isFalse);
     expect(c.rows[1].note, '离线 · 不是今天的数，没算');
   });
 
   test('another zone without its tasks: its own today when it is this date, else left out', () {
     final same = computeToday([dev('m3', 'linux', usage(at: nowU, offset: here + 3600, tasks: 2, busy: 60, equiv: 4))], now);
-    expect((same.value, same.rows.single.note), ('1.0h / 1.0h', '按它那边的今天算'));
+    expect((same.value, same.rows.single.note), ('1.0/1.0h', '按它那边的今天算'));
     final other = computeToday([dev('m3', 'linux', usage(at: nowU, date: '2026-12-14', offset: here + 12 * 3600, tasks: 2, busy: 60))], now);
     expect((other.value, other.sub), ('—', '没有今天的新数'));
     expect(other.rows.single.note, '它那边是 12-14，没算');
@@ -116,7 +116,7 @@ void main() {
 
   test('a device from before utc_offset, with today\'s date, counts as this zone', () {
     final u = AiUsage(at: nowU, today: const AiPeriod(date: '2026-12-13', tasks: 1, busyMin: 6, cost: AiCost(equiv: 0.5)));
-    expect(computeToday([dev(null, 'Mac', u)], now).value, '0.0h / 0.1h');
+    expect(computeToday([dev(null, 'Mac', u)], now).value, '0.0/0.1h');
   });
 
   test('still backfilling; nothing; paid cost is an estimate too', () {
@@ -132,14 +132,14 @@ void main() {
       dev(null, 'Mac', usage(at: nowU, tasks: 1, busy: 60, equiv: 2)),
       dev('m1', 'mini', usage(at: nowU, backfilling: true)),
     ], now);
-    expect((c.value, c.counted), ('1.0h / 1.0h', 1));
+    expect((c.value, c.counted), ('1.0/1.0h', 1));
     expect(c.rows[1].note, '还在统计，没算');
   });
 
   test('工时 / 忙碌 of one device: 工时 first, longer than 忙碌 when tasks ran side by side', () {
     final c = computeToday([dev(null, 'Mac', usage(at: nowU, tasks: 7, busy: 372, work: 744, equiv: 41.3))], now);
     expect((c.workMin, c.busyMin), (744, 372));
-    expect(c.value, '12.4h / 6.2h');
+    expect(c.value, '12.4/6.2h');
     expect(c.subParts, ['7 个任务', r'≈$41.3']);
   });
 
@@ -167,13 +167,37 @@ void main() {
     expect((byId['m2']!.workMin, byId['m2']!.busyMin, byId['m2']!.counted), (600, 300, false));
     // By hand: 工时 120 + 30 + 90 = 240 min = 4.0h; 忙碌 90 + 30 + 50 = 170 min = 2.8h.
     expect((c.workMin, c.busyMin), (240, 170));
-    expect(c.value, '4.0h / 2.8h');
+    expect(c.value, '4.0/2.8h');
     expect(c.counted, 3);
   });
 
-  test('the pair is said as the block says hours', () {
-    expect(computePair(744, 372), '12.4h / 6.2h');
-    expect(computePair(7200, 600), '120h / 10.0h');
+  // SF-261213-32: 「12.4/6.2h」, the unit once at the end, both numbers said one way.
+  test('the pair: 工时/忙碌 with the unit once at the end, no spaces', () {
+    expect(computePair(744, 372), '12.4/6.2h');
+    expect(computePair(744, 372), isNot(contains(' ')));
+    expect('h'.allMatches(computePair(744, 372)), hasLength(1));
+  });
+
+  test('the pair under an hour: tenths of an hour, as aiHours says them', () {
+    expect(computePair(30, 12), '0.5/0.2h');
+    expect(computePair(45, 3), '0.8/0.1h');
+    expect(aiHours(30), '0.5h', reason: 'the same tenths the rest of the app says');
+  });
+
+  test('the pair with one large and one small: both whole hours once one reaches 100', () {
+    expect(computePair(7200, 600), '120/10h');
+    expect(computePair(6000, 30), '100/1h');
+    // Below 100 both keep their tenth, however far apart.
+    expect(computePair(5994, 6), '99.9/0.1h');
+  });
+
+  test('the pair at 0', () {
+    expect(computePair(0, 0), '0.0/0.0h');
+    expect(computePair(90, 0), '1.5/0.0h');
+  });
+
+  test('the widest the block is sized for, and the words the menu heads its rows with', () {
+    expect(computeWidest, '99.0/99.0h');
     expect(computeWords, '工时 / 忙碌');
   });
 }
