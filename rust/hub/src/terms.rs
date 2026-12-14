@@ -174,6 +174,10 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
             if r["instead_of"].is_string() {
                 e["instead_of"] = r["instead_of"].clone();
             }
+            // How long each step took there (SF-261213-33), for measuring.
+            if r["took"].is_object() {
+                e["took"] = r["took"].clone();
+            }
             e
         }
     }
@@ -312,6 +316,10 @@ mod tests {
         assert_eq!(e, json!({"event":"term_created","id":"d1","term":"term:pty:c"}));
         let e = event(&op, "d1", &json!({"id": "term:pty:c", "instead_of": "Ghostty"}));
         assert_eq!(e, json!({"event":"term_created","id":"d1","term":"term:pty:c","instead_of":"Ghostty"}));
+        // How long each step took there goes on (SF-261213-33).
+        let took = json!({"look": 1, "launch": 2, "run": 3, "all": 6});
+        let e = event(&op, "d1", &json!({"id": "term:pty:c", "took": took}));
+        assert_eq!(e, json!({"event":"term_created","id":"d1","term":"term:pty:c","took":took}));
     }
 
     #[test]

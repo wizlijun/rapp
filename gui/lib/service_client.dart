@@ -857,6 +857,12 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     await _remoteRequest({'cmd': 'term_front', 'term': term});
   }
 
+  /// Ends this machine's text terminal [term] (its program too): a new one that came after its 新建 was given up
+  /// (SF-261213-33). An older service refuses it.
+  Future<void> termClose(String term) async {
+    await _remoteRequest({'cmd': 'term_close', 'term': term});
+  }
+
   /// Puts this machine's text terminal [term]'s window at the top left of its screen and the standard size
   /// (SF-261211-03). Errors as [termFront]'s.
   Future<void> termReset(String term) async {

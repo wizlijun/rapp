@@ -492,9 +492,15 @@ async fn open_runs_the_shell_as_a_login_shell() {
     let w = Worker::start_launching().await;
     let path = default_shell(&w).await;
     let file_name = path.rsplit('/').next().unwrap().to_string();
-    let r = w.ask(json!({"op":"open","shell":path,"app":"Terminal"})).await;
+    let mut r = w.ask(json!({"op":"open","shell":path,"app":"Terminal"})).await;
     let st = pty::wait_status(&w.pty_dir(), &file_name).await;
     let id = format!("term:pty:{}", st.key.clone().unwrap());
+    // How long each step took (SF-261213-33): looking at the screen, the launcher, the run showing itself.
+    let took = r[0].as_object_mut().unwrap().remove("took").expect("took");
+    for k in ["look", "launch", "run", "all"] {
+        assert!(took[k].is_u64(), "{took}");
+    }
+    assert!(took["all"].as_u64() >= took["run"].as_u64(), "{took}");
     assert_eq!(r, [json!({"id": id})]);
     let list = &w.ask(json!({"op": "list"})).await[0];
     let t = row(list, &id).unwrap();
@@ -518,7 +524,8 @@ async fn open_without_shell_uses_the_default() {
     let w = Worker::start_launching().await;
     let path = default_shell(&w).await;
     let file_name = path.rsplit('/').next().unwrap().to_string();
-    let r = w.ask(json!({"op":"open","cwd":"/tmp","name":"x","command":"claude","app":"Terminal"})).await;
+    let mut r = w.ask(json!({"op":"open","cwd":"/tmp","name":"x","command":"claude","app":"Terminal"})).await;
+    r[0].as_object_mut().unwrap().remove("took");
     let st = pty::wait_status(&w.pty_dir(), &file_name).await;
     assert_eq!(r, [json!({"id": format!("term:pty:{}", st.key.clone().unwrap())})]);
     assert_ne!(st.name, "x");
@@ -562,7 +569,8 @@ async fn open_ghostty(program: &str, instead_of: Option<&str>) {
     let w = Worker::start_with(dir, None, None, Some(&script)).await;
     let path = default_shell(&w).await;
     let file_name = path.rsplit('/').next().unwrap().to_string();
-    let r = w.ask(json!({"op":"open","shell":path,"app":"Ghostty"})).await;
+    let mut r = w.ask(json!({"op":"open","shell":path,"app":"Ghostty"})).await;
+    r[0].as_object_mut().unwrap().remove("took");
     let st = pty::wait_status(&w.pty_dir(), &file_name).await;
     let mut want = json!({"id": format!("term:pty:{}", st.key.clone().unwrap())});
     if let Some(app) = instead_of {
