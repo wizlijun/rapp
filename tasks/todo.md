@@ -5086,3 +5086,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.231-omarchy-x86_64.tar.gz`（43,405,952 bytes，`5fbee90c024a2c21feb15b5e86a4284c4794e54888edfc1215eb24148279e6c8`）
   - `rapp-omarchy-0.15.231-1-x86_64.pkg.tar.zst`（40,394,283 bytes，`33a26efd1854381901abd9d192486f377f28c295f1057f8473d03a42c82441fb`）
   - `rapp-0.15.231-omarchy-x86_64-SHA256SUMS`（211 bytes，`f6e74e8920b35bbb9a5a1ea8e80a298f5940976a5f77c255dbb3d8a458dc0391`）
+
+## Linux 0.15.233 版本跟随对齐发布（合并覆盖 0.15.232–0.15.233，2026-12-15）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.233`（GitHub Release ID `481906436`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-15-linux-015233-parity.md`），合并覆盖 `0.15.232`–`0.15.233`（`fix/sf-261213-35` 终端历史里的路径点了能打开，以及 `feat/canvas-win` Windows WebView2 项目画布外壳）。`v0.15.232`（Release ID `481773521`）已核实无残留 Linux 资产。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Rust `rapp-term paths` 16/16 + `paths_with_the_history`、`rapp-service res::history_tests::` 6/6 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 5 组测试 `+525/525` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.233`（Release ID `481906436`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.233-omarchy-x86_64.tar.gz`（43,453,398 bytes，`4c518f127c96391dd9f47c680d6e3f0fed2e268ebedde9c2f97c7a4a329d1c9e`）
+  - `rapp-omarchy-0.15.233-1-x86_64.pkg.tar.zst`（40,420,212 bytes，`48557d9f07437f7271f4c9a5f55a11e89eca8cc45c0e9f092eb69a4c1caa1668`）
+  - `rapp-0.15.233-omarchy-x86_64-SHA256SUMS`（211 bytes，`f2bb93597f47dad1fcd77661dd0207cb664c9a2ab319c45f7abdda9484504d6e`）
