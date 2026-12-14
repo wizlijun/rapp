@@ -221,6 +221,20 @@ try {
         $true
     }
 
+    Check 'LICENSE.WebView2.txt present with Microsoft notice and no WebView2Loader.dll shipped' {
+        $lic = Join-Path $unpackDir 'LICENSE.WebView2.txt'
+        if (-not (Test-Path -LiteralPath $lic)) { return $false }
+        $txt = (Get-Content -LiteralPath $lic -Raw).TrimStart([char]0xFEFF)
+        if (-not $txt.StartsWith('Copyright (C) Microsoft Corporation.')) { return $false }
+        $badDll = Get-ChildItem -LiteralPath $unpackDir -Recurse -File -Filter 'WebView2Loader.dll'
+        if ($badDll.Count -gt 0) { return $false }
+        $imports = Get-PeImportedDlls (Join-Path $unpackDir 'rapp-gui.exe')
+        foreach ($imp in $imports) {
+            if ($imp.ToLowerInvariant() -eq 'webview2loader.dll') { return $false }
+        }
+        $true
+    }
+
     Check 'executables report matching version and protocol' {
         $expectedProto = Get-ExpectedProtocol
         $cliVer = (& (Join-Path $unpackDir 'rapp-cli.exe') --version | Out-String).Trim()

@@ -49,6 +49,24 @@ bool FlutterWindow::OnCreate() {
 
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  // Clip sibling/child windows so the embedded WebView2 child HWND stays
+  // painted above the Flutter view without flickering (canvas plan D, DD1).
+  if (HWND main_hwnd = GetHandle()) {
+    const LONG_PTR main_style = ::GetWindowLongPtrW(main_hwnd, GWL_STYLE);
+    ::SetWindowLongPtrW(main_hwnd, GWL_STYLE, main_style | WS_CLIPCHILDREN);
+  }
+  if (HWND view_hwnd = flutter_controller_->view()->GetNativeWindow()) {
+    const LONG_PTR view_style = ::GetWindowLongPtrW(view_hwnd, GWL_STYLE);
+    ::SetWindowLongPtrW(view_hwnd, GWL_STYLE, view_style | WS_CLIPSIBLINGS);
+    ::SetWindowPos(view_hwnd, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                       SWP_FRAMECHANGED);
+  }
+  if (!is_cm_) {
+    canvas_channel_ =
+        std::make_unique<rapp::CanvasChannel>(messenger, GetHandle());
+  }
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
     if (system_channel_) {
@@ -68,6 +86,7 @@ void FlutterWindow::OnDestroy() {
   if (!is_cm_) {
     ::WTSUnRegisterSessionNotification(GetHandle());
   }
+  canvas_channel_.reset();
   sumi_candidates_channel_.reset();
   local_ime_channel_.reset();
   dictation_channel_.reset();
@@ -117,10 +136,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     dictation_channel_->OnTimer();
     return 0;
   }
+  if (message == WM_TIMER && wparam == rapp::kCanvasRestoreTimerId &&
+      canvas_channel_) {
+    canvas_channel_->OnRestoreTimer();
+    return 0;
+  }
 
   switch (message) {
     case WM_CLOSE:
       if (!is_cm_) {
+        if (canvas_channel_) {
+          canvas_channel_->SetMainHidden(true);
+        }
         ::ShowWindow(hwnd, SW_HIDE);
         if (system_channel_) {
           system_channel_->NotifyVisibility();
@@ -134,8 +161,40 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         return 0;
       }
       break;
+    case WM_MOVE:
+      if (canvas_channel_) {
+        canvas_channel_->ParentMoved();
+      }
+      break;
     case WM_SHOWWINDOW:
+      if (canvas_channel_) {
+        canvas_channel_->SetMainHidden(wparam == FALSE || ::IsIconic(hwnd));
+      }
+      if (system_channel_) {
+        system_channel_->NotifyVisibility();
+      }
+      if (sumi_candidates_channel_) {
+        sumi_candidates_channel_->SyncEligibility();
+      }
+      if (dictation_channel_) {
+        dictation_channel_->RefreshFocus();
+      }
+      break;
     case WM_SIZE:
+      if (canvas_channel_) {
+        canvas_channel_->SetMainHidden(wparam == SIZE_MINIMIZED ||
+                                       !::IsWindowVisible(hwnd));
+      }
+      if (system_channel_) {
+        system_channel_->NotifyVisibility();
+      }
+      if (sumi_candidates_channel_) {
+        sumi_candidates_channel_->SyncEligibility();
+      }
+      if (dictation_channel_) {
+        dictation_channel_->RefreshFocus();
+      }
+      break;
     case WM_ACTIVATE:
       if (system_channel_) {
         system_channel_->NotifyVisibility();

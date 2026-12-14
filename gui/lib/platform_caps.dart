@@ -154,6 +154,7 @@ class PlatformCaps {
             ctrlIsAppModifier: true,
             desktopChannel: 'rapp/windows',
             trayIcon: 'assets/tray_icon.ico',
+            canvas: CanvasHost.embedded,
           ),
         'linux' => const PlatformCaps(
             hasService: true,
