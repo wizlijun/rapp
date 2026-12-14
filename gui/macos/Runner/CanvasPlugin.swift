@@ -50,11 +50,16 @@ final class CanvasPlugin: NSObject, FlutterPlatformViewFactory, NSWindowDelegate
   func createArgsCodec() -> (NSObjectProtocol & FlutterMessageCodec)? { FlutterStandardMessageCodec.sharedInstance() }
 
   /// `id`: the pane's. A view made again for the same id takes the same page, which is not loaded again; while the page
-  /// is in its own window the view stays empty.
+  /// is in its own window the view stays empty. A view with no id stays empty: no page that nothing could reach.
   func create(withViewIdentifier viewId: Int64, arguments args: Any?) -> NSView {
     let id = (args as? [String: Any])?["id"] as? String ?? ""
+    guard !id.isEmpty else {
+      NSLog("rapp canvas: a view with no id, left empty")
+      return NSView()
+    }
     let page = pages[id] ?? open(id)
-    let host = CanvasHostView(page.canvas.web) { [weak page] in page?.window == nil }
+    // A page closed since (gone) is never home: the web view must not come back into a view Flutter still holds.
+    let host = CanvasHostView(page.canvas.web) { [weak page] in page.map { $0.window == nil } ?? false }
     page.host = host
     if page.window == nil { host.take() }
     return host
@@ -66,7 +71,7 @@ final class CanvasPlugin: NSObject, FlutterPlatformViewFactory, NSWindowDelegate
       tapped: { [weak self] in self?.touchedJustNow(id) ?? false },
       tell: { [weak self] more in self?.tell(id, more) })
     let page = Page(canvas)
-    if !id.isEmpty { pages[id] = page }
+    pages[id] = page
     watch()
     return page
   }

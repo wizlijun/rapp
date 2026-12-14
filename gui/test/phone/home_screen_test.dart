@@ -6,9 +6,9 @@ import 'package:rapp/canvas/canvas_index.dart' show CanvasSummary, SummaryState;
 import 'package:rapp/canvas/canvas_page.dart';
 import 'package:rapp/canvas/canvas_pane.dart';
 import 'package:rapp/host_profile_model.dart';
-import 'package:rapp/platform_caps.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/phone/home_screen.dart';
@@ -731,10 +731,11 @@ void main() {
     expect(find.byType(HostSettingsPage), findsOneWidget);
     expect(find.text('上岗了，Host 正在启动'), findsOneWidget);
   });
+
   // ---- 画布 (canvas plan C U17, C14, C15) ----
 
-  CanvasSummary ready(String project, String file, {int frames = 1, int? latest}) =>
-      CanvasSummary(project: project, state: SummaryState.ready, device: 'm1', canvases: [file], frames: frames, latest: latest);
+  CanvasSummary ready(String project, String file, {int frames = 1, int? latest}) => CanvasSummary(
+      project: project, state: SummaryState.ready, device: 'm1', canvases: [file], frames: frames, latest: latest);
 
   testWidgets('画布 sits between 在干活 and 我的设备 with one row per project with a canvas', (tester) async {
     await boot(tester, clock: () => DateTime(2026, 12, 14, 9));
@@ -742,7 +743,10 @@ void main() {
     final a = s.createProject('甲')!, b = s.createProject('乙')!, c = s.createProject('丙')!;
     s.canvasIndex.debugSummary(ready(a.id, 'canvas/进度.canvas', frames: 3, latest: at));
     s.canvasIndex.debugSummary(CanvasSummary(
-        project: b.id, state: SummaryState.ready, device: 'm1', canvases: const ['canvas/发布.canvas', 'canvas/a.canvas']));
+        project: b.id,
+        state: SummaryState.ready,
+        device: 'm1',
+        canvases: const ['canvas/发布.canvas', 'canvas/a.canvas']));
     s.canvasIndex.debugSummary(CanvasSummary(project: c.id, state: SummaryState.none, device: 'm1'));
     await tester.pump();
     expect(find.byKey(Key('home-canvas-${a.id}')), findsOneWidget);
@@ -757,7 +761,8 @@ void main() {
     // Working sessions: under the last of them.
     await terms(tester, many('k', 'working', 2));
     expect(find.text('在干活的'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('画布')).dy, greaterThan(tester.getTopLeft(find.text('codex · k1 · mini')).dy));
+    expect(tester.getTopLeft(find.text('画布')).dy,
+        greaterThan(tester.getTopLeft(find.text('codex · k1 · mini')).dy));
   });
 
   testWidgets('no section when no project has a canvas', (tester) async {
@@ -822,4 +827,3 @@ void main() {
     expect(panes.single.calls, contains('close'));
   });
 }
-

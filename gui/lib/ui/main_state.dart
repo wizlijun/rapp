@@ -1711,9 +1711,7 @@ class MainState extends ChangeNotifier {
         // several devices: their cards are on 全景 too.
         if (n.kind == NeedKind.aiUsage || n.device == localLoadId) {
           corner = null;
-          overview = true;
-          logs = false;
-          _blur();
+          _showOverview();
           notifyListeners();
         } else {
           showDevice(n.device!);
@@ -10498,9 +10496,8 @@ class MainState extends ChangeNotifier {
     switch (e) {
       case CanvasDetached(:final detached):
         canvasDetached = detached;
-        // Put back: it is in the main area again.
-        if (!detached && caps.canvas == CanvasHost.embedded) canvasShown = true;
-        notifyListeners();
+        // Put back: it is in the main area again, over 日志 and the side panel.
+        detached ? notifyListeners() : showCanvas();
       case CanvasWindowClosed():
         // Its own window's close button closes the canvas (C2).
         closeCanvas();

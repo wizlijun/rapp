@@ -103,7 +103,8 @@ enum WebOffline {
       .map { #"{"trigger":{"url-filter":"\#($0)"},"action":{"type":"block"}}"# }
       .joined(separator: ",")
     WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: "[\(json)]") {
-      rules, _ in
+      rules, error in
+      if rules == nil { NSLog("rapp: the offline rule list did not compile: %@", String(describing: error)) }
       made = made ?? rules
       done(made)
     }
