@@ -50,6 +50,7 @@ import 'term_apps.dart' show LocalTermAppsSection;
 import 'tokens.dart';
 import 'top_bar.dart';
 import 'wait_card.dart';
+import 'say_bar.dart';
 
 /// Where there is nowhere to open a folder (Android), no opener: the widgets hide their button.
 Future<void> Function(String dir)? _folderOpener(BuildContext context) => caps.opensFolders
@@ -59,7 +60,7 @@ Future<void> Function(String dir)? _folderOpener(BuildContext context) => caps.o
         } catch (e) {
           // A failed share (the zip could not be made, no such folder) is shown, not left as an uncaught error.
           if (context.mounted) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('打不开这个文件夹')));
+            sayBar(ScaffoldMessenger.maybeOf(context), '打不开这个文件夹');
           }
           debugPrint('rapp: open folder failed: ${e.runtimeType}');
         }

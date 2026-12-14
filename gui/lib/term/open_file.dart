@@ -19,6 +19,7 @@ import 'folder_page.dart' show openFolder;
 import 'get_progress.dart';
 import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
 import '../ui/popup_motion.dart';
+import '../ui/say_bar.dart';
 
 /// A get this short says nothing (spec §18 一).
 const _quietFor = Duration(seconds: 1);
@@ -542,7 +543,7 @@ Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, vo
       return true;
     },
     away: (told) {
-      if (bar != null && bar.mounted) bar.showSnackBar(SnackBar(content: Text(told)));
+      if (bar != null && bar.mounted) sayBar(bar, told);
     },
     confirm: (f, {required there}) async {
       if (!context.mounted) return BigFile.cancel;

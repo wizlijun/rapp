@@ -10,6 +10,7 @@ import '../term/files_api.dart' show FileError, oldService;
 import '../term/link_api.dart';
 import '../term/open_file.dart' show fileWords;
 import '../ui/controls.dart' show RappMenuItem, menuAt, showRappMenu;
+import '../ui/say_bar.dart';
 
 /// The extensions a link can be made for (the service's list; a Rust test compares).
 const linkKinds = {'md', 'markdown', 'html', 'htm', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif', 'heic', 'heif', 'mp4', 'webm', 'mov'};
@@ -55,11 +56,9 @@ Future<void> shareAsLink(
   Future<void> Function(String text)? copy,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
-  void say(String words, {SnackBarAction? action, Duration duration = const Duration(seconds: 4)}) {
+  void say(String words, {SnackBarAction? action, bool keep = false, Duration duration = sayPlainFor}) {
     if (messenger != null) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(words), action: action, duration: duration));
+      sayBar(messenger, words, action: action, keep: keep, duration: duration, replace: true);
     } else {
       tell?.call(words);
     }
@@ -83,8 +82,8 @@ Future<void> shareAsLink(
   try {
     await doClip(linked.url);
   } catch (_) {
-    // The link is made: show it, so it can still be had.
-    return say(linked.url, action: action, duration: const Duration(seconds: 30));
+    // The link is made: show it, so it can still be had; it stays until its × is pressed, for copying out.
+    return say(linked.url, action: action, keep: true);
   }
   say(copiedWords(target.doc.expiry), action: action);
 }

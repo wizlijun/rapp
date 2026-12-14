@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'service_client.dart';
 import 'ui/controls.dart';
+import 'ui/say_bar.dart';
 
 /// Fires [onQuit] once the session count has been zero for [delay].
 /// Unknown counts (no status yet) never arm it.
@@ -67,7 +68,7 @@ class _CmPageState extends State<CmPage> {
     try {
       await widget.monitor.kick(sid);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('断开失败：$e')));
+      if (mounted) sayBar(ScaffoldMessenger.of(context), '断开失败：$e');
     }
   }
 

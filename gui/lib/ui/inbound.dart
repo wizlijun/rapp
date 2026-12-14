@@ -14,6 +14,7 @@ import 'card_detail.dart';
 import 'card_menu.dart';
 import 'session_block.dart' show LabelEdit, SessionCard;
 import 'tokens.dart';
+import 'say_bar.dart';
 
 /// The card's first line with no label: a text terminal by its name, as it is titled everywhere else; the desktop
 /// as 桌面; an app by the last part of its id (`com.apple.Safari` reads Safari), never the whole id.
@@ -148,7 +149,7 @@ class _InboundGroupState extends State<InboundGroup> {
     try {
       await widget.onKick(sid);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('断开失败：$e')));
+      if (mounted) sayBar(ScaffoldMessenger.maybeOf(context), '断开失败：$e');
     }
   }
 

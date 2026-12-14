@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/state/share_link_doc.dart';
 import 'package:rapp/term/files_api.dart' show FileError, oldService;
@@ -77,6 +78,115 @@ void main() {
     await t.tap(find.text('分享'));
     await t.pump();
     expect(shared, ['https://s/x']);
+  });
+
+  group('the line after 分享外链 (SF-261213-34)', () {
+    setUp(() => doc.set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.d30));
+    final close = find.byKey(const Key('say-close'));
+    final line = find.text('链接已复制，30 天后失效');
+
+    testWidgets('has 分享 and ×; × takes it down at once', (t) async {
+      await open(t, '/a/b.md', withShare: true);
+      expect(line, findsOneWidget);
+      expect(find.text('分享'), findsOneWidget);
+      expect(close, findsOneWidget);
+      expect(find.byTooltip('关闭'), findsOneWidget);
+      await t.tap(close);
+      await t.pumpAndSettle();
+      expect(line, findsNothing);
+    });
+
+    testWidgets('left alone it goes after 10 seconds (still there at 9)', (t) async {
+      await open(t, '/a/b.md', withShare: true);
+      await t.pump(const Duration(seconds: 9));
+      expect(line, findsOneWidget);
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(line, findsNothing);
+    });
+
+    testWidgets('a mouse over it holds it; moved off, 10 seconds from then', (t) async {
+      await open(t, '/a/b.md', withShare: true);
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(t.getCenter(line));
+      await t.pump(const Duration(seconds: 15));
+      expect(line, findsOneWidget);
+      await mouse.moveTo(Offset.zero);
+      await t.pump(const Duration(seconds: 9));
+      expect(line, findsOneWidget);
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(line, findsNothing);
+    });
+
+    // Tab, as a keyboard would, until [target] (or what is in it) has the focus.
+    Future<void> tabTo(WidgetTester t, Finder target) async {
+      for (var i = 0; i < 20; i++) {
+        await t.sendKeyEvent(LogicalKeyboardKey.tab);
+        await t.pump();
+        final at = FocusManager.instance.primaryFocus?.context;
+        if (at != null && find.descendant(of: target, matching: find.byElementPredicate((e) => e == at)).evaluate().isNotEmpty) return;
+        if (at != null && target.evaluate().contains(at)) return;
+      }
+      fail('Tab never reached $target');
+    }
+
+    for (final (what, at) in [
+      ('分享', find.ancestor(of: find.text('分享'), matching: find.byType(TextButton))),
+      ('×', find.byKey(const Key('say-close'))),
+    ]) {
+      testWidgets('keyboard focus on its $what holds it; focus gone, 10 seconds from then', (t) async {
+        await open(t, '/a/b.md', withShare: true);
+        await tabTo(t, at);
+        await t.pump(const Duration(seconds: 15));
+        expect(line, findsOneWidget);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await t.pump();
+        await t.pump(const Duration(seconds: 9));
+        expect(line, findsOneWidget);
+        await t.pump(const Duration(seconds: 1));
+        await t.pumpAndSettle();
+        expect(line, findsNothing);
+      });
+    }
+
+    testWidgets('a finger on it holds it too', (t) async {
+      await open(t, '/a/b.md', withShare: true);
+      final finger = await t.startGesture(t.getCenter(line));
+      await t.pump(const Duration(seconds: 15));
+      expect(line, findsOneWidget);
+      await finger.up();
+      await t.pump(const Duration(seconds: 9));
+      expect(line, findsOneWidget);
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(line, findsNothing);
+    });
+
+    testWidgets('the link shown when copying fails stays past 60 seconds; only × takes it down', (t) async {
+      for (final withShare in [true, false]) {
+        await open(t, '/a/b.md', withShare: withShare, copyFails: true);
+        await t.pump(const Duration(seconds: 60));
+        expect(find.text('https://s/x'), findsOneWidget);
+        expect(find.text('分享'), withShare ? findsOneWidget : findsNothing);
+        await t.tap(close);
+        await t.pumpAndSettle();
+        expect(find.text('https://s/x'), findsNothing);
+      }
+    });
+
+    testWidgets('a line without a button keeps its 4 seconds and has no ×', (t) async {
+      await open(t, '/a/b.pdf');
+      final refused = find.text('这种文件还不能生成链接');
+      expect(close, findsNothing);
+      await t.pump(const Duration(seconds: 3));
+      expect(refused, findsOneWidget);
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(refused, findsNothing);
+    });
   });
 
   testWidgets('the first time asks for the settings, then copies the link and says until when', (t) async {

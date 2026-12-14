@@ -13,6 +13,7 @@ import 'share_link.dart' show boxOf, shareMenu;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, askForOriginal;
 import '../ui/alert_marks.dart';
+import '../ui/say_bar.dart';
 
 class VideoPreviewPage extends StatefulWidget {
   const VideoPreviewPage(this.file, {super.key, this.play});
@@ -57,7 +58,7 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
   }
 
   void _tell(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted) sayBar(ScaffoldMessenger.of(context), text);
   }
 
   Future<void> _play(String path) async {

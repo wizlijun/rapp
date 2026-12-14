@@ -13,6 +13,7 @@ import '../ui/main_state.dart';
 import '../ui/tokens.dart' show BusyMark, ControlMetrics;
 import 'section_card.dart';
 import '../ui/popup_motion.dart';
+import '../ui/say_bar.dart';
 
 /// Where a reminder starts (bytes), per builtin and for all of them (§7.10).
 const centerSizeLines = {'prefs': 16 << 20, 'inputs': 500 << 20, 'pins': 64 << 20, 'rules': 64 << 20, 'gather': 500 << 20};
@@ -321,7 +322,7 @@ class _RulesHistoryPageState extends State<RulesHistoryPage> {
                 Navigator.pop(c);
                 final ok = await _rules.restore(name, text);
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok ? '已恢复这一版' : '没恢复成')));
+                  sayBar(ScaffoldMessenger.of(context), ok ? '已恢复这一版' : '没恢复成');
                   unawaited(_show(name));
                 }
               },
@@ -336,7 +337,7 @@ class _RulesHistoryPageState extends State<RulesHistoryPage> {
     if (!await _confirm(context, '删掉 ${_when(v.at)} 以前的旧版本？当前在用的那一版不会删。', '删掉')) return;
     final n = await _rules.dropBefore(name, v.at);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(n == null ? '没删成' : '删掉了 $n 个旧版本')));
+    sayBar(ScaffoldMessenger.of(context), n == null ? '没删成' : '删掉了 $n 个旧版本');
     unawaited(_show(name));
   }
 

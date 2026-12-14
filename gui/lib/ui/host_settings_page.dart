@@ -33,6 +33,7 @@ import 'tokens.dart';
 import 'alert_marks.dart';
 import '../human_press.dart';
 import 'popup_motion.dart';
+import 'say_bar.dart';
 
 const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
 const hostNoneText = '这台设备还没有 Host';
@@ -385,7 +386,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   void _say(String s) {
-    if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s)));
+    if (mounted) sayBar(ScaffoldMessenger.maybeOf(context), s);
   }
 
   /// 「上岗」 on a device without a Host; once it is at work the page reads it again.
@@ -1436,7 +1437,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                 if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(v)) {
                   d.since = v;
                 } else if (mounted) {
-                  ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(SnackBar(content: Text('日期要写成 ${hostToday()} 这样')));
+                  sayBar(ScaffoldMessenger.maybeOf(this.context), '日期要写成 ${hostToday()} 这样');
                 }
               }
             : null,
@@ -1584,7 +1585,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       why = '$e';
     }
     if (why != null && mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('头像没换成：$why')));
+      sayBar(ScaffoldMessenger.maybeOf(context), '头像没换成：$why');
     }
   }
 
