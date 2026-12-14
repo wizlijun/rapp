@@ -11,7 +11,7 @@
 | C 应用（Dart `gui/lib/canvas/`、全景和手机首页的入口、iOS/安卓/macOS 外壳） | `2026-12-14-rapp-canvas-p2c-app.md` | 12 个任务都做完、逐个审过；最后审阅已做（结论见下面「计划 C 合并前要修的」），**修改还没做，没合进 main** |
 | D Windows（WebView2）和 Linux（WebKitGTK）外壳 | `2026-12-14-rapp-canvas-p2d-desktop.md` | 没开始 |
 
-分支 `feat/canvas-p2`（worktree `.worktrees/canvas-p2`），写这份说明时 HEAD 是 `b4fd678e`。只提交在本机，没有推送。
+分支 `feat/canvas-p2`（worktree `.worktrees/canvas-p2`），写这份说明时 HEAD 是 `b4fd678e`。已推到 GitHub 的 `origin/feat/canvas-p2`（用户 2026-12-14 要求，算 CLAUDE.md「功能分支不推」的一次例外）。别的电脑：`git fetch origin && git switch feat/canvas-p2`。注意：计划 A、B 的合并提交只在这台 Mac 的本机 main 上，发版 session 推 main 之前远端 main 里没有它们。
 
 计划 C 的门禁（第 12 个任务跑的，在 `b4fd678` 上）：`flutter analyze` 无问题；`flutter test` +8727 全过；`gui/pages` vitest 258/258；iOS RunnerTests 37/37；安卓 Kotlin 单测 25/25、`scripts/build-android.sh debug` 编过；`flutter build macos --debug`（`FLUTTER_XCODE_RAPP_SPEECH=apple`，这个 worktree 没有 xasr 的库）编过。没改 Rust。
 
