@@ -82,6 +82,17 @@ impl Windows {
 
     /// [`Windows::service`] with the app lock's places (`Opts::applock`): the public mark is looked at there.
     pub async fn service_with(&self, host: Option<HostOpts>, applock: Option<rapp_applock::wipe::Places>) -> Service {
+        self.service_full(host, applock, Arc::new(FakeRunner::new()), None).await
+    }
+
+    /// [`Windows::service_with`] with the updater's programs and timings.
+    pub async fn service_full(
+        &self,
+        host: Option<HostOpts>,
+        applock: Option<rapp_applock::wipe::Places>,
+        runner: Arc<dyn rapp_service::Runner>,
+        update: Option<rapp_service::UpdateOpts>,
+    ) -> Service {
         let home = self.home();
         Service::start(rapp_service::Opts {
             home: home.clone(),
@@ -90,8 +101,8 @@ impl Windows {
             lock_grace: Duration::from_secs(1),
             worker_idle: Duration::from_secs(60),
             log_dir: home.join("logs"),
-            runner: Arc::new(FakeRunner::new()),
-            update: None,
+            runner,
+            update,
             data_root: Some(self.root.clone()),
             // Through a relay, other devices get no address of this machine.
             advertise_lan: Some(vec![]),

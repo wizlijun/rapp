@@ -754,6 +754,7 @@ impl Host {
         }
         if self.cfg.patrol && dir_ok {
             unless_stopped(ctx, self.patrol()).await?;
+            unless_stopped(ctx, self.new_version()).await?;
         }
         if dir_ok {
             unless_stopped(ctx, self.cron(ctx)).await?;
@@ -1507,6 +1508,28 @@ impl Host {
                 self.patrol_why = Some(PATROL_SLOW.into());
                 self.round_end = ended(Err(PATROL_SLOW.into()));
             }
+        }
+    }
+
+    /// A version of rApp newer than this one is on offer (update-notify, SF-261214-03): the Host is woken once for it, to
+    /// run `rapp update --yes`. Only with the patrol on; nothing when `rapp update` could not install it here.
+    async fn new_version(&mut self) {
+        let (state, dir) = (self.state.clone(), self.cfg.dir.clone());
+        let r = off_thread(move || {
+            let (latest, current) = crate::update::offered(&state)?;
+            let told = round::tell_version(&dir, &latest, &current);
+            Some((latest, told.map(|t| t.then(|| round::wakes(&dir)))))
+        })
+        .await
+        .flatten();
+        match r {
+            Some((latest, Ok(Some(queued)))) => {
+                self.state.log.event(Lvl::Info, "host_new_version", json!({"latest": latest}));
+                self.set_wake(queued);
+            }
+            // Its directory's disk may be gone: the next look tries again, and says so once.
+            Some((latest, Err(_))) => self.state.log.event(Lvl::Warn, "host_new_version", json!({"latest": latest, "ok": false})),
+            _ => {}
         }
     }
 

@@ -98,6 +98,14 @@ pub async fn run(what: Upd, yes: bool, timeout: Option<u64>, out: Out) -> ! {
         }
         Upd::Install => {
             let u = check(&c).await;
+            // rApp's own auto install got there first: nothing is fetched or started again, its version is waited for.
+            if u["state"] == "installing" && u["latest"].is_string() {
+                let (from, to) = (u["current"].clone(), u["latest"].clone());
+                out.progress("已经在装了，等它装好…");
+                wait_restart(&c, |n| same_version(&n["current"], &to)).await;
+                let line = format!("已升级到 {}（原来 {}）", text(&to), text(&from));
+                out.ok(json!({"result": "updated", "from": from, "to": to}), &line)
+            }
             if u["state"] != "ready" {
                 unexpected(&u, out);
             }

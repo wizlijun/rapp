@@ -42,6 +42,11 @@ pub const PLATFORM: &str = WINDOWS_PLATFORM;
 pub const PLATFORM: &str = MACOS_PLATFORM;
 
 pub const CHECK_EVERY_SECS: u64 = 20 * 3600;
+/// On a device whose Host component is on (update-notify, SF-261214-03): the updater's timer comes this often, and
+/// fetches `latest.json` when the last fetch is [`HOST_CHECK_EVERY_SECS`] old. A release is known within one timer
+/// plus a fetch (`curl --max-time 30`): 270 s at most.
+pub const HOST_TICK_SECS: u64 = 240;
+pub const HOST_CHECK_EVERY_SECS: u64 = 230;
 
 /// What the pkg's installer sets up that a zip upgrade cannot carry (install-level spec). Raise it
 /// together with the number `scripts/pkg/postinstall` writes whenever the installer gains a step.
@@ -180,9 +185,14 @@ pub fn save_cache(path: &Path, c: &Cache) -> std::io::Result<()> {
 }
 
 pub fn should_check(c: &Cache, now: u64) -> bool {
+    should_check_every(c, now, CHECK_EVERY_SECS)
+}
+
+/// [`should_check`] with the time between two fetches given.
+pub fn should_check_every(c: &Cache, now: u64, every: u64) -> bool {
     match c.last_checked_at {
         None => true,
-        Some(last) => now < last || now - last >= CHECK_EVERY_SECS,
+        Some(last) => now < last || now - last >= every,
     }
 }
 
@@ -405,6 +415,18 @@ mod tests {
         assert!(!should_check(&c, last + 20 * 3600 - 1));
         assert!(should_check(&c, last + 20 * 3600));
         assert!(should_check(&c, last - 5));
+    }
+
+    /// With a Host on the device, a release is fetched at the next timer: within 4 minutes and a fetch.
+    #[test]
+    fn with_a_host_the_rule_is_minutes() {
+        let last = 1_000_000;
+        let c = Cache { last_checked_at: Some(last), ..Default::default() };
+        assert!(!should_check_every(&c, last + HOST_CHECK_EVERY_SECS - 1, HOST_CHECK_EVERY_SECS));
+        assert!(should_check_every(&c, last + HOST_TICK_SECS, HOST_CHECK_EVERY_SECS), "every timer fetches");
+        const { assert!(HOST_CHECK_EVERY_SECS < HOST_TICK_SECS) };
+        // The longest from a release to a fetch that sees it: one timer, then curl's --max-time.
+        const { assert!(HOST_TICK_SECS + 30 <= 5 * 60) };
     }
 
     #[test]
