@@ -229,13 +229,7 @@ async fn log_newest_first_and_capped() {
     assert_eq!(one.len(), 300);
     assert!(one.iter().all(|i| i["id"] == sid("asr")));
     assert_eq!(one[0]["v"], 300);
-    // since: only what came after.
-    let since = items[200]["at"].as_u64().unwrap();
-    let after = get(addr, &format!("/who/v1/log?since={since}")).await.1;
-    let after = after["items"].as_array().unwrap();
-    assert!(!after.is_empty() && after.len() <= 200, "{}", after.len());
-    assert!(after.iter().all(|i| i["at"].as_u64().unwrap() > since));
-    assert_eq!(after.len(), items.iter().filter(|i| i["at"].as_u64().unwrap() > since).count());
+    // since: by at (the block's own test gives the times); one later than all gives none.
     let none = get(addr, &format!("/who/v1/log?since={}&id={}", ms_now() + 60_000, sid("asr"))).await;
     assert_eq!(none, (200, json!({"items":[]})));
     for q in ["since=x", "id=host:x", "id=%zz"] {
@@ -285,19 +279,24 @@ async fn the_directory_survives_restart_with_data_dir() {
     seen(addr, json!([{"id":sid("asr"),"state":"up","at":100}])).await;
     // Not a flip: only seen.json has its time, written about a second later.
     seen(addr, json!([{"id":sid("asr"),"state":"up","at":200}])).await;
-    tokio::time::sleep(Duration::from_millis(1600)).await;
+    let dir = d.path().join("data/who");
+    let want = json!({ sid("asr"): {"state":"up","at":200} });
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while std::fs::read(dir.join("seen.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).as_ref() != Some(&want) {
+        assert!(std::time::Instant::now() < deadline, "seen.json not written");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let all = get(addr, "/who/v1/all").await.1;
     let log = get(addr, "/who/v1/log").await.1;
     let size = get(addr, "/v1/health").await.1["size"]["who"].as_u64().unwrap();
     task.abort();
     let _ = task.await;
-    let dir = d.path().join("data/who");
     let lines = std::fs::read_to_string(dir.join("log.ndjson")).unwrap();
     assert_eq!(lines.lines().count(), 5);
     let on_disk: u64 = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum();
     assert_eq!(size, on_disk);
     let seen_file: Value = serde_json::from_slice(&std::fs::read(dir.join("seen.json")).unwrap()).unwrap();
-    assert_eq!(seen_file, json!({ sid("asr"): {"state":"up","at":200} }));
+    assert_eq!(seen_file, want);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -311,4 +310,30 @@ async fn the_directory_survives_restart_with_data_dir() {
     assert_eq!(put_rec(addr, &sid("ocr"), &svc("ocr"), Some(0)).await, (200, json!({"v":3})));
     assert_eq!(get(addr, "/who/v1/all").await.1["seq"], 6);
     assert_eq!(seen(addr, json!([{"id":sid("asr"),"state":"up","at":300}])).await.1, json!({"flipped":[]}));
+}
+
+#[tokio::test]
+async fn a_log_that_cannot_be_read_takes_no_writes() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("data/who");
+    std::fs::create_dir_all(dir.join("log.ndjson")).unwrap();
+    let addr = start(data_cfg(&d)).await;
+    let failed = json!({"error":"save failed"});
+    assert_eq!(put_rec(addr, &sid("asr"), &svc("asr"), None).await, (500, failed.clone()));
+    assert_eq!(delete(addr, &sid("asr"), None).await, (500, failed.clone()));
+    assert_eq!(seen(addr, json!([{"id":sid("asr"),"state":"up","at":1}])).await, (500, failed));
+    let all = get(addr, "/who/v1/all").await;
+    assert_eq!((all.0, all.1["entries"].clone(), all.1["seq"].clone()), (200, json!({}), json!(0)));
+}
+
+#[tokio::test]
+async fn a_report_ahead_of_the_clock_does_not_hold_off_the_next() {
+    let addr = start(Config::default()).await;
+    put_rec(addr, &sid("asr"), &svc("asr"), None).await;
+    let day = 24 * 3600 * 1000;
+    let before = ms_now();
+    assert_eq!(seen(addr, json!([{"id":sid("asr"),"state":"up","at":ms_now() + day}])).await.1["flipped"].as_array().unwrap().len(), 1);
+    let at = get(addr, "/who/v1/all").await.1["seen"][sid("asr")]["at"].as_u64().unwrap();
+    assert!(at >= before && at <= ms_now(), "{at}");
+    assert_eq!(seen(addr, json!([{"id":sid("asr"),"state":"down","at":ms_now()}])).await.1, json!({"flipped":[{"id":sid("asr"),"state":"down"}]}));
 }

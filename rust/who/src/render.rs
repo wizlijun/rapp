@@ -16,9 +16,11 @@ fn local(ms: u64) -> String {
         .map_or_else(|| ms.to_string(), |t| t.format("%m-%d %H:%M").to_string())
 }
 
-/// One line of text: a line break inside a field would split the entry or fake a line of its own.
+/// One line of plain text: a line break inside a field would split the entry or fake a line of its
+/// own, and an escape (ESC and the other control characters) could move the terminal's cursor or
+/// colour what follows. Each of them, and the Unicode line and paragraph separators, becomes a space.
 fn one(t: &str) -> String {
-    t.replace(['\r', '\n'], " ")
+    t.chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect()
 }
 
 fn s(rec: &Map<String, Value>, f: &str) -> String {
@@ -229,6 +231,17 @@ mod tests {
         assert!(line_of(&out, "伪造的职责").contains("terms"));
         assert!(line_of(&out, "伪造的服务").contains("asr"));
         assert!(line_of(&out, "语音").contains("转文字"));
+    }
+
+    #[test]
+    fn render_drops_escapes_and_separators() {
+        assert_eq!(one("a\u{1b}[31mb\tc\u{7f}d\u{85}e\u{2028}f\u{2029}g"), "a [31mb c d e f g");
+        assert_eq!(one("森·太一 ok"), "森·太一 ok");
+        let mut a = all();
+        a["entries"]["svc:250068177:asr"]["rec"]["does"] = json!("把录音\u{1b}[2J转成\u{2028}文字");
+        let out = render_ls(&a, NOW, None);
+        assert!(!out.contains('\u{1b}') && !out.contains('\u{2028}'), "{out}");
+        assert!(line_of(&out, "把录音").contains("[2J转成 文字"), "{out}");
     }
 
     #[test]

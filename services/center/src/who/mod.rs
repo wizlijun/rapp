@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hyper::body::Incoming;
 use hyper::{Method, Request, Response, StatusCode};
-use rapp_who::{base_check, parse_id, LOG_MAX, MAX_ENTRIES, MAX_ENTRY};
+use rapp_who::{base_check, parse_id, Id, LOG_MAX, MAX_ENTRIES, MAX_ENTRY};
 use serde_json::{json, Map, Value};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -103,6 +103,18 @@ pub(crate) struct Who {
     bytes: u64,
     /// `<data>/who`; None in memory mode.
     dir: Option<PathBuf>,
+    /// `log.ndjson` is there but could not be read: the table is empty only because of that, and a
+    /// write would start its versions and seq over. Every write is refused until a restart reads it.
+    unread: bool,
+}
+
+/// What a `POST /who/v1/seen` did.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Reported {
+    /// The flips, in order.
+    pub flipped: Vec<(String, State)>,
+    /// How many reports were taken (flips or not).
+    pub taken: usize,
 }
 
 impl Who {
@@ -116,6 +128,7 @@ impl Who {
             history: Vec::new(),
             bytes: 0,
             dir: None,
+            unread: false,
         }
     }
 
@@ -137,8 +150,9 @@ impl Who {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => {
-                log.emit("load_failed", json!({"block": "who", "kind": format!("{:?}", e.kind())}));
-                Vec::new()
+                log.emit("load_failed", json!({"block": "who", "file": LOG, "kind": format!("{:?}", e.kind())}));
+                self.unread = true;
+                return;
             }
         };
         if bytes.last().is_some_and(|b| *b != b'\n') && disk::append(&dir, LOG, b"\n").is_ok() {
@@ -206,6 +220,14 @@ impl Who {
         true
     }
 
+    /// Err while `log.ndjson` could not be read at load.
+    fn writable(&self) -> std::io::Result<()> {
+        match self.unread {
+            true => Err(std::io::Error::other("log.ndjson could not be read at load")),
+            false => Ok(()),
+        }
+    }
+
     /// Appends `text` to the file (in memory mode, nothing).
     fn append(&self, text: &str) -> std::io::Result<()> {
         match &self.dir {
@@ -247,6 +269,7 @@ impl Who {
     /// `PUT /who/v1/entry/<id>`: the record as a new version, when `base` (if given) is the one there.
     pub(crate) fn put(&mut self, id: &str, rec: Map<String, Value>, base: Option<u64>, now: u64) -> Result<u64, Refused> {
         base_check(id, &rec).map_err(|_| Refused::Bad)?;
+        self.writable().map_err(Refused::Io)?;
         let cur = self.current(id);
         if base.is_some_and(|b| b != cur) {
             return Err(Refused::Conflict(cur));
@@ -262,6 +285,7 @@ impl Who {
         if parse_id(id).is_none() {
             return Err(Refused::Bad);
         }
+        self.writable().map_err(Refused::Io)?;
         let cur = self.current(id);
         if cur == 0 {
             return Err(Refused::NotFound);
@@ -272,14 +296,19 @@ impl Who {
         self.write(id, None, now)
     }
 
-    /// `POST /who/v1/seen`: ids not in the table, and reports older than the one there, are left
-    /// alone. A first report or a change of state is a flip: a line of the history. Ok: the flips, in
-    /// order; Err: their lines could not be appended, and nothing changed.
-    pub(crate) fn seen(&mut self, items: Vec<(String, State, u64)>) -> std::io::Result<Vec<(String, State)>> {
+    /// `POST /who/v1/seen`: only services' reports are taken; ids not in the table, and reports
+    /// older than the one there, are left alone. A report's `at` is first brought back to `now` at
+    /// the latest, so one clock ahead cannot hold off every report after it. A first report or a
+    /// change of state is a flip: a line of the history. Err: their lines could not be appended (or
+    /// the log was not read at load), and nothing changed.
+    pub(crate) fn seen(&mut self, items: Vec<(String, State, u64)>, now: u64) -> std::io::Result<Reported> {
+        self.writable()?;
         let mut next: BTreeMap<String, Seen> = BTreeMap::new();
         let mut flips = Vec::new();
+        let mut taken = 0;
         for (id, state, at) in items {
-            if !self.entries.contains_key(&id) {
+            let at = at.min(now);
+            if !matches!(parse_id(&id), Some(Id::Svc { .. })) || !self.entries.contains_key(&id) {
                 continue;
             }
             let prev = next.get(&id).or_else(|| self.seen.get(&id)).copied();
@@ -290,6 +319,7 @@ impl Who {
                 flips.push((id.clone(), state, at));
             }
             next.insert(id, Seen { state, at });
+            taken += 1;
         }
         let first = self.seq + 1;
         self.seq += flips.len() as u64;
@@ -305,7 +335,7 @@ impl Who {
             self.take(id, *at, line);
         }
         self.seen.extend(next);
-        Ok(flips.into_iter().map(|(id, state, _)| (id, state)).collect())
+        Ok(Reported { flipped: flips.into_iter().map(|(id, state, _)| (id, state)).collect(), taken })
     }
 
     /// `GET /who/v1/all`.
@@ -498,11 +528,11 @@ impl WhoBlock {
         }
         let r = {
             let mut w = self.lock();
-            let r = w.seen(items);
-            if let Ok(flips) = &r {
-                if !flips.is_empty() {
+            let r = w.seen(items, now_ms());
+            if let Ok(Reported { flipped, .. }) = &r {
+                if !flipped.is_empty() {
                     let mut ids: Vec<&str> = Vec::new();
-                    for (id, _) in flips {
+                    for (id, _) in flipped {
                         if !ids.contains(&id.as_str()) {
                             ids.push(id);
                         }
@@ -513,9 +543,11 @@ impl WhoBlock {
             r
         };
         match r {
-            Ok(flips) => {
-                self.seen_changed.notify_one();
-                let flipped: Vec<Value> = flips.iter().map(|(id, s)| json!({"id": id, "state": s.as_str()})).collect();
+            Ok(Reported { flipped, taken }) => {
+                if taken > 0 {
+                    self.seen_changed.notify_one();
+                }
+                let flipped: Vec<Value> = flipped.iter().map(|(id, s)| json!({"id": id, "state": s.as_str()})).collect();
                 reply(StatusCode::OK, json!({ "flipped": flipped }))
             }
             Err(e) => {

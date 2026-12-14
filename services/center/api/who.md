@@ -4,7 +4,8 @@ The directory: what each Host takes on and which services run on its device (spe
 `2026-12-14-rapp-who-directory-design.md` §5, §6). JSON over HTTP/1.1 under the `/who` prefix; listed
 in `GET /v1/routes` as `{"name":"who","kind":"builtin","v":1}`. A service without it (older) has no
 directory. Errors: `{"error": "..."}`: 400 bad request, 404 not found, 405 method not allowed, 409
-(below), 413 too large, 500 save failed (a write to the data directory failed; nothing was taken).
+(below), 413 too large, 500 save failed (a write to the data directory failed, or its history could
+not be read at start; nothing was taken).
 
 An **entry** is one JSON object by `id`:
 
@@ -55,12 +56,17 @@ Body: the whole record.
 
 ## GET /who/v1/log[?id=<id>][&since=<ms>]
 
-200 `{"items":[…]}`: the history, the newest first, at most 500. With `id` only that entry's; with
-`since` only lines whose `at` is later. An item is
+200 `{"items":[…]}`: the history, the newest first (by `seq`), at most 500. With `id` only that
+entry's; with `since` only lines whose `at` is later. An item is
 
 - a version: `{"seq":n,"id":"<id>","v":n,"at":ms,"by":"<device>","rec":{…}}` (`rec: null` for a
   delete);
 - a flip: `{"seq":n,"id":"<id>","seen":"up|down","at":ms}`.
+
+`since` goes by `at`, which is not the order of the lines: a version's `at` is when the center
+service received it, a flip's is the reported check time (brought back to the center service's
+time at the latest, below). It is for "what changed since about then", not for syncing: whoever
+keeps up with the history goes by `seq`.
 
 400: `id` not an id, `since` not a non-negative integer.
 
@@ -69,13 +75,17 @@ Body: the whole record.
 Body `{"items":[{"id":"<id>","state":"up|down","at":ms}]}`: the device that runs them says what its
 checks found (`at`: when it checked). Only the reports change, never a version.
 
-- An id not in the table is left alone, and so is a report older than the one there.
+- Only services report: an id not in the table, or a `host:` id, is left alone.
+- `at` is first brought back to the center service's own time when it is later (`min(at, now)`),
+  so a clock that runs ahead cannot hold off the reports after it. Then a report older than the
+  one there is left alone.
 - A **flip** is an entry's first report, or a state other than its last: it is a line of the history.
   Reports that do not flip only move `at`.
 - 200 `{"flipped":[{"id":"<id>","state":"up|down"}]}`: this request's flips, in order. When there are
   any, pushes `{"what":"who.seen","ids":["<id>",…]}`.
 - 400: no `items` array, or an item without a string `id`, `state` `up` or `down`, or `at` a
   non-negative integer.
+- 500 `{"error":"save failed"}`: nothing changed (see On disk).
 
 ## Methods
 
@@ -90,7 +100,10 @@ With a data directory: `who/` (0700), and in it (0600):
 - `log.ndjson`: the history, one line per version or flip, appended as each comes (before it is
   answered). Read from the start at load: the newest version of each id is the table. A line that
   cannot be read is skipped (log `load_skipped` with the count only); a last line cut off by a crash
-  is ended first, so what is written next starts a line of its own.
+  is ended first, so what is written next starts a line of its own. A file that is there but cannot
+  be read at all (log `load_failed` with the error kind) leaves the table empty and every write
+  (PUT, DELETE, `seen`) refused with 500 until a restart reads it: starting over would give its
+  versions and `seq` again.
 - `seen.json`: `{"<id>":{"state","at"}}`, the last reports, written about a second after they
   change (via `seen.json.tmp`). It may be behind the log's flips: at load, for each id the newer
   `at` of the two counts. One that cannot be read or parsed is moved to `seen.json.bad` (log
@@ -98,7 +111,8 @@ With a data directory: `who/` (0700), and in it (0600):
 
 Without a data directory nothing is written and `store` is new on every start.
 
-The log has the kind of change only (`{"event":"who","op":"put"}`), never a record.
+The log has the kind of change only (`{"event":"who","op":"put"}` or `"op":"delete"`), never a
+record.
 
 Samples: `api/samples/who.ndjson` (`all`, the whole `log`, the two pushes, a `seen` reply, a 409
 body).
