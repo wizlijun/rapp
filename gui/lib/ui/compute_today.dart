@@ -61,7 +61,7 @@ class ComputeToday {
     this.subParts = const [],
   });
 
-  /// 工时 / 忙碌 (「12.4h / 6.2h」) and 「7 个任务 · ≈$41.3」; 「—」 with nothing to count.
+  /// 工时/忙碌 (「12.4/6.2h」) and 「7 个任务 · ≈$41.3」; 「—」 with nothing to count.
   final String value, sub;
 
   /// The sums the value says.
@@ -80,14 +80,23 @@ class ComputeToday {
   bool get summed => counted > 1;
 }
 
-/// What the two numbers are, said under them (SF-261213-27).
+/// What the two numbers are: the head of the menu's rows (SF-261213-27). The block says it on a hover only.
 const computeWords = '工时 / 忙碌';
 
 /// What a hover or a long press on the block says.
 const computeTip = '工时是各任务时长相加，忙碌是有任务在跑的真实时间。工时比忙碌长，说明有任务在并行。';
 
-/// 「12.4h / 6.2h」: 工时 first, then 忙碌, both as [aiHours] says hours.
-String computePair(int workMin, int busyMin) => '${aiHours(workMin)} / ${aiHours(busyMin)}';
+/// 「12.4/6.2h」: 工时 first, then 忙碌, in hours as [aiHours] says them, the unit once at the end (SF-261213-32).
+/// Both numbers are said one way: a tenth of an hour (「0.5/0.2h」, 「0.0/0.0h」), or whole hours for both when one
+/// reaches 100 (「120/10h」).
+String computePair(int workMin, int busyMin) {
+  final whole = math.max(workMin, busyMin) >= 100 * 60;
+  String h(int m) => whole ? '${(m / 60).round()}' : (m / 60).toStringAsFixed(1);
+  return '${h(workMin)}/${h(busyMin)}h';
+}
+
+/// The widest value the 今日算力 block shows below 100 hours, which the first row sizes itself for.
+final computeWidest = computePair(99 * 60, 99 * 60);
 
 String _two(int n) => n.toString().padLeft(2, '0');
 

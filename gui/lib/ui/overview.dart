@@ -15,7 +15,7 @@ import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
 import 'ai_usage_card.dart' show aiUsageCardOf, openAiUsageDetail;
 import 'compute_menu.dart' show showComputeMenu;
-import 'compute_today.dart' show computeTip, computeToday, computeWords;
+import 'compute_today.dart' show computeTip, computeToday, computeWidest;
 import 'card_detail.dart' show CardDetail;
 import 'card_lines.dart' show cardLines;
 import 'card_menu.dart' show CardGestures, CardMenu, CardMenuAction, cardMoreGlyphSize, showCardMenu;
@@ -123,10 +123,74 @@ class _ColumnWidth extends InheritedWidget {
   @override
   bool updateShouldNotify(_ColumnWidth old) => old.width != width;
 }
-const _cellWidth = 150.0;
+const _cellWidth = 160.0;
 
-/// Below this, the first row's blocks stop sharing the width and scroll sideways at [_cellWidth].
-const _minCellWidth = 108.0;
+/// Below this, the first row's blocks stop sharing the width and scroll sideways at [_cellWidth]. With [_cellWidth],
+/// it keeps the row's shared value size (see [_rowSizes]) from going much under 20.
+const _minCellWidth = 140.0;
+
+/// A first-row block's value: its size when every block's value fits, and the line it stands on whatever its size,
+/// so the blocks' baselines meet and the block does not move as the size changes.
+const _valueSize = 30.0, _valueLine = 33.0;
+
+/// A block's padding on each side, and the room its title gives the mark before it (the mark, at most 14, and 6).
+const _cellPad = 10.0, _markRoom = 20.0;
+
+/// What every block of the first row draws its value and title at, worked out once for the row (SF-261213-32).
+class _RowType extends InheritedWidget {
+  const _RowType({required this.value, required this.title, required super.child});
+  final double value, title;
+  static _RowType? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_RowType>();
+  @override
+  bool updateShouldNotify(_RowType old) => old.value != value || old.title != title;
+}
+
+/// The widest rate 流量 shows below 1000 MB/s (「999.9 KB/s」).
+final _widestRate = formatRate(999949);
+
+TextStyle _valueStyle(RappTokens t, double size) => TextStyle(
+      fontFamily: t.mono,
+      fontFamilyFallback: t.monoFallback,
+      fontSize: size,
+      height: _valueLine / size,
+      fontWeight: FontWeight.w600,
+    );
+
+/// The sizes the first row shares at [width] a block (SF-261213-32): one value size and one title size for every
+/// block, the largest at which each block's value (and the widest it shows, so the size does not jump as the value
+/// changes) and each title fit whole; never above [_valueSize] and the caption's size. A name is cut with an
+/// ellipsis instead, so it does not count.
+({double value, double title}) _rowSizes(BuildContext context, List<_MetricCell> cells, double width) {
+  final t = RappTokens.of(context);
+  final caption = Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12);
+  final captionSize = caption.fontSize ?? 12;
+  final scaler = MediaQuery.textScalerOf(context);
+  final direction = Directionality.of(context);
+  final base = DefaultTextStyle.of(context).style;
+  double measure(String s, TextStyle style) {
+    final p = TextPainter(
+        text: TextSpan(text: s, style: base.merge(style)), textDirection: direction, textScaler: scaler, maxLines: 1)
+      ..layout();
+    final w = p.width;
+    p.dispose();
+    return w;
+  }
+
+  final room = width - 2 * _cellPad;
+  var value = _valueSize, title = captionSize;
+  for (final c in cells) {
+    if (!c.name) {
+      for (final s in [c.value, ?c.widest]) {
+        final w = measure(s, _valueStyle(t, _valueSize));
+        if (w > room) value = math.min(value, _valueSize * room / w);
+      }
+    }
+    final w = measure(c.title, caption);
+    if (w > room - _markRoom) title = math.min(title, captionSize * (room - _markRoom) / w);
+  }
+  // A tenth down, so what was measured fits as drawn.
+  return (value: (value * 10).floorToDouble() / 10, title: (title * 10).floorToDouble() / 10);
+}
 
 /// Height of the counts row and of the project row.
 const _bandHeight = 88 + 2 * _gap;
@@ -373,14 +437,13 @@ class _MetricsRow extends StatelessWidget {
         n != 0 || filter == f ? (_) => state.toggleWallFilter(f) : null;
     // 本机 is always up; the lamp goes out when no device of the scope (in 全部: no added one) is.
     final allOff = scope == null ? devices > 1 && online <= 1 : online == 0;
-    final cells = <Widget>[
+    final cells = <_MetricCell>[
       if (scopeName case final name?)
         _MetricCell(
           cellKey: 'count-project',
           mark: Icon(Icons.folder_outlined, size: 14, color: t.muted),
           title: '项目',
           value: name,
-          small: true,
           name: true,
           sub: '${entries.length} 个会话',
           onTap: (_) => switch (state.currentProject) {
@@ -425,9 +488,9 @@ class _MetricsRow extends StatelessWidget {
         title: '今日算力',
         value: compute.value,
         muted: compute.value == '—',
+        widest: computeWidest,
         sub: compute.sub,
-        // What the two numbers are, beside the title (SF-261213-27); a narrow block drops the cost, then shrinks.
-        note: compute.counted == 0 ? null : computeWords,
+        // A narrow block drops the cost, then the tasks. What the two numbers are: on a hover or a long press.
         subParts: compute.counted == 0 ? null : compute.subParts,
         tip: computeTip,
         onTap: aiInputs.isEmpty
@@ -443,8 +506,8 @@ class _MetricsRow extends StatelessWidget {
         mark: LevelBars(traffic ?? 0),
         title: '流量',
         value: traffic == null ? '—' : formatRate(traffic),
+        widest: _widestRate,
         muted: traffic == null,
-        small: true,
         onTap: traffic == null ? null : filterTap(WallFilter.streaming, streaming),
         selected: filter == WallFilter.streaming,
       ),
@@ -458,9 +521,13 @@ class _MetricsRow extends StatelessWidget {
         child: LayoutBuilder(builder: (context, box) {
           final n = cells.length;
           final each = (box.maxWidth - (n + 1) * _gap) / n;
+          final narrow = each < _minCellWidth;
+          // Every block at one value size and one title size, whatever each one says.
+          final sizes = _rowSizes(context, cells, narrow ? _cellWidth : each);
+          Widget typed(Widget w) => _RowType(value: sizes.value, title: sizes.title, child: w);
           // Too narrow to share the width: fixed blocks that scroll sideways.
-          if (each < _minCellWidth) {
-            return ListView(
+          if (narrow) {
+            return typed(ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.all(_gap),
               children: [
@@ -469,9 +536,9 @@ class _MetricsRow extends StatelessWidget {
                   SizedBox(width: _cellWidth, child: cell),
                 ],
               ],
-            );
+            ));
           }
-          return Padding(
+          return typed(Padding(
             padding: const EdgeInsets.all(_gap),
             child: Row(children: [
               for (final (i, cell) in cells.indexed) ...[
@@ -479,7 +546,7 @@ class _MetricsRow extends StatelessWidget {
                 Expanded(child: cell),
               ],
             ]),
-          );
+          ));
         }),
       ),
     );
@@ -532,26 +599,26 @@ class _MetricCell extends StatelessWidget {
     this.subColour,
     this.muted = false,
     this.alert,
-    this.small = false,
     this.name = false,
     this.onTap,
     this.selected = false,
     this.subParts,
     this.tip,
-    this.note,
+    this.widest,
   });
 
   final String cellKey;
 
-  /// [sub] in parts, most needed first: as many as fit, from the first, joined with 「 · 」; the first always (shrunk
-  /// when it alone does not fit), never cut.
+  /// [sub] in parts, most needed first: as many whole parts as fit, from the first, joined with 「 · 」; none when
+  /// even the first does not fit. Never cut, never shrunk.
   final List<String>? subParts;
 
   /// What a hover or a long press says about the block.
   final String? tip;
 
-  /// Small words after [title] that say what the value is (「工时 / 忙碌」).
-  final String? note;
+  /// The widest value the block shows, when its value changes width as it changes: the row's size is worked out
+  /// for it, so it does not jump.
+  final String? widest;
 
   /// A lamp, the traffic bars or an icon, before [title].
   final Widget mark;
@@ -563,9 +630,6 @@ class _MetricCell extends StatelessWidget {
 
   /// Something needs the person (等你, 已断开): accent frame and this lamp's backdrop.
   final Lamp? alert;
-
-  /// A longer value (a name, a rate) that does not fit 30px.
-  final bool small;
 
   /// The value is a name: cut with an ellipsis instead of shrunk.
   final bool name;
@@ -586,10 +650,14 @@ class _MetricCell extends StatelessWidget {
     final block = selected && t.eink;
     Color ink(Color c) => block ? t.pickInk : c;
     final shownMark = block ? ColorFiltered(colorFilter: ColorFilter.mode(t.pickInk, BlendMode.srcIn), child: mark) : mark;
-    // A number or a rate shrinks to fit a narrow block; a name is cut with an ellipsis.
+    // Every block of the row at the same sizes (SF-261213-32), worked out so that each value and title fits whole;
+    // a name is cut with an ellipsis instead. The FittedBoxes are only a guard.
+    final type = _RowType.of(context);
+    final valueSize = type?.value ?? _valueSize;
+    final titleStyle = caption?.copyWith(color: ink(t.muted), fontSize: type?.title);
     Widget fit(Widget w) => name ? w : FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: w);
     final body = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: _cellPad, vertical: 4),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -597,21 +665,11 @@ class _MetricCell extends StatelessWidget {
           Row(children: [
             shownMark,
             const SizedBox(width: 6),
-            // Narrow blocks shrink the words rather than cut them.
             Expanded(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: note == null
-                    ? Text(title, maxLines: 1, style: caption?.copyWith(color: ink(t.muted)))
-                    : Row(mainAxisSize: MainAxisSize.min, children: [
-                        Text(title, maxLines: 1, style: caption?.copyWith(color: ink(t.muted))),
-                        const SizedBox(width: 6),
-                        Text(note!,
-                            key: Key('$cellKey-note'),
-                            maxLines: 1,
-                            style: caption?.copyWith(color: ink(t.muted), fontSize: (caption.fontSize ?? 12) - 1)),
-                      ]),
+                child: Text(title, key: Key('$cellKey-title'), maxLines: 1, style: titleStyle),
               ),
             ),
           ]),
@@ -620,14 +678,7 @@ class _MetricCell extends StatelessWidget {
             key: Key('$cellKey-value'),
             maxLines: 1,
             overflow: name ? TextOverflow.ellipsis : null,
-            style: TextStyle(
-              fontFamily: small ? null : t.mono,
-              fontFamilyFallback: small ? null : t.monoFallback,
-              fontSize: small ? 20 : 30,
-              height: small ? 1.65 : 1.1,
-              fontWeight: FontWeight.w600,
-              color: ink(muted ? t.muted : t.text),
-            ),
+            style: _valueStyle(t, valueSize).copyWith(color: ink(muted ? t.muted : t.text)),
           )),
           if (subParts case final parts? when parts.isNotEmpty)
             _FittedParts(
@@ -653,7 +704,7 @@ class _MetricCell extends StatelessWidget {
         body,
       ]),
     );
-    final label = [title, ?note, value, if (sub.isNotEmpty) sub, ?tip].join(' ');
+    final label = [title, value, if (sub.isNotEmpty) sub, ?tip].join(' ');
     final cell = SizedBox(
       key: Key(cellKey),
       height: 88,
@@ -677,7 +728,7 @@ class _MetricCell extends StatelessWidget {
 }
 
 /// A block's line under its value, in [parts] most needed first: as many whole parts as fit the width, joined with
-/// 「 · 」; the first one always, shrunk when it alone is too wide. Never an ellipsis.
+/// 「 · 」; nothing when even the first is too wide. Never an ellipsis, never shrunk: the same size as every block's.
 class _FittedParts extends StatelessWidget {
   const _FittedParts({super.key, required this.parts, this.style});
   final List<String> parts;
@@ -698,15 +749,10 @@ class _FittedParts extends StatelessWidget {
       }
 
       var n = parts.length;
-      while (n > 1 && width(parts.take(n).join(' · ')) > box.maxWidth) {
+      while (n > 0 && width(parts.take(n).join(' · ')) > box.maxWidth) {
         n--;
       }
-      final text = parts.take(n).join(' · ');
-      return FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
-        child: Text(text, maxLines: 1, softWrap: false, style: style),
-      );
+      return Text(parts.take(n).join(' · '), maxLines: 1, softWrap: false, style: style);
     });
   }
 }
