@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../ui/tokens.dart';
 import '../ui/workspace_store.dart';
 import 'canvas_controller.dart';
+import 'canvas_examples.dart';
 import 'canvas_report.dart' show copyCanvasText;
 
 final _plainWord = RegExp(r'^[\p{Alphabetic}\p{N}_.\-]+$', unicode: true);
@@ -37,12 +38,14 @@ class CanvasEmpty extends StatelessWidget {
           CanvasWords(phone ? '手机上建不了。在一台有 $name 仓库的电脑上，进到仓库里运行：' : '在 $name 的仓库里打开终端，运行：'),
           CanvasCommand(controller: c, command: 'rapp canvas new ${c.canvasDir ?? 'canvas/'}进度.canvas'),
           const CanvasWords('建好以后，这里会自动显示。'),
+          ?_examples(c),
         ]);
       case CanvasStatus.noRepo:
         return CanvasPanel(title: '找不到 $name 的仓库', children: [
           const CanvasWords('在有这个仓库的电脑上，进到仓库里运行：'),
           CanvasCommand(controller: c, command: 'rapp ctx here ${ctxHereWord(c.project, c.index.projects())}'),
           const CanvasWords('运行以后，这里会自动显示。'),
+          ?_examples(c),
         ]);
       case CanvasStatus.offline:
         final dev = c.device;
@@ -50,6 +53,71 @@ class CanvasEmpty extends StatelessWidget {
           CanvasWords('画布的文件在它上面。它上线以后，这里会自动显示。'),
         ]);
     }
+  }
+}
+
+/// The examples not deleted yet (SF-261214-05); null when none is left.
+Widget? _examples(CanvasController c) {
+  final all = c.examples;
+  if (all.isEmpty) return null;
+  return Column(key: const Key('canvas-examples'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    const SizedBox(height: 4),
+    const CanvasWords('先看看示例：'),
+    for (final e in all) _ExampleRow(controller: c, example: e),
+  ]);
+}
+
+/// One example: a tap opens it; 「删除」 and it does not come back.
+class _ExampleRow extends StatelessWidget {
+  const _ExampleRow({required this.controller, required this.example});
+  final CanvasController controller;
+  final CanvasExample example;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final text = Theme.of(context).textTheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(color: t.bg, border: t.frame()),
+      child: Row(children: [
+        Expanded(
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: Key('canvas-example-${example.id}'),
+              onTap: () => controller.openExample(example.id),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Flexible(
+                      child: Text(example.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodyMedium?.copyWith(color: t.on, fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(t.r)),
+                      child: Text(exampleMark, style: text.bodySmall?.copyWith(color: t.muted)),
+                    ),
+                  ]),
+                  const SizedBox(height: 2),
+                  Text(example.about, style: text.bodySmall?.copyWith(color: t.muted)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+        TextButton(
+          key: Key('canvas-example-del-${example.id}'),
+          onPressed: () => controller.deleteExample(example.id),
+          child: Text('删除', style: TextStyle(color: t.muted)),
+        ),
+      ]),
+    );
   }
 }
 
