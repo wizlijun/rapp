@@ -90,6 +90,9 @@ pub use update::Procs;
 pub trait Switcher: Send + Sync {
     fn status(&self) -> Option<SvcUpdate>;
     fn fetch(&self, version: &str) -> Result<(), String>;
+    fn fetch_with_proxy(&self, version: &str, _proxy: Option<&str>) -> Result<(), String> {
+        self.fetch(version)
+    }
     fn apply(&self, version: &str, confirm: bool) -> Result<(), String>;
     fn rollback(&self) -> Result<(), String>;
 

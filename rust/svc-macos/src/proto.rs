@@ -24,7 +24,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         env: BTreeMap<String, String>,
     },
-    FetchUpdate { version: String },
+    FetchUpdate {
+        version: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proxy: Option<String>,
+    },
     ApplyUpdate { version: String },
     Rollback,
     SetOwner { name: String },
@@ -124,7 +128,15 @@ mod tests {
         assert_eq!(
             decode_line::<Request>(r#"{"cmd":"fetch-update","version":"1.2"}"#).unwrap(),
             Request::FetchUpdate {
-                version: "1.2".into()
+                version: "1.2".into(),
+                proxy: None,
+            }
+        );
+        assert_eq!(
+            decode_line::<Request>(r#"{"cmd":"fetch-update","version":"1.2","proxy":"socks5://127.0.0.1:1080"}"#).unwrap(),
+            Request::FetchUpdate {
+                version: "1.2".into(),
+                proxy: Some("socks5://127.0.0.1:1080".into()),
             }
         );
         assert!(decode_line::<Request>(r#"{"cmd":"nope"}"#).is_err());

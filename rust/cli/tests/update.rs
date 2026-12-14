@@ -498,3 +498,20 @@ async fn an_install_under_way_is_waited_for_not_done_again() {
     assert_eq!(f.sent("update_check").len(), 1, "one check, no second download");
     assert_eq!(f.sent("update_apply").len(), 1);
 }
+
+#[tokio::test]
+async fn proxy_flag_is_sent_with_update_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = Fake::new(dir.path(), with(ready(), json!({"state": "up_to_date"}))).await;
+    let r = rapp(dir.path(), "update check --proxy socks5://127.0.0.1:1080 --json").await;
+    assert_eq!(r.code, 0, "{}", r.stdout);
+    assert_eq!(f.sent("update_check")[0]["proxy"], "socks5://127.0.0.1:1080");
+
+    let r = rapp(dir.path(), "update --proxy http://127.0.0.1:7890 --json").await;
+    assert_eq!(r.code, 0, "{}", r.stdout);
+    assert_eq!(f.sent("update_check")[1]["proxy"], "http://127.0.0.1:7890");
+
+    let r = rapp(dir.path(), "update check --json").await;
+    assert_eq!(r.code, 0, "{}", r.stdout);
+    assert!(f.sent("update_check")[2].get("proxy").is_none());
+}

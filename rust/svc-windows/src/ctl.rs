@@ -15,8 +15,22 @@ pub fn parse_args(args: &[String]) -> Result<Request, String> {
         "reattach" => Ok(Request::Reattach),
         "rollback" => Ok(Request::Rollback),
         "fetch-update" => {
-            let version = args.get(1).ok_or_else(|| "usage: rapp-svc ctl fetch-update <version>".to_string())?;
-            Ok(Request::FetchUpdate { version: version.clone() })
+            let version = args.get(1).ok_or_else(|| "usage: rapp-svc ctl fetch-update <version> [--proxy <url>]".to_string())?;
+            let mut proxy = None;
+            let mut i = 2;
+            while i < args.len() {
+                if args[i] == "--proxy" {
+                    let raw = args.get(i + 1).ok_or_else(|| "missing --proxy value".to_string())?;
+                    proxy = Some(rapp_update::validate_proxy(raw)?);
+                    i += 2;
+                } else if let Some(raw) = args[i].strip_prefix("--proxy=") {
+                    proxy = Some(rapp_update::validate_proxy(raw)?);
+                    i += 1;
+                } else {
+                    return Err(format!("unexpected arg: {}", args[i]));
+                }
+            }
+            Ok(Request::FetchUpdate { version: version.clone(), proxy })
         }
         "apply-update" => {
             let version = args.get(1).ok_or_else(|| "usage: rapp-svc ctl apply-update <version> [--confirm]".to_string())?;

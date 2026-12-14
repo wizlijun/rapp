@@ -64,7 +64,21 @@ pub fn allowed(req: &Request, peer: Peer, ctx: &AuthCtx) -> Result<(), &'static 
                 Ok(())
             }
         }
-        Request::FetchUpdate { version } | Request::ApplyUpdate { version } => {
+        Request::FetchUpdate { version, proxy } => {
+            if !is_owner(peer, ctx) && peer.uid != ctx.root_uid {
+                Err("owner only")
+            } else if !valid_version(version) {
+                Err("bad version")
+            } else if proxy
+                .as_deref()
+                .is_some_and(|p| rapp_update::validate_proxy(p).is_err())
+            {
+                Err("bad proxy")
+            } else {
+                Ok(())
+            }
+        }
+        Request::ApplyUpdate { version } => {
             if !is_owner(peer, ctx) && peer.uid != ctx.root_uid {
                 Err("owner only")
             } else if !valid_version(version) {
@@ -127,7 +141,10 @@ mod tests {
     }
     fn ver(v: &str) -> (Request, Request) {
         (
-            Request::FetchUpdate { version: v.into() },
+            Request::FetchUpdate {
+                version: v.into(),
+                proxy: None,
+            },
             Request::ApplyUpdate { version: v.into() },
         )
     }
@@ -148,7 +165,8 @@ mod tests {
         assert!(allowed(&Request::Hello, p(501, 1), &no_owner).is_err());
         assert!(allowed(
             &Request::FetchUpdate {
-                version: "1".into()
+                version: "1".into(),
+                proxy: None,
             },
             p(501, 1),
             &no_owner

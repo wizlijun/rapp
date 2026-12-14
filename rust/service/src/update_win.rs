@@ -175,11 +175,16 @@ mod win_impl {
         }
 
         fn fetch(&self, version: &str) -> Result<(), String> {
+            self.fetch_with_proxy(version, None)
+        }
+
+        fn fetch_with_proxy(&self, version: &str, proxy: Option<&str>) -> Result<(), String> {
             let pipe = self.pipe().ok_or_else(|| "无法确定 rapp-svc 管道".to_string())?;
             let resp = client::request(
                 &pipe,
                 &Request::FetchUpdate {
                     version: version.to_string(),
+                    proxy: proxy.map(String::from),
                 },
                 Duration::from_secs(10),
             )

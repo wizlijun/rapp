@@ -171,8 +171,8 @@ impl Shared {
                     Err(e) => Response::err(&e),
                 }
             }
-            Request::FetchUpdate { version } => {
-                crate::update::fetch(true, &self.updater, &version)
+            Request::FetchUpdate { version, proxy } => {
+                crate::update::fetch_with_proxy(true, &self.updater, &version, proxy.as_deref())
             }
             Request::ApplyUpdate { version, confirm } => {
                 let resp = crate::update::apply(true, &self.updater, &version, confirm);
