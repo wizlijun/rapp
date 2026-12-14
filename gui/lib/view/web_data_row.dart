@@ -9,6 +9,7 @@ import '../mobile_channel.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import '../ui/popup_motion.dart';
+import '../ui/say_bar.dart';
 
 /// Whether this device has the built-in browser, whose data the row clears: a phone or tablet.
 bool get webDataHere => touchPlatform(defaultTargetPlatform);
@@ -65,7 +66,7 @@ class _WebDataRowState extends State<WebDataRow> {
     } catch (_) {
       done = false;
     }
-    if (bar != null && bar.mounted) bar.showSnackBar(SnackBar(content: Text(done ? '网页数据已清除' : '没有清掉')));
+    if (bar != null && bar.mounted) sayBar(bar, done ? '网页数据已清除' : '没有清掉');
   }
 
   @override

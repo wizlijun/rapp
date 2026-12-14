@@ -10,6 +10,7 @@ import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import 'section_card.dart';
 import '../ui/popup_motion.dart';
+import '../ui/say_bar.dart';
 
 /// The app's lock and its wipe, for the settings below the root Navigator. Absent (tests, 看演示): no 应用锁.
 class AppLockScope extends InheritedWidget {
@@ -74,7 +75,7 @@ class _AppLockSectionState extends State<AppLockSection> {
 
   void _say(String text) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+      sayBar(ScaffoldMessenger.of(context), text);
     }
   }
 

@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'ui/say_bar.dart';
 
 /// What a person reads when a press was not theirs.
 const humanPressText = '这里要你亲手点，模拟的点击不算';
@@ -61,7 +62,7 @@ class HumanPress {
   static Future<void> guard(BuildContext context, FutureOr<void> Function() action) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (!await check()) {
-      messenger?.showSnackBar(const SnackBar(content: Text(humanPressText)));
+      sayBar(messenger, humanPressText);
       return;
     }
     await action();

@@ -23,6 +23,7 @@ import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, ViewerPage, openViewer;
 import 'web_page.dart';
 import '../ui/alert_marks.dart';
+import '../ui/say_bar.dart';
 
 export 'doc_companions.dart' show readCopy;
 
@@ -166,7 +167,7 @@ class _ReaderPageState extends State<ReaderPage> {
   void _panel(String name) => unawaited(_ch.readerPanel(_id, name).catchError((_) {}));
 
   void _tell(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted) sayBar(ScaffoldMessenger.of(context), text);
   }
 
   void _on(PageEvent e) {

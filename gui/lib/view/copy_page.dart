@@ -15,6 +15,7 @@ import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys;
 import 'web_page.dart';
 import '../ui/alert_marks.dart';
+import '../ui/say_bar.dart';
 
 /// Makes a copy page's platform view with its creation [params] (`id`, `path`). Tests put their own in.
 @visibleForTesting
@@ -56,7 +57,7 @@ class _CopyPageState extends State<CopyPage> {
   }
 
   void _tell(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted) sayBar(ScaffoldMessenger.of(context), text);
   }
 
   void _on(PageEvent e) {
@@ -76,7 +77,7 @@ class _CopyPageState extends State<CopyPage> {
         final file = widget.file;
         if (!leaveFailed(context, route, (_) => CopyPage(file, channel: _ch))) return;
         unawaited(openBySystem(file.path, channel: _ch).catchError((_) {
-          if (bar != null && bar.mounted) bar.showSnackBar(const SnackBar(content: Text('没有打开')));
+          if (bar != null && bar.mounted) sayBar(bar, '没有打开');
         }));
       case _:
         break;

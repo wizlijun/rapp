@@ -15,6 +15,7 @@ import 'lifecycle.dart' show connectionFailureHint;
 import 'qr_scan_page.dart';
 import 'secure_text_field.dart';
 import 'tokens.dart';
+import 'say_bar.dart';
 
 class AddDeviceForm extends StatefulWidget {
   const AddDeviceForm({
@@ -164,7 +165,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
       if (!mounted) return;
       _id.clear();
       _pw.clear();
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已加上 $name')));
+      sayBar(ScaffoldMessenger.maybeOf(context), '已加上 $name');
       widget.onAdded(host.id);
     } catch (e) {
       _error = connectError('$e', name) ?? connectionFailureHint('$e');

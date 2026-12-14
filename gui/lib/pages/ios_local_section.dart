@@ -18,6 +18,7 @@ import '../state/device_names.dart';
 import 'local_section.dart' show keyMask;
 import 'rename_device.dart';
 import 'section_card.dart';
+import '../ui/say_bar.dart';
 
 /// Bytes of every file under [dir] (links not followed); 0 when it is missing or unreadable. Sync: run it off the
 /// UI isolate ([dirBytesOffThread]).
@@ -124,7 +125,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
       return null;
     });
     if (mounted) setState(() {});
-    if (said != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(said)));
+    if (said != null && mounted) sayBar(ScaffoldMessenger.of(context), said);
   }
 
   List<Widget> _nameRows(HubAccess? a) {

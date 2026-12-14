@@ -26,6 +26,7 @@ import 'video_page.dart';
 import 'web_page.dart' show openLink;
 import '../ui/alert_marks.dart';
 import '../ui/popup_motion.dart';
+import '../ui/say_bar.dart';
 
 /// Shows [f], which is Markdown, a picture or text ([viewKindOf]), or the preview of a video, over everything; done when
 /// its page, one of the browser's, leaves.
@@ -197,7 +198,7 @@ class _ViewerPageState extends State<ViewerPage> {
   }
 
   void _tell(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted) sayBar(ScaffoldMessenger.of(context), text);
   }
 
   Future<void> _share() => shareMenu(context, file: _shareFile, link: _file.link);
