@@ -24,7 +24,7 @@
 
 - 交接靠 `origin/main` 和 `tasks/todo.md`：Task 4 在任务单里写一节「项目画布第 2 段 D：交给 Windows、Linux 机器」，写明从哪一个合并提交开始、做本计划的哪几个任务、过哪些门禁。那两台机器上的 session 开工前先 `git fetch origin`，确认 `origin/main` 里有那个合并提交和 `gui/desktop/canvas_rules.h`。
 - Windows 和 Linux 两支互不依赖，谁先做完谁先合。两支都改 `gui/lib/platform_caps.dart` 的一行，后合的一方照 CLAUDE.md「冲突由后推的一方解决」。
-- **要用户定的**：这样交接要等发版 session 把 Mac 的 `main` 推上去，那两台机器才拿得到。另一种做法是把 `feat/canvas-p2` 推到 origin，让那两台机器直接在这个分支上接着做；CLAUDE.md 不许做功能的 session 推送，所以要用户点头。本计划按不推分支写。另外要用户在 Windows、Linux 机器上各开一个 session，告诉它「照 `docs/superpowers/plans/2026-12-14-rapp-canvas-p2d-desktop.md` 做 Task 5–7（或 8–10）」。
+- **用户 2026-12-14 定了**：照本表不推分支。这样交接要等 Mac 的 `main` 推上去，那两台机器才拿得到。另一种做法是把 `feat/canvas-p2` 推到 origin，让那两台机器直接在这个分支上接着做；CLAUDE.md 不许做功能的 session 推送，所以要用户点头。本计划按不推分支写。另外要用户在 Windows、Linux 机器上各开一个 session，告诉它「照 `docs/superpowers/plans/2026-12-14-rapp-canvas-p2d-desktop.md` 做 Task 5–7（或 8–10）」。
 
 ## Global Constraints
 
@@ -50,7 +50,7 @@
 - DD5：「刚点过」（照 C18）：Linux 是这个网页视图上最近 1 秒内有鼠标左键抬起、触摸结束、按过回车或空格，或者 WebKit 说这次导航带着用户手势；Windows 的输入在 WebView2 的进程里，本进程看不到抬起，所以是 `IsUserInitiated` 为真，或者宿主窗口收到过 `WM_PARENTNOTIFY`（按下）而左键在导航时已经松开（`GetAsyncKeyState`），这一次「按下又松开」只管 1 秒。
 - DD6：画布的 `CanvasPane.canDetach` 在 Windows、Linux 也为真（把同一个网页视图换个父窗口，页面不重载）。它和 `PlatformCaps.canDetach`（会话窗口能不能离开主窗口：Linux 能，Windows 不能）是两回事，后者不动。
 - DD7：Windows 的 SDK 由 CMake 在配置时下载 NuGet 包 `Microsoft.Web.WebView2` 1.0.4370.26（`https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4370.26/microsoft.web.webview2.1.0.4370.26.nupkg`，SHA-256 `1c0dacac84b70109b3fd42f90c53a0ba942abc3a87590d7a4e0ccd86e4a06cf4`，2026-12-14 在 Mac 上下载核对过，许可是 BSD-3-Clause），用 `WebView2LoaderStatic.lib`，安装包里不多 DLL；环境变量 `RAPP_WEBVIEW2_NUPKG` 给一个本地的包就不下载（照 `fetch-conpty.ps1` 的 `-Cache`）。用户数据目录 `%LOCALAPPDATA%\rapp\WebView2`（程序目录在 Program Files 下写不了）。没有 WebView2 运行时只在打开画布时说，安装程序不带它。
-- DD8：Linux 用 `webkit2gtk-4.1`（GTK3 版，和 Flutter 的 GTK3 一致；不用 GTK4 的 `webkitgtk-6.0`）。外壳编成单独的 `lib/librapp_canvas.so`，主程序打开画布时才 `dlopen` 它：系统里没装 WebKitGTK 时 rApp 照常启动，只有画布说缺什么。pacman 包把 `webkit2gtk-4.1` 写进 `depends`；便携包的说明里加上它。
+- DD8：Linux 用 `webkit2gtk-4.1`（GTK3 版，和 Flutter 的 GTK3 一致；不用 GTK4 的 `webkitgtk-6.0`）。外壳编成单独的 `lib/librapp_canvas.so`，主程序打开画布时才 `dlopen` 它：系统里没装 WebKitGTK 时 rApp 照常启动，只有画布说缺什么。pacman 包把 `webkit2gtk-4.1` 写进 `optdepends`（用户 2026-12-14 定：可选，不装也能用 rApp，只是画布打不开）；便携包的说明里加上它。
 - DD9：Windows、Linux 用计划 C 给 Mac 的那套界面（C1 主区域、C2 分离和占位、C3 进终端时嵌着的画布关掉、C17 汇报栏挤窄画布、C20 Mac 的栏）。Task 3 把计划 C 里按「是不是 macOS」分支的画布代码改成按 `caps.canvas == CanvasHost.embedded` 分支。
 - DD10：原生视图的底色跟着 `frame` 里的 `bg`（主题的 `bg`），页面加载前不闪白。
 - DD11：Windows 只在主窗口（不是 `--cm` 的连接管理窗口）登记画布通道；Linux 同样只给主窗口登记。
@@ -303,7 +303,7 @@
 ### Task 10（Linux 机器）: 打包、门禁、设备验收、合并
 
 **Files:**
-- Modify: `scripts/package-linux.sh`（`depends` 加 `'webkit2gtk-4.1'`；`runtime_packages` 的 `pacman -Q` 加 `webkit2gtk-4.1`；便携包说明里 `sudo pacman -S --needed …` 那行加 `webkit2gtk-4.1`，下面加一行「项目画布要用 WebKitGTK；没装时 rApp 照常能用，只有画布打不开。」）、`scripts/build-linux.sh`（第 4–5 行的依赖注释加 `webkit2gtk-4.1`）、`tasks/todo.md`（Task 4 那一节的 Linux 几条）
+- Modify: `scripts/package-linux.sh`（`optdepends` 加 `'webkit2gtk-4.1: 项目画布'`（DD8，可选依赖；`depends` 不动）；`runtime_packages` 的 `pacman -Q` 不加它（构建机上没装也要能打包）；便携包说明里 `sudo pacman -S --needed …` 那行加 `webkit2gtk-4.1`，下面加一行「项目画布要用 WebKitGTK；没装时 rApp 照常能用，只有画布打不开。」）、`scripts/build-linux.sh`（第 4–5 行的依赖注释加 `webkit2gtk-4.1`）、`tasks/todo.md`（Task 4 那一节的 Linux 几条）
 
 - [ ] **Step 1:** 改上面三个文件。
 - [ ] **Step 2: 门禁**（一次一个）：`scripts/test-canvas-rules.sh`；`scripts/test-linux-canvas.sh`；`scripts/test-linux-desktop.sh`；`python3 scripts/test-linux-build.py`；`cd gui && flutter analyze && flutter test`；`scripts/build-linux.sh` 出包，`gui/build/linux/x64/release/bundle/lib/librapp_canvas.so` 在、`ldd` 干净；把这个 `.so` 临时改名后启动 `rapp-gui`，主窗口照常出来，打开画布显示「这台电脑缺少 WebKitGTK」，再改回来。
