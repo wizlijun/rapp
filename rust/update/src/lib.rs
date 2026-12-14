@@ -424,9 +424,9 @@ mod tests {
         let c = Cache { last_checked_at: Some(last), ..Default::default() };
         assert!(!should_check_every(&c, last + HOST_CHECK_EVERY_SECS - 1, HOST_CHECK_EVERY_SECS));
         assert!(should_check_every(&c, last + HOST_TICK_SECS, HOST_CHECK_EVERY_SECS), "every timer fetches");
-        assert!(HOST_CHECK_EVERY_SECS < HOST_TICK_SECS);
+        const { assert!(HOST_CHECK_EVERY_SECS < HOST_TICK_SECS) };
         // The longest from a release to a fetch that sees it: one timer, then curl's --max-time.
-        assert!(HOST_TICK_SECS + 30 <= 5 * 60);
+        const { assert!(HOST_TICK_SECS + 30 <= 5 * 60) };
     }
 
     #[test]
