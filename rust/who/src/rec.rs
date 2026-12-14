@@ -101,6 +101,12 @@ fn text<'a>(rec: &'a Map<String, Value>, f: &str) -> Option<&'a str> {
     rec.get(f).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
 }
 
+/// The key, when `o` is exactly one of `keys` and its value is blank text.
+fn empty_one<'a>(o: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+    let (k, v) = o.iter().next().filter(|_| o.len() == 1)?;
+    (keys.contains(&k.as_str()) && v.as_str().is_some_and(|s| s.trim().is_empty())).then_some(k.as_str())
+}
+
 /// The CLI's check of a service record (spec §5.2, §7.2). `device` is the CLI's to fill, so it is only checked when
 /// present.
 pub fn check_service(rec: &Map<String, Value>) -> Result<(), String> {
@@ -120,10 +126,11 @@ pub fn check_service(rec: &Map<String, Value>) -> Result<(), String> {
     match rec.get("runs_in").and_then(Value::as_object) {
         None => return Err("缺 runs_in：在哪跑，term、app、other 三种写一种".into()),
         Some(o) => {
+            if let Some(k) = empty_one(o, &["term", "app", "other"]) {
+                return Err(format!("runs_in 的 {k} 不能是空的"));
+            }
             let ok = o.len() == 1
-                && o.iter().all(|(k, v)| {
-                    ["term", "app", "other"].contains(&k.as_str()) && v.as_str().is_some_and(|s| !s.trim().is_empty())
-                });
+                && o.iter().all(|(k, v)| ["term", "app", "other"].contains(&k.as_str()) && v.is_string());
             if !ok {
                 return Err("runs_in 只写一种：term、app、other 之一，值是一段字".into());
             }
@@ -132,6 +139,9 @@ pub fn check_service(rec: &Map<String, Value>) -> Result<(), String> {
     match rec.get("check") {
         None => return Err("缺 check：怎么确认它活着".into()),
         Some(c) if Check::from_value(c).is_none() => {
+            if let Some(k) = c.as_object().and_then(|o| empty_one(o, &["term", "app", "process"])) {
+                return Err(format!("check 的 {k} 不能是空的"));
+            }
             return Err("check 只写一种：port（1 到 65535）、term、app、process 之一".into());
         }
         Some(_) => {}
@@ -259,6 +269,36 @@ mod tests {
         let mut bad_ask = svc();
         bad_ask["ask_owner"] = json!("yes");
         assert!(check_service(&obj(bad_ask)).unwrap_err().contains("ask_owner"));
+    }
+
+    #[test]
+    fn blank_values_say_so() {
+        for (f, v) in [("runs_in", json!({"term":""})), ("runs_in", json!({"other":"  "})), ("check", json!({"term":""})),
+                       ("check", json!({"process":" "}))] {
+            let mut r = svc();
+            r[f] = v.clone();
+            let e = check_service(&obj(r)).unwrap_err();
+            assert!(e.contains("不能是空的") && e.starts_with(f), "{v}: {e}");
+        }
+        let mut two = svc();
+        two["runs_in"] = json!({"term":"","app":"Mail"});
+        assert!(check_service(&obj(two)).unwrap_err().contains("只写一种"));
+    }
+
+    #[test]
+    fn port_edges() {
+        for p in [1, 65535] {
+            assert_eq!(Check::from_value(&json!({"port": p})), Some(Check::Port(p)));
+            let mut r = svc();
+            r["check"] = json!({"port": p});
+            r["ports"] = json!([p]);
+            assert_eq!(check_service(&obj(r)), Ok(()), "{p}");
+        }
+        for p in [0, 65536] {
+            let mut r = svc();
+            r["ports"] = json!([p]);
+            assert!(check_service(&obj(r)).unwrap_err().contains("ports"), "{p}");
+        }
     }
 
     #[test]

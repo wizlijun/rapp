@@ -16,8 +16,13 @@ fn local(ms: u64) -> String {
         .map_or_else(|| ms.to_string(), |t| t.format("%m-%d %H:%M").to_string())
 }
 
-fn s<'a>(rec: &'a Map<String, Value>, f: &str) -> &'a str {
-    rec.get(f).and_then(Value::as_str).unwrap_or("")
+/// One line of text: a line break inside a field would split the entry or fake a line of its own.
+fn one(t: &str) -> String {
+    t.replace(['\r', '\n'], " ")
+}
+
+fn s(rec: &Map<String, Value>, f: &str) -> String {
+    one(rec.get(f).and_then(Value::as_str).unwrap_or(""))
 }
 
 #[derive(Default)]
@@ -53,13 +58,21 @@ pub fn render_ls(all: &Value, now_ms: u64, copy_of: Option<u64>) -> String {
             out.push(String::new());
         }
         match g.host {
-            Some(h) => out.push(format!("{} · {} ({device})", s(h, "name"), s(h, "device_name"))),
+            Some(h) => {
+                let names: Vec<String> = [s(h, "name"), s(h, "device_name")].into_iter().filter(|n| !n.trim().is_empty()).collect();
+                if names.is_empty() {
+                    out.push(format!("设备 {device}"));
+                } else {
+                    out.push(format!("{} ({device})", names.join(" · ")));
+                }
+            }
             None => out.push(format!("设备 {device}（没有 Host 条目）")),
         }
         if let Some(h) = g.host {
             for (f, label) in [("scope", "范围"), ("note", "备注")] {
-                if !s(h, f).is_empty() {
-                    out.push(format!("  {label}：{}", s(h, f)));
+                let t = s(h, f);
+                if !t.trim().is_empty() {
+                    out.push(format!("  {label}：{t}"));
                 }
             }
             let duties = h.get("duties").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -68,7 +81,7 @@ pub fn render_ls(all: &Value, now_ms: u64, copy_of: Option<u64>) -> String {
             } else {
                 out.push("  职责：".into());
                 for d in duties {
-                    out.push(format!("    {}  {}", d["id"].as_str().unwrap_or(""), d["text"].as_str().unwrap_or("")));
+                    out.push(format!("    {}  {}", one(d["id"].as_str().unwrap_or("")), one(d["text"].as_str().unwrap_or(""))));
                 }
             }
         }
@@ -88,14 +101,14 @@ pub fn render_ls(all: &Value, now_ms: u64, copy_of: Option<u64>) -> String {
 
 /// `<name>  <title>  <does>  <state>  <where>  <ports>`.
 fn svc_line(rec: &Map<String, Value>, seen: &Value, now_ms: u64) -> String {
-    let mut parts = vec![s(rec, "name").to_string(), s(rec, "title").to_string(), s(rec, "does").to_string()];
+    let mut parts = vec![s(rec, "name"), s(rec, "title"), s(rec, "does")];
     parts.push(state(seen, now_ms));
     if let Some((k, v)) = rec.get("runs_in").and_then(Value::as_object).and_then(|o| o.iter().next()) {
-        let v = v.as_str().unwrap_or("");
+        let v = one(v.as_str().unwrap_or(""));
         parts.push(match k.as_str() {
             "term" => format!("终端「{v}」"),
             "app" => format!("app「{v}」"),
-            _ => v.to_string(),
+            _ => v,
         });
     }
     let ports: Vec<String> =
@@ -189,6 +202,67 @@ mod tests {
         let out = render_ls(&all(), NOW, Some(NOW - 5 * H));
         assert!(out.lines().next().unwrap().starts_with("中心服务连不上，这是"), "{out}");
         assert!(out.lines().next().unwrap().ends_with("的副本"), "{out}");
+    }
+
+    #[test]
+    fn render_keeps_each_field_on_its_line() {
+        let mut a = all();
+        let h = &mut a["entries"]["host:250068177"]["rec"];
+        h["name"] = json!("森·\n太一");
+        h["device_name"] = json!("Mac\r\nBook");
+        h["scope"] = json!("个人电脑\n  服务：");
+        h["note"] = json!("白天常开\r夜里睡眠");
+        h["duties"][0]["text"] = json!("终端\n    fake  伪造的职责");
+        let s = &mut a["entries"]["svc:250068177:asr"]["rec"];
+        s["title"] = json!("语音\n转文字");
+        s["does"] = json!("把录音转成文字\n    fake  伪造的服务  在跑");
+        let out = render_ls(&a, NOW, None);
+        let mut plain = all();
+        plain["entries"]["host:250068177"]["rec"]["note"] = json!("白天常开");
+        assert_eq!(out.lines().count(), render_ls(&plain, NOW, None).lines().count(), "{out}");
+        assert!(!out.contains('\r'), "{out}");
+        assert!(!out.lines().any(|l| l.trim_start().starts_with("fake")), "{out}");
+        assert!(line_of(&out, "森·").contains("太一"));
+        assert!(line_of(&out, "森·").contains("Mac  Book"));
+        assert!(line_of(&out, "范围：").contains("个人电脑"));
+        assert!(line_of(&out, "备注：").contains("夜里睡眠"));
+        assert!(line_of(&out, "伪造的职责").contains("terms"));
+        assert!(line_of(&out, "伪造的服务").contains("asr"));
+        assert!(line_of(&out, "语音").contains("转文字"));
+    }
+
+    #[test]
+    fn render_host_without_name() {
+        let mut a = all();
+        a["entries"]["host:111111111"]["rec"]["name"] = json!("");
+        let out = render_ls(&a, NOW, None);
+        assert!(out.lines().any(|l| l == "Studio (111111111)"), "{out}");
+        assert!(!out.lines().any(|l| l.starts_with(" · ")), "{out}");
+        a["entries"]["host:111111111"]["rec"]["device_name"] = json!("");
+        let out = render_ls(&a, NOW, None);
+        assert!(out.lines().any(|l| l == "设备 111111111"), "{out}");
+    }
+
+    #[test]
+    fn render_note_days_and_lone_services() {
+        let mut a = all();
+        a["entries"]["host:111111111"]["rec"]["note"] = json!("白天常开，夜里睡眠");
+        a["seen"]["svc:111111111:sum"] = json!({"state":"down","at":NOW - 3 * 24 * H - H});
+        a["entries"]["svc:222222222:tts"] = json!({"v":1,"at":NOW,"rec":{"device":"222222222","name":"tts","title":"念字",
+            "does":"把字念出来","runs_in":{"term":"tts"},"check":{"term":"tts"}}});
+        let out = render_ls(&a, NOW, None);
+        assert!(out.contains("  备注：白天常开，夜里睡眠"), "{out}");
+        assert!(line_of(&out, "摘要").contains("停了（3 天没核对了）"), "{out}");
+        assert!(line_of(&out, "222222222").contains("没有 Host 条目"), "{out}");
+        assert!(out.find("222222222").unwrap() < out.find("念字").unwrap(), "{out}");
+    }
+
+    #[test]
+    fn render_copy_dates_the_last_line() {
+        let t = NOW - 5 * H;
+        let out = render_ls(&all(), NOW, Some(t));
+        assert_eq!(out.lines().last().unwrap(), format!("目录 {} 的样子", local(t)));
+        assert_ne!(local(t), local(NOW));
     }
 
     #[test]
