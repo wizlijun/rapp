@@ -14,6 +14,7 @@ enum DocAction {
   share('share', Icons.ios_share, '分享'),
   forward('forward', Icons.chevron_right, '前进'),
   browser('browser', Icons.open_in_browser, '在浏览器打开'),
+  fit('fit', Icons.fit_screen_outlined, '适合窗口'),
   done('done', Icons.close, '完成');
 
   const DocAction(this.id, this.icon, this.label);
@@ -36,9 +37,12 @@ class DocBarItem {
 /// The bar over a document: as high as the main window's TopBar, on its ground, with its line below. 返回 on the left, the
 /// name, then [items] in their order, and 「完成」 at the right end when there is [onDone].
 class DocBar extends StatelessWidget {
-  const DocBar({super.key, required this.title, required this.onBack, required this.items, this.onDone});
+  const DocBar({super.key, required this.title, this.titleChild, required this.onBack, required this.items, this.onDone});
 
   final String title;
+
+  /// Drawn in place of [title]'s words when given (the canvas's name with its ▾).
+  final Widget? titleChild;
   final VoidCallback? onBack;
   final List<DocBarItem> items;
 
@@ -59,10 +63,11 @@ class DocBar extends StatelessWidget {
         Expanded(
           child: MediaQuery.withClampedTextScaling(
             maxScaleFactor: 1.3,
-            child: Text(title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+            child: titleChild ??
+                Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
           ),
         ),
         for (final i in items) _button(i.action, i.onTap),

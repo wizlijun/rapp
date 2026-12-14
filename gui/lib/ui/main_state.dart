@@ -47,6 +47,12 @@ import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
 import '../term/link_api.dart';
 import '../state/inputs_sync.dart';
+import '../canvas/canvas_controller.dart';
+import '../canvas/canvas_index.dart';
+import '../canvas/canvas_link.dart';
+import '../canvas/gather_records.dart';
+import '../canvas/live.dart';
+import '../canvas/canvas_pane.dart';
 import '../pos/pos_channel.dart';
 import '../pos/pos_reporter.dart';
 import 'card_menu.dart' as card_menu show onCardAction;
@@ -93,7 +99,7 @@ import 'ime_intent.dart';
 import 'lamp.dart';
 import '../phone/plain_line.dart';
 import 'term_status.dart' show programLamp, programWord, termAskWord, termLamp;
-import 'card_lines.dart' show firstTitle;
+import 'card_lines.dart' show firstTitle, programMessage, programPart;
 import 'lifecycle.dart';
 import 'net_marker.dart' show weakRttMs;
 import 'pin_files.dart';
@@ -556,6 +562,9 @@ class MainState extends ChangeNotifier {
       final now = WidgetsBinding.instance.lifecycleState;
       _appInFront = now == null || now == AppLifecycleState.resumed;
       _clipboardLife = AppLifecycleListener(onStateChange: clipboardLifecycle);
+      // Not in tests either: its minute timer and its questions to the devices would outlive most of them.
+      canvasIndex.start();
+      _canvasLife = AppLifecycleListener(onResume: _refreshCanvases);
     }
     // Tests never reach a real input method unless they pass one.
     final ime = localIme ?? (Platform.environment.containsKey('FLUTTER_TEST') ? const NoLocalIme() : localImeForPlatform());
@@ -1438,8 +1447,14 @@ class MainState extends ChangeNotifier {
 
   int _outageSeen = 0;
 
+  /// The center service was connected at the last change (a new connection refreshes the canvases' summaries).
+  bool _stateWasConnected = false;
+
   void _onStateSync() {
     final sync = stateSync!;
+    final connected = sync.status == StateStatus.connected;
+    if (connected && !_stateWasConnected) _refreshCanvases();
+    _stateWasConnected = connected;
     if (sync.status == StateStatus.unreachable && sync.outage > _outageSeen) {
       _outageSeen = sync.outage;
       _queue(HintRecord('中心服务连不上，先用本机的', _now()));
@@ -1726,9 +1741,7 @@ class MainState extends ChangeNotifier {
         // several devices: their cards are on 全景 too.
         if (n.kind == NeedKind.aiUsage || n.device == localLoadId) {
           corner = null;
-          overview = true;
-          logs = false;
-          _blur();
+          _showOverview();
           notifyListeners();
         } else {
           showDevice(n.device!);
@@ -2324,7 +2337,7 @@ class MainState extends ChangeNotifier {
     final p = sit.split('\n');
     // About a folded device: it is not shown, not over; what was 忽略'd there stays so (SF-261212-11).
     if (p.length > 1 && deviceFolded(p[1].split('/').first)) return false;
-    bool online(String id) => _seenOnline.contains(id) && !_offlineSince.containsKey(id);
+    final online = _seenUp;
     return switch (p.first) {
       'sess' || 'app' => true,
       'dev' => p.length > 1 && online(p[1]),
@@ -2904,7 +2917,10 @@ class MainState extends ChangeNotifier {
     }
     _localLoadSeen = m.load;
     // The service is back: every device is asked through it.
-    if (_localIdSeen == null && m.status?.id != null) _tellOwedCalls([...owedCalls.keys]);
+    if (_localIdSeen == null && m.status?.id != null) {
+      _tellOwedCalls([...owedCalls.keys]);
+      canvasIndex.refreshSoon(); // this computer's repos can be asked now
+    }
     _localIdSeen = m.status?.id;
     _localAiSeen = m.aiUsage;
     _trackLoads();
@@ -3188,6 +3204,12 @@ class MainState extends ChangeNotifier {
 
   /// 全景 (⌃⌘O). With 日志 open it closes them and ends on 全景, whichever screen they were opened from.
   void toggleOverview() {
+    if (canvasShown) {
+      // The canvas fills the main area: 全景 is what comes back.
+      _showOverview();
+      notifyListeners();
+      return;
+    }
     overview = logs || !overview;
     logs = false;
     if (overview) _blur();
@@ -3201,6 +3223,7 @@ class MainState extends ChangeNotifier {
     panel = null;
     overview = false;
     logs = false;
+    _leaveCanvas();
   }
 
   /// 全景 comes to the front: 日志 and the side panel give way, and any focused picture blurs.
@@ -3209,6 +3232,7 @@ class MainState extends ChangeNotifier {
     panel = null;
     overview = true;
     logs = false;
+    _leaveCanvas();
     _blur();
   }
 
@@ -4163,6 +4187,8 @@ class MainState extends ChangeNotifier {
   void _setOnline(String id, bool online, {AppList? apps, String? error}) {
     final old = probes[id];
     if (online) {
+      // Up again, or up for the first time this run: the canvases it has can be asked for now.
+      if (!_seenUp(id)) canvasIndex.refreshSoon();
       _seenOnline.add(id);
       _offlineSince.remove(id);
       probes[id] = DeviceProbe(Lamp.active, '在线', apps: apps ?? old?.apps);
@@ -4718,6 +4744,9 @@ class MainState extends ChangeNotifier {
   TermList? _termListOf(String device) =>
       device == monitor?.status?.id ? monitor?.localTerms : hub?.termLists[device];
 
+  /// [device]'s session labels: this machine's from its service, the others' from the hub.
+  LabelTable? _labelsOf(String device) => device == monitor?.status?.id ? monitor?.labels : hub?.labels[device];
+
   /// The terminal whose program opened [term] on [device], under the title of its label, else the name it has now
   /// where it is listed (not its program's title), else the one it had then; null when a person opened [term], or
   /// [term] is not listed.
@@ -4725,8 +4754,7 @@ class MainState extends ChangeNotifier {
     if (!isTermApp(term)) return null;
     final by = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull?.by;
     if (by == null) return null;
-    final labels = by.dev == monitor?.status?.id ? monitor?.labels : hub?.labels[by.dev];
-    final title = labels?.labels[by.term]?.title;
+    final title = _labelsOf(by.dev)?.labels[by.term]?.title;
     if (title != null && title.isNotEmpty) return TermBy(by.dev, by.term, title);
     final parent = _termListOf(by.dev)?.terms.where((r) => r.id == by.term).firstOrNull;
     return parent == null || parent.name.isEmpty
@@ -10398,6 +10426,37 @@ class MainState extends ChangeNotifier {
     return null;
   }
 
+  /// Device [id] is up as far as this app has seen: this computer, or one that came online and has not gone offline
+  /// since (D33). Not [deviceOffline]'s opposite: that one goes by the hub's host list and the probe's lamp, and is
+  /// true for a device not heard of yet; this one is false for it.
+  bool deviceOnline(String id) => id == localLoadId || _seenUp(id);
+
+  bool _seenUp(String id) => _seenOnline.contains(id) && !_offlineSince.containsKey(id);
+
+  /// What a canvas's working card shows of text terminal [term] on [device] (canvas spec §10.1, plan C10): what the
+  /// overview card says of it. Null when [term] is no terminal, [device] is not online, or its row is gone or dead.
+  CanvasLive? canvasLive(String device, String term) {
+    if (!isTermApp(term) || !deviceOnline(device)) return null;
+    final row = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull;
+    if (row == null || row.dead) return null;
+    final ps = row.ps;
+    final label = _labelsOf(device)?.labels[term]?.title;
+    // This machine's rows go by the 本机 column's lamp, the others' by the overview's.
+    final lamp = device == monitor?.status?.id
+        ? MainState.localTermLamp(row)
+        : termLamp(row, _now().millisecondsSinceEpoch ~/ 1000);
+    return CanvasLive(
+      state: ps?.state ?? 'idle',
+      kind: ps?.kind,
+      name: entryFor('$device/$term')?.title ??
+          (label != null && label.isNotEmpty ? label : termDisplayName(row.shown, row.host)),
+      msg: programMessage(ps),
+      word: ps != null ? programPart(ps).text : lampWord(lamp),
+      app: (row.fg?.isNotEmpty ?? false ? row.fg : null) ?? ps?.app,
+      device: deviceName(device),
+    );
+  }
+
   /// Not in the hub's device table, or its probe says offline.
   bool deviceOffline(String id) => !(hub?.hosts.any((h) => h.id == id) ?? false) || probes[id]?.lamp == Lamp.offline;
 
@@ -10484,6 +10543,7 @@ class MainState extends ChangeNotifier {
       ];
 
   void _saveWorkspace() {
+    _projectsMaybeChanged();
     workspaceDoc.saved(workspace);
     final e = workspaceDoc.saveError;
     if (e != null) hint = '项目和常用没有保存：${_fsReason(e)}';
@@ -10501,6 +10561,184 @@ class MainState extends ChangeNotifier {
   late final RulesSync rulesSync;
   late final PinsSync pinsSync;
   late final InputsSync inputsSync;
+
+  /// The records the canvases draw, by project (canvas plan C7).
+  late final GatherRecords gatherRecords;
+
+  /// The canvases' files and the derivation (canvas plan C6).
+  late final CanvasLink canvasLink;
+
+  /// Which device has each project's repo, its canvas files and the entries' summaries (canvas plan C6, C14).
+  late final CanvasIndex canvasIndex;
+  AppLifecycleListener? _canvasLife;
+  late String _projectsSeen;
+
+  // ---- the open canvas (canvas plan C C1–C3, C9) ----
+
+  /// The one canvas open in the app (C9); null when none is.
+  CanvasController? canvas;
+
+  /// [canvas]'s web view is in a window of its own (a computer, C2).
+  bool canvasDetached = false;
+
+  /// The main area shows [canvas] (a computer, C1): its page, or where it went while it is in a window of its own.
+  bool canvasShown = false;
+  StreamSubscription<CanvasEvent>? _canvasEvents;
+
+  /// A tap in the canvas's own window while its page was not up (the main area showed something else): the page does
+  /// it once it is up again (C2).
+  CanvasOpen? _canvasWaiting;
+
+  /// Opens [project]'s canvas ([file], or its first): the one open before closes (C9). On a computer it fills the main
+  /// area; elsewhere the caller puts it on a page of the built-in browser, which closes it when it goes.
+  CanvasController openCanvas(String project, {String? file, required bool drag, required bool touch}) {
+    _dropCanvas();
+    final pane = newCanvasPane();
+    final c = canvas = CanvasController(
+      project: project,
+      projectName: _project(project)?.name ?? project,
+      file: file,
+      link: canvasLink,
+      records: gatherRecords,
+      index: canvasIndex,
+      liveOf: canvasLive,
+      sessions: this,
+      pane: pane,
+      drag: drag,
+      touch: touch,
+      theme: () => canvasTheme(tokensFor(prefs.theme)),
+      deviceName: deviceName,
+      say: say,
+      clock: _now,
+      hubAlive: () => hub?.alive ?? false,
+    );
+    _canvasEvents = pane.events.listen((e) => _onCanvasEvent(c, e));
+    if (caps.canvas == CanvasHost.embedded) {
+      c.onOpen = _canvasAway;
+      canvasShown = true;
+      panel = null;
+      logs = false;
+    }
+    unawaited(c.open());
+    notifyListeners();
+    return c;
+  }
+
+  /// Closes [canvas], its web view too.
+  void closeCanvas() {
+    if (canvas == null) return;
+    _dropCanvas();
+    notifyListeners();
+  }
+
+  /// A computer: the main area shows [canvas] again (its page, or where it went while it is in its own window).
+  void showCanvas() {
+    if (canvas == null || caps.canvas != CanvasHost.embedded) return;
+    canvasShown = true;
+    panel = null;
+    logs = false;
+    notifyListeners();
+  }
+
+  /// The canvas page's 「‹」: back to 全景.
+  void backFromCanvas() {
+    _showOverview();
+    notifyListeners();
+  }
+
+  /// The canvas's own [CanvasOpen] when [c] is open and one waits for its page; once.
+  CanvasOpen? takeCanvasOpen(CanvasController c) {
+    if (!identical(canvas, c)) return null;
+    final o = _canvasWaiting;
+    _canvasWaiting = null;
+    return o;
+  }
+
+  /// A computer: a working card's terminal [term] on [device] ([name]: its card's title). This machine's comes to the
+  /// front in its own window; another device's opens on the stage, which closes a canvas in the main area (C3).
+  void enterCanvasTerm(String device, String term, String name) {
+    if (device == monitor?.status?.id) {
+      unawaited(frontLocalTerm(term));
+      return;
+    }
+    unawaited(openOrSwitch(device, term, name, tagCurrentProject: false));
+  }
+
+  /// The main area leaves the canvas: one in it closes, one in its own window stays (C3, preflight P20). No notify.
+  void _leaveCanvas() {
+    if (!canvasShown) return;
+    if (canvasDetached) {
+      canvasShown = false;
+    } else {
+      _dropCanvas();
+    }
+  }
+
+  void _dropCanvas() {
+    final c = canvas;
+    if (c == null) return;
+    canvas = null;
+    canvasShown = false;
+    canvasDetached = false;
+    _canvasWaiting = null;
+    unawaited(_canvasEvents?.cancel());
+    _canvasEvents = null;
+    unawaited(c.pane.close().catchError((Object _) {}));
+    c.dispose();
+  }
+
+  void _onCanvasEvent(CanvasController c, CanvasEvent e) {
+    if (!identical(canvas, c)) return;
+    switch (e) {
+      case CanvasDetached(:final detached):
+        canvasDetached = detached;
+        // Put back: it is in the main area again, over 日志 and the side panel.
+        detached ? notifyListeners() : showCanvas();
+      case CanvasWindowClosed():
+        // Its own window's close button closes the canvas (C2).
+        closeCanvas();
+      default:
+        break;
+    }
+  }
+
+  /// A tap in the canvas's own window while its page is not up: a terminal opens as from the page; anything else
+  /// brings the canvas back to the main area, this window to the front, and the page does it (C2, preflight P14).
+  void _canvasAway(CanvasOpen o) {
+    final c = canvas;
+    if (c == null) return;
+    if (o case OpenTerminal(:final device, :final term, :final name)) return enterCanvasTerm(device, term, name);
+    _canvasWaiting = o;
+    unawaited(c.pane.showMain().catchError((Object _) {}));
+    showCanvas();
+  }
+
+  /// Each project's devices in the center's `context` document; empty with no center, none kept there, or a failure.
+  Future<Map<String, List<String>>> _canvasContext() async {
+    final link = stateSync?.link;
+    if (link == null) return const {};
+    try {
+      final (status, body) = await link.call('GET', '/prefs/v1/context');
+      return status == 200 && body is Map ? contextDevicesOf(body['data']) : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Refreshes the canvases' summaries, once [canvasIndex] runs.
+  void _refreshCanvases() {
+    if (!_disposed && canvasIndex.running) unawaited(canvasIndex.refresh());
+  }
+
+  /// The projects, or the devices tagged with them, changed: the canvases' summaries are asked for again.
+  void _projectsMaybeChanged() {
+    final seen = _projectsKey();
+    if (seen == _projectsSeen) return;
+    _projectsSeen = seen;
+    _refreshCanvases();
+  }
+
+  String _projectsKey() => [for (final p in workspace.projects) '${p.id}:${p.devices.join(',')}'].join('\n');
 
   /// 汇报位置 (pos report spec): iOS, Android and macOS only; null elsewhere, and then there is no switch either.
   PosReporter? posReporter;
@@ -10529,10 +10767,21 @@ class MainState extends ChangeNotifier {
       log: syncLog,
     );
     history.onRemoved = inputsSync.removed;
-    for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
+    gatherRecords = GatherRecords(localDir: data.localDir, log: syncLog, clock: _now);
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
       p.addListener(notifyListeners);
       stateSync?.addPart(p);
     }
+    canvasLink = AppCanvasLink(hub: () => hub, monitor: () => monitor, online: deviceOnline);
+    canvasIndex = CanvasIndex(
+      link: canvasLink,
+      records: gatherRecords,
+      localDir: data.localDir,
+      context: _canvasContext,
+      projects: () => workspace.projects,
+      clock: _now,
+    )..addListener(notifyListeners);
+    _projectsSeen = _projectsKey();
     // Not in tests: they play every platform on one machine, and the switch would turn up where it is not.
     final posOs = Platform.environment.containsKey('FLUTTER_TEST')
         ? null
@@ -10575,6 +10824,7 @@ class MainState extends ChangeNotifier {
     }
     positions.dropExcept({for (final p in workspace.projects) p.id});
     _reloadProjectState();
+    _projectsMaybeChanged();
     notifyListeners();
   }
 
@@ -10773,6 +11023,7 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _dropCanvas(); // before the records and the index it watches go
     for (final stop in [..._wakeStops]) {
       stop();
     }
@@ -10823,7 +11074,10 @@ class MainState extends ChangeNotifier {
     names?.removeListener(_onNames);
     names?.dispose();
     quickSync?.dispose();
-    for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
+    _canvasLife?.dispose();
+    canvasIndex.removeListener(notifyListeners);
+    canvasIndex.dispose(); // stops it first: it lets go of its watches before the records go
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
       stateSync?.parts.remove(p);
       p.dispose();
     }

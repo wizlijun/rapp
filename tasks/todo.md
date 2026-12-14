@@ -147,6 +147,8 @@
 - [ ] 断开中心服务时点卡片：状态「还没交给中心服务（攒了 N 条）」；连上后补交、按时间顺序
 - [ ] 上架前看一眼 `PrivacyInfo.xcprivacy` 要不要声明位置（现在没改，位置只交给用户自己的中心服务）
 
+> 项目画布第 2 段从哪接手：`docs/superpowers/plans/2026-12-14-rapp-canvas-p2-handoff.md`（A、B、C 已合；D 没开始，开工前要用户定两件事，见说明）。
+
 ## 未经实机验证（交给用户验收）
 
 ### 新版本发布就叫醒各台的 Host 升级（SF-261214-03，feat/update-notify，2026-12-14）
@@ -174,6 +176,57 @@
 5. 屏幕上写一个相对文件夹（比如让程序输出 `（stat/）`），点它：进「看一层」，列的是第 1 步那个 stat 目录。
 6. 没点亮或打开的不对时，在那台设备上看 `rapp res ls <编号> --json`（有没有这个文件、`path` 和 `seen` 写的什么）和 rapp-service 的日志（Mac `~/Library/Logs/rapp/`，Windows `%LOCALAPPDATA%\rapp\logs`，Linux `~/.local/state/rapp/`，搜 `res`），连同第 2 步的几个目录一起记下来。
 7. Windows 上再试一次：在 PowerShell 里 `cd` 到仓库的子目录，运行一个打印 `（stat/x.md）` 的命令，应能点开仓库根下的 `stat/x.md`。
+
+### 项目画布第 2 段：应用（feat/canvas-p2）
+
+计划 C（Dart 和 iOS、安卓、macOS 的外壳）。规格 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md` §15 第 2 段的 14 条里，7 和 3 的 Rust 一半计划 A 测过（见上面「第 2 段 A」），8、9 和 12、13 的页面一半计划 B 在 vitest 里测过；下面在设备上做，每条写明哪几台要做。Windows、Linux 是计划 D，这里不测。
+
+测试数据：照计划 C Task 11 Step 5 的做法，建一个临时仓库（`git init`）、在里面 `rapp ctx here` 建一个测试项目，`rapp canvas new`、`rapp canvas add` 建画布，记录用 `rapp gather add --scope <测试项目>` 推。别往东家的项目里推测试记录。
+
+- [ ] 1（Mac、iPad、iPhone、安卓）打开画布，看到 2 个容器，卡片的位置由数据决定。
+- [ ] 2（Mac、iPhone）`rapp gather add` 推一条，开着的画布 3 秒内多一张卡片，别的卡片和容器不动。
+- [ ] 3（Mac、iPad）拖一个容器，`git diff` 只有它的 4 个数；关掉重开，位置还在。有仓库的设备离线时在 iPad 上拖：退回原位，说「没放成：… 不在线」。
+- [ ] 4（Mac、iPhone、安卓）点历史的卡片看到汇报，不进终端；网址能打开（Mac 交给系统浏览器，手机进内置浏览器）；文件在阅读页打开（Mac 是查看页，按钮写「打开 ›」）；提交号能复制，复制的是整个。
+- [ ] 5（iPhone、安卓手机）能看、能点，拖不动容器。
+- [ ] 6（Mac 上改文件，Mac 和 iPhone 看）改仓库里的 Mermaid 文件：Mac 上 3 秒内更新；iPhone 上记下实际用了几秒（别的设备 3 秒一问，C8）。
+- [ ] 8（任一台）看板「进行中」超上限，栏头变色。
+- [ ] 9（任一台）个人层的卡片有标记。
+- [ ] 10（Mac、iPad）没有画布目录的项目点「画布」：写明怎么建，命令能复制；没 `rapp ctx here` 过的项目写「找不到仓库」。空页上没有「跟 Host 说」。
+- [ ] 11（Mac、iPhone、iPad、安卓）卡片指的会话开着时，显示成会话卡片，状态字和总览那张一样；点了进终端（Mac 本机的会话是把终端窗口提到前面；别的设备的会话在舞台上打开，嵌着的画布关掉；手机上进会话页）。
+- [ ] 12（Mac、iPhone）会话状态变了（让 Claude Code 等确认），卡片 3 秒内跟着变，位置不动。
+- [ ] 13（Mac、iPhone）结束会话，3 秒内卡片变回历史的卡片，点它只看到汇报；会话所在的设备断网，卡片也变回历史的。
+- [ ] 14（任一台）同一个会话推 3 条，只有最新一条是会话卡片。
+- [ ] U17（iPhone、安卓手机）首页「画布」一段在「在干活」和「我的设备」之间，每个有画布的项目一行，超过 3 行收起成「还有 N 个」；没有画布的项目不出现。
+- [ ] U18（Mac）画布嵌在主窗口里；「⋯」→「分离成独立窗口」，页面不重载、平移缩放不变，主窗口写「画布在独立窗口里」；「切到窗口」「放回主窗口」都管用；在独立窗口里点历史的卡片，汇报出在主窗口、主窗口提到前面；点独立窗口的关闭按钮，画布关掉。
+- [ ] Mac 冒烟（Task 11 Step 5 没做成，只编了包）：用上面的临时仓库从全景的「画布」打开；拖容器后 `git diff` 只有 4 个数；分离、放回；关独立窗口。
+- [ ] 安卓：画布的网页视图 `allowFileAccess = false`（`CanvasView.kt`），页面靠拦请求供文件。实机上确认页面能加载。
+- [ ] 「刚点过」的 1 秒（C18）：iPad 拖容器、手机点卡片，动作都被接住；拖得慢（按住超过 1 秒再松手）也接得住；Mac 上用回车、空格点卡片也算。安卓上拖完容器的 `place` 靠「1 秒内有手指抬起」接住（`hasGesture()` 不一定为真），在 HONOR 上试。
+- [ ] Mac 触控板双指缩放：只有画布自己缩放，网页视图不再整页放大一层（不出现两层缩放）。
+- 以后修（计划 C 最后审阅里「可以等」的，2026-12-14）：
+  - [ ] `canvas_controller.dart` 的 `place` 没串起来：两次快速拖动可能乱序，后到的第一次把框拉回去；超时的 `place` 晚到还会再挪一次。在控制器里把 `place` 排成一个接一个。
+  - [ ] 应用在后台时，开着的画布照样每 3 秒轮询。`paused` 时停，回到前台补一轮。
+  - [ ] 小问题：首开没缓存时 `io`/`slow`/`bad reply` 只转圈不说话（`canvas_controller.dart` 的 finding 分支）；空页的离线说明没区分是中心服务断了（`canvas_empty.dart`）；浏览器页没建起来时画布一直轮询（`canvas_entry.dart`）；汇报里「会话」显示原始终端编号、`person` 显示成「有人」（`canvas_report.dart`）。
+- 另记：
+  - C15：手机首页只列有画布的项目，所以手机上的空页只在「点进去时画布已经没了」才看得到；验收 10 在 Mac、iPad 上验。
+  - C13：Mac 没有阅读页，汇报里的文件在 Flutter 的查看页里开。
+  - iOS RunnerTests 的 `WebPreviewTests.testAPageThatFailsKeepsItsAddress` 在计划 C 开工前的 03eb501 上失败过一次，和画布无关；2026-12-14 门禁里整套 37 个都过了，单跑这条 3 遍也都过，像是负载下的偶发失败。再挂就单独查，不在本分支修。
+
+### 项目画布第 2 段 D：交给 Windows、Linux 机器
+
+计划 `docs/superpowers/plans/2026-12-14-rapp-canvas-p2d-desktop.md`。Mac 上的 Task 1–4（Dart 的占位和遮挡、共用头文件 `gui/desktop/canvas_rules.h`、缺网页组件时的提示）合进了 main，合并提交 `ebf6c1cd`。两台机器开工前先 `git fetch origin`，确认 `origin/main` 里有这个提交和 `gui/desktop/canvas_rules.h`。两支互不依赖，谁先做完谁先合；都要改 `gui/lib/platform_caps.dart` 的一行，后合的一方解冲突。
+
+- [ ] Windows 机器：从含上面合并的 `origin/main` 开 `feat/canvas-win`（worktree `.worktrees\canvas-win`），做计划 D 的 Task 5–7；过 `scripts\check-windows.ps1 -Build` 再合进 Windows 的本机 `main`，Windows 集成 session 推送。
+- [ ] Linux 机器：开 `feat/canvas-linux`，做 Task 8–10；跑 Task 10 的门禁（含 `scripts/test-canvas-rules.sh`、`scripts/test-linux-canvas.sh`）再合并、推送。pacman 包把 `webkit2gtk-4.1` 放进 `optdepends`（用户 2026-12-14 定的：可选依赖）。
+- [ ] Windows 设备验收（Task 7 Step 3）做完在这里打勾。
+- [ ] Linux 设备验收（Task 10 Step 3）做完在这里打勾。
+- 已知限制：不经路由的浮层在 Windows、Linux 上会被画布盖住（DD2）：提示气泡、`ScopeToast`（它的「撤销」点不到）、`WaitCard`、SnackBar。主窗口的侧栏和顶栏的弹出层（`state.corner`）也不是路由，已经让它们开着时画布藏起来；以后再加盖在主区域上的非路由浮层，照样并进 `main_window.dart` 里 `NativeCover.also` 的条件。
+- 给原生端的（Task 5、6、8、9 写外壳时照做，审阅 2026-12-14 提的）：
+  - 窗口最小化或藏起来时，原生先把网页视图藏起来；回来以后等下一个 `shown: true` 的 `frame` 再显示。最小化时 Flutter 不出帧，应用锁这时锁上，`CanvasHole` 报不了 `shown: false`。
+  - `close` 以后还可能收到这个 `id` 的 `frame`（占位块拆掉时发的 `shown: false`），不认识的 `id` 一律不理。
+  - 缺运行时的 `failed {why: runtime}` 可以在 `create` 之后马上发：pane 会记住它，画布页挂上时读。
+  - Linux 的 `librapp_canvas.so` 目标要 `cxx_std_17`（`canvas_rules.h` 用了 `std::filesystem`、`std::optional`；Linux 模板默认是 `cxx_std_14`）。
+  - 已有的：分离出去的画布窗口在应用锁锁上时还看得见，Mac 也一样，不在这一段改。
+- 在这两支做完之前，`PlatformCaps.canvas` 在 Windows、Linux 上还是 `none`，用户看不到画布入口。
 
 ### 项目画布第 1 段：设备上验收（feat/canvas-gather，2026-12-14 合进本机 main）
 

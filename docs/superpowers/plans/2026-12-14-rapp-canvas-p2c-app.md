@@ -70,6 +70,29 @@
 4. 取文件、推导还没回来时人换了画布或关了画布：旧画布的回复不能 `set` 到新画布上，也不能在关掉以后再动页面。→ Task 5 `a reply for the canvas left behind is dropped`。
 5. 中心服务换了（`store` 变了）或这次连不上：记录从 0 重拉、卡片不重复；连不上时用存着的记录，不清空画布。→ Task 2 `new store resets the project's records`、`no center keeps what was kept`。
 
+
+## 执行前定的（预检，2026-12-14）
+
+这些压过下面各任务里和它冲突的写法（全文和行号在执行目录的 preflight.md）。
+
+- **P2** (med): `now: clock().millisecondsSinceEpoch ~/ 1000`; T5 fake asserts it is seconds
+- **P4** (med): `AppCanvasLink`: `HubException(msg)` → `CanvasFail(msg)` verbatim (words already match the service's); add a T1 test with hub `error` `no_dir` → `CanvasFail('no_dir')`
+- **P5** (med): `canvasCall` uses `requestRaw` (returns the map) or `AppCanvasLink` catches `ServiceException` and uses `.message` as the word; `unknown cmd`→`unsupported`; test the real `ServiceMonitor` path once (service_client_test fake socket)
+- **P6** (med): `CanvasIndex` keeps a `Set<String> _watching`: `watch` once when a project first has canvases, `unwatch` when it loses them or on `stop()`
+- **P8** (med): `find`: any `CanvasFail` except `offline` → try next, remember the last word; `bad_table` alone → `empty` (CanvasEmpty shows the "new" command). T5 `files`: `not_found` → re-`list` (switch to first / `empty`, C15); `too_big` → keep cache, `say` one line
+- **P12** (med): T5 always calls `pane.set(shown, opts)` with the full `{theme, drag, touch}` (contract-safe; `rapp.from` unchanged so no re-fit)
+- **P14** (high): Split: `raise()` = canvas window front; add `showMain()` (`showMain {id}` → `mainWindow.makeKeyAndOrderFront`) for the report; T10 report path = `state.showCanvas()` + `pane.showMain()`; plan D implements both
+- **P18** (med): Add `ReaderView.kt`, `PagePanes.kt` to T8 Files: `is Decision.Act -> true` (cancel)
+- **P20** (high): Close in `_showStage`/`_showOverview` only when `canvasShown && !canvasDetached` (embedded host); browser hosts close from `CanvasPage.dispose` only
+- **T1** (med): Per P5. Also reset `gather` with the other flags at the top of `health()` and in its `catch` (state_link.dart:83, :111).
+- **T5** (med): Per P3, P8, P11, P12.
+- **T8** (med): Per P18.
+- **T9** (med): Wrap in `if !SingleInstance.isConnectionManager`; teardown only removes `web` if its superview is this host view; per P14.
+- **T10** (high): Test asserts `find.textContaining('跟 Host 说')` finds nothing
+- **R1** (med): Allow C one test-only edit: guard's iOS case walks `gui/ios`, `gui/darwin`, `gui/macos` (source digest covers `src/`,`static/` only, no rebuild)
+
+Low-severity rows have a proposed ruling in their row; they can be accepted as a batch.
+
 ---
 
 ### Task 1: `CanvasLink`：hub 和本机服务的画布命令，`StateLink` 认 `gather`

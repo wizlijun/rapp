@@ -8,12 +8,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_controller.dart' show CanvasReport, OpenReport;
+import 'package:rapp/canvas/canvas_page.dart';
+import 'package:rapp/canvas/canvas_pane.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/term/term_session_port.dart';
 import 'package:rapp/embed/traffic_label.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/labels.dart';
 import 'package:rapp/load_model.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/device_apps.dart' show subGroupIndent;
 import 'package:rapp/ui/device_os.dart';
 import 'package:rapp/ui/lamp.dart';
@@ -29,6 +33,7 @@ import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/overview_model.dart' show WallFilter;
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
 import 'package:rapp/ai_usage_model.dart' show aiUnix;
+import 'package:rapp/ui/native_cover.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_block.dart' show sessionBlockHeight, sessionBlockNoteHeight;
 import 'package:rapp/ui/term_tree.dart' show termIndent;
@@ -36,6 +41,7 @@ import 'package:rapp/ui/terms_entry.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../ai_usage_fixture.dart';
+import '../canvas/fake_canvas.dart' show FakePane;
 import '../fakes.dart';
 import 'helpers.dart';
 
@@ -3881,7 +3887,288 @@ void main() {
       expect(inside('column-local', find.text('没有打开的 app')), findsNothing);
     });
   });
+
+  // ---- the project's canvas (canvas plan C C1, C2, C3, C14) ----
+
+  testWidgets('画布 sits after 项目 in a project scope only', (tester) async {
+    final saved = caps;
+    addTearDown(() => caps = saved);
+    caps = PlatformCaps.forOs('macos');
+    await boot(tester);
+    final a = s.createProject('甲')!;
+    s.switchProject(a.id);
+    await show(tester);
+    expect(find.byKey(const Key('count-canvas')), findsOneWidget);
+    expect(rectOf(tester, 'count-canvas').left, greaterThan(rectOf(tester, 'count-project').left));
+    expect(valueOf(tester, 'count-canvas').data, '画布');
+    // 自由区 has a 项目 block but no canvas; 全部 has neither.
+    s.switchFreeZone();
+    await tester.pump();
+    expect(find.byKey(const Key('count-project')), findsOneWidget);
+    expect(find.byKey(const Key('count-canvas')), findsNothing);
+    s.leaveProject();
+    await tester.pump();
+    expect(find.byKey(const Key('count-canvas')), findsNothing);
+    // Where there is no canvas page yet (Windows, Linux), no block.
+    s.switchProject(a.id);
+    caps = PlatformCaps.forOs('windows');
+    s.notifyListeners();
+    await tester.pump();
+    expect(find.byKey(const Key('count-project')), findsOneWidget);
+    expect(find.byKey(const Key('count-canvas')), findsNothing);
+  });
+
+  testWidgets('tapping 画布 on a computer opens it in the main area', (tester) async {
+    final saved = caps, savedPane = newCanvasPane;
+    addTearDown(() {
+      caps = saved;
+      newCanvasPane = savedPane;
+    });
+    caps = PlatformCaps.forOs('macos');
+    final panes = <FakePane>[];
+    newCanvasPane = () {
+      final p = FakePane(() => Duration.zero);
+      panes.add(p);
+      return p;
+    };
+    await boot(tester, apps: ['m1/a']);
+    frame(1);
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'a', 'a'));
+    s.switchProject(a.id);
+    if (!s.overview) s.toggleOverview();
+    await tester.pumpWidget(wrap(
+      MainWindow(state: s, monitor: ServiceMonitor(readToken: () async => null), control: null, fullscreen: _Fs()),
+      disableAnimations: true,
+    ));
+    await tester.pump(const Duration(milliseconds: 100));
+    Future<void> tapCanvas() async {
+      await tester.tap(find.byKey(const Key('count-canvas')));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await tapCanvas();
+    expect((s.canvas?.project, s.canvasShown), (a.id, true));
+    expect((s.canvas!.drag, s.canvas!.touch), (true, false));
+    expect(find.byType(CanvasPage), findsOneWidget);
+    expect(find.byType(Overview), findsNothing);
+    // 「‹」: back to 全景, the canvas closed.
+    await tester.tap(find.byKey(const Key('canvas-back')));
+    await tester.pump();
+    expect(s.canvas, isNull);
+    expect(panes.single.calls, contains('close'));
+    expect(find.byType(Overview), findsOneWidget);
+    // A working card's terminal on another device: the stage, the canvas closed (C3).
+    await tapCanvas();
+    final page = tester.widget<CanvasPage>(find.byType(CanvasPage));
+    page.onEnter(tester.element(find.byType(CanvasPage)), 'm1', 'a', 'a');
+    await tester.runAsync(flush);
+    await tester.pump();
+    expect(s.currentKey, 'm1/a');
+    expect(s.canvas, isNull);
+    expect(panes[1].calls, contains('close'));
+    expect(find.byType(CanvasPage), findsNothing);
+    // In its own window, it stays open; the block says where it is.
+    s.toggleOverview();
+    await tester.pump();
+    await tapCanvas();
+    panes.last.emit(const CanvasDetached(true));
+    await tester.pump();
+    expect(s.canvasDetached, isTrue);
+    s.select('m1/a');
+    await tester.pump();
+    expect(s.canvas, isNotNull);
+    expect(s.canvasShown, isFalse);
+    expect(panes.last.calls, isNot(contains('close')));
+    expect(find.byType(CanvasPage), findsNothing);
+    s.toggleOverview();
+    await tester.pump();
+    expect(valueOf(tester, 'count-canvas').data, '画布');
+    expect(inside('count-canvas', find.text('在独立窗口里')), findsOneWidget);
+    // A past card tapped in its window while the stage shows: the canvas comes back here, this window comes to the
+    // front and the report shows (C2).
+    s.select('m1/a');
+    await tester.pump();
+    s.canvas!.onOpen!(const OpenReport(CanvasReport(node: 'n1', record: null, card: {
+      'id': 'n1',
+      'rapp': {'role': 'card', 'data': {'title': '修好登录'}},
+    })));
+    await tester.pump();
+    await tester.pump();
+    expect(s.canvasShown, isTrue);
+    expect(find.byType(CanvasPage), findsOneWidget);
+    expect(find.byKey(const Key('canvas-report')), findsOneWidget);
+    expect(panes.last.calls, contains('showMain'));
+    expect(panes.last.selects, contains('n1'));
+    // Its window's close button closes the canvas.
+    panes.last.emit(const CanvasWindowClosed());
+    await tester.pump();
+    await tester.pump();
+    expect(s.canvas, isNull);
+    expect(find.byType(CanvasPage), findsNothing);
+    await tester.pump(const Duration(seconds: 1)); // the stage's resize settles
+  });
+
+  /// Boots on [os] with a fake canvas pane, a project 甲 with m1/a in it, and 全景 of that project in a main window.
+  Future<(List<FakePane>, String)> bootCanvas(WidgetTester tester, String os,
+      {PlatformCaps? with_, bool canDetach = false}) async {
+    final saved = caps, savedPane = newCanvasPane;
+    addTearDown(() {
+      caps = saved;
+      newCanvasPane = savedPane;
+    });
+    caps = with_ ?? PlatformCaps.forOs(os);
+    final panes = <FakePane>[];
+    newCanvasPane = () {
+      final p = FakePane(() => Duration.zero)..canDetach = canDetach;
+      panes.add(p);
+      return p;
+    };
+    await boot(tester, apps: ['m1/a']);
+    frame(1);
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'a', 'a'));
+    s.switchProject(a.id);
+    if (!s.overview) s.toggleOverview();
+    await tester.pumpWidget(wrap(
+      MainWindow(state: s, monitor: ServiceMonitor(readToken: () async => null), control: null, fullscreen: _Fs()),
+      disableAnimations: true,
+    ));
+    await tester.pump(const Duration(milliseconds: 100));
+    return (panes, a.id);
+  }
+
+  testWidgets('a 需要你 row for 余力 leaves a canvas in the main area for 全景', (tester) async {
+    final (panes, _) = await bootCanvas(tester, 'macos');
+    await tester.tap(find.byKey(const Key('count-canvas')));
+    await tester.pump();
+    expect(s.canvasShown, isTrue);
+    s.goToNeed(const NeedItem(NeedKind.aiUsage, 'claude', 'Claude 额度快用完了', 1));
+    await tester.pump();
+    expect((s.overview, s.canvasShown, s.canvas), (true, false, null));
+    expect(panes.single.calls, contains('close'));
+    expect(find.byType(Overview), findsOneWidget);
+    expect(find.byType(CanvasPage), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a canvas put back shows over 日志 and the side panel', (tester) async {
+    final (panes, _) = await bootCanvas(tester, 'macos');
+    await tester.tap(find.byKey(const Key('count-canvas')));
+    await tester.pump();
+    panes.single.emit(const CanvasDetached(true));
+    await tester.pump();
+    s.logs = true;
+    s.panel = PanelTab.devices;
+    s.notifyListeners();
+    await tester.pump();
+    panes.single.emit(const CanvasDetached(false));
+    await tester.pump();
+    expect((s.canvasDetached, s.canvasShown, s.logs, s.panel), (false, true, false, null));
+    expect(find.byType(CanvasPage), findsOneWidget);
+    s.closeCanvas();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  /// [os]'s caps with the canvas in the main area, as Windows and Linux have once their shells are in (plan D).
+  PlatformCaps embeddedOn(String os) {
+    final c = PlatformCaps.forOs(os);
+    return PlatformCaps(
+      hubInProcess: c.hubInProcess,
+      hasService: c.hasService,
+      hasTray: c.hasTray,
+      hasWindowManager: c.hasWindowManager,
+      canDetach: c.canDetach,
+      onlineUpdate: c.onlineUpdate,
+      showsPorts: c.showsPorts,
+      systemOpen: c.systemOpen,
+      workerSessions: c.workerSessions,
+      secretStore: c.secretStore,
+      speechWorker: c.speechWorker,
+      speechReady: c.speechReady,
+      relocateData: c.relocateData,
+      ctrlIsAppModifier: c.ctrlIsAppModifier,
+      desktopChannel: c.desktopChannel,
+      trayIcon: c.trayIcon,
+      systemLinks: c.systemLinks,
+      opensFolders: c.opensFolders,
+      fileActions: c.fileActions,
+      sharesDataRoot: c.sharesDataRoot,
+      canvas: CanvasHost.embedded,
+    );
+  }
+
+  for (final os in ['linux', 'windows']) {
+    testWidgets('画布 on $os opens in the main area and can detach', (tester) async {
+      final (_, project) = await bootCanvas(tester, os, with_: embeddedOn(os), canDetach: true);
+      await tester.tap(find.byKey(const Key('count-canvas')));
+      await tester.pump();
+      await tester.pump();
+      expect((s.canvas?.project, s.canvasShown), (project, true));
+      expect((s.canvas!.drag, s.canvas!.touch), (true, false));
+      expect(find.byType(CanvasPage), findsOneWidget);
+      await tester.tap(find.byKey(const Key('canvas-more')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('分离成独立窗口'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 500));
+      await tester.pump(const Duration(milliseconds: 300));
+      s.closeCanvas();
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  testWidgets('the side panel and the top bar popovers cover a canvas in the main area', (tester) async {
+    // The side panel is not a route: a native web view over Flutter (Windows, Linux) must hide for it.
+    await bootCanvas(tester, 'linux', with_: embeddedOn('linux'));
+    await tester.tap(find.byKey(const Key('count-canvas')));
+    await tester.pump();
+    await tester.pump();
+    bool covered() => NativeCover.of(tester.element(find.byType(CanvasPage)));
+    expect(covered(), isFalse);
+    s.showPanel(PanelTab.devices);
+    await tester.pump();
+    expect(covered(), isTrue);
+    s.closePanel();
+    await tester.pump();
+    expect(covered(), isFalse);
+    // The top bar's popovers (OverlayPortal) are not routes either.
+    s.showCorner(Corner.hints);
+    await tester.pump();
+    expect(covered(), isTrue);
+    s.closeCorner();
+    await tester.pump();
+    expect(covered(), isFalse);
+    s.closeCanvas();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('tapping 画布 on a tablet opens a page of the browser that can drag', (tester) async {
+    final (panes, project) = await bootCanvas(tester, 'ios');
+    await tester.tap(find.byKey(const Key('count-canvas')));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect((s.canvas?.project, s.canvas?.drag, s.canvas?.touch), (project, true, true));
+    expect(s.canvasShown, isFalse, reason: 'a page of the browser, not the main area');
+    final page = tester.widget<CanvasPage>(find.byType(CanvasPage));
+    expect(page.host, CanvasHost.browser);
+    // A working card: the browser closes and the session opens.
+    page.onEnter(tester.element(find.byType(CanvasPage)), 'm1', 'a', 'a');
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await tester.runAsync(flush);
+    await tester.pump();
+    expect(find.byType(CanvasPage), findsNothing);
+    expect(s.canvas, isNull, reason: 'the page went, and the canvas with it');
+    expect(panes.single.calls, contains('close'));
+    expect(s.currentKey, 'm1/a');
+    await tester.pump(const Duration(seconds: 1));
+  });
 }
+
 
 /// A monitor that never connects: the test sets who is connected in.
 class _Mon extends ServiceMonitor {

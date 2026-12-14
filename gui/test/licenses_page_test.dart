@@ -21,6 +21,20 @@ void main() {
     expect(names(TargetPlatform.iOS, store: true), isNot(contains('雾凇拼音')));
   });
 
+  test('the canvas web view is listed where it is used', () async {
+    expect(names(TargetPlatform.windows), contains('WebView2 SDK（Microsoft）'));
+    expect(names(TargetPlatform.windows), isNot(contains('WebKitGTK')));
+    expect(names(TargetPlatform.linux), contains('WebKitGTK'));
+    expect(names(TargetPlatform.linux), isNot(contains('WebView2 SDK（Microsoft）')));
+    expect(names(TargetPlatform.macOS), isNot(anyOf(contains('WebKitGTK'), contains('WebView2 SDK（Microsoft）'))));
+    final texts = [
+      await for (final e in projectLicenses(TargetPlatform.windows, store: false))
+        if (e.packages.contains('WebView2 SDK（Microsoft）')) e.paragraphs.map((p) => p.text).join('\n'),
+    ];
+    expect(texts, hasLength(1));
+    expect(texts.single, startsWith('Copyright (C) Microsoft Corporation.'));
+  });
+
   test('every project but Flutter brings its licence text', () async {
     for (final p in TargetPlatform.values) {
       final got = <String>{};
@@ -28,7 +42,8 @@ void main() {
         expect(e.paragraphs, isNotEmpty);
         got.addAll(e.packages);
       }
-      expect(got, names(p).toSet()..remove('Flutter'), reason: '$p');
+      // WebKitGTK is the system's own (Linux), not in the package: no text of ours.
+      expect(got, names(p).toSet()..remove('Flutter')..remove('WebKitGTK'), reason: '$p');
     }
   });
 

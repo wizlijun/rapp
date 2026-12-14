@@ -218,6 +218,9 @@ class StateSync extends ChangeNotifier {
     if (status == StateStatus.connected && link != null) unawaited(p.attach(link));
   }
 
+  /// The link to the service while connected; null otherwise.
+  StateLink? get link => status == StateStatus.connected ? _link : null;
+
   /// What the service keeps, in bytes per builtin (`size` of the last health; empty from an older one).
   Map<String, int> get centerSize => _link?.size ?? const {};
 

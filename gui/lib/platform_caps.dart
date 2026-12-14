@@ -13,6 +13,10 @@ enum UnlockBackend { none, system, memory }
 /// or Windows Credential Manager.
 enum SecretStore { none, memory, keychain, keystore, credential }
 
+/// Where a project's canvas is shown: nowhere yet, in the main window's main area (it can leave it for a window of
+/// its own), or as a page of the built-in browser stack.
+enum CanvasHost { none, embedded, browser }
+
 class PlatformCaps {
   const PlatformCaps({
     this.hubInProcess = false,
@@ -35,6 +39,7 @@ class PlatformCaps {
     this.opensFolders = true,
     this.fileActions = false,
     this.sharesDataRoot = true,
+    this.canvas = CanvasHost.none,
   });
 
   /// The hub runs inside the app over dart:ffi (iOS), not as the `rapp-hub` child process.
@@ -100,6 +105,9 @@ class PlatformCaps {
   /// 打开数据目录 is offered. Android shares folders but not the data root (the identity key is in it).
   final bool sharesDataRoot;
 
+  /// Where the project canvas is shown; [CanvasHost.none]: no way in (Windows and Linux until they have a pane).
+  final CanvasHost canvas;
+
   static PlatformCaps forOs(String os) => switch (os) {
         'ios' => const PlatformCaps(
             hubInProcess: true,
@@ -107,6 +115,7 @@ class PlatformCaps {
             secretStore: SecretStore.keychain,
             speechReady: true,
             systemLinks: true,
+            canvas: CanvasHost.browser,
           ),
         'android' => const PlatformCaps(
             hubInProcess: true,
@@ -117,6 +126,7 @@ class PlatformCaps {
             systemLinks: true,
             fileActions: true,
             sharesDataRoot: false,
+            canvas: CanvasHost.browser,
           ),
         'macos' => const PlatformCaps(
             hasService: true,
@@ -128,6 +138,7 @@ class PlatformCaps {
             secretStore: SecretStore.keychain,
             speechReady: true,
             relocateData: true,
+            canvas: CanvasHost.embedded,
           ),
         'windows' => const PlatformCaps(
             hasService: true,

@@ -271,7 +271,7 @@ internal class CopyPane(
             val url = request.url
             return when (val d = decide(PageKind.COPY, url.toString(), url.scheme, url.path, request.isForMainFrame, request.hasGesture(), dir)) {
                 Decision.Allow -> false
-                Decision.Cancel, is Decision.Open -> true
+                Decision.Cancel, is Decision.Open, is Decision.Act -> true
                 is Decision.Web -> true.also { told("pageUrl", mapOf("url" to d.url)) }
             }
         }

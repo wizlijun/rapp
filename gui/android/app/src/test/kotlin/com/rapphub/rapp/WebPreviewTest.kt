@@ -115,6 +115,57 @@ class WebPreviewTest {
         for (s in listOf("https", "http", "content", "ftp", null)) assertEquals("$s", false, readerMayLoad(s, "$dir/c.png", dir))
     }
 
+    private fun canvas(url: String, scheme: String?, path: String?, mainFrame: Boolean = true, gesture: Boolean = true) =
+        decide(PageKind.CANVAS, url, scheme, path, mainFrame, gesture, dir)
+
+    /** The canvas page (project canvas spec §10): itself; `open` and `place` right after a tap or a drag; nothing else. */
+    @Test fun canvasTakesOnlyOpenAndPlaceAfterAGesture() {
+        val open = "rapp-do:open?node=c2%2Fk%2Fitem%3A1"
+        val place = "rapp-do:place?node=c1&x=0&y=0&width=960&height=320"
+        assertEquals(Decision.Act(open), canvas(open, "rapp-do", null))
+        assertEquals(Decision.Act(place), canvas(place, "rapp-do", null))
+        assertEquals("a script went there by itself", Decision.Cancel, canvas(open, "rapp-do", null, gesture = false))
+        assertEquals("a script went there by itself", Decision.Cancel, canvas(place, "rapp-do", null, gesture = false))
+        for (u in listOf("rapp-do:run", "rapp-do:openx?node=a", "rapp-do:")) {
+            assertEquals(u, Decision.Cancel, canvas(u, "rapp-do", null))
+        }
+        assertEquals(Decision.Cancel, canvas("https://example.com", "https", ""))
+        assertEquals(Decision.Allow, canvas(CANVAS_URL, "file", CANVAS_DIR + "index.html", gesture = false))
+        assertEquals(Decision.Cancel, canvas(READER_URL, "file", READER_DIR + "index.html"))
+        assertEquals(Decision.Cancel, canvas("file:///etc/hosts", "file", "/etc/hosts"))
+        assertEquals("no frames", Decision.Cancel, canvas("rapp-do:open?node=a", "rapp-do", null, mainFrame = false))
+        assertEquals("no frames", Decision.Cancel, canvas(CANVAS_URL, "file", CANVAS_DIR + "index.html", mainFrame = false))
+    }
+
+    @Test fun otherPagesStillRefuseCanvasActions() {
+        for (kind in listOf(PageKind.READER, PageKind.COPY, PageKind.WEB)) {
+            assertEquals("$kind", Decision.Cancel, decide(kind, "rapp-do:open?node=a", "rapp-do", null, true, true, dir))
+        }
+    }
+
+    @Test fun canvasActionReadsTheWord() {
+        assertEquals("open", canvasAction("rapp-do:open?node=a"))
+        assertEquals("place", canvasAction("rapp-do:place?node=a&x=1"))
+        assertEquals("open", canvasAction("rapp-do:open"))
+        for (u in listOf("rapp-do:openx", "rapp-do:", "https://open?x", "RAPP-DO:open?node=a", "rapp-do:/open?node=a")) {
+            assertEquals(u, null, canvasAction(u))
+        }
+    }
+
+    /** The canvas page loads only its own files of the APK, nothing from a way out of them, nothing of the device's. */
+    @Test fun theCanvasLoadsOnlyItsOwnFiles() {
+        assertEquals(true, canvasMayLoad("file", CANVAS_DIR + "index.html"))
+        assertEquals(true, canvasMayLoad("file", CANVAS_DIR + "canvas.js"))
+        assertEquals(true, canvasMayLoad("data", null))
+        for (p in listOf(
+            CANVAS_DIR + "../reader/index.html", CANVAS_DIR + "a/../../reader/index.html", CANVAS_DIR + "./index.html",
+            CANVAS_DIR, CANVAS_DIR + "a//b.js", READER_DIR + "index.html", "/etc/hosts", "$dir/a.html", "", null,
+        )) {
+            assertEquals("$p", false, canvasMayLoad("file", p))
+        }
+        for (s in listOf("https", "http", "content", "ftp", "rapp-do", null)) assertEquals("$s", false, canvasMayLoad(s, CANVAS_DIR + "index.html"))
+    }
+
     @Test fun aStringGoesIntoAScriptWhole() {
         val nasty = "a\"b\\c\n</script>" + Char(0x2028) + Char(0x2029) + Char(0) + "中"
         val u = "\\" + "u"

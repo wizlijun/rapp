@@ -25,8 +25,10 @@ function grep(files: string[], words: string[]) {
 }
 
 describe('no script channel into the app', () => {
-  it('iOS adds no script message handler', () => {
-    const swift = walk(join(gui, 'ios'), n => n.endsWith('.swift'))
+  it('iOS and macOS add no script message handler', () => {
+    // gui/darwin: the canvas's web view, which both Runners build.
+    const swift = ['ios', 'darwin', 'macos'].flatMap(d => walk(join(gui, d), n => n.endsWith('.swift')))
+    expect(swift.some(f => f.endsWith('darwin/CanvasWeb.swift'))).toBe(true)
     expect(swift.length).toBeGreaterThan(0)
     expect(grep(swift, ['WKScriptMessageHandler', 'addScriptMessageHandler', 'messageHandlers'])).toEqual([])
   })
@@ -34,6 +36,14 @@ describe('no script channel into the app', () => {
     const kotlin = walk(join(gui, 'android'), n => n.endsWith('.kt') || n.endsWith('.java'))
     expect(kotlin.length).toBeGreaterThan(0)
     expect(grep(kotlin, ['addJavascriptInterface', 'addWebMessageListener', 'createWebMessageChannel', 'postWebMessage'])).toEqual([])
+  })
+  it('Windows and Linux shells add no script channel', () => {
+    // gui/desktop: the rules both canvas shells share (canvas plan D).
+    const cpp = ['windows/runner', 'linux/runner', 'desktop'].flatMap(d =>
+      walk(join(gui, d), n => n.endsWith('.cpp') || n.endsWith('.cc') || n.endsWith('.h')))
+    expect(cpp.some(f => f.endsWith(join('desktop', 'canvas_rules.h')))).toBe(true)
+    expect(grep(cpp, ['add_WebMessageReceived', 'PostWebMessageAsJson', 'PostWebMessageAsString', 'AddHostObjectToScript',
+      'register_script_message_handler', 'script-message-received'])).toEqual([])
   })
 })
 

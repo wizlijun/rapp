@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_link.dart';
 import 'package:rapp/labels.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/term/files_api.dart';
@@ -187,6 +188,8 @@ class FakeService {
         case 'res_ls' || 'res_get' when holdFiles:
           s.done.then((_) {}, onError: (_) {});
           filesHeld.add(s);
+        case 'canvas_list' || 'canvas_files' || 'project_file' || 'canvas_place' when replies[m['cmd']] != null:
+          s.write('${jsonEncode(replies[m['cmd']])}\n');
         case 'res_ls' || 'res_get' || 'res_open' || 'res_dir' || 'res_link' when replies[m['cmd']] != null:
           s.write('${jsonEncode(replies[m['cmd']])}\n');
         case 'set_component':
@@ -545,6 +548,30 @@ void main() {
       expect(await m.setName('x'), isFalse);
       svc.replies['set_name'] = {'ok': false, 'error': 'unknown cmd'};
       expect(await m.setName('x'), isNull);
+      await svc.stop();
+      m.dispose();
+    });
+
+    test('canvasCall hands back the raw reply; an old service says unknown cmd', () async {
+      final svc = FakeService('tok-cv');
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-cv', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.status != null);
+      final link = AppCanvasLink(hub: () => null, monitor: () => m, online: (_) => false);
+      expect(link.localId, '123456789');
+      svc.replies['canvas_list'] = {'ok': true, 'canvas_dir': 'canvas/', 'canvases': ['canvas/a.canvas']};
+      final l = await link.list('123456789', 'p');
+      expect(l.canvasDir, 'canvas/');
+      expect(l.canvases, ['canvas/a.canvas']);
+      expect(svc.received.last, {'cmd': 'canvas_list', 'project': 'p'});
+      svc.replies['canvas_files'] = {'ok': false, 'error': 'no_dir'};
+      expect(await m.canvasCall({'cmd': 'canvas_files', 'project': 'p', 'file': 'canvas/a.canvas'}), {'ok': false, 'error': 'no_dir'});
+      await expectLater(link.files('123456789', 'p', 'canvas/a.canvas'),
+          throwsA(isA<CanvasFail>().having((e) => e.word, 'word', 'no_dir')));
+      // An older service: unknown cmd.
+      await expectLater(link.projectFile('123456789', 'p', 'a.md'),
+          throwsA(isA<CanvasFail>().having((e) => e.word, 'word', 'unsupported')));
       await svc.stop();
       m.dispose();
     });

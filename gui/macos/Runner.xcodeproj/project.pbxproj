@@ -44,6 +44,8 @@
 		A5E5510000000000000000B2 /* DetachedWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000B1 /* DetachedWindow.swift */; };
 		A5E5510000000000000000A5 /* RappSession in Frameworks */ = {isa = PBXBuildFile; productRef = A5E5510000000000000000A4 /* RappSession */; };
 		A5E552000000000000000002 /* ComposerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000001 /* ComposerPlugin.swift */; };
+		A5E553000000000000000002 /* CanvasPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E553000000000000000001 /* CanvasPlugin.swift */; };
+		A5E553000000000000000004 /* CanvasWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E553000000000000000003 /* CanvasWeb.swift */; };
 		D0C3E1000000000000000002 /* DockMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C3E1000000000000000001 /* DockMenu.swift */; };
 		A5E552000000000000000012 /* ComposerNative.m in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000011 /* ComposerNative.m */; };
 		A5E552000000000000000022 /* SemanticsGuard.m in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000021 /* SemanticsGuard.m */; };
@@ -114,6 +116,8 @@
 		A5E551000000000000000F13 /* SecureInputPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureInputPlugin.swift; sourceTree = "<group>"; };
 		A5E5510000000000000000B1 /* DetachedWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetachedWindow.swift; sourceTree = "<group>"; };
 		A5E552000000000000000001 /* ComposerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerPlugin.swift; sourceTree = "<group>"; };
+		A5E553000000000000000001 /* CanvasPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasPlugin.swift; sourceTree = "<group>"; };
+		A5E553000000000000000003 /* CanvasWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CanvasWeb.swift; path = ../darwin/CanvasWeb.swift; sourceTree = SOURCE_ROOT; };
 		D0C3E1000000000000000001 /* DockMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockMenu.swift; sourceTree = "<group>"; };
 		A5E552000000000000000011 /* ComposerNative.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ComposerNative.m; sourceTree = "<group>"; };
 		A5E552000000000000000021 /* SemanticsGuard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SemanticsGuard.m; sourceTree = "<group>"; };
@@ -162,11 +166,20 @@
 			isa = PBXGroup;
 			children = (
 				33FAB671232836740065AC1E /* Runner */,
+				A5E553000000000000000005 /* darwin */,
 				33CEB47122A05771004F2AC0 /* Flutter */,
 				331C80D6294CF71000263BE5 /* RunnerTests */,
 				33CC10EE2044A3C60003C045 /* Products */,
 				D73912EC22F37F3D000D13A0 /* Frameworks */,
 			);
+			sourceTree = "<group>";
+		};
+		A5E553000000000000000005 /* darwin */ = {
+			isa = PBXGroup;
+			children = (
+				A5E553000000000000000003 /* CanvasWeb.swift */,
+			);
+			name = darwin;
 			sourceTree = "<group>";
 		};
 		33CC10EE2044A3C60003C045 /* Products */ = {
@@ -219,6 +232,7 @@
 				A5E552000000000000000011 /* ComposerNative.m */,
 				A5E552000000000000000021 /* SemanticsGuard.m */,
 				A5E552000000000000000001 /* ComposerPlugin.swift */,
+				A5E553000000000000000001 /* CanvasPlugin.swift */,
 				D0C3E1000000000000000001 /* DockMenu.swift */,
 				A5E551000000000000000F11 /* UnlockPlugin.swift */,
 				A5E551000000000000005A01 /* PosPlugin.swift */,
@@ -426,6 +440,8 @@
 				A5E552000000000000000012 /* ComposerNative.m in Sources */,
 				A5E552000000000000000022 /* SemanticsGuard.m in Sources */,
 				A5E552000000000000000002 /* ComposerPlugin.swift in Sources */,
+				A5E553000000000000000002 /* CanvasPlugin.swift in Sources */,
+				A5E553000000000000000004 /* CanvasWeb.swift in Sources */,
 				D0C3E1000000000000000002 /* DockMenu.swift in Sources */,
 				A5E551000000000000000F12 /* UnlockPlugin.swift in Sources */,
 				A5E551000000000000005A02 /* PosPlugin.swift in Sources */,

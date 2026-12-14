@@ -39,6 +39,7 @@ class MainFlutterWindow: NSWindow {
     ComposerPlugin.register(with: flutterViewController.registrar(forPlugin: "RappComposer"))
     PosPlugin.register(with: flutterViewController.registrar(forPlugin: "RappPos"))
     if !SingleInstance.isConnectionManager {
+      CanvasPlugin.register(with: flutterViewController.registrar(forPlugin: "RappCanvas"), window: self)
       DictationPlugin.register(with: flutterViewController.registrar(forPlugin: "RappDictation"), window: self)
       AttachPlugin.register(with: flutterViewController.registrar(forPlugin: "RappAttach"), view: flutterViewController.view)
       DockMenu.register(messenger: flutterViewController.engine.binaryMessenger)

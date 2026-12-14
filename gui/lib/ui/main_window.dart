@@ -10,6 +10,7 @@ import '../embed/composer_hotkey.dart';
 
 import 'back_step.dart';
 import '../android_update.dart';
+import '../canvas/canvas_page.dart';
 import '../pages/access_log_section.dart';
 import '../pages/android_update_section.dart';
 import '../pages/app_lock_section.dart';
@@ -39,6 +40,7 @@ import 'log_model.dart';
 import 'log_screen.dart';
 import '../phone/form.dart' show FormChoice;
 import 'main_state.dart';
+import 'native_cover.dart';
 import 'scope_keys.dart';
 import 'overview.dart';
 import 'project_tags.dart' show ScopeToast;
@@ -239,6 +241,8 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       state.closePanel();
     } else if (state.logs) {
       state.closeLogs();
+    } else if (state.canvasShown) {
+      state.backFromCanvas();
     } else if (state.overview) {
       state.toggleOverview();
     } else if (state.peekKey != null) {
@@ -451,6 +455,21 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                         Positioned.fill(
                           child: state.logs
                                   ? _logScreen()
+                              : state.canvas != null && state.canvasShown
+                                  // The project's canvas fills the main area (canvas plan C1). The side panel
+                                  // and the top bar's popovers are not routes: a web view over Flutter (Windows,
+                                  // Linux) hides while they are up, or it would cover them.
+                                  ? NativeCover.also(
+                                      covered: open || state.corner != null,
+                                      child: CanvasPage(
+                                        state: state,
+                                        controller: state.canvas!,
+                                        host: CanvasHost.embedded,
+                                        onEnter: (_, device, term, name) =>
+                                            state.enterCanvasTerm(device, term, name),
+                                        onBack: state.backFromCanvas,
+                                      ),
+                                    )
                               : state.overview
                                   ? Overview(state: state, monitor: widget.monitor)
                                   // A loaded layout's grid; a peek (§6.5) shows on the single stage, its actions
