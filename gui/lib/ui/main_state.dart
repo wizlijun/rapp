@@ -2886,7 +2886,10 @@ class MainState extends ChangeNotifier {
     }
     _localLoadSeen = m.load;
     // The service is back: every device is asked through it.
-    if (_localIdSeen == null && m.status?.id != null) _tellOwedCalls([...owedCalls.keys]);
+    if (_localIdSeen == null && m.status?.id != null) {
+      _tellOwedCalls([...owedCalls.keys]);
+      canvasIndex.refreshSoon(); // this computer's repos can be asked now
+    }
     _localIdSeen = m.status?.id;
     _localAiSeen = m.aiUsage;
     _trackLoads();
@@ -4145,6 +4148,8 @@ class MainState extends ChangeNotifier {
   void _setOnline(String id, bool online, {AppList? apps, String? error}) {
     final old = probes[id];
     if (online) {
+      // Up again, or up for the first time this run: the canvases it has can be asked for now.
+      if (!_seenUp(id)) canvasIndex.refreshSoon();
       _seenOnline.add(id);
       _offlineSince.remove(id);
       probes[id] = DeviceProbe(Lamp.active, '在线', apps: apps ?? old?.apps);

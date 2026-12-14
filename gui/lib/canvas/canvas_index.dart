@@ -121,6 +121,17 @@ class CanvasSummary {
   /// The newest card record's `at` (Unix seconds), not counting `gone`.
   final int? latest;
 
+  static const _keep = Object();
+
+  CanvasSummary copyWith({SummaryState? state, Object? latest = _keep}) => CanvasSummary(
+        project: project,
+        state: state ?? this.state,
+        device: device,
+        canvases: canvases,
+        frames: frames,
+        latest: identical(latest, _keep) ? this.latest : latest as int?,
+      );
+
   bool _same(CanvasSummary o) =>
       state == o.state && device == o.device && frames == o.frames && latest == o.latest && listEquals(canvases, o.canvases);
 }
@@ -148,6 +159,7 @@ class CanvasIndex extends ChangeNotifier {
     required this.context,
     required this.projects,
     this.every = const Duration(seconds: 60),
+    this.settle = const Duration(seconds: 2),
     this.clock = DateTime.now,
   }) {
     _changes = records.changed.listen(_onRecords);
@@ -161,6 +173,9 @@ class CanvasIndex extends ChangeNotifier {
   final Future<Map<String, List<String>>> Function() context;
   final List<Project> Function() projects;
   final Duration every;
+
+  /// How long [refreshSoon] waits for things to settle.
+  final Duration settle;
   final DateTime Function() clock;
 
   final _summaries = <String, CanvasSummary>{};
@@ -173,8 +188,14 @@ class CanvasIndex extends ChangeNotifier {
   final _missed = <String, ({bool offline, String? word})>{};
   final _running = <String, Future<void>>{};
   final _again = <String>{};
+
+  /// Devices seen up this run.
+  final _seen = <String>{};
+
+  /// Projects whose summary is still the one read from disk at [start].
+  final _fromDisk = <String>{};
   late final StreamSubscription<String> _changes;
-  Timer? _timer;
+  Timer? _timer, _soon;
   int _gen = 0;
   bool _disposed = false;
 
@@ -186,10 +207,13 @@ class CanvasIndex extends ChangeNotifier {
 
   CanvasSummary? of(String project) => _summaries[project];
 
-  /// The projects with canvases, in project order.
+  /// The projects with canvases, in project order; also those whose repo device is away, with the canvases kept from
+  /// it (D27).
   List<CanvasSummary> get withCanvases => [
         for (final p in projects())
-          if (_summaries[p.id] case final s? when s.state == SummaryState.ready && s.canvases.isNotEmpty) s,
+          if (_summaries[p.id] case final s?
+              when (s.state == SummaryState.ready || s.state == SummaryState.offline) && s.canvases.isNotEmpty)
+            s,
       ];
 
   /// What is kept for [project] (read from disk the first time); change it only through [keep].
@@ -209,6 +233,7 @@ class CanvasIndex extends ChangeNotifier {
       if (c.device == null || _summaries.containsKey(p.id)) continue;
       _summarize(p.id, c.canvases.isEmpty ? SummaryState.none : SummaryState.ready, c);
       _watch(p.id, c.canvases.isNotEmpty);
+      _fromDisk.add(p.id);
     }
     _timer = Timer.periodic(every, (_) => unawaited(refresh()));
     unawaited(refresh());
@@ -219,6 +244,8 @@ class CanvasIndex extends ChangeNotifier {
     _gen++;
     _timer?.cancel();
     _timer = null;
+    _soon?.cancel();
+    _soon = null;
     _again.clear();
     for (final p in _watching) {
       records.unwatch(p);
@@ -239,6 +266,17 @@ class CanvasIndex extends ChangeNotifier {
     await Future.wait([for (final id in project == null ? ids : [project]) _refreshOne(id, ctxOnce)]);
   }
 
+  /// Refreshes every project once things settle ([settle] after the last call): a device came online, this computer's
+  /// service answered. Nothing before [start].
+  void refreshSoon() {
+    if (_timer == null) return;
+    _soon?.cancel();
+    _soon = Timer(settle, () {
+      _soon = null;
+      unawaited(refresh());
+    });
+  }
+
   /// The device with [project]'s repo and its canvases (C6): devices that cannot be reached are skipped; any other
   /// failure (`no_dir`, an old version, …) goes on to the next. Null when none listed them; [missed] then says why.
   Future<({String device, ListReply list})?> find(String project) async => _find(project, await _context());
@@ -250,7 +288,7 @@ class CanvasIndex extends ChangeNotifier {
     final m = _missed[project];
     if (m?.word == 'bad_table') return SummaryState.none;
     final dev = cache(project).device;
-    if ((dev != null && !link.online(dev)) || (m?.offline ?? false)) return SummaryState.offline;
+    if ((dev != null && !_up(dev)) || (m?.offline ?? false)) return SummaryState.offline;
     return SummaryState.noRepo;
   }
 
@@ -259,7 +297,7 @@ class CanvasIndex extends ChangeNotifier {
     var offline = false;
     String? word;
     for (final d in repoCandidates(project: project, localId: link.localId, context: ctx, tagged: tagged)) {
-      if (!link.online(d)) {
+      if (!_up(d)) {
         offline = true;
         continue;
       }
@@ -273,12 +311,25 @@ class CanvasIndex extends ChangeNotifier {
         } else {
           word = e.word;
         }
+        // The device the canvases came from no longer has the repo.
+        final c = cache(project);
+        if (e.word == 'no_dir' && c.device == d) {
+          c.device = null;
+          _save(project, c);
+        }
       } on Exception {
         word = 'io';
       }
     }
     _missed[project] = (offline: offline, word: word);
     return null;
+  }
+
+  /// [device] can be asked now; noted as seen this run when it can.
+  bool _up(String device) {
+    final up = link.online(device);
+    if (up) _seen.add(device);
+    return up;
   }
 
   /// One refresh of [project] at a time; asked again while one runs, it runs once more after.
@@ -306,32 +357,52 @@ class CanvasIndex extends ChangeNotifier {
   Future<void> _refreshNow(String project, Map<String, List<String>> ctx, int gen) async {
     final hit = await _find(project, ctx);
     if (gen != _gen || _disposed) return;
-    final c = cache(project);
     if (hit == null) {
+      final c = cache(project);
+      // Just started: the hub's device list, or this computer's own id, may not be in yet. A summary read from disk
+      // stays until its device has been seen this run, rather than turn 不在线 or 找不到仓库 for a minute.
+      if (_fromDisk.contains(project) && c.device != null && !_seen.contains(c.device)) return;
+      _fromDisk.remove(project);
       final state = missed(project);
       final keepIt = state == SummaryState.offline && c.device != null;
       _summarize(project, state, keepIt ? c : null);
       _watch(project, keepIt && c.canvases.isNotEmpty);
       return;
     }
+    // The first canvas's files are fetched before anything kept is touched, so a [keep] meanwhile is not written over.
+    final canvases = hit.list.canvases;
+    final first = canvases.firstOrNull;
+    final asked = first == null ? null : cache(project).files[first];
+    FilesReply? got;
+    if (first != null) {
+      try {
+        got = await link.files(hit.device, project, first, digest: asked?.digest);
+      } on Exception {
+        // What was fetched before stays; the canvas page says what went wrong when it is opened.
+      }
+      if (gen != _gen || _disposed) return;
+    }
+    final c = cache(project);
+    var changed = c.device != hit.device || c.canvasDir != hit.list.canvasDir || !listEquals(c.canvases, canvases);
     c.device = hit.device;
     c.canvasDir = hit.list.canvasDir;
-    c.canvases = List.of(hit.list.canvases);
+    c.canvases = List.of(canvases);
+    final had = c.files.length;
     c.files.removeWhere((k, _) => !c.canvases.contains(k));
-    if (c.canvases.isNotEmpty) {
-      final first = c.canvases.first;
-      final had = c.files[first];
-      try {
-        final r = await link.files(hit.device, project, first, digest: had?.digest);
-        if (gen != _gen || _disposed) return;
-        final b = r.bundle ?? had?.bundle;
-        if (b != null) c.files[first] = CachedBundle(digest: r.digest, bundle: b, at: clock().millisecondsSinceEpoch ~/ 1000);
-      } on CanvasFail {
-        // What was fetched before stays; the canvas page says what went wrong when it is opened.
-        if (gen != _gen || _disposed) return;
+    changed |= c.files.length != had;
+    final now = first == null ? null : c.files[first];
+    if (got != null && now?.digest == asked?.digest) {
+      final at = clock().millisecondsSinceEpoch ~/ 1000;
+      if (got.bundle case final b?) {
+        c.files[first!] = CachedBundle(digest: got.digest, bundle: b, at: at);
+        changed = true;
+      } else if (now != null) {
+        // Unchanged: only when it was last seen so moves, and that alone is not worth a write.
+        c.files[first!] = CachedBundle(digest: now.digest, bundle: now.bundle, at: at);
       }
     }
-    _save(project, c);
+    _fromDisk.remove(project);
+    if (changed) _save(project, c);
     _summarize(project, c.canvases.isEmpty ? SummaryState.none : SummaryState.ready, c);
     _watch(project, c.canvases.isNotEmpty);
   }
@@ -358,8 +429,7 @@ class CanvasIndex extends ChangeNotifier {
     if (s == null || s.canvases.isEmpty) return;
     final latest = records.latest(project);
     if (latest == s.latest) return;
-    _summaries[project] = CanvasSummary(
-        project: project, state: s.state, device: s.device, canvases: s.canvases, frames: s.frames, latest: latest);
+    _summaries[project] = s.copyWith(latest: latest);
     _notify();
   }
 
@@ -379,6 +449,7 @@ class CanvasIndex extends ChangeNotifier {
       _watch(p, false);
       _caches.remove(p);
       _missed.remove(p);
+      _fromDisk.remove(p);
       dropped |= _summaries.remove(p) != null;
     }
     if (dropped) _notify();

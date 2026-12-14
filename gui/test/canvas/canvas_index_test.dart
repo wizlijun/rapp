@@ -23,6 +23,9 @@ class FakeLink implements CanvasLink {
   final filesBy = <String, List<Object>>{};
   final calls = <String>[];
 
+  /// While set, a files call waits for it.
+  Completer<void>? gate;
+
   @override
   bool online(String device) => device == localId || up.contains(device);
 
@@ -39,7 +42,8 @@ class FakeLink implements CanvasLink {
     calls.add('files $device $project $file ${digest ?? '-'}');
     final l = filesBy[device] ?? [const CanvasFail('not_found')];
     final r = l.length > 1 ? l.removeAt(0) : l.first;
-    if (r is CanvasFail) throw r;
+    await gate?.future;
+    if (r is Exception) throw r;
     return r as FilesReply;
   }
 
@@ -245,8 +249,15 @@ void main() {
     index.start();
     expect(index.of('p')!.canvases, ['canvas/进度.canvas'], reason: 'there at start, from disk');
     await index.refresh();
+    expect(index.of('p')!.state, SummaryState.ready, reason: 'w not seen yet this run: the kept summary stays');
+    // Seen, then away.
+    down
+      ..up.add('w')
+      ..lists['w'] = const CanvasFail('offline');
+    await index.refresh();
     final s = index.of('p')!;
     expect(s.state, SummaryState.offline);
+    expect(index.withCanvases.map((s) => s.project), ['p'], reason: 'kept canvases are still listed (D27)');
     expect(s.device, 'w');
     expect(s.canvases, ['canvas/进度.canvas']);
     expect(s.frames, 3);
@@ -269,9 +280,13 @@ void main() {
       ..filesBy['w'] = [FilesReply('d1', bundle(3)), const FilesReply('d1', null)];
     final index = make(link, FakeRecords(tmp.path), [Project('p', 'P', null, false, ['w'])], clock: () => now);
     await index.refresh();
+    final kept = File('${tmp.path}/canvas-cache/p.json');
+    expect(kept.existsSync(), isTrue);
+    kept.deleteSync();
     now = now.add(const Duration(seconds: 90));
     await index.refresh();
     expect(link.calls.last, 'files w p canvas/进度.canvas d1');
+    expect(kept.existsSync(), isFalse, reason: 'nothing changed: nothing written');
     final f = index.cache('p').files['canvas/进度.canvas']!;
     expect(f.bundle, bundle(3));
     expect(f.at, 1797164090);
@@ -287,6 +302,94 @@ void main() {
     addTearDown(again.stop);
     expect(again.cache('p').files['canvas/a.canvas']!.digest, 'd');
     expect(again.of('p')!.frames, 1);
+  });
+
+  test("a kept summary waits for this computer's id", () async {
+    final link = FakeLink();
+    final projects = [Project('p', 'P')];
+    make(link, FakeRecords(tmp.path), projects).keep('p', CanvasCache(device: 'm', canvasDir: 'canvas/', canvases: [
+      'canvas/a.canvas',
+    ], files: {'canvas/a.canvas': CachedBundle(digest: 'd', bundle: bundle(2), at: 5)}));
+    final index = make(link, FakeRecords(tmp.path), projects);
+    index.start();
+    addTearDown(index.stop);
+    await index.refresh();
+    expect(index.of('p')!.state, SummaryState.ready);
+    expect(index.of('p')!.frames, 2);
+    link
+      ..localId = 'm'
+      ..lists['m'] = const ListReply('canvas/', ['canvas/a.canvas'])
+      ..filesBy['m'] = [const FilesReply('d', null)];
+    await index.refresh();
+    expect(link.calls.last, 'files m p canvas/a.canvas d');
+    expect(index.of('p')!.state, SummaryState.ready);
+  });
+
+  test('refreshSoon waits for things to settle, and only once started', () {
+    fakeAsync((fa) {
+      final link = FakeLink()
+        ..up.add('w')
+        ..lists['w'] = const ListReply('canvas/', []);
+      final index = make(link, FakeRecords(tmp.path), [Project('p', 'P', null, false, ['w'])]);
+      index.refreshSoon();
+      fa.elapse(const Duration(seconds: 10));
+      expect(lists(link), 0);
+      index.start();
+      fa.flushMicrotasks();
+      expect(lists(link), 1);
+      index.refreshSoon();
+      fa.elapse(const Duration(seconds: 1));
+      index.refreshSoon();
+      fa.elapse(const Duration(milliseconds: 1500));
+      expect(lists(link), 1);
+      fa.elapse(const Duration(seconds: 1));
+      expect(lists(link), 2);
+      index.stop();
+    });
+  });
+
+  test('no_dir from the device it came from forgets that device', () async {
+    final link = FakeLink()
+      ..up.add('w')
+      ..lists['w'] = const ListReply('canvas/', ['canvas/进度.canvas'])
+      ..filesBy['w'] = [FilesReply('d1', bundle(3))];
+    final index = make(link, FakeRecords(tmp.path), [Project('p', 'P', null, false, ['w'])]);
+    await index.refresh();
+    link.lists['w'] = const CanvasFail('no_dir');
+    await index.refresh();
+    expect(index.cache('p').device, isNull);
+    expect(index.of('p')!.state, SummaryState.noRepo);
+    expect(index.withCanvases, isEmpty);
+  });
+
+  test('a keep while the files come is not written over', () async {
+    final link = FakeLink()
+      ..up.add('w')
+      ..lists['w'] = const ListReply('canvas/', ['canvas/进度.canvas'])
+      ..filesBy['w'] = [FilesReply('d1', bundle(3))]
+      ..gate = Completer<void>();
+    final index = make(link, FakeRecords(tmp.path), [Project('p', 'P', null, false, ['w'])]);
+    final done = index.refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(link.calls.last, startsWith('files'));
+    index.keep('p', CanvasCache(device: 'w', canvasDir: 'canvas/', canvases: ['canvas/进度.canvas'], files: {
+      'canvas/进度.canvas': CachedBundle(digest: 'k', bundle: bundle(1), at: 9),
+    }));
+    link.gate!.complete();
+    await done;
+    expect(index.cache('p').files['canvas/进度.canvas']!.digest, 'k');
+    expect(index.of('p')!.frames, 1);
+  });
+
+  test('any failure fetching the files keeps the summary', () async {
+    final link = FakeLink()
+      ..up.add('w')
+      ..lists['w'] = const ListReply('canvas/', ['canvas/进度.canvas'])
+      ..filesBy['w'] = [Exception('boom')];
+    final index = make(link, FakeRecords(tmp.path), [Project('p', 'P', null, false, ['w'])]);
+    await index.refresh();
+    expect(index.of('p')!.state, SummaryState.ready);
+    expect(index.of('p')!.frames, 0);
   });
 
   test('refreshes every 60 s', () {
