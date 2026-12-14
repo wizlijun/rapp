@@ -24,6 +24,16 @@ pub fn old_of(new: &str) -> Option<&'static str> {
     DOCS.iter().find(|(n, _)| *n == new).map(|(_, o)| *o)
 }
 
+/// The name in use in `dir` of the document `(new, old)`: the new name, or the old one while only that is there. A link
+/// to nothing is still the file in use (and refused when written), not a reason to take the old name.
+pub fn in_use(dir: &std::path::Path, (new, old): (&'static str, &'static str)) -> &'static str {
+    if std::fs::symlink_metadata(dir.join(new)).is_err() && dir.join(old).exists() {
+        old
+    } else {
+        new
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

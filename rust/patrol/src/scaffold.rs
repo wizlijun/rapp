@@ -61,6 +61,9 @@ mod tests {
         let read = |n: &str| std::fs::read_to_string(t.path().join(n)).unwrap();
         let core = read("CORE.md");
         assert!(core.contains("东家的习惯") && core.contains("先写进 ASK.md") && core.contains("重新登录"));
+        // 范围: the section is there, under a comment that says what goes in it, and empty.
+        assert!(core.contains("\n## 范围\n\n<!-- ") && core.find("## 范围") < core.find("## 东家的习惯"), "{core}");
+        assert_eq!(crate::scope::section(&core), None);
         assert!(read("LESSONS.md").contains("30 条"));
         let dispatch = include_str!("../../../integrations/host/rapp-host-dispatch.md");
         assert!(dispatch.contains("怎样算做完") && dispatch.contains("看证据"));

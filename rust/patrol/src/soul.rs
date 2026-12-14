@@ -341,13 +341,7 @@ pub struct Soul {
 
 /// The name in use in `dir`: SOUL.md, or 脾气.md while only that one is there.
 pub fn file_name(dir: &Path) -> &'static str {
-    let (new, old) = DOCS[2];
-    // A link to nothing is still the file in use (and refused when written), not a reason to take the old name.
-    if std::fs::symlink_metadata(dir.join(new)).is_err() && dir.join(old).exists() {
-        old
-    } else {
-        new
-    }
+    crate::names::in_use(dir, DOCS[2])
 }
 
 fn read_text(dir: &Path) -> Result<(&'static str, String), String> {
