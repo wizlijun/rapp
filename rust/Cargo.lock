@@ -2502,6 +2502,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapp-who"
+version = "0.15.225"
+dependencies = [
+ "chrono",
+ "serde_json",
+]
+
+[[package]]
 name = "rapp-wire"
 version = "0.15.225"
 dependencies = [
