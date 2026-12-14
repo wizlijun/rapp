@@ -2,7 +2,7 @@
 //! section of CORE.md, which the Host component copies into the directory. rApp reads and writes only that section;
 //! every other byte of the file stays.
 
-use crate::names::{in_use, DOCS};
+use crate::names::{read_in_use, DOCS};
 use crate::profile::tag;
 use crate::soul::target_of;
 use crate::store::{write_atomic, Store};
@@ -22,36 +22,65 @@ pub struct Scope {
     pub text: String,
 }
 
-/// A heading of level 1 or 2 outside code: where its line starts (after a BOM), the line without its end, and where
-/// the next line starts.
+/// A heading of level 1 or 2 outside code and comments: where its line starts (after a BOM), its level and text, and
+/// where the next line starts.
 struct Heading<'a> {
     start: usize,
-    bare: &'a str,
+    level: usize,
+    text: &'a str,
     next: usize,
 }
 
-/// Whether `line` (without its end) is a heading of level 1 or 2: one ends the section.
-fn is_top(line: &str) -> bool {
-    ["#", "##"].iter().any(|h| line == *h || line.starts_with(&format!("{h} ")))
+/// The spaces a line starts with, when they are at most 3 (more makes it code, not a heading or a fence).
+fn indent(line: &str) -> Option<usize> {
+    Some(line.len() - line.trim_start_matches(' ').len()).filter(|n| *n <= 3)
 }
 
-/// Whether `line` opens or closes a code block.
-fn is_fence(line: &str) -> bool {
-    let t = line.trim_start();
-    t.starts_with("```") || t.starts_with("~~~")
+/// `line` (without its end) as a heading of level 1 or 2: its level and text.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let l = &line[indent(line)?..];
+    let n = l.len() - l.trim_start_matches('#').len();
+    let rest = &l[n..];
+    ((1..=2).contains(&n) && (rest.is_empty() || rest.starts_with([' ', '\t']))).then(|| (n, rest.trim()))
 }
 
-/// The headings of level 1 and 2 of `core`, outside code, in order.
+/// `line` as a code fence: its character, its length and what follows (CommonMark).
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let l = &line[indent(line)?..];
+    let c = l.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let n = l.len() - l.trim_start_matches(c).len();
+    let info = &l[n..];
+    (n >= 3 && !(c == '`' && info.contains('`'))).then_some((c, n, info))
+}
+
+/// The headings of level 1 and 2 of `core`, in order. Lines in code (a fence is closed only by one of its character, at
+/// least as long, with nothing after it) and in HTML comments are not headings.
 fn headings(core: &str) -> Vec<Heading<'_>> {
-    let (mut at, mut code, mut out) = (0, false, Vec::new());
+    let (mut at, mut out) = (0, Vec::new());
+    let (mut code, mut comment): (Option<(char, usize)>, bool) = (None, false);
     for line in core.split_inclusive('\n') {
         let next = at + line.len();
         let skip = if at == 0 && line.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
         let bare = line[skip..].trim_end_matches(['\n', '\r']);
-        if is_fence(bare) {
-            code = !code;
-        } else if !code && is_top(bare) {
-            out.push(Heading { start: at + skip, bare, next });
+        at += skip;
+        if let Some((c, n)) = code {
+            if matches!(fence(bare), Some((d, m, info)) if d == c && m >= n && info.trim().is_empty()) {
+                code = None;
+            }
+        } else if let (false, Some((c, n, _))) = (comment, fence(bare)) {
+            code = Some((c, n));
+        } else {
+            if let (false, Some((level, text))) = (comment, heading(bare)) {
+                out.push(Heading { start: at, level, text, next });
+            }
+            // Where comments open and close along the line.
+            let mut rest = bare;
+            loop {
+                let (mark, open) = if comment { ("-->", false) } else { ("<!--", true) };
+                let Some(i) = rest.find(mark) else { break };
+                rest = &rest[i + mark.len()..];
+                comment = open;
+            }
         }
         at = next;
     }
@@ -61,7 +90,7 @@ fn headings(core: &str) -> Vec<Heading<'_>> {
 /// The section's body: from the line after its heading to the next heading of level 1 or 2 (or the end).
 fn body(core: &str) -> Option<(usize, usize)> {
     let hs = headings(core);
-    let i = hs.iter().position(|h| h.bare.trim_end() == HEADING)?;
+    let i = hs.iter().position(|h| (h.level, h.text) == (2, &HEADING[3..]))?;
     Some((hs[i].next, hs.get(i + 1).map_or(core.len(), |h| h.start)))
 }
 
@@ -113,7 +142,7 @@ pub fn put(core: &str, text: &str) -> String {
         return format!("{}{head_end}{body}{}", &core[..s], &core[e..]);
     }
     let lines = if text.is_empty() { String::new() } else { format!("{nl}{text}{nl}") };
-    if let Some(h) = headings(core).into_iter().find(|h| h.bare.starts_with("## ")) {
+    if let Some(h) = headings(core).into_iter().find(|h| h.level == 2) {
         return format!("{}{HEADING}{nl}{lines}{nl}{}", &core[..h.start], &core[h.start..]);
     }
     let sep = if core.is_empty() || core.ends_with(&format!("{nl}{nl}")) {
@@ -126,21 +155,12 @@ pub fn put(core: &str, text: &str) -> String {
     format!("{core}{sep}{HEADING}{nl}{lines}")
 }
 
-fn read_text(dir: &Path) -> Result<(&'static str, String), String> {
-    let name = in_use(dir, DOCS[1]);
-    match std::fs::read(dir.join(name)) {
-        Ok(b) => String::from_utf8(b).map(|t| (name, t)).map_err(|_| format!("{name} 不是 UTF-8 文字")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((name, String::new())),
-        Err(e) => Err(format!("{name} 读不了：{e}")),
-    }
-}
-
 fn scope_of(file: &'static str, core: &str) -> Scope {
     Scope { file, rev: tag(core.as_bytes()), text: section(core).unwrap_or_default() }
 }
 
 pub fn read(dir: &Path) -> Result<Scope, String> {
-    let (name, core) = read_text(dir)?;
+    let (name, core) = read_in_use(dir, DOCS[1])?;
     Ok(scope_of(name, &core))
 }
 
@@ -153,14 +173,15 @@ pub enum Write {
 }
 
 /// Make the scope `text` in the CORE.md of `dir`, which the caller read at `rev`. A line of `text` that is a heading
-/// or a code fence is refused: it would end the section, or hide the headings after it.
+/// or a code fence is refused: it would end the section, or hide the headings after it. So is a file that would not
+/// read back as `text` (a comment left open in it, or in `text`): nothing written.
 pub fn set(dir: &Path, rev: &str, text: &str) -> Result<Write, String> {
     let text = clean(text);
-    if text.lines().any(|l| is_top(l) || is_fence(l)) {
-        return Err("范围里不能有以 # 开头的标题行，也不能有 ``` 或 ~~~ 开头的行".into());
+    if text.lines().any(|l| heading(l).is_some() || fence(l).is_some()) {
+        return Err("范围里有一行以 #、``` 或 ~~~ 开头，改掉再写入".into());
     }
     let _lock = Store::of(dir).lock_wait(LOCK_WAIT)?;
-    let (name, core) = read_text(dir)?;
+    let (name, core) = read_in_use(dir, DOCS[1])?;
     let now = scope_of(name, &core);
     if now.rev != rev {
         return Ok(Write::Stale(now));
@@ -169,6 +190,9 @@ pub fn set(dir: &Path, rev: &str, text: &str) -> Result<Write, String> {
         return Ok(Write::Done(now));
     }
     let new = put(&core, &text);
+    if section(&new).unwrap_or_default() != text {
+        return Err(format!("{name} 里「范围」这一节认不准，没写进去；请直接改文件"));
+    }
     let target = target_of(dir, name)?;
     let perms = std::fs::metadata(&target).ok().map(|m| m.permissions());
     write_atomic(&target, new.as_bytes())?;
@@ -280,10 +304,70 @@ mod tests {
         let Write::Done(s) = set(t.path(), &r, " 公司\n").unwrap() else { panic!() };
         assert_eq!(s.rev, r);
         // A heading or a code fence would end the section, or hide the ones after it.
-        for bad in ["公司\n## 私事", "# 私事", "公司\n```\n"] {
-            assert!(set(t.path(), &r, bad).is_err(), "{bad}");
+        for bad in ["公司\n## 私事", "# 私事", "公司\n```\n", "公司\n~~~"] {
+            assert_eq!(set(t.path(), &r, bad).unwrap_err(), "范围里有一行以 #、``` 或 ~~~ 开头，改掉再写入", "{bad}");
+        }
+        // A heading further down is fine, and so is a # that does not start a heading.
+        let Write::Done(s) = set(t.path(), &r, "公司\n### 细一点\n#1 要紧").unwrap() else { panic!() };
+        assert_eq!(s.text, "公司\n### 细一点\n#1 要紧");
+        std::fs::write(t.path().join("CORE.md"), core).unwrap();
+        assert_eq!(std::fs::read_to_string(t.path().join("CORE.md")).unwrap(), core);
+    }
+
+    /// A `## ` inside a comment of more lines is not a heading: the section runs past it, and set writes after the
+    /// comment, not into it.
+    #[test]
+    fn heading_inside_comment_is_not_one() {
+        let core = "# 责任\n\n## 范围\n<!--\n## 示例\n-->\n公司\n\n## 习惯\n\n- x\n";
+        assert_eq!(section(core).as_deref(), Some("公司"));
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("CORE.md"), core).unwrap();
+        let Write::Done(s) = set(t.path(), &read(t.path()).unwrap().rev, "私事").unwrap() else { panic!() };
+        assert_eq!(s.text, "私事");
+        let file = std::fs::read_to_string(t.path().join("CORE.md")).unwrap();
+        assert_eq!(file, "# 责任\n\n## 范围\n\n<!--\n## 示例\n-->\n私事\n\n## 习惯\n\n- x\n");
+        // A one-line comment, then a heading: that heading ends the section.
+        assert_eq!(section("## 范围\n<!-- 注 --> 公司\n## 习惯\n- x\n").as_deref(), Some("公司"));
+        // Without the section, the first `## ` outside a comment is where it goes in.
+        assert_eq!(put("# 责任\n<!--\n## 示例\n-->\n## 习惯\n", "公司"), "# 责任\n<!--\n## 示例\n-->\n## 范围\n\n公司\n\n## 习惯\n");
+    }
+
+    /// Text that would not read back as written (a comment in it) is refused, the file as it was.
+    #[test]
+    fn text_with_comment_is_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let core = "# 责任\n\n## 范围\n\n公司\n\n## 习惯\n";
+        std::fs::write(t.path().join("CORE.md"), core).unwrap();
+        let r = read(t.path()).unwrap().rev;
+        for bad in ["公司 <!-- 注", "公司 <!-- 注 --> 电脑"] {
+            let e = set(t.path(), &r, bad).unwrap_err();
+            assert!(e.contains("认不准"), "{e}");
         }
         assert_eq!(std::fs::read_to_string(t.path().join("CORE.md")).unwrap(), core);
+    }
+
+    /// A fence is closed only by one of its character, at least as long, with nothing after it.
+    #[test]
+    fn fences_close_like_commonmark() {
+        assert_eq!(
+            section("## 范围\n````\n```\n## 不是\n````\n公司\n## 下一节\n").as_deref(),
+            Some("````\n```\n## 不是\n````\n公司")
+        );
+        assert_eq!(section("## 范围\n~~~\n```\n## 不是\n~~~\n## 下一节\n").as_deref(), Some("~~~\n```\n## 不是\n~~~"));
+        assert_eq!(section("## 范围\n```\n```rust\n## 不是\n```\n## 下一节\n").as_deref(), Some("```\n```rust\n## 不是\n```"));
+        // Four spaces in is code, not a fence.
+        assert_eq!(section("## 范围\n    ```\n公司\n## 下一节\n").as_deref(), Some("```\n公司"));
+    }
+
+    /// The heading is known with more spaces after `##`, or up to 3 before it; it keeps its bytes when written.
+    #[test]
+    fn heading_spacing() {
+        assert_eq!(section("#  责任\n\n##  范围\n公司\n").as_deref(), Some("公司"));
+        assert_eq!(section(" ## 范围\n公司\n   ## 习惯\nx\n").as_deref(), Some("公司"));
+        assert_eq!(section("##\t范围  \n公司\n").as_deref(), Some("公司"));
+        assert_eq!(section("    ## 范围\n公司\n"), None);
+        assert_eq!(section("##范围\n公司\n"), None);
+        assert_eq!(put("# 责任\n\n ##  范围\n旧的\n\n## 习惯\n", "新的"), "# 责任\n\n ##  范围\n\n新的\n\n## 习惯\n");
     }
 
     /// The old name while only it is there; no file: empty, and set makes one.

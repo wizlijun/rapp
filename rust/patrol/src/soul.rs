@@ -345,12 +345,7 @@ pub fn file_name(dir: &Path) -> &'static str {
 }
 
 fn read_text(dir: &Path) -> Result<(&'static str, String), String> {
-    let name = file_name(dir);
-    match std::fs::read(dir.join(name)) {
-        Ok(b) => String::from_utf8(b).map(|t| (name, t)).map_err(|_| format!("{name} 不是 UTF-8 文字")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((name, String::new())),
-        Err(e) => Err(format!("{name} 读不了：{e}")),
-    }
+    crate::names::read_in_use(dir, DOCS[2])
 }
 
 pub fn read(dir: &Path) -> Result<Soul, String> {

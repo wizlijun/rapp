@@ -34,6 +34,16 @@ pub fn in_use(dir: &std::path::Path, (new, old): (&'static str, &'static str)) -
     }
 }
 
+/// The document `(new, old)` of `dir`: the name in use and its text, empty when there is no file.
+pub fn read_in_use(dir: &std::path::Path, doc: (&'static str, &'static str)) -> Result<(&'static str, String), String> {
+    let name = in_use(dir, doc);
+    match std::fs::read(dir.join(name)) {
+        Ok(b) => String::from_utf8(b).map(|t| (name, t)).map_err(|_| format!("{name} 不是 UTF-8 文字")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((name, String::new())),
+        Err(e) => Err(format!("{name} 读不了：{e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
