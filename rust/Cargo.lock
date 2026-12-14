@@ -2076,7 +2076,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-canvas"
-version = "0.15.223"
+version = "0.15.224"
 dependencies = [
  "serde",
  "serde_json",
@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-ctx"
-version = "0.15.223"
+version = "0.15.224"
 dependencies = [
  "anyhow",
  "rapp-net",
