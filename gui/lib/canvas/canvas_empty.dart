@@ -32,30 +32,30 @@ class CanvasEmpty extends StatelessWidget {
       case CanvasStatus.finding || CanvasStatus.ready:
         return const Center(child: BusyMark(spinner: CircularProgressIndicator()));
       case CanvasStatus.empty:
-        return _Panel(title: '$name 还没有画布', children: [
-          const _Words('画布把 Host 和你做完的事排成时间线和看板，点一张卡片就能看到当时的汇报。'),
-          _Words(phone ? '手机上建不了。在一台有 $name 仓库的电脑上，进到仓库里运行：' : '在 $name 的仓库里打开终端，运行：'),
-          _Command(controller: c, command: 'rapp canvas new ${c.canvasDir ?? 'canvas/'}进度.canvas'),
-          const _Words('建好以后，这里会自动显示。'),
+        return CanvasPanel(title: '$name 还没有画布', children: [
+          const CanvasWords('画布把 Host 和你做完的事排成时间线和看板，点一张卡片就能看到当时的汇报。'),
+          CanvasWords(phone ? '手机上建不了。在一台有 $name 仓库的电脑上，进到仓库里运行：' : '在 $name 的仓库里打开终端，运行：'),
+          CanvasCommand(controller: c, command: 'rapp canvas new ${c.canvasDir ?? 'canvas/'}进度.canvas'),
+          const CanvasWords('建好以后，这里会自动显示。'),
         ]);
       case CanvasStatus.noRepo:
-        return _Panel(title: '找不到 $name 的仓库', children: [
-          const _Words('在有这个仓库的电脑上，进到仓库里运行：'),
-          _Command(controller: c, command: 'rapp ctx here ${ctxHereWord(c.project, c.index.projects())}'),
-          const _Words('运行以后，这里会自动显示。'),
+        return CanvasPanel(title: '找不到 $name 的仓库', children: [
+          const CanvasWords('在有这个仓库的电脑上，进到仓库里运行：'),
+          CanvasCommand(controller: c, command: 'rapp ctx here ${ctxHereWord(c.project, c.index.projects())}'),
+          const CanvasWords('运行以后，这里会自动显示。'),
         ]);
       case CanvasStatus.offline:
         final dev = c.device;
-        return _Panel(title: awayWords(dev == null ? null : c.deviceName(dev)), children: const [
-          _Words('画布的文件在它上面。它上线以后，这里会自动显示。'),
+        return CanvasPanel(title: awayWords(dev == null ? null : c.deviceName(dev)), children: const [
+          CanvasWords('画布的文件在它上面。它上线以后，这里会自动显示。'),
         ]);
     }
   }
 }
 
-/// The framed panel in the middle of the page.
-class _Panel extends StatelessWidget {
-  const _Panel({required this.title, required this.children});
+/// The framed panel in the middle of the page (also the page that says a web view is missing).
+class CanvasPanel extends StatelessWidget {
+  const CanvasPanel({super.key, required this.title, required this.children});
   final String title;
   final List<Widget> children;
 
@@ -82,8 +82,8 @@ class _Panel extends StatelessWidget {
   }
 }
 
-class _Words extends StatelessWidget {
-  const _Words(this.words);
+class CanvasWords extends StatelessWidget {
+  const CanvasWords(this.words, {super.key});
   final String words;
 
   @override
@@ -95,8 +95,8 @@ class _Words extends StatelessWidget {
 }
 
 /// A command to run, and 「复制」.
-class _Command extends StatelessWidget {
-  const _Command({required this.controller, required this.command});
+class CanvasCommand extends StatelessWidget {
+  const CanvasCommand({super.key, required this.controller, required this.command});
   final CanvasController controller;
   final String command;
 

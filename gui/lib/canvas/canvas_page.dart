@@ -22,6 +22,7 @@ import 'canvas_empty.dart';
 import 'canvas_index.dart' show canvasName;
 import 'canvas_pane.dart';
 import 'canvas_report.dart';
+import 'canvas_runtime.dart';
 
 /// Goes into terminal [term] on [device]; [name] is its overview card's title.
 typedef EnterTerm = void Function(BuildContext context, String device, String term, String name);
@@ -60,6 +61,9 @@ class _CanvasPageState extends State<CanvasPage> {
   /// The web view is in a window of its own; the page could not be shown.
   bool _detached = false, _failed = false;
 
+  /// The shell said there is no web view to show the page with (Windows, Linux: plan D).
+  bool _noRuntime = false;
+
   /// Where taps went before this page took them; they go there again when it lets go.
   void Function(CanvasOpen)? _before;
 
@@ -83,7 +87,7 @@ class _CanvasPageState extends State<CanvasPage> {
     super.didUpdateWidget(old);
     if (old.controller == widget.controller) return;
     _detach(old.controller);
-    _failed = false;
+    _failed = _noRuntime = false;
     _report = null;
     _attach(widget.controller);
   }
@@ -148,8 +152,11 @@ class _CanvasPageState extends State<CanvasPage> {
     switch (e) {
       case CanvasDetached(:final detached):
         setState(() => _detached = detached);
-      case CanvasFailed():
-        setState(() => _failed = true);
+      case CanvasFailed(:final why):
+        setState(() {
+          _failed = true;
+          _noRuntime = why == 'runtime';
+        });
       default:
         break;
     }
@@ -292,6 +299,7 @@ class _CanvasPageState extends State<CanvasPage> {
 
   Widget _body(BuildContext context) {
     final t = RappTokens.of(context);
+    if (_failed && _noRuntime) return CanvasNoRuntime(platform: defaultTargetPlatform, controller: _c);
     if (_failed) {
       return Center(
         child: Text('画布页出错了，关掉再开一次', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text)),

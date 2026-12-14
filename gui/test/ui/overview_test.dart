@@ -33,6 +33,7 @@ import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/overview_model.dart' show WallFilter;
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
 import 'package:rapp/ai_usage_model.dart' show aiUnix;
+import 'package:rapp/ui/native_cover.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_block.dart' show sessionBlockHeight, sessionBlockNoteHeight;
 import 'package:rapp/ui/term_tree.dart' show termIndent;
@@ -4010,16 +4011,17 @@ void main() {
   });
 
   /// Boots on [os] with a fake canvas pane, a project 甲 with m1/a in it, and 全景 of that project in a main window.
-  Future<(List<FakePane>, String)> bootCanvas(WidgetTester tester, String os) async {
+  Future<(List<FakePane>, String)> bootCanvas(WidgetTester tester, String os,
+      {PlatformCaps? with_, bool canDetach = false}) async {
     final saved = caps, savedPane = newCanvasPane;
     addTearDown(() {
       caps = saved;
       newCanvasPane = savedPane;
     });
-    caps = PlatformCaps.forOs(os);
+    caps = with_ ?? PlatformCaps.forOs(os);
     final panes = <FakePane>[];
     newCanvasPane = () {
-      final p = FakePane(() => Duration.zero);
+      final p = FakePane(() => Duration.zero)..canDetach = canDetach;
       panes.add(p);
       return p;
     };
@@ -4065,6 +4067,72 @@ void main() {
     await tester.pump();
     expect((s.canvasDetached, s.canvasShown, s.logs, s.panel), (false, true, false, null));
     expect(find.byType(CanvasPage), findsOneWidget);
+    s.closeCanvas();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  /// [os]'s caps with the canvas in the main area, as Windows and Linux have once their shells are in (plan D).
+  PlatformCaps embeddedOn(String os) {
+    final c = PlatformCaps.forOs(os);
+    return PlatformCaps(
+      hubInProcess: c.hubInProcess,
+      hasService: c.hasService,
+      hasTray: c.hasTray,
+      hasWindowManager: c.hasWindowManager,
+      canDetach: c.canDetach,
+      onlineUpdate: c.onlineUpdate,
+      showsPorts: c.showsPorts,
+      systemOpen: c.systemOpen,
+      workerSessions: c.workerSessions,
+      secretStore: c.secretStore,
+      speechWorker: c.speechWorker,
+      speechReady: c.speechReady,
+      relocateData: c.relocateData,
+      ctrlIsAppModifier: c.ctrlIsAppModifier,
+      desktopChannel: c.desktopChannel,
+      trayIcon: c.trayIcon,
+      systemLinks: c.systemLinks,
+      opensFolders: c.opensFolders,
+      fileActions: c.fileActions,
+      sharesDataRoot: c.sharesDataRoot,
+      canvas: CanvasHost.embedded,
+    );
+  }
+
+  for (final os in ['linux', 'windows']) {
+    testWidgets('画布 on $os opens in the main area and can detach', (tester) async {
+      final (_, project) = await bootCanvas(tester, os, with_: embeddedOn(os), canDetach: true);
+      await tester.tap(find.byKey(const Key('count-canvas')));
+      await tester.pump();
+      await tester.pump();
+      expect((s.canvas?.project, s.canvasShown), (project, true));
+      expect((s.canvas!.drag, s.canvas!.touch), (true, false));
+      expect(find.byType(CanvasPage), findsOneWidget);
+      await tester.tap(find.byKey(const Key('canvas-more')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('分离成独立窗口'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 500));
+      await tester.pump(const Duration(milliseconds: 300));
+      s.closeCanvas();
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  testWidgets('the side panel covers a canvas in the main area', (tester) async {
+    // The side panel is not a route: a native web view over Flutter (Windows, Linux) must hide for it.
+    await bootCanvas(tester, 'linux', with_: embeddedOn('linux'));
+    await tester.tap(find.byKey(const Key('count-canvas')));
+    await tester.pump();
+    await tester.pump();
+    bool covered() => NativeCover.of(tester.element(find.byType(CanvasPage)));
+    expect(covered(), isFalse);
+    s.showPanel(PanelTab.devices);
+    await tester.pump();
+    expect(covered(), isTrue);
+    s.closePanel();
+    await tester.pump();
+    expect(covered(), isFalse);
     s.closeCanvas();
     await tester.pump(const Duration(seconds: 1));
   });

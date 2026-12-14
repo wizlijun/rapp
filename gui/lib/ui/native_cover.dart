@@ -11,6 +11,13 @@ class NativeCover extends InheritedWidget {
   /// False where there is no [NativeCover] above [context].
   static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<NativeCover>()?.covered ?? false;
 
+  /// Covers [child] while [covered], and while anything above covers it: an inner [NativeCover] on its own would
+  /// uncover what an outer one (the lock) covers.
+  static Widget also({Key? key, required bool covered, required Widget child}) => Builder(
+        key: key,
+        builder: (context) => NativeCover(covered: covered || of(context), child: child),
+      );
+
   @override
   bool updateShouldNotify(NativeCover old) => old.covered != covered;
 }
