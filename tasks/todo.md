@@ -135,6 +135,20 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 新版本发布就叫醒各台的 Host 升级（SF-261214-03，feat/update-notify，2026-12-14）
+
+两台电脑 A、B 都装了带这次改动的版本，B 开着 Host 组件、巡检开着（Host 设置 › 巡检），B 的「自动升级」照常开着。testkit 已过（`host_component` 的 `a_new_version_wakes_the_host_once`、`a_new_version_wakes_nobody_without_the_patrol`；`rapp-cli` 的 `an_install_under_way_is_waited_for_not_done_again`），下面是真机：
+
+- [ ] ① 发一个新版本。发版后 5 分钟内，B 的 Host 终端里出现一行「巡检：新版本 <新> 发布了（现在 <旧>），运行 rapp update --yes 升级，完了说一句结果」；B 的服务日志有一条 `host_new_version`
+- [ ] ② B 的 Host 照巡检技能运行 `rapp update --yes --timeout 900`，B 升到新版本；Host 说一句结果、记进 STATUS.md。B 上 `rapp update status` 当前版本是新的
+- [ ] ③ 升级前后 B 的 Host 终端、别的文本终端都还在；B 的 rApp 窗口关了又自己打开
+- [ ] ④ 同一个版本不再叫第二次：升完以后再等 10 分钟，B 的 Host 没再收到「新版本」；B 的 Host 目录里 `.rapp-host/update.json` 的 `told` 是这个版本
+- [ ] ⑤ A 没开 Host 组件（或巡检关着）：发版后 A 不叫任何人，A 照旧由「自动升级」在没人用时自己装
+- [ ] ⑥ 下载慢：B 的 Host 运行到 900 秒退出码 5 时，按技能运行 `rapp update status`，看到「下载中」就加一次性提醒 `rapp host cron add --name 升级 --at 15m …`，到点再做一遍；不报给东家
+- [ ] ⑦ B 正在自己装（「自动升级」先动手）时，Host 运行 `rapp update --yes`：打印「已经在装了，等它装好…」，最后「已升级到 …」，退出码 0
+- [ ] ⑧ 流量：B 开着 Host 一天，服务日志里 `update_check` 约 360 条（4 分钟一次）；没有 Host 的 A 一天还是 1–2 条（20 小时取一次）
+- [ ] ⑨ Windows 上同样做 ①②（Windows 走 rapp-svc 换版本）
+
 ### 远程终端里的相对路径能点、能下载（SF-261213-30，fix/sf-261213-30，2026-12-14）
 
 在出问题的那台设备上（屏幕上有 `（stat/2026-12-13-writing-structure-report.md）` 的那台），两台都装上含这次改动的版本：
@@ -4907,3 +4921,21 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.223-omarchy-x86_64.tar.gz`（40,831,057 bytes，`8cea82bf373164b695bc47038c550fa0bac48072962e3fb1da11b8b9b074f8f0`）
   - `rapp-omarchy-0.15.223-1-x86_64.pkg.tar.zst`（38,316,804 bytes，`f7ce0b311e6770cf3bd808df86039a0fce5b023d2aea9d97dd0a4700a1a46fb9`）
   - `rapp-0.15.223-omarchy-x86_64-SHA256SUMS`（211 bytes，`18f821561b19b46bbbfbd25fb9c5da1eb16cc31d303650cd4c9e1b6bdaed46bf`）
+
+## Linux 0.15.224 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.224`（GitHub Release ID `480959528`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015224-parity.md`），补齐 Linux launcher `gather` / `canvas` 子命令分发与 `host send` 校验、更新 `test-linux-bundle.py` 对 `rapp-center` 新增 `gather` 与 `pos` 路由及 `/v1/health` 的断言，并修复上游合并遗留的 `rust/Cargo.lock` 中 `rapp-canvas`/`rapp-ctx` 版本停留在 `0.15.223` 的 `--locked` 缺口；完整跟进项目画布第 1–2 段（30-crate 工作区 + `assets/pages/canvas/` 4 资产打包至 `89` 文件）、`feat/host-send`、`feat/pos-report`、`SF-261213-08b` 及 `SF-261213-27/28/29/30`。
+- 验证结果：30-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-canvas` 87/87、`rapp-center`、`rapp-ctx` 29/29、`rapp-gather` 8/8、`rapp-testkit --test host_cron_approve` 4/4）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 17 组相关测试 `+258 ~1` 全过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`89` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.224`（Release ID `480959528`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.224-omarchy-x86_64.tar.gz`（42,917,351 bytes，`2df1cc57cb5e39516a24cd2e21731c035d0fef84700495564be55ecec0e8b146`）
+  - `rapp-omarchy-0.15.224-1-x86_64.pkg.tar.zst`（39,911,904 bytes，`a1ae06bfc7d6c24c7daa39f8afc3fd87dd6e18f5047bae63c1aaa89889c4db67`）
+  - `rapp-0.15.224-omarchy-x86_64-SHA256SUMS`（211 bytes，`6a9b799a71e8765395485d48cd3bebef3f37a60ae7ca9214b97792cab062ada1`）
+
+## Linux 0.15.225 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.225`（GitHub Release ID `480990938`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015225-parity.md`），涵盖 `fix/compute-two-times`（`SF-261213-27`）与 `fix/sf-261213-32` 总览顶部统一排版与今日算力「工时/忙碌」双时长显示（`12.4/6.2h`），以及 `fix/host-model-pick`（`SF-261214-02`）Host 设置「模型」矩阵直接点选模型与 `opencode`/`agy` 模型列表优先策略。
+- 验证结果：30-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 单测全过（`rapp-service` `harness_models::` 3/3、`ai_usage::config::` 4/4）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 5 组相关测试 `+474/474` 全过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`89` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.225`（Release ID `480990938`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.225-omarchy-x86_64.tar.gz`（42,938,222 bytes，`44c9e4e679a1615b19db7881e8b03db76ee91af33e97f916dcb130bfb136f03a`）
+  - `rapp-omarchy-0.15.225-1-x86_64.pkg.tar.zst`（39,952,000 bytes，`7dc0253ec8e576d06fb1f6ea08f76eb6108afe263a212979bf4bf6b2bd3f160a`）
+  - `rapp-0.15.225-omarchy-x86_64-SHA256SUMS`（211 bytes，`df75f96a702521a395d84f2aaaae9fe6f0a16b7b034fcbd5fdd2b1f7967e1720`）

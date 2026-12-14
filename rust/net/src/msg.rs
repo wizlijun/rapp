@@ -328,7 +328,9 @@ pub enum Op {
     /// `models`: MODELS.md's `{file, rev, rows: [{vendor, model, effort, tier}], uses, confirmed, draft, errors: [{line,
     /// text, why}]}` (model tier spec §5), the draft written first where a Host has none, `{error}` when it cannot be read;
     /// `tools`: the table of AI tools (`rapp_patrol::tools`), each `{program, name, skills, found}`; `harnesses`: the
-    /// programs this device has, the table's then the Host's own start program when the table does not have it.
+    /// programs this device has, the table's then the Host's own start program when the table does not have it;
+    /// `model_list`: where the Host's own tool runs more than one maker's models (opencode, agy), the models it lists
+    /// itself, `{prog, models: [{id, name}]}` (`name` null where the tool shows none), left out when it is not read.
     /// Read in the directory the Host component is set to, else its default, also while it is off. A key-trusted device
     /// only. An older device answers "unknown op".
     HostGet,

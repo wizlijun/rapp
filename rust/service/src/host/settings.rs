@@ -99,6 +99,9 @@ pub async fn get(state: &State) -> Value {
             let mut v = get_at(&dir, &home, &start)?;
             // The scheduled jobs (cron spec §7); a `cron.json` that cannot be read leaves the rest as it is.
             v["cron"] = super::cron::view(&dir, approved.as_deref()).unwrap_or_else(|e| json!({"error": e}));
+            if let Some(list) = model_list(&home, &start) {
+                v["model_list"] = list;
+            }
             Ok(v)
         })
         .await,
@@ -141,6 +144,22 @@ fn get_at(dir: &Path, home: &Path, start: &[String]) -> Result<Value, String> {
         "ok": true, "dir": dir, "config": config, "rev": rev, "harnesses": harnesses, "tools": table,
         "round": last, "ask_file": ask_file, "ask_open": ask_open, "soul": soul, "models": models,
     }))
+}
+
+/// The models the Host's own AI tool lists (SF-261214-02), when it is one with a list of its own (opencode, agy) and
+/// the list is read; none otherwise, and the app chooses from its own table.
+fn model_list(home: &Path, start: &[String]) -> Option<Value> {
+    use super::harness_models::{json, list, PROGS, WAIT};
+    let first = start.first()?;
+    let prog = rapp_term::pty::fg::prog_name(first);
+    let prog = PROGS.into_iter().find(|p| *p == prog)?;
+    // Started by its path: that one.
+    let given = Path::new(first);
+    let exe = match given.is_absolute() && given.is_file() {
+        true => given.to_path_buf(),
+        false => crate::ai_usage::config::find_program(prog, home)?,
+    };
+    Some(json(prog, &list(&exe, WAIT)?))
 }
 
 /// MODELS.md as `host_get` gives it (model tier spec §5); a Host's directory that has none gets the draft first.
@@ -676,6 +695,23 @@ mod tests {
         assert_eq!((&v["ok"], &v["config"], &v["rev"]), (&json!(true), &Value::Null, &Value::Null), "{v}");
         assert_eq!(v["dir"], json!(t.path()));
         assert!(v["harnesses"].is_array());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn model_list_is_the_own_tools_list() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let exe = t.path().join("opencode");
+        std::fs::write(&exe, "#!/bin/sh\necho opencode/claude-opus-5-5\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let v = model_list(t.path(), &[exe.to_string_lossy().into_owned(), "--a".into()]).unwrap();
+        assert_eq!(v, json!({"prog": "opencode", "models": [{"id": "opencode/claude-opus-5-5", "name": null}]}));
+        // A tool of one maker has none: the app's table is its list.
+        let claude = t.path().join("claude");
+        std::fs::copy(&exe, &claude).unwrap();
+        assert_eq!(model_list(t.path(), &[claude.to_string_lossy().into_owned()]), None);
+        assert_eq!(model_list(t.path(), &[]), None);
     }
 
     #[test]

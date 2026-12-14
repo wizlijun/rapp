@@ -1628,7 +1628,51 @@ void main() {
       expect(find.byKey(const Key('host-changes')), findsNothing);
     });
 
-    testWidgets('a row tapped: another tier sends every row with confirm; 删除 drops it', (tester) async {
+    testWidgets('a model tapped picks a model (SF-261214-02): its maker\'s, its cell\'s tier first, it checked; the pick takes its place', (tester) async {
+      final link = FakeLink();
+      await open(tester, link);
+      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(SimpleDialog);
+      expect(find.descendant(of: dialog, matching: find.text('Anthropic · 中档')), findsOneWidget);
+      final options = [
+        for (final w in tester.widgetList(find.descendant(of: dialog, matching: find.byWidgetPredicate((w) => '${w.key}'.contains('models-add-option-')))))
+          (w.key! as ValueKey<String>).value.substring('models-add-option-'.length),
+      ];
+      expect(options.where((o) => !o.startsWith('anthropic/')), isEmpty, reason: 'Anthropic\'s only: $options');
+      expect(options.first, 'anthropic/claude-sonnet-5-5·H', reason: 'what the table has in 中 first');
+      expect(options, isNot(contains('anthropic/claude-opus-5-5·H')), reason: 'in the table already');
+      // The tapped one is checked.
+      expect(find.descendant(of: find.byKey(const Key('models-add-option-anthropic/claude-sonnet-5-5·H')), matching: find.byKey(const Key('models-current'))), findsOneWidget);
+      expect(find.byKey(const Key('models-current')), findsOneWidget);
+      // No tier box by the models: the column is the tier. The four boxes are 「放到别的档」.
+      expect(find.descendant(of: dialog, matching: find.byType(ModelTierBox)), findsNWidgets(4));
+      expect(find.text('放到别的档'), findsOneWidget);
+      expect(find.text('删掉 Sonnet 5.5 · H'), findsOneWidget);
+      // The same one: nothing written.
+      await tester.tap(find.byKey(const Key('models-add-option-anthropic/claude-sonnet-5-5·H')));
+      await tester.pumpAndSettle();
+      expect(link.hostSets, isEmpty);
+      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.pumpAndSettle();
+      final haiku = find.byKey(const Key('models-add-option-anthropic/claude-haiku-5-5·M'));
+      await tester.ensureVisible(haiku);
+      await tester.tap(haiku);
+      await tester.pumpAndSettle();
+      expect(sent(link), {
+        'rev': 'm1',
+        'rows': [
+          {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'claude-haiku-5-5', 'effort': 'M', 'tier': 'mid'},
+          {'vendor': 'openai', 'model': 'gpt-6.2-sol', 'effort': 'H', 'tier': 'strong'},
+        ],
+        'confirm': true,
+      });
+      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-haiku-5-5·M')), findsOneWidget);
+      expect(row('anthropic/claude-sonnet-5-5·H'), findsNothing);
+    });
+
+    testWidgets('a model tapped: 放到别的档 moves it to that column; 删掉 drops it', (tester) async {
       final link = FakeLink();
       await open(tester, link);
       await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
@@ -1654,6 +1698,77 @@ void main() {
       expect(sent(link)!['rev'], 'm1+');
       expect((sent(link)!['rows'] as List).length, 2);
       expect(row('openai/gpt-6.2-sol·H'), findsNothing);
+    });
+
+    testWidgets('opencode: the Host\'s tool lists its own models; the choosers offer those, by maker (SF-261214-02)', (tester) async {
+      final link = FakeLink()
+        ..models = modelsFixture(rows: [
+          {'vendor': 'anthropic', 'model': 'opencode/claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'glm', 'model': 'opencode/glm-5.3', 'effort': 'H', 'tier': 'mid'},
+          {'vendor': 'qwen', 'model': 'qwen3-max', 'effort': 'H', 'tier': 'strong'},
+        ])
+        ..extra = {
+          'model_list': {
+            'prog': 'opencode',
+            'models': [
+              for (final id in ['opencode/claude-opus-5-5', 'opencode/claude-sonnet-5-5', 'opencode/claude-opus-4-5', 'opencode/glm-5.3', 'opencode/glm-5.3-flash'])
+                {'id': id, 'name': null},
+            ],
+          },
+        };
+      await open(tester, link);
+      expect(tester.takeException(), isNull);
+      expect(cellText('Opus 5.5 · H'), findsOneWidget, reason: 'the table\'s name for opencode\'s id');
+      expect(cellText('glm-5.3 · H'), findsOneWidget, reason: 'without its provider');
+      // 「＋」 where the tool has a model of that maker, a maker the table does not know too; none for qwen, which it lacks.
+      expect(find.byKey(const Key('models-add-glm-top')), findsOneWidget);
+      expect(find.byKey(const Key('models-add-anthropic-top')), findsOneWidget);
+      expect(find.byKey(const Key('models-add-qwen-top')), findsNothing);
+      await tester.tap(row('anthropic/opencode/claude-opus-5-5·H'));
+      await tester.pumpAndSettle();
+      final options = [
+        for (final w in tester.widgetList(find.byWidgetPredicate((w) => '${w.key}'.contains('models-add-option-'))))
+          (w.key! as ValueKey<String>).value.substring('models-add-option-'.length),
+      ];
+      expect(options, ['anthropic/opencode/claude-opus-5-5·H', 'anthropic/opencode/claude-opus-4-5·H', 'anthropic/opencode/claude-sonnet-5-5·H'],
+          reason: 'opencode\'s three, not the table\'s Fable or Haiku; 强 first');
+      await tester.tap(find.byKey(const Key('models-add-option-anthropic/opencode/claude-sonnet-5-5·H')));
+      await tester.pumpAndSettle();
+      expect((sent(link)!['rows'] as List).first, {'vendor': 'anthropic', 'model': 'opencode/claude-sonnet-5-5', 'effort': 'H', 'tier': 'strong'});
+      await tester.tap(find.byKey(const Key('models-add-glm-top')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('models-add-option-glm/opencode/glm-5.3-flash·H')), findsOneWidget);
+      expect(find.byKey(const Key('models-add-option-glm/opencode/glm-5.3·H')), findsNothing, reason: 'in the table already');
+    });
+
+    for (final size in const [Size(390, 844), Size(834, 1194)]) {
+      testWidgets('$size (a phone, an iPad portrait): a model tapped opens the same chooser, nothing over', (tester) async {
+        final link = FakeLink();
+        await open(tester, link, size: size);
+        await tester.ensureVisible(row('anthropic/claude-sonnet-5-5·H'));
+        await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '$size');
+        expect(find.byKey(const Key('models-current')), findsOneWidget);
+        // The list scrolls; 「放到别的档」 and 删掉 under it.
+        await tester.ensureVisible(find.byKey(const Key('models-delete')));
+        await tester.pumpAndSettle();
+        for (final tier in Tier.values) {
+          expect(tester.getRect(find.byKey(Key('models-tier-${tier.name}'))).right, lessThanOrEqualTo(size.width), reason: '$size $tier');
+        }
+        await tester.tap(find.byKey(const Key('models-tier-light')));
+        await tester.pumpAndSettle();
+        expect(sent(link)!['rows'], anyElement({'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'light'}));
+      });
+    }
+
+    testWidgets('no list from the device (an older one, or claude): the table, as before', (tester) async {
+      final link = FakeLink()..extra = {'model_list': null};
+      await open(tester, link);
+      await tester.tap(find.byKey(const Key('models-add')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('models-add-option-anthropic/claude-sonnet-5-5·XH')), findsOneWidget);
+      expect(find.byKey(const Key('models-add-more-google')), findsOneWidget);
     });
 
     testWidgets('加一个: 强·H and 中·H first, MX, 0 and L folded under 更多; the pick goes in at the table\'s tier', (tester) async {
@@ -1842,17 +1957,17 @@ void main() {
       expect(tester.getRect(m).bottom, lessThanOrEqualTo(tester.getRect(l).top), reason: 'M over L');
       // The other cells of the line sit in its middle.
       expect((tester.getCenter(row('anthropic/claude-sonnet-5-5·H')).dy - tester.getCenter(cell('anthropic', Tier.mid)).dy).abs(), lessThan(1));
-      for (final (which, title) in [(h, 'Opus 5.5 · H'), (xh, 'Opus 5.5 · XH')]) {
+      for (final (which, id) in [(h, 'anthropic/claude-opus-5-5·H'), (xh, 'anthropic/claude-opus-5-5·XH')]) {
         await tester.tap(which);
         await tester.pumpAndSettle();
-        expect(find.descendant(of: find.byType(SimpleDialog), matching: find.text(title)), findsOneWidget);
+        expect(find.descendant(of: find.byKey(Key('models-add-option-$id')), matching: find.byKey(const Key('models-current'))), findsOneWidget);
         await tester.tap(find.byKey(const Key('models-tier-strong')));
         await tester.pumpAndSettle();
       }
       expect(link.hostSets, isEmpty, reason: 'the same tier: nothing to write');
     });
 
-    testWidgets('an empty cell: 「＋」 lists that maker\'s models only, the pick goes into that tier; a maker not known: no icon, no 「＋」', (tester) async {
+    testWidgets('an empty cell: 「＋」 lists that maker\'s models only, the pick goes into that tier; a maker not known: no icon, and no 「＋」 without a tool\'s list', (tester) async {
       final link = FakeLink()..models = cases();
       await open(tester, link);
       Iterable<String> keys(String prefix) => [
@@ -1884,7 +1999,7 @@ void main() {
       expect(find.byKey(const Key('models-add-openai-mid')), findsNothing);
     });
 
-    testWidgets('a model tapped: the same dialog; another tier moves it to that column; MODELS.md reads back as it was', (tester) async {
+    testWidgets('a model tapped: 放到别的档 there and back; MODELS.md reads back as it was', (tester) async {
       final link = FakeLink();
       final before = HostModels.from(link.models!).rows.map((r) => r.toJson()).toList();
       await open(tester, link);

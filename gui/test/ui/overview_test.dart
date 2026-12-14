@@ -28,6 +28,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/overview_model.dart' show WallFilter;
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
+import 'package:rapp/ai_usage_model.dart' show aiUnix;
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_block.dart' show sessionBlockHeight, sessionBlockNoteHeight;
 import 'package:rapp/ui/term_tree.dart' show termIndent;
@@ -2291,6 +2292,89 @@ void main() {
     s.addMember(a.id, const AppRef('m1', 'a2', 'a2'));
     s.addMember(b.id, const AppRef('m2', 'b1', 'b1'));
     return (a: a.id, b: b.id);
+  }
+
+  testWidgets('今日算力 says 工时/忙碌 in 全部 and, for the project\'s devices only, in a project (SF-261213-27)',
+      (tester) async {
+    final p = await twoProjects(tester);
+    // Today as the test's clock has it (boot: 2026-11-13 12:00), a minute old.
+    final at = aiUnix(DateTime(2026, 11, 13, 12)) - 60;
+    Map<String, dynamic> today(int work, int busy) {
+      final base = aiSnapshot(at: at);
+      return {
+        ...base,
+        'today': {...(base['today'] as Map<String, dynamic>), 'date': '2026-11-13', 'work_min': work, 'busy_min': busy},
+      };
+    }
+
+    t.emit({'event': 'ai_usage', 'id': 'm1', ...today(600, 240)});
+    t.emit({'event': 'ai_usage', 'id': 'm2', ...today(300, 120)});
+    await tester.runAsync(flush);
+    await show(tester);
+    expect(find.text('今日算力'), findsOneWidget);
+    // SF-261213-32: 「x/yh」, the unit once at the end.
+    expect(valueOf(tester, 'count-compute').data, '15.0/6.0h');
+    // 甲 is on mini only.
+    s.switchProject(p.a);
+    await show(tester);
+    expect(find.text('今日算力'), findsOneWidget);
+    expect(valueOf(tester, 'count-compute').data, '10.0/4.0h');
+  });
+
+  // SF-261213-32: every block of the first row, 项目 to 流量, draws its value and its title the same way.
+  for (final width in [1280.0, 390.0]) {
+    testWidgets('the first row: every block\'s value and title at one size and weight, on one line, at ${width.toInt()} wide',
+        (tester) async {
+      final p = await twoProjects(tester);
+      s.switchProject(p.a);
+      tester.view.physicalSize = Size(width, 900);
+      s.toggleOverview();
+      await tester.pumpWidget(wrap(SizedBox(width: width, height: 800, child: Overview(state: s))));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      const keys = ['count-project', 'count-waiting', 'count-busy', 'count-devices', 'count-compute', 'count-traffic'];
+      final values = <String, (double?, FontWeight?, String?)>{};
+      final titles = <String, (double?, FontWeight?)>{};
+      final lines = <String, (double, double)>{};
+      final cuts = <String, TextOverflow?>{};
+      void read() {
+        for (final k in keys) {
+          final v = find.byKey(Key('$k-value'));
+          if (v.evaluate().isEmpty) continue;
+          final style = tester.widget<Text>(v).style!;
+          cuts[k] = tester.widget<Text>(v).overflow;
+          values[k] = (style.fontSize, style.fontWeight, style.fontFamily);
+          final title = tester.widget<Text>(find.byKey(Key('$k-title'))).style!;
+          titles[k] = (title.fontSize, title.fontWeight);
+          // Where the value's line stands in its block, and how tall it is drawn: the same everywhere is one baseline.
+          final cell = tester.getRect(find.byKey(Key(k)));
+          final drawn = tester.getRect(v);
+          lines[k] = (drawn.top - cell.top, drawn.height);
+        }
+      }
+
+      final row = find.descendant(of: find.byKey(const Key('counts')), matching: find.byType(Scrollable));
+      if (row.evaluate().isEmpty) {
+        read();
+      } else {
+        final position = tester.state<ScrollableState>(row).position;
+        for (var at = 0.0; at < position.maxScrollExtent + 100; at += 100) {
+          position.jumpTo(math.min(at, position.maxScrollExtent));
+          await tester.pump();
+          read();
+        }
+      }
+      expect(values.keys, unorderedEquals(keys));
+      expect(values.values.toSet(), hasLength(1), reason: '$values');
+      expect(values['count-compute']!.$2, FontWeight.w600);
+      expect(titles.values.toSet(), hasLength(1), reason: '$titles');
+      expect(lines.values.toSet(), hasLength(1), reason: '$lines');
+      // The project's name is the one value cut with an ellipsis; the numbers never are.
+      expect(cuts['count-project'], TextOverflow.ellipsis);
+      for (final k in keys.skip(1)) {
+        expect(cuts[k], isNot(TextOverflow.ellipsis), reason: k);
+      }
+    });
   }
 
   testWidgets('in a project: its blocks, its devices and sessions, and 其他 N 个项目', (tester) async {

@@ -439,15 +439,60 @@ pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
     })
 }
 
+/// Whether this device's Host component is at work: then a release is to be known in minutes (update-notify,
+/// SF-261214-03), so that the Host is woken to upgrade.
+fn host_waits(state: &State) -> bool {
+    state.host_now.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// The time between two timers of [`run`]: `o.tick`, or less while the Host waits for new versions.
+fn tick(state: &State, o: &UpdateOpts) -> Duration {
+    if host_waits(state) {
+        o.tick.min(Duration::from_secs(up::HOST_TICK_SECS))
+    } else {
+        o.tick
+    }
+}
+
+/// How old the last fetch of `latest.json` may be before a timer fetches it again.
+fn check_every(state: &State) -> u64 {
+    if host_waits(state) {
+        up::HOST_CHECK_EVERY_SECS
+    } else {
+        up::CHECK_EVERY_SECS
+    }
+}
+
+/// The version on offer here (newer than the running one, not dismissed) as (latest, current), where `rapp update`
+/// could install it: none when online update is off, the app is another account's, or the service was not started by
+/// launchd / rapp-svc. Reads the cache: call it off the async threads.
+pub fn offered(state: &State) -> Option<(String, String)> {
+    let current = {
+        let u = state.update.lock().unwrap();
+        if u.state == "off" || u.by_installer {
+            return None;
+        }
+        u.current.clone()?
+    };
+    if !state.update_opts.as_ref().is_some_and(|o| o.launchd) {
+        return None;
+    }
+    let latest = up::offer(&up::load_cache(&cache_file(state)), &current)?;
+    Some((latest, current))
+}
+
 async fn run(state: &Arc<State>, o: &UpdateOpts) {
     let start = Instant::now();
-    let mut next_check = start + o.first_check;
+    let first = start + o.first_check;
+    let mut last: Option<Instant> = None;
     let mut idle = tokio::time::interval_at(start + o.idle_poll, o.idle_poll);
     idle.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
+        // Worked out again after each idle poll: a Host switched on shortens the wait at once.
+        let next_check = last.map_or(first, |l| l + tick(state, o));
         tokio::select! {
             _ = tokio::time::sleep_until(next_check) => {
-                next_check = Instant::now() + o.tick;
+                last = Some(Instant::now());
                 let scheduled = state.cfg.lock().unwrap().check_updates() && !by_installer(state);
                 if scheduled {
                     pipeline(state, false).await;
@@ -519,7 +564,7 @@ async fn pipeline(state: &Arc<State>, force: bool) {
     let cache = up::load_cache(&cache_file(state));
     let wanted = up::offer(&cache, &current);
     // A version waiting in the cache needs its manifest, which only lives in memory.
-    let fetch = force || up::should_check(&cache, now) || (wanted.is_some() && have != wanted);
+    let fetch = force || up::should_check_every(&cache, now, check_every(state)) || (wanted.is_some() && have != wanted);
     if fetch {
         let (url, platform) = if let Some(sw) = o.switcher.clone() {
             let (default_url, platform) = sw.feed();

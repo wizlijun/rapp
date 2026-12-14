@@ -443,7 +443,25 @@ mod tests {
         let f = Fix::new();
         let r = f.repo.path();
         let old = std::time::SystemTime::now() - Duration::from_secs(3600);
-        let age = |p: &str| stdfs::File::open(r.join(p)).unwrap().set_modified(old).unwrap();
+        let age = |p: &str| {
+            let full = r.join(p);
+            let mut opts = stdfs::OpenOptions::new();
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+                const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+                opts.access_mode(FILE_WRITE_ATTRIBUTES);
+                if full.is_dir() {
+                    opts.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                opts.read(true);
+            }
+            opts.open(&full).unwrap().set_modified(old).unwrap();
+        };
         for p in ["canvas/progress.canvas", "canvas/templates/board.yaml", "canvas/templates", "docs/arch.mmd"] {
             age(p);
         }
