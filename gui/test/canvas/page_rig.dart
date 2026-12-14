@@ -24,7 +24,12 @@ const progressFile = 'canvas/进度.canvas';
 const releaseFile = 'canvas/发布.canvas';
 
 class PageRig {
-  PageRig({List<String> canvases = const [progressFile, releaseFile], String? canvasDir = 'canvas/', bool repo = true}) {
+  PageRig({
+    List<String> canvases = const [progressFile, releaseFile],
+    String? canvasDir = 'canvas/',
+    bool repo = true,
+    List<Project>? projects,
+  }) {
     dir = Directory.systemTemp.createTempSync('canvas-page');
     link = FakeCanvasLink(() => Duration.zero)..up.add('d1');
     if (repo) link.lists['d1'] = ListReply(canvasDir, canvases);
@@ -39,7 +44,7 @@ class PageRig {
       context: () async => {
         'p': ['d1'],
       },
-      projects: () => [Project('p', 'rapp')],
+      projects: () => projects ?? [Project('p', 'rapp')],
     );
     pane = FakePane(() => Duration.zero);
     state = MainState(hub: HubClient(FakeTransport()), data: DataDir(dir.path), prefs: UiPrefs());
@@ -64,7 +69,7 @@ class PageRig {
     });
     controller = CanvasController(
       project: 'p',
-      projectName: 'rapp',
+      projectName: index.projects().firstWhere((p) => p.id == 'p').name,
       link: link,
       records: records,
       index: index,

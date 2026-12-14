@@ -3,8 +3,20 @@
 import 'package:flutter/material.dart';
 
 import '../ui/tokens.dart';
+import '../ui/workspace_store.dart';
 import 'canvas_controller.dart';
 import 'canvas_report.dart' show copyCanvasText;
+
+final _plainWord = RegExp(r'^[\p{Alphabetic}\p{N}_.\-]+$', unicode: true);
+
+/// What to type after `rapp ctx here` for project [id], safe to paste into a shell: its name when that is a plain word
+/// (letters, digits, `-`, `_`, `.`; not starting with `-`) and no other project in [all] has it, otherwise the id. The
+/// CLI's own rule (`ask_word` in rust/cli/src/ctx.rs).
+String ctxHereWord(String id, List<Project> all) {
+  final name = all.where((p) => p.id == id).firstOrNull?.name;
+  if (name == null || name.startsWith('-') || !_plainWord.hasMatch(name)) return id;
+  return all.where((p) => p.name == name).length > 1 ? id : name;
+}
 
 class CanvasEmpty extends StatelessWidget {
   const CanvasEmpty({super.key, required this.controller});
@@ -29,7 +41,7 @@ class CanvasEmpty extends StatelessWidget {
       case CanvasStatus.noRepo:
         return _Panel(title: '找不到 $name 的仓库', children: [
           const _Words('在有这个仓库的电脑上，进到仓库里运行：'),
-          _Command(controller: c, command: 'rapp ctx here $name'),
+          _Command(controller: c, command: 'rapp ctx here ${ctxHereWord(c.project, c.index.projects())}'),
           const _Words('运行以后，这里会自动显示。'),
         ]);
       case CanvasStatus.offline:

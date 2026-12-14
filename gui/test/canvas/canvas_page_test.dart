@@ -2,12 +2,14 @@
 // none, and where a tap goes.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_empty.dart' show ctxHereWord;
 import 'package:rapp/canvas/canvas_link.dart';
 import 'package:rapp/canvas/canvas_page.dart';
 import 'package:rapp/canvas/canvas_pane.dart';
 import 'package:rapp/canvas/live.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/tokens.dart' show RappTheme, tokensFor;
+import 'package:rapp/ui/workspace_store.dart' show Project;
 
 import '../ui/helpers.dart';
 import 'fake_canvas.dart';
@@ -95,6 +97,36 @@ void main() {
     await t.pump();
     expect(r.copied, ['rapp ctx here rapp']);
     await r.down(t);
+  });
+
+  testWidgets('no repo gives the id when the name would not paste', (t) async {
+    final r = PageRig(repo: false, projects: [Project('p', 'my app')]);
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.text('找不到 my app 的仓库'), findsOneWidget);
+    expect(find.text('rapp ctx here p'), findsOneWidget);
+    await r.down(t);
+  });
+
+  test('ctxHereWord follows the CLI: a plain, unshared name, else the id', () {
+    final all = [
+      Project('a', 'rapp'),
+      Project('b', '画布-2.x'),
+      Project('c', 'my app'),
+      Project('d', 'dup'),
+      Project('e', 'dup'),
+      Project('f', '-x'),
+      Project('g', ''),
+      Project('h', r'a$b'),
+    ];
+    expect(ctxHereWord('a', all), 'rapp');
+    expect(ctxHereWord('b', all), '画布-2.x');
+    expect(ctxHereWord('c', all), 'c');
+    expect(ctxHereWord('d', all), 'd');
+    expect(ctxHereWord('f', all), 'f');
+    expect(ctxHereWord('g', all), 'g');
+    expect(ctxHereWord('h', all), 'h');
+    expect(ctxHereWord('z', all), 'z');
   });
 
   testWidgets('the repo device away with nothing kept', (t) async {
