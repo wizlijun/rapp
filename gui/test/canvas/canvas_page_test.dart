@@ -599,7 +599,7 @@ void main() {
     await r.down(t);
   });
 
-  testWidgets('Mac menu: 外观 switches every canvas to 浅色 at once, ticked, saved in the prefs', (t) async {
+  testWidgets('Mac menu: 外观 switches to 浅色 at once, ticked, saved in the prefs', (t) async {
     final r = PageRig();
     await r.open(t);
     await pumpPage(t, r, host: CanvasHost.embedded);
@@ -629,6 +629,21 @@ void main() {
     await t.tap(find.byKey(const Key('canvas-look-light')));
     await t.pumpAndSettle();
     expect(r.pane.themes, hasLength(n));
+    await r.down(t);
+  });
+
+  testWidgets('a look chosen anywhere in the app re-themes the open canvas page', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r);
+    r.state.setCanvasLook(CanvasLook.dark);
+    await t.pump();
+    expect(r.state.prefs.canvasLook, CanvasLook.dark);
+    expect(r.pane.themes.single, systemDarkLook);
+    // Something else in the app changing sends nothing.
+    r.state.setFirst(r.state.prefs.first);
+    await t.pump();
+    expect(r.pane.themes, hasLength(1));
     await r.down(t);
   });
 

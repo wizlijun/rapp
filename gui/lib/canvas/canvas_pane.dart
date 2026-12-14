@@ -351,12 +351,7 @@ String _fill(List<Color> f) =>
 /// A number of px for CSS: no `.0`.
 String _px(double v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
 
-/// A font-family list for CSS: [family], then [fallback], each quoted, then [generic].
-String _fonts(String family, List<String> fallback, String generic) =>
-    [for (final f in [family, ...fallback]) if (f != 'monospace') '"$f"', generic].join(', ');
-
 Map<String, String> _rappLook(RappTokens t) {
-  final mono = _fonts(t.mono, t.monoFallback, 'ui-monospace, monospace');
   return {
     ...pageTheme(t),
     // The panel goes as it looks on the page (it is under what floats over the canvas, the zoom bar): Hologram's is white
@@ -366,8 +361,10 @@ Map<String, String> _rappLook(RappTokens t) {
     'on': cssColour(t.on), 'panel': cssColour(Color.alphaBlend(t.panel.first, t.bg)), 'ok': cssColour(t.ok),
     'attention': cssColour(t.attention), 'danger': cssColour(t.danger), 'tint': cssColour(t.tint, alpha: true),
     'scheme': t.bg.computeLuminance() > 0.5 ? 'light' : 'dark',
-    'font': t.monoBody ? mono : _fonts(t.font, t.fontFallback, 'system-ui, sans-serif'),
-    'mono': mono,
+    // The page's web view cannot load the fonts the app ships (its CSP has no font-src), so it writes in the system's:
+    // the app's Inter and JetBrains Mono would only show where someone installed them.
+    'font': t.monoBody ? _systemMono : _systemFont,
+    'mono': _systemMono,
     'radius': _px(t.r),
     'stroke': _px(t.stroke),
     'flat': '${t.eink}',
@@ -383,13 +380,16 @@ Map<String, String> _rappLook(RappTokens t) {
     'fault': cssColour(t.fault),
     'select': cssColour(t.select),
     'attentionInk': cssColour(t.attentionInk),
+    'attentionText': cssColour(t.attention),
+    'warnText': cssColour(t.warn),
     'heading': cssColour(t.on),
   };
 }
 
 const _systemFont =
     '-apple-system, BlinkMacSystemFont, system-ui, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", sans-serif';
-const _systemMono = 'ui-monospace, "SF Mono", Menlo, Consolas, "Cascadia Mono", monospace';
+const _systemMono =
+    'ui-monospace, "SF Mono", Menlo, Consolas, "Cascadia Mono", "Noto Sans Mono", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", monospace';
 
 /// 浅色: the system's light look (macOS and iOS system colours: white cards on the window grey, label and secondary
 /// label greys, the separator, system blue, green, orange and red), its font, small corners, a soft shadow.
@@ -402,6 +402,8 @@ const systemLightLook = {
   'glow': 'none', 'textGlow': 'none', 'shadow': '0 1px 2px rgba(0,0,0,0.06), 0 1px 3px rgba(0,0,0,0.08)',
   'panelFill': '#ffffff', 'raiseFill': '#ffffff',
   'info': '#007aff', 'fault': '#ff3b30', 'select': '#007aff', 'attentionInk': '#1d1d1f', 'heading': '#1d1d1f',
+  // System orange is for lamps and fills: as words on white it is about 2:1. Words in a deeper orange (about 5:1).
+  'attentionText': '#c93400', 'warnText': '#c93400',
 };
 
 /// 深色: the system's dark look (the dark counterparts of [systemLightLook]).
@@ -414,4 +416,5 @@ const systemDarkLook = {
   'glow': 'none', 'textGlow': 'none', 'shadow': '0 1px 3px rgba(0,0,0,0.45)',
   'panelFill': '#2c2c2e', 'raiseFill': '#3a3a3c',
   'info': '#0a84ff', 'fault': '#ff453a', 'select': '#0a84ff', 'attentionInk': '#000000', 'heading': '#f5f5f7',
+  'attentionText': '#ff9f0a', 'warnText': '#ff9f0a',
 };

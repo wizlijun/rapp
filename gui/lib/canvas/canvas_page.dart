@@ -81,11 +81,16 @@ class _CanvasPageState extends State<CanvasPage> {
   void initState() {
     super.initState();
     _attach(_c);
+    widget.state.addListener(_lookChanged);
   }
 
   @override
   void didUpdateWidget(CanvasPage old) {
     super.didUpdateWidget(old);
+    if (old.state != widget.state) {
+      old.state.removeListener(_lookChanged);
+      widget.state.addListener(_lookChanged);
+    }
     if (old.controller == widget.controller) return;
     _detach(old.controller);
     _report = null;
@@ -103,6 +108,7 @@ class _CanvasPageState extends State<CanvasPage> {
 
   @override
   void dispose() {
+    widget.state.removeListener(_lookChanged);
     _detach(_c);
     // A page of the browser holds its canvas: the canvas goes with it (preflight P20). On a computer the main area
     // decides.
@@ -248,11 +254,18 @@ class _CanvasPageState extends State<CanvasPage> {
 
   bool get _ready => (_c.status == CanvasStatus.ready || _c.example != null) && !_failed;
 
-  /// 外观 (U22): the look of every canvas, saved; this one takes it at once, its page not loaded again.
+  /// 外观 (U22): the look of every canvas, saved; [_lookChanged] gives the page its colours.
   void _setLook(CanvasLook l) {
-    if (l == _look) return;
-    _colours = canvasTheme(RappTokens.of(context), l);
-    widget.state.setCanvasLook(l);
+    if (l != _look) widget.state.setCanvasLook(l);
+  }
+
+  /// The app's state changed: when the canvas look did (from this page's menu or anywhere else), the page takes the new
+  /// colours at once, without being loaded again.
+  void _lookChanged() {
+    if (!mounted) return;
+    final colours = canvasTheme(RappTokens.of(context), _look);
+    if (mapEquals(colours, _colours)) return;
+    _colours = colours;
     unawaited(_c.theme());
     setState(() {});
   }

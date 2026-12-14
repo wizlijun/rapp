@@ -11,6 +11,7 @@
   --r: 0px; --stroke: 1px;
   --panel-fill: var(--panel); --raise-fill: var(--raise);
   --info: var(--link); --fault: var(--danger); --select: var(--text); --attention-ink: var(--bg); --heading: var(--on);
+  --attention-text: var(--attention); --warn-text: var(--warn);
   --glow: var(--on); --text-glow: none; --shadow: none; --lift: rgba(0, 0, 0, .85);
   --veil: .82; --faint: .6; --ghost: .05; --motion: running;
   color-scheme: var(--scheme);
@@ -86,6 +87,10 @@ a.node { text-decoration: none; color: inherit; }
 .tick.x { padding-left: 4px; }
 .tick.y { left: 4px; }
 .rowline { position: absolute; left: 0; right: 0; height: 0; border-top: .75pt dashed var(--line); }
+/* E-ink (flat, Paper): a thinner line is lost on the screen, and a dashed one breaks up: every rule is the stroke, solid. */
+.flat .tickline.x { border-left-width: var(--stroke); }
+.flat .tickline.y { border-top-width: var(--stroke); }
+.flat .rowline { border-top: var(--stroke) solid var(--line); }
 .coldiv { position: absolute; top: 40px; bottom: 20px; width: 0; border-left: var(--stroke) solid var(--line); }
 
 /* Lane heads: across (x) like a board's column head, down (y) like a row's name. Over the limit they change colour. */
@@ -95,9 +100,9 @@ a.node { text-decoration: none; color: inherit; }
 .lane.x { padding: 0 10px; border: var(--stroke) solid var(--line); border-radius: var(--r); }
 .lane.y { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; padding-left: 12px; border-right: var(--stroke) solid var(--line); }
 .lane.y .n { font-size: 11px; }
-.lane.over { border-color: var(--warn); color: var(--warn); }
-.lane.over .n { color: var(--warn); font-weight: 600; }
-.lane .ov { margin-left: auto; font-size: 11px; color: var(--attention-ink); background: var(--warn); border-radius: calc(var(--r) / 2); padding: 0 6px; line-height: 16px; font-weight: 600; white-space: nowrap; }
+.lane.over { border-color: var(--warn); color: var(--warn-text); }
+.lane.over .n { color: var(--warn-text); font-weight: 600; }
+.lane .ov { margin-left: auto; font-size: 11px; color: var(--attention-ink); background: var(--warn); border-radius: calc(var(--r) / 2); padding: 0 6px; line-height: 16px; font-weight: 600; white-space: nowrap; text-shadow: none; }
 .lane.y .ov { margin-left: 0; }
 
 /* Cards (B9): a colour bar by tone, the badge top right, the title, and a line of value, sub line and where it came from. */
@@ -137,7 +142,7 @@ a.node { text-decoration: none; color: inherit; }
 /* Not the record card's row (.card .s): one line, cut with an ellipsis. */
 .card.live .t .s { display: block; flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.live .t .go { flex: none; color: var(--muted); font-weight: 400; }
-.card.live .att { color: var(--attention); font-weight: 600; }
+.card.live .att { color: var(--attention-text); font-weight: 600; }
 .card.live .m { color: var(--muted); font-size: 11px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lamp { width: 10px; height: 10px; flex: none; display: inline-block; box-sizing: border-box; }
 .lamp.on { border-radius: 50%; background: var(--on); box-shadow: 0 0 8px var(--glow); }
@@ -172,7 +177,7 @@ a.node { text-decoration: none; color: inherit; }
 .diagram { overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .diagram > svg { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; }
 .diagram pre { margin: 0; align-self: stretch; overflow: hidden; font-size: 12px; font-family: var(--mono); color: var(--muted); white-space: pre-wrap; }
-.diagram .diagram-error { margin: 8px 0 0; align-self: stretch; color: var(--warn); font-size: 12px; }
+.diagram .diagram-error { margin: 8px 0 0; align-self: stretch; color: var(--warn-text); font-size: 12px; }
 
 /* Edges: one svg under the nodes. */
 .edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; color: var(--muted); pointer-events: none; }
@@ -184,6 +189,12 @@ a.node { text-decoration: none; color: inherit; }
 /* The card the app marked (select): its report is open. Over every border a card may have. */
 .node.picked { border: calc(var(--stroke) * 2) solid var(--select) !important; }
 .card.picked { background: var(--raise-fill); }
+/* E-ink: the picked card is a solid block with the page's colour for words, as the app's pickFill and pickInk. */
+.flat .card.picked { background: var(--text); }
+.flat .card.picked, .flat .card.picked * { color: var(--bg) !important; border-color: var(--bg); }
+.flat .card.picked .bd { background: var(--bg); color: var(--text) !important; }
+/* E-ink: words in a colour are bold (a thin coloured stroke washes out). */
+.flat .lane.over, .flat .diagram-error, .flat .ferr, .flat .tnode a, .flat .card.personal .pc, .flat .card.live .t .w { font-weight: 700; }
 
 /* Zoomed far out (B12): cards are blocks in their tone's colour, the words go, and the frames' names lie over the world at
    their own size. */

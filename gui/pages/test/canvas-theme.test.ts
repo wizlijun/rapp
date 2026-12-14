@@ -45,7 +45,7 @@ describe('the canvas theme', () => {
       ...FULL, scheme: 'light', font: '"Inter", sans-serif', mono: 'Menlo, monospace', radius: '8', stroke: '2',
       glow: 'rgba(1, 2, 3, 0.6)', textGlow: '0 0 6px #00ff00', shadow: '0 1px 2px rgba(0, 0, 0, 0.1)',
       panelFill: 'linear-gradient(#000010, #000011)', raiseFill: '#000012', info: '#000013', fault: '#000014', select: '#000015',
-      attentionInk: '#000016', heading: '#000017',
+      attentionInk: '#000016', heading: '#000017', attentionText: '#000018', warnText: '#000019',
     })
     const v = (k: string) => s.getPropertyValue(`--${k}`)
     expect(v('scheme')).toBe('light')
@@ -63,6 +63,8 @@ describe('the canvas theme', () => {
     expect(v('select')).toBe('#000015')
     expect(v('attention-ink')).toBe('#000016')
     expect(v('heading')).toBe('#000017')
+    expect(v('attention-text')).toBe('#000018')
+    expect(v('warn-text')).toBe('#000019')
     expect(v('lift')).toBe('rgba(0, 0, 0, .22)')
     expect(v('veil')).toBe('.82')
     expect(v('motion')).toBe('running')
@@ -86,6 +88,8 @@ describe('the canvas theme', () => {
     expect(v('select')).toBe(FULL.text)
     expect(v('attention-ink')).toBe(FULL.bg)
     expect(v('heading')).toBe(FULL.on)
+    expect(v('attention-text')).toBe(FULL.attention)
+    expect(v('warn-text')).toBe(FULL.warn)
     expect(v('lift')).toBe('rgba(0, 0, 0, .85)')
     // The reader's 7 alone: the 6 fall back as before, and so does the look.
     const r = style()
@@ -134,6 +138,16 @@ describe('the canvas theme', () => {
     expect(body.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/g)).toBeNull()
     expect(body).not.toMatch(/color-scheme:\s*(dark|light)/)
     expect(body).not.toMatch(/\b1px solid\b|\b1px dashed\b/)
+  })
+  it('words in a warning colour use the text keys; flat rules are the stroke, solid', () => {
+    expect(css).toMatch(/\.card\.live \.att \{[^}]*color: var\(--attention-text\)/)
+    expect(css).toMatch(/\.lane\.over \{[^}]*color: var\(--warn-text\)/)
+    expect(css).toMatch(/\.diagram-error \{[^}]*color: var\(--warn-text\)/)
+    expect(css).toMatch(/\.flat \.tickline\.x \{ border-left-width: var\(--stroke\)/)
+    expect(css).toMatch(/\.flat \.rowline \{ border-top: var\(--stroke\) solid/)
+    const s = style()
+    applyCanvasTheme(s, READER)
+    expect(s.getPropertyValue('--attention-text')).toBe(READER.text)
   })
   it('the default is the dark one the reader had', () => {
     expect(DEFAULT_THEME.bg).toBe('#121212')

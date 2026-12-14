@@ -50,15 +50,15 @@
 - `opts.touch`：`true` 时（手机、平板）第一次手势之前在下面显示一行操作提示。
 - `CanvasTheme`：阅读页的 7 个键 `bg text muted line raise link warn`（`gui/lib/view/reader.dart` 的 `pageTheme`），另加 6 个可选键 `on panel ok attention danger tint`，取 `RappTokens` 的同名色（`panel` 取 `panel.first`；`tint` 带透明度，写成 `rgba(r,g,b,a)`）。没给的退回：`on`←`text`，`panel`←`raise`，`ok`←`link`，`attention`←`text`，`danger`←`warn`，`tint`←`raise`。
 - 颜色的写法（U22 起）：不透明的写 `#rrggbb`，带透明度的写 `rgba(r,g,b,a)`（Hologram 的 `line`、`panel` 是半透明的；以前一律写成 `#rrggbb`，透明度丢了，卡片变成白底）。`tint` 照旧总写 `rgba`。
-- 外观（U22，Dart `canvasTheme(tokens, CanvasLook)`，`gui/lib/canvas/canvas_pane.dart`）：再加 16 个可选键，都是字符串。没给的照下表退回，所以只给前 13 个键（老版本的应用）时画布和以前一样。
+- 外观（U22，Dart `canvasTheme(tokens, CanvasLook)`，`gui/lib/canvas/canvas_pane.dart`）：再加 18 个可选键，都是字符串。没给的照下表退回，所以只给前 13 个键（老版本的应用）时画布和以前一样。
   | 键 | 含义 | 没给时 |
   | --- | --- | --- |
   | `scheme` | `light` 或 `dark`：页面的 `color-scheme`，文本图按浅色还是深色画 | `dark` |
-  | `font` | 正文的 font-family 列表（Terminal 给等宽的） | 系统字体 |
+  | `font` | 正文的 font-family 列表（Terminal 给等宽的）。页面加载不了应用自带的字体（CSP 没有 `font-src`），所以只给系统里有的字体 | 系统字体 |
   | `mono` | 等宽的 font-family 列表（数值、刻度、出处小框、缩放比例） | 系统等宽字体 |
   | `radius` | 圆角，像素数 | `0` |
-  | `stroke` | 框线、分隔线的宽度，像素数（Paper `2`）；时间刻度、行线是装饰，总是细线 | `1` |
-  | `flat` | `true`：墨水屏（Paper）。不透明、没有阴影、没有光晕、不动（在干活的底边是一条不动的线）；页面根元素加 `.flat` | `false` |
+  | `stroke` | 框线、分隔线的宽度，像素数（Paper `2`）。时间刻度、行线平时是细线；`flat` 时也用这个宽度、实线（墨水屏上更细的线会丢） | `1` |
+  | `flat` | `true`：墨水屏（Paper）。不透明、没有阴影、没有光晕、不动（在干活的底边是一条不动的线）、彩色的字加粗、选中的卡片是实心块（`text` 底、`bg` 字）；页面根元素加 `.flat` | `false` |
   | `glow` | 在干活的灯的光晕颜色；`none` 不要 | `on` |
   | `textGlow` | 所有字的 text-shadow（Terminal 的辉光）；`none` 不要 | 不要 |
   | `shadow` | 卡片、文本节点、缩放条的 box-shadow；`none` 不要（rApp 的主题都不要，系统的浅色、深色有一层浅阴影） | 不要 |
@@ -69,6 +69,8 @@
   | `select` | 被选中（汇报打开着）的卡片的框，宽 `stroke` 的两倍 | `text` |
   | `attentionInk` | 警示色块（超限的栏头小框）上的字 | `bg` |
   | `heading` | 容器名、文本节点的标题、缩小时浮在上面的容器名、「个人」 | `on` |
+  | `attentionText` | `attention` 当字用时的颜色（「等确认」）：浅色的系统橙当字只有约 2:1，字用深一点的橙 | `attention` |
+  | `warnText` | `warn` 当字用时的颜色（超限的栏头、文本图画不出的说明） | `warn` |
 - 外观有三种（菜单「外观」：rApp / 浅色 / 深色，存在 `gui.json` 的 `canvas_look`，所有画布一起换）：rApp 跟着应用的主题；浅色、深色是固定的两套系统配色（macOS / iOS 的系统色），和应用的主题无关。换外观、换应用的主题都只调 `theme(t)`，不重新加载页面。
 - `rapp.live` 里页面读的键：`state`（必有）、`kind`、`name`、`msg`（规格），外加应用加的 3 个可选键：`word`（总览卡片第二行的状态字，即 Dart `programPart(ps)` 的文字，如「等确认」「在干活 40%」）、`app`（程序名，如 `claude`）、`device`（设备的显示名）。schema 的 `live` 不禁止多的键。有 `word` 用 `word`，没有时页面只按 `state` 退回一个状态字（预检 R11，不抄 `programPart` 的表）。
 - 正在工作的卡片的排法以预检 R4 为准（56 高里 3 行：标题小字；灯、状态字、名字、`>_ <app> · <device>`、`›`；最近一句），B3 里「高度小于 68 不显示 `msg`」不再适用：最近一句总在第 3 行。状态字排在名字前面、不被截断（§10.1），名字和 `>_` 那一段放不下时省略；没有 app 也没有 device 时不写 `>_`。`aria-label` 是「进入终端：<名字>，<状态字>，<app · device>，<最近一句>」（缺的不写），完整的最近一句也在 `title` 里。

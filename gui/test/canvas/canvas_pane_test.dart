@@ -1,6 +1,7 @@
 // The canvas's pane on the Dart side (canvas plan C, Task 6): the rapp-do: actions it understands, the theme it sends,
 // and the one channel all panes share.
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -80,7 +81,7 @@ void main() {
 
   const colourKeys = {
     'bg', 'text', 'muted', 'line', 'raise', 'link', 'warn', 'on', 'panel', 'ok', 'attention', 'danger', 'tint', //
-    'info', 'fault', 'select', 'attentionInk', 'heading',
+    'info', 'fault', 'select', 'attentionInk', 'heading', 'attentionText', 'warnText',
   };
   const lookKeys = {
     'scheme', 'font', 'mono', 'radius', 'stroke', 'flat', 'glow', 'textGlow', 'shadow', 'panelFill', 'raiseFill',
@@ -122,6 +123,19 @@ void main() {
     expect(systemDarkLook['link'], '#0a84ff');
     expect(systemDarkLook['ok'], '#30d158');
     expect(systemDarkLook['danger'], '#ff453a');
+    // System orange stays for lamps and fills; as words on white a deeper orange (at least 4.5:1).
+    expect(systemLightLook['attention'], '#ff9500');
+    expect(systemLightLook['attentionText'], '#c93400');
+    expect(systemLightLook['warnText'], '#c93400');
+    double contrast(String a, String b) {
+      double lum(String h) => Color(int.parse('ff${h.substring(1)}', radix: 16)).computeLuminance();
+      final x = lum(a), y = lum(b);
+      return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+    }
+    for (final ground in [systemLightLook['bg']!, systemLightLook['panel']!]) {
+      expect(contrast(systemLightLook['attentionText']!, ground), greaterThanOrEqualTo(4.5));
+      expect(contrast(systemLightLook['warnText']!, ground), greaterThanOrEqualTo(4.5));
+    }
     // Headings are the label colour, not the green of a working lamp.
     expect(systemLightLook['heading'], systemLightLook['text']);
     expect(systemDarkLook['heading'], systemDarkLook['text']);
@@ -156,11 +170,16 @@ void main() {
 
   test('rApp: Terminal writes in its monospace font and glows', () {
     final t = canvasTheme(tokensFor(RappTheme.matrix));
-    expect(t['font'], startsWith('"JetBrains Mono"'));
+    // The web view cannot load the app's own fonts: system ones first, so what is written is what is shown.
+    expect(t['font'], startsWith('ui-monospace, "SF Mono", Menlo'));
     expect(t['font'], t['mono']);
+    expect(t['font'], isNot(contains('JetBrains')));
     expect(t['textGlow'], '0 0 6px rgba(125,255,158,0.55)');
     expect(t['radius'], '0');
-    expect(canvasTheme(tokensFor(RappTheme.westworld))['font'], startsWith('"Inter"'));
+    final carbon = canvasTheme(tokensFor(RappTheme.westworld));
+    expect(carbon['font'], startsWith('-apple-system, BlinkMacSystemFont, system-ui'));
+    expect(carbon['font'], isNot(contains('Inter')));
+    expect(carbon['font'], systemLightLook['font']);
   });
 
   test('rApp: Bull picks in red and says an error in white', () {

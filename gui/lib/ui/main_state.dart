@@ -8911,7 +8911,8 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
-  /// 画布的外观 (U22): every canvas's look, saved. The canvas page that asked gives its page the new colours.
+  /// 画布的外观 (U22): every canvas's look, saved. [_save] tells the listeners: every canvas page that is up hears it and
+  /// gives its page the new colours.
   void setCanvasLook(CanvasLook l) {
     prefs.canvasLook = l;
     _save();

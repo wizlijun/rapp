@@ -58,6 +58,10 @@ export interface CanvasTheme extends Theme {
   attentionInk?: string
   /** Containers' names and headings. Default: [on]. */
   heading?: string
+  /** [attention] as words (等确认): a deeper one where the fill colour is too pale to read on the page. Default: [attention]. */
+  attentionText?: string
+  /** [warn] as words (a lane over its limit, a diagram that could not be drawn). Default: [warn]. */
+  warnText?: string
 }
 
 /** Until the app says otherwise: the app's themes are all dark. */
@@ -119,6 +123,8 @@ export function applyCanvasTheme(style: CSSStyleDeclaration, t: CanvasTheme): vo
     select: t.select ?? t.text,
     'attention-ink': t.attentionInk ?? t.bg,
     heading: t.heading ?? on,
+    'attention-text': t.attentionText ?? t.attention ?? t.text,
+    'warn-text': t.warnText ?? t.warn,
     glow: flat || t.glow === 'none' ? 'transparent' : t.glow || on,
     'text-glow': flat || !t.textGlow ? 'none' : t.textGlow,
     shadow: flat || !t.shadow ? 'none' : t.shadow,
