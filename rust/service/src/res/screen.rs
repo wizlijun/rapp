@@ -1,7 +1,7 @@
 //! The files a session has on its screen (spec §5): looked for only when its list is asked for. The terminal worker finds
 //! what is written like a path, this device keeps what is a real file that may be handed over.
 
-use super::check::under;
+use super::check::{denied, lexical, nearest, under};
 use super::grants::{Grant, How};
 use super::local::{here, in_turn, now_ms, user_home, Disk};
 use crate::state::State;
@@ -65,6 +65,72 @@ pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> (HashMap
     }
     let off = off.into_iter().map(|(size, p, dir)| (p, Shown { size, seen: Vec::new(), dir }));
     (files.into_iter().chain(off).collect(), read)
+}
+
+/// Rows of history above the screen that a tap is checked against (SF-261213-35); the terminal gives at most
+/// `wire::MAX_HISTORY` (2000) of them.
+pub(super) const HISTORY_LINES: u32 = 2000;
+
+/// What the history of a session says of a file or folder a person tapped that is on no list (SF-261213-35).
+#[derive(Debug, PartialEq)]
+pub(super) enum InHistory {
+    /// It is written there and may be handed over: it is on the list again, as one found on the screen.
+    Listed,
+    /// It is written there, but nothing is there any more.
+    Gone,
+    /// It is written there, nothing is there any more, and it is in a denied place.
+    Denied,
+    /// Nowhere in the history, or no file that may be handed over, or the terminal did not tell.
+    Not,
+}
+
+/// Whether `path` (as asked for; a folder when `dir`) is written on the screen of session `term` or in the last
+/// `HISTORY_LINES` rows of its history, as `look` would find it there. Only then it goes on the list again: what was found
+/// on a screen goes off the list when the service restarts, or when 500 others push it out, while the app still shows it
+/// underlined in the history. The rules are `look`'s: what a program printed and `fit` allows, nothing an asker names.
+pub(super) async fn in_history(disk: Disk, state: &Arc<State>, term: &str, path: &Path, dir: bool) -> InHistory {
+    let until = Instant::now() + LOOK_WAIT;
+    let (Ok((data, _)), Ok(home)) = (here(state), user_home()) else { return InHistory::Not };
+    let want = std::fs::canonicalize(path).unwrap_or_else(|_| lexical(path));
+    let Some(name) = want.file_name().and_then(|n| n.to_str()).map(String::from) else { return InHistory::Not };
+    let req = json!({"op": "paths", "term": term, "lines": HISTORY_LINES, "name": name});
+    let r = timeout_at(until, crate::term::local(state, &req, LOOK_WAIT)).await.unwrap_or_default();
+    // An older worker gives every path on the screen alone: those of another name are no use.
+    let named = |w: &&str| Path::new(w.trim_end_matches(is_separator)).file_name().and_then(|n| n.to_str()) == Some(name.as_str());
+    let written: Vec<String> = r["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(named).map(String::from).collect();
+    if r["ok"] != true || written.is_empty() {
+        return InHistory::Not;
+    }
+    let dirs: Vec<PathBuf> = match r["cwds"].as_array() {
+        Some(d) => d.iter().filter_map(Value::as_str).map(PathBuf::from).collect(),
+        None => r["cwd"].as_str().map(PathBuf::from).into_iter().collect(),
+    };
+    let host = crate::host::settings::host_dir(state);
+    let target = want.clone();
+    let work = move || {
+        let starts = starts(&dirs, &home, host.as_deref());
+        let files = found(disk, &written, &starts, &home, &data);
+        if let Some((_, s)) = files.into_iter().find(|(p, s)| *p == target && s.dir == dir) {
+            return (InHistory::Listed, s.seen.first().cloned());
+        }
+        // Written there and gone: by its text, as `may_read` tells a file on the list that is gone.
+        let near = nearest(&target);
+        let means = |w: &String| {
+            let all = resolve(w, None, &home).into_iter().chain(starts.iter().filter_map(|s| resolve(w, Some(s), &home)));
+            all.map(|p| lexical(&p)).any(|l| l == target || nearest(&l) == near)
+        };
+        let gone = std::fs::symlink_metadata(&target).is_err() && written.iter().any(means);
+        match gone {
+            true if denied(&target, &home, &data) => (InHistory::Denied, None),
+            true => (InHistory::Gone, None),
+            false => (InHistory::Not, None),
+        }
+    };
+    let Some((seen, w)) = in_turn(until, state.res.turns(term).screen, work).await else { return InHistory::Not };
+    if seen == InHistory::Listed {
+        state.res.add(term, Grant { path: want, how: How::Screen, by: term.into(), at: now_ms(), seen: w, ok: false, dir });
+    }
+    seen
 }
 
 /// The files and folders that `written` means and that may be handed over, links followed, in the order of `written`. A

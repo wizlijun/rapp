@@ -19,7 +19,9 @@ const _hintFor = Duration(seconds: 5);
 String dirWords(String? why) => switch (why) {
       'unknown op' || 'old version' => '对方版本太旧',
       oldService => '本机的 rApp 服务太旧，重启 rApp 再试',
-      'not handed over' || 'needs a person' => '这个文件夹不在清单里了',
+      // The device looked on its screen and in the last 2000 rows of the history (SF-261213-35).
+      'not handed over' => '终端里已经找不到这个文件夹了，看不了',
+      'needs a person' => '这个文件夹不在清单里了',
       'gone' => '文件夹已经不在了',
       'denied' => '这个位置的文件夹不能看',
       'cannot read' => '这个文件夹读不了',

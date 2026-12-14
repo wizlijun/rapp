@@ -323,9 +323,15 @@ enum Req {
         #[serde(default)]
         lines: u32,
     },
-    /// What is written like a path on the screen, and the foreground program's directory; for the local service.
+    /// What is written like a path on the screen, and the foreground program's directory; for the local service. With
+    /// `lines`, that many rows of history before the screen are looked at too (at most `wire::MAX_HISTORY`); with `name`,
+    /// only the paths of that last name are given (SF-261213-35).
     Paths {
         term: String,
+        #[serde(default)]
+        lines: u32,
+        #[serde(default)]
+        name: Option<String>,
     },
     EndOwn {
         here: String,
@@ -931,9 +937,9 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::Paths { term } => {
+            Req::Paths { term, lines, name } => {
                 let v = match cfg {
-                    Ok(_) => self.paths(&term).await,
+                    Ok(_) => self.paths(&term, lines, name.as_deref()).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await

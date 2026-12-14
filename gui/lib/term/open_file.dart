@@ -37,7 +37,9 @@ const _notHanded = 'not handed over';
 
 /// Why there is no (new) file, in the app's words.
 String _words(String? why) => switch (why) {
-      'needs a person' || _notHanded => '这个文件不在清单里了，等一下再点',
+      // The device looked on its screen and in the last 2000 rows of the history (SF-261213-35).
+      _notHanded => '终端里已经找不到这个路径了，取不了',
+      'needs a person' => '这个文件不在清单里了，等一下再点',
       'gone' => '文件已经不在了',
       'denied' => '这个位置的文件不能取',
       'no space' => '本机空间不够',

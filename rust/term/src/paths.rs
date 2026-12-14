@@ -12,13 +12,30 @@ const MAX_ROWS: usize = 6;
 /// screen first, each once. The text has no wrap marks, so a row that fills the screen is also tried with the next row
 /// joined to it; the plain candidates stay too. `windows` adds drive paths and takes `\` as a separator.
 pub fn written(text: &str, cols: u16, windows: bool) -> Vec<String> {
+    written_if(text, cols, windows, |_| true)
+}
+
+/// [`written`], only the candidates whose last name is `name` (SF-261213-35: a tap on one in the history is checked
+/// against the history, where many other paths would crowd it out of the `MAX`).
+pub fn written_named(text: &str, cols: u16, windows: bool, name: &str) -> Vec<String> {
+    written_if(text, cols, windows, |c| last_name(c, windows) == name)
+}
+
+/// The last name of the candidate `c`, a folder's without the separator at its end.
+fn last_name(c: &str, windows: bool) -> &str {
+    let sep = |ch: char| ch == '/' || (windows && ch == '\\');
+    let c = c.trim_end_matches(sep);
+    c.rsplit(sep).next().unwrap_or(c)
+}
+
+fn written_if(text: &str, cols: u16, windows: bool, keep: impl Fn(&str) -> bool) -> Vec<String> {
     let rows: Vec<&str> = text.split('\n').collect();
     let mut out: Vec<String> = Vec::new();
     // The guesses across a break come after every plain candidate, so a list of paths does not crowd those out.
     let mut later: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut add = |s: String, out: &mut Vec<String>| {
-        if out.len() < MAX && seen.insert(s.clone()) {
+        if out.len() < MAX && keep(&s) && seen.insert(s.clone()) {
             out.push(s);
         }
     };
@@ -235,6 +252,19 @@ mod tests {
 
     fn w(t: &str) -> Vec<String> {
         written(t, 80, false)
+    }
+
+    /// SF-261213-35: only the ones of one name, and a crowd of others does not push it past `MAX`.
+    #[test]
+    fn written_named_keeps_one_name() {
+        let mut text = String::from("old docs/a.md and out/a.md/ and ./b.md\n");
+        for i in 0..MAX + 50 {
+            text.push_str(&format!("x/{i}.md\n"));
+        }
+        assert!(!written(&text, 80, false).contains(&"docs/a.md".to_string()), "the plain one is crowded out");
+        assert_eq!(written_named(&text, 80, false, "a.md"), ["docs/a.md", "out/a.md/"]);
+        assert_eq!(written_named("see C:\\w\\a.md", 80, true, "a.md"), ["C:\\w\\a.md"]);
+        assert!(written_named("see ./b.md", 80, false, "a.md").is_empty());
     }
     #[test]
     fn the_four_ways_to_write_a_path() {

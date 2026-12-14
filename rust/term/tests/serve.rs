@@ -3019,6 +3019,27 @@ async fn paths_of_a_running_terminal() {
     w.stop().await;
 }
 
+/// SF-261213-35: a path pushed up into the history is given with `lines` of history, and with `name` only the paths of
+/// that name. Before, `paths` read the screen alone.
+#[tokio::test]
+async fn paths_with_the_history() {
+    let w = Worker::start(None).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    // Two screens of other output after it: the screen is 30 rows.
+    let script = format!("cd '{}' && echo ./x.md; echo ./y.md; seq 1 60; echo end; exec cat", dir.display());
+    let (win, _) = window(&w, "t", &["/bin/sh", "-c", &script]).await;
+    win.wait_output("end");
+    let paths = |v: &Value| v["paths"].as_array().unwrap_or_else(|| panic!("{v}")).clone();
+    let v = one(&w, json!({"op": "paths", "term": "t"})).await;
+    assert!(!paths(&v).contains(&json!("./x.md")), "not on the screen: {v}");
+    let v = one(&w, json!({"op": "paths", "term": "t", "lines": 2000})).await;
+    assert!(paths(&v).contains(&json!("./x.md")) && paths(&v).contains(&json!("./y.md")), "{v}");
+    let v = one(&w, json!({"op": "paths", "term": "t", "lines": 2000, "name": "x.md"})).await;
+    assert_eq!(paths(&v), [json!("./x.md")], "{v}");
+    w.stop().await;
+}
+
 /// SF-261213-30: besides the program's directory, the one the terminal opened in, after it and once.
 #[tokio::test]
 async fn paths_say_where_the_terminal_opened() {
