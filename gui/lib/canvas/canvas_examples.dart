@@ -149,18 +149,18 @@ Map<String, Object?> _devices(Project? project) {
     _text('mac', 40, 60, 220, 80, '**这台电脑**\n$name 的仓库在这里', color: '4'),
     _text('term-code', 340, 40, 220, 70, '**终端 · Claude Code**\n写代码'),
     _text('term-test', 340, 140, 220, 70, '**终端 · 跑测试**\n测试和门禁'),
-    _text('center', 40, 260, 220, 80, '**中心服务**\n收 Host 推来的记录', color: '6'),
-    _text('phone', 640, 260, 220, 80, '**手机**\n看画布，点卡片进终端', color: '5'),
-    _text('pc', 640, 60, 220, 80, '**另一台电脑**\n跑别的系统的门禁'),
+    _text('center', 340, 290, 220, 80, '**中心服务**\n收 Host 推来的记录', color: '6'),
+    _text('phone', 640, 290, 220, 80, '**手机**\n看画布，点卡片进终端', color: '5'),
+    _text('pc', 40, 290, 220, 80, '**另一台电脑**\n跑别的系统的门禁'),
     _text('devices/note', 940, 0, 260, 120, _note, color: '5'),
   ];
   final edges = [
     _edge('e1', 'mac', 'term-code', label: '开'),
     _edge('e2', 'mac', 'term-test', label: '开'),
-    _edge('e3', 'term-code', 'center', label: '推记录', fromSide: 'bottom', toSide: 'right'),
+    _edge('e3', 'term-test', 'center', label: '推记录', fromSide: 'bottom', toSide: 'top'),
     _edge('e4', 'phone', 'center', label: '取记录', fromSide: 'left', toSide: 'right'),
     _edge('e5', 'phone', 'term-test', label: '点进终端', fromSide: 'top', toSide: 'right'),
-    _edge('e6', 'pc', 'mac', label: '同一个仓库', fromSide: 'bottom', toSide: 'right'),
+    _edge('e6', 'pc', 'mac', label: '同一个仓库', fromSide: 'top', toSide: 'bottom'),
   ];
   return _scene(f, 0, nodes, edges);
 }
