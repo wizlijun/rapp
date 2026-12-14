@@ -4706,6 +4706,9 @@ class MainState extends ChangeNotifier {
   TermList? _termListOf(String device) =>
       device == monitor?.status?.id ? monitor?.localTerms : hub?.termLists[device];
 
+  /// [device]'s session labels: this machine's from its service, the others' from the hub.
+  LabelTable? _labelsOf(String device) => device == monitor?.status?.id ? monitor?.labels : hub?.labels[device];
+
   /// The terminal whose program opened [term] on [device], under the title of its label, else the name it has now
   /// where it is listed (not its program's title), else the one it had then; null when a person opened [term], or
   /// [term] is not listed.
@@ -4713,8 +4716,7 @@ class MainState extends ChangeNotifier {
     if (!isTermApp(term)) return null;
     final by = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull?.by;
     if (by == null) return null;
-    final labels = by.dev == monitor?.status?.id ? monitor?.labels : hub?.labels[by.dev];
-    final title = labels?.labels[by.term]?.title;
+    final title = _labelsOf(by.dev)?.labels[by.term]?.title;
     if (title != null && title.isNotEmpty) return TermBy(by.dev, by.term, title);
     final parent = _termListOf(by.dev)?.terms.where((r) => r.id == by.term).firstOrNull;
     return parent == null || parent.name.isEmpty
@@ -10234,16 +10236,19 @@ class MainState extends ChangeNotifier {
     final row = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull;
     if (row == null || row.dead) return null;
     final ps = row.ps;
-    final labels = device == monitor?.status?.id ? monitor?.labels : hub?.labels[device];
-    final label = labels?.labels[term]?.title;
+    final label = _labelsOf(device)?.labels[term]?.title;
+    // This machine's rows go by the 本机 column's lamp, the others' by the overview's.
+    final lamp = device == monitor?.status?.id
+        ? MainState.localTermLamp(row)
+        : termLamp(row, _now().millisecondsSinceEpoch ~/ 1000);
     return CanvasLive(
       state: ps?.state ?? 'idle',
       kind: ps?.kind,
       name: entryFor('$device/$term')?.title ??
           (label != null && label.isNotEmpty ? label : termDisplayName(row.shown, row.host)),
       msg: programMessage(ps),
-      word: ps != null ? programPart(ps).text : lampWord(termLamp(row, _now().millisecondsSinceEpoch ~/ 1000)),
-      app: ps?.app,
+      word: ps != null ? programPart(ps).text : lampWord(lamp),
+      app: (row.fg?.isNotEmpty ?? false ? row.fg : null) ?? ps?.app,
       device: deviceName(device),
     );
   }

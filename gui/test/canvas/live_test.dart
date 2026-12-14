@@ -211,6 +211,24 @@ void main() {
     expect(all.keys, ['state', 'kind', 'name', 'msg', 'word', 'app', 'device']);
   });
 
+  test('live is equal by its words', () {
+    const a = CanvasLive(state: 'working', kind: null, name: 'n', msg: 'm', word: '在干活', app: 'claude', device: 'mini');
+    expect(a, const CanvasLive(state: 'working', name: 'n', msg: 'm', word: '在干活', app: 'claude', device: 'mini'));
+    expect(a.hashCode,
+        const CanvasLive(state: 'working', name: 'n', msg: 'm', word: '在干活', app: 'claude', device: 'mini').hashCode);
+    for (final b in const [
+      CanvasLive(state: 'blocked', name: 'n', msg: 'm', word: '在干活', app: 'claude', device: 'mini'),
+      CanvasLive(state: 'working', kind: 'auth', name: 'n', msg: 'm', word: '在干活', app: 'claude', device: 'mini'),
+      CanvasLive(state: 'working', name: 'x', msg: 'm', word: '在干活', app: 'claude', device: 'mini'),
+      CanvasLive(state: 'working', name: 'n', msg: 'x', word: '在干活', app: 'claude', device: 'mini'),
+      CanvasLive(state: 'working', name: 'n', msg: 'm', word: '在干活 40%', app: 'claude', device: 'mini'),
+      CanvasLive(state: 'working', name: 'n', msg: 'm', word: '在干活', app: 'codex', device: 'mini'),
+      CanvasLive(state: 'working', name: 'n', msg: 'm', word: '在干活', app: 'claude', device: 'box'),
+    ]) {
+      expect(a == b, isFalse, reason: '$b');
+    }
+  });
+
   group('canvasLive', () {
     late FakeTransport t;
     late HubClient hub;
@@ -221,11 +239,17 @@ void main() {
 
     Future<void> pump() => Future<void>.delayed(Duration.zero);
 
-    TermRow row(String id, {TermPs? ps, bool dead = false, String? host, int activity = 0}) =>
-        TermRow(id, id.substring(9), 'zsh', host, 1, 0, activity, dead, false, ps: ps);
+    TermRow row(String id, {TermPs? ps, bool dead = false, String? host, int activity = 0, String? fg}) =>
+        TermRow(id, id.substring(9), 'zsh', host, 1, 0, activity, dead, false, ps: ps, fg: fg);
 
     Future<void> boot({ServiceMonitor? monitor}) async {
       t = FakeTransport();
+      var sid = 0;
+      t.onSend = (m) {
+        if (m['cmd'] == 'open') {
+          t.emit({'event': 'opened', 'sid': ++sid, 'id': m['id'], 'app': m['app'], 'path': 'lan', 'req': m['req']});
+        }
+      };
       hub = HubClient(t);
       t.emit({
         'event': 'hosts',
@@ -258,6 +282,7 @@ void main() {
         row('term:pty:2', ps: working),
         row('term:pty:3', host: 'box', activity: nowSecs - 3),
         row('term:pty:4', dead: true, ps: working),
+        row('term:pty:5', ps: working, fg: 'codex'),
       ]);
       expect(st.deviceOnline('d1'), isTrue);
 
@@ -269,7 +294,9 @@ void main() {
       expect(b.device, 'mini');
 
       final w = st.canvasLive('d1', 'term:pty:2')!;
-      expect((w.state, w.word), ('working', '在干活 40%'));
+      expect((w.state, w.word, w.app), ('working', '在干活 40%', 'claude'));
+      // The program in front, as the overview's program line has it.
+      expect(st.canvasLive('d1', 'term:pty:5')!.app, 'codex');
 
       final r3 = hub.termLists['d1']!.terms[2];
       final i = st.canvasLive('d1', 'term:pty:3')!;
@@ -282,6 +309,15 @@ void main() {
       // The label names a session that is not open.
       hub.labels['d1'] = const LabelTable(1, {'term:pty:3': SessionLabel(title: '发版')});
       expect(st.canvasLive('d1', 'term:pty:3')!.name, '发版');
+
+      // An open session goes by its overview card's title.
+      await st.openOrSwitch('d1', 'term:pty:3', '3');
+      await pump();
+      final open = st.entryFor('d1/term:pty:3');
+      expect(open, isNotNull);
+      hub.labels['d1'] = const LabelTable(2, {'term:pty:3': SessionLabel(title: '新名字')});
+      expect(open!.title, isNot('新名字'));
+      expect(st.canvasLive('d1', 'term:pty:3')!.name, open.title);
 
       expect(st.canvasLive('d1', 'term:pty:4'), isNull, reason: 'dead');
       expect(st.canvasLive('d1', 'term:pty:9'), isNull, reason: 'not listed');
@@ -298,13 +334,18 @@ void main() {
       caps = PlatformCaps.forOs('macos');
       final mon = ServiceMonitor(readToken: () async => null)
         ..status = const ServiceStatus(id: 'me', name: 'Mac')
-        ..localTerms = TermList('local', terms: [row('term:pty:7', ps: const TermPs('done'))])
+        ..localTerms = TermList('local', terms: [row('term:pty:7', ps: const TermPs('done')), row('term:pty:8')])
         ..labels = const LabelTable(1, {'term:pty:7': SessionLabel(title: '本机的')});
       addTearDown(mon.dispose);
       await boot(monitor: mon);
       expect(st.deviceOnline('me'), isTrue);
       final l = st.canvasLive('me', 'term:pty:7')!;
       expect((l.state, l.word, l.name), ('done', '完成', '本机的'));
+      // No program status: the 本机 column's lamp, not the overview's quiet-time one.
+      final r8 = mon.localTerms!.terms[1];
+      final q = st.canvasLive('me', 'term:pty:8')!;
+      expect((q.state, q.word), ('idle', lampWord(MainState.localTermLamp(r8))));
+      expect(q.word, isNot(lampWord(termLamp(r8, nowSecs))));
       expect(st.canvasLive('d1', 'term:pty:7'), isNull, reason: "d1's list does not have it");
     });
   });
