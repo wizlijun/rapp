@@ -236,7 +236,8 @@ void main() {
     await tester.tap(find.byKey(const Key('more-block-m1/term:pty:h')));
     await tester.pumpAndSettle();
     expect(menuRows(tester).first, const Key('host-menu-settings'));
-    expect(menuRows(tester).last, const Key('host-menu-retire'));
+    // 下岗…, then 退出 last as on every card (SF-261215-01).
+    expect([...menuRows(tester)].sublist([...menuRows(tester)].length - 2), const [Key('host-menu-retire'), Key('menu-quit')]);
     expect(find.text('设置…'), findsOneWidget);
     expect(find.text('下岗…'), findsOneWidget);
     expect(find.text('显示在'), findsNothing);
@@ -319,7 +320,8 @@ void main() {
     await tester.longPress(slot('m1'));
     await tester.pumpAndSettle();
     expect(menuRows(tester).first, const Key('host-menu-settings'));
-    expect(menuRows(tester).last, const Key('host-menu-retire'));
+    // 下岗…, then 退出 last as on every card (SF-261215-01).
+    expect([...menuRows(tester)].sublist([...menuRows(tester)].length - 2), const [Key('host-menu-retire'), Key('menu-quit')]);
     expect(s.opened, isEmpty);
     await tester.tap(find.byKey(const Key('host-menu-settings')));
     await tester.pumpAndSettle();

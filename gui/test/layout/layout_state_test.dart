@@ -13,7 +13,6 @@ import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/project_positions.dart';
-import 'package:rapp/ui/session_model.dart' show Standby;
 import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
@@ -712,7 +711,8 @@ void main() {
       final st = await ended(labels: {
         'term:pty:old': {'title': '后端', 'note': ''},
       });
-      expect(st.standbyEntries.where((e) => e.key == '111/term:pty:old').single.standby, Standby.stopped);
+      // Gone: no card stands for it (SF-261215-01), but 重开 still carries its label.
+      expect(st.standbyEntries.where((e) => e.key == '111/term:pty:old'), isEmpty);
       final peeks = <String?>[];
       st.addListener(() => peeks.add(st.peekKey));
       await st.reopenCell(2);

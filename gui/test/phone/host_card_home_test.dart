@@ -197,7 +197,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('设置…'), findsOneWidget);
     expect(rows().first, const Key('host-menu-settings'));
-    expect(rows().last, const Key('host-menu-retire'));
+    // 下岗…, then 退出 last as on every card (SF-261215-01).
+    expect([...rows()].sublist([...rows()].length - 2), const [Key('host-menu-retire'), Key('menu-quit')]);
     expect(find.text('下岗…'), findsOneWidget);
     // Closed, its 「⋯」 opens the same menu.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
