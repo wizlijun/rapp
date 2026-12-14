@@ -10,7 +10,6 @@ import 'package:rapp/canvas/canvas_link.dart';
 import 'package:rapp/canvas/canvas_pane.dart';
 import 'package:rapp/canvas/live.dart';
 import 'package:rapp/ui/workspace_store.dart';
-import 'package:rapp/view/show_copy.dart' show ViewFile;
 
 import 'fake_canvas.dart';
 
@@ -32,7 +31,8 @@ CanvasLive live(String state, {String name = '修 bug'}) =>
 /// One project `p` (「rapp」) whose repo is on d1 (「mini-mac」), the `context` device for it.
 class Rig {
   Rig(this.async, this.dir, {String? local, Set<String> up = const {'d1'}}) {
-    link = FakeCanvasLink(() => async.elapsed)
+    Duration elapsed() => async?.elapsed ?? Duration.zero;
+    link = FakeCanvasLink(elapsed)
       ..localId = local
       ..up.addAll(up)
       ..lists['d1'] = const ListReply('canvas/', [progress, release]);
@@ -46,10 +46,11 @@ class Rig {
       },
       projects: () => [Project('p', 'rapp')],
     );
-    pane = FakePane(() => async.elapsed);
+    pane = FakePane(elapsed);
   }
 
-  final FakeAsync async;
+  /// Null in a test that runs in real time.
+  final FakeAsync? async;
   final String dir;
   late final FakeCanvasLink link;
   late final FakeRecords records;
@@ -61,7 +62,7 @@ class Rig {
   final opened = <CanvasOpen>[];
   bool hubAlive = true;
 
-  DateTime now() => start.add(async.elapsed);
+  DateTime now() => start.add(async?.elapsed ?? Duration.zero);
 
   void canvas(String file, Map<String, Object?> bundle, {String digest = 'v1'}) =>
       link.canvases[file] = (digest: digest, bundle: bundle);
@@ -104,7 +105,7 @@ class Rig {
     final c = make(file: file, drag: drag);
     pane.emit(const CanvasReady());
     unawaited(c.open());
-    async.elapse(settle);
+    async!.elapse(settle);
     return c;
   }
 }
@@ -321,7 +322,7 @@ void main() {
       // It comes back: the next round finds it and the strip says where the picture comes from.
       r.link.up.add('d1');
       r.canvas(progress, bundleOf(progress));
-      async.elapse(const Duration(seconds: 4));
+      async.elapse(const Duration(seconds: 16));
       expect(c.stale, isFalse);
       expect(c.strip, 'rapp 的画布 · 画面来自 mini-mac');
       c.dispose();
@@ -659,28 +660,74 @@ void main() {
     });
   });
 
-  test('fetchFile brings a repo file into the data root and refuses paths out of it', () {
+  test('a canvas directory that comes back unchanged shows again', () {
     fakeAsync((async) {
       final r = Rig(async, tmp.path);
       r.canvas(progress, bundleOf(progress));
       final c = r.opened_();
-      ViewFile? got;
-      unawaited(c.fetchFile('docs/a.md', dataRoot: '${tmp.path}/data').then((v) => got = v));
-      async.flushMicrotasks();
-      final v = got!;
-      expect(v.path, '${tmp.path}/data/files/from/d1/project/p/docs/a.md');
-      expect(v.source, 'docs/a.md');
-      expect(v.device, 'd1');
-      expect(v.deviceName, 'mini-mac');
-      expect(File(v.path).readAsStringSync(), '# docs/a.md');
-      for (final bad in ['../x', 'docs/../../x', '/etc/x', 'a//b', r'a\b', '']) {
-        Object? err;
-        unawaited(c.fetchFile(bad, dataRoot: '${tmp.path}/data').then((_) {}, onError: (Object e) => err = e));
-        async.flushMicrotasks();
-        expect(err, isA<CanvasFail>(), reason: bad);
-      }
-      expect(r.link.of('projectFile'), hasLength(1));
+      expect(c.status, CanvasStatus.ready);
+      final kept = r.link.canvases.remove(progress)!;
+      r.link.lists['d1'] = const ListReply(null, []);
+      async.elapse(const Duration(seconds: 4));
+      expect(c.status, CanvasStatus.empty);
+      // Back as it was, the same digest.
+      r.link.canvases[progress] = kept;
+      r.link.lists['d1'] = const ListReply('canvas/', [progress, release]);
+      async.elapse(const Duration(seconds: 16));
+      expect(c.status, CanvasStatus.ready);
+      expect(c.file, progress);
       c.dispose();
     });
+  });
+
+  test('a device that no longer has the repo is not called offline', () {
+    fakeAsync((async) {
+      final r = Rig(async, tmp.path);
+      r.canvas(progress, bundleOf(progress));
+      final c = r.opened_();
+      expect(c.strip, 'rapp 的画布 · 画面来自 mini-mac');
+      // The repo moved away from d1: it answers no_dir.
+      r.link.filesFail['d1'] = const CanvasFail('no_dir');
+      r.link.lists.remove('d1');
+      async.elapse(const Duration(seconds: 4));
+      expect(c.status, CanvasStatus.noRepo);
+      expect(c.stale, isFalse);
+      expect(c.strip, isNull);
+      String? said;
+      unawaited(c.place('c1', const CanvasRect(0, 0, 1200, 300)).then((w) => said = w));
+      async.flushMicrotasks();
+      expect(said, '没放成：找不到这个项目的仓库');
+      expect(r.link.of('place'), isEmpty);
+      c.dispose();
+    });
+  });
+
+  test('looks for the repo device every 15 s while there is none', () {
+    fakeAsync((async) {
+      final r = Rig(async, tmp.path);
+      r.link.lists.remove('d1');
+      final c = r.opened_(settle: const Duration(seconds: 30));
+      expect(c.status, CanvasStatus.noRepo);
+      expect(r.link.of('list').length, inInclusiveRange(2, 3));
+      c.dispose();
+    });
+  });
+
+  test('fetchFile brings a repo file into the data root and refuses paths out of it', () async {
+    final r = Rig(null, tmp.path);
+    r.canvas(progress, bundleOf(progress));
+    final c = r.make();
+    addTearDown(c.dispose);
+    await c.open();
+    final v = await c.fetchFile('docs/a.md', dataRoot: '${tmp.path}/data');
+    expect(v.path, '${tmp.path}/data/files/from/d1/project/p/docs/a.md');
+    expect(v.source, 'docs/a.md');
+    expect(v.device, 'd1');
+    expect(v.deviceName, 'mini-mac');
+    expect(File(v.path).readAsStringSync(), '# docs/a.md');
+    for (final bad in ['../x', 'docs/../../x', '/etc/x', 'a//b', r'a\b', '']) {
+      await expectLater(c.fetchFile(bad, dataRoot: '${tmp.path}/data'), throwsA(isA<CanvasFail>()), reason: bad);
+    }
+    expect(r.link.of('projectFile'), hasLength(1));
   });
 }

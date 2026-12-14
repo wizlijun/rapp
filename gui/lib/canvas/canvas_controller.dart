@@ -87,6 +87,7 @@ class CanvasController extends ChangeNotifier {
     this.merge = const Duration(seconds: 1),
     this.pollLocal = const Duration(seconds: 1),
     this.pollRemote = const Duration(seconds: 3),
+    this.findEvery = const Duration(seconds: 15),
     this.timeout = const Duration(seconds: 10),
     this.hubAlive = _yes,
   }) {
@@ -116,6 +117,9 @@ class CanvasController extends ChangeNotifier {
   /// Changes within [merge] of the last handling make one change package.
   final Duration merge;
   final Duration pollLocal, pollRemote;
+
+  /// How often the repo device is looked for while it is away or none has the repo.
+  final Duration findEvery;
 
   /// The longest one canvas call is waited for; derive and diff run one at a time, so a reply that never comes would
   /// stop the canvas.
@@ -167,7 +171,8 @@ class CanvasController extends ChangeNotifier {
   /// What is drawn comes from files kept from before: the repo device cannot be reached.
   bool get stale => _stale;
 
-  /// When the files drawn were last confirmed (Unix seconds).
+  /// When the files drawn were last confirmed (Unix seconds). Right after a restart, before the repo device answers,
+  /// it is when they last changed: only a change is written to disk.
   int? get fetchedAt {
     final f = _file;
     final kept = f == null ? null : index.cache(project).files[f];
@@ -231,7 +236,11 @@ class CanvasController extends ChangeNotifier {
   /// person, and the page has been set back.
   Future<String?> place(String node, CanvasRect r) async {
     final dev = _device, file = _file, gen = _gen;
-    if (dev == null || file == null || _stale) {
+    if (dev == null || file == null) {
+      await _set();
+      return '没放成：找不到这个项目的仓库';
+    }
+    if (_stale) {
       await _set();
       return '没放成：${_away(dev)}';
     }
@@ -257,7 +266,8 @@ class CanvasController extends ChangeNotifier {
   Future<ViewFile> fetchFile(String path, {required String dataRoot}) async {
     if (!_inRepo(path)) throw const CanvasFail('outside');
     final dev = _device;
-    if (dev == null || _stale) throw const CanvasFail('offline');
+    if (dev == null) throw const CanvasFail('no_dir');
+    if (_stale) throw const CanvasFail('offline');
     final Uint8List bytes;
     try {
       bytes = await link.projectFile(dev, project, path).timeout(timeout);
@@ -266,8 +276,8 @@ class CanvasController extends ChangeNotifier {
     }
     final local = '$dataRoot/files/from/$dev/project/${Uri.encodeComponent(project)}/$path';
     final f = File(local);
-    f.parent.createSync(recursive: true);
-    f.writeAsBytesSync(bytes);
+    await f.parent.create(recursive: true);
+    await f.writeAsBytes(bytes);
     return ViewFile(path: local, source: path, device: dev, deviceName: deviceName(dev));
   }
 
@@ -310,7 +320,8 @@ class CanvasController extends ChangeNotifier {
     } finally {
       if (gen == _gen && !_disposed) {
         _polling = false;
-        _pollTimer = Timer(local && !_stale ? pollLocal : pollRemote, () {
+        final every = _refind || _device == null ? findEvery : (local && !_stale ? pollLocal : pollRemote);
+        _pollTimer = Timer(every, () {
           _pollTimer = null;
           unawaited(_round());
         });
@@ -340,8 +351,8 @@ class CanvasController extends ChangeNotifier {
         case 'no_link':
           _noLink = true;
           _lost();
-        case 'not_found' || 'unsupported':
-          // Deleted or renamed, or the device no longer can: look again.
+        case 'not_found' || 'unsupported' || 'no_dir':
+          // Deleted or renamed, or the device no longer can or no longer has the repo: look again.
           _refind = true;
           if (again) await _fetch(gen, again: false);
         case 'too_big':
@@ -358,6 +369,7 @@ class CanvasController extends ChangeNotifier {
     _fetchedAt = now;
     _stale = false;
     _noLink = false;
+    if (_bundle != null) _status = CanvasStatus.ready;
     if (got.bundle case final b?) {
       _bundle = b;
       _digest = got.digest;
@@ -383,18 +395,21 @@ class CanvasController extends ChangeNotifier {
     if (gen != _gen || _disposed) return false;
     if (hit == null) {
       _refind = true;
-      _device ??= index.cache(project).device;
-      if (_bundle != null) {
-        _stale = true;
-        _status = CanvasStatus.ready;
-      } else if (timedOut || !hubAlive()) {
-        _status = CanvasStatus.offline;
+      final missed = index.missed(project);
+      if (timedOut || !hubAlive() || missed == SummaryState.offline) {
+        // Away: what was kept from it still draws.
+        _device ??= index.cache(project).device;
+        if (_bundle != null) {
+          _stale = true;
+          _status = CanvasStatus.ready;
+        } else {
+          _status = CanvasStatus.offline;
+        }
       } else {
-        _status = switch (index.missed(project)) {
-          SummaryState.none => CanvasStatus.empty,
-          SummaryState.offline => CanvasStatus.offline,
-          _ => CanvasStatus.noRepo,
-        };
+        // Every device answered and none has the repo (or its canvas table): nobody is away.
+        _device = null;
+        _stale = false;
+        _status = missed == SummaryState.none ? CanvasStatus.empty : CanvasStatus.noRepo;
       }
       _notify();
       return false;
@@ -412,9 +427,10 @@ class CanvasController extends ChangeNotifier {
       index.keep(project, c);
     }
     if (list.canvasDir == null || list.canvases.isEmpty) {
-      // Looked at again each round, so a canvas made meanwhile shows.
+      // Looked at again, so a canvas made meanwhile shows; asked for whole when it comes back, even unchanged.
       _refind = true;
       _stale = false;
+      _digest = null;
       _status = CanvasStatus.empty;
       _notify();
       return false;
@@ -449,7 +465,7 @@ class CanvasController extends ChangeNotifier {
     _pollTimer?.cancel();
     _pollTimer = null;
     _polling = _pollAgain = _busy = _changed = _needDerive = false;
-    _stale = _toldTooBig = _painted = false;
+    _stale = _noLink = _toldTooBig = _painted = false;
     _bundle = _base = _shown = null;
     _digest = null;
     _fetchedAt = null;
@@ -513,7 +529,7 @@ class CanvasController extends ChangeNotifier {
             ));
         if (gen != _gen || _disposed) return;
         base = _base = r.scene;
-      } on Exception catch (e) {
+      } catch (e) {
         if (gen != _gen || _disposed) return;
         // The last scene stays; the next change or round tries again.
         _needDerive = true;
@@ -530,7 +546,7 @@ class CanvasController extends ChangeNotifier {
     final Map<String, Object?> patch;
     try {
       patch = await _serial(() => link.diff(prev, next));
-    } on Exception catch (e) {
+    } catch (e) {
       if (gen != _gen || _disposed) return;
       debugPrint('rapp: canvas diff: $e');
       return _set();
