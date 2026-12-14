@@ -3909,9 +3909,9 @@ void main() {
     s.leaveProject();
     await tester.pump();
     expect(find.byKey(const Key('count-canvas')), findsNothing);
-    // Where there is no canvas page yet (Windows, Linux), no block.
+    // Where there is no canvas host (CanvasHost.none), no block.
     s.switchProject(a.id);
-    caps = PlatformCaps.forOs('windows');
+    caps = const PlatformCaps(hasService: true, canvas: CanvasHost.none);
     s.notifyListeners();
     await tester.pump();
     expect(find.byKey(const Key('count-project')), findsOneWidget);
@@ -4194,7 +4194,7 @@ void main() {
     s.leaveProject();
     await tester.pump();
     expect(find.byKey(const Key('count-project-canvas')), findsNothing);
-    caps = PlatformCaps.forOs('windows');
+    caps = const PlatformCaps(hasService: true, canvas: CanvasHost.none);
     s.switchProject(s.projects.first.id);
     await tester.pump();
     expect(find.byKey(const Key('count-project')), findsOneWidget);

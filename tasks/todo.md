@@ -238,7 +238,7 @@ widget 测试和测试渲染截图已过（截图 `/Users/bruce/rapp/agent/25006
 
 计划 `docs/superpowers/plans/2026-12-14-rapp-canvas-p2d-desktop.md`。Mac 上的 Task 1–4（Dart 的占位和遮挡、共用头文件 `gui/desktop/canvas_rules.h`、缺网页组件时的提示）合进了 main，合并提交 `ebf6c1cd`。两台机器开工前先 `git fetch origin`，确认 `origin/main` 里有这个提交和 `gui/desktop/canvas_rules.h`。两支互不依赖，谁先做完谁先合；都要改 `gui/lib/platform_caps.dart` 的一行，后合的一方解冲突。
 
-- [ ] Windows 机器：从含上面合并的 `origin/main` 开 `feat/canvas-win`（worktree `.worktrees\canvas-win`），做计划 D 的 Task 5–7；过 `scripts\check-windows.ps1 -Build` 再合进 Windows 的本机 `main`，Windows 集成 session 推送。
+- [x] Windows 机器：从含上面合并的 `origin/main` 开 `feat/canvas-win`（worktree `.worktrees\canvas-win`），做计划 D 的 Task 5–7；过 `scripts\check-windows.ps1 -Build` 再合进 Windows 的本机 `main`，Windows 集成 session 推送。（2026-12-14 已完成实现、WebView2 真实运行时 CSP/DOM/导航守卫验证、MSVC `canvas_rules_test`、Flutter 单测与 11 项 Windows 安装包自检）
 - [x] Linux 机器：开 `feat/canvas-linux`，做 Task 8–10；跑 Task 10 的门禁（含 `scripts/test-canvas-rules.sh`、`scripts/test-linux-canvas.sh`）再合并、推送。pacman 包把 `webkit2gtk-4.1` 放进 `optdepends`（用户 2026-12-14 定的：可选依赖）。（2026-12-14 已落地并随 `v0.15.226` 打包验证）
 - [ ] Windows 设备验收（Task 7 Step 3）做完在这里打勾。
 - [ ] Linux 设备验收（Task 10 Step 3）做完在这里打勾。

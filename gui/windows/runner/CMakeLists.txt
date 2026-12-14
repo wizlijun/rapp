@@ -7,6 +7,7 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
+  "canvas_channel.cpp"
   "desktop_channel.cpp"
   "dictation_channel.cpp"
   "flutter_window.cpp"
@@ -37,19 +38,29 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTT
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 
+# Fetch pinned WebView2 SDK (static loader; no WebView2Loader.dll shipped).
+include(webview2.cmake)
+
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE
+  "${RAPP_WEBVIEW2_LIB}"
   "advapi32.lib"
   "dwmapi.lib"
   "imm32.lib"
   "ole32.lib"
   "shell32.lib"
+  "shlwapi.lib"
+  "version.lib"
   "windowscodecs.lib"
   "wtsapi32.lib"
 )
-target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+target_include_directories(${BINARY_NAME} PRIVATE
+  "${CMAKE_SOURCE_DIR}"
+  "${CMAKE_SOURCE_DIR}/../desktop"
+)
+target_include_directories(${BINARY_NAME} SYSTEM PRIVATE "${RAPP_WEBVIEW2_INCLUDE}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)

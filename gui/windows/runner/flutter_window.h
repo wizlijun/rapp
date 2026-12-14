@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "canvas_channel.h"
 #include "desktop_channel.h"
 #include "dictation_channel.h"
 #include "local_ime_channel.h"
@@ -44,6 +45,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<rapp::DictationChannel> dictation_channel_;
   std::unique_ptr<rapp::LocalImeChannel> local_ime_channel_;
   std::unique_ptr<rapp::SumiCandidatesChannel> sumi_candidates_channel_;
+  std::unique_ptr<rapp::CanvasChannel> canvas_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
