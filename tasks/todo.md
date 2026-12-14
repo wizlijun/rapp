@@ -5111,3 +5111,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.233-omarchy-x86_64.tar.gz`（43,453,398 bytes，`4c518f127c96391dd9f47c680d6e3f0fed2e268ebedde9c2f97c7a4a329d1c9e`）
   - `rapp-omarchy-0.15.233-1-x86_64.pkg.tar.zst`（40,420,212 bytes，`48557d9f07437f7271f4c9a5f55a11e89eca8cc45c0e9f092eb69a4c1caa1668`）
   - `rapp-0.15.233-omarchy-x86_64-SHA256SUMS`（211 bytes，`f2bb93597f47dad1fcd77661dd0207cb664c9a2ab319c45f7abdda9484504d6e`）
+
+## Linux 0.15.234 版本跟随对齐发布（2026-12-15）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.234`（GitHub Release ID `481992049`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-15-linux-015234-parity.md`），涵盖 `fix/sf-261215-01`（已结束的终端不再出卡、钉住成员占位卡去重排后、所有卡片菜单增加「退出」），直接基于上游 `a6024c0a` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 7 组 `SF-261215-01` 测试 `+174/174` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.234`（Release ID `481992049`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.234-omarchy-x86_64.tar.gz`（43,467,140 bytes，`b31be5db2ff697c5138ed709e58891ee1ce412a720ecc4fdfa707e519af8dcf6`）
+  - `rapp-omarchy-0.15.234-1-x86_64.pkg.tar.zst`（40,440,650 bytes，`a35254e356f57439584cb7db21fff0fff56f4cbb8fb585673e83158306d4fcd0`）
+  - `rapp-0.15.234-omarchy-x86_64-SHA256SUMS`（211 bytes，`c584e0229c0f004b2498556146c2e14bac6661a415b06271d7ac43212ceefd3f`）
