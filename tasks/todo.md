@@ -133,7 +133,7 @@
 - [ ] 断开中心服务时点卡片：状态「还没交给中心服务（攒了 N 条）」；连上后补交、按时间顺序
 - [ ] 上架前看一眼 `PrivacyInfo.xcprivacy` 要不要声明位置（现在没改，位置只交给用户自己的中心服务）
 
-> 项目画布第 2 段从哪接手：`docs/superpowers/plans/2026-12-14-rapp-canvas-p2-handoff.md`（A、B 已合，C 做完待最后审阅和合并，D 没开始）。
+> 项目画布第 2 段从哪接手：`docs/superpowers/plans/2026-12-14-rapp-canvas-p2-handoff.md`（A、B 已合；C 做完、审完，合并前要修两条，见说明；D 没开始）。
 
 ## 未经实机验证（交给用户验收）
 

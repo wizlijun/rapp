@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | A Rust（rapp-ctx、rapp-canvas、`rapp canvas`、`gather add --session`、取画布文件的通道、hub 推导） | `2026-12-14-rapp-canvas-p2a-rust.md` | 做完，已合进本机 main `bb4aceac` |
 | B 画布页（`gui/pages`，打包进 `gui/assets/pages/canvas`） | `2026-12-14-rapp-canvas-p2b-page.md` | 做完，已合进本机 main `8a5d1491` |
-| C 应用（Dart `gui/lib/canvas/`、全景和手机首页的入口、iOS/安卓/macOS 外壳） | `2026-12-14-rapp-canvas-p2c-app.md` | 12 个任务都做完、逐个审过；**整条分支的最后审阅正在跑，还没合进 main** |
+| C 应用（Dart `gui/lib/canvas/`、全景和手机首页的入口、iOS/安卓/macOS 外壳） | `2026-12-14-rapp-canvas-p2c-app.md` | 12 个任务都做完、逐个审过；最后审阅已做（结论见下面「计划 C 合并前要修的」），**修改还没做，没合进 main** |
 | D Windows（WebView2）和 Linux（WebKitGTK）外壳 | `2026-12-14-rapp-canvas-p2d-desktop.md` | 没开始 |
 
 分支 `feat/canvas-p2`（worktree `.worktrees/canvas-p2`），写这份说明时 HEAD 是 `b4fd678e`。只提交在本机，没有推送。
@@ -17,12 +17,23 @@
 
 ## 接着做什么
 
-1. **计划 C 收尾**：对 `8a5d1491..HEAD` 做一次整条分支的审阅，修一轮，再审一次修改。然后照 CLAUDE.md 合并：分支上 `git merge main`，跑 `flutter analyze`、`flutter test`、`scripts/build-android.sh debug`，再在 main 上 `git merge --no-ff feat/canvas-p2`，提交信息 `merge: 项目画布第 2 段 C：应用里的画布（feat/canvas-p2）`。
+1. **计划 C 收尾**：整条分支的审阅已经做完，先修下面「计划 C 合并前要修的」两条，再审一次修改。然后照 CLAUDE.md 合并：分支上 `git merge main`，跑 `flutter analyze`、`flutter test`、`scripts/build-android.sh debug`，再在 main 上 `git merge --no-ff feat/canvas-p2`，提交信息 `merge: 项目画布第 2 段 C：应用里的画布（feat/canvas-p2）`。
 2. **真机验收**：`tasks/todo.md` 里「项目画布第 2 段 C 的设备验收」「第 2 段 B」「第 2 段 A」三节。
 3. **计划 D**：开工前要用户定两件事（2026-12-14 问过，没回）：
    - 跨机器怎么交接。建议不推功能分支：Mac 上做 D 的任务 1–4 合进 main，Windows 机器做 5–7，Linux 机器做 8–10。
    - Linux 的 pacman 包把 `webkit2gtk-4.1` 列成可选依赖（建议）还是必装。
    - 在 D 做完之前，`PlatformCaps.canvas` 在 Windows、Linux 上是 `none`，入口不显示。
+
+## 计划 C 合并前要修的（最后审阅，2026-12-14）
+
+审阅结论：修完 1、2 就能合；3、4 记进 todo 以后做。
+
+1. **中心服务连不上时，忘了有仓库的那台设备。** `gui/lib/canvas/canvas_index.dart:40` 的 `repoCandidates` 只问本机、中心服务 `context` 里的设备、贴了「#」的设备，从不问缓存里记着的 `cache(project).device`。`_canvasContext`（`main_state.dart:10521`）在中心服务没连上时返回 `{}`。结果：手机上没贴「#」的项目，开着的画布变成「找不到仓库」，首页的「画布」一行也消失。改法：把 `cache(project).device` 加进候选，排在 `context` 之后、贴标签的设备之前；配一条测试。
+2. **空页上给的命令不能直接粘贴。** `gui/lib/canvas/canvas_empty.dart:32` 写的是 `rapp ctx here <项目名>`。名字带空格或者和别的项目重名时，这条命令就不对。改法：照 CLI 的规则（`rust/cli/src/ctx.rs:514` 的 `ask_word`），名字是一个词且不重名才用名字，否则用项目 id。
+3. （可以等）`canvas_controller.dart:237–259`：两次快速拖动的 `place` 可能乱序，后到的第一次会把框拉回去；超时的 `place` 也可能晚到再挪一次。改法：在控制器里把 `place` 串起来。
+4. （可以等）`canvas_controller.dart:324`：应用在后台时，开着的画布照样每 3 秒轮询。改法：`paused` 时停，回到前台补一轮。
+
+小问题：`io`/`slow`/`bad reply` 在首开没缓存时只转圈不说话（`canvas_controller.dart:358`）；空页的离线说明没区分 hub 断了（`canvas_empty.dart:35`）；浏览器页没建起来时画布一直轮询（`canvas_entry.dart:63`）；汇报里「会话」显示原始终端编号、`person` 显示成「有人」（`canvas_report.dart:116,120`）。
 
 ## 合并和发版时要说的
 
