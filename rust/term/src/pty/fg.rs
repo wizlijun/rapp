@@ -15,6 +15,9 @@ pub struct Fg {
     pub probed: bool,
     /// The foreground process group (its leader's pid), as last probed.
     pub pgrp: Option<i32>,
+    /// On Windows, the shell's latest OSC 7502 cwd (PowerShell `cd` updates `$PWD` without changing its Win32 PEB cwd).
+    #[cfg(windows)]
+    pub hook_cwd: Option<PathBuf>,
 }
 
 /// The file name of `argv0`, without a leading `-` (login shells are `-zsh`) and without a trailing `.exe`
@@ -64,10 +67,15 @@ impl Fg {
             if prog.is_some() {
                 self.prog = prog;
             }
-            if cwd.is_some() {
-                self.cwd = cwd;
+            let is_shell = g as u32 == child_pid;
+            #[cfg(windows)]
+            let next_cwd = if is_shell { self.hook_cwd.clone().or(cwd) } else { cwd };
+            #[cfg(not(windows))]
+            let next_cwd = cwd;
+            if next_cwd.is_some() {
+                self.cwd = next_cwd;
             }
-            self.shell = g as u32 == child_pid;
+            self.shell = is_shell;
             self.probed = true;
             self.pgrp = Some(g);
         }
@@ -753,5 +761,28 @@ mod tests {
         let old = r#"{"v":1,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":2}"#;
         let st: crate::pty::local::Status = serde_json::from_str(old).unwrap();
         assert_eq!((st.fg, st.cwd, st.shell, st.tty), (None, None, None, None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_hook_cwd_not_clobbered_by_shell_peb_probe() {
+        let mut fg = Fg {
+            cwd: Some(PathBuf::from(r"C:\work")),
+            hook_cwd: Some(PathBuf::from(r"C:\work")),
+            ..Default::default()
+        };
+        let own: Vec<String> = vec!["rapp-term".into()];
+        // PowerShell's PEB cwd stays at C:\Users\me after `cd C:\work`; probing the shell keeps hook_cwd.
+        fg.update_with(Some(100), 100, &own, |_| (Some("powershell".into()), Some(PathBuf::from(r"C:\Users\me"))));
+        assert_eq!(fg.cwd.as_deref(), Some(std::path::Path::new(r"C:\work")));
+        assert!(fg.shell);
+        // A child program in front uses its own PEB cwd.
+        fg.update_with(Some(200), 100, &own, |_| (Some("python".into()), Some(PathBuf::from(r"C:\child"))));
+        assert_eq!(fg.cwd.as_deref(), Some(std::path::Path::new(r"C:\child")));
+        assert!(!fg.shell);
+        // Returning to the shell restores hook_cwd instead of the stale PEB cwd.
+        fg.update_with(Some(100), 100, &own, |_| (Some("powershell".into()), Some(PathBuf::from(r"C:\Users\me"))));
+        assert_eq!(fg.cwd.as_deref(), Some(std::path::Path::new(r"C:\work")));
+        assert!(fg.shell);
     }
 }

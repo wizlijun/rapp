@@ -4930,3 +4930,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.224-omarchy-x86_64.tar.gz`（42,917,351 bytes，`2df1cc57cb5e39516a24cd2e21731c035d0fef84700495564be55ecec0e8b146`）
   - `rapp-omarchy-0.15.224-1-x86_64.pkg.tar.zst`（39,911,904 bytes，`a1ae06bfc7d6c24c7daa39f8afc3fd87dd6e18f5047bae63c1aaa89889c4db67`）
   - `rapp-0.15.224-omarchy-x86_64-SHA256SUMS`（211 bytes，`6a9b799a71e8765395485d48cd3bebef3f37a60ae7ca9214b97792cab062ada1`）
+
+## Linux 0.15.225 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.225`（GitHub Release ID `480990938`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015225-parity.md`），涵盖 `fix/compute-two-times`（`SF-261213-27`）与 `fix/sf-261213-32` 总览顶部统一排版与今日算力「工时/忙碌」双时长显示（`12.4/6.2h`），以及 `fix/host-model-pick`（`SF-261214-02`）Host 设置「模型」矩阵直接点选模型与 `opencode`/`agy` 模型列表优先策略。
+- 验证结果：30-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 单测全过（`rapp-service` `harness_models::` 3/3、`ai_usage::config::` 4/4）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 5 组相关测试 `+474/474` 全过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`89` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.225`（Release ID `480990938`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.225-omarchy-x86_64.tar.gz`（42,938,222 bytes，`44c9e4e679a1615b19db7881e8b03db76ee91af33e97f916dcb130bfb136f03a`）
+  - `rapp-omarchy-0.15.225-1-x86_64.pkg.tar.zst`（39,952,000 bytes，`7dc0253ec8e576d06fb1f6ea08f76eb6108afe263a212979bf4bf6b2bd3f160a`）
+  - `rapp-0.15.225-omarchy-x86_64-SHA256SUMS`（211 bytes，`df75f96a702521a395d84f2aaaae9fe6f0a16b7b034fcbd5fdd2b1f7967e1720`）

@@ -94,7 +94,7 @@ if ((Test-Path -LiteralPath $dllOut) -and (Test-Path -LiteralPath $exeOut)) {
 # Locate or download the nupkg.
 $candidates = @()
 if ($Cache -ne '') { $candidates += $Cache }
-$candidates += (Join-Path 'E:\git\rapp\.build\cache' $fileName)
+$candidates += ([System.IO.Path]::Combine('E:\git\rapp\.build\cache', $fileName))
 $candidates += (Join-Path $repo ".build\cache\$fileName")
 $candidates += (Join-Path $Out $fileName)
 
