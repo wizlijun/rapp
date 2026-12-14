@@ -169,6 +169,7 @@ class PlatformCaps {
             relocateData: true,
             ctrlIsAppModifier: true,
             desktopChannel: 'rapp/linux',
+            canvas: CanvasHost.embedded,
           ),
         // Other desktop OSes: macOS-like desktop defaults.
         _ => const PlatformCaps(

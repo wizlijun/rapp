@@ -216,7 +216,7 @@
 计划 `docs/superpowers/plans/2026-12-14-rapp-canvas-p2d-desktop.md`。Mac 上的 Task 1–4（Dart 的占位和遮挡、共用头文件 `gui/desktop/canvas_rules.h`、缺网页组件时的提示）合进了 main，合并提交 `ebf6c1cd`。两台机器开工前先 `git fetch origin`，确认 `origin/main` 里有这个提交和 `gui/desktop/canvas_rules.h`。两支互不依赖，谁先做完谁先合；都要改 `gui/lib/platform_caps.dart` 的一行，后合的一方解冲突。
 
 - [ ] Windows 机器：从含上面合并的 `origin/main` 开 `feat/canvas-win`（worktree `.worktrees\canvas-win`），做计划 D 的 Task 5–7；过 `scripts\check-windows.ps1 -Build` 再合进 Windows 的本机 `main`，Windows 集成 session 推送。
-- [ ] Linux 机器：开 `feat/canvas-linux`，做 Task 8–10；跑 Task 10 的门禁（含 `scripts/test-canvas-rules.sh`、`scripts/test-linux-canvas.sh`）再合并、推送。pacman 包把 `webkit2gtk-4.1` 放进 `optdepends`（用户 2026-12-14 定的：可选依赖）。
+- [x] Linux 机器：开 `feat/canvas-linux`，做 Task 8–10；跑 Task 10 的门禁（含 `scripts/test-canvas-rules.sh`、`scripts/test-linux-canvas.sh`）再合并、推送。pacman 包把 `webkit2gtk-4.1` 放进 `optdepends`（用户 2026-12-14 定的：可选依赖）。（2026-12-14 已落地并随 `v0.15.226` 打包验证）
 - [ ] Windows 设备验收（Task 7 Step 3）做完在这里打勾。
 - [ ] Linux 设备验收（Task 10 Step 3）做完在这里打勾。
 - 已知限制：不经路由的浮层在 Windows、Linux 上会被画布盖住（DD2）：提示气泡、`ScopeToast`（它的「撤销」点不到）、`WaitCard`、SnackBar。主窗口的侧栏和顶栏的弹出层（`state.corner`）也不是路由，已经让它们开着时画布藏起来；以后再加盖在主区域上的非路由浮层，照样并进 `main_window.dart` 里 `NativeCover.also` 的条件。
@@ -5006,3 +5006,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.225-omarchy-x86_64.tar.gz`（42,938,222 bytes，`44c9e4e679a1615b19db7881e8b03db76ee91af33e97f916dcb130bfb136f03a`）
   - `rapp-omarchy-0.15.225-1-x86_64.pkg.tar.zst`（39,952,000 bytes，`7dc0253ec8e576d06fb1f6ea08f76eb6108afe263a212979bf4bf6b2bd3f160a`）
   - `rapp-0.15.225-omarchy-x86_64-SHA256SUMS`（211 bytes，`df75f96a702521a395d84f2aaaae9fe6f0a16b7b034fcbd5fdd2b1f7967e1720`）
+
+## Linux 0.15.226 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.226`（GitHub Release ID `481081527`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015226-parity.md`），按计划 D（Task 8–10）完整落地 Linux WebKitGTK 项目画布外壳（`FlView` 进 `GtkOverlay`、运行时 `dlopen` 加载 `lib/librapp_canvas.so` 且 `rapp-gui` 零 WebKit 直链、缺库返回 `failed {why: runtime}` 提示 `sudo pacman -S --needed webkit2gtk-4.1`、严格复用 `canvas_rules.h` 且仅在真实 GTK 输入后 1 秒内放行 `rapp-do:open|place`、独立窗口 `detach`/`attach` 不重载与主窗口最小化隐藏、`PlatformCaps.linux` 启用 `CanvasHost.embedded`、`optdepends` 可选依赖 `webkit2gtk-4.1`），并完整跟进上游项目画布第 2 段 C/D、`feat/update-notify`（`SF-261214-03`）、`fix/sf-261213-33` 与 `fix/sf-261213-34`。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` / 50 文件 C++ 无脚本通道守卫全过；30-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 单测全过（`rapp-patrol` 224/224、`rapp-update` 73/73、`rapp-cli --test update` 17/17）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 10 组测试 `+593/593` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.226`（Release ID `481081527`，全平台共 12 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.226-omarchy-x86_64.tar.gz`（43,107,599 bytes，`5ec8312b609198078d200c2ba28c45ba1a80a02a86402d8c0de0b26c44b8308f`）
+  - `rapp-omarchy-0.15.226-1-x86_64.pkg.tar.zst`（40,115,545 bytes，`e565224ecbf262c385f4d4777c27d073c8d7c90caefbdf85d9833a82bdb33ae6`）
+  - `rapp-0.15.226-omarchy-x86_64-SHA256SUMS`（211 bytes，`5868fb8d5b26ba2413ca2aa014ceb9827b6548b5239bcdcf73a5706ee79ee28b`）
