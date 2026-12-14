@@ -25,8 +25,10 @@ function grep(files: string[], words: string[]) {
 }
 
 describe('no script channel into the app', () => {
-  it('iOS adds no script message handler', () => {
-    const swift = walk(join(gui, 'ios'), n => n.endsWith('.swift'))
+  it('iOS and macOS add no script message handler', () => {
+    // gui/darwin: the canvas's web view, which both Runners build.
+    const swift = ['ios', 'darwin', 'macos'].flatMap(d => walk(join(gui, d), n => n.endsWith('.swift')))
+    expect(swift.some(f => f.endsWith('darwin/CanvasWeb.swift'))).toBe(true)
     expect(swift.length).toBeGreaterThan(0)
     expect(grep(swift, ['WKScriptMessageHandler', 'addScriptMessageHandler', 'messageHandlers'])).toEqual([])
   })

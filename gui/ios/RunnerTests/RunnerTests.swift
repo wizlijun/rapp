@@ -783,6 +783,81 @@ class ReaderTests: XCTestCase {
       "try { await fetch('https://e.test/x'); return 'fetched' } catch (e) { return 'blocked' }") as? String
     XCTAssertEqual(blocked, "blocked", "not even the app's own script reaches the network")
   }
+
+  /// The canvas page asks for two things only, right after a tap or a drag (canvas spec §10); nothing else goes anywhere.
+  func testCanvasTakesOnlyOpenAndPlaceRightAfterATap() throws {
+    let open = "rapp-do:open?node=c2%2Fk%2Fitem%3A1"
+    let place = "rapp-do:place?node=c1&x=0&y=0&width=960&height=320"
+    XCTAssertEqual(try decide(open, kind: .canvas), .act(URL(string: open)!))
+    XCTAssertEqual(try decide(place, kind: .canvas), .act(URL(string: place)!))
+    XCTAssertEqual(try decide(open, kind: .canvas, tapped: false), .cancel, "a script went there by itself")
+    XCTAssertEqual(try decide(place, kind: .canvas, tapped: false), .cancel, "a script went there by itself")
+    for url in ["rapp-do:run", "rapp-do:openx?node=a", "rapp-do:", "https://example.com", "rapp-app://canvas/index.html?x=1",
+                "rapp-app://reader/index.html", "file:///etc/hosts", "https://canvas/index.html"] {
+      XCTAssertEqual(try decide(url, kind: .canvas), .cancel, url)
+    }
+    XCTAssertEqual(try decide("rapp-app://canvas/index.html", kind: .canvas), .allow)
+    XCTAssertEqual(try decide("rapp-app://canvas/index.html", kind: .canvas, tapped: false), .allow)
+    XCTAssertEqual(try decide("rapp-do:open?node=a", kind: .canvas, mainFrame: false), .cancel, "not from a frame")
+    XCTAssertEqual(CanvasDecide.action(URL(string: open)!), "open")
+    XCTAssertEqual(CanvasDecide.action(URL(string: place)!), "place")
+    XCTAssertNil(CanvasDecide.action(URL(string: "rapp-do:openx?node=a")!))
+  }
+
+  func testOtherPagesStillRefuseCanvasActions() throws {
+    for kind in [WebPreview.Kind.reader, .copy, .web] {
+      for url in ["rapp-do:open?node=a", "rapp-do:place?node=a&x=0&y=0&width=200&height=120", "rapp-app://canvas/index.html"] {
+        XCTAssertEqual(try decide(url, kind: kind), .cancel, "\(kind): \(url)")
+      }
+    }
+  }
+
+  func testCanvasPagesServeOnlyTheCanvasFolder() throws {
+    let fm = FileManager.default
+    let pages = root.appendingPathComponent("canvas")
+    try fm.createDirectory(at: pages, withIntermediateDirectories: true)
+    for name in ["canvas/index.html", "canvas/canvas.js", "secret"] {
+      try Data("x".utf8).write(to: root.appendingPathComponent(name))
+    }
+    try fm.createSymbolicLink(atPath: pages.appendingPathComponent("out").path, withDestinationPath: "../secret")
+    func file(_ text: String) -> String? { CanvasPages.file(URL(string: text)!, in: pages)?.lastPathComponent }
+    XCTAssertEqual(file("rapp-app://canvas/canvas.js"), "canvas.js")
+    XCTAssertEqual(file("rapp-app://canvas/index.html"), "index.html")
+    for url in ["rapp-app://reader/canvas.js", "rapp-app://canvas/../secret", "rapp-app://canvas/%2E%2E/secret",
+                "rapp-app://canvas/out", "rapp-app://canvas/none.js", "rapp-app://canvas/", "rapp-copy://canvas/canvas.js"] {
+      XCTAssertNil(file(url), url)
+    }
+    XCTAssertTrue(CanvasPages.isPage(CanvasPages.page))
+    XCTAssertNotNil(CanvasPlugin.bundled, "the app carries the canvas page")
+  }
+
+  /// The page the app carries loads in the shell, says it is ready and draws what it is set.
+  @MainActor func testCanvasPageLoadsAndTakesASet() async throws {
+    let ready = expectation(description: "ready")
+    var told = [[String: Any]]()
+    let canvas = CanvasWeb(id: "t", root: CanvasPlugin.bundled, tapped: { false }) {
+      told.append($0)
+      if $0["what"] as? String == "ready" { ready.fulfill() }
+    }
+    await fulfillment(of: [ready], timeout: 10)
+    let scene = #"""
+      {"nodes":[{"id":"g","type":"group","label":"组","x":0,"y":0,"width":400,"height":300},
+                {"id":"t","type":"text","text":"一段字","x":20,"y":40,"width":200,"height":80}],"edges":[]}
+      """#
+    canvas.call("set", ["scene": scene, "opts": "{}"])
+    func js(_ body: String) async throws -> Any? { try await canvas.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
+    var drawn = 0
+    for _ in 0..<100 {
+      drawn = (try? await js("return document.querySelectorAll('[data-node]').length")) as? Int ?? 0
+      if drawn > 0 { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertGreaterThan(drawn, 0, "the scene is drawn")
+    XCTAssertEqual(told.compactMap { $0["what"] as? String }, ["ready"])
+    let blocked = try await js(
+      "try { await fetch('https://e.test/x'); return 'fetched' } catch (e) { return 'blocked' }") as? String
+    XCTAssertEqual(blocked, "blocked", "nothing from the network")
+  }
 }
 
 

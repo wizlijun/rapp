@@ -42,6 +42,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
     registrar.register(PaneFactory { [weak plugin] in plugin?.reader($0) ?? NoReader() }, withId: "rapp/reader")
     registrar.register(PaneFactory { [weak plugin] in plugin?.copy($0) ?? NoReader() }, withId: "rapp/copy")
     registrar.register(PaneFactory { [weak plugin] in plugin?.web($0) ?? NoReader() }, withId: "rapp/web")
+    CanvasPlugin.register(with: registrar)
   }
 
   /// What a page with the id [id] says, to Dart, with its id.
