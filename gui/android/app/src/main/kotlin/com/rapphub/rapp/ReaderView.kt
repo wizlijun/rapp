@@ -119,7 +119,7 @@ internal class ReaderPane(
             val url = request.url
             return when (val d = decide(PageKind.READER, url.toString(), url.scheme, url.path, request.isForMainFrame, request.hasGesture(), dir)) {
                 Decision.Allow -> false
-                Decision.Cancel -> true
+                Decision.Cancel, is Decision.Act -> true
                 is Decision.Web -> true.also { told("pageUrl", mapOf("url" to d.url)) }
                 is Decision.Open -> true.also { told("readerOpen", mapOf("rel" to d.rel)) }
             }

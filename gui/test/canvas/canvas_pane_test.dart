@@ -1,0 +1,215 @@
+// The canvas's pane on the Dart side (canvas plan C, Task 6): the rapp-do: actions it understands, the theme it sends,
+// and the one channel all panes share.
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_link.dart';
+import 'package:rapp/canvas/canvas_pane.dart';
+import 'package:rapp/platform_caps.dart';
+import 'package:rapp/ui/tokens.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('rapp/canvas');
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  /// What the native side would send: an `event` on the channel.
+  Future<void> fromNative(Map<String, Object?> args) => messenger.handlePlatformMessage(
+      channel.name, const StandardMethodCodec().encodeMethodCall(MethodCall('event', args)), (_) {});
+
+  late List<MethodCall> sent;
+  setUp(() {
+    sent = [];
+    messenger.setMockMethodCallHandler(channel, (c) async {
+      sent.add(c);
+      return null;
+    });
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  group('CanvasDo.parse', () {
+    test('parse survives every reserved character', () {
+      const node = 'c2/k/item:a b&c#d+e%f?中';
+      final open = CanvasDo.parse('rapp-do:open?node=${Uri.encodeComponent(node)}');
+      expect(open, isA<CanvasDoOpen>().having((d) => d.node, 'node', node));
+
+      final place = CanvasDo.parse('rapp-do:place?node=c1&x=-40&y=0&width=960&height=320');
+      expect(place, isA<CanvasDoPlace>());
+      place as CanvasDoPlace;
+      expect(place.node, 'c1');
+      expect([place.r.x, place.r.y, place.r.width, place.r.height], [-40, 0, 960, 320]);
+      expect(place.r, isA<CanvasRect>());
+    });
+
+    test('bad urls are nothing', () {
+      for (final url in [
+        'rapp-do:run?node=a',
+        'rapp-do:open',
+        'rapp-do:open?node=',
+        'rapp-do:place?node=c1&x=1&y=2&width=3.5&height=4',
+        'rapp-do:place?node=c1&x=1&y=2&width=3',
+        'rapp-do:place?node=c1&x=1&y=2&width=0x10&height=4',
+        'rapp-do:place?node=c1&x=+1&y=2&width=3&height=4',
+        'rapp-do:place?node=c1&x=&y=2&width=3&height=4',
+        'https://x/open?node=a',
+        // Look-alikes (plan D's stricter rules): upper case, a fragment, a backslash, an escape or a dot or an
+        // empty segment in the action.
+        'RAPP-DO:open?node=a',
+        'Rapp-Do:open?node=a',
+        'rapp-do:open?node=a#b',
+        'rapp-do:open#x',
+        r'rapp-do:open?node=a\b',
+        'rapp-do:op%65n?node=a',
+        'rapp-do:x/../open?node=a',
+        'rapp-do:open/../x?node=a',
+        'rapp-do://open?node=a',
+        'rapp-do:/open?node=a',
+        'rapp-do:open/?node=a',
+        'rapp-do:openx?node=a',
+        'rapp-do:open?node=%zz',
+        'rapp-do:',
+        '',
+      ]) {
+        expect(CanvasDo.parse(url), isNull, reason: url);
+      }
+    });
+  });
+
+  test('theme has the 13 keys', () {
+    for (final theme in RappTheme.values) {
+      final t = canvasTheme(tokensFor(theme));
+      expect(t.keys.toSet(),
+          {'bg', 'text', 'muted', 'line', 'raise', 'link', 'warn', 'on', 'panel', 'ok', 'attention', 'danger', 'tint'},
+          reason: theme.name);
+      for (final e in t.entries) {
+        final shape = e.key == 'tint' ? RegExp(r'^rgba\(\d+,\d+,\d+,(0|1|0\.\d{1,2})\)$') : RegExp(r'^#[0-9a-f]{6}$');
+        expect(e.value, matches(shape), reason: '${theme.name} ${e.key}');
+      }
+    }
+  });
+
+  test('tint keeps its colour and two places of its alpha', () {
+    final t = tokensFor(RappTheme.avatar);
+    final argb = t.tint.toARGB32();
+    final a = ((argb >> 24) & 0xff) / 255;
+    final m = RegExp(r'^rgba\((\d+),(\d+),(\d+),([\d.]+)\)$').firstMatch(canvasTheme(t)['tint']!)!;
+    expect([int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!)], [(argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff]);
+    expect(double.parse(m[4]!), closeTo(a, 0.005));
+  });
+
+  test('the channel pane sends json strings and hears its own events', () async {
+    final a = ChannelCanvasPane();
+    final b = ChannelCanvasPane();
+    expect(a.id, isNot(b.id));
+    expect(a.id, startsWith('canvas-'));
+    final heardA = <CanvasEvent>[], heardB = <CanvasEvent>[];
+    a.events.listen(heardA.add);
+    b.events.listen(heardB.add);
+
+    const scene = {
+      'nodes': [
+        {'id': 'c1', 'type': 'group', 'label': '"引号" \\ 和\n换行'}
+      ],
+      'rapp': {'from': 'x'}
+    };
+    final opts = CanvasOpts(theme: const {'bg': '#000000'}, drag: true, touch: false);
+    await a.set(scene, opts);
+    expect(sent.single.method, 'set');
+    final args = (sent.single.arguments as Map).cast<String, Object?>();
+    expect(args['id'], a.id);
+    expect(args['scene'], isA<String>());
+    expect(jsonDecode(args['scene']! as String), scene);
+    expect(args['opts'], isA<String>());
+    expect(jsonDecode(args['opts']! as String), {
+      'theme': {'bg': '#000000'},
+      'drag': true,
+      'touch': false,
+    });
+
+    await fromNative({'id': a.id, 'what': 'ready'});
+    await fromNative({'id': b.id, 'what': 'do', 'url': 'rapp-do:open?node=a'});
+    await fromNative({'id': a.id, 'what': 'failed'});
+    await fromNative({'id': b.id, 'what': 'detached'});
+    await fromNative({'id': b.id, 'what': 'attached'});
+    await fromNative({'id': a.id, 'what': 'closed'});
+    await fromNative({'id': 'canvas-nobody', 'what': 'ready'});
+    await fromNative({'id': a.id, 'what': 'something new'});
+    await pumpEventQueue();
+
+    expect(heardA, [isA<CanvasReady>(), isA<CanvasFailed>(), isA<CanvasWindowClosed>()]);
+    expect(heardB, [const CanvasDoUrl('rapp-do:open?node=a'), const CanvasDetached(true), const CanvasDetached(false)]);
+    await a.close();
+    await b.close();
+  });
+
+  test('the channel pane knows whether its web view is in a window of its own', () async {
+    final a = ChannelCanvasPane();
+    expect(a.detached, isFalse);
+    await fromNative({'id': a.id, 'what': 'detached'});
+    expect(a.detached, isTrue);
+    await fromNative({'id': a.id, 'what': 'attached'});
+    expect(a.detached, isFalse);
+    await fromNative({'id': a.id, 'what': 'detached'});
+    await fromNative({'id': a.id, 'what': 'closed'});
+    expect(a.detached, isFalse);
+    await a.close();
+  });
+
+  test('every call names its pane and carries json strings', () async {
+    final p = ChannelCanvasPane();
+    await p.patch({
+      'remove': ['a'],
+      'upsert': <Object?>[]
+    });
+    await p.theme({'bg': '#111111'});
+    await p.fit();
+    await p.select('c1/k');
+    await p.select(null);
+    await p.detach('画布 · 项目');
+    await p.attach();
+    await p.raise();
+    await p.showMain();
+    await p.close();
+    expect(sent.map((c) => c.method),
+        ['patch', 'theme', 'fit', 'select', 'select', 'detach', 'attach', 'raise', 'showMain', 'close']);
+    for (final c in sent) {
+      expect((c.arguments as Map)['id'], p.id, reason: c.method);
+    }
+    Map<String, Object?> argsOf(int i) => (sent[i].arguments as Map).cast<String, Object?>();
+    expect(jsonDecode(argsOf(0)['patch']! as String), {
+      'remove': ['a'],
+      'upsert': <Object?>[]
+    });
+    expect(jsonDecode(argsOf(1)['theme']! as String), {'bg': '#111111'});
+    expect(argsOf(3)['node'], 'c1/k');
+    expect(argsOf(4).containsKey('node'), isFalse);
+    expect(argsOf(5)['title'], '画布 · 项目');
+  });
+
+  test('a closed pane hears nothing more', () async {
+    final p = ChannelCanvasPane();
+    final heard = <CanvasEvent>[];
+    var done = false;
+    p.events.listen(heard.add, onDone: () => done = true);
+    await p.close();
+    await fromNative({'id': p.id, 'what': 'ready'});
+    await pumpEventQueue();
+    expect(heard, isEmpty);
+    expect(done, isTrue);
+  });
+
+  test('canDetach only on macOS', () {
+    final saved = caps;
+    addTearDown(() => caps = saved);
+    for (final os in ['macos', 'ios', 'android', 'windows', 'linux']) {
+      caps = PlatformCaps.forOs(os);
+      final p = ChannelCanvasPane();
+      expect(p.canDetach, os == 'macos', reason: os);
+    }
+  });
+
+  test('newCanvasPane makes channel panes until replaced', () {
+    expect(newCanvasPane(), isA<ChannelCanvasPane>());
+  });
+}

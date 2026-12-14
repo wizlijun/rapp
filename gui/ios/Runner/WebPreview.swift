@@ -7,7 +7,7 @@ import WebKit
 /// is a web page got from another device, [ReaderPane] the app's reader of a document, [WebPane] a page of the web. Here is
 /// the table of where each may go ([decide], spec §4.4).
 enum WebPreview {
-  enum Kind { case copy, reader, web }
+  enum Kind { case copy, reader, web, canvas }
 
   /// What becomes of a navigation.
   enum Decision: Equatable {
@@ -16,19 +16,8 @@ enum WebPreview {
     case web(URL)
     /// Another file of the directory, for the app to open: its path from there, as in a URL.
     case open(rel: String)
-  }
-
-  private static var offlineRules: WKContentRuleList?
-
-  /// The rule that blocks every load from the network, made once.
-  static func offline(_ done: @escaping (WKContentRuleList?) -> Void) {
-    if let rules = offlineRules { return done(rules) }
-    let json = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp):"},"action":{"type":"block"}}]"#
-    WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "rapp-reader-offline", encodedContentRuleList: json) {
-      rules, _ in
-      offlineRules = rules
-      done(rules)
-    }
+    /// An action of the canvas page (`rapp-do:open`, `rapp-do:place`), for the app.
+    case act(URL)
   }
 
   /// Whether a page in the directory [dir] may load [url]: a file in or below it, links resolved, or what comes from the network
@@ -69,6 +58,13 @@ enum WebPreview {
       // (file:), of the app's or of another app.
       if web { return .allow }
       return !mainFrame && ["about", "data", "blob"].contains(scheme ?? "") ? .allow : .cancel
+    case .canvas:
+      // The canvas's own table (gui/darwin/CanvasWeb.swift), which the Mac shares.
+      switch CanvasDecide.decide(url, mainFrame: mainFrame, tapped: tapped) {
+      case .allow: return .allow
+      case .cancel: return .cancel
+      case .act(let url): return .act(url)
+      }
     }
   }
 }
@@ -149,7 +145,7 @@ extension CopyPane: WKNavigationDelegate, WKUIDelegate {
     guard let url = action.request.url else { return decisionHandler(.cancel) }
     let mainFrame = action.targetFrame?.isMainFrame ?? true
     switch WebPreview.decide(url, kind: .copy, mainFrame: mainFrame, tapped: tapped(), dir: dir) {
-    case .cancel, .open: decisionHandler(.cancel)
+    case .cancel, .open, .act: decisionHandler(.cancel)
     case .web(let url):
       told("pageUrl", ["url": url.absoluteString])
       decisionHandler(.cancel)
@@ -555,7 +551,7 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     web.scrollView.backgroundColor = .clear
     web.addGestureRecognizer(taps)
     // Nothing from the network, whatever the page says: blocked before WebKit asks anybody.
-    WebPreview.offline { [weak self] rules in
+    WebOffline.rules { [weak self] rules in
       guard let self else { return }
       if let rules { self.web.configuration.userContentController.add(rules) }
       self.web.load(URLRequest(url: AppPages.page))
@@ -597,7 +593,7 @@ extension ReaderPane: WKNavigationDelegate, WKUIDelegate {
     let mainFrame = action.targetFrame?.isMainFrame ?? true
     switch WebPreview.decide(url, kind: .reader, mainFrame: mainFrame, tapped: tapped(), dir: dir) {
     case .allow: decisionHandler(action.targetFrame == nil ? .cancel : .allow)
-    case .cancel: decisionHandler(.cancel)
+    case .cancel, .act: decisionHandler(.cancel)
     case .web(let url):
       told("pageUrl", ["url": url.absoluteString])
       decisionHandler(.cancel)

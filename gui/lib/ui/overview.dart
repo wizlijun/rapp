@@ -6,11 +6,14 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals, setEquals;
 import 'package:flutter/material.dart';
 
+import '../canvas/canvas_entry.dart' show canvasEntryWords, openProjectCanvas;
+import '../canvas/canvas_index.dart' show canvasName;
 import '../embed/traffic_label.dart';
 import '../layout/layout_area.dart' show SlopDraggable;
 import '../host_presence.dart';
 import '../host_profile_model.dart' show HostProfilesScope;
 import '../hub_client.dart' show TermRow;
+import '../platform_caps.dart' show CanvasHost, caps;
 import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
 import 'ai_usage_card.dart' show aiUsageCardOf, openAiUsageDetail;
@@ -409,6 +412,24 @@ class _MetricsRow extends StatelessWidget {
   /// The scope's device columns; null in 全部, where every device counts.
   final List<DeviceColumn>? cols;
 
+  /// The 画布 block of [project]: what its canvas is like; a tap opens it.
+  _MetricCell _canvasCell(RappTokens t, String project) {
+    final open = state.canvas;
+    final away = open != null && open.project == project && state.canvasDetached
+        ? (open.file == null ? '画布' : canvasName(open.file!))
+        : null;
+    final words = canvasEntryWords(state.canvasIndex.of(project), now: state.now(), away: away);
+    return _MetricCell(
+      cellKey: 'count-canvas',
+      mark: Icon(Icons.dashboard_outlined, size: 14, color: t.muted),
+      title: '画布',
+      value: words.value,
+      sub: words.sub,
+      name: true,
+      onTap: (cell) => openProjectCanvas(cell, state, project),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -451,6 +472,9 @@ class _MetricsRow extends StatelessWidget {
             null => state.showPanel(PanelTab.projects),
           },
         ),
+      // The project's canvas, beside it (canvas plan C14): a project's scope only, where there is a canvas page.
+      if (state.currentProject case final project? when scopeName != null && caps.canvas != CanvasHost.none)
+        _canvasCell(t, project),
       _MetricCell(
         cellKey: 'count-waiting',
         mark: StatusLamp(c.waiting == 0 && c.disconnected != 0 ? Lamp.disconnected : Lamp.waiting, size: 14),

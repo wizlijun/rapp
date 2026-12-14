@@ -25,6 +25,14 @@ void main() {
     expect([c.hubInProcess, c.systemOpen], everyElement(isFalse));
   });
 
+  test('canvas host per platform', () {
+    expect(PlatformCaps.forOs('macos').canvas, CanvasHost.embedded);
+    expect(PlatformCaps.forOs('ios').canvas, CanvasHost.browser);
+    expect(PlatformCaps.forOs('android').canvas, CanvasHost.browser);
+    expect(PlatformCaps.forOs('windows').canvas, CanvasHost.none);
+    expect(PlatformCaps.forOs('linux').canvas, CanvasHost.none);
+  });
+
   test('Linux and Windows stay as they are', () {
     for (final os in ['linux', 'windows']) {
       final c = PlatformCaps.forOs(os);

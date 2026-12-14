@@ -114,6 +114,30 @@ void main() {
       expect(link.size, isEmpty);
     });
 
+    test('health reads gather', () async {
+      Map<String, Object?> routes(Object? v) => {
+            'routes': [
+              {'name': 'prefs', 'kind': 'builtin', 'v': 1},
+              if (v != null) {'name': 'gather', 'kind': 'builtin', 'v': v},
+            ],
+          };
+      handler = (r) => json(r, r.uri.path == '/v1/routes' ? routes(1) : health());
+      expect(await link.health(), isTrue);
+      expect(link.gather, isTrue);
+      handler = (r) => json(r, r.uri.path == '/v1/routes' ? routes(null) : health());
+      await link.health();
+      expect(link.gather, isFalse);
+      handler = (r) => json(r, r.uri.path == '/v1/routes' ? routes(2) : health());
+      await link.health();
+      expect(link.gather, isFalse);
+      // A failed health clears it.
+      handler = (r) => json(r, r.uri.path == '/v1/routes' ? routes(1) : health());
+      await link.health();
+      handler = (r) => json(r, {'name': 'rapp-state'}, 500);
+      expect(await link.health(), isFalse);
+      expect(link.gather, isFalse);
+    });
+
     test('call returns every status with its JSON', () async {
       handler = (r) async {
         r.response.statusCode = 409;

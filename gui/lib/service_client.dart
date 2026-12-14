@@ -1071,6 +1071,11 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   /// opened on first use and again after it breaks; the status connection never queues behind them.
   Future<Map<String, dynamic>> _remoteRequest(Map<String, dynamic> cmd) async => (await _remoteConnection()).request(cmd);
 
+  /// One of the canvas file commands (`canvas_list`, `canvas_files`, `project_file`, `canvas_place`; canvas spec §9) for
+  /// this computer's repos. The reply as it came, `{"ok":false,"error":…}` included (an older service: `unknown cmd`);
+  /// a connection that fails throws a [ServiceException].
+  Future<Map<String, dynamic>> canvasCall(Map<String, dynamic> cmd) async => (await _remoteConnection()).requestRaw(cmd);
+
   Future<ServiceConnection> _remoteConnection() async {
     if (_cmd == null) throw ServiceException('service not running');
     var c = _remote;
