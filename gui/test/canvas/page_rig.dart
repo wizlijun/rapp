@@ -15,6 +15,7 @@ import 'package:rapp/paths.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/tokens.dart' show tokensFor;
 import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
@@ -79,7 +80,7 @@ class PageRig {
       pane: pane,
       drag: drag,
       touch: touch,
-      theme: () => const {'bg': '#000000'},
+      theme: () => canvasTheme(tokensFor(state.prefs.theme), state.prefs.canvasLook),
       deviceName: (id) => id == 'd1' ? 'mini-mac' : '$id 的设备名',
       say: said.add,
     );

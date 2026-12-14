@@ -15,6 +15,9 @@ import '../view/browser.dart' show platformPane;
 import '../view/reader.dart' show pageTheme;
 import 'canvas_hole.dart';
 import 'canvas_link.dart' show CanvasRect;
+import 'canvas_look.dart';
+
+export 'canvas_look.dart';
 
 /// The options of a whole `set` (plan B 「页面和外壳之间的约定」): always all three, since a `set` with only some of
 /// them turns the missing `drag` and `touch` off.
@@ -322,21 +325,93 @@ final class CanvasDoPlace extends CanvasDo {
   final CanvasRect r;
 }
 
-/// The app's colours for the canvas page (`CanvasTheme`): the reader page's seven ([pageTheme]) and six more. The panel
-/// goes as it looks on the page: Hologram's is white with a little alpha, which without it is a white block.
-Map<String, String> canvasTheme(RappTokens t) {
-  String hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
-  String rgba(Color c) {
-    final v = c.toARGB32();
-    final a = ((v >> 24) & 0xff) / 255;
-    var alpha = a.toStringAsFixed(2);
-    if (alpha.contains('.')) alpha = alpha.replaceFirst(RegExp(r'\.?0+$'), '');
-    return 'rgba(${(v >> 16) & 0xff},${(v >> 8) & 0xff},${v & 0xff},$alpha)';
-  }
+/// The canvas page's colours and look (`CanvasTheme`, plan B 「页面和外壳之间的约定」) in [look]: [CanvasLook.rapp] takes them
+/// from [t], the app's theme (the reader page's seven, six more, and the look: light or dark, fonts, corners, line width,
+/// glow, flat for e-ink); [CanvasLook.light] and [CanvasLook.dark] are the system's standard looks, whatever [t] is.
+Map<String, String> canvasTheme(RappTokens t, [CanvasLook look = CanvasLook.rapp]) => switch (look) {
+      CanvasLook.rapp => _rappLook(t),
+      CanvasLook.light => systemLightLook,
+      CanvasLook.dark => systemDarkLook,
+    };
 
+/// A colour for CSS: `#rrggbb` when it is opaque, `rgba(r,g,b,a)` (two places of alpha) when it is not.
+String cssColour(Color c, {bool alpha = false}) {
+  final v = c.toARGB32();
+  final a = (v >> 24) & 0xff;
+  if (a == 0xff && !alpha) return '#${(v & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+  var s = (a / 255).toStringAsFixed(2);
+  if (s.contains('.')) s = s.replaceFirst(RegExp(r'\.?0+$'), '');
+  return 'rgba(${(v >> 16) & 0xff},${(v >> 8) & 0xff},${v & 0xff},$s)';
+}
+
+/// A fill for CSS: one colour, or a gradient from top to bottom ([RappTokens.panel]'s two).
+String _fill(List<Color> f) =>
+    f.length < 2 ? cssColour(f.first) : 'linear-gradient(${f.map(cssColour).join(', ')})';
+
+/// A number of px for CSS: no `.0`.
+String _px(double v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
+
+/// A font-family list for CSS: [family], then [fallback], each quoted, then [generic].
+String _fonts(String family, List<String> fallback, String generic) =>
+    [for (final f in [family, ...fallback]) if (f != 'monospace') '"$f"', generic].join(', ');
+
+Map<String, String> _rappLook(RappTokens t) {
+  final mono = _fonts(t.mono, t.monoFallback, 'ui-monospace, monospace');
   return {
     ...pageTheme(t),
-    'on': hex(t.on), 'panel': hex(Color.alphaBlend(t.panel.first, t.bg)), 'ok': hex(t.ok), 'attention': hex(t.attention),
-    'danger': hex(t.danger), 'tint': rgba(t.tint),
+    // The panel goes as it looks on the page (it is under what floats over the canvas, the zoom bar): Hologram's is white
+    // with a little alpha, which without the page under it is a white block. The cards' own fill keeps the alpha (panelFill).
+    // The line keeps its alpha (Hologram's is see-through); pageTheme's hex would make it solid.
+    'line': cssColour(t.line),
+    'on': cssColour(t.on), 'panel': cssColour(Color.alphaBlend(t.panel.first, t.bg)), 'ok': cssColour(t.ok),
+    'attention': cssColour(t.attention), 'danger': cssColour(t.danger), 'tint': cssColour(t.tint, alpha: true),
+    'scheme': t.bg.computeLuminance() > 0.5 ? 'light' : 'dark',
+    'font': t.monoBody ? mono : _fonts(t.font, t.fontFallback, 'system-ui, sans-serif'),
+    'mono': mono,
+    'radius': _px(t.r),
+    'stroke': _px(t.stroke),
+    'flat': '${t.eink}',
+    'glow': t.glow.isEmpty ? 'none' : cssColour(t.glow.first.color),
+    'textGlow': t.textGlow.isEmpty
+        ? 'none'
+        : t.textGlow.map((s) => '0 0 ${_px(s.blurRadius)}px ${cssColour(s.color)}').join(', '),
+    // The overview's cards have no shadow in any theme.
+    'shadow': 'none',
+    'panelFill': _fill(t.panel),
+    'raiseFill': _fill(t.raise),
+    'info': cssColour(t.info),
+    'fault': cssColour(t.fault),
+    'select': cssColour(t.select),
+    'attentionInk': cssColour(t.attentionInk),
+    'heading': cssColour(t.on),
   };
 }
+
+const _systemFont =
+    '-apple-system, BlinkMacSystemFont, system-ui, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", sans-serif';
+const _systemMono = 'ui-monospace, "SF Mono", Menlo, Consolas, "Cascadia Mono", monospace';
+
+/// 浅色: the system's light look (macOS and iOS system colours: white cards on the window grey, label and secondary
+/// label greys, the separator, system blue, green, orange and red), its font, small corners, a soft shadow.
+const systemLightLook = {
+  'bg': '#f5f5f7', 'text': '#1d1d1f', 'muted': '#6e6e73', 'line': '#d2d2d7', 'raise': '#ffffff',
+  'link': '#007aff', 'warn': '#ff9500',
+  'on': '#34c759', 'panel': '#ffffff', 'ok': '#34c759', 'attention': '#ff9500', 'danger': '#ff3b30',
+  'tint': 'rgba(0,122,255,0.08)',
+  'boxes': 'solid', 'scheme': 'light', 'font': _systemFont, 'mono': _systemMono, 'radius': '8', 'stroke': '1', 'flat': 'false',
+  'glow': 'none', 'textGlow': 'none', 'shadow': '0 1px 2px rgba(0,0,0,0.06), 0 1px 3px rgba(0,0,0,0.08)',
+  'panelFill': '#ffffff', 'raiseFill': '#ffffff',
+  'info': '#007aff', 'fault': '#ff3b30', 'select': '#007aff', 'attentionInk': '#1d1d1f', 'heading': '#1d1d1f',
+};
+
+/// 深色: the system's dark look (the dark counterparts of [systemLightLook]).
+const systemDarkLook = {
+  'bg': '#1e1e1e', 'text': '#f5f5f7', 'muted': '#98989d', 'line': '#3d3d41', 'raise': '#2c2c2e',
+  'link': '#0a84ff', 'warn': '#ff9f0a',
+  'on': '#30d158', 'panel': '#2c2c2e', 'ok': '#30d158', 'attention': '#ff9f0a', 'danger': '#ff453a',
+  'tint': 'rgba(10,132,255,0.16)',
+  'boxes': 'solid', 'scheme': 'dark', 'font': _systemFont, 'mono': _systemMono, 'radius': '8', 'stroke': '1', 'flat': 'false',
+  'glow': 'none', 'textGlow': 'none', 'shadow': '0 1px 3px rgba(0,0,0,0.45)',
+  'panelFill': '#2c2c2e', 'raiseFill': '#3a3a3c',
+  'info': '#0a84ff', 'fault': '#ff453a', 'select': '#0a84ff', 'attentionInk': '#000000', 'heading': '#f5f5f7',
+};

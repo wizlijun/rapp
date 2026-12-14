@@ -8911,6 +8911,12 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 画布的外观 (U22): every canvas's look, saved. The canvas page that asked gives its page the new colours.
+  void setCanvasLook(CanvasLook l) {
+    prefs.canvasLook = l;
+    _save();
+  }
+
   /// 设备在前 / 项目在前: the tab order and the overview's rows. The current grouping stays; the
   /// preference only decides the default at startup (§8).
   void setFirst(FirstLayer f) {
@@ -10785,7 +10791,7 @@ class MainState extends ChangeNotifier {
       pane: pane,
       drag: drag,
       touch: touch,
-      theme: () => canvasTheme(tokensFor(prefs.theme)),
+      theme: () => canvasTheme(tokensFor(prefs.theme), prefs.canvasLook),
       deviceName: deviceName,
       say: say,
       clock: _now,

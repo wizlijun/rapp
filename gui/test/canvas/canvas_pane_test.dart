@@ -78,17 +78,97 @@ void main() {
     });
   });
 
-  test('theme has the 13 keys', () {
+  const colourKeys = {
+    'bg', 'text', 'muted', 'line', 'raise', 'link', 'warn', 'on', 'panel', 'ok', 'attention', 'danger', 'tint', //
+    'info', 'fault', 'select', 'attentionInk', 'heading',
+  };
+  const lookKeys = {
+    'scheme', 'font', 'mono', 'radius', 'stroke', 'flat', 'glow', 'textGlow', 'shadow', 'panelFill', 'raiseFill',
+  };
+  final rgba = RegExp(r'^rgba\(\d+,\d+,\d+,(0|1|0\.\d{1,2})\)$');
+  final hex = RegExp(r'^#[0-9a-f]{6}$');
+
+  test('theme has the 13 colours and the look, in every theme and every look', () {
     for (final theme in RappTheme.values) {
-      final t = canvasTheme(tokensFor(theme));
-      expect(t.keys.toSet(),
-          {'bg', 'text', 'muted', 'line', 'raise', 'link', 'warn', 'on', 'panel', 'ok', 'attention', 'danger', 'tint'},
-          reason: theme.name);
-      for (final e in t.entries) {
-        final shape = e.key == 'tint' ? RegExp(r'^rgba\(\d+,\d+,\d+,(0|1|0\.\d{1,2})\)$') : RegExp(r'^#[0-9a-f]{6}$');
-        expect(e.value, matches(shape), reason: '${theme.name} ${e.key}');
+      for (final look in CanvasLook.values) {
+        final t = canvasTheme(tokensFor(theme), look);
+        final why = '${theme.name} ${look.name}';
+        expect(t.keys.toSet(), {...colourKeys, ...lookKeys}, reason: why);
+        for (final k in colourKeys) {
+          final v = t[k]!;
+          // The tint always with its alpha; the others solid as #rrggbb, or with their alpha when see-through.
+          expect(k == 'tint' ? rgba.hasMatch(v) : hex.hasMatch(v) || rgba.hasMatch(v), isTrue, reason: '$why $k $v');
+        }
+        expect(t['scheme'], anyOf('light', 'dark'), reason: why);
+        expect(t['flat'], anyOf('true', 'false'), reason: why);
+        expect(double.tryParse(t['radius']!), isNotNull, reason: why);
+        expect(double.tryParse(t['stroke']!), greaterThan(0), reason: why);
       }
     }
+  });
+
+  test('浅色 and 深色 are the same whatever the app theme', () {
+    for (final theme in RappTheme.values) {
+      expect(canvasTheme(tokensFor(theme), CanvasLook.light), systemLightLook);
+      expect(canvasTheme(tokensFor(theme), CanvasLook.dark), systemDarkLook);
+    }
+    expect(systemLightLook['scheme'], 'light');
+    expect(systemLightLook['bg'], '#f5f5f7');
+    expect(systemLightLook['panel'], '#ffffff');
+    expect(systemLightLook['link'], '#007aff');
+    expect(systemLightLook['flat'], 'false');
+    expect(systemLightLook['shadow'], isNot('none'));
+    expect(systemDarkLook['scheme'], 'dark');
+    expect(systemDarkLook['link'], '#0a84ff');
+    expect(systemDarkLook['ok'], '#30d158');
+    expect(systemDarkLook['danger'], '#ff453a');
+    // Headings are the label colour, not the green of a working lamp.
+    expect(systemLightLook['heading'], systemLightLook['text']);
+    expect(systemDarkLook['heading'], systemDarkLook['text']);
+  });
+
+  test('rApp: Paper is light, flat, 2 px, no glow and no shadow', () {
+    final t = canvasTheme(tokensFor(RappTheme.paper));
+    expect(t['scheme'], 'light');
+    expect(t['flat'], 'true');
+    expect(t['stroke'], '2');
+    expect(t['radius'], '2');
+    expect(t['glow'], 'none');
+    expect(t['textGlow'], 'none');
+    expect(t['shadow'], 'none');
+    expect(t['panelFill'], '#ffffff');
+    expect(t['info'], '#0039b3');
+    expect(t['ok'], '#006b1a');
+  });
+
+  test('rApp: Hologram keeps its see-through panel and line', () {
+    final t = canvasTheme(tokensFor(RappTheme.avatar));
+    expect(t['scheme'], 'dark');
+    // Before U22 these were solid white and a solid line: the cards turned white.
+    expect(t['panel'], 'rgba(255,255,255,0.04)');
+    expect(t['line'], 'rgba(150,225,255,0.45)');
+    expect(t['panelFill'], 'linear-gradient(rgba(255,255,255,0.04), rgba(255,255,255,0.01))');
+    expect(t['raiseFill'], 'linear-gradient(rgba(150,225,255,0.14), rgba(150,225,255,0.07))');
+    expect(t['raise'], '#13222a');
+    expect(t['radius'], '4');
+    expect(t['glow'], 'rgba(111,227,255,0.6)');
+  });
+
+  test('rApp: Terminal writes in its monospace font and glows', () {
+    final t = canvasTheme(tokensFor(RappTheme.matrix));
+    expect(t['font'], startsWith('"JetBrains Mono"'));
+    expect(t['font'], t['mono']);
+    expect(t['textGlow'], '0 0 6px rgba(125,255,158,0.55)');
+    expect(t['radius'], '0');
+    expect(canvasTheme(tokensFor(RappTheme.westworld))['font'], startsWith('"Inter"'));
+  });
+
+  test('rApp: Bull picks in red and says an error in white', () {
+    final t = canvasTheme(tokensFor(RappTheme.bull));
+    expect(t['select'], '#ff5a4e');
+    expect(t['fault'], '#ffffff');
+    expect(t['attention'], '#ffd54a');
+    expect(t['attentionInk'], '#000000');
   });
 
   test('tint keeps its colour and two places of its alpha', () {

@@ -580,4 +580,101 @@ void main() {
     await r.down(t);
   });
 
+  testWidgets('a new app theme re-themes the canvas in the rApp look', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r);
+    r.state.prefs.theme = RappTheme.paper;
+    await t.pumpWidget(wrap(
+      SizedBox(
+        width: 1200,
+        height: 900,
+        child: CanvasPage(state: r.state, controller: r.controller, host: CanvasHost.browser, onEnter: (_, _, _, _) {}),
+      ),
+      theme: RappTheme.paper,
+    ));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(r.pane.themes.single, canvasTheme(tokensFor(RappTheme.paper)));
+    expect(r.pane.themes.single['flat'], 'true');
+    await r.down(t);
+  });
+
+  testWidgets('Mac menu: 外观 switches every canvas to 浅色 at once, ticked, saved in the prefs', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    await t.tap(find.byKey(const Key('canvas-more')));
+    await t.pumpAndSettle();
+    expect(find.text('外观'), findsOneWidget);
+    for (final w in ['rApp', '浅色', '深色']) {
+      expect(find.text(w), findsOneWidget);
+    }
+    // No 分离 where the pane cannot leave the window.
+    expect(find.byKey(const Key('canvas-detach')), findsNothing);
+    bool checked(String name) => t.widget<CheckedPopupMenuItem<void>>(find.byKey(Key('canvas-look-$name'))).checked;
+    expect([checked('rapp'), checked('light'), checked('dark')], [true, false, false]);
+    final sets = r.pane.calls.where((c) => c == 'set').length;
+    await t.tap(find.byKey(const Key('canvas-look-light')));
+    await t.pumpAndSettle();
+    expect(r.state.prefs.canvasLook, CanvasLook.light);
+    expect(r.pane.themes.last, systemLightLook);
+    // Not loaded again: no new set.
+    expect(r.pane.calls.where((c) => c == 'set').length, sets);
+
+    await t.tap(find.byKey(const Key('canvas-more')));
+    await t.pumpAndSettle();
+    expect([checked('rapp'), checked('light'), checked('dark')], [false, true, false]);
+    // The one in use again: nothing sent.
+    final n = r.pane.themes.length;
+    await t.tap(find.byKey(const Key('canvas-look-light')));
+    await t.pumpAndSettle();
+    expect(r.pane.themes, hasLength(n));
+    await r.down(t);
+  });
+
+  testWidgets('with 浅色 a new app theme changes nothing on the canvas; rApp follows it again', (t) async {
+    final r = PageRig();
+    r.state.prefs.canvasLook = CanvasLook.light;
+    await r.open(t);
+    await pumpPage(t, r);
+    Future<void> app(RappTheme th) async {
+      r.state.prefs.theme = th;
+      await t.pumpWidget(wrap(
+        SizedBox(
+          width: 1200,
+          height: 900,
+          child: CanvasPage(state: r.state, controller: r.controller, host: CanvasHost.browser, onEnter: (_, _, _, _) {}),
+        ),
+        theme: th,
+      ));
+      await t.pump(const Duration(milliseconds: 300));
+    }
+
+    await app(RappTheme.bull);
+    expect(r.pane.themes, isEmpty);
+    await t.tap(find.byKey(const Key('doc-look')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('canvas-look-rapp')));
+    await t.pumpAndSettle();
+    expect(r.pane.themes.single, canvasTheme(tokensFor(RappTheme.bull)));
+    await r.down(t);
+  });
+
+  testWidgets('phone bar: 外观 opens the three looks, the one in use ticked; 深色 goes to the page', (t) async {
+    final r = PageRig();
+    await r.open(t, drag: false, touch: true);
+    await pumpPage(t, r);
+    await t.tap(find.byKey(const Key('doc-look')));
+    await t.pumpAndSettle();
+    expect(find.text('外观'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('canvas-look-rapp')), matching: find.byIcon(Icons.check)), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('canvas-look-dark')), matching: find.byIcon(Icons.check)), findsNothing);
+    await t.tap(find.byKey(const Key('canvas-look-dark')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('canvas-look-dark')), findsNothing);
+    expect(r.state.prefs.canvasLook, CanvasLook.dark);
+    expect(r.pane.themes.last, systemDarkLook);
+    await r.down(t);
+  });
+
 }
