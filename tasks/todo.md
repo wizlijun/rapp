@@ -151,6 +151,16 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 分享外链：文档信息折叠、mermaid 画成图（SF-261214-04，fix/link-page，2026-12-14）
+
+本地渲染、无头 Chrome 亮暗截图已过（`rapp-service` 的 `res::link::page` 测试；截图 `/Users/bruce/rapp/agent/250068177/crew/link-page-shots/`）。下面要东家真分享一次（会把文档发到外网，所以没替东家做）：
+
+- [ ] ① 装上带这次改动的版本，在文档浏览里对一篇开头有 front matter、正文有 ```mermaid 图的文档点「分享外链」（比如 sotvault 的 `project/rapp/2026-12-12-claude-rapp-host-agi-model-review-materials-and-comments.md`，同一篇再分享会覆盖原来的页面）
+- [ ] ② 电脑浏览器打开链接：最上面是收起来的「文档信息」一条，点开是键值表；正文里不再有一大段 `type: … title: …` 原文和横线
+- [ ] ③ 那张 flowchart 画成了图（两个框、菱形、虚线、两行字都在），不是代码
+- [ ] ④ 手机（iPhone 的 Safari 或微信里打开）同样看一遍，亮、暗两种外观都看得清；图宽了能左右滑，不把整页撑宽
+- [ ] ⑤ 一篇没有 front matter、没有图、有图片和表格的文档再分享一次，样子和以前一样
+
 ### 新版本发布就叫醒各台的 Host 升级（SF-261214-03，feat/update-notify，2026-12-14）
 
 两台电脑 A、B 都装了带这次改动的版本，B 开着 Host 组件、巡检开着（Host 设置 › 巡检），B 的「自动升级」照常开着。testkit 已过（`host_component` 的 `a_new_version_wakes_the_host_once`、`a_new_version_wakes_nobody_without_the_patrol`；`rapp-cli` 的 `an_install_under_way_is_waited_for_not_done_again`），下面是真机：

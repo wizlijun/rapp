@@ -76,7 +76,7 @@ figure.diagram { margin: 1.2em 0; }
   --pele-surface-alt: #eaeef2; --pele-border: #8c959f; --pele-accent: #0969da; }
 .diagram-svg svg { max-width: 100%; height: auto; }
 @media (prefers-color-scheme: dark) {
-  .diagram-svg { --pele-bg: #0d1117; --pele-fg: #e6edf3; --pele-muted: #9198a1; --pele-line: #9198a1;
+  .diagram-svg { --pele-bg: #0d1117; --pele-fg: #e6edf3; --pele-muted: #b7bfc9; --pele-line: #9198a1;
     --pele-surface: #161b22; --pele-surface-alt: #21262d; --pele-border: #6e7681; --pele-accent: #4493f8; }
 }
 ";
