@@ -47,10 +47,12 @@ import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
 import '../term/link_api.dart';
 import '../state/inputs_sync.dart';
+import '../canvas/canvas_controller.dart';
 import '../canvas/canvas_index.dart';
 import '../canvas/canvas_link.dart';
 import '../canvas/gather_records.dart';
 import '../canvas/live.dart';
+import '../canvas/canvas_pane.dart';
 import '../pos/pos_channel.dart';
 import '../pos/pos_reporter.dart';
 import 'card_menu.dart' as card_menu show onCardAction;
@@ -3174,6 +3176,12 @@ class MainState extends ChangeNotifier {
 
   /// 全景 (⌃⌘O). With 日志 open it closes them and ends on 全景, whichever screen they were opened from.
   void toggleOverview() {
+    if (canvasShown) {
+      // The canvas fills the main area: 全景 is what comes back.
+      _showOverview();
+      notifyListeners();
+      return;
+    }
     overview = logs || !overview;
     logs = false;
     if (overview) _blur();
@@ -3187,6 +3195,7 @@ class MainState extends ChangeNotifier {
     panel = null;
     overview = false;
     logs = false;
+    _leaveCanvas();
   }
 
   /// 全景 comes to the front: 日志 and the side panel give way, and any focused picture blurs.
@@ -3195,6 +3204,7 @@ class MainState extends ChangeNotifier {
     panel = null;
     overview = true;
     logs = false;
+    _leaveCanvas();
     _blur();
   }
 
@@ -10369,6 +10379,147 @@ class MainState extends ChangeNotifier {
   AppLifecycleListener? _canvasLife;
   late String _projectsSeen;
 
+  // ---- the open canvas (canvas plan C C1–C3, C9) ----
+
+  /// The one canvas open in the app (C9); null when none is.
+  CanvasController? canvas;
+
+  /// [canvas]'s web view is in a window of its own (a computer, C2).
+  bool canvasDetached = false;
+
+  /// The main area shows [canvas] (a computer, C1): its page, or where it went while it is in a window of its own.
+  bool canvasShown = false;
+  StreamSubscription<CanvasEvent>? _canvasEvents;
+
+  /// A tap in the canvas's own window while its page was not up (the main area showed something else): the page does
+  /// it once it is up again (C2).
+  CanvasOpen? _canvasWaiting;
+
+  /// Opens [project]'s canvas ([file], or its first): the one open before closes (C9). On a computer it fills the main
+  /// area; elsewhere the caller puts it on a page of the built-in browser, which closes it when it goes.
+  CanvasController openCanvas(String project, {String? file, required bool drag, required bool touch}) {
+    _dropCanvas();
+    final pane = newCanvasPane();
+    final c = canvas = CanvasController(
+      project: project,
+      projectName: _project(project)?.name ?? project,
+      file: file,
+      link: canvasLink,
+      records: gatherRecords,
+      index: canvasIndex,
+      liveOf: canvasLive,
+      sessions: this,
+      pane: pane,
+      drag: drag,
+      touch: touch,
+      theme: () => canvasTheme(tokensFor(prefs.theme)),
+      deviceName: deviceName,
+      say: say,
+      clock: _now,
+      hubAlive: () => hub?.alive ?? false,
+    );
+    _canvasEvents = pane.events.listen((e) => _onCanvasEvent(c, e));
+    if (caps.canvas == CanvasHost.embedded) {
+      c.onOpen = _canvasAway;
+      canvasShown = true;
+      panel = null;
+      logs = false;
+    }
+    unawaited(c.open());
+    notifyListeners();
+    return c;
+  }
+
+  /// Closes [canvas], its web view too.
+  void closeCanvas() {
+    if (canvas == null) return;
+    _dropCanvas();
+    notifyListeners();
+  }
+
+  /// A computer: the main area shows [canvas] again (its page, or where it went while it is in its own window).
+  void showCanvas() {
+    if (canvas == null || caps.canvas != CanvasHost.embedded) return;
+    canvasShown = true;
+    panel = null;
+    logs = false;
+    notifyListeners();
+  }
+
+  /// The canvas page's 「‹」: back to 全景.
+  void backFromCanvas() {
+    _showOverview();
+    notifyListeners();
+  }
+
+  /// The canvas's own [CanvasOpen] when [c] is open and one waits for its page; once.
+  CanvasOpen? takeCanvasOpen(CanvasController c) {
+    if (!identical(canvas, c)) return null;
+    final o = _canvasWaiting;
+    _canvasWaiting = null;
+    return o;
+  }
+
+  /// A computer: a working card's terminal [term] on [device] ([name]: its card's title). This machine's comes to the
+  /// front in its own window; another device's opens on the stage, which closes a canvas in the main area (C3).
+  void enterCanvasTerm(String device, String term, String name) {
+    if (device == monitor?.status?.id) {
+      unawaited(frontLocalTerm(term));
+      return;
+    }
+    unawaited(openOrSwitch(device, term, name, tagCurrentProject: false));
+  }
+
+  /// The main area leaves the canvas: one in it closes, one in its own window stays (C3, preflight P20). No notify.
+  void _leaveCanvas() {
+    if (!canvasShown) return;
+    if (canvasDetached) {
+      canvasShown = false;
+    } else {
+      _dropCanvas();
+    }
+  }
+
+  void _dropCanvas() {
+    final c = canvas;
+    if (c == null) return;
+    canvas = null;
+    canvasShown = false;
+    canvasDetached = false;
+    _canvasWaiting = null;
+    unawaited(_canvasEvents?.cancel());
+    _canvasEvents = null;
+    unawaited(c.pane.close().catchError((Object _) {}));
+    c.dispose();
+  }
+
+  void _onCanvasEvent(CanvasController c, CanvasEvent e) {
+    if (!identical(canvas, c)) return;
+    switch (e) {
+      case CanvasDetached(:final detached):
+        canvasDetached = detached;
+        // Put back: it is in the main area again.
+        if (!detached && caps.canvas == CanvasHost.embedded) canvasShown = true;
+        notifyListeners();
+      case CanvasWindowClosed():
+        // Its own window's close button closes the canvas (C2).
+        closeCanvas();
+      default:
+        break;
+    }
+  }
+
+  /// A tap in the canvas's own window while its page is not up: a terminal opens as from the page; anything else
+  /// brings the canvas back to the main area, this window to the front, and the page does it (C2, preflight P14).
+  void _canvasAway(CanvasOpen o) {
+    final c = canvas;
+    if (c == null) return;
+    if (o case OpenTerminal(:final device, :final term, :final name)) return enterCanvasTerm(device, term, name);
+    _canvasWaiting = o;
+    unawaited(c.pane.showMain().catchError((Object _) {}));
+    showCanvas();
+  }
+
   /// Each project's devices in the center's `context` document; empty with no center, none kept there, or a failure.
   Future<Map<String, List<String>>> _canvasContext() async {
     final link = stateSync?.link;
@@ -10679,6 +10830,7 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _dropCanvas(); // before the records and the index it watches go
     for (final stop in [..._wakeStops]) {
       stop();
     }

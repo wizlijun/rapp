@@ -2,7 +2,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_index.dart' show CanvasSummary, SummaryState;
+import 'package:rapp/canvas/canvas_page.dart';
+import 'package:rapp/canvas/canvas_pane.dart';
 import 'package:rapp/host_profile_model.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/state/state_sync.dart';
@@ -17,6 +21,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
 
+import '../canvas/fake_canvas.dart' show FakePane;
 import '../fakes.dart';
 import '../term/open_file_test.dart' show FakeFiles;
 import '../ui/host_settings_page_test.dart' show FakeComps, FakeLink;
@@ -726,4 +731,95 @@ void main() {
     expect(find.byType(HostSettingsPage), findsOneWidget);
     expect(find.text('上岗了，Host 正在启动'), findsOneWidget);
   });
+  // ---- 画布 (canvas plan C U17, C14, C15) ----
+
+  CanvasSummary ready(String project, String file, {int frames = 1, int? latest}) =>
+      CanvasSummary(project: project, state: SummaryState.ready, device: 'm1', canvases: [file], frames: frames, latest: latest);
+
+  testWidgets('画布 sits between 在干活 and 我的设备 with one row per project with a canvas', (tester) async {
+    await boot(tester, clock: () => DateTime(2026, 12, 14, 9));
+    final at = DateTime(2026, 12, 14, 1, 20).millisecondsSinceEpoch ~/ 1000;
+    final a = s.createProject('甲')!, b = s.createProject('乙')!, c = s.createProject('丙')!;
+    s.canvasIndex.debugSummary(ready(a.id, 'canvas/进度.canvas', frames: 3, latest: at));
+    s.canvasIndex.debugSummary(CanvasSummary(
+        project: b.id, state: SummaryState.ready, device: 'm1', canvases: const ['canvas/发布.canvas', 'canvas/a.canvas']));
+    s.canvasIndex.debugSummary(CanvasSummary(project: c.id, state: SummaryState.none, device: 'm1'));
+    await tester.pump();
+    expect(find.byKey(Key('home-canvas-${a.id}')), findsOneWidget);
+    expect(find.byKey(Key('home-canvas-${b.id}')), findsOneWidget);
+    expect(find.byKey(Key('home-canvas-${c.id}')), findsNothing);
+    expect(find.text('甲 · 进度'), findsOneWidget);
+    expect(find.text('乙 · 发布'), findsOneWidget, reason: 'the first canvas names the row');
+    expect(find.text('3 个图 · 最新 01:20'), findsOneWidget);
+    // Nothing working or done: above 我的设备.
+    expect(tester.getTopLeft(find.text('画布')).dy, lessThan(tester.getTopLeft(find.text('我的设备')).dy));
+    expect(tester.getTopLeft(find.text('画布')).dy, lessThan(tester.getTopLeft(find.text('甲 · 进度')).dy));
+    // Working sessions: under the last of them.
+    await terms(tester, many('k', 'working', 2));
+    expect(find.text('在干活的'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('画布')).dy, greaterThan(tester.getTopLeft(find.text('codex · k1 · mini')).dy));
+  });
+
+  testWidgets('no section when no project has a canvas', (tester) async {
+    await boot(tester);
+    final a = s.createProject('甲')!;
+    s.canvasIndex.debugSummary(CanvasSummary(project: a.id, state: SummaryState.noRepo));
+    await tester.pump();
+    expect(find.text('画布'), findsNothing);
+    expect(find.byKey(Key('home-canvas-${a.id}')), findsNothing);
+  });
+
+  testWidgets('more than three folds', (tester) async {
+    await boot(tester);
+    final ids = [for (var i = 0; i < 5; i++) s.createProject('项目$i')!.id];
+    for (final id in ids) {
+      s.canvasIndex.debugSummary(ready(id, 'canvas/进度.canvas'));
+    }
+    await tester.pump();
+    Finder rows() => find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
+        (w.key! as ValueKey<String>).value.startsWith('home-canvas-') &&
+        (w.key! as ValueKey<String>).value != 'home-canvas-more');
+    expect(rows(), findsNWidgets(3));
+    expect(find.text('还有 2 个'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('home-canvas-more')));
+    await tester.tap(find.byKey(const Key('home-canvas-more')));
+    await tester.pump();
+    expect(rows(), findsNWidgets(5));
+    expect(find.byKey(const Key('home-canvas-more')), findsNothing);
+  });
+
+  testWidgets('a row opens the canvas page without dragging', (tester) async {
+    final saved = newCanvasPane, savedCaps = caps;
+    addTearDown(() {
+      newCanvasPane = saved;
+      caps = savedCaps;
+    });
+    caps = PlatformCaps.forOs('ios');
+    final panes = <FakePane>[];
+    newCanvasPane = () {
+      final p = FakePane(() => Duration.zero);
+      panes.add(p);
+      return p;
+    };
+    await boot(tester);
+    final a = s.createProject('甲')!;
+    s.canvasIndex.debugSummary(ready(a.id, 'canvas/进度.canvas'));
+    await tester.pump();
+    await tester.tap(find.byKey(Key('home-canvas-${a.id}')));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.byType(CanvasPage), findsOneWidget);
+    expect((s.canvas?.project, s.canvas?.drag, s.canvas?.touch), (a.id, false, true));
+    expect(s.canvasShown, isFalse, reason: 'a page of the browser, not the main area');
+    // 完成: the page goes, and the canvas with it.
+    await tester.tap(find.byKey(const Key('doc-done')));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.byType(CanvasPage), findsNothing);
+    expect(s.canvas, isNull);
+    expect(panes.single.calls, contains('close'));
+  });
 }
+

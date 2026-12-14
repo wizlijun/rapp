@@ -60,6 +60,9 @@ class _CanvasPageState extends State<CanvasPage> {
   /// The web view is in a window of its own; the page could not be shown.
   bool _detached = false, _failed = false;
 
+  /// Where taps went before this page took them; they go there again when it lets go.
+  void Function(CanvasOpen)? _before;
+
   /// The report open beside the canvas (computer), and the canvas it is of.
   CanvasReport? _report;
   String? _file;
@@ -97,6 +100,14 @@ class _CanvasPageState extends State<CanvasPage> {
   @override
   void dispose() {
     _detach(_c);
+    // A page of the browser holds its canvas: the canvas goes with it (preflight P20). On a computer the main area
+    // decides.
+    if (!_embedded) {
+      final state = widget.state, c = _c;
+      scheduleMicrotask(() {
+        if (identical(state.canvas, c)) state.closeCanvas();
+      });
+    }
     super.dispose();
   }
 
@@ -104,13 +115,18 @@ class _CanvasPageState extends State<CanvasPage> {
     // A page made again while the web view is in its own window shows the placeholder, not a second view.
     _detached = c.pane.detached;
     _file = c.file;
+    _before = c.onOpen;
     c.onOpen = _open;
     c.addListener(_changed);
     _events = c.pane.events.listen(_heard);
+    // Tapped in the canvas's own window while this page was not up (C2): done now that it is.
+    final waiting = widget.state.takeCanvasOpen(c);
+    if (waiting != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(waiting));
   }
 
   void _detach(CanvasController c) {
-    if (c.onOpen == _open) c.onOpen = null;
+    if (c.onOpen == _open) c.onOpen = _before;
+    _before = null;
     c.removeListener(_changed);
     unawaited(_events.cancel());
   }
@@ -121,6 +137,7 @@ class _CanvasPageState extends State<CanvasPage> {
       // Another canvas from ▾: the report was of a card of the one before.
       if (_c.file != _file) {
         _file = _c.file;
+        if (_report != null) unawaited(_pane.select(null));
         _report = null;
       }
     });
@@ -205,6 +222,7 @@ class _CanvasPageState extends State<CanvasPage> {
       child: PopupMenuButton<String>(
         key: const Key('canvas-switch'),
         tooltip: '换一张画布',
+        popUpAnimationStyle: popupMotion(context),
         onSelected: (f) => unawaited(_c.switchTo(f)),
         itemBuilder: (_) => [
           for (final f in all) PopupMenuItem(key: Key('canvas-pick-$f'), value: f, child: Text(canvasName(f))),
@@ -243,6 +261,7 @@ class _CanvasPageState extends State<CanvasPage> {
           PopupMenuButton<void>(
             key: const Key('canvas-more'),
             tooltip: '更多',
+            popUpAnimationStyle: popupMotion(context),
             icon: const Icon(Icons.more_horiz, size: barIconSize),
             itemBuilder: (_) => [
               PopupMenuItem<void>(
@@ -299,6 +318,14 @@ class _CanvasPageState extends State<CanvasPage> {
     final t = RappTokens.of(context);
     final report = _report;
     final fast = MediaQuery.disableAnimationsOf(context);
+    final column = report == null
+        ? const SizedBox(width: 0)
+        : Container(
+            key: const Key('canvas-report'),
+            width: canvasReportWidth,
+            decoration: BoxDecoration(color: t.float.first, border: Border(left: t.side())),
+            child: _reportView(report, _closeReport),
+          );
     return ColoredBox(
       color: t.bg,
       child: Column(children: [
@@ -308,18 +335,15 @@ class _CanvasPageState extends State<CanvasPage> {
           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Expanded(child: _body(context)),
             if (_embedded)
-              AnimatedSize(
-                duration: fast ? Duration.zero : const Duration(milliseconds: 180),
-                alignment: Alignment.centerLeft,
-                child: report == null
-                    ? const SizedBox(width: 0)
-                    : Container(
-                        key: const Key('canvas-report'),
-                        width: canvasReportWidth,
-                        decoration: BoxDecoration(color: t.float.first, border: Border(left: t.side())),
-                        child: _reportView(report, _closeReport),
-                      ),
-              ),
+              // Without motion, no AnimatedSize: one of no duration re-lays itself out while being laid out.
+              if (fast)
+                column
+              else
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  alignment: Alignment.centerLeft,
+                  child: column,
+                ),
           ]),
         ),
       ]),

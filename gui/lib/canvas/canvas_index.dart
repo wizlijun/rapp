@@ -207,6 +207,13 @@ class CanvasIndex extends ChangeNotifier {
 
   CanvasSummary? of(String project) => _summaries[project];
 
+  /// Puts [s] as its project's summary, as a refresh would (tests).
+  @visibleForTesting
+  void debugSummary(CanvasSummary s) {
+    _summaries[s.project] = s;
+    _notify();
+  }
+
   /// The projects with canvases, in project order; also those whose repo device is away, with the canvases kept from
   /// it (D27).
   List<CanvasSummary> get withCanvases => [

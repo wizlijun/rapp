@@ -1,8 +1,13 @@
 /// The phone home page, read-only: what waits for you, what is working, what finished (V1b Task 6, H1-H11).
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../canvas/canvas_entry.dart' show canvasReadyLine, openCanvasPage;
+import '../canvas/canvas_index.dart' show CanvasSummary, canvasName;
+import '../view/browser.dart' show closeBrowser;
 import '../ui/access_setup.dart' show openAccessPage;
 import '../ui/card_menu.dart' show cardActed;
 import '../ui/host_badge.dart';
@@ -34,6 +39,9 @@ import 'widgets.dart';
 
 const _maxRows = 5;
 const _maxWorking = 3;
+
+/// The 画布 rows shown before 「还有 N 个」.
+const _maxCanvases = 3;
 
 /// The bottom row's labels (voice-bottom design): the wide bar says where the words go.
 const homeAssistantLabel = '按住说话，跟助理说';
@@ -84,6 +92,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late final AppLifecycleListener _life;
   bool _all = false;
   bool _allWorking = false;
+  bool _allCanvases = false;
   final _workKey = GlobalKey();
 
   /// The first working row under a Host card: where 「N 个在干活」 takes you when the 「在干活的」 list is not shown.
@@ -118,6 +127,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _nav.pendingDraft = null;
       _all = false;
       _allWorking = false;
+      _allCanvases = false;
     }
   }
 
@@ -362,6 +372,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     if (done.isNotEmpty) _done(done, style, t),
                   ],
                 ),
+              ?_canvases(context, style, t),
               // No devices yet: the 还没有设备 card above stands in for an empty list.
               if (empty && !_s.noDevicesYet) ...[
                 Padding(
@@ -687,6 +698,71 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
       ],
     );
+  }
+
+  /// 画布 (canvas spec U17, plan C C14): one row for each project with a canvas; none, no section.
+  Widget? _canvases(BuildContext context, TextStyle style, RappTokens t) {
+    final all = _s.canvasIndex.withCanvases;
+    if (all.isEmpty) return null;
+    final list = _allCanvases || all.length <= _maxCanvases ? all : all.take(_maxCanvases).toList();
+    final rest = all.length - list.length;
+    final now = _s.now();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _heading('画布', style, t),
+        for (final c in list) _canvasRow(context, c, now, style, t),
+        if (rest > 0)
+          InkWell(
+            key: const Key('home-canvas-more'),
+            onTap: () => setState(() => _allCanvases = true),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: phoneTap),
+              alignment: Alignment.centerLeft,
+              child: Text('还有 $rest 个', style: style.copyWith(color: t.muted)),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _canvasRow(BuildContext context, CanvasSummary c, DateTime now, TextStyle style, RappTokens t) {
+    final project = _s.projects.where((p) => p.id == c.project).firstOrNull?.name ?? c.project;
+    return InkWell(
+      key: Key('home-canvas-${c.project}'),
+      onTap: () => unawaited(openCanvasPage(context, _s, c.project, drag: false, onEnter: _enterFromCanvas)),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: phoneTap),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(children: [
+          Icon(Icons.dashboard_outlined, size: 18, color: t.muted),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text('$project · ${canvasName(c.canvases.first)}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text)),
+              Text(canvasReadyLine(c, now),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style.copyWith(color: t.muted, fontSize: (style.fontSize ?? 14) - 2)),
+            ]),
+          ),
+          Text('›', style: style.copyWith(color: t.muted)),
+        ]),
+      ),
+    );
+  }
+
+  /// A working card on the canvas: the browser closes and its terminal opens, as from a row here (C3).
+  void _enterFromCanvas(BuildContext page, String device, String term, String name) {
+    closeBrowser(page);
+    final key = '$device/$term';
+    if (_enter.isOpen(key) && _s.currentKey == key) {
+      _nav.enter(key);
+      return;
+    }
+    unawaited(_s.openOrSwitch(device, term, name, tagCurrentProject: false));
+    _enter.arm(device: device, key: key);
   }
 
   Widget _done(List<DoneRow> done, TextStyle style, RappTokens t) => Column(

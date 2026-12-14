@@ -281,6 +281,7 @@ void main() {
     await r.controller.switchTo(releaseFile);
     await t.pumpAndSettle();
     expect(find.byKey(const Key('canvas-report')), findsNothing);
+    expect(r.pane.selects, ['c1/r/a', null, 'c1/r/a', null], reason: 'the page lets go of the card too');
     await r.down(t);
   });
 
