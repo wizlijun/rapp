@@ -553,6 +553,34 @@ pub fn queue_wake(dir: &Path, reason: &str) -> Result<(), String> {
     push_wakes(&s, &[reason.to_string()])
 }
 
+/// What [`tell_version`] keeps: the last version the Host was woken for.
+pub const VERSION_TOLD: &str = "update.json";
+
+#[derive(Serialize, Deserialize, Default)]
+struct VersionTold {
+    told: Option<String>,
+}
+
+/// Why the Host is woken for a new version of rApp (update-notify, SF-261214-02).
+pub fn version_reason(latest: &str, current: &str) -> String {
+    format!("新版本 {latest} 发布了（现在 {current}），运行 rapp update --yes 升级，完了说一句结果")
+}
+
+/// `latest`, newer than the running `current`, queued to wake the Host unless it was for that version already: once a
+/// version. True when it was queued now.
+pub fn tell_version(dir: &Path, latest: &str, current: &str) -> Result<bool, String> {
+    let s = Store::of(dir);
+    let _lock = s.lock_wait(LOCK_WAIT)?;
+    let mut t: VersionTold = s.load(VERSION_TOLD).unwrap_or_default();
+    if t.told.as_deref() == Some(latest) {
+        return Ok(false);
+    }
+    push_wakes(&s, &[version_reason(latest, current)])?;
+    t.told = Some(latest.to_string());
+    s.save(VERSION_TOLD, &t)?;
+    Ok(true)
+}
+
 /// The last round, if any.
 pub fn last_round(dir: &Path) -> Option<RoundInfo> {
     Store::of(dir).load(ROUND)
@@ -1197,5 +1225,20 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         assert_eq!(last_patrol_day(&log, "2026-12-10").as_deref(), Some("2026-12-09"));
         assert_eq!(daily_text(&log, &[], "2026-12-09").unwrap(), "12-09（上一个有巡检的日子）巡检了 1 轮，没有终端 blocked 或 error");
         assert_eq!(went_bad("21 个终端，zsh-2-2 从 done 变成 blocked；a.b 从 x 变成 error；c 从 blocked 变成 working"), [("zsh-2-2".to_string(), "blocked".to_string()), ("a.b".into(), "error".into())]);
+    }
+
+    /// A new version wakes the Host once (update-notify, SF-261214-02); the next one again.
+    #[test]
+    fn a_new_version_is_told_once() {
+        let h = Host::new();
+        assert_eq!(tell_version(h.dir(), "0.5.0", "0.4.1"), Ok(true));
+        assert_eq!(wakes(h.dir()), ["新版本 0.5.0 发布了（现在 0.4.1），运行 rapp update --yes 升级，完了说一句结果"]);
+        take_wakes(h.dir(), 1).unwrap();
+        assert_eq!(tell_version(h.dir(), "0.5.0", "0.4.1"), Ok(false), "the same version again");
+        assert!(wakes(h.dir()).is_empty());
+        assert_eq!(tell_version(h.dir(), "0.5.1", "0.4.1"), Ok(true), "a newer one");
+        assert_eq!(wakes(h.dir()).len(), 1);
+        let (line, n) = crate::wake_line(&wakes(h.dir()));
+        assert_eq!((line.as_str(), n), ("巡检：新版本 0.5.1 发布了（现在 0.4.1），运行 rapp update --yes 升级，完了说一句结果", 1));
     }
 }

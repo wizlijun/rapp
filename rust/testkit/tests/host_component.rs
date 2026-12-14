@@ -60,6 +60,17 @@ impl Rig {
 
     /// [`Rig::start_on`] with the app lock's places.
     async fn start_with(windows: Windows, opts: HostOpts, applock: Option<rapp_applock::wipe::Places>, prepare: impl FnOnce(&Path)) -> Rig {
+        Rig::start_full(windows, opts, applock, None, prepare).await
+    }
+
+    /// [`Rig::start_with`] with an updater: its programs and timings.
+    async fn start_full(
+        windows: Windows,
+        opts: HostOpts,
+        applock: Option<rapp_applock::wipe::Places>,
+        update: Option<(Arc<dyn rapp_service::Runner>, rapp_service::UpdateOpts)>,
+        prepare: impl FnOnce(&Path),
+    ) -> Rig {
         let (root, at) = (&windows.root, windows.root.display());
         std::fs::create_dir_all(root.join("agent").join(&windows.id)).unwrap();
         script(
@@ -78,7 +89,10 @@ impl Rig {
         prepare(root);
         // The AI tool's status command runs here, not in the user's own home.
         let opts = HostOpts { home: Some(root.clone()), ..opts };
-        let svc = windows.service_with(Some(opts), applock).await;
+        let svc = match update {
+            Some((runner, u)) => windows.service_full(Some(opts), applock, runner, Some(u)).await,
+            None => windows.service_with(Some(opts), applock).await,
+        };
         Rig { svc, windows }
     }
 
@@ -1749,4 +1763,98 @@ async fn a_locked_app_does_not_stop_a_line_to_the_host() {
     let (code, out, err) = p.term(&["send", "mini/host", "zqthird"]).await;
     assert_eq!((code, out.as_str(), err.as_str()), (3, "", "mini：那台是公共电脑，不让别的设备连进来\n"));
     assert_eq!(p.b.lines("got").len(), 2, "{:?}", p.b.lines("got"));
+}
+
+// ---- a new version of rApp (update-notify, SF-261214-02) ----
+
+/// An updater whose source has 0.5.0 while 0.4.1 runs: `latest.json` comes, the download fails (nothing installs).
+fn new_version_source(root: &Path) -> (Arc<dyn rapp_service::Runner>, rapp_service::UpdateOpts) {
+    use rapp_update::fake::{arg_after, FakeRunner};
+    use rapp_update::runner::{Out, CODESIGN, PLUTIL};
+    let bundle = root.join("Applications/rapp.app");
+    std::fs::create_dir_all(bundle.join("Contents")).unwrap();
+    let manifest = json!({
+        "version": "0.5.0", "notes": "x",
+        "assets": {"macos-arm64": {"url": "https://example.invalid/releases/download/v0.5.0/rapp-0.5.0-macos-arm64.zip", "sha256": "0".repeat(64), "size": 10}},
+    })
+    .to_string();
+    let runner = FakeRunner::new()
+        .on(PLUTIL, |_| Out::ok("0.4.1\n"))
+        .on(CODESIGN, |a| match a[0].as_str() {
+            "--verify" => Out::ok(""),
+            _ => Out { code: 0, stdout: String::new(), stderr: "designated => identifier \"com.rapp.rapp\"\n".into() },
+        })
+        .on(&rapp_update::runner::curl(), move |a| {
+            let o = arg_after(a, "-o").unwrap();
+            if o.ends_with("latest.json.tmp") {
+                std::fs::write(o, &manifest).unwrap();
+                return Out::ok("");
+            }
+            Out::fail(22, "The requested URL returned error: 404")
+        });
+    let opts = rapp_service::UpdateOpts {
+        bundle,
+        launchd: true,
+        cache_dir: root.join("update-cache"),
+        first_check: Duration::from_millis(50),
+        tick: Duration::from_secs(2),
+        idle_poll: Duration::from_secs(1),
+        healthy_after: Duration::from_secs(60),
+        gui_wait: Duration::from_millis(300),
+        install_level: None,
+        quiet: Duration::ZERO,
+        auto_backoff: Duration::ZERO,
+        switcher: None,
+    };
+    (Arc::new(runner), opts)
+}
+
+fn updating_windows() -> Windows {
+    let more = json!({"key": rapp_wire::Key::new_local().to_string(), "update_url": "https://example.invalid/latest.json"});
+    Windows::of(ID, &more)
+}
+
+const NEW_VERSION: &str = "巡检：新版本 0.5.0 发布了（现在 0.4.1），运行 rapp update --yes 升级，完了说一句结果";
+
+/// The updater finds a newer version: the Host is woken once with it, and not again for the same version.
+#[tokio::test]
+async fn a_new_version_wakes_the_host_once() {
+    let windows = updating_windows();
+    let update = new_version_source(&windows.root);
+    let a = Rig::start_full(windows, host_opts(), None, Some(update), |root| {
+        let dir = root.join("agent").join(ID);
+        std::fs::write(dir.join("rapp-host.json"), r#"{"every_minutes": 2}"#).unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
+    })
+    .await;
+    let dir = a.root.join("agent").join(ID);
+    a.until("the Host is told of 0.5.0", |a| a.lines("got").iter().any(|l| l == NEW_VERSION)).await;
+    // More rounds and more checks of the updater: the same version is not told again.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let got = a.lines("got");
+    assert_eq!(got.iter().filter(|l| l.contains("新版本")).count(), 1, "{got:?}");
+    let told: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(".rapp-host/update.json")).unwrap()).unwrap();
+    assert_eq!(told["told"], "0.5.0");
+    let n = log_events(&a.home()).into_iter().filter(|e| e["ev"] == "host_new_version").count();
+    assert_eq!(n, 1);
+}
+
+/// With the patrol off, a new version wakes nobody.
+#[tokio::test]
+async fn a_new_version_wakes_nobody_without_the_patrol() {
+    let windows = updating_windows();
+    let update = new_version_source(&windows.root);
+    let a = Rig::start_full(windows, host_opts(), None, Some(update), |root| {
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD]}));
+    })
+    .await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    let end = Instant::now() + LONG;
+    while a.ipc(json!({"cmd": "status"})).await["update"]["latest"] != "0.5.0" {
+        assert!(Instant::now() < end, "never checked: {}", a.ipc(json!({"cmd": "status"})).await["update"]);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!a.lines("got").iter().any(|l| l.contains("新版本")), "{:?}", a.lines("got"));
+    assert!(!a.root.join("agent").join(ID).join(".rapp-host/update.json").exists());
 }
