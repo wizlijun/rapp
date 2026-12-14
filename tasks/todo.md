@@ -5056,3 +5056,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.229-omarchy-x86_64.tar.gz`（43,126,363 bytes，`e085b9abe39be71e305b6d74d6d5612adc251a65e5e7d6f9ebc3ceecb0a6ecaf`）
   - `rapp-omarchy-0.15.229-1-x86_64.pkg.tar.zst`（40,127,394 bytes，`bfa2ee7777f1a17a9335c22686a6a4e550a3364ed44a813be19291b4101d5165`）
   - `rapp-0.15.229-omarchy-x86_64-SHA256SUMS`（211 bytes，`419ecef55913c6624aacb7bbb75466d72309fb04431944ec08f2d2a691ce7775`）
+
+## Linux 0.15.230 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.230`（GitHub Release ID `481321935`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015230-parity.md`），涵盖 `fix/link-page`（`SF-261214-04`：分享外链页面折叠 YAML front matter 并内置 `pele.global.js` 渲染 Mermaid 图、暗色主题调亮灰字）与 `feat/canvas-entry`（`SF-261214-05`：总览项目块新增「画布」入口、无画布时提供 3 个交互示例画布，在 Linux WebKitGTK 嵌入式画布上直接生效）。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Rust `rapp-service` `res::link::page::` 8/8 通过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `test/canvas/` + `overview_test.dart` `+477 ~2` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.230`（Release ID `481321935`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.230-omarchy-x86_64.tar.gz`（43,406,312 bytes，`3db727864c3732048eaa8de48e603209258eb9792cd6cd9889aaa41c382a23cc`）
+  - `rapp-omarchy-0.15.230-1-x86_64.pkg.tar.zst`（40,401,820 bytes，`8d8deaf167e8aabb82e0aaf805bf3a7266caffe8860ab86bd147f10f3bc30e99`）
+  - `rapp-0.15.230-omarchy-x86_64-SHA256SUMS`（211 bytes，`11a1280313b307be7c053cae1651122ab063838e84d4f0067f0c6df37c5285f8`）
