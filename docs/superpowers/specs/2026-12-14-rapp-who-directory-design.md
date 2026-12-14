@@ -21,12 +21,12 @@
 | D10 | 设备上跑的内容有明确边界：公司设备跑公司项目和公司的服务，个人设备跑个人生产力的服务。Host 管的都和自己这台设备有关，责任边界清楚，公私边界也清楚。用户往往一体地想到一件事、跟助理说完，助理再去分辨是公事还是私事、该去哪台电脑找哪个 Host。边界由用户自己通过设备来控制，产品不用太操心。 |
 | D11 | 把「设备即边界」当成特色：将来的企业版多做公司资产的管控，个人这块放松。 |
 | D12 | 分两块。已经定了的事，Host 只陈列事实，列出本机上正在跑的；用户自己按工作和生活、个人和公司的边界去调。Host 自己创建、自己搭的长期任务分不清公私，所以要有一处告诉它这台机器管哪一方面：Host 按这个范围在自己电脑上做事；超出的，它自己不去做；人要它做时提醒一下，但不直接拒绝，主人才是主人。 |
+| D13 | 设范围不用 CLI 命令：这是人和 Host 之间的对话，应该存在 Host 的那几个 markdown 文件里，也可以在 Host 的设置界面直接改。 |
 | D14 | 公司电脑和个人电脑在同一个 rApp 网里（同一把 relay key、同一个中心服务），所以所有设备一张目录。 |
 | D15 | 第一期做一个只读的目录页：按设备分组，写明范围、职责，下面列服务，标着在跑还是停了。只能看，不能改。 |
 | D16 | 东家已经有第二台带 Host 的设备，两台之间的验收直接用它。 |
 | D17 | 命名定为 `rapp who`，中文「能力目录」。 |
 | D18 | 别的 Host 托来的活，默认不问东家：接活的 Host 过一遍就办；东家标了「每次都问东家」（`ask_owner`）的服务才问。`CORE.md` 里永远先问的几类照旧一律先问。 |
-| D13 | 设范围不用 CLI 命令：这是人和 Host 之间的对话，应该存在 Host 的那几个 markdown 文件里，也可以在 Host 的设置界面直接改。 |
 
 ## 1. 一句话
 
@@ -38,9 +38,9 @@
 | --- | --- |
 | `CORE.md` | Host 的责任清单，对内：替东家担什么、什么永远先问。没有「这台电脑能对外提供什么」。只有东家能改 |
 | `PEERS.md` | host-mail 技能的通讯录（东家这台只有自己一行），不是产品的一部分 |
-| `rapp host send --on <设备>` | 跨设备给另一个 Host 送一句话，句尾带来源；已合进本机 main，未发版 |
-| 中心服务的内置块 | `services/center/src/builtin.rs` 的 `table` 一行一块，各有前缀 `/<名字>/v1/…` 和自己的数据目录。`inputs` 是「同一 id 再写就取代、旧行留在按月只追加的文件里」，`pins` 是「后写的赢、删除记 gone」 |
-| CLI 找中心服务 | `rapp gather` 经本机服务的 IPC 转到中心服务（`rust/cli/src/gather.rs`、`rust/cli/src/center.rs`），别的设备经 relay，已通 |
+| `rapp host send --on <设备>` | 跨设备给另一个 Host 送一句话，句尾带来源；0.15.224 起已发版 |
+| 中心服务的内置块 | `services/center/src/builtin.rs` 的 `table` 一行一块，各有前缀 `/<名字>/v1/…` 和自己的数据文件或目录（`Disk::File` 由入口约一秒后整个存；`Disk::Dir` 由块自己写）。`inputs` 是「同一 id 再写就取代、旧行留在按月只追加的文件里」，`pins` 是「后写的赢、删除记 gone」 |
+| CLI 找中心服务 | 两种做法都有：`rapp gather` 把记录经本机服务的 IPC（`gather_add`）交给本机服务，由它转到中心服务（`rust/cli/src/gather.rs`）；`rapp center prefs` 从本机服务的 IPC `state` 拿到中心服务的地址后直接连（`rust/cli/src/center.rs`）。中心服务在别的设备上时，这个地址是本机映射到那台的端口，经 relay，已通 |
 | 终端和 app | `rapp term ls` 列终端（编号、名字、前台程序、目录）；`rapp app ls` 列能操作的图形 app |
 | 巡检 | Host 组件按 `PATROL.md` 定时叫醒 Host；机械的检查在 `rust/patrol` 里做，不花模型 |
 | 能力目录 | 没有 |
@@ -200,7 +200,7 @@ rapp who scan [--json]                         列出本机在监听、目录里
 
 - `put`：CLI 填 `device`；核对 §5.2 的必填字段、`check` 的样子、`runs_in` 只有一种；`id` 由 `device` 和记录里的 `name`（短名）拼成。也可以全用参数写【留给实现：参数版和 JSON 版二选一或都给，实现时定】。
 - `duty add / rm`：读本机 Host 条目，改 `duties`，整条写回。第一次写时连 `device_name`、`name` 一起建出来。`--approved` 必填，日期不能晚于今天。
-- 写之前没有 Host（本机没有带 `host_agent` 的 Host 目录）：拒绝，「这台没有 Host，服务没有主」。
+- 写之前没有 Host（本机没有在用的 Host：Host 组件没开，或 Host 目录里还没有 `rapp-host.json`，即本机服务的 IPC `host_profile` 拿不到档案）：拒绝，「这台没有 Host，服务没有主」。
 
 ### 7.3 `check` 和 `scan`
 
@@ -217,7 +217,7 @@ rapp who scan [--json]                         列出本机在监听、目录里
 
 Host 组件每一轮巡检顺手跑一次 `rapp who check` 的同一段代码，不叫醒 Host、不花模型【我定的】。跑在 Host 组件里（`rust/service/src/host/component.rs`），`rust/patrol` 不连网、不碰终端，只负责把「服务停了」写进叫醒的那句话。目录里本机一条服务都没有就跳过。服务从 up 变成 down，这一轮的叫醒里加一句「服务 <title> 停了」，由 Host 决定要不要起它、要不要告诉东家；down 一直是 down 不重复说。
 
-## 7.6 目录页（只读，D15）
+### 7.6 目录页（只读，D15）
 
 ```
 能力目录                              目录 12-14 10:32 的样子
@@ -287,7 +287,7 @@ Host 组件每一轮巡检顺手跑一次 `rapp who check` 的同一段代码，
 | 技能和样板 | `integrations/host/rapp-host-who.md`（新）、`rapp-host-dispatch.md` 一句、`integrations/host/docs/PATROL.md` 一行；`rapp host install` 拷新技能 |
 | 范围 | `integrations/host/docs/CORE.md` 样板加一节；Host 设置页加「范围」一块（`gui/` 设置页 + `rust/service/src/host/settings.rs` 读写这一节）；Host 组件每轮抄进目录 |
 | 目录页 | `gui/lib/` 新页面 + Host 卡片菜单一项 + 本机页中心服务一行；经现有的中心服务连接读 `who` 块 |
-| 词汇表 | `2026-12-10-rapp-host-glossary.md` 加 §4 三个词 |
+| 词汇表 | `2026-12-10-rapp-host-glossary.md` 加 §4 四个词 |
 
 ## 10. 验收
 
@@ -320,10 +320,10 @@ Host 组件每一轮巡检顺手跑一次 `rapp who check` 的同一段代码，
 5. 历史放一个只追加的文件（§6.2）；状态只在 up/down 翻转时进历史。
 6. 超过 2 小时没核对就标出来（§6.3）。
 7. CLI 只让写本机设备的条目（§6.4）。
-8. 巡检每轮机械地跑 `check`，服务停了才叫醒 Host（§7.4）。
+8. 巡检每轮机械地跑 `check`，服务停了才叫醒 Host（§7.5）。
 9. `scan` 第一期不做 Windows（§7.3）。
 10. 东家说「你自己做」的照做，不先托人（§8.1 第 5 条）。
 11. 终端按名字对；同名不止一个时这一轮不报（§7.3）。
 12. 中心服务连不上时写入当场失败、不排队（§7.4）。
-14. 目录页的入口放在 Host 卡片菜单和本机页中心服务那一块；页面不显示 `how`、`start`，不显示旧副本（§7.6）。
 13. 范围的英文原语叫 `scope`、中文「范围」，原文是 `CORE.md` 的「## 范围」一节，Host 组件抄进目录；Host 没有范围时照旧做事，只问东家一次（§5.5、§8.4）。
+14. 目录页的入口放在 Host 卡片菜单和本机页中心服务那一块；页面不显示 `how`、`start`，不显示旧副本（§7.6）。

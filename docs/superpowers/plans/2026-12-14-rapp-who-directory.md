@@ -36,6 +36,7 @@
 **Files:**
 - Create: `rust/who/Cargo.toml`、`rust/who/src/lib.rs`、`rust/who/src/rec.rs`、`rust/who/src/render.rs`
 - Modify: `rust/Cargo.toml`（members 加 `"who"`，dependencies 加 `rapp-who = { path = "who" }`）
+- 注意：workspace 的 `[workspace.dependencies]` 里没有 `chrono`；`rust/who/Cargo.toml` 照 `rust/patrol/Cargo.toml` 自己写 `chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }`
 
 **Interfaces:**
 - Produces（`rapp_who::`）：
@@ -61,8 +62,8 @@
 ### Task 2: 中心服务的 `who` 块
 
 **Files:**
-- Create: `services/center/src/who/mod.rs`、`services/center/src/who/tests.rs`、`services/center/api/who.md`、`services/center/api/samples/who.ndjson`
-- Modify: `services/center/src/builtin.rs`（`table` 末尾加 `Arc::new(WhoBlock::new())`）、`services/center/src/lib.rs`（`mod who;`）、`services/center/Cargo.toml`（依赖 `rapp-who`）
+- Create: `services/center/src/who/mod.rs`、`services/center/src/who/tests.rs`（块本身：重开、截断行、样例）、`services/center/tests/who.rs`（HTTP，起服务）、`services/center/api/who.md`、`services/center/api/samples/who.ndjson`
+- Modify: `services/center/src/builtin.rs`（`table` 末尾加 `Arc::new(WhoBlock::new())`）、`services/center/src/lib.rs`（`mod who;`，开头注释的块列表）、`services/center/Cargo.toml`（依赖 `rapp-who`）、`services/center/tests/entry.rs`（`health_is_v2_and_says_it_has_routes` 和 `routes_lists_the_builtins` 是写死的完整列表，加上 `who`）、`services/center/api/routes.md`、`services/center/README.md`（块列表）
 
 **Interfaces:**
 - Consumes: Task 1 `parse_id`、`base_check`、`MAX_ENTRY`、`MAX_ENTRIES`、`LOG_MAX`
@@ -74,9 +75,12 @@
   - `POST /who/v1/seen` body `{"items":[{"id","state","at"}]}` → 200 `{"flipped":[{"id","state"}]}`
   - 推送：`{"what":"who.changed","id","v"}`、`{"what":"who.seen","ids":[…]}`
   - `/v1/routes` 里 `{"name":"who","kind":"builtin","v":1}`；`/v1/health` 的 `size.who`
-- 存盘：`Disk::Dir("who")`，`who/log.ndjson` 只追加（每版一行、翻转一行），`who/seen.json` 整个写（变了大约一秒后，照 `state` 块的保存节奏）；`by` = 记录的 `device`
+- 存盘：`Disk::Dir("who")`，`who/log.ndjson` 只追加（每版一行、翻转一行；用 `disk::append`），`who/seen.json` 整个写（`disk::write`，变了大约一秒后）；`by` = 记录的 `device`
+  - `Disk::Dir` 的块没有入口的 saver：`cx.mark()` 只对 `Disk::File` 起作用（`entry.rs` 的 `serve_with_log`，`dirty` 只给 `File`）。所以 `seen.json` 的「一秒后写」自己在 `Builtin::spawn` 里起一个任务做（照 `entry.rs` 的 `saver`：`Notify` + `SAVE_AFTER`）
+  - 启动读 `log.ndjson`：截断的最后一行补换行、读不了的行跳过并记 `load_skipped`，照 `services/center/src/ledger.rs` 的 `Ledger::open`（`inputs` 就是用它）；`store` 用 `builtin::open_meta`
+  - `/v1/health` 的 `size.who` 由入口按 `Disk::Dir` 自动算，不用另写；但要实现 `mem_size`（照 `inputs/mod.rs`），否则没有数据目录时它是 0
 
-- [ ] **Step 1: 写失败的测试**（`who/tests.rs`，照 `inputs/tests.rs` 起服务的做法）
+- [ ] **Step 1: 写失败的测试**。HTTP 的（下面除了两个 `who_reload_*` 以外）放 `services/center/tests/who.rs`，照 `services/center/tests/inputs.rs`：`mod common;`、`common::start(Config)`、`get/put/request/watch`；重启照它的 `records_and_store_survive_restart_with_data_dir`（`tokio::spawn(serve(..))` 再 `abort`）。块本身的（两个 `who_reload_*`、样例）放 `src/who/tests.rs`，照 `src/inputs/tests.rs` 的 `bad_lines_are_skipped_and_a_cut_line_is_ended`（直接 `open` 一个目录，不起服务）
   - `put_then_all`：PUT 一条服务，`all` 里 `v == 1`、`rec` 原样；再 PUT，`v == 2`
   - `put_with_stale_base_is_409`：`v` 是 2 时 `PUT ?base=1` → 409 `{"v":2}`，`all` 不变；`PUT ?base=0` 给不存在的 id → 200
   - `delete_keeps_history`：DELETE 后 `all` 没有它，`log?id=` 有 3 项、第一项 `rec` 是 null
@@ -86,27 +90,28 @@
   - `who_reload_skips_cut_last_line`：手工在 `log.ndjson` 末尾写半行，重开后表是截断前的样子，再 PUT 一行能被下一次重开读到
   - `log_newest_first_and_capped`：写 600 版，`log` 回 500 项，第一项 `seq` 最大；`since` 只回 `at` 之后的
   - `routes_and_health_list_who`
-- [ ] **Step 2:** `cargo test -p rapp-center who` → 失败
+  - `the_samples_are_what_the_service_gives`（`src/who/tests.rs`，照 `pins/mod.rs` 里同名的测试：`include_str!` 样例逐行对）
+- [ ] **Step 2:** `cargo test -p rapp-center --test who` 和 `cargo test -p rapp-center --lib who` → 失败（`tests/who.rs` 里的测试名不带 `who`，只写过滤词跑不到它们）
 - [ ] **Step 3:** 实现 `WhoBlock`：内存里 `BTreeMap<id, (v, at, rec)>` + 全部历史行（`Vec`，整张目录小）；路由写法照 `pins/mod.rs`；推送用 `cx.publish`，在锁里发。`api/who.md` 照 `api/pins.md` 的格式写，样例照 `samples/pins.ndjson`
-- [ ] **Step 4:** `cargo test -p rapp-center` → 全过（含原有测试）
+- [ ] **Step 4:** `cargo test -p rapp-center` → 全过（含原有测试，特别是 `tests/entry.rs` 的两个列表）
 - [ ] **Step 5:** 提交 `feat(center): who 块——能力目录的当前表和历史`
 
 ### Task 3: CLI 读写：`ls`、`show`、`log`、`put`、`rm`、`duty`
 
 **Files:**
 - Create: `rust/cli/src/who.rs`
-- Modify: `rust/cli/src/center.rs`（把私有 `get` 推广成 `pub(crate) async fn call(url: &str, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String>`，`get` 改成调它）、`rust/cli/src/args.rs`（`"who"` 一段、`Cmd::Who`、`--help` 照规格 §7 的 9 行）、`rust/cli/src/main.rs`、`rust/cli/Cargo.toml`
+- Modify: `rust/cli/src/center.rs`（已有私有的 `async fn request(method: &str, url: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String>`，`get` 就是调它；把 `request` 改成 `pub(crate)` 直接用，不另写）、`rust/cli/src/args.rs`（`"who"` 一段、`Cmd::Who`、`--help` 照规格 §7 的 9 行）、`rust/cli/src/main.rs`、`rust/cli/Cargo.toml`
 
 **Interfaces:**
-- Consumes: Task 1 全部；Task 2 的 HTTP；`center::url()`
+- Consumes: Task 1 全部；Task 2 的 HTTP；`center::url()`（经 IPC `state` 拿地址，回 `Result<String, center::Why>`）；`center::request`
 - Produces：`pub enum What { Ls { device: Option<String> }, Show { id: String }, Log { id: Option<String>, since: Option<String> }, Put, Rm { id: String }, DutyAdd { name: String, text: String, approved: String }, DutyRm { name: String }, Check, Scan }`；`pub fn parse(rest: &[String]) -> Result<(What, bool /*json*/), String>`；`pub async fn run(what: What, json: bool) -> i32`
 - 副本：`<数据根>/local/who-cache.json`，内容 `{"at": <毫秒>, "all": <all 原样>}`，每次 `all` 成功后原子写
-- `put` 读 stdin 一条 JSON；本机设备编号和设备名、Host 名从本机服务 IPC 拿（照 `gather.rs` 取 `by.device` 的那次 IPC）；本机没有 Host（IPC `host_get` 回没有目录）就拒绝「这台没有 Host，服务没有主」
+- `put` 读 stdin 一条 JSON。本机设备编号和设备名：IPC `{"cmd":"status"}` 回的 `id`、`name`（`rust/service/src/state.rs` 的 `status`；CLI 里 `auth.rs` 也这样取）。Host 名和有没有 Host：IPC `{"cmd":"host_profile"}`，回 `ok: true` 时 `name` 就是 Host 名（档案里的名字，没有就是 Host 终端名，`rust/patrol/src/summary.rs` 的 `build`）；回错（Host 组件没开 `component_off`、`no data`、没有 `rapp-host.json`）就拒绝「这台没有 Host，服务没有主」。（`gather.rs` 自己不取 `by.device`，是本机服务在 `gather_add` 里填的；IPC `host_get` 在没有 Host 时也常回 `ok`，`config` 为 null，不能拿来判断。）`host_profile` 会带头像的 base64，只用 `name`
 - `duty add/rm`：GET `all` 取本机 Host 条目和它的 `v` → 改 `duties` → `PUT ?base=v`；409 重读重来一次，还 409 就退出 1「目录刚被改过，再试一次」
 - `check`、`scan`：IPC `{"cmd":"who_check"}`、`{"cmd":"who_scan"}`（Task 5、6 实现），这里只转发并打印
 - 退出码：0 成功（含用副本的 `ls`）；1 失败；中心服务旧（404）说「中心服务的版本还没有能力目录，要先升级中心服务那台」
 
-- [ ] **Step 1: 写失败的测试**（`who.rs` 内，起一个假的中心服务 HTTP，照 `center.rs` 现有测试的写法）
+- [ ] **Step 1: 写失败的测试**（`who.rs` 内，假的中心服务用 `center.rs` 现成的 `#[cfg(test)] pub(crate) mod testsrv`：`serve(replies)`、`ok_json`、`conflict`、`reply`、`body_of`，每个连接回下一条；本机设备编号、数据目录作参数传进要测的函数，测试里不走 IPC）
   - `parse_all_subcommands`：9 个子命令各一个用例；`duty add` 少 `--approved` 是 Err
   - `put_refuses_other_device`：记录里 `device` 不是本机 → Err，不发请求
   - `ls_falls_back_to_cache`：先成功一次（写了副本），再让服务连不上：输出第一行以「中心服务连不上，这是」开头，返回 0；没有副本时返回 1
@@ -150,23 +155,23 @@
 - Modify: `rust/service/src/lib.rs`（`mod who;`）、`rust/service/src/ipc.rs`（`"who_check"`、`"who_scan"` 两行，照 `gather_add`）、`rust/service/src/host/component.rs`（`patrol()` 里 `Some((Ok(o), queued, last))` 那一支末尾调 `self.who_round().await`）、`rust/service/Cargo.toml`
 
 **Interfaces:**
-- Consumes: Task 1 `Check`、`parse_id`、`host_id`；Task 2 HTTP；Task 4 `scope::read`；`gather::open` 连中心服务的做法（`StateDial` + `outbox::send::connect` + `Conn::get/put_json/post_json`）；`host::component::term_rows`；`rapp_patrol::round::queue_wake`
+- Consumes: Task 1 `Check`、`parse_id`、`host_id`；Task 2 HTTP；Task 4 `scope::read`；`gather/mod.rs` 私有的 `open` 和 `dest` 连中心服务的做法（`StateDial` + `outbox::send::connect` + `Conn::get/put_json/post_json`；`put_json` 只回状态码，不回正文）；rapp-term 的 `{"op":"named","name"}`（经 `crate::term::local`，照 `host/component.rs` 的 `terms()`，回 `terms`、`busy`）；`rapp_patrol::round::queue_wake`、`round::wakes`
 - Produces：
   - `pub(crate) struct CheckOut { pub rows: Vec<CheckRow>, pub flipped_down: Vec<String /*title*/>, pub reported: bool }`，`pub(crate) struct CheckRow { pub id: String, pub title: String, pub up: Option<bool> /*None: 认不准*/, pub note: String }`
   - `pub(crate) async fn check(state: &Arc<State>) -> Result<CheckOut, String>`：GET `all` → 取本机设备的服务 → 逐条核对 → POST `seen`（只报 `up` 是 `Some` 的）；连不上中心服务时 `reported: false`、只给本机结果
   - `pub(crate) async fn sync_host(state: &Arc<State>, dir: &Path) -> Result<bool, String>`：读范围和 Host 名；和目录里 `host:<本机>` 的 `scope`、`name`、`device_name` 一样就不写；不一样就带 `base` PUT，保留 `duties`；409 重读重来一次；目录里没有这条且范围为空就不建
   - `pub(crate) async fn check_ipc(state, cmd) -> Value`：`{"ok":true,"rows":[{"id","title","up","note"}],"reported":bool}`
-  - `procs.rs`：`pub(crate) struct Proc { pub pid: u32, pub ppid: u32, pub comm: String }`、`pub(crate) fn list() -> Vec<Proc>`（macOS、Linux 跑 `ps -axo pid=,ppid=,comm=`；别的平台空）
-  - 核对：`Port` 连 `127.0.0.1:<port>` 超时 1 秒；`Term` 在 `term_rows` 里按名字找，正好一个 → up，没有 → down，多个 → `None`、note「有 N 个终端叫 <名字>，认不准」；`App` 在 `procs::list` 里找 `comm` 含 `/<名字>.app/`（macOS）或 `comm == 名字`（Linux）；`Process` 找 `comm` 的文件名等于名字
-  - `who_round`（component 的私有方法）：目录里本机没有服务也没有 Host 条目、且范围为空就什么都不做；否则先 `sync_host`，再 `check`；`flipped_down` 每个 `queue_wake(dir, "服务 <title> 停了")`；全程 `off_thread` / 超时，失败只记日志（不带内容），不影响这一轮巡检
+  - `procs.rs`：`pub(crate) struct Proc { pub pid: u32, pub ppid: u32, pub comm: String }`、`pub(crate) fn list() -> Option<Vec<Proc>>`（macOS、Linux 跑 `ps`；拿不到进程表、或别的平台：`None`。`None` 时 `App`、`Process` 这一轮是 `up: None` 不报，不能当 down）
+  - 核对：`Port` 连 `127.0.0.1:<port>` 超时 1 秒；`Term` 问 rapp-term `{"op":"named","name":<名字>}`：正好一个 → up，没有 → down，多个 → `None`、note「有 N 个终端叫 <名字>，认不准」；出错或回 `busy` → `None`（看不清，不报）。不用 `term_rows`：它在看不清时回空表，会被当成 down；`App` 在 `procs::list` 里找 `comm` 含 `/<名字>.app/`（macOS）或 `comm == 名字`（Linux）；`Process` 找 `comm` 的文件名等于名字
+  - `who_round`（`host/component.rs` 里 `impl Host` 的私有方法）：目录里本机没有服务也没有 Host 条目、且范围为空就什么都不做；否则先 `sync_host`，再 `check`；`flipped_down` 每个 `queue_wake(dir, "服务 <title> 停了")`，然后照 `new_version` 的写法再读一次 `round::wakes(dir)` 交给 `self.set_wake`（`patrol()` 那一支先前的 `set_wake(queued)` 是在这之前读的）；全程 `off_thread` / 超时，失败只记日志（不带内容），不影响这一轮巡检。逻辑放成 `who` 模块里的一个函数（回要叫醒的句子），`who_round` 只调它，`round_queues_wake_on_down` 测这个函数
 
-- [ ] **Step 1: 写失败的测试**（`who/tests.rs`，假中心服务 + 假终端表，照 `gather/tests.rs`）
+- [ ] **Step 1: 写失败的测试**（`who/tests.rs`，假中心服务 + 假终端表，照 `gather/tests.rs`：它用 `Dial` trait 和 `outbox::send::fake`，所以要测的函数对连接和终端表留注入口，不直接拿 `&Arc<State>`）
   - `port_up_and_down`：开一个本机监听端口 → up；关掉 → down，`flipped_down` 含它的 `title`
   - `two_terms_same_name_not_reported`：两个终端同名 → 该条 `up: None`，POST 的 `seen` 里没有它
   - `offline_center_reports_nothing`：`reported == false`，不报错
   - `sync_host_keeps_duties`：目录里 Host 条目有两条职责，`CORE.md` 范围改了 → PUT 的记录 `duties` 原样、`scope` 新；范围没变 → 不 PUT
   - `sync_host_retries_on_409`
-  - `round_queues_wake_on_down`：`who_round` 之后 `round::wakes(dir)` 含「服务 <title> 停了」；第二轮仍 down 不再加
+  - `round_queues_wake_on_down`：跑一次 `who_round` 调的那个函数之后 `round::wakes(dir)` 含「服务 <title> 停了」；第二轮仍 down 不再加
 - [ ] **Step 2:** `cargo test -p rapp-service who` → 失败
 - [ ] **Step 3:** 实现
 - [ ] **Step 4:** `cargo test -p rapp-service` → 全过
@@ -179,13 +184,13 @@
 - Modify: `rust/service/src/who/mod.rs`（`pub(crate) async fn scan_ipc`）
 
 **Interfaces:**
-- Consumes: Task 5 `procs::list`、`term_rows`、目录 `all`
+- Consumes: Task 5 `procs::list`、rapp-term 的 `whose`、目录 `all`
 - Produces：`scan_ipc` 回 `{"ok":true,"supported":bool,"ports":[{"port","pid","comm","term":<名字或 null>,"app":<名字或 null>}]}`
   - 监听端口：macOS / Linux 跑 `lsof -nP -iTCP -sTCP:LISTEN -F pcn` 解析（Linux 没有 `lsof` 时读 `/proc/net/tcp{,6}` + `/proc/*/fd`；做不到就 `supported: false`）；`#[cfg(not(any(target_os = "macos", target_os = "linux")))]` 直接 `supported: false`
-  - 去掉：目录里本机服务的 `ports`；rApp 自己的端口——本机服务、中心服务、`rapp share` 的分享、借出的端口（从 `State` 里现有的表取，名字照 `shares` / `ports` 模块）
-  - 对终端：顺着 `ppid` 往上找，碰到 `term_rows` 里某个终端的 shell pid 就是它；对 app（macOS）：`comm` 含 `.app/` 取 app 名
+  - 去掉：目录里本机服务的 `ports`；rApp 自己在听的端口——本机服务（`State.port` 和 IPC 端口，`rust/service/src/ports.rs`）、中心服务（`State.companions`，端口在 IPC `state` 的回复里）、自己分享的端口在本机的号（`State.own`，`own.rs`）、借来的端口在本机的号（`State.maps`，`maps.rs`）。被分享出去的那个端口本身是用户的程序在听，不去掉
+  - 对终端：问 rapp-term `{"op":"whose","pid":N}`（「这个进程在哪个终端里」：最近的祖先是终端的就是它；`rust/term/src/serve.rs` 的 `Req::Whose`，`term_cmd.rs` 里已经这样用），回 `term`、`name`；`term_rows` 里没有 shell 的 pid，顺 `ppid` 对不上。对 app（macOS）：`comm` 含 `.app/` 取 app 名
   - CLI 打印：每行「:<端口>  <进程名> (<pid>)  终端「<名字>」/ app「<名字>」」；`supported: false` 打印「这台还不支持」，退出 0
-- [ ] **Step 1: 写失败的测试**：`parse_lsof_output`（固定的 `-F pcn` 样本 → 端口、pid、comm）；`scan_drops_known_and_rapp_ports`；`pid_maps_to_term_by_parent_chain`（给定 `Proc` 表和终端 shell pid）
+- [ ] **Step 1: 写失败的测试**：`parse_lsof_output`（固定的 `-F pcn` 样本 → 端口、pid、comm）；`scan_drops_known_and_rapp_ports`；`pid_maps_to_term`（假的 rapp-term 回 `whose`，照 `term_cmd.rs` 测试里 `Some("whose")` 的假回复）
 - [ ] **Step 2:** `cargo test -p rapp-service scan` → 失败
 - [ ] **Step 3:** 实现
 - [ ] **Step 4:** 测试全过；手跑：`python3 -m http.server 8765` 在一个 rApp 终端里，`rapp who scan` 列出 8765 和那个终端
@@ -194,11 +199,12 @@
 ### Task 7: Host 设置页的「范围」
 
 **Files:**
-- Modify: `rust/service/src/host/settings.rs`（`get_at` 回 `"scope": {"file","rev","text"}` 或 `{"error"}`；`Op::HostSet` 加 `scope: Option<ScopeReq { rev: String, text: String }>`，照 `soul_at` 写 `scope_at`，成功后调 Task 5 `who::sync_host`，回 `{"ok":true,"scope":…}` / `{"ok":false,"error":"stale","scope":…}`）、`gui/lib/host_settings_model.dart`（`HostSettingsDraft` 加 `scopeText`、`scopeRev`、`scopeProblem`，保存时带 `scope`）、`gui/lib/ui/host_settings_page.dart`（和 `_soul` 同一个分页里加 `_scope` 一块）
+- Modify: `rust/net/src/msg.rs`（`Op::HostSet` 在这里定义：照 `soul` 加 `scope: Option<Value>`（`{rev, text}`，单独发），带同样的 `serde` 属性和注释；改 msg.rs 里 `HostSet` 的测试）、`rust/hub/src/host_settings.rs`（测试里写全了 `Op::HostSet` 的字段，要加 `scope: None`）、`rust/service/src/host/settings.rs`（`get_at` 回 `"scope": {"file","rev","text"}` 或 `{"error"}`；`SetReq` 加 `scope`，`set()` 里和 `soul`、`models` 一样单独一支，照 `soul_at` 写 `scope_at`；成功后调 Task 5 `who::sync_host`——`set()` 拿的是 `&State`，`sync_host` 要 `&Arc<State>`，在 `answer()`（有 `&Arc<State>`）里调或改 `set` 的参数；回 `{"ok":true,"scope":…}` / `{"ok":false,"error":"stale","scope":…}`；测试里的 `req()` 也要加 `scope: None`）、`gui/lib/host_settings_model.dart`（`HostSettingsDraft` 加 `scopeText`、`scopeRev`、`scopeProblem`，保存时带 `scope`）、`gui/lib/ui/host_settings_page.dart`（和 `_soul` 同一个分页里加 `_scope` 一块）
 - Test: `settings.rs` 内；`gui/test/ui/host_settings_page_test.dart`
 
 **Interfaces:**
 - Consumes: Task 4 `scope::read`、`scope::set`；Task 5 `who::sync_host`
+- 旧设备：`host_get` 没有 `scope` 的设备不显示这一块（照 `HostSettingsDraft` 对 `soul` 为 null 的处理），旧设备会默默丢掉 `scope`
 - 界面文字：块标题「范围」；输入框提示「这台电脑管哪一摊。比如：公司电脑，跑 XX 公司的项目和服务」；按钮「保存」；文件被改过时照灵魂矩阵那块的说法
 
 - [ ] **Step 1: 写失败的测试**
@@ -214,7 +220,7 @@
 
 **Files:**
 - Create: `gui/lib/state/who_dir.dart`、`gui/lib/ui/who_page.dart`、`gui/test/ui/who_page_test.dart`
-- Modify: `gui/lib/ui/host_card_menu.dart`（`actions` 里加 `CardMenuAction(key: Key('host-menu-who'), label: '能力目录', …)`）、`gui/lib/ui/local_services.dart`（中心服务那一行下面加一行「能力目录 ›」）、注册 `WhoDir` 的地方（和 `PinsSync` 在同一处注册成 `CenterPart`）
+- Modify: `gui/lib/ui/host_card_menu.dart`（`actions` 里加 `CardMenuAction(key: Key('host-menu-who'), label: '能力目录', …)`；`CardMenuAction` 定义在 `card_menu.dart`）、`gui/lib/ui/local_services.dart`（中心服务那一行下面加一行「能力目录 ›」）、`gui/lib/ui/main_state.dart` 的 `_setUpSync`（和 `PinsSync` 一样建出来，放进那个 `for` 里 `stateSync?.addPart`）、`gui/lib/state/state_link.dart`（照 `pins`、`pos` 加一个 `who = has('who')`，旧中心服务据此判断）、`gui/lib/pages/sync_section.dart`（`_blockNames` 加 `'who': '能力目录'`，不然「中心服务」那一节的大小行显示英文 `who`）
 
 **Interfaces:**
 - Consumes: Task 2 的 `all` 和推送；`StateLink.call('GET', '/who/v1/all')`；`CenterPart` 的 attach / 推送回调
@@ -228,7 +234,7 @@
   - `hides how and start`
   - `offline says so`
   - `refreshes on who.changed`
-  - `host menu has 能力目录`（`host_card_menu` 的现有测试文件里加）
+  - `host menu has 能力目录`（加在 `gui/test/ui/host_card_menu_test.dart`）
 - [ ] **Step 2:** `flutter test test/ui/who_page_test.dart` → 失败
 - [ ] **Step 3:** 实现
 - [ ] **Step 4:** `flutter analyze`、`flutter test` → 全过
@@ -238,9 +244,9 @@
 
 **Files:**
 - Create: `integrations/host/rapp-host-who.md`（front matter `name: rapp-host-who`、`description` 一句「派活前、收到别的 Host 托来的活、盘点这台电脑时用」；正文是规格 §8.1–§8.4，写给 Host 看的口吻，只用 `rapp` 命令）
-- Modify: `rust/patrol/src/install.rs`（`SKILLS` 变 3 个，加 `rapp-host-who.md`；`the_skills_are_shipped` 照它的注释补 digest）、`integrations/host/rapp-host-dispatch.md`（开头加一句「派活前先照 rapp-host-who 查能力目录」）、`integrations/host/docs/PATROL.md`（加一行「每天第一轮：照 rapp-host-who 盘点一次」）、`docs/superpowers/specs/2026-12-10-rapp-host-glossary.md`（主表加 directory、duty、service、scope 四行，用 Global Constraints 的译法）
+- Modify: `rust/patrol/src/install.rs`（`SKILLS` 变 `[&str; 3]`，加 `rapp-host-who.md`；`SHIPPED` 加两个 digest——新技能的、改过的 `rapp-host-dispatch.md` 的——数组长度 `45` 跟着改；现有测试里写死两个技能的要跟着改：`install_claude_and_codex_block_replaced` 的 `w.len() == 2`、`install_by_the_table_or_agents_md` 的 `wrote == [patrol, dispatch]`）、`integrations/host/rapp-host-dispatch.md`（开头加一句「派活前先照 rapp-host-who 查能力目录」）、`integrations/host/docs/PATROL.md`（加一行「每天第一轮：照 rapp-host-who 盘点一次」）、`docs/superpowers/specs/2026-12-10-rapp-host-glossary.md`（主表加 directory、duty、service、scope 四行，用 Global Constraints 的译法）
 
-- [ ] **Step 1: 写失败的测试**：`install.rs` 的 `the_skills_read_and_use_only_rapp_commands` 对新技能也成立；新加 `who_skill_says_the_rules`：正文含「rapp who ls」「rapp host send --on」「不直接动别人电脑上的服务」「ask_owner」「## 范围」
+- [ ] **Step 1: 写失败的测试**：`install.rs` 的 `the_skills_read_and_use_only_rapp_commands` 对新技能也成立（代码块里每行以 `rapp ` 开头；正文里不能出现 `python`、`cd ` 等字样，例子别写 `{"process":"python3"}`）、`the_skills_use_new_names_and_leave_the_rename_to_the_owner` 也成立（不出现 `责任清单.md` 这类旧文件名）；新加 `who_skill_says_the_rules`：正文含「rapp who ls」「rapp host send --on」「不直接动别人电脑上的服务」「ask_owner」「## 范围」
 - [ ] **Step 2:** `cargo test -p rapp-patrol install` → 失败
 - [ ] **Step 3:** 写技能和样板
 - [ ] **Step 4:** `cargo test -p rapp-patrol` → 全过
