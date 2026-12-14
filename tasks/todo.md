@@ -5024,3 +5024,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.227-omarchy-x86_64.tar.gz`（43,112,283 bytes，`69d725721ded21105038650fe51418fa8b47763629d9edcde95d6a29e533175a`）
   - `rapp-omarchy-0.15.227-1-x86_64.pkg.tar.zst`（40,118,497 bytes，`cbfef98f38f210c7a7d24ba9dc04f0ad22d9786ce1e145e85f90582d2ae96cb6`）
   - `rapp-0.15.227-omarchy-x86_64-SHA256SUMS`（211 bytes，`fae7675cc93350909665a0a3e6d53fb38a9681fc98d39b3610f338d48843db4d`）
+
+## Linux 0.15.229 版本跟随对齐发布（合并覆盖 0.15.228–0.15.229，2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.229`（GitHub Release ID `481221401`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015229-parity.md`），合并覆盖 `0.15.228`–`0.15.229`（`fix/remote-ime-align`：开启「用远端输入法」时按字母不弹写作面板、默认配置重开会话同步 `autoEnglish` 与分离窗口 `compose` 选项、字母弹框走 `openByLetter()` / `onComposeKey`，以及 Windows 被控端输入法切换）。`v0.15.228`（Release ID `481211141`）已核实无残留 Linux 资产。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `remote_session_test` / `main_state_test` / `platform_caps_test` `+522/522` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.229`（Release ID `481221401`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.229-omarchy-x86_64.tar.gz`（43,126,363 bytes，`e085b9abe39be71e305b6d74d6d5612adc251a65e5e7d6f9ebc3ceecb0a6ecaf`）
+  - `rapp-omarchy-0.15.229-1-x86_64.pkg.tar.zst`（40,127,394 bytes，`bfa2ee7777f1a17a9335c22686a6a4e550a3364ed44a813be19291b4101d5165`）
+  - `rapp-0.15.229-omarchy-x86_64-SHA256SUMS`（211 bytes，`419ecef55913c6624aacb7bbb75466d72309fb04431944ec08f2d2a691ce7775`）
