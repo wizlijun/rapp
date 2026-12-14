@@ -461,7 +461,7 @@ mod tests {
     use super::*;
 
     fn fgd(prog: &str, shell: bool) -> Fg {
-        Fg { prog: Some(prog.into()), cwd: Some("/h/x".into()), shell, probed: true, pgrp: None }
+        Fg { prog: Some(prog.into()), cwd: Some("/h/x".into()), shell, probed: true, pgrp: None, ..Default::default() }
     }
 
     fn titled() -> Window<Vec<u8>> {
