@@ -354,14 +354,17 @@ void main() {
     expect(t.sent.where((m) => m['cmd'] == 'open_term').length, 2);
   });
 
-  testWidgets('a cut-off Terminal script on the host reads as a permission question on that Mac', (tester) async {
+  testWidgets('a cut-off Terminal script on the host says no window came and what to allow, not a prompt (SF-261213-33)',
+      (tester) async {
     await boot(tester);
-    expect(MainState.newTermWords(HubException('Terminal did not answer: on that Mac, allow rApp to control Terminal and System Events')),
-        contains('允许 rApp 控制“终端”'));
+    final cut = MainState.newTermWords(HubException('Terminal did not answer: on that Mac, allow rApp to control Terminal and System Events'));
+    expect(cut, contains('「终端」没有回应，窗口没开出来'));
+    expect(cut, contains('打开 rApp 下面的「终端」和「System Events」'));
+    expect(cut, isNot(contains('授权')));
     expect(MainState.newTermWords(HubException('device offline')), 'device offline');
     expect(MainState.newTermWords(HubException('text terminal busy')), '这台设备上有终端没有回应：等一会再试');
     expect(MainState.newTermWords(HubException('the records could not be changed')), '没有成功，可能只清掉了一部分：再试一次');
-    expect(MainState.newTermWords(TimeoutException('x')), '新建终端没有回应，请稍后再试');
+    expect(MainState.newTermWords(TimeoutException('x')), '新建终端还没开出来，不知道卡在哪');
   });
 
   const asking = 'macOS is asking on that Mac whether rApp may control Terminal: answer it there, then open again';
@@ -2296,7 +2299,7 @@ void main() {
     return (a: a.id, b: b.id);
   }
 
-  testWidgets('今日算力 says 工时 / 忙碌 in 全部 and, for the project\'s devices only, in a project (SF-261213-27)',
+  testWidgets('今日算力 says 工时/忙碌 in 全部 and, for the project\'s devices only, in a project (SF-261213-27)',
       (tester) async {
     final p = await twoProjects(tester);
     // Today as the test's clock has it (boot: 2026-11-13 12:00), a minute old.
@@ -2314,13 +2317,70 @@ void main() {
     await tester.runAsync(flush);
     await show(tester);
     expect(find.text('今日算力'), findsOneWidget);
-    expect(valueOf(tester, 'count-compute').data, '15.0h / 6.0h');
+    // SF-261213-32: 「x/yh」, the unit once at the end.
+    expect(valueOf(tester, 'count-compute').data, '15.0/6.0h');
     // 甲 is on mini only.
     s.switchProject(p.a);
     await show(tester);
     expect(find.text('今日算力'), findsOneWidget);
-    expect(valueOf(tester, 'count-compute').data, '10.0h / 4.0h');
+    expect(valueOf(tester, 'count-compute').data, '10.0/4.0h');
   });
+
+  // SF-261213-32: every block of the first row, 项目 to 流量, draws its value and its title the same way.
+  for (final width in [1280.0, 390.0]) {
+    testWidgets('the first row: every block\'s value and title at one size and weight, on one line, at ${width.toInt()} wide',
+        (tester) async {
+      final p = await twoProjects(tester);
+      s.switchProject(p.a);
+      tester.view.physicalSize = Size(width, 900);
+      s.toggleOverview();
+      await tester.pumpWidget(wrap(SizedBox(width: width, height: 800, child: Overview(state: s))));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      const keys = ['count-project', 'count-waiting', 'count-busy', 'count-devices', 'count-compute', 'count-traffic'];
+      final values = <String, (double?, FontWeight?, String?)>{};
+      final titles = <String, (double?, FontWeight?)>{};
+      final lines = <String, (double, double)>{};
+      final cuts = <String, TextOverflow?>{};
+      void read() {
+        for (final k in keys) {
+          final v = find.byKey(Key('$k-value'));
+          if (v.evaluate().isEmpty) continue;
+          final style = tester.widget<Text>(v).style!;
+          cuts[k] = tester.widget<Text>(v).overflow;
+          values[k] = (style.fontSize, style.fontWeight, style.fontFamily);
+          final title = tester.widget<Text>(find.byKey(Key('$k-title'))).style!;
+          titles[k] = (title.fontSize, title.fontWeight);
+          // Where the value's line stands in its block, and how tall it is drawn: the same everywhere is one baseline.
+          final cell = tester.getRect(find.byKey(Key(k)));
+          final drawn = tester.getRect(v);
+          lines[k] = (drawn.top - cell.top, drawn.height);
+        }
+      }
+
+      final row = find.descendant(of: find.byKey(const Key('counts')), matching: find.byType(Scrollable));
+      if (row.evaluate().isEmpty) {
+        read();
+      } else {
+        final position = tester.state<ScrollableState>(row).position;
+        for (var at = 0.0; at < position.maxScrollExtent + 100; at += 100) {
+          position.jumpTo(math.min(at, position.maxScrollExtent));
+          await tester.pump();
+          read();
+        }
+      }
+      expect(values.keys, unorderedEquals(keys));
+      expect(values.values.toSet(), hasLength(1), reason: '$values');
+      expect(values['count-compute']!.$2, FontWeight.w600);
+      expect(titles.values.toSet(), hasLength(1), reason: '$titles');
+      expect(lines.values.toSet(), hasLength(1), reason: '$lines');
+      // The project's name is the one value cut with an ellipsis; the numbers never are.
+      expect(cuts['count-project'], TextOverflow.ellipsis);
+      for (final k in keys.skip(1)) {
+        expect(cuts[k], isNot(TextOverflow.ellipsis), reason: k);
+      }
+    });
+  }
 
   testWidgets('in a project: its blocks, its devices and sessions, and 其他 N 个项目', (tester) async {
     final p = await twoProjects(tester);

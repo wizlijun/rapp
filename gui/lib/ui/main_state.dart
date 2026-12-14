@@ -56,6 +56,7 @@ import '../canvas/canvas_pane.dart';
 import '../pos/pos_channel.dart';
 import '../pos/pos_reporter.dart';
 import 'card_menu.dart' as card_menu show onCardAction;
+import 'diag_sheet.dart' show openDiag;
 import '../state/needs_quiet.dart';
 import '../state/panes_sync.dart';
 import '../state/pins_sync.dart';
@@ -158,6 +159,35 @@ class HintRecord {
 
   /// Whether a tap goes to a session.
   bool get goes => device != null && app != null;
+}
+
+/// One new text terminal being waited for (SF-261213-33): 取消 gives it up, and its wait is timed from [started].
+class NewTermAsk {
+  NewTermAsk(this.started);
+  DateTime started;
+  bool cancelled = false;
+
+  void cancel() => cancelled = true;
+
+  /// How long it has waited at [now].
+  Duration waited(DateTime now) => now.difference(started);
+}
+
+/// What can be done after a new text terminal did not come: ask again, open it in the device's next terminal app, or
+/// look at the device's 资源诊断.
+enum TermNext { retry, otherApp, diag }
+
+/// Why a new text terminal did not come ([MainState.termFail]): the words, the next steps, and whether the device is
+/// asking for something on its screen.
+class TermFail {
+  const TermFail(this.text, {this.next = retry, this.asks = false});
+  final String text;
+  final Set<TermNext> next;
+  final bool asks;
+
+  static const retry = {TermNext.retry};
+  static const otherApp = {TermNext.otherApp, TermNext.retry};
+  static const diag = {TermNext.diag, TermNext.retry};
 }
 
 enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier, modelStop }
@@ -7026,12 +7056,17 @@ class MainState extends ChangeNotifier {
           notifyListeners();
           return;
         }
+        final ask = NewTermAsk(_now());
         try {
           await _waitTerm(id, '正在新建终端…',
-              () => openText(id, shell: shell, from: newTermSource(id), tagCurrentProject: tagCurrentProject));
+              () => openText(id, shell: shell, from: newTermSource(id), tagCurrentProject: tagCurrentProject, ask: ask),
+              ask: ask,
+              retry: () => _openTerms(id, select: select, quiet: quiet, target: target, tagCurrentProject: tagCurrentProject));
+        } on WaitCancelled {
+          return;
         } catch (e) {
           if (_disposed) return;
-          hint = newTermWords(e);
+          hint = termFail(e, waited: ask.waited(_now())).text;
           _showConsentPrompt(id, e);
           notifyListeners();
         } finally {
@@ -7093,11 +7128,52 @@ class MainState extends ChangeNotifier {
   /// [f] on the wait card as [what] on [device] (with [detail] after the device's name), in the words a failed
   /// terminal open is said in.
   /// Every caller is something the user asked for on [device]: a folded one opens first.
+  ///
+  /// With [ask], a new terminal: 取消 gives it up ([WaitCancelled]), and its failure says how long it waited and offers
+  /// [retry] and the other next steps [termFail] names.
   Future<T> _waitTerm<T>(String device, String what, Future<T> Function() f,
-      {String? detail, String Function(Object e) words = newTermWords}) {
+      {String? detail, String Function(Object e) words = newTermWords, NewTermAsk? ask, void Function()? retry}) {
     _openForUser(device);
     return waits.run(what, f,
-        detail: detail == null ? deviceName(device) : '${deviceName(device)} · $detail', words: words, asks: consentError);
+        detail: detail == null ? deviceName(device) : '${deviceName(device)} · $detail',
+        words: ask == null ? words : (e) => termFail(e, waited: ask.waited(_now())).text,
+        asks: consentError,
+        next: ask == null || retry == null
+            ? null
+            : (e) => _termNext(termFail(e, waited: ask.waited(_now())), device, retry),
+        onCancel: ask?.cancel);
+  }
+
+  /// The buttons under a failed new terminal's words on [device] ([_thisMac]: this machine): the next steps [f]
+  /// names that can be taken there. [retry] asks again.
+  /// The device a new terminal of the 本机 column's is on, for [_termNext], [_otherTermApp] and [_endUnwanted].
+  static const _thisMac = '';
+
+  List<WaitAction> _termNext(TermFail f, String device, void Function() retry) {
+    final local = device == _thisMac;
+    final other = f.next.contains(TermNext.otherApp) ? _otherTermApp(device) : null;
+    final diagId = local ? localLoadId : device;
+    return [
+      if (f.next.contains(TermNext.retry)) WaitAction('重试', (_) => retry()),
+      if (other != null)
+        WaitAction('换一个终端 app', (_) {
+          setTermApp(local ? localTermsPref : device, other);
+          say('换成「${other == 'Terminal' ? '终端' : other}」再试');
+          retry();
+        }),
+      if (f.next.contains(TermNext.diag) && diagId != null) WaitAction('看诊断', (c) => openDiag(c, this, diagId)),
+    ];
+  }
+
+  /// The terminal app after the one a new terminal on [device] ([_thisMac]: this machine) opens in now; null when it
+  /// has only one.
+  String? _otherTermApp(String device) {
+    final own = device == _thisMac ? monitor?.localTerms?.own : hub?.termLists[device]?.own;
+    if (own == null || own.launchers.length < 2) return null;
+    final key = device == _thisMac ? localTermsPref : device;
+    final now = prefs.termAppFor(key, own.launchers, ordered: own.ordered);
+    final at = own.launchers.indexOf(now);
+    return own.launchers[(at + 1) % own.launchers.length];
   }
 
   /// After a terminal open on [id] failed with [e]: when macOS is asking on that device, its desktop comes up so the
@@ -7132,33 +7208,116 @@ class MainState extends ChangeNotifier {
   }
 
   /// What the hint says when opening a new text terminal failed with [e].
-  static String newTermWords(Object e) => switch (e) {
-        StateError(:final message) => message,
-        HubException(:final message) when _slowApp(message) != null =>
-          '被控 Mac 太忙，「${_slowApp(message)}」没有及时回应：等一会再新建',
-        // macOS on the host would have stopped the Terminal tab script to ask: the prompt is up there now.
-        // A system dialog on the host held the window up: what it says, so the user knows what to answer there.
-        HubException(:final message) when isDialogUp(message) =>
-          '被控 Mac 上弹出了${_dialogWhat(message)}，挡住了新建终端：请到那台 Mac 的桌面上处理，处理完再新建',
-        // Its desktop follows the screen, so the login window comes up there.
-        HubException(:final message) when isOffScreen(message) =>
-          '被控 Mac 的屏幕上现在不是这个账户，系统的授权框弹不出来：先在那台 Mac 上登录这个账户，再新建',
-        HubException(:final message) when isConsentAsk(message) =>
-          '被控 Mac 上弹出了授权框「“rApp”想要控制“${consentApp(message)}”」：请在那台 Mac 上点「允许」${_twoPrompts(message)}，点完再新建',
-        // The host's tab script was cut off and no window came: most likely macOS asking for permission.
-        HubException(:final message) when message.contains('allow rApp to control ') =>
-          '被控 Mac 上的「${consentApp(message)}」没有回应：请在那台 Mac 上看看是否弹出了「允许 rApp 控制“${consentApp(message)}”」，点「好」后再新建',
-        // macOS refused rApp control of the app.
-        HubException(:final message) when message.contains('rApp may not control ') =>
-          '被控 Mac 不允许 rApp 控制「${consentApp(message)}」：到那台 Mac 的「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「${consentApp(message)}」',
-        // Also why 全部清掉 did nothing: a terminal there gave no answer, or one was just starting.
-        HubException(message: 'text terminal busy') => '这台设备上有终端没有回应：等一会再试',
-        // 全部清掉 broke off.
-        HubException(message: 'the records could not be changed') => '没有成功，可能只清掉了一部分：再试一次',
-        HubException(:final message) => message,
-        TimeoutException() => '新建终端没有回应，请稍后再试',
-        _ => '$e',
+  static String newTermWords(Object e) => termFail(e).text;
+
+  /// Why a new text terminal did not come, as the person is told it, and what they can do next (SF-261213-33). One
+  /// judgment for this machine ([local], the 本机 column's 新建) and every other device: only what the device found is
+  /// said. 「点允许」 only when it saw the prompt on its screen; else the step it stopped at, how long was [waited],
+  /// and a next step; 「不知道卡在哪」 when nothing says.
+  static TermFail termFail(Object e, {bool local = false, Duration? waited}) {
+    final message = switch (e) {
+      HubException(:final message) => message,
+      ServiceException(:final message) => message,
+      _ => null,
+    };
+    final secs = waited == null || waited.inSeconds < 1 ? '' : '，等了 ${waited.inSeconds} 秒';
+    if (message == null) {
+      return switch (e) {
+        StateError(:final message) => TermFail(message, next: const {}),
+        TimeoutException(:final duration) => TermFail(
+            switch ((waited ?? duration)?.inSeconds ?? 0) {
+              0 => '新建终端还没开出来，不知道卡在哪',
+              final n => '新建终端等了 $n 秒还没开出来，不知道卡在哪',
+            },
+            next: TermFail.diag),
+        _ => TermFail('$e'),
       };
+    }
+    final mac = local ? '这台 Mac' : '那台 Mac';
+    final device = local ? '这台设备' : '那台设备';
+    final settings = '到$mac 的「系统设置 › 隐私与安全性 › 自动化」里';
+    final app = consentApp(message) ?? _slowApp(message) ?? _notAskedApp(message);
+    // The device saw these on its screen: only they say what to answer there.
+    if (isDialogUp(message)) {
+      final what = _dialogWhat(message), allow = _isConsentDialog(message);
+      return TermFail(
+          local
+              ? '屏幕上弹出了$what，挡住了新建终端：${allow ? '点「允许」后' : '处理完'}再试一次'
+              : '被控 Mac 上弹出了$what，挡住了新建终端：请到那台 Mac 的桌面上${allow ? '点「允许」，点完' : '处理，处理完'}再新建',
+          asks: true);
+    }
+    if (isOffScreen(message)) {
+      return TermFail(
+          local
+              ? '这台 Mac 的屏幕上现在不是这个账户，系统的授权框弹不出来：先登录这个账户，再新建'
+              : '被控 Mac 的屏幕上现在不是这个账户，系统的授权框弹不出来：先在那台 Mac 上登录这个账户，再新建',
+          asks: true);
+    }
+    if (isConsentAsk(message)) {
+      return TermFail(
+          local
+              ? localConsentWords(message)
+              : '被控 Mac 上弹出了授权框「“rApp”想要控制“$app”」：请在那台 Mac 上点「允许」${_twoPrompts(message)}，点完再新建',
+          asks: true);
+    }
+    if (_notAskedApp(message) != null) {
+      return TermFail('rApp 还没有控制「$app」的权限，$mac 屏幕上也没有弹出询问：$settings，打开 rApp 下面的「$app」',
+          next: TermFail.otherApp);
+    }
+    if (_slowApp(message) != null) {
+      return TermFail('「$app」没有及时回应，窗口没开出来$secs；$mac 正忙：等一会再试', next: TermFail.otherApp);
+    }
+    // The tab script was cut off, no window came, and no prompt was on the screen; rApp lacks a permission there.
+    if (message.contains('allow rApp to control ')) {
+      final also = message.contains('System Events') ? '和「System Events」' : '';
+      return TermFail('「$app」没有回应，窗口没开出来$secs；rApp 在$mac 上还缺控制它的权限：$settings，打开 rApp 下面的「$app」$also',
+          next: TermFail.otherApp);
+    }
+    if (message.contains('rApp may not control ')) {
+      return TermFail('$mac 不允许 rApp 控制「$app」：$settings，打开 rApp 下面的「$app」', next: TermFail.otherApp);
+    }
+    switch (message) {
+      case 'the terminal window did not start in 10 s':
+        return TermFail('终端 app 收到了，但新终端 10 秒没启动起来', next: TermFail.otherApp);
+      case 'terminal launcher did not respond within 5 s':
+        return TermFail('打开终端的程序 5 秒没有回应，窗口没开出来', next: TermFail.otherApp);
+      case 'could not open the terminal window' || 'the program that opens the window failed':
+        return TermFail('终端 app 没开出窗口', next: TermFail.otherApp);
+      case 'no graphical desktop session is available':
+        return TermFail('$device没有登录的桌面，开不了终端窗口：先登录桌面再新建');
+      // Also why 全部清掉 did nothing: a terminal there gave no answer, or one was just starting.
+      case 'text terminal busy':
+        return const TermFail('这台设备上有终端没有回应：等一会再试');
+      // 全部清掉 broke off.
+      case 'the records could not be changed':
+        return TermFail('没有成功，可能只清掉了一部分：再试一次');
+    }
+    if (_unreachable(message)) {
+      return TermFail(local ? '连不上这台 Mac 上的 rApp 服务$secs，没开终端' : '连不上那台设备$secs，没开终端', next: TermFail.diag);
+    }
+    return TermFail(message);
+  }
+
+  /// A prompt that asks whether some app may control another, or may use accessibility: answered with 允许.
+  static bool _isConsentDialog(String message) =>
+      message.startsWith('$_dialogPrefix (universalAccessAuthWarn)') ||
+      RegExp(r'控制|control|辅助功能|Accessibility', caseSensitive: false).hasMatch(message);
+
+  /// The app a permission is missing for though macOS showed no prompt about it (the host's words: the app, then
+  /// "needs permission on that Mac, but no prompt is on the screen"), as the user sees it; null for any other message.
+  static String? _notAskedApp(String message) {
+    final app = RegExp(r'^(\S+) needs permission on that Mac, but no prompt is on the screen').firstMatch(message)?.group(1);
+    return app == 'Terminal' ? '终端' : app;
+  }
+
+  /// The device (or this machine's service) could not be reached for it.
+  static bool _unreachable(String message) =>
+      message.startsWith('offline') ||
+      message.startsWith('relay unreachable') ||
+      message.startsWith('no address') ||
+      message == 'timed out' ||
+      message == 'no reply' ||
+      message == 'no answer';
 
   // ---- this machine's text terminals (the 本机 column's 终端 card) ----
 
@@ -7169,25 +7328,14 @@ class MainState extends ChangeNotifier {
   /// Terminal needs two prompts (Terminal and System Events), the other apps one.
   static String _twoPrompts(String message) => consentApp(message) == '终端' ? '（可能连着两个）' : '';
 
-  /// What the hint says when a 新建 or a front of this machine's terminal failed with [e].
+  /// What the hint says when a 新建 or a front of this machine's terminal failed with [e]: a 新建's as [termFail] says it
+  /// for this machine.
   static String localTermWords(Object e) => switch (e) {
         ServiceException(:final message) when message == termFrontNotFound => '没找到这个终端的窗口',
         ServiceException(:final message) when message == termFrontDenied =>
           '没有控制终端 app 的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」或「Ghostty」',
-        ServiceException(:final message) when _slowApp(message) != null =>
-          '这台 Mac 太忙，「${_slowApp(message)}」没有及时回应：等一会再新建',
-        ServiceException(:final message) when isDialogUp(message) =>
-          '屏幕上弹出了${_dialogWhat(message)}，挡住了新建终端：处理完再试一次',
-        ServiceException(:final message) when isOffScreen(message) =>
-          '这台 Mac 的屏幕上现在不是这个账户，系统的授权框弹不出来：先登录这个账户，再新建',
-        ServiceException(:final message) when consentError(e) => localConsentWords(message),
-        // The tab script was cut off: a prompt on this Mac most likely went unanswered (serve says "that Mac").
-        ServiceException(:final message) when message.contains('allow rApp to control ') =>
-          '「${consentApp(message)}」没有回应：看看是否弹出了授权框「“rApp”想要控制“${consentApp(message)}”」，点「允许」后再新建',
-        ServiceException(:final message) when message.contains('rApp may not control ') =>
-          '不允许 rApp 控制「${consentApp(message)}」：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「${consentApp(message)}」',
-        ServiceException(:final message) => message,
-        _ => newTermWords(e),
+        ServiceException(:final message) when message == termFrontConsent => localConsentWords(message),
+        _ => termFail(e, local: true).text,
       };
 
   /// This machine's text terminals in [l] (rows of other hosts left out); none while there is no list.
@@ -7221,13 +7369,25 @@ class MainState extends ChangeNotifier {
     final app = prefs.termAppFor(localTermsPref, own.launchers, ordered: own.ordered);
     _newingLocal = true;
     notifyListeners();
+    final ask = NewTermAsk(_now());
     try {
       String? refused;
-      await waits.run('正在新建终端…', () => m.termOpen(app: app, from: 'last', onInstead: (a) => refused = a),
-          detail: '本机', words: localTermWords, asks: consentError);
+      // Given up but made all the same: it goes, so no terminal is left that nobody asked for.
+      final open = m.termOpen(app: app, from: 'last', onInstead: (a) => refused = a).then((term) {
+        if (ask.cancelled) unawaited(_endUnwanted(_thisMac, term));
+        return term;
+      });
+      await waits.run('正在新建终端…', () => _termWait(open, ask, local: true),
+          detail: '本机',
+          words: (e) => termFail(e, local: true, waited: ask.waited(_now())).text,
+          asks: consentError,
+          next: (e) => _termNext(termFail(e, local: true, waited: ask.waited(_now())), _thisMac, newLocalTerm),
+          onCancel: ask.cancel);
       if (refused case final a? when !_disposed) hint = insteadWords(a, local: true);
+    } on WaitCancelled {
+      // Nothing to say: the person gave it up.
     } catch (e) {
-      if (!_disposed) hint = localTermWords(e);
+      if (!_disposed) hint = termFail(e, local: true, waited: ask.waited(_now())).text;
     } finally {
       _newingLocal = false;
       if (!_disposed) notifyListeners();
@@ -7277,14 +7437,18 @@ class MainState extends ChangeNotifier {
   /// Opens a text terminal window on [id], then switches to it without waiting for the session to connect; a
   /// refusal is thrown with the hub's words. [from]: the terminal it opens beside (its directory, shell and window).
   /// [into]: 「重开」's cell, which it goes into while that cell is still as it was (else it is only peeked at).
+  ///
+  /// [ask]: a new terminal 取消 may give up; one that comes after that is ended, not shown.
   Future<void> openText(String id,
-      {String? shell, String? from, ReopenSlot? into, bool tagCurrentProject = true}) async {
+      {String? shell, String? from, ReopenSlot? into, bool tagCurrentProject = true, NewTermAsk? ask}) async {
     if (!hubUsable) return;
+    if (ask?.cancelled ?? false) return;
     _openForUser(id);
     final project = tagCurrentProject ? currentProject : null;
     final app = _launcherOf(id);
     String? refused;
     final term = await hub!.openTerm(id, shell: shell, app: app, from: from, onInstead: (a) => refused = a);
+    if (ask?.cancelled ?? false) return _endUnwanted(id, term);
     try {
       await hub?.terms(id);
     } catch (_) {}
@@ -7333,31 +7497,63 @@ class MainState extends ChangeNotifier {
 
   Future<void> _newTerms = Future<void>.value();
 
-  /// How long one queued ⌘T waits for its terminal before the next one goes ahead: past the hub's own 45 s wait,
-  /// so the host's words (such as a permission still being asked) reach the hint.
+  /// How long a new text terminal is waited for (and one queued ⌘T before the next goes ahead): measured
+  /// (SF-261213-33), three times the median of a new terminal on this Mac (5.2 s) or 20 s, whichever is longer. What
+  /// the device says after that is still said ([_termWait]).
   @visibleForTesting
-  Duration newTermTimeout = const Duration(seconds: 50);
+  Duration newTermTimeout = const Duration(seconds: 20);
+
+  /// [open] waited for at most [newTermTimeout], then a [TimeoutException]. The device's own words that come later
+  /// (why it did not come) are still said on the hint, unless [ask] was given up; one made later is shown as ever.
+  Future<T> _termWait<T>(Future<T> open, NewTermAsk ask, {bool local = false}) =>
+      open.timeout(newTermTimeout, onTimeout: () {
+        unawaited(open.then((_) {}, onError: (Object e) {
+          if (_disposed || ask.cancelled) return;
+          hint = termFail(e, local: local, waited: ask.waited(_now())).text;
+          notifyListeners();
+        }));
+        throw TimeoutException('new terminal', newTermTimeout);
+      });
 
   /// ⌘T: a new text terminal on [device] beside [term], switched to once made. Presses queue: each opens after the
   /// one before it is made (or failed, or waited [newTermTimeout] for). A failure is the hint, as opening one from
   /// the overview says it.
   ///
   /// Each press is on the wait card from the moment it is pressed, so the queued ones count there.
+  ///
+  /// 取消 (or Esc) gives up every queued one: those not started never are, and one the device makes after all is ended.
   Future<void> newTermFrom(String device, String term) {
+    final ask = NewTermAsk(_now());
     final turn = _newTerms.then((_) async {
-      if (_disposed) return;
+      if (_disposed || ask.cancelled) return;
       if (!hubUsable) throw StateError('这台设备没有可用的终端窗口');
-      await openText(device, from: term).timeout(newTermTimeout);
+      // Its own wait starts with its turn: the time said is this one's.
+      ask.started = _now();
+      await _termWait(openText(device, from: term, ask: ask), ask);
     });
     final shown = termRowOf('$device/$term')?.shown;
-    final done = _waitTerm(device, '正在新建终端…', () => turn, detail: shown == null ? null : '在「$shown」旁边')
+    final done = _waitTerm(device, '正在新建终端…', () => turn,
+            detail: shown == null ? null : '在「$shown」旁边', ask: ask, retry: () => newTermFrom(device, term))
         .catchError((Object e) {
-      if (_disposed) return;
-      hint = newTermWords(e);
+      if (_disposed || e is WaitCancelled) return;
+      hint = termFail(e, waited: ask.waited(_now())).text;
       _showConsentPrompt(device, e);
       notifyListeners();
     });
     return _newTerms = done;
+  }
+
+  /// Ends the new text terminal [term] on [device] ([_thisMac]: this machine) that came after its 新建 was given up,
+  /// so no terminal is left there that nobody asked for. Quiet: nothing is said either way.
+  Future<void> _endUnwanted(String device, String term) async {
+    if (term.isEmpty) return;
+    try {
+      if (device == _thisMac) {
+        await monitor?.termClose(term);
+      } else {
+        await hub?.endTerm(device, term);
+      }
+    } catch (_) {}
   }
 
   /// The device's list row of the text terminal on record [key]; null for any other record, or when it is not

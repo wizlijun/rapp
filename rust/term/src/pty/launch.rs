@@ -56,6 +56,36 @@ pub fn asking_here(asking: &'static str, on_screen: bool) -> &'static str {
     if on_screen { asking } else { OFFSCREEN }
 }
 
+/// macOS would ask whether rApp may control Terminal, but no prompt came up on the screen (SF-261213-33): there is
+/// nothing to answer, so the person is sent to System Settings instead.
+pub const NOT_ASKED: &str =
+    "Terminal needs permission on that Mac, but no prompt is on the screen: allow rApp in System Settings › Privacy & Security › Automation";
+/// [`NOT_ASKED`] for Ghostty.
+pub const GHOSTTY_NOT_ASKED: &str =
+    "Ghostty needs permission on that Mac, but no prompt is on the screen: allow rApp in System Settings › Privacy & Security › Automation";
+/// [`NOT_ASKED`] for iTerm.
+pub const ITERM_NOT_ASKED: &str =
+    "iTerm needs permission on that Mac, but no prompt is on the screen: allow rApp in System Settings › Privacy & Security › Automation";
+
+/// The [`NOT_ASKED`] of an app's asking error (`ASKING`, `GHOSTTY_ASKING`, `ITERM_ASKING`); None for any other error.
+pub fn not_asked(e: &str) -> Option<&'static str> {
+    match e {
+        ASKING => Some(NOT_ASKED),
+        GHOSTTY_ASKING => Some(GHOSTTY_NOT_ASKED),
+        ITERM_ASKING => Some(ITERM_NOT_ASKED),
+        _ => None,
+    }
+}
+
+/// What an open refused as macOS would ask says: that it asks only when its prompt was `seen` on the screen, else
+/// [`not_asked`]. Any other error as it is.
+pub fn asked_words(e: &str, seen: bool) -> &str {
+    match not_asked(e) {
+        Some(n) if !seen => n,
+        _ => e,
+    }
+}
+
 /// [`GHOSTTY_NO_ANSWER`] for iTerm.
 pub const ITERM_NO_ANSWER: &str = "iTerm did not answer: on that Mac, allow rApp to control iTerm";
 /// [`GHOSTTY_DENIED`] for iTerm.
@@ -1510,6 +1540,20 @@ mod tests {
             assert!(is_no_answer(e) && is_no_answer(no_answer(app, false)));
         }
         assert!(!is_no_answer(GHOSTTY_DENIED) && !is_no_answer(ITERM_DENIED) && !is_no_answer(ASKING));
+    }
+
+    /// macOS said it would ask: that is said only when its prompt was seen on the screen; else where to allow it
+    /// instead, with nothing about a prompt to answer (SF-261213-33).
+    #[test]
+    fn asking_is_said_only_with_a_prompt_on_the_screen() {
+        for (asking, not) in [(ASKING, NOT_ASKED), (GHOSTTY_ASKING, GHOSTTY_NOT_ASKED), (ITERM_ASKING, ITERM_NOT_ASKED)] {
+            assert_eq!(asked_words(asking, true), asking);
+            assert_eq!(asked_words(asking, false), not);
+            assert!(!not.contains("whether rApp may control") && !not.contains("allow rApp to control"), "{not}");
+            assert!(!is_no_answer(not), "{not}");
+        }
+        assert_eq!(asked_words(NO_ANSWER, false), NO_ANSWER);
+        assert_eq!(not_asked(TERMINAL_DENIED), None);
     }
 
     #[test]

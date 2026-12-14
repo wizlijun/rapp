@@ -1464,6 +1464,7 @@ pub(super) fn pump_output<W: Write>(
                         if let Some(d) = new_cwd {
                             let mut fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
                             let p = PathBuf::from(d);
+                            fg.hook_cwd = Some(p.clone());
                             if fg.cwd.as_ref() != Some(&p) {
                                 fg.cwd = Some(p);
                                 drop(fg);
@@ -2211,8 +2212,10 @@ mod tests {
         assert!(t.elapsed() < LATE_SIGNAL_WAIT);
     }
 
+    // `hook_cwd` is only on Windows: the update fills it there.
+    #[cfg_attr(not(windows), allow(clippy::needless_update))]
     fn fg_of(prog: &str, cwd: &str, shell: bool, pgrp: i32) -> super::super::fg::Fg {
-        super::super::fg::Fg { prog: Some(prog.into()), cwd: Some(cwd.into()), shell, probed: true, pgrp: Some(pgrp) }
+        super::super::fg::Fg { prog: Some(prog.into()), cwd: Some(cwd.into()), shell, probed: true, pgrp: Some(pgrp), ..Default::default() }
     }
 
     type Info = Option<LaunchInfo>;
@@ -2473,10 +2476,12 @@ mod tests {
     }
 
     #[test]
+    // `hook_cwd` is only on Windows: the update fills it there.
+    #[cfg_attr(not(windows), allow(clippy::needless_update))]
     fn a_title_is_credited_to_the_program_in_front_when_it_arrives() {
         use super::super::fg::Fg;
         let (sh, _rx) = shared_with_input(30, 4);
-        let fgd = |prog: &str, shell: bool| Fg { prog: Some(prog.into()), cwd: Some("/h/x".into()), shell, probed: true, pgrp: None };
+        let fgd = |prog: &str, shell: bool| Fg { prog: Some(prog.into()), cwd: Some("/h/x".into()), shell, probed: true, pgrp: None, ..Default::default() };
         // The last once-a-second probe still saw the shell; vim has just started and sets its title.
         *sh.fg.lock().unwrap() = fgd("zsh", true);
         let window = Mutex::new(Window::new(Vec::new()).titles("/h".into()));

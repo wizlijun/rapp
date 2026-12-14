@@ -401,6 +401,23 @@ pub async fn scan_all(term_dir: &Path, token: &str) -> (Vec<Status>, bool) {
     (s.live, s.silent > 0)
 }
 
+/// The statuses of the endpoints in `term_dir` that are not among `known` (SF-261213-33): a new terminal is looked for
+/// among the new ones only, so that a busy one of the many already there does not hold it up.
+pub async fn scan_new(term_dir: &Path, token: &str, known: &[PathBuf]) -> Vec<Status> {
+    let mut probes = tokio::task::JoinSet::new();
+    for path in endpoints(term_dir).into_iter().filter(|p| !known.contains(p)) {
+        let token = token.to_string();
+        probes.spawn(async move { status(&path, &token).await });
+    }
+    let mut live = Vec::new();
+    while let Some(Ok(probe)) = probes.join_next().await {
+        if let Ok(s) = probe {
+            live.push(s);
+        }
+    }
+    live
+}
+
 /// What a scan of `pty/` found.
 #[derive(Debug, Default)]
 pub struct Scan {

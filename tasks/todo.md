@@ -107,6 +107,20 @@
   - [ ] 还没解决的一半：旧终端开的小弟，`by` 记的是旧终端。新终端名字一样（「重新打开的父终端」那条）才能收；当时旧的叫「森太一」、新的叫「森·太一」，所以带对编号也报 `not own`。要不要让 Host 的新终端接管 Host 旧终端开的小弟，待定
 - [ ] 带 `host send` 的版本发出来以后，sotvault 的 host-mail 技能把门铃换成 `rapp host send --on`（规格 §6）
 
+## ⌘T 新建终端能取消、等得短、原因说准：真机检查（SF-261213-33，分支 `fix/sf-261213-33`）
+
+自动门禁已过：`flutter analyze`、全量 `flutter test -j 2`、rapp-term / rapp-hub / rapp-cli / rapp-service 的 cargo test、testkit `term_open_time`、clippy `-D warnings`。下面是真机（要等带这次改动的版本装上）：
+
+- [ ] ① 等着时取消：本机 rApp 里对远程 Mac 按 ⌘T，等待卡片出来后点「取消」→ 卡片马上消失，提示条不出失败；那台 Mac 上要么没开出窗口，要么开出来几秒内自己关掉（Terminal 的标签页被收掉），`rapp term ls <那台>` 里没有多出来的终端
+- [ ] ② 连按 3 次 ⌘T（那台 Mac 上先让 Terminal 退出，冷启动慢一点好按）：卡片写「取消 3 个」，按 Esc → 3 个都不再等；那台 Mac 上最多开出 1 个、随后被收掉
+- [ ] ③ 本机列「新建」等着时点「取消」：同 ①，本机不留空终端（本机的收掉走新的服务命令 `term_close`，老服务不认就会留下，要装新版服务再验）
+- [ ] ④ 取消前已经开出来的：开得快时（卡片还没出来就开好了）照常切过去显示，不被收掉
+- [ ] ⑤ 每步耗时：装上新版后，本机 `rapp term open --cwd /tmp --json` 连开 5 次再 `rapp term end`，对比报告里的改前（中位数 5.2 s）；另在 rApp 里对远程 Mac 按 ⌘T 5 次掐表。改后预期：终端起来以后不再多等约 1.7 s
+- [ ] ⑥ 原因说准：在一台 Mac 上把「系统设置 › 隐私与安全性 › 自动化」里 rApp 下面的「终端」关掉 → 从别的设备 ⌘T：提示说「不允许 rApp 控制「终端」…」并给「换一个终端 app」；不出现「看看是否弹出了授权框」
+- [ ] ⑦ 真弹授权框时：`tccutil reset AppleEvents <rApp 的 bundle id>` 后 ⌘T → 屏幕上真有「“rApp”想要控制“终端”」时，提示说「点「允许」」并写出是「终端」；框没弹出来（比如屏幕被别的全屏 app 盖着也看不到时）说「还没有控制「终端」的权限，屏幕上也没有弹出询问」
+- [ ] ⑧ 连不上：把远程设备断网后 ⌘T → 「连不上那台设备，没开终端」+「看诊断」，点开是那台设备的资源诊断
+- [ ] ⑨ Windows、Linux 被控端：⌘T 失败时提示里没有「授权」字样；取消后那台上不留空的控制台窗口（这次没改 Windows 专用代码，只是界面和共用判断）
+
 ## 锁屏、应用锁、折叠都不挡别的设备用服务（SF-261213-29，分支 `fix/sf-261213-29`）
 
 两台电脑 A、B，同一把 key、A 已经用设备密码登录过 B，B 开着 Host。testkit 已过（`host_component` 的 `a_locked_*`、`reply_term` 的 `reply_term_reaches_a_folded_device`），下面是真机：
@@ -136,6 +150,20 @@
 > 项目画布第 2 段从哪接手：`docs/superpowers/plans/2026-12-14-rapp-canvas-p2-handoff.md`（A、B、C 已合；D 没开始，开工前要用户定两件事，见说明）。
 
 ## 未经实机验证（交给用户验收）
+
+### 新版本发布就叫醒各台的 Host 升级（SF-261214-03，feat/update-notify，2026-12-14）
+
+两台电脑 A、B 都装了带这次改动的版本，B 开着 Host 组件、巡检开着（Host 设置 › 巡检），B 的「自动升级」照常开着。testkit 已过（`host_component` 的 `a_new_version_wakes_the_host_once`、`a_new_version_wakes_nobody_without_the_patrol`；`rapp-cli` 的 `an_install_under_way_is_waited_for_not_done_again`），下面是真机：
+
+- [ ] ① 发一个新版本。发版后 5 分钟内，B 的 Host 终端里出现一行「巡检：新版本 <新> 发布了（现在 <旧>），运行 rapp update --yes 升级，完了说一句结果」；B 的服务日志有一条 `host_new_version`
+- [ ] ② B 的 Host 照巡检技能运行 `rapp update --yes --timeout 900`，B 升到新版本；Host 说一句结果、记进 STATUS.md。B 上 `rapp update status` 当前版本是新的
+- [ ] ③ 升级前后 B 的 Host 终端、别的文本终端都还在；B 的 rApp 窗口关了又自己打开
+- [ ] ④ 同一个版本不再叫第二次：升完以后再等 10 分钟，B 的 Host 没再收到「新版本」；B 的 Host 目录里 `.rapp-host/update.json` 的 `told` 是这个版本
+- [ ] ⑤ A 没开 Host 组件（或巡检关着）：发版后 A 不叫任何人，A 照旧由「自动升级」在没人用时自己装
+- [ ] ⑥ 下载慢：B 的 Host 运行到 900 秒退出码 5 时，按技能运行 `rapp update status`，看到「下载中」就加一次性提醒 `rapp host cron add --name 升级 --at 15m …`，到点再做一遍；不报给东家
+- [ ] ⑦ B 正在自己装（「自动升级」先动手）时，Host 运行 `rapp update --yes`：打印「已经在装了，等它装好…」，最后「已升级到 …」，退出码 0
+- [ ] ⑧ 流量：B 开着 Host 一天，服务日志里 `update_check` 约 360 条（4 分钟一次）；没有 Host 的 A 一天还是 1–2 条（20 小时取一次）
+- [ ] ⑨ Windows 上同样做 ①②（Windows 走 rapp-svc 换版本）
 
 ### 远程终端里的相对路径能点、能下载（SF-261213-30，fix/sf-261213-30，2026-12-14）
 
@@ -4952,3 +4980,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.224-omarchy-x86_64.tar.gz`（42,917,351 bytes，`2df1cc57cb5e39516a24cd2e21731c035d0fef84700495564be55ecec0e8b146`）
   - `rapp-omarchy-0.15.224-1-x86_64.pkg.tar.zst`（39,911,904 bytes，`a1ae06bfc7d6c24c7daa39f8afc3fd87dd6e18f5047bae63c1aaa89889c4db67`）
   - `rapp-0.15.224-omarchy-x86_64-SHA256SUMS`（211 bytes，`6a9b799a71e8765395485d48cd3bebef3f37a60ae7ca9214b97792cab062ada1`）
+
+## Linux 0.15.225 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.225`（GitHub Release ID `480990938`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015225-parity.md`），涵盖 `fix/compute-two-times`（`SF-261213-27`）与 `fix/sf-261213-32` 总览顶部统一排版与今日算力「工时/忙碌」双时长显示（`12.4/6.2h`），以及 `fix/host-model-pick`（`SF-261214-02`）Host 设置「模型」矩阵直接点选模型与 `opencode`/`agy` 模型列表优先策略。
+- 验证结果：30-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 单测全过（`rapp-service` `harness_models::` 3/3、`ai_usage::config::` 4/4）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 5 组相关测试 `+474/474` 全过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`89` 文件、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.225`（Release ID `480990938`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.225-omarchy-x86_64.tar.gz`（42,938,222 bytes，`44c9e4e679a1615b19db7881e8b03db76ee91af33e97f916dcb130bfb136f03a`）
+  - `rapp-omarchy-0.15.225-1-x86_64.pkg.tar.zst`（39,952,000 bytes，`7dc0253ec8e576d06fb1f6ea08f76eb6108afe263a212979bf4bf6b2bd3f160a`）
+  - `rapp-0.15.225-omarchy-x86_64-SHA256SUMS`（211 bytes，`df75f96a702521a395d84f2aaaae9fe6f0a16b7b034fcbd5fdd2b1f7967e1720`）

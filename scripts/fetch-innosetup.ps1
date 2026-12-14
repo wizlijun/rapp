@@ -60,7 +60,7 @@ foreach ($c in $isccCandidates) {
 # Locate cached installer or download from pinned release URL.
 $cacheCandidates = @()
 if ($Cache -ne '') { $cacheCandidates += $Cache }
-$cacheCandidates += (Join-Path 'E:\git\rapp\.build\cache' $fileName)
+$cacheCandidates += ([System.IO.Path]::Combine('E:\git\rapp\.build\cache', $fileName))
 $cacheCandidates += (Join-Path $repo ".build\cache\$fileName")
 
 $installer = ''

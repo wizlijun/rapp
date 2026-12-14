@@ -458,6 +458,15 @@ fn told(error: &str, far: bool) -> String {
         "macOS is asking on that Mac whether rApp may control iTerm: answer it there, then open again" => {
             "macOS 正在问要不要让 rApp 控制 iTerm，没有开终端；在这台 Mac 上答复它，再开一次"
         }
+        "Terminal needs permission on that Mac, but no prompt is on the screen: allow rApp in System Settings › Privacy & Security › Automation" => {
+            "rApp 还没有控制 Terminal 的权限，屏幕上也没有弹出询问，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许，再开一次"
+        }
+        "Ghostty needs permission on that Mac, but no prompt is on the screen: allow rApp in System Settings › Privacy & Security › Automation" => {
+            "rApp 还没有控制 Ghostty 的权限，屏幕上也没有弹出询问，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许，再开一次"
+        }
+        "iTerm needs permission on that Mac, but no prompt is on the screen: allow rApp in System Settings › Privacy & Security › Automation" => {
+            "rApp 还没有控制 iTerm 的权限，屏幕上也没有弹出询问，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许，再开一次"
+        }
         "this account is not on the screen of that Mac, so macOS cannot ask for permission: log in to it there, then open again" => {
             "这台 Mac 的屏幕上现在不是这个账户，macOS 没法弹授权框，没有开终端；先在这台 Mac 上登录这个账户，再开一次"
         }
@@ -1381,7 +1390,7 @@ mod tests {
         let launch = texts(include_str!("../../term/src/pty/launch.rs"), "pub const ");
         let config = texts(include_str!("../../term/src/config.rs"), "pub const ");
         let mut all: Vec<_> = launch.into_iter().chain(config).filter(|(_, t)| t.contains(' ')).collect();
-        assert_eq!(all.len(), 17, "{all:?}");
+        assert_eq!(all.len(), 20, "{all:?}");
         let serve = texts(include_str!("../../term/src/serve.rs"), "const ");
         all.extend(serve.into_iter().filter(|(name, _)| ["NOT_STARTED", "NO_LAUNCHER", "NO_SHELL", "FAILED"].contains(name)));
         assert!(all.iter().any(|(name, _)| *name == "NOT_STARTED") && all.len() >= 14, "{all:?}");
@@ -1400,7 +1409,7 @@ mod tests {
             let (code, line) = failure("open", &r);
             assert_eq!(code, FAILED, "{name}");
             assert!(!line.contains("没有成功") && !line.contains(text) && !line.contains(char::is_control), "{name}: {line}");
-            assert_eq!(line.contains("系统设置 › 隐私与安全性 › 自动化"), name.ends_with("DENIED") || name.ends_with("NO_ANSWER"), "{name}: {line}");
+            assert_eq!(line.contains("系统设置 › 隐私与安全性 › 自动化"), name.ends_with("DENIED") || name.ends_with("NO_ANSWER") || name.ends_with("NOT_ASKED"), "{name}: {line}");
             assert_eq!(line.contains("Ghostty"), name.contains("GHOSTTY"), "{name}: {line}");
             assert_eq!(line.contains("iTerm"), name.contains("ITERM"), "{name}: {line}");
         }

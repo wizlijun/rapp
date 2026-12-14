@@ -460,8 +460,10 @@ impl<W: Write> Window<W> {
 mod tests {
     use super::*;
 
+    // `hook_cwd` is only on Windows: the update fills it there.
+    #[cfg_attr(not(windows), allow(clippy::needless_update))]
     fn fgd(prog: &str, shell: bool) -> Fg {
-        Fg { prog: Some(prog.into()), cwd: Some("/h/x".into()), shell, probed: true, pgrp: None }
+        Fg { prog: Some(prog.into()), cwd: Some("/h/x".into()), shell, probed: true, pgrp: None, ..Default::default() }
     }
 
     fn titled() -> Window<Vec<u8>> {

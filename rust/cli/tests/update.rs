@@ -473,3 +473,28 @@ async fn rollback_reports_previous() {
     assert_eq!(r.code, 1);
     assert_eq!(r.json()["error"], "no_previous");
 }
+
+#[tokio::test]
+async fn an_install_under_way_is_waited_for_not_done_again() {
+    // update-notify (SF-261214-03): the Host runs `rapp update --yes` while rApp's own auto install is at it.
+    let dir = tempfile::tempdir().unwrap();
+    let f = Fake::new(dir.path(), with(ready(), json!({"state": "installing", "quit_gui": true}))).await;
+    f.then("update_check", vec![(200, json!({"restart": 300})), (0, json!({"state": "idle", "current": "0.15.36", "quit_gui": false}))]);
+    let r = rapp(dir.path(), "update --yes").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(r.stderr.contains("已经在装了"), "{}", r.stderr);
+    assert!(r.stdout.contains("已升级到 0.15.36（原来 0.15.35）"), "{}", r.stdout);
+    assert!(f.sent("update_apply").is_empty(), "not started again");
+    // A download under way is the same one: the check waits for it, then installs what it brought.
+    let f = Fake::new(dir.path(), with(ready(), json!({"state": "downloading", "progress": 40}))).await;
+    f.then("update_check", vec![(300, json!({"state": "ready", "progress": null}))]);
+    f.then(
+        "update_apply",
+        vec![(100, json!({"state": "installing", "quit_gui": true})), (300, json!({"state": "idle", "current": "0.15.36", "quit_gui": false}))],
+    );
+    let r = rapp(dir.path(), "update --yes").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(r.stderr.contains("下载中 40%"), "{}", r.stderr);
+    assert_eq!(f.sent("update_check").len(), 1, "one check, no second download");
+    assert_eq!(f.sent("update_apply").len(), 1);
+}
