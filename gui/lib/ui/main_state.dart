@@ -961,6 +961,7 @@ class MainState extends ChangeNotifier {
   final String? _builtinStateRules;
   final void Function(String line) _log;
   final Map<Object, List<int>> _sentHidden = {};
+  final Map<Object, bool> _detachedComposeSent = {};
   final Map<Object, int> _loggedHidden = {};
 
   /// Clipboard entries and transfers of every session.
@@ -3483,11 +3484,11 @@ class MainState extends ChangeNotifier {
 
   /// A letter on [sid]'s picture opens the writing panel: an app window on the stage whose panel is
   /// allowed (no `noComposer` rule) and whose app has `typeToCompose` on, until a letter-opened panel is closed unused
-  /// ([RemoteSession.composeArmed]). Never rApp's own terminal.
+  /// ([RemoteSession.composeArmed]), and not while 「用远端输入法」 is on (inline-ime §4.7). Never rApp's own terminal.
   bool _composeFor(Object sid) {
     final rs = remote[sid];
     if (rs == null || rs.detached || termPort?.owns(sid) == true) return false;
-    return rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed;
+    return rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed && !rs.remoteIme;
   }
 
   /// What the runner was last told about [pictureFocused]'s voice.
@@ -3526,10 +3527,15 @@ class MainState extends ChangeNotifier {
     portOf(sid)?.pictureFocus(sid, compose: _composeSent, voice: _voiceSent, bar: _barSent);
   }
 
-  /// A session changed (profile, current tab): the focused picture's compose is sent again if it moved.
+  /// A session changed (profile, current tab, remoteIme): the focused picture's compose is sent again if it moved.
   void _syncCompose() {
     final term = remote[_termFocusSent];
     if (term != null && !barAllowed(term)) termKeys(term, false);
+    for (final rs in remote.values) {
+      if (!rs.detached) continue;
+      final want = rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed && !rs.remoteIme;
+      if (_detachedComposeSent[rs.sid] != want) _syncHidden(rs);
+    }
     final sid = pictureFocused;
     if (sid == null ||
         (_composeFor(sid) == _composeSent && _voiceFor(sid) == _voiceSent && _barFor(sid) == _barSent)) {
@@ -6200,6 +6206,8 @@ class MainState extends ChangeNotifier {
     }
     r.retry = null;
     _syncWatch(r.id);
+    // Saved 「用远端输入法」 (inline-ime §4.7): setProfile ran before start(), so sync autoEnglish now that the port owns sid.
+    if (!term && !rs.autoEnglish) port!.autoEnglish(s.sid, false);
     // start carries no pin: with automatic saving off, the first set_stream says so.
     _sentFps[s.sid] = (c.mode, c.fps, c.density, false, false);
     if (_pinned || _wantsFocus(rs, r)) _applyFps();
@@ -7747,8 +7755,11 @@ class MainState extends ChangeNotifier {
 
   /// Sends native editor style and the hidden window set (D9: no titles in logs).
   void _syncHidden(RemoteSession rs) {
+    final compose = rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed && !rs.remoteIme;
+    _detachedComposeSent.removeWhere((sid, _) => !remote.containsKey(sid));
+    _detachedComposeSent[rs.sid] = compose;
     portOf(rs.sid)?.nativeComposerOptions(rs.sid, allowed: rs.composerAllowed,
-        compose: rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed, scale: composerScale, style: _nativeComposerStyle);
+        compose: compose, scale: composerScale, style: _nativeComposerStyle);
     final ids = rs.hiddenIds.toList()..sort();
     final last = _sentHidden[rs.sid] ?? const <int>[];
     if (!listEquals(ids, last)) {

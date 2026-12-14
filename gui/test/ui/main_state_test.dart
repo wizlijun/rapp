@@ -3938,6 +3938,46 @@ void main() {
       });
     });
 
+    test('remoteIme disables compose on the focused picture and detached window, and restores it when turned off', () {
+      env((a, t, port, st, hints) {
+        port.emit(WindowsEvent(1, [rw(7)]));
+        st.focusPicture(1);
+        lastCall(port, 'picture_focus', {'sid': 1, 'compose': true});
+        final rs = st.currentRemote!;
+        rs.setRemoteIme(true);
+        lastCall(port, 'picture_focus', {'sid': 1});
+        expect(port.calls.where((c) => c.$1 == 'auto_english').last.$2, {'sid': 1, 'on': false});
+        rs.setRemoteIme(false);
+        lastCall(port, 'picture_focus', {'sid': 1, 'compose': true});
+        expect(port.calls.where((c) => c.$1 == 'auto_english').last.$2, {'sid': 1, 'on': true});
+
+        // Detached window also updates nativeComposerOptions compose when remoteIme toggles.
+        port.emit(const DetachedEvent(1, true));
+        rs.setRemoteIme(true);
+        expect(port.nativeCalls.where((c) => c.$1 == 'composer_options').last.$2['compose'], isFalse);
+        rs.setRemoteIme(false);
+        expect(port.nativeCalls.where((c) => c.$1 == 'composer_options').last.$2['compose'], isTrue);
+      });
+    });
+
+    test('a saved remoteIme default sends auto_english:false after start and skips compose:true', () {
+      env((a, t, port, st, hints) {
+        st.profiles.setRemoteIme('com.apple.Safari', 'Safari', true);
+        st.openOrSwitch('111', 'com.apple.Safari', 'Safari');
+        a.flushMicrotasks();
+        final sid = st.currentRemote!.sid;
+        expect(st.currentRemote!.remoteIme, isTrue);
+        expect(st.currentRemote!.autoEnglish, isFalse);
+        final startIdx = port.calls.indexWhere((c) => c.$1 == 'start' && c.$2['sid'] == sid);
+        final autoIdx = port.calls.indexWhere((c) => c.$1 == 'auto_english' && c.$2['sid'] == sid && c.$2['on'] == false);
+        expect(startIdx, greaterThanOrEqualTo(0));
+        expect(autoIdx, greaterThan(startIdx));
+        port.emit(WindowsEvent(sid, [rw(7)]));
+        st.focusPicture(sid);
+        lastCall(port, 'picture_focus', {'sid': sid});
+      }, sessions: 0);
+    });
+
     test('a tab switch to a noComposer window re-sends compose:false, and back', () {
       env((a, t, port, st, hints) {
         port.emit(WindowsEvent(1, [rw(7)]));
