@@ -147,6 +147,34 @@ void main() {
     expect(repoCandidates(project: 'p', context: {'q': ['x']}, tagged: []), isEmpty);
   });
 
+  test('the device the canvases came from goes after context and before tags', () {
+    expect(repoCandidates(project: 'p', localId: 'm', context: {'p': ['x']}, cached: 'c', tagged: ['y', 'c']), ['m', 'x', 'c', 'y']);
+    expect(repoCandidates(project: 'p', context: {}, cached: 'c', tagged: []), ['c']);
+    expect(repoCandidates(project: 'p', context: {'p': ['c']}, cached: 'c', tagged: []), ['c']);
+  });
+
+  test('with the center away, an untagged project is still found on the device it came from', () async {
+    final link = FakeLink()
+      ..up.add('w')
+      ..lists['w'] = const ListReply('canvas/', ['canvas/进度.canvas'])
+      ..filesBy['w'] = [FilesReply('d1', bundle(3))];
+    final projects = [Project('p', 'P')];
+    final first = make(link, FakeRecords(tmp.path), projects, context: {'p': ['w']});
+    await first.refresh();
+    expect(first.cache('p').device, 'w');
+    first.stop();
+
+    // A restart while the center service cannot be reached: no `context`, and nothing tagged.
+    link.calls.clear();
+    final index = make(link, FakeRecords(tmp.path), projects);
+    index.start();
+    await index.refresh();
+    expect(link.calls.first, 'list w p');
+    expect(index.of('p')!.state, SummaryState.ready);
+    expect((await index.find('p'))?.device, 'w');
+    index.stop();
+  });
+
   test('canvasName drops the directory and the extension', () {
     expect(canvasName('canvas/进度.canvas'), '进度');
     expect(canvasName('发布.canvas'), '发布');

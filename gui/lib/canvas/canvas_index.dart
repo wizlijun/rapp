@@ -1,6 +1,7 @@
 // Which device has a project's repo, the canvas files last fetched from it, and the one-line summary the entries show
 // (canvas spec D27, D28, D30; plan C6, C14). Devices are asked in C6's order: this computer, the center's `context`
-// devices for the project, the devices tagged with it; the first that lists the canvases is the one. Each project's
+// devices for the project, the device the canvases last came from, the devices tagged with it; the first that lists
+// the canvases is the one. Each project's
 // files are kept in `<local>/canvas-cache/<project id encoded>.json`, so a canvas still draws, and an entry still
 // reads, while that device is away.
 import 'dart:async';
@@ -29,15 +30,17 @@ Map<String, List<String>> contextDevicesOf(Object? data) {
 }
 
 /// The devices to ask for [project]'s canvases, in order (C6): this computer first (no network, and a repo here is not
-/// sent elsewhere by a stale list), then the `context` devices, then the tagged ones; each once.
+/// sent elsewhere by a stale list), then the `context` devices, then [cached] (the device the canvases last came from,
+/// so a project with no tag is still found while the center service is away), then the tagged ones; each once.
 List<String> repoCandidates({
   required String project,
   String? localId,
   required Map<String, List<String>> context,
+  String? cached,
   required List<String> tagged,
 }) {
   final out = <String>[];
-  for (final d in [?localId, ...?context[project], ...tagged]) {
+  for (final d in [?localId, ...?context[project], ?cached, ...tagged]) {
     if (!out.contains(d)) out.add(d);
   }
   return out;
@@ -303,7 +306,8 @@ class CanvasIndex extends ChangeNotifier {
     final tagged = projects().where((p) => p.id == project).firstOrNull?.devices ?? const <String>[];
     var offline = false;
     String? word;
-    for (final d in repoCandidates(project: project, localId: link.localId, context: ctx, tagged: tagged)) {
+    for (final d in repoCandidates(
+        project: project, localId: link.localId, context: ctx, cached: cache(project).device, tagged: tagged)) {
       if (!_up(d)) {
         offline = true;
         continue;
