@@ -9,7 +9,7 @@
 | A Rust（rapp-ctx、rapp-canvas、`rapp canvas`、`gather add --session`、取画布文件的通道、hub 推导） | `2026-12-14-rapp-canvas-p2a-rust.md` | 做完，已合进本机 main `bb4aceac` |
 | B 画布页（`gui/pages`，打包进 `gui/assets/pages/canvas`） | `2026-12-14-rapp-canvas-p2b-page.md` | 做完，已合进本机 main `8a5d1491` |
 | C 应用（Dart `gui/lib/canvas/`、全景和手机首页的入口、iOS/安卓/macOS 外壳） | `2026-12-14-rapp-canvas-p2c-app.md` | 做完；最后审阅的第 1、2 条修了（`48d5b40a`、`6f5e1597`），第 3、4 条和小问题记进 `tasks/todo.md`；已合进本机 main |
-| D Windows（WebView2）和 Linux（WebKitGTK）外壳 | `2026-12-14-rapp-canvas-p2d-desktop.md` | 没开始 |
+| D Windows（WebView2）和 Linux（WebKitGTK）外壳 | `2026-12-14-rapp-canvas-p2d-desktop.md` | Mac 上的 Task 1–4 做完、审过，合进本机 main；Windows 的 Task 5–7、Linux 的 Task 8–10 没开始，交接写在 `tasks/todo.md`「项目画布第 2 段 D：交给 Windows、Linux 机器」 |
 
 分支 `feat/canvas-p2`（worktree `.worktrees/canvas-p2`），写这份说明时 HEAD 是 `b4fd678e`。已推到 GitHub 的 `origin/feat/canvas-p2`（用户 2026-12-14 要求，算 CLAUDE.md「功能分支不推」的一次例外）。别的电脑：`git fetch origin && git switch feat/canvas-p2`。注意：计划 A、B 的合并提交只在这台 Mac 的本机 main 上，发版 session 推 main 之前远端 main 里没有它们。
 

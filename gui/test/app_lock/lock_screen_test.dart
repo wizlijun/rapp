@@ -1,8 +1,10 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/app_lock/app_lock.dart';
 import 'package:rapp/app_lock/lock_screen.dart';
+import 'package:rapp/ui/native_cover.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../ui/helpers.dart';
@@ -551,5 +553,39 @@ void main() {
       ),
     );
     expect(find.text('输入密码'), findsOneWidget);
+  });
+
+  testWidgets('LockGate covers native views while blocked or counting down', (tester) async {
+    bool? covered;
+    final rig = LockRig(status: lockEvent('locked', after: 300, idle: 600));
+    final lock = rig.lock(clock: clock);
+    await lock.refresh();
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      builder: (context, nav) => LockGate(lock: lock, child: nav!),
+      home: Builder(builder: (context) {
+        covered = NativeCover.of(context);
+        return const SizedBox();
+      }),
+    ));
+    await tester.pump();
+    expect(covered, isTrue, reason: 'locked');
+
+    lock.submit('1234');
+    await tester.pump();
+    rig.answer('open');
+    await _answered(tester);
+    expect(lock.blocked, isFalse);
+    expect(covered, isFalse, reason: 'open, no countdown');
+
+    await tester.pump(const Duration(seconds: 580));
+    expect(lock.idleNotice.value, isNotNull);
+    expect(covered, isTrue, reason: 'counting down to the idle lock');
+
+    lock.touched();
+    await tester.pump();
+    expect(lock.idleNotice.value, isNull);
+    expect(covered, isFalse, reason: 'the countdown went');
+    lock.dispose();
   });
 }

@@ -1,5 +1,6 @@
 // The canvas page (canvas spec §9, §10, §10.1; plan C C2, C15–C17, C20): its bar, the strip, the canvas or why there is
 // none, and where a tap goes.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/canvas/canvas_empty.dart' show ctxHereWord;
@@ -10,6 +11,7 @@ import 'package:rapp/canvas/live.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/tokens.dart' show RappTheme, tokensFor;
 import 'package:rapp/ui/workspace_store.dart' show Project;
+import 'package:rapp/view/web_page.dart' show systemBrowser;
 
 import '../ui/helpers.dart';
 import 'fake_canvas.dart';
@@ -42,6 +44,72 @@ void main() {
     await t.pump();
     await t.pump();
   }
+
+  testWidgets('missing WebView2 says what to get', (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final opened = <String>[];
+    final savedBrowser = systemBrowser;
+    systemBrowser = (url) async => opened.add(url);
+    addTearDown(() => systemBrowser = savedBrowser);
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    await say(t, r, const CanvasFailed(why: 'runtime'));
+    expect(find.text('这台电脑缺少 WebView2'), findsOneWidget);
+    expect(find.text('画布要用微软的 WebView2 来显示。Windows 11 自带，有的 Windows 10 没有。'), findsOneWidget);
+    expect(find.text('装好以后，关掉画布再开一次。'), findsOneWidget);
+    expect(find.text('画布页出错了，关掉再开一次'), findsNothing);
+    expect(find.byKey(const Key('fake-pane')), findsNothing);
+    await t.tap(find.byKey(const Key('canvas-get-runtime')));
+    await t.pump();
+    expect(opened, ['https://developer.microsoft.com/microsoft-edge/webview2/']);
+    debugDefaultTargetPlatformOverride = null;
+    await r.down(t);
+  });
+
+  testWidgets('missing WebKitGTK gives the pacman command', (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    await say(t, r, const CanvasFailed(why: 'runtime'));
+    expect(find.text('这台电脑缺少 WebKitGTK'), findsOneWidget);
+    expect(find.text('画布要用 WebKitGTK 来显示。在终端运行：'), findsOneWidget);
+    expect(find.text('sudo pacman -S --needed webkit2gtk-4.1'), findsOneWidget);
+    expect(find.text('装好以后，关掉画布再开一次。'), findsOneWidget);
+    await t.tap(find.byKey(const Key('canvas-copy-cmd')));
+    await t.pump();
+    expect(r.copied, ['sudo pacman -S --needed webkit2gtk-4.1']);
+    expect(r.said.last, '已复制');
+    debugDefaultTargetPlatformOverride = null;
+    await r.down(t);
+  });
+
+  testWidgets('a missing web view said before the page is up still shows', (t) async {
+    // Windows and Linux say it right after the pane is made, before the page listens.
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final r = PageRig();
+    await r.open(t);
+    r.pane.emit(const CanvasFailed(why: 'runtime'));
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.text('这台电脑缺少 WebKitGTK'), findsOneWidget);
+    expect(find.byKey(const Key('fake-pane')), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+    await r.down(t);
+  });
+
+  testWidgets('a crash without why still says to reopen', (t) async {
+    final r = PageRig();
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    await say(t, r, const CanvasFailed());
+    expect(find.text('画布页出错了，关掉再开一次'), findsOneWidget);
+    expect(find.textContaining('这台电脑缺少'), findsNothing);
+    await r.down(t);
+  });
 
   testWidgets('empty state on a computer names the command and copies it', (t) async {
     final r = PageRig(canvases: const []);
