@@ -50,6 +50,7 @@ import '../state/inputs_sync.dart';
 import '../canvas/canvas_index.dart';
 import '../canvas/canvas_link.dart';
 import '../canvas/gather_records.dart';
+import '../canvas/live.dart';
 import '../pos/pos_channel.dart';
 import '../pos/pos_reporter.dart';
 import 'card_menu.dart' as card_menu show onCardAction;
@@ -95,7 +96,7 @@ import 'ime_intent.dart';
 import 'lamp.dart';
 import '../phone/plain_line.dart';
 import 'term_status.dart' show programLamp, programWord, termAskWord, termLamp;
-import 'card_lines.dart' show firstTitle;
+import 'card_lines.dart' show firstTitle, programMessage, programPart;
 import 'lifecycle.dart';
 import 'net_marker.dart' show weakRttMs;
 import 'pin_files.dart';
@@ -10225,6 +10226,27 @@ class MainState extends ChangeNotifier {
   bool deviceOnline(String id) => id == localLoadId || _seenUp(id);
 
   bool _seenUp(String id) => _seenOnline.contains(id) && !_offlineSince.containsKey(id);
+
+  /// What a canvas's working card shows of text terminal [term] on [device] (canvas spec §10.1, plan C10): what the
+  /// overview card says of it. Null when [term] is no terminal, [device] is not online, or its row is gone or dead.
+  CanvasLive? canvasLive(String device, String term) {
+    if (!isTermApp(term) || !deviceOnline(device)) return null;
+    final row = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull;
+    if (row == null || row.dead) return null;
+    final ps = row.ps;
+    final labels = device == monitor?.status?.id ? monitor?.labels : hub?.labels[device];
+    final label = labels?.labels[term]?.title;
+    return CanvasLive(
+      state: ps?.state ?? 'idle',
+      kind: ps?.kind,
+      name: entryFor('$device/$term')?.title ??
+          (label != null && label.isNotEmpty ? label : termDisplayName(row.shown, row.host)),
+      msg: programMessage(ps),
+      word: ps != null ? programPart(ps).text : lampWord(termLamp(row, _now().millisecondsSinceEpoch ~/ 1000)),
+      app: ps?.app,
+      device: deviceName(device),
+    );
+  }
 
   /// Not in the hub's device table, or its probe says offline.
   bool deviceOffline(String id) => !(hub?.hosts.any((h) => h.id == id) ?? false) || probes[id]?.lamp == Lamp.offline;
