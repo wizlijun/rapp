@@ -11,7 +11,7 @@
 
 ## 待办
 
-- [ ] SF-261213-34 | 2026-12-14 | 文档浏览 · 分享外链后底部「已复制…」提示条关不掉 | 已转交 Host（2026-12-14）；细节 Host 自定，不用再问。
+- [x] SF-261213-34 | 2026-12-14 | 文档浏览 · 分享外链后底部「已复制…」提示条关不掉 | 已完成：合并提交 23557e69f（功能提交 ad129b963、14c8a4c09，2026-12-14，本机 main，未推送、未发版；真机未验）。全 app 的底部提示条统一走 `sayBar`：带按钮的在按钮后加「×」（读屏念「关闭」，可 Tab 到），没人理 10 秒收起，鼠标停在上面、键盘焦点在按钮或 × 上、手指按着时暂停，放开后从头算 10 秒；复制失败显示链接那条只靠 × 关；只有字的时长不变。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-34-report.md`。已转交 Host（2026-12-14）；细节 Host 自定，不用再问。
   - 现象（用户 2026-12-14）：文档浏览窗口里点「分享外链」，底部出现一行提示（已复制链接、到什么时候有效），只有一个「分享」按钮，提示条一直不消失，必须点「分享」才能关掉。
   - 原因线索：`gui/lib/view/share_link.dart` 82–89 行，带 `SnackBarAction(label: '分享')` 的 SnackBar；新版 Flutter 里带 action 的 SnackBar 默认 `persist` 为 true，不按时间消失。复制失败时那条（30 秒，带链接）同样检查。
   - 要改（用户 2026-12-14 定）：
@@ -21,6 +21,18 @@
     - 复制失败时显示链接本身的那条：人要抄链接，不自动收，只靠「×」关。
     - app 里其他带按钮、同样关不掉的提示条，一起查一遍按同样规则改（统一在 `say` 那一层做）。
   - 加测试：带「分享」的提示条有「×」、10 秒后消失、悬停时不消失；复制失败那条不自动消失。
+  - 清单（2026-12-14 查的，带按钮的提示条和其余提示条）：
+
+    | 位置 | 提示条 | 以前关不关得掉 | 改了没有 |
+    |---|---|---|---|
+    | `gui/lib/view/share_link.dart` | 分享外链「链接已复制…」+「分享」 | 关不掉：带按钮的 SnackBar 默认一直留着，只有点「分享」才收 | 改了：走 sayBar，加 ×，10 秒收，悬停 / 焦点 / 按住暂停 |
+    | `gui/lib/view/share_link.dart` | 复制失败时显示链接本身（有时带「分享」） | 带「分享」时同样关不掉（写的 30 秒不起作用）；不带时 30 秒自己收、没有 × | 改了：keep，不自动收，只靠 × |
+    | `gui/lib/ui/rule_snack.dart`（`ui/window_menu.dart` 的「已隐藏，可在 app 配置里改」「已关掉这个窗口的输入区，可在 app 配置里改」，`embed/picture.dart` 的「已隐藏这类弹出窗口，可在 app 配置里改」）+「撤销」 | 关得掉：4 秒自己收，没有 ×，不暂停 | 改了：走 sayBar，加 ×，4 秒改 10 秒，可暂停 |
+    | `gui/lib/ui/project_tags.dart` ScopeToast | 「… 已移出 … · 撤销」 | 关得掉：5 秒自己收 | 没改：不是 SnackBar；5 秒和真正移出的时限（`MainState.undoFor`）是同一个，延长或暂停要连带改移出的时机，超出这一条 |
+    | `gui/lib/ui/stage.dart` _HostNoticeBar | 被控端通知（关掉它 / 打开 / 在桌面会话里处理） | 关得掉：本来就有 ×（「关闭提示」） | 没改：跟着通知在，不是临时提示条 |
+    | `gui/lib/ui/stage.dart` _ScreenLineBar | 「屏幕：…」+ 看桌面 / 复制命令 | 状态行，跟着屏幕状态在 | 没改：不是临时提示条（离线条、锁屏条、闲置锁提示同理） |
+    | 只有字的 28 处：`cm_page`、`human_press`、`ui/main_window`、`ui/host_settings_page`×3、`ui/add_device_form`、`ui/inbound`、`term/open_file`、`view/reader`、`view/web_page`×4、`view/video_page`、`view/viewer_page`、`view/copy_page`×2、`view/web_data_row`、`files/from_list`、`pages/linux_firewall_section`、`pages/ios_local_section`、`pages/local_section`、`pages/app_lock_section`、`pages/sync_section`×2、`pages/data_section`×2 | 没有按钮 | 关得掉：4 秒（借端口那条 30 秒） | 改成走 sayBar，时长不变 |
+
 
 - [x] SF-261214-03 | 2026-12-14 | Host · 新版本发布就叫醒各台的 Host 升级 | 已完成：合并提交 68544c0f（功能提交 19a253e7，2026-12-14，本机 main，未推送、未发版；真机未验，步骤见 todo「新版本发布就叫醒各台的 Host 升级」）。开着 Host 组件的设备 4 分钟看一次新版本（发版后 270 秒内知道，约多花 9 MB/天），巡检开着就叫醒这台的 Host 一次「巡检：新版本 X 发布了（现在 Y）…」，同一版本只叫一次；巡检技能加了「新版本」这条；rApp 自己正在装时 `rapp update` 等它装好、不重复装。报告 `/Users/bruce/rapp/agent/250068177/crew/update-notify-report.md`。Host 自定，已派小弟（2026-12-14）。原记作 SF-261214-02（提交 96bd354f），和另一台机器先记的「Host 设置 · 模型矩阵」撞号，改成 03；功能提交 19a253e7d 的说明里写的 SF-261214-02 指的也是这一条（不改历史）。
   - 东家原话（2026-12-14）：「一旦有新版本发布，就通知所有 host 调用各自的升级指令，触发他们 rapp update 升级」。
