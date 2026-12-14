@@ -1511,7 +1511,7 @@ impl Host {
         }
     }
 
-    /// A version of rApp newer than this one is on offer (update-notify, SF-261214-02): the Host is woken once for it, to
+    /// A version of rApp newer than this one is on offer (update-notify, SF-261214-03): the Host is woken once for it, to
     /// run `rapp update --yes`. Only with the patrol on; nothing when `rapp update` could not install it here.
     async fn new_version(&mut self) {
         let (state, dir) = (self.state.clone(), self.cfg.dir.clone());

@@ -440,7 +440,7 @@ pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
 }
 
 /// Whether this device's Host component is at work: then a release is to be known in minutes (update-notify,
-/// SF-261214-02), so that the Host is woken to upgrade.
+/// SF-261214-03), so that the Host is woken to upgrade.
 fn host_waits(state: &State) -> bool {
     state.host_now.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }

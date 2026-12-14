@@ -476,7 +476,7 @@ async fn rollback_reports_previous() {
 
 #[tokio::test]
 async fn an_install_under_way_is_waited_for_not_done_again() {
-    // update-notify (SF-261214-02): the Host runs `rapp update --yes` while rApp's own auto install is at it.
+    // update-notify (SF-261214-03): the Host runs `rapp update --yes` while rApp's own auto install is at it.
     let dir = tempfile::tempdir().unwrap();
     let f = Fake::new(dir.path(), with(ready(), json!({"state": "installing", "quit_gui": true}))).await;
     f.then("update_check", vec![(200, json!({"restart": 300})), (0, json!({"state": "idle", "current": "0.15.36", "quit_gui": false}))]);

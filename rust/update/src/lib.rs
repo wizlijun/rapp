@@ -42,7 +42,7 @@ pub const PLATFORM: &str = WINDOWS_PLATFORM;
 pub const PLATFORM: &str = MACOS_PLATFORM;
 
 pub const CHECK_EVERY_SECS: u64 = 20 * 3600;
-/// On a device whose Host component is on (update-notify, SF-261214-02): the updater's timer comes this often, and
+/// On a device whose Host component is on (update-notify, SF-261214-03): the updater's timer comes this often, and
 /// fetches `latest.json` when the last fetch is [`HOST_CHECK_EVERY_SECS`] old. A release is known within one timer
 /// plus a fetch (`curl --max-time 30`): 270 s at most.
 pub const HOST_TICK_SECS: u64 = 240;

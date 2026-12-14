@@ -561,7 +561,7 @@ struct VersionTold {
     told: Option<String>,
 }
 
-/// Why the Host is woken for a new version of rApp (update-notify, SF-261214-02).
+/// Why the Host is woken for a new version of rApp (update-notify, SF-261214-03).
 pub fn version_reason(latest: &str, current: &str) -> String {
     format!("新版本 {latest} 发布了（现在 {current}），运行 rapp update --yes 升级，完了说一句结果")
 }
@@ -1227,7 +1227,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         assert_eq!(went_bad("21 个终端，zsh-2-2 从 done 变成 blocked；a.b 从 x 变成 error；c 从 blocked 变成 working"), [("zsh-2-2".to_string(), "blocked".to_string()), ("a.b".into(), "error".into())]);
     }
 
-    /// A new version wakes the Host once (update-notify, SF-261214-02); the next one again.
+    /// A new version wakes the Host once (update-notify, SF-261214-03); the next one again.
     #[test]
     fn a_new_version_is_told_once() {
         let h = Host::new();

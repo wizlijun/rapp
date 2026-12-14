@@ -1765,7 +1765,7 @@ async fn a_locked_app_does_not_stop_a_line_to_the_host() {
     assert_eq!(p.b.lines("got").len(), 2, "{:?}", p.b.lines("got"));
 }
 
-// ---- a new version of rApp (update-notify, SF-261214-02) ----
+// ---- a new version of rApp (update-notify, SF-261214-03) ----
 
 /// An updater whose source has 0.5.0 while 0.4.1 runs: `latest.json` comes, the download fails (nothing installs).
 fn new_version_source(root: &Path) -> (Arc<dyn rapp_service::Runner>, rapp_service::UpdateOpts) {

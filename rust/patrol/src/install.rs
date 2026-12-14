@@ -61,7 +61,7 @@ const SHIPPED: [&str; 45] = [
     "6763980d71fe291a",
     // The dispatch skill where terminals that stay are not among the 8 (SF-261213-28).
     "f05754fad3a23cc2",
-    // The patrol skill waking for a new version of rApp (update-notify, SF-261214-02).
+    // The patrol skill waking for a new version of rApp (update-notify, SF-261214-03).
     "d3e61d87ae32a024",
 ];
 
