@@ -143,6 +143,19 @@ void main() {
     await b.close();
   });
 
+  test('the channel pane knows whether its web view is in a window of its own', () async {
+    final a = ChannelCanvasPane();
+    expect(a.detached, isFalse);
+    await fromNative({'id': a.id, 'what': 'detached'});
+    expect(a.detached, isTrue);
+    await fromNative({'id': a.id, 'what': 'attached'});
+    expect(a.detached, isFalse);
+    await fromNative({'id': a.id, 'what': 'detached'});
+    await fromNative({'id': a.id, 'what': 'closed'});
+    expect(a.detached, isFalse);
+    await a.close();
+  });
+
   test('every call names its pane and carries json strings', () async {
     final p = ChannelCanvasPane();
     await p.patch({

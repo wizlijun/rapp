@@ -2,11 +2,12 @@
 // none, and where a tap goes.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_link.dart';
 import 'package:rapp/canvas/canvas_page.dart';
 import 'package:rapp/canvas/canvas_pane.dart';
 import 'package:rapp/canvas/live.dart';
 import 'package:rapp/platform_caps.dart';
-import 'package:rapp/ui/tokens.dart' show RappTheme;
+import 'package:rapp/ui/tokens.dart' show RappTheme, tokensFor;
 
 import '../ui/helpers.dart';
 import 'fake_canvas.dart';
@@ -70,6 +71,14 @@ void main() {
     await r.open(t, drag: false, touch: true);
     await pumpPage(t, r);
     expect(find.text('手机上建不了。在一台有 rapp 仓库的电脑上，进到仓库里运行：'), findsOneWidget);
+    await r.down(t);
+  });
+
+  testWidgets('empty state on a tablet says it as on a phone', (t) async {
+    final r = PageRig(canvases: const []);
+    await r.open(t, drag: true, touch: true);
+    await pumpPage(t, r);
+    expect(find.text('手机上建不了。在一台有 rapp 仓库的电脑上，进到仓库里运行：'), findsOneWidget);
     expect(find.text('在 rapp 的仓库里打开终端，运行：'), findsNothing);
     expect(find.textContaining('跟 Host 说'), findsNothing);
     await r.down(t);
@@ -93,7 +102,7 @@ void main() {
     r.link.up.clear();
     await r.open(t);
     await pumpPage(t, r, host: CanvasHost.embedded);
-    expect(find.text('有仓库的设备 不在线'), findsOneWidget);
+    expect(find.text('有仓库的设备不在线'), findsOneWidget);
     expect(find.text('画布的文件在它上面。它上线以后，这里会自动显示。'), findsOneWidget);
     await r.down(t);
   });
@@ -116,7 +125,20 @@ void main() {
     await pumpPage(t, r);
     final strip = find.byKey(const Key('canvas-strip'));
     expect(strip, findsOneWidget);
-    expect(find.descendant(of: strip, matching: find.text('rapp 的画布 · 画面来自 mini-mac')), findsOneWidget);
+    final line = find.descendant(of: strip, matching: find.text('rapp 的画布 · 画面来自 mini-mac'));
+    expect(line, findsOneWidget);
+    final tokens = tokensFor(RappTheme.matrix);
+    expect(t.widget<Text>(line).style?.color, tokens.muted);
+
+    // mini-mac goes away: the kept picture stays, and the strip says since when.
+    r.link.filesFail['d1'] = const CanvasFail('offline');
+    await t.pump(const Duration(seconds: 4));
+    await r.settle(t);
+    final away = find.descendant(of: strip, matching: find.textContaining('mini-mac 不在线，这是 '));
+    expect(away, findsOneWidget);
+    expect(t.widget<Text>(away).data, matches(RegExp(r'^mini-mac 不在线，这是 \d\d:\d\d 的样子$')));
+    expect(t.widget<Text>(away).style?.color, tokens.attention);
+    expect(find.byKey(const Key('fake-pane')), findsOneWidget);
     await r.down(t);
 
     // The repo on this computer: nothing to say.
@@ -184,6 +206,25 @@ void main() {
     await r.down(t);
   });
 
+  testWidgets('a page made again while the canvas is in its own window does not draw it twice', (t) async {
+    final r = PageRig();
+    r.pane.canDetach = true;
+    await r.open(t);
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    await say(t, r, const CanvasDetached(true));
+    // The main area goes to the stage and comes back (C3).
+    await t.pumpWidget(const SizedBox());
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.byKey(const Key('canvas-away')), findsOneWidget);
+    expect(find.byKey(const Key('fake-pane')), findsNothing);
+
+    await say(t, r, const CanvasDetached(false));
+    await t.pumpWidget(const SizedBox());
+    await pumpPage(t, r, host: CanvasHost.embedded);
+    expect(find.byKey(const Key('fake-pane')), findsOneWidget);
+    await r.down(t);
+  });
+
   testWidgets('a canvas that cannot be shown says so', (t) async {
     final r = PageRig();
     await r.open(t);
@@ -232,6 +273,14 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('canvas-report')), findsNothing);
     expect(r.pane.selects, ['c1/r/a', null]);
+
+    // A report does not outlive its canvas: another one from ▾ closes it.
+    await say(t, r, const CanvasDoUrl('rapp-do:open?node=c1%2Fr%2Fa'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('canvas-report')), findsOneWidget);
+    await r.controller.switchTo(releaseFile);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('canvas-report')), findsNothing);
     await r.down(t);
   });
 

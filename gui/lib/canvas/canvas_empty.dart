@@ -14,8 +14,8 @@ class CanvasEmpty extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller;
     final name = c.projectName;
-    // A phone only looks (D17): it cannot drag, and it has no terminal of its own to make a canvas in.
-    final phone = c.touch && !c.drag;
+    // A phone or a tablet has no terminal of its own to make a canvas in.
+    final phone = c.touch;
     switch (c.status) {
       case CanvasStatus.finding || CanvasStatus.ready:
         return const Center(child: BusyMark(spinner: CircularProgressIndicator()));
@@ -34,7 +34,7 @@ class CanvasEmpty extends StatelessWidget {
         ]);
       case CanvasStatus.offline:
         final dev = c.device;
-        return _Panel(title: '${dev == null ? '有仓库的设备' : c.deviceName(dev)} 不在线', children: const [
+        return _Panel(title: awayWords(dev == null ? null : c.deviceName(dev)), children: const [
           _Words('画布的文件在它上面。它上线以后，这里会自动显示。'),
         ]);
     }

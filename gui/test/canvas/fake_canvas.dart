@@ -222,7 +222,14 @@ class FakePane implements CanvasPane {
   final selects = <String?>[];
   final detachTitles = <String>[];
 
-  void emit(CanvasEvent e) => _events.add(e);
+  @override
+  bool detached = false;
+
+  void emit(CanvasEvent e) {
+    if (e is CanvasDetached) detached = e.detached;
+    if (e is CanvasWindowClosed) detached = false;
+    _events.add(e);
+  }
 
   void _note(String what) {
     calls.add(what);

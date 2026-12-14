@@ -635,24 +635,30 @@ class CanvasController extends ChangeNotifier {
   /// Why the repo device cannot be asked, for a line: the hub is gone, or the device is away.
   String _away(String? dev) {
     if (_noLink || !hubAlive()) return '现在连不上';
-    return '${dev == null ? '有仓库的设备' : deviceName(dev)} 不在线';
+    return awayWords(dev == null ? null : deviceName(dev));
   }
 
-  /// [secs] as the page writes times (B5): `HH:MM` today, `MM-DD HH:MM` this year, else `YYYY-MM-DD HH:MM`.
-  String _when(int secs) {
-    final t = DateTime.fromMillisecondsSinceEpoch(secs * 1000);
-    final now = clock().toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    final hm = '${two(t.hour)}:${two(t.minute)}';
-    if (t.year != now.year) return '${t.year}-${two(t.month)}-${two(t.day)} $hm';
-    if (t.month != now.month || t.day != now.day) return '${two(t.month)}-${two(t.day)} $hm';
-    return hm;
-  }
+  String _when(int secs) => canvasTime(secs, clock());
 
   void _notify() {
     if (!_disposed) notifyListeners();
   }
 }
+
+/// [secs] as the page writes times (B5): `HH:MM` on [now]'s day, `MM-DD HH:MM` in its year, else
+/// `YYYY-MM-DD HH:MM`.
+String canvasTime(int secs, DateTime now) {
+  final t = DateTime.fromMillisecondsSinceEpoch(secs * 1000);
+  final here = now.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  final hm = '${two(t.hour)}:${two(t.minute)}';
+  if (t.year != here.year) return '${t.year}-${two(t.month)}-${two(t.day)} $hm';
+  if (t.month != here.month || t.day != here.day) return '${two(t.month)}-${two(t.day)} $hm';
+  return hm;
+}
+
+/// The device with the repo ([name]; null when it is not known) is away.
+String awayWords(String? name) => name == null ? '有仓库的设备不在线' : '$name 不在线';
 
 /// Each card's `live` by node id, as text.
 Map<String, String> _livesIn(Map<String, Object?>? scene) {

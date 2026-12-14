@@ -106,6 +106,10 @@ abstract class CanvasPane {
   /// The web view can leave the main window for one of its own.
   bool get canDetach;
 
+  /// The web view is in a window of its own now (the last [CanvasDetached] said so, and no [CanvasWindowClosed] since).
+  /// A page made again reads it instead of placing a second view.
+  bool get detached;
+
   /// Moves the web view into a window of its own titled [title]; the page is not loaded again.
   Future<void> detach(String title);
 
@@ -142,6 +146,9 @@ class ChannelCanvasPane implements CanvasPane {
   static int _made = 0;
   static final _open = <String, ChannelCanvasPane>{};
 
+  @override
+  bool detached = false;
+
   /// One `event {id, what, url?}` from the native side, for the pane with that id.
   static Future<Object?> _heard(MethodCall call) async {
     if (call.method != 'event') return null;
@@ -158,7 +165,16 @@ class ChannelCanvasPane implements CanvasPane {
       'closed' => const CanvasWindowClosed(),
       _ => null,
     };
-    if (pane != null && event != null) pane._events.add(event);
+    if (pane == null || event == null) return null;
+    switch (event) {
+      case CanvasDetached(:final detached):
+        pane.detached = detached;
+      case CanvasWindowClosed():
+        pane.detached = false;
+      default:
+        break;
+    }
+    pane._events.add(event);
     return null;
   }
 

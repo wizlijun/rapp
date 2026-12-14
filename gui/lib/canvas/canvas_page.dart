@@ -60,8 +60,9 @@ class _CanvasPageState extends State<CanvasPage> {
   /// The web view is in a window of its own; the page could not be shown.
   bool _detached = false, _failed = false;
 
-  /// The report open beside the canvas (computer).
+  /// The report open beside the canvas (computer), and the canvas it is of.
   CanvasReport? _report;
+  String? _file;
   Map<String, String>? _colours;
 
   CanvasController get _c => widget.controller;
@@ -79,7 +80,7 @@ class _CanvasPageState extends State<CanvasPage> {
     super.didUpdateWidget(old);
     if (old.controller == widget.controller) return;
     _detach(old.controller);
-    _detached = _failed = false;
+    _failed = false;
     _report = null;
     _attach(widget.controller);
   }
@@ -100,6 +101,9 @@ class _CanvasPageState extends State<CanvasPage> {
   }
 
   void _attach(CanvasController c) {
+    // A page made again while the web view is in its own window shows the placeholder, not a second view.
+    _detached = c.pane.detached;
+    _file = c.file;
     c.onOpen = _open;
     c.addListener(_changed);
     _events = c.pane.events.listen(_heard);
@@ -112,7 +116,14 @@ class _CanvasPageState extends State<CanvasPage> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      // Another canvas from ▾: the report was of a card of the one before.
+      if (_c.file != _file) {
+        _file = _c.file;
+        _report = null;
+      }
+    });
   }
 
   void _heard(CanvasEvent e) {

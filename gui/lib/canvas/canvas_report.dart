@@ -31,24 +31,13 @@ String kindWord(String kind) => _kinds[kind] ?? kind;
 /// A record's `state` (canvas spec §5.3) in Chinese; a word not known as it is (U20).
 String stateWord(String state) => _states[state] ?? state;
 
-/// [secs] as the page writes times (plan B B5): `HH:MM` today, `MM-DD HH:MM` this year, else `YYYY-MM-DD HH:MM`.
-String canvasTime(int secs, DateTime now) {
-  final t = DateTime.fromMillisecondsSinceEpoch(secs * 1000);
-  final here = now.toLocal();
-  String two(int n) => n.toString().padLeft(2, '0');
-  final hm = '${two(t.hour)}:${two(t.minute)}';
-  if (t.year != here.year) return '${t.year}-${two(t.month)}-${two(t.day)} $hm';
-  if (t.month != here.month || t.day != here.day) return '${two(t.month)}-${two(t.day)} $hm';
-  return hm;
-}
-
-/// What is said when a file of the repo could not be had from [device] (its name) for [word].
-String fetchFailWords(String word, String device) => switch (word) {
-      'offline' => '$device 不在线，取不到这个文件',
+/// What is said when a file of the repo could not be had from [device] (its name; null when not known) for [word].
+String fetchFailWords(String word, String? device) => switch (word) {
+      'offline' => '${awayWords(device)}，取不到这个文件',
       'not_found' => '仓库里没有这个文件',
       'outside' => '这个文件不在项目里，不能取',
       'too_big' => '文件太大，超过 768 KB',
-      'unsupported' => '$device 上的 rApp 版本旧，取不到文件',
+      'unsupported' => '${device == null ? '有仓库的设备' : '$device '}上的 rApp 版本旧，取不到文件',
       _ => '没取到这个文件',
     };
 
@@ -57,21 +46,22 @@ String fetchFailWords(String word, String device) => switch (word) {
 Future<void> Function(BuildContext context, ViewFile f) canvasOpenView = openView;
 
 /// Brings [path] (relative to the repo) from the repo device into [dataRoot] and opens it (C13); says why when it
-/// cannot.
+/// cannot, also when the report it was asked from has closed meanwhile.
 Future<void> openCanvasFile(BuildContext context, CanvasController c, String path, {required String dataRoot}) async {
   final ViewFile f;
   try {
     f = await c.fetchFile(path, dataRoot: dataRoot);
   } on CanvasFail catch (e) {
     final dev = c.device;
-    c.say(fetchFailWords(e.word, dev == null ? '有仓库的设备' : c.deviceName(dev)));
+    c.say(fetchFailWords(e.word, dev == null ? null : c.deviceName(dev)));
     return;
-  } on Exception catch (e) {
+  } catch (e) {
     debugPrint('rapp: canvas file: $e');
-    c.say(fetchFailWords('', ''));
+    c.say(fetchFailWords('', null));
     return;
   }
-  if (context.mounted) await canvasOpenView(context, f);
+  if (!context.mounted) return c.say('汇报关了，文件没有打开');
+  await canvasOpenView(context, f);
 }
 
 /// Copies [text] and says so.

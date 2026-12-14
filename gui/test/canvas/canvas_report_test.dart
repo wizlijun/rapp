@@ -206,6 +206,17 @@ void main() {
     await tapFile();
     expect(opened, hasLength(1));
     expect(r.said.last, '这个文件不在项目里，不能取');
+
+    // The report closed while the file was on its way: nothing opens, and the person is told.
+    r.link.projectFileFail = null;
+    await t.tap(find.byKey(const Key('canvas-open-file')));
+    await t.pumpWidget(const SizedBox());
+    for (var i = 0; i < 200 && r.said.length == 1; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await t.pump();
+    }
+    expect(opened, hasLength(1));
+    expect(r.said.last, '汇报关了，文件没有打开');
     await r.down(t);
   });
 
@@ -216,6 +227,8 @@ void main() {
     expect(fetchFailWords('too_big', 'mini-mac'), '文件太大，超过 768 KB');
     expect(fetchFailWords('unsupported', 'mini-mac'), 'mini-mac 上的 rApp 版本旧，取不到文件');
     expect(fetchFailWords('no_dir', 'mini-mac'), '没取到这个文件');
+    expect(fetchFailWords('offline', null), '有仓库的设备不在线，取不到这个文件');
+    expect(fetchFailWords('unsupported', null), '有仓库的设备上的 rApp 版本旧，取不到文件');
   });
 
   test('times as the page writes them', () {
