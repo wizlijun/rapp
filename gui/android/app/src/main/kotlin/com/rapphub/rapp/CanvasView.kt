@@ -46,8 +46,8 @@ internal class CanvasPane(
     /** The page has loaded and has `window.rapp`: until then what Dart says is dropped (it sets the whole scene on `ready`). */
     private var loaded = false
 
-    /** Its process ended and a new web view took its place, and no page has loaded since: should it end again, that is the end. */
-    private var remade = false
+    /** Whether a web view whose process ended is made again. */
+    private val budget = RebuildBudget(SystemClock::uptimeMillis)
 
     /** Its process ended for good: nothing is asked of it any more. */
     private var dead = false
@@ -139,13 +139,12 @@ internal class CanvasPane(
         w.loadUrl(CANVAS_URL)
     }
 
-    /** Its process ended: a new web view takes its place, once since the page last loaded; after that Dart is told. */
+    /** Its process ended: a new web view takes its place, as [budget] says; else Dart is told. */
     private fun processGone() {
         loaded = false
         box.removeView(web)
         web.destroy()
-        if (!remade && !closed) {
-            remade = true
+        if (!closed && budget.crashed()) {
             try {
                 web = make()
                 box.addView(web, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -165,7 +164,8 @@ internal class CanvasPane(
             if (view !== web) return true
             val url = request.url
             val gesture = request.hasGesture() || SystemClock.uptimeMillis() - lastUp < 1000
-            return when (val d = decide(PageKind.CANVAS, url.toString(), url.scheme, url.path, request.isForMainFrame, gesture, File(CANVAS_DIR))) {
+            // No directory: the canvas page reads none.
+            return when (val d = decide(PageKind.CANVAS, url.toString(), url.scheme, url.path, request.isForMainFrame, gesture, File("/"))) {
                 Decision.Allow -> false
                 is Decision.Act -> true.also { say("do", mapOf("url" to d.url)) }
                 else -> true
@@ -180,11 +180,14 @@ internal class CanvasPane(
         override fun onPageFinished(view: WebView, url: String?) {
             if (view !== web || dead || url?.startsWith(CANVAS_URL) != true) return
             loaded = true
-            remade = false
+            budget.loaded()
             say("ready")
         }
 
-        /** Every file comes by here but for the page's own in file:///android_asset, which is in the APK. */
+        /**
+         * Every request comes by here but for the page's own files in file:///android_asset, which the web view never asks
+         * about: so what this does is refuse everything that is not one of those (the network is blocked as well).
+         */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url
             if (canvasMayLoad(url.scheme, url.path)) return null
@@ -196,6 +199,30 @@ internal class CanvasPane(
             if (view === web && !dead) processGone()
             return true
         }
+    }
+}
+
+/**
+ * Whether a canvas page whose process ended is made again (by [crashed]): once per crash, and not again until the page made
+ * again has stayed up [settle] ms since it last loaded ([loaded]); a second crash sooner, or before it has loaded at all, is
+ * the end (a page that dies on each load, say for its memory, is not made again for ever). [now]: ms, monotonic.
+ */
+internal class RebuildBudget(private val now: () -> Long, private val settle: Long = 30_000) {
+    /** When the page last loaded; null: not since it was last made again. */
+    private var loadedAt: Long? = null
+    private var spent = false
+
+    fun loaded() {
+        loadedAt = now()
+    }
+
+    /** Its process ended: true, make it again; false, it is the end. */
+    fun crashed(): Boolean {
+        val at = loadedAt
+        if (spent && (at == null || now() - at < settle)) return false
+        spent = true
+        loadedAt = null
+        return true
     }
 }
 
