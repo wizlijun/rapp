@@ -8,9 +8,12 @@ use std::time::Duration;
 
 use rapp_update::winpkg::{self, COMPLETE_MARK};
 use rapp_update::{
-    canonical_version, download_with_proxy, fetch_manifest_for, fetch_manifest_for_with_proxy, part_path,
+    canonical_version, download_with_proxy, fetch_manifest_for_with_proxy, part_path,
     validate_proxy, Runner, WINDOWS_PLATFORM, WINDOWS_URL,
 };
+// Only the Windows-only pre-login check uses it; on other targets the import would be unused.
+#[cfg(windows)]
+use rapp_update::fetch_manifest_for;
 
 use crate::proto::{Mode, Phase, Response, Update};
 use crate::switch::{self, Layout};
