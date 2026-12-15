@@ -8,7 +8,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/controls.dart' show DashedOutline;
-import 'package:rapp/ui/host_profile_page.dart' show HostProfilePage;
+import 'package:rapp/ui/host_settings_page.dart' show HostSettingsPage;
 import 'package:rapp/ui/host_slot.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
@@ -296,7 +296,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(s.opened, ['m1/term:pty:h'], reason: 'the avatar is the card: the terminal opens');
-    expect(find.byType(HostProfilePage), findsNothing);
+    expect(find.byType(HostSettingsPage), findsNothing);
   });
 
   testWidgets('avatar_on_open_host_entry', (tester) async {
@@ -309,7 +309,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(s.currentKey, 'm1/term:pty:h');
-    expect(find.byType(HostProfilePage), findsNothing);
+    expect(find.byType(HostSettingsPage), findsNothing);
   });
 
   testWidgets('long_press_host_menu_settings_first', (tester) async {
@@ -325,7 +325,7 @@ void main() {
     expect(s.opened, isEmpty);
     await tester.tap(find.byKey(const Key('host-menu-settings')));
     await tester.pumpAndSettle();
-    expect(find.byType(HostProfilePage), findsOneWidget);
+    expect(find.byType(HostSettingsPage), findsOneWidget);
   });
 
   testWidgets('local_row_menu_detail_only', (tester) async {

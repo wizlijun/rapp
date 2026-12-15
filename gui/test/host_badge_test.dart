@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/host_profile_model.dart';
 import 'package:rapp/ui/host_avatar.dart';
 import 'package:rapp/ui/host_badge.dart';
-import 'package:rapp/ui/host_profile_page.dart';
 import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/tokens.dart';
 
@@ -51,7 +50,7 @@ void main() {
     expect(find.byType(HostAvatar), findsNothing);
   });
 
-  testWidgets('a profile with a picture: the avatar, and a tap opens the profile', (tester) async {
+  testWidgets('a profile with a picture: the avatar, and a tap opens the settings', (tester) async {
     final asked = <String>[];
     final profiles = HostProfiles((id, tag) async {
       asked.add(id);
@@ -65,7 +64,7 @@ void main() {
     await tester.tap(find.byType(HostBadge));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byType(HostProfilePage), findsOneWidget);
+    expect(find.byType(HostSettingsPage), findsOneWidget);
   });
 
   testWidgets('badge_opens_settings', (tester) async {
@@ -81,6 +80,5 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(HostSettingsPage), findsOneWidget);
-    expect(find.byType(HostProfilePage), findsNothing);
   });
 }

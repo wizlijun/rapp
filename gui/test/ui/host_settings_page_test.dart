@@ -20,7 +20,6 @@ import 'package:rapp/platform_caps.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/components_page.dart';
 import 'package:rapp/ui/host_onboard.dart';
-import 'package:rapp/ui/host_profile_page.dart';
 import 'package:rapp/ui/host_avatar.dart';
 import 'package:rapp/ui/host_cron_dialog.dart';
 import 'package:rapp/ui/host_settings_page.dart';
@@ -523,15 +522,41 @@ void main() {
 
   testWidgets('landscape_fits_without_scroll', (tester) async {
     await show(tester, FakeLink());
-    expect(tab('档案'), findsNothing);
+    expect([for (final w in tester.widgetList<InkWell>(find.byWidgetPredicate((w) => w is InkWell && '${w.key}'.contains('host-tab-')))) '${w.key}'],
+        ["[<'host-tab-档案'>]", "[<'host-tab-灵魂矩阵'>]", "[<'host-tab-模型'>]", "[<'host-tab-巡检'>]", "[<'host-tab-岗位'>]"]);
     // Lands on 巡检.
     expect(find.text('巡检频率'), findsOneWidget);
     expectFits(tester, '巡检');
+    await tester.tap(tab('档案'));
+    await tester.pump();
+    expect(find.text('这一期工时'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('工作量')).dx, greaterThan(tester.getTopLeft(find.text('身份')).dx + 300));
+    expectFits(tester, '档案');
     await tester.tap(tab('岗位'));
     await tester.pump();
     expect(find.text('Host 目录'), findsOneWidget);
     expectFits(tester, '岗位');
   });
+
+  for (final (what, size) in const [('Mac 1000', Size(1000, 800)), ('Mac 1280', Size(1280, 800))]) {
+    testWidgets('$what: all five tabs fit without overflow, 档案 is two columns on one screen', (tester) async {
+      await show(tester, FakeLink(), size: size, platform: TargetPlatform.macOS);
+      expect(tab('档案'), findsOneWidget);
+      expect(find.text('巡检频率'), findsOneWidget, reason: 'wide lands on 巡检');
+      expectFits(tester, '$what 巡检');
+      await tester.tap(tab('档案'));
+      await tester.pump();
+      expectFits(tester, '$what 档案');
+      expect(tester.getTopLeft(find.text('工作量')).dx, greaterThan(tester.getTopLeft(find.text('身份')).dx + 300));
+      // Even with 「改了 1 处」 and 「还原」 beside the tabs, all five tabs stay unclipped and unscrollable.
+      await tester.tap(tab('巡检'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('host-report-daily')));
+      await tester.pump();
+      expect(find.text('改了 1 处'), findsOneWidget);
+      expectFits(tester, '$what dirty');
+    });
+  }
 
   testWidgets('portrait_fits_without_scroll', (tester) async {
     await show(tester, FakeLink(), size: const Size(834, 1194));
@@ -725,8 +750,7 @@ void main() {
     ]) {
       testWidgets('$what: every tab in two columns on one screen', (tester) async {
         await pad(tester, size, safe);
-        final profileTab = tab('档案').evaluate().isNotEmpty;
-        expect(profileTab, size.width < hostWideAt);
+        expect(tab('档案'), findsOneWidget);
         // The band is one row: the numbers beside the name, not under it.
         expect(tester.getCenter(find.text('今天工时')).dy - tester.getCenter(find.byKey(const Key('host-name'))).dy, lessThan(40));
         expect(find.textContaining('14 天在岗'), findsOneWidget);
@@ -736,12 +760,10 @@ void main() {
         await tester.pump();
         expectFits(tester, '岗位');
         expect(x(tester, '盯着的文件'), greaterThan(x(tester, 'Host 目录') + 300));
-        if (profileTab) {
-          await tester.tap(tab('档案'));
-          await tester.pump();
-          expectFits(tester, '档案');
-          expect(x(tester, '工作量'), greaterThan(x(tester, '身份') + 300));
-        }
+        await tester.tap(tab('档案'));
+        await tester.pump();
+        expectFits(tester, '档案');
+        expect(x(tester, '工作量'), greaterThan(x(tester, '身份') + 300));
         await tester.tap(tab(modelsTab));
         await tester.pump();
         expect(tester.takeException(), isNull, reason: modelsTab);
@@ -791,7 +813,7 @@ void main() {
     expect(find.text('叫你 峻哥'), findsOneWidget);
     expect(find.text('7'), findsOneWidget);
     expect(find.text('6.9'), findsOneWidget);
-    // 用满率 as the 档案 page has it: a ratio, in 倍.
+    // 用满率: a ratio, in 倍.
     expect(find.text('0.6'), findsOneWidget);
     expect(find.text('倍'), findsOneWidget);
     expect(find.text('64'), findsNothing);
@@ -1331,14 +1353,28 @@ void main() {
     expect(find.text(onboardDoneText), findsOneWidget);
   });
 
-  testWidgets('landscape: the band\'s name opens who the Host is, to edit; the numbers open the 档案 page', (tester) async {
+  testWidgets('landscape: 档案 tab edits identity and shows read-only workload; band has no duplicate triggers', (tester) async {
     final link = FakeLink();
     await show(tester, link);
-    await tester.tap(find.byKey(const Key('host-name-tap')));
+    // No duplicate identity dialog or standalone profile page triggers on the band.
+    await tester.tap(find.byKey(const Key('host-name')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('host-identity')), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
+    await tester.tap(find.byKey(const Key('host-ring')));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    await tester.tap(find.text('今天工时'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostSettingsPage), findsOneWidget);
+    // Switch to 档案 tab to edit identity and view workload in two columns.
+    await tester.tap(tab('档案'));
+    await tester.pump();
+    expect(tester.getTopLeft(find.text('工作量')).dx, greaterThan(tester.getTopLeft(find.text('身份')).dx + 300));
     for (final row in ['name', 'call', 'since', 'version']) {
       expect(find.byKey(Key('host-row-$row')), findsOneWidget, reason: row);
+    }
+    for (final row in ['period-work', 'period-fee', 'total-work']) {
+      expect(tester.widget<InkWell>(find.byKey(Key('host-row-$row'))).onTap, isNull, reason: '$row is read-only');
     }
     expect(find.byKey(const Key('host-version-up')), findsOneWidget);
     await tester.tap(find.byKey(const Key('host-row-call')));
@@ -1346,14 +1382,11 @@ void main() {
     await tester.enterText(find.byKey(const Key('host-call-field')), '老板');
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
-    // The editor shows the new call at once.
-    expect(find.descendant(of: find.byKey(const Key('host-identity')), matching: find.text('老板')), findsOneWidget);
+    expect(find.text('老板'), findsOneWidget);
     await tester.tap(find.byKey(const Key('host-version-up')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('host-ask-field')), '加了周报');
     await tester.tap(find.text('确定'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('host-identity-done')));
     await tester.pumpAndSettle();
     expect(find.text('改了 2 处'), findsOneWidget);
     expect(find.text('叫你 老板'), findsOneWidget);
@@ -1363,11 +1396,6 @@ void main() {
     final p = link.hostSets.single['set']['profile'] as Map;
     expect(p['call'], '老板');
     expect((p['versions'] as List).last['note'], '加了周报');
-    await tester.pumpAndSettle();
-    // The numbers: the read-only 档案 page.
-    await tester.tap(find.byKey(const Key('host-vitals')));
-    await tester.pumpAndSettle();
-    expect(find.byType(HostProfilePage), findsOneWidget);
   });
 
   testWidgets('它叫你 confirmed unchanged: no other Host is told on the next 写入', (tester) async {
@@ -1476,8 +1504,8 @@ void main() {
     await tester.tap(tab('岗位'));
     await tester.pump();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byKey(const Key('host-name-tap')));
-    await tester.pumpAndSettle();
+    await tester.tap(tab('档案'));
+    await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.text('—'), findsWidgets);
     expect(find.byKey(const Key('host-row-version')), findsOneWidget);
