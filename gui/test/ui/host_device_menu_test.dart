@@ -14,8 +14,7 @@ import 'package:rapp/platform_caps.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/components_page.dart';
 import 'package:rapp/ui/host_onboard.dart';
-import 'package:rapp/ui/host_profile_page.dart' show HostProfilePage;
-import 'package:rapp/ui/host_settings_page.dart' show hostSetUpWord;
+import 'package:rapp/ui/host_settings_page.dart' show HostSettingsPage, hostSetUpWord;
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/overview_model.dart' show WallFilter;
@@ -264,8 +263,8 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    // No settings link in this test's tree: openHostSettings takes it to the Host's profile page, as it does there.
-    expect(find.byType(HostProfilePage), findsOneWidget);
+    // No settings link in this test's tree: openHostSettings still opens HostSettingsPage.
+    expect(find.byType(HostSettingsPage), findsOneWidget);
     expect(s.onboards, isEmpty);
   });
 
