@@ -62,7 +62,10 @@ export function drawFrame(frame: CanvasNode, lanes: CanvasNode[], diagram: Canva
   const e = make(document, 'div', 'node frame')
   place(e, frame)
   const color = colorOf(frame.color)
-  if (color) e.style.borderColor = color
+  if (color) {
+    e.style.borderColor = color
+    e.style.setProperty('--tone', color)
+  }
   const fh = make(document, 'div', 'fh')
   if (ctx.drag) fh.append(make(document, 'span', 'grip', '⠿'))
   fh.append(make(document, 'span', 'lb', frame.label ?? ''))

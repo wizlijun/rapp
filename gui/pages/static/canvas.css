@@ -24,9 +24,16 @@ html, body {
 a.node { text-decoration: none; color: inherit; }
 
 /* Containers (§8, §9): a title bar with the template and the corner's words, then the decoration. */
-/* The frame lets the page's background through a little, so the cards (--panel) stand out on it. */
+/* Nothing on the canvas is a solid box: a container, a card and a note are a thin wash of the theme's own colour over the
+   page (a container 6%, a note or a card 10%, one at work 14%; stacked, 15–19%), so a card on a container is the lighter of the two.
+   A container with a colour of its own is washed in that (--tone, draw.ts). The words stay readable on every theme:
+   gui/test/canvas/canvas_glass_test.dart reads the numbers here. */
 .frame { border: 1px solid var(--line); }
-.frame::before { content: ""; position: absolute; inset: 0; background: var(--bg); opacity: .82; }
+.frame::before { content: ""; position: absolute; inset: 0; background: var(--tone, var(--on)); opacity: .06; }
+.card, .tnode, .fnode, .lnode, .lane.x { isolation: isolate; }
+.card::before, .tnode::before, .fnode::before, .lnode::before, .lane.x::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--on); opacity: .1; }
+.card.live::before { opacity: .14; }
+.card.live.blocked::before { background: var(--attention); opacity: .1; }
 .fh {
   position: absolute; left: 0; right: 0; top: 0; height: 34px; display: flex; align-items: center; gap: 8px;
   padding: 0 12px; border-bottom: 1px solid var(--line); overflow: hidden;
@@ -45,7 +52,7 @@ a.node { text-decoration: none; color: inherit; }
 }
 /* Being dragged: over the other containers, lifted, its corner bright. Where it was, a dashed outline. */
 .frame.dragging { z-index: 1; border: 2px solid var(--text) !important; box-shadow: 0 22px 50px rgba(0, 0, 0, .85), 0 0 0 1px var(--text); }
-.frame.dragging::before { opacity: .95; }
+.frame.dragging::before { background: var(--bg); opacity: .95; }
 .frame.dragging .fh { cursor: grabbing; }
 .frame.dragging .handle { border-color: var(--text); }
 .ghost { position: absolute; box-sizing: border-box; border: 1.5px dashed var(--muted); pointer-events: none; }
@@ -68,7 +75,7 @@ a.node { text-decoration: none; color: inherit; }
 .lane { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text); overflow: hidden; }
 .lane .lb { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lane .n { color: var(--muted); white-space: nowrap; }
-.lane.x { padding: 0 10px; border: 1px solid var(--line); background: var(--panel); }
+.lane.x { padding: 0 10px; border: 1px solid var(--line); }
 .lane.y { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; padding-left: 12px; border-right: 1px solid var(--line); }
 .lane.y .n { font-size: 11px; }
 .lane.over { border-color: var(--warn); color: var(--warn); }
@@ -77,7 +84,7 @@ a.node { text-decoration: none; color: inherit; }
 .lane.y .ov { margin-left: 0; }
 
 /* Cards (B9): a colour bar by tone, the badge top right, the title, and a line of value, sub line and where it came from. */
-.card { background: var(--panel); border: 1px solid var(--line); padding: 6px 9px 6px 11px; overflow: hidden; color: var(--text); }
+.card { border: 1px solid var(--line); padding: 6px 9px 6px 11px; overflow: hidden; color: var(--text); }
 .card .t { font-weight: 600; font-size: 12.5px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .s { display: flex; gap: 6px; align-items: baseline; color: var(--muted); font-size: 11.5px; line-height: 17px; white-space: nowrap; overflow: hidden; }
 .card .s .v { color: var(--text); font-size: 15px; font-weight: 600; }
@@ -100,8 +107,8 @@ a.node { text-decoration: none; color: inherit; }
 /* A card at work (§10.1, R4): the overview's session card in the card's place, three lines in its 56 px: the record's title
    small; the lamp, the status word (never cut), the session's name and where it runs; the last thing it said. At work its
    bottom edge shimmers. */
-.card.live { background: var(--raise); border-color: var(--text); padding: 5px 9px 5px 11px; }
-.card.live.blocked { border-color: var(--attention); background: linear-gradient(var(--tint), var(--tint)), var(--panel); }
+.card.live { border-color: var(--text); padding: 5px 9px 5px 11px; }
+.card.live.blocked { border-color: var(--attention); }
 .card.live .lt { font-size: 10.5px; line-height: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.live.personal .lt { padding-right: 44px; }
 .card.live .t { display: flex; align-items: center; gap: 6px; line-height: 17px; }
@@ -111,7 +118,7 @@ a.node { text-decoration: none; color: inherit; }
 .card.live .t .s { display: block; flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.live .t .go { flex: none; color: var(--muted); font-weight: 400; }
 .card.live .att { color: var(--attention); font-weight: 600; }
-.card.live .m { color: var(--muted); font-size: 11px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.card.live .m { color: var(--muted); font-size: 11px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lamp { width: 10px; height: 10px; flex: none; display: inline-block; box-sizing: border-box; }
 .lamp.on { border-radius: 50%; background: var(--on); box-shadow: 0 0 8px var(--on); }
 .lamp.wait { background: var(--attention); transform: rotate(45deg) scale(.85); }
@@ -127,12 +134,12 @@ a.node { text-decoration: none; color: inherit; }
 .card.more { display: flex; align-items: center; justify-content: center; padding: 0; color: var(--muted); font-size: 12.5px; }
 
 /* What people wrote: text (Markdown), a file, a link. */
-.tnode { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; overflow: hidden; font-size: 13px; line-height: 1.6; }
+.tnode { border: 1px solid var(--line); padding: 12px 14px; overflow: hidden; font-size: 13px; line-height: 1.6; }
 .tnode > :first-child { margin-top: 0; }
 .tnode h1, .tnode h2, .tnode h3 { color: var(--on); margin: 0 0 6px; font-size: 16px; }
 .tnode p { margin: 0 0 6px; }
 .tnode a { color: var(--link); }
-.fnode, .lnode { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); background: var(--panel); padding: 9px 12px; overflow: hidden; }
+.fnode, .lnode { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); padding: 9px 12px; overflow: hidden; }
 .fnode .w, .lnode .w { font-size: 11px; color: var(--bg); background: var(--muted); padding: 0 5px; line-height: 16px; flex: none; }
 .fnode .p, .lnode .p { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 /* A text diagram: Pele's drawing scaled into the box, keeping its shape; or its source and why it could not be drawn. */
