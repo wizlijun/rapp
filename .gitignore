@@ -14,3 +14,7 @@ dist/
 wx-asr/
 *.xnet
 dict.decoder.utf8.txt
+
+# 画布「在干活」由 scripts/canvas-live-sessions.sh 在本机生成，每分钟可能变一次
+canvas/在干活.canvas
+canvas/在干活.canvas.*.tmp
