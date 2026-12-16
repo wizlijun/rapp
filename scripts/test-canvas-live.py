@@ -112,7 +112,7 @@ def main():
         put("ls", ls)
         code, out, err = go()
         got = json.loads(out)
-        assert got["gone"] == ["live-1-a-term"] and "WinMan：SF-261213-40" in [s["title"] for s in got["sessions"]], got
+        assert sorted(got["gone"]) == ["live-1-a-term", "today-1-a"] and "WinMan：SF-261213-40" in [s["title"] for s in got["sessions"]], got
         assert "读不到：手机（不在线）" in got["notes"], got["notes"]
         assert json.loads(go()[1])["gone"] == []
         print("停了的去掉；能登录以后不用改脚本就读到")

@@ -15,6 +15,8 @@ wx-asr/
 *.xnet
 dict.decoder.utf8.txt
 
-# 画布「在干活」由 scripts/canvas-live-sessions.sh 在本机生成，每分钟可能变一次
+# 画布「在干活」「昨天今天接下来」由 scripts/canvas-live-sessions.sh 在本机生成，每分钟可能变一次；新 checkout 里跑一次就有
 canvas/在干活.canvas
 canvas/在干活.canvas.*.tmp
+canvas/昨天今天接下来.canvas
+canvas/昨天今天接下来.canvas.*.tmp
