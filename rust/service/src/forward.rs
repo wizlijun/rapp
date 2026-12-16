@@ -182,8 +182,7 @@ impl Forwards {
 /// `{"ok":true,"lease":true,"shares":[{"port","note"?,"lease"?}]}`: the shares this device may use, sorted by port.
 pub async fn serve_list(state: &Arc<State>, mut s: Pipe, peer: Peer) -> Result<()> {
     let caller = Caller { fp: peer.fp.as_ref(), server: false };
-    // A guest (crate::peer::guest_may) sees the center service's share alone.
-    let shares: Vec<Share> = state.shares.list().into_iter().filter(|s| !crate::peer::still_guest(state, &peer) || s.kind.as_deref() == Some("state")).collect();
+    let shares: Vec<Share> = state.shares.list();
     let reply = match offered(&caller, true, &shares) {
         // `lease`: this device answers lease requests (a `share` with `lease`), so a visitor
         // knows before it asks for one.
