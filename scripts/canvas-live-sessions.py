@@ -389,7 +389,9 @@ def refresh(path, dry, root, at):
             # 实时卡片第二行已经有设备名，标题先写 Host 和事情，设备放最后。没起名的终端（zsh-3）写它在做哪一块。
             what = NAME[lane] if re.fullmatch(r"(zsh|bash|fish|sh|pwsh|cmd)(-\d+)?", task) and lane != "unknown" else task
             title = (f'{s["boss"]} 派的：' if s["boss"] else "") + f'{what[:50]} · {s["device"]}'
-            active.append({"ids": [s["name"], task, *re.findall(r"\.worktrees/([\w.-]+)", s["cwd"])], "since": s["since"], "rec": {
+            # 它在哪个分支上：worktree 的名字，或任务单的名字。已经合了一部分的，只留会话这张。
+            trees = re.findall(r"\.worktrees[/\\]([\w.-]+)", s["cwd"]) + [os.path.basename(s["sheet"])[:-len("-task.md")]] * bool(s["sheet"])
+            active.append({"ids": [s["name"], task, *(f"{k}/{t}" for t in trees for k in ("feat", "fix"))], "since": s["since"], "rec": {
                 **recs[-1], "id": "today-" + re.sub(r"[^A-Za-z0-9]+", "-", sess), "title": title[:80], "key": f"today:{sess}"}})
     notes = [f"另有 {others} 个别的项目的会话没显示"] * bool(others)
     miss = [f'{"、".join(locked)}（要先登录）'] * bool(locked) + [f'{"、".join(away)}（不在线）'] * bool(away)

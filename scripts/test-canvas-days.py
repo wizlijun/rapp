@@ -74,6 +74,7 @@ def main():
         merge("main 合进来", "nobranch", yday.replace(hour=22))
         late = merge("零点前一分钟合的", "feat/late", yday.replace(hour=23, minute=59))
         new = merge("今天合的", "feat/new", TODAY.replace(hour=0, minute=0))
+        merge("会话还在做、先合了一部分", "feat/x", TODAY.replace(hour=1))
 
         put(f"{d}/bin/rapp", base.FAKE)
         os.chmod(f"{d}/bin/rapp", 0o755)
@@ -105,7 +106,7 @@ def main():
         assert old[0] == f"发了 0.15.8、9、10，共 3 版（{' · '.join(rel)}）", old[0]
         assert old[1] == f"零点前一分钟合的（{late}）" and len(old) == 6 and got["没放下的"]["昨天"] == 2, old
         assert f"停止的卡不再占格（small-fixes 第 1 行 · {fix1}）" in old and not any("clippy" in c or "main 合进来" in c for c in old)
-        # 今天：两个会话在前（等人点头的最先），Host 自己的不算，合并在后。
+        # 今天：会话在前（等人点头的最先），Host 自己的不算，合并在后；win-canvas 在 worktree x 里，feat/x 的合并不再出一张。
         assert [c.split("（")[0] for c in now] == ["在做：老布 派的：win-canvas · 客厅", "在做：森·太一 派的：SF-261213-31 安全 · Host 能绕开批准的 4 个老漏洞 · 书房", "在做：发版与官网 · 书房", "今天合的"], now
         assert now[-1] == f"今天合的（{new}）" and "（2/w）" in now[0]
         # 接下来：太远的期限不放，合过的计划不放，正在做的小修不再放，真机检查合成一张。
@@ -127,7 +128,7 @@ def main():
         # 跨过午夜：23:59 还是原样，00:00 起今天的变昨天的。
         assert go(TODAY.replace(hour=23, minute=59))[1]["days_canvas"] == "没变"
         code, out, err = go(TODAY.replace(day=17, hour=0, minute=0))
-        assert out["days"]["昨天做完的"] == [f"今天合的（{new}）"] and len(out["days"]["今天在做的"]) == 3, out["days"]
+        assert out["days"]["昨天做完的"][1:] == [f"今天合的（{new}）"] and len(out["days"]["今天在做的"]) == 3, out["days"]
         assert nodes()["col-1"]["label"] == "昨天做完的 · 12-16" and nodes()["col-2"]["label"] == "今天在做的 · 12-17"
         print("跨过午夜：昨天和今天跟着变")
 
