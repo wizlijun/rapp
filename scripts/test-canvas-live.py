@@ -117,6 +117,16 @@ def main():
         assert json.loads(go()[1])["gone"] == []
         print("停了的去掉；能登录以后不用改脚本就读到")
 
+        # 终端名里有 U+2028、U+0085、0x1C：Python 的 splitlines 把它们也当换行，JSON 不能被切断，那台不算不在线。
+        for sep in map(chr, (0x2028, 0x85, 0x1C)):
+            ls["4"] = {"ok": True, "device": "4", "terms": [term("h4", f"高桥健二{sep}gaoq", "/Users/b/rapp/agent/4", "idle", host=True)]}
+            put("ls", ls)
+            code, out, err = go("--dry-run")
+            assert code == 0, err
+            got = json.loads(out)
+            assert "4/h4" in [s["session"] for s in got["sessions"]] and "不在线" not in "".join(got["notes"]), (hex(ord(sep)), got["notes"])
+        print("终端名带 U+2028、U+0085、0x1C 也读得到，不算不在线")
+
         # 中心读不到、这台读不到：只打一行，什么都不动。
         size, stamp = os.path.getsize(f"{d}/records"), os.stat(canvas).st_mtime_ns
         put("ls", LS)

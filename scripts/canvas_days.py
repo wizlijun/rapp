@@ -27,7 +27,7 @@ def lines(path):
     if not os.path.isfile(path):
         return []
     with open(path, encoding="utf-8") as f:
-        return f.read().splitlines()
+        return [l.rstrip("\n") for l in f]  # 只按 LF 分行，U+2028 这些不算
 
 
 def plain(s, most=42):

@@ -57,8 +57,9 @@ def run(args, cwd=None, timeout=8, stdin=None):
 
 
 def rapp_json(*args):
-    """最后一行是 JSON 的那份回答（失败时前面还有一行给人看的话）。"""
-    for line in reversed(run(["rapp", *args, "--json"])[1].splitlines()):
+    """最后一行是 JSON 的那份回答（失败时前面还有一行给人看的话）。
+    只按 LF 分行：splitlines 连 U+2028 这些也当换行，终端名里带一个，JSON 就断了。"""
+    for line in reversed(run(["rapp", *args, "--json"])[1].split("\n")):
         try:
             return json.loads(line)
         except ValueError:
@@ -218,7 +219,7 @@ def changed(tree):
     files = set()
     for args in (["git", "diff", "--name-only", "main...HEAD"], ["git", "diff", "--name-only", "HEAD"]):
         code, out = run(args, cwd=wt)
-        files |= set(out.splitlines()) if code == 0 else set()
+        files |= set(filter(None, out.split("\n"))) if code == 0 else set()
     return sorted(files)
 
 
@@ -317,7 +318,7 @@ def kept():
     if any(code != 0 for code, _ in got):
         raise Stop("读不到中心服务里的记录")
     last = {}
-    for line in "\n".join(out for _, out in got).splitlines():
+    for line in "\n".join(out for _, out in got).split("\n"):
         try:
             r = json.loads(line)
         except ValueError:
