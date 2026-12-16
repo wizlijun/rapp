@@ -2,7 +2,9 @@
 """画布「在干活」：只放 rapp 项目里此刻在干活、等确认的会话，跨设备，按大模块分泳道；停着等下一句的放右边「在等」，
 做完的不放。每台设备的 Host 不管停没停都在「Host 与命令行」。
 
-用法：scripts/canvas-live-sessions.sh [--dry-run] [--canvas 画布文件]
+同一次顺带刷新旁边的「昨天今天接下来」，怎么算见 scripts/canvas_days.py。那张出错不影响这张。
+
+用法：scripts/canvas-live-sessions.sh [--dry-run] [--canvas 画布文件]（测试用：[--repo 仓库] [--now 秒]）
 - 设备：rapp load 列出的，加上中心服务设备名表里的（测试设备除外）。读不了的跳过，名字写在画布底部。
 - 每个会话一条记录：kind「会话位置」，key「live:<泳道>:<设备>/<终端>」，layer personal，ref.session 指向那个会话，
   所以画布页把它画成会话卡片，点一下进那个终端（画布规格 §10.1）。实时卡片只留记录的标题，设备和 Host 因此写在标题里。
@@ -10,8 +12,10 @@
 - 画布文件是生成的，不进 git（.gitignore）。有会话的泳道才占一行，没有的收成底下一行字。没变就不写。
 - 可以每分钟跑：上一次没跑完就不再跑；屏幕和 git 的结果有缓存（临时目录里，删了也没事）。
 """
-import fcntl, glob, json, os, re, subprocess, sys, tempfile, time
+import datetime, fcntl, glob, json, os, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
+
+import canvas_days
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 会话多半开在主 checkout 里，worktree 也都在它下面；这个脚本自己可能在某个 worktree 里跑。
@@ -308,12 +312,12 @@ def layout(count, notes):
 
 
 def kept():
-    """中心那边现在还亮着的记录：{id: 记录}。读不到就停，免得把没变的全推一遍、该去掉的漏掉。"""
-    code, out = run(["rapp", "gather", "ls", "--scope", SCOPE, "--kind", KIND, "--key", "live:", "--json"])
-    if code != 0:
+    """中心那边现在还亮着的、这个脚本推的记录：{id: 记录}。读不到就停，免得把没变的全推一遍、该去掉的漏掉。"""
+    got = each(lambda k: run(["rapp", "gather", "ls", "--scope", SCOPE, "--kind", KIND, "--key", k, "--json"]), ["live:", "today:"])
+    if any(code != 0 for code, _ in got):
         raise Stop("读不到中心服务里的记录")
     last = {}
-    for line in out.splitlines():
+    for line in "\n".join(out for _, out in got).splitlines():
         try:
             r = json.loads(line)
         except ValueError:
@@ -338,8 +342,27 @@ def write(path, text):
 SAME = ("layer", "kind", "title", "key", "state", "text", "fields")
 
 
-def refresh(path, dry):
-    now, known, recs, count, rows = int(time.time()), fixes(), [], {}, []
+def days(day, repo, active):
+    """(要推的「在做」记录, 画布文字, 三栏里放了什么)。active: 此刻在干活的 rapp 会话，Host 自己的不算。"""
+    facts = cached(canvas_days.signature(repo, day), 3600, lambda: canvas_days.facts(repo, day))
+    old, live, new, plan, left = canvas_days.choose(facts, active)
+    recs = [s["rec"] for s in live]
+    text = json.dumps(canvas_days.layout(day, old, live, new, plan, left, KIND), ensure_ascii=False, indent=1) + "\n"
+    show = lambda cards: [f'{c["title"]}（{c["from"]}）' for c in cards]  # noqa: E731
+    return recs, text, {"昨天做完的": show(old), "今天在做的": [f'在做：{r["title"]}（{r["ref"]["session"]}）' for r in recs] + show(new),
+                        "接下来的计划": show(plan), "没放下的": dict(zip(("昨天", "在做", "今天合并", "接下来"), left))}
+
+
+def read(path):
+    if not os.path.isfile(path):
+        return ""
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def refresh(path, dry, root, at):
+    """返回「昨天今天接下来」没刷新的原因，刷新了就是空串。"""
+    now, known, recs, count, rows, active = int(time.time()), fixes(), [], {}, [], []
     repo = project()
     found, locked, away = sessions()
     texts = each(lambda s: "" if s["host"] else "\n".join([s["msg"], *s["kids"], screen(s)]), found)
@@ -362,19 +385,30 @@ def refresh(path, dry):
             "fields": {"lane": lane, "session": sess, "name": s["name"], "device": s["device"], "host": s["boss"]}})
         rows.append({"session": sess, "device": s["device"], "name": s["name"], "state": s["state"], "lane": NAME[lane],
                      "title": recs[-1]["title"], "doing": doing(s), "why": why, "rapp": mine})
+        if s["state"] in ("working", "blocked") and not s["host"]:
+            # 实时卡片第二行已经有设备名，标题先写 Host 和事情，设备放最后。没起名的终端（zsh-3）写它在做哪一块。
+            what = NAME[lane] if re.fullmatch(r"(zsh|bash|fish|sh|pwsh|cmd)(-\d+)?", task) and lane != "unknown" else task
+            title = (f'{s["boss"]} 派的：' if s["boss"] else "") + f'{what[:50]} · {s["device"]}'
+            active.append({"ids": [s["name"], task, *re.findall(r"\.worktrees/([\w.-]+)", s["cwd"])], "since": s["since"], "rec": {
+                **recs[-1], "id": "today-" + re.sub(r"[^A-Za-z0-9]+", "-", sess), "title": title[:80], "key": f"today:{sess}"}})
     notes = [f"另有 {others} 个别的项目的会话没显示"] * bool(others)
     miss = [f'{"、".join(locked)}（要先登录）'] * bool(locked) + [f'{"、".join(away)}（不在线）'] * bool(away)
     notes += ["读不到：" + "；".join(miss)] * bool(miss)
 
     old = kept()
-    ids = {r["id"] for r in recs}
+    # 等人点头的先放，再按开始得晚的。
+    active.sort(key=lambda a: (a["rec"]["state"] != "blocked", -a["since"], a["rec"]["id"]))
+    path2, text2, board, bad = os.path.join(os.path.dirname(os.path.abspath(path)), "昨天今天接下来.canvas"), "", None, ""
+    try:
+        more, text2, board = days(datetime.date.fromtimestamp(at or now), root, active)
+        recs += more
+    except Exception as e:  # noqa: BLE001
+        bad = str(e) or type(e).__name__
+    ids = {r["id"] for r in recs} | ({i for i in old if i.startswith("today-")} if bad else set())
     push = [r for r in recs if any(r.get(k) != old.get(r["id"], {}).get(k) for k in SAME)]
     gone = [{**{k: r[k] for k in ("v", "id", "ref", *SAME) if k in r}, "at": now, "gone": True} for i, r in old.items() if i not in ids]
     text = json.dumps(layout(count, notes), ensure_ascii=False, indent=1) + "\n"
-    was = ""
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8") as f:
-            was = f.read()
+    was, was2 = read(path), read(path2)
     if not dry:
         # 一次推完：要么都记上，要么一条都没记；记上了才写画布。
         if push or gone:
@@ -384,12 +418,19 @@ def refresh(path, dry):
                 raise Stop("记录没推上：" + " ".join(out.split())[:200])
         if text != was:
             write(path, text)
+        if not bad and text2 != was2:
+            write(path2, text2)
     print(json.dumps({"at": now, "sessions": rows, "notes": notes, "push": len(push), "gone": [g["id"] for g in gone],
-                      "canvas": "变了" if text != was else "没变"}, ensure_ascii=False, indent=1))
+                      "canvas": "变了" if text != was else "没变", "days": board,
+                      "days_canvas": "没刷新" if bad else "变了" if text2 != was2 else "没变"}, ensure_ascii=False, indent=1))
+    return bad
 
 
 def main(argv):
-    path = argv[argv.index("--canvas") + 1] if "--canvas" in argv else os.path.join(REPO, "canvas", "在干活.canvas")
+    def opt(name, default):
+        return argv[argv.index(name) + 1] if name in argv else default
+
+    path = opt("--canvas", os.path.join(REPO, "canvas", "在干活.canvas"))
     lock = open(CACHE + ".lock", "w")  # noqa: SIM115
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -402,7 +443,10 @@ def main(argv):
     except (OSError, ValueError):
         pass
     try:
-        refresh(path, "--dry-run" in argv)
+        bad = refresh(path, "--dry-run" in argv, opt("--repo", REPO), int(opt("--now", 0)))
+        if bad:
+            print(f"「昨天今天接下来」没刷新：{bad}", file=sys.stderr)
+            return 1
     except Exception as e:  # noqa: BLE001
         print(f"画布没刷新：{e or type(e).__name__}", file=sys.stderr)
         return 1
