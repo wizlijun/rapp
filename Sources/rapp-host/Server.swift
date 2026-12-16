@@ -285,8 +285,6 @@ final class Session {
     private var yield = InputYield()
     /// The device that last made this session wait.
     private var yieldedBy = ""
-    /// When B was last told input landed on rApp's own window.
-    private var rappNoticeAt: TimeInterval = -.infinity
     /// Sends the trailing `input` report the pacing held back.
     private var inputTimer: DispatchSourceTimer?
     private(set) var started = false
@@ -631,15 +629,6 @@ final class Session {
                       dismissable: dismissable))
     }
 
-    /// Input dropped on rApp's own window (SF-261213-08): B is told, at most once a second.
-    private func rappRefused() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard !ended, now - rappNoticeAt >= 1 else { return }
-        rappNoticeAt = now
-        output.emit(.inputBlocked(by: rappInputBlocked))
-        send(.inputBlocked(by: rappInputBlocked))
-    }
-
     /// Another app became frontmost: if it came right after this session's input, B is told it opened.
     private func activated(_ other: NSRunningApplication) {
         guard !ended, let app else { return }
@@ -658,7 +647,6 @@ final class Session {
     /// From ready on: dropped presses, other apps' activations (app sessions) and password-field focus.
     private func startHints(app: NSRunningApplication?) {
         injector?.onCovered = { [weak self] pid, name, point in self?.covered(pid: pid, name: name, at: point) }
-        injector?.onRapp = { [weak self] in self?.rappRefused() }
         if app != nil {
             activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
@@ -920,12 +908,6 @@ final class Session {
         if let announced, capture.displayFrame.size != announced {
             capture.stop()
             fail("解锁后，应用窗口在另一块屏幕上；请重新打开")
-            return
-        }
-        // rApp never streams its own window to be worked (SF-261213-08), whatever its bundle id says.
-        if InputInjector.isRapp(app.processIdentifier) {
-            capture.stop()
-            fail(RappSelf.refusal)
             return
         }
         self.capture = capture

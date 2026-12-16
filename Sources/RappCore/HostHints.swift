@@ -45,8 +45,6 @@ private let protectedWords = ["security", "auth", "password", "keychain", "login
 /// permission or password prompt, and never an owner without a bundle id.
 public func coverDismissable(bundleID: String?, regular: Bool) -> Bool {
     guard let id = bundleID?.lowercased(), !id.isEmpty else { return false }
-    // rApp never works itself (SF-261213-08): its own window is never closed for B.
-    if RappSelf.isRapp(bundleId: id) { return false }
     if protectedCovers.contains(id) || protectedWords.contains(where: id.contains) { return false }
     if id == "com.apple.notificationcenterui" { return true }
     return regular

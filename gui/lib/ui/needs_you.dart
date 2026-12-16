@@ -21,7 +21,6 @@ import 'lamp.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
 import 'tokens.dart';
-import '../human_press.dart';
 import 'alert_marks.dart';
 
 /// A load item 资源诊断 looks into (SF-261211-01 §11): CPU, memory, a disk.
@@ -226,7 +225,7 @@ class _NeedsList extends StatelessWidget {
     final grey = n.greyWord;
     final text = grey != null ? '${n.text} · $grey' : n.text;
     final button = grey != null ? null : _button(c, n, go);
-    final answers = grey != null ? null : _answers(c, t, n);
+    final answers = grey != null ? null : _answers(t, n);
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -339,7 +338,7 @@ class _NeedsList extends StatelessWidget {
   /// and 「拒绝」, with the phone's keys (answer-in-place spec §2); null when the phone would give neither. A risky yes
   /// takes a second press. Sent through the phone's reply controller: once per question, never to a newer one; its
   /// word stands in for the buttons until the question moves.
-  Widget? _answers(BuildContext c, RappTokens t, NeedItem n) {
+  Widget? _answers(RappTokens t, NeedItem n) {
     if (n.kind != NeedKind.terminal) return null;
     final reply = _replyOf(n);
     final allow = reply.allow, deny = reply.deny, target = reply.target;
@@ -362,8 +361,7 @@ class _NeedsList extends StatelessWidget {
           key: Key('need-replied-${n.target}'),
           style: TextStyle(color: outcome.failed ? t.warn : t.text, fontWeight: FontWeight.w600));
     } else {
-      // Only a person's press allows (SF-261213-08); 「拒绝」 is never held back.
-      final yes = allow == null ? null : HumanPress.only(c, send('allow', allow, '已允许'));
+      final yes = allow == null ? null : send('allow', allow, '已允许');
       final yesWord = reply.allowWord ?? (reply.lasting ? '允许' : '允许这一次');
       act = Wrap(spacing: 8, runSpacing: 4, children: [
         if (allow != null)
@@ -371,9 +369,8 @@ class _NeedsList extends StatelessWidget {
               ? KeyedSubtree(
                   key: Key('need-allow-${n.target}'),
                   // A new question is a new, unarmed button: a press armed for the last one does not carry over.
-                  child: HumanPressTarget(
-                      child: ConfirmButton(key: ValueKey(('need-confirm', id, reply.seq)), label: yesWord, onConfirmed: yes)))
-              : HumanPressTarget(child: RappButton.accent(key: Key('need-allow-${n.target}'), label: yesWord, onPressed: yes)),
+                  child: ConfirmButton(key: ValueKey(('need-confirm', id, reply.seq)), label: yesWord, onConfirmed: yes))
+              : RappButton.accent(key: Key('need-allow-${n.target}'), label: yesWord, onPressed: yes),
         if (deny != null)
           RappButton.secondary(key: Key('need-deny-${n.target}'), label: '拒绝', onPressed: send('deny', deny, '已拒绝')),
       ]);
