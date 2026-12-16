@@ -1906,13 +1906,12 @@ exit "$(cat "$d/app-$verb.code")"
     }
 
     #[tokio::test]
-    async fn a_device_that_has_not_logged_in_is_refused() {
+    async fn a_key_verified_device_reaches_app_cmd_without_prior_login() {
         let a = mac(ID, "Mac-A").await;
         let b = mac(OTHER, "Mac-B").await;
         meet(&a, &b);
         let r = app(&a, there(send(SECRET))).await;
-        assert_eq!((&r["error"], &r["code"]), (&json!("password_required"), &json!(3)));
-        assert!(asked(&b).is_empty());
+        assert_eq!((&r["ok"], &r["code"]), (&json!(true), &json!(0)), "{r}");
     }
 
     #[tokio::test]

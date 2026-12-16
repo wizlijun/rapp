@@ -666,11 +666,12 @@ async fn a_renamed_host_is_saved_under_its_new_name_on_the_next_hello() {
 
 // ---- the center service's guests (center spec §11) ----
 
-/// A device that never logged in, asking in as a guest of the center service: it may ping, list the shares (the
-/// center service's alone) and reach the port shared as the center service; anything else is still
-/// `password required`, and it is not paired.
+/// Phase 0 (`2026-12-16-rapp-host-comm-security-design.md`): a key-verified guest reaches shares, forwards and
+/// Host/terminal collaboration channels without a prior device-password login, while GUI desktop/app listing, vault
+/// secrets (`auth_get`), trust policy (`trust`, `set_trust`) and Host cron `approve` still require a paired device,
+/// and the guest is not added to `paired.json`.
 #[tokio::test]
-async fn a_center_guest_reaches_the_center_share_only() {
+async fn a_center_guest_reaches_host_comm_and_shares_but_not_desktop_or_redlines() {
     use common::sharing::{echo, share_file};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (center, _e1) = echo().await;
@@ -690,22 +691,34 @@ async fn a_center_guest_reaches_the_center_share_only() {
         }
     };
     assert_eq!(ask(json!({"op":"ping"})).await.0["ok"], true);
-    let (r, ..) = ask(json!({"op":"list_apps"})).await;
-    assert!(r["error"].as_str().unwrap_or("").contains("password required"), "{r}");
-    let (r, ..) = ask(json!({"op":"list_installed"})).await;
-    assert!(r["error"].as_str().unwrap_or("").contains("password required"), "{r}");
-    let (r, ..) = ask(json!({"op":"forward","port":other})).await;
-    assert!(r["error"].as_str().unwrap_or("").contains("password required"), "{r}");
+    // Redlines still gated behind device-password pairing:
+    for blocked in [
+        json!({"op":"list_apps"}),
+        json!({"op":"list_installed"}),
+        json!({"op":"auth_get"}),
+        json!({"op":"trust"}),
+        json!({"op":"set_trust","kind":"read-only","open":true}),
+        json!({"op":"host_cron","act":"approve","job":"j1","rev":"r1"}),
+    ] {
+        let (r, ..) = ask(blocked.clone()).await;
+        assert!(r["error"].as_str().unwrap_or("").contains("password required"), "{blocked}: {r}");
+    }
+    // Shares, forwards and Host/terminal collaboration channels are open to key-verified guests in Phase 0:
     let (r, ..) = ask(json!({"op":"list_shares"})).await;
-    let ports: Vec<u64> = r["shares"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|s| s["port"].as_u64().unwrap()).collect();
-    assert_eq!(ports, [center as u64], "{r}");
-    let (r, mut pipe, _conn) = ask(json!({"op":"forward","port":center})).await;
-    assert_eq!(r["ok"], true, "{r}");
-    pipe.write_all(b"hi").await.unwrap();
-    pipe.shutdown().await.unwrap();
-    let mut back = Vec::new();
-    tokio::time::timeout(WAIT, pipe.read_to_end(&mut back)).await.unwrap().unwrap();
-    assert_eq!(back, b"hi");
+    let mut ports: Vec<u64> = r["shares"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|s| s["port"].as_u64().unwrap()).collect();
+    ports.sort();
+    let mut want = vec![center as u64, other as u64];
+    want.sort();
+    assert_eq!(ports, want, "{r}");
+    for port in [center, other] {
+        let (r, mut pipe, _conn) = ask(json!({"op":"forward","port":port})).await;
+        assert_eq!(r["ok"], true, "{r}");
+        pipe.write_all(b"hi").await.unwrap();
+        pipe.shutdown().await.unwrap();
+        let mut back = Vec::new();
+        tokio::time::timeout(WAIT, pipe.read_to_end(&mut back)).await.unwrap().unwrap();
+        assert_eq!(back, b"hi");
+    }
     trust(a.home.path(), &b.fp, "guest").await;
     assert!(paired_fps(a.home.path()).is_empty(), "a guest is not paired");
     assert!(!events(a.home.path(), "guest_refused").is_empty());

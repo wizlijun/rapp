@@ -380,11 +380,11 @@ async fn list_is_refused_like_terminals() {
         json!({"op":"res_put","term":t,"name":"a.png","size":1}),
         json!({"op":"res_open","term":t,"path":"/etc/hosts"}),
     ];
-    // One that has not logged in.
-    for op in &ops {
+    // Phase 0: a key-verified guest reaches session resources without a prior device-password login.
+    {
         let conn = dial2(a_addr(&a.svc), &b.id).await;
-        let mut s = hello_and_send_guest(&conn, &b.id, &a.id, &key, op.clone()).await.unwrap();
-        assert_eq!(read_json(&mut s).await.unwrap(), err("password required"), "{op}");
+        let mut s = hello_and_send_guest(&conn, &b.id, &a.id, &key, json!({"op":"res_list","term":t})).await.unwrap();
+        assert_eq!(read_json(&mut s).await.unwrap()["ok"], true);
     }
     for (config, why) in [(r#"{"allow":false}"#, "terminal sessions are off"), ("{", "term.json is invalid")] {
         std::fs::write(a.home.join("term.json"), config).unwrap();
