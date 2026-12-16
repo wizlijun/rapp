@@ -44,9 +44,9 @@
    "type": "group",
    "x": 676,
    "y": 0,
-   "width": 240,
+   "width": 320,
    "height": 176,
-   "label": "在等下一句",
+   "label": "在等",
    "rapp": {
     "v": 1,
     "role": "frame",

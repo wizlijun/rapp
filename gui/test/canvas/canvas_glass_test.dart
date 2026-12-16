@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_pane.dart';
 import 'package:rapp/ui/tokens.dart';
 
 void main() {
@@ -35,6 +36,16 @@ void main() {
     for (final s in ['.frame', '.card', '.card.live', '.card.live.blocked', '.tnode', '.lane.x']) {
       final rule = RegExp('^${RegExp.escape(s)} \\{([^}]*)\\}', multiLine: true).allMatches(css).map((m) => m[1]!).join();
       expect(rule, isNot(contains('background')), reason: s);
+    }
+  });
+
+  test('what floats over the canvas (the zoom bar) is readable on its panel', () {
+    Color hex(String s) => Color(0xFF000000 | int.parse(s.substring(1), radix: 16));
+    for (final theme in RappTheme.values) {
+      final c = canvasTheme(tokensFor(theme));
+      for (final word in ['text', 'muted']) {
+        expect(contrast(hex(c[word]!), hex(c['panel']!)), greaterThanOrEqualTo(4.5), reason: '${theme.name} $word');
+      }
     }
   });
 

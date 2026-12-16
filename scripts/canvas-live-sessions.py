@@ -27,7 +27,7 @@ LANES = [
     ("unknown", "判断不出", [], None),
 ]
 NAME = {k: n for k, n, _, _ in LANES}
-CARD_W, GAP, PAD, ROW_H, SPACE, WAIT_W, MIN_CARDS = 200, 12, 20, 116, 12, 240, 3
+CARD_W, GAP, PAD, ROW_H, SPACE, WAIT_W, MIN_CARDS = 200, 12, 20, 116, 12, 320, 3
 
 
 def run(args, cwd=None):
@@ -91,9 +91,9 @@ def task_of(s, text, known):
     if s["sheet"]:
         head = next((l for l in open(s["sheet"], encoding="utf-8") if l.strip()), "")
         return re.sub(r"^#+\s*", "", head).strip()
-    m = re.search(r"SF-\d{6}-\d+", s["name"] + "\n" + s["note"]) or re.search(r"SF-\d{6}-\d+", text)
+    m = re.search(r"SF-\d{6}-\d+", s["name"] + "\n" + s["note"], re.I) or re.search(r"SF-\d{6}-\d+", text)
     if m:
-        return (m.group(0) + " " + known.get(m.group(0), "")).strip()
+        return (m.group(0).upper() + " " + known.get(m.group(0).upper(), "")).strip()
     return s["note"] or f'{os.path.basename(s["cwd"].rstrip("/")) or "家目录"} 里的会话'
 
 
@@ -182,7 +182,7 @@ def layout(count):
     if count.get("wait"):
         # LABEL 40、卡片 56 高、间隔 12、底边 20
         h = max(y - SPACE, 40 + 68 * min(count["wait"], 6) - 12 + 20)
-        nodes.append(frame("wait", "在等下一句", w + SPACE, 0, WAIT_W, h, "live-waiting"))
+        nodes.append(frame("wait", "在等", w + SPACE, 0, WAIT_W, h, "live-waiting"))
     return {"rapp": {"v": 1, "kind": "source"}, "nodes": nodes, "edges": []}
 
 

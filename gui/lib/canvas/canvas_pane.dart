@@ -322,7 +322,8 @@ final class CanvasDoPlace extends CanvasDo {
   final CanvasRect r;
 }
 
-/// The app's colours for the canvas page (`CanvasTheme`): the reader page's seven ([pageTheme]) and six more.
+/// The app's colours for the canvas page (`CanvasTheme`): the reader page's seven ([pageTheme]) and six more. The panel
+/// goes as it looks on the page: Hologram's is white with a little alpha, which without it is a white block.
 Map<String, String> canvasTheme(RappTokens t) {
   String hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
   String rgba(Color c) {
@@ -335,7 +336,7 @@ Map<String, String> canvasTheme(RappTokens t) {
 
   return {
     ...pageTheme(t),
-    'on': hex(t.on), 'panel': hex(t.panel.first), 'ok': hex(t.ok), 'attention': hex(t.attention),
+    'on': hex(t.on), 'panel': hex(Color.alphaBlend(t.panel.first, t.bg)), 'ok': hex(t.ok), 'attention': hex(t.attention),
     'danger': hex(t.danger), 'tint': rgba(t.tint),
   };
 }
