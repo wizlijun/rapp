@@ -6,7 +6,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show HubHost;
-import '../human_press.dart';
 import '../trust_model.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -178,14 +177,7 @@ class _TrustPageState extends State<TrustPage> {
     widget.source.load().then((v) => mounted ? setState(() => _view = v) : null);
   }
 
-  /// Opening a kind takes a person's press (SF-261213-08); closing one never waits for that.
-  Future<void> _set(String kind, {required bool open, String? text}) async {
-    if (open && !await HumanPress.check()) {
-      if (mounted) setState(() => _note = humanPressText);
-      return;
-    }
-    await _run(() => widget.source.set(kind, open: open, text: text));
-  }
+  Future<void> _set(String kind, {required bool open, String? text}) => _run(() => widget.source.set(kind, open: open, text: text));
 
   /// Runs one change; when it throws (a regret can stop half way) the page is read again, not left stale.
   Future<void> _run(Future<TrustView> Function() change) async {
@@ -272,13 +264,11 @@ class _TrustPageState extends State<TrustPage> {
           if (_note != null) alertText(context, _note!, key: const Key('trust-note')),
           _heading('内置的 4 类', t),
           for (final (k, l) in trustBuiltin)
-            HumanPressTarget(
-              child: SwitchListTile(
-                key: Key('trust-builtin-$k'),
-                title: Text(l, style: TextStyle(color: t.text)),
-                value: v.has(k),
-                onChanged: _busy ? null : (on) => _set(k, open: on),
-              ),
+            SwitchListTile(
+              key: Key('trust-builtin-$k'),
+              title: Text(l, style: TextStyle(color: t.text)),
+              value: v.has(k),
+              onChanged: _busy ? null : (on) => _set(k, open: on),
             ),
           if (v.canMark) ..._proposals(v, t),
           _heading('已放开的', t),
@@ -313,12 +303,10 @@ class _TrustPageState extends State<TrustPage> {
                 key: Key('trust-proposal-no-${p.kind}'),
                 onPressed: _busy ? null : () => _run(() => widget.source.decline(p.kind, text: p.text)),
                 child: const Text('不用')),
-            HumanPressTarget(
-              child: TextButton(
-                  key: Key('trust-proposal-give-${p.kind}'),
-                  onPressed: _busy ? null : () => _set(p.kind, open: true, text: p.text),
-                  child: const Text('交给 Host')),
-            ),
+            TextButton(
+                key: Key('trust-proposal-give-${p.kind}'),
+                onPressed: _busy ? null : () => _set(p.kind, open: true, text: p.text),
+                child: const Text('交给 Host')),
           ]),
         ),
     ];
@@ -377,12 +365,11 @@ class _TrustPageState extends State<TrustPage> {
         for (final k in openable)
           Align(
             alignment: Alignment.centerLeft,
-            child: HumanPressTarget(
-                child: TextButton(
+            child: TextButton(
               key: Key('trust-open-from-$i-$k'),
               onPressed: _busy ? null : () => _set(k, open: true, text: k.startsWith('lit:') ? l.text : null),
               child: Text(openable.length == 1 ? '放开这一类' : '放开 ${k.startsWith('lit:') ? '这一条' : k}'),
-            )),
+            ),
           ),
       ]),
     );

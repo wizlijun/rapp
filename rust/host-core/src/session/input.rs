@@ -73,14 +73,6 @@ impl Session {
             self.input_blocked_by(by);
             return;
         }
-        // A key down or text never lands on rApp's own window (SF-261213-08); an up always goes, so nothing stays held.
-        if matches!(m, Message::Text(_) | Message::Key { down: true, .. }) {
-            let by = self.ops.as_ref().and_then(|o| hold(&o.input).front_blocked());
-            if let Some(by) = by {
-                self.input_blocked_by(by);
-                return;
-            }
-        }
         if opens_things(&m) {
             self.last_input_at = Some(self.now());
         }

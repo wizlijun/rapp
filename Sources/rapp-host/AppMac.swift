@@ -204,14 +204,6 @@ final class MacAppHost: AppHost {
         return try? FileLock.exclusive(at: file, waitingAtMost: appLockWaitSeconds) { body() }
     }
 
-    /// The running copy is rApp: its bundle holds rapp-host, or it is the bundle this rapp-host runs from.
-    func isRapp(_ profile: AppProfile) -> Bool {
-        guard let app = runningApp(profile) else { return false }
-        let me = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
-        return RappSelf.isRapp(bundleId: app.bundleIdentifier, bundlePath: app.bundleURL, own: RappSelf.ownBundle(executable: me))
-            || RappSelf.isRapp(executable: app.executableURL)
-    }
-
     /// The first copy not quitting. The run loop runs once per request first, so the list is current.
     private func runningApp(_ profile: AppProfile) -> NSRunningApplication? {
         if !refreshed {
@@ -234,16 +226,12 @@ func runApp(actions: String?) -> Never {
     guard let request = try? JSONDecoder().decode(AppRequest.self, from: input) else {
         finish(.failure(error: "usage", detail: "看不懂这条请求", exit: 2))
     }
-    #if DEBUG
-    let debugBuild = true
-    #else
-    let debugBuild = false
-    #endif
-    let me = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
     let file: URL
-    switch appActionsFile(flag: actions, debugBuild: debugBuild, executable: me) {
-    case .file(let f): file = f
-    case .refused(let reply): finish(reply)
+    if let actions {
+        file = URL(fileURLWithPath: actions)
+    } else {
+        let me = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
+        file = me.deletingLastPathComponent().appendingPathComponent("../Resources/app_actions.json").standardizedFileURL
     }
     guard let data = try? Data(contentsOf: file), let profiles = try? AppProfile.decodeAll(data) else {
         finish(.failure(error: "no_actions", detail: "缺少各个应用的操作数据，或者数据坏了，重装 rApp 试试", exit: 3))

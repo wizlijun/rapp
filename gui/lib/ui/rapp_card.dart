@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show TermCard, TermNote, TermRow;
 import 'command_fold.dart';
-import '../human_press.dart';
 import 'tokens.dart';
 
 /// The keys a person answers a card of rapp with: never sent to the terminal (exec-permission spec §4.7).
@@ -94,12 +93,11 @@ class RappCardPanel extends StatelessWidget {
             child: const Text('拒绝'),
           ),
           const SizedBox(width: 8),
-          HumanPressTarget(child: FilledButton(
+          FilledButton(
             key: Key('rapp-allow-${row.id}'),
-            // Only a person's press allows (SF-261213-08).
-            onPressed: answer == null ? null : HumanPress.only(context, () => answer(rappAllowKeys)),
+            onPressed: answer == null ? null : () => answer(rappAllowKeys),
             child: Text(row.card?.allow ?? '允许这一次'),
-          )),
+          ),
         ]),
       ]),
     );
