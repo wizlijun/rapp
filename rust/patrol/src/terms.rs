@@ -21,6 +21,9 @@ pub struct Row {
     /// A question to a person (a rApp ask, a permission, a question, an auth): the Host does not answer it.
     #[serde(default)]
     pub ask_like: bool,
+    /// Why its shell did not start an AI CLI and waits for a person (`need` in `rapp term ls`): not signed in, say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub need: Option<String>,
 }
 
 /// The rows of a `term_ls` reply (or rapp-term's `told`).
@@ -45,6 +48,7 @@ pub fn rows_from_ls(v: &Value) -> Vec<Row> {
             by,
             host_agent: t["host_agent"] == true,
             ask_like: ask_like(&t["ps"]),
+            need: Some(cell(&t["need"])).filter(|n| n != "-"),
         }
     };
     v["terms"].as_array().into_iter().flatten().map(row).collect()
@@ -261,7 +265,7 @@ pub(crate) mod tests {
     use serde_json::json;
 
     pub fn row(id: &str, state: &str, seq: &str, fg: &str) -> Row {
-        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into(), host_agent: false, ask_like: false }
+        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into(), host_agent: false, need: None, ask_like: false }
     }
 
     /// A row opened by terminal `by` (or nobody), maybe the Host's own.
@@ -281,7 +285,7 @@ pub(crate) mod tests {
             {"id": "term:pty:b", "name": "b\tq", "fg": "", "cwd": "/a"},
         ]});
         let r = rows_from_ls(&v);
-        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into(), host_agent: false, ask_like: false });
+        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into(), host_agent: false, need: None, ask_like: false });
         assert_eq!((r[1].name.as_str(), r[1].state.as_str(), r[1].fg.as_str(), r[1].by.as_str()), ("b q", "-", "-", "-"));
     }
 

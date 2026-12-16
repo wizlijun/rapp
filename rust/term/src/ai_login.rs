@@ -4,7 +4,6 @@
 //! answers with its exit code alone.
 
 use std::io::Read as _;
-use std::os::fd::AsRawFd as _;
 use std::os::unix::process::CommandExt as _;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

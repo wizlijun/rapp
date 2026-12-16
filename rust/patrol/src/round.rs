@@ -201,6 +201,13 @@ impl Patrol {
         for r in diff.done.iter().filter(|r| is_crew(&r.id)) {
             wakes.push(format!("小弟 {} 做完了", r.name));
         }
+        // Its AI CLI was not started (not signed in, say): once for each reason. The app's 需要你 asks the owner.
+        let was = |id: &str| self.snap.as_ref().and_then(|s| s.rows.iter().find(|r| r.id == id)).and_then(|r| r.need.as_ref());
+        for r in rows.iter().filter(|r| is_crew(&r.id)) {
+            if let Some(need) = r.need.as_ref().filter(|n| Some(*n) != was(&r.id)) {
+                wakes.push(format!("小弟 {} 没开起来：{need}。已经在「需要你」里问东家，你不要自己登录", r.name));
+            }
+        }
         let back: Vec<&terms::Back> = if cfg.report.recovered { diff.back.iter().filter(|b| !is_crew(&b.row.id)).collect() } else { Vec::new() };
         if !bad.is_empty() || !back.is_empty() {
             let mut parts: Vec<String> = bad
@@ -1093,6 +1100,22 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let (o, sent) = h.round(at(10, 9, 30), Ok(rows), true);
         assert_eq!(sent[0].1, "12-10 09:30 终端 nz（claude，目录 /w）停在 error，出错了，请去看一下；本机 4 个终端，没有别的 error 或 blocked");
         assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn crew_whose_cli_is_not_signed_in_wakes_the_host_once() {
+        let h = Host::new();
+        crew_start(&h);
+        let rows = || {
+            let mut rows = crew_rows("-", "working");
+            rows[1].need = Some("agy 还没登录".into());
+            rows
+        };
+        let (o, sent) = h.round(at(10, 9, 15), Ok(rows()), true);
+        assert!(sent.is_empty(), "{sent:?}");
+        assert_eq!(o.wakes, ["小弟 na 没开起来：agy 还没登录。已经在「需要你」里问东家，你不要自己登录"]);
+        let (o, _) = h.round(at(10, 9, 30), Ok(rows()), true);
+        assert!(o.wakes.is_empty(), "once");
     }
 
     #[test]
