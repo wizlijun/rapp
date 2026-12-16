@@ -5129,3 +5129,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.235-omarchy-x86_64.tar.gz`（43,416,980 bytes，`cdef0de9cd46b627943e0010711db53c0327b01e2cd497c847bc4ddc34ed497a`）
   - `rapp-omarchy-0.15.235-1-x86_64.pkg.tar.zst`（40,381,661 bytes，`fd078b54745460d0bf99fdec2a7cc035c892be072157fa643baffe72c7f903a7`）
   - `rapp-0.15.235-omarchy-x86_64-SHA256SUMS`（211 bytes，`7b9cf65d1ca3e604719f12772d0e3dbee1d77e1b9c334301ec3ab261e0e6deb7`）
+
+## Linux 0.15.236 版本跟随对齐发布（2026-12-16）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.236`（GitHub Release ID `484273504`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-16-linux-015236-parity.md`），涵盖 `feat/canvas-live` & `fix/canvas-live-script`（半透明随主题色画布样式与「在干活」跨设备画布脚本）、`fix/unlock-rapp-self-op`（解锁 rApp 自操作限制与合成点击拦截）及 `feat/open-host-comm-and-security-spec`（放开同钥匙非公共设备间 Host 通讯与中心名解析），直接基于上游 `5e429bb1` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` / `test-canvas-live.py` 全过；`rapp-host-core`/`rapp-host-linux`/`rapp-service` clippy 0 警告，`rapp-service peer::` 3/3 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 4 组相关测试 `+128/128` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.236`（Release ID `484273504`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.236-omarchy-x86_64.tar.gz`（43,419,028 bytes，`08d289babf9bb15ef37e4865e75fde1830f31f6d46522ef29dd2281563401e2f`）
+  - `rapp-omarchy-0.15.236-1-x86_64.pkg.tar.zst`（40,420,955 bytes，`d19cde2f50f400fc4e7312d40ba7949c1bbbada0a149306373aa919647a7e516`）
+  - `rapp-0.15.236-omarchy-x86_64-SHA256SUMS`（211 bytes，`9ce440e650a48bf77a3e60520624b6e51ca21e7ebd9fdcdc91764e9bd8174631`）
