@@ -48,7 +48,7 @@ def heading(s):
 
 def signature(repo, day):
     """这些都没变，算出来的就一样。"""
-    files = [os.path.join(repo, "tasks", n) for n in ("small-fixes.md", "todo.md")] + [os.path.join(repo, "docs/superpowers/plans")]
+    files = [os.path.join(repo, "tasks", n) for n in ("small-fixes.md", "todo.md")] + [os.path.join(repo, "docs/superpowers/plans"), __file__]
     return " ".join(["days", repo, str(day), git(repo, "rev-parse", "main").strip(), *(str(os.stat(p).st_mtime_ns) for p in files if os.path.exists(p))])
 
 
