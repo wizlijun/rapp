@@ -1,0 +1,12 @@
+id: live-session
+v: 1
+title: 在干活的会话
+unit: key
+needs: { kind: [会话位置] }
+layout:
+  x: { order: at }
+  y: none
+  structure: none
+card: { title: title, sub: text }
+tone: { field: state, map: { working: ok, blocked: bad, idle: idle } }
+limits: { cards: 12 }
