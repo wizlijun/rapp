@@ -1,3 +1,5 @@
+#[cfg(unix)]
+pub mod ai_login;
 pub mod ai_start;
 pub mod by;
 pub mod config;

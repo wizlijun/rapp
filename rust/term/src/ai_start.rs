@@ -109,7 +109,7 @@ fn home() -> Option<PathBuf> {
 }
 
 /// [`own_setup`] for this process: its environment and the user's codex config.
-fn own_setup_here(prog: &str) -> bool {
+pub fn own_setup_here(prog: &str) -> bool {
     own_setup(prog, |n| std::env::var(n).ok(), codex_dir(home().as_deref()).as_deref())
 }
 
@@ -146,6 +146,16 @@ fn names_model(prog: &str, args: &[String]) -> bool {
         prev = a;
     }
     false
+}
+
+/// Whether `prog` with `args` is to talk to its model, so that it must be signed in: a session or one of codex's tasks,
+/// with or without a model named; not help, the version or another subcommand.
+pub fn asks_model(prog: &str, args: &[String]) -> bool {
+    let first = args.first().map(String::as_str).unwrap_or_default();
+    if subcommands(prog).contains(&first) && !(prog == "codex" && CODEX_TASKS.contains(&first)) {
+        return false;
+    }
+    !args.iter().take_while(|a| *a != "--").any(|a| NO_SESSION.contains(&a.as_str()))
 }
 
 /// Where the program is in `argv`, behind a leading `env` and `NAME=value` words, and which of [`CLIS`] it is.
@@ -200,9 +210,24 @@ fn var(prog: &str) -> String {
     format!("RAPP_AI_{}", prog.to_ascii_uppercase())
 }
 
-/// Every variable [`env`] may set: those it does not set this time are taken away, so a stray one is never taken for ours.
+/// The program the hook asks whether a CLI is signed in (`$RAPP_AI_CHECK ai-login <cli> [args…]`, `ai_login`).
+pub const CHECK: &str = "RAPP_AI_CHECK";
+/// Set when another terminal opened this one (a 小弟's): nobody sits at it, so a CLI that is not signed in is not started.
+pub const CREW: &str = "RAPP_AI_CREW";
+
+/// [`CHECK`], this program, and [`CREW`].
+pub fn check_env(crew: bool) -> Vec<(String, String)> {
+    let me = std::env::current_exe().ok().and_then(|p| p.into_os_string().into_string().ok());
+    let mut out: Vec<_> = me.map(|p| (CHECK.to_string(), p)).into_iter().collect();
+    if crew {
+        out.push((CREW.into(), "1".into()));
+    }
+    out
+}
+
+/// Every variable [`env`] and [`check_env`] may set: those it does not set this time are taken away, so a stray one is never taken for ours.
 pub fn vars() -> Vec<String> {
-    CLIS.iter().flat_map(|c| ["", "_SAY", "_PICK", "_SUBS", "_SETS", "_ENV", "_ON", "_STOP"].map(|s| format!("{}{s}", var(c)))).collect()
+    CLIS.iter().flat_map(|c| ["", "_SAY", "_PICK", "_SUBS", "_SETS", "_ENV", "_ON", "_STOP"].map(|s| format!("{}{s}", var(c)))).chain([CHECK.into(), CREW.into()]).collect()
 }
 
 /// What the hook's functions are given, for a shell started now: each CLI's default (its words split at spaces, none with a

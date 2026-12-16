@@ -119,6 +119,13 @@ function _rapp_ai_own
     return 1
 end
 
+# Whether the CLI named first (with the rest of the arguments) is signed in, asked of rapp-term, which takes 2 s at most: 10 no, 11 it
+# cannot tell, anything else go on. A CLI that is not signed in starts as typed: its sign-in page comes first.
+function _rapp_ai_login
+    test -n "$RAPP_AI_CHECK"; or return 0
+    $RAPP_AI_CHECK ai-login $argv </dev/null >/dev/null 2>&1
+end
+
 # Runs the CLI (its defaults in the variable named second) with the rest of the arguments. When this computer cannot use
 # the default (_STOP), it says why and does not start it.
 function _rapp_ai
@@ -128,7 +135,30 @@ function _rapp_ai
     set -l d (string split -n ' ' -- "$$v")
     set -l sv {$v}_STOP
     set -l yv {$v}_SAY
+    set -l in 0
+    # Opened by another terminal: nobody is here to sign in, so it says so and waits for the person (OSC 7502 need).
+    if test -n "$RAPP_AI_CREW"
+        _rapp_ai_login $cli $rest; or set in $status
+        if test "$in" = 10
+            set -l why "$cli login"
+            test $cli = claude; and set why 'claude auth login'
+            set why "$cli 还没登录，没有启动。先在这台电脑上运行 $why，登录好了再开"
+            echo "rApp：$why" >&2
+            begin
+                printf '\e]7502;need;%s\a' (_rapp_b64 "$why") >/dev/tty
+            end 2>/dev/null
+            return 1
+        end
+    end
     if test -z "$d"; or _rapp_ai_own $v $rest
+        command $cli $rest
+        return
+    end
+    if test -z "$RAPP_AI_CREW"
+        _rapp_ai_login $cli $rest; or set in $status
+    end
+    if test "$in" = 10
+        echo "rApp：$cli 还没登录，先登录；登录后下次再用 $$yv" >&2
         command $cli $rest
         return
     end
@@ -139,6 +169,11 @@ function _rapp_ai
             printf '\e]7502;need;%s\a' (_rapp_b64 "$$sv") >/dev/tty
         end 2>/dev/null
         return 1
+    end
+    if test "$in" = 11
+        echo "rApp：没查出 $cli 登录了没有，这次照原样启动，没有指定模型" >&2
+        command $cli $rest
+        return
     end
     echo "rApp：这次用 $$yv（默认）" >&2
     # fish never globs a variable's words.

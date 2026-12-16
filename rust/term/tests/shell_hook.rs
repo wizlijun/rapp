@@ -872,3 +872,90 @@ fn without_the_defaults_nothing_changes() {
     let o = sh.visible();
     assert!(o.contains("ARGV(claude):|\r\n") && o.contains("claude: command") && !o.contains("rApp："), "{o}");
 }
+
+// ---- an AI CLI that is not signed in (SF-261217-01) ----
+
+/// Fakes whose status command answers as `how` says ("in", "out", "hang", "old": a CLI without the command), the hook
+/// asking this build's rapp-term; what shows for each line, and the hook's reports. No real CLI or sign-in is touched.
+fn login_lines(shell: &[&str], rc: &[(&str, &str)], how: &str, crew: bool, lines: &[&str]) -> (String, Vec<Ev>) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (h, root) = (home(rc), tempfile::tempdir().unwrap());
+    let (bin, mut env) = fake_clis(false);
+    for (c, ask, out) in [
+        ("claude", "auth status", r#"{ "loggedIn": false }"#),
+        ("codex", "login status", "Not logged in"),
+        ("agy", "login --status", "Error: not signed in; run 'agy login' to sign in"),
+    ] {
+        let answer = match how {
+            "in" => "exit 0".to_string(),
+            "out" => format!("echo '{out}' >&2; exit 1"),
+            "hang" => "sleep 60; exit 0".into(),
+            _ => "echo 'unknown command' >&2; exit 1".into(),
+        };
+        let text = format!("#!/bin/sh\nif [ \"$*\" = '{ask}' ]; then {answer}; fi\nprintf 'ARGV({c}):'; printf '%s|' \"$@\"; printf '\\n'\n");
+        std::fs::write(bin.path().join(c), text).unwrap();
+        std::fs::set_permissions(bin.path().join(c), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    env.push(("RAPP_AI_CHECK", env!("CARGO_BIN_EXE_rapp-term").into()));
+    if crew {
+        env.push(("RAPP_AI_CREW", "1".into()));
+    }
+    let mut sh = Sh::start_env(shell, root.path(), h.path(), None, None, &env);
+    for l in lines {
+        sh.run(l);
+    }
+    (sh.visible(), sh.events())
+}
+
+fn login_in(shell: &[&str], rc: &[(&str, &str)]) {
+    let three = ["claude", "codex", "agy hi"];
+    // Not signed in: as typed, and one line that says so.
+    let (o, _) = login_lines(shell, rc, "out", false, &three);
+    for (want, say) in [
+        ("ARGV(claude):|", "rApp：claude 还没登录，先登录；登录后下次再用 Opus 5.5 · H"),
+        ("ARGV(codex):|", "rApp：codex 还没登录，先登录；登录后下次再用 GPT-6.2 Sol · H"),
+        ("ARGV(agy):hi|", "rApp：agy 还没登录，先登录；登录后下次再用 Gemini 4 Neon · H"),
+    ] {
+        assert!(o.contains(want) && o.contains(say), "{want} {say}: {o}");
+    }
+    assert!(!o.contains("（默认）"), "{o}");
+    // Signed in: the default, as before.
+    let (o, _) = login_lines(shell, rc, "in", false, &three);
+    assert!(o.contains("ARGV(claude):--model|claude-opus-5-5|--effort|high|"), "{o}");
+    assert!(o.contains("ARGV(codex):-m|gpt-6.2-sol|") && o.contains("ARGV(agy):--model|gemini-4-neon-high|hi|"), "{o}");
+    assert!(!o.contains("登录"), "{o}");
+    // It cannot be told: a status command that hangs is given up, one that is not known is not taken for a no.
+    for how in ["hang", "old"] {
+        let t = std::time::Instant::now();
+        let (o, _) = login_lines(shell, rc, how, false, &["agy"]);
+        assert!(o.contains("ARGV(agy):|") && o.contains("rApp：没查出 agy 登录了没有，这次照原样启动，没有指定模型"), "{how}: {o}");
+        assert!(t.elapsed() < std::time::Duration::from_secs(15), "{how}: {:?}", t.elapsed());
+    }
+    // Opened by another terminal: not started, also with a model named, and the terminal waits for the person.
+    let (o, ev) = login_lines(shell, rc, "out", true, &["agy --model x hi", "claude; echo rc=$?", "agy models"]);
+    let why = "agy 还没登录，没有启动。先在这台电脑上运行 agy login，登录好了再开";
+    assert!(o.contains(why) && o.contains("先在这台电脑上运行 claude auth login") && o.contains("rc=1"), "{o}");
+    assert!(!o.contains("ARGV(claude)") && !o.contains("ARGV(agy):--model"), "{o}");
+    assert!(o.contains("ARGV(agy):models|"), "{o}");
+    assert!(ev.contains(&Ev::R(Report::Need(why.into()))), "{ev:?}");
+    let (o, _) = login_lines(shell, rc, "in", true, &["agy --model x hi"]);
+    assert!(o.contains("ARGV(agy):--model|x|hi|"), "{o}");
+}
+
+#[test]
+fn zsh_ai_cli_not_signed_in() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    login_in(&[&zsh, "-l"], &[(".zshrc", "PS1='%# '\n")]);
+}
+
+#[test]
+fn bash_ai_cli_not_signed_in() {
+    let Some(bash) = shell_path("bash") else { return };
+    login_in(&[&bash, "-l"], &[(".bash_profile", "PS1='$ '\n")]);
+}
+
+#[test]
+fn fish_ai_cli_not_signed_in() {
+    let Some(fish) = shell_path("fish") else { return };
+    login_in(&[&fish], &[]);
+}

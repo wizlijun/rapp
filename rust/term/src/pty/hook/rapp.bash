@@ -152,12 +152,37 @@ _rapp_ai_own() {
   return 1
 }
 
+# Whether the CLI $1 (with the rest of the arguments) is signed in, asked of rapp-term, which takes 2 s at most: 10 no, 11 it
+# cannot tell, anything else go on. A CLI that is not signed in starts as typed: its sign-in page comes first.
+_rapp_ai_login() {
+  [ -n "${RAPP_AI_CHECK-}" ] || return 0
+  "$RAPP_AI_CHECK" ai-login "$@" </dev/null >/dev/null 2>&1
+}
+
 # Runs the CLI $1 (its defaults in the variable $2) with the rest of the arguments. When this computer cannot use the
 # default (_STOP), it says why and does not start it.
 _rapp_ai() {
   local cli=$1 v=$2; shift 2
   local d=${!v-} sv=${v}_STOP yv=${v}_SAY
+  local in=0 why
+  # Opened by another terminal: nobody is here to sign in, so it says so and waits for the person (OSC 7502 need).
+  if [ -n "${RAPP_AI_CREW-}" ]; then
+    _rapp_ai_login "$cli" "$@" || in=$?
+    if [ "$in" = 10 ]; then
+      case $cli in (claude) why='claude auth login' ;; (*) why="$cli login" ;; esac
+      why="$cli 还没登录，没有启动。先在这台电脑上运行 ${why}，登录好了再开"
+      printf '%s\n' "rApp：$why" >&2
+      { printf '\033]7502;need;%s\007' "$(_rapp_b64 "$why")" >/dev/tty; } 2>/dev/null
+      return 1
+    fi
+  fi
   if [ -z "$d" ] || _rapp_ai_own "$v" "$@"; then
+    command "$cli" "$@"
+    return
+  fi
+  if [ -z "${RAPP_AI_CREW-}" ]; then _rapp_ai_login "$cli" "$@" || in=$?; fi
+  if [ "$in" = 10 ]; then
+    printf '%s\n' "rApp：$cli 还没登录，先登录；登录后下次再用 ${!yv-}" >&2
     command "$cli" "$@"
     return
   fi
@@ -166,6 +191,11 @@ _rapp_ai() {
     # The terminal waits for the person until the next command (OSC 7502 need), whatever the output goes to.
     { printf '\033]7502;need;%s\007' "$(_rapp_b64 "${!sv}")" >/dev/tty; } 2>/dev/null
     return 1
+  fi
+  if [ "$in" = 11 ]; then
+    printf '%s\n' "rApp：没查出 $cli 登录了没有，这次照原样启动，没有指定模型" >&2
+    command "$cli" "$@"
+    return
   fi
   printf '%s\n' "rApp：这次用 ${!yv-}（默认）" >&2
   # Split at spaces into words that are never globbed.
