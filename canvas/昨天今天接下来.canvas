@@ -1,0 +1,173 @@
+{
+ "rapp": {
+  "v": 1,
+  "kind": "source"
+ },
+ "nodes": [
+  {
+   "id": "col-1",
+   "type": "group",
+   "x": 0,
+   "y": 0,
+   "width": 430,
+   "height": 626,
+   "label": "昨天做完的 · 12-15"
+  },
+  {
+   "id": "c1-1",
+   "type": "text",
+   "x": 20,
+   "y": 40,
+   "width": 390,
+   "height": 86,
+   "text": "### 终端结束了就不再占一格，卡片都能「退出」\nsmall-fixes 第 14 行 · 880cef63a"
+  },
+  {
+   "id": "c1-2",
+   "type": "text",
+   "x": 20,
+   "y": 136,
+   "width": 390,
+   "height": 86,
+   "text": "### 往上翻历史，里面的文件路径点得开了\nsmall-fixes 第 22 行 · 9ad8d855e"
+  },
+  {
+   "id": "c1-3",
+   "type": "text",
+   "x": 20,
+   "y": 232,
+   "width": 390,
+   "height": 86,
+   "text": "### Host 设置页在各端都留着「档案」\nb728af628"
+  },
+  {
+   "id": "c1-4",
+   "type": "text",
+   "x": 20,
+   "y": 328,
+   "width": 390,
+   "height": 86,
+   "text": "### 升级 rApp 可以走代理\n61a895038"
+  },
+  {
+   "id": "c1-5",
+   "type": "text",
+   "x": 20,
+   "y": 424,
+   "width": 390,
+   "height": 86,
+   "text": "### 发了 0.15.233、234、235 三版\n84c641478 · c2532c5e2 · 4af9c716c"
+  },
+  {
+   "id": "c1-6",
+   "type": "text",
+   "x": 20,
+   "y": 520,
+   "width": 390,
+   "height": 86,
+   "text": "### 发版流程写成一份，谁都能接手\n9ea876882"
+  },
+  {
+   "id": "col-2",
+   "type": "group",
+   "x": 446,
+   "y": 0,
+   "width": 430,
+   "height": 626,
+   "label": "今天在做的 · 12-16",
+   "color": "4"
+  },
+  {
+   "id": "c2-1",
+   "type": "text",
+   "x": 466,
+   "y": 40,
+   "width": 390,
+   "height": 86,
+   "text": "### 新画布「在干活」：谁在忙什么，点了就进去\n1b3666ae3"
+  },
+  {
+   "id": "c2-2",
+   "type": "text",
+   "x": 466,
+   "y": 136,
+   "width": 390,
+   "height": 86,
+   "text": "### 「昨天 / 今天 / 接下来」三栏\n任务单 canvas-live 第 2 项"
+  },
+  {
+   "id": "c2-3",
+   "type": "text",
+   "x": 466,
+   "y": 232,
+   "width": 390,
+   "height": 86,
+   "text": "### 画布的框改成半透明，跟着主题走\n任务单 canvas-live 第 3 项"
+  },
+  {
+   "id": "col-3",
+   "type": "group",
+   "x": 892,
+   "y": 0,
+   "width": 430,
+   "height": 626,
+   "label": "接下来的计划",
+   "color": "3"
+  },
+  {
+   "id": "c3-1",
+   "type": "text",
+   "x": 912,
+   "y": 40,
+   "width": 390,
+   "height": 86,
+   "text": "### 堵上 Host 能绕开批准的 4 个老漏洞\nsmall-fixes 第 101 行"
+  },
+  {
+   "id": "c3-2",
+   "type": "text",
+   "x": 912,
+   "y": 136,
+   "width": 390,
+   "height": 86,
+   "text": "### Windows 上也能批准，过了门禁再合\nsmall-fixes 第 351 行 · a2c86ab8f"
+  },
+  {
+   "id": "c3-3",
+   "type": "text",
+   "x": 912,
+   "y": 232,
+   "width": 390,
+   "height": 86,
+   "text": "### 画布到 Windows、Linux 机器上验一遍\ntodo 第 265 行 · 655ab78d9"
+  },
+  {
+   "id": "c3-4",
+   "type": "text",
+   "x": 912,
+   "y": 328,
+   "width": 390,
+   "height": 86,
+   "text": "### 能力目录：一眼看到谁会做什么\n计划 rapp-who-directory · 038997eb2"
+  },
+  {
+   "id": "c3-5",
+   "type": "text",
+   "x": 912,
+   "y": 424,
+   "width": 390,
+   "height": 86,
+   "text": "### 昨天改的几处，拿到真机上过一遍\ntodo 第 71 行 · 87a178186"
+  },
+  {
+   "id": "c3-6",
+   "type": "text",
+   "x": 912,
+   "y": 520,
+   "width": 390,
+   "height": 86,
+   "text": "### 1 月 8 日起，去掉旧的项目同步写法\ntodo 第 60 行 · c45e83a57"
+  }
+ ],
+ "edges": []
+}
