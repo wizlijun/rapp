@@ -218,6 +218,22 @@ void main() {
     who2.dispose();
   });
 
+  test('a part added while auto mode is still looking is not told no service is in use', () async {
+    final looking = Completer<String?>();
+    final s = StateSync(localDir: dir.path, find: () => looking.future, link: (u) => FakeLink(u))..start();
+    await settle();
+    expect(s.status, StateStatus.off); // the starting value, not a settled off
+    final who = WhoDir();
+    s.addPart(who);
+    expect(who.noCenter, isFalse);
+    looking.complete(null);
+    await settle();
+    expect(s.status, StateStatus.none);
+    expect(who.noCenter, isTrue);
+    s.dispose();
+    who.dispose();
+  });
+
   test('a part added while unreachable is not told no service is in use', () {
     fakeAsync((fa) {
       configure = (l) => l..healthy = false;

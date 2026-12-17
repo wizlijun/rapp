@@ -211,13 +211,17 @@ class StateSync extends ChangeNotifier {
   /// along with [quick] and [names].
   final List<CenterPart> parts = [];
 
-  /// Adds [p]; attached at once when connected, and told at once when no service is in use (off or none), as the
-  /// parts already here were: the app adds its parts after [start], and with the service off that has already settled.
+  /// Set when the status has really been set to off or none (not the starting [status], which is off before the first
+  /// try settles, nor while auto mode is still looking for an address); cleared by any other status.
+  bool _noService = false;
+
+  /// Adds [p]; attached at once when connected, and told at once when no service is in use, as the parts already here
+  /// were: the app adds its parts after [start], and with the service switched off that may have settled already.
   void addPart(CenterPart p) {
     parts.add(p);
     final link = _link;
     if (status == StateStatus.connected && link != null) unawaited(p.attach(link));
-    if (status == StateStatus.off || status == StateStatus.none) p.detach(reachable: true);
+    if (_noService) p.detach(reachable: true);
   }
 
   /// The link to the service while connected; null otherwise.
@@ -269,6 +273,7 @@ class StateSync extends ChangeNotifier {
       }
     }
     if (s != status) debugPrint('state_sync: ${s.name}');
+    _noService = s == StateStatus.off || s == StateStatus.none;
     status = s;
     notifyListeners();
   }
