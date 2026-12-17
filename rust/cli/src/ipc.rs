@@ -69,7 +69,31 @@ async fn send(local: &Path, cmd: Value) -> Result<(Reader, Writer), Gone> {
 async fn reply(r: &mut Reader) -> Option<Value> {
     let mut line = String::new();
     r.read_line(&mut line).await.ok()?;
-    serde_json::from_str(&line).ok()
+    let v = serde_json::from_str(&line).ok()?;
+    risk_card(&v);
+    Some(v)
+}
+
+/// What a card marked 外部风险 may not do (external-risk card spec §5), whatever the command: said, and the program ends with 6,
+/// as for what only a person may do. With `--json` the object goes to stdout too.
+fn risk_card(v: &Value) {
+    if v["error"] != RISK_CARD {
+        return;
+    }
+    if std::env::args().take_while(|a| a != "--").any(|a| a == "--json") {
+        println!("{}", json!({"ok": false, "error": RISK_CARD, "message": RISK_CARD_LINE}));
+    }
+    eprintln!("{RISK_CARD_LINE}");
+    std::process::exit(6)
+}
+
+const RISK_CARD: &str = "risk card";
+const RISK_CARD_LINE: &str = "外部风险卡片不能做这件事";
+
+/// Ends the program as [`risk_card`] does when it runs in a card marked 外部风险: for a command that does not go through the
+/// service (`rapp ctx`). Anything else, the service not running included, goes on.
+pub async fn risk_check() {
+    let _ = call(json!({"cmd": "risk_check"}), Duration::from_secs(5)).await;
 }
 
 /// Sends `cmd` and reads its one reply line; the stream stays open for what follows (`pipe`).

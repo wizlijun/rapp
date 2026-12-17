@@ -1093,6 +1093,8 @@ async fn here(out: Out, project: String, dir: Option<String>, repo: Option<Strin
 }
 
 pub async fn run(what: What, json: bool) {
+    // Not from a card marked 外部风险 (external-risk card spec §5): it does not go through the service, which is asked first.
+    crate::ipc::risk_check().await;
     let out = Out { json };
     match what {
         What::Init { with } => {
