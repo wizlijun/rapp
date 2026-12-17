@@ -631,7 +631,12 @@ class SessionBlock extends StatelessWidget {
         if (entry.takenOver && entry.reason != null) CardPart(entry.reason!),
       ],
       where: _cli ? (row == null ? null : termDisplayName(row.name, row.host)) : windowsWord(windows),
-      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn, ...more],
+      others: [
+        if (showDevice || entry.openOn != null) entry.device,
+        ?entry.openOn,
+        ...more,
+        if (row != null) ?restartedWord(row.restarted, DateTime.now()),
+      ],
       message: programMessage(ps),
     );
   }

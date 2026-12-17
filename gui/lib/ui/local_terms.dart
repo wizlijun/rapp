@@ -7,6 +7,7 @@ import '../model_tier.dart' show ModelPolicy;
 import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
+import 'keep_mark.dart' show restartedWord;
 import 'lamp.dart' show rowBackdrop, rowBorder;
 import 'rapp_card.dart';
 import 'main_state.dart' show MainState;
@@ -225,7 +226,7 @@ Widget termRowCard(
     program: r.fg ?? ps?.app,
     status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(lamp) : programPart(ps)),
     where: termDisplayName(r.name, r.host),
-    others: [if (r.attached > 0) '${r.attached} 个在看'],
+    others: [if (r.attached > 0) '${r.attached} 个在看', ?restartedWord(r.restarted, now ?? DateTime.now())],
     message: programMessage(ps),
   );
   // The AI CLI in front and the model it is on (model-tier spec §4), in [policy]'s tiers.

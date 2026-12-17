@@ -178,6 +178,8 @@ pub struct Card {
     pub ask: Option<AskOf>,
     /// Its caller is in an external round ([`CardView::external`]).
     pub external: bool,
+    /// It holds what a kept terminal opened again ran (kept-restart spec §6): audited `via: restart`.
+    pub restart: bool,
 }
 
 impl Card {
@@ -735,6 +737,7 @@ mod tests {
             head: Headline::default(),
             ask: None,
             external: false,
+            restart: false,
         }
     }
 

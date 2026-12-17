@@ -5179,8 +5179,7 @@ async fn kept_terminals_do_not_count_among_the_eight() {
     for r in rows {
         assert_eq!(r["keep"] == true, kept.iter().any(|k| r["id"] == *k), "{r}");
     }
-    end_all(&w.pty_dir()).await;
-    w.stop().await;
+    stop_all(w).await;
 }
 
 /// SF-261213-28: `keep` frees a place among the 8, `keep --off` takes one and ends nothing; ending a kept one gives its place back.
@@ -5233,8 +5232,7 @@ async fn keep_and_keep_off_change_the_count() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(one(&w, open_kept(&boss, "stay7")).await, json!({"error": "keep full"}));
-    end_all(&w.pty_dir()).await;
-    w.stop().await;
+    stop_all(w).await;
 }
 
 /// SF-261213-28: only the one that opened a terminal marks it; the marks outlive a serve started again.
@@ -5262,8 +5260,7 @@ async fn keep_is_the_openers_and_outlives_a_restart() {
     let list = &w.ask(json!({"op": "list"})).await[0];
     assert_eq!(row(list, &stay).unwrap()["keep"], true, "{list}");
     assert!(row(list, &boss).unwrap().get("keep").is_none(), "{list}");
-    end_all(&w.pty_dir()).await;
-    w.stop().await;
+    stop_all(w).await;
 }
 
 
@@ -5545,4 +5542,359 @@ async fn an_external_round_lets_nothing_through_until_the_host_rests() {
     assert_eq!(opened.len(), 2, "only outside the rounds: {lines:?}");
     end_all(&w.pty_dir()).await;
     w.stop().await;
+}
+
+
+// ---- 常驻终端开机、服务重启后自动重开 (kept-restart spec) ----
+
+/// A worker that opens real windows ([`launcher`]) and, with `root`, has the gates on; its shells find the stand-in services
+/// `names` first ([`fake::fake_bin`]: each writes its arguments to `<name>.log` and stays). The directory the logs are in.
+async fn restart_worker(names: &[&str], root: Option<&Path>) -> (Worker, std::path::PathBuf) {
+    let dir = short_dir();
+    let script = launcher(dir.path(), "");
+    let (bin, home) = (dir.path().join("bin"), dir.path().join("home"));
+    std::fs::create_dir(&bin).unwrap();
+    for n in names {
+        fake::fake_bin(&bin, n, &dir.path().join(format!("{n}.log")));
+    }
+    for f in [".zshrc", ".bash_profile"] {
+        let rc = std::fs::read_to_string(home.join(f)).unwrap();
+        std::fs::write(home.join(f), format!("{rc}PATH='{}':$PATH\n", bin.display())).unwrap();
+    }
+    let logs = dir.path().to_path_buf();
+    (Worker::start_opts(dir, None, None, Some(&script), root).await, logs)
+}
+
+/// An `open_cmd` of `who`, kept or not, of the terminal `name` in `cwd` running `argv`.
+fn open_keep(who: &str, name: &str, cwd: &str, argv: &[&str], keep: bool) -> Value {
+    json!({"op": "open_cmd", "here": DEV, "caller": caller(who), "name": name, "cwd": cwd, "argv": argv, "keep": keep, "hold": 1})
+}
+
+/// The holder pid of the live terminal `id`; none when it is not alive.
+async fn pid_of(w: &Worker, id: &str) -> Option<u32> {
+    let token = rapp_term::pty::local::token(&w.pty_dir()).ok()?;
+    let live = rapp_term::pty::local::scan(&w.pty_dir(), &token).await;
+    live.into_iter().find(|s| s.key.as_deref() == Some(key_in(id))).map(|s| s.pid)
+}
+
+/// Sends SIGTERM to the holder of `id`, as a shutdown does, and waits until it is gone.
+async fn take_away(w: &Worker, id: &str) {
+    let pid = pid_of(w, id).await.unwrap_or_else(|| panic!("{id} is not alive"));
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    gone_within(pid, Duration::from_secs(5));
+}
+
+/// Waits until `id` is alive with a holder other than `not`; its pid.
+async fn back(w: &Worker, id: &str, not: Option<u32>, most: Duration) -> u32 {
+    let end = Instant::now() + most;
+    loop {
+        if let Some(p) = pid_of(w, id).await.filter(|p| Some(*p) != not) {
+            return p;
+        }
+        assert!(Instant::now() < end, "{id} never came back");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Fails if `id` comes alive within `most`.
+async fn stays_away(w: &Worker, id: &str, most: Duration) {
+    let end = Instant::now() + most;
+    while Instant::now() < end {
+        assert_eq!(pid_of(w, id).await, None, "{id} came back");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// The row of `id` in `rapp term ls` (`told`).
+async fn told_of(w: &Worker, id: &str) -> Value {
+    let told = one(w, json!({"op": "told"})).await;
+    told["terms"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned().unwrap_or(Value::Null)
+}
+
+/// Stops the worker first, so that it opens nothing again, then the terminals that are left.
+async fn stop_all(w: Worker) {
+    let dir = w.pty_dir();
+    let (_, _, _, d) = w.stop_keeping().await;
+    end_all(&dir).await;
+    drop(d);
+}
+
+/// Spec §2, §9: started again, serve opens again the kept terminal taken away while it was not running: same id, name,
+/// directory, its command running; one that is not kept stays away.
+#[tokio::test]
+async fn a_kept_terminal_comes_back_after_serve_starts_again() {
+    let (w, logs) = restart_worker(&["llmd", "workd"], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let kept = opened(&one(&w, open_keep(&boss, "llm", &cwd, &["llmd", "serve", "--port", "8101"], true)).await);
+    let work = opened(&one(&w, open_keep(&boss, "work", &cwd, &["workd", "x"], false)).await);
+    let (llm_log, work_log) = (logs.join("llmd.log"), logs.join("workd.log"));
+    wait_log(&llm_log, |l| l.first().is_some_and(|f| f == "serve --port 8101")).await;
+    wait_log(&work_log, |l| !l.is_empty()).await;
+    wait_snap(&w, &kept, |s| s.cmd.as_deref() == Some("llmd serve --port 8101")).await;
+    wait_snap(&w, &work, |s| s.cmd.is_some()).await;
+    // serve goes; the machine takes both terminals away meanwhile; serve comes again.
+    let script = logs.join("launch.sh");
+    let pids = [pid_of(&w, &kept).await.unwrap(), pid_of(&w, &work).await.unwrap()];
+    let (_, _, code, dir) = w.stop_keeping().await;
+    assert_eq!(code, Some(0));
+    std::fs::remove_file(&llm_log).unwrap();
+    std::fs::remove_file(&work_log).unwrap();
+    for p in pids {
+        unsafe { libc::kill(p as i32, libc::SIGTERM) };
+        gone_within(p, Duration::from_secs(5));
+    }
+    let w = Worker::start_with(dir, None, None, Some(&script)).await;
+    let pid = back(&w, &kept, None, Duration::from_secs(20)).await;
+    let lines = wait_log(&llm_log, |l| !l.is_empty()).await;
+    eprintln!("kept-restart: back as {kept} (holder {pid}), its command wrote {lines:?}");
+    assert_eq!(lines[0], "serve --port 8101", "the same command runs");
+    let st = pty::wait_status(&w.pty_dir(), "llm").await;
+    assert_eq!((st.key.as_deref(), st.name.as_str()), (Some(key_in(&kept)), "llm"), "the same id and name");
+    wait_cwd(&w.pty_dir(), "llm").await;
+    assert_eq!(pty::wait_status(&w.pty_dir(), "llm").await.cwd.as_deref(), Some(cwd.as_str()), "the same directory");
+    let ls = told_of(&w, &kept).await;
+    eprintln!("kept-restart: rapp term ls row {ls}");
+    assert_eq!((&ls["keep"], ls["restarted"].as_u64().is_some_and(|t| t > 0)), (&json!(true), true), "{ls}");
+    let list = one(&w, json!({"op": "list"})).await;
+    assert!(row(&list, &kept).unwrap()["restarted"].as_u64().is_some_and(|t| t > 0), "{list}");
+    let t = starts_and_ends(&w, &kept);
+    assert_eq!(t[t.len() - 2..], ["end signal", "resume"], "{t:?}");
+    // Not kept: not opened again.
+    stays_away(&w, &work, Duration::from_secs(6)).await;
+    assert!(!work_log.exists(), "its command ran again");
+    stop_all(w).await;
+}
+
+/// Spec §2: taken away while serve runs, it comes back too; and its card says it was opened again only while it is that one.
+#[tokio::test]
+async fn a_kept_terminal_taken_away_while_serve_runs_comes_back() {
+    let (w, logs) = restart_worker(&["llmd"], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let kept = opened(&one(&w, open_keep(&boss, "llm", &cwd, &["llmd", "serve"], true)).await);
+    let log = logs.join("llmd.log");
+    wait_log(&log, |l| !l.is_empty()).await;
+    wait_snap(&w, &kept, |s| s.cmd.as_deref() == Some("llmd serve")).await;
+    assert!(told_of(&w, &kept).await.get("restarted").is_none(), "opened, not opened again");
+    let first = pid_of(&w, &kept).await;
+    std::fs::remove_file(&log).unwrap();
+    take_away(&w, &kept).await;
+    let pid = back(&w, &kept, first, Duration::from_secs(20)).await;
+    let lines = wait_log(&log, |l| !l.is_empty()).await;
+    eprintln!("kept-restart: {kept} back (holder {pid}), its command wrote {lines:?}");
+    assert_eq!(lines[0], "serve");
+    assert_eq!(pty::wait_status(&w.pty_dir(), "llm").await.name, "llm");
+    assert!(told_of(&w, &kept).await["restarted"].as_u64().is_some(), "opened again");
+    stop_all(w).await;
+}
+
+/// Spec §3: not kept, ended (`term end`), quit on its card (`end`), put away (`park`), kept no more (`keep --off`): none comes back.
+#[tokio::test]
+async fn what_a_person_ended_or_did_not_keep_stays_away() {
+    let names = ["plaind", "endd", "quitd", "parkd", "offd"];
+    let (w, logs) = restart_worker(&names, None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let mut ids = Vec::new();
+    for n in names {
+        let keep = n != "plaind";
+        let id = opened(&one(&w, open_keep(&boss, n, &cwd, &[n, "run"], keep)).await);
+        wait_log(&logs.join(format!("{n}.log")), |l| !l.is_empty()).await;
+        wait_snap(&w, &id, |s| s.cmd.is_some()).await;
+        ids.push(id);
+    }
+    let [plain, ended, quit, parked, off] = <[String; 5]>::try_from(ids.clone()).unwrap();
+    for n in names {
+        std::fs::remove_file(logs.join(format!("{n}.log"))).unwrap();
+    }
+    take_away(&w, &plain).await;
+    assert_eq!(one(&w, end_own(Some(&boss), &ended)).await, json!({"ok": true, "term": ended}));
+    assert_eq!(one(&w, json!({"op": "end", "term": quit})).await, json!({"ok": true}));
+    assert_eq!(one(&w, park_cmd(Some(&boss), &parked, true)).await, json!({"ok": true, "term": parked}));
+    assert_eq!(one(&w, keep_cmd(&boss, &off, true)).await, json!({"ok": true, "term": off, "keep": false}));
+    take_away(&w, &off).await;
+    for (id, how) in [(&ended, "ended"), (&quit, "ended"), (&parked, "parked"), (&off, "signal"), (&plain, "signal")] {
+        assert_eq!(wait_snap(&w, id, |s| s.end.is_some()).await.end.unwrap().how, how, "{id}");
+    }
+    stays_away(&w, &plain, Duration::from_secs(4)).await;
+    for id in &ids {
+        stays_away(&w, id, Duration::from_millis(400)).await;
+    }
+    for n in names {
+        assert!(!logs.join(format!("{n}.log")).exists(), "{n} ran again");
+    }
+    eprintln!("kept-restart: none of not kept / term end / 退出 / park / keep --off came back: {ids:?}");
+    stop_all(w).await;
+}
+
+/// Spec §5: within ten minutes, opened again three times; taken away the fourth time it stays away, and the list's own row
+/// says so for 「需要你」. A person taking it up again starts it over.
+#[tokio::test]
+async fn the_fourth_time_within_ten_minutes_it_stops() {
+    let (w, logs) = restart_worker(&["llmd"], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let kept = opened(&one(&w, open_keep(&boss, "llm", &cwd, &["llmd", "serve"], true)).await);
+    let log = logs.join("llmd.log");
+    wait_log(&log, |l| !l.is_empty()).await;
+    wait_snap(&w, &kept, |s| s.cmd.is_some()).await;
+    for n in 1..=3 {
+        let was = pid_of(&w, &kept).await;
+        std::fs::remove_file(&log).unwrap();
+        take_away(&w, &kept).await;
+        let pid = back(&w, &kept, was, Duration::from_secs(20)).await;
+        wait_log(&log, |l| !l.is_empty()).await;
+        eprintln!("kept-restart: taken away {n}, back as holder {pid}");
+    }
+    std::fs::remove_file(&log).unwrap();
+    take_away(&w, &kept).await;
+    stays_away(&w, &kept, Duration::from_secs(8)).await;
+    assert!(!log.exists(), "it ran again");
+    let list = one(&w, json!({"op": "list"})).await;
+    let stopped = list["hosts"][0]["stopped"].clone();
+    eprintln!("kept-restart: taken away 4, not back; the list's stopped: {stopped}");
+    assert_eq!((&stopped[0]["id"], &stopped[0]["name"], &stopped[0]["n"]), (&json!(kept), &json!("llm"), &json!(3)), "{list}");
+    // A person takes it up again: it starts over.
+    let v = one(&w, json!({"op": "resume", "term": kept})).await;
+    assert_eq!(v["ok"], true, "{v}");
+    back(&w, &kept, None, Duration::from_secs(10)).await;
+    let end = Instant::now() + Duration::from_secs(10);
+    while one(&w, json!({"op": "list"})).await["hosts"][0].get("stopped").is_some() {
+        assert!(Instant::now() < end, "still stopped");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    stop_all(w).await;
+}
+
+/// Spec §6: what a person had to allow at the open is asked again when it is opened again: a card on it, and nothing runs
+/// until a person allows it; then it runs, audited `via: restart`.
+#[tokio::test]
+async fn a_command_that_needed_a_person_waits_for_one_again() {
+    let root = gate_root(&[]);
+    let (w, logs) = restart_worker(&["llmd"], Some(root.path())).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let v = one(&w, open_keep(&boss, "llm", &cwd, &["llmd", "serve"], true)).await;
+    assert_eq!(v["error"], "waiting", "the open asks first: {v}");
+    let kept = v["term"].as_str().unwrap().to_string();
+    let seq = row_of(&w, &kept).await["ps"]["seq"].clone();
+    assert_eq!(w.ask(person(&kept, &seq, "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    let log = logs.join("llmd.log");
+    wait_log(&log, |l| !l.is_empty()).await;
+    wait_snap(&w, &kept, |s| s.cmd.is_some()).await;
+    let was = pid_of(&w, &kept).await;
+    std::fs::remove_file(&log).unwrap();
+    take_away(&w, &kept).await;
+    back(&w, &kept, was, Duration::from_secs(20)).await;
+    let end = Instant::now() + Duration::from_secs(20);
+    let row = loop {
+        let row = row_of(&w, &kept).await;
+        if row["card"].is_object() {
+            break row;
+        }
+        assert!(Instant::now() < end, "no card: {row}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    eprintln!("kept-restart: card on the terminal opened again: ps {} card {}", row["ps"], row["card"]);
+    assert_eq!((&row["ps"]["app"], &row["ps"]["ask"]["text"], &row["card"]["by"]), (&json!("rapp"), &json!("llmd serve"), &json!("自动重开")), "{row}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!log.exists(), "it ran without a person");
+    assert_eq!(w.ask(person(&kept, &row["ps"]["seq"], "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    let lines = wait_log(&log, |l| !l.is_empty()).await;
+    eprintln!("kept-restart: allowed, it ran: {lines:?}");
+    let audit = audit_lines(root.path());
+    let last = audit.last().unwrap();
+    assert_eq!((&last["via"], &last["decision"], &last["text"]), (&json!("restart"), &json!("allowed_once"), &json!("llmd serve")), "{audit:?}");
+    stop_all(w).await;
+}
+
+/// Spec §6: what `trust.json` let through as the Host's at the open runs again at once, audited `via: restart`.
+#[tokio::test]
+async fn what_trust_let_through_for_the_host_runs_again_at_once() {
+    let root = gate_root(&["read-only"]);
+    let (w, _) = restart_worker(&[], Some(root.path())).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_h, host) = window(&w, "host", CAT).await;
+    assert_eq!(one(&w, json!({"op": "mark_host", "term": host})).await, json!({"ok": true}));
+    let (_d, cwd) = real_dir();
+    // `tail -f` of a file: read-only, and it stays.
+    std::fs::write(Path::new(&cwd).join("f"), "hello\n").unwrap();
+    let kept = opened(&one(&w, open_keep(&host, "tail", &cwd, &["tail", "-f", "f"], true)).await);
+    wait_snap(&w, &kept, |s| s.cmd.as_deref() == Some("tail -f f")).await;
+    let was = pid_of(&w, &kept).await;
+    take_away(&w, &kept).await;
+    back(&w, &kept, was, Duration::from_secs(20)).await;
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let audit = audit_lines(root.path());
+        if let Some(l) = audit.iter().find(|l| l["via"] == "restart") {
+            eprintln!("kept-restart: let through again for the Host: {l}");
+            assert_eq!((&l["decision"], &l["text"], &l["host"]), (&json!("open"), &json!("tail -f f"), &json!(true)), "{l}");
+            break;
+        }
+        assert!(Instant::now() < end, "never let through: {audit:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    wait_screen(&w, &kept, "hello").await;
+    assert!(row_of(&w, &kept).await["card"].is_null(), "no card");
+    stop_all(w).await;
+}
+
+/// Spec §2: the mark 外部风险 and the project it is in hold for the terminal opened again, which is the same id.
+#[tokio::test]
+async fn risk_and_project_stay_with_a_kept_terminal_opened_again() {
+    let root = gate_root(&[]);
+    let (_d, cwd) = real_dir();
+    let mut table = std::collections::BTreeMap::new();
+    table.insert("p1".to_string(), rapp_ctx::local::Here { dir: cwd.clone(), repo: "git@h:a/b.git".into() });
+    rapp_ctx::local::save_local(root.path(), &table).unwrap();
+    let (w, _) = restart_worker(&[], Some(root.path())).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    // Only its shell: nothing for the gates.
+    let kept = opened(&one(&w, open_keep(&boss, "bot", &cwd, &[], true)).await);
+    assert_eq!(one(&w, risk_req(&kept, false, true, None)).await, json!({"ok": true, "term": kept, "risk": true}));
+    wait_cwd(&w.pty_dir(), "bot").await;
+    let end = Instant::now() + Duration::from_secs(10);
+    while row_of(&w, &kept).await["projects"] != json!(["p1"]) {
+        assert!(Instant::now() < end, "never in p1: {}", row_of(&w, &kept).await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    wait_snap(&w, &kept, |s| s.cwd.as_deref() == Some(cwd.as_str())).await;
+    let was = pid_of(&w, &kept).await;
+    take_away(&w, &kept).await;
+    back(&w, &kept, was, Duration::from_secs(20)).await;
+    wait_cwd(&w.pty_dir(), "bot").await;
+    let end = Instant::now() + Duration::from_secs(10);
+    let row = loop {
+        let row = row_of(&w, &kept).await;
+        if row["projects"] == json!(["p1"]) {
+            break row;
+        }
+        assert!(Instant::now() < end, "not in p1 after: {row}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    eprintln!("kept-restart: opened again, row risk={} projects={} keep={}", row["risk"], row["projects"], row["keep"]);
+    assert_eq!((&row["risk"], &row["keep"]), (&json!(true), &json!(true)), "{row}");
+    stop_all(w).await;
 }

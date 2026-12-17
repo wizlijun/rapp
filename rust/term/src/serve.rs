@@ -86,6 +86,9 @@ struct NewTerm<'a> {
     never_late: bool,
     #[cfg_attr(windows, allow(dead_code))]
     enter: bool,
+    /// A restored one pre-types nothing (`run --bare`): a kept terminal opened again (kept-restart spec §4). Not on Windows.
+    #[cfg_attr(windows, allow(dead_code))]
+    bare: bool,
 }
 
 /// Picks a shell that carries rApp's prompt hook (`pwsh` / `powershell` / Git `bash` on Windows; default elsewhere).
@@ -453,6 +456,9 @@ pub struct HostRow {
     /// keeps none. With them it answers `ended` and `record`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub records: Option<Tally>,
+    /// The kept terminals that are not opened again any more after being taken away too often (kept-restart spec §5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<kept::StoppedRow>,
 }
 
 /// A terminal that can be restored, as a list shows it: never its directory, environments or command.
@@ -504,6 +510,11 @@ pub struct Worker {
     host: Host,
     /// The terminals opened to stay ([`kept`]).
     kept: kept::Kept,
+    /// What came of opening them again (kept-restart spec).
+    restart: Arc<kept::Book>,
+    /// Those being opened again, and those to try again later.
+    #[cfg(unix)]
+    tries: Mutex<commands::RestartTries>,
     /// The terminals marked 外部风险 ([`risk`]).
     risk: risk::Risks,
     /// The terminals in an external round ([`risk`]).
@@ -530,6 +541,15 @@ fn mark_kept(rows: &mut [TermRow], kept: &Mutex<std::collections::BTreeSet<Strin
     let kept = lock(kept);
     for r in rows {
         r.keep = kept.contains(&r.id);
+    }
+}
+
+/// Puts `restarted` on the rows of the kept terminals that were opened again (kept-restart spec §7). `statuses` are those `rows`
+/// were made of.
+fn mark_restarted(rows: &mut [TermRow], statuses: &[Status], book: &kept::Book) {
+    for r in rows {
+        let pid = statuses.iter().find(|s| pty_id(s) == r.id).map(|s| s.pid);
+        r.restarted = pid.and_then(|p| book.restarted(&r.id, p)).unwrap_or(0);
     }
 }
 
@@ -624,6 +644,17 @@ pub async fn serve(
             }
         })
     };
+    // Kept terminals that were taken away come back (kept-restart spec §2). Not on Windows (§8).
+    #[cfg(unix)]
+    let restarter = {
+        let w = w.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(commands::RESTART_EVERY).await;
+                w.restart_round().await;
+            }
+        })
+    };
     let mut conns = JoinSet::new();
     tokio::pin!(stop);
     loop {
@@ -642,12 +673,15 @@ pub async fn serve(
     }
     conns.shutdown().await;
     sweeper.abort();
+    #[cfg(unix)]
+    restarter.abort();
 }
 
 impl Worker {
     pub fn new(token: String, opts: ServeOpts, events: UnboundedSender<Value>) -> Worker {
         let opts_root = opts.data_root.clone();
         let kept = Arc::new(Mutex::new(kept::load(&opts.pty_dir)));
+        let restart = Arc::new(kept::Book::load(&opts.pty_dir));
         let risks = Arc::new(Mutex::new(risk::load(&opts.pty_dir)));
         // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
         let found = (!opts.recheck.is_zero()).then(|| {
@@ -672,6 +706,9 @@ impl Worker {
             sweeping: Default::default(),
             host: Default::default(),
             kept,
+            restart,
+            #[cfg(unix)]
+            tries: Default::default(),
             risk: risks,
             rounds: Default::default(),
             here: Default::default(),
@@ -1135,6 +1172,7 @@ impl Worker {
         let mut terms = pty_rows(&self.unread, &statuses, unix_now());
         mark_host(&mut terms, &self.host);
         mark_kept(&mut terms, &self.kept);
+        mark_restarted(&mut terms, &statuses, &self.restart);
         risk::look(&self.rounds, &statuses, !partial, pty_id);
         mark_risk(&mut terms, &self.risk, &self.rounds);
         mark_projects(&mut terms, &statuses, self.opts.data_root.as_deref());
@@ -1164,7 +1202,8 @@ impl Worker {
             .collect();
         let order = self.app_order();
         let launchers = launch::in_order(self.found_launchers().await, &order);
-        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved, records }]
+        let stopped = self.stopped_rows();
+        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved, records, stopped }]
     }
 
     fn shells(&self) -> Vec<Shell> {
@@ -1375,7 +1414,7 @@ impl Worker {
             self.sweeps().then(|| self.sweeping.clone()),
             self.seen.clone(),
             self.host.clone(),
-            self.kept.clone(),
+            (self.kept.clone(), self.restart.clone()),
             (self.risk.clone(), self.rounds.clone()),
             self.gate.clone(),
         ));
@@ -1783,7 +1822,12 @@ impl Worker {
         let token = local::token(dir).map_err(|_| FAILED)?;
         let bin = std::env::current_exe().map_err(|_| FAILED)?;
         let ticket = ticket();
-        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, new.name, new.by, new.enter);
+        let prefill = match (new.bare, new.enter) {
+            (true, _) => launch::Prefill::Bare,
+            (false, true) => launch::Prefill::Run,
+            (false, false) => launch::Prefill::Wait,
+        };
+        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, new.name, new.by, prefill);
         let file = dir.join("launch").join(format!("{ticket}.command"));
         write_private(&file, &body).map_err(|_| FAILED)?;
         let how = if new.background { launch::How::Background } else { launch::How::Front };
@@ -2325,6 +2369,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             ai: s.ai.clone(),
             need: s.need.clone(),
             projects: Vec::new(),
+            restarted: 0,
         })
         .collect()
 }
@@ -2347,7 +2392,7 @@ async fn ask_pty(
     sweeping: Option<Arc<AtomicBool>>,
     seen: Seen,
     host: Host,
-    kept: kept::Kept,
+    (kept, restart): (kept::Kept, Arc<kept::Book>),
     (risks, rounds): (risk::Risks, risk::Rounds),
     gate: Arc<gate::Gate>,
 ) {
@@ -2360,6 +2405,7 @@ async fn ask_pty(
         let mut got = pty_rows(&unread, &statuses, unix_now());
         mark_host(&mut got, &host);
         mark_kept(&mut got, &kept);
+        mark_restarted(&mut got, &statuses, &restart);
         risk::look(&rounds, &statuses, !busy, pty_id);
         mark_risk(&mut got, &risks, &rounds);
         gate.apply(&mut got);
@@ -2880,9 +2926,10 @@ mod tests {
             ai: None,
             need: None,
             projects: Vec::new(),
+            restarted: 0,
         };
         let hosts =
-            vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None }];
+            vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None, stopped: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
         let cut = fit(list.clone());
         assert!(!cut.terms.is_empty() && cut.terms.len() < 1000);
@@ -2972,6 +3019,7 @@ mod tests {
             shells: shells_for_test(),
             saved: Vec::new(),
             records: None,
+            stopped: Vec::new(),
         };
         let v = serde_json::to_value(&h).unwrap();
         assert!(v.get("saved").is_none() && v.get("ordered").is_none() && v.get("records").is_none(), "{v}");

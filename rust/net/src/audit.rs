@@ -21,6 +21,8 @@ pub mod via {
     pub const HOST_SEND: &str = "host_send";
     /// A person asked to let a command of a terminal use an app of a computer (`rapp app`), on that terminal's own card.
     pub const APP: &str = "app";
+    /// What a kept terminal ran, run again when it was opened again after being taken away (kept-restart spec §6).
+    pub const RESTART: &str = "restart";
 }
 
 /// Where a person answered, when that is not the app or the phone.

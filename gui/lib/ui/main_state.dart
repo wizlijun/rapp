@@ -195,7 +195,12 @@ class TermFail {
   static const diag = {TermNext.diag, TermNext.retry};
 }
 
-enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier, modelStop }
+enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier, modelStop, keptStop }
+
+/// 「需要你」's row for a kept terminal its device stopped opening again (kept-restart spec §5): [name] the terminal's,
+/// [device] the device's name, [n] how many times it had been opened again (taken away once more since).
+String keptStopText(String name, String device, int n) =>
+    '「$name」@ $device：10 分钟里断了 ${n + 1} 次，先不自动重开了。查一下原因，再点「恢复」';
 
 /// 「需要你」's row for an AI terminal of a project on a tier below the project's least (model tier spec §6): [title]
 /// the card's, [mark] what its mark says, [tier] its tier, [project] the project's name, [least] what it asks.
@@ -272,6 +277,7 @@ class NeedItem {
         NeedKind.hostCron => target,
         NeedKind.modelTier => 'tier\n$device\n$target',
         NeedKind.modelStop => 'stop\n$device\n$target',
+        NeedKind.keptStop => 'kstop\n$device\n$target',
       };
 
   /// This time it happened, for 忽略这一条 (spec §3): a terminal's ask is its [key] and the program's `seq`; the rest are
@@ -1731,6 +1737,11 @@ class MainState extends ChangeNotifier {
         }
       case NeedKind.device:
         showDevice(n.target);
+      case NeedKind.keptStop:
+        // Opened by a person again: its device starts counting over (kept-restart spec §5).
+        corner = null;
+        notifyListeners();
+        if (n.device != null) unawaited(restoreSaved(n.device!, [TermStopped(n.target, '').key]));
       case NeedKind.hostSuggest || NeedKind.hostCron:
         // 「设置 Host ›」 and the Host's settings need a screen to open on: the row's own buttons do that (needs_you.dart).
         corner = null;
@@ -2736,6 +2747,21 @@ class MainState extends ChangeNotifier {
         final reason = r.need;
         if (r.dead || reason == null) continue;
         yield item(id, r.id, termDisplayName(r.shown, r.host), reason);
+      }
+    }
+  }
+
+  /// Kept terminals a device no longer opens again by itself, taken away too often (kept-restart spec §5): from the own host
+  /// row of the lists read here. One row each; a new stop is a new one. [NeedItem.target] is its id.
+  Iterable<NeedItem> _keptStopNeeds(Set<String> seen) sync* {
+    for (final id in {?localLoadId, ...?hub?.termLists.keys}) {
+      final list = _termListOf(id);
+      if (list == null || (id != localLoadId && _offlineSince.containsKey(id))) continue;
+      for (final s in list.own?.stopped ?? const <TermStopped>[]) {
+        final sit = 'kstop\n$id\n${s.id}\n${s.at}';
+        seen.add(sit);
+        yield NeedItem(NeedKind.keptStop, s.id, keptStopText(s.name, loadDeviceName(id), s.n), _termNeedSeq.putIfAbsent(sit, () => ++_seq),
+            device: id, title: s.name, at: _firstSeen(sit), sit: sit);
       }
     }
   }
@@ -4164,6 +4190,7 @@ class MainState extends ChangeNotifier {
     out.addAll(_hostCronNeeds(seen));
     out.addAll(_modelTierNeeds(seen));
     out.addAll(_modelStopNeeds(seen));
+    out.addAll(_keptStopNeeds(seen));
     if (_fromService) out.addAll(_serviceNeeds());
     for (final r in _records.values) {
       if (r.phase == Phase.disconnected) seen.add('sess\n${r.key}');
@@ -10386,7 +10413,8 @@ class MainState extends ChangeNotifier {
         NeedKind.session || NeedKind.app => tagsOfSession(n.target),
         // A terminal row's target is the terminal's id: [goToNeed] opens it as `<device>/<id>`.
         NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => tagsOfSession('${n.device}/${n.target}'),
-        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => null,
+        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron ||
+        NeedKind.keptStop => null,
       };
 
   bool needInScope(NeedItem n) {
@@ -10433,7 +10461,8 @@ class MainState extends ChangeNotifier {
     return outsideNeeds.any((n) => switch (n.kind) {
           NeedKind.session || NeedKind.app => ks.contains(n.target),
           NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => ks.contains('${n.device}/${n.target}'),
-          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => false,
+          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron ||
+          NeedKind.keptStop => false,
         });
   }
 

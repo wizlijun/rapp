@@ -12,6 +12,12 @@ use rapp_net::audit::{self, Line, Term};
 use rapp_net::trust::Trust;
 use std::path::Path;
 
+/// Who asks on the card of a kept terminal opened again, and what it adds (kept-restart spec §6).
+#[cfg(unix)]
+const RESTARTER: &str = "自动重开";
+#[cfg(unix)]
+const RESTART_NOTE: &str = "常驻终端重开了，要接着跑原来的命令";
+
 /// What a terminal is like for a send (§4.4's table).
 #[derive(Debug, PartialEq)]
 enum Ahead {
@@ -285,6 +291,7 @@ impl Worker {
             head: Default::default(),
             ask: None,
             external,
+            restart: false,
         };
         card.reword();
         let wid = self.gate.put(card);
@@ -389,6 +396,7 @@ impl Worker {
             // The button says what it does: a grant the caller may not have only sends.
             ask: Some(AskOf { key: req.key.clone(), grant, allow: (if grant { gate::ALLOW_USE } else { gate::ALLOW_SEND }).into(), granted: None }),
             external,
+            restart: false,
         };
         let wid = self.gate.put(card);
         drop(step);
@@ -447,6 +455,7 @@ impl Worker {
             wid: 0,
             ask: Some(AskOf { key: crate::serve::risk::OFF_KEY.into(), grant: false, allow: crate::serve::risk::ALLOW_OFF.into(), granted: None }),
             external: false,
+            restart: false,
         };
         let wid = self.gate.put(card);
         drop(step);
@@ -610,6 +619,7 @@ impl Worker {
         let via = match (&card.ask, &card.open) {
             (Some(_), _) => audit::via::APP,
             (None, Some(_)) => audit::via::OPEN,
+            (None, None) if card.restart => audit::via::RESTART,
             (None, None) => audit::via::SEND,
         };
         let mut line = card.line(via, outcome, by);
@@ -886,6 +896,7 @@ impl Worker {
             head: Default::default(),
             ask: None,
             external,
+            restart: false,
         };
         card.reword();
         let id = card.target.id.clone();
@@ -893,6 +904,57 @@ impl Worker {
         self.show_card(&at).await;
         self.rescan.send_modify(|g| *g += 1);
         Some(self.open_result(&id, wid, hold, gone).await)
+    }
+
+    /// The gate of a kept terminal opened again (kept-restart spec §6): what it ran, `line` in `cwd`, runs again only as `open` would
+    /// have let it run: let through by `trust.json` as the Host's (`host`: the Host marked it to stay) or not, true, and audited
+    /// `via: restart`; else a card waits on `st` for a person, at its first prompt, and false. That card is answered as any; nothing
+    /// ends the terminal when it comes to nothing, as it would one an `open` opened. True with the gates off.
+    #[cfg(unix)]
+    pub(super) async fn restart_gated(&self, st: &Status, line: &str, cwd: &Path, host: bool) -> Result<bool, String> {
+        if !self.opts.gates {
+            return Ok(true);
+        }
+        let verdict = self.gate.verdict_line(line, cwd);
+        let trust = self.gate.trust();
+        if crate::gate::decide(&verdict, &trust, host) == Decision::Open {
+            let who = Who { caller: &None, here: false, name: RESTARTER };
+            self.audit_open(audit::via::RESTART, who, st, &verdict, &trust, line, None);
+            return Ok(true);
+        }
+        let gone = std::future::pending::<()>();
+        tokio::pin!(gone);
+        let at = self.at_prompt(st, gone.as_mut()).await?;
+        let mut card = Card {
+            seq: at.st().map_or(0, |s| s.seq) + 1,
+            target: Term { id: pty_id(&at), name: at.name.clone(), cwd: at.cwd.clone().or_else(|| Some(cwd.to_string_lossy().into_owned())) },
+            caller: None,
+            caller_here: false,
+            caller_name: RESTARTER.into(),
+            caller_host: host,
+            text: line.into(),
+            enter: true,
+            keys: vec![],
+            verdict,
+            note: Some(RESTART_NOTE.into()),
+            st_seq: at.st().map(|s| s.seq),
+            input: at.input,
+            since: now(),
+            open: None,
+            result: None,
+            told: false,
+            window: None,
+            wid: 0,
+            head: Default::default(),
+            ask: None,
+            external: false,
+            restart: true,
+        };
+        card.reword();
+        self.gate.put(card);
+        self.show_card(&at).await;
+        self.rescan.send_modify(|g| *g += 1);
+        Ok(false)
     }
 
     /// What came of the card `wid` on the terminal an `open` opened, as `open` answers it.
@@ -1059,6 +1121,7 @@ mod tests {
             head: Default::default(),
             ask: None,
             external: false,
+            restart: false,
         }
     }
 
