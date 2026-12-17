@@ -1,6 +1,5 @@
 // The computer's first-run card on the overview (first-run spec 5.4): the permissions, a code to add another device,
 // the first terminal; then one line, and never again.
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
