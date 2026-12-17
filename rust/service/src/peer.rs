@@ -277,6 +277,7 @@ pub(crate) fn guest_may(_state: &State, v: &Value) -> bool {
             | Op::Share { .. }
             | Op::Unshare { .. }
             | Op::TermCmd { .. }
+            | Op::RiskTerm { .. }
             | Op::ListTerms
             | Op::WatchTerms
             | Op::AppCmd { .. }
@@ -396,6 +397,7 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             | Op::RestoreTerms { .. }
             | Op::ForgetTerms { .. }
             | Op::EndTerm { .. }
+            | Op::RiskTerm { .. }
             | Op::ParkTerm { .. }
             | Op::ResumeTerm { .. }
             | Op::EndedTerms { .. }

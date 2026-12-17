@@ -64,15 +64,19 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 
 pub async fn serve(state: Arc<State>, listener: TcpListener, token: String) {
     while let Ok((tcp, _)) = listener.accept().await {
-        spawn_conn(&state, tcp, &token, None);
+        let peer = match (tcp.peer_addr(), tcp.local_addr()) {
+            (Ok(p), Ok(l)) => crate::origin::Peer::Tcp { peer: p.port(), ipc: l.port() },
+            _ => crate::origin::Peer::Sock(None),
+        };
+        spawn_conn(&state, tcp, &token, peer);
     }
 }
 
-/// `peer_pid`: the process at the other end, where the entrance can tell (the socket); none for TCP.
-fn spawn_conn(state: &Arc<State>, stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static, token: &str, peer_pid: Option<u32>) {
+/// `peer`: how the program at the other end is reached, to tell which process it is (external-risk card spec §4.1).
+fn spawn_conn(state: &Arc<State>, stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static, token: &str, peer: crate::origin::Peer) {
     let (state, token) = (state.clone(), token.to_string());
     tokio::spawn(async move {
-        if let Err(e) = conn(&state, stream, &token, peer_pid).await {
+        if let Err(e) = conn(&state, stream, &token, peer).await {
             state.log.msg(Lvl::Warn, format!("ipc: {e:#}"));
         }
     });
@@ -86,7 +90,7 @@ pub async fn serve_sock(state: Arc<State>, listener: tokio::net::UnixListener, t
         match listener.accept().await {
             Ok((sock, _)) => {
                 let pid = peer_pid(&sock);
-                spawn_conn(&state, sock, &token, pid)
+                spawn_conn(&state, sock, &token, crate::origin::Peer::Sock(pid))
             }
             Err(e) => {
                 state.log.event(Lvl::Warn, "ipc_sock_accept_failed", json!({"err": e.to_string()}));
@@ -124,8 +128,15 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     state: &Arc<State>,
     stream: S,
     token: &str,
-    peer_pid: Option<u32>,
+    peer: crate::origin::Peer,
 ) -> Result<()> {
+    // As before: the process the socket tells, none for TCP. Where a request comes from, `origin` says (looked up only when
+    // there is a card marked 外部风险).
+    let peer_pid = match peer {
+        crate::origin::Peer::Sock(p) => p,
+        crate::origin::Peer::Tcp { .. } => None,
+    };
+    let mut origin = crate::origin::Origin::new(peer);
     let (r, mut w) = tokio::io::split(stream);
     // `Lines::next_line` is cancel-safe, so it can sit in `select!` with the change feed.
     let mut lines = BufReader::new(r).lines();
@@ -153,6 +164,14 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
                 let cmd: Value = serde_json::from_str(&line).unwrap_or_default();
+                // From a card marked 外部风险 next to nothing goes (external-risk card spec §5).
+                let card = match crate::origin::gate(state, &mut origin, &cmd).await {
+                    Ok(card) => card,
+                    Err(no) => {
+                        write_json(&mut w, &no).await?;
+                        continue;
+                    }
+                };
                 if cmd["cmd"] == "subscribe" {
                     let mut rx = state.changed.subscribe();
                     rx.mark_unchanged();
@@ -238,7 +257,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                             left(lines.get_mut()).await;
                             gone = true;
                         };
-                        let reply = crate::host::send::ipc(state, &cmd, peer_pid, left).await;
+                        let reply = crate::host::send::ipc(state, &cmd, peer_pid, card.as_ref(), left).await;
                         if gone {
                             // Closed altogether, most likely.
                             let _ = write_json(&mut w, &reply).await;
@@ -273,7 +292,9 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     // The `rapp term` commands; `term_open` is the app's. The process at the other end tells the terminal one was
                     // run in when its `RAPP_TERM` is no more.
                     "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" | "term_park" | "term_resume"
-                    | "term_keep" | "term_hist" | "term_show" => {
+                    | "term_keep" | "term_hist" | "term_show" | "term_risk" => {
+                        // Answers and taking a mark off go by the process, never by what it says (spec §4.3).
+                        let (cmd, peer_pid) = crate::origin::by_process(state, &mut origin, &cmd, peer_pid).await;
                         let mut gone = false;
                         let left = async {
                             left(lines.get_mut()).await;
@@ -440,6 +461,8 @@ fn handle(state: &State, cmd: &Value) -> Value {
     match cmd["cmd"].as_str().unwrap_or("") {
         "status" => state.status(),
         "subscribe" => ok(json!({})),
+        // Nothing but whether the asker may ask anything (the gate before this answers a card marked 外部风险).
+        "risk_check" => ok(json!({})),
         "set_name" => crate::own_name::set(state, cmd),
         "set_password" => match cmd["password"].as_str().filter(|p| !p.is_empty()) {
             Some(p) => set_password(state, p),
