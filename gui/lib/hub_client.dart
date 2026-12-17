@@ -330,7 +330,8 @@ class TermRow {
       this.need,
       this.projects = const [],
       this.risk = false,
-      this.externalRound = false});
+      this.externalRound = false,
+      this.restarted = 0});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -400,6 +401,10 @@ class TermRow {
   /// A Host terminal handling words that came marked 外部风险, until it is idle again (external-risk spec §6); false from
   /// an old device.
   final bool externalRound;
+
+  /// Unix seconds this kept terminal was opened again by its device after it was taken away (kept-restart spec §7); 0 when
+  /// it was not, or a person opened it since, and from an old device.
+  final int restarted;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -504,8 +509,13 @@ TermPs? termPs(Object? v, {bool rawMsg = false}) {
 /// The place sessions are listed from: the device itself (`host` null). An old device may also list SSH hosts; those
 /// rows are dropped.
 class TermHost {
-  const TermHost(this.host, {this.launchers = const [], this.ordered, this.shells, this.saved = const [], this.records});
+  const TermHost(this.host,
+      {this.launchers = const [], this.ordered, this.shells, this.saved = const [], this.records, this.stopped = const []});
   final String? host;
+
+  /// The local host row only: kept terminals the device no longer opens again by itself, taken away too often
+  /// (kept-restart spec §5). An old device sends none.
+  final List<TermStopped> stopped;
 
   /// The local host row only: how many of the device's ended text terminals were parked, and how many ended
   /// otherwise. Null from Windows or an old device, which also cannot park, resume or show records.
@@ -577,6 +587,17 @@ class TermSaved {
   final bool boot;
 }
 
+/// A kept terminal its device stopped opening again ([TermHost.stopped]): its id, name, when that stopped (Unix seconds)
+/// and how many times it had been opened again. No directory or command.
+class TermStopped {
+  const TermStopped(this.id, this.name, {this.at = 0, this.n = 0});
+  final String id, name;
+  final int at, n;
+
+  /// The key its records are under (the id without `term:pty:`).
+  String get key => id.startsWith('term:pty:') ? id.substring('term:pty:'.length) : id;
+}
+
 /// A shell the device can open a text terminal with.
 class TermShell {
   const TermShell(this.name, this.path, this.isDefault);
@@ -600,7 +621,7 @@ class TermList {
   TermList withApps(List<String> apps) => TermList(id, path: path, error: error, off: off, terms: terms, hosts: [
         for (final h in hosts)
           h.host == null
-              ? TermHost(null, launchers: apps, ordered: true, shells: h.shells, saved: h.saved, records: h.records)
+              ? TermHost(null, launchers: apps, ordered: true, shells: h.shells, saved: h.saved, records: h.records, stopped: h.stopped)
               : h,
       ]);
 }
@@ -629,7 +650,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
             ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null },
             projects: [for (final p in (r['projects'] is List ? r['projects'] as List : const [])) if (p is String && p.isNotEmpty) p],
-            risk: r['risk'] == true, externalRound: r['external_round'] == true),
+            risk: r['risk'] == true, externalRound: r['external_round'] == true, restarted: _int(r['restarted'])),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -648,7 +669,11 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
                   if (x['key'] is String && x['name'] is String)
                     TermSaved(x['key'], x['name'], prog: _str(x['prog']), saved: _int(x['saved']), boot: x['boot'] == true),
               ],
-              records: TermTally.parse(h['records'])),
+              records: TermTally.parse(h['records']),
+              stopped: [
+                for (final x in (h['stopped'] as List? ?? const []).whereType<Map>())
+                  if (x['id'] is String && x['name'] is String) TermStopped(x['id'], x['name'], at: _int(x['at']), n: _int(x['n'])),
+              ]),
     ],
   );
 }

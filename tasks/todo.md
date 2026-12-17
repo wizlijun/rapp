@@ -68,6 +68,18 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## 常驻终端开机、服务重启后自动重开：真机检查（SF-261218-01，分支 `feat/kept-restart`）
+
+规格 `docs/superpowers/specs/2026-12-18-rapp-kept-restart-design.md`。自动测试过了（rust/term/tests/serve.rs 里 7 个用真 serve + 假开窗器的测试，gui 的 `test/ui/kept_restart_test.dart`），真机上没跑过。前五条只用新开的测试终端，**不动正在跑的「rapp-llm 服务」终端**；最后一条才重启电脑。Windows 上没做（规格 §8）。
+
+- [ ] 在一个 rApp 终端（不是 Host）里 `rapp term open --keep --name 常驻测试 --cwd /tmp -- python3 -m http.server 8799`；第一次会要你在「需要你」里点「允许这一次」。`curl -sI localhost:8799` 有回应
+- [ ] 关掉「常驻测试」的终端窗口（⌘W 后确认关闭，等于被信号结束）：几秒内一个新窗口开出来，卡片还是「常驻测试」、同一张（钉住、项目还在），卡片第二行末尾有「自动重开 <月-日 时:分>」；因为当初要你点头，这次「需要你」里又出一张谁问是「自动重开」的放行卡片，点「允许这一次」后 `curl -sI localhost:8799` 又有回应
+- [ ] `rapp term end 常驻测试`：不再回来。再开一个同样的，卡片「⋯」→「退出」、`rapp term park`、`rapp term keep <编号> --off` 后关窗，都不回来
+- [ ] 10 分钟里把它关掉 4 次：前 3 次都回来，第 4 次不回来；「需要你」里有「「常驻测试」@ <设备>：10 分钟里断了 4 次，先不自动重开了…」，点「恢复」它回来，命令预先敲好等你按回车；手机首页有一张「没再自动重开」的卡片
+- [ ] iPhone 上看这张卡片，第二行也有「自动重开 …」
+- [ ] 测完 `rapp term end 常驻测试`（或卡片「退出」）
+- [ ] **重启电脑**：登录后不用开 rApp 主界面，等服务起来：「rapp-llm 服务」卡片回来（同一张，第二行有「自动重开 …」），`curl -s localhost:8101` 能连上。它是这次改动以前标的常驻，没记「当初是不是 Host 开的」：开它的 Host 终端编号要是变了，按不是 Host 算，命令要你在「需要你」里点「允许这一次」才跑（规格 §6）。没回来就看 `~/Library/Logs/rapp/service.log` 里 `kept_restart` 开头的行和「需要你」
+
 ## 第一次上手 V1：没授权的 Mac 能不能被加上、开文本终端、正常输入：真机检查（规格 `docs/superpowers/specs/2026-12-18-rapp-first-run-design.md` 第 0 节 V1）
 
 读代码的结论是「能」：连上、登录、新建文本终端、输入输出这条路上没有地方查屏幕录制和辅助功能（依据见小弟报告 `~/rapp/agent/250068177/crew/first-run-report.md` 第 1 节）。没在真机上试过：这台 Mac 不许动授权。要一台没给 rApp 开这两项授权的 Mac，最好是一台新 Mac，或者这台 Mac 上新建一个用户账户。

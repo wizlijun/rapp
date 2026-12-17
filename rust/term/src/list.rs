@@ -75,6 +75,10 @@ pub struct TermRow {
     /// (SF-261217-04). Ids only: the directory never leaves the device.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<String>,
+    /// The Unix second this kept terminal was opened again by serve after it was taken away (kept-restart spec §7); 0 when it
+    /// was not, or was opened by a person since.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub restarted: u64,
 }
 
 fn is_zero(n: &u64) -> bool {
