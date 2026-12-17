@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../canvas/canvas_look.dart';
 import '../embed/app_profile.dart' show InputPoint;
 import '../embed/composer_hotkey.dart';
 import '../embed/phrases.dart';
@@ -28,6 +29,7 @@ const askOverSizes = [1, 5, 20, 100];
 class UiPrefs {
   UiPrefs({
     this.theme = RappTheme.matrix,
+    this.canvasLook = CanvasLook.rapp,
     this.startFullscreen = false,
     this.autoSaveTraffic = true,
     this.inputHistory = true,
@@ -77,6 +79,10 @@ class UiPrefs {
         termApp = termApp ?? {};
 
   RappTheme theme;
+
+  /// 画布的外观 (`canvas_look`, canvas spec U22): every canvas in the app's theme, or in the system's light or dark
+  /// look. Missing or bad means [CanvasLook.rapp].
+  CanvasLook canvasLook;
   bool startFullscreen;
 
   /// 网络差时自动省流量 (`auto_save_traffic`): A may lower the stream below the choice while the
@@ -281,6 +287,7 @@ class UiPrefs {
           (t) => t.name == name,
           orElse: () => RappTheme.matrix,
         ),
+        canvasLook: CanvasLook.fromJson(j['canvas_look']),
         startFullscreen: fs is bool ? fs : false,
         autoSaveTraffic: save is bool ? save : true,
         inputHistory: ih is bool ? ih : true,
@@ -354,6 +361,7 @@ class UiPrefs {
     File('$dir/gui.json').writeAsStringSync(
       jsonEncode({
         'theme': theme.name,
+        'canvas_look': canvasLook.name,
         'start_fullscreen': startFullscreen,
         'auto_save_traffic': autoSaveTraffic,
         'input_history': inputHistory,

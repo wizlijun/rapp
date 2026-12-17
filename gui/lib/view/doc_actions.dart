@@ -15,6 +15,7 @@ enum DocAction {
   forward('forward', Icons.chevron_right, '前进'),
   browser('browser', Icons.open_in_browser, '在浏览器打开'),
   fit('fit', Icons.fit_screen_outlined, '适合窗口'),
+  look('look', Icons.palette_outlined, '外观'),
   done('done', Icons.close, '完成');
 
   const DocAction(this.id, this.icon, this.label);

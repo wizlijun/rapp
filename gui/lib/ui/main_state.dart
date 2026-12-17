@@ -38,6 +38,7 @@ import '../host_settings_model.dart' show HostActResult, askHostAct, hostActWhy,
 import '../hub_client.dart';
 import '../model_tier.dart' show AiRun, ModelPolicy, ModelTable, Tier, markOf, policyOfRows, tierWord;
 import '../model_tier.dart' as model_tier show tierOf;
+import '../project_pm_model.dart';
 import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
 import '../pages/sync_section.dart' show sizeOver, bytesText;
@@ -8911,6 +8912,13 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 画布的外观 (U22): every canvas's look, saved. [_save] tells the listeners: every canvas page that is up hears it and
+  /// gives its page the new colours.
+  void setCanvasLook(CanvasLook l) {
+    prefs.canvasLook = l;
+    _save();
+  }
+
   /// 设备在前 / 项目在前: the tab order and the overview's rows. The current grouping stays; the
   /// preference only decides the default at startup (§8).
   void setFirst(FirstLayer f) {
@@ -10750,6 +10758,21 @@ class MainState extends ChangeNotifier {
   /// Which device has each project's repo, its canvas files and the entries' summaries (canvas plan C6, C14).
   late final CanvasIndex canvasIndex;
   AppLifecycleListener? _canvasLife;
+
+  /// 项目经理 (ctx-project-pm): each project's responsible Host, in the center service's `context` document.
+  late final ProjectPms projectPms;
+
+  /// What the 项目经理 line and picker show of device [id]: its name, its Host's name when one is on duty, online.
+  PmDevice pmDevice(String id) {
+    final p = hostPresenceOf(id);
+    return PmDevice(
+      id: id,
+      name: deviceName(id),
+      host: p != null && p.kind == HostKind.on ? p.name : null,
+      online: deviceOnline(id),
+      here: id == localLoadId,
+    );
+  }
   late String _projectsSeen;
 
   // ---- the open canvas (canvas plan C C1–C3, C9) ----
@@ -10785,7 +10808,7 @@ class MainState extends ChangeNotifier {
       pane: pane,
       drag: drag,
       touch: touch,
-      theme: () => canvasTheme(tokensFor(prefs.theme)),
+      theme: () => canvasTheme(tokensFor(prefs.theme), prefs.canvasLook),
       deviceName: deviceName,
       say: say,
       clock: _now,
@@ -10960,6 +10983,16 @@ class MainState extends ChangeNotifier {
       projects: () => workspace.projects,
       clock: _now,
     )..addListener(notifyListeners);
+    projectPms = ProjectPms(
+      center: () => switch (stateSync?.link) { final l? => LinkPmCenter(l), null => null },
+      whyNot: () => switch (stateSync?.status) {
+        null || StateStatus.off || StateStatus.none => PmBlock.noCenter,
+        _ => PmBlock.unreachable,
+      },
+      logic: () => switch (hub) { final h? when h.alive => HubPmLogic(h), _ => null },
+      own: () => localLoadId,
+      clock: _now,
+    );
     _projectsSeen = _projectsKey();
     // Not in tests: they play every platform on one machine, and the switch would turn up where it is not.
     final posOs = Platform.environment.containsKey('FLUTTER_TEST')
@@ -11255,6 +11288,7 @@ class MainState extends ChangeNotifier {
     quickSync?.dispose();
     _canvasLife?.dispose();
     canvasIndex.removeListener(notifyListeners);
+    projectPms.dispose();
     canvasIndex.dispose(); // stops it first: it lets go of its watches before the records go
     for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
       stateSync?.parts.remove(p);

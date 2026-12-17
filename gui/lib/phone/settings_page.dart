@@ -1,4 +1,4 @@
-/// The settings page: theme, 应用锁, this device, 中心服务 (V1b Task 7), 超过多大先问, 取到本机的文件, 语音识别, 开源许可; on Android also 版本与升级.
+/// The settings page: theme, 应用锁, this device, 中心服务 (V1b Task 7), 超过多大先问, 取到本机的文件, 语音识别, 项目经理, 开源许可; on Android also 版本与升级.
 library;
 
 import 'package:flutter/material.dart';
@@ -19,6 +19,7 @@ import '../ui/tokens.dart';
 import '../ui/voice_engine_row.dart';
 import '../view/web_data_row.dart';
 import 'phone_nav.dart';
+import 'project_pm_page.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -106,6 +107,20 @@ class SettingsPage extends StatelessWidget {
                     alignment: Alignment.centerLeft,
                     child: Row(children: [
                       Expanded(child: Text('组件', style: style?.copyWith(color: t.text))),
+                      Icon(Icons.chevron_right, size: 18, color: t.muted),
+                    ]),
+                  ),
+                ),
+              // 项目经理 (ctx-project-pm): the phone has no 项目 tab; every project's manager is set here.
+              if (state.projects.isNotEmpty)
+                InkWell(
+                  key: const Key('project-pm-settings'),
+                  onTap: () => openProjectPmPage(context, state),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: phoneTap),
+                    alignment: Alignment.centerLeft,
+                    child: Row(children: [
+                      Expanded(child: Text('项目经理', style: style?.copyWith(color: t.text))),
                       Icon(Icons.chevron_right, size: 18, color: t.muted),
                     ]),
                   ),
