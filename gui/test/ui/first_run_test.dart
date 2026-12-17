@@ -1,10 +1,18 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/paths.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/service_client.dart';
+import 'package:rapp/ui/device_os.dart';
 import 'package:rapp/ui/first_run.dart';
+import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+
+import '../fakes.dart';
+import 'first_run_fakes.dart';
 
 const _peer = ServiceSession(1, '10.0.0.5', 'term:pty:a', 'lan', 0, id: 'phone1');
 
@@ -179,6 +187,110 @@ void main() {
       f = restart();
       feed(f);
       expect(f.showCard, isFalse);
+    });
+  });
+
+  group('MainState', () {
+    late PlatformCaps was;
+    late FakeTransport t;
+    late FirstRunMon mon;
+    MainState? state;
+    Future<void> flush() => Future<void>.delayed(Duration.zero);
+
+    setUp(() {
+      was = caps;
+      caps = PlatformCaps.forOs('macos');
+      t = FakeTransport();
+      mon = FirstRunMon();
+    });
+    tearDown(() {
+      state?.dispose();
+      state = null;
+      caps = was;
+    });
+
+    Future<MainState> boot(WidgetTester tester, {UiPrefs? prefs}) async {
+      final hub = HubClient(t);
+      await tester.runAsync(flush);
+      return state = MainState(
+          hub: hub, data: DataDir(tmp.path), prefs: prefs ?? UiPrefs(), monitor: mon, localOs: DeviceOs.macos);
+    }
+
+    Future<void> hosts(WidgetTester tester, List<Map<String, Object?>> h) async {
+      t.emit({'event': 'hosts', 'hosts': h});
+      await tester.runAsync(flush);
+      await tester.pump();
+    }
+
+    testWidgets('the card waits for both the hub and the service', (tester) async {
+      final s = await boot(tester);
+      expect(s.firstRunCard, isFalse);
+      await hosts(tester, []);
+      expect(s.firstRunCard, isFalse, reason: 'the service has not answered');
+      var told = 0;
+      s.addListener(() => told++);
+      mon.setStatus(const ServiceStatus(id: 'me'));
+      expect(s.firstRunCard, isTrue);
+      expect(told, greaterThan(0));
+      expect(s.firstRun.current, FirstRunStep.connectable);
+    });
+
+    testWidgets('the service first, then the hub: the card comes with the hub', (tester) async {
+      mon.setStatus(const ServiceStatus(id: 'me'));
+      final s = await boot(tester);
+      expect(s.firstRunCard, isFalse);
+      await hosts(tester, []);
+      expect(s.firstRunCard, isTrue);
+    });
+
+    testWidgets('an update on a Mac with a device: no card, and it is marked done', (tester) async {
+      mon.setStatus(const ServiceStatus(id: 'me'));
+      final s = await boot(tester);
+      await hosts(tester, [
+        {'id': 'm1', 'name': 'mini'},
+      ]);
+      expect(s.firstRunCard, isFalse);
+      expect(s.prefs.firstRunDone, isTrue);
+    });
+
+    testWidgets('only sessions change (no load, no id change): step 2 still turns ✓', (tester) async {
+      mon.setStatus(const ServiceStatus(id: 'me'));
+      final s = await boot(tester);
+      await hosts(tester, []);
+      var told = 0;
+      s.addListener(() => told++);
+      mon.set([_peer]);
+      expect(s.firstRun.isDone(FirstRunStep.addDevice), isTrue);
+      expect(s.prefs.firstRunPeerSeen, isTrue);
+      expect(told, greaterThan(0));
+      expect(s.firstRunCard, isTrue);
+    });
+
+    testWidgets('a watched terminal comes with the terminal list only: step 3 still turns ✓', (tester) async {
+      mon.setStatus(const ServiceStatus(id: 'me', screenRecording: true, accessibility: true));
+      final s = await boot(tester);
+      await hosts(tester, []);
+      mon.set([_peer]);
+      mon.setTerms(_watched());
+      expect(s.firstRun.finished, (devices: 1, terms: 1));
+      expect(s.firstRunCard, isTrue);
+    });
+
+    testWidgets('put away: the card goes and it is marked done', (tester) async {
+      mon.setStatus(const ServiceStatus(id: 'me'));
+      final s = await boot(tester);
+      await hosts(tester, []);
+      s.hideFirstRun();
+      expect(s.firstRunCard, isFalse);
+      expect(s.prefs.firstRunDone, isTrue);
+    });
+
+    testWidgets('not on a computer without a service (iOS): no card', (tester) async {
+      caps = PlatformCaps.forOs('ios');
+      mon.setStatus(const ServiceStatus(id: 'me'));
+      final s = await boot(tester);
+      await hosts(tester, []);
+      expect(s.firstRunCard, isFalse);
     });
   });
 }
