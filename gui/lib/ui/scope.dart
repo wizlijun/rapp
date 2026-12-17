@@ -22,6 +22,10 @@ class Scope {
 /// project's id: those are UUIDs. A layout keeps it among its project ids; a session as [Member.free].
 const freeZoneTag = 'free-zone';
 
+/// The tag of a card a program opened that went into no project (SF-261217-04, auto_project.dart): it is in no project
+/// and not in 自由区 either, only in 全部. Never stored; never a project's id.
+const unplacedTag = 'unplaced';
+
 /// The tag of a card that is in 「所有项目」: it is inside every scope. Not a project: [hasProject] and [scopeFor] ignore it.
 const allProjectsTag = 'all-projects';
 
@@ -46,27 +50,32 @@ List<String> sessionTags(List<Project> projects, String key, {Set<String> everyw
 /// Some existing project is among [tags].
 bool hasProject(Iterable<String> tags, List<Project> projects) => tags.any((t) => projects.any((p) => p.id == t));
 
-/// Tags of a record that remembers its project: [project] alone when set (empty if it is gone), else the session's.
+/// Tags of a record that remembers its project: [project] alone when set (empty if it is gone), else the session's;
+/// [unplacedTag] for a session in none that [leftOut] says the rule left out.
 List<String> recordTags(List<Project> projects,
-    {String? project, required String sessionKey, Set<String> everywhere = const {}}) {
-  if (project == null) return sessionTags(projects, sessionKey, everywhere: everywhere);
+    {String? project, required String sessionKey, Set<String> everywhere = const {}, bool Function(String key)? leftOut}) {
+  if (project == null) return withLeftOut(sessionTags(projects, sessionKey, everywhere: everywhere), sessionKey, leftOut);
   return projects.any((p) => p.id == project) ? [project] : const [];
 }
 
 /// [recordTags] with each session's tags read once: make one per pass over a list (a build), not per record.
 List<String> Function(String? project, String sessionKey) recordTagger(List<Project> projects,
-    {Set<String> everywhere = const {}}) {
+    {Set<String> everywhere = const {}, bool Function(String key)? leftOut}) {
   final ids = {for (final p in projects) p.id};
   final bySession = <String, List<String>>{};
   return (project, key) => project == null
-      ? bySession.putIfAbsent(key, () => sessionTags(projects, key, everywhere: everywhere))
+      ? bySession.putIfAbsent(key, () => withLeftOut(sessionTags(projects, key, everywhere: everywhere), key, leftOut))
       : ids.contains(project)
           ? [project]
           : const [];
 }
 
-/// Only existing projects count: project P needs P in [tags]; free zone needs none of them, or [freeZoneTag];
-/// all always; [allProjectsTag] is in every scope.
+/// [tags] of session [key], or [unplacedTag] alone when it has none and [leftOut] says the rule left it out.
+List<String> withLeftOut(List<String> tags, String key, bool Function(String key)? leftOut) =>
+    tags.isEmpty && (leftOut?.call(key) ?? false) ? const [unplacedTag] : tags;
+
+/// Only existing projects count: project P needs P in [tags]; free zone needs none of them (and no [unplacedTag]), or
+/// [freeZoneTag]; all always; [allProjectsTag] is in every scope.
 bool inScope(Scope s, Iterable<String> tags, List<Project> projects) {
   if (tags.contains(allProjectsTag)) return true;
   switch (s.kind) {
@@ -75,7 +84,7 @@ bool inScope(Scope s, Iterable<String> tags, List<Project> projects) {
     case ScopeKind.project:
       return tags.contains(s.projectId);
     case ScopeKind.freeZone:
-      return tags.contains(freeZoneTag) || !hasProject(tags, projects);
+      return tags.contains(freeZoneTag) || (!hasProject(tags, projects) && !tags.contains(unplacedTag));
   }
 }
 
@@ -90,10 +99,11 @@ bool inScope(Scope s, Iterable<String> tags, List<Project> projects) {
   return (inside: inside, outside: outside);
 }
 
-/// Where the scope goes when something from "other" is opened: the first existing tagged project in display order, else the free zone.
+/// Where the scope goes when something from "other" is opened: the first existing tagged project in display order, else
+/// the free zone; 全部 for one the rule left out of both ([unplacedTag]).
 Scope scopeFor(Iterable<String> tags, List<Project> projects) {
   for (final p in orderedProjects(projects)) {
     if (tags.contains(p.id)) return Scope.project(p.id);
   }
-  return const Scope.freeZone();
+  return tags.contains(unplacedTag) ? const Scope.all() : const Scope.freeZone();
 }

@@ -12,7 +12,7 @@ import 'card_menu.dart' show openCardMenuPage, showCardSubmenu;
 import 'controls.dart' show RappButton;
 import 'main_state.dart';
 import 'projects.dart' show orderedProjects;
-import 'scope.dart' show Scope, allProjectsTag, freeZoneTag, hasProject, inScope;
+import 'scope.dart' show Scope, allProjectsTag, freeZoneTag, hasProject, inScope, unplacedTag;
 import 'tokens.dart';
 import 'workspace_store.dart' show AppRef, Project;
 import 'popup_motion.dart';
@@ -81,7 +81,7 @@ class ProjectTarget {
   /// one stays in 自由区 too, until 自由区 is unticked.
   void tick(String projectId, bool on) {
     if (_deviceId case final d?) return state.tagDevice(d, projectId, on);
-    final wasFree = on && !hasProject(tags(), state.projects);
+    final wasFree = on && _implicitlyFree();
     if (_layoutId case final l?) {
       state.tagLayout(l, projectId, on);
     } else {
@@ -93,10 +93,16 @@ class ProjectTarget {
   /// 「新项目…」: a project named [name], ticked (a card in no project stays in 自由区 too). Its id; null for an empty name.
   String? create(String name) {
     if (_deviceId case final d?) return state.createAndTag(name, deviceId: d);
-    final wasFree = !hasProject(tags(), state.projects);
+    final wasFree = _implicitlyFree();
     final id = state.createAndTag(name, sessionKey: _key, app: _app, layoutId: _layoutId);
     if (id != null && wasFree) setFree(true);
     return id;
+  }
+
+  /// In 自由区 by having no project: not one the rule left out of it too ([unplacedTag], SF-261217-04).
+  bool _implicitlyFree() {
+    final t = tags();
+    return !hasProject(t, state.projects) && !t.contains(unplacedTag);
   }
 
   /// The card stays where it is while its menu is open ([MainState.holdInScope]): a card's, not a device column's.
@@ -173,12 +179,12 @@ Future<void> withProjectHold(ProjectTarget? target, String name, Future<void> Fu
 const projectsInlineMax = 6;
 
 /// The small words beside 「显示在 ▸」: 「所有项目」, the one project's name, 「N 个项目」, or in none 「自由区」 (a card's, or
-/// a device's with its own 自由区 tick, [freeOn]) or else 「没选项目」.
+/// a device's with its own 自由区 tick, [freeOn]) or else 「没选项目」 (also a card the rule left out, [unplacedTag]).
 String projectsSummary(List<String> tags, List<Project> projects, {bool Function()? freeOn}) {
   if (tags.contains(allProjectsTag)) return '所有项目';
   final mine = [for (final p in projects) if (tags.contains(p.id)) p];
   return switch (mine.length) {
-    0 => freeOn == null || freeOn() ? MainState.freeZoneLabel : '没选项目',
+    0 => (freeOn == null && !tags.contains(unplacedTag)) || (freeOn?.call() ?? false) ? MainState.freeZoneLabel : '没选项目',
     1 => mine.single.name,
     final n => '$n 个项目',
   };
@@ -395,7 +401,8 @@ class ProjectSection extends StatelessWidget {
                 tickKey: const Key('tag-on-free-zone'),
                 label: MainState.freeZoneLabel,
                 on: isFree,
-                enabled: ownFree != null || inProject,
+                // One the rule left out of 自由区 can be put in it (SF-261217-04).
+                enabled: ownFree != null || inProject || tags.contains(unplacedTag),
                 indent: _indent,
                 onTap: () => target.setFree(ownFree != null ? !isFree : !tags.contains(freeZoneTag)),
               ),

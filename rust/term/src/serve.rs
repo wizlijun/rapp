@@ -518,6 +518,54 @@ fn mark_kept(rows: &mut [TermRow], kept: &Mutex<std::collections::BTreeSet<Strin
     }
 }
 
+/// Each row's [`TermRow::projects`] (SF-261217-04): read from this device's context record under `root`
+/// (`local/ctx.json`, as `rapp ctx here` writes it) against the directory its program works in. Nothing without a root,
+/// a record or a directory. `statuses` are those `rows` were made of.
+fn mark_projects(rows: &mut [TermRow], statuses: &[Status], root: Option<&std::path::Path>) {
+    let Some(root) = root else { return };
+    let table = rapp_ctx::local::load_local(root);
+    if table.is_empty() {
+        return;
+    }
+    let mut dirs = Vec::new();
+    for (id, here) in table {
+        let dir = PathBuf::from(&here.dir);
+        // The record may name a link (`/tmp` for `/private/tmp`), or the program's directory may: both ways count.
+        if let Ok(real) = std::fs::canonicalize(&dir) {
+            if real != dir {
+                dirs.push((id.clone(), real));
+            }
+        }
+        dirs.push((id, dir));
+    }
+    let cwds: HashMap<String, &str> = statuses.iter().filter_map(|s| Some((pty_id(s), s.cwd.as_deref()?))).collect();
+    for r in rows {
+        r.projects = cwds.get(&r.id).map(|c| projects_at(std::path::Path::new(c), &dirs)).unwrap_or_default();
+    }
+}
+
+/// Of `dirs` (project id, directory; an id may come more than once), the ids whose directory is `cwd` or holds it: those
+/// of the deepest such directory only, each once, in `dirs` order. Relative paths count for nothing.
+fn projects_at(cwd: &std::path::Path, dirs: &[(String, PathBuf)]) -> Vec<String> {
+    if !cwd.is_absolute() {
+        return Vec::new();
+    }
+    let (mut depth, mut out) = (0, Vec::<String>::new());
+    for (id, dir) in dirs {
+        if !dir.is_absolute() || !cwd.starts_with(dir) {
+            continue;
+        }
+        let d = dir.components().count();
+        if d > depth {
+            (depth, out) = (d, Vec::new());
+        }
+        if d == depth && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
 #[derive(Default)]
 struct Launchers {
     /// When they were looked up, and what was there.
@@ -1036,6 +1084,7 @@ impl Worker {
         let mut terms = pty_rows(&self.unread, &statuses, unix_now());
         mark_host(&mut terms, &self.host);
         mark_kept(&mut terms, &self.kept);
+        mark_projects(&mut terms, &statuses, self.opts.data_root.as_deref());
         self.gate.apply(&mut terms);
         TermList { terms, hosts: self.hosts(&statuses).await }
     }
@@ -2219,6 +2268,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             started: s.started(),
             ai: s.ai.clone(),
             need: s.need.clone(),
+            projects: Vec::new(),
         })
         .collect()
 }
@@ -2767,6 +2817,7 @@ mod tests {
             started: 0,
             ai: None,
             need: None,
+            projects: Vec::new(),
         };
         let hosts =
             vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None }];
@@ -3285,5 +3336,52 @@ mod tests {
             std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["fresh.command", "old.txt"]);
+    }
+
+    /// SF-261217-04: which projects a terminal's directory is in.
+    #[test]
+    fn projects_at_takes_the_deepest_directory_that_holds_it() {
+        let d = |id: &str, p: &str| (id.to_string(), PathBuf::from(p));
+        let dirs = [d("rapp", "/Users/b/git/rapp"), d("sub", "/Users/b/git/rapp/website"), d("twin", "/Users/b/git/rapp"), d("x", "/Users/b/git/rapp2")];
+        let at = |c: &str| projects_at(std::path::Path::new(c), &dirs);
+        assert_eq!(at("/Users/b/git/rapp"), ["rapp", "twin"], "the repo itself, both projects that share it");
+        assert_eq!(at("/Users/b/git/rapp/.worktrees/sf/rust"), ["rapp", "twin"], "below it, a worktree too");
+        assert_eq!(at("/Users/b/git/rapp/website/src"), ["sub"], "the deeper one only");
+        assert_eq!(at("/Users/b/git/rapp2/a"), ["x"], "a name that only begins the same is not below");
+        assert!(at("/Users/b/git").is_empty(), "above it");
+        assert!(at("/tmp").is_empty(), "elsewhere");
+        assert!(at("git/rapp").is_empty(), "relative");
+        assert!(projects_at(std::path::Path::new("/a/b"), &[d("r", "a")]).is_empty(), "a relative record");
+        assert_eq!(projects_at(std::path::Path::new("/a/b"), &[d("r", "/a"), d("r", "/a/")]), ["r"], "each once");
+    }
+
+    #[test]
+    fn mark_projects_reads_the_context_record() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        let mut table = std::collections::BTreeMap::new();
+        table.insert("p1".to_string(), rapp_ctx::local::Here { dir: repo.display().to_string(), repo: "git@h:a/b.git".into() });
+        let status = |pid: u32, cwd: Option<PathBuf>| Status { pid, key: Some(format!("k{pid}")), cwd: cwd.map(|c| c.display().to_string()), ..status_with(None) };
+        let statuses = [status(1, Some(repo.join("sub"))), status(2, Some(root.path().to_path_buf())), status(3, None)];
+        let u = Mutex::new(Unread::default());
+        let fresh = || status_rows(&u, &statuses, 1100);
+        // No record yet, and no data root: nothing.
+        let mut rows = fresh();
+        mark_projects(&mut rows, &statuses, Some(root.path()));
+        assert!(rows.iter().all(|r| r.projects.is_empty()));
+        rapp_ctx::local::save_local(root.path(), &table).unwrap();
+        let mut rows = fresh();
+        mark_projects(&mut rows, &statuses, None);
+        assert!(rows.iter().all(|r| r.projects.is_empty()));
+        let mut rows = fresh();
+        mark_projects(&mut rows, &statuses, Some(root.path()));
+        let got: Vec<_> = rows.iter().map(|r| r.projects.clone()).collect();
+        assert_eq!(got, [vec!["p1".to_string()], vec![], vec![]]);
+        // Ids only on the wire, never the directory; none at all when empty.
+        let j = serde_json::to_value(&rows).unwrap();
+        assert_eq!(j[0]["projects"], json!(["p1"]));
+        assert!(j[1].get("projects").is_none(), "{j}");
+        assert!(!j.to_string().contains(&repo.display().to_string()), "{j}");
     }
 }
