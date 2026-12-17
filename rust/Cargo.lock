@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-who"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "chrono",
  "serde_json",
