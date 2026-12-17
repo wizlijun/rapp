@@ -20,3 +20,6 @@ canvas/在干活.canvas
 canvas/在干活.canvas.*.tmp
 canvas/昨天今天接下来.canvas
 canvas/昨天今天接下来.canvas.*.tmp
+# 画布「bpml」由 scripts/canvas-bpml.py 生成（canvas-live-sessions.sh 一起调）
+canvas/bpml.canvas
+canvas/bpml.canvas.*.tmp
