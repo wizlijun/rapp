@@ -11,7 +11,7 @@
 
 ## 待办
 
-- [ ] SF-261217-03 | 2026-12-17 | Host · 别的 Host 发来的话，遇到「刚有人打过字」先排队，空下来再送 | 已转交 Host（2026-12-17）；细节 Host 自定，不用再问。
+- [x] SF-261217-03 | 2026-12-17 | Host · 别的 Host 发来的话，遇到「刚有人打过字」先排队，空下来再送 | 已完成：合并提交 2babc3172（功能提交 e9a20cf92，2026-12-17，本机 main，未推送、未发版；真机未验，步骤在 tasks/todo.md）。以前 5 分钟内有人敲过键、或这个状态开始后打过字就拒收；现在只在确实有人正在打字时不送：最近 5 秒有按键，或 Claude Code 输入框里有没发出去的字；读不出输入框的一律放行。真在打字就排进收方服务的内存队列（每台最多 8 条，每条最多 30 分钟，同一发送方同一句不重复），空下来按顺序送，送前组件和 rapp-term 各再查一次；发送方马上拿到「排上了，第 N 个」（退出码 0），`--wait` 等到真送进去，`rapp host queue [--on 设备]` 看排着的和送出、过期的。服务重启队列不留；rApp 界面上的「有 N 条在排队」没做。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261217-03-report.md`。已转交 Host（2026-12-17）；细节 Host 自定，不用再问。
   - 现象：`rapp host send` 送话时，如果对方 Host 的终端里刚有人打过字，rApp 直接拒收：「<设备>：有人刚在 Host 的终端里打过字，现在不送，免得插话」（退出码 3，error "typed"）。发送方得自己记着再试，收方根本不知道有人找过它。
   - 12-17 实例：21:48 JST Kenji Takahashi（537063009）给 250068177 发话被拒（本机 `~/Library/Logs/rapp/service.log` 12:48:05Z `"cmd":"host_send"…"result":"typed"`），当时东家正在 250068177 的 Host 终端里打字。250068177 给 537063009 转 HEM-024，三次（隔 2 分钟以上）都被同样拒掉。
   - 线索：`rust/term/src/pty/reply.rs`（92、297 行返回 typed）、`rust/term/src/pty/park.rs`（typed_since_stop），host send 在 `rust/cli/src/host.rs` 和服务端 term_cmd 那一路。
