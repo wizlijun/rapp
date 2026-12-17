@@ -11,7 +11,7 @@
 
 ## 待办
 
-- [ ] SF-261218-01 | 2026-12-18 | 终端 · 常驻终端（`rapp term open --keep`）开机、服务重启、被信号结束以后自己重开，卡片照旧 | 分支 `feat/kept-restart`，规格 `docs/superpowers/specs/2026-12-18-rapp-kept-restart-design.md`，报告 `/Users/bruce/rapp/agent/250068177/crew/kept-restart-report.md`。真机步骤在 tasks/todo.md。
+- [x] SF-261218-01 | 2026-12-18 | 终端 · 常驻终端（`rapp term open --keep`）开机、服务重启、被信号结束以后自己重开，卡片照旧 | 已完成：合并提交 05a877f0d（功能提交 f17b9f920、3f9d7361c、07c2e13b8，2026-12-18，本机 main，未推送、未发版；真机未验，步骤在 tasks/todo.md）。serve 每 2 秒看一次：标了常驻、被信号或开机/服务重启带走、没人结束的，用原 key 重开（`run --restore --bare`），原 id、名字、目录、环境、开它的终端都接上，卡片、钉住、项目、外部风险标记照旧；命令由 serve 在第一个提示符处敲，过和 `open` 一样的门（trust.json 放行的照样放行、审计 `via: restart`，当初要人点头的出「自动重开」放行卡片等人）；agent 能接回原对话才接，拿不准只开 shell；10 分钟里重开 3 次后第 4 次不再开，「需要你」出一条带「恢复」；卡片第二行「自动重开 月-日 时:分」（24 小时内）。人点「退出」/`term end`/`park`/`keep --off`、shell 自己退出的不重开；直接关窗算被带走会重开。Windows 没做（规格 §8）。规格 `docs/superpowers/specs/2026-12-18-rapp-kept-restart-design.md`，报告 `/Users/bruce/rapp/agent/250068177/crew/kept-restart-report.md`。
   - 东家定（2026-12-18，ASK 第 35 条答 A）：rapp-llm 这类服务开在常驻终端里，开机、服务重启、终端被信号结束以后要自己重开，卡片照旧看得见。12-17 23:50 本机所有终端被信号结束后，常驻终端没有一个回来。
   - 要做：被带走的（信号、重启）按原 id、原目录、原名字、原命令重开；人主动结束的、取消常驻的不重开；agent 照 resume 接回原对话，拿不准只开 shell；10 分钟 3 次后停、进「需要你」；命令照样过执行门禁；卡片上看得出「自动重开」。
 
