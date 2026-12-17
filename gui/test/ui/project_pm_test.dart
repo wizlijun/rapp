@@ -260,6 +260,53 @@ void main() {
     });
   });
 
+  group('the chip on 全景', () {
+    Future<void> chip(WidgetTester tester, ProjectPms m, String project, String name) async {
+      tester.view.physicalSize = const Size(900, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(wrap(ProjectPmChip(pms: m, project: project, projectName: name, info: info)));
+      await tester.runAsync(() => m.refresh());
+      await tester.pump();
+    }
+
+    String label(WidgetTester tester) => tester.widget<Text>(find.byKey(const Key('count-project-pm-label'))).data!;
+
+    testWidgets('with none it offers to set one, and setting it there shows who', (tester) async {
+      final m = pms();
+      await chip(tester, m, 'p2', 'hemory');
+      expect(label(tester), '设项目经理');
+      await tester.tap(find.byKey(const Key('count-project-pm')));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+      expect(find.text('hemory 的项目经理'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('pm-option-250068177')));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(((center.data as Map)['projects'] as Map)['p2'], {'repo': 'git@x:hemory', 'pm': '250068177'});
+      expect(label(tester), '森·太一');
+    });
+
+    testWidgets('a device with no Host on duty shows its own name', (tester) async {
+      (center.data as Map)['projects'] = {
+        'p1': {'pm': '537063009'},
+      };
+      await chip(tester, pms(), 'p1', 'rapp');
+      expect(label(tester), 'Mac-B');
+    });
+
+    testWidgets('without a center service it still opens, to say why', (tester) async {
+      useCenter = false;
+      await chip(tester, pms(), 'p1', 'rapp');
+      expect(label(tester), '项目经理');
+      await tester.tap(find.byKey(const Key('count-project-pm')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pm-blocked')), findsOneWidget);
+    });
+  });
+
   group('the model', () {
     test('a document changed meanwhile is changed again on the new copy', () async {
       final m = pms();
