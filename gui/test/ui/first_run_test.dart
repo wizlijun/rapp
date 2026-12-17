@@ -62,8 +62,8 @@ void main() {
       expect(f.showCard, isFalse);
       expect(feed(f), isTrue);
       expect(f.showCard, isTrue);
-      expect(f.steps, [FirstRunStep.connectable, FirstRunStep.addDevice, FirstRunStep.firstTerm]);
-      expect(f.current, FirstRunStep.connectable);
+      expect(f.steps, [FirstRunStep.addDevice, FirstRunStep.firstTerm, FirstRunStep.connectable]);
+      expect(f.current, FirstRunStep.addDevice);
       expect(prefs.firstRunDone, isFalse);
       expect(writes, 0);
     });
@@ -96,7 +96,7 @@ void main() {
       expect(f.isDone(FirstRunStep.addDevice), isFalse);
     });
 
-    test('a peer while the card is up: 接入过 is kept, step 2 stays ✓ after it leaves and after a restart', () {
+    test('a peer while the card is up: 接入过 is kept, step 1 stays ✓ after it leaves and after a restart', () {
       var f = make();
       feed(f, status: granted);
       expect(f.isDone(FirstRunStep.addDevice), isFalse);
@@ -114,13 +114,40 @@ void main() {
       expect(f.isDone(FirstRunStep.addDevice), isTrue);
     });
 
-    test('restarted while connected, after 接入过: the card stays for step 3', () {
+    test('restarted while connected, after 接入过: the card stays for step 2', () {
       prefs.firstRunPeerSeen = true;
       final f = restart();
       feed(f, status: const ServiceStatus(id: 'me', sessions: [_peer]));
       expect(f.showCard, isTrue);
       expect(prefs.firstRunDone, isFalse);
+      expect(f.current, FirstRunStep.firstTerm);
+    });
+
+    test('the permissions are the last step: a device and a watched terminal first, then they wait for both ✓', () {
+      final f = make();
+      feed(f);
+      feed(f, status: const ServiceStatus(id: 'me', sessions: [_peer]), terms: _watched());
+      expect(f.isDone(FirstRunStep.addDevice), isTrue);
+      expect(f.isDone(FirstRunStep.firstTerm), isTrue);
       expect(f.current, FirstRunStep.connectable);
+      expect(f.finished, isNull);
+      expect(prefs.firstRunDone, isFalse);
+      feed(f,
+          status: const ServiceStatus(id: 'me', screenRecording: true, sessions: [_peer]), terms: _watched());
+      expect(f.current, FirstRunStep.connectable, reason: 'one of the two is not enough');
+      feed(f,
+          status: const ServiceStatus(id: 'me', screenRecording: true, accessibility: true, sessions: [_peer]),
+          terms: _watched());
+      expect(f.current, isNull);
+      expect(f.finished, (devices: 1, terms: 1));
+      expect(prefs.firstRunDone, isTrue);
+    });
+
+    test('permissions given before the card: step 3 shows ✓ from the start, step 1 is still the one on', () {
+      final f = make();
+      feed(f, status: granted);
+      expect(f.isDone(FirstRunStep.connectable), isTrue);
+      expect(f.current, FirstRunStep.addDevice);
     });
 
     test('without the two permissions (not macOS): two steps, 加上你的另一台设备 first', () {
@@ -130,17 +157,18 @@ void main() {
       expect(f.current, FirstRunStep.addDevice);
     });
 
-    test('the order is one list: put the permissions last and step 1 goes last', () {
+    test('the order is one list: the permissions last (the owner, 2026-12-18); another order is one change', () {
+      expect(firstRunOrder, [FirstRunStep.addDevice, FirstRunStep.firstTerm, FirstRunStep.connectable]);
+      expect(firstRunSteps(permissions: true), firstRunOrder);
       expect(
           firstRunSteps(
               permissions: true,
-              order: const [FirstRunStep.addDevice, FirstRunStep.firstTerm, FirstRunStep.connectable]),
-          [FirstRunStep.addDevice, FirstRunStep.firstTerm, FirstRunStep.connectable]);
-      expect(firstRunSteps(permissions: true), firstRunOrder);
-      expect(firstRunOrder.first, FirstRunStep.connectable);
+              order: const [FirstRunStep.connectable, FirstRunStep.addDevice, FirstRunStep.firstTerm]),
+          [FirstRunStep.connectable, FirstRunStep.addDevice, FirstRunStep.firstTerm]);
+      expect(firstRunSteps(permissions: false), [FirstRunStep.addDevice, FirstRunStep.firstTerm]);
     });
 
-    test('a terminal no one watches, or a dead one, or one on another computer, is not step 3', () {
+    test('a terminal no one watches, or a dead one, or one on another computer, is not step 2', () {
       expect(watchedTerms(_watched(attached: 0)), isEmpty);
       expect(watchedTerms(null), isEmpty);
       expect(
@@ -231,7 +259,7 @@ void main() {
       mon.setStatus(const ServiceStatus(id: 'me'));
       expect(s.firstRunCard, isTrue);
       expect(told, greaterThan(0));
-      expect(s.firstRun.current, FirstRunStep.connectable);
+      expect(s.firstRun.current, FirstRunStep.addDevice);
     });
 
     testWidgets('the service first, then the hub: the card comes with the hub', (tester) async {
@@ -252,7 +280,7 @@ void main() {
       expect(s.prefs.firstRunDone, isTrue);
     });
 
-    testWidgets('only sessions change (no load, no id change): step 2 still turns ✓', (tester) async {
+    testWidgets('only sessions change (no load, no id change): step 1 still turns ✓', (tester) async {
       mon.setStatus(const ServiceStatus(id: 'me'));
       final s = await boot(tester);
       await hosts(tester, []);
@@ -265,7 +293,7 @@ void main() {
       expect(s.firstRunCard, isTrue);
     });
 
-    testWidgets('a watched terminal comes with the terminal list only: step 3 still turns ✓', (tester) async {
+    testWidgets('a watched terminal comes with the terminal list only: step 2 still turns ✓', (tester) async {
       mon.setStatus(const ServiceStatus(id: 'me', screenRecording: true, accessibility: true));
       final s = await boot(tester);
       await hosts(tester, []);

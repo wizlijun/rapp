@@ -1,5 +1,5 @@
-// The computer's first-run card on the overview (first-run spec 5.4): 让这台电脑可以被连 → 加上你的另一台设备 → 开第一个
-// 终端, one step open at a time; then one line with the counts, and never again.
+// The computer's first-run card on the overview (first-run spec 5.4): 加上你的另一台设备 → 开第一个终端 → 让这台电脑可以
+// 被连 (macOS only), one step open at a time; then one line with the counts, and never again.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -40,7 +40,7 @@ class FirstRunCard extends StatefulWidget {
 class _FirstRunCardState extends State<FirstRunCard> {
   Timer? _poll;
 
-  /// The connect string drawn as step 2's code; null while it is folded.
+  /// The connect string drawn as 加上你的另一台设备's code; null while it is folded.
   String? _code;
 
   /// The service is too old to give a connect string.
@@ -52,7 +52,7 @@ class _FirstRunCardState extends State<FirstRunCard> {
   @override
   void initState() {
     super.initState();
-    // While a permission is missing on step 1, look again every 3 s so a grant shows up as ✓ by itself.
+    // While a permission is missing on its step, look again every 3 s so a grant shows up as ✓ by itself.
     _poll = Timer.periodic(const Duration(seconds: 3), (_) {
       if (_run.current == FirstRunStep.connectable && !_run.isDone(FirstRunStep.connectable)) {
         _m.checkPermissions().catchError((_) {});
@@ -84,16 +84,16 @@ class _FirstRunCardState extends State<FirstRunCard> {
     super.dispose();
   }
 
-  /// Redraws with the state and the service (the permissions); the first time step 2 is reached, with this app in
-  /// front, its code comes up by itself, once a run only.
+  /// Redraws with the state and the service (the permissions); the first time 加上你的另一台设备 is the step on, with
+  /// this app in front, its code comes up by itself, once a run only.
   void _onState() {
     if (!mounted) return;
     if (_inited) setState(() {});
     _inited = true;
-    // A code is for step 2 only: off it (a permission taken back), it is dropped, so coming back never shows it.
+    // A code is for 加上你的另一台设备 only: once another device has connected in, it is dropped.
     if (_run.current != FirstRunStep.addDevice) _code = null;
     if (_run.current != FirstRunStep.addDevice || _run.finished != null || _run.codeOffered) return;
-    // Decided the first time step 2 is seen: reached with the app away, it waits for 显示二维码 for good.
+    // Decided the first time the step is seen: seen with the app away, it waits for 显示二维码 for good.
     _run.codeOffered = true;
     if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {

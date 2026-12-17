@@ -1,7 +1,8 @@
 // Screenshots of the computer's first-run card on the overview (first-run spec 5.4) in all five themes, for the owner
 // to look at. Not part of the suite:
 //   RAPP_FIRST_RUN_SHOTS=<dir> flutter test test/ui/first_run_mac_shots_test.dart
-// writes mac-avatar.png … mac-bull.png (step 1), mac-matrix-step2.png and mac-matrix-done.png (1280×800) there.
+// writes mac-avatar.png … mac-bull.png (step 1, with the code), mac-matrix-step3.png (the permissions) and
+// mac-matrix-done.png (1280×800) there. The code is fakeConnect(), not a real device's.
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -57,9 +58,10 @@ void main() {
     }
   }
 
-  /// The overview of a new Mac in [theme], the card at its first step; [then] moves it on before the picture.
+  /// The overview of a new Mac in [theme], the card at its first step (the code up); [then] moves it on before the
+  /// picture.
   Future<void> take(WidgetTester tester, RappTheme theme, String name,
-      {Future<void> Function(FirstRunMon mon)? then, Key shows = const Key('first-run-step-connectable')}) async {
+      {Future<void> Function(FirstRunMon mon)? then, Key shows = const Key('first-run-qr')}) async {
     const size = Size(1280, 800);
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -91,7 +93,6 @@ void main() {
     if (then != null) {
       await then(mon);
       await settle(tester);
-      // Someone connected in or a terminal opened: 本机's card flies out to its open column. Let it land.
       // Someone connected in or a terminal opened: 本机's card flies out to its open column, hidden under an empty
       // frame until it lands. Wait for it (a few frames longer than deckFlight; the clock starts a frame late).
       for (var i = 0; i * 50 < deckFlight.inMilliseconds * 2 && flying.evaluate().isNotEmpty; i++) {
@@ -120,24 +121,26 @@ void main() {
     });
   }
 
-  testWidgets('mac: step 2 with the code', skip: dir == null, (tester) async {
-    // The code is fakeConnect(), not a real device's.
-    await take(tester, RappTheme.matrix, 'mac-matrix-step2.png', shows: const Key('first-run-qr'), then: (mon) async {
-      mon.setStatus(granted);
-    });
+  /// Another device connected in two minutes ago (0 would read as connected since 1970), and a terminal it watches.
+  void connected(FirstRunMon mon) {
+    final since = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120;
+    mon.set([ServiceSession(1, '10.0.0.5', 'term:pty:a', 'lan', since, id: 'phone1', name: 'iPhone')]);
+    mon.setTerms(termListFromJson({
+      'terms': [
+        {'id': 'term:pty:a', 'name': 'a', 'command': 'zsh', 'attached': 1},
+      ],
+    }, 'local'));
+  }
+
+  testWidgets('mac: step 3, the permissions', skip: dir == null, (tester) async {
+    await take(tester, RappTheme.matrix, 'mac-matrix-step3.png',
+        shows: const Key('first-run-perm-screenRecording'), then: (mon) async => connected(mon));
   });
 
   testWidgets('mac: done line', skip: dir == null, (tester) async {
     await take(tester, RappTheme.matrix, 'mac-matrix-done.png', shows: const Key('first-run-finished'), then: (mon) async {
       mon.setStatus(granted);
-      // Connected in two minutes ago (0 would read as connected since 1970).
-      final since = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120;
-      mon.set([ServiceSession(1, '10.0.0.5', 'term:pty:a', 'lan', since, id: 'phone1', name: 'iPhone')]);
-      mon.setTerms(termListFromJson({
-        'terms': [
-          {'id': 'term:pty:a', 'name': 'a', 'command': 'zsh', 'attached': 1},
-        ],
-      }, 'local'));
+      connected(mon);
     });
   });
 }
