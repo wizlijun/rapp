@@ -5,6 +5,8 @@ description: 东家交来一件要另开终端去做的活时用：用 rapp term
 
 # 开一个终端派小弟（crew/），再收回来
 
+派活前先照 rapp-host-who 查能力目录：别的 Host 管的事托给它，不自己开终端做。
+
 一圈 6 步，全部用 `rapp term`。
 
 ## 1 开终端，记下编号
