@@ -11,6 +11,7 @@ import 'host_card_menu.dart';
 import 'card_menu.dart' show CardMenuAction;
 import 'local_terms.dart' show termRowCard;
 import 'main_state.dart';
+import 'risk_mark.dart' show riskAction;
 import 'session_block.dart';
 import 'session_model.dart';
 import 'working_line.dart' show Strain;
@@ -47,6 +48,7 @@ typedef LocalRowWiring = ({
   void Function(TermRow row, List<String> keys)? onAnswer,
   void Function(String term)? onReset,
   CardMenuAction Function(TermRow row)? onQuit,
+  CardMenuAction? Function(TermRow row)? onRisk,
 });
 
 /// Device [deviceId]'s Host card for the top of its column, keyed `host-slot-<deviceId>` and shown when asked
@@ -93,7 +95,8 @@ Widget? hostSlot(
       menu: (d) => hostCardMenu(state, deviceId,
           detail: d,
           labels: hostLabels(state, deviceId, row),
-          onReset: switch (local?.onReset) { final r? => () => r(row.id), _ => null }),
+          onReset: switch (local?.onReset) { final r? => () => r(row.id), _ => null },
+          risk: riskAction(state, deviceId, row, offOnly: true)),
     );
   }
   final key = 'host-slot-$deviceId';

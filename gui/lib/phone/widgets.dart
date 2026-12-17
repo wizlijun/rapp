@@ -9,6 +9,7 @@ import '../ui/lamp.dart';
 import '../model_tier.dart' show ModelMarkInfo;
 import '../ui/main_state.dart' show NeedKind;
 import '../ui/model_mark.dart' show ModelMark, modelMarkOnLine, modelMarkTitleGap;
+import '../ui/risk_mark.dart' show RiskKind, RiskMark, riskColors, riskFrameWidth;
 import '../ui/tokens.dart';
 import 'home_model.dart';
 import '../ui/alert_marks.dart';
@@ -200,9 +201,10 @@ String? _sent(HomeItem i) => i.kind == HomeKind.message && i.since > 0 ? phoneWh
 String _source(HomeItem i) =>
     [i.what, i.program, i.term, i.device, ?_sent(i)].where((s) => s.isNotEmpty).join(' · ');
 
-String _spoken(HomeItem i, [ModelMarkInfo? model]) {
+String _spoken(HomeItem i, [ModelMarkInfo? model, RiskKind? risk]) {
   final said = model == null ? _said(i) : '${_said(i)}，${model.spoken}';
-  return i.hostAgent ? 'Host，$said' : said;
+  final whose = i.hostAgent ? 'Host，$said' : said;
+  return risk == null ? whose : '${risk == RiskKind.card ? RiskMark.word : RiskMark.roundWord}，$whose';
 }
 
 String _said(HomeItem i) => i.kind == HomeKind.message
@@ -218,9 +220,12 @@ String buttonLabel(HomeButton b) => switch (b) {
 
 /// A compact list row: lamp, `what · program · terminal · device`, then the line, then who opened the terminal.
 class PhoneRow extends StatelessWidget {
-  const PhoneRow({super.key, required this.item, required this.onTap, this.model});
+  const PhoneRow({super.key, required this.item, required this.onTap, this.model, this.risk});
   final HomeItem item;
   final VoidCallback onTap;
+
+  /// Its terminal is marked 外部风险, or a Host handles words so marked: [RiskMark] first on the first line.
+  final RiskKind? risk;
 
   /// The model mark of the terminal's AI CLI (model-tier spec §4), at the first line's right end; null: none.
   final ModelMarkInfo? model;
@@ -239,7 +244,7 @@ class PhoneRow extends StatelessWidget {
       child: Semantics(
         button: true,
         excludeSemantics: true,
-        label: _spoken(item, model),
+        label: _spoken(item, model, risk),
         onTap: onTap,
         child: InkWell(
           onTap: onTap,
@@ -257,6 +262,7 @@ class PhoneRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        if (risk case final r?) ...[RiskMark(kind: r), const SizedBox(width: 6)],
                         if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                         if (model case final m?) ...[
                           Expanded(child: source()),
@@ -282,8 +288,12 @@ class PhoneRow extends StatelessWidget {
 /// One thing that needs a look: source line (C1), the line, who opened the terminal, at most one button (C3).
 class PhoneCard extends StatelessWidget {
   const PhoneCard(
-      {super.key, required this.item, required this.onOpen, required this.onButton, this.actions, this.onFiles, this.model});
+      {super.key, required this.item, required this.onOpen, required this.onButton, this.actions, this.onFiles, this.model, this.risk});
   final HomeItem item;
+
+  /// Its terminal is marked 外部风险, or a Host handles words so marked: [RiskMark] first on the first line, and a card
+  /// that does not wait for you takes its frame in the warning colour.
+  final RiskKind? risk;
 
   /// The model mark of the terminal's AI CLI (model-tier spec §4), at the first line's right end; null: none.
   final ModelMarkInfo? model;
@@ -307,12 +317,16 @@ class PhoneCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(t.r),
       border: t.eink && waiting
           ? Border.all(color: t.accent, width: 3)
-          : (waiting && t.alertShapes ? Border.all(color: t.attention, width: 2) : t.frame(waiting ? t.attention : t.line)),
+          : (waiting && t.alertShapes
+              ? Border.all(color: t.attention, width: 2)
+              : (!waiting && risk != null
+                  ? Border.all(color: riskColors(t).fill, width: riskFrameWidth)
+                  : t.frame(waiting ? t.attention : t.line))),
     );
     final open = item.sessionKey == null && item.need?.kind != NeedKind.hostSuggest && item.need?.kind != NeedKind.hostCron ? null : onOpen;
     return Semantics(
       container: true,
-      label: _spoken(item, model),
+      label: _spoken(item, model, risk),
       onTap: open,
       child: DecoratedBox(
         decoration: deco,
@@ -335,6 +349,7 @@ class PhoneCard extends StatelessWidget {
                           children: [
                             StatusLamp(item.lamp),
                             const SizedBox(width: 12),
+                            if (risk case final r?) ...[RiskMark(kind: r), const SizedBox(width: 6)],
                             if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                             Expanded(
                               // Bull: what waits for you is a solid yellow block with a bell, not the theme's red.
