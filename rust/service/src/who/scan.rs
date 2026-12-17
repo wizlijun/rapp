@@ -234,10 +234,20 @@ pub(crate) async fn scan_on<T: Terms>(listening: Option<Vec<Listening>>, procs: 
     ScanOut { supported: true, ports }
 }
 
+#[cfg(target_os = "macos")]
+fn saved_ports(home: &std::path::Path) -> Option<(u16, u16)> {
+    crate::ports::read(home)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn saved_ports(_home: &std::path::Path) -> Option<(u16, u16)> {
+    None
+}
+
 /// This device's ports that neither the directory (the center service's, else the CLI's copy) nor rApp has.
 pub(crate) async fn scan(state: &Arc<State>) -> Result<ScanOut, String> {
     let home = state.home.clone();
-    let listed = off_thread(LIST_WAIT, move || (listening(), procs::list(), crate::ports::read(&home))).await;
+    let listed = off_thread(LIST_WAIT, move || (listening(), procs::list(), saved_ports(&home))).await;
     let Some((listening, procs, ipc)) = listed else { return Err("列端口太慢，没列出来".into()) };
     if listening.is_none() {
         return Ok(ScanOut::default());
@@ -341,9 +351,9 @@ mod tests {
     async fn rapp_own_ports_are_known() {
         let d = dev(|_| None).await;
         let s = &d.svc.state;
-        let ours = rapp_ports(s, crate::ports::read(&s.home));
+        let ours = rapp_ports(s, saved_ports(&s.home));
         assert!(ours.contains(&s.port), "{ours:?}");
-        if let Some((_, ipc)) = crate::ports::read(&s.home) {
+        if let Some((_, ipc)) = saved_ports(&s.home) {
             assert!(ours.contains(&ipc), "{ours:?}");
         }
         // A port this service process listens on is rApp's, whatever it is.
