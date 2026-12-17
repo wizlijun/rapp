@@ -229,7 +229,7 @@ def main():
         os.unlink(f"{host}/crew/h-task.md")
         code, out, err = go()
         gone = json.loads(out)["gone"]
-        assert code == 0 and gone and all(g.startswith(("bpml-1-h-", "bpml-task-1-h")) for g in gone), out
+        assert code == 0 and gone and all(g.startswith(("bpml-rapp-1-h-", "bpml-task-rapp-1-h")) for g in gone), out
         assert "i" in [t["task"] for t in json.loads(out)["tasks"]]
         assert json.loads(go()[1])["gone"] == []
         print("去掉的活推 gone：", len(gone), "条")
@@ -348,11 +348,14 @@ def projects():
         mine = [r for r in hr.values() if r.get("fields", {}).get("dev") == "77" or r["key"].startswith("bpml:77:")]
         assert mine and all(r["key"].startswith(("bpml:77:", "bpml-task:77:")) for r in mine), [r["key"] for r in mine]
         assert "bpml-task-88-far" in hr and "bpml-88-far-start" in hr
-        assert hr["bpml-task-77-hm3"]["fields"]["host"] == "森·太一" and hr["bpml-task-77-hm3"]["fields"]["running"] is True
+        assert hr["bpml-task-hemory-77-hm3"]["fields"]["host"] == "森·太一" and hr["bpml-task-hemory-77-hm3"]["fields"]["running"] is True
         assert not any(r["key"].startswith("bpml:77:pm:") or r["key"].startswith("bpml:77:rp:") for r in hr.values())
         rr = records("rapp")
         assert "bpml-old-start" not in rr and "bpml-88-x-start" in rr, sorted(rr)
         assert not any(r["key"].startswith("bpml:77:hm") for r in rr.values())
+        # 同一件活（both）归两个项目：两边的 id 不一样（id 在中心服务里是全局的），key 一样。
+        assert "bpml-hemory-77-both-start" in hr and "bpml-rapp-77-both-start" in rr and not set(hr) & set(rr), sorted(set(hr) & set(rr))
+        assert hr["bpml-hemory-77-both-start"]["key"] == rr["bpml-rapp-77-both-start"]["key"] == "bpml:77:both:start"
         print("key 带设备号；别的 Host 的记录不动；旧版不带设备号的收回")
         # 再跑一次：不推、不写。
         code, out, err = go()
