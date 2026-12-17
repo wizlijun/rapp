@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/canvas/canvas_index.dart' show CanvasSummary, SummaryState;
 import 'package:rapp/canvas/canvas_page.dart';
@@ -19,10 +21,12 @@ import 'package:rapp/ui/host_onboard.dart';
 import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/qr_scan_page.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../canvas/fake_canvas.dart' show FakePane;
 import '../fakes.dart';
+import '../ui/first_run_words.dart';
 import '../term/open_file_test.dart' show FakeFiles;
 import '../ui/host_settings_page_test.dart' show FakeComps, FakeLink;
 
@@ -825,5 +829,198 @@ void main() {
     expect(find.byType(CanvasPage), findsNothing);
     expect(s.canvas, isNull);
     expect(panes.single.calls, contains('close'));
+  });
+
+  group('还没有设备 (first-run 5.1)', () {
+    late PlatformCaps was;
+    String? clip;
+    Completer<void>? gate;
+    var scans = 0;
+    ScanResult scanned = const ScanCancelled();
+    const connect = 'rapp-connect:aeaaabbccdd';
+
+    setUp(() {
+      was = caps;
+      caps = PlatformCaps.forOs('ios');
+      clip = null;
+      gate = null;
+      scans = 0;
+      scanned = const ScanCancelled();
+    });
+    tearDown(() => caps = was);
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(flush);
+        await tester.pump();
+      }
+    }
+
+    /// Home with no devices: the hub reads the connect string as 书房 and adds it once [gate] (if any) opens; the
+    /// clipboard holds [clip]; the scanner reads [scanned].
+    Future<void> bootEmpty(WidgetTester tester) async {
+      await boot(tester, noHosts: true);
+      s.openDemo = () {};
+      s.scanQr = (_) async {
+        scans++;
+        return scanned;
+      };
+      final base = t.onSend;
+      t.onSend = (m) async {
+        final req = m['req'];
+        if (m['cmd'] == 'read_connect') {
+          t.emit({'event': 'connect_read', 'req': req, 'id': '123456789', 'name': '书房'});
+        } else if (m['cmd'] == 'add_connect') {
+          await gate?.future;
+          t.emit({'event': 'host_added', 'req': req, 'id': '123456789', 'name': '书房'});
+        } else {
+          base?.call(m);
+        }
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async => call.method == 'Clipboard.getData' && clip != null ? <String, dynamic>{'text': clip} : null);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      t.emit({'event': 'hosts', 'hosts': []});
+      await settle(tester);
+    }
+
+    final card = find.byKey(const Key('lan-start'));
+    Finder inCard(String w) => find.descendant(of: card, matching: find.text(w));
+
+    Future<void> tapKey(WidgetTester tester, String key) async {
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.pump();
+      await tester.tap(find.byKey(Key(key)));
+      await settle(tester);
+    }
+
+    List<Object?> sent(String cmd) => [for (final m in t.sent) if (m['cmd'] == cmd) m['text']];
+
+    testWidgets('one main button, 扫码添加, then 粘贴连接串, 手动填 ID 和密码, 看演示 and the hint', (tester) async {
+      await bootEmpty(tester);
+      expect(inCard('还没有设备'), findsOneWidget);
+      final primaries = tester
+          .widgetList<PhoneButton>(find.descendant(of: card, matching: find.byType(PhoneButton)))
+          .where((b) => b.primary)
+          .toList();
+      expect(primaries.map((b) => b.label), ['扫码添加']);
+      const order = ['扫码添加', '粘贴连接串', '手动填 ID 和密码', '看演示', '在电脑的 rApp 里能看到二维码', '离开 Wi-Fi 也想连？'];
+      for (final w in order) {
+        expect(inCard(w), findsOneWidget, reason: w);
+      }
+      final ys = [for (final w in order) tester.getTopLeft(inCard(w)).dy];
+      for (var i = 1; i < ys.length; i++) {
+        expect(ys[i], greaterThan(ys[i - 1]), reason: order[i]);
+      }
+      expect(find.text('没有等你的。'), findsOneWidget); // home keeps its own line
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('扫码添加 opens the scanner at once, not the add form, and a read code adds the device', (tester) async {
+      await bootEmpty(tester);
+      scanned = const ScanRead(connect);
+      await tapKey(tester, 'lan-start-scan');
+      expect(scans, 1);
+      expect(nav.now, PhoneView.home);
+      expect(s.addDeviceAsked, isFalse);
+      expect(sent('add_connect'), [connect]);
+      expect(find.text('已加上 书房'), findsOneWidget);
+      // The hub lists it: the card goes, what was said stays.
+      t.emit({'event': 'hosts', 'hosts': [{'id': '123456789', 'name': '书房'}]});
+      await settle(tester);
+      expect(card, findsNothing);
+      expect(find.text('已加上 书房'), findsOneWidget);
+    });
+
+    testWidgets('粘贴连接串 with nothing usable on the clipboard says 剪贴板里没有连接串 and asks the hub nothing', (tester) async {
+      await bootEmpty(tester);
+      for (final c in [null, '', '123456789@10.0.0.2']) {
+        clip = c;
+        await tapKey(tester, 'lan-start-paste');
+        expect(inCard('剪贴板里没有连接串'), findsOneWidget, reason: '$c');
+      }
+      expect(t.sent.where((m) => m['cmd'] == 'read_connect'), isEmpty);
+      expect(t.sent.where((m) => m['cmd'] == 'add_connect'), isEmpty);
+    });
+
+    testWidgets('粘贴连接串 with a connect string adds it the way the form does: 已加上 书房', (tester) async {
+      await bootEmpty(tester);
+      clip = connect;
+      await tapKey(tester, 'lan-start-paste');
+      expect(sent('read_connect'), [connect]);
+      expect(sent('add_connect'), [connect]);
+      expect(find.text('已加上 书房'), findsOneWidget);
+      expect(find.byKey(const Key('lan-start-error')), findsNothing);
+    });
+
+    testWidgets('a second tap while one is connecting does nothing', (tester) async {
+      await bootEmpty(tester);
+      gate = Completer<void>();
+      clip = connect;
+      scanned = const ScanRead(connect);
+      await tapKey(tester, 'lan-start-paste');
+      expect(inCard('正在连接 书房…'), findsOneWidget);
+      await tapKey(tester, 'lan-start-paste');
+      await tapKey(tester, 'lan-start-scan');
+      expect(t.sent.where((m) => m['cmd'] == 'add_connect').length, 1);
+      expect(scans, 0);
+      gate!.complete();
+      await settle(tester);
+      expect(find.text('已加上 书房'), findsOneWidget);
+    });
+
+    testWidgets('camera refused: the card says so with 去设置', (tester) async {
+      await bootEmpty(tester);
+      scanned = const ScanDenied();
+      await tapKey(tester, 'lan-start-scan');
+      expect(inCard(cameraDeniedText), findsOneWidget);
+      expect(find.byKey(const Key('lan-start-settings')), findsOneWidget);
+      expect(find.byKey(const Key('lan-start-paste')), findsOneWidget);
+      expect(find.byKey(const Key('lan-start-add')), findsOneWidget);
+      // Paste still works after it.
+      clip = connect;
+      await tapKey(tester, 'lan-start-paste');
+      expect(sent('add_connect'), [connect]);
+    });
+
+    testWidgets('scan closed without a code: nothing said, nothing sent', (tester) async {
+      await bootEmpty(tester);
+      scanned = const ScanCancelled();
+      await tapKey(tester, 'lan-start-scan');
+      expect(scans, 1);
+      expect(find.byKey(const Key('lan-start-error')), findsNothing);
+      expect(t.sent.where((m) => m['cmd'] == 'read_connect'), isEmpty);
+    });
+
+    testWidgets('手动填 ID 和密码 opens the add form that was there before', (tester) async {
+      await bootEmpty(tester);
+      await tester.ensureVisible(find.byKey(const Key('lan-start-add')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('lan-start-add')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(s.addDeviceAsked, isTrue);
+      expect(nav.now, PhoneView.devices);
+      expect(scans, 0);
+    });
+
+    testWidgets('离开 Wi-Fi 也想连？ only where no access is set', (tester) async {
+      await bootEmpty(tester);
+      expect(find.byKey(const Key('lan-start-access')), findsOneWidget);
+      s.setRelaySet(true);
+      await tester.pump();
+      expect(find.text('离开 Wi-Fi 也想连？'), findsNothing);
+      expect(find.byKey(const Key('lan-start-access')), findsNothing);
+    });
+
+    testWidgets('no jargon on the card', (tester) async {
+      await bootEmpty(tester);
+      expectNoJargon(tester, card);
+      expect(find.descendant(of: card, matching: find.textContaining('接入点')), findsNothing);
+      expect(find.descendant(of: card, matching: find.textContaining('key')), findsNothing);
+      // Nor once it has something to say.
+      scanned = const ScanDenied();
+      await tapKey(tester, 'lan-start-scan');
+      expectNoJargon(tester, card);
+    });
   });
 }
