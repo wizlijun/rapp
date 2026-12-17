@@ -171,15 +171,21 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     }
                     "update_check" if update::by_installer(state) => update::not_owner(),
                     // `wait`: reply once the check is done (`rapp update check`), not right away.
-                    "update_check" if cmd["wait"] == true => {
-                        update::check_now(state).await;
-                        ok(json!({}))
-                    }
-                    "update_check" => {
-                        let state = state.clone();
-                        tokio::spawn(async move { update::check_now(&state).await });
-                        ok(json!({}))
-                    }
+                    "update_check" if cmd["wait"] == true => match parse_update_proxy(&cmd) {
+                        Ok(proxy) => {
+                            update::check_now(state, proxy).await;
+                            ok(json!({}))
+                        }
+                        Err(e) => err(&e),
+                    },
+                    "update_check" => match parse_update_proxy(&cmd) {
+                        Ok(proxy) => {
+                            let state = state.clone();
+                            tokio::spawn(async move { update::check_now(&state, proxy).await });
+                            ok(json!({}))
+                        }
+                        Err(e) => err(&e),
+                    },
                     "update_apply" => {
                         update::apply(state, cmd["confirm_signature_change"] == true, by(&cmd), closed.clone()).await
                     }
@@ -486,6 +492,14 @@ fn by(cmd: &Value) -> update::By {
     }
 }
 
+fn parse_update_proxy(cmd: &Value) -> Result<Option<String>, String> {
+    match cmd.get("proxy") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => rapp_update::validate_proxy(raw).map(Some),
+        Some(_) => Err("代理地址不对".into()),
+    }
+}
+
 fn in_history(v: &Value) -> bool {
     let shown = match v["ev"].as_str() {
         Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed"
@@ -609,6 +623,7 @@ async fn hosts(state: &Arc<State>) -> Value {
 /// `load_all`: this device first, then each one in `hosts.json`, all asked at the same time. `devices` keeps
 /// only those whose id or name is one of them, in any case. A row has `load` (the reply without `ok`) or `error`.
 /// Which device `name` means (its ID or name, any case): this one, another known one (`(id, name)`), or none.
+#[derive(Debug, PartialEq)]
 pub(crate) enum Device {
     Local,
     Remote(String, String),
@@ -617,20 +632,30 @@ pub(crate) enum Device {
 
 pub(crate) fn device_of(state: &State, name: &str) -> Device {
     let name = name.to_lowercase();
-    {
+    let own_id = {
         let cfg = state.cfg.lock().unwrap();
         if cfg.id.as_deref().is_some_and(|id| id.to_lowercase() == name) || cfg.name.to_lowercase() == name {
             return Device::Local;
         }
-    }
+        cfg.id.clone()
+    };
     // By the name shown (the center's, when it keeps one), else by the name it was added with.
     let hosts = crate::pipe::known_hosts(&state.home);
     let by = |f: &dyn Fn(&crate::pipe::KnownHost) -> bool| hosts.iter().find(|h| f(h)).cloned();
     let found = by(&|h| h.id.to_lowercase() == name || h.name.to_lowercase() == name)
         .or_else(|| by(&|h| h.saved_name.as_ref().is_some_and(|s| s.to_lowercase() == name)));
-    match found {
-        Some(h) => Device::Remote(h.id, h.name),
-        None => Device::Unknown,
+    if let Some(h) = found {
+        return Device::Remote(h.id, h.name);
+    }
+    // A device known to the center service (`local/device-names.json`) even before it is added to `hosts.json`.
+    let names = rapp_ports::center_names(&state.home);
+    if let Some((id, cname)) = names.iter().find(|(id, _)| Some(id.as_str()) != own_id.as_deref() && id.to_lowercase() == name) {
+        return Device::Remote(id.clone(), cname.clone());
+    }
+    let mut matches = names.into_iter().filter(|(id, cname)| Some(id.as_str()) != own_id.as_deref() && cname.to_lowercase() == name);
+    match (matches.next(), matches.next()) {
+        (Some((id, cname)), None) => Device::Remote(id, cname),
+        _ => Device::Unknown,
     }
 }
 

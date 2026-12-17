@@ -33,6 +33,7 @@ import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/overview_model.dart' show WallFilter;
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
 import 'package:rapp/ai_usage_model.dart' show aiUnix;
+import 'package:rapp/ui/native_cover.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_block.dart' show sessionBlockHeight, sessionBlockNoteHeight;
 import 'package:rapp/ui/term_tree.dart' show termIndent;
@@ -3908,9 +3909,9 @@ void main() {
     s.leaveProject();
     await tester.pump();
     expect(find.byKey(const Key('count-canvas')), findsNothing);
-    // Where there is no canvas page yet (Windows, Linux), no block.
+    // Where there is no canvas host (CanvasHost.none), no block.
     s.switchProject(a.id);
-    caps = PlatformCaps.forOs('windows');
+    caps = const PlatformCaps(hasService: true, canvas: CanvasHost.none);
     s.notifyListeners();
     await tester.pump();
     expect(find.byKey(const Key('count-project')), findsOneWidget);
@@ -4010,16 +4011,17 @@ void main() {
   });
 
   /// Boots on [os] with a fake canvas pane, a project 甲 with m1/a in it, and 全景 of that project in a main window.
-  Future<(List<FakePane>, String)> bootCanvas(WidgetTester tester, String os) async {
+  Future<(List<FakePane>, String)> bootCanvas(WidgetTester tester, String os,
+      {PlatformCaps? with_, bool canDetach = false}) async {
     final saved = caps, savedPane = newCanvasPane;
     addTearDown(() {
       caps = saved;
       newCanvasPane = savedPane;
     });
-    caps = PlatformCaps.forOs(os);
+    caps = with_ ?? PlatformCaps.forOs(os);
     final panes = <FakePane>[];
     newCanvasPane = () {
-      final p = FakePane(() => Duration.zero);
+      final p = FakePane(() => Duration.zero)..canDetach = canDetach;
       panes.add(p);
       return p;
     };
@@ -4066,6 +4068,144 @@ void main() {
     expect((s.canvasDetached, s.canvasShown, s.logs, s.panel), (false, true, false, null));
     expect(find.byType(CanvasPage), findsOneWidget);
     s.closeCanvas();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  /// [os]'s caps with the canvas in the main area, as Windows and Linux have once their shells are in (plan D).
+  PlatformCaps embeddedOn(String os) {
+    final c = PlatformCaps.forOs(os);
+    return PlatformCaps(
+      hubInProcess: c.hubInProcess,
+      hasService: c.hasService,
+      hasTray: c.hasTray,
+      hasWindowManager: c.hasWindowManager,
+      canDetach: c.canDetach,
+      onlineUpdate: c.onlineUpdate,
+      showsPorts: c.showsPorts,
+      systemOpen: c.systemOpen,
+      workerSessions: c.workerSessions,
+      secretStore: c.secretStore,
+      speechWorker: c.speechWorker,
+      speechReady: c.speechReady,
+      relocateData: c.relocateData,
+      ctrlIsAppModifier: c.ctrlIsAppModifier,
+      desktopChannel: c.desktopChannel,
+      trayIcon: c.trayIcon,
+      systemLinks: c.systemLinks,
+      opensFolders: c.opensFolders,
+      fileActions: c.fileActions,
+      sharesDataRoot: c.sharesDataRoot,
+      canvas: CanvasHost.embedded,
+    );
+  }
+
+  for (final os in ['linux', 'windows']) {
+    testWidgets('画布 on $os opens in the main area and can detach', (tester) async {
+      final (_, project) = await bootCanvas(tester, os, with_: embeddedOn(os), canDetach: true);
+      await tester.tap(find.byKey(const Key('count-canvas')));
+      await tester.pump();
+      await tester.pump();
+      expect((s.canvas?.project, s.canvasShown), (project, true));
+      expect((s.canvas!.drag, s.canvas!.touch), (true, false));
+      expect(find.byType(CanvasPage), findsOneWidget);
+      await tester.tap(find.byKey(const Key('canvas-more')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('分离成独立窗口'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 500));
+      await tester.pump(const Duration(milliseconds: 300));
+      s.closeCanvas();
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  testWidgets('the side panel and the top bar popovers cover a canvas in the main area', (tester) async {
+    // The side panel is not a route: a native web view over Flutter (Windows, Linux) must hide for it.
+    await bootCanvas(tester, 'linux', with_: embeddedOn('linux'));
+    await tester.tap(find.byKey(const Key('count-canvas')));
+    await tester.pump();
+    await tester.pump();
+    bool covered() => NativeCover.of(tester.element(find.byType(CanvasPage)));
+    expect(covered(), isFalse);
+    s.showPanel(PanelTab.devices);
+    await tester.pump();
+    expect(covered(), isTrue);
+    s.closePanel();
+    await tester.pump();
+    expect(covered(), isFalse);
+    // The top bar's popovers (OverlayPortal) are not routes either.
+    s.showCorner(Corner.hints);
+    await tester.pump();
+    expect(covered(), isTrue);
+    s.closeCorner();
+    await tester.pump();
+    expect(covered(), isFalse);
+    s.closeCanvas();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  // ---- 画布 on the 项目 block (SF-261214-05) ----
+
+  for (final (os, width) in [('macos', 1280.0), ('ios', 390.0)]) {
+    testWidgets('画布 on the 项目 block, $width wide, opens this project\'s canvas at one tap', (tester) async {
+      final (panes, first) = await bootCanvas(tester, os);
+      final other = s.createProject('乙')!;
+      s.switchProject(other.id);
+      tester.view.physicalSize = Size(width, 844);
+      await tester.pump(const Duration(milliseconds: 100));
+      // The 项目 block is the top-left one; 画布 sits on it.
+      final project = rectOf(tester, 'count-project');
+      for (final k in ['count-canvas', 'count-waiting']) {
+        expect(rectOf(tester, k).left, greaterThan(project.left), reason: k);
+        expect(rectOf(tester, k).top, project.top, reason: k);
+      }
+      final chip = find.byKey(const Key('count-project-canvas'));
+      expect(chip.hitTestable(), findsOneWidget);
+      final at = tester.getRect(chip);
+      expect(project.contains(at.topLeft) && project.contains(at.bottomRight), isTrue, reason: '$at in $project');
+      expect(find.descendant(of: chip, matching: find.text('画布')), findsOneWidget);
+      await tester.tap(chip);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      // No menu, no step between: this project's canvas, not the other one's.
+      expect(find.byType(PopupMenuItem), findsNothing);
+      expect(s.canvas?.project, other.id);
+      expect(s.canvas?.project, isNot(first));
+      expect(panes, hasLength(1));
+      final page = tester.widget<CanvasPage>(find.byType(CanvasPage));
+      if (os == 'macos') {
+        expect((s.canvasShown, page.host), (true, CanvasHost.embedded));
+      } else {
+        expect((s.canvasShown, page.host), (false, CanvasHost.browser));
+      }
+      s.closeCanvas();
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  testWidgets('画布 on the 项目 block only in a project, and only where a canvas can be shown', (tester) async {
+    await bootCanvas(tester, 'macos');
+    expect(find.byKey(const Key('count-project-canvas')), findsOneWidget);
+    s.switchFreeZone();
+    await tester.pump();
+    expect(find.byKey(const Key('count-project')), findsOneWidget);
+    expect(find.byKey(const Key('count-project-canvas')), findsNothing);
+    s.leaveProject();
+    await tester.pump();
+    expect(find.byKey(const Key('count-project-canvas')), findsNothing);
+    caps = const PlatformCaps(hasService: true, canvas: CanvasHost.none);
+    s.switchProject(s.projects.first.id);
+    await tester.pump();
+    expect(find.byKey(const Key('count-project')), findsOneWidget);
+    expect(find.byKey(const Key('count-project-canvas')), findsNothing);
+    // A tap on the rest of the 项目 block still opens the 项目 page.
+    caps = PlatformCaps.forOs('macos');
+    s.notifyListeners();
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('count-project-value')));
+    await tester.pump();
+    expect(s.canvas, isNull);
     await tester.pump(const Duration(seconds: 1));
   });
 

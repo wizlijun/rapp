@@ -16,6 +16,7 @@ import '../ui/tokens.dart';
 import 'browser.dart';
 import 'doc_actions.dart';
 import 'viewer_page.dart' show KeepKeys;
+import '../ui/say_bar.dart';
 
 /// Whether this platform has the browser; elsewhere addresses go to the system's.
 @visibleForTesting
@@ -75,7 +76,7 @@ Future<void> openLink(BuildContext context, String url,
     bar
       ?..clearSnackBars()
       ..removeCurrentSnackBar();
-    final waiting = bar?.showSnackBar(SnackBar(content: Text(leasingWords(uri.port)), duration: const Duration(seconds: 30)));
+    final waiting = sayBar(bar, leasingWords(uri.port), duration: const Duration(seconds: 30));
     var shown = waiting != null;
     unawaited(waiting?.closed.then((_) => shown = false));
     final ({String? url, String? notice}) r;
@@ -87,7 +88,7 @@ Future<void> openLink(BuildContext context, String url,
     }
     // Said once the page is there, so that it shows over it.
     void tell() {
-      if (r.notice case final n?) bar?.showSnackBar(SnackBar(content: Text(n)));
+      if (r.notice case final n?) sayBar(bar, n);
     }
 
     final to = r.url;
@@ -109,7 +110,7 @@ Future<void> openLink(BuildContext context, String url,
 /// An address that is the device's of [device] itself, on a phone or tablet, when its port cannot be leased: the person
 /// is told it cannot be opened here.
 void _anotherDevicesOwn(BuildContext context, String device) =>
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(loopbackWords(device))));
+    sayBar(ScaffoldMessenger.maybeOf(context), loopbackWords(device));
 
 var _made = 0;
 
@@ -151,7 +152,7 @@ class _WebPageState extends State<WebPage> {
   }
 
   void _tell(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted) sayBar(ScaffoldMessenger.of(context), text);
   }
 
   void _on(PageEvent e) {

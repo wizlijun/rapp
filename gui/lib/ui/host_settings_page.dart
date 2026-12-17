@@ -25,14 +25,13 @@ import 'host_act_dialogs.dart' show confirmHostRestart;
 import 'host_avatar.dart';
 import 'host_cron_dialog.dart';
 import 'host_onboard.dart';
-import 'host_profile_page.dart';
 import 'main_state.dart';
 import 'model_mark.dart';
 import 'step_slider.dart';
 import 'tokens.dart';
 import 'alert_marks.dart';
-import '../human_press.dart';
 import 'popup_motion.dart';
+import 'say_bar.dart';
 
 const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
 const hostNoneText = '这台设备还没有 Host';
@@ -49,11 +48,11 @@ const modelsTab = '模型';
 /// The 定时任务 of a device whose service does not know them: its old 定时送话 shows, greyed.
 const hostCronOldText = '这台设备的 rApp 版本太旧，升级后才能加定时任务';
 
-/// From this width the page is laid out in landscape: no 档案 tab, two columns per tab.
+/// From this width the page is laid out in landscape: two columns per tab (all five tabs kept).
 const hostWideAt = 1000.0;
 
-/// A tablet held landscape lays its tabs out in two columns from this width already (the unfolded Duo is 951); under
-/// [hostWideAt] it keeps the 档案 tab, two columns too. Narrower, the band's name and chips would be cut.
+/// A tablet held landscape lays its tabs out in two columns from this width already (the unfolded Duo is 951).
+/// Narrower, the band's name and chips would be cut.
 const hostPadWideAt = 900.0;
 
 /// A landscape tablet lower than this gets the short layout: a lower bar and band, closer rows.
@@ -239,14 +238,14 @@ const hostOpeningText = '正在打开 Host 设置…';
 /// The devices being asked whether they have a Host: a second tap meanwhile opens nothing more.
 final _deciding = <String>{};
 
-/// Opens device [deviceId]'s Host settings; where nothing can ask for them, its 「档案」. A device whose Host component
-/// is on opens at once (the page reads the rest). Else, under the wait card, a device without a Host (no
-/// rapp-host.json, the component off) gets 上岗 first, and the settings once the Host is at work.
+/// Opens device [deviceId]'s Host settings. A device whose Host component is on opens at once (the page reads the
+/// rest). Else, under the wait card, a device without a Host (no rapp-host.json, the component off) gets 上岗 first,
+/// and the settings once the Host is at work.
 Future<void> openHostSettings(BuildContext context, String deviceId) async {
   final nav = Navigator.of(context);
   final link = HostSettingsScope.maybeOf(context);
   if (link == null) {
-    return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostProfilePage(deviceId)));
+    return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId)));
   }
   final on = link.componentsOf(deviceId)?.items?.any((c) => c.id == 'host' && c.on) ?? false;
   if (!on) {
@@ -385,7 +384,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   void _say(String s) {
-    if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s)));
+    if (mounted) sayBar(ScaffoldMessenger.maybeOf(context), s);
   }
 
   /// 「上岗」 on a device without a Host; once it is at work the page reads it again.
@@ -731,7 +730,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             final full = box.maxWidth >= hostWideAt;
             final wide = full || (pad && screen.width > screen.height && screen.width >= hostPadWideAt);
             final short = wide && pad && screen.height < _shortAt;
-            final tabs = full ? const [soulTab, modelsTab, '巡检', '岗位'] : const ['档案', soulTab, modelsTab, '巡检', '岗位'];
+            const tabs = ['档案', soulTab, modelsTab, '巡检', '岗位'];
             // Landscape lands on 巡检, portrait on 档案 (spec §2).
             final tab = tabs.contains(_tab) ? _tab! : (wide ? '巡检' : tabs.first);
             final none = d != null && _got != null && _got!['config'] == null && !(_item?.on ?? false);
@@ -755,8 +754,6 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   call: d.call,
                   onDuty: _item?.status == 'running',
                   deviceName: link.deviceName(_id),
-                  onIdentity: wide ? () => _openIdentity(d) : null,
-                  onWork: wide ? _openProfile : null,
                 ),
                 Divider(height: t.stroke, color: t.line),
                 Expanded(child: _tabBody(context, tab, wide, short, d, profiles?.profileOf(_id))),
@@ -1272,8 +1269,6 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Future<void> _approveCron(CronJob j) async {
     final link = _link;
     if (link == null) return;
-    // Only a person's press approves (SF-261213-08).
-    if (!await HumanPress.check()) return _say(humanPressText);
     final why = await link.approveHostCron(_id, j.id, j.sig ?? '');
     if (!mounted) return;
     if (why == null) setState(() => _cronAnswered.add(j.id));
@@ -1404,13 +1399,10 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     ]);
   }
 
-  void _openProfile() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HostProfilePage(_id)));
-
-  /// Who the Host is: name and avatar, 它叫你, 入职, 版本 with 「＋ 升一版」; each edits the draft (spec §3.3). The 档案
-  /// tab in portrait, the identity editor in landscape.
+  /// Who the Host is: name and avatar, 它叫你, 入职, 版本 with 「＋ 升一版」; each edits the draft (spec §3.3).
   List<Widget> _identityRows(BuildContext context, HostSettingsDraft d, HostProfile? p) {
     final host = _hostEditable;
-    final profiles = HostProfilesScope.maybeOf(this.context);
+    final profiles = HostProfilesScope.maybeOf(context);
     final versions = d.versions;
     final n = versions.isNotEmpty ? versions.length : (d.since.isNotEmpty ? 1 : 0);
     final since = versions.isNotEmpty ? '${versions.last['since'] ?? ''}' : d.since;
@@ -1431,12 +1423,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         value: d.since.isEmpty ? '没写' : d.since,
         onTap: host
             ? () async {
-                final v = (await _askText(this.context, '入职日', d.since, hint: hostToday()))?.trim();
+                final v = (await _askText(context, '入职日', d.since, hint: hostToday()))?.trim();
                 if (v == null) return;
                 if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(v)) {
                   d.since = v;
                 } else if (mounted) {
-                  ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(SnackBar(content: Text('日期要写成 ${hostToday()} 这样')));
+                  sayBar(ScaffoldMessenger.maybeOf(this.context), '日期要写成 ${hostToday()} 这样');
                 }
               }
             : null,
@@ -1455,35 +1447,6 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     ];
   }
 
-  /// Landscape has no 档案 tab: the band's name or avatar opens this, over the page (ruling F3).
-  Future<void> _openIdentity(HostSettingsDraft d) => showDialog<void>(
-        context: context,
-        animationStyle: popupMotion(context),
-        builder: (ctx) => Dialog(
-          key: const Key('host-identity'),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: ListenableBuilder(
-              listenable: d,
-              builder: (bc, _) {
-                final line = _hostLine;
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
-                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    ..._identityRows(bc, d, HostProfilesScope.maybeOf(context)?.profileOf(_id)),
-                    if (line != null) alertText(bc, line, style: _base(bc)),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(key: const Key('host-identity-done'), onPressed: () => Navigator.of(ctx).pop(), child: const Text('好了')),
-                    ),
-                  ]),
-                );
-              },
-            ),
-          ),
-        ),
-      );
-
   // 档案: who the Host is, and how much it worked
   Widget _identity(BuildContext context, HostSettingsDraft d, HostProfile? p) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _identityRows(context, d, p));
@@ -1493,14 +1456,13 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final t = RappTokens.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const _Head('工作量', 'WORKLOAD'),
-      _ListRow(id: 'period-work', label: '这一期工时', value: hostHours(p?.period?.workMin), onTap: _openProfile),
+      _ListRow(id: 'period-work', label: '这一期工时', value: hostHours(p?.period?.workMin)),
       _ListRow(
         id: 'period-fee',
         label: '这一期成本',
         value: switch (p?.period?.feeUsd) { final f? => '\$${hostMoney(f)}', _ => '—' },
-        onTap: _openProfile,
       ),
-      _ListRow(id: 'total-work', label: '累计工时', value: hostHours(p?.total?.workMin), onTap: _openProfile),
+      _ListRow(id: 'total-work', label: '累计工时', value: hostHours(p?.total?.workMin)),
       if (p == null)
         if (profiles?.problemOf(_id) case final w?)
           Padding(padding: const EdgeInsets.only(top: 8), child: Text(w, style: _base(context).copyWith(color: t.muted))),
@@ -1584,7 +1546,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       why = '$e';
     }
     if (why != null && mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('头像没换成：$why')));
+      sayBar(ScaffoldMessenger.maybeOf(context), '头像没换成：$why');
     }
   }
 
@@ -2094,7 +2056,7 @@ class _CronRow extends StatelessWidget {
             if (edited || job.sig == null)
               alertText(context, cronWriteFirstText, key: Key('cron-write-first-${job.id}'), style: base)
             else
-              HumanPressTarget(child: RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove)),
+              RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove),
           ]),
         ),
     ]);
@@ -2526,16 +2488,8 @@ class _Band extends StatelessWidget {
     required this.onDuty,
     required this.deviceName,
     this.asks,
-    this.onIdentity,
-    this.onWork,
   });
   final String deviceId, name, call, deviceName;
-
-  /// The name or the avatar tapped: who the Host is, to edit (landscape).
-  final VoidCallback? onIdentity;
-
-  /// The numbers tapped: the 档案 page (landscape).
-  final VoidCallback? onWork;
 
   /// How many items of the ASK file wait for the owner; null: not known.
   final int? asks;
@@ -2550,9 +2504,6 @@ class _Band extends StatelessWidget {
     final p = profile;
     final shown = name.isNotEmpty ? name : (p?.name ?? 'Host');
     final up = p?.today.upPct;
-    Widget tap(Key key, VoidCallback? f, Widget child) => f == null
-        ? child
-        : MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(key: key, onTap: f, child: child));
     final ring = SizedBox.square(
       dimension: short ? 84 : 128,
       child: CustomPaint(
@@ -2576,7 +2527,7 @@ class _Band extends StatelessWidget {
     final onDutyChip = chip(onDuty ? '● 在岗' : '● 离岗', color: onDuty ? t.on : t.muted);
     final callChip = chip('叫你 ${call.isEmpty ? '东家' : call}');
     final who = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
-      tap(const Key('host-name-tap'), onIdentity, nameText),
+      nameText,
       SizedBox(height: short ? 0 : 4),
       // Portrait has the height for a second line (a phone's width cuts it at one).
       Text(v == null ? deviceName : ['第 ${v.n} 版', if (v.note?.trim() case final n? when n.isNotEmpty) n, deviceName].join(' · '),
@@ -2594,7 +2545,7 @@ class _Band extends StatelessWidget {
     final vitals = [
       _Vital('入职', 'DAY', p?.day == null ? '—' : '${p!.day}', '天', size: size),
       _Vital('今天工时', 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h', size: size),
-      // A ratio, as the 档案 page shows it.
+      // A ratio, in 倍.
       _Vital('用满率', 'LOAD', fill == null ? '—' : fill.toStringAsFixed(1), '倍', size: size),
       _Vital('待定', 'ASK', asks == null ? '—' : '$asks', '件', size: size),
     ];
@@ -2607,16 +2558,16 @@ class _Band extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: tight ? 16 : 24, vertical: 2),
           child: Row(children: [
-            tap(const Key('host-ring-tap'), onIdentity, ring),
+            ring,
             SizedBox(width: tight ? 12 : 16),
             Expanded(child: who),
             SizedBox(width: tight ? 12 : 16),
-            tap(const Key('host-vitals'), onWork, Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               // Full width: the gap on top of each number's own width, so all four tags keep their room. A tight band: the
               // gap out of the number's width (its tag goes anyway), so the name and version keep theirs.
               for (final x in vitals)
                 SizedBox(width: tight ? vital : 112 + _vitalGap, child: Padding(padding: const EdgeInsets.only(right: _vitalGap), child: x)),
-            ])),
+            ]),
             SizedBox(width: tight ? 12 : 16),
             SizedBox(width: tight ? 176 : 200, child: days),
           ]),

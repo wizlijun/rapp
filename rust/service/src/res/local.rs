@@ -3,6 +3,7 @@
 
 use super::check::{denied, excluded_dir, hidden, lexical, may_read, nearest, Ask, Refuse};
 use super::grants::{Grant, How, MAX_GRANTS};
+use super::screen::InHistory;
 use crate::state::State;
 use rapp_conn::res::refs::refs_of;
 use rapp_net::line::{err, ok};
@@ -320,10 +321,27 @@ pub struct Open {
 /// The only way to the bytes of a file: `may_read`, then the path that gives, never the one asked for. `path` may be as
 /// in an address; `ui`: a person tapped it, which is kept on the list, and the first time also in the trace with `from`
 /// (its `dir` and `peer`); what a document refers to goes on the list each time. `Err` is the refusal as a reply.
+/// A person's tap on one that is on no list is checked against the session's history (SF-261213-35, `screen::in_history`):
+/// found there, it is on the list again and opened; written there but gone, that is the refusal.
 pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&'static str, Option<String>)) -> Result<Open, Value> {
     let (data, device) = here(state)?;
     alive(state, term).await?;
     let path = asked_path(path);
+    match open_listed(state, term, path.clone(), ui, from.clone(), (data.clone(), device.clone())).await {
+        Err(r) if ui && r["error"] == Refuse::NotHandedOver.as_str() => {
+            match super::screen::in_history(Disk { fit, fit_dir, size_of, dir_there }, state, term, &path, false).await {
+                InHistory::Listed => open_listed(state, term, path, ui, from, (data, device)).await,
+                InHistory::Gone => Err(err(Refuse::Gone.as_str())),
+                InHistory::Denied => Err(err(Refuse::Denied.as_str())),
+                InHistory::Not => Err(r),
+            }
+        }
+        r => r,
+    }
+}
+
+/// [`open`] of what is on the list as it is now.
+async fn open_listed(state: &Arc<State>, term: &str, path: PathBuf, ui: bool, from: (&'static str, Option<String>), (data, device): (PathBuf, String)) -> Result<Open, Value> {
     let (state, term) = (state.clone(), term.to_string());
     let work = move || {
         let (home, grants) = (user_home()?, state.res.list(&term));

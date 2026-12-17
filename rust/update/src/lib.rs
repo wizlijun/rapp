@@ -14,7 +14,10 @@ pub use apply::{
     adopt_legacy_previous, bundle_version, clear_marker, designated, install, previous_app, read_marker, same_signer, verify,
     verify_local, write_marker, InstallError, Marker, Verified, ASIDE, LEGACY_ASIDE, MARKER,
 };
-pub use fetch::{download, fetch_manifest, fetch_manifest_for, free_bytes, part_path, sha256_file, zip_path, Failure, Stage};
+pub use fetch::{
+    download, download_with_proxy, fetch_manifest, fetch_manifest_for, fetch_manifest_for_with_proxy, free_bytes,
+    part_path, sha256_file, validate_proxy, zip_path, Failure, Stage,
+};
 pub use runner::{Out, Runner, SystemRunner};
 
 /// The Mac app's bundle id up to the switch to the one App Store record shared with iOS.

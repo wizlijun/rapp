@@ -19,9 +19,11 @@ import '../view/doc_actions.dart';
 import '../view/web_page.dart' show openLink;
 import 'canvas_controller.dart';
 import 'canvas_empty.dart';
+import 'canvas_examples.dart' show canvasExample, exampleMark;
 import 'canvas_index.dart' show canvasName;
 import 'canvas_pane.dart';
 import 'canvas_report.dart';
+import 'canvas_runtime.dart';
 
 /// Goes into terminal [term] on [device]; [name] is its overview card's title.
 typedef EnterTerm = void Function(BuildContext context, String device, String term, String name);
@@ -60,6 +62,9 @@ class _CanvasPageState extends State<CanvasPage> {
   /// The web view is in a window of its own; the page could not be shown.
   bool _detached = false, _failed = false;
 
+  /// The shell said there is no web view to show the page with (Windows, Linux: plan D).
+  bool _noRuntime = false;
+
   /// Where taps went before this page took them; they go there again when it lets go.
   void Function(CanvasOpen)? _before;
 
@@ -83,7 +88,6 @@ class _CanvasPageState extends State<CanvasPage> {
     super.didUpdateWidget(old);
     if (old.controller == widget.controller) return;
     _detach(old.controller);
-    _failed = false;
     _report = null;
     _attach(widget.controller);
   }
@@ -114,6 +118,9 @@ class _CanvasPageState extends State<CanvasPage> {
   void _attach(CanvasController c) {
     // A page made again while the web view is in its own window shows the placeholder, not a second view.
     _detached = c.pane.detached;
+    // Failed before this page listened (a missing web view is said right after the pane is made).
+    _failed = c.pane.failed != null;
+    _noRuntime = c.pane.failed?.why == 'runtime';
     _file = c.file;
     _before = c.onOpen;
     c.onOpen = _open;
@@ -148,8 +155,11 @@ class _CanvasPageState extends State<CanvasPage> {
     switch (e) {
       case CanvasDetached(:final detached):
         setState(() => _detached = detached);
-      case CanvasFailed():
-        setState(() => _failed = true);
+      case CanvasFailed(:final why):
+        setState(() {
+          _failed = true;
+          _noRuntime = why == 'runtime';
+        });
       default:
         break;
     }
@@ -206,6 +216,7 @@ class _CanvasPageState extends State<CanvasPage> {
       );
 
   String get _title {
+    if (_c.example case final id?) return '${canvasExample(id)?.name ?? '画布'}（$exampleMark）';
     final f = _c.file;
     return f == null ? '画布' : canvasName(f);
   }
@@ -235,7 +246,7 @@ class _CanvasPageState extends State<CanvasPage> {
     );
   }
 
-  bool get _ready => _c.status == CanvasStatus.ready && !_failed;
+  bool get _ready => (_c.status == CanvasStatus.ready || _c.example != null) && !_failed;
 
   Widget _bar(BuildContext context) {
     final fit = _ready && !_detached ? () => unawaited(_pane.fit()) : null;
@@ -277,9 +288,29 @@ class _CanvasPageState extends State<CanvasPage> {
 
   /// What a strip of one or two lines says where the picture comes from (C16).
   Widget? _strip(BuildContext context) {
+    final t = RappTokens.of(context);
+    if (_c.example != null) {
+      // An example: say so, and the way back to the list.
+      return Container(
+        key: const Key('canvas-example-strip'),
+        width: double.infinity,
+        padding: const EdgeInsets.only(left: 14, right: 4),
+        decoration: BoxDecoration(color: t.panel.first, border: Border(bottom: t.side())),
+        child: Row(children: [
+          Expanded(
+            child: Text('$exampleMark：不是 ${_c.projectName} 的数据，只在这台设备上',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+          ),
+          TextButton(
+            key: const Key('canvas-example-back'),
+            onPressed: _c.closeExample,
+            child: Text('回到示例列表', style: TextStyle(color: t.text)),
+          ),
+        ]),
+      );
+    }
     final words = _c.strip;
     if (words == null) return null;
-    final t = RappTokens.of(context);
     return Container(
       key: const Key('canvas-strip'),
       width: double.infinity,
@@ -292,12 +323,13 @@ class _CanvasPageState extends State<CanvasPage> {
 
   Widget _body(BuildContext context) {
     final t = RappTokens.of(context);
+    if (_failed && _noRuntime) return CanvasNoRuntime(platform: defaultTargetPlatform, controller: _c);
     if (_failed) {
       return Center(
         child: Text('画布页出错了，关掉再开一次', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text)),
       );
     }
-    if (_c.status != CanvasStatus.ready) return CanvasEmpty(controller: _c);
+    if (_c.status != CanvasStatus.ready && _c.example == null) return CanvasEmpty(controller: _c);
     if (!_detached) return _pane.view();
     // The web view is in its own window (C2): here only where it went and the way back.
     return Center(

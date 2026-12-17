@@ -361,9 +361,6 @@ const otherUserCardText = '别的用户在用屏幕，只能看';
 /// The `inputBlocked` reason a Mac host sends for it, every second while it lasts (reserved, as `elevated`).
 const otherUserBy = 'other user';
 
-/// What B shows when its input would land on rApp's own window there (SF-261213-08): rApp never works itself.
-const rappBlockedHint = '那边是 rApp 自己的窗口，rApp 不操作自己';
-
 /// How long view only outlasts the host's last `other user`.
 const otherUserQuiet = Duration(seconds: 3);
 const ctrlAltDelKeyCode = 0x75;
@@ -961,6 +958,7 @@ class MainState extends ChangeNotifier {
   final String? _builtinStateRules;
   final void Function(String line) _log;
   final Map<Object, List<int>> _sentHidden = {};
+  final Map<Object, bool> _detachedComposeSent = {};
   final Map<Object, int> _loggedHidden = {};
 
   /// Clipboard entries and transfers of every session.
@@ -3483,11 +3481,11 @@ class MainState extends ChangeNotifier {
 
   /// A letter on [sid]'s picture opens the writing panel: an app window on the stage whose panel is
   /// allowed (no `noComposer` rule) and whose app has `typeToCompose` on, until a letter-opened panel is closed unused
-  /// ([RemoteSession.composeArmed]). Never rApp's own terminal.
+  /// ([RemoteSession.composeArmed]), and not while 「用远端输入法」 is on (inline-ime §4.7). Never rApp's own terminal.
   bool _composeFor(Object sid) {
     final rs = remote[sid];
     if (rs == null || rs.detached || termPort?.owns(sid) == true) return false;
-    return rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed;
+    return rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed && !rs.remoteIme;
   }
 
   /// What the runner was last told about [pictureFocused]'s voice.
@@ -3526,10 +3524,15 @@ class MainState extends ChangeNotifier {
     portOf(sid)?.pictureFocus(sid, compose: _composeSent, voice: _voiceSent, bar: _barSent);
   }
 
-  /// A session changed (profile, current tab): the focused picture's compose is sent again if it moved.
+  /// A session changed (profile, current tab, remoteIme): the focused picture's compose is sent again if it moved.
   void _syncCompose() {
     final term = remote[_termFocusSent];
     if (term != null && !barAllowed(term)) termKeys(term, false);
+    for (final rs in remote.values) {
+      if (!rs.detached) continue;
+      final want = rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed && !rs.remoteIme;
+      if (_detachedComposeSent[rs.sid] != want) _syncHidden(rs);
+    }
     final sid = pictureFocused;
     if (sid == null ||
         (_composeFor(sid) == _composeSent && _voiceFor(sid) == _voiceSent && _barFor(sid) == _barSent)) {
@@ -4304,9 +4307,18 @@ class MainState extends ChangeNotifier {
   }
 
   /// A card for every labelled session that is not open in this window, on each device that is on line and whose
-  /// table has come (spec §7.3): 「打开」 for one that runs (an app, or a terminal still listed), 「已停止」 for a
-  /// terminal that is gone. A terminal waits for its device's list, which says which it is.
-  List<SessionEntry> get standbyEntries {
+  /// table has come (spec §7.3): 「打开」 for one that runs (an app, or a terminal still listed). A terminal that is
+  /// gone (ended, exited by itself, its device restarted) stands as no card (SF-261215-01): it is in 恢复终端 on its
+  /// device. A terminal waits for its device's list, which says which it is.
+  List<SessionEntry> get standbyEntries => _labelledNotOpen(stopped: false);
+
+  /// The labelled terminal [key] that is gone, as a 「已停止」 entry whose 「启动」 opens a new one taking its label
+  /// ([openStandby]): what 「重开」 of a layout cell goes by. Null when it is not labelled, or runs.
+  SessionEntry? _stoppedLabelled(String key) =>
+      _labelledNotOpen(stopped: true).where((e) => e.key == key && e.standby == Standby.stopped).firstOrNull;
+
+  /// [standbyEntries], with the gone terminals among them when [stopped].
+  List<SessionEntry> _labelledNotOpen({required bool stopped}) {
     final h = hub;
     if (h == null) return const [];
     final open = {for (final e in _entries) e.key};
@@ -4326,6 +4338,7 @@ class MainState extends ChangeNotifier {
           if (list == null) continue;
           final row = list.terms.where((r) => r.id == app).firstOrNull;
           if (row == null || row.dead) {
+            if (!stopped) continue;
             standby = Standby.stopped;
             if (row == null && name == app) name = parseTermId(app)?.name ?? app;
           } else {
@@ -4441,8 +4454,10 @@ class MainState extends ChangeNotifier {
     return [
       ...open,
       ...away,
-      ...members,
+      for (final e in members) if (e.standby != Standby.stopped) e,
       ...liveTermEntries(except: {for (final e in open) e.key, for (final e in away) e.key, for (final e in members) e.key}),
+      // A pinned member whose terminal is gone: a placeholder, after everything that runs (SF-261215-01).
+      for (final e in members) if (e.standby == Standby.stopped) e,
     ];
   }
 
@@ -4462,6 +4477,10 @@ class MainState extends ChangeNotifier {
     if (members.isEmpty) return const [];
     final seen = {for (final e in listed) e.key, for (final e in elsewhereEntries) e.key};
     final out = <SessionEntry>[];
+    // The placeholders already out, by device and what they are called (SF-261215-01): a gone terminal keeps no
+    // directory ([TermSaved]), and its name is where it ran (「~/git/rapp」), so a second one of the same device, name
+    // and title stands as no second card.
+    final placeholders = <String>{};
     for (final m in members) {
       final id = m.app.device, app = m.app.bundle;
       if (app == termsEntry || isDesktopApp(app) || !h.hosts.any((x) => x.id == id) || !seen.add(m.key)) continue;
@@ -4478,6 +4497,11 @@ class MainState extends ChangeNotifier {
         } else if (list != null) {
           standby = Standby.stopped;
         }
+      }
+      final label = labelFor(id, app);
+      if (standby == Standby.stopped) {
+        final title = label?.title.isNotEmpty == true ? label!.title : name;
+        if (!placeholders.add([id, name, title].join('\n'))) continue;
       }
       out.add(SessionEntry(
         sid: null,
@@ -6200,6 +6224,8 @@ class MainState extends ChangeNotifier {
     }
     r.retry = null;
     _syncWatch(r.id);
+    // Saved 「用远端输入法」 (inline-ime §4.7): setProfile ran before start(), so sync autoEnglish now that the port owns sid.
+    if (!term && !rs.autoEnglish) port!.autoEnglish(s.sid, false);
     // start carries no pin: with automatic saving off, the first set_stream says so.
     _sentFps[s.sid] = (c.mode, c.fps, c.density, false, false);
     if (_pinned || _wantsFocus(rs, r)) _applyFps();
@@ -7619,6 +7645,156 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
+
+  // ---- 退出 (SF-261215-01) ----
+
+  /// What 「退出」 of card [e] asks before it goes ahead; null: it goes at once. A text terminal (a crew too) is asked
+  /// about only while its program works or waits for an answer, by its device's list read again (the cached one can
+  /// be seconds old); a gone one is not. A stream always says it leaves the app running on its computer.
+  Future<String?> quitQuestion(SessionEntry e) async {
+    if (isTermApp(e.app)) {
+      if (e.standby == Standby.stopped) return null;
+      final row = await _freshTermRow(e.id, e.app);
+      if (row == null || row.dead || !unfinished(row.ps)) return null;
+      return quitRunningQuestion(e.title, row.ps!);
+    }
+    return quitStreamQuestion(e.title, deviceName(e.id));
+  }
+
+  /// The question while [name]'s program runs ([ps] says what it does).
+  static String quitRunningQuestion(String name, TermPs ps) {
+    final doing = programPart(ps).text;
+    final msg = programMessage(ps);
+    return '$name 还在运行（${msg == null || msg.isEmpty ? doing : '$doing：$msg'}），退出会停掉它。';
+  }
+
+  /// The question of a stream (a desktop or an app): only the stream stops.
+  static String quitStreamQuestion(String name, String device) =>
+      '退出只停掉这里的串流、关掉这张卡。$device 上的 $name 不会退出，没存的东西还在那边。';
+
+  Future<TermRow?> _freshTermRow(String device, String term) async {
+    var row = hub?.termLists[device]?.terms.where((t) => t.id == term).firstOrNull;
+    try {
+      final list = await hub!.terms(device).timeout(termListTimeout);
+      row = list.terms.where((t) => t.id == term).firstOrNull;
+    } catch (_) {}
+    return row;
+  }
+
+  final _quitting = <String>{};
+
+  /// 「退出」 of card [e], once asked ([quitQuestion]). A text terminal: its device ends it the way 结束终端 does (its
+  /// pty, holder and program; the device decides, as for 结束终端), a view of it here closes, and it is taken off the
+  /// device's 恢复终端 list (forget_terms, as 全部清掉 does). A stream: only its stream here stops; the app on its
+  /// computer goes on. Either way its label is cleared and it leaves every project's members, so no card stands for
+  /// it again. A refusal keeps everything and is the hint (and the answer); null when done.
+  Future<String?> quitCard(SessionEntry e) async {
+    final h = hub;
+    if (h == null || !hubUsable) return _quitFailed(hubGoneWords);
+    if (!_quitting.add(e.key)) return null;
+    try {
+      if (isTermApp(e.app)) {
+        final row = await _freshTermRow(e.id, e.app);
+        if (row != null) {
+          try {
+            await h.endTerm(e.id, e.app);
+          } catch (err) {
+            final words = err is HubException ? err.message : '$err';
+            if (words != noSuchTextTerminal) {
+              final old = ['cannot be ended', 'unsupported', 'unknown op'].any(words.contains);
+              return _quitFailed(old ? '这台设备的 rApp 太旧，不能结束终端' : words);
+            }
+          }
+        }
+        final r = _records[e.key];
+        if (r != null && isTermApp(r.app)) _termEnded(r);
+        if (parseTermId(e.app)?.name case final key?) {
+          try {
+            await h.forgetTerms(e.id, [key]);
+          } catch (_) {
+            // An old device keeps no 恢复终端 list: nothing to take it off.
+          }
+        }
+      } else if (_records.containsKey(e.key) || entryFor(e.key)?.sid != null) {
+        endSession(e.key, quiet: true);
+      }
+      await _dropCard(e.id, e.app);
+      if (_disposed) return null;
+      hint = '已退出 ${e.title}';
+      notifyListeners();
+      return null;
+    } finally {
+      _quitting.remove(e.key);
+    }
+  }
+
+  /// 「退出」 of 本机's terminal row [r] ([localId]: this machine's service id): ended through this machine's service,
+  /// then as [quitCard].
+  Future<String?> quitLocalTerm(String localId, TermRow r) async {
+    final m = monitor;
+    if (m == null) return _quitFailed('本机服务没有在运行');
+    if (!r.dead) {
+      try {
+        await m.termClose(r.id);
+      } catch (err) {
+        final words = '$err';
+        if (!words.contains(noSuchTextTerminal)) return _quitFailed(words);
+      }
+    }
+    final h = hub;
+    if (h != null && hubUsable && h.hosts.any((x) => x.id == localId)) {
+      if (parseTermId(r.id)?.name case final key?) {
+        try {
+          await h.forgetTerms(localId, [key]);
+        } catch (_) {}
+      }
+    }
+    await _dropCard(localId, r.id);
+    if (_disposed) return null;
+    hint = '已退出 ${termDisplayName(r.shown, r.host)}';
+    notifyListeners();
+    return null;
+  }
+
+  /// No card stands for [app] on [device] again: its label goes (where the device keeps one), and it leaves every
+  /// project's members and 「所有项目」.
+  Future<void> _dropCard(String device, String app) async {
+    if (labelFor(device, app) != null) {
+      try {
+        await hub?.resetLabel(device, app);
+      } catch (_) {}
+    }
+    final key = '$device/$app';
+    var changed = false;
+    for (final p in projects) {
+      final n = p.members.length;
+      p.members.removeWhere((m) => m.key == key);
+      changed |= p.members.length != n;
+    }
+    final n = workspace.everywhere.length;
+    workspace.everywhere.removeWhere((a) => a.key == key);
+    changed |= workspace.everywhere.length != n;
+    if (changed) _saveWorkspace();
+  }
+
+  String _quitFailed(String words) {
+    if (!_disposed) {
+      hint = '没能退出：$words';
+      notifyListeners();
+    }
+    return words;
+  }
+
+  /// After the Host's 退出 ended its terminal [term] on [device]: it leaves 恢复终端 and its label goes.
+  Future<void> forgetQuitHost(String device, String term) async {
+    if (parseTermId(term)?.name case final key?) {
+      try {
+        await hub?.forgetTerms(device, [key]);
+      } catch (_) {}
+    }
+    await _dropCard(device, term);
+  }
+
   /// How long [_checkTermGone] and [endTermAsk] wait for the device's list.
   @visibleForTesting
   Duration termListTimeout = const Duration(seconds: 3);
@@ -7747,8 +7923,11 @@ class MainState extends ChangeNotifier {
 
   /// Sends native editor style and the hidden window set (D9: no titles in logs).
   void _syncHidden(RemoteSession rs) {
+    final compose = rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed && !rs.remoteIme;
+    _detachedComposeSent.removeWhere((sid, _) => !remote.containsKey(sid));
+    _detachedComposeSent[rs.sid] = compose;
     portOf(rs.sid)?.nativeComposerOptions(rs.sid, allowed: rs.composerAllowed,
-        compose: rs.composerAllowed && rs.profile.typeToCompose && rs.composeArmed, scale: composerScale, style: _nativeComposerStyle);
+        compose: compose, scale: composerScale, style: _nativeComposerStyle);
     final ids = rs.hiddenIds.toList()..sort();
     final last = _sentHidden[rs.sid] ?? const <int>[];
     if (!listEquals(ids, last)) {
@@ -9898,7 +10077,7 @@ class MainState extends ChangeNotifier {
     if (!_reopening.add(ref.key)) return;
     final into = (layout: l.id, n: n, was: ref.key);
     try {
-      final labelled = standbyEntries.where((e) => e.key == ref.key && e.standby == Standby.stopped).firstOrNull;
+      final labelled = _stoppedLabelled(ref.key);
       if (labelled != null) return await openStandby(labelled, into: into);
       await _waitTerm(ref.device, '正在重开终端…', () => openText(ref.device, from: ref.bundle, into: into));
     } catch (e) {
@@ -11153,8 +11332,6 @@ String inputBlockedHint(String by) {
   if (by == otherUserBy) return otherUserViewOnlyText;
   if (by == 'elevated') return elevatedBlockedHint;
   if (by == 'sas') return sasBlockedHint;
-  // Input there would land on rApp's own window (SF-261213-08).
-  if (by == 'rapp') return rappBlockedHint;
   return by.isEmpty ? '远端正在被另一台设备操作' : '远端正在被 $by 操作';
 }
 

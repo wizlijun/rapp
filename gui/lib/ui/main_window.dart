@@ -40,6 +40,7 @@ import 'log_model.dart';
 import 'log_screen.dart';
 import '../phone/form.dart' show FormChoice;
 import 'main_state.dart';
+import 'native_cover.dart';
 import 'scope_keys.dart';
 import 'overview.dart';
 import 'project_tags.dart' show ScopeToast;
@@ -51,6 +52,7 @@ import 'term_apps.dart' show LocalTermAppsSection;
 import 'tokens.dart';
 import 'top_bar.dart';
 import 'wait_card.dart';
+import 'say_bar.dart';
 
 /// Where there is nowhere to open a folder (Android), no opener: the widgets hide their button.
 Future<void> Function(String dir)? _folderOpener(BuildContext context) => caps.opensFolders
@@ -60,7 +62,7 @@ Future<void> Function(String dir)? _folderOpener(BuildContext context) => caps.o
         } catch (e) {
           // A failed share (the zip could not be made, no such folder) is shown, not left as an uncaught error.
           if (context.mounted) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('打不开这个文件夹')));
+            sayBar(ScaffoldMessenger.maybeOf(context), '打不开这个文件夹');
           }
           debugPrint('rapp: open folder failed: ${e.runtimeType}');
         }
@@ -454,14 +456,19 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                           child: state.logs
                                   ? _logScreen()
                               : state.canvas != null && state.canvasShown
-                                  // The project's canvas fills the main area (canvas plan C1).
-                                  ? CanvasPage(
-                                      state: state,
-                                      controller: state.canvas!,
-                                      host: CanvasHost.embedded,
-                                      onEnter: (_, device, term, name) =>
-                                          state.enterCanvasTerm(device, term, name),
-                                      onBack: state.backFromCanvas,
+                                  // The project's canvas fills the main area (canvas plan C1). The side panel
+                                  // and the top bar's popovers are not routes: a web view over Flutter (Windows,
+                                  // Linux) hides while they are up, or it would cover them.
+                                  ? NativeCover.also(
+                                      covered: open || state.corner != null,
+                                      child: CanvasPage(
+                                        state: state,
+                                        controller: state.canvas!,
+                                        host: CanvasHost.embedded,
+                                        onEnter: (_, device, term, name) =>
+                                            state.enterCanvasTerm(device, term, name),
+                                        onBack: state.backFromCanvas,
+                                      ),
                                     )
                               : state.overview
                                   ? Overview(state: state, monitor: widget.monitor)

@@ -68,6 +68,66 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## 项目经理：真机检查（分支 `feat/ctx-project-pm`）
+
+每个项目指派一台设备的 Host 当项目经理，记在中心服务的 `context` 文档里（`projects.<项目id>.pm` = 设备号）。新命令 `rapp ctx pm`、`rapp host send --project`，`rapp ctx ls` 带上项目经理；Host 技能 rapp-host-dispatch 加了「项目的事先找项目经理」一节。自动测试已过：rapp-cli `tests/ctx_pm.rs`（设、清、显示、--json、send --project、没设报错、权限）和 `ctx_pm` 单元测试。要两台都装上带这次改动的版本。
+
+- [ ] 东家设值（只设这两个，notemd 先不设）：`rapp ctx pm rapp 250068177`、`rapp ctx pm hemory 537063009`；每条打印「<项目> 的项目经理：<Host 名> · <设备名>（<设备号>），在线」，Host 名和设备名对
+- [ ] 另一台设备上 `rapp ctx pm hemory`、`rapp ctx ls --all` 看到的是同一个项目经理（中心服务同步）
+- [ ] 537063009 断网或关掉 rApp：`rapp ctx pm hemory` 说「不在线」，几秒内返回
+- [ ] 250068177 的 rApp 终端里 `rapp host send --project hemory -- '试一下'`：537063009 的 Host 收到「试一下（来自 …）」；输出末尾是「，hemory 的项目经理」
+- [ ] `rapp host send --project notemd -- x`：报「notemd 还没有项目经理」，并给出 `rapp ctx pm notemd <设备号>`
+- [ ] 各台 Host 重新装技能（Host 目录里 `rapp host install --harness <程序名>`）后，给 250068177 的 Host 一件 hemory 的事：它查 `rapp ctx pm hemory --json`，用 `rapp host send --project hemory` 转给 537063009，带原话和来源
+
+## 连接窗口开着时点 rApp 图标也能打开主界面：真机检查（SF-261217-02，分支 `fix/sf-261217-02`）
+
+在装了带这次改动的版本的 Mac 上试。只用这台 Mac 自己的 Dock、Finder、终端，不要切到登录窗口。
+
+- [ ] 退出 rApp 主界面（Dock 菜单「退出」），从另一台设备远程接入，等「终端连接窗口」出来。点 Dock 上的 rApp 图标：主界面出来，连接窗口还在原处。
+- [ ] 同样的状态，用 `open -a rapp`、Finder 双击 rapp.app、聚焦搜索打开，各试一次：都出主界面，只出一个。
+- [ ] 同样的状态，右键 Dock 里连接窗口那个图标，点「打开 rApp」：出主界面。
+- [ ] 连点 Dock 图标三四下：只起一个主界面（`pgrep -fl 'rapp.app/Contents/MacOS/rapp$'` 只多一个不带 `--cm` 的）。
+- [ ] 主界面开着但收在 Dock 里（关了窗口），连接窗口在前面，点 Dock 图标：主界面回到前面，没有多起一个。
+- [ ] 没有连接窗口时，点 Dock 图标照旧（主界面回到前面）。
+
+## 没登录的 AI CLI 不再注入默认模型：真机检查（SF-261217-01，分支 `fix/sf-261217-01`）
+
+在一台本来就没登录的机器上试，不要为了试去退出登录。要装带这次改动的版本，并新开终端（旧终端里还是旧钩子）。
+
+- [ ] 输入 `agy`（没登录）：先出一行「rApp：agy 还没登录，先登录；登录后下次再用 Gemini 4 Neon · H」，接着是 agy 自己的登录页，能选、能登录。原来卡住的那台机器重点看这一条：要是还停住，记下 `agy --version`、屏幕原样，再试 `command agy`（不经 rApp）停不停。
+- [ ] `claude`、`codex` 同样各试一次。
+- [ ] 登录后再开：恢复成「rApp：这次用 …（默认）」，模型对。
+- [ ] Host 派一个用没登录工具的小弟：小弟终端里说「没有启动」，「需要你」里出现这一条，Host 下一次巡视被叫醒、不自己去登录；在那台电脑上登录好以后重开能用。
+- [ ] 已登录的机器上开 `claude` / `codex` / `agy`：照旧注入，启动没有明显变慢（多约 0.1 秒）。
+
+## 结束的终端不出卡、所有卡片加「退出」：真机检查（SF-261215-01，分支 `fix/sf-261215-01`）
+
+自动测试已过：flutter `test/ui/card_quit_test.dart`（截图那种状态不出已停止卡、刷新后也不出；钉住成员同名只一张、排在后面、列满折进「还有 N 个」；退出空闲 / 运行中 / 占位 / 串流 / Host 菜单）。**测的时候只对专门新开的测试终端点「退出」，不要对在干活的真终端点。** 下面是真机：
+
+- [ ] Mac：设备列原来堆着「已停止 · 启动」虚线卡的，升级后打开总览 → 那一串没了，在干活的卡在最前；「恢复终端」里还能找到它们
+- [ ] Mac：新开一个测试终端，起个标注，在终端里 `exit` → 刷新、重连、重开总览、重启 rApp 服务后都不再冒出卡
+- [ ] Mac：项目里钉住两个同目录同名、已结束的终端 → 只出一张占位卡，排在开着的卡后面；开着的够多时占位卡在「还有 N 个」里；点「启动」照旧新开
+- [ ] Mac：测试终端里跑 `sleep 600` 之类让卡显示在干活 → 卡片「⋯」→「退出」→ 先弹「…还在运行（…），退出会停掉它」；点取消什么都不变；再来点退出 → 卡没了，被控端那个终端窗口关掉，「恢复终端」里没有它，刷新不回来
+- [ ] Mac：空闲的测试终端「⋯」→「退出」→ 不问直接关
+- [ ] Mac：串流的桌面 / app 卡「⋯」→「退出」→ 确认框写明不会退出那台电脑上的 app；确认后只关掉这里的串流，远端 app 还开着
+- [ ] Mac：本机列里的测试终端行「⋯」→「退出」→ 同样关掉
+- [ ] Mac：Host 卡片「⋯」最后一项是「退出」→ 一律先提醒「退出后不再巡检，要重新上岗才回来」；取消不动（不要真退出在岗的 Host，除非是测试用的 Host）
+- [ ] iPad：长按卡片，菜单最后一项「退出」，读屏念「退出」；运行中的先问
+- [ ] 手机（iPhone 或安卓）：设备页卡片长按 →「退出」在最后；首页 Host 卡片菜单同样有「退出」
+- [ ] Windows、Linux：卡片菜单同样有「退出」（没改 cfg(windows) 专用代码，走共用的 Dart）
+
+## 终端历史里的路径能点开：真机检查（SF-261213-35，分支 `fix/sf-261213-35`）
+
+自动测试已过：rapp-service `res::history_tests`（推进历史、服务重启、授权满 500 条、没写过的不给、已删说「不在了」、历史里的文件夹）、rapp-term `paths_with_the_history`、flutter `a path in the history opens, by a click and by a finger`。被控端要装上带这次改动的版本（取文件的核对在被控端做）。下面是真机：
+
+- [ ] Mac：rApp 文本终端里 `echo ./某个已有的.md`，再 `seq 1 200` 把它顶进历史；往上翻到那一行，点下划线 → 能打开
+- [ ] Mac：同上，翻上去之前先在「全局设置」里重启 rApp 服务（或升级一次），再翻上去点 → 能打开
+- [ ] Mac：同一个路径 `rm` 掉以后再点历史里那一行 → 提示「文件已经不在了」，不是没反应
+- [ ] Mac：清屏（`clear` 加 `printf '\e[3J'`）以后，app 里还留着下划线的旧行再点 → 提示「终端里已经找不到这个路径了，取不了」
+- [ ] iPad：手指点历史里的路径（不是阅读视图）→ 能打开；双指往上翻到更早的一屏再点一次
+- [ ] 手机（iPhone 或安卓）：阅读视图里往上翻，点历史里的路径 → 能打开；点一个已删的 → 提示条说「文件已经不在了」
+- [ ] 历史里的文件夹（`echo docs/` 再刷屏）点开 → 能看到文件夹页
+
 ## 就地写作条第一期：真机检查（已合并，INLINE-BAR，随时可能撤下来）
 
 - 撤下来的办法：规格 `2026-12-13-rapp-inline-ime-design.md` 末尾「撤下来」。先关总开关 `inlineBarOn`，要删再 revert 那次合并。
@@ -151,6 +211,29 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 项目里的「画布」入口和 3 个示例画布（SF-261214-05，feat/canvas-entry，2026-12-14）
+
+widget 测试和测试渲染截图已过（截图 `/Users/bruce/rapp/agent/250068177/crew/canvas-entry-shots/`，不是真机）。真机上看：
+
+- [ ] ① Mac：全景里选一个项目，左上角「项目」块右上角有「画布」小按钮；点一下直接进这个项目的画布（主区域），不弹菜单；旁边原来的「画布」块照旧能点
+- [ ] ② iPad：同上，点「画布」打开内置浏览器里的画布页；换一个项目再点，进的是新项目的画布
+- [ ] ③ 一个还没有画布的项目：画布页里建画布的说明下面有「项目看板」「设备和终端」「本周计划」3 个，都标「示例」；点开能看到图（Mac 的 WKWebView、iPad、安卓各看一次），顶上写「示例：不是 … 的数据」，「回到示例列表」能回去；示例里的容器拖不动、点卡片没反应
+- [ ] ④ 删掉一个示例，关掉画布再开、重启 rApp，它都不再出现；另一台设备上那个项目的示例还在（删除只记在本机）
+- [ ] ⑤ 示例开着的时候在仓库里 `rapp canvas new canvas/进度.canvas`，15 秒内画布页换成真的画布，示例列表不再出现
+- [ ] ⑥ 一个已有画布的项目：画布页照旧，没有示例，画布文件 `git diff` 干净
+- [ ] ⑦ 手机首页「画布」一段照旧（iPhone 没有项目视角，这次没加入口）
+- [ ] ⑧ Windows：等计划 D 的外壳合进来、`PlatformCaps.canvas` 改成 embedded 后，「项目」块上的「画布」会自动出现，到时看一遍
+
+### 分享外链：文档信息折叠、mermaid 画成图（SF-261214-04，fix/link-page，2026-12-14）
+
+本地渲染、无头 Chrome 亮暗截图已过（`rapp-service` 的 `res::link::page` 测试；截图 `/Users/bruce/rapp/agent/250068177/crew/link-page-shots/`）。下面要东家真分享一次（会把文档发到外网，所以没替东家做）：
+
+- [ ] ① 装上带这次改动的版本，在文档浏览里对一篇开头有 front matter、正文有 ```mermaid 图的文档点「分享外链」（比如 sotvault 的 `project/rapp/2026-12-12-claude-rapp-host-agi-model-review-materials-and-comments.md`，同一篇再分享会覆盖原来的页面）
+- [ ] ② 电脑浏览器打开链接：最上面是收起来的「文档信息」一条，点开是键值表；正文里不再有一大段 `type: … title: …` 原文和横线
+- [ ] ③ 那张 flowchart 画成了图（两个框、菱形、虚线、两行字都在），不是代码
+- [ ] ④ 手机（iPhone 的 Safari 或微信里打开）同样看一遍，亮、暗两种外观都看得清；图宽了能左右滑，不把整页撑宽
+- [ ] ⑤ 一篇没有 front matter、没有图、有图片和表格的文档再分享一次，样子和以前一样
+
 ### 新版本发布就叫醒各台的 Host 升级（SF-261214-03，feat/update-notify，2026-12-14）
 
 两台电脑 A、B 都装了带这次改动的版本，B 开着 Host 组件、巡检开着（Host 设置 › 巡检），B 的「自动升级」照常开着。testkit 已过（`host_component` 的 `a_new_version_wakes_the_host_once`、`a_new_version_wakes_nobody_without_the_patrol`；`rapp-cli` 的 `an_install_under_way_is_waited_for_not_done_again`），下面是真机：
@@ -210,6 +293,23 @@
   - C15：手机首页只列有画布的项目，所以手机上的空页只在「点进去时画布已经没了」才看得到；验收 10 在 Mac、iPad 上验。
   - C13：Mac 没有阅读页，汇报里的文件在 Flutter 的查看页里开。
   - iOS RunnerTests 的 `WebPreviewTests.testAPageThatFailsKeepsItsAddress` 在计划 C 开工前的 03eb501 上失败过一次，和画布无关；2026-12-14 门禁里整套 37 个都过了，单跑这条 3 遍也都过，像是负载下的偶发失败。再挂就单独查，不在本分支修。
+
+### 项目画布第 2 段 D：交给 Windows、Linux 机器
+
+计划 `docs/superpowers/plans/2026-12-14-rapp-canvas-p2d-desktop.md`。Mac 上的 Task 1–4（Dart 的占位和遮挡、共用头文件 `gui/desktop/canvas_rules.h`、缺网页组件时的提示）合进了 main，合并提交 `ebf6c1cd`。两台机器开工前先 `git fetch origin`，确认 `origin/main` 里有这个提交和 `gui/desktop/canvas_rules.h`。两支互不依赖，谁先做完谁先合；都要改 `gui/lib/platform_caps.dart` 的一行，后合的一方解冲突。
+
+- [x] Windows 机器：从含上面合并的 `origin/main` 开 `feat/canvas-win`（worktree `.worktrees\canvas-win`），做计划 D 的 Task 5–7；过 `scripts\check-windows.ps1 -Build` 再合进 Windows 的本机 `main`，Windows 集成 session 推送。（2026-12-14 已完成实现、WebView2 真实运行时 CSP/DOM/导航守卫验证、MSVC `canvas_rules_test`、Flutter 单测与 11 项 Windows 安装包自检）
+- [x] Linux 机器：开 `feat/canvas-linux`，做 Task 8–10；跑 Task 10 的门禁（含 `scripts/test-canvas-rules.sh`、`scripts/test-linux-canvas.sh`）再合并、推送。pacman 包把 `webkit2gtk-4.1` 放进 `optdepends`（用户 2026-12-14 定的：可选依赖）。（2026-12-14 已落地并随 `v0.15.226` 打包验证）
+- [ ] Windows 设备验收（Task 7 Step 3）做完在这里打勾。
+- [ ] Linux 设备验收（Task 10 Step 3）做完在这里打勾。
+- 已知限制：不经路由的浮层在 Windows、Linux 上会被画布盖住（DD2）：提示气泡、`ScopeToast`（它的「撤销」点不到）、`WaitCard`、SnackBar。主窗口的侧栏和顶栏的弹出层（`state.corner`）也不是路由，已经让它们开着时画布藏起来；以后再加盖在主区域上的非路由浮层，照样并进 `main_window.dart` 里 `NativeCover.also` 的条件。
+- 给原生端的（Task 5、6、8、9 写外壳时照做，审阅 2026-12-14 提的）：
+  - 窗口最小化或藏起来时，原生先把网页视图藏起来；回来以后等下一个 `shown: true` 的 `frame` 再显示。最小化时 Flutter 不出帧，应用锁这时锁上，`CanvasHole` 报不了 `shown: false`。
+  - `close` 以后还可能收到这个 `id` 的 `frame`（占位块拆掉时发的 `shown: false`），不认识的 `id` 一律不理。
+  - 缺运行时的 `failed {why: runtime}` 可以在 `create` 之后马上发：pane 会记住它，画布页挂上时读。
+  - Linux 的 `librapp_canvas.so` 目标要 `cxx_std_17`（`canvas_rules.h` 用了 `std::filesystem`、`std::optional`；Linux 模板默认是 `cxx_std_14`）。
+  - 已有的：分离出去的画布窗口在应用锁锁上时还看得见，Mac 也一样，不在这一段改。
+- 在这两支做完之前，`PlatformCaps.canvas` 在 Windows、Linux 上还是 `none`，用户看不到画布入口。
 
 ### 项目画布第 1 段：设备上验收（feat/canvas-gather，2026-12-14 合进本机 main）
 
@@ -4989,3 +5089,102 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.225-omarchy-x86_64.tar.gz`（42,938,222 bytes，`44c9e4e679a1615b19db7881e8b03db76ee91af33e97f916dcb130bfb136f03a`）
   - `rapp-omarchy-0.15.225-1-x86_64.pkg.tar.zst`（39,952,000 bytes，`7dc0253ec8e576d06fb1f6ea08f76eb6108afe263a212979bf4bf6b2bd3f160a`）
   - `rapp-0.15.225-omarchy-x86_64-SHA256SUMS`（211 bytes，`df75f96a702521a395d84f2aaaae9fe6f0a16b7b034fcbd5fdd2b1f7967e1720`）
+
+## Linux 0.15.226 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.226`（GitHub Release ID `481081527`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015226-parity.md`），按计划 D（Task 8–10）完整落地 Linux WebKitGTK 项目画布外壳（`FlView` 进 `GtkOverlay`、运行时 `dlopen` 加载 `lib/librapp_canvas.so` 且 `rapp-gui` 零 WebKit 直链、缺库返回 `failed {why: runtime}` 提示 `sudo pacman -S --needed webkit2gtk-4.1`、严格复用 `canvas_rules.h` 且仅在真实 GTK 输入后 1 秒内放行 `rapp-do:open|place`、独立窗口 `detach`/`attach` 不重载与主窗口最小化隐藏、`PlatformCaps.linux` 启用 `CanvasHost.embedded`、`optdepends` 可选依赖 `webkit2gtk-4.1`），并完整跟进上游项目画布第 2 段 C/D、`feat/update-notify`（`SF-261214-03`）、`fix/sf-261213-33` 与 `fix/sf-261213-34`。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` / 50 文件 C++ 无脚本通道守卫全过；30-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 单测全过（`rapp-patrol` 224/224、`rapp-update` 73/73、`rapp-cli --test update` 17/17）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 10 组测试 `+593/593` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.226`（Release ID `481081527`，全平台共 12 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.226-omarchy-x86_64.tar.gz`（43,107,599 bytes，`5ec8312b609198078d200c2ba28c45ba1a80a02a86402d8c0de0b26c44b8308f`）
+  - `rapp-omarchy-0.15.226-1-x86_64.pkg.tar.zst`（40,115,545 bytes，`e565224ecbf262c385f4d4777c27d073c8d7c90caefbdf85d9833a82bdb33ae6`）
+  - `rapp-0.15.226-omarchy-x86_64-SHA256SUMS`（211 bytes，`5868fb8d5b26ba2413ca2aa014ceb9827b6548b5239bcdcf73a5706ee79ee28b`）
+
+## Linux 0.15.227 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.227`（GitHub Release ID `481113228`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015227-parity.md`），为干净的版本跟随对齐发布（延续 `0.15.226` 已落地的 Linux WebKitGTK 项目画布外壳与全部功能）。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `platform_caps_test` `+15/15` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.227`（Release ID `481113228`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.227-omarchy-x86_64.tar.gz`（43,112,283 bytes，`69d725721ded21105038650fe51418fa8b47763629d9edcde95d6a29e533175a`）
+  - `rapp-omarchy-0.15.227-1-x86_64.pkg.tar.zst`（40,118,497 bytes，`cbfef98f38f210c7a7d24ba9dc04f0ad22d9786ce1e145e85f90582d2ae96cb6`）
+  - `rapp-0.15.227-omarchy-x86_64-SHA256SUMS`（211 bytes，`fae7675cc93350909665a0a3e6d53fb38a9681fc98d39b3610f338d48843db4d`）
+
+## Linux 0.15.229 版本跟随对齐发布（合并覆盖 0.15.228–0.15.229，2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.229`（GitHub Release ID `481221401`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015229-parity.md`），合并覆盖 `0.15.228`–`0.15.229`（`fix/remote-ime-align`：开启「用远端输入法」时按字母不弹写作面板、默认配置重开会话同步 `autoEnglish` 与分离窗口 `compose` 选项、字母弹框走 `openByLetter()` / `onComposeKey`，以及 Windows 被控端输入法切换）。`v0.15.228`（Release ID `481211141`）已核实无残留 Linux 资产。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `remote_session_test` / `main_state_test` / `platform_caps_test` `+522/522` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.229`（Release ID `481221401`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.229-omarchy-x86_64.tar.gz`（43,126,363 bytes，`e085b9abe39be71e305b6d74d6d5612adc251a65e5e7d6f9ebc3ceecb0a6ecaf`）
+  - `rapp-omarchy-0.15.229-1-x86_64.pkg.tar.zst`（40,127,394 bytes，`bfa2ee7777f1a17a9335c22686a6a4e550a3364ed44a813be19291b4101d5165`）
+  - `rapp-0.15.229-omarchy-x86_64-SHA256SUMS`（211 bytes，`419ecef55913c6624aacb7bbb75466d72309fb04431944ec08f2d2a691ce7775`）
+
+## Linux 0.15.230 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.230`（GitHub Release ID `481321935`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015230-parity.md`），涵盖 `fix/link-page`（`SF-261214-04`：分享外链页面折叠 YAML front matter 并内置 `pele.global.js` 渲染 Mermaid 图、暗色主题调亮灰字）与 `feat/canvas-entry`（`SF-261214-05`：总览项目块新增「画布」入口、无画布时提供 3 个交互示例画布，在 Linux WebKitGTK 嵌入式画布上直接生效）。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Rust `rapp-service` `res::link::page::` 8/8 通过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `test/canvas/` + `overview_test.dart` `+477 ~2` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.230`（Release ID `481321935`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.230-omarchy-x86_64.tar.gz`（43,406,312 bytes，`3db727864c3732048eaa8de48e603209258eb9792cd6cd9889aaa41c382a23cc`）
+  - `rapp-omarchy-0.15.230-1-x86_64.pkg.tar.zst`（40,401,820 bytes，`8d8deaf167e8aabb82e0aaf805bf3a7266caffe8860ab86bd147f10f3bc30e99`）
+  - `rapp-0.15.230-omarchy-x86_64-SHA256SUMS`（211 bytes，`11a1280313b307be7c053cae1651122ab063838e84d4f0067f0c6df37c5285f8`）
+
+## Linux 0.15.231 版本跟随对齐发布（2026-12-14）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.231`（GitHub Release ID `481378129`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-14-linux-015231-parity.md`），直接基于上游 `dec20d89` 完成纯版本对齐打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `platform_caps_test` `+15/15` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.231`（Release ID `481378129`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.231-omarchy-x86_64.tar.gz`（43,405,952 bytes，`5fbee90c024a2c21feb15b5e86a4284c4794e54888edfc1215eb24148279e6c8`）
+  - `rapp-omarchy-0.15.231-1-x86_64.pkg.tar.zst`（40,394,283 bytes，`33a26efd1854381901abd9d192486f377f28c295f1057f8473d03a42c82441fb`）
+  - `rapp-0.15.231-omarchy-x86_64-SHA256SUMS`（211 bytes，`f6e74e8920b35bbb9a5a1ea8e80a298f5940976a5f77c255dbb3d8a458dc0391`）
+
+## Linux 0.15.233 版本跟随对齐发布（合并覆盖 0.15.232–0.15.233，2026-12-15）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.233`（GitHub Release ID `481906436`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-15-linux-015233-parity.md`），合并覆盖 `0.15.232`–`0.15.233`（`fix/sf-261213-35` 终端历史里的路径点了能打开，以及 `feat/canvas-win` Windows WebView2 项目画布外壳）。`v0.15.232`（Release ID `481773521`）已核实无残留 Linux 资产。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Rust `rapp-term paths` 16/16 + `paths_with_the_history`、`rapp-service res::history_tests::` 6/6 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 5 组测试 `+525/525` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.233`（Release ID `481906436`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.233-omarchy-x86_64.tar.gz`（43,453,398 bytes，`4c518f127c96391dd9f47c680d6e3f0fed2e268ebedde9c2f97c7a4a329d1c9e`）
+  - `rapp-omarchy-0.15.233-1-x86_64.pkg.tar.zst`（40,420,212 bytes，`48557d9f07437f7271f4c9a5f55a11e89eca8cc45c0e9f092eb69a4c1caa1668`）
+  - `rapp-0.15.233-omarchy-x86_64-SHA256SUMS`（211 bytes，`f2bb93597f47dad1fcd77661dd0207cb664c9a2ab319c45f7abdda9484504d6e`）
+
+## Linux 0.15.234 版本跟随对齐发布（2026-12-15）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.234`（GitHub Release ID `481992049`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-15-linux-015234-parity.md`），涵盖 `fix/sf-261215-01`（已结束的终端不再出卡、钉住成员占位卡去重排后、所有卡片菜单增加「退出」），直接基于上游 `a6024c0a` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 7 组 `SF-261215-01` 测试 `+174/174` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.234`（Release ID `481992049`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.234-omarchy-x86_64.tar.gz`（43,467,140 bytes，`b31be5db2ff697c5138ed709e58891ee1ce412a720ecc4fdfa707e519af8dcf6`）
+  - `rapp-omarchy-0.15.234-1-x86_64.pkg.tar.zst`（40,440,650 bytes，`a35254e356f57439584cb7db21fff0fff56f4cbb8fb585673e83158306d4fcd0`）
+  - `rapp-0.15.234-omarchy-x86_64-SHA256SUMS`（211 bytes，`c584e0229c0f004b2498556146c2e14bac6661a415b06271d7ac43212ceefd3f`）
+
+## Linux 0.15.235 版本跟随对齐发布（2026-12-15）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.235`（GitHub Release ID `483373051`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-15-linux-015235-parity.md`），涵盖 `fix/host-profile-tab`（全端 Host 设置页统一保留「档案」tab、去掉重复身份弹窗与独立档案页）与 `fix/svcwin-unused-import`，直接基于上游 `63aa8052` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；`rapp-svc-windows` clippy 0 警告；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 4 组 Host UI 测试 `+143/143` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.235`（Release ID `483373051`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.235-omarchy-x86_64.tar.gz`（43,416,980 bytes，`cdef0de9cd46b627943e0010711db53c0327b01e2cd497c847bc4ddc34ed497a`）
+  - `rapp-omarchy-0.15.235-1-x86_64.pkg.tar.zst`（40,381,661 bytes，`fd078b54745460d0bf99fdec2a7cc035c892be072157fa643baffe72c7f903a7`）
+  - `rapp-0.15.235-omarchy-x86_64-SHA256SUMS`（211 bytes，`7b9cf65d1ca3e604719f12772d0e3dbee1d77e1b9c334301ec3ab261e0e6deb7`）
+
+## Linux 0.15.236 版本跟随对齐发布（2026-12-16）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.236`（GitHub Release ID `484273504`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-16-linux-015236-parity.md`），涵盖 `feat/canvas-live` & `fix/canvas-live-script`（半透明随主题色画布样式与「在干活」跨设备画布脚本）、`fix/unlock-rapp-self-op`（解锁 rApp 自操作限制与合成点击拦截）及 `feat/open-host-comm-and-security-spec`（放开同钥匙非公共设备间 Host 通讯与中心名解析），直接基于上游 `5e429bb1` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` / `test-canvas-live.py` 全过；`rapp-host-core`/`rapp-host-linux`/`rapp-service` clippy 0 警告，`rapp-service peer::` 3/3 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 4 组相关测试 `+128/128` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.236`（Release ID `484273504`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.236-omarchy-x86_64.tar.gz`（43,419,028 bytes，`08d289babf9bb15ef37e4865e75fde1830f31f6d46522ef29dd2281563401e2f`）
+  - `rapp-omarchy-0.15.236-1-x86_64.pkg.tar.zst`（40,420,955 bytes，`d19cde2f50f400fc4e7312d40ba7949c1bbbada0a149306373aa919647a7e516`）
+  - `rapp-0.15.236-omarchy-x86_64-SHA256SUMS`（211 bytes，`9ce440e650a48bf77a3e60520624b6e51ca21e7ebd9fdcdc91764e9bd8174631`）
+
+## Linux 0.15.237 版本跟随对齐发布（2026-12-16）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.237`（GitHub Release ID `484325608`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-16-linux-015237-parity.md`），纯版本对齐发布（30-crate `Cargo.lock` 均已对齐 `0.15.237`，无新增 Linux 缺口），直接基于上游 `9ade23e4` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `platform_caps_test.dart` `+16/16` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.237`（Release ID `484325608`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.237-omarchy-x86_64.tar.gz`（43,441,399 bytes，`26a1f5a917ce7bd1678f8ac295dbc34cf7dfde6efc94bbb37b18a106f8a41f41`）
+  - `rapp-omarchy-0.15.237-1-x86_64.pkg.tar.zst`（40,423,634 bytes，`70292476624f489e056a9faa031a5fc3acfad0d78beb821a4048125906ee0dc8`）
+  - `rapp-0.15.237-omarchy-x86_64-SHA256SUMS`（211 bytes，`4fce5cfc44f0f32088d756f918756a31bc0bd73ed3edeb3764ed8af1350aa138`）
+
+## Linux 0.15.238 版本跟随对齐发布（2026-12-17）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.238`（GitHub Release ID `485605518`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-17-linux-015238-parity.md`），涵盖 `fix/sf-261217-01`（`rapp-term ai-login` 与 bash/zsh/fish hook 在 AI CLI 未登录或查不出时不注入默认模型、小弟未登录叫醒 Host、`agy` 首次登录页识别）、`fix/canvas-live-u2028` 与 `feat/canvas-days-live`（「昨天今天接下来」实时三栏画布），直接基于上游 `5a80ea1f` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` / `test-canvas-live.py` / `test-canvas-days.py` 全过；Rust `--release --locked` `rapp-term` `shell_hook`/`ai_login`/`ai_start`、`rapp-patrol` 225/225、`rapp-service host::login` 9/9、clippy 0 警告；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `platform_caps_test.dart` 全过；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.238`（Release ID `485605518`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.238-omarchy-x86_64.tar.gz`（43,451,866 bytes，`3c560667d795a79441395fab73b7f899f2be4aa1dfcbbed808883ac8b119a119`）
+  - `rapp-omarchy-0.15.238-1-x86_64.pkg.tar.zst`（40,449,272 bytes，`d64bb2dc3319b17b017aeda86c34bec4dc6d193cf39ef201ad913bb2554094f0`）
+  - `rapp-0.15.238-omarchy-x86_64-SHA256SUMS`（211 bytes，`f032435d015fe80832bcbcd7ec1651df5f37a9ccf23705860ca13dd615557a72`）

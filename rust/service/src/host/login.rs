@@ -110,7 +110,12 @@ const TOOLS: [Tool; 4] = [
         ],
         ways: &["sign in", "agy login"],
         said: None,
-        menus: &["Welcome back! You are currently not signed in", "You are currently not signed in"],
+        // A first start (2026-12-17): "Welcome to the Antigravity CLI. You are currently not signed in."
+        menus: &[
+            "Welcome back! You are currently not signed in",
+            "Welcome to the Antigravity CLI. You are currently not signed in",
+            "You are currently not signed in",
+        ],
         footer: &[],
         status: Some(&["login", "--status"]),
     },
@@ -379,6 +384,13 @@ mod tests {
         assert!(need("codex", text).is_some());
         let text = claude_with(&["  ⎿  Not logged in · Please run", "     /login"]);
         assert!(need("claude", &text).is_some());
+    }
+
+    /// agy's first start without a sign-in, as seen on 2026-12-17 in a home of its own.
+    #[test]
+    fn agys_first_sign_in_page_is_read() {
+        let page = " Welcome to the Antigravity CLI. You are currently not signed in.\n\n ⣷ Signing in...\n\n Select login method:\n > 1. Continue with Google\n   2. Use enterprise SSO\n\n ↑/↓ Navigate · enter Select";
+        assert!(need("agy", page).is_some_and(|n| n.menu));
     }
 
     /// What the Host does every day must not read as its own sign-in.

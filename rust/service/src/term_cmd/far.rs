@@ -412,7 +412,8 @@ async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Op
 fn sender_name(state: &State, peer: &Peer) -> String {
     let fit = |n: &String| !n.is_empty() && !n.contains(char::is_control) && n.chars().count() <= NAME_MAX;
     let listed = peer.id.as_ref().and_then(|id| crate::pipe::known_hosts(&state.home).into_iter().find(|h| &h.id == id));
-    let named = listed.map(|h| h.name).filter(fit).or_else(|| peer.name.clone().filter(fit));
+    let centered = peer.id.as_ref().and_then(|id| rapp_ports::center_names(&state.home).remove(id));
+    let named = listed.map(|h| h.name).filter(fit).or_else(|| centered.filter(fit)).or_else(|| peer.name.clone().filter(fit));
     named.or_else(|| peer.id.clone().filter(fit)).unwrap_or_else(|| UNNAMED.into())
 }
 
@@ -1119,18 +1120,20 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn far_is_refused_like_terminals() {
+    async fn far_is_open_to_key_verified_guests_unless_terminals_are_off() {
         let a = dev(boss).await;
         let mut b = dev_as(OTHER, "Mac-B", done).await;
         meet(&a, &b);
         let ls = || json!({"cmd": "term_ls", "device": OTHER});
-        for cmd in [ls(), open(), end()] {
-            assert_eq!(a.ask(cmd).await["error"], "password required");
-        }
-        assert!(all(&mut b.asked).is_empty());
-        log_in(&a, &b);
+        // Phase 0: a key-verified peer in the same relay group reaches terminal and Host commands without prior login.
         assert_eq!(a.ask(ls()).await["ok"], true);
         assert_eq!(all(&mut b.asked).len(), 1);
+        // Also resolved by center device name (`local/device-names.json`) even without `hosts.json`.
+        std::fs::remove_file(a.dir.path().join("local/hosts.json")).unwrap();
+        let cache = json!({"store": "s", "names": {OTHER: {"name": "Studio-Center", "at": 1}}});
+        std::fs::write(a.dir.path().join("local/device-names.json"), cache.to_string()).unwrap();
+        assert_eq!(crate::ipc::device_of(&a.svc.state, "studio-center"), crate::ipc::Device::Remote(OTHER.into(), "Studio-Center".into()));
+        meet(&a, &b);
         std::fs::write(b.dir.path().join("local/term.json"), r#"{"allow":false}"#).unwrap();
         for cmd in [ls(), open(), end()] {
             assert_eq!(a.ask(cmd).await["error"], "terminal sessions are off");

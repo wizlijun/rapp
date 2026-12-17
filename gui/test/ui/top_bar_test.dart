@@ -1507,7 +1507,7 @@ void main() {
       expect(store.mine.single.windows!.single.action, RuleAction.noComposer);
     });
 
-    testWidgets('the 隐藏这类窗口 snackbar goes away on its own', (tester) async {
+    testWidgets('the 隐藏这类窗口 snackbar goes away on its own, after 10 seconds', (tester) async {
       await setup(tester, three);
       await openMenu(tester);
       await tester.tap(find.byKey(const Key('window-row-2')), buttons: kSecondaryButton);
@@ -1515,7 +1515,10 @@ void main() {
       await tester.tap(find.text('隐藏这类窗口'));
       await settle(tester);
       expect(find.text('已隐藏，可在 app 配置里改'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
+      // A line with a button (撤销) stays 10 seconds (SF-261213-34).
+      await tester.pump(const Duration(seconds: 9));
+      expect(find.text('已隐藏，可在 app 配置里改'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
       await settle(tester);
       expect(find.text('已隐藏，可在 app 配置里改'), findsNothing);
       await openMenu(tester);

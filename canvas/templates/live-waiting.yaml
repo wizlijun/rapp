@@ -1,0 +1,12 @@
+id: live-waiting
+v: 1
+title: 在等下一句的会话
+unit: key
+needs: { kind: [会话位置] }
+layout:
+  x: none
+  y: { order: at }
+  structure: none
+card: { title: title, sub: text }
+tone: { field: state, map: { working: ok, blocked: bad, idle: idle } }
+limits: { cards: 6 }

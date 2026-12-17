@@ -73,7 +73,7 @@ fn linux_page_of(u: &Value) -> Option<&str> {
     })
 }
 
-pub async fn run(what: Upd, yes: bool, timeout: Option<u64>, out: Out) -> ! {
+pub async fn run(what: Upd, yes: bool, timeout: Option<u64>, proxy: Option<String>, out: Out) -> ! {
     let secs = timeout.unwrap_or(match what {
         Upd::Install => 900,
         Upd::Check => 300,
@@ -88,7 +88,7 @@ pub async fn run(what: Upd, yes: bool, timeout: Option<u64>, out: Out) -> ! {
     preflight(&u, out);
     match what {
         Upd::Check => {
-            let u = check(&c).await;
+            let u = check(&c, proxy.as_deref()).await;
             if u["state"] == "ready" {
                 let line = format!("有新版本 {}，已下载好（当前 {}）", text(&u["latest"]), text(&u["current"]));
                 let v = json!({"result": "ready", "current": u["current"], "latest": u["latest"], "needs_confirm": u["needs_confirm"]});
@@ -97,7 +97,7 @@ pub async fn run(what: Upd, yes: bool, timeout: Option<u64>, out: Out) -> ! {
             unexpected(&u, out)
         }
         Upd::Install => {
-            let u = check(&c).await;
+            let u = check(&c, proxy.as_deref()).await;
             // rApp's own auto install got there first: nothing is fetched or started again, its version is waited for.
             if u["state"] == "installing" && u["latest"].is_string() {
                 let (from, to) = (u["current"].clone(), u["latest"].clone());
@@ -185,11 +185,15 @@ fn unexpected(u: &Value, out: Out) -> ! {
 }
 
 /// Asks for a check and waits for its end, saying how far the download got.
-async fn check(c: &Clock) -> Value {
+async fn check(c: &Clock, proxy: Option<&str>) -> Value {
     c.out.progress("检查中…");
     // `wait`: the reply comes once this check is done, so no stale result is read after it.
     let wait = c.left();
-    let mut asked = tokio::spawn(ipc::call(json!({"cmd":"update_check","wait":true}), wait));
+    let mut req = json!({"cmd":"update_check","wait":true});
+    if let Some(p) = proxy {
+        req["proxy"] = json!(p);
+    }
+    let mut asked = tokio::spawn(ipc::call(req, wait));
     let mut said = String::new();
     let mut replied = false;
     loop {
@@ -197,9 +201,13 @@ async fn check(c: &Clock) -> Value {
             tokio::select! {
                 r = &mut asked => {
                     replied = true;
-                    if r.ok().and_then(Result::ok).is_none() {
-                        c.left();
-                        c.out.fail("not_running", NOT_RUNNING, None);
+                    match r.ok().and_then(Result::ok) {
+                        Some(v) if v["ok"] == true => {}
+                        Some(v) => refused(c, &v),
+                        None => {
+                            c.left();
+                            c.out.fail("not_running", NOT_RUNNING, None);
+                        }
                     }
                 }
                 _ = c.sleep() => {}

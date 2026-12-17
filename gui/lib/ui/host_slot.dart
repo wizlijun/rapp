@@ -8,6 +8,7 @@ import '../hub_client.dart' show TermRow;
 import '../term/term_id.dart' show isTermApp, termDisplayName;
 import 'card_reveal.dart';
 import 'host_card_menu.dart';
+import 'card_menu.dart' show CardMenuAction;
 import 'local_terms.dart' show termRowCard;
 import 'main_state.dart';
 import 'session_block.dart';
@@ -45,6 +46,7 @@ typedef LocalRowWiring = ({
   void Function(String term)? onFront,
   void Function(TermRow row, List<String> keys)? onAnswer,
   void Function(String term)? onReset,
+  CardMenuAction Function(TermRow row)? onQuit,
 });
 
 /// Device [deviceId]'s Host card for the top of its column, keyed `host-slot-<deviceId>` and shown when asked

@@ -259,21 +259,58 @@ pub(crate) fn still_guest(state: &State, peer: &Peer) -> bool {
     peer.guest && !peer.fp.is_some_and(|fp| state.paired.contains(&fp))
 }
 
-/// What a guest may ask (center spec §11: holding the relay key is the gate for the center service, while all else
-/// on this computer needs its password): a ping, the sink notices that spread where the center service is, the
-/// share list (only the center service's share is in it for a guest), and a forward to a port shared as the center
-/// service (kind `state`, the share `crate::companion` makes for it). Not `mux`: `relay_link` serves that before `serve_value`, and each request inside it comes back here.
-pub(crate) fn guest_may(state: &State, v: &Value) -> bool {
+/// What a guest may ask: during Phase 0 cross-device Host communication verification
+/// (`docs/superpowers/specs/2026-12-16-rapp-host-comm-security-design.md`), a key-verified guest (`peer.fp.is_some()`)
+/// on a non-public computer may use the service-to-service Host communication, terminal, resource, share and status
+/// channels without a prior device-password login. Vault secrets (`AuthGet`), exec-permission policy (`Trust`,
+/// `SetTrust`), Host cron `approve`, and GUI desktop/app screen sessions (`Open`, `ListApps`, `ListInstalled`,
+/// `WatchScreen`, `HandOver`) still require a paired device. Not `mux`: `relay_link` serves that before `serve_value`,
+/// and each request inside it comes back here.
+pub(crate) fn guest_may(_state: &State, v: &Value) -> bool {
     match serde_json::from_value::<Op>(v.clone()) {
-        Ok(Op::Ping | Op::StateSink { .. } | Op::ListShares) => true,
-        Ok(Op::Forward { port }) => is_center_share(state, port),
+        Ok(
+            Op::Ping
+            | Op::StateSink { .. }
+            | Op::ListShares
+            | Op::Forward { .. }
+            | Op::Shares
+            | Op::Share { .. }
+            | Op::Unshare { .. }
+            | Op::TermCmd { .. }
+            | Op::ListTerms
+            | Op::WatchTerms
+            | Op::AppCmd { .. }
+            | Op::ResList { .. }
+            | Op::ResDir { .. }
+            | Op::ResGet { .. }
+            | Op::ResPreview { .. }
+            | Op::ResPut { .. }
+            | Op::ResOpen { .. }
+            | Op::ResLink { .. }
+            | Op::Load { .. }
+            | Op::WatchLoad
+            | Op::Components
+            | Op::WatchComponents
+            | Op::SetComponent { .. }
+            | Op::AiUsage
+            | Op::WatchAiUsage
+            | Op::AiUsageTasks { .. }
+            | Op::AiUsageDaily { .. }
+            | Op::AiUsageRefresh
+            | Op::HostProfile { .. }
+            | Op::HostGet
+            | Op::HostSet { .. }
+            | Op::HostInit { .. }
+            | Op::HostAct { .. }
+            | Op::Diag { .. }
+            | Op::CanvasList { .. }
+            | Op::CanvasFiles { .. }
+            | Op::ProjectFile { .. }
+            | Op::CanvasPlace { .. },
+        ) => true,
+        Ok(Op::HostCron { ref act, .. }) => act != "approve",
         _ => false,
     }
-}
-
-/// Whether `port` is shared as this device's center service (kind `state`).
-pub(crate) fn is_center_share(state: &State, port: u16) -> bool {
-    state.shares.get(port).is_some_and(|s| s.kind.as_deref() == Some("state"))
 }
 
 /// The request `v`, already read from `s`. `mux` is not served here (it is only meaningful as the

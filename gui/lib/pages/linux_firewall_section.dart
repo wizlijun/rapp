@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../linux_firewall.dart';
 import '../ui/controls.dart';
 import '../ui/popup_motion.dart';
+import '../ui/say_bar.dart';
 
 typedef FirewallCheck = Future<FirewallReport> Function({required int port,
   required List<String> localAddresses, bool authorize});
@@ -75,7 +76,7 @@ class _LinuxFirewallSectionState extends State<LinuxFirewallSection> {
           RappButton.quiet(label: '关闭', onPressed: () => Navigator.pop(context)),
           RappButton.quiet(label: '复制命令', onPressed: command == null ? null : () async {
             await Clipboard.setData(ClipboardData(text: command));
-            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制放行命令')));
+            if (context.mounted) sayBar(ScaffoldMessenger.of(context), '已复制放行命令');
           }),
         ],
       );

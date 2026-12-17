@@ -161,7 +161,14 @@ const otherGroupTitle = '未归项目的';
 /// [groups] with each group's standing cards ([SessionEntry.standby]) moved to its end, in their order.
 List<SessionGroup> standLast(List<SessionGroup> groups) => [
       for (final g in groups)
-        SessionGroup(g.title, [...g.entries.where((e) => e.standby == null), ...g.entries.where((e) => e.standby != null)],
+        SessionGroup(
+            g.title,
+            [
+              ...g.entries.where((e) => e.standby == null),
+              ...g.entries.where((e) => e.standby == Standby.open),
+              // The placeholders of pinned members whose terminal is gone, after all else (SF-261215-01).
+              ...g.entries.where((e) => e.standby == Standby.stopped),
+            ],
             projectId: g.projectId),
     ];
 

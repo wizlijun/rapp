@@ -41,8 +41,10 @@ rapp app key [设备/]<app> --chat <对话名> [--hold 秒] [--json] <键>[,<键
 （<app> 写名字或编号，比如 claude、antigravity、grok；只有 Mac 上的 app 能这样用）
 （发话前要东家在卡片上点头：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等；key 在 enter 前还有别的键，就只写 enter 再运行）
 （上一句的回复取走以前不能再发；退出码 4 是不知道发出去没有，先去 app 里看一眼，别直接重发）
-rapp update [--yes] [--timeout 秒] [--json]      立即升级到最新版
-rapp update check [--timeout 秒] [--json]       只检查（并下载），不装
+rapp update [--yes] [--proxy URL] [--timeout 秒] [--json]
+                                                 立即升级到最新版（支持 http/https/socks5/socks5h 代理）
+rapp update check [--proxy URL] [--timeout 秒] [--json]
+                                                 只检查（并下载），不装
 rapp update status [--json]                     看升级状态
 rapp update rollback [--timeout 秒] [--json]    回到上一版
 rapp center                                     看中心服务
@@ -67,9 +69,11 @@ rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
 rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
 rapp res link <文件> [--json]          把文件发成外链（用中心服务设置里的分享外链），打印网址
-rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单
+rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单，还有项目经理
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
+rapp ctx pm <项目> [设备号|--clear] [--json]   这个项目归哪台设备的 Host 管：不写设备号是看，写了是设，--clear 去掉
+（项目经理记在中心服务上，各设备都看得到；只记设备号，名字每次现查；只有同一把钥匙下的设备能设、能当）
 rapp ctx speak on|off                  让这个项目里的 Agent 写给人的话说人话：往 AGENTS.md / CLAUDE.md 写一节，或去掉
 rapp gather add --scope <项目|free> --kind <词> --title <一句话> [--layer project|personal] [--key 键] [--state 词] [--text 说明] [--url 网址] [--file 路径] [--commit 提交] [--src 类别] [--at 时间] [--until 时间] [--value 数 --unit 单位] [--who host|person|program] [--session <设备>/<终端>] [--json] [--strict]   把一件事记进项目
 rapp gather add --stdin [--scope <项目|free>] [--session <设备>/<终端>] [--json] [--strict]   一行一条 JSON，批量记
@@ -99,7 +103,7 @@ rapp host install --harness <程序名> [--dir 目录]   把 Host 的技能写�
 rapp host rename [--yes] [--dir 目录] [--json]   把 Host 目录里的中文文件名换成英文名：不带 --yes 只列出要改什么；带 --yes 才改，先备份到 .rapp-host/
 rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量和工资
 rapp host lessons [--dir 目录] [--json]   看每条带序号的经验用到了几次、分在几个日子、最后一次哪天、够不够候选、是不是久没用到（只读）
-rapp host send [--on 设备] [--wait 秒] [--json] [--] <一句话>   给这台（或那台）的 Host 送一句话：收得下就送，收不下马上说为什么
+rapp host send [--on 设备|--project 项目] [--wait 秒] [--json] [--] <一句话>   给这台（或那台、或这个项目的项目经理）的 Host 送一句话：收得下就送，收不下马上说为什么
 rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
 rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
 rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次
@@ -142,7 +146,7 @@ pub enum Cmd {
     /// `rapp term restore`: no picks = all; `list` stands alone. With `forget` the picks are keys, whose records are deleted; with
     /// none nothing is, and the terminals are only not offered any more.
     TermRestore { list: bool, forget: bool, picks: Vec<String> },
-    Update { what: Upd, yes: bool, timeout: Option<u64>, json: bool },
+    Update { what: Upd, yes: bool, timeout: Option<u64>, proxy: Option<String>, json: bool },
     /// `rapp center [on|off]` (`rapp state` is the old name): None shows, Some turns the center
     /// service on or off.
     Center { on: Option<bool> },
@@ -364,17 +368,26 @@ fn is_key(s: &str) -> bool {
 }
 
 const TIMEOUT_ERROR: &str = "--timeout 后面要写秒数";
+const PROXY_ERROR: &str = "--proxy 后面要写代理地址（支持 http://、https://、socks5://、socks5h://）";
 
 fn update(args: &[String]) -> Result<Cmd, String> {
-    let (mut what, mut yes, mut timeout, mut json) = (None, false, None, false);
+    let (mut what, mut yes, mut timeout, mut proxy, mut json) = (None, false, None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
+        if let Some(raw) = a.strip_prefix("--proxy=") {
+            proxy = Some(rapp_update::validate_proxy(raw).map_err(|_| PROXY_ERROR.to_string())?);
+            continue;
+        }
         match a.as_str() {
             "--yes" => yes = true,
             "--json" => json = true,
             "--timeout" => {
                 let n = it.next().and_then(|v| v.parse::<u64>().ok()).filter(|&n| n >= 1).ok_or(TIMEOUT_ERROR)?;
                 timeout = Some(n);
+            }
+            "--proxy" => {
+                let raw = it.next().ok_or(PROXY_ERROR)?;
+                proxy = Some(rapp_update::validate_proxy(raw).map_err(|_| PROXY_ERROR.to_string())?);
             }
             flag if flag.starts_with("--") => return Err(format!("不认识的选项：{flag}")),
             word if what.is_none() => {
@@ -395,7 +408,10 @@ fn update(args: &[String]) -> Result<Cmd, String> {
     if timeout.is_some() && what == Upd::Status {
         return Err("rapp update status 不用 --timeout".into());
     }
-    Ok(Cmd::Update { what, yes, timeout, json })
+    if proxy.is_some() && !matches!(what, Upd::Install | Upd::Check) {
+        return Err("只有 rapp update 和 rapp update check 能用 --proxy".into());
+    }
+    Ok(Cmd::Update { what, yes, timeout, proxy, json })
 }
 
 fn share(args: &[String]) -> Result<Cmd, String> {
@@ -660,18 +676,43 @@ mod tests {
 
     #[test]
     fn update_commands() {
-        let u = |what, yes, timeout, json| Ok(Cmd::Update { what, yes, timeout, json });
-        assert_eq!(p("update"), u(Upd::Install, false, None, false));
-        assert_eq!(p("update --yes --timeout 30 --json"), u(Upd::Install, true, Some(30), true));
-        assert_eq!(p("update check --json"), u(Upd::Check, false, None, true));
-        assert_eq!(p("update --json check"), u(Upd::Check, false, None, true));
-        assert_eq!(p("update status"), u(Upd::Status, false, None, false));
-        assert_eq!(p("update rollback --timeout 5"), u(Upd::Rollback, false, Some(5), false));
+        let u = |what, yes, timeout, proxy: Option<&str>, json| {
+            Ok(Cmd::Update { what, yes, timeout, proxy: proxy.map(String::from), json })
+        };
+        assert_eq!(p("update"), u(Upd::Install, false, None, None, false));
+        assert_eq!(p("update --yes --timeout 30 --json"), u(Upd::Install, true, Some(30), None, true));
+        assert_eq!(
+            p("update --proxy socks5://127.0.0.1:1080"),
+            u(Upd::Install, false, None, Some("socks5://127.0.0.1:1080"), false)
+        );
+        assert_eq!(
+            p("update --proxy=http://127.0.0.1:7890 --yes"),
+            u(Upd::Install, true, None, Some("http://127.0.0.1:7890"), false)
+        );
+        assert_eq!(
+            p("update check --proxy socks5h://127.0.0.1:1080 --json"),
+            u(Upd::Check, false, None, Some("socks5h://127.0.0.1:1080"), true)
+        );
+        assert_eq!(p("update check --json"), u(Upd::Check, false, None, None, true));
+        assert_eq!(p("update --json check"), u(Upd::Check, false, None, None, true));
+        assert_eq!(p("update status"), u(Upd::Status, false, None, None, false));
+        assert_eq!(p("update rollback --timeout 5"), u(Upd::Rollback, false, Some(5), None, false));
         assert_eq!(p("update status --timeout 3").unwrap_err(), "rapp update status 不用 --timeout");
+        assert_eq!(p("update status --proxy http://127.0.0.1:7890").unwrap_err(), "只有 rapp update 和 rapp update check 能用 --proxy");
+        assert_eq!(p("update rollback --proxy socks5://127.0.0.1:1080").unwrap_err(), "只有 rapp update 和 rapp update check 能用 --proxy");
         assert_eq!(p("update check --yes").unwrap_err(), "只有 rapp update 能用 --yes");
         assert_eq!(p("update rollback --yes").unwrap_err(), "只有 rapp update 能用 --yes");
         for bad in ["update --timeout 0", "update --timeout x", "update --timeout", "update --timeout -3"] {
             assert_eq!(p(bad).unwrap_err(), "--timeout 后面要写秒数", "{bad}");
+        }
+        for bad in [
+            "update --proxy",
+            "update --proxy=",
+            "update --proxy 127.0.0.1:1080",
+            "update --proxy ftp://127.0.0.1:21",
+            "update --proxy http://",
+        ] {
+            assert_eq!(p(bad).unwrap_err(), PROXY_ERROR, "{bad}");
         }
         assert_eq!(p("update now").unwrap_err(), "不认识的命令：update now");
         assert_eq!(p("update check status").unwrap_err(), "多写了：status");

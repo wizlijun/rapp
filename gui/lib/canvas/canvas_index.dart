@@ -63,13 +63,18 @@ class CachedBundle {
 /// What is known of a project's canvases: the device that has the repo, its canvas directory and canvases, and the
 /// files fetched so far by canvas file.
 class CanvasCache {
-  CanvasCache({this.device, this.canvasDir, List<String>? canvases, Map<String, CachedBundle>? files})
+  CanvasCache(
+      {this.device, this.canvasDir, List<String>? canvases, Map<String, CachedBundle>? files, Set<String>? hiddenExamples})
       : canvases = canvases ?? [],
-        files = files ?? {};
+        files = files ?? {},
+        hiddenExamples = hiddenExamples ?? {};
   String? device;
   String? canvasDir;
   List<String> canvases;
   Map<String, CachedBundle> files;
+
+  /// The example canvases deleted on this device (canvas_examples.dart): they do not come back.
+  Set<String> hiddenExamples;
 
   Map<String, Object?> toJson() => {
         'device': device,
@@ -78,6 +83,7 @@ class CanvasCache {
         'files': {
           for (final e in files.entries) e.key: {'digest': e.value.digest, 'at': e.value.at, 'bundle': e.value.bundle},
         },
+        if (hiddenExamples.isNotEmpty) 'hidden_examples': (hiddenExamples.toList()..sort()),
       };
 
   static CanvasCache fromJson(Object? j) {
@@ -86,6 +92,7 @@ class CanvasCache {
     if (j['device'] is String) c.device = j['device'] as String;
     if (j['canvas_dir'] is String) c.canvasDir = j['canvas_dir'] as String;
     if (j['canvases'] case final List l) c.canvases = [for (final s in l) if (s is String) s];
+    if (j['hidden_examples'] case final List l) c.hiddenExamples = {for (final s in l) if (s is String) s};
     if (j['files'] case final Map f) {
       for (final e in f.entries) {
         final v = e.value;

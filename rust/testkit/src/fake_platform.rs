@@ -90,8 +90,6 @@ struct State {
 
     cover: Option<(Rect, bool)>,
     elevated: Option<Rect>,
-    /// rApp's own window is in front (`InputOps::front_blocked`).
-    rapp_front: bool,
     /// Where an enabled "Paste" menu item is (`ControlOps::paste_item_at`).
     paste_item: Option<Rect>,
     focus_chain: Option<Vec<Rect>>,
@@ -251,7 +249,6 @@ impl FakePlatform {
             pastes: Vec::new(),
             cover: None,
             elevated: None,
-            rapp_front: false,
             paste_item: None,
             focus_chain: None,
             focus_delay: None,
@@ -445,10 +442,6 @@ impl FakePlatform {
 
     pub fn set_elevated(&self, r: Option<Rect>) {
         self.st().elevated = r;
-    }
-
-    pub fn set_rapp_front(&self, on: bool) {
-        self.st().rapp_front = on;
     }
 
     pub fn fail_capture(&self, reason: Option<&str>) {
@@ -832,9 +825,6 @@ impl InputOps for FakeInput {
     fn blocked_by(&mut self, at: Point) -> Option<String> {
         let s = lock_state(&self.0);
         s.elevated.filter(|r| r.contains_point(at)).map(|_| "elevated".to_string())
-    }
-    fn front_blocked(&mut self) -> Option<String> {
-        lock_state(&self.0).rapp_front.then(|| "rapp".to_string())
     }
 }
 

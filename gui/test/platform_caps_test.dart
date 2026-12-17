@@ -29,8 +29,14 @@ void main() {
     expect(PlatformCaps.forOs('macos').canvas, CanvasHost.embedded);
     expect(PlatformCaps.forOs('ios').canvas, CanvasHost.browser);
     expect(PlatformCaps.forOs('android').canvas, CanvasHost.browser);
-    expect(PlatformCaps.forOs('windows').canvas, CanvasHost.none);
-    expect(PlatformCaps.forOs('linux').canvas, CanvasHost.none);
+  });
+
+  test('Linux has the canvas in the main window', () {
+    expect(PlatformCaps.forOs('linux').canvas, CanvasHost.embedded);
+  });
+
+  test('Windows has the canvas in the main window', () {
+    expect(PlatformCaps.forOs('windows').canvas, CanvasHost.embedded);
   });
 
   test('Linux and Windows stay as they are', () {

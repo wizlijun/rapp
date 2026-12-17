@@ -19,6 +19,7 @@ import '../view/reader.dart';
 import '../view/share_link.dart' show boxOf, linkable, shareMenu;
 import 'from_store.dart';
 import '../ui/popup_motion.dart';
+import '../ui/say_bar.dart';
 
 /// So many files of one device are shown before the person asks for the rest.
 const _shown = 100;
@@ -88,7 +89,7 @@ abstract class _OfFilesState<W extends _OfFiles, T> extends State<W> {
 
   void _tell(String words) {
     if (!mounted) return;
-    widget.phone ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(words))) : _state.say(words);
+    widget.phone ? sayBar(ScaffoldMessenger.of(context), words) : _state.say(words);
   }
 }
 

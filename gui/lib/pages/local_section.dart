@@ -26,6 +26,7 @@ import 'linux_firewall_section.dart';
 import '../linux_firewall.dart';
 import '../ui/alert_marks.dart';
 import '../ui/popup_motion.dart';
+import '../ui/say_bar.dart';
 
 /// What the 密码 row shows while hidden: a fixed length, so the real length stays private too.
 const passwordMask = '••••••••';
@@ -269,7 +270,7 @@ class _LocalSectionState extends State<LocalSection> {
       promptThenOpen(() => m.checkPermissions(prompt: true), () => widget.openSettings(p));
 
   void _say(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted) sayBar(ScaffoldMessenger.of(context), text);
   }
 
   Future<void> _control(ServiceAction a) async {

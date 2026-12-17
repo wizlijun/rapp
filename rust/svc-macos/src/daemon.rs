@@ -461,7 +461,7 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream, pending: tokio::sync::OwnedSe
         Request::SpawnScreenHost { uid, args, env } => {
             hand::serve_screen_spawn(sh, s, uid, args, env).await
         }
-        Request::FetchUpdate { version } => fetch_update(&sh, &mut s, version).await,
+        Request::FetchUpdate { version, proxy } => fetch_update(&sh, &mut s, version, proxy).await,
         Request::ApplyUpdate { version } => swap(&sh, &mut s, Some(version)).await,
         Request::Rollback => swap(&sh, &mut s, None).await,
         Request::SetOwner { name } => {
@@ -559,13 +559,13 @@ fn status_base(sh: &Shared) -> Response {
 // ---------------------------------------------------------------------------------------------
 
 /// Answers at once; the download and checks run in the background, progress shows in `status`.
-async fn fetch_update(sh: &Arc<Shared>, s: &mut UnixStream, version: String) {
+async fn fetch_update(sh: &Arc<Shared>, s: &mut UnixStream, version: String, proxy: Option<String>) {
     match sh.up.start_fetch(&version) {
         Ok(start) => {
             let _ = write_line(s, &Response::ok()).await;
             if start {
                 let sh = sh.clone();
-                tokio::task::spawn_blocking(move || match sh.up.run_fetch(&version) {
+                tokio::task::spawn_blocking(move || match sh.up.run_fetch_with_proxy(&version, proxy.as_deref()) {
                     Ok(()) => sh
                         .log
                         .line(&format!("update {version} downloaded and verified")),
@@ -758,6 +758,7 @@ mod tests {
             },
             Request::FetchUpdate {
                 version: "1".into(),
+                proxy: None,
             },
             Request::ApplyUpdate {
                 version: "1".into(),

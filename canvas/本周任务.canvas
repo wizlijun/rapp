@@ -1,0 +1,1568 @@
+{
+ "rapp": {
+  "v": 1,
+  "kind": "source"
+ },
+ "nodes": [
+  {
+   "id": "g-timeline",
+   "type": "group",
+   "x": 1602,
+   "y": 78,
+   "width": 300,
+   "height": 746,
+   "label": "时间轴 · 紫色是发版",
+   "color": "6"
+  },
+  {
+   "id": "g-open",
+   "type": "group",
+   "x": 1602,
+   "y": 838,
+   "width": 300,
+   "height": 170,
+   "label": "还没做完",
+   "color": "3"
+  },
+  {
+   "id": "g-画布",
+   "type": "group",
+   "x": 0,
+   "y": 78,
+   "width": 172,
+   "height": 543,
+   "label": "画布 6"
+  },
+  {
+   "id": "g-总览界面",
+   "type": "group",
+   "x": 186,
+   "y": 78,
+   "width": 508,
+   "height": 543,
+   "label": "总览界面 17"
+  },
+  {
+   "id": "g-主题",
+   "type": "group",
+   "x": 708,
+   "y": 78,
+   "width": 172,
+   "height": 543,
+   "label": "主题 6"
+  },
+  {
+   "id": "g-Host 与命令",
+   "type": "group",
+   "x": 894,
+   "y": 78,
+   "width": 508,
+   "height": 543,
+   "label": "Host 与命令 17"
+  },
+  {
+   "id": "g-手机与输入",
+   "type": "group",
+   "x": 1416,
+   "y": 78,
+   "width": 172,
+   "height": 543,
+   "label": "手机与输入 6"
+  },
+  {
+   "id": "g-官网、升级与发版",
+   "type": "group",
+   "x": 0,
+   "y": 635,
+   "width": 172,
+   "height": 373,
+   "label": "官网和升级 3"
+  },
+  {
+   "id": "g-连接与设备",
+   "type": "group",
+   "x": 186,
+   "y": 635,
+   "width": 340,
+   "height": 373,
+   "label": "连接与设备 5"
+  },
+  {
+   "id": "g-安全与批准",
+   "type": "group",
+   "x": 540,
+   "y": 635,
+   "width": 340,
+   "height": 373,
+   "label": "安全与批准 8"
+  },
+  {
+   "id": "g-终端与桌面",
+   "type": "group",
+   "x": 894,
+   "y": 635,
+   "width": 508,
+   "height": 373,
+   "label": "终端与桌面 10"
+  },
+  {
+   "id": "g-文件与分享",
+   "type": "group",
+   "x": 1416,
+   "y": 635,
+   "width": 172,
+   "height": 373,
+   "label": "文件与分享 3"
+  },
+  {
+   "id": "title",
+   "type": "text",
+   "x": 0,
+   "y": 0,
+   "width": 820,
+   "height": 68,
+   "text": "## rApp 本周任务 · 12-07 → 12-14 · 79 个任务 · 40 条依赖"
+  },
+  {
+   "id": "legend",
+   "type": "text",
+   "x": 834,
+   "y": 0,
+   "width": 1068,
+   "height": 68,
+   "text": "✓ 做完 · ◐ 在做 · ○ 没做 · ↺ 撤回过 · ⚑ 真机未验 ｜ 每块里按合并时间排：先从上到下，再往右  \n箭头从上游指到下游 ｜ 橙线 = 等它合进 · 红线 = 撤回、重做、作废 · 青线 = 由它发现 ｜ 出处见报告"
+  },
+  {
+   "id": "day-12-07",
+   "type": "text",
+   "x": 1614,
+   "y": 118,
+   "width": 132,
+   "height": 46,
+   "text": "**12-07** 周一"
+  },
+  {
+   "id": "day-12-08",
+   "type": "text",
+   "x": 1758,
+   "y": 118,
+   "width": 132,
+   "height": 46,
+   "text": "**12-08** 周二"
+  },
+  {
+   "id": "day-12-09",
+   "type": "text",
+   "x": 1614,
+   "y": 172,
+   "width": 132,
+   "height": 46,
+   "text": "**12-09** 周三"
+  },
+  {
+   "id": "day-12-10",
+   "type": "text",
+   "x": 1758,
+   "y": 172,
+   "width": 132,
+   "height": 46,
+   "text": "**12-10** 周四"
+  },
+  {
+   "id": "day-12-11",
+   "type": "text",
+   "x": 1614,
+   "y": 226,
+   "width": 132,
+   "height": 46,
+   "text": "**12-11** 周五"
+  },
+  {
+   "id": "day-12-12",
+   "type": "text",
+   "x": 1758,
+   "y": 226,
+   "width": 132,
+   "height": 46,
+   "text": "**12-12** 周六"
+  },
+  {
+   "id": "day-12-13",
+   "type": "text",
+   "x": 1614,
+   "y": 280,
+   "width": 132,
+   "height": 46,
+   "text": "**12-13** 周日"
+  },
+  {
+   "id": "rel-0.15.215",
+   "type": "text",
+   "x": 1758,
+   "y": 280,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.215** 13:50"
+  },
+  {
+   "id": "rel-0.15.216",
+   "type": "text",
+   "x": 1614,
+   "y": 334,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.216** 14:56"
+  },
+  {
+   "id": "rel-0.15.217",
+   "type": "text",
+   "x": 1758,
+   "y": 334,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.217** 15:47"
+  },
+  {
+   "id": "rel-0.15.218",
+   "type": "text",
+   "x": 1614,
+   "y": 388,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.218** 16:55"
+  },
+  {
+   "id": "rel-0.15.219",
+   "type": "text",
+   "x": 1758,
+   "y": 388,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.219** 18:24"
+  },
+  {
+   "id": "rel-0.15.220",
+   "type": "text",
+   "x": 1614,
+   "y": 442,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.220** 19:14"
+  },
+  {
+   "id": "rel-0.15.221",
+   "type": "text",
+   "x": 1758,
+   "y": 442,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.221** 20:18"
+  },
+  {
+   "id": "rel-0.15.222",
+   "type": "text",
+   "x": 1614,
+   "y": 496,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.222** 21:07"
+  },
+  {
+   "id": "rel-0.15.223",
+   "type": "text",
+   "x": 1758,
+   "y": 496,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.223** 23:24"
+  },
+  {
+   "id": "day-12-14",
+   "type": "text",
+   "x": 1614,
+   "y": 550,
+   "width": 132,
+   "height": 46,
+   "text": "**12-14** 周一"
+  },
+  {
+   "id": "rel-0.15.224",
+   "type": "text",
+   "x": 1758,
+   "y": 550,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.224** 02:40"
+  },
+  {
+   "id": "rel-0.15.225",
+   "type": "text",
+   "x": 1614,
+   "y": 604,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.225** 10:22"
+  },
+  {
+   "id": "rel-0.15.226",
+   "type": "text",
+   "x": 1758,
+   "y": 604,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.226** 12:36"
+  },
+  {
+   "id": "rel-0.15.227",
+   "type": "text",
+   "x": 1614,
+   "y": 658,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.227** 13:24"
+  },
+  {
+   "id": "rel-0.15.228",
+   "type": "text",
+   "x": 1758,
+   "y": 658,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.228** 15:36"
+  },
+  {
+   "id": "rel-0.15.229",
+   "type": "text",
+   "x": 1614,
+   "y": 712,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.229** 15:47"
+  },
+  {
+   "id": "rel-0.15.230",
+   "type": "text",
+   "x": 1758,
+   "y": 712,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.230** 17:32"
+  },
+  {
+   "id": "rel-0.15.231",
+   "type": "text",
+   "x": 1614,
+   "y": 766,
+   "width": 132,
+   "height": 46,
+   "color": "6",
+   "text": "**0.15.231** 18:20"
+  },
+  {
+   "id": "open-todo",
+   "type": "text",
+   "x": 1614,
+   "y": 878,
+   "width": 276,
+   "height": 118,
+   "text": "**○ 没做** SF-261213-31  \n**◐ 在做** 画布-p2D  \n**⚑ 真机未验** 45 张"
+  },
+  {
+   "id": "t-画布-p1",
+   "type": "text",
+   "x": 12,
+   "y": 116,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**画布-p1** ✓  \n汇聚 gather"
+  },
+  {
+   "id": "t-画布-p2A",
+   "type": "text",
+   "x": 12,
+   "y": 201,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**画布-p2A** ✓  \n推导和命令"
+  },
+  {
+   "id": "t-画布-p2B",
+   "type": "text",
+   "x": 12,
+   "y": 286,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**画布-p2B** ✓  \n画布页"
+  },
+  {
+   "id": "t-画布-p2C",
+   "type": "text",
+   "x": 12,
+   "y": 371,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**画布-p2C** ✓  \n应用里的画布"
+  },
+  {
+   "id": "t-画布-p2D",
+   "type": "text",
+   "x": 12,
+   "y": 456,
+   "width": 148,
+   "height": 68,
+   "color": "3",
+   "text": "**画布-p2D** ◐  \nWin/Linux 外壳"
+  },
+  {
+   "id": "t-SF-261214-05",
+   "type": "text",
+   "x": 12,
+   "y": 541,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261214-05** ✓⚑  \n项目里的画布入口"
+  },
+  {
+   "id": "t-SF-261212-01",
+   "type": "text",
+   "x": 198,
+   "y": 116,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-01** ✓  \n设备列宽"
+  },
+  {
+   "id": "t-SF-261212-10",
+   "type": "text",
+   "x": 198,
+   "y": 201,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-10** ✓⚑  \n桌面分组重复"
+  },
+  {
+   "id": "t-SF-261212-16",
+   "type": "text",
+   "x": 198,
+   "y": 286,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-16** ✓⚑  \n看不到5小时限额"
+  },
+  {
+   "id": "t-SF-261212-13",
+   "type": "text",
+   "x": 198,
+   "y": 371,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-13** ✓⚑  \n应用归到桌面组"
+  },
+  {
+   "id": "t-SF-261212-17",
+   "type": "text",
+   "x": 198,
+   "y": 456,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-17** ✓⚑  \nDuo 上列宽返工"
+  },
+  {
+   "id": "t-SF-261212-19",
+   "type": "text",
+   "x": 198,
+   "y": 541,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-19** ✓⚑  \n模型档位标记"
+  },
+  {
+   "id": "t-SF-261213-01",
+   "type": "text",
+   "x": 366,
+   "y": 116,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-01** ✓⚑  \n多行列宽不一"
+  },
+  {
+   "id": "t-SF-261213-04",
+   "type": "text",
+   "x": 366,
+   "y": 201,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-04** ✓⚑  \n读不到模型显示?"
+  },
+  {
+   "id": "t-SF-261213-05",
+   "type": "text",
+   "x": 366,
+   "y": 286,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-05** ✓⚑  \n去掉剪贴板卡片"
+  },
+  {
+   "id": "t-SF-261213-06",
+   "type": "text",
+   "x": 366,
+   "y": 371,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-06** ✓⚑  \n一行最多几列"
+  },
+  {
+   "id": "t-SF-261213-21",
+   "type": "text",
+   "x": 366,
+   "y": 456,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-21** ✓⚑  \n打星应用统一"
+  },
+  {
+   "id": "t-SF-261213-24",
+   "type": "text",
+   "x": 366,
+   "y": 541,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-24** ✓⚑  \n项目区卡片宽度"
+  },
+  {
+   "id": "t-SF-261213-22",
+   "type": "text",
+   "x": 534,
+   "y": 116,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-22** ✓⚑  \nHost 只留一项"
+  },
+  {
+   "id": "t-SF-261213-23",
+   "type": "text",
+   "x": 534,
+   "y": 201,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-23** ✓⚑  \n今日算力不准"
+  },
+  {
+   "id": "t-SF-261213-27",
+   "type": "text",
+   "x": 534,
+   "y": 286,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-27** ✓⚑  \n工时和真实时间"
+  },
+  {
+   "id": "t-SF-261214-01",
+   "type": "text",
+   "x": 534,
+   "y": 371,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261214-01** ✓  \n底部项目区"
+  },
+  {
+   "id": "t-SF-261213-32",
+   "type": "text",
+   "x": 534,
+   "y": 456,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-32** ✓⚑  \n算力流量排版统一"
+  },
+  {
+   "id": "t-SF-261213-12",
+   "type": "text",
+   "x": 720,
+   "y": 116,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-12** ✓⚑  \n去掉背景图"
+  },
+  {
+   "id": "t-SF-261213-10",
+   "type": "text",
+   "x": 720,
+   "y": 201,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-10** ✓⚑  \nPaper 主题"
+  },
+  {
+   "id": "t-SF-261213-11",
+   "type": "text",
+   "x": 720,
+   "y": 286,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-11** ✓  \nBull 红色主题"
+  },
+  {
+   "id": "t-SF-261213-15",
+   "type": "text",
+   "x": 720,
+   "y": 371,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-15** ✓⚑  \nPaper/Bull 补完"
+  },
+  {
+   "id": "t-SF-261213-16",
+   "type": "text",
+   "x": 720,
+   "y": 456,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-16** ✓  \n「确定」看不到字"
+  },
+  {
+   "id": "t-SF-261213-20",
+   "type": "text",
+   "x": 720,
+   "y": 541,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-20** ✓⚑  \nPaper 按钮不渐变"
+  },
+  {
+   "id": "t-执行权限-①",
+   "type": "text",
+   "x": 552,
+   "y": 673,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**执行权限-①** ✓  \n判定与审计"
+  },
+  {
+   "id": "t-执行权限-②",
+   "type": "text",
+   "x": 552,
+   "y": 758,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**执行权限-②** ✓  \n三道闸、放行卡"
+  },
+  {
+   "id": "t-执行权限-③",
+   "type": "text",
+   "x": 552,
+   "y": 843,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**执行权限-③** ✓  \n启动前查放行"
+  },
+  {
+   "id": "t-c-506ad76d",
+   "type": "text",
+   "x": 552,
+   "y": 928,
+   "width": 148,
+   "height": 68,
+   "color": "1",
+   "text": "**c-506ad76d** ↺  \n13-08 第一次合并"
+  },
+  {
+   "id": "t-c-3b90e99e",
+   "type": "text",
+   "x": 720,
+   "y": 673,
+   "width": 148,
+   "height": 68,
+   "color": "1",
+   "text": "**c-3b90e99e** ↺  \n撤回 13-08"
+  },
+  {
+   "id": "t-SF-261213-14",
+   "type": "text",
+   "x": 720,
+   "y": 758,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-14** ✓⚑  \nWindows 应用锁"
+  },
+  {
+   "id": "t-SF-261213-08",
+   "type": "text",
+   "x": 720,
+   "y": 843,
+   "width": 148,
+   "height": 68,
+   "color": "1",
+   "text": "**SF-261213-08** ↺  \n批准不限手机"
+  },
+  {
+   "id": "t-SF-261213-31",
+   "type": "text",
+   "x": 720,
+   "y": 928,
+   "width": 148,
+   "height": 68,
+   "text": "**SF-261213-31** ○  \n绕开批准的漏洞"
+  },
+  {
+   "id": "t-SF-261211-02",
+   "type": "text",
+   "x": 906,
+   "y": 116,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261211-02** ✓  \nHost 卡片标题"
+  },
+  {
+   "id": "t-SF-261212-03",
+   "type": "text",
+   "x": 906,
+   "y": 201,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-03** ✓  \n内存警告不准"
+  },
+  {
+   "id": "t-rapp-app-0",
+   "type": "text",
+   "x": 906,
+   "y": 286,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**rapp-app-0** ✓  \n探针（只合文档）"
+  },
+  {
+   "id": "t-SF-261212-14",
+   "type": "text",
+   "x": 906,
+   "y": 371,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-14** ✓⚑  \niPad 设置一屏"
+  },
+  {
+   "id": "t-SF-261212-15",
+   "type": "text",
+   "x": 906,
+   "y": 456,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-15** ✓⚑  \n设置页横屏两列"
+  },
+  {
+   "id": "t-rapp-app-a",
+   "type": "text",
+   "x": 906,
+   "y": 541,
+   "width": 148,
+   "height": 68,
+   "color": "1",
+   "text": "**rapp-app-a** ↺  \n执行层（重做过）"
+  },
+  {
+   "id": "t-SF-261211-01",
+   "type": "text",
+   "x": 1074,
+   "y": 116,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261211-01** ✓⚑  \n主机资源诊断"
+  },
+  {
+   "id": "t-rapp-app-b",
+   "type": "text",
+   "x": 1074,
+   "y": 201,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**rapp-app-b** ✓  \n命令层"
+  },
+  {
+   "id": "t-SF-261213-03",
+   "type": "text",
+   "x": 1074,
+   "y": 286,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-03** ✓⚑  \n模型页矩阵表"
+  },
+  {
+   "id": "t-SF-261213-02",
+   "type": "text",
+   "x": 1074,
+   "y": 371,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-02** ✓  \n去掉「实验」"
+  },
+  {
+   "id": "t-SF-261213-07",
+   "type": "text",
+   "x": 1074,
+   "y": 456,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-07** ✓  \n用量记错终端"
+  },
+  {
+   "id": "t-SF-261213-09",
+   "type": "text",
+   "x": 1074,
+   "y": 541,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-09** ✓  \n灵魂矩阵布局"
+  },
+  {
+   "id": "t-SF-261213-13",
+   "type": "text",
+   "x": 1242,
+   "y": 116,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-13** ✓  \n顶部数字区"
+  },
+  {
+   "id": "t-SF-261213-17",
+   "type": "text",
+   "x": 1242,
+   "y": 201,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-17** ✓⚑  \nAntigravity 打字"
+  },
+  {
+   "id": "t-rapp-app-keys",
+   "type": "text",
+   "x": 1242,
+   "y": 286,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**rapp-app-keys** ✓  \nclear / key"
+  },
+  {
+   "id": "t-SF-261213-28",
+   "type": "text",
+   "x": 1242,
+   "y": 371,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-28** ✓⚑  \n8 个上限不算常驻"
+  },
+  {
+   "id": "t-SF-261214-02",
+   "type": "text",
+   "x": 1242,
+   "y": 456,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261214-02** ✓  \n模型矩阵"
+  },
+  {
+   "id": "t-term命令-p1",
+   "type": "text",
+   "x": 906,
+   "y": 673,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**term命令-p1** ✓  \n本机终端"
+  },
+  {
+   "id": "t-term命令-p2",
+   "type": "text",
+   "x": 906,
+   "y": 758,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**term命令-p2** ✓  \n别的设备终端"
+  },
+  {
+   "id": "t-会话历史-p1",
+   "type": "text",
+   "x": 906,
+   "y": 843,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**会话历史-p1** ✓  \n会话编号"
+  },
+  {
+   "id": "t-会话历史-p2",
+   "type": "text",
+   "x": 906,
+   "y": 928,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**会话历史-p2** ✓  \n收起再接回"
+  },
+  {
+   "id": "t-会话历史-p3",
+   "type": "text",
+   "x": 1074,
+   "y": 673,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**会话历史-p3** ✓  \n盘点"
+  },
+  {
+   "id": "t-SF-261211-04",
+   "type": "text",
+   "x": 1074,
+   "y": 758,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261211-04** ✓  \n串流多用户顶栏"
+  },
+  {
+   "id": "t-SF-261211-03",
+   "type": "text",
+   "x": 1074,
+   "y": 843,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261211-03** ✓⚑  \n手动复位窗口"
+  },
+  {
+   "id": "t-SF-261212-12",
+   "type": "text",
+   "x": 1074,
+   "y": 928,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-12** ✓⚑  \nWin 复制粘贴键"
+  },
+  {
+   "id": "t-SF-261213-30",
+   "type": "text",
+   "x": 1242,
+   "y": 673,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-30** ✓⚑  \n相对路径能点"
+  },
+  {
+   "id": "t-SF-261213-33",
+   "type": "text",
+   "x": 1242,
+   "y": 758,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-33** ✓⚑  \n新建终端可取消"
+  },
+  {
+   "id": "t-SF-261212-18",
+   "type": "text",
+   "x": 198,
+   "y": 673,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-18** ✓⚑  \n改名后各处一致"
+  },
+  {
+   "id": "t-SF-261212-11",
+   "type": "text",
+   "x": 198,
+   "y": 758,
+   "width": 148,
+   "height": 68,
+   "color": "1",
+   "text": "**SF-261212-11** ↺⚑  \n折叠设备不连接"
+  },
+  {
+   "id": "t-SF-261213-18",
+   "type": "text",
+   "x": 198,
+   "y": 843,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-18** ✓⚑  \n扫码加设备"
+  },
+  {
+   "id": "t-SF-261213-25",
+   "type": "text",
+   "x": 198,
+   "y": 928,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-25** ✓⚑  \n回前台自动重连"
+  },
+  {
+   "id": "t-SF-261213-29",
+   "type": "text",
+   "x": 366,
+   "y": 673,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-29** ✓⚑  \n锁屏不挡服务"
+  },
+  {
+   "id": "t-SF-261212-09",
+   "type": "text",
+   "x": 1428,
+   "y": 116,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-09** ✓⚑  \n长按不弹菜单"
+  },
+  {
+   "id": "t-SF-261212-04",
+   "type": "text",
+   "x": 1428,
+   "y": 201,
+   "width": 148,
+   "height": 68,
+   "color": "1",
+   "text": "**SF-261212-04** ↺  \n剪贴板互相抢"
+  },
+  {
+   "id": "t-SF-261212-07",
+   "type": "text",
+   "x": 1428,
+   "y": 286,
+   "width": 148,
+   "height": 68,
+   "color": "1",
+   "text": "**SF-261212-07** ↺⚑  \n语音断线不丢字"
+  },
+  {
+   "id": "t-SF-261212-06",
+   "type": "text",
+   "x": 1428,
+   "y": 371,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-06** ✓⚑  \n远程菜单「粘贴」"
+  },
+  {
+   "id": "t-SF-261213-19",
+   "type": "text",
+   "x": 1428,
+   "y": 456,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-19** ✓⚑  \n语音条位置"
+  },
+  {
+   "id": "t-SF-261213-26",
+   "type": "text",
+   "x": 1428,
+   "y": 541,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-26** ✓⚑  \n键盘按钮三种点法"
+  },
+  {
+   "id": "t-SF-261212-08",
+   "type": "text",
+   "x": 1428,
+   "y": 673,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-08** ✓⚑  \n格式不支持时"
+  },
+  {
+   "id": "t-SF-261213-34",
+   "type": "text",
+   "x": 1428,
+   "y": 758,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261213-34** ✓⚑  \n复制提示关不掉"
+  },
+  {
+   "id": "t-SF-261214-04",
+   "type": "text",
+   "x": 1428,
+   "y": 843,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261214-04** ✓⚑  \n分享页折叠信息"
+  },
+  {
+   "id": "t-SF-261212-02",
+   "type": "text",
+   "x": 12,
+   "y": 673,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-02** ✓  \npublic relay 说明"
+  },
+  {
+   "id": "t-SF-261212-05",
+   "type": "text",
+   "x": 12,
+   "y": 758,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261212-05** ✓  \nrelay 说明返工"
+  },
+  {
+   "id": "t-SF-261214-03",
+   "type": "text",
+   "x": 12,
+   "y": 843,
+   "width": 148,
+   "height": 68,
+   "color": "4",
+   "text": "**SF-261214-03** ✓⚑  \n发版叫醒 Host"
+  }
+ ],
+ "edges": [
+  {
+   "id": "e01",
+   "fromNode": "t-SF-261213-27",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-32",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "接着改"
+  },
+  {
+   "id": "e02",
+   "fromNode": "t-SF-261213-08",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-31",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "等它合进",
+   "color": "3"
+  },
+  {
+   "id": "e03",
+   "fromNode": "t-SF-261212-11",
+   "fromSide": "right",
+   "toNode": "t-SF-261213-29",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "沿用规则"
+  },
+  {
+   "id": "e04",
+   "fromNode": "t-SF-261213-23",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-27",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "沿用"
+  },
+  {
+   "id": "e05",
+   "fromNode": "t-SF-261212-11",
+   "fromSide": "right",
+   "toNode": "t-SF-261213-25",
+   "toSide": "right",
+   "toEnd": "arrow",
+   "label": "沿用规则"
+  },
+  {
+   "id": "e06",
+   "fromNode": "t-SF-261213-01",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-24",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "沿用排法"
+  },
+  {
+   "id": "e07",
+   "fromNode": "t-SF-261213-06",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-24",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "沿用排法"
+  },
+  {
+   "id": "e08",
+   "fromNode": "t-SF-261212-10",
+   "fromSide": "right",
+   "toNode": "t-SF-261213-21",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "补漏"
+  },
+  {
+   "id": "e09",
+   "fromNode": "t-SF-261212-13",
+   "fromSide": "right",
+   "toNode": "t-SF-261213-21",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "沿用分组"
+  },
+  {
+   "id": "e10",
+   "fromNode": "t-SF-261213-16",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-20",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "由它查出",
+   "color": "5"
+  },
+  {
+   "id": "e11",
+   "fromNode": "t-SF-261213-14",
+   "fromSide": "top",
+   "toNode": "t-SF-261213-16",
+   "toSide": "bottom",
+   "toEnd": "arrow",
+   "label": "由它发现",
+   "color": "5"
+  },
+  {
+   "id": "e12",
+   "fromNode": "t-SF-261213-10",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-15",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "补完"
+  },
+  {
+   "id": "e13",
+   "fromNode": "t-SF-261213-11",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-15",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "补完"
+  },
+  {
+   "id": "e14",
+   "fromNode": "t-SF-261213-09",
+   "fromSide": "right",
+   "toNode": "t-SF-261213-13",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "由它发现",
+   "color": "5"
+  },
+  {
+   "id": "e15",
+   "fromNode": "t-SF-261213-05",
+   "fromSide": "right",
+   "toNode": "t-SF-261213-12",
+   "toSide": "bottom",
+   "toEnd": "arrow",
+   "label": "作废它的改动",
+   "color": "1"
+  },
+  {
+   "id": "e16",
+   "fromNode": "t-SF-261213-12",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-10",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "沿用规则"
+  },
+  {
+   "id": "e17",
+   "fromNode": "t-SF-261213-12",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-11",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "沿用规则"
+  },
+  {
+   "id": "e18",
+   "fromNode": "t-SF-261212-14",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-09",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "返工"
+  },
+  {
+   "id": "e19",
+   "fromNode": "t-SF-261213-01",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-06",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e20",
+   "fromNode": "t-SF-261212-19",
+   "fromSide": "top",
+   "toNode": "t-SF-261213-04",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e21",
+   "fromNode": "t-SF-261212-17",
+   "fromSide": "top",
+   "toNode": "t-SF-261213-01",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e22",
+   "fromNode": "t-SF-261212-01",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261212-17",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "返工"
+  },
+  {
+   "id": "e23",
+   "fromNode": "t-SF-261212-14",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261212-15",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "同一套规则"
+  },
+  {
+   "id": "e24",
+   "fromNode": "t-SF-261212-02",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261212-05",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "返工"
+  },
+  {
+   "id": "e25",
+   "fromNode": "t-c-506ad76d",
+   "fromSide": "right",
+   "toNode": "t-c-3b90e99e",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "撤回",
+   "color": "1"
+  },
+  {
+   "id": "e26",
+   "fromNode": "t-c-3b90e99e",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261213-08",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "重做",
+   "color": "1"
+  },
+  {
+   "id": "e27",
+   "fromNode": "t-画布-p1",
+   "fromSide": "bottom",
+   "toNode": "t-画布-p2A",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e28",
+   "fromNode": "t-画布-p2A",
+   "fromSide": "bottom",
+   "toNode": "t-画布-p2B",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e29",
+   "fromNode": "t-画布-p2B",
+   "fromSide": "bottom",
+   "toNode": "t-画布-p2C",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e30",
+   "fromNode": "t-画布-p2C",
+   "fromSide": "bottom",
+   "toNode": "t-画布-p2D",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "等它合进",
+   "color": "3"
+  },
+  {
+   "id": "e31",
+   "fromNode": "t-画布-p2D",
+   "fromSide": "bottom",
+   "toNode": "t-SF-261214-05",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "Win/Linux 等它"
+  },
+  {
+   "id": "e32",
+   "fromNode": "t-执行权限-①",
+   "fromSide": "bottom",
+   "toNode": "t-执行权限-②",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e33",
+   "fromNode": "t-执行权限-②",
+   "fromSide": "left",
+   "toNode": "t-执行权限-③",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e34",
+   "fromNode": "t-term命令-p1",
+   "fromSide": "bottom",
+   "toNode": "t-term命令-p2",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e35",
+   "fromNode": "t-term命令-p2",
+   "fromSide": "bottom",
+   "toNode": "t-会话历史-p1",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "等它合进",
+   "color": "3"
+  },
+  {
+   "id": "e36",
+   "fromNode": "t-会话历史-p1",
+   "fromSide": "bottom",
+   "toNode": "t-会话历史-p2",
+   "toSide": "top",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e37",
+   "fromNode": "t-会话历史-p2",
+   "fromSide": "right",
+   "toNode": "t-会话历史-p3",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "接着"
+  },
+  {
+   "id": "e38",
+   "fromNode": "t-rapp-app-0",
+   "fromSide": "left",
+   "toNode": "t-rapp-app-a",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "按探针结果"
+  },
+  {
+   "id": "e39",
+   "fromNode": "t-rapp-app-a",
+   "fromSide": "top",
+   "toNode": "t-rapp-app-b",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "等它合进",
+   "color": "3"
+  },
+  {
+   "id": "e40",
+   "fromNode": "t-rapp-app-b",
+   "fromSide": "right",
+   "toNode": "t-rapp-app-keys",
+   "toSide": "left",
+   "toEnd": "arrow",
+   "label": "接着"
+  }
+ ]
+}

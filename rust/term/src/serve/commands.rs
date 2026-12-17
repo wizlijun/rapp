@@ -764,16 +764,20 @@ impl Worker {
         v
     }
 
-    /// What is written like a path on the screen of `term` (see [`crate::paths::written`]), the foreground program's
-    /// directory (`cwd`), and with it the shell's and the one it opened in (`cwds`, in that order, each once). Errors are
-    /// those of [`Self::read`].
-    pub(super) async fn paths(&self, term: &str) -> Value {
-        let (st, v) = match self.page(term, 0).await {
+    /// What is written like a path on the screen of `term` (see [`crate::paths::written`]), with `lines` rows of history
+    /// before it, only those of the last name `name` when it is given; the foreground program's directory (`cwd`), and with
+    /// it the shell's and the one it opened in (`cwds`, in that order, each once). Errors are those of [`Self::read`].
+    pub(super) async fn paths(&self, term: &str, lines: u32, name: Option<&str>) -> Value {
+        let (st, v) = match self.page(term, lines).await {
             Ok(r) => r,
             Err(e) => return e,
         };
         let cols = v["cols"].as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
-        let paths = crate::paths::written(v["text"].as_str().unwrap_or(""), cols, cfg!(windows));
+        let text = v["text"].as_str().unwrap_or("");
+        let paths = match name {
+            Some(name) => crate::paths::written_named(text, cols, cfg!(windows), name),
+            None => crate::paths::written(text, cols, cfg!(windows)),
+        };
         // Every directory a relative path may be written from, the program's first (SF-261213-30).
         let mut cwds: Vec<&str> = Vec::new();
         for d in [st.cwd.as_deref(), v["dirs"]["shell"].as_str(), v["dirs"]["opened"].as_str()].into_iter().flatten() {

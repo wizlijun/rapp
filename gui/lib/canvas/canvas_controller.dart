@@ -13,6 +13,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../view/show_copy.dart' show ViewFile;
+import '../ui/workspace_store.dart' show Project;
+import 'canvas_examples.dart';
 import 'canvas_index.dart';
 import 'canvas_link.dart';
 import 'canvas_pane.dart';
@@ -201,6 +203,59 @@ class CanvasController extends ChangeNotifier {
 
   /// What the page shows now, `live` included.
   Map<String, Object?>? get shown => _shown;
+
+  // --- Examples (SF-261214-05) ---
+
+  /// The example open in place of a canvas; null when none is.
+  String? _example;
+
+  /// The project has no canvas content: no canvas in its repo, or no repo found.
+  bool get _bare => _status == CanvasStatus.empty || _status == CanvasStatus.noRepo;
+
+  /// The examples to offer: while the project has no canvas content, those not deleted on this device.
+  List<CanvasExample> get examples {
+    if (!_bare) return const [];
+    final hidden = index.cache(project).hiddenExamples;
+    return [for (final e in canvasExamples) if (!hidden.contains(e.id)) e];
+  }
+
+  /// The example shown on the page instead of a canvas; null when none is (or the project has canvas content now).
+  String? get example => _bare ? _example : null;
+
+  /// Shows example [id] on the page. Nothing is written anywhere.
+  void openExample(String id) {
+    if (_disposed || !_bare) return;
+    final scene = exampleScene(id, project: _projectOf(), now: clock());
+    if (scene == null) return;
+    _example = id;
+    _shown = scene;
+    _painted = false;
+    _notify();
+    unawaited(_set());
+  }
+
+  /// Back from an example to the list.
+  void closeExample() {
+    if (_example == null) return;
+    _example = null;
+    _shown = null;
+    _painted = false;
+    _notify();
+  }
+
+  /// Example [id] is not offered again on this device.
+  void deleteExample(String id) {
+    final c = index.cache(project);
+    if (!c.hiddenExamples.add(id)) return;
+    index.keep(project, c);
+    if (_example == id) {
+      closeExample();
+    } else {
+      _notify();
+    }
+  }
+
+  Project? _projectOf() => index.projects().where((p) => p.id == project).firstOrNull ?? Project(project, projectName);
 
   /// Starts: draws what was kept, finds the repo device, and keeps fetching until [dispose].
   Future<void> open() async {
@@ -460,6 +515,7 @@ class CanvasController extends ChangeNotifier {
   void _reset(String file) {
     _gen++;
     _file = file;
+    _example = null;
     _cooldown?.cancel();
     _cooldown = null;
     _pollTimer?.cancel();
@@ -537,6 +593,11 @@ class CanvasController extends ChangeNotifier {
       }
     }
     if (base == null) return;
+    if (_example != null) {
+      // The project has a canvas now: it replaces the example whole.
+      _example = null;
+      _painted = false;
+    }
     final next = withLive(base, liveOf);
     final prev = _shown;
     _shown = next;
@@ -567,7 +628,8 @@ class CanvasController extends ChangeNotifier {
     final s = _shown;
     if (s == null || !_ready) return;
     _painted = true;
-    await _call(() => pane.set(s, CanvasOpts(theme: _theme(), drag: drag, touch: touch)));
+    // An example is only looked at: its containers do not move.
+    await _call(() => pane.set(s, CanvasOpts(theme: _theme(), drag: drag && _example == null, touch: touch)));
   }
 
   Future<void> _call(Future<void> Function() f) async {
@@ -596,7 +658,7 @@ class CanvasController extends ChangeNotifier {
           case CanvasDoOpen(:final node):
             _open(node);
           case CanvasDoPlace(:final node, :final r):
-            if (!drag) return;
+            if (!drag || _example != null) return;
             unawaited(place(node, r).then((w) {
               if (w != null && !_disposed) say(w);
             }));
@@ -611,6 +673,8 @@ class CanvasController extends ChangeNotifier {
   /// A tap on node [id]: a working card's terminal, a card's report, a file, a link; anything else does nothing.
   void _open(String id) {
     final cb = onOpen;
+    // An example's cards have no records and no sessions behind them.
+    if (_example != null) return;
     final nodes = _shown?['nodes'];
     if (cb == null || nodes is! List) return;
     final n = nodes.whereType<Map>().where((n) => n['id'] == id).firstOrNull;

@@ -2,11 +2,13 @@
 // and the one channel all panes share.
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_hole.dart';
 import 'package:rapp/canvas/canvas_link.dart';
 import 'package:rapp/canvas/canvas_pane.dart';
-import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/tokens.dart';
 
 void main() {
@@ -199,14 +201,54 @@ void main() {
     expect(done, isTrue);
   });
 
-  test('canDetach only on macOS', () {
-    final saved = caps;
-    addTearDown(() => caps = saved);
-    for (final os in ['macos', 'ios', 'android', 'windows', 'linux']) {
-      caps = PlatformCaps.forOs(os);
-      final p = ChannelCanvasPane();
-      expect(p.canDetach, os == 'macos', reason: os);
+  test('canDetach on the three computers only', () {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    for (final p in TargetPlatform.values) {
+      debugDefaultTargetPlatformOverride = p;
+      final pane = ChannelCanvasPane();
+      expect(pane.canDetach, {TargetPlatform.macOS, TargetPlatform.windows, TargetPlatform.linux}.contains(p),
+          reason: p.name);
     }
+  });
+
+  testWidgets('a desktop pane creates its view and sends frames', (t) async {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    ChannelCanvasPane();
+    expect(sent.where((c) => c.method == 'create'), isEmpty, reason: 'macOS makes its view through AppKitView');
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final p = ChannelCanvasPane();
+    expect(sent.last.method, 'create');
+    expect(sent.last.arguments, {'id': p.id});
+    final view = p.view();
+    expect(view, isA<CanvasHole>());
+    await t.pumpWidget(MaterialApp(theme: themeDataFor(RappTheme.matrix), home: Scaffold(body: view)));
+    await t.pump();
+    final frame = sent.lastWhere((c) => c.method == 'frame');
+    expect((frame.arguments as Map).keys.toSet(), {'id', 'x', 'y', 'width', 'height', 'shown', 'bg'});
+    expect((frame.arguments as Map)['id'], p.id);
+    expect((frame.arguments as Map)['shown'], isTrue);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  test('failed carries why', () async {
+    final p = ChannelCanvasPane();
+    final heard = <CanvasEvent>[];
+    p.events.listen(heard.add);
+    await fromNative({'id': p.id, 'what': 'failed', 'why': 'runtime'});
+    await fromNative({'id': p.id, 'what': 'failed'});
+    await pumpEventQueue();
+    expect(heard.map((e) => (e as CanvasFailed).why), ['runtime', null]);
+  });
+
+  test('a failure is kept for a page made later, until the page loads again', () async {
+    final p = ChannelCanvasPane();
+    expect(p.failed, isNull);
+    await fromNative({'id': p.id, 'what': 'failed', 'why': 'runtime'});
+    expect(p.failed?.why, 'runtime', reason: 'nobody listened, it is still known');
+    await fromNative({'id': p.id, 'what': 'ready'});
+    expect(p.failed, isNull);
   });
 
   test('newCanvasPane makes channel panes until replaced', () {

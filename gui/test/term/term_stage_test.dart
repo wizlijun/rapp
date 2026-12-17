@@ -870,6 +870,31 @@ void main() {
       expect(spans(t).first, (-2, 4, 14));
     });
 
+    // SF-261213-35: a path that went up into the history is underlined there, and a click or a finger on it opens that
+    // file; where it is drawn and where the tap lands are the same row.
+    testWidgets('a path in the history opens, by a click and by a finger', (t) async {
+      await start(t, screen: const ['plain words', 'x', 'y', 'tail'], hist: 2);
+      model.applyHistory(const TermHistory(pane: '%3', before: 0, lines: ['old docs/a.pdf', 'x'], hist: 2));
+      await t.pump();
+      await wheel(t, -2);
+      expect(spans(t), [(-2, 4, 14)]);
+      await click(t, 0, 3);
+      await t.pump(wait);
+      expect(api.asked, isEmpty, reason: 'beside the words');
+      await click(t, 0, 5);
+      await t.pump(wait);
+      await land(t);
+      expect(api.asked, [('d', docs.addr)]);
+      await click(t, 0, 12, kind: PointerDeviceKind.touch);
+      await t.pump(wait);
+      await t.pump();
+      expect(api.asked, [('d', docs.addr), ('d', docs.addr)]);
+      api.gets.last.got(const GotFile('/here/w/docs/a.pdf'));
+      await t.pump();
+      await t.pump();
+      expect(opened, ['/here/w/docs/a.pdf', '/here/w/docs/a.pdf']);
+    });
+
     testWidgets('files that MainState has only later are taken up', (t) async {
       model.apply(scr(rows));
       await show(t);

@@ -259,6 +259,10 @@ fn dispatch(argv: &[String]) -> Res<i32> {
     let Some((sub, rest)) = argv.split_first() else {
         return Err(usage("missing subcommand"));
     };
+    // For the shell hook: the rest is a CLI's own command line.
+    if sub == "ai-login" {
+        return Ok(rapp_term::ai_login::main(rest));
+    }
     let allowed: &[&str] = match sub.as_str() {
         "version" => &["json"],
         "run" => RUN_ALLOWED,

@@ -299,7 +299,7 @@ void main() {
         expect(find.byKey(const Key('block-m1/a')), findsOneWidget);
       });
 
-      testWidgets('stopped standby enters the new terminal once open', (tester) async {
+      testWidgets('a labelled terminal that is gone stands as no card (SF-261215-01)', (tester) async {
         size(tester);
         await boot(tester, apps: ['m1/a'], term: true);
         s.hub!.termLists['m1'] = TermList('m1', terms: const [], hosts: [TermHost(null, launchers: const ['Terminal'])]);
@@ -319,21 +319,10 @@ void main() {
         await labelOn(tester, 'term:pty:old');
         await tester.pumpWidget(app(th, DevicesPage(state: s, nav: nav)));
         await tester.pump();
-        holdOpen = true;
-        await tester.tap(find.byKey(const Key('block-m1/term:pty:old')));
-        await tester.pump();
-        await tester.runAsync(() async {
-          for (var i = 0; i < 8; i++) {
-            await flush();
-          }
-        });
-        await tester.pump();
-        expect(nav.now, PhoneView.home);
-        expect(held, isNotNull);
-        expect(held!['app'], 'term:pty:new');
-        await land(tester);
-        expect(nav.now, PhoneView.session);
-        expect(s.currentKey, 'm1/term:pty:new');
+        // It is in 恢复终端 on its device; the page lists what runs.
+        expect(find.byKey(const Key('block-m1/term:pty:old')), findsNothing);
+        expect(find.byKey(const Key('block-m1/a')), findsOneWidget);
+        expect(t.sent.where((m) => m['cmd'] == 'open_term'), isEmpty);
       });
 
       Future<void> pumpAll(WidgetTester tester) async {

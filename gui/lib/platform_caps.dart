@@ -154,6 +154,7 @@ class PlatformCaps {
             ctrlIsAppModifier: true,
             desktopChannel: 'rapp/windows',
             trayIcon: 'assets/tray_icon.ico',
+            canvas: CanvasHost.embedded,
           ),
         'linux' => const PlatformCaps(
             hasService: true,
@@ -169,6 +170,7 @@ class PlatformCaps {
             relocateData: true,
             ctrlIsAppModifier: true,
             desktopChannel: 'rapp/linux',
+            canvas: CanvasHost.embedded,
           ),
         // Other desktop OSes: macOS-like desktop defaults.
         _ => const PlatformCaps(

@@ -54,6 +54,51 @@ fn curl_reason(o: &crate::runner::Out) -> String {
     }
 }
 
+const MAX_PROXY_LEN: usize = 2048;
+
+/// Validates an explicit `--proxy` URL for `curl` (`http://`, `https://`, `socks5://`, `socks5h://`).
+/// Rejects empty values, whitespace/control chars, leading `-`, and missing hosts so nothing can be
+/// read as a curl flag or malformed URL. Errors never echo the proxy URL or credentials.
+pub fn validate_proxy(raw: &str) -> Result<String, String> {
+    if raw.is_empty()
+        || raw.len() > MAX_PROXY_LEN
+        || raw.starts_with('-')
+        || raw.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return Err("代理地址不对".to_string());
+    }
+    let Some((scheme, rest)) = raw.split_once("://") else {
+        return Err("代理地址不对".to_string());
+    };
+    let scheme_lc = scheme.to_ascii_lowercase();
+    if !matches!(scheme_lc.as_str(), "http" | "https" | "socks5" | "socks5h") {
+        return Err("代理地址不对".to_string());
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(after) = hostport.strip_prefix('[') {
+        let Some((ipv6, _)) = after.split_once(']') else {
+            return Err("代理地址不对".to_string());
+        };
+        ipv6
+    } else {
+        hostport.split_once(':').map_or(hostport, |(h, _)| h)
+    };
+    if host.is_empty() {
+        return Err("代理地址不对".to_string());
+    }
+    Ok(format!("{scheme_lc}://{rest}"))
+}
+
+fn push_proxy_args(args: &mut Vec<String>, proxy: Option<&str>) -> Result<(), String> {
+    if let Some(p) = proxy {
+        let valid = validate_proxy(p)?;
+        args.push("--proxy".to_string());
+        args.push(valid);
+    }
+    Ok(())
+}
+
 /// `Ok(None)`: the manifest has no asset for this platform. Errors never carry the URL.
 pub fn fetch_manifest(r: &dyn Runner, url: &str, cache_dir: &Path) -> Result<Option<Manifest>, String> {
     fetch_manifest_for(r, url, cache_dir, PLATFORM)
@@ -66,14 +111,29 @@ pub fn fetch_manifest_for(
     cache_dir: &Path,
     platform: &str,
 ) -> Result<Option<Manifest>, String> {
+    fetch_manifest_for_with_proxy(r, url, cache_dir, platform, None)
+}
+
+/// Like [`fetch_manifest_for`], optionally routing curl through `proxy` (`http://`, `https://`,
+/// `socks5://`, or `socks5h://`). Errors never carry the URL or proxy address.
+pub fn fetch_manifest_for_with_proxy(
+    r: &dyn Runner,
+    url: &str,
+    cache_dir: &Path,
+    platform: &str,
+    proxy: Option<&str>,
+) -> Result<Option<Manifest>, String> {
+    let mut args: Vec<String> = ["-fsSL", "--proto-redir", "=https", "--max-time", "30", "--max-filesize", "65536"]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    push_proxy_args(&mut args, proxy)?;
     std::fs::create_dir_all(cache_dir).map_err(|_| "建不了缓存目录".to_string())?;
     let tmp = cache_dir.join("latest.json.tmp");
     let _ = std::fs::remove_file(&tmp);
-    let args: Vec<String> = ["-fsSL", "--proto-redir", "=https", "--max-time", "30", "--max-filesize", "65536", "-o"]
-        .iter()
-        .map(|a| a.to_string())
-        .chain([s(&tmp), url.to_string()])
-        .collect();
+    args.push("-o".to_string());
+    args.push(s(&tmp));
+    args.push(url.to_string());
     let curl_prog = curl();
     let out = r.run(&curl_prog, &args).map_err(|_| "无法运行 curl".to_string());
     let bytes = match out {
@@ -130,7 +190,22 @@ fn len_of(p: &Path) -> u64 {
 /// Downloads into `<dir>/rapp-<v>.zip.part` (resuming), checks size and sha256, then renames
 /// to `.zip`. Returns the zip and the bytes fetched by this call. Progress is the `.part` size.
 pub fn download(r: &dyn Runner, dir: &Path, m: &Manifest) -> Result<(PathBuf, u64), Failure> {
+    download_with_proxy(r, dir, m, None)
+}
+
+/// Like [`download`], optionally routing curl through `proxy` (`http://`, `https://`, `socks5://`,
+/// or `socks5h://`). Errors never carry the URL or proxy address.
+pub fn download_with_proxy(
+    r: &dyn Runner,
+    dir: &Path,
+    m: &Manifest,
+    proxy: Option<&str>,
+) -> Result<(PathBuf, u64), Failure> {
     let d = Stage::Download;
+    let valid_proxy = match proxy {
+        Some(p) => Some(validate_proxy(p).map_err(|reason| fail(d, reason))?),
+        None => None,
+    };
     let v = canonical_version(&m.version).ok_or_else(|| fail(d, "版本号无法解析"))?;
     let a = &m.asset;
     std::fs::create_dir_all(dir).map_err(|_| fail(d, "建不了缓存目录"))?;
@@ -152,7 +227,7 @@ pub fn download(r: &dyn Runner, dir: &Path, m: &Manifest) -> Result<(PathBuf, u6
         before = 0;
     }
     if before < a.size {
-        let args: Vec<String> = [
+        let mut args: Vec<String> = [
             "-fL",
             "--proto-redir",
             "=https",
@@ -164,12 +239,17 @@ pub fn download(r: &dyn Runner, dir: &Path, m: &Manifest) -> Result<(PathBuf, u6
             "1024",
             "--speed-time",
             "60",
-            "-o",
         ]
         .iter()
         .map(|a| a.to_string())
-        .chain([s(&part), a.url.clone()])
         .collect();
+        if let Some(p) = &valid_proxy {
+            args.push("--proxy".to_string());
+            args.push(p.clone());
+        }
+        args.push("-o".to_string());
+        args.push(s(&part));
+        args.push(a.url.clone());
         let curl_prog = curl();
         let o = r.run(&curl_prog, &args).map_err(|_| fail(d, "无法运行 curl"))?;
         if o.code != 0 {
@@ -532,5 +612,73 @@ mod tests {
         assert_eq!(sha256_file(&zip).unwrap(), hex(&body));
         let range = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         assert_eq!(range.as_deref(), Some("bytes=1000-"));
+    }
+
+    #[test]
+    fn validate_proxy_accepts_http_and_socks5() {
+        for (raw, want) in [
+            ("http://127.0.0.1:7890", "http://127.0.0.1:7890"),
+            ("https://proxy.example:8443", "https://proxy.example:8443"),
+            ("socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080"),
+            ("socks5h://user:pass@127.0.0.1:1080", "socks5h://user:pass@127.0.0.1:1080"),
+            ("SOCKS5://[::1]:1080", "socks5://[::1]:1080"),
+            ("HTTP://localhost:8080", "http://localhost:8080"),
+        ] {
+            assert_eq!(validate_proxy(raw).unwrap(), want, "{raw}");
+        }
+        for bad in [
+            "",
+            "-x",
+            "127.0.0.1:1080",
+            "ftp://127.0.0.1:21",
+            "socks4://127.0.0.1:1080",
+            "http://",
+            "socks5://:1080",
+            "http://user@",
+            "http://[::1",
+            "http://127.0.0.1:1080 bad",
+            "http://127.0.0.1:1080\n",
+        ] {
+            let err = validate_proxy(bad).unwrap_err();
+            assert_eq!(err, "代理地址不对", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn fetch_and_download_forward_proxy_to_curl() {
+        let d = tempfile::tempdir().unwrap();
+        for proxy in ["http://127.0.0.1:7890", "socks5://127.0.0.1:1080", "socks5h://127.0.0.1:1080"] {
+            let r = FakeRunner::new().on(&curl(), |a| {
+                std::fs::write(arg_after(a, "-o").unwrap(), SAMPLE).unwrap();
+                Out::ok("")
+            });
+            let m = fetch_manifest_for_with_proxy(&r, "https://x/latest.json", d.path(), PLATFORM, Some(proxy))
+                .unwrap()
+                .unwrap();
+            assert_eq!(m.version, "0.5.0");
+            assert_eq!(arg_after(&curl_calls(&r)[0], "--proxy"), Some(proxy));
+
+            let body = data();
+            let dir = tempfile::tempdir().unwrap();
+            let want = proxy.to_string();
+            let r = appending_curl(body.clone(), move |a| {
+                assert_eq!(arg_after(a, "--proxy"), Some(want.as_str()));
+            });
+            download_with_proxy(&r, dir.path(), &manifest("0.5.0", "https://x/a.zip", &body), Some(proxy)).unwrap();
+        }
+
+        let r = FakeRunner::new().on(&curl(), |_| Out::ok(""));
+        assert_eq!(
+            fetch_manifest_for_with_proxy(&r, "https://x/latest.json", d.path(), PLATFORM, Some("ftp://127.0.0.1:21"))
+                .unwrap_err(),
+            "代理地址不对"
+        );
+        assert!(curl_calls(&r).is_empty());
+
+        let body = data();
+        let err = download_with_proxy(&r, d.path(), &manifest("0.5.0", "https://x/a.zip", &body), Some("--bad"))
+            .unwrap_err();
+        assert_eq!(err, Failure { stage: Stage::Download, reason: "代理地址不对".into() });
+        assert!(curl_calls(&r).is_empty());
     }
 }

@@ -7,7 +7,13 @@ use std::thread;
 use std::time::Duration;
 
 use rapp_update::winpkg::{self, COMPLETE_MARK};
-use rapp_update::{canonical_version, download, fetch_manifest_for, part_path, Runner, WINDOWS_PLATFORM, WINDOWS_URL};
+use rapp_update::{
+    canonical_version, download_with_proxy, fetch_manifest_for_with_proxy, part_path,
+    validate_proxy, Runner, WINDOWS_PLATFORM, WINDOWS_URL,
+};
+// Only the Windows-only pre-login check uses it; on other targets the import would be unused.
+#[cfg(windows)]
+use rapp_update::fetch_manifest_for;
 
 use crate::proto::{Mode, Phase, Response, Update};
 use crate::switch::{self, Layout};
@@ -114,7 +120,17 @@ impl UpdateShared {
 
 /// Starts fetching `version` in a background thread (one at a time).
 pub fn fetch(peer_ok: bool, st: &Arc<UpdateShared>, version: &str) -> Response {
-    fetch_impl(peer_ok, st, version, false)
+    fetch_with_proxy(peer_ok, st, version, None)
+}
+
+/// Starts fetching `version` in a background thread, optionally through `proxy`.
+pub fn fetch_with_proxy(
+    peer_ok: bool,
+    st: &Arc<UpdateShared>,
+    version: &str,
+    proxy: Option<&str>,
+) -> Response {
+    fetch_impl(peer_ok, st, version, false, proxy)
 }
 
 /// Synchronous or background fetch entry point (`automatic = true` for before-login upgrades).
@@ -123,6 +139,7 @@ pub fn fetch_impl(
     st: &Arc<UpdateShared>,
     version: &str,
     automatic: bool,
+    proxy: Option<&str>,
 ) -> Response {
     if !peer_ok {
         return Response::err("access denied");
@@ -130,6 +147,13 @@ pub fn fetch_impl(
     if !switch::version_ok(version) {
         return Response::err("invalid version");
     }
+    let proxy = match proxy {
+        Some(raw) => match validate_proxy(raw) {
+            Ok(p) => Some(p),
+            Err(_) => return Response::err("invalid proxy"),
+        },
+        None => None,
+    };
     let version = version.to_string();
 
     {
@@ -178,13 +202,23 @@ pub fn fetch_impl(
 
     let shared = st.clone();
     thread::spawn(move || {
-        let _ = run_fetch(&shared, &version, automatic);
+        let _ = run_fetch_with_proxy(&shared, &version, automatic, proxy.as_deref());
     });
     Response::ok()
 }
 
 /// Runs the fetch pipeline synchronously (also called by the prelogin auto-update timer).
 pub fn run_fetch(st: &Arc<UpdateShared>, version: &str, automatic: bool) -> Result<PathBuf, String> {
+    run_fetch_with_proxy(st, version, automatic, None)
+}
+
+/// Like [`run_fetch`], optionally routing curl through `proxy`.
+pub fn run_fetch_with_proxy(
+    st: &Arc<UpdateShared>,
+    version: &str,
+    automatic: bool,
+    proxy: Option<&str>,
+) -> Result<PathBuf, String> {
     struct FinishGuard<'a>(&'a UpdateShared);
     impl Drop for FinishGuard<'_> {
         fn drop(&mut self) {
@@ -206,7 +240,7 @@ pub fn run_fetch(st: &Arc<UpdateShared>, version: &str, automatic: bool) -> Resu
     };
 
     let url = st.effective_url();
-    let manifest = match fetch_manifest_for(&*st.runner, url, &st.cache_dir, WINDOWS_PLATFORM) {
+    let manifest = match fetch_manifest_for_with_proxy(&*st.runner, url, &st.cache_dir, WINDOWS_PLATFORM, proxy) {
         Ok(Some(m)) => m,
         Ok(None) => return Err(set_fail("清单里没有 Windows 版本")),
         Err(e) => return Err(set_fail(&e)),
@@ -245,7 +279,7 @@ pub fn run_fetch(st: &Arc<UpdateShared>, version: &str, automatic: bool) -> Resu
         }
     });
 
-    let dl_res = download(&*st.runner, &st.cache_dir, &manifest);
+    let dl_res = download_with_proxy(&*st.runner, &st.cache_dir, &manifest, proxy);
     done.store(true, Ordering::Relaxed);
     let _ = prog_thread.join();
 
@@ -1020,5 +1054,33 @@ mod tests {
         assert!(read_owner_auto_update(&p));
         std::fs::write(&p, vec![b' '; 70 * 1024]).unwrap();
         assert!(read_owner_auto_update(&p));
+    }
+
+    #[test]
+    fn fetch_with_proxy_forwards_proxy_and_rejects_bad_proxy() {
+        let d = tempfile::tempdir().unwrap();
+        let layout = Layout::new(d.path().join("install"));
+        let cache = d.path().join("cache");
+        let runner = Arc::new(FakeRunner::new().on(&rapp_update::runner::curl(), |_| {
+            rapp_update::Out::fail(7, "connect refused")
+        }));
+        let st = Arc::new(UpdateShared::new(
+            Mode::User,
+            layout,
+            "0.16.0".into(),
+            cache,
+            None,
+            runner.clone(),
+            Arc::new(|_| None),
+        ));
+        let bad = fetch_with_proxy(true, &st, "0.17.0", Some("ftp://127.0.0.1:21"));
+        assert!(!bad.ok);
+        assert_eq!(bad.error.as_deref(), Some("invalid proxy"));
+        assert!(runner.calls().is_empty());
+
+        let _ = run_fetch_with_proxy(&st, "0.17.0", false, Some("socks5://127.0.0.1:1080"));
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(rapp_update::fake::arg_after(&calls[0].1, "--proxy"), Some("socks5://127.0.0.1:1080"));
     }
 }

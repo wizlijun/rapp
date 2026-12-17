@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "rapp_canvas.cc"
   "rapp_desktop.cc"
   "rapp_windows.cc"
   "rapp_candidates.cc"
@@ -29,5 +30,25 @@ add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
+target_link_libraries(${BINARY_NAME} PRIVATE ${CMAKE_DL_LIBS})
 
-target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+target_include_directories(${BINARY_NAME} PRIVATE
+  "${CMAKE_SOURCE_DIR}"
+  "${CMAKE_SOURCE_DIR}/../desktop"
+)
+
+# Optional WebKitGTK project canvas shell loaded at runtime via dlopen.
+add_library(rapp_canvas_web SHARED
+  "canvas/rapp_canvas_web.cc"
+)
+set_target_properties(rapp_canvas_web PROPERTIES
+  OUTPUT_NAME "rapp_canvas"
+  INSTALL_RPATH "$ORIGIN"
+)
+apply_standard_settings(rapp_canvas_web)
+target_compile_features(rapp_canvas_web PRIVATE cxx_std_17)
+target_link_libraries(rapp_canvas_web PRIVATE flutter PkgConfig::GTK PkgConfig::WEBKIT)
+target_include_directories(rapp_canvas_web PRIVATE
+  "${CMAKE_SOURCE_DIR}"
+  "${CMAKE_SOURCE_DIR}/../desktop"
+)

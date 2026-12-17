@@ -12,6 +12,7 @@ import 'section_card.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import '../ui/popup_motion.dart';
+import '../ui/say_bar.dart';
 
 /// Opens [path] in the platform file manager (iOS / Android: the share sheet).
 Future<void> openFolderDefault(String path) async {
@@ -45,12 +46,12 @@ class _DataSectionState extends State<DataSection> {
     try {
       await widget.openFolder(widget.data.root);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('失败：$e')));
+      if (mounted) sayBar(ScaffoldMessenger.of(context), '失败：$e');
     }
   }
 
   void _say(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted) sayBar(ScaffoldMessenger.of(context), text);
   }
 
   Future<String?> _askPath() async {

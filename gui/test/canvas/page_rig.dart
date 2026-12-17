@@ -29,25 +29,26 @@ class PageRig {
     String? canvasDir = 'canvas/',
     bool repo = true,
     List<Project>? projects,
+    Directory? dir,
   }) {
-    dir = Directory.systemTemp.createTempSync('canvas-page');
+    this.dir = dir ?? Directory.systemTemp.createTempSync('canvas-page');
     link = FakeCanvasLink(() => Duration.zero)..up.add('d1');
     if (repo) link.lists['d1'] = ListReply(canvasDir, canvases);
     for (final f in canvases) {
       link.canvases[f] = (digest: 'v1', bundle: bundleOf(f));
     }
-    records = FakeRecords(dir.path);
+    records = FakeRecords(this.dir.path);
     index = CanvasIndex(
       link: link,
       records: records,
-      localDir: dir.path,
+      localDir: this.dir.path,
       context: () async => {
         'p': ['d1'],
       },
       projects: () => projects ?? [Project('p', 'rapp')],
     );
     pane = FakePane(() => Duration.zero);
-    state = MainState(hub: HubClient(FakeTransport()), data: DataDir(dir.path), prefs: UiPrefs());
+    state = MainState(hub: HubClient(FakeTransport()), data: DataDir(this.dir.path), prefs: UiPrefs());
   }
 
   late final Directory dir;
@@ -94,13 +95,14 @@ class PageRig {
     }
   }
 
-  /// Takes everything down; the widgets first.
-  Future<void> down(WidgetTester t) async {
+  /// Takes everything down; the widgets first. [keep]: the data directory stays, for a rig made again on it.
+  Future<void> down(WidgetTester t, {bool keep = false}) async {
     await t.pumpWidget(const SizedBox());
     controller.dispose();
     index.dispose();
     state.dispose();
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    if (keep) return;
     await t.runAsync(() async {
       try {
         dir.deleteSync(recursive: true);

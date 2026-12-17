@@ -54,7 +54,8 @@ import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
 import 'pinned_cards.dart';
-import 'session_model.dart' show SessionEntry;
+import 'session_model.dart' show SessionEntry, Standby;
+import 'card_quit.dart' show quitLocalAction;
 import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
 import 'term_tree.dart' show openedByHost, termIndent;
@@ -467,6 +468,12 @@ class _MetricsRow extends StatelessWidget {
           value: name,
           name: true,
           sub: '${entries.length} 个会话',
+          // 画布 on the block itself (SF-261214-05): one tap into this project's canvas.
+          action: switch (state.currentProject) {
+            final project? when caps.canvas != CanvasHost.none =>
+              (cell) => _CanvasChip(onTap: () => openProjectCanvas(cell, state, project)),
+            _ => null,
+          },
           onTap: (_) => switch (state.currentProject) {
             final id? => state.showProject(id),
             null => state.showPanel(PanelTab.projects),
@@ -629,9 +636,13 @@ class _MetricCell extends StatelessWidget {
     this.subParts,
     this.tip,
     this.widest,
+    this.action,
   });
 
   final String cellKey;
+
+  /// Something to tap on the block's top right, apart from the block (项目's 画布), given the block's context.
+  final Widget Function(BuildContext cell)? action;
 
   /// [sub] in parts, most needed first: as many whole parts as fit, from the first, joined with 「 · 」; none when
   /// even the first does not fit. Never cut, never shrunk.
@@ -747,7 +758,50 @@ class _MetricCell extends StatelessWidget {
             ),
     );
     // Hover on a desktop, a long press on a touch screen; the words are in [label] already.
-    return tip == null ? cell : Tooltip(message: tip, excludeFromSemantics: true, child: cell);
+    final tipped = tip == null ? cell : Tooltip(message: tip, excludeFromSemantics: true, child: cell);
+    final act = action;
+    if (act == null) return tipped;
+    // Over the block, not in it: a tap there is the action's, and it keeps its own meaning for a screen reader.
+    return Stack(children: [
+      tipped,
+      Positioned(top: 6, right: 6, child: act(context)),
+    ]);
+  }
+}
+
+/// 「画布」 on the 项目 block: an icon and the word, framed as a small button.
+class _CanvasChip extends StatelessWidget {
+  const _CanvasChip({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final radius = BorderRadius.circular(t.r);
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.text);
+    return Semantics(
+      button: true,
+      label: '打开画布',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: const Key('count-project-canvas'),
+          onTap: onTap,
+          borderRadius: radius,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(color: t.bg, borderRadius: radius, border: t.frame()),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.dashboard_outlined, size: 13, color: t.text),
+              const SizedBox(width: 4),
+              Text('画布', style: style),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -1248,6 +1302,7 @@ class _Column extends StatelessWidget {
                 ? null
                 : (r, keys) => state.hub?.replyTerm(localId, r.id, seq: r.ps?.seq, keys: keys),
             onReset: state.resetLocalTerm,
+            onQuit: localId == null ? null : (r) => quitLocalAction(state, localId, r),
           );
     final localStrain = id == null ? state.strainOf(state.localLoadId ?? '', load?.headroom) : null;
     final hostCard = hostDevice == null
@@ -1333,10 +1388,20 @@ class _Column extends StatelessWidget {
       required bool Function(T) matters,
       required List<Widget> Function(List<T> part, {required bool under}) cards,
       List<Widget> pins = const [],
+      bool Function(T)? placeholder,
     }) {
       if (card == null && items.isEmpty && pins.isEmpty) return null;
-      // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
-      final plan = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', items, keyOf, matters);
+      // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place. The
+      // placeholders (a pinned member whose terminal is gone, SF-261215-01) never take a place before what runs:
+      // after it, while the column has room ([MainState.wallShown]), the rest at the end of 「还有 N 个」.
+      final last = placeholder == null ? const [] : [for (final i in items) if (placeholder(i)) i];
+      final live = last.isEmpty ? items : [for (final i in items) if (!last.contains(i)) i];
+      final planned = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', live, keyOf, matters);
+      final room = planned.folded.isNotEmpty ? 0 : math.max(0, MainState.wallShown - planned.shown.length);
+      final plan = (
+        shown: [...planned.shown, ...last.take(room).cast<T>()],
+        folded: [...planned.folded, ...last.skip(room).cast<T>()],
+      );
       final under = card != null;
       final more = name == null ? colKey : '$colKey-$name';
       return Column(
@@ -1396,6 +1461,7 @@ class _Column extends StatelessWidget {
                         by: by,
                         onTap: switch (localWiring?.onFront) { final f? => () => f(r.id), _ => null },
                         onReset: switch (localWiring?.onReset) { final f? => () => f(r.id), _ => null },
+                        quit: localWiring?.onQuit?.call(r),
                         strain: localStrain!,
                         now: state.now(),
                         onAnswer: switch (localWiring?.onAnswer) { final a? => (keys) => a(r, keys), _ => null },
@@ -1408,6 +1474,7 @@ class _Column extends StatelessWidget {
             items: [...crewIn, ...crewOut],
             keyOf: (e) => e.key,
             matters: state.entryMatters,
+            placeholder: (e) => e.standby == Standby.stopped,
             cards: (part, {required under}) => blocks(part, under: under, host: crewOf));
     // Under the counts row's filter there are no cards: one list, as before the groups (spec: 照原来的位置平排).
     final termGroup = group<SessionEntry>(filtered ? null : 'term',
@@ -1415,6 +1482,7 @@ class _Column extends StatelessWidget {
         items: [for (final e in rest) if (filtered || isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
+            placeholder: (e) => e.standby == Standby.stopped,
         cards: blocks,
         pins: [for (final p in pinned.pins) if (termFavorite(p.favorite)) pinCard(p)]);
     final deskGroup = filtered
@@ -1428,6 +1496,7 @@ class _Column extends StatelessWidget {
         items: [for (final e in rest) if (!isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
+            placeholder: (e) => e.standby == Standby.stopped,
         cards: blocks,
         pins: [for (final p in pinned.pins) if (!termFavorite(p.favorite)) pinCard(p)]);
     final groups = [?hostGroup, ?termGroup, ?deskGroup];
@@ -1543,6 +1612,7 @@ class _Column extends StatelessWidget {
                 onFront: localWiring!.onFront,
                 onAnswer: localWiring.onAnswer,
                 onReset: localWiring.onReset,
+                onQuit: localWiring.onQuit,
                 modelPolicy: localId == null ? null : state.modelPolicyOf(localId),
               ),
             ),
