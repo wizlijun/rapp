@@ -11,7 +11,7 @@
 
 ## 待办
 
-- [ ] SF-261217-02 | 2026-12-17 | macOS · 有设备远程接入时，点 rApp 图标打不开主界面，只看得到「终端连接窗口」 | 已转交 Host（2026-12-17）；细节 Host 自定，不用再问。
+- [x] SF-261217-02 | 2026-12-17 | macOS · 有设备远程接入时，点 rApp 图标打不开主界面，只看得到「终端连接窗口」 | 已完成：合并提交 ea6fdff8a（功能提交 81ca46cf7，2026-12-17，本机 main，未推送、未发版；真机未验，步骤在 tasks/todo.md）。连接窗口（`--cm`）收到「打开 rApp」（点 Dock 图标、`open -a rapp`、Finder / 聚焦搜索打开、它的 Dock 菜单新加的「打开 rApp」）时：主界面在跑就叫它出来，没在跑就起一个不带 `--cm` 的新实例（5 秒内不重复起）；连接窗口自己不动。Linux 没有这个问题；Windows 有一个类似的地方（任务栏固定的图标），没改，写在报告里。`rapp update` 装完后拉主界面的情况也在报告里。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261217-02-report.md`。已转交 Host（2026-12-17）；细节 Host 自定，不用再问。
   - 现象（Host 2026-12-16 查的）：12-16 15:09 升级后服务拉起的主界面（进程 42968）15:44:32 退出（`~/Library/Logs/rapp/launchd.log`：「Engine handle was invalid」，没有崩溃报告）。之后 Brece M4 远程接入，服务起了连接窗口（`rapp --cm`，15:46:53、15:47:19）。
   - 原因：`--cm` 和主界面是同一个 app。点 Dock 图标或 `open -a rapp` 时，系统把请求交给已经在跑的 `--cm` 实例；它的 `applicationShouldHandleReopen` 只把自己的窗口提前（`gui/macos/Runner/AppDelegate.swift`），不起主界面。东家只看得到「终端连接窗口」。绕过办法是 `open -n -a rapp`。
   - 要改：`--cm` 实例收到「打开 rApp」（reopen、再次打开、Dock 菜单）时，主界面没在跑（单实例锁没人拿）就起一个主界面实例（不带 `--cm`，新实例）；主界面在跑就让它显示（现有 handOff 那一路）。`--cm` 自己的窗口照旧。Windows、Linux 看有没有同样的问题。顺带看 `rapp update` 装完新版后有没有把主界面拉起来，只记不改。
