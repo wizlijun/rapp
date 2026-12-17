@@ -727,6 +727,8 @@ Future<String?> writeDraft(
   d.notes.clear();
   final failed = <String>[];
   var stale = false;
+  // What the device says of [doc] (`soul` or `scope`), a file written alone, as the new base.
+  void take(String doc, Map now) => doc == 'soul' ? d.rebase(soul: now) : d.rebase(scope: now);
   // A part past its time may be written behind it: read again ([hostGet]) and see. Null: it is.
   // [doc]: `soul` or `scope`, a file written alone; null: rapp-host.json.
   Future<String?> slow(String part, {String? doc}) async {
@@ -739,8 +741,7 @@ Future<String?> writeDraft(
       return '$part$maybe';
     }
     if (doc != null) {
-      final now = got[doc];
-      if (now is Map) doc == 'soul' ? d.rebase(soul: now) : d.rebase(scope: now);
+      if (got[doc] case final Map now) take(doc, now);
       final left = doc == 'soul' ? d._edits.keys.any((k) => k.startsWith('s.')) : d._edits.containsKey('scope');
       return left ? '$part写得太慢，还没看到写进去：可能还在写，过一会儿刷新看看' : null;
     }
@@ -754,6 +755,35 @@ Future<String?> writeDraft(
     d._avatar = null;
     return null;
   }
+  // A file written alone, [doc] being its key (`soul`, `scope`) in `host_set` and `host_get`: [body] sent at its rev;
+  // stale, the device's version taken. [part] names it in a failure; [oldText] is said of an ok without [doc] back,
+  // which a service on the way (this device's own, older) dropped: nothing was written.
+  Future<void> alone(String doc, Map<String, dynamic> body, String part, String oldText) async {
+    Future<void> fail(String why) async {
+      if (!_isSlow(why)) {
+        failed.add('$part没写成：$why');
+      } else if (await slow(part, doc: doc) case final w?) {
+        failed.add(w);
+      }
+    }
+
+    try {
+      final r = await hostSet({doc: body});
+      if (r['error'] == 'stale') {
+        stale = true;
+        if (r[doc] case final Map now) take(doc, now);
+      } else if (r['error'] != null || r['ok'] == false) {
+        await fail('${r['error'] ?? '未知错误'}');
+      } else if (r[doc] case final Map now) {
+        take(doc, now);
+      } else {
+        failed.add(oldText);
+      }
+    } catch (e) {
+      await fail(_why(e));
+    }
+  }
+
   final c = p.component;
   if (c != null) {
     try {
@@ -825,64 +855,9 @@ Future<String?> writeDraft(
       failed.add('定时任务没写成：${_why(e)}');
     }
   }
-  // SOUL.md on its own: a service takes `soul` only alone.
-  if (p.soul case final s?) {
-    try {
-      final r = await hostSet({'soul': s});
-      if (r['error'] == 'stale') {
-        stale = true;
-        if (r['soul'] case final Map now) d.rebase(soul: now);
-      } else if (r['error'] != null || r['ok'] == false) {
-        final why = '${r['error'] ?? '未知错误'}';
-        if (!_isSlow(why)) {
-          failed.add('灵魂矩阵没写成：$why');
-        } else if (await slow('灵魂矩阵', doc: 'soul') case final w?) {
-          failed.add(w);
-        }
-      } else if (r['soul'] case final Map now) {
-        d.rebase(soul: now);
-      } else {
-        // An ok with no soul back: a service on the way (this device's own, older) dropped it, nothing was written.
-        failed.add(soulOldText(oldWho));
-      }
-    } catch (e) {
-      final why = _why(e);
-      if (!_isSlow(why)) {
-        failed.add('灵魂矩阵没写成：$why');
-      } else if (await slow('灵魂矩阵', doc: 'soul') case final w?) {
-        failed.add(w);
-      }
-    }
-  }
-  // CORE.md's 「## 范围」 on its own too (who-directory spec §5.5).
-  if (p.scope case final s?) {
-    try {
-      final r = await hostSet({'scope': s});
-      if (r['error'] == 'stale') {
-        stale = true;
-        if (r['scope'] case final Map now) d.rebase(scope: now);
-      } else if (r['error'] != null || r['ok'] == false) {
-        final why = '${r['error'] ?? '未知错误'}';
-        if (!_isSlow(why)) {
-          failed.add('范围没写成：$why');
-        } else if (await slow('范围', doc: 'scope') case final w?) {
-          failed.add(w);
-        }
-      } else if (r['scope'] case final Map now) {
-        d.rebase(scope: now);
-      } else {
-        // An ok with no scope back: a service on the way (this device's own, older) dropped it, nothing was written.
-        failed.add(scopeOldText(oldWho));
-      }
-    } catch (e) {
-      final why = _why(e);
-      if (!_isSlow(why)) {
-        failed.add('范围没写成：$why');
-      } else if (await slow('范围', doc: 'scope') case final w?) {
-        failed.add(w);
-      }
-    }
-  }
+  // SOUL.md, then CORE.md's 「## 范围」 (who-directory spec §5.5): a service takes each only alone.
+  if (p.soul case final s?) await alone('soul', s, '灵魂矩阵', soulOldText(oldWho));
+  if (p.scope case final s?) await alone('scope', s, '范围', scopeOldText(oldWho));
   if (failed.isEmpty && !stale) return null;
   return [...failed, if (stale) hostStaleText].join('；');
 }
