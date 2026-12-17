@@ -17,6 +17,44 @@ import 'secure_text_field.dart';
 import 'tokens.dart';
 import 'say_bar.dart';
 
+/// How adding by a connect string ended: added gives [id] and [name] (the string's name, or the id when it has none);
+/// not added gives [error], the words to show.
+typedef ConnectTry = ({String? id, String? name, String? error});
+
+/// The clipboard's text; a refusal by the system (iOS asks the user) counts as nothing.
+Future<String?> clipboardText() async {
+  try {
+    return (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Adds the device [raw]'s connect string names: without one, [missing] is the error. [onNamed] hears the device's
+/// name once the hub has read it, before the add itself. Says nothing on screen; the caller does.
+Future<ConnectTry> tryConnect(HubClient hub, String? raw,
+    {required String missing, void Function(String name)? onNamed}) async {
+  final text = connectText(raw);
+  if (text == null) return (id: null, name: null, error: missing);
+  var name = '';
+  try {
+    final named = await hub.readConnect(text);
+    name = named.name.isEmpty ? named.id : named.name;
+    onNamed?.call(name);
+    final host = await hub.addConnect(text);
+    return (id: host.id, name: name, error: null);
+  } catch (e) {
+    return (id: null, name: null, error: connectError('$e', name) ?? connectionFailureHint('$e'));
+  }
+}
+
+/// What a scan that read nothing says: the camera refused or missing; closed without a code says nothing.
+String? scanWords(ScanResult r) => switch (r) {
+      ScanDenied() => cameraDeniedText,
+      ScanNoCamera() => noCameraText,
+      ScanRead() || ScanCancelled() => null,
+    };
+
 class AddDeviceForm extends StatefulWidget {
   const AddDeviceForm({
     super.key,
@@ -102,12 +140,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
   QrScanner? get _scanner => widget.scanner ?? (scanSupported(defaultTargetPlatform) ? scanConnectQr : null);
 
   Future<void> _paste() async {
-    String? clip;
-    try {
-      clip = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    } catch (_) {
-      // Refused by the system (iOS asks the user): as if there were nothing.
-    }
+    final clip = await clipboardText();
     if (!mounted) return;
     await _use(clip, missing: '剪贴板里没有连接串');
   }
@@ -119,16 +152,9 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
     setState(() => _error = null);
     final r = await scanner(context);
     if (!mounted) return;
-    switch (r) {
-      case ScanRead(:final text):
-        await _use(text, missing: notRappCode);
-      case ScanDenied():
-        setState(() => _error = cameraDeniedText);
-      case ScanNoCamera():
-        setState(() => _error = noCameraText);
-      case ScanCancelled():
-        break;
-    }
+    if (r case ScanRead(:final text)) return _use(text, missing: notRappCode);
+    final words = scanWords(r);
+    if (words != null) setState(() => _error = words);
   }
 
   /// Pasted or scanned [raw]: its connect string is added through [_connect]; without one, [missing] is said.
@@ -155,20 +181,17 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
       _busy = true;
       _error = null;
     });
-    var name = '';
-    try {
-      final named = await widget.hub.readConnect(text);
-      name = named.name.isEmpty ? named.id : named.name;
-      if (!mounted) return;
-      setState(() => _connecting = name);
-      final host = await widget.hub.addConnect(text);
-      if (!mounted) return;
+    final r = await tryConnect(widget.hub, text, missing: notRappCode, onNamed: (name) {
+      if (mounted) setState(() => _connecting = name);
+    });
+    if (!mounted) return;
+    if (r.id case final id?) {
       _id.clear();
       _pw.clear();
-      sayBar(ScaffoldMessenger.maybeOf(context), '已加上 $name');
-      widget.onAdded(host.id);
-    } catch (e) {
-      _error = connectError('$e', name) ?? connectionFailureHint('$e');
+      sayBar(ScaffoldMessenger.maybeOf(context), '已加上 ${r.name}');
+      widget.onAdded(id);
+    } else {
+      _error = r.error;
     }
     if (mounted) {
       setState(() {
