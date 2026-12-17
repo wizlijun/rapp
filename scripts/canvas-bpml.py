@@ -16,7 +16,8 @@
   项目仓库的路径；或者小弟的终端开在项目仓库（或它的 worktree）里。一件活可以归几个项目；哪个都不沾的归 --home（默认 rapp）。
 - 几台 Host 往同一个项目推：记录的 key 带设备号（bpml:<设备号>:<活>:<哪张>），每件活还有一条 kind「bpml-task」的汇总
   （key bpml-task:<设备号>:<活>）。画布里放这台的活，加上同一个项目里别的 Host 推上来的活（照它们的汇总画容器，卡片按 key 取）。
-  只收回（gone）自己设备号的记录，和旧版不带设备号的记录。
+  只收回（gone）自己设备号的记录，和旧版不带设备号的记录。记录的 id 在中心服务里是全局的，所以 id 带项目名
+  （bpml-<项目>-<设备号>-<活>-<哪张>）：同一件活归两个项目时各是各的。
 - 读（只读）：Host 目录的 crew/*-task.md、crew/*-report.md、RECORD.md、ASK.md、PREDICT.md；rapp term ls（这台）；
   别的设备的 Host 用 canvas-live-sessions.py 的 sessions() 读。只放最近 3 天、最多 8 件，在做的先放。
 - 每张卡片是一条 kind「bpml」的记录（layer personal），key「bpml:<设备号>:<活>:<哪张>」，带出处（文件和行，或提交号）。
@@ -542,6 +543,12 @@ def plan_of(want, repo, canvas, known, home):
     return picked or [(HOME, REPO, os.path.join(REPO, "canvas", "bpml.canvas"))]
 
 
+def scoped(rid, project):
+    """bpml-<设备号>-… → bpml-<项目>-<设备号>-…（bpml-task- 同样）。"""
+    pre = "bpml-task-" if rid.startswith("bpml-task-") else "bpml-"
+    return f"{pre}{dev_key(project)}-{rid[len(pre):]}"
+
+
 def draw(project, path, dry, mine_all, dev, home, hosts, notes0, now, host_name):
     """一个项目：推这台的记录、收回不要的、写画布。出错什么都不动。"""
     since = now - DAYS * 86400
@@ -559,7 +566,8 @@ def draw(project, path, dry, mine_all, dev, home, hosts, notes0, now, host_name)
     notes = list(notes0)
     if len(every) > MOST:
         notes.append(f"最近 {DAYS} 天还有 {len(every) - MOST} 件没放：" + "、".join(t["slug"] if t["mine"] else f"{t['host']}/{t['slug']}" for t in every[MOST:]))
-    recs = [r for t in shown if t["mine"] for r in t["cards"] + t["links"] + [summary(t, host_name)]]
+    # 记录的 id 在中心服务里是全局的：同一件活归两个项目时，id 一样就会被后推的那个项目挪走，所以 id 带上项目名。
+    recs = [{**r, "id": scoped(r["id"], project)} for t in shown if t["mine"] for r in t["cards"] + t["links"] + [summary(t, host_name)]]
     text = json.dumps(layout(shown, pick, total, hosts, notes), ensure_ascii=False, indent=1) + "\n"
     old = {i: r for i, r in alive.items() if owned(r, dev)}
     ids = {r["id"] for r in recs}
