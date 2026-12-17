@@ -83,6 +83,7 @@ const KNOWN: &[&str] = &[
     rapp_term::serve::gate::code::DENIED,
     rapp_term::serve::gate::code::WAITING,
     rapp_term::serve::gate::code::ONLY_PERSON,
+    rapp_term::serve::risk::RISK_CARD,
     UNKNOWN_DEVICE,
     OLD_DEVICE,
     OFFLINE,
@@ -106,7 +107,7 @@ struct Verb {
 }
 
 /// Those that another device may be asked for, and may ask this one for.
-static VERBS: [Verb; 9] = [
+static VERBS: [Verb; 10] = [
     Verb { ipc: "term_ls", word: "ls", op: "told", fields: &[], acts: false, told: &["busy", "terms"] },
     Verb { ipc: "term_find", word: "find", op: "find", fields: &["term"], acts: false, told: &["term", "name", "st"] },
     Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold", "no_pin", "note", "keep"], acts: true, told: &["term", "name"] },
@@ -130,6 +131,8 @@ static VERBS: [Verb; 9] = [
     Verb { ipc: "term_park", word: "park", op: "park_cmd", fields: &["term", "force"], acts: true, told: &["term"] },
     Verb { ipc: "term_keep", word: "keep", op: "keep_cmd", fields: &["term", "off"], acts: true, told: &["term", "keep"] },
     Verb { ipc: "term_resume", word: "resume", op: "resume_cmd", fields: &["term", "run"], acts: true, told: &["term", "convo"] },
+    // Marked 外部风险 by anyone; taken off once a person allows it on a card (external-risk card spec §3.2).
+    Verb { ipc: "term_risk", word: "risk", op: "risk", fields: &["term", "off", "hold"], acts: true, told: &["term", "risk", "name"] },
 ];
 
 /// Those for this device only (session-history spec §7.1): no other is asked for its history, and none gets this one's.
@@ -158,6 +161,7 @@ impl Verb {
             "end" => Some("end"),
             "park" => Some("park"),
             "resume" => Some("resume"),
+            "risk" => Some("risk"),
             "send" if !args["answer"].is_null() => Some("answer"),
             _ => None,
         }
@@ -185,7 +189,7 @@ impl Verb {
     /// The same with `args`: a send or an open may wait `hold` more for a person (exec-permission spec §4.4).
     fn wait_for(&self, args: &Value) -> Duration {
         match self.word {
-            "send" | "open" => self.wait() + Duration::from_secs(args["hold"].as_u64().unwrap_or(HOLD).min(HOLD_MAX)),
+            "send" | "open" | "risk" => self.wait() + Duration::from_secs(args["hold"].as_u64().unwrap_or(HOLD).min(HOLD_MAX)),
             _ => self.wait(),
         }
     }
@@ -230,7 +234,8 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
             args["cwd"] = cmd["cwd_here"].clone();
         }
         let mut req = request(verb, args, id.as_deref().unwrap_or_default(), caller.as_ref(), None)?;
-        if let (true, Some(_), Some(pid)) = (verb.acts, &caller, peer_pid) {
+        // Taking a mark off goes by the process also when it names no terminal (external-risk card spec §4.3).
+        if let (true, true, Some(pid)) = (verb.acts, caller.is_some() || verb.word == "risk", peer_pid) {
             req["caller_pid"] = json!(pid);
         }
         Ok((verb, req))
@@ -248,6 +253,7 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
     };
     if let Some(verb) = verb {
         to_the_host(state, verb, &mut v);
+        risk_named(state, verb, &mut v).await;
     }
     let caller = done_for(state, caller, &mut v);
     if let (Some(op), Some(id)) = (traced, &id) {
@@ -266,6 +272,15 @@ fn to_the_host(state: &State, verb: &Verb, v: &mut Value) {
     let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner());
     if host.as_ref().and_then(|h| h.term.as_deref()).is_some_and(|term| v["term"] == term) {
         v["host_agent"] = json!(true);
+    }
+}
+
+/// `v`, the answer to a `risk` that went, with the terminal's name: what the command line says it marked.
+async fn risk_named(state: &Arc<State>, verb: &Verb, v: &mut Value) {
+    let Some(term) = term_id(&v["term"]).filter(|_| verb.word == "risk" && v["ok"] == true) else { return };
+    let r = crate::term::local(state, &json!({"op": "find", "term": term}), LOOK_WAIT).await;
+    if let Some(name) = r["name"].as_str().filter(|_| r["ok"] == true) {
+        v["name"] = json!(name);
     }
 }
 

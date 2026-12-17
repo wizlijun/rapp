@@ -7833,6 +7833,41 @@ class MainState extends ChangeNotifier {
   }
 
   /// Renames text terminal [term] of device [device]; an invalid name or the device's refusal is thrown.
+  /// The listed row of text terminal [term] on [device] (this machine's too); null when it is not listed.
+  TermRow? listedTermRow(String device, String term) =>
+      !isTermApp(term) ? null : _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull;
+
+  /// Whether text terminal [term] on [device] is marked 外部风险 (external-risk spec §3.3).
+  bool termRiskOf(String device, String term) => listedTermRow(device, term)?.risk == true;
+
+  /// Whether text terminal [term] on [device] (a Host's) is handling words marked 外部风险 (external-risk spec §6).
+  bool termExternalRoundOf(String device, String term) => listedTermRow(device, term)?.externalRound == true;
+
+  /// The words of a refusal that mean the device's rApp does not know 外部风险 yet.
+  static const riskOldWords = ['unknown op', 'unknown cmd', 'unknown command', 'unsupported', 'not supported', 'old version'];
+
+  /// Marks text terminal [term] on [device] 外部风险 ([on]) or takes the mark off, from its card's menu (external-risk
+  /// spec §3.2: a person's tap, so it takes effect at once); says how it went.
+  Future<void> setTermRisk(String device, String term, {required bool on}) async {
+    final h = hub;
+    if (h == null || !hubUsable) {
+      say('没连上设备，连上后再试');
+      return;
+    }
+    String words;
+    try {
+      await h.riskTerm(device, term, off: !on);
+      words = on ? '已标为外部风险' : '已取消外部风险';
+    } catch (err) {
+      final why = err is HubException ? err.message : '$err';
+      words = riskOldWords.any(why.contains)
+          ? '这台设备的 rApp 版本太旧，先升级再用外部风险'
+          : (on ? '没标上外部风险：$why' : '没取消外部风险：$why');
+    }
+    if (_disposed) return;
+    say(words);
+  }
+
   Future<void> renameTerm(String device, String term, String name) async {
     final clean = cleanTermName(name);
     if (clean == null) throw const FormatException('名字不能为空，不能有控制字符，最长 64 个字符');

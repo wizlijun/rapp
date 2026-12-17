@@ -39,6 +39,7 @@ import '../ui/controls.dart' show RappButton;
 import '../embed/input_metrics.dart';
 import '../ui/main_state.dart';
 import '../ui/password_prompt.dart' show enterPasswordFor;
+import '../ui/risk_mark.dart' show RiskKind, RiskMark, riskOfCurrent, riskOfTerm;
 import '../ui/stage.dart' show PixelSnap, keyboardLift, stageOverlays;
 import '../ui/tokens.dart';
 import '../term/term_model.dart';
@@ -167,6 +168,18 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                   maintainBottomViewPadding: true,
                   child: Stack(children: [
                     Positioned.fill(child: _body(context, t, model)),
+                    // 外部风险 (external-risk spec §3.3): the mark at the top, under 返回, over the picture.
+                    if (riskOfCurrent(_s) case final risk?)
+                      Positioned(
+                        top: phoneTap,
+                        left: 8,
+                        child: IgnorePointer(
+                          child: Semantics(
+                            container: true,
+                            child: RiskMark(key: const Key('session-risk'), kind: risk, large: true),
+                          ),
+                        ),
+                      ),
                     Positioned(
                       top: 0,
                       left: 0,
@@ -191,6 +204,9 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
       ),
     );
   }
+
+  /// What [card]'s terminal is marked (external-risk spec §3.3); null: nothing.
+  RiskKind? _riskOf(HomeItem card) => switch (card.termAt) { final at? => riskOfTerm(_s, at.device, at.term), _ => null };
 
   /// The model of the terminal on show, null for a picture or no session.
   TermModel? _termModel() {
@@ -636,12 +652,13 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   Widget _pinnedCard(RemoteSession rs, HomeItem card) {
     final reply = _kit.cardReply(card);
     if (reply.kind == ReplyKind.none) {
-      return PhoneCard(item: card, onOpen: null, onButton: null, actions: const SizedBox.shrink());
+      return PhoneCard(item: card, onOpen: null, onButton: null, actions: const SizedBox.shrink(), risk: _riskOf(card));
     }
     return PhoneCard(
       item: card,
       onOpen: null,
       onButton: null,
+      risk: _riskOf(card),
       actions: ReplyActions(
         item: card,
         reply: reply,
