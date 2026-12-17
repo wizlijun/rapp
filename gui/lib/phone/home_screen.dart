@@ -13,6 +13,7 @@ import '../ui/card_menu.dart' show cardActed;
 import '../ui/host_badge.dart';
 import '../ui/host_card_menu.dart' show hostCardMenu, hostLabels;
 import '../ui/host_slot.dart' show hostLookOf;
+import '../ui/risk_mark.dart' show RiskKind, RiskMark, riskAction, riskOfTerm;
 import '../ui/local_terms.dart' show termRowCard;
 import '../ui/host_settings_page.dart' show openHostSettings, openHostSetUp;
 import '../ui/lan_start.dart';
@@ -351,6 +352,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 PhoneRow(
                   item: i,
                   model: _markOf(i.ai, i.termAt?.device),
+                  risk: _riskOf(i.termAt),
                   onTap: () => setState(() => _open = i.id),
                 ),
               if (more > 0)
@@ -469,6 +471,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// What the terminal at [at] is marked (external-risk spec §3.3); null: nothing.
+  RiskKind? _riskOf(({String device, String term})? at) => at == null ? null : riskOfTerm(_s, at.device, at.term);
+
   /// The model mark of a terminal's AI CLI on [device] (model-tier spec §4); null: none.
   ModelMarkInfo? _markOf(AiRun? ai, String? device) =>
       modelMarkOf(ai, policy: device == null ? null : _s.modelPolicyOf(device));
@@ -492,6 +497,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return PhoneCard(
         item: card,
         model: _markOf(card.ai, card.termAt?.device),
+        risk: _riskOf(card.termAt),
         onOpen: look,
         onButton: null,
         actions: Row(children: [
@@ -506,6 +512,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return PhoneCard(
         item: card,
         model: _markOf(card.ai, card.termAt?.device),
+        risk: _riskOf(card.termAt),
         // 「设置 Host ›」: a tap on the card.
         onOpen: suggest == null
             ? null
@@ -520,6 +527,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return PhoneCard(
       item: card,
       model: _markOf(card.ai, card.termAt?.device),
+      risk: _riskOf(card.termAt),
       onFiles: _filesOf(card),
       // The review points are cut short: the text opens the session for the full plan.
       onOpen: reply.kind == ReplyKind.review ? () => _goLook(card) : null,
@@ -581,7 +589,8 @@ class _HomeScreenState extends State<HomeScreen> {
             now: _s.now(),
             policy: _s.modelPolicyOf(id),
             onAnswer: (keys) => _s.hub?.replyTerm(id, row.id, seq: row.ps?.seq, keys: keys),
-            menu: (d) => hostCardMenu(_s, id, detail: d, labels: hostLabels(_s, id, row)),
+            menu: (d) =>
+                hostCardMenu(_s, id, detail: d, labels: hostLabels(_s, id, row), risk: riskAction(_s, id, row, offOnly: true)),
           ),
         ),
       ));
@@ -607,7 +616,8 @@ class _HomeScreenState extends State<HomeScreen> {
       bool hostAgent = false,
       String? deviceId,
       Key? rowKey,
-      ModelMarkInfo? model}) {
+      ModelMarkInfo? model,
+      RiskKind? risk}) {
     return InkWell(
       key: rowKey,
       onTap: key == null
@@ -623,6 +633,7 @@ class _HomeScreenState extends State<HomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (risk case final r?) ...[RiskMark(kind: r), const SizedBox(width: 6)],
               if (hostAgent) ...[HostBadge(deviceId: deviceId), const SizedBox(width: 6)],
               Flexible(
                 fit: model == null ? FlexFit.loose : FlexFit.tight,
@@ -659,6 +670,7 @@ class _HomeScreenState extends State<HomeScreen> {
             deviceId: termAtOf(w.id)?.device,
             rowKey: key,
             model: _markOf(w.ai, termAtOf(w.id)?.device),
+            risk: _riskOf(termAtOf(w.id)),
             tail: w.progress == null
                 ? null
                 : Padding(
@@ -775,7 +787,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 by: d.by,
                 hostAgent: d.hostAgent,
                 deviceId: termAtOf(d.id)?.device,
-                model: _markOf(d.ai, termAtOf(d.id)?.device)),
+                model: _markOf(d.ai, termAtOf(d.id)?.device),
+                risk: _riskOf(termAtOf(d.id))),
         ],
       );
 }

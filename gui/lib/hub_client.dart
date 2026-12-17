@@ -328,7 +328,9 @@ class TermRow {
       this.started = 0,
       this.ai,
       this.need,
-      this.projects = const []});
+      this.projects = const [],
+      this.risk = false,
+      this.externalRound = false});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -391,6 +393,13 @@ class TermRow {
   /// Why its shell waits for the person, in words for them (model-tier spec §3: an AI CLI not started); null when it does not,
   /// or from an old device.
   final String? need;
+
+  /// Marked 外部风险 (external-risk spec §3): what runs in it may only pass words to a Host; false from an old device.
+  final bool risk;
+
+  /// A Host terminal handling words that came marked 外部风险, until it is idle again (external-risk spec §6); false from
+  /// an old device.
+  final bool externalRound;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -619,7 +628,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             keep: r['keep'] == true, card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
             first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
             ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null },
-            projects: [for (final p in (r['projects'] is List ? r['projects'] as List : const [])) if (p is String && p.isNotEmpty) p]),
+            projects: [for (final p in (r['projects'] is List ? r['projects'] as List : const [])) if (p is String && p.isNotEmpty) p],
+            risk: r['risk'] == true, externalRound: r['external_round'] == true),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -1343,6 +1353,17 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     try {
       await terms(id);
     } catch (_) {}
+  }
+
+  /// Marks text terminal [term] of device [id] 外部风险, or with [off] takes the mark off (external-risk spec §3.2: from
+  /// here it is a person's own tap, so the device does it at once); answers whether it is marked now. The refusal is
+  /// thrown with its words (an old device: `unknown op`). Refreshes the device's list afterwards.
+  Future<bool> riskTerm(String id, String term, {bool off = false}) async {
+    final m = await _request({'cmd': 'risk_term', 'id': id, 'term': term, 'off': off}, 'term_risk');
+    try {
+      await terms(id);
+    } catch (_) {}
+    return m['risk'] is bool ? m['risk'] as bool : !off;
   }
 
   /// Reopens the saved text terminals [keys] of device [id] in terminal app [app]; answers the new term ids, in the
