@@ -55,6 +55,7 @@ mod term;
 mod term_cmd;
 mod trust_cmd;
 mod update;
+mod who;
 #[cfg(target_os = "macos")]
 pub mod update_mac;
 pub mod update_win;

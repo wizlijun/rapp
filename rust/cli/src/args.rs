@@ -115,6 +115,15 @@ rapp host cron runs [<id>] [--limit N] [--json] | status   运行记录；调度
                                       \"profile\": {\"name\": \"Taichi Mori\", \"since\": \"2026-12-04\", \"avatar\": \"头像.png\", \"versions\": [{\"since\": \"2026-12-07\", \"note\": \"换成 Fable 5.2\"}]}
                                       头像是 Host 目录里的 PNG 或 JPEG，不超过 512 KB；写完不用重启）
 （Host 目录：--dir，没写就看环境变量 RAPP_HOST_DIR，再没有就是当前目录）
+rapp who ls [--device 设备] [--json]          当前整张目录
+rapp who show <id> [--json]                    一条的全部字段和状态
+rapp who log [<id>] [--since 日期] [--json]    改动历史，新的在前
+rapp who put [--json] < 一条服务记录的 JSON    新加或改一条本机的服务（整条替换）
+rapp who rm <id>                               删掉本机的一条服务
+rapp who duty add <短名> <一句话> --approved YYYY-MM-DD
+rapp who duty rm <短名>
+rapp who check [--json]                        核对本机每个服务活着没有，报给目录
+rapp who scan [--json]                         列出本机在监听、目录里还没记的端口
 rapp trust ls [--json]               列出放开给 Host 的种类（放开只能在「全局设置 › 放行」里做）
 rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
 rapp audit [--days N] [--json]       本机的审计记录：终端经 rapp 做的每一件事；不能在 rApp 的终端里运行
@@ -173,6 +182,8 @@ pub enum Cmd {
     Gather { what: crate::gather::What, json: bool },
     /// `rapp canvas new|add|set|check|rules|show|export` (project-canvas spec §11).
     Canvas { what: crate::canvas::What, json: bool },
+    /// `rapp who ls|show|log|put|rm|duty|check|scan` (who-directory spec §7).
+    Who { what: crate::who::What, json: bool },
     /// `rapp auth give|take|ls|run`: passes to the key vault.
     Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
@@ -268,6 +279,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
         "gather" => crate::gather::parse(rest).map(|(what, json)| Cmd::Gather { what, json }),
         "canvas" => crate::canvas::parse(rest).map(|(what, json)| Cmd::Canvas { what, json }),
+        "who" => crate::who::parse(rest).map(|(what, json)| Cmd::Who { what, json }),
         "emit" => emit(rest),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
@@ -504,6 +516,16 @@ mod tests {
             assert!(USAGE.contains(&format!("\nrapp canvas {v} ")), "{v}");
         }
         assert!(USAGE.contains("这里的 m 是月"));
+    }
+
+    #[test]
+    fn who_commands() {
+        assert_eq!(p("who ls --json"), Ok(Cmd::Who { what: crate::who::What::Ls { device: None }, json: true }));
+        assert_eq!(p("who"), Err("要写 ls、show、log、put、rm、duty、check 或 scan".into()));
+        assert_eq!(p("who push"), Err("不认识的命令：who push".into()));
+        for v in ["ls", "show", "log", "put", "rm", "duty add", "duty rm", "check", "scan"] {
+            assert!(USAGE.contains(&format!("\nrapp who {v} ")), "{v}");
+        }
     }
 
     #[test]

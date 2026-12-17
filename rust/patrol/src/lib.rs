@@ -18,6 +18,7 @@ pub mod rename;
 pub mod round;
 pub mod rules;
 pub mod scaffold;
+pub mod scope;
 pub mod sent;
 pub mod soul;
 pub mod summary;

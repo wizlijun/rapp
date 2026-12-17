@@ -6,13 +6,17 @@ use crate::tools::{self, Skills};
 use std::path::{Path, PathBuf};
 
 /// The skills, as the repository has them: front matter (`name`, `description`), then the text.
-pub const SKILLS: [&str; 2] = [include_str!("../../../integrations/host/rapp-host-patrol.md"), include_str!("../../../integrations/host/rapp-host-dispatch.md")];
+pub const SKILLS: [&str; 3] = [
+    include_str!("../../../integrations/host/rapp-host-patrol.md"),
+    include_str!("../../../integrations/host/rapp-host-dispatch.md"),
+    include_str!("../../../integrations/host/rapp-host-who.md"),
+];
 
-/// Every text of the skills rApp has shipped, by `digest`: every version of the two files in the repository's history,
+/// Every text of the skills rApp has shipped, by `digest`: every version of the skill files in the repository's history,
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 48] = [
+const SHIPPED: [&str; 52] = [
     "681597e70d2c37d1",
     "a89df0c2efd0d562",
     "5fb5e82d238ca167",
@@ -65,10 +69,18 @@ const SHIPPED: [&str; 48] = [
     "d3e61d87ae32a024",
     // The dispatch skill sending a project's work to its project manager first (ctx-project-pm).
     "2a982c3ac156b95a",
+    // The dispatch skill looking in the directory before sending work out (who-directory spec §8).
+    "61c55cfaeea2bb5e",
+    // The directory skill (who-directory spec §8).
+    "4f808fdb2a157278",
+    // The same, keeping one daily cron job for the inventory and saying the cap on terminals that stay (final review).
+    "026ec32b2ea002bf",
     // The patrol skill with 「来自外部的话」 (external risk card spec §7).
     "d67c942b18ddb55a",
     // The dispatch skill with 「来自外部的话」 (external risk card spec §7).
     "90aad5d2e9a257ad",
+    // The dispatch skill with both: the directory first (who-directory) and 「来自外部的话」 (external risk card).
+    "b2f534a35c1b50b9",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -494,12 +506,23 @@ mod tests {
         }
     }
 
+    /// Who-directory spec §8: the directory skill says the rules other Hosts rely on.
+    #[test]
+    fn who_skill_says_the_rules() {
+        let who = SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == "rapp-host-who").expect("rapp-host-who in SKILLS");
+        for must in ["rapp who ls", "rapp host send --on", "不直接动别人电脑上的服务", "ask_owner", "## 范围", "rapp who scan", "每天", "--id who-inventory", "不加第二条", "常驻最多 4 个"] {
+            assert!(who.body.contains(must), "{must}");
+        }
+        let dispatch = skill(SKILLS[1]).unwrap().body;
+        assert!(dispatch.contains("rapp-host-who"), "dispatch points to the directory first");
+    }
+
     #[test]
     fn install_claude_and_codex_block_replaced() {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
         let w = install(d, &Harness::parse("claude").unwrap(), None).unwrap().wrote;
-        assert_eq!(w.len(), 2);
+        assert_eq!(w.len(), 3);
         assert_eq!(std::fs::read_to_string(d.join(".claude/skills/rapp-host-patrol/SKILL.md")).unwrap(), SKILLS[0]);
         std::fs::write(d.join("AGENTS.md"), "# 我的说明\n\n别动这句。").unwrap();
         install(d, &Harness::parse("codex").unwrap(), None).unwrap();
@@ -522,7 +545,14 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
         let w = install(d, &h("agy"), None).unwrap().wrote;
-        assert_eq!(w, [d.join(".agents/skills/rapp-host-patrol/SKILL.md"), d.join(".agents/skills/rapp-host-dispatch/SKILL.md")]);
+        assert_eq!(
+            w,
+            [
+                d.join(".agents/skills/rapp-host-patrol/SKILL.md"),
+                d.join(".agents/skills/rapp-host-dispatch/SKILL.md"),
+                d.join(".agents/skills/rapp-host-who/SKILL.md")
+            ]
+        );
         assert_eq!(std::fs::read_to_string(&w[1]).unwrap(), SKILLS[1]);
         assert!(!d.join("AGENTS.md").exists());
         for p in ["opencode", "gemini"] {
@@ -565,13 +595,20 @@ mod tests {
         assert_eq!(got.removed, [d.join("AGENTS.md")]);
         assert_eq!(std::fs::read_to_string(d.join("AGENTS.md")).unwrap(), "# 我的说明\n");
         let got = install(d, &h("claude"), None).unwrap();
-        assert_eq!(got.removed, [d.join(".agents/skills/rapp-host-patrol/SKILL.md"), d.join(".agents/skills/rapp-host-dispatch/SKILL.md")]);
+        assert_eq!(
+            got.removed,
+            [
+                d.join(".agents/skills/rapp-host-patrol/SKILL.md"),
+                d.join(".agents/skills/rapp-host-dispatch/SKILL.md"),
+                d.join(".agents/skills/rapp-host-who/SKILL.md")
+            ]
+        );
         assert!(!d.join(".agents/skills/rapp-host-patrol").exists());
         assert!(d.join(".agents/skills/mine/SKILL.md").is_file(), "not install's: kept");
         // One the user changed into their own is not install's any more.
         std::fs::write(d.join(".claude/skills/rapp-host-patrol/SKILL.md"), "我自己的").unwrap();
         let got = install(d, &h("codex"), None).unwrap();
-        assert_eq!(got.removed, [d.join(".claude/skills/rapp-host-dispatch/SKILL.md")]);
+        assert_eq!(got.removed, [d.join(".claude/skills/rapp-host-dispatch/SKILL.md"), d.join(".claude/skills/rapp-host-who/SKILL.md")]);
         assert_eq!(std::fs::read_to_string(d.join(".claude/skills/rapp-host-patrol/SKILL.md")).unwrap(), "我自己的");
         // An AGENTS.md that held only the skills goes with them.
         let t = tempfile::tempdir().unwrap();
@@ -770,7 +807,8 @@ mod tests {
         std::fs::write(&patrol, format!("{}\n我加的一句\n", SKILLS[0])).unwrap();
         std::fs::write(&dispatch, SKILLS[1].replace('\n', "\r\n")).unwrap();
         let got = install(d, &h("codex"), None).unwrap();
-        assert_eq!(got.removed, std::slice::from_ref(&dispatch), "the changed one stays, the CRLF one goes");
+        let who = d.join(".claude/skills/rapp-host-who/SKILL.md");
+        assert_eq!(got.removed, [dispatch, who], "the changed one stays, the CRLF one and the untouched one go");
         assert!(patrol.is_file());
         // What an older rApp wrote, with nothing recorded: one of the texts it shipped.
         let t = tempfile::tempdir().unwrap();

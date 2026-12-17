@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/llm_api.dart';
@@ -72,6 +73,7 @@ void main() {
     LlmEndpoint llm = const LlmEndpoint(),
     ServiceSwitchApi? host,
     String Function(String)? nameOf,
+    VoidCallback? onWho,
   }) => wrap(SizedBox(
     width: 220,
     child: LocalServices(
@@ -81,6 +83,7 @@ void main() {
       hostApi: host,
       localId: '111',
       nameOf: nameOf ?? (id) => 'Mac mini',
+      onWho: onWho,
     ),
   ));
 
@@ -270,6 +273,43 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(textIn('center', '${'名' * 40} · :28003'), findsOneWidget);
     expect(tester.widget<Text>(textIn('center', '${'名' * 40} · :28003')).maxLines, isNull);
+  });
+
+  // who-directory spec §7.6: under the 中心服务 row, a row that opens the directory.
+  testWidgets('能力目录 › under the center row opens the directory', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(build(onWho: () => opened++));
+    final who = find.byKey(const Key('local-service-who'));
+    expect(find.descendant(of: who, matching: find.text('能力目录 ›')), findsOneWidget);
+    expect(tester.getTopLeft(who).dy, greaterThan(tester.getTopLeft(row('center')).dy));
+    expect(tester.getTopLeft(who).dy, lessThan(tester.getTopLeft(row('llm')).dy));
+    await tester.tap(who);
+    expect(opened, 1);
+    // No center row, or no way to open it: no row.
+    await tester.pumpWidget(build(noSync: true, onWho: () => opened++));
+    expect(who, findsNothing);
+    await tester.pumpWidget(build());
+    expect(who, findsNothing);
+  });
+
+  // Final review T8-2: a finger gets a row at least 44 high; a pointer keeps the short one.
+  testWidgets('能力目录 › is a comfortable tap on a phone', (tester) async {
+    final who = find.byKey(const Key('local-service-who'));
+    try {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      await tester.pumpWidget(build(onWho: () {}));
+      expect(tester.getSize(who).height, lessThan(30), reason: 'a pointer: as short as before');
+      for (final p in [TargetPlatform.iOS, TargetPlatform.android]) {
+        debugDefaultTargetPlatformOverride = p;
+        await tester.pumpWidget(build(onWho: () {}));
+        // The theme eases from the last platform's.
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.getSize(who).height, greaterThanOrEqualTo(44), reason: '$p');
+        expect(tester.takeException(), isNull);
+      }
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('rows have no tap action', (tester) async {

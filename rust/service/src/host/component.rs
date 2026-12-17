@@ -70,6 +70,8 @@ const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5
 
 /// How long the patrol's work on the Host's files may take: a disk that hangs keeps no look waiting longer.
 const FILES_WAIT: Duration = Duration::from_secs(10);
+/// The most a round's directory part (`who_round`) may take: past it, it is given up for this round.
+const WHO_WAIT: Duration = Duration::from_secs(25);
 /// Shown while the patrol is on and the Host's directory has no rules.
 pub const NO_RULES_SAY: &str = "Host 的设置文件不见了，也没能自动补上";
 pub const NO_RULES_FIX: &str = "看看 Host 目录在不在、能不能写；或者在 Host 目录里运行 rapp host init";
@@ -480,7 +482,7 @@ async fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -
 }
 
 /// `off_thread`, given up after `wait`.
-pub(super) async fn off_thread_for<T: Send + 'static>(wait: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) async fn off_thread_for<T: Send + 'static>(wait: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let _ = std::thread::Builder::new().name("host-patrol".into()).spawn(move || {
         let _ = tx.send(f());
@@ -1565,6 +1567,7 @@ impl Host {
                 self.patrol_why = None;
                 self.round_done = true;
                 self.round_end = ended(Ok(last.unwrap_or_else(|| json!({"epoch": now.epoch}))));
+                self.who_round().await;
             }
             Some((Err(e), ..)) => {
                 self.round_end = ended(Err(PATROL_FAILED.into()));
@@ -1573,6 +1576,39 @@ impl Host {
             None => {
                 self.patrol_why = Some(PATROL_SLOW.into());
                 self.round_end = ended(Err(PATROL_SLOW.into()));
+            }
+        }
+    }
+
+    /// The directory's part of a round (who-directory spec §5.5, §7.5): the Host's scope copied into its entry, this
+    /// device's services checked and reported, and each that went from up to down queued to wake the Host. All of it
+    /// within `WHO_WAIT`, so that a slow center service does not hold up the patrol; the log has counts, never what an
+    /// entry says.
+    async fn who_round(&mut self) {
+        let (state, dir, name) = (self.state.clone(), self.cfg.dir.clone(), self.cfg.name.clone());
+        let Ok(out) = tokio::time::timeout(WHO_WAIT, crate::who::round(&state, &dir, &name)).await else {
+            return self.state.log.event(Lvl::Warn, "host_who", json!({"ok": false, "why": "timeout"}));
+        };
+        match out.failed {
+            // No center service chosen, or no device id yet: nothing to say each round.
+            Some("no_center" | "no_id") => return,
+            Some(why) => return self.state.log.event(Lvl::Warn, "host_who", json!({"ok": false, "why": why})),
+            None if !out.ran => return,
+            None => {}
+        }
+        let synced = match &out.synced {
+            Some(Ok(true)) => "wrote",
+            Some(Ok(false)) | None => "same",
+            Some(Err(_)) => "failed",
+        };
+        let ok = synced != "failed" && out.reported;
+        let lvl = if ok { Lvl::Info } else { Lvl::Warn };
+        self.state.log.event(lvl, "host_who", json!({"ok": ok, "synced": synced, "reported": out.reported, "wakes": out.wakes.len()}));
+        if !out.wakes.is_empty() {
+            // Read again: what `patrol` set came before these.
+            let dir = self.cfg.dir.clone();
+            if let Some(queued) = off_thread(move || round::wakes(&dir)).await {
+                self.set_wake(queued);
             }
         }
     }

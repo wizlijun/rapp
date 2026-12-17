@@ -65,6 +65,7 @@ import '../term/term_id.dart' show isTermApp;
 import 'terms_entry.dart' show termsEntry;
 import 'workspace_store.dart';
 import 'tokens.dart';
+import 'who_page.dart' show openWhoPage;
 
 const _gap = 12.0;
 const _colWidth = 220.0;
@@ -1655,6 +1656,7 @@ class _Column extends StatelessWidget {
             hostApi: monitor ?? state.hub,
             localId: monitor?.status?.id,
             nameOf: state.deviceName,
+            onWho: () => openWhoPage(context, state.whoDir, nameOf: state.deviceName),
           ),
         // The version, and on a remote column 打开应用 at the right: all its apps in one menu.
         if ((col.version != null || id != null) && !filtered)

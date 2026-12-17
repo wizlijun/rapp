@@ -2094,6 +2094,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rapp-gather",
+ "rapp-who",
  "serde",
  "serde_json",
  "tempfile",
@@ -2116,6 +2117,7 @@ dependencies = [
  "rapp-patrol",
  "rapp-svc-macos",
  "rapp-update",
+ "rapp-who",
  "rpassword",
  "serde_json",
  "tempfile",
@@ -2368,6 +2370,7 @@ dependencies = [
  "rapp-svc-windows",
  "rapp-term",
  "rapp-update",
+ "rapp-who",
  "rapp-wire",
  "rustls",
  "serde",
@@ -2502,6 +2505,14 @@ dependencies = [
  "sha2",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rapp-who"
+version = "0.15.238"
+dependencies = [
+ "chrono",
+ "serde_json",
 ]
 
 [[package]]

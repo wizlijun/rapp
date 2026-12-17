@@ -496,4 +496,59 @@ void main() {
       expect(d.changes, 1);
     });
   });
+
+  group('scope', () {
+    Map<String, dynamic> scopeOf(String text, {String rev = 'c1'}) => {'file': 'CORE.md', 'rev': rev, 'text': text};
+    HostSettingsDraft withScope(Map? scope) => HostSettingsDraft(
+        {'dir': '/h', 'start': ['claude']}, 3, {'every_minutes': 15}, 'r1', scope: scope);
+
+    test('text_changes_and_pending', () {
+      final d = withScope(scopeOf('公司电脑'));
+      expect((d.hasScope, d.scopeText, d.scopeRev, d.scopeProblem), (true, '公司电脑', 'c1', null));
+      d.scopeText = '个人电脑';
+      expect(d.changes, 1);
+      expect(d.pending().scope, {'rev': 'c1', 'text': '个人电脑'});
+      expect(d.pending().hostSet, isNull);
+      // Spaces at either end are no change: the device trims them too.
+      d.scopeText = ' 公司电脑 ';
+      expect((d.changes, d.pending().scope), (0, null));
+    });
+
+    test('old_service_has_none_and_a_problem_is_said', () {
+      final old = withScope(null);
+      expect((old.hasScope, old.scopeProblem), (false, null));
+      final broken = withScope({'error': 'CORE.md 读不了'});
+      expect((broken.hasScope, broken.scopeProblem), (false, 'CORE.md 读不了'));
+    });
+
+    test('written_alone_then_rebased', () async {
+      final d = withScope(scopeOf(''));
+      d.scopeText = '公司电脑';
+      d.everyMinutes = 30;
+      final bodies = <Map>[];
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async {
+        bodies.add(b);
+        return b['scope'] != null ? {'ok': true, 'scope': scopeOf('公司电脑', rev: 'c2')} : {'ok': true, 'rev': 'r2'};
+      });
+      expect(why, isNull);
+      expect(bodies.length, 2);
+      expect(bodies.first.containsKey('scope'), isFalse);
+      expect(bodies.last, {'scope': {'rev': 'c1', 'text': '公司电脑'}});
+      expect((d.changes, d.scopeRev, d.scopeText), (0, 'c2', '公司电脑'));
+    });
+
+    test('stale_keeps_the_edit_and_an_old_service_says_so', () async {
+      final d = withScope(scopeOf(''));
+      d.scopeText = '公司电脑';
+      var why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': false, 'error': 'stale', 'scope': scopeOf('个人电脑', rev: 'c9')});
+      expect(why, hostStaleText);
+      expect((d.changes, d.scopeRev, d.scopeText), (1, 'c9', '公司电脑'));
+      // An ok with no scope back: a service on the way dropped it, nothing was written.
+      why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r2'}, oldWho: '「mini」');
+      expect(why, '范围没写成：「mini」的 rApp 版本太旧，升级后再写入');
+      expect(d.changes, 1);
+      why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => throw Exception('设备不在'));
+      expect(why, '范围没写成：设备不在');
+    });
+  });
 }

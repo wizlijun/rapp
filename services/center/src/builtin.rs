@@ -21,6 +21,7 @@ use crate::prefs::PrefsBlock;
 use crate::rules::RulesBlock;
 use crate::state::StateBlock;
 use crate::web::{is_store, new_store};
+use crate::who::WhoBlock;
 use crate::{disk, Config, Log};
 
 pub(crate) type Fut<'a> = Pin<Box<dyn Future<Output = Response<Body>> + Send + 'a>>;
@@ -81,6 +82,7 @@ pub(crate) fn table(cfg: &Config) -> Vec<Arc<dyn Builtin>> {
         Arc::new(PinsBlock::new()),
         Arc::new(RulesBlock::new()),
         Arc::new(PosBlock::new()),
+        Arc::new(WhoBlock::new()),
     ]
 }
 

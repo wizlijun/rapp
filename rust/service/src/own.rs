@@ -83,6 +83,11 @@ impl Own {
         self.noted.lock().unwrap().insert((port, local))
     }
 
+    /// The numbers listened on now, for `rapp who scan` (they are rApp's, not the user's).
+    pub(crate) fn numbers(&self) -> Vec<u16> {
+        self.held.lock().unwrap().values().map(|(local, _)| *local).collect()
+    }
+
     /// Stops listening everywhere.
     pub fn stop(&self) {
         for (_, (_, tasks)) in self.held.lock().unwrap().drain() {

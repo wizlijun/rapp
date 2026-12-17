@@ -11,6 +11,7 @@ import 'package:rapp/state/state_config.dart';
 import 'package:rapp/state/state_link.dart';
 import 'package:rapp/state/state_out.dart';
 import 'package:rapp/state/state_sync.dart';
+import 'package:rapp/state/who_dir.dart';
 
 class CountOut extends StateOut {
   int attaches = 0;
@@ -189,6 +190,62 @@ void main() {
     expect(sync.status, StateStatus.none);
     expect(urls, isEmpty);
     sync.dispose();
+  });
+
+  // The app adds its parts after start; with no service in use that has settled already (who-directory §7.6).
+  test('a part added once off or none is set is told at once that no service is in use', () async {
+    const StateConfig(StateMode.off).save(dir.path);
+    make().start();
+    await settle();
+    expect(sync.status, StateStatus.off);
+    final who = WhoDir();
+    expect(who.noCenter, isFalse);
+    sync.addPart(who);
+    expect(who.noCenter, isTrue);
+    expect(who.reachable, isFalse);
+    sync.dispose();
+    who.dispose();
+
+    const StateConfig(StateMode.auto).save(dir.path);
+    found = null;
+    make().start();
+    await settle();
+    expect(sync.status, StateStatus.none);
+    final who2 = WhoDir();
+    sync.addPart(who2);
+    expect(who2.noCenter, isTrue);
+    sync.dispose();
+    who2.dispose();
+  });
+
+  test('a part added while auto mode is still looking is not told no service is in use', () async {
+    final looking = Completer<String?>();
+    final s = StateSync(localDir: dir.path, find: () => looking.future, link: (u) => FakeLink(u))..start();
+    await settle();
+    expect(s.status, StateStatus.off); // the starting value, not a settled off
+    final who = WhoDir();
+    s.addPart(who);
+    expect(who.noCenter, isFalse);
+    looking.complete(null);
+    await settle();
+    expect(s.status, StateStatus.none);
+    expect(who.noCenter, isTrue);
+    s.dispose();
+    who.dispose();
+  });
+
+  test('a part added while unreachable is not told no service is in use', () {
+    fakeAsync((fa) {
+      configure = (l) => l..healthy = false;
+      make().start();
+      fa.flushMicrotasks();
+      expect(sync.status, StateStatus.unreachable);
+      final who = WhoDir();
+      sync.addPart(who);
+      expect(who.noCenter, isFalse);
+      sync.dispose();
+      who.dispose();
+    });
   });
 
   test('connect fetches state and a queue page, then watches', () async {

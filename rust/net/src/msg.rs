@@ -341,7 +341,9 @@ pub enum Op {
     /// `tools`: the table of AI tools (`rapp_patrol::tools`), each `{program, name, skills, found}`; `harnesses`: the
     /// programs this device has, the table's then the Host's own start program when the table does not have it;
     /// `model_list`: where the Host's own tool runs more than one maker's models (opencode, agy), the models it lists
-    /// itself, `{prog, models: [{id, name}]}` (`name` null where the tool shows none), left out when it is not read.
+    /// itself, `{prog, models: [{id, name}]}` (`name` null where the tool shows none), left out when it is not read;
+    /// `scope`: the 「## 范围」 section of CORE.md, `{file, rev, text}` (who-directory spec §5.5), `{error}` when it cannot
+    /// be read.
     /// Read in the directory the Host component is set to, else its default, also while it is off. A key-trusted device
     /// only. An older device answers "unknown op".
     HostGet,
@@ -371,6 +373,12 @@ pub enum Op {
         /// with nothing written. An older device ignores it: send it only to one whose `host_get` has `models`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         models: Option<Value>,
+        /// The scope (who-directory spec §5.5): `{rev, text}`, the whole text of CORE.md's 「## 范围」, `rev` that of
+        /// CORE.md as `host_get` read it. Sent alone. `{"ok":true,"scope"}`, or `{"ok":false,"error":"stale","scope"}` with
+        /// nothing written; once written it goes into the directory at once. An older device ignores it: send it only to
+        /// one whose `host_get` has `scope`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<Value>,
     },
     /// Put a Host to work in `dir` (Host settings spec §5): the directory, `rapp-host.json` with the profile, the
     /// documents, the skills of `harness`, the Host component on. `{"ok","steps":[{"step","ok","why"?,"note"?}]}`, ending
@@ -858,7 +866,7 @@ mod tests {
 
     #[test]
     fn host_set_roundtrip() {
-        let none = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None, models: None };
+        let none = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None, models: None, scope: None };
         assert_eq!(serde_json::to_value(&none).unwrap(), json!({"op":"host_set"}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_set"})).unwrap(), none);
         let op = Op::HostSet {
@@ -869,18 +877,23 @@ mod tests {
             install: Some("codex".into()),
             soul: None,
             models: None,
+            scope: None,
         };
         let j = json!({"op":"host_set","rev":"r1","set":{"every_minutes":30},"call":"峻哥","avatar":"aGk=","install":"codex"});
         assert_eq!(serde_json::to_value(&op).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
-        let soul = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: Some(json!({"rev": "s1", "levels": {"brevity": 4}})), models: None };
+        let soul = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: Some(json!({"rev": "s1", "levels": {"brevity": 4}})), models: None, scope: None };
         let j = json!({"op":"host_set","soul":{"rev":"s1","levels":{"brevity":4}}});
         assert_eq!(serde_json::to_value(&soul).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), soul);
-        let models = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None, models: Some(json!({"rev": "m1", "confirm": true})) };
+        let models = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None, models: Some(json!({"rev": "m1", "confirm": true})), scope: None };
         let j = json!({"op":"host_set","models":{"rev":"m1","confirm":true}});
         assert_eq!(serde_json::to_value(&models).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), models);
+        let scope = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None, models: None, scope: Some(json!({"rev": "c1", "text": "公司电脑"})) };
+        let j = json!({"op":"host_set","scope":{"rev":"c1","text":"公司电脑"}});
+        assert_eq!(serde_json::to_value(&scope).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), scope);
     }
 
     #[test]

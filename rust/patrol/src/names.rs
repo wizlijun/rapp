@@ -24,6 +24,26 @@ pub fn old_of(new: &str) -> Option<&'static str> {
     DOCS.iter().find(|(n, _)| *n == new).map(|(_, o)| *o)
 }
 
+/// The name in use in `dir` of the document `(new, old)`: the new name, or the old one while only that is there. A link
+/// to nothing is still the file in use (and refused when written), not a reason to take the old name.
+pub fn in_use(dir: &std::path::Path, (new, old): (&'static str, &'static str)) -> &'static str {
+    if std::fs::symlink_metadata(dir.join(new)).is_err() && dir.join(old).exists() {
+        old
+    } else {
+        new
+    }
+}
+
+/// The document `(new, old)` of `dir`: the name in use and its text, empty when there is no file.
+pub fn read_in_use(dir: &std::path::Path, doc: (&'static str, &'static str)) -> Result<(&'static str, String), String> {
+    let name = in_use(dir, doc);
+    match std::fs::read(dir.join(name)) {
+        Ok(b) => String::from_utf8(b).map(|t| (name, t)).map_err(|_| format!("{name} 不是 UTF-8 文字")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((name, String::new())),
+        Err(e) => Err(format!("{name} 读不了：{e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
