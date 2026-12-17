@@ -67,6 +67,7 @@ class WhoPage extends StatelessWidget {
         );
     if (!dir.supported) return say('中心服务的版本还没有能力目录，要先升级中心服务那台');
     final all = dir.all;
+    if (dir.noCenter) return say('没有在用中心服务');
     if (!dir.reachable) return say('中心服务连不上');
     if (all == null) return say('正在读目录…');
     final groups = _groups(all);
@@ -219,7 +220,7 @@ class _ServiceRowState extends State<_ServiceRow> {
                 if (_str(r['does']).isNotEmpty) detail('能做：${_str(r['does'])}'),
                 if (_str(r['input']).isNotEmpty) detail('要给它：${_str(r['input'])}'),
                 if (_str(r['output']).isNotEmpty) detail('交回：${_str(r['output'])}'),
-                if (r['ask_owner'] == true) detail('每次都问东家'),
+                if (r['ask_owner'] == true) detail('每次都先问你'),
               ],
             ]),
           ),

@@ -180,7 +180,7 @@ void main() {
     expect(inSvc('svc:250068177:asr', '把录音转成文字'), findsOneWidget);
     expect(inSvc('svc:250068177:asr', '一段录音的路径'), findsOneWidget);
     expect(inSvc('svc:250068177:asr', '同名的 .txt 放在录音旁边'), findsOneWidget);
-    expect(inSvc('svc:250068177:asr', '每次都问东家'), findsOneWidget);
+    expect(inSvc('svc:250068177:asr', '每次都先问你'), findsOneWidget);
     // For the Host that runs it only.
     expect(find.textContaining('run.sh'), findsNothing);
     expect(find.textContaining('curl'), findsNothing);
@@ -188,7 +188,7 @@ void main() {
     await tester.tap(svc('svc:250068177:mail'));
     await tester.pump();
     expect(inSvc('svc:250068177:mail', '收发票邮件'), findsOneWidget);
-    expect(inSvc('svc:250068177:mail', '每次都问东家'), findsNothing);
+    expect(inSvc('svc:250068177:mail', '每次都先问你'), findsNothing);
     // A second tap folds it again.
     await tester.tap(svc('svc:250068177:asr'));
     await tester.pump();
@@ -206,10 +206,11 @@ void main() {
     await tester.pump();
     expect(find.text('中心服务连不上'), findsOneWidget);
     expect(find.textContaining('语音转文字'), findsNothing);
-    // No center service at all: the same words.
+    // No center service in use: says that, not a fault (as the CLI does).
     dir.detach(reachable: true);
     await tester.pump();
-    expect(find.text('中心服务连不上'), findsOneWidget);
+    expect(find.text('没有在用中心服务'), findsOneWidget);
+    expect(find.text('中心服务连不上'), findsNothing);
     // Connected, but the table could not be read.
     link.replies.add((500, null));
     await dir.attach(link);

@@ -189,9 +189,18 @@ class _LocalServicesState extends State<LocalServices> {
         InkWell(
           key: const Key('local-service-who'),
           onTap: widget.onWho,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 2),
-            child: Text('能力目录 ›', style: small?.copyWith(color: t.muted)),
+          // A finger needs a taller row than a pointer: at least 44 high on a phone, as drawn elsewhere.
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: touchPlatform(Theme.of(context).platform) ? 44 : 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 2),
+                child: Text('能力目录 ›', style: small?.copyWith(color: t.muted)),
+              ),
+            ),
           ),
         ),
       row('llm', 'LLM 网关', _llm()),

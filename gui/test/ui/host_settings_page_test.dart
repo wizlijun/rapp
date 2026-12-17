@@ -1678,7 +1678,8 @@ void main() {
       await show(tester, FakeLink()..scope = {'error': 'CORE.md 不是 UTF-8 文字'});
       await tester.tap(tab('岗位'));
       await tester.pump();
-      expect(find.text('读不到：CORE.md 不是 UTF-8 文字'), findsOneWidget);
+      expect(find.text('读不到 CORE.md，请直接打开文件看看'), findsOneWidget);
+      expect(find.textContaining('UTF-8'), findsNothing);
       expect(tester.widget<InkWell>(find.byKey(const Key('host-row-scope'))).onTap, isNull);
     });
   });

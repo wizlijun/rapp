@@ -15,7 +15,7 @@ class WhoDir extends CenterPart {
   final DateTime Function() clock;
 
   StateLink? _link;
-  bool _attached = false, _supported = true, _failed = false;
+  bool _attached = false, _supported = true, _failed = false, _none = false;
   int _gen = 0;
 
   /// The generation a read is waiting to start for: a second push meanwhile adds none.
@@ -33,6 +33,9 @@ class WhoDir extends CenterPart {
   /// Connected to a service and its last read did not fail.
   bool get reachable => _attached && !_failed;
 
+  /// Detached because no center service is in use (none set, or switched off), not because it cannot be reached.
+  bool get noCenter => !_attached && _none;
+
   /// The connected service has the directory; true while it is not known (no service).
   bool get supported => !_attached || _supported;
 
@@ -47,6 +50,7 @@ class WhoDir extends CenterPart {
     final gen = ++_gen;
     _attached = true;
     _failed = false;
+    _none = false;
     _supported = link.who;
     _link = link.who ? link : null;
     if (_link == null) all = at = null;
@@ -61,6 +65,7 @@ class WhoDir extends CenterPart {
     _gen++;
     _link = null;
     _attached = false;
+    _none = reachable;
     all = at = null;
     _notify();
   }

@@ -1320,7 +1320,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         _ListRow(
           id: 'scope',
           label: '范围',
-          value: scopeProblem != null ? '读不到：$scopeProblem' : (d.scopeText.isEmpty ? '没写' : d.scopeText),
+          value: scopeProblem != null ? '读不到 CORE.md，请直接打开文件看看' : (d.scopeText.isEmpty ? '没写' : d.scopeText),
           lines: 2,
           onTap: scopeEditable
               ? () async {

@@ -178,7 +178,7 @@ pub enum Write {
 pub fn set(dir: &Path, rev: &str, text: &str) -> Result<Write, String> {
     let text = clean(text);
     if text.lines().any(|l| heading(l).is_some() || fence(l).is_some()) {
-        return Err("范围里有一行以 #、``` 或 ~~~ 开头，改掉再写入".into());
+        return Err("有一行开头是 #、``` 或 ~~~，会打乱 CORE.md 后面的内容；改掉这一行再写入".into());
     }
     let _lock = Store::of(dir).lock_wait(LOCK_WAIT)?;
     let (name, core) = read_in_use(dir, DOCS[1])?;
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(s.rev, r);
         // A heading or a code fence would end the section, or hide the ones after it.
         for bad in ["公司\n## 私事", "# 私事", "公司\n```\n", "公司\n~~~"] {
-            assert_eq!(set(t.path(), &r, bad).unwrap_err(), "范围里有一行以 #、``` 或 ~~~ 开头，改掉再写入", "{bad}");
+            assert_eq!(set(t.path(), &r, bad).unwrap_err(), "有一行开头是 #、``` 或 ~~~，会打乱 CORE.md 后面的内容；改掉这一行再写入", "{bad}");
         }
         // A heading further down is fine, and so is a # that does not start a heading.
         let Write::Done(s) = set(t.path(), &r, "公司\n### 细一点\n#1 要紧").unwrap() else { panic!() };

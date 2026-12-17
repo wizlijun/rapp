@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/llm_api.dart';
@@ -289,6 +290,26 @@ void main() {
     expect(who, findsNothing);
     await tester.pumpWidget(build());
     expect(who, findsNothing);
+  });
+
+  // Final review T8-2: a finger gets a row at least 44 high; a pointer keeps the short one.
+  testWidgets('能力目录 › is a comfortable tap on a phone', (tester) async {
+    final who = find.byKey(const Key('local-service-who'));
+    try {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      await tester.pumpWidget(build(onWho: () {}));
+      expect(tester.getSize(who).height, lessThan(30), reason: 'a pointer: as short as before');
+      for (final p in [TargetPlatform.iOS, TargetPlatform.android]) {
+        debugDefaultTargetPlatformOverride = p;
+        await tester.pumpWidget(build(onWho: () {}));
+        // The theme eases from the last platform's.
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.getSize(who).height, greaterThanOrEqualTo(44), reason: '$p');
+        expect(tester.takeException(), isNull);
+      }
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('rows have no tap action', (tester) async {
