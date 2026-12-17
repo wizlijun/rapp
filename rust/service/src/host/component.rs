@@ -549,8 +549,8 @@ impl Host {
                 self.restart(ctx, o).await?;
                 Some(true)
             }
-            Do::Send { line, left, behind } => {
-                let out = self.host_send(ctx, &line, o.until, &left, behind).await?;
+            Do::Send { line, left, behind, external } => {
+                let out = self.host_send(ctx, &line, o.until, &left, behind, external).await?;
                 let _ = o.reply.send(out);
                 Some(false)
             }
@@ -1073,7 +1073,7 @@ impl Host {
     /// status it went to when that is known (`TYPED`: it goes into the queue). A line asked for `until` is not sent later:
     /// whoever asked has been told it was not; nor once `left`: nobody waits for it. `behind`: lines wait in the queue,
     /// so it is only told whether it may go behind them. None when the component is to stop.
-    async fn host_send(&mut self, ctx: &Ctx, line: &str, until: Instant, left: &AtomicBool, behind: bool) -> Option<Value> {
+    async fn host_send(&mut self, ctx: &Ctx, line: &str, until: Instant, left: &AtomicBool, behind: bool, external: bool) -> Option<Value> {
         if Instant::now() >= until {
             return Some(rapp_net::line::err(send::BUSY));
         }
@@ -1085,7 +1085,7 @@ impl Host {
             true => Some(send::LEFT),
             false => send::too_late(until, Instant::now()).then_some(send::BUSY),
         };
-        Some(match self.deliver(ctx, line, &stop, behind).await? {
+        Some(match self.deliver(ctx, line, &stop, behind, external).await? {
             Ok((term, seq)) => json!({"ok": true, "term": term, "seq": seq}),
             Err((e, _)) => rapp_net::line::err(&e),
         })
@@ -1095,8 +1095,8 @@ impl Host {
     /// over are given up. One that may have gone is never sent again. None when the component is to stop.
     async fn drain(&mut self, ctx: &Ctx) -> Option<()> {
         send::expire(&self.state, Instant::now());
-        let Some((id, line)) = self.state.host_queue.head() else { return Some(()) };
-        match self.deliver(ctx, &line, &|| None, false).await? {
+        let Some((id, line, external)) = self.state.host_queue.head() else { return Some(()) };
+        match self.deliver(ctx, &line, &|| None, false, external).await? {
             Ok((term, _)) => send::delivered(&self.state, id, &term, send::SENT),
             Err((_, true)) => send::delivered(&self.state, id, "", send::UNSURE),
             // It waits on: still typing, at work, at a question, or not there now.
@@ -1117,14 +1117,16 @@ impl Host {
     /// Sends `line` to the Host's terminal: when `plan::can_send` lets it (keys of the last `Waits::keys` are somebody
     /// typing, `TYPED`), and the screen shows no half line in its input box (`TYPED` too). A screen that cannot tell
     /// holds nothing up. rapp-term looks at the keys once more as it sends. `stop`: why it is not to be begun after all,
-    /// asked before each step. `dry`: only whether it would go (`send::BEHIND`). The terminal and the status it went to;
-    /// else why not, and whether it may have gone all the same. None when the component is to stop.
+    /// asked before each step. `dry`: only whether it would go (`send::BEHIND`). `external`: it comes from a card marked 外部风险,
+    /// and the Host's terminal is in an external round from just before it goes (external-risk card spec §6). The terminal and
+    /// the status it went to; else why not, and whether it may have gone all the same. None when the component is to stop.
     async fn deliver(
         &mut self,
         ctx: &Ctx,
         line: &str,
         stop: &(dyn Fn() -> Option<&'static str> + Sync),
         dry: bool,
+        external: bool,
     ) -> Option<Result<(String, Option<u64>), (String, bool)>> {
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         // A look that could not tell is no answer that there is no Host.
@@ -1156,6 +1158,16 @@ impl Host {
         // Keys that come between the look and the send: rapp-term refuses it then. Not for the component's own.
         let quiet = (!row.input.is_some_and(|t| self.mem.is_own(t))).then(|| self.opts.waits.keys.saturating_mul(1000));
         let mut say = json!({"op": "say", "here": "", "term": row.id, "text": line, "enter": true, "quiet_ms": quiet});
+        if external {
+            // A `say` begins the round itself, before its words go in; a `reply` does not, so it is begun here first. Begun for
+            // a line that then does not go, it is over once the Host rests (or in 30 s): stricter for a while, never looser.
+            say["external"] = json!(true);
+            let begun = unless_stopped(ctx, self.ask(json!({"op": "external_round", "term": row.id}), term::ASK_WAIT)).await?;
+            if !begun.as_ref().is_ok_and(|v| v["ok"] == true) {
+                self.ended("host_send", &Err("external round".into()));
+                return Some(Err((send::BUSY.into(), false)));
+            }
+        }
         let r = match how {
             // Free: as a wake goes, if the status is still the one on the screen just read (its number has the shell's
             // part, which the list's has not). Without that page, as a wake goes, by the list's.

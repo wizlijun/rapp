@@ -17,6 +17,7 @@ rapp term end <会话> [--used 序号,…|none] [--json]   结束自己开的终
 rapp term park <会话> [--force] [--json]     收起自己开的终端：结束进程，记录留着，以后能接回
 rapp term resume <会话> [--run] [--json]     接回自己开的、收起或结束了的终端，原目录、原对话
 rapp term keep <会话> [--off] [--json]       把自己开的终端标成常驻；--off 取消
+rapp term risk <会话> [--on 设备] [--off] [--hold 秒] [--json]   把终端标成「外部风险」（跑对外 bot 的终端）：里面的程序只能用 rapp host send 给 Host 送话，话尾自动带外部风险标；--off 取消，要东家在 rApp 里点「允许取消」
 rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
 rapp term show <会话> [--json]        看一个终端干过什么：开着的、结束了的都行
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
@@ -27,6 +28,7 @@ rapp term show <会话> [--json]        看一个终端干过什么：开着的�
 （--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
 （答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
 （往 shell 送命令、带命令开终端，没放开的要东家在 rApp 里点允许（手机、平板、电脑都行）：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
+（标外部风险谁都能做；取消要东家点头，被标的终端自己取消不了；在外部风险终端里跑别的 rapp 命令都会被拒：「外部风险卡片不能做这件事」，退出码 6）
 rapp term restore [名字或序号…]
 rapp term restore --list
 rapp term restore --forget            不再提示恢复这些终端，历史还留着

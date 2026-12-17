@@ -44,6 +44,14 @@ pub struct TermRow {
     /// Whether it was opened to stay (`rapp term open --keep`): not counted among the terminals of the one that opened it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep: bool,
+    /// Whether it is marked 外部风险 (external-risk card spec §3): what is run in it may do next to nothing, and the apps show a
+    /// warning on its card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub risk: bool,
+    /// Whether it is in an external round (§6): it works on words from a terminal marked 外部风险, and nothing it does is let
+    /// through by `trust.json` until it rests again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub external_round: bool,
     /// The AI CLI in front and the model and effort it runs on, as far as known (model-tier spec §4); none for any other program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<crate::pty::ai::Ai>,

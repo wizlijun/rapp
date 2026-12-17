@@ -28,6 +28,7 @@ pub mod load;
 mod maps;
 mod no_lock;
 mod numbers;
+mod origin;
 mod outbox;
 mod own;
 mod own_name;

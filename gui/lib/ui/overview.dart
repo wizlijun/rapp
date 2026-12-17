@@ -57,6 +57,7 @@ import 'session_block.dart';
 import 'pinned_cards.dart';
 import 'session_model.dart' show SessionEntry, Standby;
 import 'card_quit.dart' show quitLocalAction;
+import 'risk_mark.dart' show riskAction;
 import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
 import 'term_tree.dart' show openedByHost, termIndent;
@@ -1289,6 +1290,7 @@ class _Column extends StatelessWidget {
                 : (r, keys) => state.hub?.replyTerm(localId, r.id, seq: r.ps?.seq, keys: keys),
             onReset: state.resetLocalTerm,
             onQuit: localId == null ? null : (r) => quitLocalAction(state, localId, r),
+            onRisk: localId == null ? null : (r) => riskAction(state, localId, r),
           );
     final localStrain = id == null ? state.strainOf(state.localLoadId ?? '', load?.headroom) : null;
     final hostCard = hostDevice == null
@@ -1599,6 +1601,7 @@ class _Column extends StatelessWidget {
                 onAnswer: localWiring.onAnswer,
                 onReset: localWiring.onReset,
                 onQuit: localWiring.onQuit,
+                onRisk: localWiring.onRisk,
                 modelPolicy: localId == null ? null : state.modelPolicyOf(localId),
               ),
             ),

@@ -44,6 +44,7 @@ import 'native_cover.dart';
 import 'scope_keys.dart';
 import 'overview.dart';
 import 'project_tags.dart' show ScopeToast;
+import 'risk_mark.dart' show RiskBar, riskOfCurrent;
 import 'side_panel.dart';
 import 'stage.dart';
 import 'shares_section.dart';
@@ -444,6 +445,15 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                 )),
               ),
               Padding(padding: sides, child: _Blur(state: state, child: _NarrowHint(state: state))),
+              // 外部风险 (external-risk spec §3.3): across the top of a session marked so, while it is on show.
+              ListenableBuilder(
+                listenable: state,
+                builder: (context, _) {
+                  final shown = !state.logs && !state.overview && !(state.canvas != null && state.canvasShown);
+                  final risk = shown ? riskOfCurrent(state) : null;
+                  return risk == null ? const SizedBox.shrink() : Padding(padding: sides, child: RiskBar(kind: risk));
+                },
+              ),
               Expanded(
                 child: Padding(
                   padding: stagePad,

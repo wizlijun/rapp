@@ -87,6 +87,17 @@ pub enum Op {
     },
     /// End terminal session `term`.
     EndTerm { term: String },
+    /// Mark terminal session `term` 外部风险, or with `off` take the mark off (external-risk card spec §3.2): `{"ok":true,
+    /// "term","risk"}`. `via` is how it was asked: `app` a person in the app, which a paired device has done at once; `cli` a
+    /// command. A mark is put on for anyone; it is taken off at once only for `app` from a paired device, else once a person
+    /// allows it on a card there (asked once: the answer is `waiting`). An older device answers "unknown op".
+    RiskTerm {
+        term: String,
+        #[serde(default)]
+        off: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
     /// Text, then Return, then keys into terminal session `term`, with no view (so no resize).
     /// With `seq`, only while the session's program status is still that snapshot.
     ReplyTerm {
@@ -526,6 +537,20 @@ pub mod mark {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn risk_term_round_trips() {
+        let op = Op::RiskTerm { term: "term:pty:k".into(), off: true, via: Some("app".into()) };
+        let j = json!({"op":"risk_term","term":"term:pty:k","off":true,"via":"app"});
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+        // What the app's hub passes on has more fields; an old one has no `off` or `via`.
+        let bare = json!({"op":"risk_term","term":"t","id":"123456789","req":3});
+        assert_eq!(serde_json::from_value::<Op>(bare).unwrap(), Op::RiskTerm { term: "t".into(), off: false, via: None });
+        assert_eq!(serde_json::to_value(Op::RiskTerm { term: "t".into(), off: false, via: None }).unwrap(), json!({"op":"risk_term","term":"t","off":false}));
+        // Either way it does the same again: it may go out twice.
+        assert!(!op.once());
+    }
+
     #[test]
     fn diag_round_trips_and_goes_once_only_to_start_or_apply() {
         let apply = Op::Diag {

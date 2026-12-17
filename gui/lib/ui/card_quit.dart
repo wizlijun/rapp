@@ -42,18 +42,18 @@ Future<void> quitAsking(BuildContext context, MainState state, SessionEntry e) a
   await state.quitCard(e);
 }
 
-/// The question [question], 取消 (focused: Return keeps it) and [ok]. True: go ahead.
-Future<bool> confirmQuit(BuildContext context, String question, {String ok = '退出'}) async =>
+/// The question [question], [cancel] (focused: Return keeps it) and [ok]. True: go ahead.
+Future<bool> confirmQuit(BuildContext context, String question, {String ok = '退出', String cancel = '取消'}) async =>
     await showDialog<bool>(
       context: context,
       animationStyle: popupMotion(context),
-      builder: (_) => QuitDialog(question: question, ok: ok),
+      builder: (_) => QuitDialog(question: question, ok: ok, cancel: cancel),
     ) ==
     true;
 
 class QuitDialog extends StatefulWidget {
-  const QuitDialog({super.key, required this.question, this.ok = '退出'});
-  final String question, ok;
+  const QuitDialog({super.key, required this.question, this.ok = '退出', this.cancel = '取消'});
+  final String question, ok, cancel;
 
   @override
   State<QuitDialog> createState() => _QuitDialogState();
@@ -83,7 +83,7 @@ class _QuitDialogState extends State<QuitDialog> {
         actions: [
           RappButton.quiet(
             key: const Key('quit-cancel'),
-            label: '取消',
+            label: widget.cancel,
             focusNode: _cancel,
             onPressed: () => Navigator.pop(context, false),
           ),

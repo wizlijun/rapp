@@ -181,7 +181,7 @@ fn link_kept(e: &anyhow::Error) -> bool {
 /// each `open_term` opens a terminal window, and a second `end_term` answers that the terminal is gone, and a second
 /// `reply_term` types the answer twice; a second `park_term` or `resume_term` is refused, the terminal being put away or
 /// taken up already. A second `res_open` does no harm: the app is asked for the file it already has, nothing that could run
-/// is opened, and the person still waits for it. No `host_act` either: a second `restart` would end the terminal the first
+/// is opened, and the person still waits for it. A second `risk_term` finds the mark as the first left it. No `host_act` either: a second `restart` would end the terminal the first
 /// one opened, a second `apply` runs another round and a second `onboard` waits again.
 fn repeatable(op: &Op) -> bool {
     !matches!(
@@ -1394,6 +1394,8 @@ mod tests {
         assert!(!repeatable(&Op::RestoreTerms { keys: vec![], app: None }));
         assert!(repeatable(&Op::ForgetTerms { keys: vec!["k".into()] }));
         assert!(repeatable(&Op::ResOpen { term: "term:pty:k".into(), path: "/a".into() }));
+        // Marked, or taken off by a person, a second time: as it is already.
+        assert!(repeatable(&Op::RiskTerm { term: "term:pty:k".into(), off: true, via: Some("app".into()) }));
         assert!(repeatable(&Op::ListTerms));
         assert!(repeatable(&Op::Ping));
     }

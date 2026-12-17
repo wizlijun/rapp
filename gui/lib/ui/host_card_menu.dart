@@ -21,8 +21,9 @@ import 'who_page.dart' show openWhoPage;
 /// ([restartHostFromMenu]) while it is at work, else 「立即上岗」 ([onboardHostFromMenu], apply-now spec §4), 「能力目录」
 /// ([openWhoPage]), 「下岗…」
 /// ([retireHost], which asks first and says what went wrong itself) the red one, last; [detail] and [labels] as on every card.
+/// [risk]: 「取消外部风险」 while the Host's terminal is marked so (external-risk spec §3.3).
 CardMenu hostCardMenu(MainState state, String deviceId,
-        {required CardDetail detail, LabelEdit? labels, VoidCallback? onReset}) =>
+        {required CardDetail detail, LabelEdit? labels, VoidCallback? onReset, CardMenuAction? risk}) =>
     CardMenu(
       detail: detail,
       primary: CardMenuAction(
@@ -50,6 +51,8 @@ CardMenu hostCardMenu(MainState state, String deviceId,
           onPick: (c, _) => openWhoPage(c, state.whoDir, nameOf: state.deviceName),
         ),
         if (onReset != null) termResetAction(onReset),
+        // 「取消外部风险」 while its terminal is marked ([riskAction] with offOnly).
+        ?risk,
       ],
       labels: labels,
       destructive: [
