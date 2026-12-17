@@ -209,6 +209,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "gather_add" => crate::gather::add_ipc(state, &cmd).await,
                     "gather_ls" => crate::gather::ls_ipc(state, &cmd).await,
                     "who_check" => crate::who::check_ipc(state, &cmd).await,
+                    "who_scan" => crate::who::scan_ipc(state, &cmd).await,
                     // The canvas file channel (canvas spec §9, D30), for this device's repos.
                     "canvas_list" | "canvas_files" | "project_file" | "canvas_place" => crate::canvas::ipc(state, &cmd).await,
                     "auth_give" => crate::auth::give(state, &cmd).await,

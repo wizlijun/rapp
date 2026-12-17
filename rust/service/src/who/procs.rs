@@ -13,9 +13,9 @@ const PS: [&str; 2] = ["/bin/ps", "/usr/bin/ps"];
 /// One process: `comm` is its executable's path on macOS, its (at most 15-letter) name on Linux.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Proc {
-    // `rapp who scan` reads these: which terminal or app a listening process is in.
-    #[allow(dead_code)]
+    /// `rapp who scan` finds a listening process's path by it.
     pub pid: u32,
+    // Kept for what the table has; nothing reads it yet (rapp-term's `whose` walks up to the terminal itself).
     #[allow(dead_code)]
     pub ppid: u32,
     pub comm: String,

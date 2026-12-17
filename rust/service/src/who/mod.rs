@@ -5,6 +5,7 @@
 //! what an entry says.
 
 pub(crate) mod procs;
+mod scan;
 #[cfg(test)]
 mod tests;
 
@@ -269,19 +270,34 @@ pub(crate) async fn check_with<D: Dial, L: Look>(dial: Option<&D>, look: &L, dev
         }
     }
     let all = match home {
-        Some(h) => {
-            let p = h.join(CACHE);
-            off_thread(FILES_WAIT, move || std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()))
-                .await
-                .flatten()
-                .map(|v| v["all"].clone())
-                .unwrap_or(Value::Null)
-        }
+        Some(h) => cached_all(h).await,
         None => Value::Null,
     };
     let mut out = check_on(None, &all, look, device, now).await;
     out.why = Some(why);
     out
+}
+
+/// The `all` in the CLI's copy in `home`; null when there is none.
+async fn cached_all(home: &Path) -> Value {
+    let p = home.join(CACHE);
+    off_thread(FILES_WAIT, move || std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()))
+        .await
+        .flatten()
+        .map(|v| v["all"].clone())
+        .unwrap_or(Value::Null)
+}
+
+/// The directory as the center service `dial` reaches has it now, else as the CLI's copy in `home` last had it.
+async fn all_or_cached<D: Dial>(dial: Option<&D>, home: &Path) -> Value {
+    if let Some(d) = dial {
+        if let Ok(mut c) = open(d).await {
+            if let Ok(all) = get_all(&mut c).await {
+                return all;
+            }
+        }
+    }
+    cached_all(home).await
 }
 
 /// [`check_with`], and what it found stopped queued to wake the Host in `host` (None: no Host on this device), as the
@@ -332,6 +348,16 @@ fn out_json(out: &CheckOut) -> Value {
         v["why"] = json!(why);
     }
     v
+}
+
+/// IPC `who_scan`: `{"ok":true,"supported":bool,"ports":[{"port","pid","comm","term","app"}]}`, `term` and `app` null when
+/// the port's process is in no terminal or app; the ports this device listens on that neither the directory nor rApp
+/// itself has (spec §7.3).
+pub(crate) async fn scan_ipc(state: &Arc<State>, _cmd: &Value) -> Value {
+    match scan::scan(state).await {
+        Ok(out) => scan::out_json(&out),
+        Err(e) => err(&e),
+    }
 }
 
 /// The scope in CORE.md and the Host's name (its profile's, else `fallback`), read off the async threads.

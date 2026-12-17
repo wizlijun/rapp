@@ -174,6 +174,11 @@ impl Companions {
         f(self.slots.lock().unwrap().entry(name).or_default())
     }
 
+    /// The ports of the companions that are on, for `rapp who scan` (they are rApp's, not the user's).
+    pub(crate) fn ports(&self) -> Vec<u16> {
+        TABLE.iter().filter_map(|c| self.with(c.name, |s| s.on.then(|| s.cfg.port.unwrap_or(c.port)))).collect()
+    }
+
     fn bump(&self) {
         self.changed.send_modify(|n| *n += 1);
     }
