@@ -230,6 +230,29 @@ void main() {
     await end(tester);
   });
 
+  testWidgets('step 2 reached away, then back in front and the service says more: still no code by itself', (tester) async {
+    await boot(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await toStep2(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    mon.setStatus(_granted); // the service tells something again (a load line, say)
+    await settle(tester);
+    expect(find.byKey(qr), findsNothing);
+    expect(inCard('显示二维码'), findsOneWidget);
+    await end(tester);
+  });
+
+  testWidgets('a code drawn after the app left the front folds at once', (tester) async {
+    await boot(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await toStep2(tester);
+    await tester.tap(find.byKey(const Key('first-run-show-qr')), warnIfMissed: false);
+    await settle(tester);
+    expect(find.byKey(qr), findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await end(tester);
+  });
+
   testWidgets('a permission taken back at step 2, then given again with the app away: no code by itself', (tester) async {
     await boot(tester);
     await toStep2(tester);

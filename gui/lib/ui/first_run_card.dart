@@ -93,8 +93,9 @@ class _FirstRunCardState extends State<FirstRunCard> {
     // A code is for step 2 only: off it (a permission taken back), it is dropped, so coming back never shows it.
     if (_run.current != FirstRunStep.addDevice) _code = null;
     if (_run.current != FirstRunStep.addDevice || _run.finished != null || _run.codeOffered) return;
-    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    // Decided the first time step 2 is seen: reached with the app away, it waits for 显示二维码 for good.
     _run.codeOffered = true;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_showCode());
     });

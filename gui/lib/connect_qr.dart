@@ -142,6 +142,9 @@ class _QrShownState extends State<QrShown> with WidgetsBindingObserver, WindowLi
     WidgetsBinding.instance.addObserver(this);
     if (_window) windowManager.addListener(this);
     _timer = Timer(qrShownFor, _hide);
+    // Drawn after the app left the front (the code was on its way meanwhile): folded at once, nothing else would.
+    final now = WidgetsBinding.instance.lifecycleState;
+    if (now != null && now != AppLifecycleState.resumed) WidgetsBinding.instance.addPostFrameCallback((_) => _hide());
   }
 
   @override
