@@ -1032,9 +1032,11 @@ impl Worker {
             if !keep {
                 self.restart.forget(id);
             }
+            // Those gone for good with no record left go from both.
             kept.retain(|k| k == id || key::named(k).is_some_and(|k| saved::path(&self.opts.pty_dir, &k).exists()));
             kept.clone()
         };
+        self.restart.retain(&ids);
         let _ = super::kept::save(&self.opts.pty_dir, &ids);
         self.rescan.send_modify(|g| *g += 1);
     }

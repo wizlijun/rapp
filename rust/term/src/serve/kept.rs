@@ -122,6 +122,11 @@ impl Book {
         self.change(|m| m.remove(id));
     }
 
+    /// Forgets every id but those in `kept`.
+    pub fn retain(&self, kept: &BTreeSet<String>) {
+        self.change(|m| m.retain(|id, _| kept.contains(id)));
+    }
+
     pub fn entry(&self, id: &str) -> Entry {
         lock(&self.map).get(id).cloned().unwrap_or_default()
     }
@@ -233,6 +238,11 @@ mod tests {
         assert!(Book::load(d.path()).entry("term:pty:a").host);
         b.forget("term:pty:a");
         assert_eq!(Book::load(d.path()).entry("term:pty:a"), Entry::default());
+        b.marked("term:pty:c", true);
+        b.marked("term:pty:d", true);
+        b.retain(&["term:pty:d".to_string()].into());
+        assert_eq!((b.entry("term:pty:c").host, b.entry("term:pty:d").host), (false, true));
+        b.forget("term:pty:d");
         // An entry with nothing in it is not written.
         b.marked("term:pty:b", false);
         assert_eq!(std::fs::read_to_string(d.path().join("restart.json")).unwrap(), "{}");

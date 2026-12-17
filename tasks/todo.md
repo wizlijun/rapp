@@ -78,7 +78,7 @@
 - [ ] 10 分钟里把它关掉 4 次：前 3 次都回来，第 4 次不回来；「需要你」里有「「常驻测试」@ <设备>：10 分钟里断了 4 次，先不自动重开了…」，点「恢复」它回来，命令预先敲好等你按回车；手机首页有一张「没再自动重开」的卡片
 - [ ] iPhone 上看这张卡片，第二行也有「自动重开 …」
 - [ ] 测完 `rapp term end 常驻测试`（或卡片「退出」）
-- [ ] **重启电脑**：登录后不用开 rApp 主界面，等服务起来：「rapp-llm 服务」卡片回来（同一张，第二行有「自动重开 …」），`curl -s localhost:8101` 能连上；没回来就看 `~/Library/Logs/rapp/service.log` 里 `kept_restart` 开头的行和「需要你」
+- [ ] **重启电脑**：登录后不用开 rApp 主界面，等服务起来：「rapp-llm 服务」卡片回来（同一张，第二行有「自动重开 …」），`curl -s localhost:8101` 能连上。它是这次改动以前标的常驻，没记「当初是不是 Host 开的」：开它的 Host 终端编号要是变了，按不是 Host 算，命令要你在「需要你」里点「允许这一次」才跑（规格 §6）。没回来就看 `~/Library/Logs/rapp/service.log` 里 `kept_restart` 开头的行和「需要你」
 
 ## 能力目录 `rapp who`：真机检查（规格 `docs/superpowers/specs/2026-12-14-rapp-who-directory-design.md` §10，计划 `docs/superpowers/plans/2026-12-14-rapp-who-directory.md`，分支 `feat/who-directory`）
 
