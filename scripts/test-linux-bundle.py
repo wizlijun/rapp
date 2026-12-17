@@ -312,7 +312,7 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                         'name': 'rapp-state', 'service': 'rapp-center', 'v': 2, 'routes': True,
                     }, (health_resp.status, health_json)
                     assert isinstance(health_size, dict) and sorted(health_size.keys()) == [
-                        'devices', 'gather', 'inputs', 'pins', 'pos', 'prefs', 'rules', 'state',
+                        'devices', 'gather', 'inputs', 'pins', 'pos', 'prefs', 'rules', 'state', 'who',
                     ], health_size
                     desk_http.request('GET', '/v1/routes')
                     routes_resp = desk_http.getresponse()
@@ -327,6 +327,7 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                             {'name': 'pins', 'kind': 'builtin', 'v': 1},
                             {'name': 'rules', 'kind': 'builtin', 'v': 1},
                             {'name': 'pos', 'kind': 'builtin', 'v': 1},
+                            {'name': 'who', 'kind': 'builtin', 'v': 1},
                         ],
                     }, (routes_resp.status, routes_json)
                     dev_put = json.dumps({'name': 'Omarchy Test', 'at': 1700000000002})
@@ -400,6 +401,8 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                     assert emitted == {'sink': True, 'why': 'queued'}, emitted
                     cleared = json.loads(cli('emit', 'clear', '', '--key', 'smoke', '--json'))
                     assert cleared == {'sink': True, 'why': 'queued'}, cleared
+                    who_scan = json.loads(cli('who', 'scan', '--json'))
+                    assert who_scan.get('ok') is True and who_scan.get('supported') is True and isinstance(who_scan.get('ports'), list), who_scan
                 finally:
                     desk_http.close()
                 front_res = ipc({'cmd': 'term_front', 'term': 'term:pty:missing'})

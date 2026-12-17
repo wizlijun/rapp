@@ -258,9 +258,17 @@ mod tests {
     fn a_tcp_connection_tells_its_process() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let ipc = l.local_addr().unwrap().port();
-        // A child process holds the client end: `nc` stays connected while its input is open.
-        let mut child = std::process::Command::new("/usr/bin/nc")
-            .args(["127.0.0.1", &ipc.to_string()])
+        // A child process holds the client end: `nc` when installed (macOS), else `python3` (Arch/Omarchy).
+        let mut cmd = if std::path::Path::new("/usr/bin/nc").exists() {
+            let mut c = std::process::Command::new("/usr/bin/nc");
+            c.args(["127.0.0.1", &ipc.to_string()]);
+            c
+        } else {
+            let mut c = std::process::Command::new("/usr/bin/python3");
+            c.args(["-c", "import socket, sys; s = socket.create_connection(('127.0.0.1', int(sys.argv[1]))); sys.stdin.read()", &ipc.to_string()]);
+            c
+        };
+        let mut child = cmd
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
