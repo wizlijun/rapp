@@ -284,11 +284,31 @@ pub(crate) async fn check_with<D: Dial, L: Look>(dial: Option<&D>, look: &L, dev
     out
 }
 
+/// [`check_with`], and what it found stopped queued to wake the Host in `host` (None: no Host on this device), as the
+/// patrol's round does: `rapp who check` run by hand takes the center service's one report of the flip, so the next
+/// round would not see it. The Host component reads the queue at its next look.
+pub(crate) async fn check_and_wake<D: Dial, L: Look>(
+    dial: Option<&D>,
+    look: &L,
+    device: &str,
+    home: Option<&Path>,
+    host: Option<&Path>,
+    now: u64,
+) -> CheckOut {
+    let out = check_with(dial, look, device, home, now).await;
+    if let Some(dir) = host {
+        queue_down(dir, &out.flipped_down).await;
+    }
+    out
+}
+
 /// This device's checks, reported to the chosen center service.
 pub(crate) async fn check(state: &Arc<State>) -> Result<CheckOut, String> {
     let device = crate::sink::own_id(state).ok_or("这台电脑还没有设备 ID")?;
     let look = StateLook(state.clone());
-    Ok(check_with(dest(state).as_ref(), &look, &device, Some(&state.home), crate::state::unix_now() * 1000 + sub_ms()).await)
+    let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|h| h.dir.clone());
+    let now = crate::state::unix_now() * 1000 + sub_ms();
+    Ok(check_and_wake(dest(state).as_ref(), &look, &device, Some(&state.home), host.as_deref(), now).await)
 }
 
 /// The milliseconds of now past its second.
@@ -453,14 +473,22 @@ pub(crate) async fn round_with<D: Dial, L: Look>(dial: Option<&D>, look: &L, dir
     });
     let checked = check_on(Some(&mut c), &all, look, &me.device, now).await;
     out.reported = checked.reported;
-    for title in checked.flipped_down {
-        let reason = format!("服务 {} 停了", one_line(&title));
+    out.wakes = queue_down(dir, &checked.flipped_down).await;
+    out
+}
+
+/// 「服务 <title> 停了」 for each of `titles` (services that went from up to down), queued in `dir` to wake the Host:
+/// the center service tells a flip once, so whoever reported it queues it. What was queued.
+async fn queue_down(dir: &Path, titles: &[String]) -> Vec<String> {
+    let mut queued = Vec::new();
+    for title in titles {
+        let reason = format!("服务 {} 停了", one_line(title));
         let (dir, r) = (dir.to_path_buf(), reason.clone());
         if matches!(off_thread(FILES_WAIT, move || patrol_round::queue_wake(&dir, &r)).await, Some(Ok(()))) {
-            out.wakes.push(reason);
+            queued.push(reason);
         }
     }
-    out
+    queued
 }
 
 /// [`round_with`] on this device, for the Host in `dir` whose terminal is called `host_name`.

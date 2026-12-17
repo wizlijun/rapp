@@ -337,6 +337,43 @@ async fn round_queues_wake_on_down() {
     server.abort();
 }
 
+/// `rapp who check` by hand takes the flip the center service tells once: it wakes the Host itself, and the next round
+/// does not again.
+#[tokio::test]
+async fn check_by_hand_queues_wake_on_down() {
+    let (addr, server) = center().await;
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let asr = svc_id(D, "asr");
+    put(addr, &asr, None, svc("asr", "语音转文字", json!({"port": l.local_addr().unwrap().port()}))).await;
+    let dir = host_dir(None);
+    let (fake, to) = (Fake::default(), To::at(addr));
+
+    let out = check_and_wake(Some(&to), &fake, D, None, Some(dir.path()), at(0)).await;
+    assert_eq!(row(&out, &asr).up, Some(true));
+    assert!(patrol_round::wakes(dir.path()).is_empty());
+
+    drop(l);
+    let out = check_and_wake(Some(&to), &fake, D, None, Some(dir.path()), at(1)).await;
+    assert_eq!(out.flipped_down, ["语音转文字"]);
+    assert_eq!(patrol_round::wakes(dir.path()), ["服务 语音转文字 停了"]);
+    // The round after it: still down, no flip, nothing more.
+    let round = round_with(Some(&to), &fake, dir.path(), &me(), at(2)).await;
+    assert!(round.wakes.is_empty());
+    assert_eq!(patrol_round::wakes(dir.path()).len(), 1);
+    // Without a Host nothing is queued anywhere.
+    let other = host_dir(None);
+    let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let web = svc_id(D, "web");
+    put(addr, &web, None, svc("web", "网页", json!({"port": l.local_addr().unwrap().port()}))).await;
+    check_and_wake(Some(&to), &fake, D, None, None, at(3)).await;
+    drop(l);
+    let out = check_and_wake(Some(&to), &fake, D, None, None, at(4)).await;
+    assert_eq!(out.flipped_down, ["网页"]);
+    assert!(patrol_round::wakes(other.path()).is_empty());
+    assert_eq!(patrol_round::wakes(dir.path()).len(), 1);
+    server.abort();
+}
+
 #[tokio::test]
 async fn round_does_nothing_with_nothing_of_this_device() {
     let (addr, server) = center().await;
