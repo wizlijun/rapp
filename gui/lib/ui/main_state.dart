@@ -63,6 +63,7 @@ import '../state/pins_sync.dart';
 import '../state/rules_sync.dart';
 import '../state/state_sync.dart';
 import '../state/sync_log.dart';
+import '../state/who_dir.dart';
 import '../state/workspace_sync.dart';
 import 'needs_log.dart';
 import 'compute_today.dart' show ComputeInput, computeDayBounds, computeDayKey, computeSameDay;
@@ -10744,6 +10745,9 @@ class MainState extends ChangeNotifier {
   /// The records the canvases draw, by project (canvas plan C7).
   late final GatherRecords gatherRecords;
 
+  /// 能力目录, read whole for the read-only directory page (who-directory spec §7.6).
+  late final WhoDir whoDir;
+
   /// The canvases' files and the derivation (canvas plan C6).
   late final CanvasLink canvasLink;
 
@@ -10947,7 +10951,8 @@ class MainState extends ChangeNotifier {
     );
     history.onRemoved = inputsSync.removed;
     gatherRecords = GatherRecords(localDir: data.localDir, log: syncLog, clock: _now);
-    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
+    whoDir = WhoDir(log: syncLog, clock: _now);
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords, whoDir]) {
       p.addListener(notifyListeners);
       stateSync?.addPart(p);
     }
@@ -11256,7 +11261,7 @@ class MainState extends ChangeNotifier {
     _canvasLife?.dispose();
     canvasIndex.removeListener(notifyListeners);
     canvasIndex.dispose(); // stops it first: it lets go of its watches before the records go
-    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords, whoDir]) {
       stateSync?.parts.remove(p);
       p.dispose();
     }

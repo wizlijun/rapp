@@ -19,6 +19,7 @@ class LocalServices extends StatefulWidget {
     this.hostApi,
     this.localId,
     required this.nameOf,
+    this.onWho,
     this.every = const Duration(seconds: 60),
   });
 
@@ -33,6 +34,9 @@ class LocalServices extends StatefulWidget {
   /// This device's id, written 本机.
   final String? localId;
   final String Function(String id) nameOf;
+
+  /// Opens 能力目录 (who-directory spec §7.6); null → no 「能力目录 ›」 row under the 中心服务 one.
+  final VoidCallback? onWho;
 
   /// How often the gateway is probed while shown.
   final Duration every;
@@ -181,6 +185,15 @@ class _LocalServicesState extends State<LocalServices> {
         child: Text('连上的服务', style: small?.copyWith(color: t.muted, letterSpacing: t.labelSpacing * t.textSize)),
       ),
       if (s != null) row('center', '中心服务', _center(s)),
+      if (s != null && widget.onWho != null)
+        InkWell(
+          key: const Key('local-service-who'),
+          onTap: widget.onWho,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 2),
+            child: Text('能力目录 ›', style: small?.copyWith(color: t.muted)),
+          ),
+        ),
       row('llm', 'LLM 网关', _llm()),
     ]);
   }

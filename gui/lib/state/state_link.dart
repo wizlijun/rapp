@@ -76,6 +76,9 @@ class StateLink {
   /// The `gather` builtin (v1) is there: the records a project's canvas draws (canvas spec §5).
   bool gather = false;
 
+  /// The `who` builtin (v1) is there: the directory of what each Host takes on (who-directory spec §6).
+  bool who = false;
+
   /// Bytes each builtin keeps, from the last [health] (`size`); empty from a service that does not say.
   Map<String, int> size = const {};
 
@@ -83,7 +86,7 @@ class StateLink {
   Future<bool> health() async {
     prefs = false;
     devices = false;
-    prefsOpen = prefsProjects = inputs = pins = rules = pos = gather = false;
+    prefsOpen = prefsProjects = inputs = pins = rules = pos = gather = who = false;
     size = const {};
     try {
       final j = await _getJson(_uri('/v1/health'));
@@ -105,10 +108,11 @@ class StateLink {
           rules = has('rules');
           pos = has('pos');
           gather = has('gather');
+          who = has('who');
         } catch (_) {
           prefs = false;
           devices = false;
-          prefsOpen = prefsProjects = inputs = pins = rules = pos = gather = false;
+          prefsOpen = prefsProjects = inputs = pins = rules = pos = gather = who = false;
         }
       }
       return true;
