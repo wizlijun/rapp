@@ -75,7 +75,13 @@ class _LanStartState extends State<LanStart> {
   Future<void> _scan() async {
     if (_busy) return;
     _start();
-    final r = await (widget.scanner ?? scanConnectQr)(context);
+    final ScanResult r;
+    try {
+      r = await (widget.scanner ?? scanConnectQr)(context);
+    } catch (_) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     if (!mounted) return;
     if (r case ScanRead(:final text)) return _use(text, missing: notRappCode);
     setState(() {

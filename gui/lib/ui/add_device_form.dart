@@ -31,9 +31,10 @@ Future<String?> clipboardText() async {
 }
 
 /// Adds the device [raw]'s connect string names: without one, [missing] is the error. [onNamed] hears the device's
-/// name once the hub has read it, before the add itself. Says nothing on screen; the caller does.
+/// name once the hub has read it, before the add itself; [wanted] false then stops before the add, with no error (the
+/// form closed meanwhile). Says nothing on screen; the caller does.
 Future<ConnectTry> tryConnect(HubClient hub, String? raw,
-    {required String missing, void Function(String name)? onNamed}) async {
+    {required String missing, void Function(String name)? onNamed, bool Function()? wanted}) async {
   final text = connectText(raw);
   if (text == null) return (id: null, name: null, error: missing);
   var name = '';
@@ -41,6 +42,7 @@ Future<ConnectTry> tryConnect(HubClient hub, String? raw,
     final named = await hub.readConnect(text);
     name = named.name.isEmpty ? named.id : named.name;
     onNamed?.call(name);
+    if (wanted != null && !wanted()) return (id: null, name: null, error: null);
     final host = await hub.addConnect(text);
     return (id: host.id, name: name, error: null);
   } catch (e) {
@@ -181,7 +183,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
       _busy = true;
       _error = null;
     });
-    final r = await tryConnect(widget.hub, text, missing: notRappCode, onNamed: (name) {
+    final r = await tryConnect(widget.hub, text, missing: notRappCode, wanted: () => mounted, onNamed: (name) {
       if (mounted) setState(() => _connecting = name);
     });
     if (!mounted) return;
