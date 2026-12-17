@@ -46,6 +46,10 @@ void main() {
 
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
+  /// A device flying on the wall (to its card or out to its column).
+  final flying = find.byWidgetPredicate(
+      (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('flight-'));
+
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 4; i++) {
       await tester.runAsync(flush);
@@ -87,10 +91,18 @@ void main() {
     if (then != null) {
       await then(mon);
       await settle(tester);
+      // Someone connected in or a terminal opened: 本机's card flies out to its open column. Let it land.
+      // Someone connected in or a terminal opened: 本机's card flies out to its open column, hidden under an empty
+      // frame until it lands. Wait for it (a few frames longer than deckFlight; the clock starts a frame late).
+      for (var i = 0; i * 50 < deckFlight.inMilliseconds * 2 && flying.evaluate().isNotEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
     }
     expect(find.byKey(const Key('first-run')), findsOneWidget);
     expect(find.byKey(shows), findsOneWidget);
     expect(tester.takeException(), isNull);
+    // Nothing still flying on the wall: a column mid-flight is hidden under an empty frame.
+    expect(flying, findsNothing);
     final boundary = shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     await tester.runAsync(() async {
       final image = await boundary.toImage(pixelRatio: 1);
@@ -118,7 +130,9 @@ void main() {
   testWidgets('mac: done line', skip: dir == null, (tester) async {
     await take(tester, RappTheme.matrix, 'mac-matrix-done.png', shows: const Key('first-run-finished'), then: (mon) async {
       mon.setStatus(granted);
-      mon.set([const ServiceSession(1, '10.0.0.5', 'term:pty:a', 'lan', 0, id: 'phone1', name: 'iPhone')]);
+      // Connected in two minutes ago (0 would read as connected since 1970).
+      final since = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120;
+      mon.set([ServiceSession(1, '10.0.0.5', 'term:pty:a', 'lan', since, id: 'phone1', name: 'iPhone')]);
       mon.setTerms(termListFromJson({
         'terms': [
           {'id': 'term:pty:a', 'name': 'a', 'command': 'zsh', 'attached': 1},
