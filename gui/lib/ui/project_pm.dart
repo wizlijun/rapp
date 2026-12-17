@@ -127,6 +127,109 @@ class _ProjectPmLineState extends State<ProjectPmLine> {
   }
 }
 
+/// 项目经理 on 全景's 项目 block, top right: who it is (their Host's name, or the device's), 「设项目经理」 when there is
+/// none; a tap opens the same picker as the line. Reads the document again when it shows, at most every 20 s.
+class ProjectPmChip extends StatefulWidget {
+  const ProjectPmChip({
+    super.key,
+    required this.pms,
+    required this.project,
+    required this.projectName,
+    required this.info,
+  });
+  final ProjectPms pms;
+  final String project, projectName;
+  final PmDevice Function(String id) info;
+
+  /// The widest it gets: the block's title keeps its room.
+  static const maxWidth = 112.0;
+
+  @override
+  State<ProjectPmChip> createState() => _ProjectPmChipState();
+}
+
+class _ProjectPmChipState extends State<ProjectPmChip> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.pms.refreshSoon());
+  }
+
+  @override
+  void didUpdateWidget(ProjectPmChip old) {
+    super.didUpdateWidget(old);
+    unawaited(widget.pms.refreshSoon());
+  }
+
+  void _open() => unawaited(
+    showProjectPmPicker(
+      context,
+      pms: widget.pms,
+      project: widget.project,
+      projectName: widget.projectName,
+      info: widget.info,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final radius = BorderRadius.circular(t.r);
+    return ListenableBuilder(
+      listenable: widget.pms,
+      builder: (context, _) {
+        final id = widget.pms.pmOf(widget.project);
+        final d = id == null ? null : widget.info(id);
+        final w = pmLineWords(widget.pms, widget.project, widget.info);
+        final label = d != null ? (d.host ?? d.name) : (widget.pms.loaded ? '设项目经理' : '项目经理');
+        final colour = d != null && (!d.online || d.host == null)
+            ? t.warn
+            : (d == null && !widget.pms.loaded ? t.muted : t.text);
+        final said = [w.text, if (w.noHost) '没有在岗的 Host', if (w.offline) '不在线'].join('，');
+        return Tooltip(
+          message: said,
+          excludeFromSemantics: true,
+          child: Semantics(
+            button: true,
+            label: said,
+            excludeSemantics: true,
+            onTap: _open,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: const Key('count-project-pm'),
+                onTap: _open,
+                borderRadius: radius,
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: ProjectPmChip.maxWidth),
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(color: t.bg, borderRadius: radius, border: t.frame()),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.support_agent, size: 13, color: colour),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          label,
+                          key: const Key('count-project-pm-label'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colour),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// Picks [project]'s manager from the devices of the key, or removes it. When it cannot be set it says why.
 Future<void> showProjectPmPicker(
   BuildContext context, {
