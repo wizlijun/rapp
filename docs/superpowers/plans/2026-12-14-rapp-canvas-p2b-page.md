@@ -53,6 +53,7 @@
 - 外观（U22，Dart `canvasTheme(tokens, CanvasLook)`，`gui/lib/canvas/canvas_pane.dart`）：再加 18 个可选键，都是字符串。没给的照下表退回，所以只给前 13 个键（老版本的应用）时画布和以前一样。
   | 键 | 含义 | 没给时 |
   | --- | --- | --- |
+  | `boxes` | `solid`：容器、卡片、便签是实心的（系统的浅色、深色），页面根元素加 `.solid`；`glass`：一层薄薄的主题色，透出底下（rApp 外观；容器 6%、卡片便签 10%、在干活 14%，见 `canvas_glass_test.dart`） | `glass` |
   | `scheme` | `light` 或 `dark`：页面的 `color-scheme`，文本图按浅色还是深色画 | `dark` |
   | `font` | 正文的 font-family 列表（Terminal 给等宽的）。页面加载不了应用自带的字体（CSP 没有 `font-src`），所以只给系统里有的字体 | 系统字体 |
   | `mono` | 等宽的 font-family 列表（数值、刻度、出处小框、缩放比例） | 系统等宽字体 |
