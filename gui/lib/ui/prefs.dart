@@ -73,6 +73,8 @@ class UiPrefs {
     Set<String>? hostDevices,
     Set<String>? modelTierTold,
     this.firstTerm = FirstTerm.none,
+    this.firstRunDone = false,
+    this.firstRunPeerSeen = false,
   })  : phrases = phrases ?? defaultStripItems,
         modelTierTold = modelTierTold ?? {},
         foldedDevices = foldedDevices ?? {},
@@ -223,6 +225,14 @@ class UiPrefs {
   /// 开第一个终端 (`first_term`): [FirstTerm.none] is not written.
   FirstTerm firstTerm;
 
+  /// 上手做完了 (`first_run_done`, first-run spec 5.4): the computer's first-run card was finished or put away, or this
+  /// computer was already in use when it came. Missing or bad means false.
+  bool firstRunDone;
+
+  /// 接入过 (`first_run_peer_seen`): another device was seen connected in while the first-run card was up; its step 2
+  /// stays ✓ from then on. Missing or bad means false.
+  bool firstRunPeerSeen;
+
   /// How many [modelTierTold] keeps.
   static const modelTierToldMax = 300;
 
@@ -358,6 +368,8 @@ class UiPrefs {
         hostDevices: {if (hd is List) ...hd.whereType<String>()},
         modelTierTold: {if (mt is List) ...mt.whereType<String>()},
         firstTerm: FirstTerm.values.firstWhere((v) => v.name == j['first_term'], orElse: () => FirstTerm.none),
+        firstRunDone: j['first_run_done'] == true,
+        firstRunPeerSeen: j['first_run_peer_seen'] == true,
       );
     } catch (_) {
       return UiPrefs();
@@ -410,6 +422,8 @@ class UiPrefs {
         'host_devices': hostDevices.toList()..sort(),
         if (modelTierTold.isNotEmpty) 'model_tier_told': modelTierTold.toList(),
         if (firstTerm != FirstTerm.none) 'first_term': firstTerm.name,
+        'first_run_done': firstRunDone,
+        'first_run_peer_seen': firstRunPeerSeen,
       }),
     );
   }

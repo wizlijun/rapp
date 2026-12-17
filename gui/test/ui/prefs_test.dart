@@ -347,4 +347,17 @@ void main() {
     File('$dir/gui.json').writeAsStringSync('{"first_term": 3}');
     expect(UiPrefs.load(dir).firstTerm, FirstTerm.none);
   });
+
+  test('first_run_done and first_run_peer_seen come back; missing reads false', () {
+    final dir = tmp.path;
+    UiPrefs(firstRunDone: true, firstRunPeerSeen: true).save(dir);
+    final back = UiPrefs.load(dir);
+    expect(back.firstRunDone, isTrue);
+    expect(back.firstRunPeerSeen, isTrue);
+    File('$dir/gui.json').writeAsStringSync('{"first_run_done": 1}');
+    expect(UiPrefs.load(dir).firstRunDone, isFalse);
+    expect(UiPrefs.load(dir).firstRunPeerSeen, isFalse);
+    expect(UiPrefs().firstRunDone, isFalse);
+    expect(UiPrefs().firstRunPeerSeen, isFalse);
+  });
 }
