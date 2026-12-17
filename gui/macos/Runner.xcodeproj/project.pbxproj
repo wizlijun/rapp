@@ -47,6 +47,7 @@
 		A5E553000000000000000002 /* CanvasPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E553000000000000000001 /* CanvasPlugin.swift */; };
 		A5E553000000000000000004 /* CanvasWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E553000000000000000003 /* CanvasWeb.swift */; };
 		D0C3E1000000000000000002 /* DockMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C3E1000000000000000001 /* DockMenu.swift */; };
+		5F2612170200000000000002 /* AppReopen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F2612170200000000000001 /* AppReopen.swift */; };
 		A5E552000000000000000012 /* ComposerNative.m in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000011 /* ComposerNative.m */; };
 		A5E552000000000000000022 /* SemanticsGuard.m in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000021 /* SemanticsGuard.m */; };
 /* End PBXBuildFile section */
@@ -119,6 +120,7 @@
 		A5E553000000000000000001 /* CanvasPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasPlugin.swift; sourceTree = "<group>"; };
 		A5E553000000000000000003 /* CanvasWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CanvasWeb.swift; path = ../darwin/CanvasWeb.swift; sourceTree = SOURCE_ROOT; };
 		D0C3E1000000000000000001 /* DockMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockMenu.swift; sourceTree = "<group>"; };
+		5F2612170200000000000001 /* AppReopen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppReopen.swift; sourceTree = "<group>"; };
 		A5E552000000000000000011 /* ComposerNative.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ComposerNative.m; sourceTree = "<group>"; };
 		A5E552000000000000000021 /* SemanticsGuard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SemanticsGuard.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -234,6 +236,7 @@
 				A5E552000000000000000001 /* ComposerPlugin.swift */,
 				A5E553000000000000000001 /* CanvasPlugin.swift */,
 				D0C3E1000000000000000001 /* DockMenu.swift */,
+				5F2612170200000000000001 /* AppReopen.swift */,
 				A5E551000000000000000F11 /* UnlockPlugin.swift */,
 				A5E551000000000000005A01 /* PosPlugin.swift */,
 				A5E551000000000000000F13 /* SecureInputPlugin.swift */,
@@ -443,6 +446,7 @@
 				A5E553000000000000000002 /* CanvasPlugin.swift in Sources */,
 				A5E553000000000000000004 /* CanvasWeb.swift in Sources */,
 				D0C3E1000000000000000002 /* DockMenu.swift in Sources */,
+				5F2612170200000000000002 /* AppReopen.swift in Sources */,
 				A5E551000000000000000F12 /* UnlockPlugin.swift in Sources */,
 				A5E551000000000000005A02 /* PosPlugin.swift in Sources */,
 				A5E551000000000000000F14 /* SecureInputPlugin.swift in Sources */,

@@ -42,7 +42,8 @@ pub enum What {
     Lessons,
     /// `rapp host send` (host-send spec §2): `text` to the Host of this device, or of `on`; `wait`: for how many seconds
     /// a Host that cannot take it now is waited for.
-    Send { on: Option<String>, wait: Option<u64>, text: String },
+    /// `project`: to the Host of that project's project manager instead (`rapp ctx pm`).
+    Send { on: Option<String>, project: Option<String>, wait: Option<u64>, text: String },
 }
 
 #[derive(Debug, PartialEq, Default)]
@@ -128,9 +129,10 @@ const SEND_WAIT_MAX: u64 = 3600;
 /// How often `rapp host send --wait` asks again.
 const SEND_AGAIN: Duration = Duration::from_secs(2);
 
-/// `rapp host send [--on 设备] [--wait 秒] [--json] [--] <一句话>`: after `--` all is words; the words are one argument.
+/// `rapp host send [--on 设备|--project 项目] [--wait 秒] [--json] [--] <一句话>`: after `--` all is words; the words are one
+/// argument.
 fn parse_send(args: &[String]) -> Result<(What, bool), String> {
-    let (mut on, mut wait, mut json, mut words) = (None, None, false, Vec::new());
+    let (mut on, mut project, mut wait, mut json, mut words) = (None, None, None, false, Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -140,6 +142,7 @@ fn parse_send(args: &[String]) -> Result<(What, bool), String> {
             }
             "--json" => json = true,
             "--on" => on = Some(it.next().filter(|d| !d.is_empty()).ok_or("--on 后面要写设备")?.clone()),
+            "--project" => project = Some(it.next().filter(|p| !p.is_empty() && !p.starts_with("--")).ok_or("--project 后面要写项目")?.clone()),
             "--wait" => {
                 let s = it.next().ok_or("--wait 后面要写秒数")?;
                 let range = || format!("--wait 要在 1 到 {SEND_WAIT_MAX} 秒之间");
@@ -149,12 +152,15 @@ fn parse_send(args: &[String]) -> Result<(What, bool), String> {
             w => words.push(w.to_string()),
         }
     }
+    if on.is_some() && project.is_some() {
+        return Err("--on 和 --project 只能写一个".into());
+    }
     let mut w = words.into_iter();
     let text = w.next().ok_or("要写一句话")?;
     if let Some(extra) = w.next() {
         return Err(format!("只能写一句话，多写了：{extra}；有空格的话整句加引号"));
     }
-    Ok((What::Send { on, wait, text }, json))
+    Ok((What::Send { on, project, wait, text }, json))
 }
 
 /// The exit code of `rapp host send` for the error `code` (host-send spec §4): those of `rapp term`, but for a Host.
@@ -162,6 +168,8 @@ pub fn send_exit(code: &str) -> i32 {
     match code {
         "usage" | "empty" | "too long" => 2,
         "no host" | "down" => 1,
+        // `--project`: no project manager, no center service, no such project.
+        "no_pm" | "no_center" | "center_unreachable" | "failed" => 1,
         "self" => 5,
         "starting" | "blocked" | "working" | "typed" | "busy" | "changed" | "not_running" => 3,
         c => crate::term::exit(c),
@@ -222,23 +230,35 @@ fn send_failed(json: bool, r: &Value) -> ! {
 
 /// `rapp host send`: asks the service until the Host takes the line, or says why not; with `wait`, a Host that cannot
 /// take it now is asked again every 2 seconds until then.
-async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: String) -> ! {
+async fn send_line(json: bool, on: Option<String>, project: Option<String>, wait: Option<u64>, text: String) -> ! {
     if text.trim().is_empty() {
         send_failed(json, &json!({"error": "empty"}));
     }
     if text.len() > crate::term::MAX_TEXT {
         send_failed(json, &json!({"error": "too long"}));
     }
+    let to = match project {
+        Some(word) => Some(project_pm(json, &word).await),
+        None => None,
+    };
+    let on = to.as_ref().map(|(_, d)| d.clone()).or(on);
     let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
     let mut cmd = json!({"cmd": "host_send", "device": on, "caller": caller, "text": text});
     let until = std::time::Instant::now() + Duration::from_secs(wait.unwrap_or(0));
     loop {
         let r = answer_of(&cmd["device"], ipc::ask(cmd.clone(), HOST_SEND_CALL).await);
         if r["ok"] == true {
+            let mut r = r;
+            if let Some((p, d)) = &to {
+                (r["project"], r["pm"]) = (json!({"id": p.id, "name": p.name}), json!(d));
+            }
             if json {
                 crate::term::put(&crate::term::one_line(&r));
             } else {
-                println!("{}", sent_to(&r));
+                match &to {
+                    Some((p, _)) => println!("{}，{} 的项目经理", sent_to(&r), crate::say::plain(&p.name)),
+                    None => println!("{}", sent_to(&r)),
+                }
             }
             std::process::exit(0)
         }
@@ -248,6 +268,30 @@ async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: Stri
         }
         tokio::time::sleep(left.min(SEND_AGAIN)).await;
         again(&mut cmd);
+    }
+}
+
+/// The project `word` names and its project manager's device; when it has none, or it cannot be known, ends
+/// `rapp host send` saying why and how to set one.
+async fn project_pm(json: bool, word: &str) -> (crate::ctx_store::Project, String) {
+    use crate::ctx_pm::{none_yet, pm_of, project_at, Refusal};
+    let what = "不知道这个项目的项目经理是谁，没有送";
+    let failed = |r: Refusal| -> ! {
+        if json {
+            let mut v = json!({"ok": false, "error": r.code, "message": r.line});
+            if let Some(p) = &r.project {
+                v["project"] = json!({"id": p.id, "name": p.name});
+            }
+            crate::term::put(&crate::term::one_line(&v));
+        }
+        eprintln!("{}", r.line);
+        std::process::exit(send_exit(r.code))
+    };
+    let (url, p) = project_at(word, what).await.unwrap_or_else(|r| failed(r));
+    match pm_of(&url, &p, what).await {
+        Ok(Some(d)) => (p, d),
+        Ok(None) => failed(none_yet(&p)),
+        Err(r) => failed(r),
     }
 }
 
@@ -360,7 +404,7 @@ pub async fn run(what: What, o: Opts) {
     let cwd = std::env::current_dir().unwrap_or_default();
     let dir = dir_of(o.dir, std::env::var_os("RAPP_HOST_DIR"), cwd);
     match what {
-        What::Send { on, wait, text } => send_line(o.json, on, wait, text).await,
+        What::Send { on, project, wait, text } => send_line(o.json, on, project, wait, text).await,
         What::Init => {
             if !dir.is_dir() {
                 out.fail("usage", &format!("{} 不是目录", dir.display()), None);
@@ -727,7 +771,7 @@ mod tests {
 
     #[test]
     fn send_parses() {
-        let send = |on: Option<&str>, wait: Option<u64>, text: &str| What::Send { on: on.map(String::from), wait, text: text.into() };
+        let send = |on: Option<&str>, wait: Option<u64>, text: &str| What::Send { on: on.map(String::from), project: None, wait, text: text.into() };
         assert_eq!(p("send x").unwrap(), (send(None, None, "x"), Opts::default()));
         assert_eq!(p("send -- --x").unwrap().0, send(None, None, "--x"));
         assert_eq!(p("send --json --on b --wait 60 -- x").unwrap(), (send(Some("b"), Some(60), "x"), Opts { dir: None, json: true }));
@@ -735,6 +779,10 @@ mod tests {
         assert_eq!(p("send --wait 3600 x").unwrap().0, send(None, Some(3600), "x"));
         let one = ["send".to_string(), "写 一个 ok.txt".into()];
         assert_eq!(parse(&one).unwrap().0, send(None, None, "写 一个 ok.txt"));
+        assert_eq!(
+            p("send --project hemory --wait 5 -- x").unwrap().0,
+            What::Send { on: None, project: Some("hemory".into()), wait: Some(5), text: "x".into() }
+        );
         for (bad, why) in [
             ("send", "要写一句话"),
             ("send a b", "只能写一句话"),
@@ -745,6 +793,9 @@ mod tests {
             ("send x --wait", "--wait 后面"),
             ("send x --on", "--on 后面"),
             ("send --dir d x", "不认识的选项"),
+            ("send --on b --project p x", "只能写一个"),
+            ("send --project --json x", "--project 后面"),
+            ("send x --project", "--project 后面"),
         ] {
             let e = p(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");
@@ -778,6 +829,9 @@ mod tests {
             ("unsure", 3),
             ("offline", 3),
             ("unknown device", 3),
+            ("no_pm", 1),
+            ("no_center", 1),
+            ("center_unreachable", 1),
         ] {
             assert_eq!(send_exit(code), want, "{code}");
         }

@@ -8,10 +8,40 @@ class AppDelegate: FlutterAppDelegate {
     return false
   }
 
-  // Clicking the Dock icon (or opening rapp.app again) brings the main window back.
+  // Clicking the Dock icon (or opening rapp.app again) brings the main window back, also when the system hands the
+  // click to a connection manager (`--cm`) instead of the main process.
   override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    showMainWindow()
-    return true
+    openApp()
+  }
+
+  /// When the connection manager last started a main process (`ReopenPolicy.launchGrace`).
+  private var launchedMainAt: Date?
+
+  /// Opening rApp: the main window, wherever it runs. True when AppKit should go on with its own reopen handling
+  /// (this process's windows); a connection manager leaves its own window as it is.
+  @discardableResult
+  func openApp() -> Bool {
+    let cm = SingleInstance.isConnectionManager
+    let action = ReopenPolicy.action(
+      isConnectionManager: cm, mainRunning: cm && SingleInstance.mainIsRunning(),
+      sinceLaunch: launchedMainAt.map { Date().timeIntervalSince($0) })
+    switch action {
+    case .showOwnWindow:
+      showMainWindow()
+      return true
+    case .showRunningMain:
+      SingleInstance.handOff()
+    case .launchMain:
+      launchedMainAt = Date()
+      SingleInstance.launchMain()
+    case .wait:
+      break
+    }
+    return false
+  }
+
+  @objc private func openAppFromDock(_ sender: NSMenuItem) {
+    openApp()
   }
 
   override func applicationWillFinishLaunching(_ notification: Notification) {
@@ -24,7 +54,15 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
-    DockMenu.shared?.menu()
+    if SingleInstance.isConnectionManager {
+      // The connection manager's Dock icon is rApp's too: a way to the main window from it.
+      let menu = NSMenu()
+      let item = NSMenuItem(title: "打开 rApp", action: #selector(openAppFromDock(_:)), keyEquivalent: "")
+      item.target = self
+      menu.addItem(item)
+      return menu
+    }
+    return DockMenu.shared?.menu()
   }
 
   /// ⌘Q and the Dock's 退出 ask Dart first (remote windows open → a confirmation). Straight through:
@@ -57,23 +95,32 @@ enum SingleInstance {
   static let showMain = Notification.Name("com.rapp.rapp.showMain")
   static let isConnectionManager = CommandLine.arguments.contains("--cm")
   private static var lockFD: Int32 = -1
-  private static var lockPath: String {
+  static var lockPath: String {
     (NSTemporaryDirectory() as NSString).appendingPathComponent("com.rapp.rapp.gui.lock")
   }
 
   /// True when this process now holds the lock (kept until exit; the kernel drops it on crash).
   static func claim() -> Bool {
-    let fd = open(lockPath, O_RDWR | O_CREAT, 0o600)
-    if fd < 0 { return true }  // cannot lock: never block startup over it
-    if flock(fd, LOCK_EX | LOCK_NB) != 0 {
-      close(fd)
-      return false
-    }
-    ftruncate(fd, 0)
-    let pid = "\(getpid())"
-    _ = pid.withCString { write(fd, $0, strlen($0)) }
-    lockFD = fd
+    guard let fd = GuiLock.claim(at: lockPath) else { return false }
+    lockFD = fd  // -1 when it cannot lock: never block startup over it
     return true
+  }
+
+  /// Whether a main process runs now (holds the lock). The connection manager asks when rApp is opened.
+  static func mainIsRunning() -> Bool {
+    GuiLock.isHeld(at: lockPath)
+  }
+
+  /// Starts a main process: a new instance of this app without `--cm`. A second one that loses the race for the
+  /// lock hands off and quits, so a stray extra start does no harm.
+  static func launchMain() {
+    let config = NSWorkspace.OpenConfiguration()
+    config.createsNewApplicationInstance = true
+    config.arguments = []
+    config.activates = true
+    NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
+      if let error { NSLog("rapp: could not start the main window: %@", error.localizedDescription) }
+    }
   }
 
   /// Held by the main process only while its window is on screen; the kernel drops it on crash.

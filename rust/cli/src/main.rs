@@ -17,6 +17,7 @@ mod host_cron;
 mod ipc;
 mod components;
 mod ctx;
+mod ctx_pm;
 mod diag;
 mod ctx_table;
 mod ctx_store;
