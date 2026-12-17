@@ -704,7 +704,7 @@ impl Worker {
             self.gate.audit(&line(audit::decision::REFUSED));
             return Some(refused(gate::code::ONLY_PERSON, st));
         };
-        let k = Text { text: String::new(), enter: false, keys, answer: t.answer, seq: None, hold: None, note: None, allow_once: false, deny: false };
+        let k = Text { text: String::new(), enter: false, keys, answer: t.answer, seq: None, hold: None, note: None, quiet_ms: None, allow_once: false, deny: false };
         let v = match self.say_to(st, &k).await {
             Ok(seq) => json!({ "ok": true, "term": id, "seq": seq }),
             Err(e) => return Some(refused(&e, st)),
@@ -863,7 +863,7 @@ mod tests {
     }
 
     fn text(t: &str, enter: bool, keys: &[&str]) -> Text {
-        Text { text: t.into(), enter, keys: keys.iter().map(|k| k.to_string()).collect(), answer: None, seq: None, hold: None, note: None, allow_once: false, deny: false }
+        Text { text: t.into(), enter, keys: keys.iter().map(|k| k.to_string()).collect(), answer: None, seq: None, hold: None, note: None, quiet_ms: None, allow_once: false, deny: false }
     }
 
     fn ps(app: &str, ask: bool) -> crate::pty::ps::Ps {

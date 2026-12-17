@@ -79,6 +79,20 @@
 - [ ] `rapp host send --project notemd -- x`：报「notemd 还没有项目经理」，并给出 `rapp ctx pm notemd <设备号>`
 - [ ] 各台 Host 重新装技能（Host 目录里 `rapp host install --harness <程序名>`）后，给 250068177 的 Host 一件 hemory 的事：它查 `rapp ctx pm hemory --json`，用 `rapp host send --project hemory` 转给 537063009，带原话和来源
 
+## 有人正在 Host 终端里打字时，别人送来的话先排队：真机检查（SF-261217-03，分支 `fix/sf-261217-03`）
+
+两台都要装带这次改动的版本（收方 Host 那台必须是新的；旧的收方照旧拒收 typed）。只用自己的 Host 终端试，不往别人的终端里打字。这一版只改了命令行和服务，rApp 界面上还看不到「有 N 条在排队」。
+
+- [ ] 在 A 的 Host 终端里打半句话不要回车，停住不动。从 B 跑 `rapp host send --on A -- '试一下排队'`：B 马上打印「排上了，第 1 个：有人正在 A 的 Host 的终端里打字，空下来就送…」，退出码 0；A 的输入框里那半句原样不动，Host 没收到。
+- [ ] B 上 `rapp host queue --on A`：列出这一句、第几个、还能等几分钟。
+- [ ] 在 A 上把那半句删掉（或回车发出去），停手 5 秒以上：「试一下排队（来自 B …）」送进 A 的 Host；`rapp host queue --on A` 的「最近离开队列的」里是「送到了」。
+- [ ] A 上一直打字（打了删、删了打，别停超过 5 秒），B 再送一句：一直不送；停手后才送。
+- [ ] A 上打一句话回车发给 Host，等 Host 回完、屏幕不动了（超过 5 秒），B 再送：直接送到（不排队），打印「送到了 Host（…）」。这是 12-17 被拒的那种情况。
+- [ ] B 上同一句话连送两次：第二次说「这句话已经在排了」，A 只收到一次。
+- [ ] B 上 `rapp host send --on A --wait 120 -- '等我'` 时 A 正在打字：B 一直等着，A 停手后 B 打印「送到了 Host（…）」再退出。
+- [ ] Host 在等人回答（确认框）、Host 没在跑时，B 送：照旧马上说原因（「在等人回答」「程序没在跑」），不排队。
+- [ ] Host 用的不是 Claude Code（codex、agy），A 上没人打字时 B 送：直接送到。
+
 ## 项目经理的设置界面：真机检查（分支 `feat/project-pm-ui`）
 
 rApp 里能看、能设项目经理了。电脑和平板：侧栏「项目」tab 的每张项目卡片，项目名下面一行「项目经理：<Host 名> · <设备名>」（全景里点「项目」块也会跳到这张卡片）。手机：「设置」→「项目经理」，列出所有项目。点这一行弹出选择框：同一把钥匙下的设备，写着设备名、上面的 Host、在不在线；可以「去掉」。读写走中心服务的 `context` 文档，规则和 `rapp ctx pm` 同一份代码（`rapp-ctx` 的 `pm`，经 hub 的 `ctx_pm_read`/`ctx_pm_change`）。自动测试已过：`gui/test/ui/project_pm_test.dart`、`gui/test/hub_ctx_pm_test.dart`、`projects_tab_test`/`pages_test` 新增的两条，Rust `rapp-ctx pm::`、`rapp-hub ctx_pm::`。没碰真的中心服务。

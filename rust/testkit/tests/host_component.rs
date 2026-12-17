@@ -1472,26 +1472,41 @@ async fn host_send_from_the_host_with_a_stale_rapp_term_is_self() {
     assert_eq!(a.lines("got").len(), 1, "{:?}", a.lines("got"));
 }
 
-/// A Host at work that takes lines then (Claude Code): what somebody left in its input box stays as it is, and the line
-/// is not sent; with the box empty it goes.
+/// The script of a Host at work that takes lines then (Claude Code): it reads key by key, has an input box like Claude
+/// Code's, and keeps every line it gets.
+fn cc_script(root: &Path) {
+    let at = root.display();
+    script(
+        &root.join("cc.sh"),
+        &format!(
+            "stty -echo -icanon\nline=\nprintf '\\033]7501;state=working:app=claude-code\\007'\n\
+             while [ -t 0 ]; do\n\
+             printf '\\033[H\\033[J────\\n❯ %s\\n────\\033[2;%dH' \"$line\" $((3 + ${{#line}}))\n\
+             IFS= read -r -n 1 c || continue\n\
+             case \"$c\" in\n\
+             '') printf '%s\\n' \"$line\" >> '{at}/got'\nline= ;;\n\
+             $'\\177') line=${{line%?}} ;;\n\
+             *) line=$line$c ;;\nesac\ndone\n"
+        ),
+    );
+}
+
+/// Somebody typing is keys of the last 2 seconds here (`Waits::keys`), so that the tests need not wait long.
+fn queue_opts() -> HostOpts {
+    HostOpts { waits: Waits { keys: 2, ..host_opts().waits }, ..host_opts() }
+}
+
+/// `text`, and keys, to the Host's terminal as a person types them.
+fn typing(text: &str, keys: &[&str], enter: bool) -> Value {
+    json!({"cmd": "term_send", "term": "host", "text": text, "enter": enter, "keys": keys})
+}
+
+/// SF-261217-03: what somebody left in the input box stays as it is; a line that comes meanwhile waits in the queue, and
+/// goes once the box is empty and the keys stopped, in order.
 #[tokio::test]
-async fn host_send_leaves_a_half_typed_box_alone() {
-    let a = Rig::start(host_opts(), |root| {
-        let at = root.display();
-        // It reads key by key, has an input box like Claude Code's, and says it is Claude Code at work.
-        script(
-            &root.join("cc.sh"),
-            &format!(
-                "stty -echo -icanon\nline=\nprintf '\\033]7501;state=working:app=claude-code\\007'\n\
-                 while [ -t 0 ]; do\n\
-                 printf '\\033[H\\033[J────\\n❯ %s\\n────\\033[2;%dH' \"$line\" $((3 + ${{#line}}))\n\
-                 IFS= read -r -n 1 c || continue\n\
-                 case \"$c\" in\n\
-                 '') printf '%s\\n' \"$line\" >> '{at}/got'\nline= ;;\n\
-                 $'\\177') line=${{line%?}} ;;\n\
-                 *) line=$line$c ;;\nesac\ndone\n"
-            ),
-        );
+async fn host_send_queues_over_a_half_typed_box() {
+    let a = Rig::start(queue_opts(), |root| {
+        cc_script(root);
         saved(root, send_settings(root, "cc.sh"));
     })
     .await;
@@ -1499,8 +1514,7 @@ async fn host_send_leaves_a_half_typed_box_alone() {
     assert_eq!(r["ok"], true, "{r}");
     a.until("the first line", |a| !a.lines("got").is_empty()).await;
 
-    let key = |text: &str, keys: &[&str]| json!({"cmd": "term_send", "term": "host", "text": text, "enter": false, "keys": keys});
-    let r = a.ipc(key("x", &[])).await;
+    let r = a.ipc(typing("x", &[], false)).await;
     assert_eq!(r["ok"], true, "{r}");
     let shows_x = |r: &Value| r["text"].as_str().is_some_and(|t| t.contains("❯ x"));
     let end = Instant::now() + LONG;
@@ -1508,26 +1522,98 @@ async fn host_send_leaves_a_half_typed_box_alone() {
         assert!(Instant::now() < end, "x never in the box");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    // Half a line in the box, the keys long stopped: it waits.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
     let r = host_send(&a, json!({"text": "二"})).await;
-    assert_eq!(r["error"], "typed", "{r}");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!((&r["ok"], &r["queued"], &r["pos"]), (&json!(true), &json!(true), &json!(1)), "{r}");
+    let r = host_send(&a, json!({"text": "三"})).await;
+    assert_eq!((&r["queued"], &r["pos"]), (&json!(true), &json!(2)), "{r}");
+    // The same again is not queued twice.
+    let r = host_send(&a, json!({"text": "二"})).await;
+    assert_eq!((&r["pos"], &r["already"]), (&json!(1), &json!(true)), "{r}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
     let page = a.ipc(json!({"cmd": "term_read", "term": "host"})).await;
     assert!(shows_x(&page), "the box is as it was: {page}");
     assert_eq!(a.lines("got").len(), 1, "{:?}", a.lines("got"));
+    let look = a.ipc(json!({"cmd": "host_send", "look": true})).await;
+    let texts: Vec<&str> = look["queue"].as_array().unwrap().iter().map(|q| q["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["二（来自本机命令行，不用回话）", "三（来自本机命令行，不用回话）"], "{look}");
 
-    let r = a.ipc(key("", &["Backspace"])).await;
+    // The box emptied: both go, in order, and the audit says so.
+    let r = a.ipc(typing("", &["Backspace"], false)).await;
     assert_eq!(r["ok"], true, "{r}");
-    let end = Instant::now() + LONG;
-    let r = loop {
-        let r = host_send(&a, json!({"text": "三"})).await;
-        if r["ok"] == true || Instant::now() >= end {
-            break r;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    };
+    a.until("the queued lines", |a| a.lines("got").len() == 3).await;
+    assert_eq!(a.lines("got"), ["一（来自本机命令行，不用回话）", "二（来自本机命令行，不用回话）", "三（来自本机命令行，不用回话）"]);
+    let decisions: Vec<Value> = send_audit(&a).iter().map(|l| l["decision"].clone()).filter(|d| d != "no host" && d != "starting").collect();
+    assert_eq!(decisions, [json!("sent"), json!("queued"), json!("queued"), json!("sent"), json!("sent")]);
+    let look = a.ipc(json!({"cmd": "host_send", "look": true})).await;
+    assert_eq!(look["queue"], json!([]), "{look}");
+    let done: Vec<&Value> = look["done"].as_array().unwrap().iter().map(|d| &d["result"]).collect();
+    assert_eq!(done, [&json!("sent"), &json!("sent")], "{look}");
+}
+
+/// SF-261217-03: somebody who keeps typing holds the queue up, even when what they type is gone from the box again
+/// at once; once the keys stop it goes.
+#[tokio::test]
+async fn host_send_waits_while_keys_come() {
+    let a = Rig::start(queue_opts(), |root| {
+        cc_script(root);
+        saved(root, send_settings(root, "cc.sh"));
+    })
+    .await;
+    let r = host_send(&a, json!({"text": "一"})).await;
     assert_eq!(r["ok"], true, "{r}");
-    a.until("the line", |a| a.lines("got").len() == 2).await;
-    assert_eq!(a.lines("got"), ["一（来自本机命令行，不用回话）", "三（来自本机命令行，不用回话）"]);
+    a.until("the first line", |a| !a.lines("got").is_empty()).await;
+    // Keys within a second or so of the component's own line are taken for it (whole seconds, both sides).
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let r = a.ipc(typing("y", &["Backspace"], false)).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let r = host_send(&a, json!({"text": "二"})).await;
+    assert_eq!((&r["ok"], &r["queued"]), (&json!(true), &json!(true)), "{r}");
+    // Keys every 300 ms for 3 seconds.
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        let r = a.ipc(typing("y", &["Backspace"], false)).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(a.lines("got").len(), 1, "sent while somebody typed: {:?}", a.lines("got"));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    a.until("the queued line", |a| a.lines("got").len() == 2).await;
+    assert_eq!(a.lines("got")[1], "二（来自本机命令行，不用回话）");
+}
+
+/// SF-261217-03: what was typed and sent before, the screen still since, holds nothing up, at the same status too; a
+/// screen with no input box that can be read (another program) cannot tell, and does not hold the line either. Keys
+/// just now do: it waits for them to stop.
+#[tokio::test]
+async fn host_send_goes_when_the_typing_was_sent() {
+    let a = Rig::start(queue_opts(), |root| {
+        // Its status stays where it is.
+        std::fs::write(root.join("still"), "").unwrap();
+        saved(root, send_settings(root, "host.sh"));
+    })
+    .await;
+    let r = host_send(&a, json!({"text": "一"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("the first line", |a| !a.lines("got").is_empty()).await;
+    let r = a.ipc(typing("你好", &[], true)).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("what was typed", |a| a.lines("got").len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    let r = host_send(&a, json!({"text": "二"})).await;
+    assert_eq!((&r["ok"], &r["queued"]), (&json!(true), &Value::Null), "sent at once: {r}");
+    a.until("the line", |a| a.lines("got").len() == 3).await;
+    // Keys within a second or so of the component's own line are taken for it (whole seconds, both sides).
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+
+    // Typed and sent just now: the keys are fresh, so it waits for them a moment.
+    let r = a.ipc(typing("再见", &[], true)).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let r = host_send(&a, json!({"text": "三"})).await;
+    assert_eq!((&r["ok"], &r["queued"]), (&json!(true), &json!(true)), "{r}");
+    a.until("the queued line", |a| a.lines("got").len() == 5).await;
+    let got = a.lines("got");
+    assert_eq!(got[3..], ["再见", "三（来自本机命令行，不用回话）"]);
 }
 
 /// A line sent is the component's own input: it holds no wake up afterwards. Here the Host keeps its status at the
@@ -1611,6 +1697,35 @@ async fn host_send_reaches_the_other_devices_host() {
     assert_eq!(b.lines("got").len(), 1, "{:?}", b.lines("got"));
 }
 
+
+/// SF-261217-03, from another device: somebody types at B's Host just now, so A's line waits in B's queue, and goes
+/// once the keys stop; A sees the queue there (`rapp host queue --on`), and each side's audit says what came of it.
+#[tokio::test]
+async fn a_line_from_another_device_waits_in_its_queue() {
+    let p = pair_with(|_| {}, None).await;
+    let r = p.host_send("一").await;
+    assert_eq!(r["ok"], true, "{r}");
+    p.b.until("the first line", |b| !b.lines("got").is_empty()).await;
+    // Keys within a second or so of the component's own line are taken for it.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let r = p.b.ipc(typing("你好", &[], true)).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let r = p.host_send("二").await;
+    assert_eq!((&r["ok"], &r["queued"], &r["pos"], &r["device"]), (&json!(true), &json!(true), &json!(1), &json!(OTHER)), "{r}");
+    let look = ipc_once(&p.a_svc, &p.a.home(), json!({"cmd": "host_send", "look": true, "device": "mini"})).await;
+    assert_eq!((&look["ok"], &look["device"], &look["device_name"]), (&json!(true), &json!(OTHER), &json!("mini")), "{look}");
+    let line = "二（来自 test-a 的命令行，不用回话）";
+    let listed = |v: &Value, k: &str| v[k].as_array().is_some_and(|l| l.iter().any(|q| q["text"] == line));
+    assert!(listed(&look, "queue") || listed(&look, "done"), "{look}");
+    p.b.until("the queued line", |b| b.lines("got").len() == 3).await;
+    assert_eq!(p.b.lines("got")[1..], ["你好", line]);
+    let look = ipc_once(&p.a_svc, &p.a.home(), json!({"cmd": "host_send", "look": true, "device": "mini"})).await;
+    assert!(look["queue"] == json!([]) && look["done"][0]["result"] == "sent" && look["done"][0]["text"] == line, "{look}");
+    let there: Vec<Value> = send_audit(&p.b).into_iter().map(|l| l["decision"].clone()).filter(|d| d != "no host" && d != "starting").collect();
+    assert_eq!(there, [json!("sent"), json!("queued"), json!("sent")]);
+    let here: Vec<Value> = send_audit_at(&p.a.root).into_iter().map(|l| l["decision"].clone()).filter(|d| d != "no host" && d != "starting").collect();
+    assert_eq!(here, [json!("sent"), json!("queued")]);
+}
 
 // ---- 对方锁屏、应用锁上，给它的 Host 发话照样送到（SF-261213-29） ----
 

@@ -914,6 +914,29 @@ async fn first_child(pid: i32) -> i32 {
 /// Told the process that ran it (`caller_pid`), a command whose caller is no more is the terminal that process runs in: the
 /// nearest holder above it. One started inside that terminal which does not answer makes it `busy`, never the terminal further
 /// out. A live caller stays the caller, wherever the process runs; one in no terminal stays as it was.
+/// SF-261217-03: a say with `quiet_ms` goes only when nothing was typed into the terminal for that long; the run looks.
+#[tokio::test]
+async fn a_quiet_say_waits_for_the_keys_to_stop() {
+    let w = Worker::start(None).await;
+    let (_win, id) = window(&w, "quiet", CAT).await;
+    let quiet = |text: &str| {
+        let mut v = say(None, &id, text, None);
+        v["quiet_ms"] = json!(60_000);
+        v
+    };
+    let v = one(&w, say(None, &id, "a", None)).await;
+    assert_eq!(v["ok"], true, "{v}");
+    let v = one(&w, quiet("b")).await;
+    assert_eq!(v["error"], "typed", "{v}");
+    let v = one(&w, say(None, &id, "c", None)).await;
+    assert_eq!(v["ok"], true, "{v}");
+    let page = one(&w, json!({"op": "read", "term": id})).await;
+    let text = page["text"].as_str().unwrap_or_default();
+    assert!(text.contains('a') && text.contains('c') && !text.contains('b'), "{page}");
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn a_stale_caller_is_the_terminal_its_process_runs_in() {
     let w = Worker::start(None).await;

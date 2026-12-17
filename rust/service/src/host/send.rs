@@ -1,6 +1,10 @@
 //! `rapp host send` (host-send spec 2026-12-13): one line to this device's Host, now or not at all. The source goes at its
 //! end (§3); the Host component sends it when the Host can take it (§4, `plan::can_send`), else says why not. Every try
 //! is audited, with the words, as `term send` audits its own.
+//!
+//! SF-261217-03: a line that comes while somebody is typing in the Host's terminal (keys of the last few seconds, or half
+//! a line in its input box) is not refused but queued ([`Queue`]): the component sends the queue in order once nobody
+//! types, and gives a line up after [`QUEUE_TTL`]. The queue is in the service's memory only.
 
 use super::act::{Do, Order};
 use super::plan::NO_HOST;
@@ -9,7 +13,7 @@ use rapp_net::audit;
 use rapp_net::line::err;
 use rapp_net::log::Lvl;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,7 +36,18 @@ pub const LEFT: &str = "left";
 /// The component took the line and gave no answer in time: it may have gone. Not to be sent again without a look.
 pub const UNSURE: &str = rapp_term::serve::commands::code::UNSURE;
 /// What the audit says of a line that went.
-const SENT: &str = "sent";
+pub(crate) const SENT: &str = "sent";
+/// What the audit says of a line put in the queue, and of one given up there; the queue is full.
+pub const QUEUED: &str = "queued";
+pub const EXPIRED: &str = "expired";
+pub const FULL: &str = "queue full";
+/// The component's answer to a line asked for `behind` the queue: it would have gone, so it goes behind those.
+pub(crate) const BEHIND: &str = "behind";
+/// The most lines in the queue, and how long one waits there before it is given up.
+pub const QUEUE_MAX: usize = 8;
+pub const QUEUE_TTL: Duration = Duration::from_secs(30 * 60);
+/// How many lines that left the queue (sent, given up) are kept for `rapp host queue`.
+const DONE_MAX: usize = 32;
 
 /// The most a line takes with its source, in UTF-8 bytes: what rapp-term sends at once.
 pub const MAX: usize = rapp_term::pty::reply::MAX_TEXT;
@@ -84,6 +99,21 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left: i
         Ok(to) => to,
         Err(e) => return err(e),
     };
+    // `rapp host queue`: what waits in the queue, and what left it lately.
+    if cmd["look"] == true {
+        return match to {
+            None => {
+                let mut v = look(state);
+                v["device"] = json!(state.cfg.lock().unwrap().id.clone());
+                v
+            }
+            Some((id, name)) => {
+                let mut v = crate::term_cmd::far::host_look(state, &id).await;
+                (v["device"], v["device_name"]) = (json!(id), json!(name));
+                v
+            }
+        };
+    }
     let text = cmd["text"].as_str().unwrap_or_default();
     let again = cmd["again"] == true;
     // The terminal it runs in did not answer: neither the source nor `self` can be told, so nothing is sent (§4.1).
@@ -134,7 +164,8 @@ async fn elsewhere(
         _ => audit::Term { id: id.into(), name: name.into(), cwd: None },
     };
     let sender = Sender { from, device: None, to: Some(id), again };
-    record(state, &sender, Some(target), text, v["error"].as_str().unwrap_or(SENT));
+    let decision = if v["queued"] == true { QUEUED } else { v["error"].as_str().unwrap_or(SENT) };
+    record(state, &sender, Some(target), text, decision);
     v
 }
 
@@ -164,11 +195,24 @@ pub async fn here_unless(
     if caller_term.as_deref() == Some(target.id.as_str()) {
         return refused(state, &sender, Some(target), &line, SELF);
     }
-    let out = ask(state, line.clone(), left).await;
+    to_host(state, &sender, target, line, left).await
+}
+
+/// `line` from `sender` to the Host's terminal `target`, by the component: sent, queued while somebody types (behind the
+/// lines that wait already), or refused; audited. As [`here_unless`] gives it.
+async fn to_host(state: &Arc<State>, sender: &Sender<'_>, target: audit::Term, line: String, left: impl Future<Output = ()>) -> (Value, bool) {
+    expire(state, Instant::now());
+    // Lines wait already: this one goes behind them, if it would go at all.
+    let behind = state.host_queue.len() > 0;
+    let out = ask(state, line.clone(), left, behind).await;
+    let code = out["error"].as_str();
+    // Somebody is typing: it waits until they are done.
+    if matches!(code, Some(super::plan::TYPED | BEHIND)) {
+        return queue(state, sender, target, &line);
+    }
     // The terminal it went to, as the component saw it then.
     let target = audit::Term { id: out["term"].as_str().unwrap_or(&target.id).to_string(), ..target };
-    let code = out["error"].as_str();
-    let noted = record(state, &sender, Some(target.clone()), &line, code.unwrap_or(SENT));
+    let noted = record(state, sender, Some(target.clone()), &line, code.unwrap_or(SENT));
     let v = match code {
         Some(code) => err(code),
         None => json!({"ok": true, "term": target.id, "name": target.name, "seq": out["seq"]}),
@@ -206,13 +250,14 @@ fn host_term(state: &State) -> Option<audit::Term> {
 }
 
 /// The component sends `line`, or says why not. Once `left` completes it is not handed over, and the component is told
-/// not to begin; what it answers is still waited for, as it may have begun.
-pub(crate) async fn ask(state: &Arc<State>, line: String, left: impl Future<Output = ()>) -> Value {
+/// not to begin; what it answers is still waited for, as it may have begun. `behind`: lines wait in the queue, so it
+/// is not sent but told whether it may go behind them (`BEHIND`, or `TYPED`), or why not.
+pub(crate) async fn ask(state: &Arc<State>, line: String, left: impl Future<Output = ()>, behind: bool) -> Value {
     let until = Instant::now() + TAKE_WAIT;
     let Some(tx) = state.host_ctl.sender() else { return err(NO_HOST) };
     let (reply, answer) = oneshot::channel();
     let gone = Arc::new(AtomicBool::new(false));
-    let order = Order { what: Do::Send { line, left: gone.clone() }, until, reply };
+    let order = Order { what: Do::Send { line, left: gone.clone(), behind }, until, reply };
     tokio::pin!(left);
     let handed = tokio::select! {
         biased;
@@ -238,6 +283,164 @@ pub(crate) async fn ask(state: &Arc<State>, line: String, left: impl Future<Outp
         () = left => gone.store(true, Ordering::Relaxed),
     }
     answer.await
+}
+
+/// `line` from `sender` into the queue, for the Host's terminal `target`: `{"ok", "queued", "id", "pos", "already",
+/// "term", "name"}` (`pos`: 1 is the next to go; `already`: the same line of the same sender waits already, and is not
+/// put in twice), or `FULL`. Audited when it was put in.
+fn queue(state: &State, sender: &Sender, target: audit::Term, line: &str) -> (Value, bool) {
+    match state.host_queue.add(sender.key(), line, sender.from, sender.device, Instant::now()) {
+        Ok(p) => {
+            let noted = !p.already && record(state, sender, Some(target.clone()), line, QUEUED);
+            if !p.already {
+                state.log.event(Lvl::Info, "host_send_queued", json!({"id": p.id, "pos": p.pos}));
+            }
+            let v = json!({"ok": true, "queued": true, "id": p.id, "pos": p.pos, "already": p.already, "term": target.id, "name": target.name});
+            (v, noted)
+        }
+        Err(e) => refused(state, sender, Some(target), line, e),
+    }
+}
+
+/// The lines of the queue whose time is over at `now`, given up: audited and logged.
+pub(crate) fn expire(state: &State, now: Instant) {
+    for q in state.host_queue.take_expired(now) {
+        state.log.event(Lvl::Info, "host_send_expired", json!({"id": q.id}));
+        let sender = Sender { from: &q.from, device: q.device.as_deref(), to: None, again: false };
+        record(state, &sender, host_term(state), &q.line, EXPIRED);
+    }
+}
+
+/// The line `id` left the queue for the terminal `term`: `SENT`, or what may have sent it (it is never sent twice).
+pub(crate) fn delivered(state: &State, id: u64, term: &str, result: &str) {
+    let Some(q) = state.host_queue.ended(id, result) else { return };
+    state.log.event(Lvl::Info, "host_send_dequeued", json!({"id": id, "result": result}));
+    let target = host_term(state).map(|t| if term.is_empty() { t } else { audit::Term { id: term.to_string(), ..t } });
+    let sender = Sender { from: &q.from, device: q.device.as_deref(), to: None, again: false };
+    record(state, &sender, target, &q.line, result);
+}
+
+/// `rapp host queue` of this device: `{"ok", "queue": [{"id", "pos", "text", "at", "left_secs"}], "done": [{"id",
+/// "text", "at", "ended", "result"}]}` (times in ms; `done` the newest first).
+pub fn look(state: &State) -> Value {
+    let now = Instant::now();
+    expire(state, now);
+    let (queue, done) = state.host_queue.look(now);
+    json!({"ok": true, "queue": queue, "done": done})
+}
+
+/// A line in the queue.
+struct Queued {
+    id: u64,
+    /// `Sender::key`: with the line, what tells one that is there already.
+    key: String,
+    line: String,
+    from: From,
+    device: Option<String>,
+    /// When it was put in (ms), and until when it waits.
+    at: u64,
+    until: Instant,
+}
+
+/// A line that left the queue: `result` is `SENT`, `EXPIRED`, or why it may have gone.
+struct Done {
+    id: u64,
+    line: String,
+    at: u64,
+    ended: u64,
+    result: String,
+}
+
+/// Where a line is in the queue.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Place {
+    pub id: u64,
+    pub pos: usize,
+    pub already: bool,
+}
+
+/// The lines `rapp host send` keeps for the Host while somebody types (`State::host_queue`), oldest first.
+#[derive(Default)]
+pub struct Queue(Mutex<Lines>);
+
+#[derive(Default)]
+struct Lines {
+    last: u64,
+    waiting: VecDeque<Queued>,
+    done: VecDeque<Done>,
+}
+
+impl Lines {
+    fn finish(&mut self, q: &Queued, result: &str) {
+        if self.done.len() >= DONE_MAX {
+            self.done.pop_front();
+        }
+        self.done.push_back(Done { id: q.id, line: q.line.clone(), at: q.at, ended: audit::now_ms(), result: result.into() });
+    }
+}
+
+impl Queue {
+    fn lines(&self) -> std::sync::MutexGuard<'_, Lines> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Puts `line` of the sender `key` at the end, at `now`; where it is. The same line of the same sender is not put
+    /// in twice: where that one is. `FULL` with `QUEUE_MAX` lines in.
+    fn add(&self, key: String, line: &str, from: &From, device: Option<&str>, now: Instant) -> Result<Place, &'static str> {
+        let mut l = self.lines();
+        if let Some(i) = l.waiting.iter().position(|q| q.key == key && q.line == line) {
+            return Ok(Place { id: l.waiting[i].id, pos: i + 1, already: true });
+        }
+        if l.waiting.len() >= QUEUE_MAX {
+            return Err(FULL);
+        }
+        l.last += 1;
+        let id = l.last;
+        let q = Queued { id, key, line: line.into(), from: from.clone(), device: device.map(String::from), at: audit::now_ms(), until: now + QUEUE_TTL };
+        l.waiting.push_back(q);
+        Ok(Place { id, pos: l.waiting.len(), already: false })
+    }
+
+    /// How many lines wait.
+    pub fn len(&self) -> usize {
+        self.lines().waiting.len()
+    }
+
+    /// The next line to go: its id and words.
+    pub(crate) fn head(&self) -> Option<(u64, String)> {
+        self.lines().waiting.front().map(|q| (q.id, q.line.clone()))
+    }
+
+    /// Takes out the lines whose time is over at `now`.
+    fn take_expired(&self, now: Instant) -> Vec<Queued> {
+        let mut l = self.lines();
+        let (gone, kept): (Vec<Queued>, Vec<Queued>) = l.waiting.drain(..).partition(|q| now >= q.until);
+        l.waiting = kept.into();
+        for q in &gone {
+            l.finish(q, EXPIRED);
+        }
+        gone
+    }
+
+    /// Takes out the line `id`, which went (`result`); none when it is not there any more.
+    fn ended(&self, id: u64, result: &str) -> Option<Queued> {
+        let mut l = self.lines();
+        let i = l.waiting.iter().position(|q| q.id == id)?;
+        let q = l.waiting.remove(i)?;
+        l.finish(&q, result);
+        Some(q)
+    }
+
+    /// What waits, and what left (the newest first), as `look` gives it.
+    fn look(&self, now: Instant) -> (Vec<Value>, Vec<Value>) {
+        let l = self.lines();
+        let queue = l.waiting.iter().enumerate().map(|(i, q)| {
+            let left = q.until.saturating_duration_since(now).as_secs();
+            json!({"id": q.id, "pos": i + 1, "text": q.line, "at": q.at, "left_secs": left})
+        });
+        let done = l.done.iter().rev().map(|d| json!({"id": d.id, "text": d.line, "at": d.at, "ended": d.ended, "result": d.result}));
+        (queue.collect(), done.collect())
+    }
 }
 
 fn refused(state: &State, sender: &Sender, target: Option<audit::Term>, line: &str, code: &str) -> (Value, bool) {
@@ -367,17 +570,17 @@ mod tests {
         let d = crate::term_cmd::tests::dev(|_| None).await;
         let state = d.svc.state.clone();
         let (_, mut orders) = state.host_ctl.open();
-        assert_eq!(ask(&state, "x".into(), async {}).await, err(LEFT));
+        assert_eq!(ask(&state, "x".into(), async {}, false).await, err(LEFT));
         assert!(orders.try_recv().is_err());
         let (go, gone) = oneshot::channel::<()>();
         let asked = tokio::spawn(async move {
             let left = async {
                 let _ = gone.await;
             };
-            ask(&state, "x".into(), left).await
+            ask(&state, "x".into(), left, false).await
         });
         let o = orders.recv().await.unwrap();
-        let Do::Send { line, left } = o.what else { panic!("not a line") };
+        let Do::Send { line, left, .. } = o.what else { panic!("not a line") };
         assert_eq!((line.as_str(), left.load(Ordering::Relaxed)), ("x", false));
         drop(go);
         let marked = async {
@@ -398,7 +601,7 @@ mod tests {
         let state = d.svc.state.clone();
         let (_, mut orders) = state.host_ctl.open();
         tokio::time::pause();
-        let (r, taken) = tokio::join!(ask(&state, "x".into(), std::future::pending()), orders.recv());
+        let (r, taken) = tokio::join!(ask(&state, "x".into(), std::future::pending(), false), orders.recv());
         tokio::time::resume();
         assert_eq!(r, err(UNSURE));
         drop(taken);
@@ -442,6 +645,129 @@ mod tests {
         assert_eq!(seen, [true, false, false, true, true, true, true, true]);
         // Another sender has its own.
         assert!(tries.noted("b".into(), true, "working"));
+    }
+
+    fn cli() -> From {
+        From::Cli { device: None }
+    }
+
+    /// SF-261217-03: lines go in at the end and leave from the front; the same line of the same sender is not put in twice;
+    /// `QUEUE_MAX` fill it; a line waits `QUEUE_TTL` at most.
+    #[test]
+    fn the_queue_keeps_order_once_each_and_not_for_ever() {
+        let q = Queue::default();
+        let t = Instant::now();
+        let add = |key: &str, line: &str, at: Instant| q.add(key.into(), line, &cli(), None, at);
+        assert_eq!(add("a", "一", t), Ok(Place { id: 1, pos: 1, already: false }));
+        assert_eq!(add("b", "二", t), Ok(Place { id: 2, pos: 2, already: false }));
+        // Again: where it is.
+        assert_eq!(add("a", "一", t), Ok(Place { id: 1, pos: 1, already: true }));
+        // Another sender's same words, or the same sender's other words, are lines of their own.
+        assert_eq!(add("b", "一", t).map(|p| p.pos), Ok(3));
+        assert_eq!(add("a", "三", t).map(|p| p.pos), Ok(4));
+        assert_eq!(q.head(), Some((1, "一".into())));
+        assert!(q.ended(1, SENT).is_some());
+        assert!(q.ended(1, SENT).is_none(), "once");
+        assert_eq!(q.head(), Some((2, "二".into())));
+        // Full.
+        for i in 0..(QUEUE_MAX - 3) {
+            assert!(add("c", &i.to_string(), t + Duration::from_secs(60)).is_ok());
+        }
+        assert_eq!(q.len(), QUEUE_MAX);
+        assert_eq!(add("d", "x", t), Err(FULL));
+        // The same line there already is no new one.
+        assert_eq!(add("b", "二", t).map(|p| p.already), Ok(true));
+        // The first three wait their time out a minute before the rest.
+        assert!(q.take_expired(t + QUEUE_TTL - Duration::from_millis(1)).is_empty());
+        let gone: Vec<u64> = q.take_expired(t + QUEUE_TTL).iter().map(|g| g.id).collect();
+        assert_eq!(gone, [2, 3, 4]);
+        assert_eq!(q.len(), QUEUE_MAX - 3);
+        assert!(add("d", "x", t + QUEUE_TTL).is_ok(), "room again");
+        let (waiting, done) = q.look(t + QUEUE_TTL);
+        assert_eq!(waiting[0]["pos"], 1);
+        assert_eq!(waiting[0]["left_secs"], 60);
+        let results: Vec<(&Value, &Value)> = done.iter().map(|d| (&d["id"], &d["result"])).collect();
+        assert_eq!(results, [(&json!(4), &json!(EXPIRED)), (&json!(3), &json!(EXPIRED)), (&json!(2), &json!(EXPIRED)), (&json!(1), &json!(SENT))]);
+    }
+
+    /// Only the last `DONE_MAX` that left are kept.
+    #[test]
+    fn what_left_the_queue_is_kept_for_a_while() {
+        let q = Queue::default();
+        let t = Instant::now();
+        for i in 0..(DONE_MAX + 5) {
+            let p = q.add("a".into(), &i.to_string(), &cli(), None, t).unwrap();
+            q.ended(p.id, SENT);
+        }
+        let (_, done) = q.look(t);
+        assert_eq!(done.len(), DONE_MAX);
+        assert_eq!(done[0]["text"], (DONE_MAX + 4).to_string());
+    }
+
+    /// To the Host: the component says somebody types (`TYPED`), and the line is queued, audited as such, and said to be;
+    /// the same again is not put in twice. With lines waiting, the next is asked only whether it may go behind them; the
+    /// component's other refusals are not queued. Sent from the queue, or given up there: audited too.
+    #[tokio::test]
+    async fn a_line_while_somebody_types_is_queued() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let state = d.svc.state.clone();
+        let (_, orders) = state.host_ctl.open();
+        let orders = Arc::new(tokio::sync::Mutex::new(orders));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let target = audit::Term { id: "term:pty:00000000000000bb".into(), name: "host".into(), cwd: None };
+        let from = From::Cli { device: None };
+        let sender = Sender { from: &from, device: None, to: None, again: false };
+        // The component answers `code` to the next line it is asked for.
+        let send = |text: &str, code: &'static str| {
+            let (orders, seen) = (orders.clone(), seen.clone());
+            let answered = tokio::spawn(async move {
+                let o = orders.lock().await.recv().await.unwrap();
+                seen.lock().unwrap().push(matches!(o.what, Do::Send { behind: true, .. }));
+                o.reply.send(err(code)).unwrap();
+            });
+            let (state, target, sender) = (state.clone(), target.clone(), &sender);
+            let line = line(text, &from).unwrap();
+            async move {
+                let r = to_host(&state, sender, target, line, std::future::pending()).await.0;
+                answered.await.unwrap();
+                r
+            }
+        };
+        let r = send("一", super::super::plan::TYPED).await;
+        assert_eq!((&r["ok"], &r["queued"], &r["pos"], &r["already"]), (&json!(true), &json!(true), &json!(1), &json!(false)), "{r}");
+        assert_eq!((&r["term"], &r["name"]), (&json!("term:pty:00000000000000bb"), &json!("host")));
+        // The same words again.
+        let r = send("一", BEHIND).await;
+        assert_eq!((&r["pos"], &r["already"]), (&json!(1), &json!(true)), "{r}");
+        // Others go behind it, and so does one while somebody types.
+        let r = send("二", BEHIND).await;
+        assert_eq!((&r["queued"], &r["pos"]), (&json!(true), &json!(2)), "{r}");
+        // At a question: refused, not queued.
+        let r = send("三", super::super::plan::BLOCKED).await;
+        assert_eq!(r["error"], super::super::plan::BLOCKED, "{r}");
+        assert_eq!(*seen.lock().unwrap(), [false, true, true, true]);
+        assert_eq!(state.host_queue.len(), 2);
+        let decisions = || {
+            let all = audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
+            all.iter().filter(|l| l.via == audit::via::HOST_SEND).map(|l| l.decision.clone()).collect::<Vec<String>>()
+        };
+        assert_eq!(decisions(), [QUEUED, QUEUED, super::super::plan::BLOCKED]);
+        let (id, line) = state.host_queue.head().unwrap();
+        assert!(line.starts_with("一（来自"), "{line}");
+        delivered(&state, id, "term:pty:00000000000000bb", SENT);
+        expire(&state, Instant::now() + QUEUE_TTL);
+        assert_eq!(state.host_queue.len(), 0);
+        assert_eq!(decisions()[3..], [SENT, EXPIRED]);
+        let v = look(&state);
+        let results: Vec<&Value> = v["done"].as_array().unwrap().iter().map(|d| &d["result"]).collect();
+        assert_eq!(results, [&json!(EXPIRED), &json!(SENT)]);
+        // Full: refused, and audited.
+        for i in 0..QUEUE_MAX {
+            state.host_queue.add(format!("k{i}"), "x", &from, None, Instant::now()).unwrap();
+        }
+        let r = send("四", super::super::plan::TYPED).await;
+        assert_eq!(r["error"], FULL, "{r}");
+        assert_eq!(decisions().last().map(String::as_str), Some(FULL));
     }
 
     /// The same, through the IPC: one line for each new refusal.

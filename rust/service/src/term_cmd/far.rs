@@ -186,7 +186,35 @@ pub async fn host_send(state: &Arc<State>, id: &str, caller: Option<(String, Str
     }
     let Some(term) = term_id(&r["term"]) else { return err(code::UNSURE) };
     let name = r["name"].as_str().filter(|n| !n.contains(char::is_control)).unwrap_or_default();
+    // Somebody types there: it waits in that device's queue (SF-261217-03).
+    if r["queued"] == true {
+        let (id, pos) = (r["id"].as_u64(), r["pos"].as_u64());
+        return json!({"ok": true, "queued": true, "id": id, "pos": pos, "already": r["already"] == true, "term": term, "name": name});
+    }
     json!({"ok": true, "term": term, "name": name, "seq": r["seq"].as_u64()})
+}
+
+/// `rapp host queue --on`: what waits in the queue of the Host of the device `id`, and what left it lately. One that does
+/// not know it (an older version, which takes it as a line with no words) is `OLD_DEVICE`.
+pub async fn host_look(state: &Arc<State>, id: &str) -> Value {
+    let op = Op::TermCmd { cmd: HOST_SEND.into(), caller: None, args: json!({"look": true}) };
+    let sent = AtomicBool::new(false);
+    let r = match timeout(HOST_SEND_ALL, host_sent(state, id, &op, &sent)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return err(&e),
+        Err(_) => return err(OFFLINE),
+    };
+    if r["ok"] != true {
+        return err(match refusal(&r) {
+            crate::host::send::EMPTY => OLD_DEVICE,
+            e => e,
+        });
+    }
+    let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
+    if !r["queue"].is_array() {
+        return err(OLD_DEVICE);
+    }
+    json!({"ok": true, "queue": list("queue"), "done": list("done")})
 }
 
 /// [`host_send`]'s `op`, however long it takes; the error is why the other device gave no answer, or was not asked.
@@ -379,6 +407,16 @@ async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Op
         Some((c, far)) => From::Term { device: Some((device, c.dev)), name: far.name, num: c.term },
         None => From::Cli { device: Some(device) },
     };
+    // `rapp host queue --on`: nothing is sent.
+    if args["look"] == true {
+        let r = match crate::term::allowed(state) {
+            Err(e) => err(&e),
+            Ok(_) => crate::host::send::look(state),
+        };
+        finish(&mut s, &r).await?;
+        taken(&mut s, TAKE_WAIT).await;
+        return Ok(());
+    }
     let text = args["text"].as_str().unwrap_or_default();
     // `--wait` asking once more: recorded only when it says something new.
     let again = args["again"] == true;
