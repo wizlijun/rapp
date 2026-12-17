@@ -41,8 +41,8 @@ pub(crate) enum Do {
     Onboard,
     Restart,
     /// `rapp host send` (`send.rs`): `line` to the Host now, if it can take it (`plan::can_send`); not once `left`
-    /// (whoever asked went away).
-    Send { line: String, left: Arc<AtomicBool> },
+    /// (whoever asked went away). `behind`: lines wait in the queue; only whether it may go behind them.
+    Send { line: String, left: Arc<AtomicBool>, behind: bool },
 }
 
 /// One request to the component's run: answered on `reply` once it took effect, or not by `until`.

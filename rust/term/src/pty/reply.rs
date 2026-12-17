@@ -264,6 +264,17 @@ pub struct Say {
     /// For the command a new terminal is opened with.
     #[serde(default)]
     pub when: Option<When>,
+    /// Not sent when anything was typed into the terminal less than this many milliseconds ago (`rapp host send`: not
+    /// while somebody is typing). Checked under the same locks as the send.
+    #[serde(default)]
+    pub quiet_ms: Option<u64>,
+}
+
+/// Whether something was typed into the terminal less than `ms` milliseconds ago.
+fn typed_within(shared: &Shared, ms: u64) -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    let at = shared.input_ms.load(Ordering::Relaxed);
+    at != 0 && now.saturating_sub(at) < ms
 }
 
 /// Checks and sends `s`; returns the state's number at that moment (whatever `s` starts gets a higher one). The error is
@@ -294,6 +305,9 @@ pub fn say(shared: &Shared, s: &Say) -> Result<Option<u64>, Value> {
         return Err(json!({ "error": NOT_AT_PROMPT }));
     }
     if s.answer && typed_since(shared) {
+        return Err(json!({ "error": "typed", "seq": seq }));
+    }
+    if s.quiet_ms.is_some_and(|ms| typed_within(shared, ms)) {
         return Err(json!({ "error": "typed", "seq": seq }));
     }
     shared.hear(&line, Heard::Text(s.text.as_deref().unwrap_or_default()));
@@ -896,6 +910,26 @@ pub(super) mod tests {
         sh.set_ps(Some(with_state("working", 1)));
         assert_eq!(say(&sh, &line_of("x", None)), Err(json!({ "error": "changed", "seq": 1, "state": "working" })));
         assert!(rx.try_recv().is_err());
+    }
+
+    /// `rapp host send`: not while somebody is typing. Keys less than `quiet_ms` ago refuse it; older ones do not.
+    #[test]
+    fn a_quiet_say_waits_for_the_keys_to_stop() {
+        let (sh, mut rx) = shared();
+        sh.set_ps(Some(with_state("idle", 1)));
+        let quiet = Say { quiet_ms: Some(5_000), ..line_of("x", Some(1)) };
+        // Nothing typed ever.
+        assert_eq!(say(&sh, &quiet), Ok(Some(1)));
+        assert_eq!(rx.try_recv().unwrap(), b"x\r");
+        // That went in just now: it counts as typing too.
+        assert_eq!(say(&sh, &quiet), Err(json!({ "error": "typed", "seq": 1 })));
+        assert!(rx.try_recv().is_err());
+        // Six seconds ago.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        sh.input_ms.store(now - 6_000, Ordering::Relaxed);
+        assert_eq!(say(&sh, &quiet), Ok(Some(1)));
+        // Without it, keys just now do not matter.
+        assert_eq!(say(&sh, &line_of("y", Some(1))), Ok(Some(1)));
     }
 
     #[test]

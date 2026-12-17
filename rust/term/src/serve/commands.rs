@@ -157,6 +157,10 @@ pub(super) struct Text {
     allow_once: bool,
     #[serde(default)]
     deny: bool,
+    /// Not sent when anything was typed into the terminal less than this many milliseconds ago (the Host component's
+    /// `rapp host send`, SF-261217-03); the run looks, as it sends. An old run does not know it.
+    #[serde(default)]
+    quiet_ms: Option<u64>,
 }
 
 /// Whether what `st`'s program asks is answered with a key: a permission, or it does not say what. Claude Code (2.1.339)
@@ -731,6 +735,9 @@ impl Worker {
         }
         let seq = t.answer.or(t.seq).or(now.map(|s| s.seq));
         what["seq"] = json!(seq);
+        if let Some(ms) = t.quiet_ms {
+            what["quiet_ms"] = json!(ms);
+        }
         let (path, token) = self.reach(st)?;
         if st.new_holder() {
             what["answer"] = json!(t.answer.is_some());
