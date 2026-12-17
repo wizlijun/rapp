@@ -25,6 +25,7 @@ import 'card_menu.dart' show CardGestures, CardMenu, CardMenuAction, cardMoreGly
 import 'components_page.dart' show componentsSourceOf, openComponentsPage;
 import 'controls.dart' show RappButton;
 import 'inbound.dart';
+import 'first_run_card.dart';
 import 'lan_start.dart';
 import 'lamp.dart';
 import 'device_os.dart';
@@ -290,6 +291,19 @@ class Overview extends StatelessWidget {
                           : () => openAccessPage(context, state.hub!),
                       onDemo: state.openDemo,
                     ),
+                  ),
+                ),
+              ),
+            ),
+          if (state.firstRunCard && monitor != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(_gap, 0, _gap, _gap),
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 600),
+                    child: FirstRunCard(key: const Key('first-run'), state: state, monitor: monitor!),
                   ),
                 ),
               ),

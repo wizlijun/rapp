@@ -47,6 +47,9 @@ class FirstRun {
   TermList? _terms;
   ({int devices, int terms})? _finished;
 
+  /// Step 2's code already came up by itself this run: from then on only 显示二维码 brings it.
+  bool codeOffered = false;
+
   /// The counts the moment the last step was done; null until then (also after a restart).
   ({int devices, int terms})? get finished => _finished;
 
