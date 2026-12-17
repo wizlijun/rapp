@@ -11,7 +11,7 @@ description: rApp 的 macOS / iOS / 安卓发版：每小时看一次本机 main
 
 - 只有一个发版 session。其他 session 只合并到本机 main，不改版本号、不打 tag、不推。
 - **节奏（东家 2026-12-14 定）：每小时检查一次 main**，有新合入就发新版；没有就一句话说没有。
-  - 在本 session 里用 CronCreate 建一个整点任务（例：`17 * * * *`，避开 :00/:30）。CronCreate 只在 session 内有效，30 天自动过期；换 session 要重建。
+  - 在本 session 里用 agy 的 `schedule` 工具建一个整点 cron（例：`17 * * * *`，避开 :00/:30）；换 session 要重建。token 充足时也可以不用定时，直接持续监控 main 的变化，有新合入就门禁、发版。
   - 上一次门禁或发版还在跑，就跳过这一轮。
   - 东家或本机 Host 说「有新的就构建」时，不等整点，马上做。
 - **每发一个版，通知本机 Host「森·太一」**（东家 2026-12-14）：`rapp host send "<一句话>"`；失败就 `rapp term send 森·太一 "<一句话>"`。写版本号、主要内容、要真机点一下的地方。
@@ -83,14 +83,14 @@ git rev-list --count origin/main..main                    # 本机有没推的
      3/3 过就算偶发，写进 `relmsg.txt`。常见的偶发：testkit 的 host_component、term_cmds the_ninth、rapp-term pty、hub-ffi（一个超时，另两个锁中毒连带）、res::link 分享测试、flutter local_section_test。
    - 真失败（编译错、clippy、重跑还挂）：**停下，告诉东家是哪个提交、哪一行、建议怎么修，等东家定**。东家同意了才改（在分支上改，照 CLAUDE.md 合进 main，再重跑门禁）。
 3. **定版本号**：`git fetch origin --tags`，取 `max(origin 上 v0.15.* 的最大号, pubspec 版本号) + 1`；build 号 = pubspec 的 `+N` 再加 1。**Windows 机器也发版、会占号**：如果要发的号已经在 origin 上，就在 `.worktrees/release` 里 detach 到过了门禁的 sha、`git merge origin/main`，确认多出来的只有版本号/文档/Windows/Linux，再用下一个号发这个合并后的 sha。
-4. **写说明**：`notes.txt` 照 CLAUDE.md「写给用户看的文字」：一句话标题 + 不超过 5 条要点，用界面上的词，不写实现；最后一行固定「和 0.15.35 以后的版本互通」。写之前看提交确认范围。`relmsg.txt`：`release: x.y.z` + 门禁结果（偶发写清楚）+ `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
+4. **写说明**：`notes.txt` 照 CLAUDE.md「写给用户看的文字」：一句话标题 + 不超过 5 条要点，用界面上的词，不写实现；最后一行固定「和 0.15.35 以后的版本互通」。写之前看提交确认范围。`relmsg.txt`：`release: x.y.z` + 门禁结果（偶发写清楚）+ `Co-Authored-By: Antigravity <noreply@google.com>`。
 5. **发版**：`cd ~/.rapp/release-session && nice -n 10 bash release.sh <版本> <build> <sha>`（约 15–25 分钟），看到 `DONE` 再 `CARGO_BUILD_JOBS=5 nice -n 5 bash testflight.sh <版本> <build>`。
 6. **通知 Host**，再一句话告诉东家：版本、内容、TestFlight 状态。
 
 ## TestFlight
 
 - App id 6842904230。内部组「rApp Team」`0bd2bc10-72b5-4775-b1a1-b2bfdb13a6dd`（不用审核，上传完就能装）；外部组「rApp Beta」`ac6e37a9-6503-469a-ba7e-1acbce8387d4`。
-- **送审最多两个版本**（东家 2026-12-12）：只留最新的两个在审，旧的自动过期（`testflight-publish.sh` 里的 tf-make-room 做这件事，输出里的 `expired NNN`）。
+- **只留最新版在审**（东家 2026-12-18）：每次新 build 送审后，自动让更旧、还在 `WAITING_FOR_REVIEW` 的 build 过期（`testflight-publish.sh` 调 `tf-make-room.mjs` 做这件事，输出里的 `expired NNN`）；已审过、测试员能装的不动。
 - What to Test 不收 ⚠、✕ 这类符号（409 INVALID_TEXT）：写一份去掉符号的 `whatsnew-<版本>.txt`，脚本会优先用它；已经传了的用 PATCH `/v1/betaBuildLocalizations/<id>` 改。
 - API 路径以 `/v1/...` 开头；API key 不能给 CUSTOMER_SUPPORT 角色。不要动 Admin key「hemorydevops」。
 
@@ -107,4 +107,4 @@ git rev-list --count origin/main..main                    # 本机有没推的
 
 ## 问各 session 有没有没合的代码
 
-`git worktree list` + `git rev-list --count main..<分支>` 看哪些分支比 main 多；`probe/*`、`spike/*` 是试验分支，不合。要问 session 就用 ListAgents / SendMessage；问 Host 用 `rapp term send 森·太一 "..."`，等它回话用 `rapp term wait 森·太一 --after <状态号>` 再 `rapp term read 森·太一 --lines 25`。
+`git worktree list` + `git rev-list --count main..<分支>` 看哪些分支比 main 多；`probe/*`、`spike/*` 是试验分支，不合。要问 session 就用 `manage_subagents` / `send_message`；问 Host 用 `rapp term send 森·太一 "..."`，等它回话用 `rapp term wait 森·太一 --after <状态号>` 再 `rapp term read 森·太一 --lines 25`。
