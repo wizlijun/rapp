@@ -1077,6 +1077,11 @@ impl Worker {
         };
         let id = pty_id(&st);
         if !req.off {
+            // What a person said to taking an earlier mark off is no answer for this one: told, it is not asked again.
+            let decided_off = |c: &super::gate::Card| c.result.is_some() && c.ask.as_ref().is_some_and(|a| a.key == super::risk::OFF_KEY);
+            if self.gate.card(&id).is_some_and(|c| decided_off(&c)) {
+                self.gate.told(&id);
+            }
             self.set_risk(&id, true);
             return json!({ "ok": true, "term": id, "risk": true });
         }

@@ -5398,6 +5398,27 @@ async fn risk_off_waits_for_a_person_on_a_card() {
     w.stop().await;
 }
 
+/// A yes to taking the mark off is no yes for a mark put on again later: that one is asked anew.
+#[tokio::test]
+async fn an_old_yes_does_not_take_a_new_mark_off() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_b, bot) = window(&w, "bot", CAT).await;
+    assert_eq!(one(&w, risk_req(&bot, false, false, None)).await["risk"], true);
+    let mut off = risk_req(&bot, true, false, None);
+    off["hold"] = json!(1);
+    assert_eq!(one(&w, off.clone()).await, json!({"error": "waiting", "term": bot}));
+    let seq = row_of(&w, &bot).await["ps"]["seq"].clone();
+    // Allowed while nobody waits for it: off.
+    assert_eq!(w.ask(person(&bot, &seq, "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    assert!(row_of(&w, &bot).await.get("risk").is_none());
+    // Marked again: the yes of before is not this one's.
+    assert_eq!(one(&w, risk_req(&bot, false, false, None)).await["risk"], true);
+    assert_eq!(one(&w, off).await, json!({"error": "waiting", "term": bot}));
+    assert_eq!(row_of(&w, &bot).await["risk"], true);
+    w.stop().await;
+}
+
 /// A terminal keeps its id when it is put away and taken up again: the mark stays with it, on the rows of the records
 /// another device is shown as well.
 #[tokio::test]
