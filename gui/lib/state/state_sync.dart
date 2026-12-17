@@ -211,11 +211,13 @@ class StateSync extends ChangeNotifier {
   /// along with [quick] and [names].
   final List<CenterPart> parts = [];
 
-  /// Adds [p]; attached at once when connected.
+  /// Adds [p]; attached at once when connected, and told at once when no service is in use (off or none), as the
+  /// parts already here were: the app adds its parts after [start], and with the service off that has already settled.
   void addPart(CenterPart p) {
     parts.add(p);
     final link = _link;
     if (status == StateStatus.connected && link != null) unawaited(p.attach(link));
+    if (status == StateStatus.off || status == StateStatus.none) p.detach(reachable: true);
   }
 
   /// The link to the service while connected; null otherwise.

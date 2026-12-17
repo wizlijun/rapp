@@ -199,7 +199,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(WhoPage), findsOneWidget);
     // No center service in this state: the page says so.
-    expect(find.text('中心服务连不上'), findsOneWidget);
+    expect(find.text('没有在用中心服务'), findsOneWidget);
   });
 
   testWidgets('retire_from_menu_asks_first', (tester) async {

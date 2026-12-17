@@ -43,6 +43,7 @@ import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
 import '../pages/sync_section.dart' show sizeOver, bytesText;
 import '../state/apps_sync.dart';
+import '../state/center_part.dart';
 import '../state/doc_sync.dart';
 import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
@@ -11032,8 +11033,10 @@ class MainState extends ChangeNotifier {
     gatherRecords = GatherRecords(localDir: data.localDir, log: syncLog, clock: _now);
     whoDir = WhoDir(log: syncLog, clock: _now);
     for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords, whoDir]) {
+      // Handed over before listening: with no service in use the part is told so at once, and this state is not
+      // built yet to hear it.
+      _addPart(p);
       p.addListener(notifyListeners);
-      stateSync?.addPart(p);
     }
     canvasLink = AppCanvasLink(hub: () => hub, monitor: () => monitor, online: deviceOnline);
     canvasIndex = CanvasIndex(
@@ -11076,8 +11079,18 @@ class MainState extends ChangeNotifier {
         onError: say,
         log: syncLog,
       );
-      stateSync?.addPart(pos);
+      _addPart(pos);
       card_menu.onCardAction = pos.onCardAction;
+    }
+  }
+
+  /// Hands [p] to the center service; with none at all (no [stateSync]) it is told so at once, as with one switched off.
+  void _addPart(CenterPart p) {
+    final s = stateSync;
+    if (s == null) {
+      p.detach(reachable: true);
+    } else {
+      s.addPart(p);
     }
   }
 
