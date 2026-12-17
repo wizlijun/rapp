@@ -148,6 +148,23 @@ async fn port_up_and_down() {
     server.abort();
 }
 
+/// A service on ::1 only (Node and Vite on `localhost`) is up too; skipped where this device has no IPv6 loopback.
+#[tokio::test]
+async fn port_up_on_ipv6_loopback_only() {
+    let Ok(l) = std::net::TcpListener::bind("[::1]:0") else {
+        eprintln!("no IPv6 loopback here: skipped");
+        return;
+    };
+    let port = l.local_addr().unwrap().port();
+    let started = std::time::Instant::now();
+    assert!(port_answers(port).await, "::1 only");
+    drop(l);
+    assert!(!port_answers(port).await, "closed on both");
+    assert!(started.elapsed() < PORT_WAIT * 2, "bounded: {:?}", started.elapsed());
+    let v4 = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    assert!(port_answers(v4.local_addr().unwrap().port()).await, "127.0.0.1 only");
+}
+
 #[tokio::test]
 async fn two_terms_same_name_not_reported() {
     let (addr, server) = center().await;
@@ -235,6 +252,26 @@ fn ps_lines() {
     if cfg!(target_os = "macos") {
         assert!(app_runs(&ps, "Google Chrome") && app_runs(&ps, "Google Chrome.app") && !app_runs(&ps, "Chrome"));
     }
+}
+
+/// Linux cuts a name to 15 bytes: a name that long is taken whole from the executable or the command line, when
+/// they agree with it, and then matches by its whole name.
+#[test]
+fn linux_long_names_taken_whole() {
+    let cut = "rapp-long-servi".to_string();
+    assert_eq!(cut.len(), 15);
+    let whole = |exe: Option<&str>, argv0: Option<&str>| procs::whole_name(cut.clone(), exe.map(str::to_string), argv0.map(str::to_string));
+    assert_eq!(whole(Some("/opt/x/rapp-long-service"), None), "/opt/x/rapp-long-service");
+    assert_eq!(whole(Some("/opt/x/rapp-long-service (deleted)"), None), "/opt/x/rapp-long-service");
+    // No executable to read (another user's process): the command line's first word.
+    assert_eq!(whole(None, Some("/usr/local/bin/rapp-long-service")), "/usr/local/bin/rapp-long-service");
+    // What does not start with the cut name is not taken: an interpreter, a renamed argv[0].
+    assert_eq!(whole(Some("/usr/bin/python3.12"), Some("rapp: worker")), cut);
+    assert_eq!(whole(None, None), cut);
+    // A short name was not cut: left alone.
+    assert_eq!(procs::whole_name("nginx".into(), Some("/usr/sbin/nginx".into()), None), "nginx");
+    let ps = vec![Proc { pid: 9, ppid: 1, comm: whole(Some("/opt/x/rapp-long-service"), None) }];
+    assert!(procs::has_process(&ps, "rapp-long-service") && !procs::has_process(&ps, "rapp-long-servi"));
 }
 
 #[test]

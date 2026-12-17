@@ -149,6 +149,14 @@ fn app_runs(procs: &[Proc], name: &str) -> bool {
     }
 }
 
+/// Whether something answers at port `p` on this device: on 127.0.0.1 or on ::1 (a Node or Vite server bound to
+/// `localhost` may listen on ::1 only). Both are tried at once, each for at most [`PORT_WAIT`], so the whole is too.
+pub(crate) async fn port_answers(p: u16) -> bool {
+    let at = |ip: std::net::IpAddr| async move { matches!(timeout(PORT_WAIT, tokio::net::TcpStream::connect((ip, p))).await, Ok(Ok(_))) };
+    let (v4, v6) = tokio::join!(at(std::net::Ipv4Addr::LOCALHOST.into()), at(std::net::Ipv6Addr::LOCALHOST.into()));
+    v4 || v6
+}
+
 /// The checks of `services`, all at once. rapp-term is asked once per name, the process table read once.
 async fn check_all<L: Look>(look: &L, services: &[(&str, &Map<String, Value>)]) -> Vec<CheckRow> {
     let checks: Vec<Option<Check>> = services.iter().map(|(_, r)| r.get("check").and_then(Check::from_value)).collect();
@@ -157,8 +165,7 @@ async fn check_all<L: Look>(look: &L, services: &[(&str, &Map<String, Value>)]) 
         if let Some(Check::Port(p)) = c {
             let p = *p;
             ports.spawn(async move {
-                let up = matches!(timeout(PORT_WAIT, tokio::net::TcpStream::connect(("127.0.0.1", p))).await, Ok(Ok(_)));
-                (i, up)
+                (i, port_answers(p).await)
             });
         }
     }
@@ -168,7 +175,7 @@ async fn check_all<L: Look>(look: &L, services: &[(&str, &Map<String, Value>)]) 
     let mut found: Vec<(Option<bool>, String)> = Vec::with_capacity(services.len());
     for c in &checks {
         let r = match c {
-            None => (None, "check 写得不对，没法核对".to_string()),
+            None => (None, "核对方式写得不对，没法核对".to_string()),
             // Filled in below.
             Some(Check::Port(_)) => (None, String::new()),
             Some(Check::Term(name)) => {
@@ -179,7 +186,7 @@ async fn check_all<L: Look>(look: &L, services: &[(&str, &Map<String, Value>)]) 
             }
             Some(Check::App(name) | Check::Process(name)) => match &procs {
                 None if !procs::SUPPORTED => (None, "这台还不支持".to_string()),
-                None => (None, "看不到进程表".to_string()),
+                None => (None, "看不到这台在跑哪些程序".to_string()),
                 Some(ps) => {
                     let up = if matches!(c, Some(Check::App(_))) { app_runs(ps, name) } else { procs::has_process(ps, name) };
                     (Some(up), if up { format!("「{name}」在跑") } else { format!("「{name}」没在跑") })
