@@ -157,7 +157,8 @@ def main():
 
         # 顶上一行：在跑的是 a、b、d 之外没结束的（a、b、f），最该看：等东家的（b、e）、没过的（d）。
         print("顶上：", groups["top"]["label"])
-        assert groups["top"]["label"] == "现在 3 件在跑，最该看 3 件：b；e；d", groups["top"]["label"]
+        assert groups["top"]["label"] == "现在 3 件在跑，最该看 3 件：被拦的活；等东家的活；没过的活", groups["top"]["label"]
+        assert next(f for f in frames if f["id"] == "bpml-e")["label"] == "5. 等东家定：浅色要不要也半透明 · 等东家的活", [f["label"] for f in frames]
         # 上限 8 件，4 天前的不放，在做的先放。
         slugs = [f["id"][len("bpml-"):] for f in frames]
         print("放了：", slugs)
@@ -186,6 +187,7 @@ def main():
         assert cards["bpml:c:end"]["ref"]["commit"] == "06312345a" and cards["bpml:c:end"]["title"] == "● 合并 06312345a"
         flow = sorted((l["link"]["from"].split(":")[2], l["link"]["to"].split(":")[2], l.get("text", "")) for l in links if l["key"].startswith("bpml:c:"))
         assert flow == [("crew", "gate", "交回"), ("gate", "end", "过了"), ("sheet", "crew", "派"), ("start", "sheet", "交代")], flow
+        assert all(l.get("text") for l in links), "每条线都写字，不让画布写关系名"
         # 决策（报告里「我自己定的」）、问题（三类：外部、需求理解、决策），都带出处，点开有报告。
         assert cards["bpml:c:dec-1"]["title"] == "◇ 列宽 260" and cards["bpml:c:dec-1"]["fields"]["col"] == "decide"
         kinds = [cards[f"bpml:c:issue-{i}"]["fields"]["badge"] for i in (1, 2, 3)]

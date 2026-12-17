@@ -313,7 +313,8 @@ def task(host, slug, rec, terms, dev, open_asks, now):
     link(k_start, k_sheet, "交代")
     link(k_sheet, k_crew, "派")
     link(k_crew, k_gate, "交回")
-    link(k_gate, k_end, "过了" if gst == "过了" else "")
+    # 不写字的线，画布写它的关系名（bpml-flow）：都写字。
+    link(k_gate, k_end, "过了" if gst == "过了" else "过了才合")
     if k_redo:
         link(k_gate, k_redo, "没过")
     if k_wait:
@@ -344,7 +345,8 @@ def frame(t, i, x, y):
     n = rows_needed(t["cards"])
     row_h = n * (CARD_H + GAP) + GAP
     h = LABEL + HEAD_H + GAP + 3 * row_h + PAD
-    label = cut(f"{i}. {t['title']} — {t['status']}", 90)
+    # 远看只剩容器名，按容器宽度截断：状态放前面，标题截短。
+    label = f"{i}. {cut(t['status'], 40)} · {cut(t['title'], 28)}"
     return {"id": f"bpml-{t['slug']}", "type": "group", "x": x, "y": y, "width": FRAME_W, "height": h, "label": label,
             **({"color": "1"} if t["rank"] == 3 else {"color": "2"} if t["rank"] == 2 else {}),
             "rapp": {"v": 1, "role": "frame", "template": "templates/bpml-flow.yaml",
@@ -354,7 +356,7 @@ def frame(t, i, x, y):
 
 def top_line(tasks, pick, total):
     """顶上一行（超级秘书）：现在几件在跑，最该看哪 3 件。"""
-    names = "；".join(f"{t['slug']}" for t in pick)
+    names = "；".join(cut(t["title"], 16) for t in pick)
     head_ = f"现在 {total} 件在跑，最该看 {len(pick)} 件" + (f"：{names}" if pick else "：没有要你看的")
     lines = [f"## {head_}"] + [f"{i}. **{t['title']}** — {t['why'] or t['status']}" for i, t in enumerate(pick, 1)]
     return head_, "\n".join(lines)
@@ -476,7 +478,7 @@ def refresh(path, dry, host, at):
         if text != was:
             live.write(path, text)
     print(json.dumps({"at": now, "host": host, "top": top_line(shown, pick, total)[0],
-                      "tasks": [{"task": t["slug"], "frame": f"{i}. {t['title']} — {t['status']}",
+                      "tasks": [{"task": t["slug"], "frame": f"{i}. {cut(t['status'], 40)} · {cut(t['title'], 28)}",
                                  "cards": [f"{r['fields']['lane']}/{r['fields']['col']} {r['title']} | {r['state']} | {r['text'].split(chr(10))[-1]}" for r in t["cards"]]}
                                 for i, t in enumerate(shown, 1)],
                       "hosts": hosts, "notes": notes, "push": len(push), "gone": [g["id"] for g in gone],

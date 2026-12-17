@@ -8,7 +8,7 @@ layout:
   x:
     category: fields.col
     values: [start, sheet, crew, gate, end, decide, issue]
-    labels: { start: 交代, sheet: 任务单, crew: 小弟, gate: 验收, end: 结束, decide: 决策, issue: 问题 }
+    labels: { start: 交代, sheet: 任务单 · 步骤, crew: 小弟, gate: 验收, end: 结束, decide: 决策, issue: 问题 }
   y:
     category: fields.lane
     values: [owner, host, crew]
