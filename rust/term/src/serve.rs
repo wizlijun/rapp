@@ -9,6 +9,7 @@
 pub mod commands;
 pub mod gate;
 pub mod kept;
+pub mod risk;
 
 use crate::by::{Caller, Far};
 use crate::config::{self, TermConfig};
@@ -363,6 +364,16 @@ enum Req {
         #[serde(default)]
         force: bool,
     },
+    /// Mark the terminal `term` 外部风险, or with `off` take the mark off (external-risk card spec §3.2). Marking is done at once,
+    /// for anyone. Taking it off: never for the marked terminal itself (or one marked too), at once for `person` (the service
+    /// made sure a person asked: the app, a paired client), else once a person allows it on a card on that terminal, waited
+    /// for up to `hold` seconds ([`commands::RiskReq`]).
+    Risk(commands::RiskReq),
+    /// The terminals marked 外部风险, for the service to know whether there are any.
+    Risks,
+    /// The terminal `term` (the Host's, sent words from a terminal marked 外部风险) is in an external round until it rests
+    /// again (§6): nothing it does is let through by `trust.json` meanwhile. A `say` with `external` begins one as well.
+    ExternalRound { term: String },
     /// Take a terminal that is not alive up again; with `run` the command it pre-types is run at once.
     ResumeCmd {
         here: String,
@@ -493,6 +504,10 @@ pub struct Worker {
     host: Host,
     /// The terminals opened to stay ([`kept`]).
     kept: kept::Kept,
+    /// The terminals marked 外部风险 ([`risk`]).
+    risk: risk::Risks,
+    /// The terminals in an external round ([`risk`]).
+    rounds: risk::Rounds,
     /// This device's id, as the last `rapp term` command said (`here`); none since serve started until one did.
     here: Mutex<Option<String>>,
     /// The gates' cards and notes (exec-permission spec §4.4–§4.8).
@@ -515,6 +530,15 @@ fn mark_kept(rows: &mut [TermRow], kept: &Mutex<std::collections::BTreeSet<Strin
     let kept = lock(kept);
     for r in rows {
         r.keep = kept.contains(&r.id);
+    }
+}
+
+/// Puts `risk` on the rows of the terminals marked 外部风险, and `external_round` on those in an external round.
+fn mark_risk(rows: &mut [TermRow], risks: &Mutex<std::collections::BTreeSet<String>>, rounds: &Mutex<HashMap<String, risk::Round>>) {
+    let risks = lock(risks);
+    for r in rows {
+        r.risk = risks.contains(&r.id);
+        r.external_round = risk::in_round(rounds, &r.id);
     }
 }
 
@@ -624,6 +648,7 @@ impl Worker {
     pub fn new(token: String, opts: ServeOpts, events: UnboundedSender<Value>) -> Worker {
         let opts_root = opts.data_root.clone();
         let kept = Arc::new(Mutex::new(kept::load(&opts.pty_dir)));
+        let risks = Arc::new(Mutex::new(risk::load(&opts.pty_dir)));
         // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
         let found = (!opts.recheck.is_zero()).then(|| {
             let found = opts.launchers_with.as_ref().map_or_else(|| launch::launchers(&[]), |f| f());
@@ -647,6 +672,8 @@ impl Worker {
             sweeping: Default::default(),
             host: Default::default(),
             kept,
+            risk: risks,
+            rounds: Default::default(),
             here: Default::default(),
             gate: Arc::new(gate::Gate::new(opts_root)),
         };
@@ -862,6 +889,30 @@ impl Worker {
                         Ok(()) => json!({ "ok": true }),
                         Err(e) => json!({ "error": e }),
                     },
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Risk(req) => {
+                if let Some(h) = req.here.as_deref() {
+                    self.heard_here(h);
+                }
+                let v = match cfg {
+                    Ok(_) => self.risk_cmd(&req, closed(&mut r)).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Risks => {
+                let v = match cfg {
+                    Ok(_) => json!({ "ok": true, "terms": lock(&self.risk).iter().collect::<Vec<_>>() }),
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::ExternalRound { term } => {
+                let v = match cfg {
+                    Ok(_) => self.external_round(&term).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -1084,6 +1135,8 @@ impl Worker {
         let mut terms = pty_rows(&self.unread, &statuses, unix_now());
         mark_host(&mut terms, &self.host);
         mark_kept(&mut terms, &self.kept);
+        risk::look(&self.rounds, &statuses, !partial, pty_id);
+        mark_risk(&mut terms, &self.risk, &self.rounds);
         mark_projects(&mut terms, &statuses, self.opts.data_root.as_deref());
         self.gate.apply(&mut terms);
         TermList { terms, hosts: self.hosts(&statuses).await }
@@ -1257,7 +1310,7 @@ impl Worker {
     /// `busy` when the one it runs in does not answer now: never one further out.
     async fn whose(&self, pid: u32) -> Value {
         match self.run_in(pid).await {
-            Ok(Some(s)) => json!({ "ok": true, "term": pty_id(&s), "name": s.name }),
+            Ok(Some(s)) => json!({ "ok": true, "term": pty_id(&s), "name": s.name, "risk": lock(&self.risk).contains(&pty_id(&s)) }),
             Ok(None) => json!({ "error": NOT_FOUND }),
             Err(e) => json!({ "error": e }),
         }
@@ -1323,6 +1376,7 @@ impl Worker {
             self.seen.clone(),
             self.host.clone(),
             self.kept.clone(),
+            (self.risk.clone(), self.rounds.clone()),
             self.gate.clone(),
         ));
         let mut sent: Option<TermList> = None;
@@ -2262,6 +2316,8 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             resume: s.resume(),
             host_agent: false,
             keep: false,
+            risk: false,
+            external_round: false,
             card: None,
             notes: vec![],
             first: s.first().map(|f| mask::outward(&plain(f.to_string()))),
@@ -2292,6 +2348,7 @@ async fn ask_pty(
     seen: Seen,
     host: Host,
     kept: kept::Kept,
+    (risks, rounds): (risk::Risks, risk::Rounds),
     gate: Arc<gate::Gate>,
 ) {
     loop {
@@ -2299,9 +2356,12 @@ async fn ask_pty(
             let d = dir.clone();
             tokio::task::spawn_blocking(move || sweep::sweep_once(&d, &running, sweep::close_tabs));
         }
-        let mut got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
+        let (statuses, busy) = scan_pty(&dir, &seen).await;
+        let mut got = pty_rows(&unread, &statuses, unix_now());
         mark_host(&mut got, &host);
         mark_kept(&mut got, &kept);
+        risk::look(&rounds, &statuses, !busy, pty_id);
+        mark_risk(&mut got, &risks, &rounds);
         gate.apply(&mut got);
         {
             let mut last = lock(&rows);
@@ -2811,6 +2871,8 @@ mod tests {
             resume: false,
             host_agent: false,
             keep: false,
+            risk: false,
+            external_round: false,
             card: None,
             notes: vec![],
             first: None,

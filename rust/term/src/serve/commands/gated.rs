@@ -230,7 +230,11 @@ impl Worker {
             return Err(self.wait_card(&card.target.id, card.wid, t.hold, gone).await);
         }
         let what = ahead(st, t);
-        if what == Ahead::Pass {
+        // A caller in an external round (external-risk card spec §6) is let through nothing: what would go as it is waits on a
+        // card too, but a bare Ctrl-C.
+        let stop = t.text.is_empty() && t.keys.len() == 1 && t.keys[0].eq_ignore_ascii_case("Ctrl-C");
+        let external = what != Ahead::Typed && !stop && self.in_external_round(who).await;
+        if what == Ahead::Pass && !external {
             return Ok(());
         }
         if what == Ahead::Typed {
@@ -245,14 +249,14 @@ impl Worker {
         let cwd = st.cwd.clone().unwrap_or_default();
         let verdict = match what {
             Ahead::Command => self.gate.verdict_line(&t.text, Path::new(&cwd)),
-            Ahead::Literal if t.keys.is_empty() && t.enter && !t.text.trim().is_empty() => match agent_in_front(st) {
+            Ahead::Literal | Ahead::Pass if t.keys.is_empty() && t.enter && !t.text.trim().is_empty() => match agent_in_front(st) {
                 Some(agent) => Verdict::Kinds(vec![agent.into()]),
                 None => literal(&text),
             },
             _ => literal(&text),
         };
         let trust = self.gate.trust();
-        if crate::gate::decide(&verdict, &trust, host) == Decision::Open {
+        if !external && crate::gate::decide(&verdict, &trust, host) == Decision::Open {
             drop(step);
             let who = Who { caller: &caller, here, name: &caller_name };
             self.audit_open(audit::via::SEND, who, st, &verdict, &trust, &text, t.note.as_deref());
@@ -280,6 +284,7 @@ impl Worker {
             wid: 0,
             head: Default::default(),
             ask: None,
+            external,
         };
         card.reword();
         let wid = self.gate.put(card);
@@ -321,6 +326,8 @@ impl Worker {
         };
         let (caller, here, caller_name, host) = self.asker(who).await;
         let grant = grant_of(host);
+        // In an external round (external-risk card spec §6) a key let through is asked all the same.
+        let external = self.in_external_round(who).await;
         let target = pty_id(&st);
         let step = self.gate.step.lock().await;
         // The same ask at once from another connection: it has put its card meanwhile.
@@ -328,7 +335,7 @@ impl Worker {
             drop(step);
             return asked(self.wait_card(&card.target.id, card.wid, req.hold, gone).await);
         }
-        if grant && self.gate.trust().has(&req.key) {
+        if grant && !external && self.gate.trust().has(&req.key) {
             drop(step);
             self.gate.audit(&Line {
                 ts: audit::now_ms(),
@@ -381,12 +388,82 @@ impl Worker {
             wid: 0,
             // The button says what it does: a grant the caller may not have only sends.
             ask: Some(AskOf { key: req.key.clone(), grant, allow: (if grant { gate::ALLOW_USE } else { gate::ALLOW_SEND }).into(), granted: None }),
+            external,
         };
         let wid = self.gate.put(card);
         drop(step);
         self.show_card(&st).await;
         self.rescan.send_modify(|g| *g += 1);
         asked(self.wait_card(&target, wid, req.hold, gone).await)
+    }
+
+    /// Takes the mark 外部风险 off the terminal `st` once a person allows it (external-risk card spec §3.2): a card on that terminal,
+    /// answered as any card (only a person allows it; its own window only refuses), that only the terminal going or its time
+    /// running out voids. The same asked again waits on it, or is told what came of it, once. The answer: `risk` false once
+    /// allowed, else `denied` or `waiting` as for any card. Cards off: denied, never asked.
+    pub(super) async fn risk_off_card(&self, who: Option<Asker<'_>>, st: &Status, hold: Option<u64>, gone: impl Future<Output = ()>) -> Value {
+        let target = pty_id(st);
+        if !self.opts.gates {
+            return json!({ "error": gate::code::DENIED, "why": "off", "term": target });
+        }
+        tokio::pin!(gone);
+        let is_off = |c: &Card| c.ask.as_ref().is_some_and(|a| a.key == crate::serve::risk::OFF_KEY);
+        let kept = |c: &Card| !c.told && c.result.as_ref().is_none_or(|(_, at)| now().saturating_sub(*at) < gate::KEEP);
+        if let Some(c) = self.gate.card(&target).filter(|c| is_off(c) && kept(c)) {
+            return self.risk_off_result(&target, c.wid, hold, gone).await;
+        }
+        let (caller, here, caller_name, host) = self.asker(who).await;
+        let step = self.gate.step.lock().await;
+        if let Some(old) = self.gate.waiting(&target) {
+            drop(step);
+            if !is_off(&old) {
+                return json!({ "error": code::ASKING, "term": target });
+            }
+            // Put meanwhile by another connection.
+            return self.risk_off_result(&target, old.wid, hold, gone).await;
+        }
+        let name = crate::pty::window_card::plain(&st.name);
+        let card = Card {
+            seq: st.st().map_or(0, |s| s.seq) + 1,
+            target: term_of(st),
+            caller,
+            caller_here: here,
+            head: crate::gate::Headline { text: format!("取消外部风险：{name}"), unknown: false },
+            text: format!("{} 要取消「{name}」的外部风险标", crate::pty::window_card::plain(&caller_name)),
+            caller_name,
+            caller_host: host,
+            enter: false,
+            keys: vec![],
+            // What keeps others safe from it: always asked.
+            verdict: Verdict::Never(crate::gate::never::Never::Security),
+            note: None,
+            st_seq: st.st().map(|s| s.seq),
+            input: st.input,
+            since: now(),
+            open: None,
+            result: None,
+            told: false,
+            window: None,
+            wid: 0,
+            ask: Some(AskOf { key: crate::serve::risk::OFF_KEY.into(), grant: false, allow: crate::serve::risk::ALLOW_OFF.into(), granted: None }),
+            external: false,
+        };
+        let wid = self.gate.put(card);
+        drop(step);
+        self.show_card(st).await;
+        self.rescan.send_modify(|g| *g += 1);
+        self.risk_off_result(&target, wid, hold, gone).await
+    }
+
+    /// What came of the card `wid` of [`Worker::risk_off_card`] on `target`, as `risk` answers it.
+    async fn risk_off_result(&self, target: &str, wid: u64, hold: Option<u64>, gone: Pin<&mut impl Future<Output = ()>>) -> Value {
+        let v = self.wait_card(target, wid, hold, gone).await;
+        if v["ok"] != true {
+            return v;
+        }
+        // Taken off as it was allowed; again here, for nothing is lost by it.
+        self.set_risk(target, false);
+        json!({ "ok": true, "term": target, "risk": false })
     }
 
     /// Something done without asking: what let it through (`by`), and whether it was the Host's.
@@ -578,6 +655,10 @@ impl Worker {
                 if !self.gate.begin_send(term, card.seq) {
                     return json!({ "error": code::CHANGED });
                 }
+                // A person lets the mark 外部风险 be taken off: off before anyone waiting hears it.
+                if card.ask.as_ref().is_some_and(|a| a.key == crate::serve::risk::OFF_KEY) {
+                    self.set_risk(term, false);
+                }
                 if let Some(a) = card.ask.as_ref().filter(|a| a.grant) {
                     let here = self.here.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     let ok = self.gate.open_trust(&a.key, by.as_deref().or(here.as_deref()).unwrap_or_default());
@@ -691,7 +772,8 @@ impl Worker {
         let keys = if t.deny {
             deny_keys(&ps)
         } else if t.allow_once {
-            let ok = host && crate::gate::decide(&verdict, &trust, host) == Decision::Open;
+            // Not in an external round (external-risk card spec §6).
+            let ok = host && crate::gate::decide(&verdict, &trust, host) == Decision::Open && !self.in_external_round(who).await;
             match allow_keys(&ps, &verdict).filter(|_| ok) {
                 Some(k) => k,
                 None => {
@@ -704,7 +786,7 @@ impl Worker {
             self.gate.audit(&line(audit::decision::REFUSED));
             return Some(refused(gate::code::ONLY_PERSON, st));
         };
-        let k = Text { text: String::new(), enter: false, keys, answer: t.answer, seq: None, hold: None, note: None, quiet_ms: None, allow_once: false, deny: false };
+        let k = Text { text: String::new(), enter: false, keys, answer: t.answer, seq: None, hold: None, note: None, quiet_ms: None, allow_once: false, deny: false, external: false };
         let v = match self.say_to(st, &k).await {
             Ok(seq) => json!({ "ok": true, "term": id, "seq": seq }),
             Err(e) => return Some(refused(&e, st)),
@@ -765,7 +847,9 @@ impl Worker {
         let (caller, here, caller_name, host) = self.asker(who).await;
         let verdict = self.gate.verdict_line(line, Path::new(cwd));
         let trust = self.gate.trust();
-        if crate::gate::decide(&verdict, &trust, host) == Decision::Open {
+        // In an external round (external-risk card spec §6) nothing is let through.
+        let external = self.in_external_round(who).await;
+        if !external && crate::gate::decide(&verdict, &trust, host) == Decision::Open {
             let who = Who { caller: &caller, here, name: &caller_name };
             self.audit_open(audit::via::OPEN, who, st, &verdict, &trust, line, None);
             return None;
@@ -801,6 +885,7 @@ impl Worker {
             wid: 0,
             head: Default::default(),
             ask: None,
+            external,
         };
         card.reword();
         let id = card.target.id.clone();
@@ -863,7 +948,7 @@ mod tests {
     }
 
     fn text(t: &str, enter: bool, keys: &[&str]) -> Text {
-        Text { text: t.into(), enter, keys: keys.iter().map(|k| k.to_string()).collect(), answer: None, seq: None, hold: None, note: None, quiet_ms: None, allow_once: false, deny: false }
+        Text { text: t.into(), enter, keys: keys.iter().map(|k| k.to_string()).collect(), answer: None, seq: None, hold: None, note: None, quiet_ms: None, allow_once: false, deny: false, external: false }
     }
 
     fn ps(app: &str, ask: bool) -> crate::pty::ps::Ps {
@@ -973,6 +1058,7 @@ mod tests {
             wid: 0,
             head: Default::default(),
             ask: None,
+            external: false,
         }
     }
 
