@@ -108,6 +108,7 @@ import 'card_lines.dart' show firstTitle, programMessage, programPart;
 import 'lifecycle.dart';
 import 'net_marker.dart' show weakRttMs;
 import 'pin_files.dart';
+import 'first_run.dart';
 import 'prefs.dart';
 import '../embed/composer_editor.dart' show ZoomKey;
 import '../embed/tidy_diff.dart' show LearnAction, LearnItem, editLearns;
@@ -558,6 +559,7 @@ class MainState extends ChangeNotifier {
     _trackAttention();
     refreshDevices();
     _openCells();
+    _trackFirstRun();
     _restorePins();
     unawaited(recorder.sweep());
     unawaited(history.refresh()); // never throws; the panel's ↑ has what is read by then
@@ -2936,6 +2938,8 @@ class MainState extends ChangeNotifier {
   /// This machine's service changed: only a new load, id or 「记录终端历史」 is news here.
   void _onMonitor() {
     final m = monitor!;
+    // Before the early return below: a session coming or going, or a terminal list, is news to the first-run card.
+    if (_trackFirstRun()) notifyListeners();
     _placeByRule();
     _tellHubName(m.status?.name);
     _stampLoads();
@@ -4956,6 +4960,7 @@ class MainState extends ChangeNotifier {
 
   void _onHub() {
     _trackFirstDevice();
+    if (_trackFirstRun()) notifyListeners();
     _tellMe();
     _placeByRule();
     _stampLoads();
@@ -8931,6 +8936,27 @@ class MainState extends ChangeNotifier {
     if (v == _relaySet) return;
     _relaySet = v;
     notifyListeners();
+  }
+
+  /// The computer's first-run card (first-run spec 5.4): its steps, and the two marks it keeps in [prefs].
+  late final FirstRun firstRun = FirstRun(prefs: prefs, write: _writePrefs, permissions: localOs == DeviceOs.macos);
+
+  /// The first-run card is up on this computer's overview.
+  bool get firstRunCard => caps.hasService && monitor != null && firstRun.showCard;
+
+  /// 收起 on the first-run card: it never comes back.
+  void hideFirstRun() {
+    firstRun.hide();
+    notifyListeners();
+  }
+
+  /// Feeds [firstRun] what the hub and this computer's service now say; whether the card's look changed.
+  bool _trackFirstRun() {
+    final m = monitor;
+    if (!caps.hasService || m == null) return false;
+    final h = hub;
+    return firstRun.update(
+        hostsKnown: h?.hostsKnown ?? false, hosts: h?.hosts.length ?? 0, status: m.status, localTerms: m.localTerms);
   }
 
   /// The app runs its own hub and it has said it holds no devices: the 还没有设备 card (LAN first launch).

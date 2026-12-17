@@ -98,6 +98,7 @@ class LocalSection extends StatefulWidget {
     this.platform,
     this.firewallCheck = checkLinuxFirewall,
     this.consoleUsers = countConsoleUsers,
+    this.holdGuide = false,
   });
   /// Platform override for testing both desktop interfaces on either OS.
   final TargetPlatform? platform;
@@ -113,8 +114,24 @@ class LocalSection extends StatefulWidget {
   final DeviceNames? names;
   final Future<void> Function(Permission) openSettings;
 
+  /// The first-run card is still up on the overview: the permission guide does not pop, it waits for the card to go
+  /// (first-run spec 5.4).
+  final bool holdGuide;
+
   @override
   State<LocalSection> createState() => _LocalSectionState();
+}
+
+/// 复制连接串: puts this computer's connect string on the clipboard; what to tell the person.
+Future<String> copyConnectString(ServiceMonitor m) async {
+  try {
+    final text = await m.connectString();
+    if (text == null) return upgradeServiceText;
+    await Clipboard.setData(ClipboardData(text: text));
+    return '已复制连接串。它等同于密码，只发给本人';
+  } catch (e) {
+    return '失败：$e';
+  }
 }
 
 /// The service's permission map, as the panel and hint helpers take it.
@@ -164,6 +181,12 @@ class _LocalSectionState extends State<LocalSection> {
   }
 
   @override
+  void didUpdateWidget(LocalSection old) {
+    super.didUpdateWidget(old);
+    if (old.holdGuide && !widget.holdGuide && _platform == TargetPlatform.macOS) _onStatus();
+  }
+
+  @override
   void dispose() {
     _poll?.cancel();
     m.removeListener(_onStatus);
@@ -185,6 +208,7 @@ class _LocalSectionState extends State<LocalSection> {
   /// The first time ever the service reports something missing, walk the user through it once.
   /// After an update that lost the permissions, once more this run, marker or not (K30).
   void _maybeGuide() {
+    if (widget.holdGuide) return;
     final st = m.status;
     if (st == null) return;
     if (st.permissionsLostAfterUpdate && !_lostGuided) {
@@ -358,16 +382,7 @@ class _LocalSectionState extends State<LocalSection> {
         ),
       );
 
-  Future<void> _copyConnect() async {
-    try {
-      final text = await m.connectString();
-      if (text == null) return _say(upgradeServiceText);
-      await Clipboard.setData(ClipboardData(text: text));
-      _say('已复制连接串。它等同于密码，只发给本人');
-    } catch (e) {
-      _say('失败：$e');
-    }
-  }
+  Future<void> _copyConnect() async => _say(await copyConnectString(m));
 
   /// The connect string as a QR code, fetched on each press like 复制连接串 and held by the dialog alone.
   Future<void> _showQr() async {

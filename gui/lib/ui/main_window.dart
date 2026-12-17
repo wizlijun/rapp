@@ -294,6 +294,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
           control: widget.control,
           data: widget.state.data,
           names: widget.state.names,
+          holdGuide: widget.state.firstRunCard,
         ),
       ),
       LocalTermAppsSection(key: const ValueKey('local-term-apps'), state: state),

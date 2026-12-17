@@ -11,7 +11,7 @@ import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/linux_firewall.dart';
 
-import 'package:rapp/connect_qr.dart' show ConnectQrDialog, qrHint, qrShownFor;
+import 'package:rapp/connect_qr.dart' show QrShown, qrHint, qrShownFor;
 import 'package:window_manager/window_manager.dart' show WindowListener;
 
 import 'connect_qr_test.dart' show fakeConnect, readShownQr;
@@ -183,7 +183,7 @@ void main() {
         svc = FakeService('tok')..replies['connect'] = {'ok': true, 'text': text};
         await pump(tester);
         await tapQr(tester);
-        final dialog = tester.state(find.byType(ConnectQrDialog)) as WidgetsBindingObserver;
+        final dialog = tester.state(find.byType(QrShown)) as WidgetsBindingObserver;
         dialog.didChangeAppLifecycleState(state);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('connect-qr')), findsNothing);
@@ -195,7 +195,7 @@ void main() {
       await pump(tester);
       for (final away in [(WindowListener w) => w.onWindowBlur(), (WindowListener w) => w.onWindowMinimize()]) {
         await tapQr(tester);
-        away(tester.state(find.byType(ConnectQrDialog)) as WindowListener);
+        away(tester.state(find.byType(QrShown)) as WindowListener);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('connect-qr')), findsNothing);
       }
