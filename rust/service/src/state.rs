@@ -185,6 +185,8 @@ pub struct State {
     pub host_ctl: crate::host::Ctl,
     /// The last refusal of each that sends lines to the Host (`rapp host send --wait` asks again and again).
     pub host_tries: crate::host::send::Tries,
+    /// `rapp host send`'s lines that wait while somebody types in the Host's terminal (SF-261217-03); memory only.
+    pub host_queue: crate::host::send::Queue,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }

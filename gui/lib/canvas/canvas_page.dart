@@ -81,11 +81,16 @@ class _CanvasPageState extends State<CanvasPage> {
   void initState() {
     super.initState();
     _attach(_c);
+    widget.state.addListener(_lookChanged);
   }
 
   @override
   void didUpdateWidget(CanvasPage old) {
     super.didUpdateWidget(old);
+    if (old.state != widget.state) {
+      old.state.removeListener(_lookChanged);
+      widget.state.addListener(_lookChanged);
+    }
     if (old.controller == widget.controller) return;
     _detach(old.controller);
     _report = null;
@@ -95,7 +100,7 @@ class _CanvasPageState extends State<CanvasPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final colours = canvasTheme(RappTokens.of(context));
+    final colours = canvasTheme(RappTokens.of(context), widget.state.prefs.canvasLook);
     final was = _colours;
     _colours = colours;
     if (was != null && !mapEquals(was, colours)) unawaited(_c.theme());
@@ -103,6 +108,7 @@ class _CanvasPageState extends State<CanvasPage> {
 
   @override
   void dispose() {
+    widget.state.removeListener(_lookChanged);
     _detach(_c);
     // A page of the browser holds its canvas: the canvas goes with it (preflight P20). On a computer the main area
     // decides.
@@ -248,6 +254,65 @@ class _CanvasPageState extends State<CanvasPage> {
 
   bool get _ready => (_c.status == CanvasStatus.ready || _c.example != null) && !_failed;
 
+  /// 外观 (U22): the look of every canvas, saved; [_lookChanged] gives the page its colours.
+  void _setLook(CanvasLook l) {
+    if (l != _look) widget.state.setCanvasLook(l);
+  }
+
+  /// The app's state changed: when the canvas look did (from this page's menu or anywhere else), the page takes the new
+  /// colours at once, without being loaded again.
+  void _lookChanged() {
+    if (!mounted) return;
+    final colours = canvasTheme(RappTokens.of(context), _look);
+    if (mapEquals(colours, _colours)) return;
+    _colours = colours;
+    unawaited(_c.theme());
+    setState(() {});
+  }
+
+  /// 外观 on a phone or a tablet: a sheet with the three looks, the one in use ticked.
+  Future<void> _pickLook() async {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium;
+    await showModalBottomSheet<void>(
+      context: context,
+      sheetAnimationStyle: popupMotion(context),
+      backgroundColor: t.float.first,
+      elevation: 0,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('外观', style: style?.copyWith(color: t.muted)),
+            const SizedBox(height: 4),
+            for (final l in CanvasLook.values)
+              InkWell(
+                key: Key('canvas-look-${l.name}'),
+                onTap: () {
+                  _setLook(l);
+                  Navigator.of(sheet).pop();
+                },
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  alignment: Alignment.centerLeft,
+                  child: Row(children: [
+                    Expanded(
+                      child: Text(l.label,
+                          style: style?.copyWith(
+                              color: l == _look ? t.text : t.muted, fontWeight: l == _look ? FontWeight.w600 : null)),
+                    ),
+                    if (l == _look) Icon(Icons.check, size: 18, color: t.text),
+                  ]),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  CanvasLook get _look => widget.state.prefs.canvasLook;
+
   Widget _bar(BuildContext context) {
     final fit = _ready && !_detached ? () => unawaited(_pane.fit()) : null;
     if (!_embedded) {
@@ -255,7 +320,7 @@ class _CanvasPageState extends State<CanvasPage> {
         title: _title,
         titleChild: _titleWidget(context),
         onBack: widget.onBack ?? () => Navigator.of(context).maybePop(),
-        items: [DocBarItem(DocAction.fit, fit)],
+        items: [DocBarItem(DocAction.fit, fit), DocBarItem(DocAction.look, () => unawaited(_pickLook()))],
         onDone: () => closeBrowser(context),
       );
     }
@@ -268,20 +333,35 @@ class _CanvasPageState extends State<CanvasPage> {
         barIcon(key: const Key('canvas-back'), icon: Icons.chevron_left, tip: '回到全景', onTap: widget.onBack),
         Expanded(child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: _titleWidget(context))),
         barIcon(key: DocAction.fit.key, icon: DocAction.fit.icon, tip: DocAction.fit.label, onTap: fit),
-        if (_pane.canDetach)
-          PopupMenuButton<void>(
-            key: const Key('canvas-more'),
-            tooltip: '更多',
-            popUpAnimationStyle: popupMotion(context),
-            icon: const Icon(Icons.more_horiz, size: barIconSize),
-            itemBuilder: (_) => [
+        PopupMenuButton<void>(
+          key: const Key('canvas-more'),
+          tooltip: '更多',
+          popUpAnimationStyle: popupMotion(context),
+          icon: const Icon(Icons.more_horiz, size: barIconSize),
+          itemBuilder: (_) => [
+            // 外观 (U22): the three looks, the one in use ticked.
+            PopupMenuItem<void>(
+              enabled: false,
+              height: 32,
+              child: Text('外观', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+            ),
+            for (final l in CanvasLook.values)
+              CheckedPopupMenuItem<void>(
+                key: Key('canvas-look-${l.name}'),
+                checked: l == _look,
+                onTap: () => _setLook(l),
+                child: Text(l.label),
+              ),
+            if (_pane.canDetach) ...[
+              const PopupMenuDivider(),
               PopupMenuItem<void>(
                 key: const Key('canvas-detach'),
                 onTap: () => unawaited(_detached ? _pane.attach() : _pane.detach('${_c.projectName} · $_title')),
                 child: Text(_detached ? '放回主窗口' : '分离成独立窗口'),
               ),
             ],
-          ),
+          ],
+        ),
       ]),
     );
   }

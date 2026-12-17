@@ -245,6 +245,8 @@ pub struct Waits {
     pub first_push: u64,
     /// After somebody else typed, before a patrol: what they typed may not be sent yet.
     pub others: u64,
+    /// `rapp host send`: somebody who typed less than this long ago is still typing, and the line waits in the queue.
+    pub keys: u64,
     /// Before saying that the command line is not empty.
     pub line: u64,
     /// Before saying that the Host has no status.
@@ -265,6 +267,7 @@ impl Default for Waits {
             settle: 30,
             first_push: 20,
             others: 300,
+            keys: 5,
             line: 60,
             no_status: 120,
             unsent: 600,
@@ -567,7 +570,8 @@ impl Mem {
     }
 
     /// Whether input at `t` is what the component sent last.
-    fn is_own(&self, t: u64) -> bool {
+    /// Whether input at `t` was the component's own (a line it sent).
+    pub(crate) fn is_own(&self, t: u64) -> bool {
         self.sent.is_some_and(|(asked, answered)| t >= asked.saturating_sub(ROUNDING) && t <= answered + ROUNDING)
     }
 
@@ -847,16 +851,35 @@ pub enum SendHow {
     Say,
 }
 
-/// Why the Host is not free for a line yet, as far as its start and typing tell: it is just starting (or not
-/// running), or somebody typed into its terminal lately. Both waking it and `rapp host send` wait for these.
+/// Why the Host is not free for a wake or a patrol yet, as far as its start and typing tell: it is just starting (or
+/// not running), or somebody typed into its terminal lately (`Waits::others`).
 fn not_yet(mem: &Mem, now: u64) -> Option<&'static str> {
-    if mem.run.as_ref().is_none_or(|run| within(Some(run.began), mem.waits.first_push, now)) {
+    if starting(mem, now) {
         Some(STARTING)
     } else if within(mem.others, mem.waits.others, now) {
         Some(TYPED)
     } else {
         None
     }
+}
+
+/// Whether the Host's program is not running yet, or only just began.
+fn starting(mem: &Mem, now: u64) -> bool {
+    mem.run.as_ref().is_none_or(|run| within(Some(run.began), mem.waits.first_push, now))
+}
+
+/// Whether somebody (not the component) pressed keys in the Host's terminal `row` less than `Waits::keys` ago: they
+/// are typing now (SF-261217-03). What they typed and sent long ago, with the screen still since, is no typing.
+pub fn keys_lately(row: &TermRow, mem: &Mem, now: u64) -> bool {
+    row.input.filter(|t| !mem.is_own(*t)).is_some_and(|t| within(Some(t.min(now)), mem.waits.keys, now))
+}
+
+/// Whether the Host's input box, on the screen `page` (rapp-term's `read`), has words in it that were not sent:
+/// `Some(true)`; `Some(false)` when it is empty; none when no box can be read there (another program, a screen of its
+/// own, no page): that cannot tell, and holds nothing up.
+pub fn draft(page: &Value) -> Option<bool> {
+    let at = |k: &str| page[k].as_u64().and_then(|n| u16::try_from(n).ok());
+    input_box::draft(page["text"].as_str()?, at("cx")?, at("cy")?)
 }
 
 /// Whether the Host's program is not running and none is starting either: its starts keep failing (until the pause
@@ -872,20 +895,21 @@ fn down(mem: &Mem, now: u64) -> bool {
 
 /// Whether a line from `rapp host send` may go to the Host, `row` (its terminal), and how; else the error: in
 /// the order of the host-send spec's §4, rules 5–8 (typing is looked at before work, as a Host at work may take it).
+/// `TYPED` only while somebody is typing (`keys_lately`; half a line in the box is the screen's to tell): the line
+/// waits in the queue then (SF-261217-03).
 pub fn can_send(row: &TermRow, mem: &Mem, now: u64) -> Result<SendHow, &'static str> {
     // A Host whose program is not running, and is not starting either, is down: `--wait` would wait in vain.
     if down(mem, now) {
         return Err(DOWN);
     }
     // A Host whose program is not running yet is starting: it may come, and `--wait` waits for it.
-    let why = not_yet(mem, now);
-    if why == Some(STARTING) {
+    if starting(mem, now) {
         return Err(STARTING);
     }
     // Without a status there is no telling a question from an input box.
     let Some(ps) = row.ps.as_ref().filter(|ps| ps.state != BLOCKED) else { return Err(BLOCKED) };
-    if let Some(why) = why {
-        return Err(why);
+    if keys_lately(row, mem, now) {
+        return Err(TYPED);
     }
     match ps.state == WORKING {
         true if ps.app.as_deref().is_some_and(|app| TAKES_WHILE_WORKING.contains(&app)) => Ok(SendHow::Say),
@@ -2084,12 +2108,16 @@ mod tests {
             ("at a question", Nothing, host("blocked", 7, T0), None, 100, Err(BLOCKED)),
             ("no status", Nothing, host_without_status(), None, 100, Err(BLOCKED)),
             ("at a question, typed at", Nothing, host("blocked", 7, T0), Some(90), 100, Err(BLOCKED)),
-            ("typed at 299 s ago", Nothing, idle(), Some(100), 399, Err(TYPED)),
-            ("typed at 301 s ago", Nothing, idle(), Some(100), 401, Ok(SendHow::Reply { seq: 7 })),
+            // SF-261217-03: only keys of the last 5 seconds are somebody typing now; what was typed and sent long ago,
+            // the screen still since, holds no line up (half a line in the box is the screen's to tell).
+            ("typed at 4 s ago", Nothing, idle(), Some(395), 399, Err(TYPED)),
+            ("typed at 5 s ago", Nothing, idle(), Some(394), 399, Ok(SendHow::Reply { seq: 7 })),
+            ("typed at 299 s ago", Nothing, idle(), Some(100), 399, Ok(SendHow::Reply { seq: 7 })),
             ("working, no app", Nothing, host_of("working", None), None, 100, Err(WORKING)),
             ("working, codex", Nothing, host_of("working", Some("codex")), None, 100, Err(WORKING)),
             ("working, Claude Code", Nothing, host_of("working", Some("claude-code")), None, 100, Ok(SendHow::Say)),
-            ("working, Claude Code, typed at", Nothing, host_of("working", Some("claude-code")), Some(90), 100, Err(TYPED)),
+            ("working, Claude Code, typed at", Nothing, host_of("working", Some("claude-code")), Some(97), 100, Err(TYPED)),
+            ("working, Claude Code, typed 10 s ago", Nothing, host_of("working", Some("claude-code")), Some(90), 100, Ok(SendHow::Say)),
             ("idle", Nothing, idle(), None, 100, Ok(SendHow::Reply { seq: 7 })),
         ];
         for (what, before, row, typed, t, want) in cases {
@@ -2165,6 +2193,17 @@ mod tests {
         let (unsent, actions) = run(None);
         assert_eq!(unsent, Some(t + 2));
         assert!(actions.contains(&Action::Degraded(UNSENT_INPUT.into())), "{actions:?}");
+    }
+
+    /// Half a line in Claude Code's box is somebody typing; an empty box is nobody; no box that can be read cannot tell.
+    #[test]
+    fn a_draft_is_read_off_the_page() {
+        let rule = "─".repeat(20);
+        let page = |text: String, cx: u64, cy: u64| json!({"text": text, "cx": cx, "cy": cy, "st": {"seq": 3}});
+        assert_eq!(draft(&page(format!("{rule}\n❯ \n{rule}"), 2, 1)), Some(false));
+        assert_eq!(draft(&page(format!("{rule}\n❯ half\n{rule}"), 6, 1)), Some(true));
+        assert_eq!(draft(&page("$ ls\n$ ".into(), 2, 1)), None);
+        assert_eq!(draft(&json!({"error": "busy"})), None);
     }
 
     #[test]

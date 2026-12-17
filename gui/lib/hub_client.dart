@@ -327,7 +327,8 @@ class TermRow {
       this.first,
       this.started = 0,
       this.ai,
-      this.need});
+      this.need,
+      this.projects = const []});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -354,6 +355,10 @@ class TermRow {
 
   /// The terminal that opened it with a command, under the name it had then; null when a person did.
   final TermBy? by;
+
+  /// The projects whose context repo on its device holds the directory it works in, the closest only (SF-261217-04);
+  /// empty when none does, or from an old device.
+  final List<String> projects;
 
   /// How many files the session handed over (`rapp res add`); 0 when none, or from a device that does not tell.
   final int files;
@@ -613,7 +618,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
             keep: r['keep'] == true, card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
             first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
-            ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null }),
+            ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null },
+            projects: [for (final p in (r['projects'] is List ? r['projects'] as List : const [])) if (p is String && p.isNotEmpty) p]),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -1083,6 +1089,35 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         'cmd': 'canvas_place', 'id': id, 'project': project, 'file': file, 'node': node,
         'x': x, 'y': y, 'width': width, 'height': height,
       });
+
+  /// 项目经理 (ctx-project-pm): each project's manager in the center service's `context` document [data], project id →
+  /// device id, read by the same code as `rapp ctx pm`.
+  Future<Map<String, String>> ctxPmRead(Object? data) async {
+    final m = await _request({'cmd': 'ctx_pm_read', 'data': data}, 'ctx_pm_read');
+    final pms = m['pms'];
+    return {
+      if (pms is Map)
+        for (final e in pms.entries)
+          if (e.key is String && e.value is String) e.key as String: e.value as String,
+    };
+  }
+
+  /// [data] with [project]'s manager set to [device] (null: removed), checked as `rapp ctx pm` checks it: a device id,
+  /// and this computer ([own]) or one the center service lists for the key ([known]). The document to write back, or
+  /// why not (`bad_id`, `not_same_key`).
+  Future<({Object? data, String? refused})> ctxPmChange(Object? data,
+      {required String project, required String? device, String? own, required Iterable<String> known}) async {
+    final m = await _request({
+      'cmd': 'ctx_pm_change',
+      'data': data,
+      'project': project,
+      'device': device,
+      'own': ?own,
+      'known': [...known],
+    }, 'ctx_pm_change');
+    final refused = m['refused'];
+    return (data: m['data'], refused: refused is String ? refused : null);
+  }
 
   /// A canvas command, answered by the event of its own name; the reply without `event` and `req`.
   Future<Map<String, dynamic>> _canvas(Map<String, dynamic> cmd) async {

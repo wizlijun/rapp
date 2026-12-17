@@ -58,6 +58,15 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   /** The person has panned or zoomed once: the line of help stays away. */
   let helped = false
 
+  /** The theme onto the page: its CSS variables, and .flat and .solid on the root for what a variable cannot say (e-ink,
+   *  filled boxes; U22). */
+  const paint = (t: CanvasTheme) => {
+    const root = document.documentElement
+    applyCanvasTheme(root.style, t)
+    root.classList.toggle('flat', t.flat === 'true')
+    root.classList.toggle('solid', t.boxes === 'solid')
+  }
+
   const layerOf = (n: CanvasNode) => (n.type === 'group' ? frames : nodes)
   const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag, theme })
 
@@ -276,7 +285,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       if (opts) {
         if (opts.theme) {
           theme = opts.theme
-          applyCanvasTheme(document.documentElement.style, theme)
+          paint(theme)
         }
         page.drag = opts.drag === true
         page.touch = opts.touch === true
@@ -352,7 +361,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     },
     theme(t) {
       theme = t
-      applyCanvasTheme(document.documentElement.style, t)
+      paint(t)
       // Pele bakes the colours into the drawing: each text diagram is drawn again in place, everything else stays.
       const c = ctx()
       for (const n of store.nodes.values()) {

@@ -62,6 +62,11 @@ pub struct TermRow {
     /// The Unix second it was opened; 0 when not known.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub started: u64,
+    /// The projects whose context repo on this device (`rapp ctx here`, `local/ctx.json`) is the directory its program
+    /// works in or holds it: those of the closest such directory only, several when they share it; none when none does
+    /// (SF-261217-04). Ids only: the directory never leaves the device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
 }
 
 fn is_zero(n: &u64) -> bool {

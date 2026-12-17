@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_look.dart';
 import 'package:rapp/embed/app_profile.dart';
 import 'package:rapp/embed/voice_key_gate.dart';
 import 'package:rapp/embed/tidy_mode.dart';
@@ -83,6 +84,17 @@ void main() {
     final p = UiPrefs.load(tmp.path);
     expect(p.theme, RappTheme.paper);
     expect(themeLabel(p.theme), 'Paper');
+  });
+  // U22: 画布的外观 is kept across a restart; missing or bad is rApp.
+  test('canvas look is saved and read back; missing or bad is rApp', () {
+    expect(UiPrefs().canvasLook, CanvasLook.rapp);
+    UiPrefs(canvasLook: CanvasLook.light).save(tmp.path);
+    expect(jsonDecode(File('${tmp.path}/gui.json').readAsStringSync())['canvas_look'], 'light');
+    expect(UiPrefs.load(tmp.path).canvasLook, CanvasLook.light);
+    for (final bad in ['{}', '{"canvas_look":"sepia"}', '{"canvas_look":3}']) {
+      File('${tmp.path}/gui.json').writeAsStringSync(bad);
+      expect(UiPrefs.load(tmp.path).canvasLook, CanvasLook.rapp, reason: bad);
+    }
   });
   test('rime fields: on and bundled when missing or bad, an explicit off stays off', () {
     final d = UiPrefs();

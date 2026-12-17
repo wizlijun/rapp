@@ -2,6 +2,7 @@
 //! this device's record of where each project's repo is. Shared by the commands and the service.
 
 pub mod local;
+pub mod pm;
 pub mod table;
 
 use std::path::Path;

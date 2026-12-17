@@ -50,6 +50,7 @@ import 'host_settings_page.dart' show hostSetUpWord, openHostSettings, openHostS
 import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show ProjectTarget;
+import 'project_pm.dart' show ProjectPmChip;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
@@ -469,10 +470,15 @@ class _MetricsRow extends StatelessWidget {
           value: name,
           name: true,
           sub: '${entries.length} 个会话',
-          // 画布 on the block itself (SF-261214-05): one tap into this project's canvas.
+          // 项目经理 on the block itself (ctx-project-pm): who runs this project, or 「设项目经理」; a tap picks one.
+          // The 画布 block beside it opens the canvas.
           action: switch (state.currentProject) {
-            final project? when caps.canvas != CanvasHost.none =>
-              (cell) => _CanvasChip(onTap: () => openProjectCanvas(cell, state, project)),
+            final project? => (_) => ProjectPmChip(
+                  pms: state.projectPms,
+                  project: project,
+                  projectName: name,
+                  info: state.pmDevice,
+                ),
             _ => null,
           },
           onTap: (_) => switch (state.currentProject) {
@@ -642,7 +648,7 @@ class _MetricCell extends StatelessWidget {
 
   final String cellKey;
 
-  /// Something to tap on the block's top right, apart from the block (项目's 画布), given the block's context.
+  /// Something to tap on the block's top right, apart from the block (项目's 项目经理), given the block's context.
   final Widget Function(BuildContext cell)? action;
 
   /// [sub] in parts, most needed first: as many whole parts as fit, from the first, joined with 「 · 」; none when
@@ -762,47 +768,26 @@ class _MetricCell extends StatelessWidget {
     final tipped = tip == null ? cell : Tooltip(message: tip, excludeFromSemantics: true, child: cell);
     final act = action;
     if (act == null) return tipped;
-    // Over the block, not in it: a tap there is the action's, and it keeps its own meaning for a screen reader.
-    return Stack(children: [
-      tipped,
-      Positioned(top: 6, right: 6, child: act(context)),
-    ]);
-  }
-}
-
-/// 「画布」 on the 项目 block: an icon and the word, framed as a small button.
-class _CanvasChip extends StatelessWidget {
-  const _CanvasChip({required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    final radius = BorderRadius.circular(t.r);
-    final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.text);
-    return Semantics(
-      button: true,
-      label: '打开画布',
-      excludeSemantics: true,
-      onTap: onTap,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          key: const Key('count-project-canvas'),
-          onTap: onTap,
-          borderRadius: radius,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(color: t.bg, borderRadius: radius, border: t.frame()),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.dashboard_outlined, size: 13, color: t.text),
-              const SizedBox(width: 4),
-              Text('画布', style: style),
-            ]),
-          ),
+    // Over the block, not in it: a tap there is the action's, and it keeps its own meaning for a screen reader. It
+    // gets what the mark and the title leave of the block's width, so it never covers the title.
+    final titleWidth = (TextPainter(
+      text: TextSpan(text: title, style: titleStyle),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout())
+        .width;
+    return LayoutBuilder(builder: (context, box) {
+      final room = box.maxWidth - 6 - (_cellPad + 14 + 6 + titleWidth + 6);
+      return Stack(children: [
+        tipped,
+        Positioned(
+          top: 6,
+          right: 6,
+          child: ConstrainedBox(constraints: BoxConstraints(maxWidth: math.max(0, room)), child: act(context)),
         ),
-      ),
-    );
+      ]);
+    });
   }
 }
 

@@ -38,6 +38,7 @@ import '../host_settings_model.dart' show HostActResult, askHostAct, hostActWhy,
 import '../hub_client.dart';
 import '../model_tier.dart' show AiRun, ModelPolicy, ModelTable, Tier, markOf, policyOfRows, tierWord;
 import '../model_tier.dart' as model_tier show tierOf;
+import '../project_pm_model.dart';
 import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
 import '../pages/sync_section.dart' show sizeOver, bytesText;
@@ -91,6 +92,7 @@ import '../view/beside.dart';
 import '../view/show_copy.dart' show ViewFile, shownByUsWhenSent;
 import 'app_opens.dart';
 import 'card_memory.dart';
+import 'auto_project.dart';
 import 'crew.dart';
 import 'components_source.dart' show ComponentsSource, componentsSourceOf, switchComponent;
 import 'app_profile_store.dart';
@@ -2906,6 +2908,7 @@ class MainState extends ChangeNotifier {
   /// This machine's service changed: only a new load, id or 「记录终端历史」 is news here.
   void _onMonitor() {
     final m = monitor!;
+    _placeByRule();
     _tellHubName(m.status?.name);
     _stampLoads();
     final switched = m.termHistory != _termHistorySeen;
@@ -4924,6 +4927,7 @@ class MainState extends ChangeNotifier {
 
   void _onHub() {
     _tellMe();
+    _placeByRule();
     _stampLoads();
     final back = <String>{};
     for (final p in hub!.takePresence()) {
@@ -7772,9 +7776,10 @@ class MainState extends ChangeNotifier {
       p.members.removeWhere((m) => m.key == key);
       changed |= p.members.length != n;
     }
-    final n = workspace.everywhere.length;
+    final n = workspace.everywhere.length, h = workspace.byHand.length;
     workspace.everywhere.removeWhere((a) => a.key == key);
-    changed |= workspace.everywhere.length != n;
+    workspace.byHand.removeWhere((a) => a.key == key);
+    changed |= workspace.everywhere.length != n || workspace.byHand.length != h;
     if (changed) _saveWorkspace();
   }
 
@@ -8912,6 +8917,13 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 画布的外观 (U22): every canvas's look, saved. [_save] tells the listeners: every canvas page that is up hears it and
+  /// gives its page the new colours.
+  void setCanvasLook(CanvasLook l) {
+    prefs.canvasLook = l;
+    _save();
+  }
+
   /// 设备在前 / 项目在前: the tab order and the overview's rows. The current grouping stays; the
   /// preference only decides the default at startup (§8).
   void setFirst(FirstLayer f) {
@@ -9590,6 +9602,7 @@ class MainState extends ChangeNotifier {
     } else {
       workspace.everywhere.removeWhere((a) => a.key == cardId);
     }
+    _placedByHand(cardId);
     _saveWorkspace();
   }
 
@@ -9661,7 +9674,8 @@ class MainState extends ChangeNotifier {
 /// 「自由区」 in a session card's tick list: [key]'s session is in 自由区 beside its projects ([on]) or only in them.
   /// In no project it is in 自由区 anyway: nothing to change.
   void setSessionFreeZone(String key, bool on) {
-    var changed = false;
+    // One the rule left out is in 自由区 once a person ticks it (SF-261217-04).
+    var changed = on && _placedByHand(key);
     for (final p in workspace.projects) {
       for (final m in p.members) {
         if (m.key == key && m.free != on) {
@@ -9723,6 +9737,7 @@ class MainState extends ChangeNotifier {
   bool addMember(String projectId, AppRef app) {
     final p = _project(projectId);
     if (p == null || p.members.any((m) => m.key == app.key)) return false;
+    _placedByHand(app.key);
     p.members.add(Member(AppRef(app.device, app.bundle, oneLine(app.name)), '', _alsoFree(app.key)));
     _saveWorkspace();
     return true;
@@ -9731,6 +9746,7 @@ class MainState extends ChangeNotifier {
   void removeMember(String projectId, String key) {
     final p = _project(projectId);
     if (p == null) return;
+    _placedByHand(key);
     p.members.removeWhere((m) => m.key == key);
     _saveWorkspace();
   }
@@ -10268,16 +10284,60 @@ class MainState extends ChangeNotifier {
     }
   }
 
-  /// The projects [key]'s session is a member of, in project order.
+  /// The projects [key]'s session is a member of, in project order; [unplacedTag] alone for a terminal a program opened
+  /// that the rule put in none (SF-261217-04): only in 全部.
   List<String> tagsOfSession(String key) =>
-      sessionTags(projects, key, everywhere: {for (final a in workspace.everywhere) a.key});
+      withLeftOut(sessionTags(projects, key, everywhere: {for (final a in workspace.everywhere) a.key}), key, _leftOutByRule);
+
+  /// [key]'s session is a live terminal a program opened ([placedByRule]) in no project, not in 「所有项目」 and not placed by
+  /// a person since: the rule found no project for it, so it is in none and not in 自由区 either (SF-261217-04).
+  bool _leftOutByRule(String key) {
+    final slash = key.indexOf('/');
+    if (slash <= 0) return false;
+    final term = key.substring(slash + 1);
+    if (!isTermApp(term)) return false;
+    final row = _termListOf(key.substring(0, slash))?.terms.where((r) => r.id == term).firstOrNull;
+    return row != null && placedByRule(row) && openToRule(workspace, key);
+  }
+
+  /// Puts each live terminal a program opened that the rule settles on into its project (SF-261217-04, auto_project.dart):
+  /// on every list from this machine's service and from the hub. One save for all; nothing when none.
+  void _placeByRule() {
+    final lists = <String, List<TermRow>>{};
+    for (final id in {...?hub?.termLists.keys, ?monitor?.status?.id}) {
+      final l = _termListOf(id);
+      if (l != null && !l.off && l.error == null) lists[id] = l.terms;
+    }
+    final adds = rulePlacements(workspace, lists, nameOf: (r) => termDisplayName(r.shown, r.host));
+    if (adds.isEmpty) return;
+    for (final a in adds) {
+      _project(a.projectId)?.members.add(Member(a.app));
+    }
+    _saveWorkspace();
+  }
+
+  /// A person placed [key]'s session (ticked or unticked a project, 自由区 or 「所有项目」): when it is a live terminal a
+  /// program opened, the rule leaves it alone from now on ([Workspace.byHand]). Whether that is new; the caller saves.
+  bool _placedByHand(String key) {
+    final slash = key.indexOf('/');
+    if (slash <= 0 || workspace.byHand.any((a) => a.key == key)) return false;
+    final device = key.substring(0, slash), term = key.substring(slash + 1);
+    final row = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull;
+    if (row == null || !placedByRule(row)) return false;
+    workspace.byHand.add(AppRef(device, term, oneLine(termDisplayName(row.shown, row.host))));
+    while (workspace.byHand.length > byHandMax) {
+      workspace.byHand.removeAt(0);
+    }
+    return true;
+  }
 
   /// Which input-history records sit inside the current scope (null in 全部: all of them). Each session's tags are
   /// read once per call, so make one per list build.
   bool Function(InputEntry)? historyScope() {
     final s = scope;
     if (!s.filters) return null;
-    final ps = projects, tags = recordTagger(ps, everywhere: {for (final a in workspace.everywhere) a.key});
+    final ps = projects,
+        tags = recordTagger(ps, everywhere: {for (final a in workspace.everywhere) a.key}, leftOut: _leftOutByRule);
     return (e) => inScope(s, tags(e.projectId, e.session), ps);
   }
 
@@ -10344,6 +10404,10 @@ class MainState extends ChangeNotifier {
     if (to.kind == ScopeKind.project) {
       positions.of(to.projectId!).last = key;
       switchProject(to.projectId!, toOverview: false);
+    } else if (to.kind == ScopeKind.all) {
+      // One the rule left out of every project and 自由区 is only in 全部 (SF-261217-04).
+      _leave();
+      _setScope(null, false);
     } else {
       switchFreeZone(toOverview: false);
     }
@@ -10754,6 +10818,21 @@ class MainState extends ChangeNotifier {
   /// Which device has each project's repo, its canvas files and the entries' summaries (canvas plan C6, C14).
   late final CanvasIndex canvasIndex;
   AppLifecycleListener? _canvasLife;
+
+  /// 项目经理 (ctx-project-pm): each project's responsible Host, in the center service's `context` document.
+  late final ProjectPms projectPms;
+
+  /// What the 项目经理 line and picker show of device [id]: its name, its Host's name when one is on duty, online.
+  PmDevice pmDevice(String id) {
+    final p = hostPresenceOf(id);
+    return PmDevice(
+      id: id,
+      name: deviceName(id),
+      host: p != null && p.kind == HostKind.on ? p.name : null,
+      online: deviceOnline(id),
+      here: id == localLoadId,
+    );
+  }
   late String _projectsSeen;
 
   // ---- the open canvas (canvas plan C C1–C3, C9) ----
@@ -10789,7 +10868,7 @@ class MainState extends ChangeNotifier {
       pane: pane,
       drag: drag,
       touch: touch,
-      theme: () => canvasTheme(tokensFor(prefs.theme)),
+      theme: () => canvasTheme(tokensFor(prefs.theme), prefs.canvasLook),
       deviceName: deviceName,
       say: say,
       clock: _now,
@@ -10965,6 +11044,16 @@ class MainState extends ChangeNotifier {
       projects: () => workspace.projects,
       clock: _now,
     )..addListener(notifyListeners);
+    projectPms = ProjectPms(
+      center: () => switch (stateSync?.link) { final l? => LinkPmCenter(l), null => null },
+      whyNot: () => switch (stateSync?.status) {
+        null || StateStatus.off || StateStatus.none => PmBlock.noCenter,
+        _ => PmBlock.unreachable,
+      },
+      logic: () => switch (hub) { final h? when h.alive => HubPmLogic(h), _ => null },
+      own: () => localLoadId,
+      clock: _now,
+    );
     _projectsSeen = _projectsKey();
     // Not in tests: they play every platform on one machine, and the switch would turn up where it is not.
     final posOs = Platform.environment.containsKey('FLUTTER_TEST')
@@ -11260,6 +11349,7 @@ class MainState extends ChangeNotifier {
     quickSync?.dispose();
     _canvasLife?.dispose();
     canvasIndex.removeListener(notifyListeners);
+    projectPms.dispose();
     canvasIndex.dispose(); // stops it first: it lets go of its watches before the records go
     for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords, whoDir]) {
       stateSync?.parts.remove(p);

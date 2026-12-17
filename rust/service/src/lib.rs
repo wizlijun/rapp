@@ -542,6 +542,7 @@ impl Service {
             host_now: Mutex::default(),
             host_ctl: crate::host::Ctl::default(),
             host_tries: Default::default(),
+            host_queue: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
@@ -736,6 +737,7 @@ impl Service {
             host_now: Mutex::default(),
             host_ctl: crate::host::Ctl::default(),
             host_tries: Default::default(),
+            host_queue: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();

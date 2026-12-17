@@ -15,41 +15,8 @@ const LOOK_WAIT: Duration = Duration::from_secs(8);
 /// The usage line for a device id that is not one.
 pub const BAD_ID: &str = "设备号是 9 位数字，比如 250068177；rapp hosts 列出各设备的设备号";
 
-/// The project manager's device id in the `context` document, by project id. Only well-formed ids count.
-pub fn pms_from(data: &Value) -> BTreeMap<String, String> {
-    let Some(projects) = data.get("projects").and_then(Value::as_object) else { return BTreeMap::new() };
-    projects
-        .iter()
-        .filter_map(|(id, e)| {
-            let d = e.get("pm")?.as_str()?;
-            rapp_net::crypto::is_valid_id(d).then(|| (id.clone(), d.to_string()))
-        })
-        .collect()
-}
-
-/// `doc` with the project's `pm` set to `device`, or removed for None; every other project and field stays. A null or
-/// non-object document starts as `{"v":1,"projects":{}}`; removing from a project that has nothing else leaves it empty.
-pub fn change_pm(doc: Value, id: &str, device: Option<&str>) -> Value {
-    let mut doc = if doc.is_object() { doc } else { json!({"v": 1, "projects": {}}) };
-    if !doc.get("projects").is_some_and(Value::is_object) {
-        doc["projects"] = json!({});
-    }
-    match device {
-        Some(d) => {
-            let slot = &mut doc["projects"][id];
-            if !slot.is_object() {
-                *slot = json!({});
-            }
-            slot["pm"] = json!(d);
-        }
-        None => {
-            if let Some(o) = doc["projects"].get_mut(id).and_then(Value::as_object_mut) {
-                o.remove("pm");
-            }
-        }
-    }
-    doc
-}
+/// Reading the field, changing it and who may be one are `rapp-ctx`'s, shared with the hub (the app's 项目经理 row).
+pub use rapp_ctx::pm::{change_pm, pms_from};
 
 /// What is known about a project manager now. None: not known (not asked, or no answer).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -242,7 +209,7 @@ pub fn none_yet(p: &Project) -> Refusal {
 
 /// Whether `device` may be made a project manager: this device, or one the center service of the key knows. Err says why not.
 pub fn may_be_pm(device: &str, own: Option<&str>, known: &BTreeMap<String, String>) -> Result<(), String> {
-    if own == Some(device) || known.contains_key(device) {
+    if rapp_ctx::pm::of_the_key(device, own, known.keys().map(String::as_str)) {
         return Ok(());
     }
     Err(format!(
@@ -253,34 +220,6 @@ pub fn may_be_pm(device: &str, own: Option<&str>, known: &BTreeMap<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_only_well_formed_pms() {
-        let data = json!({"v":1,"projects":{
-            "a":{"repo":"r","pm":"250068177"},
-            "b":{"pm":"12345"},
-            "c":{"pm":250068177},
-            "d":{"repo":"r2"},
-            "e":"not an object"}});
-        assert_eq!(pms_from(&data), BTreeMap::from([("a".to_string(), "250068177".to_string())]));
-        assert!(pms_from(&json!(null)).is_empty());
-        assert!(pms_from(&json!({"projects":[]})).is_empty());
-    }
-
-    #[test]
-    fn setting_and_clearing_keep_everything_else() {
-        let doc = json!({"v":1,"x":true,"projects":{"a":{"repo":"r","devices":["1"]},"b":{"repo":"s"}}});
-        let set = change_pm(doc.clone(), "a", Some("250068177"));
-        assert_eq!(set, json!({"v":1,"x":true,"projects":{"a":{"repo":"r","devices":["1"],"pm":"250068177"},"b":{"repo":"s"}}}));
-        let again = change_pm(set.clone(), "a", Some("537063009"));
-        assert_eq!(again["projects"]["a"]["pm"], "537063009");
-        assert_eq!(change_pm(set, "a", None), doc);
-        // Clearing what is not there changes nothing.
-        assert_eq!(change_pm(doc.clone(), "zz", None)["projects"], doc["projects"]);
-        // A project with nothing yet, in a document with nothing yet.
-        assert_eq!(change_pm(Value::Null, "n", Some("250068177")), json!({"v":1,"projects":{"n":{"pm":"250068177"}}}));
-        assert_eq!(change_pm(json!({"projects":"bad"}), "n", Some("250068177"))["projects"], json!({"n":{"pm":"250068177"}}));
-    }
 
     #[test]
     fn only_devices_of_the_key_may_be_pm() {
