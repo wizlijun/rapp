@@ -335,4 +335,16 @@ void main() {
     q.save(tmp.path);
     expect(File('${tmp.path}/gui.json').readAsStringSync(), isNot(contains('load_snooze')));
   });
+
+  test('first_term: pending and done come back; none is not written; junk reads as none', () {
+    final dir = tmp.path;
+    for (final v in [FirstTerm.pending, FirstTerm.done]) {
+      UiPrefs(firstTerm: v).save(dir);
+      expect(UiPrefs.load(dir).firstTerm, v);
+    }
+    UiPrefs().save(dir);
+    expect(jsonDecode(File('$dir/gui.json').readAsStringSync()), isNot(contains('first_term')));
+    File('$dir/gui.json').writeAsStringSync('{"first_term": 3}');
+    expect(UiPrefs.load(dir).firstTerm, FirstTerm.none);
+  });
 }

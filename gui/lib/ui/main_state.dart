@@ -4955,6 +4955,7 @@ class MainState extends ChangeNotifier {
   }
 
   void _onHub() {
+    _trackFirstDevice();
     _tellMe();
     _placeByRule();
     _stampLoads();
@@ -7509,6 +7510,7 @@ class MainState extends ChangeNotifier {
     String? refused;
     final term = await hub!.openTerm(id, shell: shell, app: app, from: from, onInstead: (a) => refused = a);
     if (ask?.cancelled ?? false) return _endUnwanted(id, term);
+    _firstTermDone();
     try {
       await hub?.terms(id);
     } catch (_) {}
@@ -7539,7 +7541,10 @@ class MainState extends ChangeNotifier {
   /// becomes its device's last one.
   void _noteLastTerm() {
     final r = current;
-    if (r != null && isTermApp(r.app)) _lastTerm[r.id] = r.app;
+    if (r != null && isTermApp(r.app)) {
+      _lastTerm[r.id] = r.app;
+      _firstTermDone();
+    }
   }
 
   bool _termListed(String device, String term) =>
@@ -8931,6 +8936,48 @@ class MainState extends ChangeNotifier {
   /// The app runs its own hub and it has said it holds no devices: the 还没有设备 card (LAN first launch).
   bool get noDevicesYet => caps.hubInProcess && (hub?.hostsKnown ?? false) && hub!.hosts.isEmpty;
 
+  /// Whether the hub's first device list this run was empty (null before it came): only a phone that started with no
+  /// device can add its first one. One that had a device, removed it and added another is not new.
+  bool? _startedEmpty;
+
+  /// 开第一个终端 (first-run spec 5.2): the phone went from no device to one → waiting for the first terminal; any
+  /// other count while waiting (a second device, the only one removed) → done. A phone that had its device before
+  /// this run never waits.
+  void _trackFirstDevice() {
+    final h = hub;
+    if (!caps.hubInProcess || h == null || !h.hostsKnown) return;
+    final n = h.hosts.length;
+    final was = prefs.firstTerm;
+    _startedEmpty ??= n == 0;
+    if (was == FirstTerm.pending && n != 1) prefs.firstTerm = FirstTerm.done;
+    if (was == FirstTerm.none && _startedEmpty! && n == 1) prefs.firstTerm = FirstTerm.pending;
+    if (prefs.firstTerm != was) _writePrefs();
+  }
+
+  /// A text terminal was opened: 开第一个终端 is never shown again.
+  void _firstTermDone() {
+    if (prefs.firstTerm != FirstTerm.pending) return;
+    prefs.firstTerm = FirstTerm.done;
+    _writePrefs();
+  }
+
+  /// The small words of 开第一个终端 under [device] (first-run spec 5.2), or null when it is not shown: only while
+  /// waiting for the first terminal and [device] is the phone's only one. 开在这台电脑的主目录 only when its list says
+  /// it has no live terminal and no saved one (a new one starts beside the live one typed in last, else in the newest
+  /// saved one's directory); before the list comes, the plain words.
+  String? firstTermLine(String device) {
+    final h = hub;
+    if (!caps.hubInProcess || h == null || prefs.firstTerm != FirstTerm.pending) return null;
+    if (h.hosts.length != 1 || h.hosts.single.id != device) return null;
+    final list = h.termLists[device];
+    final home = list != null &&
+        list.error == null &&
+        !list.off &&
+        !list.terms.any((r) => !r.dead) &&
+        savedTerms(device).isEmpty;
+    return home ? '开在这台电脑的主目录' : '在这台电脑上开一个终端';
+  }
+
   /// 看演示 on the 还没有设备 card (`main_mobile.dart` sets it); null where there is none.
   VoidCallback? openDemo;
 
@@ -9521,13 +9568,18 @@ class MainState extends ChangeNotifier {
   void savePrefs() => _save();
 
   void _save() {
+    _writePrefs();
+    notifyListeners();
+  }
+
+  /// [_save] without telling the listeners.
+  void _writePrefs() {
     try {
       final dir = data.prefsDir();
       if (dir != null) prefs.save(dir); // no device id yet: keep defaults, write nothing (R22)
     } catch (e) {
       hint = '偏好没有保存：${_fsReason(e)}';
     }
-    notifyListeners();
   }
 
   String _fsReason(Object e) => e is FileSystemException ? (e.osError?.message ?? e.message) : "$e";

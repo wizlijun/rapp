@@ -819,8 +819,12 @@ class FavoriteBlock extends StatelessWidget {
     this.middle,
     this.role = '常用',
     this.state,
+    this.lead = false,
   });
   final AppRef favorite;
+
+  /// The verb is drawn as the main button (keyed `<keyPrefix>-lead-<key>`): 开第一个终端's 终端 card.
+  final bool lead;
 
   /// With it the tile has its menu ([CardGestures]; its 「⋯」 keyed `more-<keyPrefix>-<key>`): 打开, 详情…, and with
   /// projects the projects part (a 常用 tile not open is tagged as its session is). Without it (a device's default
@@ -860,7 +864,18 @@ class FavoriteBlock extends StatelessWidget {
     // every card: card-menu spec §2) and the name has the whole first line; without one, at the right of the one line.
     final controls = [
       if (middle case final c?) CardControl(child: c),
-      if (onTap != null) ExcludeSemantics(child: Text(verb, style: small)),
+      if (onTap != null)
+        ExcludeSemantics(
+          child: lead
+              ? Container(
+                  key: Key('$keyPrefix-lead-${favorite.key}'),
+                  decoration:
+                      BoxDecoration(color: t.text, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  child: Text(verb, style: small?.copyWith(color: t.bg, fontWeight: FontWeight.w600)),
+                )
+              : Text(verb, style: small),
+        ),
       if (menu != null) const CardMoreGlyph(),
     ];
     final d = device;
