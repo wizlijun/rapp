@@ -1,6 +1,7 @@
 // The canvas's pane on the Dart side (canvas plan C, Task 6): the rapp-do: actions it understands, the theme it sends,
 // and the one channel all panes share.
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -78,17 +79,117 @@ void main() {
     });
   });
 
-  test('theme has the 13 keys', () {
+  const colourKeys = {
+    'bg', 'text', 'muted', 'line', 'raise', 'link', 'warn', 'on', 'panel', 'ok', 'attention', 'danger', 'tint', //
+    'info', 'fault', 'select', 'attentionInk', 'heading', 'attentionText', 'warnText',
+  };
+  const lookKeys = {
+    'boxes', 'scheme', 'font', 'mono', 'radius', 'stroke', 'flat', 'glow', 'textGlow', 'shadow', 'panelFill', 'raiseFill',
+  };
+  final rgba = RegExp(r'^rgba\(\d+,\d+,\d+,(0|1|0\.\d{1,2})\)$');
+  final hex = RegExp(r'^#[0-9a-f]{6}$');
+
+  test('theme has the 13 colours and the look, in every theme and every look', () {
     for (final theme in RappTheme.values) {
-      final t = canvasTheme(tokensFor(theme));
-      expect(t.keys.toSet(),
-          {'bg', 'text', 'muted', 'line', 'raise', 'link', 'warn', 'on', 'panel', 'ok', 'attention', 'danger', 'tint'},
-          reason: theme.name);
-      for (final e in t.entries) {
-        final shape = e.key == 'tint' ? RegExp(r'^rgba\(\d+,\d+,\d+,(0|1|0\.\d{1,2})\)$') : RegExp(r'^#[0-9a-f]{6}$');
-        expect(e.value, matches(shape), reason: '${theme.name} ${e.key}');
+      for (final look in CanvasLook.values) {
+        final t = canvasTheme(tokensFor(theme), look);
+        final why = '${theme.name} ${look.name}';
+        expect(t.keys.toSet(), {...colourKeys, ...lookKeys}, reason: why);
+        for (final k in colourKeys) {
+          final v = t[k]!;
+          // The tint always with its alpha; the others solid as #rrggbb, or with their alpha when see-through.
+          expect(k == 'tint' ? rgba.hasMatch(v) : hex.hasMatch(v) || rgba.hasMatch(v), isTrue, reason: '$why $k $v');
+        }
+        expect(t['scheme'], anyOf('light', 'dark'), reason: why);
+        // rApp: the see-through boxes of the canvas (canvas_glass_test.dart); 浅色 and 深色: filled ones.
+        expect(t['boxes'], look == CanvasLook.rapp ? 'glass' : 'solid', reason: why);
+        expect(t['flat'], anyOf('true', 'false'), reason: why);
+        expect(double.tryParse(t['radius']!), isNotNull, reason: why);
+        expect(double.tryParse(t['stroke']!), greaterThan(0), reason: why);
       }
     }
+  });
+
+  test('浅色 and 深色 are the same whatever the app theme', () {
+    for (final theme in RappTheme.values) {
+      expect(canvasTheme(tokensFor(theme), CanvasLook.light), systemLightLook);
+      expect(canvasTheme(tokensFor(theme), CanvasLook.dark), systemDarkLook);
+    }
+    expect(systemLightLook['scheme'], 'light');
+    expect(systemLightLook['bg'], '#f5f5f7');
+    expect(systemLightLook['panel'], '#ffffff');
+    expect(systemLightLook['link'], '#007aff');
+    expect(systemLightLook['flat'], 'false');
+    expect(systemLightLook['shadow'], isNot('none'));
+    expect(systemDarkLook['scheme'], 'dark');
+    expect(systemDarkLook['link'], '#0a84ff');
+    expect(systemDarkLook['ok'], '#30d158');
+    expect(systemDarkLook['danger'], '#ff453a');
+    // System orange stays for lamps and fills; as words on white a deeper orange (at least 4.5:1).
+    expect(systemLightLook['attention'], '#ff9500');
+    expect(systemLightLook['attentionText'], '#c93400');
+    expect(systemLightLook['warnText'], '#c93400');
+    double contrast(String a, String b) {
+      double lum(String h) => Color(int.parse('ff${h.substring(1)}', radix: 16)).computeLuminance();
+      final x = lum(a), y = lum(b);
+      return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+    }
+    for (final ground in [systemLightLook['bg']!, systemLightLook['panel']!]) {
+      expect(contrast(systemLightLook['attentionText']!, ground), greaterThanOrEqualTo(4.5));
+      expect(contrast(systemLightLook['warnText']!, ground), greaterThanOrEqualTo(4.5));
+    }
+    // Headings are the label colour, not the green of a working lamp.
+    expect(systemLightLook['heading'], systemLightLook['text']);
+    expect(systemDarkLook['heading'], systemDarkLook['text']);
+  });
+
+  test('rApp: Paper is light, flat, 2 px, no glow and no shadow', () {
+    final t = canvasTheme(tokensFor(RappTheme.paper));
+    expect(t['scheme'], 'light');
+    expect(t['flat'], 'true');
+    expect(t['stroke'], '2');
+    expect(t['radius'], '2');
+    expect(t['glow'], 'none');
+    expect(t['textGlow'], 'none');
+    expect(t['shadow'], 'none');
+    expect(t['panelFill'], '#ffffff');
+    expect(t['info'], '#0039b3');
+    expect(t['ok'], '#006b1a');
+  });
+
+  test('rApp: Hologram keeps its see-through panel and line', () {
+    final t = canvasTheme(tokensFor(RappTheme.avatar));
+    expect(t['scheme'], 'dark');
+    // The panel as it looks on the page (it is under the zoom bar): its little white over the background, not a white block.
+    expect(t['panel'], '#151c20');
+    expect(t['line'], 'rgba(150,225,255,0.45)');
+    expect(t['panelFill'], 'linear-gradient(rgba(255,255,255,0.04), rgba(255,255,255,0.01))');
+    expect(t['raiseFill'], 'linear-gradient(rgba(150,225,255,0.14), rgba(150,225,255,0.07))');
+    expect(t['raise'], '#13222a');
+    expect(t['radius'], '4');
+    expect(t['glow'], 'rgba(111,227,255,0.6)');
+  });
+
+  test('rApp: Terminal writes in its monospace font and glows', () {
+    final t = canvasTheme(tokensFor(RappTheme.matrix));
+    // The web view cannot load the app's own fonts: system ones first, so what is written is what is shown.
+    expect(t['font'], startsWith('ui-monospace, "SF Mono", Menlo'));
+    expect(t['font'], t['mono']);
+    expect(t['font'], isNot(contains('JetBrains')));
+    expect(t['textGlow'], '0 0 6px rgba(125,255,158,0.55)');
+    expect(t['radius'], '0');
+    final carbon = canvasTheme(tokensFor(RappTheme.westworld));
+    expect(carbon['font'], startsWith('-apple-system, BlinkMacSystemFont, system-ui'));
+    expect(carbon['font'], isNot(contains('Inter')));
+    expect(carbon['font'], systemLightLook['font']);
+  });
+
+  test('rApp: Bull picks in red and says an error in white', () {
+    final t = canvasTheme(tokensFor(RappTheme.bull));
+    expect(t['select'], '#ff5a4e');
+    expect(t['fault'], '#ffffff');
+    expect(t['attention'], '#ffd54a');
+    expect(t['attentionInk'], '#000000');
   });
 
   test('tint keeps its colour and two places of its alpha', () {
