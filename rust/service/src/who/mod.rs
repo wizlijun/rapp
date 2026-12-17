@@ -150,11 +150,16 @@ fn app_runs(procs: &[Proc], name: &str) -> bool {
 }
 
 /// Whether something answers at port `p` on this device: on 127.0.0.1 or on ::1 (a Node or Vite server bound to
-/// `localhost` may listen on ::1 only). Both are tried at once, each for at most [`PORT_WAIT`], so the whole is too.
+/// `localhost` may listen on ::1 only). Both are tried at once, each for at most [`PORT_WAIT`], returning as soon as
+/// either answers so a single-stack listener does not wait out the other family's timeout on Windows.
 pub(crate) async fn port_answers(p: u16) -> bool {
     let at = |ip: std::net::IpAddr| async move { matches!(timeout(PORT_WAIT, tokio::net::TcpStream::connect((ip, p))).await, Ok(Ok(_))) };
-    let (v4, v6) = tokio::join!(at(std::net::Ipv4Addr::LOCALHOST.into()), at(std::net::Ipv6Addr::LOCALHOST.into()));
-    v4 || v6
+    let mut v4 = std::pin::pin!(at(std::net::Ipv4Addr::LOCALHOST.into()));
+    let mut v6 = std::pin::pin!(at(std::net::Ipv6Addr::LOCALHOST.into()));
+    tokio::select! {
+        ok = &mut v4 => ok || v6.await,
+        ok = &mut v6 => ok || v4.await,
+    }
 }
 
 /// The checks of `services`, all at once. rapp-term is asked once per name, the process table read once.
