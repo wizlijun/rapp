@@ -118,17 +118,22 @@ Future<void> showConnectQr(BuildContext context, String text) => showDialog<void
       builder: (_) => ConnectQrDialog(text: text),
     );
 
-class ConnectQrDialog extends StatefulWidget {
-  const ConnectQrDialog({super.key, required this.text});
+/// [text] as a code that folds itself away: [onHide] is called, once, after [qrShownFor], or as soon as this app leaves
+/// the front (another window, the lock screen, the background), its window loses focus, or it is minimized. Drawn in
+/// memory only. Used by the dialog and by the first-run card.
+class QrShown extends StatefulWidget {
+  const QrShown({super.key, required this.text, required this.onHide, this.size = 240});
   final String text;
+  final VoidCallback onHide;
+  final double size;
 
   @override
-  State<ConnectQrDialog> createState() => _ConnectQrDialogState();
+  State<QrShown> createState() => _QrShownState();
 }
 
-class _ConnectQrDialogState extends State<ConnectQrDialog> with WidgetsBindingObserver, WindowListener {
+class _QrShownState extends State<QrShown> with WidgetsBindingObserver, WindowListener {
   Timer? _timer;
-  bool _closed = false;
+  bool _hidden = false;
   late final bool _window = caps.hasWindowManager;
 
   @override
@@ -136,7 +141,7 @@ class _ConnectQrDialogState extends State<ConnectQrDialog> with WidgetsBindingOb
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (_window) windowManager.addListener(this);
-    _timer = Timer(qrShownFor, _close);
+    _timer = Timer(qrShownFor, _hide);
   }
 
   @override
@@ -147,23 +152,45 @@ class _ConnectQrDialogState extends State<ConnectQrDialog> with WidgetsBindingOb
     super.dispose();
   }
 
+  void _hide() {
+    if (_hidden || !mounted) return;
+    _hidden = true;
+    _timer?.cancel();
+    widget.onHide();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _hide();
+  }
+
+  /// The window lost focus without the app going inactive (another of this app's own windows does not count).
+  @override
+  void onWindowBlur() => _hide();
+
+  @override
+  void onWindowMinimize() => _hide();
+
+  @override
+  Widget build(BuildContext context) => ConnectQr(widget.text, size: widget.size);
+}
+
+class ConnectQrDialog extends StatefulWidget {
+  const ConnectQrDialog({super.key, required this.text});
+  final String text;
+
+  @override
+  State<ConnectQrDialog> createState() => _ConnectQrDialogState();
+}
+
+class _ConnectQrDialogState extends State<ConnectQrDialog> {
+  bool _closed = false;
+
   void _close() {
     if (_closed || !mounted) return;
     _closed = true;
     Navigator.of(context).pop();
   }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _close();
-  }
-
-  /// The window lost focus without the app going inactive (another of this app's own windows does not count).
-  @override
-  void onWindowBlur() => _close();
-
-  @override
-  void onWindowMinimize() => _close();
 
   @override
   Widget build(BuildContext context) {
@@ -174,7 +201,7 @@ class _ConnectQrDialogState extends State<ConnectQrDialog> with WidgetsBindingOb
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 280),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ConnectQr(widget.text),
+          QrShown(text: widget.text, onHide: _close),
           const SizedBox(height: 12),
           Text(qrHint, key: const Key('connect-qr-hint'), style: TextStyle(color: t.muted)),
         ]),

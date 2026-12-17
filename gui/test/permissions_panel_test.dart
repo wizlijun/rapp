@@ -137,11 +137,14 @@ void main() {
 
     File marker() => File('${tmp.path}${Platform.pathSeparator}local${Platform.pathSeparator}permission-guide-shown');
 
-    /// Starts the fake service and the section; the first-run guide is already marked shown.
-    Future<void> pump(WidgetTester tester, {UpdateHooks? hooks, bool useHooks = true}) async {
+    /// Starts the fake service and the section; the first-run guide is already marked shown unless not [marked].
+    /// [hold] stands for the first-run card being up (LocalSection.holdGuide).
+    Future<void> pump(WidgetTester tester,
+        {UpdateHooks? hooks, bool useHooks = true, bool marked = true, ValueNotifier<bool>? hold}) async {
       await tester.binding.setSurfaceSize(const Size(900, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      if (!marker().existsSync()) marker().writeAsStringSync('old');
+      if (marked && !marker().existsSync()) marker().writeAsStringSync('old');
+      final held = hold ?? ValueNotifier(false);
       await tester.runAsync(() async {
         await svc.start();
         m = ServiceMonitor(readToken: () async => 'tok', port: svc.port, retry: const Duration(milliseconds: 50));
@@ -155,13 +158,17 @@ void main() {
       // 本机 and, as in the side panel's 全局设置, 版本升级 and 数据目录 beside it.
       await tester.pumpWidget(wrap(SingleChildScrollView(
         child: Column(children: [
-        LocalSection(
-          platform: TargetPlatform.macOS,
-          monitor: m,
-          control: null,
-          data: DataDir(tmp.path),
-          openSettings: (p) async => opened.add(p),
-          consoleUsers: () async => 1, // no real `who` under fake time
+        ValueListenableBuilder<bool>(
+          valueListenable: held,
+          builder: (_, h, _) => LocalSection(
+            platform: TargetPlatform.macOS,
+            monitor: m,
+            control: null,
+            data: DataDir(tmp.path),
+            openSettings: (p) async => opened.add(p),
+            consoleUsers: () async => 1, // no real `who` under fake time
+            holdGuide: h,
+          ),
         ),
         GlobalSections(
           platform: TargetPlatform.macOS,
@@ -285,6 +292,35 @@ void main() {
       await tester.pump();
       await settle(tester, () => svc.received.any((r) => r['cmd'] == 'permissions_reset'));
       expect(find.text(manualSteps), findsNothing);
+    });
+
+    testWidgets('while the first-run card is up the guide does not pop, and its marker is left alone', (tester) async {
+      svc = FakeService('tok')..perms = {'screen_recording': false, 'accessibility': false};
+      final hold = ValueNotifier(true);
+      await pump(tester, marked: false, hold: hold);
+      await tester.pump();
+      expect(find.byType(PermissionGuideDialog), findsNothing);
+      expect(marker().existsSync(), isFalse);
+      hold.value = false; // the card went
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(PermissionGuideDialog), findsOneWidget); // as before
+      expect(marker().existsSync(), isTrue);
+    });
+
+    testWidgets('lost after an update: held too while the card is up', (tester) async {
+      svc = FakeService('tok')
+        ..perms = {'screen_recording': false, 'accessibility': false}
+        ..lostAfterUpdate = true;
+      final hold = ValueNotifier(true);
+      await pump(tester, hold: hold);
+      await tester.pump();
+      expect(find.byType(PermissionGuideDialog), findsNothing);
+      hold.value = false;
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(PermissionGuideDialog), findsOneWidget);
+      expect(marker().readAsStringSync(), 'old');
     });
 
     testWidgets('lost after update shows the guide even if already shown', (tester) async {
