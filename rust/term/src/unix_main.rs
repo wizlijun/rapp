@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "\
 usage: rapp-term version [--json]
-       rapp-term run [--name N] [--cwd DIR] [--dir DIR] [--ticket T] [--restore KEY [--enter]] [-- COMMAND...]
+       rapp-term run [--name N] [--cwd DIR] [--dir DIR] [--ticket T] [--restore KEY [--enter | --bare]] [-- COMMAND...]
        rapp-term serve --token-env <variable> --config <path> [--bind <address>] [--port <port>] [--json]";
 
 /// Why the command stopped.
@@ -56,6 +56,8 @@ struct Args {
     restore: Option<String>,
     /// The command a restored terminal pre-types is run at once.
     enter: bool,
+    /// A restored terminal pre-types nothing: what is to run in it is typed by `serve` (a kept terminal opened again).
+    bare: bool,
     /// Hidden: the program `serve` runs to open a window instead of `open -a`, for tests.
     launch_with: Option<String>,
     /// For tests of other things: the gates (exec-permission spec §4.4–§4.6) off.
@@ -103,6 +105,10 @@ fn parse_args(allowed: &[&str], argv: &[String]) -> Res<Args> {
             a.enter = true;
             continue;
         }
+        if opt == "bare" {
+            a.bare = true;
+            continue;
+        }
         let slot = match opt {
             "name" => &mut a.name,
             "token-env" => &mut a.token_env,
@@ -141,7 +147,7 @@ fn version(a: &Args) {
 }
 
 /// The options `run` takes.
-const RUN_ALLOWED: &[&str] = &["name", "cwd", "dir", "ticket", "restore", "enter", "--"];
+const RUN_ALLOWED: &[&str] = &["name", "cwd", "dir", "ticket", "restore", "enter", "bare", "--"];
 
 /// What `run` was asked for, checked.
 fn run_opts(a: &Args) -> Res<RunOpts> {
@@ -163,6 +169,9 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
     if a.enter && a.restore.is_none() {
         return Err(usage("--enter goes with --restore"));
     }
+    if a.bare && (a.restore.is_none() || a.enter) {
+        return Err(usage("--bare goes with --restore, without --enter"));
+    }
     let dir = a.dir.as_ref().map_or_else(local::default_dir, PathBuf::from);
     // Read once, at start; only `history` is looked at again later. A broken file means the defaults, all on (serve already refuses
     // requests then, so it is seen). But for `history`: the file may have said that nothing is to be recorded.
@@ -181,6 +190,7 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
         history,
         restore: a.restore.clone(),
         enter: a.enter,
+        bare: a.bare,
         by: None,
     })
 }
@@ -379,5 +389,18 @@ mod tests {
         // Only a restored terminal has a command pre-typed to press Enter for.
         let a = parse_args(RUN_ALLOWED, &args(&["--enter", "--", "/bin/zsh"])).ok().unwrap();
         assert!(matches!(run_opts(&a), Err(Fail::Usage(_))));
+    }
+
+    #[test]
+    fn bare_goes_only_with_restore_and_not_with_enter() {
+        let args = |extra: &[&str]| s(&[&["--dir", "/nonexistent-rapp-term-test/term"], extra].concat());
+        let a = parse_args(RUN_ALLOWED, &args(&["--restore", "0123456789abcdef", "--bare", "--", "/bin/zsh"])).ok().unwrap();
+        let o = run_opts(&a).ok().unwrap();
+        assert!(o.bare && !o.enter);
+        assert!(!run_opts(&parse_args(RUN_ALLOWED, &args(&[])).ok().unwrap()).ok().unwrap().bare);
+        for bad in [&["--bare", "--", "/bin/zsh"][..], &["--restore", "0123456789abcdef", "--bare", "--enter"][..]] {
+            let a = parse_args(RUN_ALLOWED, &args(bad)).ok().unwrap();
+            assert!(matches!(run_opts(&a), Err(Fail::Usage(_))), "{bad:?}");
+        }
     }
 }

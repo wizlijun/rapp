@@ -460,6 +460,7 @@ impl Worker {
                     ("by", s.by().map(|x| json!(x))),
                     ("host_agent", self.is_host(s).then_some(json!(true))),
                     ("keep", self.is_kept(&pty_id(s)).then_some(json!(true))),
+                    ("restarted", self.restart.restarted(&pty_id(s), s.pid).map(|t| json!(t))),
                     ("risk", self.is_risk(&pty_id(s)).then_some(json!(true))),
                     ("external_round", super::risk::in_round(&self.rounds, &pty_id(s)).then_some(json!(true))),
                     ("ai", s.ai.as_ref().map(|x| json!(x))),
@@ -1028,11 +1029,32 @@ impl Worker {
             if !changed {
                 return;
             }
+            if !keep {
+                self.restart.forget(id);
+            }
             kept.retain(|k| k == id || key::named(k).is_some_and(|k| saved::path(&self.opts.pty_dir, &k).exists()));
             kept.clone()
         };
         let _ = super::kept::save(&self.opts.pty_dir, &ids);
         self.rescan.send_modify(|g| *g += 1);
+    }
+
+    /// Whether `who` is this device's Host Agent terminal, as [`Worker::asker`] tells it for the gates.
+    fn asked_by_host(&self, who: Option<Asker<'_>>) -> bool {
+        who.is_some_and(|w| w.far.is_none() && super::lock(&self.host).as_deref() == Some(w.caller.term.as_str()))
+    }
+
+    /// The kept terminals not opened again any more (kept-restart spec §5), for the list: their names from their records.
+    pub(super) fn stopped_rows(&self) -> Vec<super::kept::StoppedRow> {
+        let kept = super::lock(&self.kept).clone();
+        self.restart
+            .stopped(&kept)
+            .into_iter()
+            .map(|(id, at, n)| {
+                let name = key::named(&id).and_then(|k| saved::read(&self.opts.pty_dir, &k)).map(|s| s.name).unwrap_or_default();
+                super::kept::StoppedRow { name: super::plain(name), id, at, n }
+            })
+            .collect()
     }
 
     /// Whether the terminal `id` is marked 外部风险.
@@ -1178,6 +1200,9 @@ impl Worker {
                 return refused(code::KEEP_FULL, &st);
             }
         }
+        if !off {
+            self.restart.marked(&id, self.asked_by_host(who));
+        }
         self.set_kept(&id, !off);
         json!({ "ok": true, "term": id, "keep": !off })
     }
@@ -1279,10 +1304,11 @@ impl Worker {
         };
         let (by, opener) = opener.map_or((None, None), |(by, st)| (Some(by), st));
         let (app, tty) = self.beside(opener.as_ref(), &launchers)?;
-        let new = NewTerm { name, by: by.as_ref(), background: true, never_late: true, enter: false };
+        let new = NewTerm { name, by: by.as_ref(), background: true, never_late: true, ..NewTerm::default() };
         let st = self.start_named(&app, &shell.path, Some(cwd), None, tty.as_deref(), new).await?;
         // While `opening` is still held: the next open counts it as it should.
         if keep {
+            self.restart.marked(&pty_id(&st), self.asked_by_host(who));
             self.set_kept(&pty_id(&st), true);
         }
         Ok((st, line))
@@ -1604,6 +1630,10 @@ impl Worker {
 }
 
 mod gated;
+#[cfg(unix)]
+mod restart;
+#[cfg(unix)]
+pub(super) use restart::{Tries as RestartTries, EVERY as RESTART_EVERY};
 pub(crate) use gated::{answers_permission, AskReq};
 
 #[cfg(test)]
