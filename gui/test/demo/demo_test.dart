@@ -14,6 +14,7 @@ import 'package:rapp/ui/lan_start.dart';
 import 'package:rapp/ui/main_window.dart';
 import 'package:rapp/ui/tokens.dart';
 
+import '../fakes.dart' show FakeTransport;
 import '../ui/main_window_test.dart' show FakeFullscreen;
 
 const mac = '900000001', linux = '900000002';
@@ -127,7 +128,7 @@ void main() {
   testWidgets('the card offers the demo only where there is one', (tester) async {
     var opened = 0;
     Widget card(VoidCallback? demo) =>
-        MaterialApp(theme: themeDataFor(RappTheme.matrix), home: Scaffold(body: LanStart(onAdd: () {}, onDemo: demo)));
+        MaterialApp(theme: themeDataFor(RappTheme.matrix), home: Scaffold(body: LanStart(hub: HubClient(FakeTransport()), onManual: () {}, onAdded: (_) {}, onDemo: demo)));
     await tester.pumpWidget(card(null));
     expect(find.text('看演示'), findsNothing);
     await tester.pumpWidget(card(() => opened++));

@@ -258,6 +258,10 @@ void main() {
           case 'set_access':
             hasKey = true;
             t.emit({'event': 'access', 'relay': cmd['relay'], 'has_key': true, 'name': 'iPad', 'req': cmd['req']});
+          case 'read_connect':
+            t.emit({'event': 'connect_read', 'req': cmd['req'], 'id': '123456789', 'name': '书房'});
+          case 'add_connect':
+            t.emit({'event': 'error', 'req': cmd['req'], 'error': 'connect unreachable'});
           default:
             base(cmd);
         }
@@ -295,7 +299,8 @@ void main() {
       await pumpIos(tester);
       expect(find.byKey(const Key('lan-start')), findsOneWidget);
       expect(find.text('还没有设备'), findsOneWidget);
-      expect(find.text('在电脑 rApp 的「本机」里能看到 ID、局域网地址和密码'), findsOneWidget);
+      expect(find.text('在电脑的 rApp 里能看到二维码'), findsOneWidget);
+      expect(find.text('离开 Wi-Fi 也想连？'), findsOneWidget);
       // 添加设备: the devices panel with its add form already open, asking for ID@IP (no key).
       await tester.tap(find.byKey(const Key('lan-start-add')));
       await settle(tester);
@@ -321,6 +326,17 @@ void main() {
       // Still no devices, but the relay line is gone: the key is set.
       expect(find.byKey(const Key('lan-start')), findsOneWidget);
       expect(find.byKey(const Key('lan-start-access')), findsNothing);
+      expect(find.text('离开 Wi-Fi 也想连？'), findsNothing);
+      expect(tester.takeException(), isNull);
+      // A pasted string that does not get in: its long reason fits the 420-wide card.
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async => call.method == 'Clipboard.getData' ? <String, dynamic>{'text': 'rapp-connect:aeaaabbccdd'} : null);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.tap(find.byKey(const Key('lan-start-paste')));
+      await settle(tester);
+      expect(find.text('连不上 书房：要和它在同一个局域网，并且它的 rApp 在运行'), findsOneWidget);
+      expect(tester.getSize(find.byKey(const Key('lan-start'))).width, lessThanOrEqualTo(420));
+      expect(tester.takeException(), isNull);
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpWidget(const SizedBox());
     });

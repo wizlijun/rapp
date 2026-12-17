@@ -275,9 +275,15 @@ class Overview extends StatelessWidget {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 420),
                     child: LanStart(
-                      onAdd: () {
+                      hub: state.hub!,
+                      scanner: state.scanQr,
+                      onManual: () {
                         state.askAddDevice();
                         state.showPanel(PanelTab.devices);
+                      },
+                      onAdded: (id) {
+                        state.selectDevice(id);
+                        state.probe(id);
                       },
                       onAccess: state.relaySet || state.hub == null
                           ? null
