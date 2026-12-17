@@ -4,18 +4,19 @@ import 'prefs.dart';
 
 /// A step of the computer's first-run card (first-run spec 5.4).
 enum FirstRunStep {
-  /// 让这台电脑可以被连: the two permissions (macOS).
-  connectable,
-
   /// 加上你的另一台设备: another device connected in once.
   addDevice,
 
   /// 开第一个终端: a text terminal here is watched from another device.
   firstTerm,
+
+  /// 让这台电脑可以被连: the two permissions (macOS).
+  connectable,
 }
 
-/// The order the card walks. To move the permissions elsewhere, change this list only (Host, 2026-12-18, item 5).
-const firstRunOrder = [FirstRunStep.connectable, FirstRunStep.addDevice, FirstRunStep.firstTerm];
+/// The order the card walks; to move a step, change this list only. The permissions last (the owner, 2026-12-18): a
+/// text terminal works without them.
+const firstRunOrder = [FirstRunStep.addDevice, FirstRunStep.firstTerm, FirstRunStep.connectable];
 
 /// The steps of this computer: without the two permissions (not macOS) there is no [FirstRunStep.connectable].
 List<FirstRunStep> firstRunSteps({required bool permissions, List<FirstRunStep> order = firstRunOrder}) =>
