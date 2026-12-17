@@ -120,6 +120,18 @@ void main() {
     return p.id;
   }
 
+  testWidgets('each card has its 项目经理 line under the name', (tester) async {
+    await tester.runAsync(boot);
+    await pump(tester);
+    final id = await oneProject(tester);
+    final line = find.byKey(Key('pm-line-$id'));
+    expect(line, findsOneWidget);
+    expect(tester.getTopLeft(line).dy, greaterThan(tester.getTopLeft(find.byKey(Key('project-name-$id'))).dy));
+    expect(tester.getTopLeft(line).dy, lessThan(tester.getTopLeft(find.byKey(Key('open-all-$id'))).dy));
+    // No center service in this test: it says so rather than 还没有项目经理.
+    expect(find.text('项目经理：没用中心服务'), findsOneWidget);
+  });
+
   testWidgets('enter on 新建项目 creates a card and clears the field', (
     tester,
   ) async {

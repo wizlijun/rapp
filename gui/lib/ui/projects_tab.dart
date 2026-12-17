@@ -12,6 +12,7 @@ import 'session_model.dart';
 import 'tokens.dart';
 import 'workspace_store.dart';
 import 'popup_motion.dart';
+import 'project_pm.dart';
 
 class ProjectsTab extends StatefulWidget {
   const ProjectsTab({super.key, required this.state});
@@ -262,6 +263,8 @@ class _ProjectCardState extends State<_ProjectCard> {
               ),
             ],
           )),
+          // 项目经理 (ctx-project-pm): under the name, where the project is looked at; a tap picks or removes it.
+          ProjectPmLine(pms: s.projectPms, project: p.id, projectName: p.name, info: s.pmDevice),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
