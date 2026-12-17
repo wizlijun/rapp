@@ -76,6 +76,7 @@ import '../load_model.dart';
 import '../service_client.dart'
     show ServiceException, ServiceFiles, ServiceMonitor, termFrontConsent, termFrontDenied, termFrontNotFound;
 import '../permissions.dart';
+import 'qr_scan_page.dart' show QrScanner, scanConnectQr;
 import '../embed/app_profile.dart';
 import '../embed/app_state.dart';
 import '../embed/state_rules.dart';
@@ -8932,6 +8933,9 @@ class MainState extends ChangeNotifier {
 
   /// 看演示 on the 还没有设备 card (`main_mobile.dart` sets it); null where there is none.
   VoidCallback? openDemo;
+
+  /// The scanner behind 扫码添加 on the 还没有设备 card; tests put a fake one here.
+  QrScanner scanQr = scanConnectQr;
 
   /// 添加设备 was tapped somewhere else (the 还没有设备 card): the device list opens with its add form.
   bool get addDeviceAsked => _addDeviceAsked;

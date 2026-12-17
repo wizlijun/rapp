@@ -39,6 +39,9 @@ final class ScanNoCamera extends ScanResult {
 /// Opens the scanner and says how it ended.
 typedef QrScanner = Future<ScanResult> Function(BuildContext context);
 
+/// The line under the camera on the scan page.
+const scanHint = '对准电脑上 rApp 的二维码';
+
 const cameraDeniedText = '相机没有开放给 rApp，去系统设置里打开。也可以粘贴连接串，或者手填 ID 和密码';
 const noCameraText = '相机打不开。可以粘贴连接串，或者手填 ID 和密码';
 
@@ -172,7 +175,7 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver {
           ),
           const Padding(
             padding: EdgeInsets.all(16),
-            child: Text('对准电脑上 rApp「本机」页的二维码', style: TextStyle(color: Colors.white), textAlign: TextAlign.center),
+            child: Text(scanHint, style: TextStyle(color: Colors.white), textAlign: TextAlign.center),
           ),
           Padding(
             padding: const EdgeInsets.only(bottom: 16),

@@ -290,9 +290,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: LanStart(
                     phone: true,
-                    onAdd: () {
+                    hub: _s.hub!,
+                    scanner: _s.scanQr,
+                    onManual: () {
                       _s.askAddDevice();
                       _nav.open(PhoneView.devices);
+                    },
+                    onAdded: (id) {
+                      _s.selectDevice(id);
+                      _s.probe(id);
                     },
                     onAccess: _s.relaySet || _s.hub == null ? null : () => openAccessPage(context, _s.hub!),
                     onDemo: _s.openDemo,

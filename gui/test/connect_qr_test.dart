@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr/qr.dart';
 import 'package:rapp/connect_qr.dart';
+import 'package:rapp/ui/add_device_form.dart' show scanWords;
 import 'package:rapp/ui/qr_scan_page.dart';
 
 import 'ui/helpers.dart';
@@ -87,5 +88,26 @@ void main() {
     for (final p in TargetPlatform.values) {
       expect(scanSupported(p), p == TargetPlatform.iOS || p == TargetPlatform.android, reason: '$p');
     }
+  });
+
+  test('the scan page asks for the code on the computer\'s rApp', () {
+    expect(scanHint, '对准电脑上 rApp 的二维码');
+  });
+
+  testWidgets('the scan page shows that line under the camera', (tester) async {
+    await tester.pumpWidget(wrap(Builder(builder: (c) => TextButton(
+        onPressed: () => scanConnectQr(c), child: const Text('go')))));
+    await tester.tap(find.text('go'));
+    await tester.pump(); // one frame only: without a camera plugin the page closes itself later
+    await tester.pump();
+    expect(find.text('对准电脑上 rApp 的二维码'), findsOneWidget);
+    expect(find.textContaining('「本机」页'), findsNothing);
+  });
+
+  test('scan outcomes in words: refused and no camera say so, the rest say nothing', () {
+    expect(scanWords(const ScanDenied()), cameraDeniedText);
+    expect(scanWords(const ScanNoCamera()), noCameraText);
+    expect(scanWords(const ScanCancelled()), isNull);
+    expect(scanWords(const ScanRead('x')), isNull);
   });
 }

@@ -338,7 +338,7 @@ void main() {
     });
     tearDown(() => caps = was);
 
-    testWidgets('new user lands on home with 还没有设备, and 设置接入点和 key opens the access page', (tester) async {
+    testWidgets('new user lands on home with 还没有设备, and 离开 Wi-Fi 也想连？ opens the access page', (tester) async {
       await boot(tester, at: const Size(844, 390));
       t.emit({'event': 'access', 'relay': null, 'has_key': false, 'name': 'iPhone'});
       t.emit({'event': 'hosts', 'hosts': []});
