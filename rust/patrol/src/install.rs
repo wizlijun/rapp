@@ -12,11 +12,11 @@ pub const SKILLS: [&str; 3] = [
     include_str!("../../../integrations/host/rapp-host-who.md"),
 ];
 
-/// Every text of the skills rApp has shipped, by `digest`: every version of the two files in the repository's history,
+/// Every text of the skills rApp has shipped, by `digest`: every version of the skill files in the repository's history,
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 48] = [
+const SHIPPED: [&str; 49] = [
     "681597e70d2c37d1",
     "a89df0c2efd0d562",
     "5fb5e82d238ca167",
@@ -73,6 +73,8 @@ const SHIPPED: [&str; 48] = [
     "61c55cfaeea2bb5e",
     // The directory skill (who-directory spec §8).
     "4f808fdb2a157278",
+    // The same, keeping one daily cron job for the inventory and saying the cap on terminals that stay (final review).
+    "026ec32b2ea002bf",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -502,7 +504,7 @@ mod tests {
     #[test]
     fn who_skill_says_the_rules() {
         let who = SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == "rapp-host-who").expect("rapp-host-who in SKILLS");
-        for must in ["rapp who ls", "rapp host send --on", "不直接动别人电脑上的服务", "ask_owner", "## 范围", "rapp who scan", "每天"] {
+        for must in ["rapp who ls", "rapp host send --on", "不直接动别人电脑上的服务", "ask_owner", "## 范围", "rapp who scan", "每天", "--id who-inventory", "不加第二条", "常驻最多 4 个"] {
             assert!(who.body.contains(must), "{must}");
         }
         let dispatch = skill(SKILLS[1]).unwrap().body;

@@ -16,6 +16,8 @@ rapp who show <id>
 - id 写成 `host:<设备编号>` 或 `svc:<设备编号>:<短名>`。
 - 中心服务连不上时，`ls` 用本机的副本，并写明是什么时候的。
 
+读到这份技能，先看第 3 节「每天盘点一次」的定时任务在不在，不在就加上。
+
 ## 1 派活前先查
 
 1. 东家交来一件事，或者你自己要开始一件事：先 `rapp who ls`。先按各台的范围看这件事归哪一摊，再看那台的职责和服务。
@@ -72,11 +74,19 @@ rapp who put < svc.json
 
 跑服务的终端起一个这台设备上不重的名字，常驻（`rapp term open --keep --name <名字> …`）；`runs_in` 和 `check` 都写这个名字。终端按名字核对，同名的有两个就认不准。
 
+你开的常驻终端最多 4 个。满了 `open --keep` 会报「常驻最多 4 个，没有开终端」，什么也没开：先在 ASK.md 问东家哪个可以不常驻或者结束，东家说了再用 `rapp term keep <编号> --off` 或 `rapp term end` 腾出一个，不自己挑。
+
 只写确定的：哪个终端或 app、哪个端口、做什么、给什么、交回什么、怎么确认活着。不写「可能」「大概」；不确定的先问，问清了再写。
 
 ### 每天盘点一次
 
-每天第一轮巡检叫醒你时，盘点一次。PATROL.md 里没写这一行也照做。
+巡检只在有事时叫醒你，没事的日子不会来。所以盘点靠一条每天一次的定时任务：先 `rapp host cron list --all` 看看，已经有 id 是 `who-inventory` 的就不再加（停着的用 `rapp host cron enable who-inventory` 打开）；没有就加一条：
+
+```
+rapp host cron add --id who-inventory --name 盘点 --every 1d --message '巡检：照 rapp-host-who 盘点一次'
+```
+
+只留这一条，不加第二条。到点它把这句话送进你的终端，你就盘点一次。PATROL.md 里没写这一行也照做。
 
 ```
 rapp who scan
