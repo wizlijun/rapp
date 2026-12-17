@@ -2116,6 +2116,7 @@ dependencies = [
  "rapp-net",
  "rapp-patrol",
  "rapp-svc-macos",
+ "rapp-who",
  "rpassword",
  "serde_json",
  "tempfile",

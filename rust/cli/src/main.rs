@@ -39,6 +39,7 @@ mod term;
 mod trust;
 mod audit;
 mod update;
+mod who;
 
 use args::Cmd;
 use serde_json::{json, Value};
