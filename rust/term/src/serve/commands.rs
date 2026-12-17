@@ -446,6 +446,7 @@ impl Worker {
     /// Every live terminal as `rapp term ls` shows it; `busy` when one more may be.
     pub(super) async fn told(&self) -> Value {
         let (live, busy) = self.sure_statuses().await;
+        super::risk::look(&self.rounds, &live, !busy, pty_id);
         let terms: Vec<Value> = live
             .iter()
             .map(|s| {
