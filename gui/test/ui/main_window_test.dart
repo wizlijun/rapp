@@ -13,6 +13,8 @@ import 'package:rapp/pages/rime_settings_section.dart';
 import 'package:rapp/embed/rime_glue.dart';
 import 'package:rapp_rime/rapp_rime.dart';
 import 'package:rapp/pages/local_section.dart';
+import 'package:rapp/pages/permissions_panel.dart' show PermissionGuideDialog;
+import 'package:rapp/ui/device_os.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/access_setup.dart';
 import 'package:rapp/ui/devices_tab.dart';
@@ -46,6 +48,7 @@ import 'package:rapp/ui/workspace_store.dart';
 import '../app_lock/lock_rig.dart';
 import '../fakes.dart';
 import 'desktop_test.dart' show DesktopEnv;
+import 'first_run_fakes.dart';
 import 'helpers.dart';
 
 class FakeFullscreen implements FullscreenControl {
@@ -607,6 +610,34 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(const SizedBox());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('with the first-run card up, opening 本机 pops no permission guide; once it is put away, the guide comes as before',
+      (tester) async {
+    final was = caps;
+    caps = PlatformCaps.forOs('macos');
+    addTearDown(() => caps = was);
+    Directory('${tmp.path}/local').createSync();
+    final mon = FirstRunMon()..setStatus(const ServiceStatus(id: 'me')); // both permissions missing
+    monitor = mon;
+    final answer = t.onSend!;
+    t.onSend = (cmd) => cmd['cmd'] == 'hosts' ? t.emit({'event': 'hosts', 'req': cmd['req'], 'hosts': []}) : answer(cmd);
+    t.emit({'event': 'hosts', 'hosts': []});
+    await tester.runAsync(flush);
+    s.dispose();
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), monitor: mon, localOs: DeviceOs.macos);
+    expect(s.firstRunCard, isTrue);
+    await pump(tester);
+    s.togglePanel(PanelTab.devices);
+    await settle(tester);
+    expect(tester.widget<LocalSection>(find.byType(LocalSection)).holdGuide, isTrue);
+    expect(find.byType(PermissionGuideDialog), findsNothing);
+    s.hideFirstRun();
+    await settle(tester);
+    await tester.pump(); // the guide is pushed after the frame that let it go
+    expect(tester.widget<LocalSection>(find.byType(LocalSection)).holdGuide, isFalse);
+    expect(find.byType(PermissionGuideDialog), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   Future<void> pumpInsets(WidgetTester tester, MediaQueryData Function(MediaQueryData) edit) async {
     tester.view.physicalSize = const Size(1194, 834);
