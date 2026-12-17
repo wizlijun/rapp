@@ -5307,3 +5307,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.238-omarchy-x86_64.tar.gz`（43,451,866 bytes，`3c560667d795a79441395fab73b7f899f2be4aa1dfcbbed808883ac8b119a119`）
   - `rapp-omarchy-0.15.238-1-x86_64.pkg.tar.zst`（40,449,272 bytes，`d64bb2dc3319b17b017aeda86c34bec4dc6d193cf39ef201ad913bb2554094f0`）
   - `rapp-0.15.238-omarchy-x86_64-SHA256SUMS`（211 bytes，`f032435d015fe80832bcbcd7ec1651df5f37a9ccf23705860ca13dd615557a72`）
+
+## Linux 0.15.239 版本跟随对齐发布（2026-12-18）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.239`（GitHub Release ID `486670149`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-18-linux-015239-parity.md`），涵盖 `feat/who-directory`（新 crate `rapp-who` 与能力目录）、项目经理、画布外观 & BPML、外部风险卡片 `rapp term risk`、常驻终端自动重开、首次上手扫码/开第一个终端体验与 `SF-261217-03/04`。在构建前修复了 5 处 Linux 对齐缺口（提交 `c8608f59`）：对齐 `rust/Cargo.lock` 中 `rapp-who` 至 `0.15.239`、修复 `rust/service/src/who/scan.rs` 在 Linux 下调用 macOS-only `crate::ports::read` 的编译错误、为 `rust/service/src/origin.rs` 单测补齐无 `/usr/bin/nc` 时的 `/usr/bin/python3` 回退、在 `scripts/linux/rapp` & `scripts/test-linux-launcher.py` 补齐 `who` 及新子命令分发与覆盖、更新 `scripts/test-linux-bundle.py` 的 `rapp-center` `who` builtin 与 `rapp who scan --json` 隔离冒烟校验。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` / `test-canvas-live.py` / `test-canvas-days.py` / `test-canvas-bpml.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且新增/变更测试 `+1019 ~11` 全过；Rust `--release --locked` `rapp-who` 15/15、`rapp-center` `who`、`rapp-service` `origin` 5/5 & `who` 34/34、`rapp-cli` `ctx_pm` 5/5、`rapp-term` `serve::kept` 4/4 & `serve::risk` 2/2、6 crate `clippy -D warnings` 0 警告；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.239`（Release ID `486670149`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.239-omarchy-x86_64.tar.gz`（44,401,368 bytes，`8a55a6bdcafd056fd0a19cdecad885da341ced8f53aa739f2344b3da6bf2a1ee`）
+  - `rapp-omarchy-0.15.239-1-x86_64.pkg.tar.zst`（41,280,828 bytes，`1bd7f731ea9bbb48160c1b8e256b584425e28815f60f1126f1b30a74146cd937`）
+  - `rapp-0.15.239-omarchy-x86_64-SHA256SUMS`（211 bytes，`151897441a20d97fb5da687a5bf4cad8e0e3bf745bca20b9abbaa0ef2d1b190e`）
