@@ -276,7 +276,7 @@ async fn a_risk_card_only_sends_to_the_host_and_with_its_mark() {
         assert!(Instant::now() < end, "the Host got nothing");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(r.lines("got"), [want.clone()]);
+    assert_eq!(r.lines("got"), std::slice::from_ref(&want));
     // The Host's terminal works on words from outside (spec §6): its row says so.
     assert_eq!(row_of(&r.ls().await, &host)["external_round"], true);
     // Its own lines in the queue only.
@@ -339,7 +339,7 @@ async fn a_risk_card_only_sends_to_the_host_and_with_its_mark() {
         assert_eq!((&v["error"], &v["msg"]), (&json!("risk card"), &json!(MSG)), "{cmd}: {got:?}");
     }
     // Over TCP, with no name at all, its words still go with its mark.
-    let sent = r.host_send_in_card(&dir, &format!("-- 再看看")).await;
+    let sent = r.host_send_in_card(&dir, "-- 再看看").await;
     assert_eq!(sent.code, 0, "{sent:?}");
     let sent = r.in_card(&dir, &format!("{by_tcp} env -u RAPP_TERM \"$RAPP\" host send -- 走端口")).await;
     assert_eq!(sent.code, 0, "{sent:?}");

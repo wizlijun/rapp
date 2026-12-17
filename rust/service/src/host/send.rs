@@ -165,6 +165,7 @@ fn card_from(id: &str, name: &str) -> From {
 /// That device writes the source and says whether its Host took it (§3: the sender is called there what that one calls
 /// it); what has no words, or too many even without the source, is not sent. Audited here too, with the words as they were
 /// given. `again` and `left` as for [`ipc`].
+#[allow(clippy::too_many_arguments)]
 async fn elsewhere(
     state: &Arc<State>,
     from: &From,
