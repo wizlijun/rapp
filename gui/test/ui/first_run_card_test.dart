@@ -230,6 +230,21 @@ void main() {
     await end(tester);
   });
 
+  testWidgets('a permission taken back at step 2, then given again with the app away: no code by itself', (tester) async {
+    await boot(tester);
+    await toStep2(tester);
+    expect(find.byKey(qr), findsOneWidget);
+    mon.setStatus(const ServiceStatus(id: 'me', screenRecording: true)); // back to step 1
+    await settle(tester);
+    expect(find.byKey(qr), findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive); // off to System Settings
+    await toStep2(tester);
+    expect(find.byKey(qr), findsNothing);
+    expect(inCard('显示二维码'), findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await end(tester);
+  });
+
   testWidgets('the code comes by itself once a run: not again when the overview is built anew', (tester) async {
     await boot(tester);
     await toStep2(tester);

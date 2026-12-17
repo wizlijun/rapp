@@ -90,6 +90,8 @@ class _FirstRunCardState extends State<FirstRunCard> {
     if (!mounted) return;
     if (_inited) setState(() {});
     _inited = true;
+    // A code is for step 2 only: off it (a permission taken back), it is dropped, so coming back never shows it.
+    if (_run.current != FirstRunStep.addDevice) _code = null;
     if (_run.current != FirstRunStep.addDevice || _run.finished != null || _run.codeOffered) return;
     if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     _run.codeOffered = true;
