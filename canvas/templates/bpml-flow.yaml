@@ -1,0 +1,20 @@
+id: bpml-flow
+v: 1
+title: 一件活的流程
+# 一件活一个容器：三条泳道（东家 / 外环 Host / 内环小弟）× 从左到右的几步。记录由 scripts/canvas-bpml.py 推。
+unit: key
+needs: { kind: [bpml] }
+layout:
+  x:
+    category: fields.col
+    values: [start, sheet, crew, gate, end, decide, issue]
+    labels: { start: 交代, sheet: 任务单 · 步骤, crew: 小弟, gate: 验收, end: 结束, decide: 决策, issue: 问题 }
+  y:
+    category: fields.lane
+    values: [owner, host, crew]
+    labels: { owner: 东家, host: 外环 · Host, crew: 内环 · 小弟 }
+  structure: none
+card: { title: title, sub: text, badge: fields.badge }
+tone: { field: state, map: { 过了: ok, 没过: warn, 等东家: bad, 被拦: warn, 外部: warn, 需求理解: bad, 决策: bad, 在做: idle, 在验: idle, 没开始: idle } }
+limits: { cards: 40 }
+edges: { rel: [bpml-flow], label: text }
