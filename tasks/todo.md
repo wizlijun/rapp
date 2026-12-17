@@ -68,6 +68,17 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## 项目经理：真机检查（分支 `feat/ctx-project-pm`）
+
+每个项目指派一台设备的 Host 当项目经理，记在中心服务的 `context` 文档里（`projects.<项目id>.pm` = 设备号）。新命令 `rapp ctx pm`、`rapp host send --project`，`rapp ctx ls` 带上项目经理；Host 技能 rapp-host-dispatch 加了「项目的事先找项目经理」一节。自动测试已过：rapp-cli `tests/ctx_pm.rs`（设、清、显示、--json、send --project、没设报错、权限）和 `ctx_pm` 单元测试。要两台都装上带这次改动的版本。
+
+- [ ] 东家设值（只设这两个，notemd 先不设）：`rapp ctx pm rapp 250068177`、`rapp ctx pm hemory 537063009`；每条打印「<项目> 的项目经理：<Host 名> · <设备名>（<设备号>），在线」，Host 名和设备名对
+- [ ] 另一台设备上 `rapp ctx pm hemory`、`rapp ctx ls --all` 看到的是同一个项目经理（中心服务同步）
+- [ ] 537063009 断网或关掉 rApp：`rapp ctx pm hemory` 说「不在线」，几秒内返回
+- [ ] 250068177 的 rApp 终端里 `rapp host send --project hemory -- '试一下'`：537063009 的 Host 收到「试一下（来自 …）」；输出末尾是「，hemory 的项目经理」
+- [ ] `rapp host send --project notemd -- x`：报「notemd 还没有项目经理」，并给出 `rapp ctx pm notemd <设备号>`
+- [ ] 各台 Host 重新装技能（Host 目录里 `rapp host install --harness <程序名>`）后，给 250068177 的 Host 一件 hemory 的事：它查 `rapp ctx pm hemory --json`，用 `rapp host send --project hemory` 转给 537063009，带原话和来源
+
 ## 连接窗口开着时点 rApp 图标也能打开主界面：真机检查（SF-261217-02，分支 `fix/sf-261217-02`）
 
 在装了带这次改动的版本的 Mac 上试。只用这台 Mac 自己的 Dock、Finder、终端，不要切到登录窗口。
