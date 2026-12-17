@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../canvas/canvas_look.dart';
 import '../embed/app_profile.dart' show InputPoint;
 import '../embed/composer_hotkey.dart';
 import '../embed/phrases.dart';
@@ -11,6 +12,10 @@ import 'tokens.dart';
 
 /// Which layer the window opens on (`first` in gui.json): the devices or the projects.
 enum FirstLayer { device, project }
+
+/// 开第一个终端 under the first device a phone adds (first-run spec 5.2): never shown, waiting for the first
+/// terminal after the first device was added, done.
+enum FirstTerm { none, pending, done }
 
 /// Which screen edge the stage's button stack (iOS) stands on.
 enum StageSide { left, right }
@@ -28,6 +33,7 @@ const askOverSizes = [1, 5, 20, 100];
 class UiPrefs {
   UiPrefs({
     this.theme = RappTheme.matrix,
+    this.canvasLook = CanvasLook.rapp,
     this.startFullscreen = false,
     this.autoSaveTraffic = true,
     this.inputHistory = true,
@@ -66,6 +72,7 @@ class UiPrefs {
     Map<String, String>? owedCalls,
     Set<String>? hostDevices,
     Set<String>? modelTierTold,
+    this.firstTerm = FirstTerm.none,
   })  : phrases = phrases ?? defaultStripItems,
         modelTierTold = modelTierTold ?? {},
         foldedDevices = foldedDevices ?? {},
@@ -77,6 +84,10 @@ class UiPrefs {
         termApp = termApp ?? {};
 
   RappTheme theme;
+
+  /// 画布的外观 (`canvas_look`, canvas spec U22): every canvas in the app's theme, or in the system's light or dark
+  /// look. Missing or bad means [CanvasLook.rapp].
+  CanvasLook canvasLook;
   bool startFullscreen;
 
   /// 网络差时自动省流量 (`auto_save_traffic`): A may lower the stream below the choice while the
@@ -209,6 +220,9 @@ class UiPrefs {
   /// latest [modelTierToldMax], oldest first. Non-string entries are dropped on load.
   final Set<String> modelTierTold;
 
+  /// 开第一个终端 (`first_term`): [FirstTerm.none] is not written.
+  FirstTerm firstTerm;
+
   /// How many [modelTierTold] keeps.
   static const modelTierToldMax = 300;
 
@@ -281,6 +295,7 @@ class UiPrefs {
           (t) => t.name == name,
           orElse: () => RappTheme.matrix,
         ),
+        canvasLook: CanvasLook.fromJson(j['canvas_look']),
         startFullscreen: fs is bool ? fs : false,
         autoSaveTraffic: save is bool ? save : true,
         inputHistory: ih is bool ? ih : true,
@@ -342,6 +357,7 @@ class UiPrefs {
         },
         hostDevices: {if (hd is List) ...hd.whereType<String>()},
         modelTierTold: {if (mt is List) ...mt.whereType<String>()},
+        firstTerm: FirstTerm.values.firstWhere((v) => v.name == j['first_term'], orElse: () => FirstTerm.none),
       );
     } catch (_) {
       return UiPrefs();
@@ -354,6 +370,7 @@ class UiPrefs {
     File('$dir/gui.json').writeAsStringSync(
       jsonEncode({
         'theme': theme.name,
+        'canvas_look': canvasLook.name,
         'start_fullscreen': startFullscreen,
         'auto_save_traffic': autoSaveTraffic,
         'input_history': inputHistory,
@@ -392,6 +409,7 @@ class UiPrefs {
         'owed_calls': owedCalls,
         'host_devices': hostDevices.toList()..sort(),
         if (modelTierTold.isNotEmpty) 'model_tier_told': modelTierTold.toList(),
+        if (firstTerm != FirstTerm.none) 'first_term': firstTerm.name,
       }),
     );
   }

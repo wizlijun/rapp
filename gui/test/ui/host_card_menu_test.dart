@@ -16,6 +16,7 @@ import 'package:rapp/ui/host_card_menu.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/ui/who_page.dart';
 
 class _State extends MainState {
   _State(Directory tmp) : super(hub: null, data: DataDir(tmp.path), prefs: UiPrefs());
@@ -139,7 +140,7 @@ void main() {
     expect(m.destructive.map((a) => (a.key, a.label)),
         [(const Key('host-menu-retire'), '下岗…'), (const Key('menu-quit'), '退出')]);
     // 重新上岗… among its own rows; 下岗… stays last.
-    expect(m.actions.map((a) => (a.key, a.label)), [(const Key('host-menu-restart'), '重新上岗…')]);
+    expect(m.actions.map((a) => (a.key, a.label)), [(const Key('host-menu-restart'), '重新上岗…'), (const Key('host-menu-who'), '能力目录')]);
     // It follows its device's column: no projects part (card-menu spec §5.2).
     expect(m.projects, isNull);
   });
@@ -148,7 +149,8 @@ void main() {
   testWidgets('a Host not at work: 立即上岗, not 重新上岗', (tester) async {
     for (final k in [HostKind.starting, HostKind.failed, HostKind.off]) {
       st.kind = k;
-      expect(hostCardMenu(st, 'd1', detail: detail).actions.map((a) => (a.key, a.label)), [(const Key('host-menu-onboard'), '立即上岗')], reason: '$k');
+      expect(hostCardMenu(st, 'd1', detail: detail).actions.map((a) => (a.key, a.label)),
+          [(const Key('host-menu-onboard'), '立即上岗'), (const Key('host-menu-who'), '能力目录')], reason: '$k');
     }
     await open(tester, const []);
     st.kind = HostKind.failed;
@@ -178,6 +180,26 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(seen, {'设置…', '下岗…', '立即上岗', '重新上岗…'});
+  });
+
+  // who-directory spec §7.6: the same menu on a computer and a phone.
+  testWidgets('host menu has 能力目录', (tester) async {
+    await open(tester, const []);
+    for (final k in [HostKind.on, HostKind.off]) {
+      st.kind = k;
+      unawaited(showCardMenu(ctx, const Offset(100, 100), hostCardMenu(st, 'd1', detail: detail)));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const Key('card-menu')), matching: find.text('能力目录')), findsOneWidget, reason: '$k');
+      Navigator.of(ctx).pop();
+      await tester.pumpAndSettle();
+    }
+    unawaited(showCardMenu(ctx, const Offset(100, 100), hostCardMenu(st, 'd1', detail: detail)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-menu-who')));
+    await tester.pumpAndSettle();
+    expect(find.byType(WhoPage), findsOneWidget);
+    // No center service in this state: the page says so.
+    expect(find.text('没有在用中心服务'), findsOneWidget);
   });
 
   testWidgets('retire_from_menu_asks_first', (tester) async {

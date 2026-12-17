@@ -17,6 +17,7 @@ rapp term end <会话> [--used 序号,…|none] [--json]   结束自己开的终
 rapp term park <会话> [--force] [--json]     收起自己开的终端：结束进程，记录留着，以后能接回
 rapp term resume <会话> [--run] [--json]     接回自己开的、收起或结束了的终端，原目录、原对话
 rapp term keep <会话> [--off] [--json]       把自己开的终端标成常驻；--off 取消
+rapp term risk <会话> [--on 设备] [--off] [--hold 秒] [--json]   把终端标成「外部风险」（跑对外 bot 的终端）：里面的程序只能用 rapp host send 给 Host 送话，话尾自动带外部风险标；--off 取消，要东家在 rApp 里点「允许取消」
 rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
 rapp term show <会话> [--json]        看一个终端干过什么：开着的、结束了的都行
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
@@ -27,6 +28,7 @@ rapp term show <会话> [--json]        看一个终端干过什么：开着的�
 （--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
 （答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
 （往 shell 送命令、带命令开终端，没放开的要东家在 rApp 里点允许（手机、平板、电脑都行）：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
+（标外部风险谁都能做；取消要东家点头，被标的终端自己取消不了；在外部风险终端里跑别的 rapp 命令都会被拒：「外部风险卡片不能做这件事」，退出码 6）
 rapp term restore [名字或序号…]
 rapp term restore --list
 rapp term restore --forget            不再提示恢复这些终端，历史还留着
@@ -69,9 +71,11 @@ rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
 rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
 rapp res link <文件> [--json]          把文件发成外链（用中心服务设置里的分享外链），打印网址
-rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单
+rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单，还有项目经理
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
+rapp ctx pm <项目> [设备号|--clear] [--json]   这个项目归哪台设备的 Host 管：不写设备号是看，写了是设，--clear 去掉
+（项目经理记在中心服务上，各设备都看得到；只记设备号，名字每次现查；只有同一把钥匙下的设备能设、能当）
 rapp ctx speak on|off                  让这个项目里的 Agent 写给人的话说人话：往 AGENTS.md / CLAUDE.md 写一节，或去掉
 rapp gather add --scope <项目|free> --kind <词> --title <一句话> [--layer project|personal] [--key 键] [--state 词] [--text 说明] [--url 网址] [--file 路径] [--commit 提交] [--src 类别] [--at 时间] [--until 时间] [--value 数 --unit 单位] [--who host|person|program] [--session <设备>/<终端>] [--json] [--strict]   把一件事记进项目
 rapp gather add --stdin [--scope <项目|free>] [--session <设备>/<终端>] [--json] [--strict]   一行一条 JSON，批量记
@@ -101,7 +105,8 @@ rapp host install --harness <程序名> [--dir 目录]   把 Host 的技能写�
 rapp host rename [--yes] [--dir 目录] [--json]   把 Host 目录里的中文文件名换成英文名：不带 --yes 只列出要改什么；带 --yes 才改，先备份到 .rapp-host/
 rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量和工资
 rapp host lessons [--dir 目录] [--json]   看每条带序号的经验用到了几次、分在几个日子、最后一次哪天、够不够候选、是不是久没用到（只读）
-rapp host send [--on 设备] [--wait 秒] [--json] [--] <一句话>   给这台（或那台）的 Host 送一句话：收得下就送，收不下马上说为什么
+rapp host send [--on 设备|--project 项目] [--wait 秒] [--json] [--] <一句话>   给这台（或那台、或这个项目的项目经理）的 Host 送一句话：收得下就送；有人正在 Host 的终端里打字就排队，空下来再送（最多排 30 分钟）；别的原因收不下马上说为什么
+rapp host queue [--on 设备] [--json]   看给这台（或那台）Host 排着的话，和最近送出去、过期丢掉的
 rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
 rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
 rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次
@@ -110,6 +115,15 @@ rapp host cron runs [<id>] [--limit N] [--json] | status   运行记录；调度
                                       \"profile\": {\"name\": \"Taichi Mori\", \"since\": \"2026-12-04\", \"avatar\": \"头像.png\", \"versions\": [{\"since\": \"2026-12-07\", \"note\": \"换成 Fable 5.2\"}]}
                                       头像是 Host 目录里的 PNG 或 JPEG，不超过 512 KB；写完不用重启）
 （Host 目录：--dir，没写就看环境变量 RAPP_HOST_DIR，再没有就是当前目录）
+rapp who ls [--device 设备] [--json]          当前整张目录
+rapp who show <id> [--json]                    一条的全部字段和状态
+rapp who log [<id>] [--since 日期] [--json]    改动历史，新的在前
+rapp who put [--json] < 一条服务记录的 JSON    新加或改一条本机的服务（整条替换）
+rapp who rm <id>                               删掉本机的一条服务
+rapp who duty add <短名> <一句话> --approved YYYY-MM-DD
+rapp who duty rm <短名>
+rapp who check [--json]                        核对本机每个服务活着没有，报给目录
+rapp who scan [--json]                         列出本机在监听、目录里还没记的端口
 rapp trust ls [--json]               列出放开给 Host 的种类（放开只能在「全局设置 › 放行」里做）
 rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
 rapp audit [--days N] [--json]       本机的审计记录：终端经 rapp 做的每一件事；不能在 rApp 的终端里运行
@@ -168,6 +182,8 @@ pub enum Cmd {
     Gather { what: crate::gather::What, json: bool },
     /// `rapp canvas new|add|set|check|rules|show|export` (project-canvas spec §11).
     Canvas { what: crate::canvas::What, json: bool },
+    /// `rapp who ls|show|log|put|rm|duty|check|scan` (who-directory spec §7).
+    Who { what: crate::who::What, json: bool },
     /// `rapp auth give|take|ls|run`: passes to the key vault.
     Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
@@ -263,6 +279,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
         "gather" => crate::gather::parse(rest).map(|(what, json)| Cmd::Gather { what, json }),
         "canvas" => crate::canvas::parse(rest).map(|(what, json)| Cmd::Canvas { what, json }),
+        "who" => crate::who::parse(rest).map(|(what, json)| Cmd::Who { what, json }),
         "emit" => emit(rest),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
@@ -499,6 +516,16 @@ mod tests {
             assert!(USAGE.contains(&format!("\nrapp canvas {v} ")), "{v}");
         }
         assert!(USAGE.contains("这里的 m 是月"));
+    }
+
+    #[test]
+    fn who_commands() {
+        assert_eq!(p("who ls --json"), Ok(Cmd::Who { what: crate::who::What::Ls { device: None }, json: true }));
+        assert_eq!(p("who"), Err("要写 ls、show、log、put、rm、duty、check 或 scan".into()));
+        assert_eq!(p("who push"), Err("不认识的命令：who push".into()));
+        for v in ["ls", "show", "log", "put", "rm", "duty add", "duty rm", "check", "scan"] {
+            assert!(USAGE.contains(&format!("\nrapp who {v} ")), "{v}");
+        }
     }
 
     #[test]

@@ -216,6 +216,16 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
             }
             Op::ForgetTerms { keys } => answer(ask(state, &json!({"op": "forget", "keys": keys})).await),
             Op::EndTerm { term } => answer(ask(state, &json!({"op": "end", "term": term})).await),
+            // Marked for anyone. Taken off at once for a person in the app of a paired device; for anyone else (a guest cannot
+            // show what it is) a card there waits for a person, and the answer now is `waiting` (external-risk card spec §3.2).
+            Op::RiskTerm { term, off, via } => {
+                let person = off && via.as_deref() == Some("app") && !crate::peer::still_guest(state, peer);
+                let mut req = json!({"op": "risk", "term": term, "off": off, "person": person});
+                if off && !person {
+                    req["hold"] = json!(0);
+                }
+                answer(ask(state, &req).await)
+            }
             Op::ParkTerm { term, force } => answer(ask(state, &json!({"op": "park", "term": term, "force": force})).await),
             Op::ResumeTerm { term, app } => {
                 let wait = restore_wait(std::slice::from_ref(&term));
@@ -262,6 +272,7 @@ fn log_fields(op: &Op) -> Value {
         Op::RestoreTerms { keys, .. } => json!({"op": "restore_terms", "keys": keys.len()}),
         Op::ForgetTerms { keys } => json!({"op": "forget_terms", "keys": keys.len()}),
         Op::EndTerm { .. } => json!({"op": "end_term"}),
+        Op::RiskTerm { off, via, .. } => json!({"op": "risk_term", "off": off, "app": via.as_deref() == Some("app")}),
         Op::ParkTerm { force, .. } => json!({"op": "park_term", "force": force}),
         Op::ResumeTerm { .. } => json!({"op": "resume_term"}),
         Op::EndedTerms { parked, .. } => json!({"op": "ended_terms", "parked": parked}),

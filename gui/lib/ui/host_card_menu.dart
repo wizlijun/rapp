@@ -15,12 +15,15 @@ import 'host_settings_page.dart';
 import 'main_state.dart';
 import 'session_block.dart' show LabelEdit;
 import 'popup_motion.dart';
+import 'who_page.dart' show openWhoPage;
 
 /// The Host card's menu: 「设置…」 (the Host's settings page) is the default item, then 「重新上岗…」
-/// ([restartHostFromMenu]) while it is at work, else 「立即上岗」 ([onboardHostFromMenu], apply-now spec §4), 「下岗…」
+/// ([restartHostFromMenu]) while it is at work, else 「立即上岗」 ([onboardHostFromMenu], apply-now spec §4), 「能力目录」
+/// ([openWhoPage]), 「下岗…」
 /// ([retireHost], which asks first and says what went wrong itself) the red one, last; [detail] and [labels] as on every card.
+/// [risk]: 「取消外部风险」 while the Host's terminal is marked so (external-risk spec §3.3).
 CardMenu hostCardMenu(MainState state, String deviceId,
-        {required CardDetail detail, LabelEdit? labels, VoidCallback? onReset}) =>
+        {required CardDetail detail, LabelEdit? labels, VoidCallback? onReset, CardMenuAction? risk}) =>
     CardMenu(
       detail: detail,
       primary: CardMenuAction(
@@ -41,7 +44,15 @@ CardMenu hostCardMenu(MainState state, String deviceId,
             label: '重新上岗…',
             onPick: (c, _) => restartHostFromMenu(c, state, deviceId),
           ),
+        // The directory of what each Host takes on (who-directory spec §7.6).
+        CardMenuAction(
+          key: const Key('host-menu-who'),
+          label: '能力目录',
+          onPick: (c, _) => openWhoPage(c, state.whoDir, nameOf: state.deviceName),
+        ),
         if (onReset != null) termResetAction(onReset),
+        // 「取消外部风险」 while its terminal is marked ([riskAction] with offOnly).
+        ?risk,
       ],
       labels: labels,
       destructive: [

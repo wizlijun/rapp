@@ -12,6 +12,7 @@ import '../model_tier.dart' show ModelMarkInfo;
 import 'controls.dart' show DashedOutline, RappButton;
 import 'host_avatar.dart';
 import 'keep_mark.dart';
+import 'risk_mark.dart';
 import 'host_card_menu.dart' show hostCardMenu;
 import 'lamp.dart';
 import 'main_state.dart';
@@ -217,6 +218,7 @@ class SessionCard extends StatelessWidget {
     this.host,
     this.model,
     this.keep = false,
+    this.risk,
   });
   final Key frameKey;
   final Lamp lamp;
@@ -260,6 +262,10 @@ class SessionCard extends StatelessWidget {
 
   /// The terminal was opened to stay ([KeepMark] after the title): it is not among the 8 its opener may have at work.
   final bool keep;
+
+  /// Marked 外部风险, or a Host handling words so marked (external-risk spec §3.3): [RiskMark] before the title and a
+  /// wide frame in its colour; null: neither.
+  final RiskKind? risk;
 
   @override
   Widget build(BuildContext context) {
@@ -323,11 +329,14 @@ class SessionCard extends StatelessWidget {
     // On Paper's black block the title goes white; the mark draws its own white look (a white filter over it would
     // turn 顶级's block and its words into one white patch).
     // The word for one that stays goes right after the title, before the model's mark; the title is cut first.
-    final Widget firstLine = mark == null && !keep
+    // The warning goes first, where nothing cuts it: the title is cut before it is.
+    final warning = risk;
+    final Widget firstLine = mark == null && !keep && warning == null
         ? ink(titleText)
         : Row(
             crossAxisAlignment: titleWrap ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             children: [
+              if (warning != null) ...[RiskMark(kind: warning), const SizedBox(width: 6)],
               Flexible(fit: mark == null ? FlexFit.loose : FlexFit.tight, child: ink(titleText)),
               if (keep) ...[const SizedBox(width: 6), ink(const KeepMark())],
               if (mark != null) ...[
@@ -413,16 +422,24 @@ class SessionCard extends StatelessWidget {
       ),
     );
     final framed = dashed
-        ? CustomPaint(key: frameKey, foregroundPainter: DashedOutline(border ?? t.line, t.r, width: t.stroke), child: body)
+        ? CustomPaint(
+            key: frameKey,
+            foregroundPainter: warning == null
+                ? DashedOutline(border ?? t.line, t.r, width: t.stroke)
+                : DashedOutline(riskColors(t).fill, t.r, width: math.max(t.stroke, riskFrameWidth)),
+            child: body)
         : Container(
             key: frameKey,
             decoration: t.panelBox().copyWith(
               color: block ? t.pickFill : null,
-              border: Border.all(color: border ?? t.line, width: frameWidth),
+              border: warning == null
+                  ? Border.all(color: border ?? t.line, width: frameWidth)
+                  : Border.all(color: riskColors(t).fill, width: math.max(frameWidth, riskFrameWidth)),
             ),
             child: body,
           );
     final label = [
+      if (warning != null) warning == RiskKind.card ? RiskMark.word : RiskMark.roundWord,
       if (h != null) 'Host，$spoken' else spoken,
       if (keep) KeepMark.word,
       ?model?.spoken,
@@ -614,7 +631,12 @@ class SessionBlock extends StatelessWidget {
         if (entry.takenOver && entry.reason != null) CardPart(entry.reason!),
       ],
       where: _cli ? (row == null ? null : termDisplayName(row.name, row.host)) : windowsWord(windows),
-      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn, ...more],
+      others: [
+        if (showDevice || entry.openOn != null) entry.device,
+        ?entry.openOn,
+        ...more,
+        if (row != null) ?restartedWord(row.restarted, DateTime.now()),
+      ],
       message: programMessage(ps),
     );
   }
@@ -716,12 +738,20 @@ class SessionBlock extends StatelessWidget {
     // column). Every other card's: 改标题和备注… first where the device keeps labels, else 详情….
     // A text terminal open here: 复位窗口 (SF-261211-03).
     final reset = standby == null && state.canResetTerm(entry.key) ? () => state.resetTermWindow(entry.key) : null;
+    // 外部风险 (external-risk spec §3.3): the mark on the card and its row in the menu, by the terminal's listed row.
+    final row = _cli ? state.listedTermRow(entry.id, entry.app) : null;
+    final risk = row == null ? null : (row.risk ? RiskKind.card : (row.externalRound ? RiskKind.round : null));
     final menu = h != null
-        ? hostCardMenu(state, h.deviceId, detail: detail, labels: labels, onReset: reset)
+        ? hostCardMenu(state, h.deviceId,
+            detail: detail, labels: labels, onReset: reset, risk: riskAction(state, entry.id, row, offOnly: true))
         : CardMenu(
             detail: detail,
             primary: labels != null ? labelEditAction(labels) : detailAction(detail),
-            actions: [if (verb != null && canAct) openAction(verb, onTap), if (reset != null) termResetAction(reset)],
+            actions: [
+              if (verb != null && canAct) openAction(verb, onTap),
+              if (reset != null) termResetAction(reset),
+              ?riskAction(state, entry.id, row),
+            ],
             labels: labels,
             projects: tagged ? ProjectTarget.session(state, entry.key, MainState.appRefOf(entry)) : null,
             destructive: [quitAction(state, entry)],
@@ -760,6 +790,7 @@ class SessionBlock extends StatelessWidget {
         host: h,
         model: model,
         keep: _cli && state.termRowFor(entry.id, entry.app)?.keep == true,
+        risk: risk,
         titleWrap: grow,
         working: _ps == null
             ? null
@@ -788,8 +819,12 @@ class FavoriteBlock extends StatelessWidget {
     this.middle,
     this.role = '常用',
     this.state,
+    this.lead = false,
   });
   final AppRef favorite;
+
+  /// The verb is drawn as the main button (keyed `<keyPrefix>-lead-<key>`): 开第一个终端's 终端 card.
+  final bool lead;
 
   /// With it the tile has its menu ([CardGestures]; its 「⋯」 keyed `more-<keyPrefix>-<key>`): 打开, 详情…, and with
   /// projects the projects part (a 常用 tile not open is tagged as its session is). Without it (a device's default
@@ -829,7 +864,18 @@ class FavoriteBlock extends StatelessWidget {
     // every card: card-menu spec §2) and the name has the whole first line; without one, at the right of the one line.
     final controls = [
       if (middle case final c?) CardControl(child: c),
-      if (onTap != null) ExcludeSemantics(child: Text(verb, style: small)),
+      if (onTap != null)
+        ExcludeSemantics(
+          child: lead
+              ? Container(
+                  key: Key('$keyPrefix-lead-${favorite.key}'),
+                  decoration:
+                      BoxDecoration(color: t.text, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  child: Text(verb, style: small?.copyWith(color: t.bg, fontWeight: FontWeight.w600)),
+                )
+              : Text(verb, style: small),
+        ),
       if (menu != null) const CardMoreGlyph(),
     ];
     final d = device;

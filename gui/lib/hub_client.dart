@@ -327,7 +327,11 @@ class TermRow {
       this.first,
       this.started = 0,
       this.ai,
-      this.need});
+      this.need,
+      this.projects = const [],
+      this.risk = false,
+      this.externalRound = false,
+      this.restarted = 0});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -354,6 +358,10 @@ class TermRow {
 
   /// The terminal that opened it with a command, under the name it had then; null when a person did.
   final TermBy? by;
+
+  /// The projects whose context repo on its device holds the directory it works in, the closest only (SF-261217-04);
+  /// empty when none does, or from an old device.
+  final List<String> projects;
 
   /// How many files the session handed over (`rapp res add`); 0 when none, or from a device that does not tell.
   final int files;
@@ -386,6 +394,17 @@ class TermRow {
   /// Why its shell waits for the person, in words for them (model-tier spec §3: an AI CLI not started); null when it does not,
   /// or from an old device.
   final String? need;
+
+  /// Marked 外部风险 (external-risk spec §3): what runs in it may only pass words to a Host; false from an old device.
+  final bool risk;
+
+  /// A Host terminal handling words that came marked 外部风险, until it is idle again (external-risk spec §6); false from
+  /// an old device.
+  final bool externalRound;
+
+  /// Unix seconds this kept terminal was opened again by its device after it was taken away (kept-restart spec §7); 0 when
+  /// it was not, or a person opened it since, and from an old device.
+  final int restarted;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -490,8 +509,13 @@ TermPs? termPs(Object? v, {bool rawMsg = false}) {
 /// The place sessions are listed from: the device itself (`host` null). An old device may also list SSH hosts; those
 /// rows are dropped.
 class TermHost {
-  const TermHost(this.host, {this.launchers = const [], this.ordered, this.shells, this.saved = const [], this.records});
+  const TermHost(this.host,
+      {this.launchers = const [], this.ordered, this.shells, this.saved = const [], this.records, this.stopped = const []});
   final String? host;
+
+  /// The local host row only: kept terminals the device no longer opens again by itself, taken away too often
+  /// (kept-restart spec §5). An old device sends none.
+  final List<TermStopped> stopped;
 
   /// The local host row only: how many of the device's ended text terminals were parked, and how many ended
   /// otherwise. Null from Windows or an old device, which also cannot park, resume or show records.
@@ -563,6 +587,17 @@ class TermSaved {
   final bool boot;
 }
 
+/// A kept terminal its device stopped opening again ([TermHost.stopped]): its id, name, when that stopped (Unix seconds)
+/// and how many times it had been opened again. No directory or command.
+class TermStopped {
+  const TermStopped(this.id, this.name, {this.at = 0, this.n = 0});
+  final String id, name;
+  final int at, n;
+
+  /// The key its records are under (the id without `term:pty:`).
+  String get key => id.startsWith('term:pty:') ? id.substring('term:pty:'.length) : id;
+}
+
 /// A shell the device can open a text terminal with.
 class TermShell {
   const TermShell(this.name, this.path, this.isDefault);
@@ -586,7 +621,7 @@ class TermList {
   TermList withApps(List<String> apps) => TermList(id, path: path, error: error, off: off, terms: terms, hosts: [
         for (final h in hosts)
           h.host == null
-              ? TermHost(null, launchers: apps, ordered: true, shells: h.shells, saved: h.saved, records: h.records)
+              ? TermHost(null, launchers: apps, ordered: true, shells: h.shells, saved: h.saved, records: h.records, stopped: h.stopped)
               : h,
       ]);
 }
@@ -613,7 +648,9 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
             keep: r['keep'] == true, card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
             first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
-            ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null }),
+            ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null },
+            projects: [for (final p in (r['projects'] is List ? r['projects'] as List : const [])) if (p is String && p.isNotEmpty) p],
+            risk: r['risk'] == true, externalRound: r['external_round'] == true, restarted: _int(r['restarted'])),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -632,7 +669,11 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
                   if (x['key'] is String && x['name'] is String)
                     TermSaved(x['key'], x['name'], prog: _str(x['prog']), saved: _int(x['saved']), boot: x['boot'] == true),
               ],
-              records: TermTally.parse(h['records'])),
+              records: TermTally.parse(h['records']),
+              stopped: [
+                for (final x in (h['stopped'] as List? ?? const []).whereType<Map>())
+                  if (x['id'] is String && x['name'] is String) TermStopped(x['id'], x['name'], at: _int(x['at']), n: _int(x['n'])),
+              ]),
     ],
   );
 }
@@ -1084,6 +1125,35 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         'x': x, 'y': y, 'width': width, 'height': height,
       });
 
+  /// 项目经理 (ctx-project-pm): each project's manager in the center service's `context` document [data], project id →
+  /// device id, read by the same code as `rapp ctx pm`.
+  Future<Map<String, String>> ctxPmRead(Object? data) async {
+    final m = await _request({'cmd': 'ctx_pm_read', 'data': data}, 'ctx_pm_read');
+    final pms = m['pms'];
+    return {
+      if (pms is Map)
+        for (final e in pms.entries)
+          if (e.key is String && e.value is String) e.key as String: e.value as String,
+    };
+  }
+
+  /// [data] with [project]'s manager set to [device] (null: removed), checked as `rapp ctx pm` checks it: a device id,
+  /// and this computer ([own]) or one the center service lists for the key ([known]). The document to write back, or
+  /// why not (`bad_id`, `not_same_key`).
+  Future<({Object? data, String? refused})> ctxPmChange(Object? data,
+      {required String project, required String? device, String? own, required Iterable<String> known}) async {
+    final m = await _request({
+      'cmd': 'ctx_pm_change',
+      'data': data,
+      'project': project,
+      'device': device,
+      'own': ?own,
+      'known': [...known],
+    }, 'ctx_pm_change');
+    final refused = m['refused'];
+    return (data: m['data'], refused: refused is String ? refused : null);
+  }
+
   /// A canvas command, answered by the event of its own name; the reply without `event` and `req`.
   Future<Map<String, dynamic>> _canvas(Map<String, dynamic> cmd) async {
     final m = await _request(cmd, cmd['cmd'] as String);
@@ -1308,6 +1378,17 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     try {
       await terms(id);
     } catch (_) {}
+  }
+
+  /// Marks text terminal [term] of device [id] 外部风险, or with [off] takes the mark off (external-risk spec §3.2: from
+  /// here it is a person's own tap, so the device does it at once); answers whether it is marked now. The refusal is
+  /// thrown with its words (an old device: `unknown op`). Refreshes the device's list afterwards.
+  Future<bool> riskTerm(String id, String term, {bool off = false}) async {
+    final m = await _request({'cmd': 'risk_term', 'id': id, 'term': term, 'off': off}, 'term_risk');
+    try {
+      await terms(id);
+    } catch (_) {}
+    return m['risk'] is bool ? m['risk'] as bool : !off;
   }
 
   /// Reopens the saved text terminals [keys] of device [id] in terminal app [app]; answers the new term ids, in the

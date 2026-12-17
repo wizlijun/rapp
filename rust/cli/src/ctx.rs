@@ -2,6 +2,7 @@
 //! rapp only records which repo and which local directory.
 
 use crate::center::Why;
+use crate::ctx_pm::{look_all, pms_from, put_under_name, Pm};
 use crate::ctx_store::{common_dir, linked_worktree, load_local, origin, pick, projects_from, repo_root, save_local, Here, Origin, Pick, Project};
 use crate::ctx_table::{class_word, has_password, kind_word, mask, parse as parse_table, template, Bad, Entry, Kind, Table};
 use crate::out::Out;
@@ -17,6 +18,8 @@ pub enum What {
     Here { project: String, dir: Option<String>, repo: Option<String>, replace: bool },
     Ls { project: Option<String>, all: bool },
     Speak { on: bool },
+    /// `pm <项目> [设备号] [--clear]`: the project manager. Neither a device nor `clear`: show it.
+    Pm { project: String, device: Option<String>, clear: bool },
 }
 
 /// A word safe to show in a usage error: an address with a password is not echoed.
@@ -41,10 +44,10 @@ fn names(v: &str) -> Result<Vec<String>, String> {
 
 /// `ctx init|here|ls …`; the bool is `--json`.
 pub fn parse(args: &[String]) -> Result<(What, bool), String> {
-    let (sub, rest) = args.split_first().ok_or("要写 init、here、ls 或 speak")?;
+    let (sub, rest) = args.split_first().ok_or("要写 init、here、ls、pm 或 speak")?;
     let mut json = false;
     let mut words: Vec<&String> = vec![];
-    let (mut with, mut repo, mut replace, mut all) = (None, None, false, false);
+    let (mut with, mut repo, mut replace, mut all, mut clear) = (None, None, false, false, false);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match (sub.as_str(), a.as_str()) {
@@ -53,6 +56,7 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
             ("here", "--repo") => repo = Some(value(&mut it, "--repo")?.clone()),
             ("here", "--replace") => replace = true,
             ("ls", "--all") => all = true,
+            ("pm", "--clear") => clear = true,
             (_, o) if o.starts_with("--") => return Err(format!("不认识的选项：{}", shown(o))),
             _ => words.push(a),
         }
@@ -77,6 +81,17 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
                 return Err("写了项目就不能再用 --all".into());
             }
             What::Ls { project: words.first().map(|p| p.to_string()), all }
+        }
+        "pm" => {
+            let project = words.first().ok_or("要写项目")?.to_string();
+            extra(2)?;
+            let device = words.get(1).map(|d| d.to_string());
+            match &device {
+                Some(_) if clear => return Err("--clear 就是去掉项目经理，不用写设备号".into()),
+                Some(d) if !rapp_net::crypto::is_valid_id(d) => return Err(format!("{}：{}", crate::ctx_pm::BAD_ID, shown(d))),
+                _ => {}
+            }
+            What::Pm { project, device, clear }
         }
         "speak" => {
             let on = match words.first().map(|w| w.as_str()) {
@@ -320,11 +335,16 @@ pub(crate) async fn known_projects(root: &Path, center: &Result<String, Why>) ->
 /// The `context` document's addresses. `before` is why asking for the projects failed: a center
 /// service that could not be reached is not waited for again.
 pub(crate) async fn known_repos(center: &Result<String, Why>, before: Option<&Why>) -> Result<BTreeMap<String, String>, Why> {
+    known_context(center, before).await.map(|data| context_from(&data))
+}
+
+/// The `context` document's data, as [`known_repos`] asks for it.
+pub(crate) async fn known_context(center: &Result<String, Why>, before: Option<&Why>) -> Result<Value, Why> {
     if let Some(why @ Why::Offline(_)) = before {
         return Err(why.clone());
     }
     let url = center.as_ref().map_err(Clone::clone)?;
-    crate::center::get_doc(url, "context").await.map(|(_, data)| context_from(&data))
+    crate::center::get_doc(url, "context").await.map(|(_, data)| data)
 }
 
 /// The error code when something is not found here and the center service could not be asked.
@@ -505,6 +525,15 @@ pub enum View {
     BadTable { dir: PathBuf, bad: Bad },
     /// The project has no context repo on record.
     Unbound { project: Project },
+}
+
+/// The project a view is of, when it is of one.
+pub fn view_project(v: &View) -> Option<&Project> {
+    match v {
+        View::Table { project, .. } | View::NoTable { project, .. } => project.as_ref(),
+        View::NotHere { project, .. } | View::Unbound { project } => Some(project),
+        View::BadTable { .. } => None,
+    }
 }
 
 fn label(p: &Project) -> String {
@@ -801,6 +830,8 @@ pub struct All {
     why: Option<Why>,
     /// See [`Seen`].
     keys: Option<String>,
+    /// The project managers, by project id: only the projects that have one.
+    pub pms: BTreeMap<String, Pm>,
 }
 
 impl All {
@@ -818,6 +849,14 @@ impl All {
         self
     }
 
+    /// `text` with the project manager's line under the project's name, when it has one.
+    fn with_pm(&self, v: &View, text: &str) -> String {
+        match view_project(v).and_then(|p| self.pms.get(&p.id)) {
+            Some(pm) => put_under_name(text, &pm.line()),
+            None => text.to_string(),
+        }
+    }
+
     /// The lines for an empty list that may only be empty because nobody could be asked.
     fn unsure(&self) -> Option<String> {
         self.why.as_ref().filter(|_| self.views.is_empty()).map(|w| unasked(w, "哪些项目有上下文仓库"))
@@ -828,7 +867,7 @@ pub fn all_output(all: &[Project], local: &BTreeMap<String, Here>, center: &BTre
     let ids: BTreeSet<&String> = center.keys().chain(local.keys()).collect();
     let views = all.iter().filter(|p| ids.contains(&p.id)).map(|p| project_view(p, local, center)).collect();
     let gone = ids.iter().filter(|id| !all.iter().any(|p| &p.id == **id)).count();
-    All { views, gone, known: all.to_vec(), why: None, keys: None }
+    All { views, gone, known: all.to_vec(), why: None, keys: None, pms: BTreeMap::new() }
 }
 
 /// 0 when any table was printed, otherwise 8 when any project is not here, otherwise 1.
@@ -844,7 +883,7 @@ pub fn all_exit(a: &All) -> i32 {
 }
 
 pub fn all_text(a: &All) -> String {
-    let mut parts: Vec<String> = a.views.iter().map(|v| text_in(v, a.seen()).trim_end().to_string()).collect();
+    let mut parts: Vec<String> = a.views.iter().map(|v| a.with_pm(v, text_in(v, a.seen()).trim_end())).collect();
     if parts.is_empty() {
         parts.push(a.unsure().unwrap_or_else(|| "还没有项目记过上下文仓库。\n在项目的仓库里运行：rapp ctx here <项目>".into()));
     }
@@ -861,6 +900,9 @@ pub fn all_json(a: &All) -> Value {
         .map(|v| {
             let mut o = json_in(v, a.seen());
             o["ok"] = json!(matches!(v, View::Table { .. }));
+            if let Some(pm) = view_project(v).and_then(|p| a.pms.get(&p.id)) {
+                o["pm"] = pm.json();
+            }
             o
         })
         .collect();
@@ -934,15 +976,24 @@ async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
     let root = rapp_net::config::home();
     let center = crate::center::url().await;
     let (known, no_projects) = known_projects(&root, &center).await;
-    let (theirs, no_repos) = match known_repos(&center, no_projects.as_ref()).await {
-        Ok(m) => (m, None),
-        Err(why) => (BTreeMap::new(), Some(why)),
+    let (theirs, pms, no_repos) = match known_context(&center, no_projects.as_ref()).await {
+        Ok(data) => (context_from(&data), pms_from(&data), None),
+        Err(why) => (BTreeMap::new(), BTreeMap::new(), Some(why)),
     };
+    let url = center.as_ref().ok().map(String::as_str);
     let local = load_local(&root);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let keys = rapp_net::auth_pack::keys_here(&crate::ipc::local_dir(), now);
     if all {
-        let a = All { keys, ..all_output(&known, &local, &theirs).asked(no_projects, no_repos) };
+        let mut a = All { keys, ..all_output(&known, &local, &theirs).asked(no_projects, no_repos) };
+        // A project that has only a project manager is listed too.
+        for p in known.iter().filter(|p| pms.contains_key(&p.id)) {
+            if !a.views.iter().any(|v| view_project(v).is_some_and(|q| q.id == p.id)) {
+                a.views.push(View::Unbound { project: p.clone() });
+            }
+        }
+        let looked = look_all(pms.values().cloned().collect(), url).await;
+        a.pms = pms.iter().filter_map(|(id, d)| Some((id.clone(), looked.get(d)?.clone()))).collect();
         if out.json {
             println!("{}", all_json(&a));
         } else {
@@ -957,13 +1008,30 @@ async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
             let (code, line) = pick_failure(project.as_deref(), &known, &why, no_projects.as_ref());
             out.fail(code, &line, None)
         }
-        Ok(v) => match ls_failure(&v, &known, no_repos.as_ref()) {
-            None => {
-                let seen = Seen { all: &known, keys: keys.as_deref() };
-                out.ok(json_in(&v, seen), text_in(&v, seen).trim_end())
+        Ok(v) => {
+            let pm = match view_project(&v).and_then(|p| pms.get(&p.id)) {
+                Some(d) => look_all(BTreeSet::from([d.clone()]), url).await.remove(d),
+                None => None,
+            };
+            match ls_failure(&v, &known, no_repos.as_ref()) {
+                None => {
+                    let seen = Seen { all: &known, keys: keys.as_deref() };
+                    let (mut j, mut t) = (json_in(&v, seen), text_in(&v, seen).trim_end().to_string());
+                    if let Some(pm) = &pm {
+                        j["pm"] = pm.json();
+                        t = put_under_name(&t, &pm.line());
+                    }
+                    out.ok(j, &t)
+                }
+                Some((code, mut line, mut extra)) => {
+                    if let Some(pm) = &pm {
+                        extra["pm"] = pm.json();
+                        line = put_under_name(&line, &pm.line());
+                    }
+                    out.fail_with(code, &line, extra)
+                }
             }
-            Some((code, line, extra)) => out.fail_with(code, &line, extra),
-        },
+        }
     }
 }
 
@@ -1025,6 +1093,8 @@ async fn here(out: Out, project: String, dir: Option<String>, repo: Option<Strin
 }
 
 pub async fn run(what: What, json: bool) {
+    // Not from a card marked 外部风险 (external-risk card spec §5): it does not go through the service, which is asked first.
+    crate::ipc::risk_check().await;
     let out = Out { json };
     match what {
         What::Init { with } => {
@@ -1064,7 +1134,62 @@ pub async fn run(what: What, json: bool) {
         }
         What::Here { project, dir, repo, replace } => here(out, project, dir, repo, replace).await,
         What::Ls { project, all } => ls(out, project, all).await,
+        What::Pm { project, device, clear } => pm(out, project, device, clear).await,
     }
+}
+
+/// `rapp ctx pm`: shows, sets or clears the project manager in the center service's `context` document. Only a device
+/// that uses the center service of the key can (as `here` writes there), and only a device of that key can be one.
+async fn pm(out: Out, project: String, device: Option<String>, clear: bool) -> ! {
+    use crate::ctx_pm::{center_devices, may_be_pm, none_yet, pm_of, project_at, unreachable, Refusal};
+    let what = match (&device, clear) {
+        (Some(_), _) => "没有设项目经理",
+        (None, true) => "没有去掉项目经理",
+        (None, false) => "看不到项目经理",
+    };
+    let refuse = |r: Refusal| -> ! {
+        let extra = r.project.as_ref().map_or(json!({}), |p| json!({"project": {"id": p.id, "name": p.name}}));
+        out.fail_with(r.code, &r.line, extra)
+    };
+    let (url, p) = project_at(&project, what).await.unwrap_or_else(|r| refuse(r));
+    let before = pm_of(&url, &p, what).await.unwrap_or_else(|r| refuse(r));
+    let name = crate::say::plain(&p.name);
+    let pj = json!({"id": p.id, "name": p.name});
+    let looked = |d: String| async { look_all(BTreeSet::from([d.clone()]), Some(&url)).await.remove(&d).unwrap_or(Pm { device: d, ..Default::default() }) };
+    let Some(device) = device else {
+        if !clear {
+            let Some(d) = before else { refuse(none_yet(&p)) };
+            let pm = looked(d).await;
+            out.ok(json!({"project": pj, "pm": pm.json()}), &format!("{name}\n{}", pm.line()))
+        }
+        let Some(old) = before else { out.ok(json!({"project": pj, "pm": null, "before": null}), &format!("{name} 本来就没有项目经理")) };
+        write_pm(&url, &p.id, None).await.unwrap_or_else(|why| refuse(unreachable(&why, what)));
+        out.ok(json!({"project": pj, "pm": null, "before": old}), &format!("{name} 不再有项目经理（原来是 {old}）"))
+    };
+    let own = crate::ctx_store::own_device_id(&crate::ipc::local_dir());
+    let known = if own.as_deref() == Some(device.as_str()) {
+        BTreeMap::new()
+    } else {
+        center_devices(&url).await.unwrap_or_else(|why| refuse(unreachable(&why, what)))
+    };
+    if let Err(line) = may_be_pm(&device, own.as_deref(), &known) {
+        refuse(Refusal { code: "not_same_key", line, project: Some(p.clone()) })
+    }
+    if before.as_deref() != Some(device.as_str()) {
+        write_pm(&url, &p.id, Some(&device)).await.unwrap_or_else(|why| refuse(unreachable(&why, what)));
+    }
+    let pm = looked(device).await;
+    let mut line = format!("{name} 的项目经理：{}", pm.words());
+    if let Some(old) = before.as_deref().filter(|o| *o != pm.device) {
+        line.push_str(&format!("\n原来是 {old}"));
+    }
+    out.ok(json!({"project": pj, "pm": pm.json(), "before": before}), &line)
+}
+
+/// Sets (or, for None, removes) the project manager of the project `id` in the center service's `context` document.
+async fn write_pm(url: &str, id: &str, device: Option<&str>) -> Result<(), Why> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    crate::center::edit_doc(url, "context", now, &|doc| crate::ctx_pm::change_pm(doc, id, device)).await
 }
 
 #[cfg(test)]
@@ -1117,6 +1242,27 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         fs::create_dir_all(t.path().join(".git")).unwrap();
         t
+    }
+
+    #[test]
+    fn pm_parses() {
+        let pm = |project: &str, device: Option<&str>, clear: bool| What::Pm { project: project.into(), device: device.map(String::from), clear };
+        assert_eq!(parse(&s(&["pm", "hemory"])), Ok((pm("hemory", None, false), false)));
+        assert_eq!(parse(&s(&["pm", "hemory", "537063009", "--json"])), Ok((pm("hemory", Some("537063009"), false), true)));
+        assert_eq!(parse(&s(&["pm", "--clear", "hemory"])), Ok((pm("hemory", None, true), false)));
+        for (bad, why) in [
+            (&["pm"][..], "要写项目"),
+            (&["pm", "hemory", "12345"], "9 位数字"),
+            (&["pm", "hemory", "012345678"], "9 位数字"),
+            (&["pm", "hemory", "537063009", "--clear"], "--clear"),
+            (&["pm", "hemory", "537063009", "x"], "多写了"),
+            (&["pm", "hemory", "--all"], "不认识的选项"),
+        ] {
+            let e = parse(&s(bad)).unwrap_err();
+            assert!(e.contains(why), "{bad:?}: {e}");
+        }
+        let e = parse(&s(&["pm", "hemory", "https://u:secret@h/x"])).unwrap_err();
+        assert!(!e.contains("secret"), "{e}");
     }
 
     #[test]

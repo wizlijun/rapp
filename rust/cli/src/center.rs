@@ -74,6 +74,16 @@ pub(crate) async fn get_doc(url: &str, name: &str) -> Result<(u64, Value), Why> 
     }
 }
 
+/// `GET <path>` of a builtin that answers 200 with JSON; 404 is a service without it.
+pub(crate) async fn get_path(url: &str, path: &str) -> Result<Value, Why> {
+    match get(url, path).await {
+        Ok((200, v)) => Ok(v),
+        Ok((404, _)) => Err(Why::TooOld),
+        Ok((code, _)) => Err(Why::Reply(format!("中心服务回了 {code}"))),
+        Err(e) => Err(offline(url, e)),
+    }
+}
+
 /// What a write came to.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Put {
@@ -204,7 +214,7 @@ async fn get(url: &str, path: &str) -> Result<(u16, Value), String> {
 }
 
 /// One request over HTTP/1.1, one connection; a `body` goes out as JSON.
-async fn request(method: &str, url: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
+pub(crate) async fn request(method: &str, url: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
     let host = url.strip_prefix("http://").ok_or("地址不对")?.trim_end_matches('/');
     let ask = async {
         let mut s = TcpStream::connect(host).await.map_err(|e| e.kind().to_string())?;

@@ -18,7 +18,9 @@ import '../ui/overview_model.dart';
 import '../ui/pinned_cards.dart';
 import '../ui/session_block.dart';
 import '../ui/session_model.dart';
+import '../ui/terms_entry.dart' show termsEntry, termsEntryName;
 import '../ui/tokens.dart';
+import '../ui/workspace_store.dart' show AppRef;
 import 'enter_when_open.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
@@ -68,6 +70,9 @@ class _DeviceListState extends State<DeviceList> {
     _enter.dispose();
     super.dispose();
   }
+
+  /// [id]'s 终端 entry.
+  static AppRef _termsOf(String id) => AppRef(id, termsEntry, termsEntryName);
 
   void _tap(SessionEntry e) {
     if (e.sid == null && e.standby != null) {
@@ -164,7 +169,42 @@ class _DeviceListState extends State<DeviceList> {
                     ),
                   ]),
                 ),
+              if (state.firstTermLine(c.id!) case final words?) ...[
+                Padding(
+                  key: Key('phone-first-term-${c.id}'),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('开第一个终端', style: style?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+                    Text(words, style: style?.copyWith(color: t.muted)),
+                  ]),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: phoneTap),
+                    // The 终端 card the pad's overview has on every device (the phone's list has none): the ★ one when
+                    // 终端 is a 常用 here, with its menu; else the default card, a tap and nothing else.
+                    child: switch (state.isFavorite(c.id!, termsEntry)) {
+                      final starred => FavoriteBlock(
+                          state: starred ? state : null,
+                          role: starred ? '常用' : '',
+                          favorite: _termsOf(c.id!),
+                          label: state.labelOf(_termsOf(c.id!)),
+                          verb: state.favoriteVerb(_termsOf(c.id!)),
+                          onTap: state.hubUsable && !c.offline
+                              ? () => state.favoriteVerb(_termsOf(c.id!)) == '恢复'
+                                  ? showTermRestore(context, state, c.id!)
+                                  : state.openFavorite(_termsOf(c.id!))
+                              : null,
+                          keyPrefix: 'phone-first-term-card',
+                          lead: true,
+                        ),
+                    },
+                  ),
+                ),
+              ],
               for (final (favorite: f, :entry) in pins)
+                if (!(entry == null && f.bundle == termsEntry && state.firstTermLine(c.id!) != null))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: ConstrainedBox(

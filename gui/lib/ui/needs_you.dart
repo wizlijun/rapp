@@ -307,6 +307,10 @@ class _NeedsList extends StatelessWidget {
       case NeedKind.app:
         return RappButton.secondary(
             key: Key('need-look-${n.target}'), label: '看看', onPressed: act('look', () => state.goToNeed(n)));
+      // A kept terminal its device stopped opening again (kept-restart spec §5): 「恢复」 opens it again by hand.
+      case NeedKind.keptStop:
+        return RappButton.accent(
+            key: Key('need-restore-${n.target}'), label: '恢复', onPressed: state.hubUsable ? act('restore', go) : null);
       case NeedKind.session:
         return RappButton.accent(
           key: Key('need-reconnect-${n.target}'),

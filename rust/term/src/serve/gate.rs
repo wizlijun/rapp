@@ -102,6 +102,10 @@ pub struct CardView {
     /// What the allow button says, where not 「允许这一次」 (an [`AskOf`] card).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow: Option<String>,
+    /// The terminal that asks is in an external round (external-risk card spec §6): it works on words from a terminal marked
+    /// 外部风险, so what `trust.json` lets through is asked all the same. The apps say 「在处理外部的话」.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub external: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -172,6 +176,10 @@ pub struct Card {
     pub head: Headline,
     /// A card of `ask`, on its caller's own terminal: none for a send or an open.
     pub ask: Option<AskOf>,
+    /// Its caller is in an external round ([`CardView::external`]).
+    pub external: bool,
+    /// It holds what a kept terminal opened again ran (kept-restart spec §6): audited `via: restart`.
+    pub restart: bool,
 }
 
 impl Card {
@@ -192,6 +200,7 @@ impl Card {
             plain: true,
             unknown: self.head.unknown,
             allow: self.ask.as_ref().map(|a| a.allow.clone()),
+            external: self.external,
         }
     }
 
@@ -727,6 +736,8 @@ mod tests {
             wid: 0,
             head: Headline::default(),
             ask: None,
+            external: false,
+            restart: false,
         }
     }
 

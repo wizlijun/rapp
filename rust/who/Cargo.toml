@@ -1,0 +1,15 @@
+[package]
+name = "rapp-who"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The directory (spec 2026-12-14-rapp-who-directory-design): ids, record checks and the text of `rapp who ls`,
+# shared by the center service, the CLI and the service.
+
+[lib]
+name = "rapp_who"
+
+[dependencies]
+serde_json.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

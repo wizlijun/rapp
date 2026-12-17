@@ -38,10 +38,12 @@ import '../host_settings_model.dart' show HostActResult, askHostAct, hostActWhy,
 import '../hub_client.dart';
 import '../model_tier.dart' show AiRun, ModelPolicy, ModelTable, Tier, markOf, policyOfRows, tierWord;
 import '../model_tier.dart' as model_tier show tierOf;
+import '../project_pm_model.dart';
 import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
 import '../pages/sync_section.dart' show sizeOver, bytesText;
 import '../state/apps_sync.dart';
+import '../state/center_part.dart';
 import '../state/doc_sync.dart';
 import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
@@ -63,6 +65,7 @@ import '../state/pins_sync.dart';
 import '../state/rules_sync.dart';
 import '../state/state_sync.dart';
 import '../state/sync_log.dart';
+import '../state/who_dir.dart';
 import '../state/workspace_sync.dart';
 import 'needs_log.dart';
 import 'compute_today.dart' show ComputeInput, computeDayBounds, computeDayKey, computeSameDay;
@@ -73,6 +76,7 @@ import '../load_model.dart';
 import '../service_client.dart'
     show ServiceException, ServiceFiles, ServiceMonitor, termFrontConsent, termFrontDenied, termFrontNotFound;
 import '../permissions.dart';
+import 'qr_scan_page.dart' show QrScanner, scanConnectQr;
 import '../embed/app_profile.dart';
 import '../embed/app_state.dart';
 import '../embed/state_rules.dart';
@@ -90,6 +94,7 @@ import '../view/beside.dart';
 import '../view/show_copy.dart' show ViewFile, shownByUsWhenSent;
 import 'app_opens.dart';
 import 'card_memory.dart';
+import 'auto_project.dart';
 import 'crew.dart';
 import 'components_source.dart' show ComponentsSource, componentsSourceOf, switchComponent;
 import 'app_profile_store.dart';
@@ -190,7 +195,12 @@ class TermFail {
   static const diag = {TermNext.diag, TermNext.retry};
 }
 
-enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier, modelStop }
+enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier, modelStop, keptStop }
+
+/// 「需要你」's row for a kept terminal its device stopped opening again (kept-restart spec §5): [name] the terminal's,
+/// [device] the device's name, [n] how many times it had been opened again (taken away once more since).
+String keptStopText(String name, String device, int n) =>
+    '「$name」@ $device：10 分钟里断了 ${n + 1} 次，先不自动重开了。查一下原因，再点「恢复」';
 
 /// 「需要你」's row for an AI terminal of a project on a tier below the project's least (model tier spec §6): [title]
 /// the card's, [mark] what its mark says, [tier] its tier, [project] the project's name, [least] what it asks.
@@ -267,6 +277,7 @@ class NeedItem {
         NeedKind.hostCron => target,
         NeedKind.modelTier => 'tier\n$device\n$target',
         NeedKind.modelStop => 'stop\n$device\n$target',
+        NeedKind.keptStop => 'kstop\n$device\n$target',
       };
 
   /// This time it happened, for 忽略这一条 (spec §3): a terminal's ask is its [key] and the program's `seq`; the rest are
@@ -1726,6 +1737,11 @@ class MainState extends ChangeNotifier {
         }
       case NeedKind.device:
         showDevice(n.target);
+      case NeedKind.keptStop:
+        // Opened by a person again: its device starts counting over (kept-restart spec §5).
+        corner = null;
+        notifyListeners();
+        if (n.device != null) unawaited(restoreSaved(n.device!, [TermStopped(n.target, '').key]));
       case NeedKind.hostSuggest || NeedKind.hostCron:
         // 「设置 Host ›」 and the Host's settings need a screen to open on: the row's own buttons do that (needs_you.dart).
         corner = null;
@@ -2735,6 +2751,21 @@ class MainState extends ChangeNotifier {
     }
   }
 
+  /// Kept terminals a device no longer opens again by itself, taken away too often (kept-restart spec §5): from the own host
+  /// row of the lists read here. One row each; a new stop is a new one. [NeedItem.target] is its id.
+  Iterable<NeedItem> _keptStopNeeds(Set<String> seen) sync* {
+    for (final id in {?localLoadId, ...?hub?.termLists.keys}) {
+      final list = _termListOf(id);
+      if (list == null || (id != localLoadId && _offlineSince.containsKey(id))) continue;
+      for (final s in list.own?.stopped ?? const <TermStopped>[]) {
+        final sit = 'kstop\n$id\n${s.id}\n${s.at}';
+        seen.add(sit);
+        yield NeedItem(NeedKind.keptStop, s.id, keptStopText(s.name, loadDeviceName(id), s.n), _termNeedSeq.putIfAbsent(sit, () => ++_seq),
+            device: id, title: s.name, at: _firstSeen(sit), sit: sit);
+      }
+    }
+  }
+
   /// Sets project [id]'s 至少用哪一档 (model tier spec §6); null: 不限.
   void setProjectMinTier(String id, Tier? tier) {
     final p = _project(id);
@@ -2905,6 +2936,7 @@ class MainState extends ChangeNotifier {
   /// This machine's service changed: only a new load, id or 「记录终端历史」 is news here.
   void _onMonitor() {
     final m = monitor!;
+    _placeByRule();
     _tellHubName(m.status?.name);
     _stampLoads();
     final switched = m.termHistory != _termHistorySeen;
@@ -4158,6 +4190,7 @@ class MainState extends ChangeNotifier {
     out.addAll(_hostCronNeeds(seen));
     out.addAll(_modelTierNeeds(seen));
     out.addAll(_modelStopNeeds(seen));
+    out.addAll(_keptStopNeeds(seen));
     if (_fromService) out.addAll(_serviceNeeds());
     for (final r in _records.values) {
       if (r.phase == Phase.disconnected) seen.add('sess\n${r.key}');
@@ -4922,7 +4955,9 @@ class MainState extends ChangeNotifier {
   }
 
   void _onHub() {
+    _trackFirstDevice();
     _tellMe();
+    _placeByRule();
     _stampLoads();
     final back = <String>{};
     for (final p in hub!.takePresence()) {
@@ -7475,6 +7510,7 @@ class MainState extends ChangeNotifier {
     String? refused;
     final term = await hub!.openTerm(id, shell: shell, app: app, from: from, onInstead: (a) => refused = a);
     if (ask?.cancelled ?? false) return _endUnwanted(id, term);
+    _firstTermDone();
     try {
       await hub?.terms(id);
     } catch (_) {}
@@ -7505,7 +7541,10 @@ class MainState extends ChangeNotifier {
   /// becomes its device's last one.
   void _noteLastTerm() {
     final r = current;
-    if (r != null && isTermApp(r.app)) _lastTerm[r.id] = r.app;
+    if (r != null && isTermApp(r.app)) {
+      _lastTerm[r.id] = r.app;
+      _firstTermDone();
+    }
   }
 
   bool _termListed(String device, String term) =>
@@ -7771,9 +7810,10 @@ class MainState extends ChangeNotifier {
       p.members.removeWhere((m) => m.key == key);
       changed |= p.members.length != n;
     }
-    final n = workspace.everywhere.length;
+    final n = workspace.everywhere.length, h = workspace.byHand.length;
     workspace.everywhere.removeWhere((a) => a.key == key);
-    changed |= workspace.everywhere.length != n;
+    workspace.byHand.removeWhere((a) => a.key == key);
+    changed |= workspace.everywhere.length != n || workspace.byHand.length != h;
     if (changed) _saveWorkspace();
   }
 
@@ -7828,6 +7868,41 @@ class MainState extends ChangeNotifier {
   }
 
   /// Renames text terminal [term] of device [device]; an invalid name or the device's refusal is thrown.
+  /// The listed row of text terminal [term] on [device] (this machine's too); null when it is not listed.
+  TermRow? listedTermRow(String device, String term) =>
+      !isTermApp(term) ? null : _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull;
+
+  /// Whether text terminal [term] on [device] is marked 外部风险 (external-risk spec §3.3).
+  bool termRiskOf(String device, String term) => listedTermRow(device, term)?.risk == true;
+
+  /// Whether text terminal [term] on [device] (a Host's) is handling words marked 外部风险 (external-risk spec §6).
+  bool termExternalRoundOf(String device, String term) => listedTermRow(device, term)?.externalRound == true;
+
+  /// The words of a refusal that mean the device's rApp does not know 外部风险 yet.
+  static const riskOldWords = ['unknown op', 'unknown cmd', 'unknown command', 'unsupported', 'not supported', 'old version'];
+
+  /// Marks text terminal [term] on [device] 外部风险 ([on]) or takes the mark off, from its card's menu (external-risk
+  /// spec §3.2: a person's tap, so it takes effect at once); says how it went.
+  Future<void> setTermRisk(String device, String term, {required bool on}) async {
+    final h = hub;
+    if (h == null || !hubUsable) {
+      say('没连上设备，连上后再试');
+      return;
+    }
+    String words;
+    try {
+      await h.riskTerm(device, term, off: !on);
+      words = on ? '已标为外部风险' : '已取消外部风险';
+    } catch (err) {
+      final why = err is HubException ? err.message : '$err';
+      words = riskOldWords.any(why.contains)
+          ? '这台设备的 rApp 版本太旧，先升级再用外部风险'
+          : (on ? '没标上外部风险：$why' : '没取消外部风险：$why');
+    }
+    if (_disposed) return;
+    say(words);
+  }
+
   Future<void> renameTerm(String device, String term, String name) async {
     final clean = cleanTermName(name);
     if (clean == null) throw const FormatException('名字不能为空，不能有控制字符，最长 64 个字符');
@@ -8861,8 +8936,53 @@ class MainState extends ChangeNotifier {
   /// The app runs its own hub and it has said it holds no devices: the 还没有设备 card (LAN first launch).
   bool get noDevicesYet => caps.hubInProcess && (hub?.hostsKnown ?? false) && hub!.hosts.isEmpty;
 
+  /// Whether the hub's first device list this run was empty (null before it came): only a phone that started with no
+  /// device can add its first one. One that had a device, removed it and added another is not new.
+  bool? _startedEmpty;
+
+  /// 开第一个终端 (first-run spec 5.2): the phone went from no device to one → waiting for the first terminal; any
+  /// other count while waiting (a second device, the only one removed) → done. A phone that had its device before
+  /// this run never waits.
+  void _trackFirstDevice() {
+    final h = hub;
+    if (!caps.hubInProcess || h == null || !h.hostsKnown) return;
+    final n = h.hosts.length;
+    final was = prefs.firstTerm;
+    _startedEmpty ??= n == 0;
+    if (was == FirstTerm.pending && n != 1) prefs.firstTerm = FirstTerm.done;
+    if (was == FirstTerm.none && _startedEmpty! && n == 1) prefs.firstTerm = FirstTerm.pending;
+    if (prefs.firstTerm != was) _writePrefs();
+  }
+
+  /// A text terminal was opened: 开第一个终端 is never shown again.
+  void _firstTermDone() {
+    if (prefs.firstTerm != FirstTerm.pending) return;
+    prefs.firstTerm = FirstTerm.done;
+    _writePrefs();
+  }
+
+  /// The small words of 开第一个终端 under [device] (first-run spec 5.2), or null when it is not shown: only while
+  /// waiting for the first terminal and [device] is the phone's only one. 开在这台电脑的主目录 only when its list says
+  /// it has no live terminal and no saved one (a new one starts beside the live one typed in last, else in the newest
+  /// saved one's directory); before the list comes, the plain words.
+  String? firstTermLine(String device) {
+    final h = hub;
+    if (!caps.hubInProcess || h == null || prefs.firstTerm != FirstTerm.pending) return null;
+    if (h.hosts.length != 1 || h.hosts.single.id != device) return null;
+    final list = h.termLists[device];
+    final home = list != null &&
+        list.error == null &&
+        !list.off &&
+        !list.terms.any((r) => !r.dead) &&
+        savedTerms(device).isEmpty;
+    return home ? '开在这台电脑的主目录' : '在这台电脑上开一个终端';
+  }
+
   /// 看演示 on the 还没有设备 card (`main_mobile.dart` sets it); null where there is none.
   VoidCallback? openDemo;
+
+  /// The scanner behind 扫码添加 on the 还没有设备 card; tests put a fake one here.
+  QrScanner scanQr = scanConnectQr;
 
   /// 添加设备 was tapped somewhere else (the 还没有设备 card): the device list opens with its add form.
   bool get addDeviceAsked => _addDeviceAsked;
@@ -8908,6 +9028,13 @@ class MainState extends ChangeNotifier {
   // ---- prefs ----
   void setTheme(RappTheme t) {
     prefs.theme = t;
+    _save();
+  }
+
+  /// 画布的外观 (U22): every canvas's look, saved. [_save] tells the listeners: every canvas page that is up hears it and
+  /// gives its page the new colours.
+  void setCanvasLook(CanvasLook l) {
+    prefs.canvasLook = l;
     _save();
   }
 
@@ -9441,13 +9568,18 @@ class MainState extends ChangeNotifier {
   void savePrefs() => _save();
 
   void _save() {
+    _writePrefs();
+    notifyListeners();
+  }
+
+  /// [_save] without telling the listeners.
+  void _writePrefs() {
     try {
       final dir = data.prefsDir();
       if (dir != null) prefs.save(dir); // no device id yet: keep defaults, write nothing (R22)
     } catch (e) {
       hint = '偏好没有保存：${_fsReason(e)}';
     }
-    notifyListeners();
   }
 
   String _fsReason(Object e) => e is FileSystemException ? (e.osError?.message ?? e.message) : "$e";
@@ -9589,6 +9721,7 @@ class MainState extends ChangeNotifier {
     } else {
       workspace.everywhere.removeWhere((a) => a.key == cardId);
     }
+    _placedByHand(cardId);
     _saveWorkspace();
   }
 
@@ -9660,7 +9793,8 @@ class MainState extends ChangeNotifier {
 /// 「自由区」 in a session card's tick list: [key]'s session is in 自由区 beside its projects ([on]) or only in them.
   /// In no project it is in 自由区 anyway: nothing to change.
   void setSessionFreeZone(String key, bool on) {
-    var changed = false;
+    // One the rule left out is in 自由区 once a person ticks it (SF-261217-04).
+    var changed = on && _placedByHand(key);
     for (final p in workspace.projects) {
       for (final m in p.members) {
         if (m.key == key && m.free != on) {
@@ -9722,6 +9856,7 @@ class MainState extends ChangeNotifier {
   bool addMember(String projectId, AppRef app) {
     final p = _project(projectId);
     if (p == null || p.members.any((m) => m.key == app.key)) return false;
+    _placedByHand(app.key);
     p.members.add(Member(AppRef(app.device, app.bundle, oneLine(app.name)), '', _alsoFree(app.key)));
     _saveWorkspace();
     return true;
@@ -9730,6 +9865,7 @@ class MainState extends ChangeNotifier {
   void removeMember(String projectId, String key) {
     final p = _project(projectId);
     if (p == null) return;
+    _placedByHand(key);
     p.members.removeWhere((m) => m.key == key);
     _saveWorkspace();
   }
@@ -10267,16 +10403,60 @@ class MainState extends ChangeNotifier {
     }
   }
 
-  /// The projects [key]'s session is a member of, in project order.
+  /// The projects [key]'s session is a member of, in project order; [unplacedTag] alone for a terminal a program opened
+  /// that the rule put in none (SF-261217-04): only in 全部.
   List<String> tagsOfSession(String key) =>
-      sessionTags(projects, key, everywhere: {for (final a in workspace.everywhere) a.key});
+      withLeftOut(sessionTags(projects, key, everywhere: {for (final a in workspace.everywhere) a.key}), key, _leftOutByRule);
+
+  /// [key]'s session is a live terminal a program opened ([placedByRule]) in no project, not in 「所有项目」 and not placed by
+  /// a person since: the rule found no project for it, so it is in none and not in 自由区 either (SF-261217-04).
+  bool _leftOutByRule(String key) {
+    final slash = key.indexOf('/');
+    if (slash <= 0) return false;
+    final term = key.substring(slash + 1);
+    if (!isTermApp(term)) return false;
+    final row = _termListOf(key.substring(0, slash))?.terms.where((r) => r.id == term).firstOrNull;
+    return row != null && placedByRule(row) && openToRule(workspace, key);
+  }
+
+  /// Puts each live terminal a program opened that the rule settles on into its project (SF-261217-04, auto_project.dart):
+  /// on every list from this machine's service and from the hub. One save for all; nothing when none.
+  void _placeByRule() {
+    final lists = <String, List<TermRow>>{};
+    for (final id in {...?hub?.termLists.keys, ?monitor?.status?.id}) {
+      final l = _termListOf(id);
+      if (l != null && !l.off && l.error == null) lists[id] = l.terms;
+    }
+    final adds = rulePlacements(workspace, lists, nameOf: (r) => termDisplayName(r.shown, r.host));
+    if (adds.isEmpty) return;
+    for (final a in adds) {
+      _project(a.projectId)?.members.add(Member(a.app));
+    }
+    _saveWorkspace();
+  }
+
+  /// A person placed [key]'s session (ticked or unticked a project, 自由区 or 「所有项目」): when it is a live terminal a
+  /// program opened, the rule leaves it alone from now on ([Workspace.byHand]). Whether that is new; the caller saves.
+  bool _placedByHand(String key) {
+    final slash = key.indexOf('/');
+    if (slash <= 0 || workspace.byHand.any((a) => a.key == key)) return false;
+    final device = key.substring(0, slash), term = key.substring(slash + 1);
+    final row = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull;
+    if (row == null || !placedByRule(row)) return false;
+    workspace.byHand.add(AppRef(device, term, oneLine(termDisplayName(row.shown, row.host))));
+    while (workspace.byHand.length > byHandMax) {
+      workspace.byHand.removeAt(0);
+    }
+    return true;
+  }
 
   /// Which input-history records sit inside the current scope (null in 全部: all of them). Each session's tags are
   /// read once per call, so make one per list build.
   bool Function(InputEntry)? historyScope() {
     final s = scope;
     if (!s.filters) return null;
-    final ps = projects, tags = recordTagger(ps, everywhere: {for (final a in workspace.everywhere) a.key});
+    final ps = projects,
+        tags = recordTagger(ps, everywhere: {for (final a in workspace.everywhere) a.key}, leftOut: _leftOutByRule);
     return (e) => inScope(s, tags(e.projectId, e.session), ps);
   }
 
@@ -10285,7 +10465,8 @@ class MainState extends ChangeNotifier {
         NeedKind.session || NeedKind.app => tagsOfSession(n.target),
         // A terminal row's target is the terminal's id: [goToNeed] opens it as `<device>/<id>`.
         NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => tagsOfSession('${n.device}/${n.target}'),
-        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => null,
+        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron ||
+        NeedKind.keptStop => null,
       };
 
   bool needInScope(NeedItem n) {
@@ -10332,7 +10513,8 @@ class MainState extends ChangeNotifier {
     return outsideNeeds.any((n) => switch (n.kind) {
           NeedKind.session || NeedKind.app => ks.contains(n.target),
           NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => ks.contains('${n.device}/${n.target}'),
-          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => false,
+          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron ||
+          NeedKind.keptStop => false,
         });
   }
 
@@ -10343,6 +10525,10 @@ class MainState extends ChangeNotifier {
     if (to.kind == ScopeKind.project) {
       positions.of(to.projectId!).last = key;
       switchProject(to.projectId!, toOverview: false);
+    } else if (to.kind == ScopeKind.all) {
+      // One the rule left out of every project and 自由区 is only in 全部 (SF-261217-04).
+      _leave();
+      _setScope(null, false);
     } else {
       switchFreeZone(toOverview: false);
     }
@@ -10744,12 +10930,30 @@ class MainState extends ChangeNotifier {
   /// The records the canvases draw, by project (canvas plan C7).
   late final GatherRecords gatherRecords;
 
+  /// 能力目录, read whole for the read-only directory page (who-directory spec §7.6).
+  late final WhoDir whoDir;
+
   /// The canvases' files and the derivation (canvas plan C6).
   late final CanvasLink canvasLink;
 
   /// Which device has each project's repo, its canvas files and the entries' summaries (canvas plan C6, C14).
   late final CanvasIndex canvasIndex;
   AppLifecycleListener? _canvasLife;
+
+  /// 项目经理 (ctx-project-pm): each project's responsible Host, in the center service's `context` document.
+  late final ProjectPms projectPms;
+
+  /// What the 项目经理 line and picker show of device [id]: its name, its Host's name when one is on duty, online.
+  PmDevice pmDevice(String id) {
+    final p = hostPresenceOf(id);
+    return PmDevice(
+      id: id,
+      name: deviceName(id),
+      host: p != null && p.kind == HostKind.on ? p.name : null,
+      online: deviceOnline(id),
+      here: id == localLoadId,
+    );
+  }
   late String _projectsSeen;
 
   // ---- the open canvas (canvas plan C C1–C3, C9) ----
@@ -10785,7 +10989,7 @@ class MainState extends ChangeNotifier {
       pane: pane,
       drag: drag,
       touch: touch,
-      theme: () => canvasTheme(tokensFor(prefs.theme)),
+      theme: () => canvasTheme(tokensFor(prefs.theme), prefs.canvasLook),
       deviceName: deviceName,
       say: say,
       clock: _now,
@@ -10947,9 +11151,12 @@ class MainState extends ChangeNotifier {
     );
     history.onRemoved = inputsSync.removed;
     gatherRecords = GatherRecords(localDir: data.localDir, log: syncLog, clock: _now);
-    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
+    whoDir = WhoDir(log: syncLog, clock: _now);
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords, whoDir]) {
+      // Handed over before listening: with no service in use the part is told so at once, and this state is not
+      // built yet to hear it.
+      _addPart(p);
       p.addListener(notifyListeners);
-      stateSync?.addPart(p);
     }
     canvasLink = AppCanvasLink(hub: () => hub, monitor: () => monitor, online: deviceOnline);
     canvasIndex = CanvasIndex(
@@ -10960,6 +11167,16 @@ class MainState extends ChangeNotifier {
       projects: () => workspace.projects,
       clock: _now,
     )..addListener(notifyListeners);
+    projectPms = ProjectPms(
+      center: () => switch (stateSync?.link) { final l? => LinkPmCenter(l), null => null },
+      whyNot: () => switch (stateSync?.status) {
+        null || StateStatus.off || StateStatus.none => PmBlock.noCenter,
+        _ => PmBlock.unreachable,
+      },
+      logic: () => switch (hub) { final h? when h.alive => HubPmLogic(h), _ => null },
+      own: () => localLoadId,
+      clock: _now,
+    );
     _projectsSeen = _projectsKey();
     // Not in tests: they play every platform on one machine, and the switch would turn up where it is not.
     final posOs = Platform.environment.containsKey('FLUTTER_TEST')
@@ -10982,8 +11199,18 @@ class MainState extends ChangeNotifier {
         onError: say,
         log: syncLog,
       );
-      stateSync?.addPart(pos);
+      _addPart(pos);
       card_menu.onCardAction = pos.onCardAction;
+    }
+  }
+
+  /// Hands [p] to the center service; with none at all (no [stateSync]) it is told so at once, as with one switched off.
+  void _addPart(CenterPart p) {
+    final s = stateSync;
+    if (s == null) {
+      p.detach(reachable: true);
+    } else {
+      s.addPart(p);
     }
   }
 
@@ -11255,8 +11482,9 @@ class MainState extends ChangeNotifier {
     quickSync?.dispose();
     _canvasLife?.dispose();
     canvasIndex.removeListener(notifyListeners);
+    projectPms.dispose();
     canvasIndex.dispose(); // stops it first: it lets go of its watches before the records go
-    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords]) {
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync, gatherRecords, whoDir]) {
       stateSync?.parts.remove(p);
       p.dispose();
     }

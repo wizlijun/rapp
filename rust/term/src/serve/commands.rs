@@ -157,6 +157,37 @@ pub(super) struct Text {
     allow_once: bool,
     #[serde(default)]
     deny: bool,
+    /// Not sent when anything was typed into the terminal less than this many milliseconds ago (the Host component's
+    /// `rapp host send`, SF-261217-03); the run looks, as it sends. An old run does not know it.
+    #[serde(default)]
+    quiet_ms: Option<u64>,
+    /// The words came from a terminal marked 外部风险 (external-risk card spec §6): the terminal they go to is in an external
+    /// round from now until it rests again.
+    #[serde(default)]
+    external: bool,
+}
+
+/// What a `risk` asks ([`Worker::risk_cmd`]). `caller` is the terminal the command was run in, `caller_pid` the process that ran
+/// it; `far` what its device says of it when that is another one; `here` this device's id.
+#[derive(Deserialize, Debug)]
+pub struct RiskReq {
+    pub term: String,
+    #[serde(default)]
+    pub off: bool,
+    /// The service made sure a person asks (the app on this machine, a paired client): taken off at once.
+    #[serde(default)]
+    pub person: bool,
+    #[serde(default)]
+    pub caller: Option<Caller>,
+    #[serde(default)]
+    pub caller_pid: Option<u32>,
+    #[serde(default)]
+    pub far: Option<Far>,
+    #[serde(default)]
+    pub here: Option<String>,
+    /// How long to wait for a person, as `--hold` (exec-permission spec §4.6).
+    #[serde(default)]
+    pub hold: Option<u64>,
 }
 
 /// Whether what `st`'s program asks is answered with a key: a permission, or it does not say what. Claude Code (2.1.339)
@@ -415,6 +446,7 @@ impl Worker {
     /// Every live terminal as `rapp term ls` shows it; `busy` when one more may be.
     pub(super) async fn told(&self) -> Value {
         let (live, busy) = self.sure_statuses().await;
+        super::risk::look(&self.rounds, &live, !busy, pty_id);
         let terms: Vec<Value> = live
             .iter()
             .map(|s| {
@@ -428,6 +460,9 @@ impl Worker {
                     ("by", s.by().map(|x| json!(x))),
                     ("host_agent", self.is_host(s).then_some(json!(true))),
                     ("keep", self.is_kept(&pty_id(s)).then_some(json!(true))),
+                    ("restarted", self.restart.restarted(&pty_id(s), s.pid).map(|t| json!(t))),
+                    ("risk", self.is_risk(&pty_id(s)).then_some(json!(true))),
+                    ("external_round", super::risk::in_round(&self.rounds, &pty_id(s)).then_some(json!(true))),
                     ("ai", s.ai.as_ref().map(|x| json!(x))),
                     ("need", s.need.as_ref().map(|x| json!(x))),
                 ] {
@@ -698,6 +733,11 @@ impl Worker {
                 Err(e) => return e,
             },
         };
+        if t.external {
+            // Before it goes in: whatever the terminal does on it is in the round.
+            super::risk::begin(&self.rounds, &pty_id(&st), st.st().as_ref());
+            self.rescan.send_modify(|g| *g += 1);
+        }
         if t.answer.is_some() {
             if let Some(v) = self.answer_gated(who, here, &st, t).await {
                 return v;
@@ -731,6 +771,9 @@ impl Worker {
         }
         let seq = t.answer.or(t.seq).or(now.map(|s| s.seq));
         what["seq"] = json!(seq);
+        if let Some(ms) = t.quiet_ms {
+            what["quiet_ms"] = json!(ms);
+        }
         let (path, token) = self.reach(st)?;
         if st.new_holder() {
             what["answer"] = json!(t.answer.is_some());
@@ -883,11 +926,18 @@ impl Worker {
     /// [`PEER_LINE`] bytes; `next` is the first that did not. One that would not fit even alone is left out.
     pub(super) async fn ended_rows(&self, parked: bool, from: u64) -> Value {
         let live = self.pty_statuses().await;
+        let risks = super::lock(&self.risk).clone();
         let page = move |all: Vec<Snapshot>| {
             let is_parked = |s: &Snapshot| s.end.as_ref().is_some_and(|e| e.how == "parked");
             let from = usize::try_from(from).unwrap_or(usize::MAX);
             let used = json!({ "ok": true, "rows": [] }).to_string().len() + NEXT_ROOM;
-            let rows = all.iter().filter(|s| is_parked(s) == parked).enumerate().skip(from).map(|(n, s)| (n, peer_row(s, false)));
+            let rows = all.iter().filter(|s| is_parked(s) == parked).enumerate().skip(from).map(|(n, s)| {
+                let mut row = peer_row(s, false);
+                if risks.contains(&id_of(&s.key)) {
+                    row["risk"] = json!(true);
+                }
+                (n, row)
+            });
             let (rows, next) = fit_peer(used, rows);
             let mut v = json!({ "ok": true, "rows": rows });
             if let Some(n) = next {
@@ -910,9 +960,13 @@ impl Worker {
         let called = st.as_ref().ok().map(|s| s.name.clone());
         let id = id_of(&key);
         let answer = id.clone();
+        let risk = self.is_risk(&id);
         let read = move || {
             let Record { live, snap, lines, next } = read_record(&dir, &key, boot, called, from, RECORD_PAGE)?;
             let mut v = json!({ "ok": true, "term": answer, "live": live, "row": peer_row(&snap, live) });
+            if risk {
+                v["row"]["risk"] = json!(true);
+            }
             let used = v.to_string().len() + r#","lines":[]"#.len() + NEXT_ROOM;
             let (lines, cut) = fit_peer(used, lines.into_iter().map(|(at, l)| (at, peer_line(l))));
             v["lines"] = Value::Array(lines);
@@ -975,11 +1029,153 @@ impl Worker {
             if !changed {
                 return;
             }
+            if !keep {
+                self.restart.forget(id);
+            }
+            // Those gone for good with no record left go from both.
             kept.retain(|k| k == id || key::named(k).is_some_and(|k| saved::path(&self.opts.pty_dir, &k).exists()));
             kept.clone()
         };
+        self.restart.retain(&ids);
         let _ = super::kept::save(&self.opts.pty_dir, &ids);
         self.rescan.send_modify(|g| *g += 1);
+    }
+
+    /// Whether `who` is this device's Host Agent terminal, as [`Worker::asker`] tells it for the gates.
+    fn asked_by_host(&self, who: Option<Asker<'_>>) -> bool {
+        who.is_some_and(|w| w.far.is_none() && super::lock(&self.host).as_deref() == Some(w.caller.term.as_str()))
+    }
+
+    /// The kept terminals not opened again any more (kept-restart spec §5), for the list: their names from their records.
+    pub(super) fn stopped_rows(&self) -> Vec<super::kept::StoppedRow> {
+        let kept = super::lock(&self.kept).clone();
+        self.restart
+            .stopped(&kept)
+            .into_iter()
+            .map(|(id, at, n)| {
+                let name = key::named(&id).and_then(|k| saved::read(&self.opts.pty_dir, &k)).map(|s| s.name).unwrap_or_default();
+                super::kept::StoppedRow { name: super::plain(name), id, at, n }
+            })
+            .collect()
+    }
+
+    /// Whether the terminal `id` is marked 外部风险.
+    pub(super) fn is_risk(&self, id: &str) -> bool {
+        super::lock(&self.risk).contains(id)
+    }
+
+    /// Mark the terminal `id` 外部风险, or not; written down at once, without the terminals that are gone for good (no record
+    /// left), as [`Worker::set_kept`] does. Every watch hears it now.
+    pub(super) fn set_risk(&self, id: &str, on: bool) {
+        let ids = {
+            let mut risks = super::lock(&self.risk);
+            let changed = if on { risks.insert(id.to_string()) } else { risks.remove(id) };
+            if !changed {
+                return;
+            }
+            risks.retain(|k| k == id || key::named(k).is_some_and(|k| saved::path(&self.opts.pty_dir, &k).exists()));
+            risks.clone()
+        };
+        let _ = super::risk::save(&self.opts.pty_dir, &ids);
+        self.rescan.send_modify(|g| *g += 1);
+    }
+
+    /// `risk` (external-risk card spec §3.2): marks the terminal `req.term` 外部风险 at once, for anyone; with `off` takes the mark
+    /// off. Never for the marked terminal itself, nor for any other marked one: neither the caller it names nor the terminal the
+    /// process that ran it runs in may be. At once for a person ([`RiskReq::person`]); else a card on the marked terminal waits
+    /// for a person to allow it, and the answer is what came of it. A terminal not alive is taken off only by a person, by its id.
+    pub(super) async fn risk_cmd(&self, req: &RiskReq, gone: impl Future<Output = ()>) -> Value {
+        let st = match self.resolve(&req.term).await {
+            Ok(st) => st,
+            Err(e) => {
+                // Put away, say: a person may still take its mark off.
+                if req.off && req.person && e["error"] == code::NOT_FOUND && is_term(&req.term) && self.is_risk(&req.term) {
+                    if let Some(v) = self.risk_refused(req, &req.term).await {
+                        return v;
+                    }
+                    self.set_risk(&req.term, false);
+                    return json!({ "ok": true, "term": req.term, "risk": false });
+                }
+                return e;
+            }
+        };
+        let id = pty_id(&st);
+        if !req.off {
+            // What a person said to taking an earlier mark off is no answer for this one: told, it is not asked again.
+            let decided_off = |c: &super::gate::Card| c.result.is_some() && c.ask.as_ref().is_some_and(|a| a.key == super::risk::OFF_KEY);
+            if self.gate.card(&id).is_some_and(|c| decided_off(&c)) {
+                self.gate.told(&id);
+            }
+            self.set_risk(&id, true);
+            return json!({ "ok": true, "term": id, "risk": true });
+        }
+        if let Some(v) = self.risk_refused(req, &id).await {
+            return v;
+        }
+        if !self.is_risk(&id) {
+            return json!({ "ok": true, "term": id, "risk": false });
+        }
+        if req.person {
+            self.set_risk(&id, false);
+            return json!({ "ok": true, "term": id, "risk": false });
+        }
+        let here = req.here.clone().filter(|h| !h.is_empty()).or_else(|| super::lock(&self.here).clone()).unwrap_or_default();
+        let who = Asker::new(&here, req.caller.as_ref(), req.far.as_ref());
+        self.risk_off_card(who, &st, req.hold, gone).await
+    }
+
+    /// The answer when the mark on `id` may not be taken off for `req`: its caller (as named, or as the process that ran it shows)
+    /// is a terminal marked 外部风险, that one or another. `busy` when the terminal the process runs in does not answer now.
+    async fn risk_refused(&self, req: &RiskReq, id: &str) -> Option<Value> {
+        let no = || Some(json!({ "error": super::risk::RISK_CARD, "msg": super::risk::RISK_CARD_MSG, "term": id }));
+        // Only a caller of this device can be one of these terminals.
+        if let Some(c) = req.caller.as_ref().filter(|_| req.far.is_none()) {
+            if c.term == id || self.is_risk(&c.term) {
+                return no();
+            }
+        }
+        let pid = req.caller_pid?;
+        match self.run_in(pid).await {
+            Ok(Some(s)) if pty_id(&s) == id || self.is_risk(&pty_id(&s)) => no(),
+            Ok(_) => None,
+            Err(e) => Some(json!({ "error": e, "term": id })),
+        }
+    }
+
+    /// `external_round` (external-risk card spec §6): the terminal `term` is in an external round from now until it rests again.
+    pub(super) async fn external_round(&self, term: &str) -> Value {
+        let st = match self.resolve(term).await {
+            Ok(st) => st,
+            Err(e) => return e,
+        };
+        let id = pty_id(&st);
+        super::risk::begin(&self.rounds, &id, st.st().as_ref());
+        self.rescan.send_modify(|g| *g += 1);
+        json!({ "ok": true, "term": id })
+    }
+
+    /// Whether the command of `who` is the turn of a terminal of this device in an external round, as it is now: one that rests
+    /// again (or is gone) is in none any more.
+    pub(super) async fn in_external_round(&self, who: Option<Asker<'_>>) -> bool {
+        let Some(term) = who.filter(|w| w.far.is_none()).map(|w| w.caller.term.as_str()) else { return false };
+        if !super::risk::in_round(&self.rounds, term) {
+            return false;
+        }
+        let Some(id) = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none()) else { return true };
+        match self.find_pty(&id.name).await {
+            Ok(st) => {
+                if super::risk::look(&self.rounds, std::slice::from_ref(&st), false, pty_id) {
+                    self.rescan.send_modify(|g| *g += 1);
+                }
+            }
+            // Gone for sure: so is its round. Busy: it stays.
+            Err(e) if e != TERM_BUSY => {
+                super::lock(&self.rounds).remove(term);
+                self.rescan.send_modify(|g| *g += 1);
+            }
+            Err(_) => {}
+        }
+        super::risk::in_round(&self.rounds, term)
     }
 
     /// Mark the terminal `term`, which the caller opened, as one opened to stay, or with `off` as one that is not
@@ -1005,6 +1201,9 @@ impl Worker {
             if live.iter().filter(same).filter(|s| self.is_kept(&pty_id(s))).count() >= MAX_KEPT {
                 return refused(code::KEEP_FULL, &st);
             }
+        }
+        if !off {
+            self.restart.marked(&id, self.asked_by_host(who));
         }
         self.set_kept(&id, !off);
         json!({ "ok": true, "term": id, "keep": !off })
@@ -1107,10 +1306,11 @@ impl Worker {
         };
         let (by, opener) = opener.map_or((None, None), |(by, st)| (Some(by), st));
         let (app, tty) = self.beside(opener.as_ref(), &launchers)?;
-        let new = NewTerm { name, by: by.as_ref(), background: true, never_late: true, enter: false };
+        let new = NewTerm { name, by: by.as_ref(), background: true, never_late: true, ..NewTerm::default() };
         let st = self.start_named(&app, &shell.path, Some(cwd), None, tty.as_deref(), new).await?;
         // While `opening` is still held: the next open counts it as it should.
         if keep {
+            self.restart.marked(&pty_id(&st), self.asked_by_host(who));
             self.set_kept(&pty_id(&st), true);
         }
         Ok((st, line))
@@ -1432,6 +1632,10 @@ impl Worker {
 }
 
 mod gated;
+#[cfg(unix)]
+mod restart;
+#[cfg(unix)]
+pub(super) use restart::{Tries as RestartTries, EVERY as RESTART_EVERY};
 pub(crate) use gated::{answers_permission, AskReq};
 
 #[cfg(test)]

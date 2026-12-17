@@ -7,6 +7,7 @@ import '../model_tier.dart' show ModelPolicy;
 import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
+import 'keep_mark.dart' show restartedWord;
 import 'lamp.dart' show rowBackdrop, rowBorder;
 import 'rapp_card.dart';
 import 'main_state.dart' show MainState;
@@ -14,6 +15,7 @@ import 'model_mark.dart' show modelMarkOf;
 import 'card_detail.dart';
 import 'card_lines.dart';
 import 'card_menu.dart' show CardMenu, CardMenuAction, detailAction, termResetAction;
+import 'risk_mark.dart' show RiskKind;
 import 'session_block.dart' show HostLook, SessionCard;
 import 'term_tree.dart';
 import 'tokens.dart';
@@ -42,10 +44,14 @@ class LocalTerms extends StatelessWidget {
     this.onReset,
     this.modelPolicy,
     this.onQuit,
+    this.onRisk,
   });
 
   /// 「退出」 of a row (SF-261215-01); null: the menu has no such row.
   final CardMenuAction Function(TermRow row)? onQuit;
+
+  /// 「标为外部风险」 / 「取消外部风险」 of a row (external-risk spec §3.3); null, or null for a row: the menu has no such row.
+  final CardMenuAction? Function(TermRow row)? onRisk;
 
   /// The tiers of this machine's Host's 模型策略 for the rows' model marks; null: the table's own.
   final ModelPolicy? modelPolicy;
@@ -176,6 +182,7 @@ class LocalTerms extends StatelessWidget {
       context,
       r,
       quit: onQuit?.call(r),
+      risk: onRisk?.call(r),
       by: by,
       onTap: front == null ? null : () => front(r.id),
       onReset: reset == null ? null : () => reset(r.id),
@@ -189,7 +196,7 @@ class LocalTerms extends StatelessWidget {
 
 /// A rapp terminal's card from its row (a [TermRow]), as the 本机 column shows it: keyed `local-term-<id>` unless
 /// [frameKey] says otherwise. [by]: who opened it, in words. [onAnswer]: answers the card of rapp on it; null: the
-/// card shows without buttons. [onReset]: 复位窗口 in the menu. [menu]: the card's menu for its detail; null: 「详情…」 and
+/// card shows without buttons. [onReset]: 复位窗口 in the menu. [risk]: its 外部风险 row in the menu. [menu]: the card's menu for its detail; null: 「详情…」 and
 /// [onReset]'s row (a 本机 row keeps no label
 /// and joins projects with its session, card-menu spec §4). With [host] it is the Host's card (host-card spec §4): the
 /// overview's Host slot and the phone home show it so.
@@ -207,6 +214,7 @@ Widget termRowCard(
   VoidCallback? onReset,
   ModelPolicy? policy,
   CardMenuAction? quit,
+  CardMenuAction? risk,
 }) {
   final t = RappTokens.of(context);
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
@@ -218,7 +226,7 @@ Widget termRowCard(
     program: r.fg ?? ps?.app,
     status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(lamp) : programPart(ps)),
     where: termDisplayName(r.name, r.host),
-    others: [if (r.attached > 0) '${r.attached} 个在看'],
+    others: [if (r.attached > 0) '${r.attached} 个在看', ?restartedWord(r.restarted, now ?? DateTime.now())],
     message: programMessage(ps),
   );
   // The AI CLI in front and the model it is on (model-tier spec §4), in [policy]'s tiers.
@@ -241,11 +249,13 @@ Widget termRowCard(
         CardMenu(
             detail: detail,
             primary: detailAction(detail),
-            actions: [if (onReset != null) termResetAction(onReset)],
+            actions: [if (onReset != null) termResetAction(onReset), ?risk],
             destructive: [?quit]),
     host: host,
     model: model,
     keep: r.keep,
+    // 外部风险 (external-risk spec §3.3): the mark, or on a Host handling words so marked, 「在处理外部的话」.
+    risk: r.risk ? RiskKind.card : (r.externalRound ? RiskKind.round : null),
     // The Host's card waits as the overview's cards do (边框、底色 in the warning colour); the 本机 rows keep their
     // plain frame.
     border: host == null ? null : rowBorder(lamp, t),

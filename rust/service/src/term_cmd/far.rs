@@ -4,7 +4,7 @@
 //! Whose a terminal is, its own device decides. What that one cannot look up, the device of the caller tells it: what the
 //! caller is called now, and whether the terminal that opened another is gone. Which device that is, only its hello says.
 
-use super::{caller, is_id, outcome, request, term_id, trace, Verb, LOOK_WAIT, NO_ID, OFFLINE, OLD_DEVICE, OPEN_WAIT, UNKNOWN_DEVICE, VERBS};
+use super::{caller, is_id, outcome, request, risk_named, term_id, trace, Verb, LOOK_WAIT, NO_ID, OFFLINE, OLD_DEVICE, OPEN_WAIT, UNKNOWN_DEVICE, VERBS};
 use crate::host::plan::NO_HOST;
 use crate::peer::log_request;
 use crate::pipe::PipeErr;
@@ -60,7 +60,7 @@ const UNNAMED: &str = "另一台设备";
 /// a fixed time.
 const FAR_HOLD: u64 = 10;
 
-const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent", "card", "notes", "ai", "need"];
+const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent", "card", "notes", "ai", "need", "risk", "external_round"];
 
 /// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
 /// it sees a request it has closed, which keeps it from what it has not begun. `peer_pid`, the process that ran it, goes
@@ -160,9 +160,22 @@ async fn done_there(
 /// the command has no Host to take it (`NO_HOST`, spec §4 rule 3). `again`: `--wait` asks once more, which that device
 /// records only when it says something new. Once `left` completes (the command line hung up) the request is dropped, and
 /// that device begins nothing for it.
-pub async fn host_send(state: &Arc<State>, id: &str, caller: Option<(String, String)>, text: &str, again: bool, left: impl Future<Output = ()>) -> Value {
+/// `risk`: it comes from the card marked 外部风险 of that name (external-risk card spec §6): the words go with the mark at their end,
+/// so that an older device shows it too, and the request says so, for that device to put it there if it is not.
+pub async fn host_send(
+    state: &Arc<State>,
+    id: &str,
+    caller: Option<(String, String)>,
+    text: &str,
+    again: bool,
+    risk: Option<&str>,
+    left: impl Future<Output = ()>,
+) -> Value {
     let caller = caller.map(|(term, name)| FarCaller { term, name, gone: None });
     let mut args = json!({"text": text});
+    if let Some(card) = risk {
+        (args["text"], args["risk"]) = (json!(format!("{text}{}", crate::host::send::risk_tag(card))), json!({"card": card}));
+    }
     if again {
         args["again"] = json!(true);
     }
@@ -186,7 +199,35 @@ pub async fn host_send(state: &Arc<State>, id: &str, caller: Option<(String, Str
     }
     let Some(term) = term_id(&r["term"]) else { return err(code::UNSURE) };
     let name = r["name"].as_str().filter(|n| !n.contains(char::is_control)).unwrap_or_default();
+    // Somebody types there: it waits in that device's queue (SF-261217-03).
+    if r["queued"] == true {
+        let (id, pos) = (r["id"].as_u64(), r["pos"].as_u64());
+        return json!({"ok": true, "queued": true, "id": id, "pos": pos, "already": r["already"] == true, "term": term, "name": name});
+    }
     json!({"ok": true, "term": term, "name": name, "seq": r["seq"].as_u64()})
+}
+
+/// `rapp host queue --on`: what waits in the queue of the Host of the device `id`, and what left it lately. One that does
+/// not know it (an older version, which takes it as a line with no words) is `OLD_DEVICE`.
+pub async fn host_look(state: &Arc<State>, id: &str) -> Value {
+    let op = Op::TermCmd { cmd: HOST_SEND.into(), caller: None, args: json!({"look": true}) };
+    let sent = AtomicBool::new(false);
+    let r = match timeout(HOST_SEND_ALL, host_sent(state, id, &op, &sent)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return err(&e),
+        Err(_) => return err(OFFLINE),
+    };
+    if r["ok"] != true {
+        return err(match refusal(&r) {
+            crate::host::send::EMPTY => OLD_DEVICE,
+            e => e,
+        });
+    }
+    let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
+    if !r["queue"].is_array() {
+        return err(OLD_DEVICE);
+    }
+    json!({"ok": true, "queue": list("queue"), "done": list("done")})
 }
 
 /// [`host_send`]'s `op`, however long it takes; the error is why the other device gave no answer, or was not asked.
@@ -324,7 +365,7 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
         }
         // Between two devices a request has a fixed time: a person is waited for this long at most there, and the command
         // asks again (exit 7) as it would after any wait (exec-permission spec §4.4).
-        if matches!(verb.word, "send" | "open") {
+        if matches!(verb.word, "send" | "open" | "risk") {
             args["hold"] = json!(args["hold"].as_u64().unwrap_or(FAR_HOLD).min(FAR_HOLD));
         }
         request(verb, args, here.as_deref().unwrap_or_default(), who, far)
@@ -362,6 +403,7 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
         return Ok(());
     }
     super::to_the_host(state, verb, &mut r);
+    risk_named(state, verb, &mut r).await;
     finish(&mut s, &r).await?;
     taken(&mut s, TAKE_WAIT).await;
     Ok(())
@@ -379,20 +421,33 @@ async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Op
         Some((c, far)) => From::Term { device: Some((device, c.dev)), name: far.name, num: c.term },
         None => From::Cli { device: Some(device) },
     };
+    // `rapp host queue --on`: nothing is sent.
+    if args["look"] == true {
+        let r = match crate::term::allowed(state) {
+            Err(e) => err(&e),
+            Ok(_) => crate::host::send::look(state),
+        };
+        finish(&mut s, &r).await?;
+        taken(&mut s, TAKE_WAIT).await;
+        return Ok(());
+    }
+    // From a card marked 外部风险 there (external-risk card spec §6): the mark once at the end, whatever that device sent.
+    let risk = args["risk"]["card"].as_str().filter(|c| !c.is_empty() && !c.contains(char::is_control) && c.chars().count() <= NAME_MAX);
     let text = args["text"].as_str().unwrap_or_default();
+    let text = risk.and_then(|c| text.strip_suffix(&crate::host::send::risk_tag(c))).unwrap_or(text);
     // `--wait` asking once more: recorded only when it says something new.
     let again = args["again"] == true;
     let mut gone = false;
     let (r, noted) = match crate::term::allowed(state) {
         // Refused, and audited all the same (spec §7.12).
-        Err(e) => refuse(state, &from, peer.id.as_deref(), text, &e, again),
+        Err(e) => refuse(state, &from, peer.id.as_deref(), text, risk, &e, again),
         // Once the asker is gone nothing is begun for it.
         Ok(_) => {
             let left = async {
                 closed(&mut s).await;
                 gone = true;
             };
-            here_unless(state, from, None, peer.id.clone(), text, again, left).await
+            here_unless(state, from, None, peer.id.clone(), text, again, risk, left).await
         }
     };
     if noted {
@@ -941,7 +996,9 @@ pub(crate) mod tests {
         for verb in &VERBS {
             told(json!({"op": "term_cmd", "cmd": verb.word, "args": args})).await;
         }
-        let reqs = all(&mut b.asked);
+        // Less the name looked up for a mark that went (`risk_named`).
+        let named = |r: &Value| r["op"] == "find" && r["term"].as_str().is_some_and(|t| t.starts_with("term:pty:"));
+        let reqs: Vec<Value> = all(&mut b.asked).into_iter().filter(|r| !named(r)).collect();
         assert_eq!(reqs.len(), VERBS.len(), "{reqs:?}");
         for (verb, req) in VERBS.iter().zip(&reqs) {
             assert_eq!((&req["op"], req.get("from")), (&json!(verb.op), None), "{req}");
@@ -1315,7 +1372,7 @@ pub(crate) mod tests {
 
     /// `host_send` at the IPC of `a`.
     async fn host_send(a: &Dev, cmd: Value) -> Value {
-        crate::host::send::ipc(&a.svc.state, &cmd, None, std::future::pending()).await
+        crate::host::send::ipc(&a.svc.state, &cmd, None, None, std::future::pending()).await
     }
 
     /// The `host_send` lines of the audit record of `d`.
@@ -1452,7 +1509,7 @@ pub(crate) mod tests {
         let cmd = json!({"cmd": "host_send", "device": OTHER, "text": "x"});
         let state = a.svc.state.clone();
         let asked = tokio::spawn(async move {
-            crate::host::send::ipc(&state, &cmd, None, async {
+            crate::host::send::ipc(&state, &cmd, None, None, async {
                 let _ = gone.await;
             })
             .await
@@ -1465,7 +1522,7 @@ pub(crate) mod tests {
         let lines = sends(&a);
         assert_eq!(lines.iter().map(|l| l.decision.as_str()).collect::<Vec<_>>(), [code::UNSURE]);
         // Gone before it was asked: nothing went.
-        let r = crate::host::send::ipc(&a.svc.state, &json!({"cmd": "host_send", "device": OTHER, "text": "x"}), None, async {}).await;
+        let r = crate::host::send::ipc(&a.svc.state, &json!({"cmd": "host_send", "device": OTHER, "text": "x"}), None, None, async {}).await;
         assert_eq!(r["error"], crate::host::send::LEFT, "{r}");
         assert!(all(&mut b.asked).is_empty());
     }

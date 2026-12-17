@@ -144,6 +144,12 @@ class FakeLink implements HostSettingsLink {
   /// MODELS.md as host_get says it; null: a device from before the model policy.
   Map<String, dynamic>? models = modelsFixture();
 
+  /// CORE.md's 「## 范围」 as host_get says it; null: a device from before the directory.
+  Map<String, dynamic>? scope = {'file': 'CORE.md', 'rev': 'c1', 'text': ''};
+
+  /// What the Host writes into CORE.md just before the next write from the page (which then comes back stale).
+  Map<String, dynamic>? scopeByHost;
+
   /// What the Host writes into MODELS.md just before the next write from the page (which then comes back stale).
   Map<String, dynamic>? modelsByHost;
 
@@ -153,7 +159,7 @@ class FakeLink implements HostSettingsLink {
     if (getError != null) throw getError!;
     // Another directory has a rapp-host.json once it was put to work.
     final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': movedProfile ?? inits.last});
-    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, 'soul': ?soul, 'cron': ?cron, 'models': ?models, ...extra};
+    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, 'soul': ?soul, 'cron': ?cron, 'models': ?models, 'scope': ?scope, ...extra};
   }
 
   @override
@@ -177,6 +183,16 @@ class FakeLink implements HostSettingsLink {
         'draft': false,
       };
       return {'ok': true, 'models': models};
+    }
+    if (body['scope'] case final Map w) {
+      if (scopeByHost case final h?) {
+        scope = h;
+        scopeByHost = null;
+      }
+      final s = scope!;
+      if (w['rev'] != s['rev']) return {'ok': false, 'error': 'stale', 'scope': s};
+      scope = {...s, 'rev': '${s['rev']}+', 'text': w['text']};
+      return {'ok': true, 'scope': scope};
     }
     if (body['soul'] case final Map s) {
       final levels = {...(soul!['levels'] as Map), ...(s['levels'] as Map)};
@@ -1596,6 +1612,76 @@ void main() {
     await tester.tap(tab('灵魂矩阵'));
     await tester.pump();
     expect(find.text(hostOldText), findsOneWidget);
+  });
+
+  group('范围 (who-directory spec §5.5)', () {
+    Future<void> type(WidgetTester tester, String text) async {
+      await tester.tap(tab('岗位'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('host-row-scope')));
+      await tester.pumpAndSettle();
+      expect(find.text(hostScopeHint), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('host-ask-field')), text);
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('scope block saves text', (tester) async {
+      final link = FakeLink();
+      await show(tester, link);
+      await tester.tap(tab('岗位'));
+      await tester.pump();
+      expect(find.text('范围'), findsOneWidget);
+      expect(find.text('没写'), findsOneWidget);
+      await type(tester, '公司电脑，跑 A 公司的项目');
+      expect(find.text('改了 1 处'), findsOneWidget);
+      expect(find.text('公司电脑，跑 A 公司的项目'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('host-write')));
+      await tester.pump();
+      await tester.pump();
+      // On its own, at the revision read; nothing else is written.
+      expect(link.hostSets, [
+        {'scope': {'rev': 'c1', 'text': '公司电脑，跑 A 公司的项目'}},
+      ]);
+      expect(link.comps.sets, isEmpty);
+      expect(find.byKey(const Key('host-changes')), findsNothing);
+      expect(find.text('公司电脑，跑 A 公司的项目'), findsOneWidget);
+    });
+
+    testWidgets('scope block shows stale', (tester) async {
+      final link = FakeLink()..scopeByHost = {'file': 'CORE.md', 'rev': 'c7', 'text': '个人电脑'};
+      await show(tester, link);
+      await type(tester, '公司电脑');
+      await tester.tap(find.byKey(const Key('host-write')));
+      await tester.pump();
+      await tester.pump();
+      // As the soul matrix says it: changed elsewhere, the newest taken, the edit kept for the next 写入.
+      expect(find.text(hostStaleText), findsOneWidget);
+      expect(find.text('改了 1 处'), findsOneWidget);
+      expect(find.text('公司电脑'), findsOneWidget);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('host-write')));
+      await tester.pump();
+      await tester.pump();
+      expect(link.hostSets.last, {'scope': {'rev': 'c7', 'text': '公司电脑'}});
+      expect(link.scope!['text'], '公司电脑');
+    });
+
+    testWidgets('a device from before the directory: no 范围 row', (tester) async {
+      await show(tester, FakeLink()..scope = null);
+      await tester.tap(tab('岗位'));
+      await tester.pump();
+      expect(find.byKey(const Key('host-row-scope')), findsNothing);
+    });
+
+    testWidgets('CORE.md that cannot be read: the row says why and cannot be opened', (tester) async {
+      await show(tester, FakeLink()..scope = {'error': 'CORE.md 不是 UTF-8 文字'});
+      await tester.tap(tab('岗位'));
+      await tester.pump();
+      expect(find.text('读不到 CORE.md，请直接打开文件看看'), findsOneWidget);
+      expect(find.textContaining('UTF-8'), findsNothing);
+      expect(tester.widget<InkWell>(find.byKey(const Key('host-row-scope'))).onTap, isNull);
+    });
   });
 
   testWidgets('a phone: every tab draws, the tabs on a row of their own', (tester) async {

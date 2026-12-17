@@ -44,6 +44,14 @@ pub struct TermRow {
     /// Whether it was opened to stay (`rapp term open --keep`): not counted among the terminals of the one that opened it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep: bool,
+    /// Whether it is marked 外部风险 (external-risk card spec §3): what is run in it may do next to nothing, and the apps show a
+    /// warning on its card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub risk: bool,
+    /// Whether it is in an external round (§6): it works on words from a terminal marked 外部风险, and nothing it does is let
+    /// through by `trust.json` until it rests again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub external_round: bool,
     /// The AI CLI in front and the model and effort it runs on, as far as known (model-tier spec §4); none for any other program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<crate::pty::ai::Ai>,
@@ -62,6 +70,15 @@ pub struct TermRow {
     /// The Unix second it was opened; 0 when not known.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub started: u64,
+    /// The projects whose context repo on this device (`rapp ctx here`, `local/ctx.json`) is the directory its program
+    /// works in or holds it: those of the closest such directory only, several when they share it; none when none does
+    /// (SF-261217-04). Ids only: the directory never leaves the device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
+    /// The Unix second this kept terminal was opened again by serve after it was taken away (kept-restart spec §7); 0 when it
+    /// was not, or was opened by a person since.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub restarted: u64,
 }
 
 fn is_zero(n: &u64) -> bool {

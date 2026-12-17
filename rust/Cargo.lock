@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-android-ffi"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "flate2",
  "libc",
@@ -2054,7 +2054,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-android-speech-xasr"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "jni",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-applock"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2076,7 +2076,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-canvas"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "serde",
  "serde_json",
@@ -2087,13 +2087,14 @@ dependencies = [
 
 [[package]]
 name = "rapp-center"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "http-body-util",
  "hyper",
  "hyper-util",
  "rapp-gather",
+ "rapp-who",
  "serde",
  "serde_json",
  "tempfile",
@@ -2102,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-cli"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2116,6 +2117,7 @@ dependencies = [
  "rapp-patrol",
  "rapp-svc-macos",
  "rapp-update",
+ "rapp-who",
  "rpassword",
  "serde_json",
  "tempfile",
@@ -2124,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-client-core"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2135,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-client-gtk"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "gtk4",
@@ -2146,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-conn"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2166,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-ctx"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "rapp-net",
@@ -2176,14 +2178,14 @@ dependencies = [
 
 [[package]]
 name = "rapp-gather"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "rapp-host-core"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "icu_normalizer",
@@ -2199,7 +2201,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-host-linux"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -2223,7 +2225,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-host-windows"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "png",
  "rapp-host-core",
@@ -2237,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-hub"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "quinn",
@@ -2245,6 +2247,7 @@ dependencies = [
  "rapp-applock",
  "rapp-canvas",
  "rapp-conn",
+ "rapp-ctx",
  "rapp-net",
  "rapp-ports",
  "rapp-term",
@@ -2258,7 +2261,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-hub-ffi"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "rapp-applock",
  "rapp-hub",
@@ -2272,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-net"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2294,7 +2297,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-patrol"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "chrono",
  "indexmap",
@@ -2306,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-ports"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "rapp-conn",
  "rapp-net",
@@ -2319,7 +2322,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-relay"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -2341,7 +2344,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-service"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2367,6 +2370,7 @@ dependencies = [
  "rapp-svc-windows",
  "rapp-term",
  "rapp-update",
+ "rapp-who",
  "rapp-wire",
  "rustls",
  "serde",
@@ -2380,7 +2384,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-speech-linux"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "libc",
@@ -2393,7 +2397,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-speech-wx"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "hound",
@@ -2405,7 +2409,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-speech-xasr"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -2418,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-svc-macos"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "libc",
@@ -2432,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-svc-windows"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "rapp-net",
  "rapp-update",
@@ -2445,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-term"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2453,6 +2457,7 @@ dependencies = [
  "libc",
  "portable-pty",
  "rand 0.9.5",
+ "rapp-ctx",
  "rapp-net",
  "rapp-svc-windows",
  "serde",
@@ -2465,7 +2470,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-testkit"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "quinn",
@@ -2491,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-update"
-version = "0.15.238"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "rapp-net",
@@ -2503,8 +2508,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "rapp-wire"
+name = "rapp-who"
 version = "0.15.238"
+dependencies = [
+ "chrono",
+ "serde_json",
+]
+
+[[package]]
+name = "rapp-wire"
+version = "0.15.239"
 dependencies = [
  "anyhow",
  "data-encoding",

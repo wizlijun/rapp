@@ -20,6 +20,7 @@ rapp-gather.workspace = true
 rapp-ctx.workspace = true
 rapp-canvas.workspace = true
 rapp-update.workspace = true
+rapp-who.workspace = true
 rpassword = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 

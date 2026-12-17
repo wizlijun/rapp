@@ -9,6 +9,7 @@
 pub mod commands;
 pub mod gate;
 pub mod kept;
+pub mod risk;
 
 use crate::by::{Caller, Far};
 use crate::config::{self, TermConfig};
@@ -85,6 +86,9 @@ struct NewTerm<'a> {
     never_late: bool,
     #[cfg_attr(windows, allow(dead_code))]
     enter: bool,
+    /// A restored one pre-types nothing (`run --bare`): a kept terminal opened again (kept-restart spec §4). Not on Windows.
+    #[cfg_attr(windows, allow(dead_code))]
+    bare: bool,
 }
 
 /// Picks a shell that carries rApp's prompt hook (`pwsh` / `powershell` / Git `bash` on Windows; default elsewhere).
@@ -363,6 +367,16 @@ enum Req {
         #[serde(default)]
         force: bool,
     },
+    /// Mark the terminal `term` 外部风险, or with `off` take the mark off (external-risk card spec §3.2). Marking is done at once,
+    /// for anyone. Taking it off: never for the marked terminal itself (or one marked too), at once for `person` (the service
+    /// made sure a person asked: the app, a paired client), else once a person allows it on a card on that terminal, waited
+    /// for up to `hold` seconds ([`commands::RiskReq`]).
+    Risk(commands::RiskReq),
+    /// The terminals marked 外部风险, for the service to know whether there are any.
+    Risks,
+    /// The terminal `term` (the Host's, sent words from a terminal marked 外部风险) is in an external round until it rests
+    /// again (§6): nothing it does is let through by `trust.json` meanwhile. A `say` with `external` begins one as well.
+    ExternalRound { term: String },
     /// Take a terminal that is not alive up again; with `run` the command it pre-types is run at once.
     ResumeCmd {
         here: String,
@@ -442,6 +456,9 @@ pub struct HostRow {
     /// keeps none. With them it answers `ended` and `record`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub records: Option<Tally>,
+    /// The kept terminals that are not opened again any more after being taken away too often (kept-restart spec §5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<kept::StoppedRow>,
 }
 
 /// A terminal that can be restored, as a list shows it: never its directory, environments or command.
@@ -493,6 +510,15 @@ pub struct Worker {
     host: Host,
     /// The terminals opened to stay ([`kept`]).
     kept: kept::Kept,
+    /// What came of opening them again (kept-restart spec).
+    restart: Arc<kept::Book>,
+    /// Those being opened again, and those to try again later.
+    #[cfg(unix)]
+    tries: Mutex<commands::RestartTries>,
+    /// The terminals marked 外部风险 ([`risk`]).
+    risk: risk::Risks,
+    /// The terminals in an external round ([`risk`]).
+    rounds: risk::Rounds,
     /// This device's id, as the last `rapp term` command said (`here`); none since serve started until one did.
     here: Mutex<Option<String>>,
     /// The gates' cards and notes (exec-permission spec §4.4–§4.8).
@@ -516,6 +542,72 @@ fn mark_kept(rows: &mut [TermRow], kept: &Mutex<std::collections::BTreeSet<Strin
     for r in rows {
         r.keep = kept.contains(&r.id);
     }
+}
+
+/// Puts `restarted` on the rows of the kept terminals that were opened again (kept-restart spec §7). `statuses` are those `rows`
+/// were made of.
+fn mark_restarted(rows: &mut [TermRow], statuses: &[Status], book: &kept::Book) {
+    for r in rows {
+        let pid = statuses.iter().find(|s| pty_id(s) == r.id).map(|s| s.pid);
+        r.restarted = pid.and_then(|p| book.restarted(&r.id, p)).unwrap_or(0);
+    }
+}
+
+/// Puts `risk` on the rows of the terminals marked 外部风险, and `external_round` on those in an external round.
+fn mark_risk(rows: &mut [TermRow], risks: &Mutex<std::collections::BTreeSet<String>>, rounds: &Mutex<HashMap<String, risk::Round>>) {
+    let risks = lock(risks);
+    for r in rows {
+        r.risk = risks.contains(&r.id);
+        r.external_round = risk::in_round(rounds, &r.id);
+    }
+}
+
+/// Each row's [`TermRow::projects`] (SF-261217-04): read from this device's context record under `root`
+/// (`local/ctx.json`, as `rapp ctx here` writes it) against the directory its program works in. Nothing without a root,
+/// a record or a directory. `statuses` are those `rows` were made of.
+fn mark_projects(rows: &mut [TermRow], statuses: &[Status], root: Option<&std::path::Path>) {
+    let Some(root) = root else { return };
+    let table = rapp_ctx::local::load_local(root);
+    if table.is_empty() {
+        return;
+    }
+    let mut dirs = Vec::new();
+    for (id, here) in table {
+        let dir = PathBuf::from(&here.dir);
+        // The record may name a link (`/tmp` for `/private/tmp`), or the program's directory may: both ways count.
+        if let Ok(real) = std::fs::canonicalize(&dir) {
+            if real != dir {
+                dirs.push((id.clone(), real));
+            }
+        }
+        dirs.push((id, dir));
+    }
+    let cwds: HashMap<String, &str> = statuses.iter().filter_map(|s| Some((pty_id(s), s.cwd.as_deref()?))).collect();
+    for r in rows {
+        r.projects = cwds.get(&r.id).map(|c| projects_at(std::path::Path::new(c), &dirs)).unwrap_or_default();
+    }
+}
+
+/// Of `dirs` (project id, directory; an id may come more than once), the ids whose directory is `cwd` or holds it: those
+/// of the deepest such directory only, each once, in `dirs` order. Relative paths count for nothing.
+fn projects_at(cwd: &std::path::Path, dirs: &[(String, PathBuf)]) -> Vec<String> {
+    if !cwd.is_absolute() {
+        return Vec::new();
+    }
+    let (mut depth, mut out) = (0, Vec::<String>::new());
+    for (id, dir) in dirs {
+        if !dir.is_absolute() || !cwd.starts_with(dir) {
+            continue;
+        }
+        let d = dir.components().count();
+        if d > depth {
+            (depth, out) = (d, Vec::new());
+        }
+        if d == depth && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
 }
 
 #[derive(Default)]
@@ -552,6 +644,17 @@ pub async fn serve(
             }
         })
     };
+    // Kept terminals that were taken away come back (kept-restart spec §2). Not on Windows (§8).
+    #[cfg(unix)]
+    let restarter = {
+        let w = w.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(commands::RESTART_EVERY).await;
+                w.restart_round().await;
+            }
+        })
+    };
     let mut conns = JoinSet::new();
     tokio::pin!(stop);
     loop {
@@ -570,12 +673,16 @@ pub async fn serve(
     }
     conns.shutdown().await;
     sweeper.abort();
+    #[cfg(unix)]
+    restarter.abort();
 }
 
 impl Worker {
     pub fn new(token: String, opts: ServeOpts, events: UnboundedSender<Value>) -> Worker {
         let opts_root = opts.data_root.clone();
         let kept = Arc::new(Mutex::new(kept::load(&opts.pty_dir)));
+        let restart = Arc::new(kept::Book::load(&opts.pty_dir));
+        let risks = Arc::new(Mutex::new(risk::load(&opts.pty_dir)));
         // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
         let found = (!opts.recheck.is_zero()).then(|| {
             let found = opts.launchers_with.as_ref().map_or_else(|| launch::launchers(&[]), |f| f());
@@ -599,6 +706,11 @@ impl Worker {
             sweeping: Default::default(),
             host: Default::default(),
             kept,
+            restart,
+            #[cfg(unix)]
+            tries: Default::default(),
+            risk: risks,
+            rounds: Default::default(),
             here: Default::default(),
             gate: Arc::new(gate::Gate::new(opts_root)),
         };
@@ -814,6 +926,30 @@ impl Worker {
                         Ok(()) => json!({ "ok": true }),
                         Err(e) => json!({ "error": e }),
                     },
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Risk(req) => {
+                if let Some(h) = req.here.as_deref() {
+                    self.heard_here(h);
+                }
+                let v = match cfg {
+                    Ok(_) => self.risk_cmd(&req, closed(&mut r)).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Risks => {
+                let v = match cfg {
+                    Ok(_) => json!({ "ok": true, "terms": lock(&self.risk).iter().collect::<Vec<_>>() }),
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::ExternalRound { term } => {
+                let v = match cfg {
+                    Ok(_) => self.external_round(&term).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -1036,6 +1172,10 @@ impl Worker {
         let mut terms = pty_rows(&self.unread, &statuses, unix_now());
         mark_host(&mut terms, &self.host);
         mark_kept(&mut terms, &self.kept);
+        mark_restarted(&mut terms, &statuses, &self.restart);
+        risk::look(&self.rounds, &statuses, !partial, pty_id);
+        mark_risk(&mut terms, &self.risk, &self.rounds);
+        mark_projects(&mut terms, &statuses, self.opts.data_root.as_deref());
         self.gate.apply(&mut terms);
         TermList { terms, hosts: self.hosts(&statuses).await }
     }
@@ -1062,7 +1202,8 @@ impl Worker {
             .collect();
         let order = self.app_order();
         let launchers = launch::in_order(self.found_launchers().await, &order);
-        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved, records }]
+        let stopped = self.stopped_rows();
+        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved, records, stopped }]
     }
 
     fn shells(&self) -> Vec<Shell> {
@@ -1208,7 +1349,7 @@ impl Worker {
     /// `busy` when the one it runs in does not answer now: never one further out.
     async fn whose(&self, pid: u32) -> Value {
         match self.run_in(pid).await {
-            Ok(Some(s)) => json!({ "ok": true, "term": pty_id(&s), "name": s.name }),
+            Ok(Some(s)) => json!({ "ok": true, "term": pty_id(&s), "name": s.name, "risk": lock(&self.risk).contains(&pty_id(&s)) }),
             Ok(None) => json!({ "error": NOT_FOUND }),
             Err(e) => json!({ "error": e }),
         }
@@ -1273,7 +1414,8 @@ impl Worker {
             self.sweeps().then(|| self.sweeping.clone()),
             self.seen.clone(),
             self.host.clone(),
-            self.kept.clone(),
+            (self.kept.clone(), self.restart.clone()),
+            (self.risk.clone(), self.rounds.clone()),
             self.gate.clone(),
         ));
         let mut sent: Option<TermList> = None;
@@ -1680,7 +1822,12 @@ impl Worker {
         let token = local::token(dir).map_err(|_| FAILED)?;
         let bin = std::env::current_exe().map_err(|_| FAILED)?;
         let ticket = ticket();
-        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, new.name, new.by, new.enter);
+        let prefill = match (new.bare, new.enter) {
+            (true, _) => launch::Prefill::Bare,
+            (false, true) => launch::Prefill::Run,
+            (false, false) => launch::Prefill::Wait,
+        };
+        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, new.name, new.by, prefill);
         let file = dir.join("launch").join(format!("{ticket}.command"));
         write_private(&file, &body).map_err(|_| FAILED)?;
         let how = if new.background { launch::How::Background } else { launch::How::Front };
@@ -2213,12 +2360,16 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             resume: s.resume(),
             host_agent: false,
             keep: false,
+            risk: false,
+            external_round: false,
             card: None,
             notes: vec![],
             first: s.first().map(|f| mask::outward(&plain(f.to_string()))),
             started: s.started(),
             ai: s.ai.clone(),
             need: s.need.clone(),
+            projects: Vec::new(),
+            restarted: 0,
         })
         .collect()
 }
@@ -2241,7 +2392,8 @@ async fn ask_pty(
     sweeping: Option<Arc<AtomicBool>>,
     seen: Seen,
     host: Host,
-    kept: kept::Kept,
+    (kept, restart): (kept::Kept, Arc<kept::Book>),
+    (risks, rounds): (risk::Risks, risk::Rounds),
     gate: Arc<gate::Gate>,
 ) {
     loop {
@@ -2249,9 +2401,13 @@ async fn ask_pty(
             let d = dir.clone();
             tokio::task::spawn_blocking(move || sweep::sweep_once(&d, &running, sweep::close_tabs));
         }
-        let mut got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
+        let (statuses, busy) = scan_pty(&dir, &seen).await;
+        let mut got = pty_rows(&unread, &statuses, unix_now());
         mark_host(&mut got, &host);
         mark_kept(&mut got, &kept);
+        mark_restarted(&mut got, &statuses, &restart);
+        risk::look(&rounds, &statuses, !busy, pty_id);
+        mark_risk(&mut got, &risks, &rounds);
         gate.apply(&mut got);
         {
             let mut last = lock(&rows);
@@ -2761,15 +2917,19 @@ mod tests {
             resume: false,
             host_agent: false,
             keep: false,
+            risk: false,
+            external_round: false,
             card: None,
             notes: vec![],
             first: None,
             started: 0,
             ai: None,
             need: None,
+            projects: Vec::new(),
+            restarted: 0,
         };
         let hosts =
-            vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None }];
+            vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None, stopped: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
         let cut = fit(list.clone());
         assert!(!cut.terms.is_empty() && cut.terms.len() < 1000);
@@ -2859,6 +3019,7 @@ mod tests {
             shells: shells_for_test(),
             saved: Vec::new(),
             records: None,
+            stopped: Vec::new(),
         };
         let v = serde_json::to_value(&h).unwrap();
         assert!(v.get("saved").is_none() && v.get("ordered").is_none() && v.get("records").is_none(), "{v}");
@@ -3285,5 +3446,52 @@ mod tests {
             std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["fresh.command", "old.txt"]);
+    }
+
+    /// SF-261217-04: which projects a terminal's directory is in.
+    #[test]
+    fn projects_at_takes_the_deepest_directory_that_holds_it() {
+        let d = |id: &str, p: &str| (id.to_string(), PathBuf::from(p));
+        let dirs = [d("rapp", "/Users/b/git/rapp"), d("sub", "/Users/b/git/rapp/website"), d("twin", "/Users/b/git/rapp"), d("x", "/Users/b/git/rapp2")];
+        let at = |c: &str| projects_at(std::path::Path::new(c), &dirs);
+        assert_eq!(at("/Users/b/git/rapp"), ["rapp", "twin"], "the repo itself, both projects that share it");
+        assert_eq!(at("/Users/b/git/rapp/.worktrees/sf/rust"), ["rapp", "twin"], "below it, a worktree too");
+        assert_eq!(at("/Users/b/git/rapp/website/src"), ["sub"], "the deeper one only");
+        assert_eq!(at("/Users/b/git/rapp2/a"), ["x"], "a name that only begins the same is not below");
+        assert!(at("/Users/b/git").is_empty(), "above it");
+        assert!(at("/tmp").is_empty(), "elsewhere");
+        assert!(at("git/rapp").is_empty(), "relative");
+        assert!(projects_at(std::path::Path::new("/a/b"), &[d("r", "a")]).is_empty(), "a relative record");
+        assert_eq!(projects_at(std::path::Path::new("/a/b"), &[d("r", "/a"), d("r", "/a/")]), ["r"], "each once");
+    }
+
+    #[test]
+    fn mark_projects_reads_the_context_record() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        let mut table = std::collections::BTreeMap::new();
+        table.insert("p1".to_string(), rapp_ctx::local::Here { dir: repo.display().to_string(), repo: "git@h:a/b.git".into() });
+        let status = |pid: u32, cwd: Option<PathBuf>| Status { pid, key: Some(format!("k{pid}")), cwd: cwd.map(|c| c.display().to_string()), ..status_with(None) };
+        let statuses = [status(1, Some(repo.join("sub"))), status(2, Some(root.path().to_path_buf())), status(3, None)];
+        let u = Mutex::new(Unread::default());
+        let fresh = || status_rows(&u, &statuses, 1100);
+        // No record yet, and no data root: nothing.
+        let mut rows = fresh();
+        mark_projects(&mut rows, &statuses, Some(root.path()));
+        assert!(rows.iter().all(|r| r.projects.is_empty()));
+        rapp_ctx::local::save_local(root.path(), &table).unwrap();
+        let mut rows = fresh();
+        mark_projects(&mut rows, &statuses, None);
+        assert!(rows.iter().all(|r| r.projects.is_empty()));
+        let mut rows = fresh();
+        mark_projects(&mut rows, &statuses, Some(root.path()));
+        let got: Vec<_> = rows.iter().map(|r| r.projects.clone()).collect();
+        assert_eq!(got, [vec!["p1".to_string()], vec![], vec![]]);
+        // Ids only on the wire, never the directory; none at all when empty.
+        let j = serde_json::to_value(&rows).unwrap();
+        assert_eq!(j[0]["projects"], json!(["p1"]));
+        assert!(j[1].get("projects").is_none(), "{j}");
+        assert!(!j.to_string().contains(&repo.display().to_string()), "{j}");
     }
 }

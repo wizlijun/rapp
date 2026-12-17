@@ -428,6 +428,32 @@ void main() {
         expect(tester.getSize(find.byKey(const Key('from-clear'))).height, greaterThanOrEqualTo(56));
       });
 
+      testWidgets('settings: 项目经理 opens a page with every project', (tester) async {
+        size(tester);
+        await boot(tester);
+        await tester.pumpWidget(app(th, SettingsPage(state: s, nav: nav)));
+        await tester.pump();
+        // No project, no row.
+        expect(find.byKey(const Key('project-pm-settings')), findsNothing);
+        final p = s.createProject('rapp')!;
+        await tester.pump();
+        final row = find.byKey(const Key('project-pm-settings'));
+        await tester.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).first);
+        await tester.ensureVisible(row);
+        await tester.pump();
+        expect(tester.getSize(row).height, greaterThanOrEqualTo(56));
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        final line = find.byKey(Key('pm-line-${p.id}'));
+        expect(line, findsOneWidget);
+        expect(tester.getSize(line).height, greaterThanOrEqualTo(56));
+        // This phone follows no center service: the line says so, and the picker says why it cannot be set.
+        expect(find.text('项目经理：没用中心服务'), findsOneWidget);
+        await tester.tap(line);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pm-blocked')), findsOneWidget);
+      });
+
       testWidgets('settings switches theme', (tester) async {
         size(tester);
         await boot(tester);

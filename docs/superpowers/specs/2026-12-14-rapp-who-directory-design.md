@@ -263,7 +263,7 @@ Host 组件每一轮巡检顺手跑一次 `rapp who check` 的同一段代码，
 
 - 这里只陈列事实：本机上在跑的都照实记，包括看着超出范围的。公私怎么分、什么放哪台，由东家自己调，Host 不替他判断、不删别人开的。
 - **当场记**：开了一个服务、东家告诉你「8080 是收发票的」、问清了一个不认识的端口，当场 `rapp who put`。
-- **每天盘点一次**（写进 `PATROL.md` 样板的一行：「每天第一轮：照 rapp-host-who 盘点一次」）：`rapp who scan` 看有没有没记的端口；有的话先看是哪个终端开的，`rapp term read` 或问开它的终端；问不清写进 `ASK.md` 问东家。然后 `rapp who ls` 读一遍整张表，知道同事们现在能做什么。
+- **每天盘点一次**（写进 `PATROL.md` 样板的一行：「每天一次（定时任务 who-inventory 叫醒你）：照 rapp-host-who 盘点」。巡检只在有事时叫醒 Host，所以技能让 Host 自己留一条每天一次的消息定时任务 `rapp host cron add --id who-inventory --name 盘点 --every 1d --message '巡检：照 rapp-host-who 盘点一次'`，已有就不加——2026-12-17 最终审查后定）：`rapp who scan` 看有没有没记的端口；有的话先看是哪个终端开的，`rapp term read` 或问开它的终端；问不清写进 `ASK.md` 问东家。然后 `rapp who ls` 读一遍整张表，知道同事们现在能做什么。
 - **跑服务的终端起一个这台设备上不重的名字**，`runs_in` 和 `check` 都写这个名字。
 - **只写确定的**：哪个终端或 app、哪个端口、做什么、给什么、交回什么、怎么确认活着。不写「可能」「大概」；不确定的去问，问清了再写。
 - 服务停了不打算再起：`rapp who rm`。职责不想担了：在 `ASK.md` 跟东家说，东家同意后 `rapp who duty rm`。

@@ -7,6 +7,7 @@ mod access;
 mod ai_usage;
 mod canvas;
 mod components;
+mod ctx_pm;
 mod diag;
 mod trust;
 mod host_profile;
@@ -673,7 +674,7 @@ impl Hub {
             }
             Some(
                 c @ ("terms" | "open_term" | "rename_term" | "end_term" | "reply_term" | "restore_terms" | "forget_terms"
-                | "set_term_apps" | "park_term" | "resume_term" | "ended_terms" | "term_record"),
+                | "set_term_apps" | "park_term" | "resume_term" | "ended_terms" | "term_record" | "risk_term"),
             ) => {
                 terms::command(self, c, v).await?
             }
@@ -686,6 +687,7 @@ impl Hub {
             Some(c @ ("canvas_derive" | "canvas_diff" | "canvas_list" | "canvas_files" | "project_file" | "canvas_place")) => {
                 canvas::command(self, c, v).await?
             }
+            Some(c @ ("ctx_pm_read" | "ctx_pm_change")) => ctx_pm::command(c, v)?,
             Some("res_ls") => res::list(self, v).await?,
             // On the heap: with all they wait for, a debug build ran out of stack polling them.
             Some("res_get") => Box::pin(res::get(self, v, stop.unwrap_or_default())).await?,

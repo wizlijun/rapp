@@ -548,6 +548,26 @@ HomeModel buildHome({
           ),
           1,
         );
+      case NeedKind.keptStop:
+        // A kept terminal its device stopped opening again (kept-restart spec §5): it says so; the computer's 「需要你」
+        // restores it.
+        final dev = n.device ?? '';
+        add(
+          HomeItem(
+            kind: HomeKind.resource,
+            id: n.sit,
+            lamp: Lamp.waiting,
+            what: '没再自动重开',
+            program: n.title ?? '',
+            device: deviceName(dev),
+            line: n.text,
+            since: n.at,
+            need: n,
+            button: HomeButton.gotIt,
+            seq: n.seq,
+          ),
+          5,
+        );
       case NeedKind.component:
         // Only this machine's service reports it; the phone has none.
         break;

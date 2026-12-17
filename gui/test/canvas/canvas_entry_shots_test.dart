@@ -144,7 +144,7 @@ void main() {
                   child: Container(
                     color: Colors.red,
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    child: const Text('左上角：「项目」卡片，右上角是新加的「画布」', style: TextStyle(color: Colors.white, fontSize: 12)),
+                    child: const Text('左上角：「项目」卡片，右上角是「项目经理」', style: TextStyle(color: Colors.white, fontSize: 12)),
                   ),
                 ),
               ],

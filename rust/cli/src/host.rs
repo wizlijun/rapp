@@ -42,7 +42,11 @@ pub enum What {
     Lessons,
     /// `rapp host send` (host-send spec §2): `text` to the Host of this device, or of `on`; `wait`: for how many seconds
     /// a Host that cannot take it now is waited for.
-    Send { on: Option<String>, wait: Option<u64>, text: String },
+    /// `project`: to the Host of that project's project manager instead (`rapp ctx pm`).
+    Send { on: Option<String>, project: Option<String>, wait: Option<u64>, text: String },
+    /// `rapp host queue` (SF-261217-03): the lines that wait for the Host of this device, or of `on`, while somebody types,
+    /// and those that left the queue lately.
+    Queue { on: Option<String> },
 }
 
 #[derive(Debug, PartialEq, Default)]
@@ -51,7 +55,7 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send 或 cron";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
@@ -63,6 +67,19 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     if verb == "send" {
         let (what, json) = parse_send(rest)?;
         return Ok((what, Opts { dir: None, json }));
+    }
+    if verb == "queue" {
+        let (mut on, mut json) = (None, false);
+        let mut it = rest.iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--json" => json = true,
+                "--on" => on = Some(it.next().filter(|d| !d.is_empty()).ok_or("--on 后面要写设备")?.clone()),
+                f if f.starts_with("--") => return Err(format!("不认识的选项：{f}")),
+                w => return Err(format!("多写了：{w}")),
+            }
+        }
+        return Ok((What::Queue { on }, Opts { dir: None, json }));
     }
     let (mut dry, mut force, mut level, mut harness, mut words) = (false, false, None, None, Vec::new());
     let mut yes = false;
@@ -128,9 +145,10 @@ const SEND_WAIT_MAX: u64 = 3600;
 /// How often `rapp host send --wait` asks again.
 const SEND_AGAIN: Duration = Duration::from_secs(2);
 
-/// `rapp host send [--on 设备] [--wait 秒] [--json] [--] <一句话>`: after `--` all is words; the words are one argument.
+/// `rapp host send [--on 设备|--project 项目] [--wait 秒] [--json] [--] <一句话>`: after `--` all is words; the words are one
+/// argument.
 fn parse_send(args: &[String]) -> Result<(What, bool), String> {
-    let (mut on, mut wait, mut json, mut words) = (None, None, false, Vec::new());
+    let (mut on, mut project, mut wait, mut json, mut words) = (None, None, None, false, Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -140,6 +158,7 @@ fn parse_send(args: &[String]) -> Result<(What, bool), String> {
             }
             "--json" => json = true,
             "--on" => on = Some(it.next().filter(|d| !d.is_empty()).ok_or("--on 后面要写设备")?.clone()),
+            "--project" => project = Some(it.next().filter(|p| !p.is_empty() && !p.starts_with("--")).ok_or("--project 后面要写项目")?.clone()),
             "--wait" => {
                 let s = it.next().ok_or("--wait 后面要写秒数")?;
                 let range = || format!("--wait 要在 1 到 {SEND_WAIT_MAX} 秒之间");
@@ -149,12 +168,15 @@ fn parse_send(args: &[String]) -> Result<(What, bool), String> {
             w => words.push(w.to_string()),
         }
     }
+    if on.is_some() && project.is_some() {
+        return Err("--on 和 --project 只能写一个".into());
+    }
     let mut w = words.into_iter();
     let text = w.next().ok_or("要写一句话")?;
     if let Some(extra) = w.next() {
         return Err(format!("只能写一句话，多写了：{extra}；有空格的话整句加引号"));
     }
-    Ok((What::Send { on, wait, text }, json))
+    Ok((What::Send { on, project, wait, text }, json))
 }
 
 /// The exit code of `rapp host send` for the error `code` (host-send spec §4): those of `rapp term`, but for a Host.
@@ -162,15 +184,19 @@ pub fn send_exit(code: &str) -> i32 {
     match code {
         "usage" | "empty" | "too long" => 2,
         "no host" | "down" => 1,
+        // `--project`: no project manager, no center service, no such project.
+        "no_pm" | "no_center" | "center_unreachable" | "failed" => 1,
         "self" => 5,
         "starting" | "blocked" | "working" | "typed" | "busy" | "changed" | "not_running" => 3,
+        // SF-261217-03: the queue there is full; `--wait`: it waited in the queue too long, or the queue lost it.
+        "queue full" | "expired" | "lost" => 3,
         c => crate::term::exit(c),
     }
 }
 
 /// Whether `--wait` waits out the refusal `code`: the Host is there and cannot take a line now (spec §4, rules 5–9).
 fn waits_out(code: &str) -> bool {
-    matches!(code, "starting" | "blocked" | "working" | "typed" | "busy" | "changed")
+    matches!(code, "starting" | "blocked" | "working" | "typed" | "busy" | "changed" | "queue full")
 }
 
 /// The code and the line for the refusal `r` of `host_send`: the spec's words, with the other device's name in front;
@@ -184,7 +210,10 @@ fn sent_not(r: &Value) -> (String, String) {
         "down" => "Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑".into(),
         "blocked" => "Host 在等人回答，现在不收；等它答完再送".into(),
         "working" => "Host 在忙，现在不收；加 --wait 秒 可以等它停下".into(),
-        "typed" => "有人刚在 Host 的终端里打过字，现在不送，免得插话".into(),
+        "typed" => "有人正在 Host 的终端里打字，现在不送，免得插话".into(),
+        "queue full" => format!("有人正在 Host 的终端里打字，排着的已经有 {QUEUE_MAX} 句，这句没排上；过一会再送"),
+        "expired" => "排了 30 分钟，那边一直有人在打字，这句话没送，已经丢掉了".into(),
+        "lost" => "排着的这句话不见了（那边的 rApp 可能重启过），没有送；再送一次".into(),
         "changed" | "busy" => "Host 的状态刚变了，没送；再试一次".into(),
         "too long" => format!("太长，没有送；连同句尾的来源最多 {} 字节", crate::term::MAX_TEXT),
         "empty" => "没有东西可送；写一句话".into(),
@@ -222,23 +251,47 @@ fn send_failed(json: bool, r: &Value) -> ! {
 
 /// `rapp host send`: asks the service until the Host takes the line, or says why not; with `wait`, a Host that cannot
 /// take it now is asked again every 2 seconds until then.
-async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: String) -> ! {
+async fn send_line(json: bool, on: Option<String>, project: Option<String>, wait: Option<u64>, text: String) -> ! {
     if text.trim().is_empty() {
         send_failed(json, &json!({"error": "empty"}));
     }
     if text.len() > crate::term::MAX_TEXT {
         send_failed(json, &json!({"error": "too long"}));
     }
+    let to = match project {
+        Some(word) => Some(project_pm(json, &word).await),
+        None => None,
+    };
+    let on = to.as_ref().map(|(_, d)| d.clone()).or(on);
     let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
     let mut cmd = json!({"cmd": "host_send", "device": on, "caller": caller, "text": text});
     let until = std::time::Instant::now() + Duration::from_secs(wait.unwrap_or(0));
     loop {
-        let r = answer_of(&cmd["device"], ipc::ask(cmd.clone(), HOST_SEND_CALL).await);
-        if r["ok"] == true {
+        let mut r = answer_of(&cmd["device"], ipc::ask(cmd.clone(), HOST_SEND_CALL).await);
+        // Somebody types there: it waits in the queue; `--wait` waits until it went.
+        if r["ok"] == true && r["queued"] == true && wait.is_some() {
+            r = wait_queued(&cmd["device"], &text, r, until).await;
+        }
+        if r["ok"] == true && r["queued"] == true {
             if json {
                 crate::term::put(&crate::term::one_line(&r));
             } else {
-                println!("{}", sent_to(&r));
+                println!("{}", queued_line(&r));
+            }
+            std::process::exit(0)
+        }
+        if r["ok"] == true {
+            let mut r = r;
+            if let Some((p, d)) = &to {
+                (r["project"], r["pm"]) = (json!({"id": p.id, "name": p.name}), json!(d));
+            }
+            if json {
+                crate::term::put(&crate::term::one_line(&r));
+            } else {
+                match &to {
+                    Some((p, _)) => println!("{}，{} 的项目经理", sent_to(&r), crate::say::plain(&p.name)),
+                    None => println!("{}", sent_to(&r)),
+                }
             }
             std::process::exit(0)
         }
@@ -248,6 +301,128 @@ async fn send_line(json: bool, on: Option<String>, wait: Option<u64>, text: Stri
         }
         tokio::time::sleep(left.min(SEND_AGAIN)).await;
         again(&mut cmd);
+    }
+}
+
+/// The most lines that wait in a Host's queue (the service's `QUEUE_MAX`).
+const QUEUE_MAX: usize = 8;
+
+/// What a person reads when the line waits in the queue (SF-261217-03): which place, and why.
+fn queued_line(r: &Value) -> String {
+    let device = r["device_name"].as_str().map(|d| format!(" {} 的", crate::say::plain(d))).unwrap_or_default();
+    let pos = r["pos"].as_u64().unwrap_or(1);
+    let again = if r["already"] == true { "这句话已经在排了，" } else { "" };
+    format!("{again}排上了，第 {pos} 个：有人正在{device} Host 的终端里打字，空下来就送（最多等 30 分钟；rapp host queue 看排队）")
+}
+
+/// `--wait` for the line `text` that the answer `r` put in the queue of the Host of `on`: asked every 2 seconds until it went
+/// (the answer of a line that went), it was given up or lost (an error), or `until` (`r`, with its place now).
+async fn wait_queued(on: &Value, text: &str, mut r: Value, until: std::time::Instant) -> Value {
+    let id = r["id"].as_u64();
+    let look = json!({"cmd": "host_send", "look": true, "device": on});
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return r;
+        }
+        tokio::time::sleep(left.min(SEND_AGAIN)).await;
+        let Ok(Some(l)) = ipc::ask(look.clone(), HOST_SEND_CALL).await else { continue };
+        if l["ok"] != true {
+            continue;
+        }
+        let ours = |v: &&Value| v["id"].as_u64() == id && v["text"].as_str().is_some_and(|t| t.starts_with(text));
+        if let Some(q) = l["queue"].as_array().and_then(|q| q.iter().find(ours)) {
+            r["pos"] = q["pos"].clone();
+            continue;
+        }
+        let ended = l["done"].as_array().and_then(|d| d.iter().find(ours).cloned());
+        let mut out = match ended.as_ref().and_then(|d| d["result"].as_str()) {
+            Some("sent") => json!({"ok": true, "term": r["term"], "name": r["name"], "waited": true}),
+            Some("expired") => json!({"ok": false, "error": "expired"}),
+            Some(_) => json!({"ok": false, "error": "unsure"}),
+            None => json!({"ok": false, "error": "lost"}),
+        };
+        for k in ["device", "device_name"] {
+            if !r[k].is_null() {
+                out[k] = r[k].clone();
+            }
+        }
+        return out;
+    }
+}
+
+/// `rapp host queue`: what waits for the Host of this device, or of `on`, and what left the queue lately.
+async fn show_queue(json_out: bool, on: Option<String>) -> ! {
+    let cmd = json!({"cmd": "host_send", "look": true, "device": on});
+    let r = answer_of(&cmd["device"], ipc::ask(cmd.clone(), HOST_SEND_CALL).await);
+    if r["ok"] != true {
+        send_failed(json_out, &r);
+    }
+    if json_out {
+        crate::term::put(&crate::term::one_line(&r));
+        std::process::exit(0)
+    }
+    println!("{}", queue_lines(&r, chrono::Local::now()).join("\n"));
+    std::process::exit(0)
+}
+
+/// The lines `rapp host queue` prints for the answer `r`, at `now`.
+fn queue_lines(r: &Value, now: chrono::DateTime<chrono::Local>) -> Vec<String> {
+    let device = r["device_name"].as_str().map(|d| format!(" {} 的", crate::say::plain(d))).unwrap_or_default();
+    let clock = |ms: &Value| {
+        let at = ms.as_i64().and_then(chrono::DateTime::from_timestamp_millis).map(|t| t.with_timezone(&chrono::Local));
+        at.map(|t| if t.date_naive() == now.date_naive() { t.format("%H:%M").to_string() } else { t.format("%m-%d %H:%M").to_string() })
+            .unwrap_or_default()
+    };
+    let none = Vec::new();
+    let (queue, done) = (r["queue"].as_array().unwrap_or(&none), r["done"].as_array().unwrap_or(&none));
+    let mut out = Vec::new();
+    if queue.is_empty() {
+        out.push(format!("给{device} Host 排着的话：没有"));
+    } else {
+        out.push(format!("给{device} Host 排着 {} 句（有人在它的终端里打字，空下来按顺序送）：", queue.len()));
+        for q in queue {
+            let mins = q["left_secs"].as_u64().unwrap_or(0).div_ceil(60);
+            let text = crate::say::plain(q["text"].as_str().unwrap_or_default());
+            out.push(format!("  第 {} 个 · {} 排上 · 再过 {mins} 分钟没送就丢掉 · {text}", q["pos"], clock(&q["at"])));
+        }
+    }
+    if !done.is_empty() {
+        out.push("最近离开队列的：".into());
+        for d in done {
+            let how = match d["result"].as_str() {
+                Some("sent") => "送到了",
+                Some("expired") => "排满 30 分钟没送，丢掉了",
+                _ => "可能送到了，没有再送",
+            };
+            let text = crate::say::plain(d["text"].as_str().unwrap_or_default());
+            out.push(format!("  {} {how} · {text}", clock(&d["ended"])));
+        }
+    }
+    out
+}
+
+/// The project `word` names and its project manager's device; when it has none, or it cannot be known, ends
+/// `rapp host send` saying why and how to set one.
+async fn project_pm(json: bool, word: &str) -> (crate::ctx_store::Project, String) {
+    use crate::ctx_pm::{none_yet, pm_of, project_at, Refusal};
+    let what = "不知道这个项目的项目经理是谁，没有送";
+    let failed = |r: Refusal| -> ! {
+        if json {
+            let mut v = json!({"ok": false, "error": r.code, "message": r.line});
+            if let Some(p) = &r.project {
+                v["project"] = json!({"id": p.id, "name": p.name});
+            }
+            crate::term::put(&crate::term::one_line(&v));
+        }
+        eprintln!("{}", r.line);
+        std::process::exit(send_exit(r.code))
+    };
+    let (url, p) = project_at(word, what).await.unwrap_or_else(|r| failed(r));
+    match pm_of(&url, &p, what).await {
+        Ok(Some(d)) => (p, d),
+        Ok(None) => failed(none_yet(&p)),
+        Err(r) => failed(r),
     }
 }
 
@@ -360,7 +535,8 @@ pub async fn run(what: What, o: Opts) {
     let cwd = std::env::current_dir().unwrap_or_default();
     let dir = dir_of(o.dir, std::env::var_os("RAPP_HOST_DIR"), cwd);
     match what {
-        What::Send { on, wait, text } => send_line(o.json, on, wait, text).await,
+        What::Send { on, project, wait, text } => send_line(o.json, on, project, wait, text).await,
+        What::Queue { on } => show_queue(o.json, on).await,
         What::Init => {
             if !dir.is_dir() {
                 out.fail("usage", &format!("{} 不是目录", dir.display()), None);
@@ -727,7 +903,7 @@ mod tests {
 
     #[test]
     fn send_parses() {
-        let send = |on: Option<&str>, wait: Option<u64>, text: &str| What::Send { on: on.map(String::from), wait, text: text.into() };
+        let send = |on: Option<&str>, wait: Option<u64>, text: &str| What::Send { on: on.map(String::from), project: None, wait, text: text.into() };
         assert_eq!(p("send x").unwrap(), (send(None, None, "x"), Opts::default()));
         assert_eq!(p("send -- --x").unwrap().0, send(None, None, "--x"));
         assert_eq!(p("send --json --on b --wait 60 -- x").unwrap(), (send(Some("b"), Some(60), "x"), Opts { dir: None, json: true }));
@@ -735,6 +911,10 @@ mod tests {
         assert_eq!(p("send --wait 3600 x").unwrap().0, send(None, Some(3600), "x"));
         let one = ["send".to_string(), "写 一个 ok.txt".into()];
         assert_eq!(parse(&one).unwrap().0, send(None, None, "写 一个 ok.txt"));
+        assert_eq!(
+            p("send --project hemory --wait 5 -- x").unwrap().0,
+            What::Send { on: None, project: Some("hemory".into()), wait: Some(5), text: "x".into() }
+        );
         for (bad, why) in [
             ("send", "要写一句话"),
             ("send a b", "只能写一句话"),
@@ -745,10 +925,55 @@ mod tests {
             ("send x --wait", "--wait 后面"),
             ("send x --on", "--on 后面"),
             ("send --dir d x", "不认识的选项"),
+            ("send --on b --project p x", "只能写一个"),
+            ("send --project --json x", "--project 后面"),
+            ("send x --project", "--project 后面"),
         ] {
             let e = p(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");
         }
+    }
+
+    #[test]
+    fn parse_queue() {
+        assert_eq!(p("queue").unwrap(), (What::Queue { on: None }, Opts::default()));
+        assert_eq!(p("queue --on b --json").unwrap(), (What::Queue { on: Some("b".into()) }, Opts { dir: None, json: true }));
+        for (bad, why) in [("queue x", "多写了"), ("queue --on", "--on 后面"), ("queue --dir d", "不认识的选项")] {
+            let e = p(bad).unwrap_err();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+    }
+
+    /// SF-261217-03: a line put in the queue says where, and why; one that was there already says so.
+    #[test]
+    fn a_queued_line_says_its_place() {
+        let r = json!({"ok": true, "queued": true, "pos": 2, "id": 7});
+        assert_eq!(queued_line(&r), "排上了，第 2 个：有人正在 Host 的终端里打字，空下来就送（最多等 30 分钟；rapp host queue 看排队）");
+        let r = json!({"ok": true, "queued": true, "pos": 1, "already": true, "device_name": "mini"});
+        assert!(queued_line(&r).starts_with("这句话已经在排了，排上了，第 1 个：有人正在 mini 的 Host 的终端里打字"), "{}", queued_line(&r));
+        assert_eq!(sent_not(&json!({"error": "queue full"})).0, "queue full");
+        assert!(sent_not(&json!({"error": "queue full"})).1.contains("排着的已经有 8 句"));
+        assert!(waits_out("queue full") && !waits_out("expired"));
+    }
+
+    #[test]
+    fn the_queue_is_listed() {
+        let now = chrono::Local::now();
+        let ms = now.timestamp_millis();
+        let r = json!({"ok": true, "queue": [{"id": 3, "pos": 1, "text": "x（来自本机命令行，不用回话）", "at": ms, "left_secs": 1790}],
+            "done": [{"id": 2, "text": "y", "at": ms, "ended": ms, "result": "expired"}, {"id": 1, "text": "z", "at": ms, "ended": ms, "result": "sent"}]});
+        let at = now.format("%H:%M");
+        assert_eq!(
+            queue_lines(&r, now),
+            [
+                "给 Host 排着 1 句（有人在它的终端里打字，空下来按顺序送）：".to_string(),
+                format!("  第 1 个 · {at} 排上 · 再过 30 分钟没送就丢掉 · x（来自本机命令行，不用回话）"),
+                "最近离开队列的：".into(),
+                format!("  {at} 排满 30 分钟没送，丢掉了 · y"),
+                format!("  {at} 送到了 · z"),
+            ]
+        );
+        assert_eq!(queue_lines(&json!({"ok": true, "queue": [], "done": []}), now), ["给 Host 排着的话：没有"]);
     }
 
     /// The service may take 97 s for another device after it looked up the terminal it was run in (`far.rs`'s
@@ -772,12 +997,18 @@ mod tests {
             ("blocked", 3),
             ("working", 3),
             ("typed", 3),
+            ("queue full", 3),
+            ("expired", 3),
+            ("lost", 3),
             ("busy", 3),
             ("changed", 3),
             ("not_running", 3),
             ("unsure", 3),
             ("offline", 3),
             ("unknown device", 3),
+            ("no_pm", 1),
+            ("no_center", 1),
+            ("center_unreachable", 1),
         ] {
             assert_eq!(send_exit(code), want, "{code}");
         }

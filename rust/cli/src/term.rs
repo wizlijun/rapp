@@ -12,7 +12,7 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, Lines};
 
-pub const VERBS: [&str; 11] = ["ls", "open", "send", "read", "wait", "end", "park", "resume", "keep", "hist", "show"];
+pub const VERBS: [&str; 12] = ["ls", "open", "send", "read", "wait", "end", "park", "resume", "keep", "hist", "show", "risk"];
 /// The most bytes one `send` takes: `pty::reply::MAX_TEXT` of rapp-term.
 pub(crate) const MAX_TEXT: usize = 3000;
 /// The most rows of history one `read` takes: `wire::MAX_HISTORY` of rapp-term.
@@ -73,6 +73,8 @@ pub enum What {
     Keep { at: Session, off: bool },
     /// `run`: the command it pre-types is run at once.
     Resume { at: Session, run: bool },
+    /// Mark it 外部风险, or with `off` take the mark off once a person allows it (external-risk card spec §3.2), waiting `hold`.
+    Risk { at: Session, off: bool, hold: Option<u64> },
     Hist { device: Option<String> },
     Show { at: Session },
 }
@@ -134,7 +136,8 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
             ("open", "--cwd") => cwd = Some(value(&mut it, "--cwd 后面要写目录")?),
             ("open", "--no-pin") => no_pin = true,
             ("open", "--keep") => keep = true,
-            ("keep", "--off") => off = true,
+            ("keep" | "risk", "--off") => off = true,
+            ("risk", "--on") => device = Some(value(&mut it, "--on 后面要写设备")?),
             ("park", "--force") => force = true,
             ("end", "--used") => {
                 const HOW: &str = "--used 后面写用到的经验序号，用逗号分开，比如 --used 3,4；一条也没用到写 --used none";
@@ -149,7 +152,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
                 }
             }
             ("send", "--answer") => answer = Some(number(&mut it, ANSWER)?),
-            ("send" | "open", "--hold") => {
+            ("send" | "open" | "risk", "--hold") => {
                 let h: u64 = number(&mut it, &hold_error())?;
                 if !(1..=HOLD_MAX).contains(&h) {
                     return Err(hold_error());
@@ -232,8 +235,15 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
                 let what = if verb == "ls" { What::Ls { device: word } } else { What::Hist { device: word } };
                 return Ok((what, json));
             }
-            let at = session::parse(&word.ok_or("要写会话")?)?;
+            let mut at = session::parse(&word.ok_or("要写会话")?)?;
+            if let Some(d) = device {
+                if at.device.is_some() {
+                    return Err("设备写了两次：写 <设备>/<会话> 或 --on 设备，选一个".into());
+                }
+                at.device = Some(d);
+            }
             match verb {
+                "risk" => What::Risk { at, off, hold: gate.hold },
                 "read" => What::Read { at, lines },
                 "wait" => What::Wait { at, after, timeout },
                 "show" => What::Show { at },
@@ -263,7 +273,7 @@ pub(crate) fn exit(code: &str) -> i32 {
         USAGE | "too long" | "unknown key" | "not a key" | "empty" | "invalid name" | "invalid command" | "no such directory" | "no used" | "bad used" => 2,
         "asking" => 4,
         "not own" | "no caller" => 5,
-        "denied" | "only person" => 6,
+        "denied" | "only person" | "risk card" => 6,
         "waiting" => 7,
         _ => 3,
     }
@@ -331,6 +341,14 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "asking" => {
             "终端停在确认框，没有送。先用 rapp term read 看它问什么；权限确认框用 --allow-once 或 --deny 加 --answer 状态号（rapp term ls 的第 4 列）答复，只有开它的终端能答复"
         }
+        "denied" if verb == "risk" => {
+            return (code, match r["why"].as_str() {
+                Some("off") => "这台设备没开确认卡片，不能用命令取消外部风险；请东家在 rApp 卡片的「⋯」里取消".into(),
+                Some("void") => "卡片作废了（那个终端没了），外部风险标还在".into(),
+                Some("expired") => "60 分钟没人答，卡片过期了，外部风险标还在".into(),
+                _ => "东家没有同意，外部风险标还在".into(),
+            })
+        }
         "denied" => {
             return (code, match r["why"].as_str() {
                 Some("void") => "卡片作废了：等东家答复的时候那个终端变了（有人打了字、状态变了或终端没了），什么都没有送".into(),
@@ -341,7 +359,9 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
                 },
             })
         }
+        "waiting" if verb == "risk" => "在等东家在 rApp 里点「允许取消」：卡片还在，外部风险标还没取消。用同样的参数再运行一次接着等",
         "waiting" => "在等东家答复：卡片还在，东家批了会自己送进去。用同样的参数再运行一次接着等",
+        "risk card" => "外部风险卡片不能做这件事",
         "only person" => "这件事只有东家能做，没有送。确认框在东家手机的「需要你」里；不要换办法绕过，可以用 --note 附一句意见",
         "changed" => "终端的状态变了，没有送；用 rapp term read 再看一遍",
         "typed" => "确认框出来以后有人打过字，没有送；用 rapp term read 再看一遍",
@@ -569,7 +589,7 @@ fn held(hold: Option<u64>) -> Duration {
 async fn ask(cmd: Value, wait: Duration) -> Value {
     // What changes something may have done so.
     let silent = match cmd["cmd"].as_str() {
-        Some("term_open_cmd" | "term_send" | "term_end" | "term_park" | "term_resume") => "unsure",
+        Some("term_open_cmd" | "term_send" | "term_end" | "term_park" | "term_resume" | "term_risk") => "unsure",
         _ => "busy",
     };
     match ipc::ask(cmd, wait).await {
@@ -1099,6 +1119,21 @@ pub async fn run(what: What, json: bool) {
             }
             done(json, &r, &text)
         }
+        What::Risk { at, off, hold } => {
+            let mut cmd = json!({"cmd": "term_risk", "device": at.device, "caller": caller, "term": at.term});
+            if off {
+                cmd["off"] = json!(true);
+            }
+            if let Some(h) = hold {
+                cmd["hold"] = json!(h);
+            }
+            let r = must(json, "risk", cmd, CALL + held(hold)).await;
+            let name = r["name"].as_str().map(plain).filter(|n| !n.is_empty()).unwrap_or_else(|| plain(&at.term));
+            let text = if r["risk"] == true { format!("已标为外部风险：{name}
+") } else { format!("已取消外部风险：{name}
+") };
+            done(json, &r, &text)
+        }
         What::Hist { device } => {
             let r = must(json, "hist", json!({"cmd": "term_hist", "device": device}), CALL).await;
             if cfg!(windows) && !json {
@@ -1119,6 +1154,23 @@ mod tests {
 
     fn p(args: &[&str]) -> Result<(What, bool), String> {
         parse(args[0], &args[1..].iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn risk_is_parsed_with_its_device_either_way() {
+        assert_eq!(p(&["risk", "bot"]), Ok((What::Risk { at: here("bot"), off: false, hold: None }, false)));
+        let mini = Session { device: Some("mini".into()), term: "bot".into() };
+        assert_eq!(p(&["risk", "mini/bot", "--off", "--json"]), Ok((What::Risk { at: Session { device: Some("mini".into()), term: "bot".into() }, off: true, hold: None }, true)));
+        assert_eq!(p(&["risk", "bot", "--on", "mini", "--off", "--hold", "5"]), Ok((What::Risk { at: mini, off: true, hold: Some(5) }, false)));
+        assert!(p(&["risk", "x/bot", "--on", "mini"]).unwrap_err().contains("设备写了两次"));
+        assert_eq!(p(&["risk"]), Err("要写会话".into()));
+        assert_eq!(p(&["risk", "bot", "--force"]), Err("不认识的选项：--force".into()));
+        assert_eq!(exit("risk card"), 6);
+        let refused = json!({"error": "risk card", "msg": "x"});
+        let (code, line) = failure("risk", &refused);
+        assert_eq!((code, line.as_str()), ("risk card", "外部风险卡片不能做这件事"));
+        assert!(failure("risk", &json!({"error": "waiting"})).1.contains("允许取消"));
+        assert!(failure("risk", &json!({"error": "denied", "why": "denied"})).1.contains("外部风险标还在"));
     }
 
     fn here(term: &str) -> Session {

@@ -125,6 +125,10 @@ pub struct RunOpts {
     pub restore: Option<String>,
     /// The command a restored terminal pre-types is run at once (`--enter`), not left for the user to press Enter.
     pub enter: bool,
+    /// A restored terminal pre-types nothing (`--bare`): what runs in it is typed by `serve`, through the gates, once its shell is
+    /// at its first prompt (kept-restart spec §4). Not on Windows, which opens its windows otherwise.
+    #[cfg(unix)]
+    pub bare: bool,
     /// Who opened this terminal (`--by`), overriding `RAPP_TERM_BY` when given (used on Windows across `rapp-svc`).
     pub by: Option<crate::by::By>,
 }
@@ -492,6 +496,14 @@ async fn run_unix(
 
     // The only writer of this terminal's snapshot (`saved::write` has one temporary file per key and process).
     let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
+    // Bare: nothing pre-typed, and the prompt is free for what `serve` types (kept-restart spec §4).
+    let prefill_text = match opts.bare {
+        true => {
+            shared.shell.lock().unwrap_or_else(|e| e.into_inner()).prefill = false;
+            None
+        }
+        false => prefill_text,
+    };
     spawn_prefill_with(&shared, prefill_text, hook.is_some(), opts.enter);
 
     let mut tick = tokio::time::interval(TICK);

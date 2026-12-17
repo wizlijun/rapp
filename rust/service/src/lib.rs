@@ -28,6 +28,7 @@ pub mod load;
 mod maps;
 mod no_lock;
 mod numbers;
+mod origin;
 mod outbox;
 mod own;
 mod own_name;
@@ -54,6 +55,7 @@ mod term;
 mod term_cmd;
 mod trust_cmd;
 mod update;
+mod who;
 #[cfg(target_os = "macos")]
 pub mod update_mac;
 pub mod update_win;
@@ -541,6 +543,7 @@ impl Service {
             host_now: Mutex::default(),
             host_ctl: crate::host::Ctl::default(),
             host_tries: Default::default(),
+            host_queue: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
@@ -735,6 +738,7 @@ impl Service {
             host_now: Mutex::default(),
             host_ctl: crate::host::Ctl::default(),
             host_tries: Default::default(),
+            host_queue: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
