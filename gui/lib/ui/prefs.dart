@@ -13,6 +13,10 @@ import 'tokens.dart';
 /// Which layer the window opens on (`first` in gui.json): the devices or the projects.
 enum FirstLayer { device, project }
 
+/// 开第一个终端 under the first device a phone adds (first-run spec 5.2): never shown, waiting for the first
+/// terminal after the first device was added, done.
+enum FirstTerm { none, pending, done }
+
 /// Which screen edge the stage's button stack (iOS) stands on.
 enum StageSide { left, right }
 
@@ -68,6 +72,7 @@ class UiPrefs {
     Map<String, String>? owedCalls,
     Set<String>? hostDevices,
     Set<String>? modelTierTold,
+    this.firstTerm = FirstTerm.none,
   })  : phrases = phrases ?? defaultStripItems,
         modelTierTold = modelTierTold ?? {},
         foldedDevices = foldedDevices ?? {},
@@ -215,6 +220,9 @@ class UiPrefs {
   /// latest [modelTierToldMax], oldest first. Non-string entries are dropped on load.
   final Set<String> modelTierTold;
 
+  /// 开第一个终端 (`first_term`): [FirstTerm.none] is not written.
+  FirstTerm firstTerm;
+
   /// How many [modelTierTold] keeps.
   static const modelTierToldMax = 300;
 
@@ -349,6 +357,7 @@ class UiPrefs {
         },
         hostDevices: {if (hd is List) ...hd.whereType<String>()},
         modelTierTold: {if (mt is List) ...mt.whereType<String>()},
+        firstTerm: FirstTerm.values.firstWhere((v) => v.name == j['first_term'], orElse: () => FirstTerm.none),
       );
     } catch (_) {
       return UiPrefs();
@@ -400,6 +409,7 @@ class UiPrefs {
         'owed_calls': owedCalls,
         'host_devices': hostDevices.toList()..sort(),
         if (modelTierTold.isNotEmpty) 'model_tier_told': modelTierTold.toList(),
+        if (firstTerm != FirstTerm.none) 'first_term': firstTerm.name,
       }),
     );
   }
