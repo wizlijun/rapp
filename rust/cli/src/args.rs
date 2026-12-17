@@ -69,9 +69,11 @@ rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
 rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
 rapp res link <文件> [--json]          把文件发成外链（用中心服务设置里的分享外链），打印网址
-rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单
+rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单，还有项目经理
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
+rapp ctx pm <项目> [设备号|--clear] [--json]   这个项目归哪台设备的 Host 管：不写设备号是看，写了是设，--clear 去掉
+（项目经理记在中心服务上，各设备都看得到；只记设备号，名字每次现查；只有同一把钥匙下的设备能设、能当）
 rapp ctx speak on|off                  让这个项目里的 Agent 写给人的话说人话：往 AGENTS.md / CLAUDE.md 写一节，或去掉
 rapp gather add --scope <项目|free> --kind <词> --title <一句话> [--layer project|personal] [--key 键] [--state 词] [--text 说明] [--url 网址] [--file 路径] [--commit 提交] [--src 类别] [--at 时间] [--until 时间] [--value 数 --unit 单位] [--who host|person|program] [--session <设备>/<终端>] [--json] [--strict]   把一件事记进项目
 rapp gather add --stdin [--scope <项目|free>] [--session <设备>/<终端>] [--json] [--strict]   一行一条 JSON，批量记
@@ -101,7 +103,7 @@ rapp host install --harness <程序名> [--dir 目录]   把 Host 的技能写�
 rapp host rename [--yes] [--dir 目录] [--json]   把 Host 目录里的中文文件名换成英文名：不带 --yes 只列出要改什么；带 --yes 才改，先备份到 .rapp-host/
 rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量和工资
 rapp host lessons [--dir 目录] [--json]   看每条带序号的经验用到了几次、分在几个日子、最后一次哪天、够不够候选、是不是久没用到（只读）
-rapp host send [--on 设备] [--wait 秒] [--json] [--] <一句话>   给这台（或那台）的 Host 送一句话：收得下就送，收不下马上说为什么
+rapp host send [--on 设备|--project 项目] [--wait 秒] [--json] [--] <一句话>   给这台（或那台、或这个项目的项目经理）的 Host 送一句话：收得下就送，收不下马上说为什么
 rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
 rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
 rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次
