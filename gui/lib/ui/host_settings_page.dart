@@ -42,6 +42,9 @@ const soulNoteText = '这些话 Host 会照着做，但不保证次次照做。'
 /// The soul matrix's tab.
 const soulTab = '灵魂矩阵';
 
+/// What the 范围 box asks for (who-directory spec §5.5).
+const hostScopeHint = '这台电脑管哪一摊。比如：公司电脑，跑 XX 公司的项目和服务';
+
 /// The model policy's tab (model tier spec §5).
 const modelsTab = '模型';
 
@@ -441,7 +444,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       _fromItem = item != null;
       final cron = got?['cron'];
       _draft = HostSettingsDraft(item?.config ?? const {}, item?.rev ?? 0, config is Map ? config : null, got?['rev'] as String?,
-          soul: got?['soul'] is Map ? got!['soul'] as Map : null, cron: cron is Map ? cron : null)
+          soul: got?['soul'] is Map ? got!['soul'] as Map : null,
+          cron: cron is Map ? cron : null,
+          scope: got?['scope'] is Map ? got!['scope'] as Map : null)
         ..installable = hostInstallable(got)
         ..addListener(_redraw);
     });
@@ -616,7 +621,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       d.rebase(
           hostConfig: got['config'] is Map ? got['config'] as Map : null,
           hostRev: got['rev'] as String?,
-          soul: got['soul'] is Map ? got['soul'] as Map : null);
+          soul: got['soul'] is Map ? got['soul'] as Map : null,
+          scope: got['scope'] is Map ? got['scope'] as Map : null);
     }
     return writeDraft(d,
         comps: comps,
@@ -1305,8 +1311,24 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Widget _postLeft(BuildContext context, HostSettingsDraft d) {
     final comp = _compEditable;
     final t = RappTokens.of(context);
+    // 范围 (who-directory spec §5.5): a device that says nothing of it has no row.
+    final scopeProblem = d.scopeProblem;
+    final scopeEditable = !_old && _getProblem == null && d.hasScope;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const _Head('岗位', 'POST'),
+      if (d.hasScope || scopeProblem != null)
+        _ListRow(
+          id: 'scope',
+          label: '范围',
+          value: scopeProblem != null ? '读不到：$scopeProblem' : (d.scopeText.isEmpty ? '没写' : d.scopeText),
+          lines: 2,
+          onTap: scopeEditable
+              ? () async {
+                  final v = await _askText(context, '范围', d.scopeText, hint: hostScopeHint, lines: 3);
+                  if (v != null) d.scopeText = v;
+                }
+              : null,
+        ),
       _ListRow(
         id: 'dir',
         label: 'Host 目录',

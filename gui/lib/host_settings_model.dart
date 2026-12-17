@@ -296,14 +296,16 @@ Map<String, Map<String, dynamic>> _defs(List<Map<String, dynamic>> jobs) => {for
 /// kept only while it differs from the base, so a value the page never touched is written back as it was.
 class HostSettingsDraft extends ChangeNotifier {
   /// [soul]: what `host_get` said of SOUL.md (`{file, rev, levels}`, or `{error}`); null from a service before the
-  /// soul matrix. [cron]: what it said of the scheduled jobs.
-  HostSettingsDraft(Map component, int componentRev, Map? hostConfig, String? hostRev, {Map? soul, Map? cron})
+  /// soul matrix. [cron]: what it said of the scheduled jobs. [scope]: what it said of CORE.md's 「## 范围」
+  /// (`{file, rev, text}`, or `{error}`); null from a service before the directory.
+  HostSettingsDraft(Map component, int componentRev, Map? hostConfig, String? hostRev, {Map? soul, Map? cron, Map? scope})
       : _component = _map(component),
         _componentRev = componentRev,
         _host = hostConfig == null ? null : _map(hostConfig),
         _hostRev = hostRev {
     _takeSoul(soul);
     _cronFrom(cron);
+    _takeScope(scope);
   }
 
   /// SOUL.md's levels by key (null: 未设); null when the device said nothing of it.
@@ -337,6 +339,29 @@ class HostSettingsDraft extends ChangeNotifier {
   int? soulLevel(String key) => _get('s.$key') as int?;
   void setSoul(String key, int level) => _put('s.$key', level);
   Map<String, int?> get soulLevels => {for (final t in soulTraits) t.key: soulLevel(t.key)};
+
+  /// CORE.md's 「## 范围」 as the device said it (who-directory spec §5.5); null when it said nothing of it.
+  String? _scope;
+  String? _scopeRev;
+  String? _scopeProblem;
+
+  void _takeScope(Map? v) {
+    _scopeProblem = v?['error'] is String ? v!['error'] as String : null;
+    final text = v?['text'];
+    _scope = text is String ? text : null;
+    _scopeRev = text is String ? v!['rev'] as String? : null;
+  }
+
+  /// The device can have the scope written.
+  bool get hasScope => _scope != null;
+
+  /// Why CORE.md could not be read, as the device said it.
+  String? get scopeProblem => _scopeProblem;
+  String? get scopeRev => _scopeRev;
+
+  /// The scope as the page has it; the device trims it too, so spaces at either end are no change.
+  String get scopeText => '${_get('scope') ?? ''}';
+  set scopeText(String v) => _put('scope', v.trim());
 
   /// The jobs the device said (`host_get` → `cron`); null: it says nothing of them (an older service) or could not read them.
   List<Map<String, dynamic>>? _cronBase;
@@ -435,6 +460,7 @@ class HostSettingsDraft extends ChangeNotifier {
 
   // Field keys: 'c.x' is a component setting, 'h.x' a top-level key of rapp-host.json, 'h.report.x' and 'h.profile.x' inside.
   Object? _base(String key) {
+    if (key == 'scope') return _scope;
     final p = key.split('.');
     if (p[0] == 's') return _soul?[p[1]];
     if (p[0] == 'c') {
@@ -549,7 +575,8 @@ class HostSettingsDraft extends ChangeNotifier {
   /// Only what changed: the component settings (the whole config, its edits on top, at its `rev`) and the
   /// `host_set` body (the changed top-level keys of rapp-host.json, whole, and the new avatar, at its `rev`; `install`
   /// when the AI tool changed).
-  ({Map<String, dynamic>? component, Map<String, dynamic>? hostSet, Map<String, dynamic>? soul, Map<String, dynamic>? cron}) pending() {
+  ({Map<String, dynamic>? component, Map<String, dynamic>? hostSet, Map<String, dynamic>? soul, Map<String, dynamic>? cron, Map<String, dynamic>? scope})
+      pending() {
     final c = {for (final e in _edits.entries) if (e.key.startsWith('c.')) e.key.substring(2): e.value};
     Map<String, dynamic>? component;
     if (c.isNotEmpty) {
@@ -582,7 +609,13 @@ class HostSettingsDraft extends ChangeNotifier {
     final cron = jobs == null || cronChanges == 0
         ? null
         : <String, dynamic>{'act': 'put', 'rev': _cronRev ?? '', 'jobs': [for (final j in jobs) CronJob(j).definition]};
-    return (component: component, hostSet: hostSet, soul: levels.isEmpty ? null : {'rev': _soulRev, 'levels': levels}, cron: cron);
+    return (
+      component: component,
+      hostSet: hostSet,
+      soul: levels.isEmpty ? null : {'rev': _soulRev, 'levels': levels},
+      cron: cron,
+      scope: _edits.containsKey('scope') ? {'rev': _scopeRev, 'text': _edits['scope']} : null,
+    );
   }
 
   /// The AI tool to install when the start command's tool changed; null when it did not (or it is no program's name).
@@ -645,8 +678,9 @@ class HostSettingsDraft extends ChangeNotifier {
 
   /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already
   /// has is no edit any more.
-  void rebase({Map? hostConfig, String? hostRev, Map? component, int? componentRev, Map? soul}) {
+  void rebase({Map? hostConfig, String? hostRev, Map? component, int? componentRev, Map? soul, Map? scope}) {
     if (soul != null) _takeSoul(soul);
+    if (scope != null) _takeScope(scope);
     if (hostConfig != null) _host = _map(hostConfig);
     if (hostRev != null) _hostRev = hostRev;
     if (component != null) _component = _map(component);
@@ -658,6 +692,9 @@ class HostSettingsDraft extends ChangeNotifier {
 
 /// A 写入 of the soul matrix that a service on the way did not pass on; [who] is whose rApp that is ([hostOldWho]).
 String soulOldText(String who) => '灵魂矩阵没写成：$who的 rApp 版本太旧，升级后再写入';
+
+/// A 写入 of the scope that a service on the way did not pass on, as [soulOldText].
+String scopeOldText(String who) => '范围没写成：$who的 rApp 版本太旧，升级后再写入';
 
 /// Whose rApp may have dropped the soul matrix: this computer's own service passes the request on ([ownService]) to
 /// the device named [name], unless it is this one ([local]); without one, the device alone.
@@ -675,8 +712,8 @@ const _oldSlow = '读 Host 目录太慢，过一会儿再试';
 
 bool _isSlow(String why) => why.contains(hostWriteSlow) || why.contains(_oldSlow);
 
-/// Writes [d]'s edits in up to three parts, each if it has edits: the component settings through [comps], and
-/// `rapp-host.json` and then SOUL.md each through a [hostSet] of its own. Both are tried; null when all went, else the reason in Chinese, naming the part that did not.
+/// Writes [d]'s edits in parts, each if it has edits: the component settings through [comps], `rapp-host.json`, the
+/// jobs through [hostCron], and then SOUL.md and CORE.md's 「## 范围」 each through a [hostSet] of its own. Both are tried; null when all went, else the reason in Chinese, naming the part that did not.
 /// A part that went is the base now; a stale one is rebased onto what the device holds.
 Future<String?> writeDraft(
   HostSettingsDraft d, {
@@ -691,7 +728,8 @@ Future<String?> writeDraft(
   final failed = <String>[];
   var stale = false;
   // A part past its time may be written behind it: read again ([hostGet]) and see. Null: it is.
-  Future<String?> slow(String part, {required bool soul}) async {
+  // [doc]: `soul` or `scope`, a file written alone; null: rapp-host.json.
+  Future<String?> slow(String part, {String? doc}) async {
     const maybe = '写得太慢：可能已经写进去了，过一会儿刷新看看';
     if (hostGet == null) return '$part$maybe';
     final Map<String, dynamic> got;
@@ -700,9 +738,11 @@ Future<String?> writeDraft(
     } catch (_) {
       return '$part$maybe';
     }
-    if (soul) {
-      if (got['soul'] case final Map s) d.rebase(soul: s);
-      return d._edits.keys.any((k) => k.startsWith('s.')) ? '$part写得太慢，还没看到写进去：可能还在写，过一会儿刷新看看' : null;
+    if (doc != null) {
+      final now = got[doc];
+      if (now is Map) doc == 'soul' ? d.rebase(soul: now) : d.rebase(scope: now);
+      final left = doc == 'soul' ? d._edits.keys.any((k) => k.startsWith('s.')) : d._edits.containsKey('scope');
+      return left ? '$part写得太慢，还没看到写进去：可能还在写，过一会儿刷新看看' : null;
     }
     final cfg = got['config'];
     d.rebase(hostConfig: cfg is Map ? cfg : null, hostRev: got['rev'] as String?);
@@ -736,7 +776,7 @@ Future<String?> writeDraft(
         final why = '${r['error'] ?? '未知错误'}';
         if (!_isSlow(why)) {
           failed.add('rapp-host.json 没写成：$why');
-        } else if (await slow('rapp-host.json ', soul: false) case final w?) {
+        } else if (await slow('rapp-host.json ') case final w?) {
           failed.add(w);
         }
       } else {
@@ -763,7 +803,7 @@ Future<String?> writeDraft(
       final why = _why(e);
       if (!_isSlow(why)) {
         failed.add('rapp-host.json 没写成：$why');
-      } else if (await slow('rapp-host.json ', soul: false) case final w?) {
+      } else if (await slow('rapp-host.json ') case final w?) {
         failed.add(w);
       }
     }
@@ -796,7 +836,7 @@ Future<String?> writeDraft(
         final why = '${r['error'] ?? '未知错误'}';
         if (!_isSlow(why)) {
           failed.add('灵魂矩阵没写成：$why');
-        } else if (await slow('灵魂矩阵', soul: true) case final w?) {
+        } else if (await slow('灵魂矩阵', doc: 'soul') case final w?) {
           failed.add(w);
         }
       } else if (r['soul'] case final Map now) {
@@ -809,7 +849,36 @@ Future<String?> writeDraft(
       final why = _why(e);
       if (!_isSlow(why)) {
         failed.add('灵魂矩阵没写成：$why');
-      } else if (await slow('灵魂矩阵', soul: true) case final w?) {
+      } else if (await slow('灵魂矩阵', doc: 'soul') case final w?) {
+        failed.add(w);
+      }
+    }
+  }
+  // CORE.md's 「## 范围」 on its own too (who-directory spec §5.5).
+  if (p.scope case final s?) {
+    try {
+      final r = await hostSet({'scope': s});
+      if (r['error'] == 'stale') {
+        stale = true;
+        if (r['scope'] case final Map now) d.rebase(scope: now);
+      } else if (r['error'] != null || r['ok'] == false) {
+        final why = '${r['error'] ?? '未知错误'}';
+        if (!_isSlow(why)) {
+          failed.add('范围没写成：$why');
+        } else if (await slow('范围', doc: 'scope') case final w?) {
+          failed.add(w);
+        }
+      } else if (r['scope'] case final Map now) {
+        d.rebase(scope: now);
+      } else {
+        // An ok with no scope back: a service on the way (this device's own, older) dropped it, nothing was written.
+        failed.add(scopeOldText(oldWho));
+      }
+    } catch (e) {
+      final why = _why(e);
+      if (!_isSlow(why)) {
+        failed.add('范围没写成：$why');
+      } else if (await slow('范围', doc: 'scope') case final w?) {
         failed.add(w);
       }
     }

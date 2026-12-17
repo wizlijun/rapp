@@ -20,7 +20,7 @@ use rapp_patrol::profile::{tag, Profile, NAME_MAX};
 use rapp_patrol::store::{write_atomic, Store};
 use rapp_patrol::tools::{self, PROGRAM_RULE, TOOLS};
 use rapp_patrol::terms::Row;
-use rapp_patrol::{decide, models, round, scaffold, soul};
+use rapp_patrol::{decide, models, round, scaffold, scope, soul};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -140,9 +140,13 @@ fn get_at(dir: &Path, home: &Path, start: &[String]) -> Result<Value, String> {
         Err(e) => json!({"error": e}),
     };
     let models = models_json(dir, !config.is_null());
+    let scope = match scope::read(dir) {
+        Ok(s) => scope_json(&s),
+        Err(e) => json!({"error": e}),
+    };
     Ok(json!({
         "ok": true, "dir": dir, "config": config, "rev": rev, "harnesses": harnesses, "tools": table,
-        "round": last, "ask_file": ask_file, "ask_open": ask_open, "soul": soul, "models": models,
+        "round": last, "ask_file": ask_file, "ask_open": ask_open, "soul": soul, "models": models, "scope": scope,
     }))
 }
 
@@ -199,13 +203,15 @@ struct SetReq {
     soul: Option<Value>,
     /// The model policy's `{rev, rows?, uses?, confirm?}`: sent alone.
     models: Option<Value>,
+    /// The scope's `{rev, text}`: sent alone.
+    scope: Option<Value>,
 }
 
 impl SetReq {
     /// The keys it changes, for the log: never what they are set to.
     fn keys(&self) -> Vec<String> {
         let mut k: Vec<String> = self.set.as_ref().and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
-        let given = [("call", self.call.is_some()), ("avatar", self.avatar.is_some()), ("install", self.install.is_some()), ("soul", self.soul.is_some()), ("models", self.models.is_some())];
+        let given = [("call", self.call.is_some()), ("avatar", self.avatar.is_some()), ("install", self.install.is_some()), ("soul", self.soul.is_some()), ("models", self.models.is_some()), ("scope", self.scope.is_some())];
         for (name, given) in given {
             if given {
                 k.push(name.into());
@@ -220,9 +226,9 @@ fn decode(avatar: Option<&str>) -> Result<Option<Vec<u8>>, String> {
 }
 
 async fn set(state: &State, op: Op, by: Value) -> Value {
-    let Op::HostSet { rev, set, call, avatar, install, soul, models } = op else { return err("unknown op") };
+    let Op::HostSet { rev, set, call, avatar, install, soul, models, scope } = op else { return err("unknown op") };
     let r = match decode(avatar.as_deref()) {
-        Ok(avatar) => SetReq { rev, set, call, avatar, install, soul, models },
+        Ok(avatar) => SetReq { rev, set, call, avatar, install, soul, models, scope },
         Err(e) => return err(&e),
     };
     let mut fields = by;
@@ -230,6 +236,7 @@ async fn set(state: &State, op: Op, by: Value) -> Value {
     let out = match host_dir(state) {
         Some(dir) if r.models.is_some() => reply(within(move || Ok(models_at(&dir, r))).await),
         Some(dir) if r.soul.is_some() => reply(within(move || Ok(soul_at(&dir, r, Local::now().naive_local()))).await),
+        Some(dir) if r.scope.is_some() => reply(within(move || Ok(scope_at(&dir, r))).await),
         Some(dir) => reply(within(move || Ok(set_at(&dir, r, Local::now().date_naive()))).await),
         None => err(NO_DIR),
     };
@@ -305,7 +312,7 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
 
 /// `host_set` with `soul` in `dir` (soul matrix spec §5): SOUL.md only, at its own revision; `now` is local time.
 fn soul_at(dir: &Path, r: SetReq, now: NaiveDateTime) -> Value {
-    if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.models.is_some() {
+    if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.models.is_some() || r.scope.is_some() {
         return err("灵魂矩阵要单独写");
     }
     let Some(s) = r.soul else { return err("unknown op") };
@@ -331,7 +338,7 @@ fn soul_at(dir: &Path, r: SetReq, now: NaiveDateTime) -> Value {
 /// `host_set` with `models` in `dir` (model tier spec §5): MODELS.md only, at its own revision. `rows` and `uses` rewrite
 /// their part of the file; `confirm` then records the rows in it as the owner's.
 fn models_at(dir: &Path, r: SetReq) -> Value {
-    if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.soul.is_some() {
+    if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.soul.is_some() || r.scope.is_some() {
         return err("模型策略要单独写");
     }
     let Some(m) = r.models else { return err("unknown op") };
@@ -366,6 +373,45 @@ fn models_at(dir: &Path, r: SetReq) -> Value {
         Ok(models::Write::Stale(v)) => json!({"ok": false, "error": "stale", "models": models::json(&v)}),
         Err(e) => err(&e),
     }
+}
+
+/// The scope as `host_get` and `host_set` give it: `{file, rev, text}`.
+fn scope_json(s: &scope::Scope) -> Value {
+    json!({"file": s.file, "rev": s.rev, "text": s.text})
+}
+
+/// `host_set` with `scope` in `dir` (who-directory spec §5.5): the 「## 范围」 section of CORE.md only, at the file's
+/// revision; every other byte stays.
+fn scope_at(dir: &Path, r: SetReq) -> Value {
+    if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.soul.is_some() || r.models.is_some() {
+        return err("范围要单独写");
+    }
+    let Some(s) = r.scope else { return err("unknown op") };
+    let Some(rev) = s["rev"].as_str() else { return err("rev required") };
+    let Some(text) = s["text"].as_str() else { return err("范围要是文字") };
+    if !dir.is_dir() {
+        return err("Host 目录还不在");
+    }
+    match scope::set(dir, rev, text) {
+        Ok(scope::Write::Done(s)) => json!({"ok": true, "scope": scope_json(&s)}),
+        Ok(scope::Write::Stale(s)) => json!({"ok": false, "error": "stale", "scope": scope_json(&s)}),
+        Err(e) => err(&e),
+    }
+}
+
+/// A scope just written goes into the directory at once (who-directory spec §5.5), behind the reply: a slow or absent
+/// center service never holds the settings page. The next patrol round copies it anyway.
+fn sync_scope(state: &Arc<State>) {
+    let Some(dir) = host_dir(state) else { return };
+    let state = state.clone();
+    tokio::spawn(async move {
+        let fields = match crate::who::sync_host(&state, &dir).await {
+            Ok(wrote) => json!({"ok": true, "wrote": wrote}),
+            Err(why) => json!({"ok": false, "why": why}),
+        };
+        let lvl = if fields["ok"] == true { Lvl::Info } else { Lvl::Warn };
+        state.log.event(lvl, "host_scope_sync", fields);
+    });
 }
 
 /// The `profile` of `rapp-host.json` as it is; none is an empty one.
@@ -567,7 +613,14 @@ async fn component_step(state: &Arc<State>, r: &InitReq, by: Value) -> Result<Op
 pub async fn answer(state: &Arc<State>, op: Op, by: Value) -> Value {
     match op {
         Op::HostGet => get(state).await,
-        op @ Op::HostSet { .. } => set(state, op, by).await,
+        op @ Op::HostSet { .. } => {
+            let scope = matches!(op, Op::HostSet { scope: Some(_), .. });
+            let out = set(state, op, by).await;
+            if scope && out["ok"] == true {
+                sync_scope(state);
+            }
+            out
+        }
         op @ Op::HostInit { .. } => init(state, op, by).await,
         op @ Op::HostAct { .. } => super::act::answer(state, op, by).await,
         op @ Op::HostCron { .. } => {
@@ -656,7 +709,7 @@ mod tests {
     }
 
     fn req(rev: Option<&str>, set: Option<Value>) -> SetReq {
-        SetReq { rev: rev.map(String::from), set, call: None, avatar: None, install: None, soul: None, models: None }
+        SetReq { rev: rev.map(String::from), set, call: None, avatar: None, install: None, soul: None, models: None, scope: None }
     }
 
     fn init_op(dir: &Path, harness: &str, call: Option<&str>) -> Op {
@@ -916,6 +969,60 @@ mod tests {
         assert_eq!(models_req(json!({"rev": rev})).keys(), vec!["models".to_string()]);
     }
 
+    fn scope_req(scope: Value) -> SetReq {
+        SetReq { scope: Some(scope), ..req(None, None) }
+    }
+
+    /// The scope (who-directory spec §5.5): read with host_get, written at CORE.md's revision; only the section changes.
+    #[test]
+    fn scope_get_and_set() {
+        let t = host(FIXTURE);
+        let core = "# 责任\n\n开头。\n\n## 东家的习惯\n\n- x\n";
+        std::fs::write(t.path().join("CORE.md"), core).unwrap();
+        let v = get_at(t.path(), t.path(), &[]).unwrap();
+        let s = &v["scope"];
+        assert_eq!((&s["file"], &s["text"]), (&json!("CORE.md"), &json!("")), "{v}");
+        let rev = s["rev"].as_str().unwrap().to_string();
+        let out = scope_at(t.path(), scope_req(json!({"rev": rev, "text": "公司电脑，跑 A 公司的项目"})));
+        assert_eq!((&out["ok"], &out["scope"]["text"]), (&json!(true), &json!("公司电脑，跑 A 公司的项目")), "{out}");
+        assert_eq!(get_at(t.path(), t.path(), &[]).unwrap()["scope"], out["scope"]);
+        // CORE.md only gained the section; rapp-host.json is not touched.
+        let now = std::fs::read_to_string(t.path().join("CORE.md")).unwrap();
+        assert_eq!(now, "# 责任\n\n开头。\n\n## 范围\n\n公司电脑，跑 A 公司的项目\n\n## 东家的习惯\n\n- x\n");
+        assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), FIXTURE);
+        // At the old revision: stale, with the scope as it is now, and nothing written.
+        let stale = scope_at(t.path(), scope_req(json!({"rev": rev, "text": "个人电脑"})));
+        assert_eq!((&stale["ok"], &stale["error"], &stale["scope"]), (&json!(false), &json!("stale"), &out["scope"]), "{stale}");
+        assert_eq!(std::fs::read_to_string(t.path().join("CORE.md")).unwrap(), now);
+        // CORE.md that cannot be read: {error}, the rest of host_get as it was.
+        std::fs::write(t.path().join("CORE.md"), [0xff, 0xfe]).unwrap();
+        let v = get_at(t.path(), t.path(), &[]).unwrap();
+        assert!(v["scope"]["error"].is_string() && v["ok"] == true, "{v}");
+    }
+
+    #[test]
+    fn scope_alone_and_well_formed() {
+        let t = host(FIXTURE);
+        let rev = get_at(t.path(), t.path(), &[]).unwrap()["scope"]["rev"].as_str().unwrap().to_string();
+        let ok = json!({"rev": rev, "text": "公司电脑"});
+        assert_eq!(scope_at(t.path(), SetReq { call: Some("峻哥".into()), ..scope_req(ok.clone()) })["ok"], false);
+        assert_eq!(scope_at(t.path(), SetReq { soul: Some(json!({"rev": "x", "levels": {}})), ..scope_req(ok.clone()) })["ok"], false);
+        assert_eq!(scope_at(t.path(), SetReq { models: Some(json!({"rev": "x"})), ..scope_req(ok.clone()) })["ok"], false);
+        assert_eq!(soul_at(t.path(), SetReq { scope: Some(ok.clone()), ..soul_req(json!({"rev": "x", "levels": {}})) }, noon())["ok"], false);
+        assert_eq!(models_at(t.path(), SetReq { scope: Some(ok.clone()), ..models_req(json!({"rev": "x"})) })["ok"], false);
+        for bad in [json!({"text": "公司电脑"}), json!({"rev": rev}), json!({"rev": rev, "text": 3}), json!({"rev": rev, "text": "公司\n## 别的"})] {
+            let out = scope_at(t.path(), scope_req(bad.clone()));
+            assert_eq!(out["ok"], false, "{bad}: {out}");
+        }
+        assert!(!t.path().join("CORE.md").exists());
+        // Not into a directory that is not there.
+        let gone = t.path().join("gone");
+        assert_eq!(scope_at(&gone, scope_req(ok))["ok"], false);
+        assert!(!gone.exists());
+        // Only which keys go to the log.
+        assert_eq!(scope_req(json!({"rev": rev})).keys(), vec!["scope".to_string()]);
+    }
+
     #[test]
     fn soul_alone_and_well_formed() {
         let t = host(FIXTURE);
@@ -1119,10 +1226,11 @@ mod tests {
         assert_eq!(op_of(&json!({"cmd": "host_get", "device": "d"})), Ok(Op::HostGet));
         assert_eq!(
             op_of(&json!({"cmd": "host_set", "call": "峻哥"})),
-            Ok(Op::HostSet { rev: None, set: None, call: Some("峻哥".into()), avatar: None, install: None, soul: None, models: None })
+            Ok(Op::HostSet { rev: None, set: None, call: Some("峻哥".into()), avatar: None, install: None, soul: None, models: None, scope: None })
         );
         assert!(matches!(op_of(&json!({"cmd": "host_set", "models": {"rev": "r", "confirm": true}})), Ok(Op::HostSet { models: Some(_), .. })));
         assert!(matches!(op_of(&json!({"cmd": "host_set", "soul": {"rev": "r", "levels": {}}})), Ok(Op::HostSet { soul: Some(_), .. })));
+        assert!(matches!(op_of(&json!({"cmd": "host_set", "scope": {"rev": "r", "text": "公司电脑"}})), Ok(Op::HostSet { scope: Some(_), .. })));
         assert!(op_of(&json!({"cmd": "host_init", "dir": "/h"})).is_err());
         assert!(op_of(&json!({"cmd": "host_profile"})).is_err());
     }
