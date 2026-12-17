@@ -100,6 +100,17 @@
 - [ ] ⑤ 「手动填 ID 和密码」打开设备页的「添加设备」表单；设过接入的设备上没有「离开 Wi-Fi 也想连？」
 - [ ] ⑥ iPad 上同一张卡不挤不溢出；连不上时那句长的原因能完整换行
 
+## 第一次上手 B：手机加上第一台电脑后开第一个终端：真机检查（规格 `docs/superpowers/specs/2026-12-18-rapp-first-run-design.md` 5.2，计划 `docs/superpowers/plans/2026-12-18-rapp-first-run-b.md`，分支 `feat/first-run-b`）
+
+只在手机上出，平板（全景）不出。
+
+- [ ] ① 新装的手机扫码加上第一台电脑：设备页和首页「我的设备」里这台电脑下面有「开第一个终端」和小字「开在这台电脑的主目录」，下面一张「终端」卡，「新建」是实心按钮（刚加上、终端列表还没到的一小会儿，小字是「在这台电脑上开一个终端」）
+- [ ] ② 点「新建」，终端开在那台电脑的主目录（在里面跑 `pwd`）
+- [ ] ③ 回到设备页那一行和那张「终端」卡都没了；杀掉 app 再开也不出
+- [ ] ④ 再加第二台电脑：哪台下面都不出
+- [ ] ⑤ 那台电脑上已经开着别的 rApp 终端时（比如别的设备开的），小字是「在这台电脑上开一个终端」
+- [ ] ⑥ 加上以后先不开终端、杀掉 app 再开：那一行还在
+
 ## 能力目录 `rapp who`：真机检查（规格 `docs/superpowers/specs/2026-12-14-rapp-who-directory-design.md` §10，计划 `docs/superpowers/plans/2026-12-14-rapp-who-directory.md`，分支 `feat/who-directory`）
 
 自动测试在分支上过了（rapp-who、center 的 `who` 块、rapp-cli `who`、rapp-patrol `scope`、rapp-service `who`、flutter 能力目录页和 Host 设置页「范围」）。中心服务、本机服务、CLI 和界面没有一起在真机上跑过。东家已经有第二台带 Host 的设备（规格 D16），下面两台之间的验收直接用它：A 开中心服务，B 没开，两台都装带这次改动的版本。
