@@ -2,6 +2,16 @@ import 'package:flutter/material.dart';
 
 import 'tokens.dart';
 
+/// What the second line of a kept terminal's card adds once its device opened it again after it was taken away
+/// (kept-restart spec §7): 「自动重开 12-18 08:02」, for a day; null for [restarted] 0, and after that.
+String? restartedWord(int restarted, DateTime now) {
+  if (restarted <= 0) return null;
+  final at = DateTime.fromMillisecondsSinceEpoch(restarted * 1000);
+  if (now.difference(at) > const Duration(hours: 24)) return null;
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '自动重开 ${two(at.month)}-${two(at.day)} ${two(at.hour)}:${two(at.minute)}';
+}
+
 /// The word a terminal opened to stay carries (`rapp term open --keep`): one that is not among the 8 its opener may have
 /// at work. A small framed word, as the Host's mark has, not a pin: a pin is what a starred card has.
 class KeepMark extends StatelessWidget {

@@ -5179,8 +5179,7 @@ async fn kept_terminals_do_not_count_among_the_eight() {
     for r in rows {
         assert_eq!(r["keep"] == true, kept.iter().any(|k| r["id"] == *k), "{r}");
     }
-    end_all(&w.pty_dir()).await;
-    w.stop().await;
+    stop_all(w).await;
 }
 
 /// SF-261213-28: `keep` frees a place among the 8, `keep --off` takes one and ends nothing; ending a kept one gives its place back.
@@ -5233,8 +5232,7 @@ async fn keep_and_keep_off_change_the_count() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(one(&w, open_kept(&boss, "stay7")).await, json!({"error": "keep full"}));
-    end_all(&w.pty_dir()).await;
-    w.stop().await;
+    stop_all(w).await;
 }
 
 /// SF-261213-28: only the one that opened a terminal marks it; the marks outlive a serve started again.
@@ -5262,8 +5260,7 @@ async fn keep_is_the_openers_and_outlives_a_restart() {
     let list = &w.ask(json!({"op": "list"})).await[0];
     assert_eq!(row(list, &stay).unwrap()["keep"], true, "{list}");
     assert!(row(list, &boss).unwrap().get("keep").is_none(), "{list}");
-    end_all(&w.pty_dir()).await;
-    w.stop().await;
+    stop_all(w).await;
 }
 
 
