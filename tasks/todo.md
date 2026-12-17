@@ -68,6 +68,23 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## 能力目录 `rapp who`：真机检查（规格 `docs/superpowers/specs/2026-12-14-rapp-who-directory-design.md` §10，计划 `docs/superpowers/plans/2026-12-14-rapp-who-directory.md`，分支 `feat/who-directory`）
+
+自动测试在分支上过了（rapp-who、center 的 `who` 块、rapp-cli `who`、rapp-patrol `scope`、rapp-service `who`、flutter 能力目录页和 Host 设置页「范围」）。中心服务、本机服务、CLI 和界面没有一起在真机上跑过。东家已经有第二台带 Host 的设备（规格 D16），下面两台之间的验收直接用它：A 开中心服务，B 没开，两台都装带这次改动的版本。
+
+- [ ] ① B 上 `rapp who duty add` 一条职责、`rapp who put` 一条服务，A 上 `rapp who ls` 马上看得到
+- [ ] ② B 改那条服务，A 的 `ls` 是新的一版；`rapp who log svc:<B>:<短名>` 有两版，新的在前，带时间和是哪台写的
+- [ ] ③ B 关掉服务所在的终端：下一轮巡检后 A 的 `ls` 显示「停了」，B 的 Host 被叫醒时有「服务 … 停了」，`log` 里多一行 down；再起来，变回在跑，再多一行 up
+- [ ] ④ 停掉中心服务，B 上 `rapp who ls` 给出副本并写明时间
+- [ ] ⑤ B 的 rApp 终端里 `python3 -m http.server 8765`，`rapp who scan` 列出 8765、进程名和那个终端；记进目录后再 `scan` 不再列（这台 Mac 上也没手动试过）
+- [ ] ⑥ B 上 `rapp who put` 写 A 的设备：拒绝
+- [ ] ⑦ 旧版中心服务：`rapp who ls` 说要先升级
+- [ ] ⑧ B 的 Host 设置页「岗位」页「范围」里写一句、点「写入」：`CORE.md` 只多了这一节、别处一字不差；A 上 `rapp who show host:<B>` 马上看得到。直接在文件里改这一节，下一轮巡检后目录跟着变，`log` 里有两版
+- [ ] ⑨ 试用：A 的 Host 收到一件归 B 的事，查目录后用 `rapp host send --on B` 托出去，B 的 Host 按规格 §8.2 办完回话；东家看两边的 `RECORD.md` 各有一行
+- [ ] 计划 Task 10 第 2 步的本机冒烟没跑（这个 session 不许写真的中心服务）：开着中心服务的设备上 `rapp who duty add test-duty '试用' --approved <今天>`、`rapp who ls`、`rapp who log host:<本机>`、`rapp who duty rm test-duty`，输出和规格 §7.1 一致；试完确认 `test-duty` 已经删掉
+- [ ] Windows 门禁待做：`rust/service/src/who/procs.rs` 的 `SUPPORTED`（`cfg!(any(target_os = "macos", target_os = "linux"))`）在 Windows 上是 false，`rapp who scan` 说「这台还不支持」、按 app / 进程的核对不报。合并前在 Windows 机器上跑 `scripts/check-windows.ps1`，再试一次 `rapp who scan` 是这句话
+- [ ] Linux：`rust/service/src/who/scan.rs` 没有 `lsof` 时读 `/proc/net/tcp{,6}` 的那段（`#[cfg(target_os = "linux")] fn by_proc`）在这台 Mac 上没编过；在 Linux 上编一次，去掉 `lsof` 试 `rapp who scan`
+
 ## 项目经理：真机检查（分支 `feat/ctx-project-pm`）
 
 每个项目指派一台设备的 Host 当项目经理，记在中心服务的 `context` 文档里（`projects.<项目id>.pm` = 设备号）。新命令 `rapp ctx pm`、`rapp host send --project`，`rapp ctx ls` 带上项目经理；Host 技能 rapp-host-dispatch 加了「项目的事先找项目经理」一节。自动测试已过：rapp-cli `tests/ctx_pm.rs`（设、清、显示、--json、send --project、没设报错、权限）和 `ctx_pm` 单元测试。要两台都装上带这次改动的版本。
