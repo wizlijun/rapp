@@ -8936,8 +8936,9 @@ class MainState extends ChangeNotifier {
   /// The app runs its own hub and it has said it holds no devices: the 还没有设备 card (LAN first launch).
   bool get noDevicesYet => caps.hubInProcess && (hub?.hostsKnown ?? false) && hub!.hosts.isEmpty;
 
-  /// The hub said this run that it holds no devices: a device that comes after that is the first one added.
-  bool _sawNoDevices = false;
+  /// Whether the hub's first device list this run was empty (null before it came): only a phone that started with no
+  /// device can add its first one. One that had a device, removed it and added another is not new.
+  bool? _startedEmpty;
 
   /// 开第一个终端 (first-run spec 5.2): the phone went from no device to one → waiting for the first terminal; any
   /// other count while waiting (a second device, the only one removed) → done. A phone that had its device before
@@ -8947,9 +8948,9 @@ class MainState extends ChangeNotifier {
     if (!caps.hubInProcess || h == null || !h.hostsKnown) return;
     final n = h.hosts.length;
     final was = prefs.firstTerm;
-    if (n == 0) _sawNoDevices = true;
+    _startedEmpty ??= n == 0;
     if (was == FirstTerm.pending && n != 1) prefs.firstTerm = FirstTerm.done;
-    if (was == FirstTerm.none && _sawNoDevices && n == 1) prefs.firstTerm = FirstTerm.pending;
+    if (was == FirstTerm.none && _startedEmpty! && n == 1) prefs.firstTerm = FirstTerm.pending;
     if (prefs.firstTerm != was) _writePrefs();
   }
 
@@ -8962,13 +8963,18 @@ class MainState extends ChangeNotifier {
 
   /// The small words of 开第一个终端 under [device] (first-run spec 5.2), or null when it is not shown: only while
   /// waiting for the first terminal and [device] is the phone's only one. 开在这台电脑的主目录 only when its list says
-  /// it has no live terminal (a new one would start beside a live one); before the list comes, the plain words.
+  /// it has no live terminal and no saved one (a new one starts beside the live one typed in last, else in the newest
+  /// saved one's directory); before the list comes, the plain words.
   String? firstTermLine(String device) {
     final h = hub;
     if (!caps.hubInProcess || h == null || prefs.firstTerm != FirstTerm.pending) return null;
     if (h.hosts.length != 1 || h.hosts.single.id != device) return null;
     final list = h.termLists[device];
-    final home = list != null && list.error == null && !list.off && !list.terms.any((r) => !r.dead);
+    final home = list != null &&
+        list.error == null &&
+        !list.off &&
+        !list.terms.any((r) => !r.dead) &&
+        savedTerms(device).isEmpty;
     return home ? '开在这台电脑的主目录' : '在这台电脑上开一个终端';
   }
 

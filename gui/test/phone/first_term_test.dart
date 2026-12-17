@@ -1,6 +1,5 @@
 // 开第一个终端 (first-run spec 5.2): the line under the first computer a phone adds, with its 终端 card whose verb is
 // drawn as the main button, until a first terminal is opened.
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -27,6 +26,7 @@ void main() {
   var sid = 0;
   var newFails = false;
   var rows = <Map<String, Object?>>[];
+  var saved = <Map<String, Object?>>[];
 
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
@@ -36,6 +36,7 @@ void main() {
     sid = 0;
     newFails = false;
     rows = [];
+    saved = [];
     tmp = Directory.systemTemp.createTempSync('first_term_test');
   });
   tearDown(() {
@@ -53,7 +54,7 @@ void main() {
         'path': 'lan',
         'terms': rows,
         'hosts': [
-          {'host': null, 'launchers': ['Terminal']},
+          {'host': null, 'launchers': ['Terminal'], 'saved': saved},
         ],
         'req': ?req,
       };
@@ -259,5 +260,36 @@ void main() {
     });
     expect(find.textContaining('开第一个终端'), findsNothing);
     expect(s.prefs.firstTerm, FirstTerm.done);
+  });
+
+  testWidgets('a terminal saved from before (not one that starts with the computer): the plain words, not home', (tester) async {
+    await boot(tester);
+    await added(tester);
+    saved = [
+      {'key': 'k1', 'name': 'work', 'saved': 10},
+    ];
+    await listed(tester);
+    expect(find.descendant(of: find.byKey(line), matching: find.text('在这台电脑上开一个终端')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('phone-first-term-card-lead-m1/terms:')), matching: find.text('新建')),
+        findsOneWidget);
+  });
+
+  testWidgets('a phone that had its computer, removed it and added another this run: no line', (tester) async {
+    await boot(tester);
+    await emit(tester, {
+      'event': 'hosts',
+      'hosts': [
+        {'id': 'm1', 'name': 'mini'},
+      ],
+    });
+    await emit(tester, {'event': 'hosts', 'hosts': []});
+    await emit(tester, {
+      'event': 'hosts',
+      'hosts': [
+        {'id': 'm3', 'name': 'other'},
+      ],
+    });
+    expect(find.textContaining('开第一个终端'), findsNothing);
+    expect(s.prefs.firstTerm, FirstTerm.none);
   });
 }
