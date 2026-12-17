@@ -180,4 +180,24 @@ describe('the canvas page', () => {
     expect(document.documentElement.style.getPropertyValue('--scheme')).toBe('light')
     expect(document.documentElement.style.getPropertyValue('--r')).toBe('8px')
   })
+  it('solid boxes (浅色, 深色) mark the root; the rApp look (glass, or no word) takes the mark off', () => {
+    const api = createCanvas(document)
+    api.theme({ ...READER, boxes: 'solid' })
+    expect(document.documentElement.classList.contains('solid')).toBe(true)
+    api.theme({ ...READER, boxes: 'glass' })
+    expect(document.documentElement.classList.contains('solid')).toBe(false)
+    api.set({ nodes: [], edges: [] }, { theme: { ...READER, boxes: 'solid' } })
+    expect(document.documentElement.classList.contains('solid')).toBe(true)
+    api.theme(READER)
+    expect(document.documentElement.classList.contains('solid')).toBe(false)
+  })
+  it('the boxes are see-through unless the root is .solid, where they are filled', () => {
+    for (const s of ['.card', '.card.live', '.card.live.blocked', '.tnode', '.lane.x', '.fnode, .lnode']) {
+      const rule = new RegExp(`^${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'm').exec(css)
+      expect(rule, s).not.toBeNull()
+      expect(rule![1], s).not.toMatch(/background/)
+    }
+    expect(css).toMatch(/^\.solid \.card, \.solid \.tnode, \.solid \.fnode, \.solid \.lnode, \.solid \.lane\.x \{ background: var\(--panel-fill\); \}/m)
+    expect(css).toMatch(/^\.solid \.card\.live \{ background: var\(--raise-fill\); \}/m)
+  })
 })

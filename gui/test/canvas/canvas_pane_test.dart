@@ -84,7 +84,7 @@ void main() {
     'info', 'fault', 'select', 'attentionInk', 'heading', 'attentionText', 'warnText',
   };
   const lookKeys = {
-    'scheme', 'font', 'mono', 'radius', 'stroke', 'flat', 'glow', 'textGlow', 'shadow', 'panelFill', 'raiseFill',
+    'boxes', 'scheme', 'font', 'mono', 'radius', 'stroke', 'flat', 'glow', 'textGlow', 'shadow', 'panelFill', 'raiseFill',
   };
   final rgba = RegExp(r'^rgba\(\d+,\d+,\d+,(0|1|0\.\d{1,2})\)$');
   final hex = RegExp(r'^#[0-9a-f]{6}$');
@@ -101,6 +101,8 @@ void main() {
           expect(k == 'tint' ? rgba.hasMatch(v) : hex.hasMatch(v) || rgba.hasMatch(v), isTrue, reason: '$why $k $v');
         }
         expect(t['scheme'], anyOf('light', 'dark'), reason: why);
+        // rApp: the see-through boxes of the canvas (canvas_glass_test.dart); 浅色 and 深色: filled ones.
+        expect(t['boxes'], look == CanvasLook.rapp ? 'glass' : 'solid', reason: why);
         expect(t['flat'], anyOf('true', 'false'), reason: why);
         expect(double.tryParse(t['radius']!), isNotNull, reason: why);
         expect(double.tryParse(t['stroke']!), greaterThan(0), reason: why);
@@ -158,8 +160,8 @@ void main() {
   test('rApp: Hologram keeps its see-through panel and line', () {
     final t = canvasTheme(tokensFor(RappTheme.avatar));
     expect(t['scheme'], 'dark');
-    // Before U22 these were solid white and a solid line: the cards turned white.
-    expect(t['panel'], 'rgba(255,255,255,0.04)');
+    // The panel as it looks on the page (it is under the zoom bar): its little white over the background, not a white block.
+    expect(t['panel'], '#151c20');
     expect(t['line'], 'rgba(150,225,255,0.45)');
     expect(t['panelFill'], 'linear-gradient(rgba(255,255,255,0.04), rgba(255,255,255,0.01))');
     expect(t['raiseFill'], 'linear-gradient(rgba(150,225,255,0.14), rgba(150,225,255,0.07))');

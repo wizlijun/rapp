@@ -360,6 +360,8 @@ Map<String, String> _rappLook(RappTokens t) {
     'line': cssColour(t.line),
     'on': cssColour(t.on), 'panel': cssColour(Color.alphaBlend(t.panel.first, t.bg)), 'ok': cssColour(t.ok),
     'attention': cssColour(t.attention), 'danger': cssColour(t.danger), 'tint': cssColour(t.tint, alpha: true),
+    // The boxes are a thin see-through wash of the theme's colour (canvas.css, canvas_glass_test.dart).
+    'boxes': 'glass',
     'scheme': t.bg.computeLuminance() > 0.5 ? 'light' : 'dark',
     // The page's web view cannot load the fonts the app ships (its CSP has no font-src), so it writes in the system's:
     // the app's Inter and JetBrains Mono would only show where someone installed them.

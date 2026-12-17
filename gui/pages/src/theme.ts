@@ -24,7 +24,7 @@ export interface CanvasTheme extends Theme {
   tint?: string
   // ---- The look (U22): every one optional, a map without them looks as the page did before. ----
   /** 'solid': the boxes (containers, cards, notes) are filled, as in the system's 浅色 and 深色 looks. Otherwise (the rApp
-   *  look, the default) they are a thin see-through wash of the theme's colour. */
+   *  look: 'glass', the default) they are a thin see-through wash of the theme's colour. */
   boxes?: string
   /** 'light' or 'dark' (the default): the page's color-scheme, and how text diagrams are drawn. */
   scheme?: string
