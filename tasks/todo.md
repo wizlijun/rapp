@@ -85,6 +85,7 @@
 - [ ] ⑨ 试用：A 的 Host 收到一件归 B 的事，查目录后用 `rapp host send --on B` 托出去，B 的 Host 按规格 §8.2 办完回话；东家看两边的 `RECORD.md` 各有一行
 - [ ] 计划 Task 10 第 2 步的本机冒烟没跑（这个 session 不许写真的中心服务）：开着中心服务的设备上 `rapp who duty add test-duty '试用' --approved <今天>`、`rapp who ls`、`rapp who log host:<本机>`、`rapp who duty rm test-duty`，输出和规格 §7.1 一致；试完确认 `test-duty` 已经删掉
 - [ ] Windows 门禁待做：`rust/service/src/who/procs.rs` 的 `SUPPORTED`（`cfg!(any(target_os = "macos", target_os = "linux"))`）在 Windows 上是 false，`rapp who scan` 说「这台还不支持」、按 app / 进程的核对不报。合并前在 Windows 机器上跑 `scripts/check-windows.ps1`，再试一次 `rapp who scan` 是这句话
+- [ ] 还没改（最后一轮审查留下的）：启动时中心服务就是关着的，能力目录页写「中心服务连不上」，应该写「没有在用中心服务」。原因是目录页的数据在中心服务连接标成「关」以后才加进来，加进来时没跟着标（`gui/lib/state/state_sync.dart` 加部件那段和标「关」那段）；`gui/test/ui/host_card_menu_test.dart` 里那条测试目前也按旧说法断言，修的时候一起改
 - [ ] Linux：`rust/service/src/who/scan.rs` 没有 `lsof` 时读 `/proc/net/tcp{,6}` 的那段（`#[cfg(target_os = "linux")] fn by_proc`）在这台 Mac 上没编过；在 Linux 上编一次，去掉 `lsof` 试 `rapp who scan`。`rust/service/src/who/procs.rs` 的 `list()` 里 Linux 那段（名字 15 字节以上的从 `/proc/<pid>/exe` 或命令行取全名）也只在 Linux 上编：起一个名字超过 15 个字母的程序，记成 `{"process":"<全名>"}`，`rapp who check` 说在跑
 
 ## 项目经理：真机检查（分支 `feat/ctx-project-pm`）
