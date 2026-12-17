@@ -5,10 +5,22 @@
 交代 → 任务单 → 小弟 → 验收 → 结束，旁边是决策（小弟自己定的、等东家定的）和问题（外部 / 需求理解 / 决策三类）。
 顶上一行：「现在 N 件在跑，最该看 3 件」。底下一行：各台 Host 在干什么。
 
-用法：scripts/canvas-bpml.py [--dry-run] [--canvas 画布文件]（测试用：[--host Host 目录] [--now 秒]）
+用法：scripts/canvas-bpml.py [--project 项目]… [--repo 项目仓库目录] [--host-dir Host 目录] [--home 项目] [--dry-run]
+      [--canvas 画布文件]（测试用：[--now 秒]；--host 和 --host-dir 一样）
+- 哪些项目：写了 --project 就是这几个（可以写几次）；没写就是 rapp ctx ls --all 里本机有目录、目录里有
+  canvas/templates/bpml-flow.yaml 的每个项目（放了模板就算要这张画布）；读不到项目时只画 rapp（本仓库）。
+- 项目的仓库：--repo（只写了一个项目时），没写就用 rapp ctx ls 里本机的目录。画布写到 <仓库>/canvas/bpml.canvas，
+  记录推进 scope <项目>。--canvas 只给测试和只画一个项目时用。
+- Host 目录：--host-dir，没写就是这台 Host 终端的目录（rapp term ls 里 host_agent 的那个）。
+- 活归哪个项目：任务单的标题、开头东家那句、RECORD 里这件活的几行（交代、派、合并、交回）写了项目名；或者任务单里写了
+  项目仓库的路径；或者小弟的终端开在项目仓库（或它的 worktree）里。一件活可以归几个项目；哪个都不沾的归 --home（默认 rapp）。
+- 几台 Host 往同一个项目推：记录的 key 带设备号（bpml:<设备号>:<活>:<哪张>），每件活还有一条 kind「bpml-task」的汇总
+  （key bpml-task:<设备号>:<活>）。画布里放这台的活，加上同一个项目里别的 Host 推上来的活（照它们的汇总画容器，卡片按 key 取）。
+  只收回（gone）自己设备号的记录，和旧版不带设备号的记录。记录的 id 在中心服务里是全局的，所以 id 带项目名
+  （bpml-<项目>-<设备号>-<活>-<哪张>）：同一件活归两个项目时各是各的。
 - 读（只读）：Host 目录的 crew/*-task.md、crew/*-report.md、RECORD.md、ASK.md、PREDICT.md；rapp term ls（这台）；
   别的设备的 Host 用 canvas-live-sessions.py 的 sessions() 读。只放最近 3 天、最多 8 件，在做的先放。
-- 每张卡片是一条 kind「bpml」的记录（layer personal），key「bpml:<活>:<哪张>」，带出处（文件和行，或提交号）。
+- 每张卡片是一条 kind「bpml」的记录（layer personal），key「bpml:<设备号>:<活>:<哪张>」，带出处（文件和行，或提交号）。
   小弟那张带 ref.session：终端还开着，点了进终端；结束了点开是它的汇报（报告的结论和路径）。决策、问题点开是报告里那一段。
   连线是 rel「bpml-flow」的关系记录。上一次推过、这一次没有的，推 gone。和上次一样的不推。
 - 抽不出来的地方只放标题和出处，不编；不调模型。
@@ -18,7 +30,8 @@ import datetime, fcntl, glob, importlib.util, json, os, re, subprocess, sys, tem
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-SCOPE, KIND, REL = "rapp", "bpml", "bpml-flow"
+KIND, TASK_KIND, REL, HOME = "bpml", "bpml-task", "bpml-flow", "rapp"
+TEMPLATE = os.path.join("canvas", "templates", "bpml-flow.yaml")
 DAYS, MOST, STEPS, NOTES, WAITS = 3, 8, 3, 3, 2
 # 和 rust/canvas/src/derive.rs 的同名常量一样：容器的边、标题栏、栏头、行头、卡片。
 PAD, LABEL, HEAD_H, HEAD_W, GAP, CARD_W, CARD_H = 20, 40, 32, 140, 12, 200, 56
@@ -182,8 +195,14 @@ def where(host, path, n):
     return f"出处：{rel(host, path)} 第 {n} 行"
 
 
+def dev_key(dev):
+    """设备号放进 key 和 id：只留字母数字、横线、下划线。"""
+    return re.sub(r"[^\w-]", "-", dev) or "dev"
+
+
 def task(host, slug, rec, terms, dev, open_asks, now):
     """一件活的卡片、连线和状态。"""
+    d = dev_key(dev)
     s = sheet_of(host, slug)
     rp = report_of(host, slug)
     sent = rec.get("sent") or []
@@ -199,9 +218,9 @@ def task(host, slug, rec, terms, dev, open_asks, now):
     cards, links = [], []
 
     def card(part, lane, col, title, state, text, src, ref=None, badge=None):
-        r = {"v": 1, "id": f"bpml-{slug}-{part}", "at": base + len(cards), "layer": "personal", "kind": KIND,
-             "title": cut(title, 80), "key": f"bpml:{slug}:{part}", "state": state,
-             "text": cut(text + ("\n" + src if src else ""), 500), "fields": {"lane": lane, "col": col, "task": slug}}
+        r = {"v": 1, "id": f"bpml-{d}-{slug}-{part}", "at": base + len(cards), "layer": "personal", "kind": KIND,
+             "title": cut(title, 80), "key": f"bpml:{d}:{slug}:{part}", "state": state,
+             "text": cut(text + ("\n" + src if src else ""), 500), "fields": {"lane": lane, "col": col, "task": slug, "dev": d}}
         if badge:
             r["fields"]["badge"] = badge
         # 总要带一个 ref：没带的，rapp gather add 会记上推它的那个终端，画布就把这张当成那个终端的卡片。
@@ -210,8 +229,8 @@ def task(host, slug, rec, terms, dev, open_asks, now):
         return r["key"]
 
     def link(a, b, label=""):
-        links.append({"v": 1, "type": "link", "id": f"bpml-{slug}-l{len(links) + 1}", "at": base, "layer": "personal",
-                      "kind": KIND, "key": f"bpml:{slug}:link-{len(links) + 1}", "link": {"from": a, "to": b, "rel": REL},
+        links.append({"v": 1, "type": "link", "id": f"bpml-{d}-{slug}-l{len(links) + 1}", "at": base, "layer": "personal",
+                      "kind": KIND, "key": f"bpml:{d}:{slug}:link-{len(links) + 1}", "link": {"from": a, "to": b, "rel": REL},
                       "ref": {"url": url(s["path"])},
                       **({"text": label} if label else {})})
 
@@ -327,8 +346,56 @@ def task(host, slug, rec, terms, dev, open_asks, now):
                      f"小弟{cword}" if running else "交回了")
     activity = max([s["mtime"], (rp or {}).get("mtime", 0)] + [r["at"] for r in sent + ends])
     started = (sent[0]["at"] if sent else s["mtime"])
-    return {"slug": slug, "title": s["title"], "cards": cards, "links": links, "running": running, "rank": rank, "why": why,
-            "status": status, "activity": activity, "started": min(started, s["mtime"]), "alive": alive}
+    # 归项目用的字：标题、东家那句、RECORD 里这件活的几行；任务单全文（找仓库路径）；小弟终端的目录。
+    said_ = [s["title"], s["said"][1] if s["said"] else "", asked["text"] if asked else ""] + [r["text"] for r in sent + ends]
+    return {"slug": slug, "dev": d, "title": s["title"], "cards": cards, "links": links, "running": running, "rank": rank, "why": why,
+            "status": status, "activity": activity, "started": min(started, s["mtime"]), "alive": alive, "mine": True,
+            "sheet": s["path"], "words": " ".join(x for x in said_ if x), "cwd": (t or {}).get("cwd") or ""}
+
+
+# ---- 归项目、几台 Host -------------------------------------------------------------------------------------------------
+
+def projects_of(t, known):
+    """这件活归哪几个项目（known：项目名 → 本机目录，几个）。抽不出来就是空的，归 --home。"""
+    text = "\n".join(lines_of(t["sheet"]))
+    home_dir = os.path.expanduser("~")
+    hits = set()
+    for name, dirs in known.items():
+        if re.search(rf"(?<![A-Za-z0-9_.-]){re.escape(name)}(?![A-Za-z0-9_-])", t["words"], re.I):
+            hits.add(name)
+            continue
+        for d in (x.rstrip("/") for x in dirs if x):
+            forms = [d] + (["~" + d[len(home_dir):]] if d.startswith(home_dir + "/") else [])
+            if any(re.search(rf"{re.escape(f)}(?![A-Za-z0-9_.-])", text) for f in forms) or \
+                    (t["cwd"] and (t["cwd"] == d or t["cwd"].startswith(d + "/"))):
+                hits.add(name)
+                break
+    return sorted(hits)
+
+
+def summary(t, host_name):
+    """一件活的汇总（kind bpml-task）：别的 Host 照它画这件活的容器。"""
+    keep = ("title", "status", "why", "rank", "running", "started", "activity")
+    return {"v": 1, "id": f"bpml-task-{t['dev']}-{t['slug']}", "at": t["activity"], "layer": "personal", "kind": TASK_KIND,
+            "title": cut(t["title"], 80), "key": f"bpml-task:{t['dev']}:{t['slug']}", "state": "在跑" if t["running"] else "结束",
+            "text": t["why"] or t["status"], "fields": {"dev": t["dev"], "task": t["slug"], "host": host_name, **{k: t[k] for k in keep}},
+            "ref": {"url": url(t["sheet"])}}
+
+
+def theirs(alive, dev, since):
+    """同一个项目里别的 Host 推上来的活：照它们的汇总，卡片是它们推的 bpml 记录。"""
+    out = []
+    for r in alive.values():
+        f = r.get("fields") or {}
+        if r.get("kind") != TASK_KIND or not f.get("dev") or f["dev"] == dev or f.get("activity", 0) < since:
+            continue
+        pre = f"bpml:{f['dev']}:{f.get('task', '')}:"
+        cards = [c for c in alive.values() if c.get("kind") == KIND and "link" not in c and str(c.get("key", "")).startswith(pre)
+                 and (c.get("fields") or {}).get("lane")]
+        out.append({"slug": f.get("task", ""), "dev": f["dev"], "host": f.get("host") or f["dev"], "title": f.get("title") or r.get("title", ""),
+                    "status": f.get("status", ""), "why": f.get("why", ""), "rank": f.get("rank", 0), "running": bool(f.get("running")),
+                    "started": f.get("started", 0), "activity": f.get("activity", 0), "cards": cards, "links": [], "mine": False})
+    return out
 
 
 # ---- 画布 -------------------------------------------------------------------------------------------------------------
@@ -341,16 +408,22 @@ def rows_needed(cards):
     return max(cells.values() or [1])
 
 
+def frame_label(t, i):
+    """容器名：别的 Host 的活前面写 Host 的名字。"""
+    who = "" if t["mine"] else f"{cut(t['host'], 12)} · "
+    return f"{i}. {who}{cut(t['status'], 40)} · {cut(t['title'], 28)}"
+
+
 def frame(t, i, x, y):
     n = rows_needed(t["cards"])
     row_h = n * (CARD_H + GAP) + GAP
     h = LABEL + HEAD_H + GAP + 3 * row_h + PAD
     # 远看只剩容器名，按容器宽度截断：状态放前面，标题截短。
-    label = f"{i}. {cut(t['status'], 40)} · {cut(t['title'], 28)}"
-    return {"id": f"bpml-{t['slug']}", "type": "group", "x": x, "y": y, "width": FRAME_W, "height": h, "label": label,
+    label = frame_label(t, i)
+    return {"id": f"bpml-{t['dev']}-{t['slug']}", "type": "group", "x": x, "y": y, "width": FRAME_W, "height": h, "label": label,
             **({"color": "1"} if t["rank"] == 3 else {"color": "2"} if t["rank"] == 2 else {}),
             "rapp": {"v": 1, "role": "frame", "template": "templates/bpml-flow.yaml",
-                     "source": {"gather": {"layers": ["personal"], "kind": [KIND], "key": f"bpml:{t['slug']}:"}},
+                     "source": {"gather": {"layers": ["personal"], "kind": [KIND], "key": f"bpml:{t['dev']}:{t['slug']}:"}},
                      "rules": "由 scripts/canvas-bpml.py 推：一件活的交代、任务单、小弟、验收、结束、决策、问题各一条 bpml 记录，连线是 bpml-flow 关系。"}}
 
 
@@ -412,19 +485,20 @@ def other_hosts():
     return sorted(hosts, key=lambda h: ("本机" not in h["device"], h["device"], h["name"])), ["读不到：" + "；".join(miss)] * bool(miss)
 
 
-def push_all(lines):
+def push_all(lines, scope):
     """一次推完。不带 RAPP_TERM：带着它，本机服务会给没有 ref.session 的记录记上推它的终端，画布就把卡片当成那个终端的。"""
     env = {k: v for k, v in os.environ.items() if k != "RAPP_TERM"}
     try:
-        p = subprocess.run(["rapp", "gather", "add", "--stdin", "--scope", SCOPE, "--json"], input=lines, env=env,
+        p = subprocess.run(["rapp", "gather", "add", "--stdin", "--scope", scope, "--json"], input=lines, env=env,
                            capture_output=True, text=True, timeout=30)
         return p.returncode, p.stdout
     except Exception as e:  # noqa: BLE001
         return 1, str(e)
 
 
-def kept():
-    code, out = live.run(["rapp", "gather", "ls", "--scope", SCOPE, "--kind", KIND, "--key", "bpml:", "--json"], timeout=20)
+def kept(scope):
+    """这个项目里还在的 bpml、bpml-task 记录（所有 Host 推的）。"""
+    code, out = live.run(["rapp", "gather", "ls", "--scope", scope, "--kind", KIND, "--kind", TASK_KIND, "--key", "bpml", "--json"], timeout=20)
     if code != 0:
         raise Stop("读不到中心服务里的记录")
     last = {}
@@ -438,33 +512,64 @@ def kept():
     return {i: r for i, r in last.items() if not r.get("gone")}
 
 
-def refresh(path, dry, host, at):
-    now = at or int(time.time())
-    dev, terms = local_terms()
-    host = host or host_dir(terms, dev)
-    if not os.path.isdir(os.path.join(host, "crew")):
-        raise Stop(f"Host 目录里没有 crew/：{host}")
-    rec = record(host, now)
-    open_asks = asks(host)
+def owned(r, dev):
+    """这台推的（key 带这台的设备号），或者旧版推的（key 里没有设备号：bpml:<活>:<哪张>）。只收回这些。"""
+    key = str(r.get("key", ""))
+    return key.startswith((f"bpml:{dev}:", f"bpml-task:{dev}:")) or (r.get("kind") == KIND and key.startswith("bpml:") and key.count(":") == 2)
+
+
+def ctx_projects():
+    """rapp ctx ls --all：项目名 → 本机目录（没有入口表的项目也有目录）。读不到就是空的。"""
+    got = live.rapp_json("ctx", "ls", "--all") or {}
+    return {p["project"]["name"]: p.get("dir") or "" for p in got.get("projects") or []
+            if isinstance(p, dict) and isinstance(p.get("project"), dict) and p["project"].get("name")}
+
+
+def plan_of(want, repo, canvas, known, home):
+    """要画的：[(项目, 仓库目录, 画布文件)]。"""
+    if not want and (repo or canvas):
+        want = [home]
+    if want:
+        if len(want) > 1 and (repo or canvas):
+            raise Stop("--repo、--canvas 只能和一个 --project 一起用")
+        out = []
+        for p in want:
+            d = repo or known.get(p) or (REPO if p == HOME else "")
+            if not d and not canvas:
+                raise Stop(f"不知道项目 {p} 的仓库在哪：加 --repo，或者先在中心服务登记（rapp ctx here {p} <目录>）")
+            out.append((p, d, canvas or os.path.join(d, "canvas", "bpml.canvas")))
+        return out
+    picked = [(p, d, os.path.join(d, "canvas", "bpml.canvas")) for p, d in sorted(known.items()) if d and os.path.isfile(os.path.join(d, TEMPLATE))]
+    return picked or [(HOME, REPO, os.path.join(REPO, "canvas", "bpml.canvas"))]
+
+
+def scoped(rid, project):
+    """bpml-<设备号>-… → bpml-<项目>-<设备号>-…（bpml-task- 同样）。"""
+    pre = "bpml-task-" if rid.startswith("bpml-task-") else "bpml-"
+    return f"{pre}{dev_key(project)}-{rid[len(pre):]}"
+
+
+def draw(project, path, dry, mine_all, dev, home, hosts, notes0, now, host_name):
+    """一个项目：推这台的记录、收回不要的、写画布。出错什么都不动。"""
     since = now - DAYS * 86400
-    every = []
-    for p in sorted(glob.glob(os.path.join(glob.escape(host), "crew", "*-task.md"))):
-        slug = os.path.basename(p)[: -len("-task.md")]
-        t = task(host, slug, rec.get(slug, {}), terms, dev, open_asks, now)
-        if t["activity"] >= since:
-            every.append(t)
+    if not os.path.isdir(os.path.dirname(path) or "."):
+        raise Stop(f"没有画布目录：{os.path.dirname(path)}")
+    alive = kept(project)
+    mine = [t for t in mine_all if project in t["projects"] or (not t["projects"] and project == home)]
+    every = mine + theirs(alive, dev, since)
     # 在做的先放（开始得早的在前），再放等东家、没过的，再放别的（新的在前）；最多 8 件。
-    every.sort(key=lambda t: (0 if t["running"] else 1 if t["rank"] else 2, t["started"] if t["running"] else -t["activity"], t["slug"]))
+    every.sort(key=lambda t: (0 if t["running"] else 1 if t["rank"] else 2, t["started"] if t["running"] else -t["activity"], t["slug"], t["dev"]))
     shown = every[:MOST]
     total = sum(t["running"] for t in every)
     # 最该看：等东家的，没过或被拦的，在做最久的。
     pick = sorted([t for t in every if t["rank"]], key=lambda t: (-t["rank"], t["started"], t["slug"]))[:3]
-    hosts, notes = other_hosts()
+    notes = list(notes0)
     if len(every) > MOST:
-        notes.append(f"最近 {DAYS} 天还有 {len(every) - MOST} 件没放：" + "、".join(t["slug"] for t in every[MOST:]))
-    recs = [r for t in shown for r in t["cards"] + t["links"]]
+        notes.append(f"最近 {DAYS} 天还有 {len(every) - MOST} 件没放：" + "、".join(t["slug"] if t["mine"] else f"{t['host']}/{t['slug']}" for t in every[MOST:]))
+    # 记录的 id 在中心服务里是全局的：同一件活归两个项目时，id 一样就会被后推的那个项目挪走，所以 id 带上项目名。
+    recs = [{**r, "id": scoped(r["id"], project)} for t in shown if t["mine"] for r in t["cards"] + t["links"] + [summary(t, host_name)]]
     text = json.dumps(layout(shown, pick, total, hosts, notes), ensure_ascii=False, indent=1) + "\n"
-    old = kept()
+    old = {i: r for i, r in alive.items() if owned(r, dev)}
     ids = {r["id"] for r in recs}
     push = [r for r in recs if any(r.get(k) != old.get(r["id"], {}).get(k) for k in SAME)]
     gone = [{**{k: r[k] for k in ("v", "type", "id", *SAME) if k in r}, "at": now, "gone": True} for i, r in old.items() if i not in ids]
@@ -472,24 +577,63 @@ def refresh(path, dry, host, at):
     if not dry:
         if push or gone:
             lines = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in push + gone)
-            code, out = push_all(lines)
+            code, out = push_all(lines, project)
             if code != 0:
                 raise Stop("记录没推上：" + " ".join(out.split())[:200])
         if text != was:
             live.write(path, text)
-    print(json.dumps({"at": now, "host": host, "top": top_line(shown, pick, total)[0],
-                      "tasks": [{"task": t["slug"], "frame": f"{i}. {cut(t['status'], 40)} · {cut(t['title'], 28)}",
-                                 "cards": [f"{r['fields']['lane']}/{r['fields']['col']} {r['title']} | {r['state']} | {r['text'].split(chr(10))[-1]}" for r in t["cards"]]}
-                                for i, t in enumerate(shown, 1)],
-                      "hosts": hosts, "notes": notes, "push": len(push), "gone": [g["id"] for g in gone],
-                      "canvas": "变了" if text != was else "没变"}, ensure_ascii=False, indent=1))
+    return {"project": project, "file": path, "top": top_line(shown, pick, total)[0],
+            "tasks": [{"task": t["slug"], "dev": t["dev"], "frame": frame_label(t, i),
+                       "cards": [f"{r['fields']['lane']}/{r['fields']['col']} {r['title']} | {r['state']} | {r.get('text', '').split(chr(10))[-1]}" for r in t["cards"]]}
+                      for i, t in enumerate(shown, 1)],
+            "hosts": hosts, "notes": notes, "push": len(push), "gone": [g["id"] for g in gone],
+            "canvas": "变了" if text != was else "没变"}
+
+
+def refresh(want, repo, canvas, dry, host, at, home):
+    now = at or int(time.time())
+    raw, terms = local_terms()
+    dev = dev_key(raw)
+    host = host or host_dir(terms, raw)
+    if not os.path.isdir(os.path.join(host, "crew")):
+        raise Stop(f"Host 目录里没有 crew/：{host}")
+    host_name = next((t.get("name", "") for t in terms.values() if t.get("host_agent") and t.get("cwd") == host), "") or dev
+    known = ctx_projects()
+    plan = plan_of(want, repo, canvas, known, home)
+    dirs = {p: [d] for p, d in known.items()}
+    for p, d, _ in plan:
+        dirs.setdefault(p, []).append(d)
+    rec = record(host, now)
+    open_asks = asks(host)
+    since = now - DAYS * 86400
+    mine_all = []
+    for p in sorted(glob.glob(os.path.join(glob.escape(host), "crew", "*-task.md"))):
+        slug = os.path.basename(p)[: -len("-task.md")]
+        t = task(host, slug, rec.get(slug, {}), terms, raw, open_asks, now)
+        if t["activity"] >= since:
+            t["projects"] = projects_of(t, dirs)
+            t["host"] = host_name
+            mine_all.append(t)
+    hosts, notes = other_hosts()
+    done, bad = [], []
+    for project, _, path in plan:
+        try:
+            done.append(draw(project, path, dry, mine_all, dev, home, hosts, notes, now, host_name))
+        except Stop as e:
+            bad.append(f"画布 bpml（{project}）没刷新：{e}")
+    if done:
+        out = {"at": now, "host": host, "dev": dev, **done[0]} if len(done) == 1 and len(plan) == 1 else {"at": now, "host": host, "dev": dev, "projects": done}
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+    for b in bad:
+        print(b, file=sys.stderr)
+    return 1 if bad else 0
 
 
 def main(argv):
     def opt(name, default):
         return argv[argv.index(name) + 1] if name in argv else default
 
-    path = opt("--canvas", os.path.join(REPO, "canvas", "bpml.canvas"))
+    want = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--project"]
     lock = open(LOCK, "w")  # noqa: SIM115
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -497,11 +641,11 @@ def main(argv):
         print("上一次还没跑完，这次不跑", file=sys.stderr)
         return 0
     try:
-        refresh(path, "--dry-run" in argv, opt("--host", ""), int(opt("--now", 0)))
+        return refresh(want, opt("--repo", ""), opt("--canvas", ""), "--dry-run" in argv, opt("--host-dir", opt("--host", "")),
+                       int(opt("--now", 0)), opt("--home", HOME))
     except Exception as e:  # noqa: BLE001
         print(f"画布 bpml 没刷新：{e or type(e).__name__}", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":
