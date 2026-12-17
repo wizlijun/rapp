@@ -10,14 +10,24 @@
 #include "single_instance.h"
 #include "utils.h"
 
+namespace {
+
+constexpr wchar_t kMainAppUserModelId[] = L"com.rapp.gui";
+constexpr wchar_t kCmAppUserModelId[] = L"com.rapp.gui.cm";
+
+}  // namespace
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
-  ::SetCurrentProcessExplicitAppUserModelID(L"com.rapp.gui");
-
   std::vector<std::string> command_line_arguments = GetCommandLineArguments();
   const bool is_cm =
       std::find(command_line_arguments.begin(), command_line_arguments.end(),
                 "--cm") != command_line_arguments.end();
+
+  // Keep --cm in its own taskbar group so clicking the pinned rApp icon
+  // (com.rapp.gui) starts or wakes the main window instead of switching to --cm.
+  ::SetCurrentProcessExplicitAppUserModelID(is_cm ? kCmAppUserModelId
+                                                  : kMainAppUserModelId);
 
   rapp::SingleInstance single_instance;
   if (single_instance.CheckOrWake(is_cm)) {

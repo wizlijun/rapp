@@ -17,7 +17,9 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
-/// Taskbar AppUserModel.ID shared with `rapp-gui.exe` (`main.cpp` `SetCurrentProcessExplicitAppUserModelID`).
+/// Taskbar AppUserModel.ID shared with the main `rapp-gui.exe` window (`main.cpp`
+/// `SetCurrentProcessExplicitAppUserModelID`). Connection manager (`--cm`) uses
+/// `com.rapp.gui.cm` so it stays out of the pinned taskbar group.
 pub const APP_USER_MODEL_ID: &str = "com.rapp.gui";
 
 /// `PKEY_AppUserModel_ID` = `{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5`.
