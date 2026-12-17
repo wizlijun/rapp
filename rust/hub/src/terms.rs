@@ -91,8 +91,8 @@ pub(crate) fn due(w: Option<&Watch>, now: Instant) -> Option<Option<Duration>> {
 }
 
 /// The terminal commands; `cmd` is one of `terms`, `open_term`, `rename_term`, `end_term`, `reply_term`, `restore_terms`,
-/// `forget_terms`, `set_term_apps`, `park_term`, `resume_term`, `ended_terms`, `term_record`, whose fields (other than
-/// `cmd`, `id`, `req`) are the device request's.
+/// `forget_terms`, `set_term_apps`, `park_term`, `resume_term`, `ended_terms`, `term_record`, `risk_term`, whose fields
+/// (other than `cmd`, `id`, `req`) are the device request's. A `risk_term` is a person's in the app (`via` `app`).
 pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Value> {
     let id = v.get("id").and_then(Value::as_str).context("missing id")?;
     let host = hub.host(id)?;
@@ -107,6 +107,9 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
     // The command names are the requests' own.
     let mut op = v.clone();
     op["op"] = json!(cmd);
+    if cmd == "risk_term" {
+        op["via"] = json!("app");
+    }
     let op: Op = serde_json::from_value(op).with_context(|| format!("bad {cmd}"))?;
     match hub.request(&host, &op).await {
         Ok((_, r, _)) => Ok(event(&op, id, &r)),
@@ -153,6 +156,11 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
     match op {
         Op::RenameTerm { term, .. } => json!({"event":"term_renamed","id":id,"term":term}),
         Op::EndTerm { term } => json!({"event":"term_ended","id":id,"term":term}),
+        // As it is now there: the answer says.
+        Op::RiskTerm { term, off, .. } => {
+            let term = r["term"].as_str().unwrap_or(term);
+            json!({"event":"term_risk","id":id,"term":term,"risk":r["risk"].as_bool().unwrap_or(!off)})
+        }
         Op::ReplyTerm { term, .. } => json!({"event":"term_replied","id":id,"term":term}),
         Op::RestoreTerms { .. } => {
             let mut e = json!({"event":"terms_restored","id":id,"terms":r["ids"]});
@@ -334,6 +342,15 @@ mod tests {
         let op = Op::EndTerm { term: "term:pty:k".into() };
         let e = event(&op, "d1", &json!({"ok": true}));
         assert_eq!(e, json!({"event":"term_ended","id":"d1","term":"term:pty:k"}));
+    }
+
+    #[test]
+    fn risk_term_is_answered_with_term_risk() {
+        let op = Op::RiskTerm { term: "bot".into(), off: false, via: Some("app".into()) };
+        let e = event(&op, "d1", &json!({"ok": true, "term": "term:pty:k", "risk": true}));
+        assert_eq!(e, json!({"event":"term_risk","id":"d1","term":"term:pty:k","risk":true}));
+        let off = Op::RiskTerm { term: "term:pty:k".into(), off: true, via: Some("app".into()) };
+        assert_eq!(event(&off, "d1", &json!({"ok": true, "term": "term:pty:k", "risk": false}))["risk"], false);
     }
 
     #[test]
