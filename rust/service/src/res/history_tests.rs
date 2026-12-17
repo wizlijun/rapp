@@ -1,8 +1,11 @@
 //! SF-261213-35: what a session wrote and what then went into its history opens on a person's tap, as what is on its
 //! screen does; what it never wrote does not, and one that is gone says so.
 
+#[cfg(unix)]
 use super::dir;
-use super::grants::{Grant, Grants, How, MAX_GRANTS};
+#[cfg(unix)]
+use super::grants::Grants;
+use super::grants::{Grant, How, MAX_GRANTS};
 use super::local::open;
 use super::local::tests::T;
 use crate::term_cmd::tests::{dev, Dev};
