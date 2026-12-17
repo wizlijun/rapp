@@ -79,6 +79,19 @@
 - [ ] `rapp host send --project notemd -- x`：报「notemd 还没有项目经理」，并给出 `rapp ctx pm notemd <设备号>`
 - [ ] 各台 Host 重新装技能（Host 目录里 `rapp host install --harness <程序名>`）后，给 250068177 的 Host 一件 hemory 的事：它查 `rapp ctx pm hemory --json`，用 `rapp host send --project hemory` 转给 537063009，带原话和来源
 
+## Host 开的终端卡片归对项目、判断不出只在「全部」：真机检查（SF-261217-04，分支 `fix/sf-261217-04`）
+
+终端所在的那台设备要装新版（它要报「这个终端在哪个项目的仓库里」；旧设备不报，它上面 Host 开的卡片只在「全部」里）。看卡片的那台也要新版。只用 Host 自己开的终端试，不往别人的终端里打字。
+
+- [ ] Mac 上 `rapp ctx ls`：rapp 项目在这台记的目录是 /Users/bruce/git/rapp（没有就先 `rapp ctx here`）。
+- [ ] 让 Host 在 /Users/bruce/git/rapp 或它下面的 worktree 里开一个小弟：卡片出现在「rapp」项目的全景里；切到「自由区」看不到它；卡片「⋯」→「显示在」里勾着 rapp。
+- [ ] 让 Host 在 /tmp 开一个：「全部」里有；「自由区」和每个项目里都没有；「⋯」→「显示在」旁边写「没选项目」，「自由区」那行能勾。
+- [ ] 给上一张勾「自由区」：它进了自由区；退出重开 rApp、过一会儿再看，还在自由区。
+- [ ] 给归进 rapp 的那张取消勾 rapp：它去了自由区，过一会儿也不会被加回 rapp。
+- [ ] 两台设备：A 的 Host `rapp term open --on B --cwd <B 上某个项目记的目录>`：卡片归进那个项目（B 上要先 `rapp ctx here` 过）。
+- [ ] 升级以前就开着的 Host 卡片：开着 rApp 刷新一下，在 rapp 仓库里的自己进了 rapp 项目，别处的离开自由区、只在「全部」里。
+- [ ] 两台看卡片的设备（Mac 和 iPad）同时开着：一台上取消勾的，另一台上不会被加回去。
+
 ## 有人正在 Host 终端里打字时，别人送来的话先排队：真机检查（SF-261217-03，分支 `fix/sf-261217-03`）
 
 两台都要装带这次改动的版本（收方 Host 那台必须是新的；旧的收方照旧拒收 typed）。只用自己的 Host 终端试，不往别人的终端里打字。这一版只改了命令行和服务，rApp 界面上还看不到「有 N 条在排队」。

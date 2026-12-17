@@ -5,6 +5,9 @@ import 'dart:io';
 import 'dart:math';
 
 const workspaceVersion = 1;
+
+/// The most sessions [Workspace.byHand] keeps; the oldest go first.
+const byHandMax = 200;
 const workspaceFile = 'workspace.json';
 const loadProblem = '项目和常用没有读到，已从空白开始';
 const loadOldProblem = '项目和常用没有读到，先用升级前存的';
@@ -83,9 +86,11 @@ class Workspace {
       List<Project>? projects,
       List<String>? freeZoneDevices,
       List<AppRef>? everywhere,
-      List<String>? everywhereDevices})
+      List<String>? everywhereDevices,
+      List<AppRef>? byHand})
       : favorites = favorites ?? [],
         everywhere = everywhere ?? [],
+        byHand = byHand ?? [],
         everywhereDevices = everywhereDevices ?? [],
         projects = projects ?? [],
         freeZoneDevices = freeZoneDevices ?? [];
@@ -101,6 +106,11 @@ class Workspace {
 
   /// The devices in 「所有项目」: their columns stay on every scope's 全景. Synced as `a:` items, not in [toJson].
   final List<String> everywhereDevices;
+
+  /// The terminals a program opened that a person has placed since (ticked or unticked a project, 自由区 or 「所有项目」):
+  /// the rule that places such terminals leaves them alone (SF-261217-04, auto_project.dart). Oldest first, at most
+  /// [byHandMax]. Synced as `u:` items, not in [toJson].
+  final List<AppRef> byHand;
 
   Map<String, Object?> toJson() => {
         'version': workspaceVersion,

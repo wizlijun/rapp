@@ -2454,6 +2454,7 @@ dependencies = [
  "libc",
  "portable-pty",
  "rand 0.9.5",
+ "rapp-ctx",
  "rapp-net",
  "rapp-svc-windows",
  "serde",
