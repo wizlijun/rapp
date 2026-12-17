@@ -2369,6 +2369,7 @@ dependencies = [
  "rapp-svc-windows",
  "rapp-term",
  "rapp-update",
+ "rapp-who",
  "rapp-wire",
  "rustls",
  "serde",

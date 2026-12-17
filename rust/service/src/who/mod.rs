@@ -18,7 +18,7 @@ use rapp_who::{host_id, parse_id, Check, Id};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -94,7 +94,7 @@ impl Look for StateLook {
 /// `f` on a thread of its own, given up after `wait` (not `spawn_blocking`: one that hangs would keep the service from
 /// ending).
 async fn off_thread<T: Send + 'static>(wait: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    crate::host::off_thread_for(wait, f).await
+    crate::host::component::off_thread_for(wait, f).await
 }
 
 /// The way to the chosen center service, if there is one.
@@ -381,6 +381,8 @@ pub(crate) async fn sync_host_with<D: Dial>(dial: &D, dir: &Path, me: &Me) -> Re
 }
 
 /// This device as its Host entry has it; Err without a device id or a Host.
+// Only `sync_host` uses it.
+#[allow(dead_code)]
 fn me(state: &State) -> Result<Me, String> {
     let device = crate::sink::own_id(state).ok_or("这台电脑还没有设备 ID")?;
     let host_name = state.host_now.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|h| h.name.clone()).ok_or("Host 没开")?;
@@ -389,6 +391,8 @@ fn me(state: &State) -> Result<Me, String> {
 
 /// [`sync_host_with`] to the chosen center service, for the Host in `dir` (the settings page, right after the scope is
 /// saved). True: written.
+// The Host settings page calls it once it saves a scope (who-directory plan, Task 7); unused until then.
+#[allow(dead_code)]
 pub(crate) async fn sync_host(state: &Arc<State>, dir: &Path) -> Result<bool, String> {
     let me = me(state)?;
     let d = dest(state).ok_or("没有选中心服务")?;
@@ -468,10 +472,4 @@ pub(crate) async fn round(state: &Arc<State>, dir: &Path, host_name: &str) -> Ro
     let look = StateLook(state.clone());
     let now = crate::state::unix_now() * 1000 + sub_ms();
     round_with(dest(state).as_ref(), &look, dir, &me, now).await
-}
-
-/// The directory of the cache, as a path the tests can give.
-#[cfg(test)]
-pub(crate) fn cache_path(home: &Path) -> PathBuf {
-    home.join(CACHE)
 }
