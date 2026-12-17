@@ -15,8 +15,7 @@ const PS: [&str; 2] = ["/bin/ps", "/usr/bin/ps"];
 pub(crate) struct Proc {
     /// `rapp who scan` finds a listening process's path by it.
     pub pid: u32,
-    // Kept for what the table has; nothing reads it yet (rapp-term's `whose` walks up to the terminal itself).
-    #[allow(dead_code)]
+    /// `rapp who scan` tells rApp's own programs by it: this service's children.
     pub ppid: u32,
     pub comm: String,
 }

@@ -203,12 +203,15 @@ fn rapp_ports(state: &State, ipc: Option<(u16, u16)>) -> Vec<u16> {
 }
 
 /// What `scan` lists of `listening` (None: nothing could be listed): a line a port, the lowest pid, without the ports in
-/// `known` or listened on by this service's own process (rApp's, whichever they are: the IPC port, on Linux, is in no
-/// file). The name and app come from `procs` when it has the pid.
+/// `known` or listened on by this service's own process or a program it started (rApp's, whichever they are: the IPC
+/// port, on Linux, is in no file; rapp-term and rapp-host listen on ports of their own). The name and app come from `procs` when it has the pid.
 pub(crate) async fn scan_on<T: Terms>(listening: Option<Vec<Listening>>, procs: Option<&[Proc]>, known: &HashSet<u16>, terms: &T) -> ScanOut {
     let Some(mut listening) = listening else { return ScanOut::default() };
     let me = std::process::id();
-    listening.retain(|l| !known.contains(&l.port) && l.pid != me);
+    // The programs this service starts (rapp-term, rapp-host): rApp's. A program in a terminal is further down (the
+    // terminal's shell's), and stays.
+    let helpers: HashSet<u32> = procs.into_iter().flatten().filter(|p| p.ppid == me).map(|p| p.pid).collect();
+    listening.retain(|l| !known.contains(&l.port) && l.pid != me && !helpers.contains(&l.pid));
     listening.sort_by_key(|l| (l.port, l.pid));
     listening.dedup_by_key(|l| l.port);
     let paths: HashMap<u32, &str> = procs.into_iter().flatten().map(|p| (p.pid, p.comm.as_str())).collect();
@@ -347,6 +350,22 @@ mod tests {
         let me = std::process::id();
         let out = scan_on(Some(vec![at(40001, me, "rapp-service"), at(40002, me + 1, "node")]), None, &HashSet::new(), &NoTerms).await;
         assert_eq!(out.ports.iter().map(|f| f.port).collect::<Vec<_>>(), vec![40002]);
+    }
+
+    #[tokio::test]
+    async fn rapp_helpers_are_dropped_but_programs_in_terminals_stay() {
+        let me = std::process::id();
+        // rapp-term and rapp-host are this service's children; a shell in a terminal is rapp-term's, its program the shell's.
+        let procs = vec![
+            Proc { pid: 900, ppid: me, comm: "/Applications/rapp.app/Contents/MacOS/rapp-term".into() },
+            Proc { pid: 903, ppid: me, comm: "/Applications/rapp.app/Contents/MacOS/rapp-host".into() },
+            Proc { pid: 901, ppid: 900, comm: "/bin/zsh".into() },
+            Proc { pid: 902, ppid: 901, comm: "/usr/bin/python3".into() },
+            Proc { pid: 904, ppid: 900, comm: "/usr/local/bin/node".into() },
+        ];
+        let listening = vec![at(57184, 900, "rapp-term"), at(55507, 903, "rapp-host"), at(8765, 902, "Python"), at(3000, 904, "node")];
+        let out = scan_on(Some(listening), Some(&procs), &HashSet::new(), &NoTerms).await;
+        assert_eq!(out.ports.iter().map(|f| (f.port, f.comm.as_str())).collect::<Vec<_>>(), vec![(3000, "node"), (8765, "python3")]);
     }
 
     #[tokio::test]
