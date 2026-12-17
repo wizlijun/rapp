@@ -11,8 +11,9 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Spec §7's lines, as they are in the whole usage.
-pub const USAGE: &str = "\
+/// Spec §7's lines; the whole usage (`args::USAGE`) has them, a test holds the two the same.
+#[cfg(test)]
+const USAGE: &str = "\
 rapp who ls [--device 设备] [--json]          当前整张目录
 rapp who show <id> [--json]                    一条的全部字段和状态
 rapp who log [<id>] [--since 日期] [--json]    改动历史，新的在前
@@ -615,37 +616,51 @@ async fn local_cmd(local: &Path, cmd: &str, json: bool, say: fn(&Value) -> Said)
     }
 }
 
-/// `{"items":[{"id","title","state":"up|down|unsure","note"?}],"reported":bool,"why"?}`: a line each, then whether it
-/// went to the directory.
-fn said_check(r: &Value) -> Said {
-    let items = r["items"].as_array().map_or(&[][..], Vec::as_slice);
-    if items.is_empty() {
-        return ok("目录里本机还没有服务，没有要核对的\n".into());
+/// Why the local service reported nothing: its codes, in words.
+fn not_reported(why: Option<&str>) -> &'static str {
+    match why {
+        Some("no_center") => NO_CENTER,
+        Some("offline") => "中心服务连不上，下一轮再报",
+        Some("too_old") => OLD,
+        _ => "",
     }
-    let mut out: Vec<String> = items
+}
+
+/// `{"rows":[{"id","title","up":true|false|null,"note"}],"reported":bool,"why"?}`: a line each, then whether it went to
+/// the directory. `up` null is a service that could not be told this time; its note says why.
+fn said_check(r: &Value) -> Said {
+    let rows = r["rows"].as_array().map_or(&[][..], Vec::as_slice);
+    let reported = r["reported"] == true;
+    let why = not_reported(r["why"].as_str());
+    if rows.is_empty() {
+        return ok(match (reported, why) {
+            (false, w) if !w.is_empty() => format!("没核对：{w}\n"),
+            _ => "目录里本机还没有服务，没有要核对的\n".into(),
+        });
+    }
+    let mut out: Vec<String> = rows
         .iter()
         .map(|it| {
             let title = [&it["title"], &it["id"]].into_iter().find_map(|v| v.as_str().filter(|s| !s.is_empty())).unwrap_or("");
-            let word = match it["state"].as_str() {
-                Some("up") => "在跑",
-                Some("down") => "停了",
-                _ => "认不准",
+            let note = it["note"].as_str().map(one).filter(|n| !n.trim().is_empty());
+            let said = match (it["up"].as_bool(), note) {
+                (Some(up), Some(n)) => format!("{}（{n}）", if up { "在跑" } else { "停了" }),
+                (Some(up), None) => (if up { "在跑" } else { "停了" }).to_string(),
+                (None, Some(n)) => n,
+                (None, None) => "认不准".into(),
             };
-            match it["note"].as_str().filter(|n| !n.trim().is_empty()) {
-                Some(n) => format!("{}  {word}（{}）", one(title), one(n)),
-                None => format!("{}  {word}", one(title)),
-            }
+            format!("{}  {said}", one(title))
         })
         .collect();
-    out.push(match (r["reported"] == true, r["why"].as_str().filter(|w| !w.is_empty())) {
+    out.push(match (reported, why) {
         (true, _) => "已报给目录".into(),
-        (false, Some(w)) => format!("没报给目录：{}", one(w)),
-        (false, None) => "没报给目录".into(),
+        (false, "") => "没报给目录".into(),
+        (false, w) => format!("没报给目录：{w}"),
     });
     ok(out.join("\n") + "\n")
 }
 
-/// `{"supported":bool,"ports":[{"port","process","pid","term"?,"app"?}]}`: a line a port.
+/// `{"supported":bool,"ports":[{"port","pid","comm","term":name|null,"app":name|null}]}`: a line a port.
 fn said_scan(r: &Value) -> Said {
     if r["supported"] == false {
         return ok("这台还不支持\n".into());
@@ -657,7 +672,7 @@ fn said_scan(r: &Value) -> Said {
     let lines: Vec<String> = ports
         .iter()
         .map(|p| {
-            let mut l = format!(":{}  {} ({})", p["port"].as_u64().unwrap_or(0), one(p["process"].as_str().unwrap_or("?")), p["pid"].as_u64().unwrap_or(0));
+            let mut l = format!(":{}  {} ({})", p["port"].as_u64().unwrap_or(0), one(p["comm"].as_str().unwrap_or("?")), p["pid"].as_u64().unwrap_or(0));
             if let Some(t) = p["term"].as_str().filter(|t| !t.is_empty()) {
                 l.push_str(&format!("  终端「{}」", one(t)));
             } else if let Some(a) = p["app"].as_str().filter(|a| !a.is_empty()) {
@@ -883,20 +898,31 @@ mod tests {
 
     #[test]
     fn check_and_scan_lines() {
-        let r = json!({"ok":true,"items":[
-            {"id":"svc:250068177:asr","title":"语音转文字","state":"up"},
-            {"id":"svc:250068177:ocr","title":"识字","state":"down"},
-            {"id":"svc:250068177:web","title":"网页","state":"unsure","note":"有 2 个终端叫 web"}],"reported":true});
-        assert_eq!(said_check(&r).out, "语音转文字  在跑\n识字  停了\n网页  认不准（有 2 个终端叫 web）\n已报给目录\n");
-        let r = json!({"ok":true,"items":[{"id":"svc:250068177:asr","title":"语音转文字","state":"up"}],"reported":false,"why":"中心服务连不上"});
-        assert!(said_check(&r).out.ends_with("没报给目录：中心服务连不上\n"));
-        assert_eq!(said_check(&json!({"ok":true,"items":[]})).code, 0);
+        // The local service's reply: `up` null is what could not be told this time.
+        let r = json!({"ok":true,"rows":[
+            {"id":"svc:250068177:asr","title":"语音转文字","up":true,"note":"端口 8790 连得上"},
+            {"id":"svc:250068177:ocr","title":"识字","up":false,"note":"没有叫「ocr」的终端"},
+            {"id":"svc:250068177:web","title":"网页","up":null,"note":"有 2 个终端叫「web」，认不准"},
+            {"id":"svc:250068177:x","title":"","up":null,"note":""}],"reported":true});
+        assert_eq!(
+            said_check(&r).out,
+            "语音转文字  在跑（端口 8790 连得上）\n识字  停了（没有叫「ocr」的终端）\n网页  有 2 个终端叫「web」，认不准\nsvc:250068177:x  认不准\n已报给目录\n"
+        );
+        let r = json!({"ok":true,"rows":[{"id":"svc:250068177:asr","title":"语音转文字","up":true,"note":""}],"reported":false,"why":"offline"});
+        assert_eq!(said_check(&r).out, "语音转文字  在跑\n没报给目录：中心服务连不上，下一轮再报\n");
+        let r = json!({"ok":true,"rows":[{"id":"svc:250068177:asr","title":"语音转文字","up":true,"note":""}],"reported":false,"why":"too_old"});
+        assert!(said_check(&r).out.ends_with("没报给目录：中心服务的版本还没有能力目录，要先升级中心服务那台\n"));
+        let s = said_check(&json!({"ok":true,"rows":[],"reported":true}));
+        assert_eq!((s.code, s.out.as_str()), (0, "目录里本机还没有服务，没有要核对的\n"));
+        let s = said_check(&json!({"ok":true,"rows":[],"reported":false,"why":"no_center"}));
+        assert_eq!((s.code, s.out.as_str()), (0, "没核对：没有在用中心服务\n"));
         let r = json!({"ok":true,"supported":true,"ports":[
-            {"port":8790,"process":"python3","pid":4242,"term":"asr"},
-            {"port":5173,"process":"node","pid":77,"app":"Code"},
-            {"port":9000,"process":"x","pid":1}]});
+            {"port":8790,"pid":4242,"comm":"python3","term":"asr","app":null},
+            {"port":5173,"pid":77,"comm":"node","term":null,"app":"Code"},
+            {"port":9000,"pid":1,"comm":"x","term":null,"app":null}]});
         assert_eq!(said_scan(&r).out, ":8790  python3 (4242)  终端「asr」\n:5173  node (77)  app「Code」\n:9000  x (1)\n");
-        let s = said_scan(&json!({"ok":true,"supported":false}));
+        assert_eq!(said_scan(&json!({"ok":true,"supported":true,"ports":[]})).out, "没有目录里还没记的端口\n");
+        let s = said_scan(&json!({"ok":true,"supported":false,"ports":[]}));
         assert_eq!((s.code, s.out.as_str()), (0, "这台还不支持\n"));
     }
 
