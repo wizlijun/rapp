@@ -79,6 +79,17 @@
 - [ ] `rapp host send --project notemd -- x`：报「notemd 还没有项目经理」，并给出 `rapp ctx pm notemd <设备号>`
 - [ ] 各台 Host 重新装技能（Host 目录里 `rapp host install --harness <程序名>`）后，给 250068177 的 Host 一件 hemory 的事：它查 `rapp ctx pm hemory --json`，用 `rapp host send --project hemory` 转给 537063009，带原话和来源
 
+## 项目经理的设置界面：真机检查（分支 `feat/project-pm-ui`）
+
+rApp 里能看、能设项目经理了。电脑和平板：侧栏「项目」tab 的每张项目卡片，项目名下面一行「项目经理：<Host 名> · <设备名>」（全景里点「项目」块也会跳到这张卡片）。手机：「设置」→「项目经理」，列出所有项目。点这一行弹出选择框：同一把钥匙下的设备，写着设备名、上面的 Host、在不在线；可以「去掉」。读写走中心服务的 `context` 文档，规则和 `rapp ctx pm` 同一份代码（`rapp-ctx` 的 `pm`，经 hub 的 `ctx_pm_read`/`ctx_pm_change`）。自动测试已过：`gui/test/ui/project_pm_test.dart`、`gui/test/hub_ctx_pm_test.dart`、`projects_tab_test`/`pages_test` 新增的两条，Rust `rapp-ctx pm::`、`rapp-hub ctx_pm::`。没碰真的中心服务。
+
+- [ ] Mac（250068177）侧栏「项目」：rapp 卡片显示「项目经理：森·太一 · <设备名>（本机）」；hemory 显示高桥·健二 · <537063009 的名字>；notemd 显示「还没有项目经理」。和 `rapp ctx ls --all` 对得上
+- [ ] Mac 上点 notemd 那一行：列出同一把钥匙下的设备，每台写着 Host 名和在线/不在线；选一台后卡片马上变，另一台设备上 `rapp ctx pm notemd` 也看到同一台；再点开选「去掉」，变回「还没有项目经理」，命令行也看到没了（试完把 notemd 恢复成没有）
+- [ ] 537063009 断网或关掉 rApp：Mac 上 hemory 那一行几秒内（最多等 20 秒再点开一次）带上橙色「不在线」；选择框里它那一行也写「不在线」
+- [ ] iPad：侧栏「项目」tab 同样能看、能点开选择框；横竖屏都不挤
+- [ ] iPhone / 安卓手机：「设置」里有「项目经理」一行（有项目时才有），点进去每个项目一行，点开能选、能去掉；「不在线」不会拆成两行
+- [ ] 一台没开中心服务的设备上：每行写「项目经理：没用中心服务」，点开说清楚为什么设不了，没有设备可选
+
 ## 连接窗口开着时点 rApp 图标也能打开主界面：真机检查（SF-261217-02，分支 `fix/sf-261217-02`）
 
 在装了带这次改动的版本的 Mac 上试。只用这台 Mac 自己的 Dock、Finder、终端，不要切到登录窗口。

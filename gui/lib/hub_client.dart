@@ -1084,6 +1084,35 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         'x': x, 'y': y, 'width': width, 'height': height,
       });
 
+  /// 项目经理 (ctx-project-pm): each project's manager in the center service's `context` document [data], project id →
+  /// device id, read by the same code as `rapp ctx pm`.
+  Future<Map<String, String>> ctxPmRead(Object? data) async {
+    final m = await _request({'cmd': 'ctx_pm_read', 'data': data}, 'ctx_pm_read');
+    final pms = m['pms'];
+    return {
+      if (pms is Map)
+        for (final e in pms.entries)
+          if (e.key is String && e.value is String) e.key as String: e.value as String,
+    };
+  }
+
+  /// [data] with [project]'s manager set to [device] (null: removed), checked as `rapp ctx pm` checks it: a device id,
+  /// and this computer ([own]) or one the center service lists for the key ([known]). The document to write back, or
+  /// why not (`bad_id`, `not_same_key`).
+  Future<({Object? data, String? refused})> ctxPmChange(Object? data,
+      {required String project, required String? device, String? own, required Iterable<String> known}) async {
+    final m = await _request({
+      'cmd': 'ctx_pm_change',
+      'data': data,
+      'project': project,
+      'device': device,
+      'own': ?own,
+      'known': [...known],
+    }, 'ctx_pm_change');
+    final refused = m['refused'];
+    return (data: m['data'], refused: refused is String ? refused : null);
+  }
+
   /// A canvas command, answered by the event of its own name; the reply without `event` and `req`.
   Future<Map<String, dynamic>> _canvas(Map<String, dynamic> cmd) async {
     final m = await _request(cmd, cmd['cmd'] as String);
