@@ -916,7 +916,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut st = Store::load(d.path());
         let now = time::now();
-        let ev = |s: &str, at: i64| adapters::Ev { provider: Provider::Claude, session: s.into(), at, sub: false, usage: None };
+        let ev = |s: &str, at: i64| adapters::Ev { provider: Provider::Claude, session: s.into(), at, sub: false, usage: None, wake: None };
         st.apply(&ev("a", now - 60));
         st.apply(&ev("old", now - 3600));
         for id in ["a", "old"] {
@@ -978,7 +978,7 @@ mod tests {
         let (mut st, now) = tasks_in(d.path(), &[("first", "/w")]);
         let live = match_terms(&mut st, &[told("term:pty:t", "/w", "first")], None, now);
         assert_eq!(live_of(&live, "first"), Some("term:pty:t"));
-        st.apply(&adapters::Ev { provider: Provider::Claude, session: "second".into(), at: now - 10, sub: false, usage: None });
+        st.apply(&adapters::Ev { provider: Provider::Claude, session: "second".into(), at: now - 10, sub: false, usage: None, wake: None });
         st.meta(Provider::Claude, "second", &adapters::Meta { title: None, cwd: Some("/w".into()) });
         let live = match_terms(&mut st, &[told("term:pty:t", "/w", "second")], None, now);
         assert_eq!(live_of(&live, "second"), Some("term:pty:t"));
@@ -995,7 +995,7 @@ mod tests {
         let now = time::now();
         // The older terminal's session started hours ago and is still working; the later one started a minute ago.
         for (s, at) in [("early", now - 5 * 3600), ("early", now - 30), ("late", now - 60)] {
-            st.apply(&adapters::Ev { provider: Provider::Claude, session: s.into(), at, sub: false, usage: None });
+            st.apply(&adapters::Ev { provider: Provider::Claude, session: s.into(), at, sub: false, usage: None, wake: None });
             st.meta(Provider::Claude, s, &adapters::Meta { title: None, cwd: Some("/w".into()) });
         }
         let terms = vec![told("term:pty:old", "/w", "early"), told("term:pty:opened-long-ago", "/w", "late")];
@@ -1044,7 +1044,7 @@ mod tests {
         let mut st = Store::load(d);
         let now = time::now();
         for (s, cwd) in tasks {
-            st.apply(&adapters::Ev { provider: Provider::Claude, session: (*s).into(), at: now - 60, sub: false, usage: None });
+            st.apply(&adapters::Ev { provider: Provider::Claude, session: (*s).into(), at: now - 60, sub: false, usage: None, wake: None });
             st.meta(Provider::Claude, s, &adapters::Meta { title: None, cwd: Some((*cwd).into()) });
         }
         (st, now)
@@ -1092,7 +1092,7 @@ mod tests {
         let child = term("term:pty:c", "/w", Some("term:pty:h"));
         match_terms(&mut st, &[term("term:pty:h", "/h", None), child], Some(("d1", &host)), now);
         assert_eq!(crew(&st, "old"), Some(store::Crew::Child));
-        st.apply(&adapters::Ev { provider: Provider::Claude, session: "new".into(), at: now - 30, sub: false, usage: None });
+        st.apply(&adapters::Ev { provider: Provider::Claude, session: "new".into(), at: now - 30, sub: false, usage: None, wake: None });
         st.meta(Provider::Claude, "new", &adapters::Meta { title: None, cwd: Some("/w".into()) });
         let terms = vec![term("term:pty:h", "/h", None), term("term:pty:c", "/w", Some("term:pty:h")), term("term:pty:u", "/w", None)];
         match_terms(&mut st, &terms, Some(("d1", &host)), now);
@@ -1202,11 +1202,11 @@ mod tests {
         .unwrap();
         let mut st = Store::load(data.path());
         // Legacy polluted state (`agy_v == 0`): tokenless `conv-host` titled `/model`, bogus `/h@2026-12-17`, and `history.jsonl` already at EOF.
-        st.apply(&adapters::Ev { provider: Provider::Agy, session: "conv-host".into(), at: 1797494400, sub: false, usage: None });
+        st.apply(&adapters::Ev { provider: Provider::Agy, session: "conv-host".into(), at: 1797494400, sub: false, usage: None, wake: None });
         st.meta(Provider::Agy, "conv-host", &adapters::Meta { title: Some("/model".into()), cwd: Some("/h".into()) });
         st.set_crew("agy:conv-host", store::Crew::Own);
         st.ran_in("agy:conv-host", "term:pty:1797406179T00");
-        st.apply(&adapters::Ev { provider: Provider::Agy, session: "/h@2026-12-17".into(), at: 1797494400, sub: false, usage: None });
+        st.apply(&adapters::Ev { provider: Provider::Agy, session: "/h@2026-12-17".into(), at: 1797494400, sub: false, usage: None, wake: None });
         let mut scan = Scan { agy_v: 0, backfilled: true, ..Default::default() };
         scan.files.insert(agy_dir.join("history.jsonl").to_string_lossy().into_owned(), Seen { off: 999999, last_at: 1797494400, ..Default::default() });
 

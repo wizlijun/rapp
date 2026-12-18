@@ -222,7 +222,7 @@ mod tests {
         let mut st = Store::load(dir);
         for (s, cwd, at) in tasks {
             for dt in [0, 240] {
-                st.apply(&Ev { provider: Provider::Claude, session: (*s).into(), at: (*at + dt) as i64, sub: false, usage: None });
+                st.apply(&Ev { provider: Provider::Claude, session: (*s).into(), at: (*at + dt) as i64, sub: false, usage: None, wake: None });
             }
             st.meta(Provider::Claude, s, &Meta { title: None, cwd: Some((*cwd).into()) });
         }
