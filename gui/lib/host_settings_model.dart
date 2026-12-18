@@ -1012,7 +1012,10 @@ TableModel? hostTableModelOf(ModelTable? table, String id) {
   if (table == null) return null;
   final s = id.trim().toLowerCase();
   final bare = s.substring(s.lastIndexOf('/') + 1);
-  return table.model(bare) ?? table.model(bare.replaceFirst(_depthTail, ''));
+  final stripped = bare.replaceFirst(_depthTail, '').replaceFirst(RegExp(r'-tiered$'), '');
+  return table.model(bare) ??
+      table.model(stripped) ??
+      table.models.where((m) => m.id.replaceAll('.', '-') == stripped).firstOrNull;
 }
 
 /// The choices of 「加一个」, 「＋」 and a cell, but those [have] lists: from the Host's AI tool's own list where the device

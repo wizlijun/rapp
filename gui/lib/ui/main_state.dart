@@ -97,6 +97,7 @@ import '../view/show_copy.dart' show ViewFile, shownByUsWhenSent;
 import 'app_opens.dart';
 import 'card_memory.dart';
 import 'auto_project.dart';
+import 'adopt_drag.dart' show AdoptDrag;
 import 'crew.dart';
 import 'components_source.dart' show ComponentsSource, componentsSourceOf, switchComponent;
 import 'app_profile_store.dart';
@@ -4222,7 +4223,11 @@ class MainState extends ChangeNotifier {
       for (final e in hub?.termLists.entries ?? const <MapEntry<String, TermList>>[])
         if (!_offlineSince.containsKey(e.key))
          for (final r in e.value.terms)
-          if (!r.dead && r.ps?.state == 'blocked' && !(isCrew(r, e.value.terms, e.key) && !isAskLike(r.ps!)))
+          // A 小弟's question goes to the Host unless only a person may answer it; one in a terminal handed to the Host
+          // always comes here, the Host cannot answer it (adopt-term spec §2.1.4).
+          if (!r.dead &&
+              r.ps?.state == 'blocked' &&
+              !(hostWhoseOf(r, e.value.terms, e.key) == HostWhose.host && !isAskLike(r.ps!)))
             () {
               final key = '${e.key}\n${r.id}\n${r.ps!.question}';
               seen.add(key);
@@ -4991,6 +4996,9 @@ class MainState extends ChangeNotifier {
     final fg = hub?.termLists[device]?.terms.where((r) => r.id == term).firstOrNull?.fg;
     return fg == null || fg.isEmpty ? null : fg;
   }
+
+  /// [device]'s listed terminals (this machine's from its service); none while there is no list.
+  List<TermRow> termRowsOf(String device) => _termListOf(device)?.terms ?? const <TermRow>[];
 
   /// [device]'s terminals: this machine's from its service, the others' from the hub.
   TermList? _termListOf(String device) =>
@@ -8102,6 +8110,57 @@ class MainState extends ChangeNotifier {
     if (_disposed) return;
     say(words);
   }
+
+  /// The card being dragged onto a Host card or back to 「终端」 in the overview, and where it may go (adopt-term spec §2.2.1).
+  final adoptDrag = AdoptDrag();
+
+  /// Whether [device] takes 交给 Host (its own row says `adopt`, adopt-term spec §2.2.4); an old one does not.
+  bool termAdoptSupported(String device) => _termListOf(device)?.own?.adopt == true;
+
+  /// What the first hand-over says too (adopt-term spec §2.4).
+  static const adoptCloseWords = '直接关窗会自己回来，要结束点退出';
+
+  /// Hands text terminal [term] on [device] to its Host ([on]) or takes it back, a person's tap (menu, 接管终端…, a drag),
+  /// so it takes effect at once (adopt-term spec §2.2). Handed over: 「已交给 〈Host〉 · 撤销」 at the foot unless not
+  /// [toast], and the first time ever, [adoptCloseWords] on the hint line. Says what went wrong itself; whether it is as
+  /// asked now.
+  Future<bool> setTermAdopt(String device, String term, {required bool on, bool toast = true}) async {
+    final h = hub;
+    if (h == null || !hubUsable) {
+      say('没连上设备，连上后再试');
+      return false;
+    }
+    try {
+      final now = await h.adoptTerm(device, term, off: !on);
+      if (_disposed) return now == on;
+      if (on && now) {
+        final name = hostPresenceOf(device)?.name ?? 'Host';
+        if (toast) showToast('已交给 $name', () => unawaited(setTermAdopt(device, term, on: false)));
+        if (!prefs.adoptTold) {
+          prefs.adoptTold = true;
+          savePrefs();
+          say(adoptCloseWords);
+        }
+      } else if (!on && !now) {
+        say('已从 Host 收回');
+      }
+      return now == on;
+    } catch (err) {
+      if (_disposed) return false;
+      say(adoptFailWords(err is HubException ? err.message : '$err', on: on));
+      return false;
+    }
+  }
+
+  /// What a refused 交给 Host / 从 Host 收回 says: the device's own words for a person, or these.
+  static String adoptFailWords(String why, {required bool on}) => switch (why) {
+        _ when riskOldWords.any(why.contains) => '这台要先升级',
+        'no host' => '这台的 Host 没在岗',
+        'adopt full' => 'Host 已经管着 8 个交过来的终端，先收回一个',
+        'crew' => '这个终端归 Host 管，从它自己里收不回',
+        'not found' || 'no such session' => '这个终端已经没了',
+        _ => on ? '没交给 Host：$why' : '没收回：$why',
+      };
 
   Future<void> renameTerm(String device, String term, String name) async {
     final clean = cleanTermName(name);
@@ -11652,6 +11711,7 @@ class MainState extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     serviceWatch.dispose();
+    adoptDrag.dispose();
     _dropCanvas(); // before the records and the index it watches go
     for (final stop in [..._wakeStops]) {
       stop();

@@ -75,6 +75,7 @@ class UiPrefs {
     this.firstTerm = FirstTerm.none,
     this.firstRunDone = false,
     this.firstRunPeerSeen = false,
+    this.adoptTold = false,
   })  : phrases = phrases ?? defaultStripItems,
         modelTierTold = modelTierTold ?? {},
         foldedDevices = foldedDevices ?? {},
@@ -233,6 +234,10 @@ class UiPrefs {
   /// stays ✓ from then on. Missing or bad means false.
   bool firstRunPeerSeen;
 
+  /// 交给 Host 说过 (`adopt_told`, adopt-term spec §2.4): the first time a terminal was handed to a Host from here, the
+  /// person was told that closing its window brings it back. Missing or bad means false.
+  bool adoptTold;
+
   /// How many [modelTierTold] keeps.
   static const modelTierToldMax = 300;
 
@@ -370,6 +375,7 @@ class UiPrefs {
         firstTerm: FirstTerm.values.firstWhere((v) => v.name == j['first_term'], orElse: () => FirstTerm.none),
         firstRunDone: j['first_run_done'] == true,
         firstRunPeerSeen: j['first_run_peer_seen'] == true,
+        adoptTold: j['adopt_told'] == true,
       );
     } catch (_) {
       return UiPrefs();
@@ -424,6 +430,7 @@ class UiPrefs {
         if (firstTerm != FirstTerm.none) 'first_term': firstTerm.name,
         'first_run_done': firstRunDone,
         'first_run_peer_seen': firstRunPeerSeen,
+        'adopt_told': adoptTold,
       }),
     );
   }

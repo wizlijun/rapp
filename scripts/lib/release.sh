@@ -114,6 +114,37 @@ apk_asset_check() {
     fi
 }
 
+# headless_asset_check <tar.gz> <version>: the headless Linux ARM64 package of this version (headless design §6): its
+# name, not empty, its -SHA256SUMS beside it and matching, and the one directory inside with the three programs.
+headless_asset_check() {
+    local tgz=$1 version=$2 want sums listing
+    want="rapp-$version-linux-arm64-headless"
+    if [ ! -s "$tgz" ]; then
+        echo "没有这个无界面 Linux 包，或者是空的：$tgz" >&2
+        return 1
+    fi
+    if [ "$(basename "$tgz")" != "$want.tar.gz" ]; then
+        echo "无界面 Linux 包的文件名要是 $want.tar.gz，现在是 $(basename "$tgz")" >&2
+        return 1
+    fi
+    sums="${tgz%.tar.gz}-SHA256SUMS"
+    if [ ! -f "$sums" ] || [ "$(cut -d' ' -f1 "$sums")" != "$(shasum -a 256 "$tgz" | cut -d' ' -f1)" ]; then
+        echo "无界面 Linux 包的 SHA256SUMS 没有或者对不上：$sums" >&2
+        return 1
+    fi
+    listing=$(tar -tzf "$tgz" 2>/dev/null) || { echo "无界面 Linux 包解不开：$tgz" >&2; return 1; }
+    for p in rapp-service rapp-term rapp-cli install.sh; do
+        if ! printf '%s\n' "$listing" | grep -qx "$want/$p"; then
+            echo "无界面 Linux 包里少了 $want/$p" >&2
+            return 1
+        fi
+    done
+    if printf '%s\n' "$listing" | grep -qv "^$want/"; then
+        echo "无界面 Linux 包里有 $want/ 以外的东西" >&2
+        return 1
+    fi
+}
+
 # apk_badging_check <first line of aapt2 dump badging> <version> <code>
 apk_badging_check() {
     local line=$1 version=$2 code=$3 name vcode

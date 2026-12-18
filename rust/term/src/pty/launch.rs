@@ -139,6 +139,12 @@ pub enum Launched {
 pub const NO_DESKTOP: &str = "no graphical desktop session is available";
 #[cfg(unix)]
 const LINUX_APPS: &[&str] = &["ghostty", "kitty", "alacritty", "foot", "wezterm", "gnome-terminal", "konsole", "xterm"];
+/// The terminal "window" of a Linux machine with no desktop (headless design §3): a detached tmux session. Offered only
+/// when there is no desktop, so a desktop (Omarchy) lists exactly what it did before.
+pub const TMUX: &str = "tmux";
+/// The size a new tmux window starts at; the asker's size follows through `tmux resize-window`.
+#[cfg(unix)]
+const TMUX_SIZE: (&str, &str) = ("120", "40");
 #[cfg(unix)]
 const DESKTOP_ENV: &[&str] = &[
     "DISPLAY",
@@ -386,7 +392,39 @@ pub fn known(app: &str) -> bool {
         ["Windows Terminal", "控制台窗口"].contains(&app)
     }
     #[cfg(unix)]
-    if cfg!(target_os = "linux") { LINUX_APPS.contains(&app) } else { ["Terminal", "iTerm", GHOSTTY].contains(&app) }
+    if cfg!(target_os = "linux") { LINUX_APPS.contains(&app) || app == TMUX } else { ["Terminal", "iTerm", GHOSTTY].contains(&app) }
+}
+
+/// Linux's terminal programs: with a desktop, the window apps installed (none without `systemd-run`, as before);
+/// with none, tmux alone when it is installed (`has` says whether a program is on the PATH).
+#[cfg(unix)]
+fn linux_launchers(desktop: bool, systemd_run: bool, has: impl Fn(&str) -> bool) -> Vec<String> {
+    if !desktop {
+        return if has(TMUX) { vec![TMUX.into()] } else { Vec::new() };
+    }
+    if !systemd_run {
+        return Vec::new();
+    }
+    LINUX_APPS.iter().filter(|a| has(a)).map(|a| (*a).into()).collect()
+}
+
+/// The tmux session a terminal opened from `file` lives in: `rapp-<file name>`, with only characters tmux keeps in a
+/// session name. The launch file is new for every open, so two never share a name.
+#[cfg(unix)]
+pub fn tmux_session(file: &Path) -> String {
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let clean: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    format!("rapp-{clean}")
+}
+
+/// `tmux new-session -d`: started here, not through `systemd-run --user` (with nobody logged in there may be no user
+/// manager). The tmux server is a process of its own, so stopping or upgrading the service leaves the terminal be.
+#[cfg(unix)]
+fn tmux_command(file: &Path) -> Command {
+    let mut c = Command::new(TMUX);
+    c.args(["new-session", "-d", "-s", &tmux_session(file), "-x", TMUX_SIZE.0, "-y", TMUX_SIZE.1]);
+    c.arg(format!("/bin/sh {}", quote(&file.display().to_string())));
+    c
 }
 
 /// The terminal programs this machine can open a window with right now; `last` is what the last look found, for an
@@ -407,8 +445,7 @@ pub fn launchers(last: &[String]) -> Vec<String> {
         if cfg!(target_os = "linux") {
             let env = desktop_env();
             let path = std::ffi::OsStr::new(env.get("PATH").map(String::as_str).unwrap_or(""));
-            if !has_desktop(&env) || executable("systemd-run").is_none() { return Vec::new(); }
-            return LINUX_APPS.iter().filter(|a| executable_in(a, path).is_some()).map(|a| (*a).into()).collect();
+            return linux_launchers(has_desktop(&env), executable("systemd-run").is_some(), |a| executable_in(a, path).is_some());
         }
         if !cfg!(target_os = "macos") { return Vec::new(); }
         let mut v = vec!["Terminal".to_string()];
@@ -1208,6 +1245,13 @@ pub fn open(
             TabOutcome::NotOpened => {}
         }
     }
+    if cfg!(target_os = "linux") && launch_with.is_none() && app == TMUX {
+        return match bounded_command(&mut tmux_command(file), Duration::from_secs(5)) {
+            Ok(_) => Ok(Launched::Yes),
+            Err(CommandFailure::TimedOut) => bail!(START_TIMEOUT),
+            Err(CommandFailure::Failed) => bail!("the program that opens the window failed"),
+        };
+    }
     let mut c = match launch_with {
         Some(p) => {
             let mut c = Command::new(p);
@@ -1411,6 +1455,27 @@ mod tests {
         let began = Instant::now();
         assert!(bounded_output(&mut c, Duration::from_millis(20)).is_none());
         assert!(began.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Headless design §3: tmux only without a desktop; a desktop (Omarchy) lists what it did before, tmux or not.
+    #[test]
+    fn tmux_is_the_window_only_without_a_desktop() {
+        let installed = |names: &'static [&'static str]| move |a: &str| names.contains(&a);
+        assert_eq!(linux_launchers(false, false, installed(&["tmux"])), ["tmux"]);
+        assert_eq!(linux_launchers(false, true, installed(&["tmux", "kitty"])), ["tmux"]);
+        assert!(linux_launchers(false, true, installed(&["kitty"])).is_empty());
+        assert_eq!(linux_launchers(true, true, installed(&["tmux", "kitty", "foot"])), ["kitty", "foot"]);
+        assert!(linux_launchers(true, false, installed(&["tmux", "kitty"])).is_empty());
+    }
+
+    #[test]
+    fn tmux_opens_a_detached_session_named_after_the_launch_file() {
+        assert_eq!(tmux_session(Path::new("/tmp/rapp/launch-3f.a:b.sh")), "rapp-launch-3f-a-b");
+        let c = tmux_command(Path::new("/x/it's.sh"));
+        assert_eq!(c.get_program(), "tmux");
+        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["new-session", "-d", "-s", "rapp-it-s", "-x", "120", "-y", "40", "/bin/sh '/x/it'\\''s.sh'"]);
+        assert_eq!(known("tmux"), cfg!(target_os = "linux"));
     }
 
     #[test]

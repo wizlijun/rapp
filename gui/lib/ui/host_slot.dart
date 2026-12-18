@@ -6,6 +6,7 @@ import '../host_presence.dart';
 import '../host_profile_model.dart' show HostProfilesScope;
 import '../hub_client.dart' show TermRow;
 import '../term/term_id.dart' show isTermApp, termDisplayName;
+import 'adopt_drag.dart' show AdoptDropKind, AdoptDropTarget;
 import 'card_reveal.dart';
 import 'host_card_menu.dart';
 import 'card_menu.dart' show CardMenuAction;
@@ -49,6 +50,7 @@ typedef LocalRowWiring = ({
   void Function(String term)? onReset,
   CardMenuAction Function(TermRow row)? onQuit,
   CardMenuAction? Function(TermRow row)? onRisk,
+  CardMenuAction? Function(TermRow row)? onAdopt,
 });
 
 /// Device [deviceId]'s Host card for the top of its column, keyed `host-slot-<deviceId>` and shown when asked
@@ -100,5 +102,7 @@ Widget? hostSlot(
     );
   }
   final key = 'host-slot-$deviceId';
-  return CardReveal(cardKey: key, revealing: state.revealing, child: KeyedSubtree(key: Key(key), child: card));
+  // Where a text terminal of this device is dragged to hand it to the Host (adopt-term spec §2.2.1).
+  final target = AdoptDropTarget(state: state, device: deviceId, kind: AdoptDropKind.host, child: card);
+  return CardReveal(cardKey: key, revealing: state.revealing, child: KeyedSubtree(key: Key(key), child: target));
 }

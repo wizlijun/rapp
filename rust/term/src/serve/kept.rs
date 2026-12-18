@@ -55,6 +55,9 @@ pub struct Entry {
     /// The holder of the one opened again last, while that may be the one alive: its card says so (`restarted`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// What came of what that one ran ([`TermRow::restart_ran`](crate::list::TermRow::restart_ran)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran: Option<String>,
 }
 
 /// A kept terminal that is not opened again any more, as the list shows it: never its directory or command.
@@ -66,6 +69,9 @@ pub struct StoppedRow {
     pub at: u64,
     /// How many times it was opened again before.
     pub n: usize,
+    /// It is handed to the Host (adopt-term spec §2.4): the Host is told it stopped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adopted: bool,
 }
 
 /// What may be done now for a kept terminal that is gone ([`Book::may`]).
@@ -155,7 +161,22 @@ impl Book {
             e.at.retain(|t| now.saturating_sub(*t) < WINDOW);
             e.at.push(now);
             e.pid = Some(pid);
+            e.ran = None;
         });
+    }
+
+    /// Notes what came of what `id`, opened again with holder `pid`, ran; none when that is no longer the one.
+    pub fn set_ran(&self, id: &str, pid: u32, ran: &str) {
+        self.change(|m| {
+            if let Some(e) = m.get_mut(id).filter(|e| e.pid == Some(pid)) {
+                e.ran = Some(ran.into());
+            }
+        });
+    }
+
+    /// What came of what the terminal `id`, alive with holder `pid`, ran when it was opened again.
+    pub fn ran(&self, id: &str, pid: u32) -> Option<String> {
+        lock(&self.map).get(id).filter(|e| e.pid == Some(pid)).and_then(|e| e.ran.clone())
     }
 
     /// Notes that `id` is alive, its holder `pid`: one that stopped and was opened by a person (any holder but the last one
@@ -163,7 +184,7 @@ impl Book {
     pub fn alive(&self, id: &str, pid: u32) -> bool {
         self.change(|m| match m.get_mut(id) {
             Some(e) if e.stopped.is_some() && e.pid != Some(pid) => {
-                (e.stopped, e.at, e.pid) = (None, Vec::new(), None);
+                (e.stopped, e.at, e.pid, e.ran) = (None, Vec::new(), None, None);
                 true
             }
             _ => false,

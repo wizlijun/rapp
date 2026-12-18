@@ -11,6 +11,10 @@
 
 ## 待办
 
+- [x] SF-261218-07 | 2026-12-18 | AI 用量 · agy 的 token、工时、费用估算不准 | 已完成：高桥·健二那边的小弟查的、Host 审阅合入。合并提交 9d2b3941a（原修复 93c1c4651，审阅补丁 9817f5a10；2026-12-18，本机 main，未推送、未发版）。现在：agy 从 `brain/<id>/.system_generated/logs/transcript.jsonl` 计 token 和工时（不再看 `.db` 的修改时间）；子代理并进父任务；`history.jsonl` 不再造 `目录@日期` 的影子任务，标题不再是 `/model`；加了 Gemini 4 Carbon/Neon/Hydrogen、3.5 Flash-Lite、Orchestrator 单价（出处只有第三方价目，Flash-Lite 和 Orchestrator 没有出处，写在 price.rs）；`agy models` 能读；agy 额度和套餐（Google AI Ultra）能读；Host 账本在 AI 用量还没读完时不提前封账；`-0.0` 修掉。升级后第一次启动会把本机 agy 的任务删掉、从 transcript 重算（AGY_V=2，只动 agy，终端归属保留）。审阅补的三处：重算时保存的终端归属存进 offsets.json，中途重启不丢；子代理的 messages 目录还没出来时不把它记成根会话；2 秒一次的终端探测只看 2 分钟内刚开始的任务。本机用冻结副本对比（main vs 合并后）：Claude 530 个、Codex 186 个任务逐项不变；agy 近 7 天任务 10→4（去掉 6 个影子），token 0→457 万主 token + 6231 万缓存读取，费用 $0→$23.55。没解决：agy 定时任务每 5 分钟叫醒一次模型，5 分钟间隔正好被连成一整段工时（一个发版监控会话一天记了 515 分钟），要不要改工时算法另议。报告 `/Users/bruce/rapp/agent/250068177/crew/agy-usage-review-report.md`。
+
+- [x] SF-261218-06 | 2026-12-18 | 被控端 · 无界面 Linux ARM64（R1 EDU 的 Jetson 等）：装、开终端、自己在线升级、起不来自动退回 | 已完成：合并提交 e8992c10f、637b1a469（功能提交 774d5c7ad、e3f4c4449、11162a253、bb71f0969、41ff33dc4 等，2026-12-18，本机 main，未推送、未发版、没改版本号、没上传、没改 latest.json）。设计 `docs/superpowers/specs/2026-12-18-rapp-linux-arm64-headless-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-linux-arm64-headless.md`。现在：`scripts/package-linux-headless.sh` 在 Docker（linux/arm64 ubuntu:20.04）里编出 `rapp-<版本>-linux-arm64-headless.tar.gz`，只链 libc 这类系统库；`sudo ./install.sh` 装到 `/opt/rapp/<版本>`、systemd 起服务（不用 root）；没桌面时终端开在 tmux 里；`rapp password set`、`rapp relay set|off`、`rapp update proxy` 新命令；服务自己在线升级（feature `headless`，只有这个包认 `linux-arm64-headless`），升级不断终端；新版本起不来 systemd 自动退回上一版、不再自动装它。macOS、Omarchy 的升级不变（有测试）。已过：rapp-update/term/cli/service/testkit 的 cargo test 和 clippy -D warnings、Linux+headless 的 clippy、test-package.sh、Docker 冒烟（20.04、22.04）和 systemd 升级+自动退回（20.04、22.04），合并后在 main 上重跑都过。没做：发版 session 的 `release.sh` 还要带上这一步（rapp-release skill 第 5 步写了改哪四处）；真机步骤在 tasks/todo.md。报告 `/Users/bruce/rapp/agent/250068177/crew/linux-headless-report.md`。
+
 - [x] SF-261218-05 | 2026-12-18 | 连接提示 · 「对方不认这台设备（key 不同？）」换说法 | 已完成：合并提交 1276ef2ac（功能提交 f1ebe7585，2026-12-18，本机 main，未推送、未发版）。
   - 东家定（2026-12-18）：失败提示里这一句换成原样「对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。」；其余带 key 的（走中继的那几句：「key 不对」「中继换了 key，请到 本机 → 输入新 key」「中继的身份对不上，检查接入点和 key」「对方的设备密钥变了」）不动，不改 Rust。
   - 来由：在同一 Wi-Fi 加设备也会碰到（rust/conn/src/hello.rs 的 not trusted），「key」指设备钥匙，界面上看不到；第一次上手规格 5.5 要求不用行话。
@@ -27,7 +31,7 @@
     - 加测试：项目里有 10 个已结束的成员终端时，列里不出它们的卡；接回一个后它照常出现；切项目来回、重连后不回来。真机步骤写进 todo。
   - 线索：SF-261215-01 的报告 `/Users/bruce/rapp/agent/250068177/crew/sf-261215-01-report.md`（为什么当时给项目成员留了占位卡）；项目成员在 `_project(...).members`，自由区用 `m.free`。
 
-- [ ] SF-261218-03 | 2026-12-18 | Host · 把文本终端拖到 Host 卡片下，让 Host 接管；重启后 Host 自动把它们恢复 | 已转交 Host（2026-12-18）。大事项：先写规格、再开发；细节 Host 自定。
+- [x] SF-261218-03 | 2026-12-18 | Host · 把文本终端拖到 Host 卡片下，让 Host 接管；重启后 Host 自动把它们恢复 | 已转交 Host（2026-12-18）。大事项：先写规格、再开发；细节 Host 自定。
   - 要的效果（用户 2026-12-18）：加一个交互操作和对应的命令：把「终端」分组下的文本终端子卡片，拖到 Host 卡片下面，让 Host 接管这个终端（之后它就是 Host 的小弟 / 常驻终端，归 Host 管）。电脑重启后，Host 能自动把这些接管的终端恢复出来（原目录、原对话、卡片还在 Host 下面）。用户要求「请系统性地设计一下，再去开发」。
   - 范围：只管 rApp 自己开的文本终端（rapp term / 总览新建的），不接管 rApp 以外开的进程（「不接管别人开的终端」的旧决定不变）。
   - 设计要回答的（写进规格 `docs/superpowers/specs/2026-12-18-rapp-host-adopt-term-design.md`，Host 定，写清理由）：
@@ -39,6 +43,7 @@
     6. 安全：接管后 Host 能往这个终端送话，现有的闸和放行规则照旧，不因接管放宽。
   - 流程：先写规格，派一个 Opus 小弟按规格挑毛病，改好后把规格要点发给东家看（东家已授权细节自定，东家没有意见就开发）；再按规格分段开发，每段测完合并本机 main。真机步骤（拖动、重启 Mac 后自动恢复）写进 todo。
   - 线索：小弟判断在服务的 by 链（Host 和小弟分开的规格 `docs/superpowers/specs/2026-12-11-rapp-host-xiaodi-design.md`），常驻在 serve term 目录 `kept.json`（`rapp term keep`），接回在 `rapp term park/resume`，总览分组在 `gui/lib/ui/overview.dart`（Host 卡、小弟挂在 Host 下）。
+  - 进度：四段都已合本机 main：第 1、2 段 930e1c9e7；第 3 段（显示和菜单）cc58e47d9；第 4 段（拖）b6c7c30a6。Windows 门禁没跑（rust/hub 改了），Host 同意先合，发版前在 Windows 上跑。真机步骤在 tasks/todo.md「接管终端第 1、2 段 / 第 3 段 / 第 4 段」。
 
 - [x] SF-261218-02 | 2026-12-18 | 连接 · 中继服务器不可用时所有客户端都没提醒，要醒目但不打扰地告诉用户原因 | 已完成：合并提交 d1b582a53（功能提交 3500d2afd、cc19c6213、0213a516e、30069d97a、38279e71b、5e2bfb119，2026-12-18，本机 main，未推送、未发版；真机未验，步骤在 tasks/todo.md）。电脑总览顶上、手机首页顶上一套提示条（橙色、带 ⚠）：中继、中心服务、分享外链服务用得着、又连续 30 秒连不上才出，一句话说清地址和原因（连接超时 / 拒绝连接 / 证书或 key 不对 / DNS 解析失败 / 其他原样）；点开看从什么时候、最后一次成功、受影响的设备、下次重试，能「重试」「收起」（收起后顶上留小标记、托盘和 Dock 菜单顶上一行）；恢复后说一句「…恢复了」。不弹窗、不出声、不推通知。中继坏时走中继的设备写「中继连不上」不写「离线」。东家同日补的根因（本机服务自己出去的 UDP 口被丢包，映射端口、读别的设备的端口、经分享的中心服务全挂，中继和会话都好）一并修了：服务记下自己出去的路通不通、进状态（relay_out）和提示条（「本机的服务连不上中继…端口映射和读别的设备的端口暂时用不了；远程桌面和终端照常」），没回应就换 UDP 口、坏着每 15 秒自己再试；读端口超时不再一律说「离线」，改说「中继连不上，读不到它的端口」。分享外链分不出超时 / 拒绝 / DNS，只写「没有回应」（规格 §6）。规格 `docs/superpowers/specs/2026-12-18-rapp-service-down-banner-design.md`，报告 `/Users/bruce/rapp/agent/250068177/crew/service-down-report.md`。
   - 现象（用户 2026-12-18）：今天中继服务器不可用了，但所有客户端（电脑、iPad、手机）都没有提醒，用户不知道为什么连不上。

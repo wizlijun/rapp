@@ -13,6 +13,8 @@
 
 use super::console::{self, ConsoleEvent};
 use super::fg::LaunchInfo;
+#[cfg(unix)]
+use super::fit::tmux_pane;
 use super::fit::Window;
 use super::grid::Emu;
 use super::pr;
@@ -460,7 +462,7 @@ async fn run_unix(
 
     let (drained_tx, drained) = oneshot::channel();
     let is_tty = console::is_stdout_terminal();
-    let mut win_obj = Window::new(std::io::stdout()).tty(is_tty);
+    let mut win_obj = Window::new(std::io::stdout()).tty(is_tty).tmux(tmux_pane());
     if is_tty {
         win_obj = win_obj.titles(home_dir().unwrap_or_default());
     }

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub mod apply;
 pub mod fake;
 pub mod fetch;
+#[cfg(unix)]
+pub mod headless;
 pub mod runner;
 pub mod winpkg;
 
@@ -32,6 +34,9 @@ pub const MACOS_PLATFORM: &str = MACOS_X86_64_PLATFORM;
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub const MACOS_PLATFORM: &str = MACOS_ARM64_PLATFORM;
 pub const WINDOWS_PLATFORM: &str = "windows-x64";
+/// The headless Linux ARM64 package (headless design §5). Only that package's service asks for it: `PLATFORM` and
+/// `MACOS_PLATFORM` stay what they were, so the Mac app and the Omarchy build never look for it.
+pub const LINUX_ARM64_HEADLESS_PLATFORM: &str = "linux-arm64-headless";
 pub const WINDOWS_URL: &str = "https://github.com/wizlijun/rapp/releases/download/update-windows/latest.json";
 
 #[cfg(windows)]
@@ -381,6 +386,25 @@ mod tests {
         let mac = parse_manifest_for(mac_and_android.as_bytes(), MACOS_ARM64_PLATFORM).unwrap().unwrap();
         assert_eq!(mac.asset.size, 31457280);
         assert!(mac.asset.url.ends_with("macos-arm64.zip"));
+    }
+
+    /// Headless design, anti-goal: the Mac app and Omarchy must not change because `latest.json` gains an item.
+    #[test]
+    fn a_headless_item_changes_nothing_for_the_others() {
+        assert_eq!(PLATFORM, if cfg!(windows) { WINDOWS_PLATFORM } else { MACOS_PLATFORM });
+        assert_ne!(PLATFORM, LINUX_ARM64_HEADLESS_PLATFORM);
+        let with = format!(
+            r#"{{"version":"0.15.243","assets":{{"macos-arm64":{{"url":"https://x/rapp-0.15.243-macos-arm64.zip","sha256":"{SHA}","size":5}},"android-arm64":{{"url":"https://x/a.apk","sha256":"{SHA}","size":7}},"linux-arm64-headless":{{"url":"https://x/rapp-0.15.243-linux-arm64-headless.tar.gz","sha256":"{SHA}","size":9}}}}}}"#
+        );
+        let mac = parse_manifest_for(with.as_bytes(), MACOS_ARM64_PLATFORM).unwrap().unwrap();
+        assert_eq!((mac.asset.size, mac.asset.url.ends_with("macos-arm64.zip")), (5, true));
+        let headless = parse_manifest_for(with.as_bytes(), LINUX_ARM64_HEADLESS_PLATFORM).unwrap().unwrap();
+        assert_eq!(headless.asset.size, 9);
+        assert_eq!(parse_manifest_for(with.as_bytes(), WINDOWS_PLATFORM), Ok(None));
+        let without = format!(
+            r#"{{"version":"0.15.243","assets":{{"macos-arm64":{{"url":"https://x/y.zip","sha256":"{SHA}","size":5}}}}}}"#
+        );
+        assert_eq!(parse_manifest_for(without.as_bytes(), LINUX_ARM64_HEADLESS_PLATFORM), Ok(None));
     }
 
     #[test]

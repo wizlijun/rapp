@@ -32,3 +32,24 @@ class KeepMark extends StatelessWidget {
     );
   }
 }
+
+/// The word a terminal handed to its Host carries (adopt-term spec §2.1.4 第 3 条): its card stands under the Host's, and this
+/// tells it from what the Host opened. The same framed word as [KeepMark].
+class AdoptMark extends StatelessWidget {
+  const AdoptMark({super.key});
+
+  /// What the mark says, and what a screen reader says of it.
+  static const word = '接管';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.labelSmall ?? const TextStyle(fontSize: 11);
+    return Container(
+      key: const Key('adopt-mark'),
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(4)),
+      child: Text(word, maxLines: 1, style: style.copyWith(color: t.muted, fontWeight: FontWeight.w600, height: 1.3)),
+    );
+  }
+}

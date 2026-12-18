@@ -45,7 +45,15 @@ class LocalTerms extends StatelessWidget {
     this.modelPolicy,
     this.onQuit,
     this.onRisk,
+    this.onAdopt,
+    this.dragOf,
   });
+
+  /// A row's card as it picks up to go to the Host or back (adopt-term spec §2.2.1); null: as it is.
+  final Widget Function(TermRow row, Widget card)? dragOf;
+
+  /// 「交给 Host」 / 「从 Host 收回」 of a row (adopt-term spec §2.2.2); null, or null for a row: the menu has no such row.
+  final CardMenuAction? Function(TermRow row)? onAdopt;
 
   /// 「退出」 of a row (SF-261215-01); null: the menu has no such row.
   final CardMenuAction Function(TermRow row)? onQuit;
@@ -176,6 +184,11 @@ class LocalTerms extends StatelessWidget {
   }
 
   Widget _row(BuildContext context, TermRow r, String? by) {
+    final card = _card(context, r, by);
+    return dragOf?.call(r, card) ?? card;
+  }
+
+  Widget _card(BuildContext context, TermRow r, String? by) {
     final front = onFront;
     final answer = onAnswer, reset = onReset;
     return termRowCard(
@@ -183,6 +196,7 @@ class LocalTerms extends StatelessWidget {
       r,
       quit: onQuit?.call(r),
       risk: onRisk?.call(r),
+      adopt: onAdopt?.call(r),
       by: by,
       onTap: front == null ? null : () => front(r.id),
       onReset: reset == null ? null : () => reset(r.id),
@@ -215,6 +229,7 @@ Widget termRowCard(
   ModelPolicy? policy,
   CardMenuAction? quit,
   CardMenuAction? risk,
+  CardMenuAction? adopt,
 }) {
   final t = RappTokens.of(context);
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
@@ -249,11 +264,12 @@ Widget termRowCard(
         CardMenu(
             detail: detail,
             primary: detailAction(detail),
-            actions: [if (onReset != null) termResetAction(onReset), ?risk],
+            actions: [if (onReset != null) termResetAction(onReset), ?adopt, ?risk],
             destructive: [?quit]),
     host: host,
     model: model,
     keep: r.keep,
+    adopted: r.adopted,
     // 外部风险 (external-risk spec §3.3): the mark, or on a Host handling words so marked, 「在处理外部的话」.
     risk: r.risk ? RiskKind.card : (r.externalRound ? RiskKind.round : null),
     // The Host's card waits as the overview's cards do (边框、底色 in the warning colour); the 本机 rows keep their

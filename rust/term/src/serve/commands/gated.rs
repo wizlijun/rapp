@@ -17,6 +17,9 @@ use std::path::Path;
 const RESTARTER: &str = "自动重开";
 #[cfg(unix)]
 const RESTART_NOTE: &str = "常驻终端重开了，要接着跑原来的命令";
+/// The same for a terminal handed to the Host (adopt-term spec §2.4).
+#[cfg(unix)]
+const RESTART_NOTE_ADOPTED: &str = "交给 Host 的终端重开了，要接着跑原来的命令";
 
 /// What a terminal is like for a send (§4.4's table).
 #[derive(Debug, PartialEq)]
@@ -464,6 +467,78 @@ impl Worker {
         self.risk_off_result(&target, wid, hold, gone).await
     }
 
+    /// Hands the terminal `st` to the Host once a person allows it (adopt-term spec §2.3): a card on that terminal, answered as
+    /// any card (only a person allows it), that only the terminal going or its time running out voids. `hosts`: the one who asks
+    /// is the Host, or one of its terminals; the card says the Host wants it. The same asked again waits on it, or is told what
+    /// came of it, once. The answer: `adopted` once allowed, else `denied` or `waiting` as for any card. Cards off: denied.
+    pub(super) async fn adopt_card(&self, who: Option<Asker<'_>>, hosts: bool, st: &Status, hold: Option<u64>, gone: impl Future<Output = ()>) -> Value {
+        let target = pty_id(st);
+        if !self.opts.gates {
+            return json!({ "error": gate::code::DENIED, "why": "off", "term": target });
+        }
+        tokio::pin!(gone);
+        let is_on = |c: &Card| c.ask.as_ref().is_some_and(|a| a.key == crate::serve::adopt::ON_KEY);
+        let kept = |c: &Card| !c.told && c.result.as_ref().is_none_or(|(_, at)| now().saturating_sub(*at) < gate::KEEP);
+        if let Some(c) = self.gate.card(&target).filter(|c| is_on(c) && kept(c)) {
+            return self.adopt_card_result(&target, c.wid, hold, gone).await;
+        }
+        let (caller, here, caller_name, host) = self.asker(who).await;
+        let step = self.gate.step.lock().await;
+        if let Some(old) = self.gate.waiting(&target) {
+            drop(step);
+            if !is_on(&old) {
+                return json!({ "error": code::ASKING, "term": target });
+            }
+            return self.adopt_card_result(&target, old.wid, hold, gone).await;
+        }
+        let name = crate::pty::window_card::plain(&st.name);
+        let text = match hosts {
+            true => format!("Host 想要接管「{name}」"),
+            false => format!("{} 想把「{name}」交给 Host", crate::pty::window_card::plain(&caller_name)),
+        };
+        let card = Card {
+            seq: st.st().map_or(0, |s| s.seq) + 1,
+            target: term_of(st),
+            caller,
+            caller_here: here,
+            head: crate::gate::Headline { text: format!("交给 Host：{name}"), unknown: false },
+            text,
+            caller_name,
+            caller_host: host,
+            enter: false,
+            keys: vec![],
+            // The owner's to give: always asked.
+            verdict: Verdict::Never(crate::gate::never::Never::Security),
+            note: None,
+            st_seq: st.st().map(|s| s.seq),
+            input: st.input,
+            since: now(),
+            open: None,
+            result: None,
+            told: false,
+            window: None,
+            wid: 0,
+            ask: Some(AskOf { key: crate::serve::adopt::ON_KEY.into(), grant: false, allow: crate::serve::adopt::ALLOW_ON.into(), granted: None }),
+            external: false,
+            restart: false,
+        };
+        let wid = self.gate.put(card);
+        drop(step);
+        self.show_card(st).await;
+        self.rescan.send_modify(|g| *g += 1);
+        self.adopt_card_result(&target, wid, hold, gone).await
+    }
+
+    /// What came of the card `wid` of [`Worker::adopt_card`] on `target`, as `adopt` answers it.
+    async fn adopt_card_result(&self, target: &str, wid: u64, hold: Option<u64>, gone: Pin<&mut impl Future<Output = ()>>) -> Value {
+        let v = self.wait_card(target, wid, hold, gone).await;
+        if v["ok"] != true {
+            return v;
+        }
+        // Handed over as it was allowed (when there was room); again here, for nothing is lost by it.
+        self.adopt_now(target).await
+    }
+
     /// What came of the card `wid` of [`Worker::risk_off_card`] on `target`, as `risk` answers it.
     async fn risk_off_result(&self, target: &str, wid: u64, hold: Option<u64>, gone: Pin<&mut impl Future<Output = ()>>) -> Value {
         let v = self.wait_card(target, wid, hold, gone).await;
@@ -478,6 +553,13 @@ impl Worker {
     /// Something done without asking: what let it through (`by`), and whether it was the Host's.
     #[allow(clippy::too_many_arguments)]
     fn audit_open(&self, via: &str, who: Who<'_>, st: &Status, v: &Verdict, trust: &Trust, text: &str, note: Option<&str>) {
+        self.audit_open_as(via, who, st, v, trust, text, note, false)
+    }
+
+    /// [`Worker::audit_open`]; `as_host`: it was let through as the Host's whoever asked (a terminal opened again: adopt-term
+    /// spec §2.4).
+    #[allow(clippy::too_many_arguments)]
+    fn audit_open_as(&self, via: &str, who: Who<'_>, st: &Status, v: &Verdict, trust: &Trust, text: &str, note: Option<&str>, as_host: bool) {
         let Who { caller, here, name: caller_name } = who;
         let kind = match v {
             Verdict::Kinds(k) => k.clone(),
@@ -496,7 +578,7 @@ impl Worker {
             note: note.map(String::from),
             decision: audit::decision::OPEN.into(),
             by: opened_by(v, trust),
-            host: Some(self.host_related(caller.as_ref().filter(|_| here).map(|c| c.term.as_str()), st)),
+            host: Some(as_host || self.host_related(caller.as_ref().filter(|_| here).map(|c| c.term.as_str()), st)),
             ..Default::default()
         });
     }
@@ -668,6 +750,13 @@ impl Worker {
                 // A person lets the mark 外部风险 be taken off: off before anyone waiting hears it.
                 if card.ask.as_ref().is_some_and(|a| a.key == crate::serve::risk::OFF_KEY) {
                     self.set_risk(term, false);
+                }
+                // A person hands the terminal to the Host (adopt-term spec §2.3): before anyone waiting hears it, when there is room.
+                if card.ask.as_ref().is_some_and(|a| a.key == crate::serve::adopt::ON_KEY) {
+                    let v = self.adopt_now(term).await;
+                    if v["ok"] != true {
+                        eprintln!("{{\"ev\":\"adopt_allowed_not_done\",\"err\":{}}}", v["error"]);
+                    }
                 }
                 if let Some(a) = card.ask.as_ref().filter(|a| a.grant) {
                     let here = self.here.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -919,7 +1008,7 @@ impl Worker {
         let trust = self.gate.trust();
         if crate::gate::decide(&verdict, &trust, host) == Decision::Open {
             let who = Who { caller: &None, here: false, name: RESTARTER };
-            self.audit_open(audit::via::RESTART, who, st, &verdict, &trust, line, None);
+            self.audit_open_as(audit::via::RESTART, who, st, &verdict, &trust, line, None, host);
             return Ok(true);
         }
         let gone = std::future::pending::<()>();
@@ -936,7 +1025,7 @@ impl Worker {
             enter: true,
             keys: vec![],
             verdict,
-            note: Some(RESTART_NOTE.into()),
+            note: Some(if self.is_adopted(&pty_id(st)) { RESTART_NOTE_ADOPTED } else { RESTART_NOTE }.into()),
             st_seq: at.st().map(|s| s.seq),
             input: at.input,
             since: now(),

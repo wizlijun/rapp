@@ -24,6 +24,19 @@ pub(crate) struct Tries {
 }
 
 impl Worker {
+    /// The terminals serve opens again when they are taken away (adopt-term spec §2.4): those opened to stay and those handed to
+    /// the Host. Every place that opens again, or keeps count of it, goes by this one.
+    pub(crate) fn restart_set(&self) -> std::collections::BTreeSet<String> {
+        let mut set = lock(&self.kept).clone();
+        set.extend(lock(&self.adopted).keys().cloned());
+        set
+    }
+
+    /// Forgets what came of opening again every terminal no longer in [`Worker::restart_set`].
+    pub(crate) fn restart_retain(&self) {
+        self.restart.retain(&self.restart_set());
+    }
+
     fn tries<T>(&self, f: impl FnOnce(&mut Tries) -> T) -> T {
         f(&mut lock(&self.tries))
     }
@@ -32,11 +45,14 @@ impl Worker {
     /// in a task of its own; unless it is being restored or taken up by hand, waits to be tried again, or stopped (§5). One
     /// alive that a person opened again after it stopped starts over.
     pub(crate) async fn restart_round(self: &Arc<Self>) {
-        let kept = lock(&self.kept).clone();
-        if kept.is_empty() {
+        // Kept, or handed to the Host (adopt-term spec §2.4): one set, everywhere.
+        if self.restart_set().is_empty() {
             return;
         }
         let (live, _) = self.pty_scan().await;
+        // Those handed over that ended go from the list first (§2.1.1).
+        self.prune_adopted(&live);
+        let kept = self.restart_set();
         let mut changed = false;
         for s in live.iter().filter(|s| kept.contains(&pty_id(s))) {
             changed |= self.restart.alive(&pty_id(s), s.pid);
@@ -108,8 +124,8 @@ impl Worker {
         if starting(&mut lock(&self.restoring), Instant::now()).contains_key(key) {
             return Ok(None);
         }
-        // As it is now: ended, cleared, or no longer kept meanwhile.
-        if !self.is_kept(&id) || !saved::read(&self.opts.pty_dir, key).is_some_and(|s| s.restorable()) {
+        // As it is now: ended, cleared, or no longer kept nor handed to the Host meanwhile.
+        if !self.restart_set().contains(&id) || !saved::read(&self.opts.pty_dir, key).is_some_and(|s| s.restorable()) {
             return Ok(None);
         }
         lock(&self.restoring).insert(key.to_string(), None);
@@ -148,23 +164,55 @@ impl Worker {
     async fn restart_run(&self, snap: &Snapshot, st: &Status, shell: &str) {
         let locale = resume::locale(|k| Some(std::env::var_os(k)?.to_string_lossy().into_owned()));
         let fill = resume::fill(snap, shell, &|| resume::is_utf8(&locale), |d| std::path::Path::new(d).is_dir());
-        let Some(fill) = fill.filter(|f| f.how != "latest") else { return };
+        let ran = |what: &str| {
+            self.restart.set_ran(&pty_id(st), st.pid, what);
+            self.rescan.send_modify(|g| *g += 1);
+        };
+        let Some(fill) = fill.filter(|f| f.how != "latest") else { return ran("shell") };
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
         let cwd = [fill.cwd.as_ref(), snap.cwd.as_ref()].into_iter().flatten().map(std::path::PathBuf::from).find(|p| p.is_dir());
         let cwd = cwd.unwrap_or(home);
         let id = pty_id(st);
         let host_now = lock(&self.host).clone();
-        let host = self.restart.entry(&id).host || snap.by.as_ref().is_some_and(|b| host_now.as_deref() == Some(b.term.as_str()));
+        let mut host = self.restart.entry(&id).host || snap.by.as_ref().is_some_and(|b| host_now.as_deref() == Some(b.term.as_str()));
+        // Handed to the Host (adopt-term spec §2.4, S1): the Host's while it is at work; at a start, waited for a while.
+        if !host && self.opts.gates && self.is_adopted(&id) {
+            host = host_now.is_some() || {
+                ran("host");
+                self.host_marked_within(self.opts.host_wait).await
+            };
+        }
         match self.restart_gated(st, &fill.text, &cwd, host).await {
             Ok(true) => {
                 let gone = std::future::pending::<()>();
                 tokio::pin!(gone);
-                if let Err(e) = self.type_first(st, &fill.text, gone).await {
-                    eprintln!("{{\"ev\":\"kept_restart_untyped\",\"err\":{}}}", json!(e));
+                match self.type_first(st, &fill.text, gone).await {
+                    Ok(()) => ran("convo"),
+                    Err(e) => {
+                        eprintln!("{{\"ev\":\"kept_restart_untyped\",\"err\":{}}}", json!(e));
+                        ran("shell")
+                    }
                 }
             }
-            Ok(false) => {}
-            Err(e) => eprintln!("{{\"ev\":\"kept_restart_ungated\",\"err\":{}}}", json!(e)),
+            Ok(false) => ran("waiting"),
+            Err(e) => {
+                eprintln!("{{\"ev\":\"kept_restart_ungated\",\"err\":{}}}", json!(e));
+                ran("shell")
+            }
+        }
+    }
+
+    /// Whether this device's Host is marked, or is within `most`: looked at every second.
+    async fn host_marked_within(&self, most: Duration) -> bool {
+        let end = Instant::now() + most;
+        loop {
+            if lock(&self.host).is_some() {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_secs(1).min(end.saturating_duration_since(Instant::now()))).await;
         }
     }
 }

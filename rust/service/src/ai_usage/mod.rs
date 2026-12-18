@@ -198,6 +198,10 @@ impl Component<State> for AiUsageComponent {
     }
 }
 
+/// Version of the agy scanner (`2`: reads `brain/*/.system_generated/logs/transcript.jsonl` with tokens, subagents and
+/// clean titles instead of `.db` mtime polling and `cwd@day` shadow tasks).
+const AGY_V: u32 = 2;
+
 /// What the scanner keeps between passes (`offsets.json`).
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Scan {
@@ -205,12 +209,36 @@ struct Scan {
     files: BTreeMap<String, Seen>,
     #[serde(default)]
     agy_dbs: BTreeMap<String, i64>,
+    #[serde(default)]
+    agy_v: u32,
+    /// Terminal bindings of agy tasks dropped by `upgrade_agy`, put back as the rebuilt tasks come in; kept here (not
+    /// only in memory) so a restart in the middle of the rebuild does not lose them. Cleared once the rebuild is done.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    agy_kept: BTreeMap<String, store::KeptLink>,
     /// Codex's newest quota reading: `{at, windows: [[kind, used, resets_at]], plan}`.
     #[serde(default)]
     codex: Value,
     /// Whether the first pass over everything is done.
     #[serde(default)]
     backfilled: bool,
+}
+
+/// Upgrades legacy agy records (`agy_v < 2`) once: resets agy file offsets and rebuilds agy tasks from transcripts while
+/// keeping terminal bindings (`crew`, `label`, `ran_in`) already matched on real sessions (in `scan.agy_kept`).
+fn upgrade_agy(scan: &mut Scan, store: &mut Store, home: &Path, now: i64) {
+    if scan.agy_v >= AGY_V {
+        return;
+    }
+    let agy_dir = config::data_dir(Provider::Agy, home);
+    scan.files.retain(|k, _| !Path::new(k).starts_with(&agy_dir));
+    scan.agy_dbs.clear();
+    scan.agy_v = AGY_V;
+    let had_agy = store.tasks.values().any(|t| t.provider == Provider::Agy.id());
+    if had_agy {
+        scan.backfilled = false;
+    }
+    let kept = store.reset_provider(Provider::Agy, now);
+    scan.agy_kept.extend(kept);
 }
 
 impl Scan {
@@ -247,6 +275,7 @@ impl Scan {
                 Provider::Claude => take(adapters::claude_files(&data), adapters::claude_scan, &mut self.files, &mut out, &mut more),
                 Provider::Codex => take(adapters::codex_files(&data), adapters::codex_scan, &mut self.files, &mut out, &mut more),
                 Provider::Agy => {
+                    take(adapters::agy_files(&data), adapters::agy_scan, &mut self.files, &mut out, &mut more);
                     let key = data.join("history.jsonl").to_string_lossy().into_owned();
                     adapters::agy_history(&data, self.files.entry(key).or_default(), &mut out);
                     adapters::agy_conversations(&data, &mut self.agy_dbs, &mut out);
@@ -394,6 +423,12 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
                 tokio::task::spawn_blocking(move || Scan::load(&d)).await?
             }
         };
+        if s.agy_v < AGY_V {
+            let mut guard = shared.store.lock().unwrap();
+            if let Some(store) = guard.as_mut() {
+                upgrade_agy(&mut s, store, &home, now);
+            }
+        }
         let h = home.clone();
         let on2 = on.clone();
         let (s2, batch, more) = tokio::task::spawn_blocking(move || {
@@ -415,9 +450,30 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
             for (p, session, m) in &batch.metas {
                 store.meta(*p, session, m);
             }
+            if !s.agy_kept.is_empty() {
+                store.restore_links(Provider::Agy, &s.agy_kept);
+                if !backfilling {
+                    s.agy_kept.clear();
+                }
+            }
         }
-        // Which tasks run in which rapp terminal, looked at every 30 s.
-        if last_terms.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+        // Which tasks run in which rapp terminal: looked at every 30 s, and promptly when a pass brings a task that began
+        // in the last 2 minutes with no terminal recorded yet (catching short-lived child terminals before they close; a
+        // task that never runs in a rapp terminal does not keep the terminals probed every pass).
+        let need_terms = !backfilling
+            && !batch.evs.is_empty()
+            && last_terms.is_none_or(|t| t.elapsed() > Duration::from_secs(2))
+            && shared.store.lock().unwrap().as_ref().is_some_and(|st| {
+                batch.evs.iter().any(|e| {
+                    !e.sub
+                        && now - e.at <= 600
+                        && st
+                            .tasks
+                            .get(&format!("{}:{}", e.provider.id(), e.session))
+                            .is_some_and(|t| t.ran_in.is_none() && now - t.start <= 120)
+                })
+            });
+        if need_terms || last_terms.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
             let found = terms(&state, &home).await;
             // The Host's team is recorded only while the Host component runs and this device has an id.
             let dev = state.cfg.lock().unwrap().id.clone();
@@ -508,9 +564,15 @@ async fn terms(state: &State, home: &Path) -> Vec<Term> {
         .collect()
 }
 
-/// Whether the foreground program `fg` is the CLI `exe`.
+/// Whether the foreground program `fg` is the CLI `exe` (by executable basename, accepting `antigravity` /
+/// `antigravity-cli` aliases for `agy` without false substring matches).
 fn runs(fg: &str, exe: &str) -> bool {
-    !exe.is_empty() && fg.contains(exe)
+    if exe.is_empty() {
+        return false;
+    }
+    let base = rapp_term::pty::fg::prog_name(fg);
+    base.eq_ignore_ascii_case(exe)
+        || (exe == "agy" && (base.eq_ignore_ascii_case("antigravity") || base.eq_ignore_ascii_case("antigravity-cli")))
 }
 
 /// The session the record of terminal `id` (`term:pty:<key>`) names, and when it was written, while the program it is of
@@ -749,7 +811,11 @@ fn snapshot(
         let (windows, auto_plan, acct): (Vec<Window>, Option<String>, Option<String>) = match p {
             Provider::Claude => (quota::claude_windows(&relay_record(home, p)), account.plan.clone(), account.email.clone()),
             Provider::Codex => reading_of(&scan.codex).map_or((vec![], None, None), |(w, plan)| (w, plan, None)),
-            Provider::Agy => (quota::agy_windows(&relay_record(home, p)), None, None),
+            Provider::Agy => {
+                let rec = relay_record(home, p);
+                let (plan, email) = quota::agy_account(&rec);
+                (quota::agy_windows(&rec), plan, email)
+            }
         };
         let (plan, source) = plan_of(cfg, p, auto_plan.as_deref());
         let mut level = Level::Ok;
@@ -1089,9 +1155,94 @@ mod tests {
         let shared = Shared::new(AiUsageOpts::system());
         let mut st = Store::load(d.path());
         st.daily.insert("2026-12-10".into(), json!({"by_provider": {"claude": {"usd": 3.25}, "codex": {"usd": 1.5}}}));
+        st.daily.insert("2026-12-11".into(), json!({"by_provider": {}}));
         *shared.store.lock().unwrap() = Some(st);
         assert_eq!(host_day(&shared, "2026-12-10").unwrap().device_usd, Some(4.75));
+        let zero = host_day(&shared, "2026-12-11").unwrap().device_usd.unwrap();
+        assert_eq!(zero, 0.0);
+        assert!(!zero.is_sign_negative(), "empty by_provider must not yield -0.0");
         assert_eq!(host_day(&shared, "2026-12-09").unwrap().device_usd, None);
+    }
+
+    #[test]
+    fn runs_matches_agy_binaries_without_substring_collisions() {
+        assert!(runs("agy", "agy"));
+        assert!(runs("/Users/u/.local/bin/agy", "agy"));
+        assert!(runs("antigravity", "agy"));
+        assert!(runs("/opt/google/antigravity-cli", "agy"));
+        assert!(!runs("strategy", "agy"));
+        assert!(!runs("zsh", "agy"));
+        assert!(runs("/usr/local/bin/claude", "claude"));
+        assert!(!runs("claude-helper", "claude"));
+    }
+
+    #[test]
+    fn upgrade_agy_heals_legacy_shadow_and_subagent_tasks_preserving_crew() {
+        let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let agy_dir = config::data_dir(Provider::Agy, home.path());
+        let tp = agy_dir.join("brain/conv-host/.system_generated/logs/transcript.jsonl");
+        std::fs::create_dir_all(tp.parent().unwrap()).unwrap();
+        std::fs::write(
+            &tp,
+            format!(
+                "{}\n{}\n",
+                json!({"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-17T08:00:00Z","content":"<USER_REQUEST>\n查一下 token 统计\n</USER_REQUEST>"}),
+                json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-17T08:00:10Z","model":"gemini-4-carbon-high","input_tokens":10000,"cache_read_tokens":50000,"output_tokens":1000})
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            agy_dir.join("history.jsonl"),
+            format!(
+                "{}\n{}\n",
+                json!({"display":"/model","timestamp":1797494400000u64,"workspace":"/h","conversationId":"conv-host"}),
+                json!({"display":"查一下 token 统计","timestamp":1797494400000u64,"workspace":"/h"})
+            ),
+        )
+        .unwrap();
+        let mut st = Store::load(data.path());
+        // Legacy polluted state (`agy_v == 0`): tokenless `conv-host` titled `/model`, bogus `/h@2026-12-17`, and `history.jsonl` already at EOF.
+        st.apply(&adapters::Ev { provider: Provider::Agy, session: "conv-host".into(), at: 1797494400, sub: false, usage: None });
+        st.meta(Provider::Agy, "conv-host", &adapters::Meta { title: Some("/model".into()), cwd: Some("/h".into()) });
+        st.set_crew("agy:conv-host", store::Crew::Own);
+        st.ran_in("agy:conv-host", "term:pty:1797406179T00");
+        st.apply(&adapters::Ev { provider: Provider::Agy, session: "/h@2026-12-17".into(), at: 1797494400, sub: false, usage: None });
+        let mut scan = Scan { agy_v: 0, backfilled: true, ..Default::default() };
+        scan.files.insert(agy_dir.join("history.jsonl").to_string_lossy().into_owned(), Seen { off: 999999, last_at: 1797494400, ..Default::default() });
+
+        upgrade_agy(&mut scan, &mut st, home.path(), 1797495000);
+        assert_eq!(scan.agy_v, AGY_V);
+        assert_eq!(scan.agy_kept.len(), 1, "only the real session's bindings are kept, not the cwd@day shadow's");
+        // A restart right after the upgrade (before the rebuilt task came in) keeps the bindings: they live in offsets.json.
+        scan.save(data.path());
+        let mut scan = Scan::load(data.path());
+        assert_eq!(scan.agy_kept.len(), 1);
+        let (batch, more) = scan.pass(home.path(), &[Provider::Agy]);
+        assert!(!more);
+        for ev in &batch.evs {
+            st.apply(ev);
+        }
+        for (p, session, m) in &batch.metas {
+            st.meta(*p, session, m);
+        }
+        st.restore_links(Provider::Agy, &scan.agy_kept);
+        assert!(!st.tasks.contains_key("agy:/h@2026-12-17"));
+        let host_task = &st.tasks["agy:conv-host"];
+        assert_eq!(host_task.crew, Some(store::Crew::Own));
+        assert_eq!(host_task.ran_in.as_deref(), Some("term:pty:1797406179T00"));
+        assert_eq!(host_task.title.as_deref(), Some("查一下 token 统计"));
+        assert_eq!(host_task.cwd.as_deref(), Some("/h"));
+        let tot = host_task.total();
+        assert_eq!(tot.tokens, price::Tokens { input: 10000, cache_read: 50000, output: 1000, ..Default::default() });
+        // 10k * $4/M ($0.04) + 50k * $0.20/M ($0.01) + 1k * $20/M ($0.02) = $0.07
+        assert!((tot.usd - 0.07).abs() < 1e-9, "{}", tot.usd);
+
+        // Running the upgrade again is a no-op: the rebuilt task and its tokens stay as they are.
+        let before = serde_json::to_string(&st.tasks["agy:conv-host"]).unwrap();
+        upgrade_agy(&mut scan, &mut st, home.path(), 1797495600);
+        assert_eq!(serde_json::to_string(&st.tasks["agy:conv-host"]).unwrap(), before);
+        let (batch, _) = scan.pass(home.path(), &[Provider::Agy]);
+        assert!(batch.evs.is_empty(), "transcripts are not read twice after the upgrade");
     }
 
     #[test]

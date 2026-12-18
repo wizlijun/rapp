@@ -191,11 +191,15 @@ pub fn detect(home: &Path, now: i64) -> Vec<Value> {
     let mut out: Vec<Value> = super::adapters::ALL
         .into_iter()
         .map(|p| {
-            let used = last_used(&data_dir(p, home).join(match p {
-                Provider::Claude => "projects",
-                Provider::Codex => "sessions",
-                Provider::Agy => "conversations",
-            }));
+            let dir = data_dir(p, home);
+            let used = match p {
+                Provider::Claude => last_used(&dir.join("projects")),
+                Provider::Codex => last_used(&dir.join("sessions")),
+                Provider::Agy => [last_used(&dir.join("brain")), last_used(&dir.join("conversations")), last_used(&dir)]
+                    .into_iter()
+                    .flatten()
+                    .max(),
+            };
             let found = on_path(p.exe(), home) || used.is_some_and(|u| now - u < 30 * 86400);
             json!({"provider": p.id(), "name": p.name(), "found": found, "last_used": used, "supported": true, "caps": p.caps()})
         })

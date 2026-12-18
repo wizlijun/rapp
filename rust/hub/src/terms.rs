@@ -91,8 +91,9 @@ pub(crate) fn due(w: Option<&Watch>, now: Instant) -> Option<Option<Duration>> {
 }
 
 /// The terminal commands; `cmd` is one of `terms`, `open_term`, `rename_term`, `end_term`, `reply_term`, `restore_terms`,
-/// `forget_terms`, `set_term_apps`, `park_term`, `resume_term`, `ended_terms`, `term_record`, `risk_term`, whose fields
-/// (other than `cmd`, `id`, `req`) are the device request's. A `risk_term` is a person's in the app (`via` `app`).
+/// `forget_terms`, `set_term_apps`, `park_term`, `resume_term`, `ended_terms`, `term_record`, `risk_term`, `adopt_term`,
+/// whose fields (other than `cmd`, `id`, `req`) are the device request's. A `risk_term` and an `adopt_term` are a person's in
+/// the app (`via` `app`).
 pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Value> {
     let id = v.get("id").and_then(Value::as_str).context("missing id")?;
     let host = hub.host(id)?;
@@ -107,14 +108,23 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
     // The command names are the requests' own.
     let mut op = v.clone();
     op["op"] = json!(cmd);
-    if cmd == "risk_term" {
+    if cmd == "risk_term" || cmd == "adopt_term" {
         op["via"] = json!("app");
     }
     let op: Op = serde_json::from_value(op).with_context(|| format!("bad {cmd}"))?;
     match hub.request(&host, &op).await {
         Ok((_, r, _)) => Ok(event(&op, id, &r)),
-        Err(e) => stopped(&op, id, &e).or_else(|| busy(&op, &e)).ok_or(e),
+        Err(e) => stopped(&op, id, &e).or_else(|| busy(&op, &e)).or_else(|| why_not(&op, &e)).ok_or(e),
     }
+}
+
+/// An `adopt_term` refused with words for a person (`msg`: why that terminal may not go to the Host, adopt-term spec §2.2.3):
+/// those words as the error, so the GUI says them.
+fn why_not(op: &Op, e: &anyhow::Error) -> Option<Value> {
+    let Op::AdoptTerm { .. } = op else { return None };
+    let r = e.downcast_ref::<crate::link::Refused>()?;
+    let msg = r.reply.get("msg").and_then(Value::as_str).filter(|m| !m.is_empty())?;
+    Some(json!({"event":"error","error":msg}))
 }
 
 /// A park refused as the terminal's program works or asks: the error with that state, so the GUI asks whether to force it.
@@ -160,6 +170,10 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
         Op::RiskTerm { term, off, .. } => {
             let term = r["term"].as_str().unwrap_or(term);
             json!({"event":"term_risk","id":id,"term":term,"risk":r["risk"].as_bool().unwrap_or(!off)})
+        }
+        Op::AdoptTerm { term, off, .. } => {
+            let term = r["term"].as_str().unwrap_or(term);
+            json!({"event":"term_adopt","id":id,"term":term,"adopted":r["adopted"].as_bool().unwrap_or(!off)})
         }
         Op::ReplyTerm { term, .. } => json!({"event":"term_replied","id":id,"term":term}),
         Op::RestoreTerms { .. } => {
@@ -310,7 +324,7 @@ async fn follow(hub: &Hub, host: &Host, listed: &mut bool, path: &mut &'static s
 
 #[cfg(test)]
 mod tests {
-    use super::{after_end, again_now, busy, due, ended, event, stopped, Next, Watch, OFF_RECHECK, RETRY_FIRST};
+    use super::{after_end, again_now, busy, due, ended, event, stopped, why_not, Next, Watch, OFF_RECHECK, RETRY_FIRST};
     use rapp_net::msg::Op;
     use serde_json::{json, Value};
     use std::time::{Duration, Instant};
@@ -351,6 +365,17 @@ mod tests {
         assert_eq!(e, json!({"event":"term_risk","id":"d1","term":"term:pty:k","risk":true}));
         let off = Op::RiskTerm { term: "term:pty:k".into(), off: true, via: Some("app".into()) };
         assert_eq!(event(&off, "d1", &json!({"ok": true, "term": "term:pty:k", "risk": false}))["risk"], false);
+    }
+
+    #[test]
+    fn adopt_term_is_answered_with_term_adopt() {
+        let op = Op::AdoptTerm { term: "term:pty:k".into(), off: false, via: Some("app".into()) };
+        let e = event(&op, "d1", &json!({"ok": true, "term": "term:pty:k", "adopted": true, "changed": true}));
+        assert_eq!(e, json!({"event":"term_adopt","id":"d1","term":"term:pty:k","adopted":true}));
+        let off = Op::AdoptTerm { term: "term:pty:k".into(), off: true, via: Some("app".into()) };
+        assert_eq!(event(&off, "d1", &json!({"ok": true, "term": "term:pty:k", "adopted": false}))["adopted"], false);
+        // An answer without `adopted` is taken as asked.
+        assert_eq!(event(&off, "d1", &json!({"ok": true}))["adopted"], false);
     }
 
     #[test]
@@ -432,6 +457,19 @@ mod tests {
         assert_eq!(busy(&park, &refused(json!({"ok": false, "error": "gone"}))), None);
         assert_eq!(busy(&Op::EndTerm { term: "term:pty:k".into() }, &e), None);
         assert_eq!(busy(&park, &anyhow::anyhow!("timed out")), None);
+    }
+
+    /// An adopt refused with words for a person says those words; one without (`no host`, `adopt full`), another command or
+    /// no reply at all is the error as it was.
+    #[test]
+    fn a_refused_adopt_says_why() {
+        let op = Op::AdoptTerm { term: "term:pty:k".into(), off: false, via: Some("app".into()) };
+        let refused = |r: Value| crate::link::accepted(r).unwrap_err();
+        let e = refused(json!({"ok": false, "error": "cannot adopt", "why": "risk", "msg": "外部风险卡片不能交给 Host"}));
+        assert_eq!(why_not(&op, &e), Some(json!({"event":"error","error":"外部风险卡片不能交给 Host"})));
+        assert_eq!(why_not(&op, &refused(json!({"ok": false, "error": "no host"}))), None);
+        assert_eq!(why_not(&Op::EndTerm { term: "term:pty:k".into() }, &e), None);
+        assert_eq!(why_not(&op, &anyhow::anyhow!("timed out")), None);
     }
 
     #[test]

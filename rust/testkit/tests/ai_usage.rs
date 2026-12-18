@@ -198,6 +198,100 @@ async fn linking_claude_brings_its_quota() {
 }
 
 #[tokio::test]
+async fn agy_transcript_subagent_and_quota_link_end_to_end() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let agy = h.join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(agy.join("conversations")).unwrap();
+    let orig_settings = "{\"statusLine\":{\"type\":\"command\",\"command\":\"/usr/local/bin/agy-bar\"}}\n";
+    std::fs::write(agy.join("settings.json"), orig_settings).unwrap();
+    std::fs::write(agy.join("conversations/root-conv.db"), b"sqlite").unwrap();
+    std::fs::write(agy.join("conversations/sub-conv.db"), b"sqlite").unwrap();
+
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    jsonl(&agy.join("history.jsonl"), &[
+        json!({"display":"修复 agy 用量统计","timestamp":now_ms - 500_000,"workspace":"/w/rapp"}),
+        json!({"display":"修复 agy 用量统计","timestamp":now_ms - 500_000,"workspace":"/w/rapp","conversationId":"root-conv"}),
+        json!({"display":"/model","timestamp":now_ms - 350_000,"workspace":"/w/rapp","conversationId":"root-conv","type":"slash_command"}),
+    ]);
+    jsonl(&agy.join("brain/root-conv/.system_generated/logs/transcript.jsonl"), &[
+        json!({"type":"USER_INPUT","step_index":0,"created_at":now_iso(500),
+            "content":"<USER_REQUEST>\n修复 agy 用量统计\n</USER_REQUEST>"}),
+        json!({"type":"PLANNER_RESPONSE","step_index":1,"created_at":now_iso(480),
+            "model":"Gemini 4 Carbon (High)","input_tokens":10_000,"cache_read_tokens":100_000,"output_tokens":2_000}),
+        json!({"type":"CHECKPOINT","step_index":2,"created_at":now_iso(300),
+            "input_tokens":5_000,"cache_read_tokens":50_000,"output_tokens":1_000}),
+    ]);
+    std::fs::create_dir_all(agy.join("brain/sub-conv/.system_generated/messages")).unwrap();
+    std::fs::write(
+        agy.join("brain/sub-conv/.system_generated/messages/m1.json"),
+        json!({"sourceMetadata":{"rootConversationId":"root-conv","parentConversationId":"root-conv"}}).to_string(),
+    ).unwrap();
+    jsonl(&agy.join("brain/sub-conv/.system_generated/logs/transcript.jsonl"), &[
+        json!({"type":"USER_INPUT","step_index":0,"created_at":now_iso(450),"content":"查日志结构"}),
+        json!({"type":"PLANNER_RESPONSE","step_index":1,"created_at":now_iso(420),
+            "model":"gemini-3-5-flash-lite-medium","input_tokens":4_000,"cache_read_tokens":20_000,"output_tokens":1_000}),
+    ]);
+
+    let a = start(h).await;
+    ipc(&a, json!({"cmd":"set_component","id":"ai_usage","on":true})).await;
+    let snap = snapshot_where(&a, |s| s["backfilling"] == false && s["today"]["tasks"] == 1).await;
+    let today = &snap["today"];
+    assert_eq!(today["tokens"], json!({"input":19_000,"cache_write":0,"cache_read":170_000,"output":4_000}), "{today}");
+    // Carbon: 15k*$4 + 150k*$0.20 + 3k*$20 = $0.15; Flash-Lite: 4k*$0.30 + 20k*$0.03 + 1k*$2.50 = $0.0043 -> $0.1543.
+    let equiv = today["cost"]["equiv"].as_f64().unwrap();
+    assert!((equiv - 0.1543).abs() < 0.0002, "{today}");
+
+    let tasks = ipc(&a, json!({"cmd":"ai_usage_tasks","since":0})).await;
+    let list = tasks["tasks"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{tasks}");
+    let t = &list[0];
+    assert_eq!(
+        (&t["id"], &t["title"], &t["project"], &t["subtasks"]),
+        (
+            &json!("agy:root-conv"),
+            &json!("修复 agy 用量统计"),
+            &json!("rapp"),
+            &json!({"tokens":{"cache_read":20_000,"cache_write":0,"input":4_000,"output":1_000},"usd":0.0043}),
+        ),
+        "{t}"
+    );
+    assert!(t["work_min"].as_f64().unwrap() >= 3.0, "{t}");
+
+    let r = ipc(&a, json!({"cmd":"ai_usage_link","provider":"agy","on":true})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let settings: Value = serde_json::from_str(&std::fs::read_to_string(agy.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(settings["statusLine"]["command"], "/opt/rapp/rapp-cli statusline --agy");
+
+    let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let rec = json!({"at": now_s, "data": {
+        "email": "dev@example.com",
+        "plan_tier": "Google AI Ultra",
+        "quota": {
+            "gemini-5h": {"label": "Gemini 5h", "remaining_fraction": 0.75, "reset_in_seconds": 7200, "rapp_read_at": now_s},
+            "gemini-weekly": {"label": "Gemini Weekly", "remaining_fraction": 0.90, "reset_in_seconds": 300_000, "rapp_read_at": now_s},
+        }
+    }});
+    std::fs::create_dir_all(h.join(".config/rapp/statusline")).unwrap();
+    std::fs::write(h.join(".config/rapp/statusline/agy.json"), rec.to_string()).unwrap();
+
+    let snap = snapshot_where(&a, |s| sub(s, "agy")["windows"].as_array().is_some_and(|w| w.len() == 2)).await;
+    let agy_sub = sub(&snap, "agy");
+    assert_eq!(
+        (&agy_sub["quota_link"], &agy_sub["plan"], &agy_sub["plan_source"], &agy_sub["account_hint"]),
+        (&json!(true), &json!("google-ai-ultra"), &json!("auto"), &json!("d…@example.com")),
+        "{agy_sub}"
+    );
+    assert!(agy_sub["account"].as_str().is_some_and(|a| !a.is_empty() && !a.contains('@')), "{agy_sub}");
+    assert_eq!(agy_sub["windows"][0]["used_pct"], json!(25.0), "{agy_sub}");
+
+    let r = ipc(&a, json!({"cmd":"ai_usage_link","provider":"agy","on":false})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let restored: Value = serde_json::from_str(&std::fs::read_to_string(agy.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(restored["statusLine"]["command"], "/usr/local/bin/agy-bar");
+}
+
+#[tokio::test]
 async fn settings_choose_the_subscriptions_and_what_cost_means() {
     let user = user_home();
     let a = start(user.path()).await;

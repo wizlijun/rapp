@@ -1,0 +1,11 @@
+# A linux/arm64 Ubuntu that boots systemd, for scripts/test-linux-headless-update.sh (headless design §5 acceptance:
+# upgrade with a terminal open, and the automatic rollback of a version that will not start). Test only.
+ARG BASE=ubuntu:22.04
+FROM ${BASE}
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends systemd systemd-sysv dbus ca-certificates openssl python3 procps binutils \
+ && rm -rf /var/lib/apt/lists/* \
+ && systemctl mask getty.target systemd-logind.service console-getty.service 2>/dev/null || true
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

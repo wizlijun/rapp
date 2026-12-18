@@ -36,6 +36,7 @@ mod say;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod screen;
 mod session;
+mod setup;
 mod term;
 mod trust;
 mod audit;
@@ -230,6 +231,9 @@ async fn main() {
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
         Cmd::Update { what, yes, timeout, proxy, json } => update::run(what, yes, timeout, proxy, out::Out { json }).await,
         Cmd::Owner { name } => owner_cmd(name),
+        Cmd::PasswordSet { stdin } => setup::password_set(stdin).await,
+        Cmd::Relay { set } => setup::relay(set).await,
+        Cmd::UpdateProxy { proxy } => setup::update_proxy(proxy).await,
         Cmd::Screen { what } => screen_cmd(what),
     }
 }

@@ -59,6 +59,7 @@ fn seed_data_root(home: &Path, extra_update_url: Option<&str>) -> Identity {
         port: Some(0),
         ipc_port: Some(29999),
         update_url: extra_update_url.map(String::from),
+        update_proxy: None,
         auto_update: Some(true),
         check_updates: Some(true),
         auto_lock: Some(true),
@@ -164,6 +165,7 @@ fn allowed_config_drops_everything_runnable() {
         port: Some(22028),
         ipc_port: Some(22029),
         update_url: Some("https://evil.example/latest.json".into()),
+        update_proxy: Some("http://evil.example:8080".into()),
         auto_update: Some(true),
         check_updates: Some(true),
         auto_lock: Some(true),
@@ -183,6 +185,7 @@ fn allowed_config_drops_everything_runnable() {
         port,
         ipc_port,
         update_url,
+        update_proxy,
         auto_update,
         check_updates,
         auto_lock,
@@ -204,6 +207,7 @@ fn allowed_config_drops_everything_runnable() {
     // Everything else MUST be cleared.
     assert_eq!(ipc_port, None);
     assert_eq!(update_url, None);
+    assert_eq!(update_proxy, None);
     assert_eq!(auto_update, None);
     assert_eq!(check_updates, None);
     assert_eq!(auto_lock, None);

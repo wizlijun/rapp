@@ -226,6 +226,20 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
                 }
                 answer(ask(state, &req).await)
             }
+            // Handed to the Host at once for a person in the app of a paired device; for another (not said to be the app) a card
+            // there waits for a person, and the answer now is `waiting`; a guest cannot show what it is (adopt-term spec §2.3).
+            Op::AdoptTerm { term, off, via } => match crate::peer::still_guest(state, peer) {
+                true => json!({"ok": false, "error": "only person"}),
+                false => {
+                    let person = via.as_deref() == Some("app");
+                    let here = state.cfg.lock().unwrap_or_else(|e| e.into_inner()).id.clone();
+                    let mut req = json!({"op": "adopt", "term": term, "off": off, "person": person, "here": here});
+                    if !person {
+                        (req["ask"], req["hold"]) = (json!(true), json!(0));
+                    }
+                    answer(ask(state, &req).await)
+                }
+            },
             Op::ParkTerm { term, force } => answer(ask(state, &json!({"op": "park", "term": term, "force": force})).await),
             Op::ResumeTerm { term, app } => {
                 let wait = restore_wait(std::slice::from_ref(&term));
@@ -273,6 +287,7 @@ fn log_fields(op: &Op) -> Value {
         Op::ForgetTerms { keys } => json!({"op": "forget_terms", "keys": keys.len()}),
         Op::EndTerm { .. } => json!({"op": "end_term"}),
         Op::RiskTerm { off, via, .. } => json!({"op": "risk_term", "off": off, "app": via.as_deref() == Some("app")}),
+        Op::AdoptTerm { off, via, .. } => json!({"op": "adopt_term", "off": off, "app": via.as_deref() == Some("app")}),
         Op::ParkTerm { force, .. } => json!({"op": "park_term", "force": force}),
         Op::ResumeTerm { .. } => json!({"op": "resume_term"}),
         Op::EndedTerms { parked, .. } => json!({"op": "ended_terms", "parked": parked}),
