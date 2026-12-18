@@ -139,11 +139,12 @@ void main() {
     expect(disconnectWord('bad key'), 'key 不对');
     expect(disconnectWord('key changed'), '中继换了 key，请到 本机 → 输入新 key');
     expect(disconnectWord('relay: key changed'), '中继换了 key，请到 本机 → 输入新 key');
-    expect(disconnectWord('not trusted'), '对方不认这台设备（key 不同？）');
+    expect(disconnectWord('not trusted'), '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。');
     expect(disconnectWord('host key mismatch'), '对方的设备密钥变了');
     expect(disconnectWord('unknown id'), '没有这个 ID');
     expect(disconnectWord('offline'), '对方离线');
-    expect(disconnectWord('host says: not trusted'), '对方不认这台设备（key 不同？）');
+    expect(disconnectWord('host says: not trusted'), '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。');
+    expect(disconnectWord('rapp-client: host says: not trusted'), '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。');
   });
   test('relay replies in words', () {
     expect(disconnectWord('bad address'), '接入点地址不对');
