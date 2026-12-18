@@ -5,6 +5,10 @@ rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto 
 rapp unshare <端口>
 rapp hosts
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
+rapp password set [--stdin]          改本机的被控端密码：输两遍，不显示；改了以后已登录的设备都要重新输（--stdin 从标准输入读一行）
+rapp relay                           看本机的中继：地址、key 设了没有、连上没有
+rapp relay set <地址:端口> <key>      设中继：和别的设备不在同一个网里时，经它按 ID 连上
+rapp relay off                       不用中继
 rapp pipe <名字> <端口>
 rapp term ls [设备] [--json]          列出终端：编号、名字、状态、状态号、前台程序、目录、谁开的、常驻（不是常驻的写 -）
 rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--no-pin] [--keep] [--json] [-- 命令…]   开一个终端，不抢到前台
@@ -48,6 +52,7 @@ rapp update [--yes] [--proxy URL] [--timeout 秒] [--json]
 rapp update check [--proxy URL] [--timeout 秒] [--json]
                                                  只检查（并下载），不装
 rapp update status [--json]                     看升级状态
+rapp update proxy <URL>|off                     自动检查和下载新版本时走的代理（off 不用）
 rapp update rollback [--timeout 秒] [--json]    回到上一版
 rapp center                                     看中心服务
 rapp center on|off                              在这台上开、关中心服务
@@ -150,6 +155,12 @@ pub enum Cmd {
     Hosts,
     /// `rapp connect`: this device's connect string.
     Connect,
+    /// `rapp password set [--stdin]` (headless design §4): the service's password, as the app sets it.
+    PasswordSet { stdin: bool },
+    /// `rapp relay [set <addr> <key>|off]` (headless design §4): None shows it; Some(None) turns it off.
+    Relay { set: Option<Option<(String, String)>> },
+    /// `rapp update proxy <url>|off` (headless design §5): the proxy scheduled checks go through.
+    UpdateProxy { proxy: Option<String> },
     Pipe { to: String, port: u16 },
     /// `rapp term ls|open|send|read|wait|end|park|resume|hist|show` ([`crate::term`]).
     Term { what: crate::term::What, json: bool },
@@ -237,6 +248,24 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "connect" => match rest {
             [] => Ok(Cmd::Connect),
             [extra, ..] => Err(format!("多写了：{extra}")),
+        },
+        "password" => match rest {
+            [] => Err("要写 set".into()),
+            [w, rest @ ..] if w == "set" => match rest {
+                [] => Ok(Cmd::PasswordSet { stdin: false }),
+                [f] if f == "--stdin" => Ok(Cmd::PasswordSet { stdin: true }),
+                [f, ..] if f.starts_with("--") => Err(format!("不认识的选项：{f}")),
+                [extra, ..] => Err(format!("多写了：{extra}（密码不写在命令行里，运行后再输）")),
+            },
+            [w, ..] => Err(format!("不认识的命令：password {w}")),
+        },
+        "relay" => match rest {
+            [] => Ok(Cmd::Relay { set: None }),
+            [w] if w == "off" => Ok(Cmd::Relay { set: Some(None) }),
+            [w, rest @ ..] if w == "off" => Err(format!("多写了：{}", rest[0])),
+            [w, addr, key] if w == "set" => relay_set(addr, key),
+            [w, ..] if w == "set" => Err("要写中继的地址和 key：rapp relay set <地址:端口> <key>".into()),
+            [w, ..] => Err(format!("不认识的命令：relay {w}")),
         },
         "pipe" => match rest {
             [] | [_] => Err("要写名字和端口".into()),
@@ -385,7 +414,27 @@ fn is_key(s: &str) -> bool {
 const TIMEOUT_ERROR: &str = "--timeout 后面要写秒数";
 const PROXY_ERROR: &str = "--proxy 后面要写代理地址（支持 http://、https://、socks5://、socks5h://）";
 
+/// `host:port` with a port 1-65535; the key is checked by the service.
+fn relay_set(addr: &str, key: &str) -> Result<Cmd, String> {
+    let port_ok = addr.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok_and(|p| p != 0));
+    if !port_ok {
+        return Err(format!("中继地址要写成 地址:端口：{addr}"));
+    }
+    if key.starts_with('-') {
+        return Err(format!("不认识的选项：{key}"));
+    }
+    Ok(Cmd::Relay { set: Some(Some((addr.to_string(), key.to_string()))) })
+}
+
 fn update(args: &[String]) -> Result<Cmd, String> {
+    if args.first().is_some_and(|w| w == "proxy") {
+        return match &args[1..] {
+            [] => Err("要写代理地址，或者 off".into()),
+            [p] if p == "off" => Ok(Cmd::UpdateProxy { proxy: None }),
+            [p] => Ok(Cmd::UpdateProxy { proxy: Some(rapp_update::validate_proxy(p).map_err(|_| PROXY_ERROR.to_string())?) }),
+            [_, extra, ..] => Err(format!("多写了：{extra}")),
+        };
+    }
     let (mut what, mut yes, mut timeout, mut proxy, mut json) = (None, false, None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -540,6 +589,40 @@ mod tests {
         assert_eq!(p("owner bob x"), Err("多写了：x".into()));
         assert_eq!(p("owner --json"), Err("不认识的选项：--json".into()));
         assert!(USAGE.contains("sudo rapp owner <名字>"));
+    }
+
+    /// Headless design §4: the first setup from a shell.
+    #[test]
+    fn password_relay_and_update_proxy() {
+        assert_eq!(p("password set"), Ok(Cmd::PasswordSet { stdin: false }));
+        assert_eq!(p("password set --stdin"), Ok(Cmd::PasswordSet { stdin: true }));
+        assert_eq!(p("password set hunter2"), Err("多写了：hunter2（密码不写在命令行里，运行后再输）".into()));
+        assert_eq!(p("password set --json"), Err("不认识的选项：--json".into()));
+        assert_eq!(p("password"), Err("要写 set".into()));
+        assert_eq!(p("password show"), Err("不认识的命令：password show".into()));
+        assert_eq!(p("relay"), Ok(Cmd::Relay { set: None }));
+        assert_eq!(p("relay off"), Ok(Cmd::Relay { set: Some(None) }));
+        assert_eq!(
+            p("relay set 123.207.243.30:22028 rappKEY"),
+            Ok(Cmd::Relay { set: Some(Some(("123.207.243.30:22028".into(), "rappKEY".into()))) })
+        );
+        assert_eq!(p("relay set r.example:22028"), Err("要写中继的地址和 key：rapp relay set <地址:端口> <key>".into()));
+        assert_eq!(p("relay set r.example k"), Err("中继地址要写成 地址:端口：r.example".into()));
+        assert_eq!(p("relay set r.example:0 k"), Err("中继地址要写成 地址:端口：r.example:0".into()));
+        assert_eq!(p("relay set :22028 k"), Err("中继地址要写成 地址:端口：:22028".into()));
+        assert_eq!(p("relay off x"), Err("多写了：x".into()));
+        assert_eq!(p("relay on"), Err("不认识的命令：relay on".into()));
+        assert_eq!(p("update proxy off"), Ok(Cmd::UpdateProxy { proxy: None }));
+        assert_eq!(
+            p("update proxy socks5h://127.0.0.1:1080"),
+            Ok(Cmd::UpdateProxy { proxy: Some("socks5h://127.0.0.1:1080".into()) })
+        );
+        assert_eq!(p("update proxy 127.0.0.1:1080").unwrap_err(), PROXY_ERROR);
+        assert_eq!(p("update proxy"), Err("要写代理地址，或者 off".into()));
+        assert_eq!(p("update proxy off x"), Err("多写了：x".into()));
+        for line in ["rapp password set", "rapp relay set", "rapp relay off", "rapp update proxy"] {
+            assert!(USAGE.contains(line), "{line}");
+        }
     }
 
     #[test]
