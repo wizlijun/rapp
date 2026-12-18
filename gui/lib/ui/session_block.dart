@@ -11,6 +11,7 @@ import '../labels.dart';
 import '../model_tier.dart' show ModelMarkInfo;
 import 'controls.dart' show DashedOutline, RappButton;
 import 'host_avatar.dart';
+import 'adopt_menu.dart' show adoptAction;
 import 'keep_mark.dart';
 import 'risk_mark.dart';
 import 'host_card_menu.dart' show hostCardMenu;
@@ -218,6 +219,7 @@ class SessionCard extends StatelessWidget {
     this.host,
     this.model,
     this.keep = false,
+    this.adopted = false,
     this.risk,
   });
   final Key frameKey;
@@ -262,6 +264,9 @@ class SessionCard extends StatelessWidget {
 
   /// The terminal was opened to stay ([KeepMark] after the title): it is not among the 8 its opener may have at work.
   final bool keep;
+
+  /// The terminal is handed to its Host ([AdoptMark] after the title, adopt-term spec §2.1.4).
+  final bool adopted;
 
   /// Marked 外部风险, or a Host handling words so marked (external-risk spec §3.3): [RiskMark] before the title and a
   /// wide frame in its colour; null: neither.
@@ -331,7 +336,7 @@ class SessionCard extends StatelessWidget {
     // The word for one that stays goes right after the title, before the model's mark; the title is cut first.
     // The warning goes first, where nothing cuts it: the title is cut before it is.
     final warning = risk;
-    final Widget firstLine = mark == null && !keep && warning == null
+    final Widget firstLine = mark == null && !keep && !adopted && warning == null
         ? ink(titleText)
         : Row(
             crossAxisAlignment: titleWrap ? CrossAxisAlignment.start : CrossAxisAlignment.center,
@@ -339,6 +344,7 @@ class SessionCard extends StatelessWidget {
               if (warning != null) ...[RiskMark(kind: warning), const SizedBox(width: 6)],
               Flexible(fit: mark == null ? FlexFit.loose : FlexFit.tight, child: ink(titleText)),
               if (keep) ...[const SizedBox(width: 6), ink(const KeepMark())],
+              if (adopted) ...[const SizedBox(width: 6), ink(const AdoptMark())],
               if (mark != null) ...[
                 const SizedBox(width: modelMarkTitleGap),
                 if (titleWrap) modelMarkOnLine(context, mark, titleStyle, onBlock: block) else ModelMark(mark, onBlock: block),
@@ -442,6 +448,7 @@ class SessionCard extends StatelessWidget {
       if (warning != null) warning == RiskKind.card ? RiskMark.word : RiskMark.roundWord,
       if (h != null) 'Host，$spoken' else spoken,
       if (keep) KeepMark.word,
+      if (adopted) AdoptMark.word,
       ?model?.spoken,
       if (note.isNotEmpty) note,
       ?by,
@@ -750,6 +757,8 @@ class SessionBlock extends StatelessWidget {
             actions: [
               if (verb != null && canAct) openAction(verb, onTap),
               if (reset != null) termResetAction(reset),
+              // 交给 Host / 从 Host 收回 (adopt-term spec §2.2.2), in the group of 复位窗口.
+              ?adoptAction(state, entry.id, row),
               ?riskAction(state, entry.id, row),
             ],
             labels: labels,
@@ -790,6 +799,7 @@ class SessionBlock extends StatelessWidget {
         host: h,
         model: model,
         keep: _cli && state.termRowFor(entry.id, entry.app)?.keep == true,
+        adopted: row?.adopted == true,
         risk: risk,
         titleWrap: grow,
         working: _ps == null

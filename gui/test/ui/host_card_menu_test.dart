@@ -140,7 +140,11 @@ void main() {
     expect(m.destructive.map((a) => (a.key, a.label)),
         [(const Key('host-menu-retire'), '下岗…'), (const Key('menu-quit'), '退出')]);
     // 重新上岗… among its own rows; 下岗… stays last.
-    expect(m.actions.map((a) => (a.key, a.label)), [(const Key('host-menu-restart'), '重新上岗…'), (const Key('host-menu-who'), '能力目录')]);
+    expect(m.actions.map((a) => (a.key, a.label)), [
+      (const Key('host-menu-restart'), '重新上岗…'),
+      (const Key('host-menu-adopt'), '接管终端…'),
+      (const Key('host-menu-who'), '能力目录'),
+    ]);
     // It follows its device's column: no projects part (card-menu spec §5.2).
     expect(m.projects, isNull);
   });
@@ -150,7 +154,8 @@ void main() {
     for (final k in [HostKind.starting, HostKind.failed, HostKind.off]) {
       st.kind = k;
       expect(hostCardMenu(st, 'd1', detail: detail).actions.map((a) => (a.key, a.label)),
-          [(const Key('host-menu-onboard'), '立即上岗'), (const Key('host-menu-who'), '能力目录')], reason: '$k');
+          [(const Key('host-menu-onboard'), '立即上岗'), (const Key('host-menu-adopt'), '接管终端…'), (const Key('host-menu-who'), '能力目录')],
+          reason: '$k');
     }
     await open(tester, const []);
     st.kind = HostKind.failed;

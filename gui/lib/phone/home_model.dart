@@ -679,7 +679,7 @@ HomeModel buildHome({
         ai: r.ai,
         crew: isCrew(r, e.value.terms, e.key),
         underHost: switch (hostTerms[e.key]) {
-          final h? => openedByHost(r.id, device: e.key, hostTerm: h, byOf: (t) => termByOf(e.key, t)),
+          _? => openedByHost(r.id, device: e.key, rows: e.value.terms),
           _ => false,
         },
       );

@@ -322,6 +322,7 @@ class TermRow {
       this.files = 0,
       this.hostAgent = false,
       this.keep = false,
+      this.adopted = false,
       this.card,
       this.notes = const [],
       this.first,
@@ -372,6 +373,10 @@ class TermRow {
   /// Whether it was opened to stay (`rapp term open --keep`): not among the 8 its opener may have at work; false from an old
   /// device.
   final bool keep;
+
+  /// Handed to its device's Host (adopt-term spec §2.1): its card goes under the Host's, marked 「接管」. Who opened it
+  /// ([by]) is as it was. False from an old device.
+  final bool adopted;
 
   /// A card of rapp waits on it: what a terminal asks to run there, for a person to allow or not (its question is [ps],
   /// `app` `rapp`); null when none does.
@@ -510,8 +515,18 @@ TermPs? termPs(Object? v, {bool rawMsg = false}) {
 /// rows are dropped.
 class TermHost {
   const TermHost(this.host,
-      {this.launchers = const [], this.ordered, this.shells, this.saved = const [], this.records, this.stopped = const []});
+      {this.launchers = const [],
+      this.ordered,
+      this.shells,
+      this.saved = const [],
+      this.records,
+      this.stopped = const [],
+      this.adopt = false});
   final String? host;
+
+  /// The local host row only: the device takes `adopt_term` (adopt-term spec §2.2.4), so its terminals may be handed to its
+  /// Host from here. An old device: false, and the app offers nothing of it but 「这台要先升级」.
+  final bool adopt;
 
   /// The local host row only: kept terminals the device no longer opens again by itself, taken away too often
   /// (kept-restart spec §5). An old device sends none.
@@ -621,7 +636,14 @@ class TermList {
   TermList withApps(List<String> apps) => TermList(id, path: path, error: error, off: off, terms: terms, hosts: [
         for (final h in hosts)
           h.host == null
-              ? TermHost(null, launchers: apps, ordered: true, shells: h.shells, saved: h.saved, records: h.records, stopped: h.stopped)
+              ? TermHost(null,
+                  launchers: apps,
+                  ordered: true,
+                  shells: h.shells,
+                  saved: h.saved,
+                  records: h.records,
+                  stopped: h.stopped,
+                  adopt: h.adopt)
               : h,
       ]);
 }
@@ -646,7 +668,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             ps: termPs(r['ps'], rawMsg: _plainCard(r['card'])), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
-            keep: r['keep'] == true, card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
+            keep: r['keep'] == true, adopted: r['adopted'] == true, card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
             first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
             ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null },
             projects: [for (final p in (r['projects'] is List ? r['projects'] as List : const [])) if (p is String && p.isNotEmpty) p],
@@ -673,7 +695,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
               stopped: [
                 for (final x in (h['stopped'] as List? ?? const []).whereType<Map>())
                   if (x['id'] is String && x['name'] is String) TermStopped(x['id'], x['name'], at: _int(x['at']), n: _int(x['n'])),
-              ]),
+              ],
+              adopt: h['adopt'] == true),
     ],
   );
 }
@@ -1399,6 +1422,18 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
       await terms(id);
     } catch (_) {}
     return m['risk'] is bool ? m['risk'] as bool : !off;
+  }
+
+  /// Hands text terminal [term] of device [id] to its Host, or with [off] takes it back (adopt-term spec §2.2: from here it
+  /// is a person's own tap, so the device does it at once); answers whether it is handed over now. The refusal is thrown
+  /// with its words (why that one may not go, in words for a person; `no host`, `adopt full`; an old device: `unknown op`).
+  /// Refreshes the device's list afterwards.
+  Future<bool> adoptTerm(String id, String term, {bool off = false}) async {
+    final m = await _request({'cmd': 'adopt_term', 'id': id, 'term': term, 'off': off}, 'term_adopt');
+    try {
+      await terms(id);
+    } catch (_) {}
+    return m['adopted'] is bool ? m['adopted'] as bool : !off;
   }
 
   /// Reopens the saved text terminals [keys] of device [id] in terminal app [app]; answers the new term ids, in the

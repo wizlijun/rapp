@@ -62,6 +62,7 @@ import 'card_quit.dart' show quitLocalAction;
 import 'risk_mark.dart' show riskAction;
 import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
+import 'adopt_menu.dart' show adoptAction;
 import 'term_tree.dart' show openedByHost, termIndent;
 import '../term/term_id.dart' show isTermApp;
 import 'terms_entry.dart' show termsEntry;
@@ -1323,6 +1324,7 @@ class _Column extends StatelessWidget {
             onReset: state.resetLocalTerm,
             onQuit: localId == null ? null : (r) => quitLocalAction(state, localId, r),
             onRisk: localId == null ? null : (r) => riskAction(state, localId, r),
+            onAdopt: localId == null ? null : (r) => adoptAction(state, localId, r),
           );
     final localStrain = id == null ? state.strainOf(state.localLoadId ?? '', load?.headroom) : null;
     final hostCard = hostDevice == null
@@ -1339,7 +1341,7 @@ class _Column extends StatelessWidget {
     bool crew(String term) =>
         crewOf != null &&
         isTermApp(term) &&
-        openedByHost(term, device: hostDevice!, hostTerm: crewOf, byOf: (x) => state.termByOf(hostDevice, x));
+        openedByHost(term, device: hostDevice!, rows: state.termRowsOf(hostDevice));
     final crewOut = [for (final e in hostOut.rest) if (crew(e.app)) e];
     final outsideCrew = {for (final e in crewOut) e.key};
     final outside = [for (final e in hostOut.rest) if (!outsideCrew.contains(e.key)) e];
@@ -1482,6 +1484,7 @@ class _Column extends StatelessWidget {
                         onTap: switch (localWiring?.onFront) { final f? => () => f(r.id), _ => null },
                         onReset: switch (localWiring?.onReset) { final f? => () => f(r.id), _ => null },
                         quit: localWiring?.onQuit?.call(r),
+                        adopt: localWiring?.onAdopt?.call(r),
                         strain: localStrain!,
                         now: state.now(),
                         onAnswer: switch (localWiring?.onAnswer) { final a? => (keys) => a(r, keys), _ => null },
@@ -1634,6 +1637,7 @@ class _Column extends StatelessWidget {
                 onReset: localWiring.onReset,
                 onQuit: localWiring.onQuit,
                 onRisk: localWiring.onRisk,
+                onAdopt: localWiring.onAdopt,
                 modelPolicy: localId == null ? null : state.modelPolicyOf(localId),
               ),
             ),
