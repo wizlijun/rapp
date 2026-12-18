@@ -9,6 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
+export PATH="$HOME/.cargo/bin:$PATH"
 [[ -z $(git status --porcelain) ]] || { echo 'Commit source changes before packaging.' >&2; exit 1; }
 version=$(awk '/^\[workspace.package\]/{p=1} p&&/^version *=/{gsub(/[" ]/,"",$0); sub(/version=/,"",$0); print; exit}' rust/Cargo.toml)
 bump=${RAPP_HEADLESS_VERSION:-}
@@ -25,7 +26,7 @@ for a in "$name.tar.gz" "$name-SHA256SUMS"; do
     [[ ! -e $dist/$a ]] || { echo "Already exists: $dist/$a" >&2; exit 1; }
 done
 docker info >/dev/null 2>&1 || { echo 'Docker is not running: start it (colima start) and run again.' >&2; exit 1; }
-rust=${RAPP_RUST_VERSION:-$(rustc --version 2>/dev/null | awk '{print $2}')}
+rust=${RAPP_RUST_VERSION:-$( (rustc --version 2>/dev/null || true) | awk '{print $2}')}
 rust=${rust:-1.99.1}
 image="rapp-headless-build:20.04-$rust"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
