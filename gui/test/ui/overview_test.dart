@@ -1350,9 +1350,9 @@ void main() {
     expect(find.descendant(of: notes, matching: find.text('备忘录')), findsOneWidget);
     expect(find.descendant(of: notes, matching: find.text('打开')), findsOneWidget);
     expect(find.byKey(const Key('ov-favorite-m1/com.x.Notes')), findsNothing);
-    final gone = inside('column-m1', find.byKey(const Key('block-m1/term:pty:gone')));
-    expect(find.descendant(of: gone, matching: find.text('启动')), findsOneWidget);
-    expect(find.descendant(of: gone, matching: find.textContaining('已停止')), findsOneWidget);
+    // A terminal member that is gone stands as no card: one line at the column's end (SF-261218-04).
+    expect(find.byKey(const Key('block-m1/term:pty:gone')), findsNothing);
+    expect(inside('column-m1', find.text('已结束 1 个')), findsOneWidget);
     // gpu is off line: its column is there for its member, which does not open.
     final mail = inside('column-m2', find.byKey(const Key('block-m2/com.x.Mail')));
     expect(mail, findsOneWidget);
