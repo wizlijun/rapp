@@ -19,6 +19,11 @@ mod instance;
 async fn main() {
     // `args_os` + lossy: a non-UTF-8 argument is a usage error (exit 2), as before, not a panic.
     let argv: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    // The headless updater starts a new version this way before switching to it (headless design §5).
+    if argv == ["--version"] {
+        println!("rapp-service {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let args = match rapp_service::supervise::parse_args(&argv, cfg!(windows)) {
         Ok(args) => args,
         Err(usage) => {
