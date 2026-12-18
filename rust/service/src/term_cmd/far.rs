@@ -60,7 +60,10 @@ const UNNAMED: &str = "另一台设备";
 /// a fixed time.
 const FAR_HOLD: u64 = 10;
 
-const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent", "card", "notes", "ai", "need", "risk", "external_round"];
+const ROW: &[&str] = &[
+    "id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent", "keep", "adopted", "restarted", "restart_ran", "card", "notes", "ai", "need", "risk",
+    "external_round",
+];
 
 /// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
 /// it sees a request it has closed, which keeps it from what it has not begun. `peer_pid`, the process that ran it, goes
@@ -533,6 +536,16 @@ pub(crate) mod tests {
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
     const PARENT: &str = "term:pty:00000000000000cc";
+
+    /// Adopt-term spec §2.1.1: a row for another device says whether it stays and whether it is handed to the Host, and how
+    /// it was opened again; nothing it does not name.
+    #[test]
+    fn a_row_for_another_device_has_its_marks() {
+        for k in ["keep", "adopted", "restarted", "restart_ran"] {
+            assert!(ROW.contains(&k), "{k}");
+        }
+        assert!(!ROW.contains(&"cwd_here") && !ROW.contains(&"command"));
+    }
 
     /// `a` has the key `key`, and knows the device `OTHER` as Mac-B, on `port` of this machine.
     pub(crate) fn knows(a: &Dev, key: &str, port: u16) {

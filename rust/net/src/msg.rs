@@ -98,6 +98,17 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         via: Option<String>,
     },
+    /// Hand terminal session `term` to the device's Host, or with `off` take it back (adopt-term spec §2.3): `{"ok":true,
+    /// "term","adopted","changed"}`. `via`: `app` a person in the app, done at once from a paired device; anything else waits
+    /// on a card there for a person (the answer now is `waiting`). A guest is refused (`only person`). An older device answers
+    /// "unknown op"; the app offers it only where the list says `adopt`.
+    AdoptTerm {
+        term: String,
+        #[serde(default)]
+        off: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
     /// Text, then Return, then keys into terminal session `term`, with no view (so no resize).
     /// With `seq`, only while the session's program status is still that snapshot.
     ReplyTerm {

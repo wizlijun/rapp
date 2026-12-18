@@ -39,8 +39,9 @@ const USAGE: &str = "usage";
 const FAILED: &str = "failed";
 
 const WORKING: &str = "working";
-/// What the last column of `ls` says of a terminal that stays.
+/// What the last column of `ls` says of a terminal that stays, and of one handed to the Host (adopt-term spec §2.3).
 const KEPT: &str = "常驻";
+const ADOPTED: &str = "接管";
 /// What `wait` says of a terminal without a state.
 const UNKNOWN: &str = "unknown";
 
@@ -273,7 +274,9 @@ pub(crate) fn exit(code: &str) -> i32 {
         USAGE | "too long" | "unknown key" | "not a key" | "empty" | "invalid name" | "invalid command" | "no such directory" | "no used" | "bad used" => 2,
         "asking" => 4,
         "not own" | "no caller" => 5,
-        "denied" | "only person" | "risk card" => 6,
+        "denied" | "only person" | "risk card" | "crew" => 6,
+        "cannot adopt" => 2,
+        "no host" => 1,
         "waiting" => 7,
         _ => 3,
     }
@@ -341,6 +344,14 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "asking" => {
             "终端停在确认框，没有送。先用 rapp term read 看它问什么；权限确认框用 --allow-once 或 --deny 加 --answer 状态号（rapp term ls 的第 4 列）答复，只有开它的终端能答复"
         }
+        "denied" if verb == "adopt" => {
+            return (code, match r["why"].as_str() {
+                Some("off") => "这台设备没开确认卡片，不能从终端里交给 Host；请东家在 rApp 里交".into(),
+                Some("void") => "卡片作废了（那个终端没了），没有交给 Host".into(),
+                Some("expired") => "60 分钟没人答，卡片过期了，没有交给 Host".into(),
+                _ => "东家没有同意，没有交给 Host".into(),
+            })
+        }
         "denied" if verb == "risk" => {
             return (code, match r["why"].as_str() {
                 Some("off") => "这台设备没开确认卡片，不能用命令取消外部风险；请东家在 rApp 卡片的「⋯」里取消".into(),
@@ -359,6 +370,11 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
                 },
             })
         }
+        "waiting" if verb == "adopt" => "在等东家在 rApp 里点「允许交」：卡片还在，还没交给 Host。用同样的参数再运行一次接着等",
+        "cannot adopt" => return (code, format!("不能交给 Host：{}", text("msg"))),
+        "adopt full" => "Host 已经管着 8 个交过来的终端，先收回一个（rapp host release <会话>）",
+        "no host" => "没有在岗的 Host；在「Host」设置里打开它",
+        "crew" => "接管的终端、Host 开的小弟和它们开的终端不能收回；请东家或 Host 来收回",
         "waiting" if verb == "risk" => "在等东家在 rApp 里点「允许取消」：卡片还在，外部风险标还没取消。用同样的参数再运行一次接着等",
         "waiting" => "在等东家答复：卡片还在，东家批了会自己送进去。用同样的参数再运行一次接着等",
         "risk card" => "外部风险卡片不能做这件事",
@@ -570,6 +586,28 @@ fn refuse(json: bool, verb: &str, r: &Value) -> ! {
     fail(json, code, &line, r)
 }
 
+/// `rapp host adopt` / `release` (adopt-term spec §2.3): this device's terminal `term` handed to its Host, or with `off` taken
+/// back; `hold`: how long a person is waited for when one has to allow it.
+pub(crate) async fn adopt(json: bool, term: String, off: bool, hold: Option<u64>) -> ! {
+    let mut cmd = json!({"cmd": "host_adopt", "term": term, "off": off});
+    if let Some(h) = hold {
+        cmd["hold"] = json!(h);
+    }
+    let r = must(json, "adopt", cmd, CALL + held(hold)).await;
+    done(json, &r, &adopted_line(&term, off, r["changed"] == true))
+}
+
+/// What `rapp host adopt` / `release` says it did to `term`.
+fn adopted_line(term: &str, off: bool, changed: bool) -> String {
+    let name = plain(term);
+    match (off, changed) {
+        (false, true) => format!("已交给 Host：{name}\n"),
+        (false, false) => format!("本来就交给 Host 了：{name}\n"),
+        (true, true) => format!("已从 Host 收回：{name}\n"),
+        (true, false) => format!("本来就没交给 Host：{name}\n"),
+    }
+}
+
 /// The result: `v` as it is with `--json`, else `text`.
 fn done(json: bool, v: &Value, text: &str) -> ! {
     if json {
@@ -589,7 +627,7 @@ fn held(hold: Option<u64>) -> Duration {
 async fn ask(cmd: Value, wait: Duration) -> Value {
     // What changes something may have done so.
     let silent = match cmd["cmd"].as_str() {
-        Some("term_open_cmd" | "term_send" | "term_end" | "term_park" | "term_resume" | "term_risk") => "unsure",
+        Some("term_open_cmd" | "term_send" | "term_end" | "term_park" | "term_resume" | "term_risk" | "host_adopt") => "unsure",
         _ => "busy",
     };
     match ipc::ask(cmd, wait).await {
@@ -676,8 +714,9 @@ fn table(r: &Value) -> String {
         let by = who(&t["by"], cell);
         let st = &t["st"];
         let cells = [&t["id"], &t["name"], &st["state"], &st["seq"], &t["fg"], &t["cwd"]].map(cell);
-        let keep = if t["keep"] == true { KEPT } else { "-" };
-        format!("{}\t{by}\t{keep}\n", cells.join("\t"))
+        let marks: Vec<&str> = [(t["keep"] == true, KEPT), (t["adopted"] == true, ADOPTED)].into_iter().filter(|m| m.0).map(|m| m.1).collect();
+        let marks = if marks.is_empty() { "-".to_string() } else { marks.join(",") };
+        format!("{}\t{by}\t{marks}\n", cells.join("\t"))
     };
     r["terms"].as_array().into_iter().flatten().map(line).collect()
 }
@@ -1384,6 +1423,11 @@ mod tests {
             (2, &["usage", "too long", "unknown key", "not a key", "empty", "invalid name", "invalid command", "no such directory", "no used", "bad used"]),
             (4, &["asking"]),
             (5, &["not own", "no caller"]),
+            (6, &["crew", "denied", "only person", "risk card"]),
+            (7, &["waiting"]),
+            (2, &["cannot adopt"]),
+            (1, &["no host"]),
+            (3, &["adopt full"]),
             (
                 3,
                 &[
@@ -1598,6 +1642,31 @@ mod tests {
              term:pty:b\tbo[31mss\t-\t-\t-\t/ab\t-\t-\n"
         );
         assert_eq!(table(&json!({"ok": true, "terms": []})), "");
+        // Handed to the Host (adopt-term spec §2.3): who opened it stays.
+        let r = json!({"ok": true, "terms": [
+            {"id": "term:pty:c", "name": "c", "adopted": true},
+            {"id": "term:pty:d", "name": "d", "keep": true, "adopted": true, "by": {"dev": "1", "term": "term:pty:b", "name": "boss"}},
+        ]});
+        assert_eq!(table(&r), "term:pty:c\tc\t-\t-\t-\t-\t-\t接管\nterm:pty:d\td\t-\t-\t-\t-\t1/term:pty:b(boss)\t常驻,接管\n");
+    }
+
+    #[test]
+    fn adopt_says_why_not() {
+        let line = |r: Value| {
+            let (code, line) = failure("adopt", &r);
+            (code.to_string(), line)
+        };
+        assert_eq!(line(json!({"error": "cannot adopt", "why": "risk", "msg": "外部风险卡片不能交给 Host"})), ("cannot adopt".into(), "不能交给 Host：外部风险卡片不能交给 Host".into()));
+        assert!(line(json!({"error": "adopt full"})).1.contains("8 个"));
+        assert!(line(json!({"error": "no host"})).1.contains("没有在岗的 Host"));
+        assert!(line(json!({"error": "crew"})).1.contains("不能收回"));
+        assert!(line(json!({"error": "waiting"})).1.contains("允许交"));
+        assert!(line(json!({"error": "denied", "why": "denied"})).1.contains("没有交给 Host"));
+        assert!(line(json!({"error": "denied", "why": "expired"})).1.contains("过期"));
+        assert_eq!(adopted_line("build", false, true), "已交给 Host：build\n");
+        assert_eq!(adopted_line("build", false, false), "本来就交给 Host 了：build\n");
+        assert_eq!(adopted_line("3", true, true), "已从 Host 收回：3\n");
+        assert_eq!(adopted_line("3", true, false), "本来就没交给 Host：3\n");
     }
 
     #[test]

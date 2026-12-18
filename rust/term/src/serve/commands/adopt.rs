@@ -37,6 +37,10 @@ pub struct AdoptReq {
     /// How long to wait for a person, as `--hold`.
     #[serde(default)]
     pub hold: Option<u64>,
+    /// Ask a person on a card though it comes from no terminal here: the service could not make sure a person asks (another
+    /// device, not said to be the app).
+    #[serde(default)]
+    pub ask: bool,
 }
 
 fn cannot(id: &str, why: &str, msg: &str) -> Value {
@@ -181,14 +185,18 @@ impl Worker {
         if let Some(v) = self.not_to_adopt(&st, &live, &here) {
             return v;
         }
-        let Some(from) = from else { return self.adopt_now(&id).await };
+        if from.is_none() && !req.ask {
+            return self.adopt_now(&id).await;
+        }
         // From a terminal of rApp's: a person says.
         if self.adopted_count(&live) >= MAX_ADOPTED {
             return json!({ "error": FULL, "term": id });
         }
-        let caller = Caller { dev: here.clone(), term: pty_id(&from) };
-        let hosts = super::super::lock(&self.host).as_deref() == Some(caller.term.as_str()) || self.people_of(&live).contains_key(&caller.term);
-        self.adopt_card(Asker::new(&here, Some(&caller), None), hosts, &st, req.hold, gone).await
+        let caller = from.as_ref().map(|f| Caller { dev: here.clone(), term: pty_id(f) });
+        let host = super::super::lock(&self.host).clone();
+        let hosts = caller.as_ref().is_some_and(|c| host.as_deref() == Some(c.term.as_str()) || self.people_of(&live).contains_key(&c.term));
+        let who = caller.as_ref().and_then(|c| Asker::new(&here, Some(c), None));
+        self.adopt_card(who, hosts, &st, req.hold, gone).await
     }
 
     /// Why the live terminal `st` may not be handed to the Host (§2.2.3), as the answer; none when it may.
