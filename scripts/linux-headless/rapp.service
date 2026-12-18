@@ -1,0 +1,22 @@
+# rApp, headless Linux package (headless design §2, §5). install.sh fills in @USER@ and @ROOT@.
+[Unit]
+Description=rApp service (headless)
+Wants=network-online.target
+After=network-online.target
+# A version that keeps failing to start: after 5 starts in 2 minutes the unit fails and the previous version is
+# put back (rapp-rollback.service).
+StartLimitIntervalSec=120
+StartLimitBurst=5
+OnFailure=rapp-rollback.service
+
+[Service]
+Type=simple
+User=@USER@
+ExecStart=@ROOT@/current/rapp-service
+Restart=always
+RestartSec=3
+# Stopping or restarting the service (an upgrade) leaves the terminals it opened running: they live in tmux.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
