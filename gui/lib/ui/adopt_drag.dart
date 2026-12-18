@@ -62,7 +62,8 @@ class AdoptDrag extends ChangeNotifier {
   Offset? get at => _at;
 
   /// Whether [device]'s target of [kind] would take what is dragged now.
-  bool lit(String device, AdoptDropKind kind) => _targets.any((t) => t.device == device && t.kind == kind && _data != null && t.takes(_data!));
+  bool lit(String device, AdoptDropKind kind) =>
+      _targets.any((t) => t.device == device && t.kind == kind && _data != null && t.takes(_data!));
 
   /// Whether the pointer is over [device]'s target of [kind], and it would take what is dragged.
   bool over(String device, AdoptDropKind kind) {
@@ -245,7 +246,10 @@ class _AdoptDragSourceState extends State<AdoptDragSource> {
       onPointerMove: _onMove,
       onPointerUp: _onUp,
       onPointerCancel: _onCancel,
-      child: CardHoldScope(hold: _card, child: _dragging ? Opacity(opacity: .4, child: widget.child) : widget.child),
+      child: CardHoldScope(
+        hold: _card,
+        child: _dragging ? Opacity(opacity: .4, child: widget.child) : widget.child,
+      ),
     );
   }
 }
@@ -272,8 +276,16 @@ class _Feedback extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(maxWidth: 240),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(border: Border.all(color: t.accent), borderRadius: BorderRadius.circular(t.r)),
-            child: Text(d.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
+            decoration: BoxDecoration(
+              border: Border.all(color: t.accent),
+              borderRadius: BorderRadius.circular(t.r),
+            ),
+            child: Text(
+              d.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: t.text),
+            ),
           ),
         ),
       ),
@@ -286,7 +298,13 @@ class _Feedback extends StatelessWidget {
 /// colour with its words; under the pointer the words go solid. Keyed `adopt-drop-<device>` / `adopt-back-<device>`
 /// (the words) while it is lit.
 class AdoptDropTarget extends StatefulWidget {
-  const AdoptDropTarget({super.key, required this.state, required this.device, required this.kind, required this.child});
+  const AdoptDropTarget({
+    super.key,
+    required this.state,
+    required this.device,
+    required this.kind,
+    required this.child,
+  });
   final MainState state;
   final String device;
   final AdoptDropKind kind;
@@ -331,34 +349,44 @@ class _AdoptDropTargetState extends State<AdoptDropTarget> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: _drag,
-        child: KeyedSubtree(key: _key, child: widget.child),
-        builder: (context, child) {
-          // One shape lit or not: the card keeps its place in the tree (it holds a GlobalKey).
-          final on = _drag.lit(widget.device, widget.kind);
-          final t = RappTokens.of(context);
-          final over = on && _drag.over(widget.device, widget.kind);
-          final host = widget.kind == AdoptDropKind.host;
-          final style = (Theme.of(context).textTheme.labelSmall ?? const TextStyle(fontSize: 11))
-              .copyWith(color: over ? t.bg : t.accent, fontWeight: FontWeight.w600, height: 1.3);
-          return Stack(fit: StackFit.passthrough, clipBehavior: Clip.none, children: [
-            child!,
-            if (on) ...[
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: over ? t.accent.withValues(alpha: .12) : null,
-                      border: Border.all(color: t.accent, width: over ? 3 : 2),
-                      borderRadius: BorderRadius.circular(t.r),
-                    ),
+    listenable: _drag,
+    child: KeyedSubtree(key: _key, child: widget.child),
+    builder: (context, child) {
+      // One shape lit or not: the card keeps its place in the tree (it holds a GlobalKey).
+      final on = _drag.lit(widget.device, widget.kind);
+      final t = RappTokens.of(context);
+      final over = on && _drag.over(widget.device, widget.kind);
+      final host = widget.kind == AdoptDropKind.host;
+      final style = (Theme.of(context).textTheme.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
+        color: over ? t.bg : t.accent,
+        fontWeight: FontWeight.w600,
+        height: 1.3,
+      );
+      return Stack(
+        fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
+        children: [
+          // No hover hint pops up over a card something is dragged onto.
+          TooltipVisibility(visible: !on, child: child!),
+          if (on) ...[
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: over ? t.accent.withValues(alpha: .12) : null,
+                    border: Border.all(color: t.accent, width: over ? 3 : 2),
+                    borderRadius: BorderRadius.circular(t.r),
                   ),
                 ),
               ),
-              Positioned(
-                right: 8,
-                bottom: 4,
-                child: IgnorePointer(
+            ),
+            // Across the card's bottom edge, in the middle: clear of its 「⋯」 and of what it says.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: -9,
+              child: IgnorePointer(
+                child: Center(
                   child: Container(
                     key: Key('${host ? 'adopt-drop' : 'adopt-back'}-${widget.device}'),
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -371,8 +399,10 @@ class _AdoptDropTargetState extends State<AdoptDropTarget> {
                   ),
                 ),
               ),
-            ],
-          ]);
-        },
+            ),
+          ],
+        ],
       );
+    },
+  );
 }
