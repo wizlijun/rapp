@@ -5400,3 +5400,16 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 - [ ] `ssh unitree@…` 后 `tmux ls` 能看到 rApp 开的终端，`tmux attach -t <名字>` 能一起看。
 - [ ] 国内网络：`rapp update proxy <地址>` 以后自动升级能走代理。
 - [ ] 注意：systemd 249（22.04）对 `KillMode=process` 会在日志里打一行「不推荐」的警告，不影响；真机上看一眼 `journalctl -u rapp` 确认只是警告。
+
+## 接管终端第 1、2 段：真机验收（SF-261218-03）
+
+规格 `docs/superpowers/specs/2026-12-18-rapp-host-adopt-term-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-host-adopt-term-p1p2.md`。假设备、假 serve 的测试都过了；下面这些只有装了新版本的真机能验。界面（拖、菜单）是第 3 段，还没做。
+
+- [ ] 装上新版后 `rapp term ls --json` 本机一行的 hosts 带 `adopt: true`。
+- [ ] 在 Mac 自带的终端里（不在 rApp 终端里）`rapp host adopt <编号>`：马上成功；`rapp term ls` 最后一列写「接管」；`rapp host status` 有「接管的终端」一段。
+- [ ] 在 rApp 开的终端里 `rapp host adopt <另一个编号>`：退出码 7，手机「需要你」出「交给 Host：…」卡，点「允许交」后名单里有它。
+- [ ] Host 自己跑 `rapp host adopt`：出卡写「Host 想要接管「…」」；Host 跑 `rapp host release`：直接还回。
+- [ ] 接管的终端做完、出错：Host 被叫醒「东家交给你的终端 … 做完了 / 出错了」；停在确认框：东家手机上出，Host 不被叫醒。
+- [ ] 重启电脑：接管的终端回来（原目录、原名字），`restart_ran` 是 convo 或 shell；Host 起来以前出卡等东家，Host 五分钟内起来就按 Host 的门禁过。
+- [ ] 给接管的终端标「外部风险」：名单里没了；Host 被叫醒「被标成外部风险，已还给东家」。
+- [ ] Windows：门禁（`scripts/check-windows.ps1`）在 Mac 上跑不了，合进 main 前没跑；Windows 集成 session 合并后跑一次。
