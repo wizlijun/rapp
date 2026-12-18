@@ -205,9 +205,14 @@ class ServiceWatch extends ChangeNotifier {
   }
 
   /// Looks at the clock again (the bar's time to show, 「恢复了」 to go).
-  void tick() {
+  void tick() => _tick(_clock());
+
+  /// [at]: when the timer that calls it was set to go off; the clock may say a little less (a test's own clock), and
+  /// the timer going off is what says that time has come.
+  void _tick(DateTime at) {
+    final c = _clock();
+    final now = c.isAfter(at) ? c : at;
     final before = [for (final o in _all.values) o._sig].join(';');
-    final now = _clock();
     _evaluate(now);
     // Open details count down to the next try.
     final counting = _all.values.any((o) => o.shown && o.expanded && o.nextTry != null && o.nextTry!.isAfter(now));
@@ -276,7 +281,9 @@ class ServiceWatch extends ChangeNotifier {
     final w = wake;
     if (w != null && !_disposed) {
       final d = w.difference(now);
-      _timer = Timer(d.isNegative ? Duration.zero : d + const Duration(milliseconds: 1), tick);
+      // In the root zone: a widget test's fake clock does not hold it as pending work (tests call [tick] themselves),
+      // and in the app it is the same timer.
+      _timer = Zone.root.createTimer(d.isNegative ? Duration.zero : d + const Duration(milliseconds: 1), () => _tick(w));
     }
   }
 

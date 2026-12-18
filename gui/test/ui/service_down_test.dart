@@ -161,6 +161,18 @@ void main() {
       ]);
     });
 
+    test('its own timer puts the bar up when the time comes, with no one feeding it', () async {
+      final real = ServiceWatch(downAfter: const Duration(milliseconds: 50));
+      addTearDown(real.dispose);
+      var told = 0;
+      real.addListener(() => told++);
+      real.feed(PublicService.relay, down);
+      expect(real.bars, isEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(real.bars, [PublicService.relay]);
+      expect(told, greaterThan(0));
+    });
+
     test('the share link service is forgotten 10 minutes after the last link', () {
       w.feed(PublicService.shareLink, shareLinkReading(made: false, why: 'no worker', base: 'https://share.example.com')!);
       now = now.add(const Duration(seconds: 30));
