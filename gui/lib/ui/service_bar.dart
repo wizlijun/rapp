@@ -59,7 +59,7 @@ class _Bar extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final o = watch.of(service);
-    final line = serviceDownLine(service, addr: o.addr, error: o.error);
+    final line = serviceDownLine(service, addr: o.addr, error: o.error, effect: o.effect);
     final style = Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
     return Container(
       key: Key('service-bar-${service.name}'),

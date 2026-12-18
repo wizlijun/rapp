@@ -64,9 +64,10 @@ String serviceCause(Object? raw) {
 }
 
 /// The bar's line (§3.4): 「中继连不上（<地址>，<原因>），走中继的设备暂时连不上；同一局域网的照常用」.
-String serviceDownLine(PublicService s, {String? addr, Object? error}) {
+String serviceDownLine(PublicService s, {String? addr, Object? error, String? effect}) {
   final where = [if (addr != null && addr.isNotEmpty) addr, serviceCause(error)].join('，');
-  return '${serviceName(s)}连不上（$where），${_serviceEffect(s)}';
+  final who = effect == null ? serviceName(s) : '本机的服务';
+  return '$who连不上${effect == null ? '' : '中继'}（$where），${effect ?? _serviceEffect(s)}';
 }
 
 String serviceRecoveredLine(PublicService s) => '${serviceName(s)}恢复了';
@@ -102,7 +103,7 @@ List<String> serviceDetailLines(PublicService s, ServiceOutage o, DateTime now) 
 /// One look at a service: whether anything needs it now, and whether it got through (null: cannot tell, keep what
 /// was known).
 class ServiceReading {
-  const ServiceReading({required this.needed, this.ok, this.error, this.addr, this.nextTry, this.affected = const []});
+  const ServiceReading({required this.needed, this.ok, this.error, this.addr, this.nextTry, this.affected = const [], this.effect});
   final bool needed;
   final bool? ok;
   final Object? error;
@@ -111,6 +112,9 @@ class ServiceReading {
 
   /// Devices it keeps away (the relay's), by name.
   final List<String> affected;
+
+  /// What the outage stops, when not the service's usual words (only this computer's way out to the relay).
+  final String? effect;
 }
 
 /// What is known of one service's outage.
@@ -122,6 +126,7 @@ class ServiceOutage {
   String? addr;
   DateTime? nextTry;
   List<String> affected = const [];
+  String? effect;
 
   /// The bar is up (down long enough while needed).
   bool shown = false;
@@ -138,7 +143,7 @@ class ServiceOutage {
   /// Last fed with [ServiceReading.needed] (the share link service is forgotten [shareLinkForgetAfter] after).
   DateTime? neededAt;
 
-  String get _sig => '$downSince|$lastOk|$error|$addr|$nextTry|${affected.join(',')}|$shown|$collapsed|$expanded|$recoveredAt';
+  String get _sig => '$downSince|$lastOk|$error|$addr|$nextTry|${affected.join(',')}|$effect|$shown|$collapsed|$expanded|$recoveredAt';
 }
 
 class ServiceWatch extends ChangeNotifier {
@@ -183,6 +188,7 @@ class ServiceWatch extends ChangeNotifier {
       o.addr = r.addr ?? o.addr;
       o.nextTry = r.nextTry;
       o.affected = r.affected;
+      o.effect = r.effect;
       o.recoveredAt = null;
     } else if (r.ok == true) {
       if (o.shown) o.recoveredAt = now;

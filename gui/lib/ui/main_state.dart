@@ -850,7 +850,7 @@ class MainState extends ChangeNotifier {
 
   Future<void> _retryRelay() async {
     hub?.netChanged();
-    await monitor?.refresh();
+    await monitor?.relayCheck();
   }
 
   /// The hub's last `net` and when its next dial is due by this app's clock (from `retry_in_ms` when it came).

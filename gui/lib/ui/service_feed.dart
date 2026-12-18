@@ -18,6 +18,8 @@ bool? relayOk(ServiceStatus? service, NetStatus? net) {
       'connecting' => service.relayError == null ? null : false,
       _ => null,
     };
+    // Its own way out (maps, port lists) failing is failing too, whatever its registration says (2026-12-18).
+    if (service.relayOut == 'error') fromService = false;
   }
   final fromHub = switch (net?.level) {
     null => null,
@@ -53,15 +55,21 @@ ServiceReading relayReading({
   final going = [for (final h in live) if (needsRelay(h, offline: offline(h.id), path: paths[h.id])) h];
   final needed = set && (going.isNotEmpty || (computer && hosts.isEmpty));
   final ok = relayOk(service, net);
+  // Only this computer's way out fails: sessions (the hub's) work, maps and port lists do not.
+  final outOnly = ok == false && service?.relayOut == 'error' && service?.relay == 'connected' && net?.level != NetLevel.down;
   return ServiceReading(
     needed: needed,
     ok: ok,
-    error: service?.relayError ?? net?.error,
+    error: outOnly ? service?.relayOutError : service?.relayError ?? service?.relayOutError ?? net?.error,
     addr: service?.relayAddr ?? accessRelay,
     nextTry: nextTry,
+    effect: outOnly ? relayOutEffect : null,
     affected: ok == false ? [for (final h in going) if (offline(h.id)) name(h.id)] : const [],
   );
 }
+
+/// What the relay bar says is stopped when only this computer's way out fails (§5).
+const relayOutEffect = '端口映射和读别的设备的端口暂时用不了；远程桌面和终端照常';
 
 /// The devices whose lamp says 「中继连不上」 instead of 「离线」 (§3.5): the relay fails now (no 30 s wait) and they
 /// are not connected and not folded.
@@ -74,6 +82,8 @@ Set<String> relayCutIds({
   required bool Function(String id) folded,
 }) {
   if (!(relaySet || (service?.relaySet ?? false)) || relayOk(service, net) != false) return const {};
+  // Only the service's way out fails: sessions still reach them, so they are not cut off.
+  if (service?.relayOut == 'error' && service?.relay == 'connected' && net?.level != NetLevel.down) return const {};
   return {for (final h in hosts) if (!folded(h.id) && offline(h.id)) h.id};
 }
 

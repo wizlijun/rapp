@@ -10,7 +10,8 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
-import 'package:rapp/service_client.dart' show ServiceStatus;
+import 'package:rapp/service_client.dart' show ServiceException, ServiceStatus;
+import 'package:rapp/shares.dart' show shareErrorHidesInput, shareErrorText;
 import 'package:rapp/state/service_watch.dart';
 import 'package:rapp/state/state_link.dart' show StateLinkError;
 import 'package:rapp/state/state_sync.dart';
@@ -209,6 +210,52 @@ void main() {
       // A phone with no devices needs no relay; a computer does (others reach it through the relay).
       expect(read(offline: const {}, hosts: const []).needed, isFalse);
       expect(read(offline: const {}, hosts: const [], computer: true).needed, isTrue);
+    });
+
+    test("only this computer's way out fails (2026-12-18): the bar says so, sessions are not cut off", () {
+      const svc = ServiceStatus(
+          relayAddr: _relay,
+          relay: 'connected',
+          hasKey: true,
+          relayOut: 'error',
+          relayOutError: 'relay unreachable: timed out');
+      const hubOk = NetStatus(NetLevel.ok, 40, 0);
+      expect(relayOk(svc, hubOk), isFalse);
+      final r = relayReading(
+        relaySet: true,
+        computer: true,
+        service: svc,
+        net: hubOk,
+        hosts: const [lan, far],
+        offline: (id) => false,
+        folded: (id) => false,
+        paths: const {'m1': 'lan', 'm2': 'relay'},
+        name: (id) => id,
+      );
+      expect((r.needed, r.ok, r.effect), (true, false, relayOutEffect));
+      expect(r.affected, isEmpty);
+      expect(serviceDownLine(PublicService.relay, addr: r.addr, error: r.error, effect: r.effect),
+          '本机的服务连不上中继（relay.example.com:22028，连接超时），端口映射和读别的设备的端口暂时用不了；远程桌面和终端照常');
+      expect(relayCutIds(relaySet: true, service: svc, net: hubOk, hosts: const [lan, far], offline: (id) => true, folded: (id) => false),
+          isEmpty);
+      // The relay itself down too: the usual words.
+      final both = relayReading(
+        relaySet: true,
+        computer: true,
+        service: svc,
+        net: const NetStatus(NetLevel.down, null, 1, error: 'relay unreachable: timed out'),
+        hosts: const [far],
+        offline: (id) => true,
+        folded: (id) => false,
+        name: (id) => id,
+      );
+      expect(both.effect, isNull);
+    });
+
+    test("a port list that ran out of time while the way out failed says 中继连不上, not 离线", () {
+      expect(shareErrorText(ServiceException('relay unreachable')), '中继连不上，读不到它的端口');
+      expect(shareErrorHidesInput(ServiceException('relay unreachable')), isTrue);
+      expect(shareErrorText(ServiceException('offline')), '离线，读不到它的端口');
     });
 
     test('a device not connected needs it, and is the one cut off', () {

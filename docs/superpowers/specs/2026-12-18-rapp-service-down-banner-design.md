@@ -12,6 +12,7 @@
 
 | 服务 | 谁知道 | 从哪来 | 有没有原因 |
 |---|---|---|---|
+| 中继（服务自己出去的路） | 电脑的服务 | 端口映射、读别的设备的端口、`hosts`、经分享的中心服务都走服务自己的出口（`state.outbound`，一个固定的 UDP 口）。它拨中继失败**谁也不说**：注册通道和 hub 都好的时候，界面上一切正常，映射全挂，端口列表全写「离线」（2026-12-18 实例，见 §5.1） | 只在日志 `map_refused` 里 |
 | 中继 | 电脑的服务 | `ServiceStatus.relay`（off / connecting / connected / error）+ `relay_error`（`rust/service/src/state.rs` `set_relay_status`，日志里 `relay` 事件） | 有，原样错误文字 |
 | 中继 | 各端的 hub（电脑、iPad、手机都有） | `net` 事件（`rust/hub/src/netmon.rs`）：strong / ok / weak / down；GUI 里是 `HubClient.net`、`MainState.netDown` | **没有**。只有级别；拨号失败的原因只写进 hub 日志 `relay dial: …` |
 | 中继 | 单个设备 | 探测 / presence 的错误 `relay unreachable: …`（`DeviceProbe.error`），卡片和会话的原因 `disconnectWord` → 「中继连不上」 | 有，但只用在那一台 |
@@ -30,7 +31,7 @@
 
 **中继**
 - 用不用得着：设了中继（地址 + key），并且至少有一台没折叠的远端设备要走中继：强制走中继的；或者现在没连上的（连上了说明局域网通，不用中继）；或者它的路径是 `relay`。电脑上一台远端设备都没有、但设了中继时也算用得着（别的设备要经中继连进来）；手机 / iPad 一台设备都没有时不算。
-- 这一刻通不通：电脑的服务说 `error`，或 `connecting` 且带着错误 → 不通；hub 的 `net` 是 `down` → 不通；服务说 `connected` 或 hub 是 strong / ok / weak → 通。两个说法有一个不通就算不通（服务管别人连进来，hub 管这台连出去，坏了哪个都要说）。
+- 这一刻通不通：电脑的服务说 `error`，或 `connecting` 且带着错误，或它自己出去的路 `relay_out` 是 `error` → 不通；hub 的 `net` 是 `down` → 不通；服务说 `connected` 或 hub 是 strong / ok / weak → 通。两个说法有一个不通就算不通（服务管别人连进来，hub 管这台连出去，坏了哪个都要说）。
 - 原因：服务的 `relay_error`，没有就用 hub `net` 事件新带的 `error`。
 - 地址：服务的 `relay_addr`，没有就用 hub 的 `access.relay`。
 - 下次重试：hub `net` 事件新带的 `retry_in_ms`；没有就写「自动重试中」。
@@ -106,7 +107,19 @@
 ## 5. 改到的 Rust
 
 - `rust/hub/src/netmon.rs`：`net` 事件在 `down` 时多带 `error`（最后一次拨号 / 入网失败的文字；探测没回应时是 `no reply`）和 `retry_in_ms`（离下一次拨号还有多久）。原因或下次拨号时间变了也推一次。旧 GUI 不认这两个字段，照旧。
-- 别的 Rust 不动。
+- 服务自己出去的路（§5.1）：`rust/conn/src/dial.rs`、`rust/service/src/relay_out.rs`。
+
+### 5.1 服务自己出去的路（2026-12-18 补）
+
+实例（东家 2026-12-18 查的）：中继好的，远端设备都在线，远程桌面、终端都能用（hub 的 UDP 口是通的）；可是本机服务出去用的那个固定 UDP 口被丢包（发出去 3.5 MB、收回 0），于是 28000–28007 所有端口映射报 `map_refused: relay unreachable: timed out`，经分享的中心服务连不上，读别的设备的端口全显示「离线，读不到它的端口」（`shares` / `hosts` 6 秒超时一律回 `offline`）。重启服务换了口就好了。
+
+改法：
+
+- `Outbound` 记下最近一次中继有没有回应（拨号失败、`connect` 超时是没回应；`connect` 有回答，哪怕是 `offline`，也是回应了），变了就告诉服务（`on_relay`）。
+- 服务的 `Outbound` 开了 `with_rebind`：中继没回应就把这个端点挪到一个新的 UDP 口（最多 5 秒一次），已有的连接跟着挪。hub 的 `Outbound`（`rust/hub/src/ports.rs`）和 hub 共用端点、hub 自己会挪，不开。
+- 服务状态多两个字段 `relay_out`（`ok` / `error`，没试过是 null）和 `relay_out_error`；变了记日志 `relay_out` 事件、推状态。坏着的时候每 15 秒自己再试一次（拨号 + 探测，`relay_out::CHECK_EVERY`），不用等下一个请求。IPC `relay_check` 马上试一次，提示条的「重试」用它。
+- `shares`（读别的设备的端口）和 `hosts` 超时的时候：出去的路坏着就回 `relay unreachable`，界面写「中继连不上，读不到它的端口」；路是好的才回 `offline`。
+- 提示条：只有这条路坏、注册通道和 hub 都好时，写「本机的服务连不上中继（<地址>，<原因>），端口映射和读别的设备的端口暂时用不了；远程桌面和终端照常」；设备列不写「中继连不上」（会话照样连得上）。
 
 ## 6. 做不到的地方
 

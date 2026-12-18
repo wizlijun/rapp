@@ -128,6 +128,9 @@ String shareErrorText(Object e) {
   switch (s) {
     case 'offline' || 'no key' || 'unknown name':
       return '离线，读不到它的端口';
+    // The way out to the relay failed, not the device (service-down spec §5).
+    case 'relay unreachable':
+      return '中继连不上，读不到它的端口';
     case 'old version':
       return '对方的 rApp 还不支持分享端口';
     case 'policy':
@@ -145,7 +148,7 @@ String shareErrorText(Object e) {
 /// The error leaves nothing to type into: offline, old version, policy, no local service.
 bool shareErrorHidesInput(Object e) {
   final s = e is ServiceException ? e.message : '$e';
-  return const {'offline', 'no key', 'unknown name', 'old version', 'policy', 'service not running', 'service connection closed'}
+  return const {'offline', 'relay unreachable', 'no key', 'unknown name', 'old version', 'policy', 'service not running', 'service connection closed'}
       .contains(s);
 }
 
