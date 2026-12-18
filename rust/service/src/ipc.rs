@@ -223,6 +223,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "lease" => crate::share_cmds::lease(state, &cmd).await,
                     "unlease" => crate::share_cmds::unlease(state, &cmd).await,
                     "hosts" => hosts(state).await,
+                    "relay_check" => crate::relay_out::check(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
                     "gather_add" => crate::gather::add_ipc(state, &cmd).await,
@@ -630,7 +631,8 @@ async fn hosts(state: &Arc<State>) -> Value {
                 match got {
                     Ok(Ok(shares)) => v["shares"] = reached(&state, &h.id, &h.name, shares, listed).await,
                     Ok(Err(e)) => v["error"] = json!(e.as_str()),
-                    Err(_) => v["error"] = json!(crate::pipe::PipeErr::Offline.as_str()),
+                    // Out of time while the way out to the relay fails is that, not the device being away.
+                    Err(_) => v["error"] = json!(crate::relay_out::unreached(&state)),
                 }
                 v
             })

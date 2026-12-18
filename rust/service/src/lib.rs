@@ -42,6 +42,7 @@ pub mod prelogin;
 mod probe;
 mod public_watch;
 mod relay_link;
+mod relay_out;
 mod res;
 pub mod screen;
 mod share_cmds;
@@ -526,7 +527,7 @@ impl Service {
             channels: opts.channels,
             pacer: pace::Pacer::new(opts.pacing),
             own_name: own_name::OwnName::new(&name, opts.data_root.clone()),
-            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id),
+            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
             ai_usage: opts.ai_usage.clone().map(|o| Arc::new(ai_usage::Shared::new(o))),
@@ -579,6 +580,7 @@ impl Service {
             update::spawn(state.clone()),
             autolock::spawn(state.clone(), opts.lock_grace),
             relay_link::spawn(state.clone(), opts.advertise_lan),
+            relay_out::spawn(state.clone()),
             spawn_forward_sums(state.clone(), opts.forward_sum_every),
             sink::spawn(state.clone()),
             outbox::spawn(state.clone()),
@@ -721,7 +723,7 @@ impl Service {
             channels: opts.channels,
             pacer: pace::Pacer::new(opts.pacing),
             own_name: own_name::OwnName::new(&name, None),
-            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id),
+            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
             load: None,
             ai_usage: None,
