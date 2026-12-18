@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../host_presence.dart' show HostKind;
 import '../hub_client.dart' show HubException, TermRow;
 import '../term/term_id.dart' show termDisplayName;
+import 'adopt_menu.dart' show hostAdoptAction;
 import 'card_detail.dart' show CardDetail;
 import 'card_menu.dart' show CardMenu, CardMenuAction, termResetAction;
 import 'components_page.dart';
@@ -44,6 +45,8 @@ CardMenu hostCardMenu(MainState state, String deviceId,
             label: '重新上岗…',
             onPick: (c, _) => restartHostFromMenu(c, state, deviceId),
           ),
+        // The terminals handed to it, to tick (adopt-term spec §2.2.2): on the phone the one way to hand one over.
+        hostAdoptAction(state, deviceId),
         // The directory of what each Host takes on (who-directory spec §7.6).
         CardMenuAction(
           key: const Key('host-menu-who'),

@@ -2,7 +2,8 @@
 // it, or says in words who did.
 import 'dart:math' as math;
 
-import '../hub_client.dart' show TermBy;
+import '../hub_client.dart' show TermBy, TermRow;
+import 'crew.dart' show hostWhoseOf;
 
 /// How far in each level of [nestTerms] goes.
 const termIndent = 16.0;
@@ -49,20 +50,13 @@ List<({T item, int depth})> nestTerms<T>(
   return out;
 }
 
-/// Whether terminal [term] on [device] was opened by the Host's terminal [hostTerm], straight or through terminals that
-/// one opened, however many (card-groups spec): [byOf] gives the one that opened a terminal there. Only openers on the
-/// same device count; a chain that leaves it, breaks or goes round is no crew.
-bool openedByHost(String term, {required String device, required String hostTerm, required TermBy? Function(String term) byOf}) {
-  final seen = <String>{term};
-  var cur = term;
-  for (var i = 0; i < 8; i++) {
-    final by = byOf(cur);
-    if (by == null || by.dev != device) return false;
-    if (by.term == hostTerm) return true;
-    if (!seen.add(by.term)) return false;
-    cur = by.term;
-  }
-  return false;
+/// Whether terminal [term] on [device] goes under its Host's card (card-groups spec, adopt-term spec §2.1.3): the Host
+/// opened it, or one it opened did, or it was handed to the Host, or one handed to it opened it ([hostWhoseOf], the one
+/// rule of who is the Host's). [rows]: the device's listed terminals. Only openers on the same device count; a chain that
+/// leaves it, breaks or goes round is no crew.
+bool openedByHost(String term, {required String device, required List<TermRow> rows}) {
+  final row = rows.where((r) => r.id == term).firstOrNull;
+  return row != null && hostWhoseOf(row, rows, device) != null;
 }
 
 /// Who opened a terminal on [device], in words; null when no command did ([by]), or it is [nested] under that one.

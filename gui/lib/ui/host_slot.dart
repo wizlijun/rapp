@@ -49,6 +49,7 @@ typedef LocalRowWiring = ({
   void Function(String term)? onReset,
   CardMenuAction Function(TermRow row)? onQuit,
   CardMenuAction? Function(TermRow row)? onRisk,
+  CardMenuAction? Function(TermRow row)? onAdopt,
 });
 
 /// Device [deviceId]'s Host card for the top of its column, keyed `host-slot-<deviceId>` and shown when asked

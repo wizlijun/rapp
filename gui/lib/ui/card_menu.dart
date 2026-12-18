@@ -36,7 +36,8 @@ void cardActed() {
 /// A row of a card's menu: [onPick] runs once the menu is gone, with the card's context (or, the card gone, the
 /// navigator's) and where the menu was opened (global; a list opens there).
 class CardMenuAction {
-  const CardMenuAction({required this.key, required this.label, required this.onPick, this.enabled = true, this.lead});
+  const CardMenuAction(
+      {required this.key, required this.label, required this.onPick, this.enabled = true, this.lead, this.note});
   final Key key;
   final String label;
   final Future<void> Function(BuildContext context, Offset at) onPick;
@@ -46,6 +47,9 @@ class CardMenuAction {
 
   /// Before the label (a mark of its own).
   final Widget? lead;
+
+  /// A line of small words under the row: why it is grey (「这台要先升级」).
+  final String? note;
 }
 
 /// What a card's menu holds (spec §3.2): [detail] for the preview and 「详情…」, the default item [primary] first, the
@@ -361,6 +365,12 @@ class _CardMenuBodyState extends State<_CardMenuBody> {
     List<Widget> rowsOf(List<CardMenuAction> list, bool danger) => [
           for (final a in list) ...[
             row(a, danger),
+            if (a.note case final note?)
+              Padding(
+                key: ValueKey('menu-note-${a.key}'),
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Text(note, style: theme.textTheme.bodySmall?.copyWith(color: t.muted)),
+              ),
             if (identical(a, lastLabel))
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),

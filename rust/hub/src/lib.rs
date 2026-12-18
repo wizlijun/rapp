@@ -674,7 +674,7 @@ impl Hub {
             }
             Some(
                 c @ ("terms" | "open_term" | "rename_term" | "end_term" | "reply_term" | "restore_terms" | "forget_terms"
-                | "set_term_apps" | "park_term" | "resume_term" | "ended_terms" | "term_record" | "risk_term"),
+                | "set_term_apps" | "park_term" | "resume_term" | "ended_terms" | "term_record" | "risk_term" | "adopt_term"),
             ) => {
                 terms::command(self, c, v).await?
             }
