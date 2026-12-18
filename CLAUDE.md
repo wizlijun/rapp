@@ -68,17 +68,17 @@ changelog、发版说明（`RAPP_RELEASE_NOTES`，会进 GitHub Release、`lates
   - `release: x.y.z`
   - `docs(website): snapshot …`
   - 发版时合并 origin/main 产生的 `merge:` 提交
-- 只改文档（`*.md`、`docs/`、`tasks/`）不发版，攒到下一次代码改动。只影响 Linux 的改动（`cfg(target_os = "linux")` 等）也不发 macOS 版，也就不出 APK。
+- 只改文档（`*.md`、`docs/`、`tasks/`）不发版，攒到下一次代码改动。只影响 Linux 的改动（`cfg(target_os = "linux")` 等）也不发 macOS 版，也就不出 APK；无界面 Linux ARM64 包也跟着下一次 macOS 发版一起出，不单独发。
 - 只影响 Windows 的改动（`rust/host-windows/`、`rust/svc-windows/`、`gui/windows/`、`scripts/` 里 Windows 的脚本、`cfg(windows)` 里的代码）也不发 macOS 版（也就不出 APK），但要过门禁并立刻推到 `origin/main`，Windows 机器等着用。只改文档的合并同样立刻推。改到共用代码（`rust/host-core/`、`rapp-service` 这些 crate 里不带 `cfg(windows)` 的部分、共用的 Dart）照常算 macOS 的改动。
 - 只影响安卓的改动（`gui/android/`、`rust/android-ffi/`、`scripts/build-android.sh`）也照常发一个完整的补丁版本，macOS 包照打。只有一份清单、一条流程，代价是 macOS 用户收到一次内容没变的更新。
 - 发版密钥是 `~/.rapp/android-release.jks` 和 `~/.rapp/android-release.properties`，只在发版的这台 Mac 上。不进仓库，不打印，不 `cat`。丢了以后的版本就装不上去，用户只能卸载重装，所以要另存一份在别处。
 - **版本号协调**：另一台机器的 Linux 也往 `origin/main` 推送，也会占用补丁号。选版本号之前先 `git fetch origin`、合并 origin/main，取 `max(本地 tag, 远端 tag, pubspec)` + 1。pubspec 的 build 号（`+N`）每次加 1。
 - gate 和打包都在专用的 detached worktree `.worktrees/release` 里做，先切到要发的那个提交。不要在主 checkout 里做：别的 session 随时会往里合并，测试跑到一半代码就变了。
 - 发版步骤：
-  1. 在合并后的 main 上跑完整门禁：swift、`cargo test --workspace --no-fail-fast`、clippy `-D warnings`、`flutter analyze` + `flutter test`。真失败就停下来报告用户。负载导致的偶发失败先单独重跑，并在 release 提交里注明。
+  1. 在合并后的 main 上跑完整门禁：swift、`cargo test --workspace --no-fail-fast`、clippy `-D warnings`、`flutter analyze` + `flutter test`，再加无界面 Linux 包的冒烟测试：`DIST_DIR=<家目录下的临时目录> scripts/package-linux-headless.sh`，然后 `scripts/test-linux-headless.sh <那个 tar.gz>`（Docker 里 Ubuntu 20.04、22.04 各一遍；colima 没起就 `colima start`）。真失败就停下来报告用户。负载导致的偶发失败先单独重跑，并在 release 提交里注明。
   2. 提交 `release: x.y.z`（改 pubspec / Cargo.toml / Cargo.lock），打 tag。
-  3. 先 `scripts/build-android.sh release`，出 `dist/rapp-<版本>-android-arm64.apk`，它会打印 sha256 和大小。编不过、或者没有密钥，就是门禁失败：停下来报告用户。再 `scripts/package-macos.sh dist/rapp-<版本>-android-arm64.apk`，打 macOS Apple 芯片包（zip、pkg、带 `android-arm64` 的 latest.json）。它一开始就核对 APK 的文件名、版本名和构建号是不是和 pubspec 一致，对不上就停下、不打包（测试包、上一版的包都过不去）；对上了，先把 APK 拷到一边，再清空 `dist/`。
-  4. 建 draft release，上传资源（zip、pkg、APK、latest.json；走 en0 绕开代理），核对 digest（APK 的值和 `plutil -extract assets.android-arm64.sha256 raw -o - dist/latest.json` 对一遍），再 undraft `--latest`。
+  3. 先 `scripts/build-android.sh release`，出 `dist/rapp-<版本>-android-arm64.apk`，它会打印 sha256 和大小。编不过、或者没有密钥，就是门禁失败：停下来报告用户。再 `scripts/package-linux-headless.sh`，出 `dist/rapp-<版本>-linux-arm64-headless.tar.gz` 和 `…-SHA256SUMS`（Docker 里编，打印 sha256 和大小）。再 `RAPP_LINUX_HEADLESS=dist/rapp-<版本>-linux-arm64-headless.tar.gz scripts/package-macos.sh dist/rapp-<版本>-android-arm64.apk`，打 macOS Apple 芯片包（zip、pkg、带 `android-arm64` 和 `linux-arm64-headless` 的 latest.json）。它一开始就核对 APK 的文件名、版本名和构建号是不是和 pubspec 一致，对不上就停下、不打包（测试包、上一版的包都过不去）；对上了，先把 APK 拷到一边，再清空 `dist/`。无界面 Linux 包也一样：先核对文件名、版本、SHA256SUMS 和包里的东西，拷到一边，清空后放回。
+  4. 建 draft release，上传资源（zip、pkg、APK、无界面 Linux 包的 tar.gz 和 SHA256SUMS、latest.json；走 en0 绕开代理），核对 digest（APK 的值和 `plutil -extract assets.android-arm64.sha256 raw -o - dist/latest.json` 对一遍，tar.gz 的值和 `assets.linux-arm64-headless.sha256` 对一遍），再 undraft `--latest`。
   5. 更新 `website/releases.json`，部署网站用 Cloudflare 的新 CLI `cf`（不再用 wrangler）：`cd website && npm ci --no-audit --no-fund && node build.mjs && npx cf deploy --prebuilt`（`build.mjs` 会同时生成 `dist/` 和包含 `worker.mjs` 激活页接口的 `.cloudflare/output/v1/`，不要退回 `cf deploy ./dist` 否则会丢掉 `/api/activate`）。配置在 `website/cloudflare.config.ts`，`cf` 版本钉在 `website/package.json`；升级 cf 就改那里的版本号。没登录先 `npx cf auth login`。
   6. 推送：先 fetch，先推 main，再推 tag。
   7. iOS：iPhone Duo 能连上时，用 `scripts/build-ios.sh device --install <udid>` 装上同版本。连不上就记下来，等它能连上再装。

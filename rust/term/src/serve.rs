@@ -8,6 +8,7 @@
 
 pub mod commands;
 pub mod gate;
+pub mod adopt;
 pub mod kept;
 pub mod risk;
 
@@ -147,6 +148,9 @@ pub struct ServeOpts {
     pub data_root: Option<PathBuf>,
     /// Whether the gates are on (exec-permission spec §4.4–§4.6). Always, but for tests of other things.
     pub gates: bool,
+    /// How long a terminal handed to the Host and opened again waits for the Host to be marked before what it ran goes to a
+    /// person (adopt-term spec §2.4): 5 minutes; `RAPP_TERM_HOST_WAIT_MS` for tests.
+    pub host_wait: Duration,
 }
 
 impl ServeOpts {
@@ -171,6 +175,7 @@ impl ServeOpts {
             prompt_wait: Duration::from_secs(20),
             data_root,
             gates: true,
+            host_wait: std::env::var("RAPP_TERM_HOST_WAIT_MS").ok().and_then(|m| m.parse().ok()).map_or(Duration::from_secs(300), Duration::from_millis),
         }
     }
 }
@@ -372,6 +377,11 @@ enum Req {
     /// made sure a person asked: the app, a paired client), else once a person allows it on a card on that terminal, waited
     /// for up to `hold` seconds ([`commands::RiskReq`]).
     Risk(commands::RiskReq),
+    /// Hand the terminal `term` to this device's Host, or with `off` take it back (adopt-term spec §2.3): at once for a person
+    /// (`person`, or a process in no terminal), else once a person allows it on a card ([`commands::AdoptReq`]).
+    Adopt(commands::AdoptReq),
+    /// The terminals handed to the Host, alive or not (`rapp host status`).
+    Adopted,
     /// The terminals marked 外部风险, for the service to know whether there are any.
     Risks,
     /// The terminal `term` (the Host's, sent words from a terminal marked 外部风险) is in an external round until it rests
@@ -459,6 +469,9 @@ pub struct HostRow {
     /// The kept terminals that are not opened again any more after being taken away too often (kept-restart spec §5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stopped: Vec<kept::StoppedRow>,
+    /// This host takes `adopt` (adopt-term spec §2.2.4): the apps offer to hand its terminals to its Host only then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adopt: bool,
 }
 
 /// A terminal that can be restored, as a list shows it: never its directory, environments or command.
@@ -517,6 +530,10 @@ pub struct Worker {
     tries: Mutex<commands::RestartTries>,
     /// The terminals marked 外部风险 ([`risk`]).
     risk: risk::Risks,
+    /// The terminals handed to the Host ([`adopt`]).
+    adopted: adopt::Adopted,
+    /// When an `adopt.json` that could not be read was put aside, since serve started (adopt-term spec §2.1.1 C1).
+    adopt_bad: Mutex<Option<u64>>,
     /// The terminals in an external round ([`risk`]).
     rounds: risk::Rounds,
     /// This device's id, as the last `rapp term` command said (`here`); none since serve started until one did.
@@ -536,6 +553,14 @@ fn mark_host(rows: &mut [TermRow], host: &Mutex<Option<String>>) {
     }
 }
 
+/// Puts `adopted` on the rows of the terminals handed to the Host.
+fn mark_adopted(rows: &mut [TermRow], adopted: &adopt::Adopted) {
+    let adopted = lock(adopted);
+    for r in rows {
+        r.adopted = adopted.contains_key(&r.id);
+    }
+}
+
 /// Puts `keep` on the rows of the terminals opened to stay.
 fn mark_kept(rows: &mut [TermRow], kept: &Mutex<std::collections::BTreeSet<String>>) {
     let kept = lock(kept);
@@ -550,6 +575,7 @@ fn mark_restarted(rows: &mut [TermRow], statuses: &[Status], book: &kept::Book) 
     for r in rows {
         let pid = statuses.iter().find(|s| pty_id(s) == r.id).map(|s| s.pid);
         r.restarted = pid.and_then(|p| book.restarted(&r.id, p)).unwrap_or(0);
+        r.restart_ran = pid.filter(|_| r.restarted > 0).and_then(|p| book.ran(&r.id, p));
     }
 }
 
@@ -683,6 +709,10 @@ impl Worker {
         let kept = Arc::new(Mutex::new(kept::load(&opts.pty_dir)));
         let restart = Arc::new(kept::Book::load(&opts.pty_dir));
         let risks = Arc::new(Mutex::new(risk::load(&opts.pty_dir)));
+        let (adopted, adopt_bad) = adopt::load(&opts.pty_dir);
+        if adopt_bad.is_some() {
+            eprintln!("{{\"ev\":\"adopt_bad\",\"file\":\"adopt.json.bad\"}}");
+        }
         // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
         let found = (!opts.recheck.is_zero()).then(|| {
             let found = opts.launchers_with.as_ref().map_or_else(|| launch::launchers(&[]), |f| f());
@@ -710,6 +740,8 @@ impl Worker {
             #[cfg(unix)]
             tries: Default::default(),
             risk: risks,
+            adopted: Arc::new(Mutex::new(adopted)),
+            adopt_bad: Mutex::new(adopt_bad),
             rounds: Default::default(),
             here: Default::default(),
             gate: Arc::new(gate::Gate::new(opts_root)),
@@ -936,6 +968,20 @@ impl Worker {
                 }
                 let v = match cfg {
                     Ok(_) => self.risk_cmd(&req, closed(&mut r)).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Adopt(req) => {
+                let v = match cfg {
+                    Ok(_) => self.adopt_cmd(&req, closed(&mut r)).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Adopted => {
+                let v = match cfg {
+                    Ok(_) => self.adopted_list().await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -1172,6 +1218,7 @@ impl Worker {
         let mut terms = pty_rows(&self.unread, &statuses, unix_now());
         mark_host(&mut terms, &self.host);
         mark_kept(&mut terms, &self.kept);
+        mark_adopted(&mut terms, &self.adopted);
         mark_restarted(&mut terms, &statuses, &self.restart);
         risk::look(&self.rounds, &statuses, !partial, pty_id);
         mark_risk(&mut terms, &self.risk, &self.rounds);
@@ -1203,7 +1250,7 @@ impl Worker {
         let order = self.app_order();
         let launchers = launch::in_order(self.found_launchers().await, &order);
         let stopped = self.stopped_rows();
-        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved, records, stopped }]
+        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved, records, stopped, adopt: true }]
     }
 
     fn shells(&self) -> Vec<Shell> {
@@ -1414,7 +1461,7 @@ impl Worker {
             self.sweeps().then(|| self.sweeping.clone()),
             self.seen.clone(),
             self.host.clone(),
-            (self.kept.clone(), self.restart.clone()),
+            (self.kept.clone(), self.restart.clone(), self.adopted.clone()),
             (self.risk.clone(), self.rounds.clone()),
             self.gate.clone(),
         ));
@@ -2360,6 +2407,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             resume: s.resume(),
             host_agent: false,
             keep: false,
+            adopted: false,
             risk: false,
             external_round: false,
             card: None,
@@ -2370,6 +2418,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             need: s.need.clone(),
             projects: Vec::new(),
             restarted: 0,
+            restart_ran: None,
         })
         .collect()
 }
@@ -2392,7 +2441,7 @@ async fn ask_pty(
     sweeping: Option<Arc<AtomicBool>>,
     seen: Seen,
     host: Host,
-    (kept, restart): (kept::Kept, Arc<kept::Book>),
+    (kept, restart, adopted): (kept::Kept, Arc<kept::Book>, adopt::Adopted),
     (risks, rounds): (risk::Risks, risk::Rounds),
     gate: Arc<gate::Gate>,
 ) {
@@ -2405,6 +2454,7 @@ async fn ask_pty(
         let mut got = pty_rows(&unread, &statuses, unix_now());
         mark_host(&mut got, &host);
         mark_kept(&mut got, &kept);
+        mark_adopted(&mut got, &adopted);
         mark_restarted(&mut got, &statuses, &restart);
         risk::look(&rounds, &statuses, !busy, pty_id);
         mark_risk(&mut got, &risks, &rounds);
@@ -2917,6 +2967,7 @@ mod tests {
             resume: false,
             host_agent: false,
             keep: false,
+            adopted: false,
             risk: false,
             external_round: false,
             card: None,
@@ -2927,9 +2978,10 @@ mod tests {
             need: None,
             projects: Vec::new(),
             restarted: 0,
+            restart_ran: None,
         };
         let hosts =
-            vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None, stopped: Vec::new() }];
+            vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None, stopped: Vec::new(), adopt: false }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
         let cut = fit(list.clone());
         assert!(!cut.terms.is_empty() && cut.terms.len() < 1000);
@@ -3020,6 +3072,7 @@ mod tests {
             saved: Vec::new(),
             records: None,
             stopped: Vec::new(),
+            adopt: false,
         };
         let v = serde_json::to_value(&h).unwrap();
         assert!(v.get("saved").is_none() && v.get("ordered").is_none() && v.get("records").is_none(), "{v}");

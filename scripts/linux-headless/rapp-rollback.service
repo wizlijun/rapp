@@ -1,0 +1,11 @@
+# Run by systemd when rapp.service failed too often (OnFailure): put the previous version back and start again.
+# The file work runs as the service's account (it owns @ROOT@); only the two systemctl calls run as root.
+[Unit]
+Description=rApp: put the previous version back when the new one keeps failing
+
+[Service]
+Type=oneshot
+User=@USER@
+ExecStart=@LIB@/rollback.sh @ROOT@
+ExecStartPost=+/bin/systemctl reset-failed rapp.service
+ExecStartPost=+/bin/systemctl start --no-block rapp.service

@@ -93,6 +93,9 @@ pub struct Round {
     errors: Vec<String>,
     /// The Host's crew this round: left out of what is written for the owner.
     crew: std::collections::BTreeSet<String>,
+    /// What the Host was told of the terminals handed to it that stopped, and of a list put aside (adopt-term spec §2.4): kept
+    /// with the rows, so that it is told once.
+    told: (Vec<String>, Option<u64>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +118,8 @@ pub struct Patrol {
     names_old: NameState,
     sent: SentMap,
     info: RoundInfo,
+    /// What the terminal list says besides its rows ([`terms::Notes`]).
+    notes: terms::Notes,
 }
 
 impl Patrol {
@@ -131,11 +136,17 @@ impl Patrol {
             names_old: store.load(rename::STATE).unwrap_or_default(),
             sent: store.load(sent::FILE).unwrap_or_default(),
             info: store.load(ROUND).unwrap_or_default(),
+            notes: terms::Notes::default(),
             store,
             _lock: lock,
             now,
             who: who.into(),
         })
+    }
+
+    /// What the terminal list said besides its rows, for this round ([`terms::notes_from_ls`]).
+    pub fn set_notes(&mut self, notes: terms::Notes) {
+        self.notes = notes;
     }
 
     /// Whether there was a round before (or `rapp host init`).
@@ -158,6 +169,7 @@ impl Patrol {
                     wakes: Vec::new(),
                     errors: vec![format!("rapp term ls 失败：{e}")],
                     crew: Default::default(),
+                    told: self.snap.as_ref().map_or_else(Default::default, |s| (s.stopped.clone(), s.adopt_bad)),
                 }
             }
         };
@@ -188,26 +200,42 @@ impl Patrol {
                 emits.push(Emit::new(key, level, content, now));
             }
         };
-        // The Host's crew wakes the Host; the owner hears of the rest.
-        let mut crew = terms::crew_with(&rows, self.snap.as_ref().map_or(&[], |s| s.rows.as_slice()));
-        // A question a person has to answer goes to the owner, crew or not.
-        crew.retain(|id| !rows.iter().any(|r| &r.id == id && r.ask_like && (r.state == "blocked" || r.state == "error")));
+        // The Host's crew, and the terminals handed to it, wake the Host; the owner hears of the rest (adopt-term spec §2.1.3).
+        let old_rows = self.snap.as_ref().map_or(&[][..], |s| s.rows.as_slice());
+        let people = terms::people_with(&rows, old_rows);
+        let adopted = |id: &str| people.get(id) == Some(&crate::people::Whose::Adopted);
+        let mut crew: std::collections::BTreeSet<String> = people.keys().cloned().collect();
+        // A question a person has to answer goes to the owner, crew or not; and any question of one handed over, or of one it
+        // opened: the Host can answer none of it (§2.1.4, M1).
+        crew.retain(|id| {
+            !rows.iter().any(|r| &r.id == id && (r.ask_like && (r.state == "blocked" || r.state == "error") || adopted(id) && r.state == "blocked"))
+        });
         let is_crew = |id: &str| crew.contains(id);
+        // Not 小弟: one the owner handed over, or one it opened (§2.1.4 C4): nothing to end.
+        let who = |r: &Row| match (r.adopted, adopted(&r.id)) {
+            (true, _) => format!("东家交给你的终端 {}", r.name),
+            (_, true) => format!("东家交给你的终端开的 {}", r.name),
+            _ => format!("小弟 {}", r.name),
+        };
         let bad: Vec<&Row> = if cfg.report.bad { diff.bad.iter().filter(|r| !is_crew(&r.id)).collect() } else { Vec::new() };
         for r in diff.bad.iter().filter(|r| is_crew(&r.id)) {
-            let what = if r.state == "blocked" { "在等回答" } else { "出错了" };
-            wakes.push(format!("小弟 {} 停在 {what}", r.name));
+            wakes.push(match (r.state == "blocked", adopted(&r.id)) {
+                (true, _) => format!("{} 停在 在等回答", who(r)),
+                (false, false) => format!("{} 停在 出错了", who(r)),
+                (false, true) => format!("{} 出错了", who(r)),
+            });
         }
         for r in diff.done.iter().filter(|r| is_crew(&r.id)) {
-            wakes.push(format!("小弟 {} 做完了", r.name));
+            wakes.push(format!("{} 做完了", who(r)));
         }
         // Its AI CLI was not started (not signed in, say): once for each reason. The app's 需要你 asks the owner.
         let was = |id: &str| self.snap.as_ref().and_then(|s| s.rows.iter().find(|r| r.id == id)).and_then(|r| r.need.as_ref());
         for r in rows.iter().filter(|r| is_crew(&r.id)) {
             if let Some(need) = r.need.as_ref().filter(|n| Some(*n) != was(&r.id)) {
-                wakes.push(format!("小弟 {} 没开起来：{need}。已经在「需要你」里问东家，你不要自己登录", r.name));
+                wakes.push(format!("{} 没开起来：{need}。已经在「需要你」里问东家，你不要自己登录", who(r)));
             }
         }
+        let told = self.adopt_wakes(&rows, old_rows, &mut wakes);
         let back: Vec<&terms::Back> = if cfg.report.recovered { diff.back.iter().filter(|b| !is_crew(&b.row.id)).collect() } else { Vec::new() };
         if !bad.is_empty() || !back.is_empty() {
             let mut parts: Vec<String> = bad
@@ -263,7 +291,44 @@ impl Patrol {
                 }
             }
         }
-        Round { emits, rows, fail: None, diff, items, marks, names, wakes, errors, crew }
+        Round { emits, rows, fail: None, diff, items, marks, names, wakes, errors, crew, told }
+    }
+
+    /// Why to wake the Host about the terminals handed to it (adopt-term spec §2.4, §2.6, §2.1.1 C1), each once: opened again
+    /// with only its shell, or waiting for the owner; not opened again any more; given back as marked 外部风险; the list put
+    /// aside. Only with a Host terminal in `rows`: else what it is told stays to be told. What it was told now.
+    fn adopt_wakes(&self, rows: &[Row], old: &[Row], wakes: &mut Vec<String>) -> (Vec<String>, Option<u64>) {
+        let (told_stopped, told_bad) = self.snap.as_ref().map_or_else(Default::default, |s| (s.stopped.clone(), s.adopt_bad));
+        if !rows.iter().any(|r| r.host_agent) {
+            return (told_stopped, told_bad);
+        }
+        let was = |id: &str| old.iter().find(|r| r.id == id);
+        for r in rows.iter().filter(|r| r.adopted && r.restarted > 0) {
+            let before = was(&r.id);
+            if before.is_some_and(|b| b.restarted == r.restarted && b.restart_ran == r.restart_ran) {
+                continue;
+            }
+            match r.restart_ran.as_deref() {
+                Some("shell") => {
+                    let ran = before.map(|b| b.fg.as_str()).filter(|f| *f != "-" && !terms::is_shell(f));
+                    let ran = ran.map_or("原来跑的是什么拿不准".to_string(), |f| format!("原来跑的是 {f}"));
+                    wakes.push(format!("东家交给你的终端 {} 重开了，只开了 shell（{ran}）", r.name));
+                }
+                Some("waiting") => wakes.push(format!("东家交给你的终端 {} 重开后在等东家点头", r.name)),
+                _ => {}
+            }
+        }
+        for (id, name) in self.notes.stopped.iter().filter(|(id, _)| !told_stopped.contains(id)) {
+            let name = if name.is_empty() { id } else { name };
+            wakes.push(format!("东家交给你的终端 {name} 10 分钟里断了 4 次，停了；东家会在「需要你」里看到「恢复」"));
+        }
+        for r in rows.iter().filter(|r| r.risk && !r.adopted && was(&r.id).is_some_and(|b| b.adopted && !b.risk)) {
+            wakes.push(format!("东家交给你的终端 {} 被标成外部风险，已还给东家", r.name));
+        }
+        if self.notes.adopt_bad.is_some_and(|at| told_bad != Some(at)) {
+            wakes.push("接管名单读不出来，已经清空，原文件在 adopt.json.bad".into());
+        }
+        (self.notes.stopped.iter().map(|(id, _)| id.clone()).collect(), self.notes.adopt_bad.or(told_bad))
     }
 
     /// The items of the ask file (`ASK.md`); none when it is not used. One that cannot be read keeps the last ones.
@@ -380,7 +445,7 @@ impl Patrol {
                 }));
                 let over = events.len().saturating_sub(self.cfg.max_events);
                 events.drain(..over);
-                let snap = Snap { rows: round.rows.clone(), streak: round.diff.streak.clone() };
+                let snap = Snap { rows: round.rows.clone(), streak: round.diff.streak.clone(), stopped: round.told.0.clone(), adopt_bad: round.told.1 };
                 let saved = [
                     self.store.save(EVENTS, &events),
                     self.store.save(TERMS, &snap),
@@ -685,7 +750,7 @@ pub fn init(dir: &Path, rows: &[Row], name: &str, today: NaiveDate) -> Result<In
         store::write_atomic(&path, Config::default_json_in(Some(dir), name, today).as_bytes())?;
     }
     let cfg = Config::load(dir)?;
-    let snap = Snap { rows: rows.to_vec(), streak: terms::diff(None, rows, 0).streak };
+    let snap = Snap { rows: rows.to_vec(), streak: terms::diff(None, rows, 0).streak, ..Snap::default() };
     s.save(TERMS, &snap)?;
     let items = cfg.file(dir, &cfg.files.decide).and_then(|p| std::fs::read_to_string(p).ok()).map(|t| decide::parse(&t)).unwrap_or_default();
     s.save(DECIDE, &items)?;
@@ -789,7 +854,13 @@ mod tests {
 
         /// One round, every report sent and taken (or not, by `sink`).
         fn round(&self, now: Now, rows: Result<Vec<Row>, String>, sink: bool) -> (Outcome, Vec<(String, String)>) {
-            let p = Patrol::begin(self.dir(), now, "cli").unwrap();
+            self.round_notes(now, rows, terms::Notes::default(), sink)
+        }
+
+        /// [`Host::round`] with what the list says besides its rows.
+        fn round_notes(&self, now: Now, rows: Result<Vec<Row>, String>, notes: terms::Notes, sink: bool) -> (Outcome, Vec<(String, String)>) {
+            let mut p = Patrol::begin(self.dir(), now, "cli").unwrap();
+            p.set_notes(notes);
             let mut r = p.round(rows);
             let mut sent = Vec::new();
             for e in &mut r.emits {
@@ -1074,6 +1145,90 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         assert!(sent.is_empty(), "{sent:?}");
         assert_eq!(h.read("实验/巡检日志.md"), "# 巡检日志\n", "no log file: none is written");
         assert!(o.wakes.is_empty());
+    }
+
+    /// Adopt-term spec §2.1.3, §2.1.4: the Host, its 小弟 `a`, `p` the owner handed to it, `k` that `p` opened, `z` the owner's.
+    fn adopt_rows(a: &str, p: &str, k: &str) -> Vec<Row> {
+        use crate::terms::tests::crew_row;
+        vec![
+            crew_row("h", "idle", None, true),
+            crew_row("a", a, Some("h"), false),
+            Row { adopted: true, ..crew_row("p", p, None, false) },
+            crew_row("k", k, Some("p"), false),
+            crew_row("z", "idle", None, false),
+        ]
+    }
+
+    #[test]
+    fn one_handed_over_done_or_in_error_wakes_the_host_in_its_own_words() {
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        h.round(at(10, 9, 0), Ok(adopt_rows("working", "working", "working")), true);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(adopt_rows("working", "done", "error")), true);
+        eprintln!("adopt-patrol: done / error -> wakes {:?}, to the owner {sent:?}", o.wakes);
+        assert!(sent.is_empty(), "not to the owner: {sent:?}");
+        assert_eq!(o.wakes, ["东家交给你的终端开的 nk 出错了", "东家交给你的终端 np 做完了"]);
+        let (o, _) = h.round(at(10, 9, 30), Ok(adopt_rows("working", "error", "error")), true);
+        assert_eq!(o.wakes, ["东家交给你的终端 np 出错了"]);
+    }
+
+    #[test]
+    fn a_question_of_one_handed_over_goes_to_the_owner_not_the_host() {
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        h.round(at(10, 9, 0), Ok(adopt_rows("working", "working", "working")), true);
+        // Not one a person has to answer (no ask_like): for the Host's own 小弟 the Host is woken; not for those handed over.
+        let (o, sent) = h.round(at(10, 9, 15), Ok(adopt_rows("blocked", "blocked", "blocked")), true);
+        eprintln!("adopt-patrol: blocked -> wakes {:?}, to the owner {sent:?}", o.wakes);
+        assert_eq!(o.wakes, ["小弟 na 停在 在等回答"], "the Host hears of its own only");
+        assert_eq!(keys(&sent), ["patrol"]);
+        assert!(sent[0].1.contains("终端 nk（claude，目录 /w）停在 blocked") && sent[0].1.contains("终端 np（claude，目录 /w）停在 blocked"), "{sent:?}");
+        assert!(!sent[0].1.contains("na"), "{sent:?}");
+    }
+
+    #[test]
+    fn with_no_host_the_owner_hears_of_those_handed_over() {
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        let no_host = |p: &str| adopt_rows("working", p, "working").into_iter().filter(|r| r.id != "h").collect::<Vec<_>>();
+        h.round(at(10, 9, 0), Ok(no_host("working")), true);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(no_host("error")), true);
+        eprintln!("adopt-patrol: no Host row -> wakes {:?}, to the owner {sent:?}", o.wakes);
+        assert!(o.wakes.is_empty());
+        assert!(sent[0].1.contains("终端 np（claude，目录 /w）停在 error"), "{sent:?}");
+    }
+
+    #[test]
+    fn what_came_of_one_handed_over_wakes_the_host_once() {
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        let rows = |p: Row| {
+            let mut r = adopt_rows("working", "working", "working");
+            r[2] = p;
+            r
+        };
+        let p = adopt_rows("working", "working", "working")[2].clone();
+        h.round(at(10, 9, 0), Ok(rows(p.clone())), true);
+        // Opened again with only its shell; it ran claude before.
+        let shell = Row { fg: "zsh".into(), state: "-".into(), restarted: 100, restart_ran: Some("shell".into()), ..p.clone() };
+        let (o, _) = h.round(at(10, 9, 15), Ok(rows(shell.clone())), true);
+        assert_eq!(o.wakes, ["东家交给你的终端 np 重开了，只开了 shell（原来跑的是 claude）"]);
+        assert!(h.round(at(10, 9, 30), Ok(rows(shell.clone())), true).0.wakes.is_empty(), "once");
+        // Opened again, waiting for the owner at the gate.
+        let waiting = Row { restarted: 200, restart_ran: Some("waiting".into()), ..shell.clone() };
+        let (o, _) = h.round(at(10, 9, 45), Ok(rows(waiting.clone())), true);
+        assert_eq!(o.wakes, ["东家交给你的终端 np 重开后在等东家点头"]);
+        // Stopped: told once, and again only after it stopped again.
+        let notes = terms::Notes { stopped: vec![("q".into(), "nq".into())], adopt_bad: Some(7) };
+        let (o, _) = h.round_notes(at(10, 10, 0), Ok(rows(waiting.clone())), notes.clone(), true);
+        eprintln!("adopt-patrol: stopped and a bad list -> {:?}", o.wakes);
+        assert_eq!(o.wakes, ["东家交给你的终端 nq 10 分钟里断了 4 次，停了；东家会在「需要你」里看到「恢复」", "接管名单读不出来，已经清空，原文件在 adopt.json.bad"]);
+        assert!(h.round_notes(at(10, 10, 15), Ok(rows(waiting.clone())), notes, true).0.wakes.is_empty(), "once");
+        // Marked 外部风险: given back.
+        let risky = Row { adopted: false, risk: true, ..waiting.clone() };
+        let (o, _) = h.round(at(10, 10, 30), Ok(rows(risky)), true);
+        eprintln!("adopt-patrol: marked 外部风险 -> {:?}", o.wakes);
+        assert_eq!(o.wakes, ["东家交给你的终端 np 被标成外部风险，已还给东家"]);
     }
 
     fn crew_rows(a: &str, c: &str) -> Vec<Row> {

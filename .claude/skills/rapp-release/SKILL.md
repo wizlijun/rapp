@@ -63,7 +63,7 @@ git rev-list --count origin/main..main                    # 本机有没推的
 - **没有改动**：一句话「没有」。
 - **只改文档**（`*.md`、`docs/`、`tasks/`、`.canvas`）：不发版，马上推：
   `for i in 1 2 3; do git fetch -q origin; git merge-base --is-ancestor origin/main main || git merge -q -m "merge: origin/main" origin/main || exit 9; git -c http.version=HTTP/1.1 push -q origin main && echo pushed && break; sleep 10; done`
-- **只影响 Linux**（`gui/linux/`、`scripts/*linux*`、`cfg(target_os = "linux")`）或 **只影响 Windows**（`rust/host-windows/`、`rust/svc-windows/`、`gui/windows/`、Windows 脚本、`cfg(windows)`）：不发 macOS 版。共用 Dart 文件里只动了 Linux/Windows 那一段（比如 `platform_caps.dart` 的 `'linux' =>` 分支）也算。看 diff 确认。
+- **只影响 Linux**（`gui/linux/`、`scripts/*linux*`、`scripts/linux-headless/`、`cfg(target_os = "linux")`）或 **只影响 Windows**（`rust/host-windows/`、`rust/svc-windows/`、`gui/windows/`、Windows 脚本、`cfg(windows)`）：不发 macOS 版。共用 Dart 文件里只动了 Linux/Windows 那一段（比如 `platform_caps.dart` 的 `'linux' =>` 分支）也算。看 diff 确认。
 - **其他（共用代码、Mac、iOS、安卓）**：发下一个补丁版本。
 
 ## 发版步骤
@@ -75,6 +75,13 @@ git rev-list --count origin/main..main                    # 本机有没推的
    cd ~/.rapp/release-session && SP=$PWD/scratch nice -n 15 bash gate-low.sh
    cat scratch/gate-logs/summary          # 全部 EXIT=0 才算过
    ```
+   再跑无界面 Linux ARM64 包的冒烟测试（gate-low.sh 还没带上它时手动跑；colima 没起就 `colima start`）：
+   ```bash
+   cd /Users/bruce/git/rapp/.worktrees/release
+   D=$HOME/.rapp/release-session/scratch/headless && rm -rf "$D" && mkdir -p "$D"
+   DIST_DIR=$D nice -n 15 scripts/package-linux-headless.sh && scripts/test-linux-headless.sh "$D"/rapp-*-linux-arm64-headless.tar.gz
+   ```
+   最后一行是 `######## all passed` 才算过。第一次编要 20 分钟上下（Docker 卷 `rapp-headless-cargo`、`rapp-headless-target` 里有缓存以后快很多）。
    读结果：`grep -E "^test result" cargo.log | awk '{p+=$4; f+=$6} END {print p,f}'`、`grep -E "^test .* FAILED$" cargo.log`、`grep Executed swift.log | tail -1`、`tail -1 flutter.log`、`grep -A3 "^Failing tests" flutter.log`、`grep ^error clippy.log`。
 2. **失败怎么判**：
    - 负载偶发：单独重跑 3 次。**必须经 cargo 跑**（直接跑测试二进制，testkit 会因环境失败）：
@@ -84,8 +91,11 @@ git rev-list --count origin/main..main                    # 本机有没推的
    - 真失败（编译错、clippy、重跑还挂）：**停下，告诉东家是哪个提交、哪一行、建议怎么修，等东家定**。东家同意了才改（在分支上改，照 CLAUDE.md 合进 main，再重跑门禁）。
 3. **定版本号**：`git fetch origin --tags`，取 `max(origin 上 v0.15.* 的最大号, pubspec 版本号) + 1`；build 号 = pubspec 的 `+N` 再加 1。**Windows 机器也发版、会占号**：如果要发的号已经在 origin 上，就在 `.worktrees/release` 里 detach 到过了门禁的 sha、`git merge origin/main`，确认多出来的只有版本号/文档/Windows/Linux，再用下一个号发这个合并后的 sha。
 4. **写说明**：`notes.txt` 照 CLAUDE.md「写给用户看的文字」：一句话标题 + 不超过 5 条要点，用界面上的词，不写实现；最后一行固定「和 0.15.35 以后的版本互通」。写之前看提交确认范围。`relmsg.txt`：`release: x.y.z` + 门禁结果（偶发写清楚）+ `Co-Authored-By: Antigravity <noreply@google.com>`。
-5. **发版**：`cd ~/.rapp/release-session && nice -n 10 bash release.sh <版本> <build> <sha>`（约 15–25 分钟），看到 `DONE` 再 `CARGO_BUILD_JOBS=5 nice -n 5 bash testflight.sh <版本> <build>`。
-6. **通知 Host**，再一句话告诉东家：版本、内容、TestFlight 状态。
+5. **无界面 Linux ARM64 包**（东家 2026-12-18 定：R1 EDU 的 Jetson 等，自己在线升级）：release 提交打好 tag 以后、打 macOS 包以前，在 `.worktrees/release` 里跑 `scripts/package-linux-headless.sh`，出 `dist/rapp-<版本>-linux-arm64-headless.tar.gz` 和 `…-SHA256SUMS`；再 `RAPP_LINUX_HEADLESS=dist/rapp-<版本>-linux-arm64-headless.tar.gz scripts/package-macos.sh dist/rapp-<版本>-android-arm64.apk`，latest.json 里就多一项 `linux-arm64-headless`。上传时带上 tar.gz 和 SHA256SUMS；核对 digest 时 `plutil -extract assets.linux-arm64-headless.sha256 raw -o - dist/latest.json` 和 SHA256SUMS 对一遍。
+   **`release.sh` 还没带上这几步**（它在 `~/.rapp/release-session/`，不在仓库里）。接手的发版 session 要改它四处：① 门禁后、打 macOS 包前调 `scripts/package-linux-headless.sh`；② 调 `package-macos.sh` 时设 `RAPP_LINUX_HEADLESS`；③ `gh release upload` 加 tar.gz 和 SHA256SUMS；④ 核对 digest 加 `linux-arm64-headless` 这一项。没改之前手动做这几步。
+   发版说明不为这个包单写一条，除非这一版改了它。
+6. **发版**：`cd ~/.rapp/release-session && nice -n 10 bash release.sh <版本> <build> <sha>`（约 15–25 分钟），看到 `DONE` 再 `CARGO_BUILD_JOBS=5 nice -n 5 bash testflight.sh <版本> <build>`。
+7. **通知 Host**，再一句话告诉东家：版本、内容、TestFlight 状态。
 
 ## TestFlight
 

@@ -268,6 +268,21 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         reply
                     }
+                    // `rapp host adopt` / `release` (adopt-term spec §2.3): by the process at the other end, never by what it says.
+                    "host_adopt" => {
+                        let pid = origin.pid().await.or(peer_pid);
+                        let mut gone = false;
+                        let left = async {
+                            left(lines.get_mut()).await;
+                            gone = true;
+                        };
+                        let reply = crate::host::adopt::ipc(state, &cmd, pid, left).await;
+                        if gone {
+                            let _ = write_json(&mut w, &reply).await;
+                            return Ok(());
+                        }
+                        reply
+                    }
                     // 主机资源诊断 (resource-diag spec §8).
                     "diag" if cmd["device"].is_string() => diag_at(state, &cmd).await,
                     "diag" => crate::diag::ipc(state, &cmd).await,
@@ -472,6 +487,7 @@ fn handle(state: &State, cmd: &Value) -> Value {
             None => err("password required"),
         },
         "set_relay" => set_relay(state, cmd),
+        "set_update_proxy" => set_update_proxy(state, cmd),
         "connect" => connect(state),
         "show_key" => ok(json!({"key": state.cfg.lock().unwrap().key})),
         "kick" => match cmd["sid"].as_u64() {
@@ -613,6 +629,18 @@ fn set_relay(state: &State, cmd: &Value) -> Value {
         state.relay_settings.send_modify(|n| *n += 1);
     }
     r
+}
+
+/// `set_update_proxy {proxy}` (headless design §5): the proxy of scheduled update checks; null or empty clears it.
+fn set_update_proxy(state: &State, cmd: &Value) -> Value {
+    let proxy = match cmd["proxy"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(p) => match rapp_update::validate_proxy(p) {
+            Ok(p) => Some(p),
+            Err(_) => return err("bad proxy"),
+        },
+    };
+    update(state, |c| c.update_proxy = proxy)
 }
 
 /// What each device in `hosts.json` offers this one, all asked at the same time.

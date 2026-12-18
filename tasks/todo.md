@@ -5386,3 +5386,30 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.242-omarchy-x86_64.tar.gz`（44,456,843 bytes，`68e8a9cc64a15766b51b5a28235f7c3d78a8df5cb7ccae6b0d7f90329573153e`）
   - `rapp-omarchy-0.15.242-1-x86_64.pkg.tar.zst`（41,330,568 bytes，`222f24d16158d2d3ac4da54fba741b3600b8f1a226a0dae3b5a6c32fe6df802b`）
   - `rapp-0.15.242-omarchy-x86_64-SHA256SUMS`（211 bytes，`d457b607bd32f5b450361bce43398126db1ca56edfa09d74a0c3cd26ebb78427`）
+
+## 无界面 Linux ARM64 被控端：真机验收（R1 EDU 的 Jetson，到手后做）
+
+设计 `docs/superpowers/specs/2026-12-18-rapp-linux-arm64-headless-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-linux-arm64-headless.md`。Docker 里的冒烟、升级、自动退回都过了（报告见 Host 目录 crew/linux-headless-report.md）；下面这些只有真机能验。
+
+- [ ] 发版 session：`~/.rapp/release-session/release.sh` 带上无界面包的四处（编包、`RAPP_LINUX_HEADLESS`、上传 tar.gz 和 SHA256SUMS、核对 digest），见 rapp-release skill 第 5 步。没带上之前发的版，latest.json 里没有 `linux-arm64-headless`，机器人不会自己升。
+- [ ] Jetson（Ubuntu 20.04 或 22.04，aarch64）：`sudo ./install.sh` 一条命令装好；`systemctl status rapp` 是 active，`User=unitree`。
+- [ ] 重启机器人：服务自己起来（`systemctl is-enabled rapp` 是 enabled）。
+- [ ] `rapp password set`、`rapp connect`，连接串贴到 Mac 的「添加设备」能加上；Mac 上能在这台开终端、看、打字。
+- [ ] 不在同一个网里：两边设同一个中继（`rapp relay set`），Mac 能按 ID 连上。
+- [ ] 发一版以后：机器人自己升上去（`rapp update status` 看版本）；升级前开着的终端（里面跑着东西）还在。
+- [ ] `ssh unitree@…` 后 `tmux ls` 能看到 rApp 开的终端，`tmux attach -t <名字>` 能一起看。
+- [ ] 国内网络：`rapp update proxy <地址>` 以后自动升级能走代理。
+- [ ] 注意：systemd 249（22.04）对 `KillMode=process` 会在日志里打一行「不推荐」的警告，不影响；真机上看一眼 `journalctl -u rapp` 确认只是警告。
+
+## 接管终端第 1、2 段：真机验收（SF-261218-03）
+
+规格 `docs/superpowers/specs/2026-12-18-rapp-host-adopt-term-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-host-adopt-term-p1p2.md`。假设备、假 serve 的测试都过了；下面这些只有装了新版本的真机能验。界面（拖、菜单）是第 3 段，还没做。
+
+- [ ] 装上新版后 `rapp term ls --json` 本机一行的 hosts 带 `adopt: true`。
+- [ ] 在 Mac 自带的终端里（不在 rApp 终端里）`rapp host adopt <编号>`：马上成功；`rapp term ls` 最后一列写「接管」；`rapp host status` 有「接管的终端」一段。
+- [ ] 在 rApp 开的终端里 `rapp host adopt <另一个编号>`：退出码 7，手机「需要你」出「交给 Host：…」卡，点「允许交」后名单里有它。
+- [ ] Host 自己跑 `rapp host adopt`：出卡写「Host 想要接管「…」」；Host 跑 `rapp host release`：直接还回。
+- [ ] 接管的终端做完、出错：Host 被叫醒「东家交给你的终端 … 做完了 / 出错了」；停在确认框：东家手机上出，Host 不被叫醒。
+- [ ] 重启电脑：接管的终端回来（原目录、原名字），`restart_ran` 是 convo 或 shell；Host 起来以前出卡等东家，Host 五分钟内起来就按 Host 的门禁过。
+- [ ] 给接管的终端标「外部风险」：名单里没了；Host 被叫醒「被标成外部风险，已还给东家」。
+- [ ] Windows：门禁（`scripts/check-windows.ps1`）在 Mac 上跑不了，合进 main 前没跑；Windows 集成 session 合并后跑一次。

@@ -267,9 +267,9 @@ fn check_failed(state: &State, reason: &str, was_ready: bool) {
 
 /// `update_status` (spec §4.4 plus K19's fields).
 pub fn status_json(state: &State) -> Value {
-    let (auto_update, check_updates) = {
+    let (auto_update, check_updates, proxy) = {
         let c = state.cfg.lock().unwrap();
-        (c.auto_update(), c.check_updates())
+        (c.auto_update(), c.check_updates(), c.update_proxy.clone())
     };
     let cache = up::load_cache(&cache_file(state));
     let dismissed = cache.latest_version.is_some() && cache.latest_version == cache.dismissed_version;
@@ -299,6 +299,7 @@ pub fn status_json(state: &State) -> Value {
         "quit_gui": u.quit_gui, "auto_wait": u.auto_wait,
         "launchd": state.update_opts.as_ref().is_some_and(|o| o.launchd),
         "error_code": u.error.as_deref().map(error_code),
+        "proxy": proxy,
     });
     if u.by_installer {
         v["by_installer"] = json!(true);
@@ -355,6 +356,11 @@ pub async fn on_start(state: &Arc<State>) {
     if own_switcher(&o).is_none() {
         note_signature(state, dr.as_deref());
     }
+    // Headless Linux: a version put back automatically stays out of automatic installs on every start.
+    let put_back = match o.switcher.clone() {
+        Some(sw) => tokio::task::spawn_blocking(move || sw.failed_version()).await.ok().flatten(),
+        None => None,
+    };
     // System mode swaps through `rapp-daemon` (root): only a service swapping its own bundle asks.
     #[cfg(target_os = "macos")]
     let by_installer = o.switcher.is_none() && !can_replace(&o.bundle);
@@ -366,6 +372,9 @@ pub async fn on_start(state: &Arc<State>) {
         u.current = current.clone();
         u.dr_current = dr;
         u.latest = latest;
+        if put_back.is_some() {
+            u.failed_auto_version = put_back.clone();
+        }
     });
     let Some(m) = up::read_marker(&state.home) else { return };
     let canon = |v: &str| up::canonical_version(v).unwrap_or_else(|| v.to_string());
@@ -393,7 +402,8 @@ pub async fn on_start(state: &Arc<State>) {
         let rolled_back_by_svc = svc_st
             .as_ref()
             .and_then(|s| s.update.as_ref())
-            .is_some_and(|(v, phase, _, _, _)| *phase == "failed" && canon(v) == to_canon);
+            .is_some_and(|(v, phase, _, _, _)| *phase == "failed" && canon(v) == to_canon)
+            || put_back.as_deref().map(canon) == Some(to_canon.clone());
         if rolled_back_by_svc {
             modify(state, |u| {
                 u.failed_auto_version = Some(to_canon.clone());
@@ -554,6 +564,8 @@ pub async fn check_now(state: &Arc<State>, proxy: Option<String>) {
 /// Check (when due or `force`), download, verify, and leave the result in `ready` (K8, K11).
 async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
     let Some(o) = opts(state) else { return };
+    // `rapp update --proxy` wins over the one kept by `rapp update proxy`; with neither, straight out.
+    let proxy = proxy.or_else(|| state.cfg.lock().unwrap().update_proxy.clone());
     let Some(_busy) = Busy::begin(state) else { return };
     let (current, have) = {
         let u = state.update.lock().unwrap();
@@ -1130,8 +1142,13 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
         match res {
             Ok(()) => {
                 // `rapp-svc` stops this service via `take-over` (Windows), `rapp-daemon` via
-                // `launchctl kickstart -k` (macOS); nothing else to do.
+                // `launchctl kickstart -k` (macOS); nothing else to do. The headless Linux package exits by
+                // itself and systemd starts the new version.
+                let restart = o.switcher.as_ref().is_some_and(|sw| sw.restarts_itself());
                 busy.keep();
+                if restart {
+                    state.restart.send_replace(true);
+                }
             }
             Err(reason) => {
                 up::clear_marker(&state.home);

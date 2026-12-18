@@ -2,6 +2,7 @@
 //! it the line the user wrote now and again, and tells the user when typing holds those lines up.
 
 pub(crate) mod act;
+pub(crate) mod adopt;
 pub(crate) mod check;
 pub(crate) mod component;
 pub(crate) mod cron;

@@ -44,6 +44,10 @@ pub struct TermRow {
     /// Whether it was opened to stay (`rapp term open --keep`): not counted among the terminals of the one that opened it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep: bool,
+    /// Whether it is handed to this device's Host (adopt-term spec §2.1): its card goes under the Host's, and the Host is woken
+    /// when it is done. Who opened it (`by`) stays as it was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adopted: bool,
     /// Whether it is marked 外部风险 (external-risk card spec §3): what is run in it may do next to nothing, and the apps show a
     /// warning on its card.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -79,6 +83,11 @@ pub struct TermRow {
     /// was not, or was opened by a person since.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub restarted: u64,
+    /// What came of what it ran, once opened again (adopt-term spec §2.4), while `restarted` is there: `convo` it runs again,
+    /// `shell` only its shell (not known for sure what), `waiting` on a card for a person, `host` waiting for the Host to be
+    /// at work (a terminal handed to the Host).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_ran: Option<String>,
 }
 
 fn is_zero(n: &u64) -> bool {

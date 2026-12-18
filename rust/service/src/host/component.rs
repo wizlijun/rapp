@@ -456,7 +456,7 @@ const ROWS_WAIT: Duration = Duration::from_secs(5);
 
 /// The terminals of this device as rapp-term tells the patrol, and whether some did not answer; the error says why there
 /// are none.
-async fn told(state: &Arc<State>, wait: Duration) -> Result<(Vec<patrol_terms::Row>, bool), String> {
+async fn told(state: &Arc<State>, wait: Duration) -> Result<(Vec<patrol_terms::Row>, bool, patrol_terms::Notes), String> {
     let v = term::local(state, &json!({"op": "told"}), wait).await;
     if let Some(e) = v["error"].as_str() {
         return Err(e.into());
@@ -464,7 +464,7 @@ async fn told(state: &Arc<State>, wait: Duration) -> Result<(Vec<patrol_terms::R
     if v["busy"] == true && v["terms"].as_array().is_none_or(Vec::is_empty) {
         return Err("有终端没有回应，看不清有哪些终端".into());
     }
-    Ok((patrol_terms::rows_from_ls(&v), v["busy"] == true))
+    Ok((patrol_terms::rows_from_ls(&v), v["busy"] == true, patrol_terms::notes_from_ls(&v)))
 }
 
 /// The terminals of this device, for the first round of a new Host (`round::init`): none when they cannot be seen.
@@ -472,7 +472,7 @@ pub(super) async fn term_rows(state: &Arc<State>) -> Vec<patrol_terms::Row> {
     if !term::usable(state) {
         return Vec::new();
     }
-    told(state, ROWS_WAIT).await.map(|(rows, _)| rows).unwrap_or_default()
+    told(state, ROWS_WAIT).await.map(|(rows, ..)| rows).unwrap_or_default()
 }
 
 /// `f` on a thread of its own, given up after `FILES_WAIT`: not `spawn_blocking`, one that hangs would keep the service
@@ -1520,11 +1520,13 @@ impl Host {
         self.next_round = Some(now.epoch + every);
         let told = told(&self.state, term::ASK_WAIT).await;
         let Some((p, mut r)) = off_thread(move || {
+            let mut p = p;
             // Those that did not answer are as they were: not gone.
-            let told = told.map(|(mut rows, busy)| {
+            let told = told.map(|(mut rows, busy, notes)| {
                 if busy {
                     p.fill_missing(&mut rows);
                 }
+                p.set_notes(notes);
                 rows
             });
             let r = p.round(told);

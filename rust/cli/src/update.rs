@@ -279,7 +279,7 @@ fn status(u: &Value, out: Out) -> ! {
     let v = json!({
         "state": u["state"], "current": current, "latest": u["latest"], "progress": u["progress"],
         "auto_update": u["auto_update"], "can_rollback": u["can_rollback"],
-        "error": u["error"], "error_code": u["error_code"],
+        "error": u["error"], "error_code": u["error_code"], "proxy": u["proxy"],
     });
     let state = match text(&u["state"]) {
         "off" if cfg!(target_os = "linux") => "Linux 上还不能在线升级（请从发布页面下载安装包）".to_string(),
@@ -304,6 +304,10 @@ fn status(u: &Value, out: Out) -> ! {
         format!("自动升级：{}", if u["auto_update"] == true { "开" } else { "关" }),
         format!("可以回滚：{}", if u["can_rollback"] == true { "能" } else { "不能" }),
     ];
+    // Only from a service that knows `rapp update proxy`.
+    if let Some(p) = u.get("proxy") {
+        lines.push(format!("代理：{}", p.as_str().unwrap_or("没有")));
+    }
     if let Some(e) = u["error"].as_str() {
         lines.push(format!("错误：{e}"));
     }

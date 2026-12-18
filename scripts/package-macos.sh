@@ -15,6 +15,9 @@
 # Sub-programs get fixed identifiers (com.rapp.service/hub/term/cli/host/client) so the
 # designated requirement stays stable. An ad-hoc result (cdhash requirement)
 # fails the build unless RAPP_ALLOW_ADHOC=1 (local builds only).
+# RAPP_LINUX_HEADLESS=<dist/rapp-<version>-linux-arm64-headless.tar.gz> (from package-linux-headless.sh, built
+# before this script because dist/ is wiped): checked (name, version, SHA256SUMS, contents), kept aside like the APK,
+# put back into dist/ with its SHA256SUMS and written into latest.json as linux-arm64-headless.
 # Optional argument: the APK from `build-android.sh release`. It is checked first
 # (name, versionName, versionCode against pubspec, no bundled speech model files), then shipped in dist/ and latest.json.
 # RAPP_SPEECH=xasr (default on arm64: the X-ASR offline speech engine, its model downloaded by the user in 全局设置,
@@ -93,6 +96,26 @@ if [ -n "$APK_ARG" ]; then
     apk_asset_check "$APK_STASH" "$VERSION" || exit 1
     apk_no_model_check "$APK_STASH" || exit 1
     apk_badging_check "$("$AAPT2" dump badging "$APK_STASH" | head -1)" "$VERSION" "$CODE" || exit 1
+fi
+HEADLESS_ARG=${RAPP_LINUX_HEADLESS:-}
+if [ -n "$HEADLESS_ARG" ]; then
+    [ "$SYSTEM_PKG" = 0 ] || { echo "RAPP_PKG_SYSTEM=1 只打测试 pkg，不带无界面 Linux 包" >&2; exit 2; }
+    headless_asset_check "$HEADLESS_ARG" "$VERSION" || exit 1
+    HEADLESS_STASH=$(mktemp -d)
+    cp "$HEADLESS_ARG" "${HEADLESS_ARG%.tar.gz}-SHA256SUMS" "$HEADLESS_STASH/"
+    # As with the APK: put it back when the script fails after dist/ was wiped.
+    stash_restore() {
+        local rc=$?
+        if declare -F apk_restore >/dev/null; then
+            (exit "$rc")
+            apk_restore
+        fi
+        if [ "$rc" -ne 0 ] && [ -n "${APK_WIPED-}" ] && [ -n "$(ls -A "$HEADLESS_STASH" 2>/dev/null)" ]; then
+            mkdir -p "$DIST" && cp "$HEADLESS_STASH"/* "$DIST/" &&
+                echo "打包失败，无界面 Linux 包已放回 $DIST" >&2
+        fi
+    }
+    trap stash_restore EXIT
 fi
 rm -rf "$DIST" && mkdir -p "$DIST"
 APK_WIPED=1
@@ -235,8 +258,16 @@ if [ "$SYSTEM_PKG" != 1 ]; then
             "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
             "$PLATFORM" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     fi
+    HEADLESS_OUT=''
+    if [ -n "${HEADLESS_STASH-}" ]; then
+        H=$DIST/$(basename "$HEADLESS_ARG")
+        mv "$HEADLESS_STASH"/* "$DIST/"
+        add_manifest_asset "$DIST/latest.json" linux-arm64-headless "$RELEASE_BASE/$(basename "$H")" \
+            "$(shasum -a 256 "$H" | cut -d' ' -f1)" "$(stat -f %z "$H")"
+        HEADLESS_OUT="\"$H\" \"${H%.tar.gz}-SHA256SUMS\""
+    fi
     plutil -convert xml1 -o /dev/null "$DIST/latest.json"
-    echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT  (or gh release create v$VERSION … if the release does not exist yet)"
+    echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT $HEADLESS_OUT  (or gh release create v$VERSION … if the release does not exist yet)"
     rm -rf "$DIST/stage"
 else
     echo "system-mode test pkg (not for release, no zip/latest.json): $PKG"
