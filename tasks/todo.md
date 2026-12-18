@@ -206,7 +206,7 @@
 
 终端所在的那台设备要装新版（它要报「这个终端在哪个项目的仓库里」；旧设备不报，它上面 Host 开的卡片只在「全部」里）。看卡片的那台也要新版。只用 Host 自己开的终端试，不往别人的终端里打字。
 
-- [ ] Mac 上 `rapp ctx ls`：rapp 项目在这台记的目录是 /Users/bruce/git/rapp（没有就先 `rapp ctx here`）。
+- [x] Mac 上 `rapp ctx ls`：rapp 项目在这台记的目录是 /Users/bruce/git/rapp（没有就先 `rapp ctx here`）。（2026-12-18 Host 小弟只读验过：`rapp ctx ls` 打印「本机目录 /Users/bruce/git/rapp」）
 - [ ] 让 Host 在 /Users/bruce/git/rapp 或它下面的 worktree 里开一个小弟：卡片出现在「rapp」项目的全景里；切到「自由区」看不到它；卡片「⋯」→「显示在」里勾着 rapp。
 - [ ] 让 Host 在 /tmp 开一个：「全部」里有；「自由区」和每个项目里都没有；「⋯」→「显示在」旁边写「没选项目」，「自由区」那行能勾。
 - [ ] 给上一张勾「自由区」：它进了自由区；退出重开 rApp、过一会儿再看，还在自由区。
@@ -752,8 +752,8 @@ iPhone、iPad、安卓手机、安卓平板各过一遍：
 
 - [ ] 1 `rapp-host.json` 里没有 `profile`：`rapp host profile` 打印终端的名字和「入职日没写」，退出码 0；别的 `rapp host` 命令照常
 - [ ] 2 加上 `profile`（名字、入职日、2 条版本）：打印名字、第几天、第 2 版和说明；入职日改成明天、版本顺序写反、头像写成 `../x.png`，每一样都被 `check` 拒绝并说明错在哪
-- [ ] 3 在 Host Agent 终端里让 harness 干 10 分钟活：`rapp tokens tasks --json` 里那个任务有 `"crew":"self"`
-- [ ] 4 让 Host 用 `rapp term open` 开终端跑 Claude Code 干 10 分钟：任务有 `"crew":"child"`；用户另开终端、换目录跑 Claude Code：没有 `crew`
+- [x] 3 在 Host Agent 终端里让 harness 干 10 分钟活：`rapp tokens tasks --json` 里那个任务有 `"crew":"self"`（2026-12-18 Host 小弟只读验过：`rapp tokens tasks --json` 里 Host 终端 term:pty:1797519238T00、cwd 为 Host 目录的任务 claude:71dfb478… 带 "crew":"self"）
+- [x] 4 让 Host 用 `rapp term open` 开终端跑 Claude Code 干 10 分钟：任务有 `"crew":"child"`；用户另开终端、换目录跑 Claude Code：没有 `crew`（2026-12-18 Host 小弟只读验过：`rapp tokens tasks --json`：Host 开的终端（work-time、backlog、dsh-dev 等）的任务都是 "crew":"child"；东家自己开的 zsh、zsh-3 的任务没有 crew（共 41 个任务：child 29、self 2、无 10））
 - [ ] 5 用户在子终端的同一个目录里再开一个终端跑 Claude Code：用户的任务没有 `crew`，子终端里已标上的不变，之后子终端新开的会话也不记
 - [ ] 6 第 3、4 条之后跑一轮巡检：`.rapp-host/days.jsonl` 今天那行 `work_min` 约 20、`self_min` 约 10、`tasks` 是 2；档案「派出去的」约 50%
 - [ ] 7 结束 Host 终端里的 harness，等组件重新运行：`attendance.jsonl` 多一行 `why` 是 `term`、`back` 是 `rapp`；档案今天掉线 1、自己回来 1
@@ -762,10 +762,10 @@ iPhone、iPad、安卓手机、安卓平板各过一遍：
 - [ ] 10 AI 用量里填月费 $200：`fee_usd` 是 200 除以当月天数，用满率是工作量除以工资；清掉月费：工资和用满率显示「—」
 - [ ] 11 过了零点：昨天那行不再变，今天新开一行；重启服务，`days.jsonl` 已有的行不变
 - [ ] 12 从另一台设备取 `host_profile`：和本机 `rapp host profile --json` 一样，头像也在；手机卡片上是头像，点进去是「档案」页；关掉 Host 组件：取到 `component_off`
-- [ ] 13 补记：在用户这台 Mac 上加入职日 2026-12-04 之后，`days.jsonl` 有那天以来的行，带 `backfilled: true`，`self_min` 等于 `work_min`
+- [x] 13 补记：在用户这台 Mac 上加入职日 2026-12-04 之后，`days.jsonl` 有那天以来的行，带 `backfilled: true`，`self_min` 等于 `work_min`（2026-12-18 Host 小弟只读验过：`days.jsonl` 第一行 2026-12-04，12-04 到 12-09 六行都带 "backfilled":true，且 self_min 等于 work_min（48/0/0/27/48/115））
 - [ ] 14 Linux 上 `rapp host profile` 能运行，读得出名字和入职日
 - [ ] 15 Windows 机器：过 `scripts/check-windows.ps1`，并做上面第 7、8、9 条（心跳和考勤在 Windows 上要能用）
-- [ ] 16 用户这台 Mac 手动在 Host 目录的 `rapp-host.json` 里加 `profile`（名字 Taichi Mori，入职日 2026-12-04，版本照实写），不重启，5 分钟内（或下一轮巡检后）看第 13 条的补记
+- [x] 16 用户这台 Mac 手动在 Host 目录的 `rapp-host.json` 里加 `profile`（名字 Taichi Mori，入职日 2026-12-04，版本照实写），不重启，5 分钟内（或下一轮巡检后）看第 13 条的补记（2026-12-18 Host 小弟只读验过：`rapp host profile --dir /Users/bruce/rapp/agent/250068177` 打印「森·太一 入职 2026-12-04 · 第 15 天 · 第 1 版（2026-12-04 起：Claude Code，Opus 5.5）」；名字现在写的是中文「森·太一」（即 Taichi Mori））
 
 给发版 session 的发版说明（照 CLAUDE.md「写给用户看的文字」）：
 
@@ -5302,6 +5302,7 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 规格 `docs/superpowers/specs/2026-12-18-rapp-host-adopt-term-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-host-adopt-term-p1p2.md`。假设备、假 serve 的测试都过了；下面这些只有装了新版本的真机能验。界面（拖、菜单）是第 3 段，还没做。
 
 - [ ] 装上新版后 `rapp term ls --json` 本机一行的 hosts 带 `adopt: true`。
+  - 2026-12-18 Host 小弟只读验：**没过（验收写法对不上）**。`rapp term ls --json` 只有 `busy`、`device`、`ok`、`terms` 四个键，没有 `hosts`；CLI 只转这两项（`rust/service/src/term_cmd.rs:111` 的 `told: &["busy", "terms"]`）。`adopt: true` 在 rapp-term 给界面的 list / watch 里（`rust/term/tests/serve.rs` 有测试）。改成在界面上验：卡片能拖到 Host 卡片上，就说明本机行带了 `adopt: true`
 - [ ] 在 Mac 自带的终端里（不在 rApp 终端里）`rapp host adopt <编号>`：马上成功；`rapp term ls` 最后一列写「接管」；`rapp host status` 有「接管的终端」一段。
 - [ ] 在 rApp 开的终端里 `rapp host adopt <另一个编号>`：退出码 7，手机「需要你」出「交给 Host：…」卡，点「允许交」后名单里有它。
 - [ ] Host 自己跑 `rapp host adopt`：出卡写「Host 想要接管「…」」；Host 跑 `rapp host release`：直接还回。
