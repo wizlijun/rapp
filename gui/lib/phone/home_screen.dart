@@ -37,6 +37,7 @@ import 'reply_card.dart';
 import 'reply_model.dart';
 import 'sheet.dart';
 import 'widgets.dart';
+import '../ui/service_bar.dart' show ServiceBars;
 
 const _maxRows = 5;
 const _maxWorking = 3;
@@ -134,6 +135,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool get _offline => _s.netDown || !_s.hubUsable;
 
+  /// A service-down bar or mark is up: it says why, so the plain 「连不上，通了自动恢复」 line stays away.
+  bool get _barUp => _s.serviceWatch.bars.isNotEmpty || _s.serviceWatch.marks.isNotEmpty;
+
   HomeModel _model() => phoneHomeModel(_s, _nav);
 
   void _goLook(HomeItem item) {
@@ -214,7 +218,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge([_s, _nav]),
-      builder: (context, _) => PhonePage(offline: _offline, child: _body(context)),
+      builder: (context, _) => PhonePage(offline: _offline && !_barUp, child: _body(context)),
     );
   }
 
@@ -256,6 +260,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // 公共服务连不上 (spec 2026-12-18-rapp-service-down-banner): at the very top, nothing when all is well.
+        ServiceBars(watch: _s.serviceWatch, padding: const EdgeInsets.fromLTRB(16, 8, 16, 0)),
         Row(children: [
           Expanded(
             child: InkWell(

@@ -82,6 +82,8 @@ class ServiceStatus {
     this.relayAddr,
     this.relay = 'off',
     this.relayError,
+    this.relayOut,
+    this.relayOutError,
     this.hasKey = false,
     this.fp,
     this.capabilities,
@@ -127,6 +129,11 @@ class ServiceStatus {
   /// The relay connection: `off`, `connecting`, `connected` or `error`.
   final String relay;
   final String? relayError;
+
+  /// This service's own way out to the relay (port maps, other devices' port lists): `ok`, `error`, or null before
+  /// any try or from an older service; [relayOutError] says why it failed.
+  final String? relayOut;
+  final String? relayOutError;
 
   /// A valid key is saved (the key itself comes only from [ServiceConnection.showKey]).
   final bool hasKey;
@@ -176,6 +183,8 @@ class ServiceStatus {
       relayAddr: (m['relay_addr']?.toString() ?? '').isEmpty ? null : m['relay_addr'].toString(),
       relay: m['relay']?.toString() ?? 'off',
       relayError: (m['relay_error']?.toString() ?? '').isEmpty ? null : m['relay_error'].toString(),
+      relayOut: m['relay_out'] is String ? m['relay_out'] as String : null,
+      relayOutError: (m['relay_out_error']?.toString() ?? '').isEmpty ? null : m['relay_out_error'].toString(),
       hasKey: m['has_key'] == true,
       fp: m['fp']?.toString(),
       capabilities: m['capabilities'] is Map ? Map<String, dynamic>.from(m['capabilities']) : null,
@@ -878,6 +887,18 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
 
   /// This machine's load once; [top] asks for the process list too.
   Future<Map<String, dynamic>> loadNow({bool top = false}) => _remoteRequest({'cmd': 'load', if (top) 'top': true});
+
+  /// Has the service try its own way out to the relay now (the service-down bar's 「重试」), then reads the status.
+  Future<void> relayCheck() async {
+    final c = _cmd;
+    if (c == null) return;
+    try {
+      await c.request({'cmd': 'relay_check'});
+    } catch (_) {
+      // Still down, or an older service that does not know it: the status says which.
+    }
+    await refresh();
+  }
 
   Future<void> refresh() async {
     final c = _cmd;

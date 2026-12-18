@@ -65,6 +65,7 @@ class DeviceColumn {
     required this.os,
     this.version,
     this.prelogin = false,
+    this.relayCut = false,
   });
 
   /// null = this Mac.
@@ -86,8 +87,15 @@ class DeviceColumn {
   /// True when a Windows system-service host is at the pre-login screen (desktop only).
   final bool prelogin;
 
-  bool get offline => lamp == Lamp.offline;
+  /// The relay keeps it away (spec 2026-12-18-rapp-service-down-banner §3.5): its lamp is the triangle and its word
+  /// 「中继连不上」, and it is as unreachable as an offline one.
+  final bool relayCut;
+
+  bool get offline => lamp == Lamp.offline || relayCut;
 }
+
+/// What the lamp of a device the relay keeps away says (spec 2026-12-18-rapp-service-down-banner §3.5).
+const relayCutWord = '中继连不上';
 
 /// What the lamp of a device folded on 全景 says: it is left alone, so there is no link to tell of.
 const foldedLampWord = '没连接';
@@ -103,6 +111,8 @@ List<DeviceColumn> deviceColumns({
   String? localName,
   /// The devices the user folded on 全景 (SF-261212-11): not connected, so their lamp says only that.
   Set<String> folded = const {},
+  /// Devices the relay keeps away (spec 2026-12-18-rapp-service-down-banner §3.5): 「中继连不上」, not 「离线」.
+  Set<String> relayCut = const {},
 }) {
   String pathOf(List<SessionEntry> es) {
     for (final e in es) {
@@ -137,14 +147,23 @@ List<DeviceColumn> deviceColumns({
       id: h.id,
       // The center service's name first (it follows a rename at once), as everywhere else.
       name: name(h.id),
-      lamp: folded.contains(h.id) ? Lamp.notOpened : p?.lamp ?? Lamp.connecting,
-      word: folded.contains(h.id) ? foldedLampWord : p?.word ?? '连接中',
+      lamp: folded.contains(h.id)
+          ? Lamp.notOpened
+          : relayCut.contains(h.id)
+              ? Lamp.disconnected
+              : p?.lamp ?? Lamp.connecting,
+      word: folded.contains(h.id)
+          ? foldedLampWord
+          : relayCut.contains(h.id)
+              ? relayCutWord
+              : p?.word ?? '连接中',
       path: pathOf(es),
       entries: es,
       version: p?.apps?.version,
       // A fresh app list first; a downgraded host that no longer says keeps what the hub saved.
       os: parseOs(p?.apps?.os ?? h.os),
       prelogin: p?.apps?.prelogin == true,
+      relayCut: !folded.contains(h.id) && relayCut.contains(h.id),
     ));
   }
   for (final e in entries) {
