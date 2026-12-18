@@ -35,7 +35,8 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
 fi
 work=$(mktemp -d "$dist/.headless.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-git archive --format=tar -o "$work/src.tar" HEAD rust services scripts/linux-headless LICENSE
+# What the Rust crates include_str! from outside rust/ comes along (gui/assets, integrations/host, docs/superpowers…).
+git archive --format=tar -o "$work/src.tar" HEAD rust services scripts/linux-headless LICENSE integrations gui/assets gui/lib docs/superpowers
 commit=$(git rev-parse HEAD)
 echo "== cargo build in $image (version $version, -j ${JOBS:-4})"
 docker run --rm --platform linux/arm64 \
