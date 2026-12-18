@@ -17,6 +17,9 @@ use std::path::Path;
 const RESTARTER: &str = "自动重开";
 #[cfg(unix)]
 const RESTART_NOTE: &str = "常驻终端重开了，要接着跑原来的命令";
+/// The same for a terminal handed to the Host (adopt-term spec §2.4).
+#[cfg(unix)]
+const RESTART_NOTE_ADOPTED: &str = "交给 Host 的终端重开了，要接着跑原来的命令";
 
 /// What a terminal is like for a send (§4.4's table).
 #[derive(Debug, PartialEq)]
@@ -550,6 +553,13 @@ impl Worker {
     /// Something done without asking: what let it through (`by`), and whether it was the Host's.
     #[allow(clippy::too_many_arguments)]
     fn audit_open(&self, via: &str, who: Who<'_>, st: &Status, v: &Verdict, trust: &Trust, text: &str, note: Option<&str>) {
+        self.audit_open_as(via, who, st, v, trust, text, note, false)
+    }
+
+    /// [`Worker::audit_open`]; `as_host`: it was let through as the Host's whoever asked (a terminal opened again: adopt-term
+    /// spec §2.4).
+    #[allow(clippy::too_many_arguments)]
+    fn audit_open_as(&self, via: &str, who: Who<'_>, st: &Status, v: &Verdict, trust: &Trust, text: &str, note: Option<&str>, as_host: bool) {
         let Who { caller, here, name: caller_name } = who;
         let kind = match v {
             Verdict::Kinds(k) => k.clone(),
@@ -568,7 +578,7 @@ impl Worker {
             note: note.map(String::from),
             decision: audit::decision::OPEN.into(),
             by: opened_by(v, trust),
-            host: Some(self.host_related(caller.as_ref().filter(|_| here).map(|c| c.term.as_str()), st)),
+            host: Some(as_host || self.host_related(caller.as_ref().filter(|_| here).map(|c| c.term.as_str()), st)),
             ..Default::default()
         });
     }
@@ -998,7 +1008,7 @@ impl Worker {
         let trust = self.gate.trust();
         if crate::gate::decide(&verdict, &trust, host) == Decision::Open {
             let who = Who { caller: &None, here: false, name: RESTARTER };
-            self.audit_open(audit::via::RESTART, who, st, &verdict, &trust, line, None);
+            self.audit_open_as(audit::via::RESTART, who, st, &verdict, &trust, line, None, host);
             return Ok(true);
         }
         let gone = std::future::pending::<()>();
@@ -1015,7 +1025,7 @@ impl Worker {
             enter: true,
             keys: vec![],
             verdict,
-            note: Some(RESTART_NOTE.into()),
+            note: Some(if self.is_adopted(&pty_id(st)) { RESTART_NOTE_ADOPTED } else { RESTART_NOTE }.into()),
             st_seq: at.st().map(|s| s.seq),
             input: at.input,
             since: now(),

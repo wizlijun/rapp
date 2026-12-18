@@ -133,11 +133,24 @@ impl Worker {
         launch_with: Option<&Path>,
         gated: Option<&Path>,
     ) -> Worker {
+        Worker::start_env(dir, config, bin_path, launch_with, gated, &[]).await
+    }
+
+    /// [`Worker::start_opts`] with `env` set for serve.
+    async fn start_env(
+        dir: tempfile::TempDir,
+        config: Option<&str>,
+        bin_path: Option<&Path>,
+        launch_with: Option<&Path>,
+        gated: Option<&Path>,
+        env: &[(&str, &str)],
+    ) -> Worker {
         let path = dir.path().join("term.json");
         // `{"allow":true}` unless a test says otherwise.
         std::fs::write(&path, config.unwrap_or(r#"{"allow":true}"#)).unwrap();
         let mut c = command(&path);
         c.env("RAPP_TOKEN", TOKEN);
+        c.envs(env.iter().copied());
         match gated {
             Some(root) => c.arg("--data-root").arg(root),
             None => c.arg("--no-gates"),
@@ -5550,6 +5563,11 @@ async fn an_external_round_lets_nothing_through_until_the_host_rests() {
 /// A worker that opens real windows ([`launcher`]) and, with `root`, has the gates on; its shells find the stand-in services
 /// `names` first ([`fake::fake_bin`]: each writes its arguments to `<name>.log` and stays). The directory the logs are in.
 async fn restart_worker(names: &[&str], root: Option<&Path>) -> (Worker, std::path::PathBuf) {
+    restart_worker_env(names, root, &[]).await
+}
+
+/// [`restart_worker`] with `env` set for serve.
+async fn restart_worker_env(names: &[&str], root: Option<&Path>, env: &[(&str, &str)]) -> (Worker, std::path::PathBuf) {
     let dir = short_dir();
     let script = launcher(dir.path(), "");
     let (bin, home) = (dir.path().join("bin"), dir.path().join("home"));
@@ -5562,7 +5580,7 @@ async fn restart_worker(names: &[&str], root: Option<&Path>) -> (Worker, std::pa
         std::fs::write(home.join(f), format!("{rc}PATH='{}':$PATH\n", bin.display())).unwrap();
     }
     let logs = dir.path().to_path_buf();
-    (Worker::start_opts(dir, None, None, Some(&script), root).await, logs)
+    (Worker::start_env(dir, None, None, Some(&script), root, env).await, logs)
 }
 
 /// An `open_cmd` of `who`, kept or not, of the terminal `name` in `cwd` running `argv`.
@@ -6177,4 +6195,256 @@ async fn a_bad_list_is_put_aside() {
     let line = err.lines().find(|l| l.contains("adopt_bad")).unwrap_or_default().to_string();
     eprintln!("adopt: the log says {line}");
     assert!(line.contains("adopt.json.bad"), "{err}");
+}
+
+
+// ---- 接管的终端重启后回来 (adopt-term spec §2.4, part 2) ----
+
+/// An `open_cmd` of no terminal (a person's, as nobody opened it) of `name` in `cwd` running `argv`.
+fn open_person(name: &str, cwd: &str, argv: &[&str]) -> Value {
+    json!({"op": "open_cmd", "here": DEV, "name": name, "cwd": cwd, "argv": argv, "hold": 1})
+}
+
+/// The times `id` was opened again, as `restart.json` has them.
+fn restarts(w: &Worker, id: &str) -> usize {
+    let b = std::fs::read(w.pty_dir().join("restart.json")).unwrap_or_default();
+    let v: Value = serde_json::from_slice(&b).unwrap_or_default();
+    v[id]["at"].as_array().map_or(0, Vec::len)
+}
+
+/// Waits until the row of `id` in `told` has `restart_ran` `want`; that row.
+async fn ran_is(w: &Worker, id: &str, want: &str) -> Value {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let row = told_of(w, id).await;
+        if row["restart_ran"] == want {
+            return row;
+        }
+        assert!(Instant::now() < end, "never {want}: {row}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Spec §2.4: a person's terminal handed to the Host, taken away while serve was not running, is opened again: same id,
+/// name, directory, still handed over; one only a person opened, not handed over, stays away.
+#[tokio::test]
+async fn a_terminal_handed_over_comes_back_after_serve_starts_again() {
+    let (w, logs) = restart_worker(&["llmd", "workd"], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_h, _host) = host_on(&w).await;
+    let (_d, cwd) = real_dir();
+    let llm = opened(&one(&w, open_person("llm", &cwd, &["llmd", "serve", "--port", "8101"])).await);
+    let work = opened(&one(&w, open_person("work", &cwd, &["workd", "x"])).await);
+    assert_eq!(one(&w, adopt_req(&llm, false, true, None)).await["adopted"], true);
+    let (llm_log, work_log) = (logs.join("llmd.log"), logs.join("workd.log"));
+    wait_log(&llm_log, |l| !l.is_empty()).await;
+    wait_log(&work_log, |l| !l.is_empty()).await;
+    wait_snap(&w, &llm, |s| s.cmd.as_deref() == Some("llmd serve --port 8101")).await;
+    wait_snap(&w, &work, |s| s.cmd.is_some()).await;
+    let script = logs.join("launch.sh");
+    let pids = [pid_of(&w, &llm).await.unwrap(), pid_of(&w, &work).await.unwrap()];
+    let (_, _, code, dir) = w.stop_keeping().await;
+    assert_eq!(code, Some(0));
+    std::fs::remove_file(&llm_log).unwrap();
+    std::fs::remove_file(&work_log).unwrap();
+    for p in pids {
+        unsafe { libc::kill(p as i32, libc::SIGTERM) };
+        gone_within(p, Duration::from_secs(5));
+    }
+    let w = Worker::start_with(dir, None, None, Some(&script)).await;
+    let pid = back(&w, &llm, None, Duration::from_secs(20)).await;
+    let lines = wait_log(&llm_log, |l| !l.is_empty()).await;
+    eprintln!("adopt-restart: back as {llm} (holder {pid}), its command wrote {lines:?}");
+    assert_eq!(lines[0], "serve --port 8101");
+    let st = pty::wait_status(&w.pty_dir(), "llm").await;
+    assert_eq!((st.key.as_deref(), st.name.as_str()), (Some(key_in(&llm)), "llm"), "the same id and name");
+    wait_cwd(&w.pty_dir(), "llm").await;
+    assert_eq!(pty::wait_status(&w.pty_dir(), "llm").await.cwd.as_deref(), Some(cwd.as_str()), "the same directory");
+    let row = told_of(&w, &llm).await;
+    eprintln!("adopt-restart: rapp term ls row {row}");
+    assert_eq!((&row["adopted"], row["restarted"].as_u64().is_some_and(|t| t > 0), &row["by"]), (&json!(true), true, &Value::Null), "{row}");
+    assert!(row.get("keep").is_none(), "handed over is not kept: {row}");
+    stays_away(&w, &work, Duration::from_secs(6)).await;
+    assert!(!work_log.exists(), "one not handed over ran again");
+    stop_all(w).await;
+}
+
+/// Spec §2.4 (M2): a keep mark changed on another terminal does not take away the count of one handed over; the fourth time
+/// within ten minutes it stops, and the list's own row (and `told`) says so, as handed over.
+#[tokio::test]
+async fn another_keep_mark_leaves_the_count_and_the_fourth_time_it_stops() {
+    let (w, logs) = restart_worker(&["llmd"], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_h, _host) = host_on(&w).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let llm = opened(&one(&w, open_person("llm", &cwd, &["llmd", "serve"])).await);
+    one(&w, adopt_req(&llm, false, true, None)).await;
+    let other = opened(&one(&w, open_keep(&boss, "other", &cwd, &[], true)).await);
+    let log = logs.join("llmd.log");
+    wait_log(&log, |l| !l.is_empty()).await;
+    wait_snap(&w, &llm, |s| s.cmd.is_some()).await;
+    for n in 1..=2 {
+        let was = pid_of(&w, &llm).await;
+        std::fs::remove_file(&log).unwrap();
+        take_away(&w, &llm).await;
+        back(&w, &llm, was, Duration::from_secs(20)).await;
+        wait_log(&log, |l| !l.is_empty()).await;
+        eprintln!("adopt-restart: taken away {n}, back");
+    }
+    assert_eq!(restarts(&w, &llm), 2);
+    // Another terminal's keep mark, off and on again.
+    assert_eq!(one(&w, keep_cmd(&boss, &other, true)).await["keep"], false);
+    assert_eq!(one(&w, keep_cmd(&boss, &other, false)).await["keep"], true);
+    eprintln!("adopt-restart: after another keep mark changed, opened again {} times", restarts(&w, &llm));
+    assert_eq!(restarts(&w, &llm), 2, "the count stays");
+    let was = pid_of(&w, &llm).await;
+    std::fs::remove_file(&log).unwrap();
+    take_away(&w, &llm).await;
+    back(&w, &llm, was, Duration::from_secs(20)).await;
+    wait_log(&log, |l| !l.is_empty()).await;
+    std::fs::remove_file(&log).unwrap();
+    take_away(&w, &llm).await;
+    stays_away(&w, &llm, Duration::from_secs(8)).await;
+    assert!(!log.exists(), "it ran again");
+    let list = one(&w, json!({"op": "list"})).await;
+    let stopped = list["hosts"][0]["stopped"].clone();
+    eprintln!("adopt-restart: taken away 4, not back; the list's stopped: {stopped}");
+    assert_eq!((&stopped[0]["id"], &stopped[0]["n"], &stopped[0]["adopted"]), (&json!(llm), &json!(3), &json!(true)), "{list}");
+    let told = one(&w, json!({"op": "told"})).await;
+    assert_eq!(told["stopped"][0]["id"], llm, "{told}");
+    // Still handed over: a person may restore it.
+    assert!(adopted_ids(&w).await.contains(&llm));
+    stop_all(w).await;
+}
+
+/// Spec §2.4: ended by a person, given back: they stay away, and off the list; one put away stays away, is still handed over,
+/// and taken up again it is so still.
+#[tokio::test]
+async fn what_was_ended_or_given_back_stays_away_and_one_put_away_stays_handed_over() {
+    let names = ["endd", "parkd", "offd"];
+    let (w, logs) = restart_worker(&names, None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_h, _host) = host_on(&w).await;
+    let (_d, cwd) = real_dir();
+    let mut ids = Vec::new();
+    for n in names {
+        let id = opened(&one(&w, open_person(n, &cwd, &[n, "run"])).await);
+        one(&w, adopt_req(&id, false, true, None)).await;
+        wait_log(&logs.join(format!("{n}.log")), |l| !l.is_empty()).await;
+        wait_snap(&w, &id, |s| s.cmd.is_some()).await;
+        ids.push(id);
+    }
+    let [ended, parked, off] = <[String; 3]>::try_from(ids.clone()).unwrap();
+    for n in names {
+        std::fs::remove_file(logs.join(format!("{n}.log"))).unwrap();
+    }
+    assert_eq!(one(&w, json!({"op": "end", "term": ended})).await, json!({"ok": true}));
+    assert_eq!(one(&w, park(&parked, true)).await["ok"], true);
+    assert_eq!(one(&w, adopt_req(&off, true, true, None)).await["adopted"], false);
+    take_away(&w, &off).await;
+    for (id, how) in [(&ended, "ended"), (&parked, "parked"), (&off, "signal")] {
+        assert_eq!(wait_snap(&w, id, |s| s.end.is_some()).await.end.unwrap().how, how, "{id}");
+    }
+    stays_away(&w, &off, Duration::from_secs(4)).await;
+    for id in &ids {
+        stays_away(&w, id, Duration::from_millis(400)).await;
+    }
+    for n in names {
+        assert!(!logs.join(format!("{n}.log")).exists(), "{n} ran again");
+    }
+    let listed = adopted_ids(&w).await;
+    eprintln!("adopt-restart: none came back; on the list now: {listed:?}");
+    assert_eq!(listed, [parked.clone()], "the one ended and the one given back are off it");
+    // Taken up again: still handed over.
+    assert_eq!(one(&w, resume(&parked)).await["ok"], true);
+    back(&w, &parked, None, Duration::from_secs(10)).await;
+    assert_eq!(told_of(&w, &parked).await["adopted"], true);
+    stop_all(w).await;
+}
+
+/// Spec §2.4 (S1): with the Host at work, what `trust.json` lets the Host do runs again at once (`via: restart`, the Host's);
+/// with no Host, it waits a while for one: marked meanwhile, as the Host's; not, a card for a person and nothing runs.
+#[tokio::test]
+async fn opened_again_as_the_hosts_only_while_the_host_is_at_work() {
+    let root = gate_root(&["read-only"]);
+    let (w, _) = restart_worker_env(&[], Some(root.path()), &[("RAPP_TERM_HOST_WAIT_MS", "4000")]).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_h, host) = host_on(&w).await;
+    let (_d, cwd) = real_dir();
+    std::fs::write(Path::new(&cwd).join("f"), "hello\n").unwrap();
+    // A person's: what it runs a person allows at the open.
+    let v = one(&w, open_person("tail", &cwd, &["tail", "-f", "f"])).await;
+    assert_eq!(v["error"], "waiting", "{v}");
+    let id = v["term"].as_str().unwrap().to_string();
+    let seq = row_of(&w, &id).await["ps"]["seq"].clone();
+    assert_eq!(w.ask(person(&id, &seq, "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    wait_snap(&w, &id, |s| s.cmd.as_deref() == Some("tail -f f")).await;
+    one(&w, adopt_req(&id, false, true, None)).await;
+    // What was let through on opening again (a person's no is a line too).
+    let restarts_of = |root: &Path| audit_lines(root).into_iter().filter(|l| l["via"] == "restart" && l["decision"] == "open").collect::<Vec<_>>();
+
+    // 1. The Host at work: let through as the Host's.
+    let was = pid_of(&w, &id).await;
+    take_away(&w, &id).await;
+    back(&w, &id, was, Duration::from_secs(20)).await;
+    let row = ran_is(&w, &id, "convo").await;
+    let l = restarts_of(root.path());
+    eprintln!("adopt-restart: Host at work: {} row restart_ran={}", l.last().unwrap(), row["restart_ran"]);
+    assert_eq!((&l[0]["decision"], &l[0]["text"], &l[0]["host"]), (&json!("open"), &json!("tail -f f"), &json!(true)), "{l:?}");
+    wait_screen(&w, &id, "hello").await;
+
+    // 2. No Host, none comes: a card, nothing runs.
+    assert_eq!(one(&w, json!({"op": "mark_host"})).await, json!({"ok": true}));
+    let was = pid_of(&w, &id).await;
+    take_away(&w, &id).await;
+    back(&w, &id, was, Duration::from_secs(20)).await;
+    let waiting = ran_is(&w, &id, "host").await;
+    eprintln!("adopt-restart: no Host: waits for one: restart_ran={}", waiting["restart_ran"]);
+    let row = ran_is(&w, &id, "waiting").await;
+    eprintln!("adopt-restart: no Host came: card {} restart_ran={}", row["card"], row["restart_ran"]);
+    assert!(row["card"].is_object(), "{row}");
+    assert_eq!(restarts_of(root.path()).len(), 1, "nothing more let through");
+    let seq = row["ps"]["seq"].clone();
+    assert_eq!(w.ask(person(&id, &seq, "Rapp-Deny", None)).await, [json!({"ok": true})]);
+
+    // 3. No Host at first, marked within the wait: as the Host's.
+    let was = pid_of(&w, &id).await;
+    take_away(&w, &id).await;
+    back(&w, &id, was, Duration::from_secs(20)).await;
+    ran_is(&w, &id, "host").await;
+    assert_eq!(one(&w, json!({"op": "mark_host", "term": host})).await, json!({"ok": true}));
+    ran_is(&w, &id, "convo").await;
+    let l = restarts_of(root.path());
+    eprintln!("adopt-restart: Host marked within the wait: {}", l.last().unwrap());
+    assert_eq!((l.len(), &l[1]["host"]), (2, &json!(true)), "{l:?}");
+    stop_all(w).await;
+}
+
+/// Spec §2.4: what ran is not known for sure (here, nothing but its shell): only the shell, and the row says so.
+#[tokio::test]
+async fn not_known_for_sure_only_the_shell() {
+    let (w, _) = restart_worker(&[], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_h, _host) = host_on(&w).await;
+    let (_d, cwd) = real_dir();
+    let id = opened(&one(&w, open_person("sh", &cwd, &[])).await);
+    one(&w, adopt_req(&id, false, true, None)).await;
+    wait_snap(&w, &id, |s| s.cwd.is_some()).await;
+    let was = pid_of(&w, &id).await;
+    take_away(&w, &id).await;
+    back(&w, &id, was, Duration::from_secs(20)).await;
+    let row = ran_is(&w, &id, "shell").await;
+    eprintln!("adopt-restart: only the shell: {row}");
+    stop_all(w).await;
 }

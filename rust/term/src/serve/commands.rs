@@ -462,6 +462,7 @@ impl Worker {
                     ("keep", self.is_kept(&pty_id(s)).then_some(json!(true))),
                     ("adopted", self.is_adopted(&pty_id(s)).then_some(json!(true))),
                     ("restarted", self.restart.restarted(&pty_id(s), s.pid).map(|t| json!(t))),
+                    ("restart_ran", self.restart.restarted(&pty_id(s), s.pid).and_then(|_| self.restart.ran(&pty_id(s), s.pid)).map(|r| json!(r))),
                     ("risk", self.is_risk(&pty_id(s)).then_some(json!(true))),
                     ("external_round", super::risk::in_round(&self.rounds, &pty_id(s)).then_some(json!(true))),
                     ("ai", s.ai.as_ref().map(|x| json!(x))),
@@ -476,9 +477,13 @@ impl Worker {
             })
             .collect();
         let mut v = json!({ "ok": true, "busy": busy, "terms": terms });
-        // For the Host's patrol (adopt-term spec §2.1.1 C1).
+        // For the Host's patrol (adopt-term spec §2.1.1 C1, §2.4).
         if let Some(at) = *super::lock(&self.adopt_bad) {
             v["adopt_bad"] = json!(at);
+        }
+        let stopped = self.stopped_rows();
+        if !stopped.is_empty() {
+            v["stopped"] = json!(stopped);
         }
         v
     }
@@ -1035,13 +1040,18 @@ impl Worker {
             if !changed {
                 return;
             }
-            if !keep {
+            // What came of opening it again goes, unless it is opened again as handed to the Host (adopt-term spec §2.4).
+            if !keep && !self.is_adopted(id) {
                 self.restart.forget(id);
             }
             // Those gone for good with no record left go from both.
             kept.retain(|k| k == id || key::named(k).is_some_and(|k| saved::path(&self.opts.pty_dir, &k).exists()));
             kept.clone()
         };
+        // By all that is opened again: never the count of a terminal handed to the Host (adopt-term spec §2.4, M2).
+        #[cfg(unix)]
+        self.restart_retain();
+        #[cfg(not(unix))]
         self.restart.retain(&ids);
         let _ = super::kept::save(&self.opts.pty_dir, &ids);
         self.rescan.send_modify(|g| *g += 1);
@@ -1054,13 +1064,16 @@ impl Worker {
 
     /// The kept terminals not opened again any more (kept-restart spec §5), for the list: their names from their records.
     pub(super) fn stopped_rows(&self) -> Vec<super::kept::StoppedRow> {
-        let kept = super::lock(&self.kept).clone();
+        // Those handed to the Host as well (adopt-term spec §2.4, M2).
+        let mut set = super::lock(&self.kept).clone();
+        set.extend(super::lock(&self.adopted).keys().cloned());
         self.restart
-            .stopped(&kept)
+            .stopped(&set)
             .into_iter()
             .map(|(id, at, n)| {
                 let name = key::named(&id).and_then(|k| saved::read(&self.opts.pty_dir, &k)).map(|s| s.name).unwrap_or_default();
-                super::kept::StoppedRow { name: super::plain(name), id, at, n }
+                let adopted = self.is_adopted(&id);
+                super::kept::StoppedRow { name: super::plain(name), id, at, n, adopted }
             })
             .collect()
     }

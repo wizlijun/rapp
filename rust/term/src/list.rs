@@ -83,6 +83,11 @@ pub struct TermRow {
     /// was not, or was opened by a person since.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub restarted: u64,
+    /// What came of what it ran, once opened again (adopt-term spec §2.4), while `restarted` is there: `convo` it runs again,
+    /// `shell` only its shell (not known for sure what), `waiting` on a card for a person, `host` waiting for the Host to be
+    /// at work (a terminal handed to the Host).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_ran: Option<String>,
 }
 
 fn is_zero(n: &u64) -> bool {

@@ -148,6 +148,9 @@ pub struct ServeOpts {
     pub data_root: Option<PathBuf>,
     /// Whether the gates are on (exec-permission spec §4.4–§4.6). Always, but for tests of other things.
     pub gates: bool,
+    /// How long a terminal handed to the Host and opened again waits for the Host to be marked before what it ran goes to a
+    /// person (adopt-term spec §2.4): 5 minutes; `RAPP_TERM_HOST_WAIT_MS` for tests.
+    pub host_wait: Duration,
 }
 
 impl ServeOpts {
@@ -172,6 +175,7 @@ impl ServeOpts {
             prompt_wait: Duration::from_secs(20),
             data_root,
             gates: true,
+            host_wait: std::env::var("RAPP_TERM_HOST_WAIT_MS").ok().and_then(|m| m.parse().ok()).map_or(Duration::from_secs(300), Duration::from_millis),
         }
     }
 }
@@ -571,6 +575,7 @@ fn mark_restarted(rows: &mut [TermRow], statuses: &[Status], book: &kept::Book) 
     for r in rows {
         let pid = statuses.iter().find(|s| pty_id(s) == r.id).map(|s| s.pid);
         r.restarted = pid.and_then(|p| book.restarted(&r.id, p)).unwrap_or(0);
+        r.restart_ran = pid.filter(|_| r.restarted > 0).and_then(|p| book.ran(&r.id, p));
     }
 }
 
@@ -2413,6 +2418,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             need: s.need.clone(),
             projects: Vec::new(),
             restarted: 0,
+            restart_ran: None,
         })
         .collect()
 }
@@ -2972,6 +2978,7 @@ mod tests {
             need: None,
             projects: Vec::new(),
             restarted: 0,
+            restart_ran: None,
         };
         let hosts =
             vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None, stopped: Vec::new(), adopt: false }];
