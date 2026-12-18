@@ -472,13 +472,13 @@ pub fn dir_of(given: Option<PathBuf>, env: Option<OsString>, cwd: PathBuf) -> Pa
 }
 
 /// The terminals of this device, as `rapp term ls` has them, and whether some did not answer; the error says why not.
-async fn terms_busy() -> Result<(Vec<Row>, bool), String> {
+async fn terms_busy() -> Result<(Vec<Row>, bool, terms::Notes), String> {
     match ipc::call(json!({"cmd": "term_ls"}), CALL).await {
         Ok(r) if r["ok"] == true => {
             if r["busy"] == true && r["terms"].as_array().is_none_or(Vec::is_empty) {
                 return Err("有终端没有回应，看不清有哪些终端".into());
             }
-            Ok((terms::rows_from_ls(&r), r["busy"] == true))
+            Ok((terms::rows_from_ls(&r), r["busy"] == true, terms::notes_from_ls(&r)))
         }
         Ok(r) => Err(format!("没有成功：{}", crate::say::plain(r["error"].as_str().unwrap_or("")))),
         Err(Gone) => Err(crate::NOT_RUNNING.into()),
@@ -486,7 +486,7 @@ async fn terms_busy() -> Result<(Vec<Row>, bool), String> {
 }
 
 async fn terms() -> Result<Vec<Row>, String> {
-    terms_busy().await.map(|(rows, _)| rows)
+    terms_busy().await.map(|(rows, ..)| rows)
 }
 
 /// Whether this device's Host component runs the patrol: then a round run here queues its reasons for it to send.
@@ -627,15 +627,16 @@ pub async fn run(what: What, o: Opts) {
             out.ok(json!({"sent": true, "result": said}), &said)
         }
         What::Patrol { dry } => {
-            let p = Patrol::begin(&dir, Now::local(), "cli").unwrap_or_else(|e| fail_of(out, &e));
+            let mut p = Patrol::begin(&dir, Now::local(), "cli").unwrap_or_else(|e| fail_of(out, &e));
             if !p.has_snapshot() {
                 drop(p);
                 say_wake(out, "", &["还没有上一轮的快照，先运行 rapp host init".into()]);
             }
-            let rows = terms_busy().await.map(|(mut rows, busy)| {
+            let rows = terms_busy().await.map(|(mut rows, busy, notes)| {
                 if busy {
                     p.fill_missing(&mut rows);
                 }
+                p.set_notes(notes);
                 rows
             });
             let queue = !dry && component_patrols().await;
