@@ -204,9 +204,39 @@ pub fn agy_windows(rec: &Value) -> Vec<Window> {
             (None, Some((_, kind))) => kind,
             (None, None) => "5h".to_string(),
         };
-        out.push(Window::new(kind, model, used, reset_of(&b, at), at));
+        let read = b["rapp_read_at"].as_i64().unwrap_or(at);
+        out.push(Window::new(kind, model, used, reset_of(&b, read), read));
     }
     out
+}
+
+/// What `rapp statusline --agy` recorded of the account: `(plan, email)` from `data.plan_tier` and `data.email`.
+pub fn agy_account(rec: &Value) -> (Option<String>, Option<String>) {
+    let d = &rec["data"];
+    let email = d["email"]
+        .as_str()
+        .or_else(|| d["account"]["email"].as_str())
+        .map(str::trim)
+        .filter(|e| e.contains('@'))
+        .map(String::from);
+    let plan = d["plan_tier"].as_str().or_else(|| d["plan"].as_str()).and_then(agy_plan);
+    (plan, email)
+}
+
+fn agy_plan(raw: &str) -> Option<String> {
+    let t = raw.trim().to_ascii_lowercase();
+    if t.is_empty() {
+        return None;
+    }
+    if t.contains("ultra") {
+        Some("google-ai-ultra".into())
+    } else if t.contains("pro") {
+        Some("google-ai-pro".into())
+    } else if t == "api" || t.contains("pay-as-you-go") || t.contains("pay as you go") || t.contains("payg") {
+        Some("api".into())
+    } else {
+        None
+    }
 }
 
 /// A bucket name that says its window, `gemini-5h` / `3p-weekly`: (model family, window kind).
@@ -356,5 +386,14 @@ mod tests {
         let got: Vec<_> = ws.iter().map(|w| (w.model.as_deref().unwrap_or(""), w.kind.as_str())).collect();
         assert_eq!(got, [("3p", "5h"), ("3p", "week"), ("gemini", "5h"), ("gemini", "week")], "{ws:?}");
         assert!((ws[3].used_pct - 6.0).abs() < 1e-6);
+
+        let full = json!({"at": 2000, "data": {
+            "email": "oldbruce@gmail.com",
+            "plan_tier": "Google AI Ultra",
+            "quota": {"gemini-5h": {"remaining_fraction": 0.7, "reset_in_seconds": 300, "rapp_read_at": 1500}},
+        }});
+        assert_eq!(agy_account(&full), (Some("google-ai-ultra".into()), Some("oldbruce@gmail.com".into())));
+        let w = &agy_windows(&full)[0];
+        assert_eq!((w.read_at, w.resets_at), (1500, Some(1800)));
     }
 }

@@ -35,16 +35,47 @@ pub struct Model {
     pub name: Option<String>,
 }
 
-/// The models in a tool's output: a line whose first field (up to a tab, else the whole line) is a model id; other
-/// lines (「Fetching available models...」) are left out, and so is an id seen before.
+/// Strips ANSI terminal escape sequences (`\x1b[...X`), in case a CLI prints colour or cursor control on stdout.
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\x1b' {
+            if it.peek() == Some(&'[') {
+                it.next();
+                for ch in it.by_ref() {
+                    if ('@'..='~').contains(&ch) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The models in a tool's output: a line whose first field (up to a tab or a two-space column gap, else the whole
+/// line) is a model id; spinner frames separated by `\r` (「⠋ Fetching available models...」) and prose errors are left
+/// out, and so is an id seen before.
 pub fn parse(text: &str) -> Vec<Model> {
+    let clean = strip_ansi(text);
     let mut out: Vec<Model> = Vec::new();
-    for line in text.lines() {
-        let (id, name) = match line.split_once('\t') {
+    for raw in clean.split(['\r', '\n']) {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (id, name) = match line.split_once('\t').or_else(|| line.split_once("  ")) {
             Some((a, b)) => (a.trim(), Some(b.trim()).filter(|b| !b.is_empty())),
-            None => (line.trim(), None),
+            None => (line, None),
         };
-        let ok = !id.is_empty() && id.len() <= 120 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b));
+        let ok = !id.is_empty()
+            && id.len() <= 120
+            && id.bytes().any(|b| b.is_ascii_alphabetic())
+            && !id.ends_with(':')
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b));
         if ok && out.len() < MAX && !out.iter().any(|m| m.id == id) {
             out.push(Model { id: id.to_string(), name: name.map(str::to_string) });
         }
@@ -163,8 +194,23 @@ mod tests {
             ]
         );
         assert_eq!(json("agy", &agy[..1]), json!({"prog": "agy", "models": [{"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"}]}));
-        // An error said on stdout is no list.
+        // Real agy 1.6.0 stdout: `\r`-separated braille spinner frames followed by space-aligned columns and `\r\n`.
+        let real_agy = "\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high            Gemini 4 Neon (High)\r\ngemini-4-carbon-high          Gemini 4 Carbon (High)\r\ngemini-4-hydrogen-low         Gemini 4 Hydrogen (Low)\r\ngemini-pro-orchestrator-neon  Orchestrator (Neon)\r\ngemini-pro-orchestrator       Orchestrator (Carbon)\r\nclaude-opus-5-5-high          Claude Opus 5.5 (High)\r\n";
+        let got = parse(real_agy);
+        assert_eq!(
+            got,
+            [
+                Model { id: "gemini-4-neon-high".into(), name: Some("Gemini 4 Neon (High)".into()) },
+                Model { id: "gemini-4-carbon-high".into(), name: Some("Gemini 4 Carbon (High)".into()) },
+                Model { id: "gemini-4-hydrogen-low".into(), name: Some("Gemini 4 Hydrogen (Low)".into()) },
+                Model { id: "gemini-pro-orchestrator-neon".into(), name: Some("Orchestrator (Neon)".into()) },
+                Model { id: "gemini-pro-orchestrator".into(), name: Some("Orchestrator (Carbon)".into()) },
+                Model { id: "claude-opus-5-5-high".into(), name: Some("Claude Opus 5.5 (High)".into()) },
+            ]
+        );
+        // An error said on stdout, or a bare version number, is no list.
         assert!(parse("Error: not logged in\n").is_empty());
+        assert!(parse("Error:  not logged in\n1.6.0\n").is_empty());
     }
 
     fn quick(_: &Path) -> Option<Vec<Model>> {
