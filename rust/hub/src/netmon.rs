@@ -140,6 +140,11 @@ struct Monitor {
     recheck: bool,
     /// What was pushed last: level, rtt, loss, when.
     sent: Option<(Level, Option<u32>, f64, Instant)>,
+    /// The latest failure to reach the relay (a dial, an enroll, a refused key), for the `down` event's
+    /// `error`; cleared once the relay takes a connection.
+    last_error: Option<String>,
+    /// The `error` and next dial last pushed with a `down` event: either changing pushes again.
+    sent_down: Option<(String, Option<Instant>)>,
 }
 
 impl Monitor {
@@ -166,6 +171,8 @@ impl Monitor {
             addrs,
             recheck: false,
             sent: None,
+            last_error: None,
+            sent_down: None,
         }
     }
 
@@ -196,6 +203,7 @@ impl Monitor {
             Cached::Refused => {
                 self.conn = None;
                 self.meter.down();
+                self.last_error.get_or_insert_with(|| "bad key".into());
             }
             Cached::Gone => {
                 self.conn = None;
@@ -249,9 +257,13 @@ impl Monitor {
             Ok(Err(e)) => {
                 // Warn, not debug: a redial failing again and again is what a dead socket looks like.
                 hub.log.msg(Lvl::Warn, format_args!("relay dial: {e:#}"));
+                self.last_error = Some(format!("{e:#}"));
                 self.failed(now);
             }
-            Err(_) => self.failed(now),
+            Err(_) => {
+                self.last_error = Some("dial failed".into());
+                self.failed(now);
+            }
         }
     }
 
@@ -272,6 +284,7 @@ impl Monitor {
         self.wake(now);
         match tokio::time::timeout(ENROLL_WAIT, c.ensure_enrolled()).await {
             Ok(Ok(())) => {
+                self.last_error = None;
                 self.backoff = BACKOFF_FIRST;
                 self.next_dial = now;
                 let (h, c) = (hub.clone(), c.clone());
@@ -279,6 +292,7 @@ impl Monitor {
             }
             Ok(Err(e)) => {
                 hub.log.msg(Lvl::Warn, format_args!("relay enroll: {e:#}"));
+                self.last_error = Some(format!("{e:#}"));
                 if rapp_conn::relay::relay_said_no(&e) {
                     self.meter.down();
                     self.next_dial = now + ENROLL_REFUSED_WAIT;
@@ -288,6 +302,7 @@ impl Monitor {
             }
             Err(_) => {
                 hub.log.msg(Lvl::Warn, format_args!("relay enroll: timed out"));
+                self.last_error = Some("enroll timed out".into());
                 self.failed(now);
             }
         }
@@ -360,20 +375,61 @@ impl Monitor {
         let Some(level) = level else { return };
         let rtt = self.meter.rtt_ms();
         let loss = (self.meter.loss() * 1000.0).round() / 1000.0;
+        let down = (level == Level::Down).then(|| down_detail(self.last_error.as_deref(), self.next_dial, self.dialing.is_some(), now));
         let due = match self.sent {
             None => true,
             Some((l, ..)) if l != level => true,
-            Some((_, r, lo, at)) => (r, lo) != (rtt, loss) && now.duration_since(at) >= EMIT_EVERY,
+            Some((_, r, lo, at)) => {
+                ((r, lo) != (rtt, loss) && now.duration_since(at) >= EMIT_EVERY)
+                    || down.as_ref().is_some_and(|(e, _, next)| self.sent_down.as_ref() != Some(&(e.clone(), *next)))
+            }
         };
         if !due {
             return;
         }
         self.sent = Some((level, rtt, loss, now));
+        self.sent_down = down.as_ref().map(|(e, _, next)| (e.clone(), *next));
         let mut ev = json!({"event":"net","level":level.as_str(),"loss":loss});
         if let Some(ms) = rtt {
             ev["rtt_ms"] = json!(ms);
         }
+        // Why the relay cannot be reached and when the next dial is, for the 「中继连不上」 bar (spec
+        // 2026-12-18-rapp-service-down-banner §5). An older GUI ignores both.
+        if let Some((error, retry, _)) = down {
+            ev["error"] = json!(error);
+            if let Some(ms) = retry {
+                ev["retry_in_ms"] = json!(ms);
+            }
+        }
         *hub.net.last.lock().unwrap() = Some(ev.clone());
         hub.emit(ev, &None).await;
+    }
+}
+
+/// A `down` event's `error` (the latest failure; `no reply` when nothing failed but probes went
+/// unanswered), how long until the next dial (0 while one is in flight; None when none is due), and
+/// that dial's time (None while one is in flight), which tells a new failure from the same one.
+fn down_detail(last_error: Option<&str>, next_dial: Instant, dialing: bool, now: Instant) -> (String, Option<u64>, Option<Instant>) {
+    let error = last_error.filter(|e| !e.is_empty()).unwrap_or("no reply").to_string();
+    if dialing {
+        return (error, Some(0), None);
+    }
+    let ms = next_dial.saturating_duration_since(now).as_millis() as u64;
+    (error, Some(ms), Some(next_dial))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn down_detail_says_why_and_when() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(4);
+        assert_eq!(down_detail(Some("relay unreachable: timed out"), later, false, now), ("relay unreachable: timed out".into(), Some(4000), Some(later)));
+        assert_eq!(down_detail(None, now, false, now), ("no reply".into(), Some(0), Some(now)));
+        assert_eq!(down_detail(Some(""), later, true, now), ("no reply".into(), Some(0), None));
+        // A dial that is already due waits no time.
+        assert_eq!(down_detail(Some("bad key"), now, false, later).1, Some(0));
     }
 }
