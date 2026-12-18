@@ -77,7 +77,15 @@ void main() {
     test('plans, models and windows', () {
       expect([aiPlanName('claude-max-20x'), aiPlanName('chatgpt-plus'), aiPlanName('google-ai-pro'), aiPlanName('api'), aiPlanName('none'), aiPlanName('unknown')],
           ['Max 20x', 'Plus', 'Google AI Pro', 'API 按量', '只统计 token', '未知']);
-      expect([aiModelShort('claude-opus-5-5'), aiModelShort('gemini-3-pro', cap: true), aiModelShort('gpt-5-codex')], ['opus', 'Pro', 'codex']);
+      expect([
+        aiModelShort('claude-opus-5-5'),
+        aiModelShort('gemini-3-pro', cap: true),
+        aiModelShort('gpt-5-codex'),
+        aiModelShort('gemini-4-carbon-high'),
+        aiModelShort('Gemini 4 Carbon (High)'),
+        aiModelShort('gemini-4-hydrogen-tiered-high'),
+        aiModelShort('gemini-3-5-flash-lite-medium'),
+      ], ['opus', 'Pro', 'codex', 'carbon', 'Carbon', 'hydrogen', 'flash lite']);
       expect([aiWindowName('5h'), aiWindowName('week'), aiWindowName('24h'), aiWindowName('30d')], ['5 小时', '本周', '24 小时', '30 天']);
     });
 

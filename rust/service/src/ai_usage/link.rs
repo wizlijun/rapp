@@ -38,15 +38,20 @@ fn read_json(path: &Path) -> Result<Read, String> {
     }
 }
 
-/// Whether `statusLine` points at the relay.
+/// Whether `statusLine` points at the relay for `p` (`--agy` for agy, without `--agy` for Claude).
 pub fn linked(p: Provider, home: &Path) -> bool {
     let Some(path) = settings_path(p, home) else { return false };
     let Ok((_, m)) = read_json(&path) else { return false };
-    m.get("statusLine").and_then(|s| s["command"].as_str()).is_some_and(is_relay)
+    m.get("statusLine").and_then(|s| s["command"].as_str()).is_some_and(|c| is_relay_for(p, c))
 }
 
-fn is_relay(cmd: &str) -> bool {
+fn is_any_relay(cmd: &str) -> bool {
     cmd.contains("rapp") && cmd.contains("statusline")
+}
+
+fn is_relay_for(p: Provider, cmd: &str) -> bool {
+    let agy_flag = cmd.split_whitespace().any(|w| w == "--agy");
+    is_any_relay(cmd) && ((p == Provider::Agy) == agy_flag)
 }
 
 /// Who owns the user's files, when the service is not that user (macOS system mode): new files are given to them.
@@ -92,7 +97,7 @@ pub fn link(p: Provider, home: &Path, keep: &Path, relay: &str, owner: Owner) ->
     let (before, mut m) = read_json(&path)?;
     check_writable(&path)?;
     let old = m.get("statusLine").cloned();
-    if old.as_ref().and_then(|s| s["command"].as_str()).is_some_and(is_relay) {
+    if old.as_ref().and_then(|s| s["command"].as_str()).is_some_and(|c| is_relay_for(p, c)) {
         return Ok(());
     }
     let mut line = json!({"type": "command", "command": relay});
@@ -103,8 +108,8 @@ pub fn link(p: Provider, home: &Path, keep: &Path, relay: &str, owner: Owner) ->
     m.insert("statusLine".into(), line);
     let mut after = serde_json::to_vec_pretty(&Value::Object(m)).map_err(|e| e.to_string())?;
     after.push(b'\n');
-    // What the relay passes its input on to: the user's own status-bar command, if there was one.
-    let orig_cmd = old.as_ref().and_then(|s| s["command"].as_str()).map(String::from);
+    // What the relay passes its input on to: the user's own status-bar command, if there was one (never our own relay).
+    let orig_cmd = old.as_ref().and_then(|s| s["command"].as_str()).filter(|c| !is_any_relay(c)).map(String::from);
     let relay_keep = relay_dir(home).join(format!("{}.orig.json", p.id()));
     write(&relay_keep, json!({"command": orig_cmd}).to_string().as_bytes(), owner, Some(0o600))?;
     let saved = json!({"existed": before.is_some(), "before": before.as_ref().map(|b| String::from_utf8_lossy(b).into_owned()), "after": String::from_utf8_lossy(&after), "old": old});
@@ -127,7 +132,7 @@ pub fn unlink(p: Provider, home: &Path, keep: &Path, owner: Owner) -> Result<(),
         }
     } else {
         let (_, mut m) = read_json(&path)?;
-        let ours = m.get("statusLine").and_then(|s| s["command"].as_str()).is_some_and(is_relay);
+        let ours = m.get("statusLine").and_then(|s| s["command"].as_str()).is_some_and(is_any_relay);
         if ours {
             match kept.get("old").filter(|o| !o.is_null()) {
                 Some(old) => m.insert("statusLine".into(), old.clone()),
@@ -204,6 +209,24 @@ mod tests {
         link(Provider::Claude, home.path(), keep.path(), "rapp statusline", None).unwrap();
         std::fs::write(home.path().join(".claude/settings.json"), "{}").unwrap();
         assert!(!linked(Provider::Claude, home.path()));
+    }
+
+    #[test]
+    fn agy_link_requires_agy_flag_and_stacks_with_default() {
+        let (home, keep) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let path = settings_path(Provider::Agy, home.path()).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // A statusLine copied from Claude without `--agy` is NOT linked for agy (it would write claude.json), and
+        // linking repairs it without chaining into `rapp statusline`.
+        std::fs::write(&path, r#"{"model":"Gemini 4 Neon (High)","statusLine":{"type":"command","command":"rapp statusline"}}"#).unwrap();
+        assert!(!linked(Provider::Agy, home.path()));
+        link(Provider::Agy, home.path(), keep.path(), "'/opt/rapp-cli' statusline --agy", None).unwrap();
+        assert!(linked(Provider::Agy, home.path()));
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(now["statusLine"]["command"], "'/opt/rapp-cli' statusline --agy");
+        assert_eq!(now["statusLine"]["stack_with_default"], true);
+        let orig: Value = serde_json::from_slice(&std::fs::read(relay_dir(home.path()).join("agy.orig.json")).unwrap()).unwrap();
+        assert!(orig["command"].is_null(), "misconfigured relay must not be chained as user orig command");
     }
 
     #[test]

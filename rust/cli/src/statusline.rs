@@ -36,28 +36,75 @@ const KEEP_PAST_RESET: i64 = 7 * 24 * 3600;
 /// was, until a week after its reset: Claude Code drops a window once its reset time passes, and the service shows such
 /// a window as 已恢复 rather than losing its row (SF-261212-16).
 pub fn record(input: &Value, prev: &Value, agy: bool, now: u64) -> Value {
-    let rate_limits = merge(&input["rate_limits"], &prev["rate_limits"], prev["at"].as_i64().unwrap_or(0), now as i64);
+    let old_at = prev["at"].as_i64().unwrap_or(0);
+    let rate_limits = merge(&input["rate_limits"], &prev["rate_limits"], old_at, now as i64);
     let mut r = json!({"at": now, "rate_limits": rate_limits, "model": input["model"]});
     if agy {
-        r["data"] = input.clone();
+        let mut data = input.clone();
+        if let Some(obj) = data.as_object_mut() {
+            let prev_data = &prev["data"];
+            let quota = merge(&obj.get("quota").cloned().unwrap_or(Value::Null), &prev_data["quota"], old_at, now as i64);
+            if !quota.is_null() {
+                obj.insert("quota".into(), quota);
+            }
+            for k in ["email", "plan_tier"] {
+                let has = obj.get(k).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+                if !has {
+                    if let Some(old_v) = prev_data.get(k).filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())) {
+                        obj.insert(k.into(), old_v.clone());
+                    }
+                }
+            }
+        }
+        r["data"] = data;
     }
     r
 }
 
-fn reset_of(w: &Value) -> Option<i64> {
-    w["resets_at"].as_i64().or_else(|| w["resets_at"].as_f64().map(|f| f as i64))
+fn parse_time(v: &Value) -> Option<i64> {
+    match v {
+        Value::String(s) => chrono::DateTime::parse_from_rfc3339(s).ok().map(|t| t.timestamp()),
+        Value::Number(n) => {
+            let x = n.as_f64()?;
+            Some(if x > 1e12 { (x / 1000.0) as i64 } else { x as i64 })
+        }
+        _ => None,
+    }
+}
+
+fn reset_of(w: &Value, at: i64) -> Option<i64> {
+    for k in ["resets_at", "reset_at", "reset_time", "resetTime", "resetsAt"] {
+        if let Some(t) = parse_time(&w[k]) {
+            return Some(t);
+        }
+    }
+    w["resets_in_seconds"].as_i64().or(w["reset_in_seconds"].as_i64()).map(|s| at + s)
 }
 
 fn used_of(w: &Value) -> Option<f64> {
-    ["used_percentage", "used_percent", "utilization"].iter().find_map(|k| w[*k].as_f64())
+    for k in ["used_percentage", "used_percent", "utilization", "usedPercentage", "usedPercent"] {
+        if let Some(x) = w[k].as_f64() {
+            return Some(x);
+        }
+    }
+    if let Some(f) = w["remaining_fraction"].as_f64().or(w["remainingFraction"].as_f64()) {
+        return Some((1.0 - f) * 100.0);
+    }
+    if let Some(p) = w["remaining_percent"].as_f64().or(w["remainingPercent"].as_f64()) {
+        return Some(100.0 - p);
+    }
+    None
 }
 
 /// Whether reading `new` of a window is newer than `old`.
-fn newer(new: &Value, old: &Value) -> bool {
-    match (reset_of(new), reset_of(old)) {
+fn newer(new: &Value, new_at: i64, old: &Value, old_at: i64) -> bool {
+    let old_read = old["rapp_read_at"].as_i64().unwrap_or(old_at);
+    match (reset_of(new, new_at), reset_of(old, old_read)) {
         (Some(n), Some(o)) if (n - o).abs() > SAME_RESET => n > o,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
         _ => match (used_of(new), used_of(old)) {
-            (Some(n), Some(o)) => n >= o,
+            (Some(n), Some(o)) => n + 1e-6 >= o,
             _ => true,
         },
     }
@@ -82,14 +129,15 @@ fn merge(new: &Value, old: &Value, old_at: i64, now: i64) -> Value {
             }
             o
         };
+        let old_read = o.and_then(|v| v["rapp_read_at"].as_i64()).unwrap_or(old_at);
         let w = match (n, o) {
-            (Some(n), Some(o)) if !newer(n, o) => kept(o),
+            (Some(n), Some(o)) if !newer(n, now, o, old_at) => kept(o),
             (Some(n), _) => {
                 let mut n = n.clone();
                 n["rapp_read_at"] = json!(now);
                 n
             }
-            (None, Some(o)) if reset_of(o).is_some_and(|r| r > now - KEEP_PAST_RESET) => kept(o),
+            (None, Some(o)) if reset_of(o, old_read).is_some_and(|r| r > now - KEEP_PAST_RESET) => kept(o),
             _ => continue,
         };
         out.insert(k.clone(), w);
@@ -290,6 +338,34 @@ mod tests {
         // A record from before this change (no rapp_read_at) counts as read at its own `at`.
         let legacy = json!({"at": 50, "rate_limits": {"five_hour": {"used_percentage": 40.0, "resets_at": 9000}}});
         assert_eq!(record(&json!({}), &legacy, false, 60)["rate_limits"]["five_hour"]["rapp_read_at"], 50);
+    }
+
+    #[test]
+    fn agy_quota_buckets_and_account_survive_an_idle_terminal() {
+        let busy_in = json!({
+            "conversation_id": "c1",
+            "email": "u@example.com",
+            "plan_tier": "Google AI Ultra",
+            "model": {"id": "Gemini 4 Carbon (High)", "effort": "high"},
+            "quota": {
+                "gemini-5h": {"remaining_fraction": 0.60, "reset_time": "2026-12-18T12:00:00Z"},
+                "gemini-weekly": {"remaining_fraction": 0.45, "reset_time": "2026-12-20T04:00:00Z"},
+            }
+        });
+        let busy = record(&busy_in, &Value::Null, true, 100);
+        // An idle agy terminal still holding 0.90 remaining of the same 5h window, or a new terminal with no quota yet:
+        let stale_in = json!({
+            "model": {"id": "Gemini 4 Neon (High)"},
+            "quota": {
+                "gemini-5h": {"remaining_fraction": 0.90, "reset_time": "2026-12-18T12:00:00Z"},
+            }
+        });
+        let merged = record(&stale_in, &busy, true, 160);
+        assert_eq!(merged["data"]["quota"]["gemini-5h"]["remaining_fraction"], 0.60);
+        assert_eq!(merged["data"]["quota"]["gemini-5h"]["rapp_read_at"], 100);
+        assert_eq!(merged["data"]["quota"]["gemini-weekly"]["remaining_fraction"], 0.45);
+        assert_eq!(merged["data"]["email"], "u@example.com");
+        assert_eq!(merged["data"]["plan_tier"], "Google AI Ultra");
     }
 
     #[test]

@@ -207,10 +207,14 @@ fn model_json(provider: &str, model: &str, u: &Use, with_cost: bool) -> Value {
     v
 }
 
-/// Costs are kept to a hundredth of a cent: rounded for showing, not before summing.
+/// Costs are kept to a hundredth of a cent: rounded for showing, not before summing (`-0.0` normalised to `0.0`).
 pub fn round2(x: f64) -> f64 {
-    (x * 10_000.0).round() / 10_000.0
+    let r = (x * 10_000.0).round() / 10_000.0;
+    if r == 0.0 { 0.0 } else { r }
 }
+
+/// Terminal bindings preserved across a provider rescan: `(crew, label, ran_in)`.
+pub type KeptLink = (Option<Crew>, Option<String>, Option<String>);
 
 /// One local day of the Host's team (`Store::crew_row`): working time, tokens and cost in US dollars.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -462,6 +466,49 @@ impl Store {
         Ok(())
     }
 
+    /// Drops `p`'s tasks so they can be rebuilt from `p`'s logs (e.g. upgrading agy from `.db` mtimes to JSONL
+    /// transcripts), returning each session's previously matched terminal bindings (`crew`, `label`, `ran_in`). Recent
+    /// daily rows (within the 90-day task window) are cleared so `settle` sums them anew without stale shadow tasks.
+    pub fn reset_provider(&mut self, p: Provider, now: i64) -> BTreeMap<String, KeptLink> {
+        let pid = p.id();
+        let mut kept = BTreeMap::new();
+        let mut touched_dates = BTreeSet::new();
+        let floor = time::days_before(now, KEEP_TASK_DAYS - 1);
+        self.tasks.retain(|_, t| {
+            if t.provider != pid {
+                return true;
+            }
+            touched_dates.extend(t.dates().into_iter().filter(|d| *d >= floor));
+            if !t.session.contains('@') && (t.crew.is_some() || t.label.is_some() || t.ran_in.is_some()) {
+                kept.insert(t.session.clone(), (t.crew, t.label.clone(), t.ran_in.clone()));
+            }
+            self.tasks_dirty = true;
+            false
+        });
+        for d in touched_dates {
+            if self.daily.remove(&d).is_some() {
+                self.daily_dirty = true;
+            }
+        }
+        kept
+    }
+
+    /// Re-applies terminal bindings saved by `reset_provider` onto rebuilt tasks of `p`.
+    pub fn restore_links(&mut self, p: Provider, kept: &BTreeMap<String, KeptLink>) {
+        for (session, (crew, label, ran_in)) in kept {
+            let id = format!("{}:{session}", p.id());
+            if let Some(c) = crew {
+                self.set_crew(&id, *c);
+            }
+            if let Some(l) = label {
+                self.label(&id, l);
+            }
+            if let Some(r) = ran_in {
+                self.ran_in(&id, r);
+            }
+        }
+    }
+
     /// The tasks active within `[since, until)`, newest first.
     pub fn tasks_between(&self, since: i64, until: i64) -> Vec<&Task> {
         let mut v: Vec<&Task> = self.tasks.values().filter(|t| t.last >= since && t.start < until).collect();
@@ -669,6 +716,31 @@ mod tests {
         s.settle(now);
         assert!(s.tasks.is_empty());
         assert!(!s.daily.contains_key(&time::days_before(now, 731)));
+    }
+
+    #[test]
+    fn round2_normalises_negative_zero_and_reset_keeps_links() {
+        assert!(!round2(-0.0).is_sign_negative());
+        assert_eq!(serde_json::to_string(&round2(-0.0)).unwrap(), "0.0");
+
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let t0 = noon();
+        s.apply(&ev(Provider::Agy, "conv-1", t0, None));
+        s.apply(&ev(Provider::Agy, "/w@2026-12-17", t0, None));
+        s.apply(&ev(Provider::Claude, "c-1", t0, Some(("claude-opus-5-5", Tokens { output: 50, ..Default::default() }))));
+        s.set_crew("agy:conv-1", Crew::Own);
+        s.label("agy:conv-1", "高桥·健二");
+        s.ran_in("agy:conv-1", "term:pty:1797406179T00");
+        s.settle(t0);
+        let kept = s.reset_provider(Provider::Agy, t0);
+        assert_eq!(kept.len(), 1);
+        assert!(!s.tasks.contains_key("agy:/w@2026-12-17"));
+        assert!(s.tasks.contains_key("claude:c-1"));
+        s.apply(&ev(Provider::Agy, "conv-1", t0, Some(("gemini-4-carbon-high", Tokens { input: 1000, output: 500, ..Default::default() }))));
+        s.restore_links(Provider::Agy, &kept);
+        let rebuilt = &s.tasks["agy:conv-1"];
+        assert_eq!((rebuilt.crew, rebuilt.label.as_deref(), rebuilt.ran_in.as_deref()), (Some(Crew::Own), Some("高桥·健二"), Some("term:pty:1797406179T00")));
     }
 
     #[test]

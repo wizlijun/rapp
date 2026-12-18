@@ -484,11 +484,22 @@ String aiPlanName(String plan) => switch (plan) {
       _ => plan,
     };
 
-/// A model as a short word: 「opus」 for `claude-opus-5-5`, 「Pro」 (with [cap]) for `gemini-3-pro`.
+/// A model as a short word: 「opus」 for `claude-opus-5-5`, 「Pro」 (with [cap]) for `gemini-3-pro`, 「carbon」 for
+/// `gemini-4-carbon-high` or `Gemini 4 Carbon (High)`, 「hydrogen」 for `gemini-4-hydrogen-tiered-high`.
 String aiModelShort(String model, {bool cap = false}) {
-  const drop = {'claude', 'gemini', 'gpt', 'models'};
+  const drop = {
+    'claude', 'gemini', 'gpt', 'models', 'tiered',
+    'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'extra', 'max',
+  };
+  var s = model.trim();
+  final paren = RegExp(r'\(([^)]*)\)\s*$').firstMatch(s);
+  if (paren != null && drop.contains(paren[1]!.trim().toLowerCase())) {
+    s = s.substring(0, paren.start).trim();
+  }
+  final dot = s.indexOf('·');
+  if (dot >= 0) s = s.substring(0, dot).trim();
   final parts = [
-    for (final p in model.split(RegExp(r'[-_ /]')))
+    for (final p in s.split(RegExp(r'[-_ /]')))
       if (p.isNotEmpty && !drop.contains(p.toLowerCase()) && !RegExp(r'^[\d.]+[a-z]?$').hasMatch(p)) p,
   ];
   if (parts.isEmpty) return model;
