@@ -197,13 +197,48 @@ async fn wipe_and_exit(svc: &Service) -> ! {
 /// `<root>/current` link updates itself.
 #[cfg(unix)]
 fn update_opts(home: &std::path::Path, resident: Option<rapp_service::Resident>) -> Option<UpdateOpts> {
-    let exe = std::env::current_exe().ok()?;
+    update_opts_for(&std::env::current_exe().ok()?, home, resident)
+}
+
+/// [`update_opts`] for the program at `exe` (its resolved path).
+#[cfg(unix)]
+fn update_opts_for(exe: &std::path::Path, home: &std::path::Path, resident: Option<rapp_service::Resident>) -> Option<UpdateOpts> {
     #[cfg(all(target_os = "linux", feature = "headless"))]
-    if let Some(root) = rapp_update::headless::root_of(&exe) {
+    if let Some(root) = rapp_update::headless::root_of(exe) {
         return Some(UpdateOpts::linux_headless(root, exe.parent()?.to_path_buf(), home.to_path_buf()));
     }
     let _ = home;
-    rapp_update::bundle_of(&exe).map(|b| UpdateOpts::system(b, resident))
+    rapp_update::bundle_of(exe).map(|b| UpdateOpts::system(b, resident))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::update_opts_for;
+
+    /// Headless design, anti-goal: only the headless package's service (built with `headless`, on Linux) updates itself
+    /// from `/opt/rapp/<version>/`; Omarchy's service (no feature, `/usr/lib/rapp/` or a portable dir) stays off, and
+    /// the Mac app still updates from its `.app`.
+    #[test]
+    fn who_updates_itself() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().join("home");
+        let root = t.path().join("opt");
+        std::fs::create_dir_all(root.join("0.15.242")).unwrap();
+        std::os::unix::fs::symlink("0.15.242", root.join("current")).unwrap();
+        let headless = update_opts_for(&root.join("0.15.242/rapp-service"), &home, None);
+        let switcher = headless.as_ref().and_then(|o| o.switcher.as_ref()).map(|s| (s.name(), s.feed().1, s.restarts_itself()));
+        if cfg!(all(target_os = "linux", feature = "headless")) {
+            assert_eq!(switcher, Some(("rapp-service", "linux-arm64-headless", true)));
+            assert_eq!(headless.unwrap().bundle, root.join("0.15.242"));
+        } else {
+            assert!(headless.is_none(), "no headless updater without the feature on Linux");
+        }
+        for omarchy in ["/usr/lib/rapp/rapp-service", "/home/u/rapp-0.15.242-omarchy-x86_64/rapp-service"] {
+            assert!(update_opts_for(std::path::Path::new(omarchy), &home, None).is_none(), "{omarchy}");
+        }
+        let mac = update_opts_for(std::path::Path::new("/Applications/rapp.app/Contents/MacOS/rapp-service"), &home, None);
+        assert_eq!(mac.map(|o| o.bundle), Some(std::path::PathBuf::from("/Applications/rapp.app")));
+    }
 }
 
 /// The owner's service on macOS follows the Mac's screen (the owner file decides whether it is the owner's).
