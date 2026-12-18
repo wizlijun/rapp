@@ -5377,3 +5377,17 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.241-omarchy-x86_64.tar.gz`（44,385,528 bytes，`8de3a48b251add9c374be9df1452ba134db209e5833de50ed01c69d1373d5ffe`）
   - `rapp-omarchy-0.15.241-1-x86_64.pkg.tar.zst`（41,254,762 bytes，`070bfd6556d4448ce8007d1a00939cabbe115c4663b2886b2b2a26461c68e100`）
   - `rapp-0.15.241-omarchy-x86_64-SHA256SUMS`（211 bytes，`c8227294dd4c09eabae5eb7fac95350b19f69d975ea45febf76bc9e59e618a95`）
+
+## 无界面 Linux ARM64 被控端：真机验收（R1 EDU 的 Jetson，到手后做）
+
+设计 `docs/superpowers/specs/2026-12-18-rapp-linux-arm64-headless-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-linux-arm64-headless.md`。Docker 里的冒烟、升级、自动退回都过了（报告见 Host 目录 crew/linux-headless-report.md）；下面这些只有真机能验。
+
+- [ ] 发版 session：`~/.rapp/release-session/release.sh` 带上无界面包的四处（编包、`RAPP_LINUX_HEADLESS`、上传 tar.gz 和 SHA256SUMS、核对 digest），见 rapp-release skill 第 5 步。没带上之前发的版，latest.json 里没有 `linux-arm64-headless`，机器人不会自己升。
+- [ ] Jetson（Ubuntu 20.04 或 22.04，aarch64）：`sudo ./install.sh` 一条命令装好；`systemctl status rapp` 是 active，`User=unitree`。
+- [ ] 重启机器人：服务自己起来（`systemctl is-enabled rapp` 是 enabled）。
+- [ ] `rapp password set`、`rapp connect`，连接串贴到 Mac 的「添加设备」能加上；Mac 上能在这台开终端、看、打字。
+- [ ] 不在同一个网里：两边设同一个中继（`rapp relay set`），Mac 能按 ID 连上。
+- [ ] 发一版以后：机器人自己升上去（`rapp update status` 看版本）；升级前开着的终端（里面跑着东西）还在。
+- [ ] `ssh unitree@…` 后 `tmux ls` 能看到 rApp 开的终端，`tmux attach -t <名字>` 能一起看。
+- [ ] 国内网络：`rapp update proxy <地址>` 以后自动升级能走代理。
+- [ ] 注意：systemd 249（22.04）对 `KillMode=process` 会在日志里打一行「不推荐」的警告，不影响；真机上看一眼 `journalctl -u rapp` 确认只是警告。
