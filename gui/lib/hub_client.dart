@@ -695,8 +695,13 @@ enum NetLevel { strong, ok, weak, down }
 
 /// The hub's last `net` event: the link to the relay, measured.
 class NetStatus {
-  const NetStatus(this.level, this.rttMs, this.loss);
+  const NetStatus(this.level, this.rttMs, this.loss, {this.error, this.retryInMs});
   final NetLevel level;
+
+  /// While [level] is down: why the relay cannot be reached (the hub's last dial or enroll failure, `no reply`), and
+  /// how long until its next dial. Null from an older hub.
+  final String? error;
+  final int? retryInMs;
 
   /// The round trip to the relay; null when nothing answered lately.
   final int? rttMs;
@@ -706,10 +711,15 @@ class NetStatus {
 
   @override
   bool operator ==(Object other) =>
-      other is NetStatus && other.level == level && other.rttMs == rttMs && other.loss == loss;
+      other is NetStatus &&
+      other.level == level &&
+      other.rttMs == rttMs &&
+      other.loss == loss &&
+      other.error == error &&
+      other.retryInMs == retryInMs;
 
   @override
-  int get hashCode => Object.hash(level, rttMs, loss);
+  int get hashCode => Object.hash(level, rttMs, loss, error, retryInMs);
 
   @override
   String toString() => 'NetStatus($level, $rttMs, $loss)';
@@ -1712,8 +1722,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         final level = NetLevel.values.where((l) => l.name == m['level']).firstOrNull;
         final rtt = m['rtt_ms'];
         final loss = m['loss'];
-        net = level == null ? null : NetStatus(level, rtt is num ? rtt.round() : null, loss is num ? loss.toDouble() : 0);
-      case 'access':
+        final err = m['error'], retry = m['retry_in_ms'];
+        net = level == null
+            ? null
+            : NetStatus(level, rtt is num ? rtt.round() : null, loss is num ? loss.toDouble() : 0,
+                error: err is String && err.isNotEmpty ? err : null, retryInMs: retry is num ? retry.round() : null);      case 'access':
         lastAccess = HubAccess.fromJson(m);
       case 'id_taken':
         if (m['id'] is String) onIdTaken?.call(m['id'] as String);

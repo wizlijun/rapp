@@ -8,7 +8,7 @@ import 'dart:ui' show Offset, Size;
 import '../paths.dart';
 import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters, WidgetsBinding;
 
 import '../embed/clip_sync.dart' show ClipKeys;
@@ -64,6 +64,8 @@ import '../state/panes_sync.dart';
 import '../state/pins_sync.dart';
 import '../state/rules_sync.dart';
 import '../state/state_sync.dart';
+import '../state/service_watch.dart';
+import 'service_feed.dart';
 import '../state/sync_log.dart';
 import '../state/who_dir.dart';
 import '../state/workspace_sync.dart';
@@ -823,10 +825,75 @@ class MainState extends ChangeNotifier {
   /// Who has a device make a link; null when the files api cannot.
   LinkApi? get linkApi => _filesApi is LinkApi ? _filesApi as LinkApi : null;
 
-  /// What a menu needs to make a link for [path]; null without a [linkApi].
+  /// What a menu needs to make a link for [path]; null without a [linkApi]. Its links tell [serviceWatch] whether the
+  /// share link service answered.
   ShareLinkTarget? linkTarget(String device, String? term, String path) {
     final api = linkApi;
-    return api == null ? null : ShareLinkTarget(api: api, doc: shareLinkDoc, device: device, term: term, path: path);
+    if (api == null) return null;
+    final watched = _watchedLink ??= WatchedLinkApi(api, serviceWatch,
+        base: () => shareLinkDoc.base, copy: (url) => Clipboard.setData(ClipboardData(text: url)));
+    return ShareLinkTarget(api: watched, doc: shareLinkDoc, device: device, term: term, path: path);
+  }
+
+  WatchedLinkApi? _watchedLink;
+
+  /// 公共服务连不上 (spec 2026-12-18-rapp-service-down-banner): the relay, the center service and the share link
+  /// service; the overview and the phone's home show its bars.
+  late final ServiceWatch serviceWatch = ServiceWatch(clock: _now)
+    ..addListener(_onServiceWatch)
+    ..retries[PublicService.relay] = _retryRelay
+    ..retries[PublicService.center] = (() async => stateSync?.refresh());
+
+  void _onServiceWatch() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _retryRelay() async {
+    hub?.netChanged();
+    await monitor?.refresh();
+  }
+
+  /// The hub's last `net` and when its next dial is due by this app's clock (from `retry_in_ms` when it came).
+  NetStatus? _netFed;
+  DateTime? _netNextTry;
+
+  /// The devices whose lamp says 「中继连不上」 (spec §3.5).
+  Set<String> relayCut = const {};
+
+  /// Tells [serviceWatch] what the relay and the center service look like now.
+  void _feedServices() {
+    if (_disposed) return;
+    final h = hub;
+    final net = h?.net;
+    if (net != _netFed) {
+      _netFed = net;
+      final ms = net?.retryInMs;
+      _netNextTry = net?.level == NetLevel.down && ms != null ? _now().add(Duration(milliseconds: ms)) : null;
+    }
+    final hosts = h?.hosts ?? const <HubHost>[];
+    final service = monitor?.status;
+    relayCut = relayCutIds(
+        relaySet: relaySet, service: service, net: net, hosts: hosts, offline: deviceOffline, folded: deviceFolded);
+    serviceWatch.feed(
+        PublicService.relay,
+        relayReading(
+          relaySet: relaySet,
+          computer: caps.hasService,
+          service: service,
+          net: net,
+          accessRelay: h?.lastAccess?.relay,
+          hosts: hosts,
+          offline: deviceOffline,
+          folded: deviceFolded,
+          paths: h?.hostPaths ?? const {},
+          name: deviceName,
+          nextTry: _netNextTry,
+        ));
+    final sync = stateSync;
+    if (sync != null) {
+      serviceWatch.feed(PublicService.center,
+          centerReading(status: sync.status, url: sync.url, error: sync.lastError, nextTry: sync.nextTry));
+    }
   }
 
   /// Whether a press only brings the app's window to the front; null on a phone or tablet, where none does.
@@ -1463,6 +1530,7 @@ class MainState extends ChangeNotifier {
 
   void _onStateSync() {
     final sync = stateSync!;
+    _feedServices();
     final connected = sync.status == StateStatus.connected;
     if (connected && !_stateWasConnected) _refreshCanvases();
     _stateWasConnected = connected;
@@ -2938,6 +3006,7 @@ class MainState extends ChangeNotifier {
   /// This machine's service changed: only a new load, id or 「记录终端历史」 is news here.
   void _onMonitor() {
     final m = monitor!;
+    _feedServices();
     // Before the early return below: a session coming or going, or a terminal list, is news to the first-run card.
     if (_trackFirstRun()) notifyListeners();
     _placeByRule();
@@ -4237,6 +4306,7 @@ class MainState extends ChangeNotifier {
       _forgetHostConfig(id);
       probes[id] = DeviceProbe(Lamp.offline, '离线', apps: apps ?? old?.apps, error: error ?? old?.error);
     }
+    _feedServices();
   }
 
   /// 「查看」 on a dropped device: the device panel on it, with a fresh probe.
@@ -4959,6 +5029,7 @@ class MainState extends ChangeNotifier {
   }
 
   void _onHub() {
+    _feedServices();
     _trackFirstDevice();
     if (_trackFirstRun()) notifyListeners();
     _tellMe();
@@ -8935,6 +9006,7 @@ class MainState extends ChangeNotifier {
   void setRelaySet(bool v) {
     if (v == _relaySet) return;
     _relaySet = v;
+    _feedServices();
     notifyListeners();
   }
 
@@ -11455,6 +11527,7 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    serviceWatch.dispose();
     _dropCanvas(); // before the records and the index it watches go
     for (final stop in [..._wakeStops]) {
       stop();

@@ -96,6 +96,7 @@ class _DeviceListState extends State<DeviceList> {
           hosts: state.hub?.hosts ?? const [],
           probes: state.probes,
           folded: state.prefs.foldedDevices,
+          relayCut: state.relayCut,
           entries: state.listed,
           name: state.deviceName,
           localVersion: state.hub?.version,

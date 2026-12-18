@@ -67,6 +67,7 @@ import 'terms_entry.dart' show termsEntry;
 import 'workspace_store.dart';
 import 'tokens.dart';
 import 'who_page.dart' show openWhoPage;
+import 'service_bar.dart' show ServiceBars;
 
 const _gap = 12.0;
 const _colWidth = 220.0;
@@ -230,6 +231,7 @@ class Overview extends StatelessWidget {
               hosts: hosts,
               probes: state.probes,
               folded: state.prefs.foldedDevices,
+              relayCut: state.relayCut,
               // The labelled sessions that are not open stand at the end of their device's column (not counted).
               entries: es,
               name: state.deviceName,
@@ -255,6 +257,10 @@ class Overview extends StatelessWidget {
         // The page scrolls up and down; the wall wraps its columns into rows when they do not fit across
         // (iPad spec §7.2). With room to spare the project row still sits at the bottom.
         return CustomScrollView(key: const Key('overview'), slivers: [
+          // 公共服务连不上 (spec 2026-12-18-rapp-service-down-banner): above everything, nothing when all is well.
+          SliverToBoxAdapter(
+            child: ServiceBars(watch: state.serviceWatch, padding: const EdgeInsets.fromLTRB(_gap, _gap, _gap, 0)),
+          ),
           SliverToBoxAdapter(
             child: scoped
                 ? _MetricsRow(
