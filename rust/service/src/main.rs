@@ -96,6 +96,8 @@ async fn main() {
         }
     }
     let home = rapp_net::config::local(&root);
+    #[cfg(unix)]
+    let update = if args.prelogin { None } else { update_opts(&home, args.resident) };
     let data_root = if args.prelogin { None } else { Some(root) };
     let opts = Opts {
         home,
@@ -122,11 +124,7 @@ async fn main() {
         applock: Some(applock),
         // The prelogin instance never updates itself: on macOS `rapp-daemon` does (Task 6).
         #[cfg(unix)]
-        update: if args.prelogin {
-            None
-        } else {
-            std::env::current_exe().ok().and_then(|e| rapp_update::bundle_of(&e)).map(|b| UpdateOpts::system(b, args.resident))
-        },
+        update,
         #[cfg(windows)]
         update: if args.prelogin {
             None
@@ -193,6 +191,19 @@ async fn wipe_and_exit(svc: &Service) -> ! {
         eprintln!("rapp-service: 清除没删掉 {l}");
     }
     std::process::exit(if left.is_empty() { rapp_service::WIPED_EXIT } else { 1 });
+}
+
+/// Only a service running from a `.app` (macOS) or, in the headless Linux package, from `<root>/<version>/` with a
+/// `<root>/current` link updates itself.
+#[cfg(unix)]
+fn update_opts(home: &std::path::Path, resident: Option<rapp_service::Resident>) -> Option<UpdateOpts> {
+    let exe = std::env::current_exe().ok()?;
+    #[cfg(all(target_os = "linux", feature = "headless"))]
+    if let Some(root) = rapp_update::headless::root_of(&exe) {
+        return Some(UpdateOpts::linux_headless(root, exe.parent()?.to_path_buf(), home.to_path_buf()));
+    }
+    let _ = home;
+    rapp_update::bundle_of(&exe).map(|b| UpdateOpts::system(b, resident))
 }
 
 /// The owner's service on macOS follows the Mac's screen (the owner file decides whether it is the owner's).
