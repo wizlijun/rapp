@@ -157,6 +157,8 @@ fn allow_keys(ps: &crate::pty::ps::Ps, verdict: &Verdict) -> Option<Vec<String>>
         Some("opencode") => Some(vec![OPENCODE_ALLOW.into()]),
         // Only what was read off its screen (`pty::ask::codex`): its `1. Yes, proceed (y)`.
         Some("codex") if ps.ask.is_some() => Some(vec!["y".into()]),
+        // dsh-tui's request (`pty::ask::dsh`): its `[a] Allow once`. Nothing for a box not read as one.
+        Some("dsh") if ps.ask.as_ref().is_some_and(|a| a.kind == "command") => Some(vec!["a".into()]),
         _ => None,
     }
 }
@@ -164,6 +166,8 @@ fn allow_keys(ps: &crate::pty::ps::Ps, verdict: &Verdict) -> Option<Vec<String>>
 fn deny_keys(ps: &crate::pty::ps::Ps) -> Vec<String> {
     match ps.app.as_deref() {
         Some("opencode") => vec![OPENCODE_REJECT.into()],
+        // `[r] Reject`: Esc only puts the box away.
+        Some("dsh") => vec!["r".into()],
         // Antigravity disables Esc during file edits ("press 1 to accept or 2 to reject").
         Some("antigravity") if ps.msg.as_deref().is_some_and(|m| m.starts_with("Approve Edit:")) => vec!["2".into()],
         _ => vec!["Esc".into()],

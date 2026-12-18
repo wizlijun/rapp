@@ -24,7 +24,8 @@ fn put(m: &mut Map<String, Value>, k: &str, v: Option<&Value>) {
     }
 }
 
-/// What the program says. OpenCode reports the same words for every question: what was read off its screen instead.
+/// What the program says. OpenCode and dsh-tui report the same words for every question (dsh-tui for every turn too):
+/// what was read off its screen instead, or nothing.
 fn message(ps: &Map<String, Value>) -> Option<String> {
     // What "Always allow" would allow is not what it asks: the command is.
     if let Some(ask) = ps.get("ask").filter(|a| a.is_object()) {
@@ -32,9 +33,16 @@ fn message(ps: &Map<String, Value>) -> Option<String> {
         return text.as_str().map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
     }
     let msg = ps.get("msg")?.as_str()?;
-    let fixed = matches!(msg, "Permission needs input" | "Input needs response");
-    (!fixed || ps.get("app").and_then(Value::as_str) != Some("opencode")).then(|| msg.to_string())
+    let fixed = match ps.get("app").and_then(Value::as_str) {
+        Some("opencode") => matches!(msg, "Permission needs input" | "Input needs response"),
+        Some("dsh") => DSH_FIXED.contains(&msg),
+        _ => false,
+    };
+    (!fixed).then(|| msg.to_string())
 }
+
+/// What dsh-tui 0.3.0-rc.3 reports while it works and while it waits, in English and in Chinese.
+const DSH_FIXED: [&str; 4] = ["Working…", "Waiting for your input…", "运行中…", "等待你的输入…"];
 
 fn rows(list: &Value) -> Vec<(String, Row)> {
     let mut out = vec![];
@@ -271,6 +279,12 @@ mod tests {
         // Not read: no words rather than words that say nothing.
         assert_eq!(msg(json!({"app":"opencode","msg":fixed})), None);
         assert_eq!(msg(json!({"app":"other","msg":fixed})), Some(json!(fixed)));
+        // dsh-tui's own words, in either language: what was read, or nothing.
+        for fixed in DSH_FIXED {
+            assert_eq!(msg(json!({"app":"dsh","msg":fixed})), None, "{fixed}");
+            assert_eq!(msg(json!({"app":"other","msg":fixed})), Some(json!(fixed)));
+        }
+        assert_eq!(msg(json!({"app":"dsh","msg":"Waiting for your input…","ask":{"kind":"command","text":"echo hi","whole":true}})), Some(json!("echo hi")));
     }
 
     #[test]

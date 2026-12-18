@@ -138,6 +138,23 @@ void main() {
     expect(replyOf(_item(HomeKind.waiting), row: cx(null), deviceReply: true).kind, ReplyKind.none);
   });
 
+  test('dsh-tui: a request read off its screen gets 允许 (a) and 拒绝 (r); its question opens the session', () {
+    TermRow ds(String kind, TermAsk? ask) => TermRow('d\nt', 'n', 'dsh-tui', null, 1, 0, 100, false, false,
+        ps: TermPs('blocked', app: 'dsh', kind: kind, msg: 'Waiting for your input…', seq: 3, ask: ask), reply: true);
+    final r = replyOf(_item(HomeKind.waiting), row: ds('permission', const TermAsk('command', 'echo hi', whole: true)), deviceReply: true);
+    expect((r.kind, r.quote, r.seq, r.note), (ReplyKind.approve, 'echo hi', 3, null));
+    expect(r.allow, ['a']);
+    expect(r.deny, ['r']);
+    final cut = replyOf(_item(HomeKind.waiting), row: ds('permission', const TermAsk('command', 'echo a\necho b')), deviceReply: true);
+    expect((cut.allow, cut.note), (null, '命令可能没显示全，进去看过再答'));
+    expect(cut.deny, ['r']);
+    // Not read yet, a plan, or a question: nothing to press here.
+    expect(replyOf(_item(HomeKind.waiting), row: ds('permission', null), deviceReply: true).kind, ReplyKind.none);
+    expect(replyOf(_item(HomeKind.waiting), row: ds('permission', const TermAsk('plan', 'Ship it?')), deviceReply: true).kind, ReplyKind.none);
+    final q = ds('question', const TermAsk('question', 'Which color?', options: ['Red', 'Blue'], whole: true));
+    expect(replyOf(_item(HomeKind.waiting), row: q, deviceReply: true).kind, ReplyKind.none);
+  });
+
   // The keys rapp-term counts as allowed once or refused (`allow_keys`/`deny_keys` in rust/term/src/serve/commands/gated.rs):
   // a button that sends anything else is only "answered", and never counts towards handing a kind to the Host.
   test('buttons_send_what_rapp_counts', () {
@@ -151,6 +168,7 @@ void main() {
     expect(keys(tr('claude-code', msg: 'approve Bash: cargo test')), [['1'], ['Esc']]);
     expect(keys(tr('claude-code', msg: 'trust this folder')), [['Down', 'Enter'], ['Esc']]);
     expect(keys(tr('codex', ask: const TermAsk('command', 'ls', whole: true))), [['y'], ['Esc']]);
+    expect(keys(tr('dsh', ask: const TermAsk('command', 'ls', whole: true))), [['a'], ['r']]);
     expect(keys(tr('opencode', ask: const TermAsk('command', 'ls', whole: true))), [['Opencode-Allow-Once'], ['Opencode-Reject']]);
     final boxed = replyOf(_item(HomeKind.waiting),
         row: tr('opencode', ask: const TermAsk('command', 'ls', whole: true, buttons: ['Allow once', 'Always allow', 'Reject'])),
