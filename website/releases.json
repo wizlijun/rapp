@@ -1,5 +1,55 @@
 [
   {
+    "tag_name": "v0.15.246",
+    "name": "rApp 0.15.246",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-18T13:14:45Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.246",
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1433,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.246/latest.json"
+      },
+      {
+        "name": "rapp-0.15.246-android-arm64.apk",
+        "size": 85474609,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.246/rapp-0.15.246-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.246-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.246/rapp-0.15.246-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.246-linux-arm64-headless.tar.gz",
+        "size": 14851295,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.246/rapp-0.15.246-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.246-macos-arm64.pkg",
+        "size": 51624561,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.246/rapp-0.15.246-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.246-macos-arm64.zip",
+        "size": 51674628,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.246/rapp-0.15.246-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.246-macos-x86_64.pkg",
+        "size": 47036569,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.246/rapp-0.15.246-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.246-macos-x86_64.zip",
+        "size": 47085821,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.246/rapp-0.15.246-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.245",
     "name": "rApp 0.15.245",
     "draft": false,
