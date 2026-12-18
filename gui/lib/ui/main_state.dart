@@ -4562,19 +4562,17 @@ class MainState extends ChangeNotifier {
     return [
       ...open,
       ...away,
-      for (final e in members) if (e.standby != Standby.stopped) e,
+      ...members,
       ...liveTermEntries(except: {for (final e in open) e.key, for (final e in away) e.key, for (final e in members) e.key}),
-      // A pinned member whose terminal is gone: a placeholder, after everything that runs (SF-261215-01).
-      for (final e in members) if (e.standby == Standby.stopped) e,
     ];
   }
 
   /// The members of the scope's project (自由区: the members kept in 自由区 too) that no other card lists ([listed],
   /// [elsewhereEntries]): a dashed card each, on its device, in member order (session overhaul step 3). 「打开」 for an
-  /// app or a terminal that runs ([openStandby] opens it by its id); 「已停止」 for a terminal that is gone, whose
-  /// 「启动」 opens a new one that takes its label. A terminal waits for its device's list while the device is on
-  /// line; an offline device's members stand on its column but do not open. None in 全部, none on a device that is no
-  /// longer added, and no 桌面 or 终端 entry: those are the pinned cards.
+  /// app or a terminal that runs ([openStandby] opens it by its id). A terminal that is gone stands as no card
+  /// (SF-261218-04): it is in the column's 「已结束 N 个」 ([endedMembers]). A terminal waits for its device's list
+  /// while the device is on line; an offline device's members stand on its column but do not open. None in 全部, none
+  /// on a device that is no longer added, and no 桌面 or 终端 entry: those are the pinned cards.
   List<SessionEntry> get memberEntries {
     final h = hub;
     final s = scope;
@@ -4585,15 +4583,10 @@ class MainState extends ChangeNotifier {
     if (members.isEmpty) return const [];
     final seen = {for (final e in listed) e.key, for (final e in elsewhereEntries) e.key};
     final out = <SessionEntry>[];
-    // The placeholders already out, by device and what they are called (SF-261215-01): a gone terminal keeps no
-    // directory ([TermSaved]), and its name is where it ran (「~/git/rapp」), so a second one of the same device, name
-    // and title stands as no second card.
-    final placeholders = <String>{};
     for (final m in members) {
       final id = m.app.device, app = m.app.bundle;
       if (app == termsEntry || isDesktopApp(app) || !h.hosts.any((x) => x.id == id) || !seen.add(m.key)) continue;
       final offline = deviceOffline(id);
-      var standby = Standby.open;
       final known = appName(id, app);
       var name = known == app && m.app.name.isNotEmpty ? m.app.name : known;
       if (isTermApp(app)) {
@@ -4603,13 +4596,9 @@ class MainState extends ChangeNotifier {
         if (row != null && !row.dead) {
           name = termDisplayName(row.shown, row.host);
         } else if (list != null) {
-          standby = Standby.stopped;
+          // Gone: no card (SF-261218-04), one line for all of them.
+          continue;
         }
-      }
-      final label = labelFor(id, app);
-      if (standby == Standby.stopped) {
-        final title = label?.title.isNotEmpty == true ? label!.title : name;
-        if (!placeholders.add([id, name, title].join('\n'))) continue;
       }
       out.add(SessionEntry(
         sid: null,
@@ -4619,13 +4608,144 @@ class MainState extends ChangeNotifier {
         device: deviceName(id),
         path: '',
         lamp: Lamp.notOpened,
-        ps: standby == Standby.open ? _termPs(id, app) : null,
-        fg: standby == Standby.open ? termFg(id, app) : null,
+        ps: _termPs(id, app),
+        fg: termFg(id, app),
         label: labelFor(id, app),
-        standby: standby,
+        standby: Standby.open,
       ));
     }
     return out;
+  }
+
+  /// The scope's members (as [memberEntries] takes them) on on-line [device] whose text terminal is gone: its list has
+  /// come and has no live row for it. What the column's 「已结束 N 个」 counts and its 恢复终端 list shows
+  /// (SF-261218-04). In member order; none in 全部.
+  List<EndedMember> endedMembers(String device) {
+    final h = hub;
+    final s = scope;
+    if (h == null || !s.filters || deviceOffline(device) || !h.hosts.any((x) => x.id == device)) return const [];
+    final list = h.termLists[device];
+    if (list == null) return const [];
+    final members = s.kind == ScopeKind.project
+        ? _project(s.projectId!)?.members ?? const <Member>[]
+        : [for (final p in projects) ...p.members.where((m) => m.free)];
+    final open = {for (final e in listed) e.key};
+    final seen = <String>{};
+    return [
+      for (final m in members)
+        if (m.app.device == device &&
+            isPtyTerm(m.app.bundle) &&
+            !open.contains(m.key) &&
+            seen.add(m.key) &&
+            !list.terms.any((r) => r.id == m.app.bundle && !r.dead))
+          EndedMember(device, m.app.bundle, _endedName(device, m.app)),
+    ];
+  }
+
+  /// What an ended member is called: its label's title, else the name it was saved with, else its key.
+  String _endedName(String device, AppRef app) {
+    final t = labelFor(device, app.bundle)?.title;
+    if (t != null && t.isNotEmpty) return t;
+    if (app.name.isNotEmpty && app.name != '已结束') return app.name;
+    return parseTermId(app.bundle)?.name ?? app.bundle;
+  }
+
+  /// The ended text terminals of every project's members on [device] (any scope): what [_checkEndedMembers] checks.
+  Set<String> _endedMemberApps(String device) {
+    final list = hub?.termLists[device];
+    if (list == null) return const {};
+    return {
+      for (final p in projects)
+        for (final m in p.members)
+          if (m.app.device == device &&
+              isPtyTerm(m.app.bundle) &&
+              !list.terms.any((r) => r.id == m.app.bundle && !r.dead))
+            m.app.bundle,
+    };
+  }
+
+  /// The devices whose ended members were checked this run ([_checkEndedMembers]).
+  final _endedChecked = <String>{};
+
+  /// A member whose terminal is gone stays, so 接回 brings it back into its project; one its device keeps no record of
+  /// (nothing to 接回) leaves every project (SF-261218-04). Once a run for each on-line device whose list has come, so
+  /// what an earlier version left behind goes on the first load after the update; again when its 恢复终端 opens
+  /// ([force]). A device that keeps no records at all (Windows, an old one) can 接回 none of them; one whose pages do
+  /// not all come is left as it is.
+  Future<void> _checkEndedMembers(String device, {bool force = false}) async {
+    final h = hub;
+    if (h == null || !hubUsable || deviceOffline(device)) return;
+    final own = h.termLists[device]?.own;
+    if (own == null) return;
+    if (!force && _endedChecked.contains(device)) return;
+    final ended = _endedMemberApps(device);
+    if (ended.isEmpty) return;
+    _endedChecked.add(device);
+    final kept = <String>{};
+    if (own.records != null) {
+      try {
+        for (final parked in [true, false]) {
+          int? from = 0;
+          for (var page = 0; from != null; page++) {
+            if (page >= 100) return; // Not all came: leave them.
+            final p = await h.endedTerms(device, parked: parked, from: from);
+            kept.addAll(p.rows.map((r) => r.key));
+            from = p.next;
+          }
+        }
+      } catch (_) {
+        return;
+      }
+      kept.addAll(savedTerms(device).map((x) => x.key));
+    }
+    if (_disposed) return;
+    // Those still gone now, whose key the device does not keep.
+    final now = _endedMemberApps(device);
+    final go = {for (final app in ended) if (now.contains(app) && !kept.contains(parseTermId(app)?.name)) app};
+    if (go.isEmpty) return;
+    _dropMembers(device, go);
+    notifyListeners();
+  }
+
+  /// Takes [apps] of [device] out of every project's members, 自由区 and 「所有项目」.
+  void _dropMembers(String device, Set<String> apps) {
+    final keys = {for (final a in apps) '$device/$a'};
+    var changed = false;
+    for (final p in projects) {
+      final n = p.members.length;
+      p.members.removeWhere((m) => keys.contains(m.key));
+      changed |= p.members.length != n;
+    }
+    final n = workspace.everywhere.length;
+    workspace.everywhere.removeWhere((a) => keys.contains(a.key));
+    changed |= workspace.everywhere.length != n;
+    if (changed) _saveWorkspace();
+  }
+
+  /// Opening the scope's 恢复终端 list of [device]: its ended members are checked again (a record may have gone).
+  Future<void> recheckEndedMembers(String device) => _checkEndedMembers(device, force: true);
+
+  /// 接回 of ended member [app] on [device] from the scope's 恢复终端 list: as 接回 anywhere ([resumeTerm]); it is still
+  /// a member, so its card is back in the project.
+  Future<void> resumeEndedMember(String device, String app) => resumeTerm(device, app);
+
+  /// 清掉 / 全部清掉 in the scope's 恢复终端 list: [apps] of [device] leave the device's 恢复终端 (as 全部清掉 there
+  /// does) and every project, so nothing stands for them again. An old device that keeps no list: they only leave.
+  Future<void> forgetEndedMembers(String device, List<String> apps) async {
+    if (apps.isEmpty) return;
+    final keys = [for (final a in apps) ?parseTermId(a)?.name];
+    final h = hub;
+    if (h != null && hubUsable && keys.isNotEmpty) {
+      try {
+        await h.forgetTerms(device, keys);
+      } catch (_) {
+        // An old device keeps no 恢复终端 list: nothing to take them off.
+      }
+    }
+    if (_disposed) return;
+    _dropMembers(device, apps.toSet());
+    hint = apps.length == 1 ? '已清掉 1 个已结束的终端' : '已清掉 ${apps.length} 个已结束的终端';
+    notifyListeners();
   }
 
   /// A dashed 「打开」 card for each running text terminal (pty) of each on-line device that is not open here and not
@@ -5055,6 +5175,9 @@ class MainState extends ChangeNotifier {
     _trackPrograms();
     _trackLoads();
     _trackScreens();
+    for (final x in hub!.hosts) {
+      if (!_endedChecked.contains(x.id)) unawaited(_checkEndedMembers(x.id));
+    }
     if (!hub!.alive) _watching.clear();
     final level = hub!.net?.level;
     final netBack = _netLevel == NetLevel.down && level != NetLevel.down;
