@@ -778,7 +778,13 @@ mod tests {
         let rows: Vec<_> = tools.iter().map(|r| (r["program"].as_str().unwrap(), r["name"].as_str().unwrap(), r["skills"].as_str().unwrap())).collect();
         assert_eq!(
             rows,
-            [("claude", "Claude Code", ".claude/skills"), ("codex", "Codex", "AGENTS.md"), ("opencode", "OpenCode", "AGENTS.md"), ("agy", "Antigravity", ".agents/skills")]
+            [
+                ("claude", "Claude Code", ".claude/skills"),
+                ("codex", "Codex", "AGENTS.md"),
+                ("opencode", "OpenCode", "AGENTS.md"),
+                ("agy", "Antigravity", ".agents/skills"),
+                ("dsh-tui", "DeepSeek Harness", ".agents/skills")
+            ]
         );
         let h = v["harnesses"].as_array().unwrap();
         assert_eq!(h.last(), Some(&json!("zqtool")), "{v}");
