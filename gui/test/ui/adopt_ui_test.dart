@@ -15,7 +15,6 @@ import 'package:rapp/phone/home_model.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/adopt_menu.dart';
 import 'package:rapp/ui/crew.dart';
-import 'package:rapp/ui/keep_mark.dart' show AdoptMark;
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -50,13 +49,12 @@ class _Mon extends ServiceMonitor {
 
 /// One terminal of the fake device: [by] the one that opened it, on [byDev].
 class _T {
-  _T(this.key, {this.by, this.byDev = 'm1', this.host = false, this.risk = false, this.adopted = false, this.ps});
+  _T(this.key, {this.by, this.byDev = 'm1', this.host = false, this.risk = false, this.adopted = false});
   final String key;
   final String? by;
   final String byDev;
   final bool host, risk;
   bool adopted;
-  final Map<String, dynamic>? ps;
   String get id => 'term:pty:$key';
   Map<String, dynamic> json() => {
         'id': id,
@@ -70,7 +68,6 @@ class _T {
         if (host) 'host_agent': true,
         if (risk) 'risk': true,
         if (adopted) 'adopted': true,
-        'ps': ?ps,
       };
 }
 
@@ -229,7 +226,7 @@ void main() {
     (String, bool, String?) adoptRow() {
       final w = tt.widget<InkWell>(find.byKey(adoptMenuKey));
       final label = tt.widget<Text>(find.descendant(of: find.byKey(adoptMenuKey), matching: find.byType(Text)).first).data!;
-      final note = find.byWidgetPredicate((x) => x.key is ValueKey<String> && '${(x.key as ValueKey<String>).value}'.startsWith('menu-note-'));
+      final note = find.byWidgetPredicate((x) => x.key is ValueKey<String> && (x.key as ValueKey<String>).value.startsWith('menu-note-'));
       final words = note.evaluate().isEmpty
           ? null
           : tt.widget<Text>(find.descendant(of: note.first, matching: find.byType(Text))).data;
