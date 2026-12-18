@@ -47,6 +47,9 @@ pub enum What {
     /// `rapp host queue` (SF-261217-03): the lines that wait for the Host of this device, or of `on`, while somebody types,
     /// and those that left the queue lately.
     Queue { on: Option<String> },
+    /// `rapp host adopt` / `release` (adopt-term spec §2.3): this device's terminal `term` handed to its Host, or (`off`) taken
+    /// back; `hold`: how long a person is waited for when one has to allow it.
+    Adopt { term: String, off: bool, hold: Option<u64> },
 }
 
 #[derive(Debug, PartialEq, Default)]
@@ -55,7 +58,7 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue 或 cron";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue、adopt、release 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
@@ -67,6 +70,25 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     if verb == "send" {
         let (what, json) = parse_send(rest)?;
         return Ok((what, Opts { dir: None, json }));
+    }
+    if verb == "adopt" || verb == "release" {
+        let (mut term, mut hold, mut json) = (None, None, false);
+        let mut it = rest.iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--json" => json = true,
+                "--hold" => {
+                    let h = it.next().ok_or("--hold 后面要写秒数")?;
+                    hold = Some(h.parse::<u64>().map_err(|_| format!("--hold 后面要写秒数：{h}"))?);
+                }
+                "--on" => return Err("只能交给本机的 Host，没有 --on".into()),
+                f if f.starts_with("--") => return Err(format!("不认识的选项：{f}")),
+                w if term.is_none() => term = Some(w.to_string()),
+                w => return Err(format!("多写了：{w}")),
+            }
+        }
+        let term = term.filter(|t| !t.is_empty()).ok_or("要写会话（编号、id 或名字）")?;
+        return Ok((What::Adopt { term, off: verb == "release", hold }, Opts { dir: None, json }));
     }
     if verb == "queue" {
         let (mut on, mut json) = (None, false);
@@ -450,13 +472,13 @@ pub fn dir_of(given: Option<PathBuf>, env: Option<OsString>, cwd: PathBuf) -> Pa
 }
 
 /// The terminals of this device, as `rapp term ls` has them, and whether some did not answer; the error says why not.
-async fn terms_busy() -> Result<(Vec<Row>, bool), String> {
+async fn terms_busy() -> Result<(Vec<Row>, bool, terms::Notes), String> {
     match ipc::call(json!({"cmd": "term_ls"}), CALL).await {
         Ok(r) if r["ok"] == true => {
             if r["busy"] == true && r["terms"].as_array().is_none_or(Vec::is_empty) {
                 return Err("有终端没有回应，看不清有哪些终端".into());
             }
-            Ok((terms::rows_from_ls(&r), r["busy"] == true))
+            Ok((terms::rows_from_ls(&r), r["busy"] == true, terms::notes_from_ls(&r)))
         }
         Ok(r) => Err(format!("没有成功：{}", crate::say::plain(r["error"].as_str().unwrap_or("")))),
         Err(Gone) => Err(crate::NOT_RUNNING.into()),
@@ -464,7 +486,7 @@ async fn terms_busy() -> Result<(Vec<Row>, bool), String> {
 }
 
 async fn terms() -> Result<Vec<Row>, String> {
-    terms_busy().await.map(|(rows, _)| rows)
+    terms_busy().await.map(|(rows, ..)| rows)
 }
 
 /// Whether this device's Host component runs the patrol: then a round run here queues its reasons for it to send.
@@ -537,6 +559,7 @@ pub async fn run(what: What, o: Opts) {
     match what {
         What::Send { on, project, wait, text } => send_line(o.json, on, project, wait, text).await,
         What::Queue { on } => show_queue(o.json, on).await,
+        What::Adopt { term, off, hold } => crate::term::adopt(o.json, term, off, hold).await,
         What::Init => {
             if !dir.is_dir() {
                 out.fail("usage", &format!("{} 不是目录", dir.display()), None);
@@ -604,15 +627,16 @@ pub async fn run(what: What, o: Opts) {
             out.ok(json!({"sent": true, "result": said}), &said)
         }
         What::Patrol { dry } => {
-            let p = Patrol::begin(&dir, Now::local(), "cli").unwrap_or_else(|e| fail_of(out, &e));
+            let mut p = Patrol::begin(&dir, Now::local(), "cli").unwrap_or_else(|e| fail_of(out, &e));
             if !p.has_snapshot() {
                 drop(p);
                 say_wake(out, "", &["还没有上一轮的快照，先运行 rapp host init".into()]);
             }
-            let rows = terms_busy().await.map(|(mut rows, busy)| {
+            let rows = terms_busy().await.map(|(mut rows, busy, notes)| {
                 if busy {
                     p.fill_missing(&mut rows);
                 }
+                p.set_notes(notes);
                 rows
             });
             let queue = !dry && component_patrols().await;
@@ -795,6 +819,47 @@ fn files_line(c: &Config, dir: &Path) -> String {
     format!("日志文件：{}；待定：{}；现状：{}", f(&c.files.log), f(&c.files.decide), f(&c.files.status))
 }
 
+/// The terminals handed to the Host, as `rapp host status --json` has them, from the service's `adopted` answer `r`: each
+/// with its id, name, state (`working` and the like while alive; `parked`, `waiting` to be opened again, `stopped`).
+fn adopted_of(r: &Value) -> Vec<Value> {
+    let state = |a: &Value| match (a["alive"] == true, a["parked"] == true, a["stopped"] == true) {
+        (true, ..) => a["st"]["state"].as_str().unwrap_or("alive").to_string(),
+        (_, true, _) => "parked".into(),
+        (_, _, true) => "stopped".into(),
+        _ => "waiting".into(),
+    };
+    r["adopted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| {
+            json!({"id": a["id"], "name": a["name"], "state": state(a), "alive": a["alive"] == true, "parked": a["parked"] == true,
+                "restarted": a["restarted"], "stopped": a["stopped"] == true})
+        })
+        .collect()
+}
+
+/// The section of `rapp host status` on the terminals handed to the Host; `None`: the service could not say.
+fn adopted_lines(adopted: Option<&[Value]>) -> String {
+    let Some(adopted) = adopted else { return "接管的终端：看不到（本机的 rApp 服务没有在运行）".into() };
+    if adopted.is_empty() {
+        return "接管的终端：无".into();
+    }
+    let line = |a: &Value| {
+        let state = match a["state"].as_str().unwrap_or_default() {
+            "parked" => "放起来了".to_string(),
+            "waiting" => "等着重开".to_string(),
+            "stopped" => "停了，要你恢复".to_string(),
+            s => s.to_string(),
+        };
+        let [id, name] = [&a["id"], &a["name"]].map(|v| crate::say::plain(v.as_str().unwrap_or_default()));
+        format!("  {id} {name}：{state}")
+    };
+    let mut lines = vec![format!("接管的终端（东家交给你的，{} 个）：", adopted.len())];
+    lines.extend(adopted.iter().map(line));
+    lines.join("\n")
+}
+
 async fn status(out: Out, dir: &Path) {
     let cfg = Config::load(dir);
     let last = round::last_round(dir);
@@ -830,6 +895,12 @@ async fn status(out: Out, dir: &Path) {
     // Whether the owner confirmed MODELS.md: which models the Host may give its crew (model tier spec §5).
     let (models_line, models) = rapp_patrol::models::status(dir);
     lines.push(models_line);
+    // The terminals the owner handed to the Host (adopt-term spec §2.3).
+    let adopted = match ipc::call(json!({"cmd": "host_adopt", "look": true}), CALL).await {
+        Ok(r) if r["ok"] == true => Some(adopted_of(&r)),
+        _ => None,
+    };
+    lines.push(adopted_lines(adopted.as_deref()));
     let v = json!({
         "dir": dir,
         "config_ok": cfg.is_ok(),
@@ -840,6 +911,7 @@ async fn status(out: Out, dir: &Path) {
         "wakes": wakes,
         "component_patrol": patrol_on,
         "models": models,
+        "adopted": adopted,
     });
     out.ok(v, &lines.join("\n"))
 }
@@ -850,6 +922,42 @@ mod tests {
 
     fn p(s: &str) -> Result<(What, Opts), String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn adopt_parses() {
+        let a = |term: &str, off, hold| What::Adopt { term: term.into(), off, hold };
+        assert_eq!(p("adopt 3").unwrap(), (a("3", false, None), Opts::default()));
+        assert_eq!(p("release build --json").unwrap(), (a("build", true, None), Opts { dir: None, json: true }));
+        assert_eq!(p("adopt term:pty:k --hold 5").unwrap().0, a("term:pty:k", false, Some(5)));
+        for (bad, why) in [
+            ("adopt", "要写会话"),
+            ("adopt a b", "多写了"),
+            ("adopt a --on mini", "没有 --on"),
+            ("release a --hold x", "秒数"),
+            ("adopt a --force", "不认识的选项"),
+        ] {
+            assert!(p(bad).unwrap_err().contains(why), "{bad}");
+        }
+    }
+
+    #[test]
+    fn adopted_in_status() {
+        let r = json!({"ok": true, "adopted": [
+            {"id": "term:pty:a", "name": "build", "alive": true, "parked": false, "st": {"state": "working", "seq": 3}},
+            {"id": "term:pty:b", "name": "web", "alive": false, "parked": true},
+            {"id": "term:pty:c", "name": "db", "alive": false, "parked": false, "stopped": true},
+            {"id": "term:pty:d", "name": "ssh", "alive": false, "parked": false, "stopped": false},
+        ]});
+        let a = adopted_of(&r);
+        let states: Vec<&str> = a.iter().map(|x| x["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["working", "parked", "stopped", "waiting"]);
+        assert_eq!(
+            adopted_lines(Some(&a)),
+            "接管的终端（东家交给你的，4 个）：\n  term:pty:a build：working\n  term:pty:b web：放起来了\n  term:pty:c db：停了，要你恢复\n  term:pty:d ssh：等着重开"
+        );
+        assert_eq!(adopted_lines(Some(&[])), "接管的终端：无");
+        assert!(adopted_lines(None).contains("看不到"));
     }
 
     #[test]

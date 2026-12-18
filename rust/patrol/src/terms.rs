@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Row {
     pub id: String,
     pub name: String,
@@ -24,6 +24,42 @@ pub struct Row {
     /// Why its shell did not start an AI CLI and waits for a person (`need` in `rapp term ls`): not signed in, say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub need: Option<String>,
+    /// Handed to the Host by the owner (adopt-term spec §2.1): its stops wake the Host, but a question goes to the owner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adopted: bool,
+    /// Marked 外部风险.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub risk: bool,
+    /// When serve opened it again (Unix seconds); 0 when it did not.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub restarted: u64,
+    /// What came of what it ran then (`convo`, `shell`, `waiting`, `host`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_ran: Option<String>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// What `rapp term ls --json` says besides the rows, for the Host (adopt-term spec §2.4, §2.1.1 C1): the terminals handed to it
+/// that are not opened again any more (id, name), and when a list of them that could not be read was put aside.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Notes {
+    pub stopped: Vec<(String, String)>,
+    pub adopt_bad: Option<u64>,
+}
+
+/// The [`Notes`] of a `term_ls` reply (or rapp-term's `told`).
+pub fn notes_from_ls(v: &Value) -> Notes {
+    let stopped = v["stopped"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["adopted"] == true)
+        .filter_map(|s| Some((s["id"].as_str()?.to_string(), s["name"].as_str().unwrap_or_default().to_string())))
+        .collect();
+    Notes { stopped, adopt_bad: v["adopt_bad"].as_u64() }
 }
 
 /// The rows of a `term_ls` reply (or rapp-term's `told`).
@@ -49,6 +85,10 @@ pub fn rows_from_ls(v: &Value) -> Vec<Row> {
             host_agent: t["host_agent"] == true,
             ask_like: ask_like(&t["ps"]),
             need: Some(cell(&t["need"])).filter(|n| n != "-"),
+            adopted: t["adopted"] == true,
+            risk: t["risk"] == true,
+            restarted: t["restarted"].as_u64().unwrap_or(0),
+            restart_ran: t["restart_ran"].as_str().map(String::from),
         }
     };
     v["terms"].as_array().into_iter().flatten().map(row).collect()
@@ -65,35 +105,30 @@ fn by_term(by: &str) -> Option<&str> {
     Some(rest.split_once('(').map_or(rest, |p| p.0))
 }
 
-/// The crew: terminals on this device whose `by` chain leads (in 8 steps at most) to the Host's terminal, which is not
-/// one itself. Empty when no Host terminal is in the list.
+/// The crew: the Host's terminals on this device (adopt-term spec §2.1.3, [`crate::people`]): those its `by` chain leads (in 8
+/// steps at most) to the Host's terminal, which is not one itself, or that were handed to it, and those they opened. Empty when
+/// no Host terminal is in the list.
 pub fn crew(rows: &[Row]) -> BTreeSet<String> {
     crew_with(rows, &[])
 }
 
 /// `crew`, with the last round's rows (`old`) to follow a chain through: a terminal that has gone is still crew.
 pub fn crew_with(rows: &[Row], old: &[Row]) -> BTreeSet<String> {
-    let hosts: BTreeSet<&str> = rows.iter().filter(|r| r.host_agent).map(|r| r.id.as_str()).collect();
-    let mut out = BTreeSet::new();
-    if hosts.is_empty() {
-        return out;
-    }
-    let all: Vec<&Row> = rows.iter().chain(old.iter().filter(|o| !rows.iter().any(|r| r.id == o.id))).collect();
-    for r in all.iter().copied().filter(|r| !r.host_agent && !hosts.contains(r.id.as_str())) {
-        let mut cur = r;
-        for _ in 0..8 {
-            let Some(p) = by_term(&cur.by) else { break };
-            if hosts.contains(p) {
-                out.insert(r.id.clone());
-                break;
-            }
-            match all.iter().copied().find(|x| x.id == p) {
-                Some(x) => cur = x,
-                None => break,
-            }
-        }
-    }
-    out
+    people_with(rows, old).into_keys().collect()
+}
+
+/// The Host's terminals as [`crew_with`] finds them, and how each is the Host's. Rows have ids of this device only, so no
+/// step is looked at for its device.
+pub fn people_with(rows: &[Row], old: &[Row]) -> BTreeMap<String, crate::people::Whose> {
+    let node = |r: &Row| crate::people::Node {
+        id: r.id.clone(),
+        by: by_term(&r.by).map(|t| (r.by.split_once('/').map_or("", |p| p.0).to_string(), t.to_string())),
+        host_agent: r.host_agent,
+        adopted: r.adopted,
+        dead: false,
+    };
+    let (rows, old): (Vec<_>, Vec<_>) = (rows.iter().map(node).collect(), old.iter().map(node).collect());
+    crate::people::host_people(None, &rows, &old)
 }
 
 /// A terminal's shell, by the name of its foreground program (`.exe` and case aside).
@@ -176,6 +211,12 @@ pub struct Snap {
     pub rows: Vec<Row>,
     #[serde(default)]
     pub streak: BTreeMap<String, u32>,
+    /// The terminals handed to the Host it was told had stopped being opened again ([`Notes::stopped`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<String>,
+    /// The list put aside it was told of ([`Notes::adopt_bad`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adopt_bad: Option<u64>,
 }
 
 /// A terminal that is back, or gone while it was at a question or an error.
@@ -265,7 +306,7 @@ pub(crate) mod tests {
     use serde_json::json;
 
     pub fn row(id: &str, state: &str, seq: &str, fg: &str) -> Row {
-        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into(), host_agent: false, need: None, ask_like: false }
+        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into(), ..Row::default() }
     }
 
     /// A row opened by terminal `by` (or nobody), maybe the Host's own.
@@ -274,7 +315,7 @@ pub(crate) mod tests {
     }
 
     fn snap(rows: Vec<Row>) -> Snap {
-        Snap { rows, streak: BTreeMap::new() }
+        Snap { rows, ..Snap::default() }
     }
 
     #[test]
@@ -285,7 +326,7 @@ pub(crate) mod tests {
             {"id": "term:pty:b", "name": "b\tq", "fg": "", "cwd": "/a"},
         ]});
         let r = rows_from_ls(&v);
-        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into(), host_agent: false, need: None, ask_like: false });
+        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into(), ..Row::default() });
         assert_eq!((r[1].name.as_str(), r[1].state.as_str(), r[1].fg.as_str(), r[1].by.as_str()), ("b q", "-", "-", "-"));
     }
 
@@ -398,10 +439,10 @@ pub(crate) mod tests {
         let r1 = vec![row("1", "blocked", "3", "claude")];
         let d1 = diff(Some(&s0), &r1, 1);
         assert!(d1.bad.is_empty(), "not yet");
-        let s1 = Snap { rows: r1.clone(), streak: d1.streak };
+        let s1 = Snap { rows: r1.clone(), streak: d1.streak, ..Snap::default() };
         let d2 = diff(Some(&s1), &r1, 1);
         assert_eq!(d2.bad.len(), 1, "it stood one round");
-        let s2 = Snap { rows: r1.clone(), streak: d2.streak };
+        let s2 = Snap { rows: r1.clone(), streak: d2.streak, ..Snap::default() };
         assert!(diff(Some(&s2), &r1, 1).bad.is_empty(), "said once");
         // Another question resets it.
         let r3 = vec![row("1", "blocked", "4", "claude")];

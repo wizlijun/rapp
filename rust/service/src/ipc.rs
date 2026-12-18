@@ -268,6 +268,21 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         reply
                     }
+                    // `rapp host adopt` / `release` (adopt-term spec §2.3): by the process at the other end, never by what it says.
+                    "host_adopt" => {
+                        let pid = origin.pid().await.or(peer_pid);
+                        let mut gone = false;
+                        let left = async {
+                            left(lines.get_mut()).await;
+                            gone = true;
+                        };
+                        let reply = crate::host::adopt::ipc(state, &cmd, pid, left).await;
+                        if gone {
+                            let _ = write_json(&mut w, &reply).await;
+                            return Ok(());
+                        }
+                        reply
+                    }
                     // 主机资源诊断 (resource-diag spec §8).
                     "diag" if cmd["device"].is_string() => diag_at(state, &cmd).await,
                     "diag" => crate::diag::ipc(state, &cmd).await,

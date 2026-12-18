@@ -2459,6 +2459,7 @@ dependencies = [
  "rand 0.9.5",
  "rapp-ctx",
  "rapp-net",
+ "rapp-patrol",
  "rapp-svc-windows",
  "serde",
  "serde_json",
