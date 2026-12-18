@@ -117,17 +117,25 @@ fn write_prompt(root: &Path, text: &str) -> Result<(), String> {
 pub fn choose_tool(asked: Option<&str>, host_start: &[String], found: impl Fn(&str) -> bool) -> Result<String, String> {
     if let Some(a) = asked.map(str::trim).filter(|a| !a.is_empty()) {
         return match tools::valid_program(a) {
+            true if no_first_line(a) => Err(NO_FIRST_LINE.into()),
             true => Ok(a.to_string()),
             false => Err(format!("工具名不对：{a:?}；{}", tools::PROGRAM_RULE)),
         };
     }
     let wrapper = |p: &str| WRAPPERS.iter().any(|w| p.eq_ignore_ascii_case(w));
-    if let Some(p) = host_start.first().map(|p| rapp_term::pty::fg::prog_name(p)).filter(|p| tools::valid_program(p) && !wrapper(p)) {
+    if let Some(p) = host_start.first().map(|p| rapp_term::pty::fg::prog_name(p)).filter(|p| tools::valid_program(p) && !wrapper(p) && !no_first_line(p)) {
         return Ok(p);
     }
-    TOOLS.iter().map(|t| t.program).find(|p| found(p)).map(String::from).ok_or_else(|| NO_TOOL.into())
+    TOOLS.iter().map(|t| t.program).filter(|p| !no_first_line(p)).find(|p| found(p)).map(String::from).ok_or_else(|| NO_TOOL.into())
 }
 
+/// dsh-tui (0.3.0-rc.3) takes no first line to start on: an analysis runs on another tool.
+fn no_first_line(program: &str) -> bool {
+    program.eq_ignore_ascii_case("dsh-tui")
+}
+
+/// Why dsh-tui, asked for by name, does not run an analysis.
+pub const NO_FIRST_LINE: &str = "dsh-tui 不能带第一句话启动，诊断请换一个工具（claude、codex、opencode、agy）";
 /// The command line for `tool` with the one line it starts on (spec §3).
 pub fn argv_for(tool: &str, line: &str) -> Vec<String> {
     let mut v = vec![tool.to_string()];

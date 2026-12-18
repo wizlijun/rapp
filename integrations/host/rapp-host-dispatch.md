@@ -17,6 +17,7 @@ rapp term open --name <短名字> --cwd <目录> --note '<为什么开，用哪�
 
 - 每个小弟的命令里都要写明型号和深度，按下面「选模型」选。
 - 东家没指定用哪个 AI 工具时，**默认用你自己正在用的 AI 工具**（比如你是 `agy` 就开 `agy`，你是 `claude` 就开 `claude`，你是 `codex` 就开 `codex`，你是 `opencode` 就开 `opencode`）。
+- dsh-tui（DeepSeek 专用）没有型号和深度的参数：开了以后在里面用 `/model`、`/effort` 选，不选就是 deepseek-flash、high。它的确认框只有东家能答；开它要东家在 rApp 里点允许。
 - 它打印新终端的**编号**。之后一律用编号，不用名字：名字会重，编号不会。
 
 ## 2 把任务送进去

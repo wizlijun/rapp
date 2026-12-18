@@ -33,11 +33,13 @@ pub struct Tool {
     pub skills: Skills,
 }
 
-pub const TOOLS: [Tool; 4] = [
+pub const TOOLS: [Tool; 5] = [
     Tool { program: "claude", name: "Claude Code", skills: Skills::ClaudeSkills },
     Tool { program: "codex", name: "Codex", skills: Skills::AgentsMd },
     Tool { program: "opencode", name: "OpenCode", skills: Skills::AgentsMd },
     Tool { program: "agy", name: "Antigravity", skills: Skills::AgentsSkills },
+    // It reads AGENTS.md as well: its skills go to one place only.
+    Tool { program: "dsh-tui", name: "DeepSeek Harness", skills: Skills::AgentsSkills },
 ];
 
 /// The table's row for `program`, in any case (Windows takes `Claude.exe` for `claude`).
@@ -78,6 +80,7 @@ mod tests {
                 ("codex", "Codex", Skills::AgentsMd),
                 ("opencode", "OpenCode", Skills::AgentsMd),
                 ("agy", "Antigravity", Skills::AgentsSkills),
+                ("dsh-tui", "DeepSeek Harness", Skills::AgentsSkills),
             ]
         );
         assert_eq!(find("agy").map(|t| t.name), Some("Antigravity"));
