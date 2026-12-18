@@ -55,6 +55,12 @@ as rapp relay
 say "4. 经 tmux 开一个终端，打字回显"
 as rapp term open --name smoke --cwd /home/unitree
 as tmux ls
+session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | head -1)
+[ -n "$session" ] || fail "no tmux session"
+# Typing into the window, as a person at this machine would: tmux sends the keys to its pane, rapp-term run passes them
+# to the shell, and rApp reads the screen back. (`rapp term send` of a shell command waits for the owner's yes in
+# rApp: that is checked at the end.)
+keys() { as tmux send-keys -t "$session" -l "$1" && as tmux send-keys -t "$session" Enter; }
 read_until() { # <名字> <要找的字>
     for _ in $(seq 1 50); do
         if as rapp term read "$1" --lines 20 | grep -q -- "$2"; then as rapp term read "$1" --lines 6; return 0; fi
@@ -64,7 +70,7 @@ read_until() { # <名字> <要找的字>
     fail "no $2 in $1"
 }
 # What the shell prints is ok-42; the typed line shows ok-$((6*7)): the 42 can only come from the shell.
-as rapp term send smoke 'echo ok-$((6*7))'
+keys 'echo ok-$((6*7))'
 read_until smoke 'ok-42'
 
 say "   重启服务进程，终端还在、还能读写"
@@ -75,7 +81,15 @@ pgrep -x rapp-service >/dev/null && fail "the service did not stop"
 echo "服务停了；终端进程 $term_pid 还在：$(ps -o pid=,comm= -p "$term_pid")"
 start_svc
 as tmux ls
-as rapp term send smoke 'echo again-$((6*7))'
+keys 'echo again-$((6*7))'
 read_until smoke 'again-42'
 [ "$(pgrep -f 'rapp-term run' | head -1)" = "$term_pid" ] || fail "the terminal process changed"
+
+say "   rapp term send 往 shell 送命令：照旧要东家在 rApp 里点允许"
+set +e
+as rapp term send smoke 'echo from-send' --hold 2
+rc=$?
+set -e
+echo "退出码 $rc（7 = 还在等东家点允许，6 = 没同意）"
+[ "$rc" = 7 ] || [ "$rc" = 6 ] || fail "the gate did not ask"
 say "PASS $(. /etc/os-release && echo "$PRETTY_NAME")"

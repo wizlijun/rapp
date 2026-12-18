@@ -66,7 +66,11 @@ as rapp update status
 
 say "开一个终端，里面跑着 sleep"
 as rapp term open --name keep --cwd /home/unitree
-as rapp term send keep 'sleep 7777 & echo started-$((6*7))'
+session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | head -1)
+[ -n "$session" ] || fail "no tmux session"
+# Typed into the window (rapp term send of a shell command would wait for the owner's yes in rApp).
+keys() { as tmux send-keys -t "$session" -l "$1" && as tmux send-keys -t "$session" Enter; }
+keys 'sleep 7777 & echo started-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep -q started-42 && break; sleep 0.2; done
 sleep_pid=$(pgrep -f 'sleep 7777' | head -1); run_pid=$(pgrep -f 'rapp-term run' | head -1)
 [ -n "$sleep_pid" ] && [ -n "$run_pid" ] || fail "no terminal"
@@ -83,7 +87,7 @@ as rapp update status
 kill -0 "$sleep_pid" && echo "sleep $sleep_pid 还在" || fail "the sleep in the terminal was killed"
 kill -0 "$run_pid" && echo "rapp-term run $run_pid 还在" || fail "the terminal was killed"
 as tmux ls
-as rapp term send keep 'echo after-$((6*7))'
+keys 'echo after-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep -q after-42 && break; sleep 0.2; done
 as rapp term read keep --lines 4 | grep after-42 || fail "the terminal does not answer after the upgrade"
 
@@ -109,7 +113,7 @@ wait_up
 as rapp update status || true
 as rapp update status --json | grep -q '新版本没能启动，已回到上一版' || fail "the service does not say it was put back"
 kill -0 "$sleep_pid" && echo "sleep $sleep_pid 还在" || fail "the sleep in the terminal was killed"
-as rapp term send keep 'echo still-$((6*7))'
+keys 'echo still-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep -q still-42 && break; sleep 0.2; done
 as rapp term read keep --lines 4 | grep still-42 || fail "the terminal does not answer after the rollback"
 say "PASS"
