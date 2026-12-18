@@ -24,6 +24,19 @@ pub(crate) struct Tries {
 }
 
 impl Worker {
+    /// The terminals serve opens again when they are taken away (adopt-term spec §2.4): those opened to stay and those handed to
+    /// the Host. Every place that opens again, or keeps count of it, goes by this one.
+    pub(crate) fn restart_set(&self) -> std::collections::BTreeSet<String> {
+        let mut set = lock(&self.kept).clone();
+        set.extend(lock(&self.adopted).keys().cloned());
+        set
+    }
+
+    /// Forgets what came of opening again every terminal no longer in [`Worker::restart_set`].
+    pub(crate) fn restart_retain(&self) {
+        self.restart.retain(&self.restart_set());
+    }
+
     fn tries<T>(&self, f: impl FnOnce(&mut Tries) -> T) -> T {
         f(&mut lock(&self.tries))
     }
@@ -32,6 +45,10 @@ impl Worker {
     /// in a task of its own; unless it is being restored or taken up by hand, waits to be tried again, or stopped (§5). One
     /// alive that a person opened again after it stopped starts over.
     pub(crate) async fn restart_round(self: &Arc<Self>) {
+        if !lock(&self.adopted).is_empty() {
+            let (live, _) = self.pty_scan().await;
+            self.prune_adopted(&live);
+        }
         let kept = lock(&self.kept).clone();
         if kept.is_empty() {
             return;

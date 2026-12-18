@@ -5898,3 +5898,283 @@ async fn risk_and_project_stay_with_a_kept_terminal_opened_again() {
     assert_eq!((&row["risk"], &row["keep"]), (&json!(true), &json!(true)), "{row}");
     stop_all(w).await;
 }
+
+
+// ---- 接管 (adopt-term spec §2.1–§2.3, part 1) ----
+
+/// An `adopt` of `term`: `off` takes it back; `person`: the service made sure a person asks; `pid`: the process that ran it.
+fn adopt_req(term: &str, off: bool, person: bool, pid: Option<i32>) -> Value {
+    json!({"op": "adopt", "here": DEV, "term": term, "off": off, "person": person, "caller_pid": pid, "hold": 1})
+}
+
+/// The ids in the worker's `adopt.json`.
+fn adopt_file(w: &Worker) -> Vec<String> {
+    let b = std::fs::read(w.pty_dir().join("adopt.json")).unwrap_or_default();
+    serde_json::from_slice::<serde_json::Map<String, Value>>(&b).unwrap_or_default().keys().cloned().collect()
+}
+
+/// The process the terminal of `win` runs (its `cat`): a command run there comes from it.
+async fn in_term(win: &Window) -> i32 {
+    first_child(win.pid() as i32).await
+}
+
+/// The terminals handed to the Host, as `adopted` lists them.
+async fn adopted_ids(w: &Worker) -> Vec<String> {
+    let v = one(w, json!({"op": "adopted"})).await;
+    v["adopted"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect()
+}
+
+/// A Host marked on the window `host`; its id.
+async fn host_on(w: &Worker) -> (Window, String) {
+    let (win, host) = window(w, "host", CAT).await;
+    assert_eq!(one(w, json!({"op": "mark_host", "term": host})).await, json!({"ok": true}));
+    (win, host)
+}
+
+/// Spec §2.1, §2.3: from no terminal, a person's terminal is handed over at once: its row says so, who opened it does not
+/// change; again is no error; it is still so for a serve started again. Without a Host: `no host`. Taken back at once.
+#[tokio::test]
+async fn a_process_in_no_terminal_hands_over_at_once_and_it_outlives_a_restart() {
+    let w = Worker::start(None).await;
+    let (_mine, mine) = window(&w, "mine", CAT).await;
+    assert_eq!(one(&w, adopt_req("mine", false, false, None)).await, json!({"error": "no host", "term": mine}));
+    let (_h, _host) = host_on(&w).await;
+    let me = std::process::id() as i32;
+    let v = one(&w, adopt_req("mine", false, false, Some(me))).await;
+    eprintln!("adopt: from no terminal: {v}");
+    assert_eq!(v, json!({"ok": true, "term": mine, "adopted": true, "changed": true}));
+    assert_eq!(one(&w, adopt_req(&mine, false, false, None)).await["changed"], false, "twice is no error");
+    let told = told_row(&w, &mine).await;
+    eprintln!("adopt: told row {told}");
+    assert_eq!(told["adopted"], true, "{told}");
+    assert!(told.get("by").is_none(), "who opened it stays: {told}");
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    assert_eq!(row(list, &mine).unwrap()["adopted"], true, "{list}");
+    assert_eq!(list["hosts"][0]["adopt"], true, "this serve takes adopt: {list}");
+    assert_eq!(adopt_file(&w), [mine.clone()]);
+    let (_, _, _, dir) = w.stop_keeping().await;
+    let w = Worker::start_in(dir, None, None).await;
+    assert_eq!(row(&w.ask(json!({"op": "list"})).await[0], &mine).unwrap()["adopted"], true, "a serve started again knows it");
+    // Taken back: no Host needed.
+    let v = one(&w, adopt_req(&mine, true, false, None)).await;
+    assert_eq!(v, json!({"ok": true, "term": mine, "adopted": false, "changed": true}));
+    assert!(told_row(&w, &mine).await.get("adopted").is_none());
+    assert!(adopt_file(&w).is_empty());
+    w.stop().await;
+}
+
+/// Spec §2.2.3: not the Host itself, nor one of its own (its crew, one handed over), nor a card marked 外部风险, nor one another
+/// device opened, nor an old window, nor one that ended; each with its reason.
+#[tokio::test]
+async fn what_may_not_be_handed_over() {
+    let w = Worker::start(None).await;
+    let (_h, host) = host_on(&w).await;
+    let (_k, kid) = child(&w, "kid", CAT, &host, "host").await;
+    let (_g, grand) = child(&w, "grand", CAT, &kid, "kid").await;
+    let (_b, bot) = window(&w, "bot", CAT).await;
+    let (_f, farkid) = child_of(&w, "farkid", CAT, "dev2", "term:pty:0000000000000077", "boss").await;
+    let (_o, other) = window(&w, "other", CAT).await;
+    let (_ok, okid) = child(&w, "okid", CAT, &other, "other").await;
+    one(&w, risk_req("bot", false, false, None)).await;
+    let why = |v: &Value| (v["error"].as_str().unwrap_or_default().to_string(), v["why"].as_str().unwrap_or_default().to_string());
+    for (term, want, msg) in [
+        (&host, "host", "这是 Host 自己"),
+        (&kid, "crew", "本来就归 Host 管"),
+        (&grand, "crew", "本来就归 Host 管"),
+        (&bot, "risk", "外部风险卡片不能交给 Host"),
+        (&farkid, "far", "是别的电脑开的"),
+    ] {
+        let v = one(&w, adopt_req(term, false, true, None)).await;
+        eprintln!("adopt: refused {term}: {v}");
+        assert_eq!(why(&v), ("cannot adopt".to_string(), want.to_string()), "{v}");
+        assert_eq!(v["msg"], msg);
+    }
+    // One a terminal of this device opened may: it is the owner's still.
+    assert_eq!(one(&w, adopt_req(&okid, false, true, None)).await["adopted"], true);
+    // What one handed over opens is the Host's too.
+    let (_ak, akid) = child(&w, "akid", CAT, &okid, "okid").await;
+    assert_eq!(why(&one(&w, adopt_req(&akid, false, true, None)).await).1, "crew");
+    // An old window (no key).
+    let ps = json!({"key": null, "ps": {"state": "idle", "since": 1, "stopped": 1, "seq": 4}});
+    let (task, _asked) = fake_holder(&w, ps, |_| Some("{\"error\":\"unsupported\",\"v\":2}\n".to_string()));
+    // With no key its id is of its name.
+    let v = one(&w, adopt_req("fake", false, true, None)).await;
+    eprintln!("adopt: refused an old window: {v}");
+    assert_eq!(why(&v).1, "old", "{v}");
+    assert_eq!(v["msg"], "这个终端太老，重启后回不来");
+    task.abort();
+    // Ended: not found.
+    assert_eq!(one(&w, json!({"op": "end", "term": other})).await["ok"], true);
+    wait_gone(&w, &other).await;
+    let v = one(&w, adopt_req(&other, false, true, None)).await;
+    eprintln!("adopt: refused one that ended: {v}");
+    assert_eq!(v["error"], "not found", "{v}");
+    w.stop().await;
+}
+
+/// Spec §2.3 (M4): from a terminal of rApp's, a person's or the Host's, a card waits for a person; meanwhile it is not on the
+/// list; a person's yes hands it over, a no does not; the Host answering the card is `only person`.
+#[tokio::test]
+async fn from_a_terminal_a_person_says_on_a_card() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (hwin, host) = host_on(&w).await;
+    let (bwin, _boss) = window(&w, "boss", CAT).await;
+    let (_m, mine) = window(&w, "mine", CAT).await;
+    let from_boss = in_term(&bwin).await;
+    let v = one(&w, adopt_req(&mine, false, false, Some(from_boss))).await;
+    eprintln!("adopt: from the owner's own terminal: {v}");
+    assert_eq!(v["error"], "waiting", "{v}");
+    assert!(adopted_ids(&w).await.is_empty(), "not handed over while it waits");
+    let row = row_of(&w, &mine).await;
+    eprintln!("adopt: the card {}", row["card"]);
+    assert_eq!((&row["card"]["allow"], &row["ps"]["ask"]["text"]), (&json!("允许交"), &json!("boss 想把「mine」交给 Host")), "{row}");
+    // The Host answering it: only a person.
+    let seq = row["ps"]["seq"].as_u64().unwrap();
+    let by_host = one(&w, say(Some(&host), &mine, "1", Some(seq))).await;
+    eprintln!("adopt: the Host answers the card: {by_host}");
+    assert_eq!(by_host["error"], "only person");
+    // No.
+    assert_eq!(w.ask(person(&mine, &row["ps"]["seq"], "Rapp-Deny", None)).await, [json!({"ok": true})]);
+    let denied = one(&w, adopt_req(&mine, false, false, Some(from_boss))).await;
+    eprintln!("adopt: after a no: {denied}");
+    assert_eq!(denied["error"], "denied", "{denied}");
+    assert!(adopted_ids(&w).await.is_empty());
+    // Asked again: yes.
+    assert_eq!(one(&w, adopt_req(&mine, false, false, Some(from_boss))).await["error"], "waiting");
+    let row = row_of(&w, &mine).await;
+    assert_eq!(w.ask(person(&mine, &row["ps"]["seq"], "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    assert_eq!(adopted_ids(&w).await, [mine.clone()], "handed over once allowed");
+    let done = one(&w, adopt_req(&mine, false, false, Some(from_boss))).await;
+    eprintln!("adopt: after a yes: {done}");
+    assert_eq!(done["adopted"], true, "{done}");
+    // The Host asks: the card says so.
+    let (_t, theirs) = window(&w, "theirs", CAT).await;
+    let from_host = in_term(&hwin).await;
+    assert_eq!(one(&w, adopt_req(&theirs, false, false, Some(from_host))).await["error"], "waiting");
+    let row = row_of(&w, &theirs).await;
+    eprintln!("adopt: the Host's card {}", row["ps"]["ask"]["text"]);
+    assert_eq!(row["ps"]["ask"]["text"], "Host 想要接管「theirs」", "{row}");
+    assert!(!adopted_ids(&w).await.contains(&theirs));
+    w.stop().await;
+}
+
+/// Spec §2.3: taken back at once by the Host and by a terminal that is not the Host's; one handed over, or the Host's crew,
+/// may not take back (`crew`). Spec §2.1.4: the Host may not end, put away, keep or answer for one handed over (`not own`).
+#[tokio::test]
+async fn who_takes_back_and_what_the_host_may_not_do() {
+    let w = Worker::start(None).await;
+    let (hwin, host) = host_on(&w).await;
+    let (kwin, _kid) = child(&w, "kid", CAT, &host, "host").await;
+    let (mwin, mine) = window(&w, "mine", ASKS).await;
+    let (_o, other) = window(&w, "other", CAT).await;
+    one(&w, adopt_req(&mine, false, true, None)).await;
+    one(&w, adopt_req(&other, false, true, None)).await;
+    // From the one handed over itself, from the Host's crew: refused.
+    let from_mine = in_term(&mwin).await;
+    let v = one(&w, adopt_req(&mine, true, false, Some(from_mine))).await;
+    eprintln!("adopt: the one handed over takes itself back: {v}");
+    assert_eq!(v, json!({"error": "crew", "term": mine}));
+    let from_kid = in_term(&kwin).await;
+    let v = one(&w, adopt_req(&other, true, false, Some(from_kid))).await;
+    eprintln!("adopt: the Host's crew takes one back: {v}");
+    assert_eq!(v, json!({"error": "crew", "term": other}));
+    // The Host may not do what only its opener may.
+    let seq = wait_st(&w, &mine, "blocked").await;
+    for (what, req) in [
+        ("end", end_own(Some(&host), &mine)),
+        ("park", park_cmd(Some(&host), &mine, true)),
+        ("keep", keep_cmd(&host, &mine, false)),
+        ("answer", say(Some(&host), &mine, "1", Some(seq))),
+    ] {
+        let v = one(&w, req).await;
+        eprintln!("adopt: the Host {what}s one handed over: {v}");
+        assert_eq!(v["error"], "not own", "{what}: {v}");
+    }
+    // The Host gives it back.
+    let from_host = in_term(&hwin).await;
+    let v = one(&w, adopt_req(&mine, true, false, Some(from_host))).await;
+    eprintln!("adopt: the Host gives it back: {v}");
+    assert_eq!(v["adopted"], false, "{v}");
+    assert_eq!(adopted_ids(&w).await, [other.clone()]);
+    w.stop().await;
+}
+
+/// Spec §2.1.2, §2.1.1 (M3): at most 8; one ended goes from the list and makes room; one put away stays on it and does not
+/// count; two at once at the edge make one.
+#[tokio::test]
+async fn eight_at_most_and_what_counts() {
+    let w = Worker::start(None).await;
+    let (_h, _host) = host_on(&w).await;
+    let mut wins = Vec::new();
+    let mut ids = Vec::new();
+    for n in 0..11 {
+        let (win, id) = window(&w, &format!("t{n}"), CAT).await;
+        wins.push(win);
+        ids.push(id);
+    }
+    for id in &ids[..8] {
+        assert_eq!(one(&w, adopt_req(id, false, true, None)).await["adopted"], true);
+    }
+    let ninth = one(&w, adopt_req(&ids[8], false, true, None)).await;
+    eprintln!("adopt: the ninth: {ninth}");
+    assert_eq!(ninth, json!({"error": "adopt full", "term": ids[8]}));
+    // Ended: off the list, and the ninth fits.
+    assert_eq!(one(&w, json!({"op": "end", "term": ids[0]})).await["ok"], true);
+    wait_gone(&w, &ids[0]).await;
+    let ninth = one(&w, adopt_req(&ids[8], false, true, None)).await;
+    eprintln!("adopt: the ninth after one ended: {ninth}");
+    assert_eq!(ninth["adopted"], true, "{ninth}");
+    assert!(!adopted_ids(&w).await.contains(&ids[0]), "the one ended is gone from the list");
+    // Put away: on the list, not counted.
+    assert_eq!(one(&w, park(&ids[1], true)).await["ok"], true);
+    wait_gone(&w, &ids[1]).await;
+    let list = one(&w, json!({"op": "adopted"})).await;
+    let parked = list["adopted"].as_array().unwrap().iter().find(|a| a["id"] == ids[1].as_str()).cloned().unwrap_or_default();
+    eprintln!("adopt: put away, still on the list: {parked}");
+    assert_eq!((&parked["alive"], &parked["parked"]), (&json!(false), &json!(true)), "{list}");
+    // 7 count now: two at once, one fits.
+    let a = held(&w, adopt_req(&ids[9], false, true, None));
+    let b = held(&w, adopt_req(&ids[10], false, true, None));
+    let (a, b) = (a.await.unwrap(), b.await.unwrap());
+    eprintln!("adopt: two at once at the edge: {a} {b}");
+    let ok = [&a, &b].iter().filter(|v| v["adopted"] == true).count();
+    let full = [&a, &b].iter().filter(|v| v["error"] == "adopt full").count();
+    assert_eq!((ok, full), (1, 1), "{a} {b}");
+    assert_eq!(adopted_ids(&w).await.len(), 9, "8 counted and the one put away");
+    w.stop().await;
+}
+
+/// Spec §2.6: one handed over that is marked 外部风险 is given back at once.
+#[tokio::test]
+async fn a_risk_mark_gives_it_back() {
+    let w = Worker::start(None).await;
+    let (_h, _host) = host_on(&w).await;
+    let (_b, bot) = window(&w, "bot", CAT).await;
+    one(&w, adopt_req(&bot, false, true, None)).await;
+    assert_eq!(adopt_file(&w), [bot.clone()]);
+    one(&w, risk_req(&bot, false, false, None)).await;
+    let row = told_row(&w, &bot).await;
+    eprintln!("adopt: marked 外部风险: {row}");
+    assert!(row.get("adopted").is_none() && row["risk"] == true, "{row}");
+    assert!(adopt_file(&w).is_empty());
+    w.stop().await;
+}
+
+/// Spec §2.1.1 (C1): a list that cannot be read is put aside as `adopt.json.bad`, said in the log and in `told`.
+#[tokio::test]
+async fn a_bad_list_is_put_aside() {
+    let dir = short_dir();
+    let term = dir.path().join("term");
+    rapp_term::pty::local::ensure_dirs(&term).unwrap();
+    std::fs::write(term.join("adopt.json"), "{not json").unwrap();
+    let w = Worker::start_in(dir, None, None).await;
+    let told = one(&w, json!({"op": "told"})).await;
+    assert!(told["adopt_bad"].as_u64().is_some(), "{told}");
+    assert_eq!(std::fs::read_to_string(w.pty_dir().join("adopt.json.bad")).unwrap(), "{not json");
+    assert!(!w.pty_dir().join("adopt.json").exists());
+    let (_, err, _) = w.stop().await;
+    let line = err.lines().find(|l| l.contains("adopt_bad")).unwrap_or_default().to_string();
+    eprintln!("adopt: the log says {line}");
+    assert!(line.contains("adopt.json.bad"), "{err}");
+}

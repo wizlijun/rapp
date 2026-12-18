@@ -460,6 +460,7 @@ impl Worker {
                     ("by", s.by().map(|x| json!(x))),
                     ("host_agent", self.is_host(s).then_some(json!(true))),
                     ("keep", self.is_kept(&pty_id(s)).then_some(json!(true))),
+                    ("adopted", self.is_adopted(&pty_id(s)).then_some(json!(true))),
                     ("restarted", self.restart.restarted(&pty_id(s), s.pid).map(|t| json!(t))),
                     ("risk", self.is_risk(&pty_id(s)).then_some(json!(true))),
                     ("external_round", super::risk::in_round(&self.rounds, &pty_id(s)).then_some(json!(true))),
@@ -474,7 +475,12 @@ impl Worker {
                 v
             })
             .collect();
-        json!({ "ok": true, "busy": busy, "terms": terms })
+        let mut v = json!({ "ok": true, "busy": busy, "terms": terms });
+        // For the Host's patrol (adopt-term spec §2.1.1 C1).
+        if let Some(at) = *super::lock(&self.adopt_bad) {
+            v["adopt_bad"] = json!(at);
+        }
+        v
     }
 
     /// Which terminal `term` is, and its state.
@@ -1073,6 +1079,10 @@ impl Worker {
             if !changed {
                 return;
             }
+            // Never one handed to the Host (adopt-term spec §2.6): given back to the owner.
+            if on && self.set_adopted(id, false) {
+                eprintln!("{{\"ev\":\"adopt_risk_returned\"}}");
+            }
             risks.retain(|k| k == id || key::named(k).is_some_and(|k| saved::path(&self.opts.pty_dir, &k).exists()));
             risks.clone()
         };
@@ -1631,11 +1641,13 @@ impl Worker {
     }
 }
 
+mod adopt;
 mod gated;
 #[cfg(unix)]
 mod restart;
 #[cfg(unix)]
 pub(super) use restart::{Tries as RestartTries, EVERY as RESTART_EVERY};
+pub use adopt::{AdoptReq, CANNOT as ADOPT_CANNOT, CREW as ADOPT_CREW, FULL as ADOPT_FULL, NO_HOST as ADOPT_NO_HOST};
 pub(crate) use gated::{answers_permission, AskReq};
 
 #[cfg(test)]
