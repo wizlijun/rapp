@@ -6,7 +6,7 @@ set -euo pipefail
 say() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
-say "$(. /etc/os-release && echo "$PRETTY_NAME") $(uname -m), glibc $(ldd --version | head -1 | awk '{print $NF}')"
+say "$(. /etc/os-release && echo "$PRETTY_NAME") $(uname -m), glibc $(ldd --version | sed -n 1p | awk '{print $NF}')"
 apt-get update -qq >/dev/null
 apt-get install -y -qq binutils file procps >/dev/null
 useradd -m -s /bin/bash unitree
@@ -55,7 +55,7 @@ as rapp relay
 say "4. 经 tmux 开一个终端，打字回显"
 as rapp term open --name smoke --cwd /home/unitree
 as tmux ls
-session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | head -1)
+session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | sed -n 1p)
 [ -n "$session" ] || fail "no tmux session"
 # Typing into the window, as a person at this machine would: tmux sends the keys to its pane, rapp-term run passes them
 # to the shell, and rApp reads the screen back. (`rapp term send` of a shell command waits for the owner's yes in
@@ -74,7 +74,7 @@ keys 'echo ok-$((6*7))'
 read_until smoke 'ok-42'
 
 say "   重启服务进程，终端还在、还能读写"
-term_pid=$(pgrep -f 'rapp-term run' | head -1)
+term_pid=$(pgrep -f 'rapp-term run' | sed -n 1p)
 pkill -TERM -x rapp-service
 for _ in $(seq 1 50); do pgrep -x rapp-service >/dev/null || break; sleep 0.2; done
 pgrep -x rapp-service >/dev/null && fail "the service did not stop"
@@ -83,7 +83,7 @@ start_svc
 as tmux ls
 keys 'echo again-$((6*7))'
 read_until smoke 'again-42'
-[ "$(pgrep -f 'rapp-term run' | head -1)" = "$term_pid" ] || fail "the terminal process changed"
+[ "$(pgrep -f 'rapp-term run' | sed -n 1p)" = "$term_pid" ] || fail "the terminal process changed"
 
 say "   rapp term send 往 shell 送命令：照旧要东家在 rApp 里点允许"
 set +e

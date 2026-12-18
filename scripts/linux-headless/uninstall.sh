@@ -9,7 +9,7 @@ lib=/usr/local/lib/rapp
 [ "$(id -u)" = 0 ] || { echo "要用 sudo 运行：sudo ./uninstall.sh" >&2; exit 1; }
 user=""
 if [ -f /etc/systemd/system/rapp.service ]; then
-    user=$(sed -n 's/^User=//p' /etc/systemd/system/rapp.service | head -1)
+    user=$(sed -n 's/^User=//p' /etc/systemd/system/rapp.service | sed -n 1p)
     systemctl disable --now rapp.service >/dev/null 2>&1 || true
     rm -f /etc/systemd/system/rapp.service /etc/systemd/system/rapp-rollback.service
     systemctl daemon-reload

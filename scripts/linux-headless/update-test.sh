@@ -7,7 +7,7 @@ set -euo pipefail
 say() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; journalctl -u rapp -u rapp-rollback --no-pager | tail -40 >&2 || true; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
-say "$(. /etc/os-release && echo "$PRETTY_NAME") $(uname -m)，systemd $(systemctl --version | head -1 | awk '{print $2}')"
+say "$(. /etc/os-release && echo "$PRETTY_NAME") $(uname -m)，systemd $(systemctl --version | sed -n 1p | awk '{print $2}')"
 useradd -m -s /bin/bash unitree
 as() { runuser -u unitree -- env HOME=/home/unitree USER=unitree LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin "$@"; }
 wait_up() { for _ in $(seq 1 150); do as rapp update status >/dev/null 2>&1 && return 0; sleep 0.2; done; fail "service not up"; }
@@ -68,13 +68,13 @@ as rapp update status
 
 say "开一个终端，里面跑着 sleep"
 as rapp term open --name keep --cwd /home/unitree
-session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | head -1)
+session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | sed -n 1p)
 [ -n "$session" ] || fail "no tmux session"
 # Typed into the window (rapp term send of a shell command would wait for the owner's yes in rApp).
 keys() { as tmux send-keys -t "$session" -l "$1" && as tmux send-keys -t "$session" Enter; }
 keys 'sleep 7777 & echo started-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep -q started-42 && break; sleep 0.2; done
-sleep_pid=$(pgrep -f 'sleep 7777' | head -1); run_pid=$(pgrep -f 'rapp-term run' | head -1)
+sleep_pid=$(pgrep -f 'sleep 7777' | sed -n 1p); run_pid=$(pgrep -f 'rapp-term run' | sed -n 1p)
 [ -n "$sleep_pid" ] && [ -n "$run_pid" ] || fail "no terminal"
 echo "sleep 的进程 ${sleep_pid}，rapp-term run 的进程 $run_pid"
 svc_pid=$(systemctl show -p MainPID --value rapp.service)
