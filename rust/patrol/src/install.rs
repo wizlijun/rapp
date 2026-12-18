@@ -16,7 +16,7 @@ pub const SKILLS: [&str; 3] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 52] = [
+const SHIPPED: [&str; 54] = [
     "681597e70d2c37d1",
     "a89df0c2efd0d562",
     "5fb5e82d238ca167",
@@ -81,6 +81,9 @@ const SHIPPED: [&str; 52] = [
     "90aad5d2e9a257ad",
     // The dispatch skill with both: the directory first (who-directory) and 「来自外部的话」 (external risk card).
     "b2f534a35c1b50b9",
+    // The dispatch and patrol skills with terminals handed to the Host (adopt-term spec §2.3).
+    "fc1dd63ba0b78b4f",
+    "8ba6e462ab1f506e",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.

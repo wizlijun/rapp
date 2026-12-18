@@ -153,6 +153,7 @@ Host 目录里的 `MODELS.md` 是你的模型策略：上面一张表，列出�
 
 - 别人开的终端停在 blocked、error，巡检一出现就报到手机，你不用再报；你派的小弟不报给东家，会叫醒你。
 - 不替别的终端答确认框；不结束不是自己开的终端。
+- 「东家交给你的终端」不是你开的：照上一条，不结束、不答它的确认框；它停在 blocked 时东家会看到，不叫醒你。它做完、出错、重开后只开了 shell、在等东家点头、10 分钟断了 4 次停了、被标成外部风险还给东家、接管名单读不出来，都会叫醒你。做法见 rapp-host-dispatch 的「规则」。用完了用 `rapp host release <编号>` 还回去。
 - 不直接往 rApp 数据目录的 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
 - 不直接改 Host 目录里的 `cron.json`；定时任务只用 `rapp host cron` 改。
 - 不改 Host 目录下 `.rapp-host/` 里的任何文件，也不改 `rapp-host.json` 里的 `profile`（名字、入职日、头像、版本是东家的设定，日账和考勤是 rapp 的记录）。模型策略是否确认记在 `.rapp-host/models-confirmed`，只有东家能确认。想看自己的档案，运行 `rapp host profile`。
