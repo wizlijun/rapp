@@ -296,11 +296,8 @@ fn claude_turn(v: &Value, at: i64, wake: &mut Option<i64>) {
         Some("scheduled") => *wake = Some(at),
         Some("task_notification" | "auto_continuation" | "system") => {}
         Some(_) => *wake = None,
-        None => {
-            if matches!(v["origin"]["kind"].as_str(), Some("human" | "peer")) {
-                *wake = None;
-            }
-        }
+        None if matches!(v["origin"]["kind"].as_str(), Some("human" | "peer")) => *wake = None,
+        None => {}
     }
 }
 
@@ -630,11 +627,7 @@ pub fn agy_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
 fn agy_turn(v: &Value, at: i64, wake: &mut Option<i64>) {
     match v["type"].as_str() {
         Some("USER_INPUT") => *wake = None,
-        Some("SYSTEM_MESSAGE") => {
-            if agy_timed(v["content"].as_str().unwrap_or("")) {
-                *wake = Some(at);
-            }
-        }
+        Some("SYSTEM_MESSAGE") if agy_timed(v["content"].as_str().unwrap_or("")) => *wake = Some(at),
         _ => {}
     }
 }
