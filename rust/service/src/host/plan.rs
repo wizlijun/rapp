@@ -3,7 +3,7 @@
 //! scheduled jobs (cron spec 2026-12-10): `Mem::lines`, filled by the component; `say` is only read, to be made a job.
 
 use rapp_term::id::session_name;
-use rapp_term::pty::fg::prog_name;
+use rapp_term::pty::fg::same_prog;
 use rapp_term::pty::{input_box, launch, sysdialog};
 use rapp_term::serve::commands::code;
 use serde::Deserialize;
@@ -21,6 +21,7 @@ pub const DENIED: &str = "系统不让 rApp 控制终端，到「系统设置 �
 pub const UNCLEAR: &str = "有终端没有应答，看不清 Host 在不在，先不开新的";
 pub const OTHER_PROGRAM: &str = "叫这个名字的终端里在跑别的程序";
 pub const SAME_NAME: &str = "有不止一个终端叫这个名字";
+pub const OTHER_HOST: &str = "有不止一个终端叫这个名字，Host 只用标着 Host 的那个，别的没动";
 pub const LINE_NOT_EMPTY: &str = "命令行里有没执行的字，或者看不清是不是空的，Host 没启动";
 pub const OLD_TERMINAL: &str = "这个终端是旧版本开的，关掉它就会重新开一个";
 pub const STARTS_FAILED: &str = "启动命令连续 3 次没能跑起来，10 分钟后再试";
@@ -180,13 +181,12 @@ pub struct TermRow {
 /// answer (`busy`) may be the Host's.
 /// `listening`: the patrol runs (on in the config and the Host's directory there). Without it nobody would hear
 /// what the Host's 小弟 do, and the app hides their stops for a marked Host, so nothing is marked then.
-pub fn mark(cfg: &HostCfg, terms: &[TermRow], busy: bool, last: Option<&Option<String>>, listening: bool) -> Option<Option<String>> {
+pub fn mark(cfg: &HostCfg, terms: &[TermRow], busy: bool, last: Option<&Option<String>>, listening: bool, mem: &Mem) -> Option<Option<String>> {
     let rows = named(cfg, terms);
     let want = match rows[..] {
         _ if !listening => None,
-        [row] => Some(row.id.clone()),
         [] if busy => return None,
-        _ => None,
+        _ => pick(cfg, &rows, mem).map(|row| row.id.clone()),
     };
     let shown = rows.iter().all(|r| r.host_agent == (want.as_ref() == Some(&r.id)));
     (last != Some(&want) || !shown).then_some(want)
@@ -333,7 +333,7 @@ enum Front {
 fn front(cfg: &HostCfg, row: &TermRow) -> Front {
     match (row.fg.as_deref(), row.shell) {
         (Some(p), Some(true)) if SHELLS.contains(&p.to_ascii_lowercase().as_str()) => Front::Shell,
-        (Some(p), _) if cfg.start.first().is_some_and(|s| prog_name(s) == p) => Front::Host,
+        (Some(p), _) if cfg.start.first().is_some_and(|s| same_prog(p, s)) => Front::Host,
         (Some(_), _) | (None, Some(false)) => Front::Other,
         (None, _) => Front::Unknown,
     }
@@ -342,6 +342,29 @@ fn front(cfg: &HostCfg, row: &TermRow) -> Front {
 /// The terminals called exactly as the settings say (not `<name>-2`).
 fn named<'a>(cfg: &HostCfg, terms: &'a [TermRow]) -> Vec<&'a TermRow> {
     terms.iter().filter(|t| t.name == cfg.name).collect()
+}
+
+/// The one of `rows` (those of the name) that is the Host's (one-host-terminal spec): the only one; else the one it was
+/// seen in, while the Host runs there (in front, or something else in front of a run not seen to end); else the only one
+/// it runs in. None when that leaves no one, or more than one: which is for the user to say.
+fn pick<'a>(cfg: &HostCfg, rows: &[&'a TermRow], mem: &Mem) -> Option<&'a TermRow> {
+    if let [row] = rows {
+        return Some(row);
+    }
+    let old = rows.iter().copied().find(|r| mem.term.as_ref().is_some_and(|(id, _)| *id == r.id));
+    let runs = |r: &TermRow| match front(cfg, r) {
+        Front::Host => true,
+        Front::Other | Front::Unknown => mem.run.is_some(),
+        Front::Shell => false,
+    };
+    if let Some(old) = old.filter(|r| runs(r)) {
+        return Some(old);
+    }
+    let mut running = rows.iter().copied().filter(|r| front(cfg, r) == Front::Host);
+    match (running.next(), running.next()) {
+        (Some(row), None) => Some(row),
+        _ => None,
+    }
 }
 
 /// Where a look at the Host's screen tells what it waits for (`login::need`).
@@ -385,7 +408,7 @@ pub struct Mem {
     term: Option<(String, u64)>,
     /// Whether the Host was ever seen not running: one that runs from then on started in sight.
     watched: bool,
-    /// Whether one terminal, and only one, has the name; none before the first clear answer.
+    /// Whether one terminal of the name is the Host's (`pick`); none before the first clear answer.
     one: Option<bool>,
 
     /// Failed opens in a row, and why the last one failed.
@@ -487,8 +510,12 @@ impl Mem {
         (self.busy, self.dir_ok) = (busy, dir_ok);
         let rows = named(cfg, terms);
         self.unclear = (busy && rows.is_empty()).then(|| self.unclear.unwrap_or(now));
+        let picked = pick(cfg, &rows, self);
         if !(busy && rows.is_empty()) {
-            self.one = Some(rows.len() == 1);
+            self.one = Some(picked.is_some());
+        }
+        if let (Some(row), [_, _, ..]) = (picked, &rows[..]) {
+            return self.see_row(cfg, row, now);
         }
         match rows[..] {
             [] if busy => {}
@@ -567,6 +594,11 @@ impl Mem {
     /// has told yet whether there is one: a first look that got no answer is not a drop.
     pub fn present(&self) -> Option<bool> {
         self.one.map(|one| one && self.run.is_some())
+    }
+
+    /// The Host's terminal, while it runs there (`present`).
+    pub fn host_term(&self) -> Option<&str> {
+        self.term.as_ref().map(|t| t.0.as_str()).filter(|_| self.present() == Some(true))
     }
 
     /// Whether input at `t` is what the component sent last.
@@ -813,19 +845,23 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
             let unclear = past(mem.unclear, mem.waits.unclear, now).then_some(UNCLEAR);
             ((!mem.busy && mem.dir_ok && !wait).then_some(Action::Open), unclear.or(mem.open_why.as_deref()))
         }
-        [row] => {
-            // Not while somebody is at it.
-            let remind = mem.held_up(now) && !within(mem.others, mem.waits.others, now);
-            if remind && !over && !mem.reminded && past(mem.cleared, AFTER_CLEAR, now) {
-                out.push(Action::Remind { term: row.id.clone() });
+        _ => match pick(cfg, &rows, mem) {
+            Some(row) => {
+                // Not while somebody is at it.
+                let remind = mem.held_up(now) && !within(mem.others, mem.waits.others, now);
+                if remind && !over && !mem.reminded && past(mem.cleared, AFTER_CLEAR, now) {
+                    out.push(Action::Remind { term: row.id.clone() });
+                }
+                let (action, why) = match front(cfg, row) {
+                    Front::Host => at_host(cfg, row, mem, now),
+                    Front::Other => (None, (!settling(mem, now)).then_some(OTHER_PROGRAM)),
+                    Front::Shell | Front::Unknown => at_shell(cfg, row, mem, now),
+                };
+                // The others of the name are left alone; the user is told of them first.
+                (action, if rows.len() > 1 { Some(OTHER_HOST) } else { why })
             }
-            match front(cfg, row) {
-                Front::Host => at_host(cfg, row, mem, now),
-                Front::Other => (None, (!settling(mem, now)).then_some(OTHER_PROGRAM)),
-                Front::Shell | Front::Unknown => at_shell(cfg, row, mem, now),
-            }
-        }
-        _ => (None, Some(SAME_NAME)),
+            None => (None, Some(SAME_NAME)),
+        },
     };
     out.extend(action);
     let why = if mem.dir_ok { why } else { Some(NO_DIR) };
@@ -1257,7 +1293,9 @@ mod tests {
         assert!(!present(&[&[vim()]]));
         assert!(!present(&[&[host("idle", 3, T0)], &[]]));
         let two = [host("idle", 3, T0), TermRow { id: "term:pty:2".into(), ..host("idle", 3, T0) }];
-        assert!(!present(&[&[host("idle", 3, T0)], &two]));
+        // Another of the name that comes later is not the Host's: it is still there in its own (one-host-terminal spec).
+        assert!(present(&[&[host("idle", 3, T0)], &two]));
+        // Both from the first look: which is the Host's is for the user to say.
         assert!(!present(&[&two]));
     }
 
@@ -1938,29 +1976,30 @@ mod tests {
     #[test]
     fn the_mark_follows_the_one_terminal_of_the_name() {
         let c = cfg();
+        let m = Mem::new(Waits::default(), T0);
         let marked = |r: TermRow| TermRow { host_agent: true, ..r };
         let one = Some("term:pty:1".to_string());
         // The first look sends what it sees, whatever the row shows.
-        assert_eq!(mark(&c, &[prompt()], false, None, true), Some(one.clone()));
-        assert_eq!(mark(&c, &[marked(prompt())], false, None, true), Some(one.clone()));
-        assert_eq!(mark(&c, &[], false, None, true), Some(None));
-        assert_eq!(mark(&c, &[], true, None, true), None, "it may be the Host's that did not answer");
+        assert_eq!(mark(&c, &[prompt()], false, None, true, &m), Some(one.clone()));
+        assert_eq!(mark(&c, &[marked(prompt())], false, None, true, &m), Some(one.clone()));
+        assert_eq!(mark(&c, &[], false, None, true, &m), Some(None));
+        assert_eq!(mark(&c, &[], true, None, true, &m), None, "it may be the Host's that did not answer");
         // Sent, and shown.
-        assert_eq!(mark(&c, &[marked(prompt())], false, Some(&one), true), None);
-        assert_eq!(mark(&c, &[], false, Some(&None), true), None);
+        assert_eq!(mark(&c, &[marked(prompt())], false, Some(&one), true, &m), None);
+        assert_eq!(mark(&c, &[], false, Some(&None), true, &m), None);
         // rapp-term forgot it.
-        assert_eq!(mark(&c, &[prompt()], false, Some(&one), true), Some(one.clone()));
+        assert_eq!(mark(&c, &[prompt()], false, Some(&one), true, &m), Some(one.clone()));
         // Gone, or renamed: taken back.
-        assert_eq!(mark(&c, &[], false, Some(&one), true), Some(None));
-        assert_eq!(mark(&c, &[], true, Some(&one), true), None);
+        assert_eq!(mark(&c, &[], false, Some(&one), true, &m), Some(None));
+        assert_eq!(mark(&c, &[], true, Some(&one), true, &m), None);
         // Two of the name: neither.
         let two = [marked(prompt()), TermRow { id: "term:pty:3".into(), ..prompt() }];
-        assert_eq!(mark(&c, &two, false, Some(&one), true), Some(None));
+        assert_eq!(mark(&c, &two, false, Some(&one), true, &m), Some(None));
         // Nobody listens to the Host's 小弟 without the patrol: no mark, and a mark there goes.
-        assert_eq!(mark(&c, &[prompt()], false, None, false), Some(None));
-        assert_eq!(mark(&c, &[marked(prompt())], false, Some(&one), false), Some(None));
-        assert_eq!(mark(&c, &[prompt()], false, Some(&None), false), None);
-        assert_eq!(mark(&c, &[prompt(), TermRow { id: "term:pty:3".into(), ..prompt() }], false, Some(&None), true), None);
+        assert_eq!(mark(&c, &[prompt()], false, None, false, &m), Some(None));
+        assert_eq!(mark(&c, &[marked(prompt())], false, Some(&one), false, &m), Some(None));
+        assert_eq!(mark(&c, &[prompt()], false, Some(&None), false, &m), None);
+        assert_eq!(mark(&c, &[prompt(), TermRow { id: "term:pty:3".into(), ..prompt() }], false, Some(&None), true, &m), None);
     }
 
     #[test]
@@ -2146,6 +2185,83 @@ mod tests {
         let other = TermRow { id: "term:pty:2".into(), ..half_typed() };
         assert_eq!(at(&mut mem, other.clone(), 150), Err(STARTING));
         assert_eq!(at(&mut mem, other, 190), Err(DOWN));
+    }
+
+    /// 2026-12-18 22:4x, a device whose Host runs agy: its program is in front as `antigravity` (`rapp term ls`: `fg`), not as
+    /// the `agy` its start command names. Its terminal was opened again, the Host ran in it and was marked the Host's; yet
+    /// `rapp host send` said down, again and again.
+    #[test]
+    fn an_agy_host_in_front_as_antigravity_takes_a_send() {
+        let c = cfg_of(json!({"start": ["agy", "--settings", "{}"], "name": "小红B"}));
+        let agy = |id: &str, seq: u64| {
+            let ps = json!({"state": "done", "seq": seq, "since": T0, "app": "antigravity"});
+            row(json!({"id": id, "name": "小红B", "fg": "antigravity", "shell": false, "host_agent": true, "ps": ps}))
+        };
+        let mut mem = Mem::new(Waits::default(), T0);
+        // The old terminal, for hours.
+        mem.see(&c, &[agy("term:pty:old", 3)], false, true, T0 + 10);
+        mem.see(&c, &[agy("term:pty:old", 3)], false, true, T0 + 36_000);
+        // Gone; a new one opened, the Host runs in it.
+        mem.see(&c, &[], false, true, T0 + 36_010);
+        mem.opened(Ok(()), T0 + 36_011);
+        mem.see(&c, &[agy("term:pty:new", 10)], false, true, T0 + 36_100);
+        let new = agy("term:pty:new", 10);
+        mem.see(&c, std::slice::from_ref(&new), false, true, T0 + 36_400);
+        assert_eq!((can_send(&new, &mem, T0 + 36_400), mem.present()), (Ok(SendHow::Reply { seq: 10 }), Some(true)));
+    }
+
+    /// One terminal is the Host's at any time (one-host-terminal spec): another of the name that comes while the Host runs
+    /// in its own is not marked, nor ended, and the user is told; once the Host left its own, the one it runs in is taken.
+    #[test]
+    fn a_second_terminal_of_the_name_is_not_the_hosts() {
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        let one = Some("term:pty:1".to_string());
+        let marked = |r: TermRow| TermRow { host_agent: true, ..r };
+        let (h1, h3) = (marked(host("idle", 3, T0)), TermRow { id: "term:pty:3".into(), ..host("idle", 5, T0) });
+        s.at(0, std::slice::from_ref(&h1));
+        s.at(100, std::slice::from_ref(&h1));
+        let two = [h1.clone(), h3.clone()];
+        // The mark stays where it is.
+        assert_eq!(mark(&s.cfg, &two, false, Some(&one), true, &s.mem), None);
+        assert_eq!(mark(&s.cfg, &[h1.clone(), marked(h3.clone())], false, Some(&one), true, &s.mem), Some(one.clone()));
+        assert_eq!(s.at(200, &two), [degraded(OTHER_HOST)]);
+        assert_eq!((s.mem.present(), s.mem.host_term()), (Some(true), Some("term:pty:1")));
+        assert_eq!(can_send(&h1, &s.mem, T0 + 200), Ok(SendHow::Reply { seq: 3 }));
+        // Its Host left the old one, and runs in the other: that one is the Host's, and nothing is typed into the old.
+        let left = TermRow { host_agent: true, ..prompt() };
+        let three = Some("term:pty:3".to_string());
+        assert_eq!(mark(&s.cfg, &[left.clone(), h3.clone()], false, Some(&one), true, &s.mem), Some(three.clone()));
+        assert_eq!(s.at(300, &[left.clone(), h3.clone()]), [degraded(OTHER_HOST)]);
+        assert_eq!(s.mem.host_term(), Some("term:pty:3"));
+        let h3 = marked(h3);
+        assert_eq!(can_send(&h3, &s.mem, T0 + 330), Ok(SendHow::Reply { seq: 5 }));
+        // Neither runs it: which is the Host's is for the user to say, as before.
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        let p3 = TermRow { id: "term:pty:3".into(), ..prompt() };
+        assert_eq!(s.at(0, &[prompt(), p3.clone()]), [degraded(SAME_NAME)]);
+        assert_eq!(mark(&s.cfg, &[prompt(), p3], false, None, true, &s.mem), Some(None));
+    }
+
+    /// A terminal marked the Host's that runs the Host's program is never "down" (one-host-terminal spec): for every AI tool a
+    /// Host can be set to, by each name its program is in front by.
+    #[test]
+    fn the_marked_terminal_running_the_hosts_program_is_never_down() {
+        let fronts: &[(&str, &[&str])] = &[("agy", &["agy", "antigravity", "antigravity-cli"])];
+        for tool in rapp_patrol::tools::TOOLS {
+            let own = [tool.program];
+            let names = fronts.iter().find(|(p, _)| *p == tool.program).map_or(&own[..], |(_, n)| n);
+            for fg in names {
+                let c = cfg_of(json!({"start": [tool.program]}));
+                let ps = json!({"state": "idle", "seq": 4, "since": T0});
+                let row = row(json!({"fg": fg, "shell": false, "host_agent": true, "ps": ps}));
+                let mut mem = Mem::new(Waits::default(), T0);
+                for t in [0, 3600] {
+                    mem.see(&c, std::slice::from_ref(&row), false, true, T0 + t);
+                }
+                let got = (can_send(&row, &mem, T0 + 3600), mem.present(), mark(&c, std::slice::from_ref(&row), false, None, true, &mem));
+                assert_eq!(got, (Ok(SendHow::Reply { seq: 4 }), Some(true), Some(Some(row.id.clone()))), "{} in front as {fg}", tool.program);
+            }
+        }
     }
 
     #[test]

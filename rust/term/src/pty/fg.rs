@@ -27,6 +27,18 @@ pub fn prog_name(argv0: &str) -> String {
     crate::id::without_exe(base.trim_start_matches('-')).to_string()
 }
 
+/// Other names a program is in front by. Antigravity's CLI is started as `agy` and says so, yet on some installs it is in
+/// front as `antigravity` (seen 2026-12-18) or `antigravity-cli`.
+const ALSO: [(&str, &[&str]); 1] = [("agy", &["antigravity", "antigravity-cli"])];
+
+/// Whether `fg`, the program in front, is `prog` (a start command's first word): the same file name, in any case, or a
+/// name `prog` is also in front by.
+pub fn same_prog(fg: &str, prog: &str) -> bool {
+    let (fg, prog) = (prog_name(fg), prog_name(prog));
+    let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    !prog.is_empty() && (is(&fg, &prog) || ALSO.iter().any(|(p, also)| is(&prog, p) && also.iter().any(|a| is(&fg, a))))
+}
+
 /// The names this process goes by: its argv[0] and its executable's file name. A child of the holder that still has
 /// one of them before it was ever seen has been forked but is not its program yet.
 fn own_names() -> &'static [String] {
@@ -656,6 +668,20 @@ mod tests {
     fn prog_name_strips_dash_and_path() {
         assert_eq!(prog_name("-zsh"), "zsh");
         assert_eq!(prog_name("/usr/local/bin/claude"), "claude");
+    }
+
+    #[test]
+    fn same_prog_by_name_or_another_it_goes_by() {
+        assert!(same_prog("claude", "claude"));
+        assert!(same_prog("/usr/local/bin/claude", "claude"));
+        assert!(same_prog("agy", "/Users/u/.local/bin/agy"));
+        assert!(same_prog("antigravity", "agy"));
+        assert!(same_prog("Antigravity-CLI", "agy"));
+        assert!(!same_prog("antigravity", "claude"));
+        assert!(!same_prog("agy", "antigravity"), "only the other way round");
+        assert!(!same_prog("strategy", "agy"));
+        assert!(!same_prog("codex", "claude"));
+        assert!(!same_prog("", ""));
     }
 
     #[test]

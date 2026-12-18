@@ -55,8 +55,7 @@ fn agent_in_front(st: &Status) -> Option<&'static str> {
         return None;
     }
     let fg = st.fg.as_deref()?;
-    let prog = crate::gate::split::prog_name(fg).to_ascii_lowercase();
-    AGENTS.iter().copied().find(|a| *a == prog)
+    AGENTS.iter().copied().find(|a| crate::pty::fg::same_prog(fg, a))
 }
 
 /// Whether the terminal's own shell is in front: the program it started, and a shell (one started with a program of
@@ -1181,6 +1180,19 @@ mod tests {
         assert_eq!(person_decision(&ps("codex", false), &bash, &keys(&["y"])), audit::decision::ANSWERED, "nothing read");
         assert_eq!(person_decision(&ps("opencode", true), &bash, &keys(&["Esc"])), audit::decision::ANSWERED);
         assert_eq!(person_decision(&ps("agy", false), &bash, &keys(&["1"])), audit::decision::ANSWERED, "no keys known");
+    }
+
+    /// Antigravity's CLI, started as `agy`, is in front as `antigravity` on some installs (one-host-terminal spec).
+    #[test]
+    fn agy_in_front_by_another_name_is_an_agent() {
+        for fg in ["antigravity", "/opt/a/antigravity-cli", "AGY"] {
+            let mut ag = st(Some(false), None, false);
+            ag.fg = Some(fg.into());
+            assert_eq!(agent_in_front(&ag), Some("agy"), "{fg}");
+        }
+        let mut other = st(Some(false), None, false);
+        other.fg = Some("strategy".into());
+        assert_eq!(agent_in_front(&other), None);
     }
 
     #[test]
