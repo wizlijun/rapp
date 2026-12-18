@@ -38,7 +38,7 @@ struct Tool {
     status: Option<&'static [&'static str]>,
 }
 
-const TOOLS: [Tool; 4] = [
+const TOOLS: [Tool; 5] = [
     Tool {
         program: "claude",
         need: Need { tool: "Claude Code", cmd: "claude auth login", or: Some("/login"), menu: false },
@@ -118,6 +118,21 @@ const TOOLS: [Tool; 4] = [
         ],
         footer: &[],
         status: Some(&["login", "--status"]),
+    },
+    Tool {
+        program: "dsh-tui",
+        // It signs in inside only (`/login`), with no command of its own outside.
+        need: Need { tool: "dsh-tui", cmd: "dsh-tui，在里面输入 /login", or: None, menu: false },
+        // 0.3.0-rc.3 without a key (2026-12-18): "Turn failed: MISSING_CREDENTIAL: llm-deepseek: no API key for provider
+        // route … export DEEPSEEK_API_KEY …". The ACCOUNT_* and INVALID_CREDENTIAL codes are its source's, not seen.
+        // A first start without one: its "Connect a model" / 「连接模型」 page.
+        marks: &["Turn failed: "],
+        starts: &["MISSING_CREDENTIAL", "ACCOUNT_SIGN_IN_REQUIRED", "ACCOUNT_TOKEN_INVALID", "INVALID_CREDENTIAL"],
+        ways: &["DEEPSEEK_API_KEY", "/login", "sign in", "credential"],
+        said: None,
+        menus: &["Connect a model", "连接模型"],
+        footer: &[],
+        status: None,
     },
 ];
 
@@ -507,6 +522,21 @@ mod tests {
         let m = need("codex", "Choose how you want to use Codex.").unwrap();
         assert_eq!(why(m), Why::with_fix("Host 用的 Codex 停在登录页面", "到 Host 的终端里登录"));
         assert_eq!(ask_text("书房 Mac", m), "书房 Mac 上的 Host 用的 Codex 停在登录页面，Host 自己登录不了。在书房 Mac 上到 Host 的终端里登录。");
+    }
+
+    #[test]
+    fn dsh_tui_without_a_key() {
+        // A turn without a key (0.3.0-rc.3, 2026-12-18), under its input box as it was.
+        let turn = "› hello\nTurn failed: MISSING_CREDENTIAL: llm-deepseek: no API key for provider route \"deepseek-official\"; store DEEPSEEK_API_KEY\nthrough the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment\ndsh> Type a message. Enter sends; Ctrl+C cancels or exits.\n────────\nsession hello · /w\n deepseek-flash · reasoning standard · idle";
+        let n = need("dsh-tui", turn).unwrap();
+        assert_eq!((n.tool, n.menu), ("dsh-tui", false));
+        // Its first start: the page to connect a model.
+        let page = "  Connect a model\n  The terminal needs a model route before it can answer. Nothing is sent until you choose one.\n  ❯ Sign in with DeepSeek\n    Skip for now\n  ↑/↓ move · Enter select · Esc skip";
+        assert!(need("dsh-tui", page).is_some());
+        assert!(need("dsh-tui", &page.replace("Connect a model", "连接模型")).is_some());
+        // Another failure is not a sign-in.
+        assert_eq!(need("dsh-tui", "Turn failed: RATE_LIMITED: slow down\ndsh> x"), None);
+        assert!(watched("/opt/homebrew/bin/dsh-tui"));
     }
 
     #[test]

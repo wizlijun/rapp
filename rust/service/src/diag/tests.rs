@@ -475,6 +475,10 @@ fn the_tool_asked_then_the_hosts_then_the_first_found() {
     assert_eq!(choose_tool(None, &start(&[""]), found).unwrap(), "opencode", "the table's order");
     assert_eq!(choose_tool(None, &[], found).unwrap(), "opencode");
     assert_eq!(choose_tool(None, &[], |_| false).unwrap_err(), NO_TOOL);
+    // dsh-tui takes no first line: asked for, it is said why; the Host's, or the only one there, another one runs.
+    assert_eq!(choose_tool(Some("dsh-tui"), &[], found).unwrap_err(), NO_FIRST_LINE);
+    assert_eq!(choose_tool(None, &start(&["dsh-tui"]), found).unwrap(), "opencode");
+    assert_eq!(choose_tool(None, &start(&["dsh-tui"]), |p| p == "dsh-tui").unwrap_err(), NO_TOOL);
     // A wrapper is not the tool: the one on PATH is.
     for w in ["env", "/usr/bin/env", "sh", "bash", "zsh", "fish", "npx", "bunx", "pnpx", "node", "python", "python3", "uv", "uvx", "sudo", "ENV"] {
         assert_eq!(choose_tool(None, &start(&[w, "claude"]), found).unwrap(), "opencode", "{w}");

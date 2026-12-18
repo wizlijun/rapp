@@ -98,3 +98,7 @@ nice -n 19 cargo clippy -j 2 --workspace --all-targets <同样的排除> --targe
 - L611：远程 Windows 的记事本、资源管理器和 Edge 地址栏右键「粘贴」，粘出本机的字
 - L5312：Windows 机器上跑 scripts/check-windows.ps1 门禁，全过
 - 接管终端（这次新加的，见第二节 rapp-term 一行的「怎么验」）
+
+## 补：dsh-tui 接入（SF-261218-09，Host 同意先合）
+
+Mac 门禁过（cargo test 全量、clippy -D warnings、flutter analyze、flutter test），Windows 门禁没跑。改到 Windows 会编的共用代码：`rust/term`（pty/ask.rs、ps.rs、mod.rs、ai.rs、convo.rs、record.rs、resume.rs、holder.rs，gate/never.rs、kind.rs、words.rs，serve/commands/gated.rs，tests/serve.rs）、`rust/service`（host/check.rs、login.rs、settings.rs，outbox/diff.rs，ai_usage/adapters.rs、config.rs，diag/mod.rs）、`rust/patrol`（tools.rs、install.rs）。没有 `cfg(windows)` 里的改动。dsh-tui 本身没有 Windows 包。
