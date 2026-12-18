@@ -659,10 +659,7 @@ impl Host {
 
     /// The Host's terminal, while the Host runs in it.
     fn up(&self) -> Option<String> {
-        match (self.mem.present(), &self.seen[..]) {
-            (Some(true), [row]) => Some(row.id.clone()),
-            _ => None,
-        }
+        self.mem.host_term().map(String::from)
     }
 
     /// Once a look saw it: a start that could not take up its conversation is followed at once by one without it.
@@ -753,7 +750,7 @@ impl Host {
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         self.seen.clone_from(&terms);
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
-        if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref(), self.cfg.patrol && dir_ok) {
+        if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref(), self.cfg.patrol && dir_ok, &self.mem) {
             let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;
             if r.is_ok() {
                 if let Some(h) = self.state.host_now.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
