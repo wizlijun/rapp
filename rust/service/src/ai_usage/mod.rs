@@ -211,6 +211,10 @@ struct Scan {
     agy_dbs: BTreeMap<String, i64>,
     #[serde(default)]
     agy_v: u32,
+    /// Terminal bindings of agy tasks dropped by `upgrade_agy`, put back as the rebuilt tasks come in; kept here (not
+    /// only in memory) so a restart in the middle of the rebuild does not lose them. Cleared once the rebuild is done.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    agy_kept: BTreeMap<String, store::KeptLink>,
     /// Codex's newest quota reading: `{at, windows: [[kind, used, resets_at]], plan}`.
     #[serde(default)]
     codex: Value,
@@ -220,10 +224,10 @@ struct Scan {
 }
 
 /// Upgrades legacy agy records (`agy_v < 2`) once: resets agy file offsets and rebuilds agy tasks from transcripts while
-/// keeping terminal bindings (`crew`, `label`, `ran_in`) already matched on real sessions.
-fn upgrade_agy(scan: &mut Scan, store: &mut Store, home: &Path, now: i64) -> BTreeMap<String, store::KeptLink> {
+/// keeping terminal bindings (`crew`, `label`, `ran_in`) already matched on real sessions (in `scan.agy_kept`).
+fn upgrade_agy(scan: &mut Scan, store: &mut Store, home: &Path, now: i64) {
     if scan.agy_v >= AGY_V {
-        return BTreeMap::new();
+        return;
     }
     let agy_dir = config::data_dir(Provider::Agy, home);
     scan.files.retain(|k, _| !Path::new(k).starts_with(&agy_dir));
@@ -233,7 +237,8 @@ fn upgrade_agy(scan: &mut Scan, store: &mut Store, home: &Path, now: i64) -> BTr
     if had_agy {
         scan.backfilled = false;
     }
-    store.reset_provider(Provider::Agy, now)
+    let kept = store.reset_provider(Provider::Agy, now);
+    scan.agy_kept.extend(kept);
 }
 
 impl Scan {
@@ -378,7 +383,6 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
     let mut last_save = std::time::Instant::now();
     let mut last_settle: Option<(std::time::Instant, String)> = None;
     let mut last_terms: Option<std::time::Instant> = None;
-    let mut kept_agy: BTreeMap<String, store::KeptLink> = BTreeMap::new();
     let mut passes = 0u64;
     loop {
         let (home, _owner) = match user_home(&state, &shared.opts) {
@@ -398,7 +402,6 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
                 let _ = std::fs::remove_file(dir.join(f));
             }
             scan = None;
-            kept_agy.clear();
             *shared.store.lock().unwrap() = None;
         }
         if shared.store.lock().unwrap().is_none() {
@@ -423,7 +426,7 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
         if s.agy_v < AGY_V {
             let mut guard = shared.store.lock().unwrap();
             if let Some(store) = guard.as_mut() {
-                kept_agy.extend(upgrade_agy(&mut s, store, &home, now));
+                upgrade_agy(&mut s, store, &home, now);
             }
         }
         let h = home.clone();
@@ -447,15 +450,16 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
             for (p, session, m) in &batch.metas {
                 store.meta(*p, session, m);
             }
-            if !kept_agy.is_empty() {
-                store.restore_links(Provider::Agy, &kept_agy);
+            if !s.agy_kept.is_empty() {
+                store.restore_links(Provider::Agy, &s.agy_kept);
                 if !backfilling {
-                    kept_agy.clear();
+                    s.agy_kept.clear();
                 }
             }
         }
-        // Which tasks run in which rapp terminal: looked at every 30 s, and promptly when a pass brings an active task
-        // with no terminal recorded yet (catching short-lived child terminals before they close).
+        // Which tasks run in which rapp terminal: looked at every 30 s, and promptly when a pass brings a task that began
+        // in the last 2 minutes with no terminal recorded yet (catching short-lived child terminals before they close; a
+        // task that never runs in a rapp terminal does not keep the terminals probed every pass).
         let need_terms = !backfilling
             && !batch.evs.is_empty()
             && last_terms.is_none_or(|t| t.elapsed() > Duration::from_secs(2))
@@ -463,7 +467,10 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
                 batch.evs.iter().any(|e| {
                     !e.sub
                         && now - e.at <= 600
-                        && st.tasks.get(&format!("{}:{}", e.provider.id(), e.session)).is_some_and(|t| t.ran_in.is_none())
+                        && st
+                            .tasks
+                            .get(&format!("{}:{}", e.provider.id(), e.session))
+                            .is_some_and(|t| t.ran_in.is_none() && now - t.start <= 120)
                 })
             });
         if need_terms || last_terms.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
@@ -1203,8 +1210,13 @@ mod tests {
         let mut scan = Scan { agy_v: 0, backfilled: true, ..Default::default() };
         scan.files.insert(agy_dir.join("history.jsonl").to_string_lossy().into_owned(), Seen { off: 999999, last_at: 1797494400, ..Default::default() });
 
-        let kept = upgrade_agy(&mut scan, &mut st, home.path(), 1797495000);
+        upgrade_agy(&mut scan, &mut st, home.path(), 1797495000);
         assert_eq!(scan.agy_v, AGY_V);
+        assert_eq!(scan.agy_kept.len(), 1, "only the real session's bindings are kept, not the cwd@day shadow's");
+        // A restart right after the upgrade (before the rebuilt task came in) keeps the bindings: they live in offsets.json.
+        scan.save(data.path());
+        let mut scan = Scan::load(data.path());
+        assert_eq!(scan.agy_kept.len(), 1);
         let (batch, more) = scan.pass(home.path(), &[Provider::Agy]);
         assert!(!more);
         for ev in &batch.evs {
@@ -1213,7 +1225,7 @@ mod tests {
         for (p, session, m) in &batch.metas {
             st.meta(*p, session, m);
         }
-        st.restore_links(Provider::Agy, &kept);
+        st.restore_links(Provider::Agy, &scan.agy_kept);
         assert!(!st.tasks.contains_key("agy:/h@2026-12-17"));
         let host_task = &st.tasks["agy:conv-host"];
         assert_eq!(host_task.crew, Some(store::Crew::Own));
@@ -1224,6 +1236,13 @@ mod tests {
         assert_eq!(tot.tokens, price::Tokens { input: 10000, cache_read: 50000, output: 1000, ..Default::default() });
         // 10k * $4/M ($0.04) + 50k * $0.20/M ($0.01) + 1k * $20/M ($0.02) = $0.07
         assert!((tot.usd - 0.07).abs() < 1e-9, "{}", tot.usd);
+
+        // Running the upgrade again is a no-op: the rebuilt task and its tokens stay as they are.
+        let before = serde_json::to_string(&st.tasks["agy:conv-host"]).unwrap();
+        upgrade_agy(&mut scan, &mut st, home.path(), 1797495600);
+        assert_eq!(serde_json::to_string(&st.tasks["agy:conv-host"]).unwrap(), before);
+        let (batch, _) = scan.pass(home.path(), &[Provider::Agy]);
+        assert!(batch.evs.is_empty(), "transcripts are not read twice after the upgrade");
     }
 
     #[test]

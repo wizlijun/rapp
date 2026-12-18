@@ -59,6 +59,9 @@ const TABLE: &[(&str, Price)] = &[
     ("gpt-5-codex-mini", openai(0.25, 0.025, 2.0)),
     ("gpt-5-1", openai(1.25, 0.125, 10.0)),
     ("gpt-5", openai(1.25, 0.125, 10.0)),
+    // Gemini 4 (agy): Neon and Hydrogen as the third-party price lists agree (2026-12-18); Carbon at its price from
+    // 2026-12-01 ($2 / $10 before). Not checked against Google's own page. 3.5 Flash-Lite has no source, and the two
+    // Orchestrators are priced as the Carbon / Neon they run on (a guess).
     ("gemini-4-carbon", gemini(4.0, 0.20, 20.0)),
     ("gemini-4-neon", gemini(3.0, 0.15, 15.0)),
     ("gemini-4-hydrogen", gemini(1.5, 0.075, 7.5)),

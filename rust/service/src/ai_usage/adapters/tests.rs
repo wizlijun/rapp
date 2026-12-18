@@ -240,6 +240,38 @@ fn agy_transcript_counts_turns_cache_compact_and_subagents_without_duplicates() 
 }
 
 #[test]
+fn agy_subagent_whose_messages_come_after_its_transcript_still_folds_into_its_root() {
+    let d = tempfile::tempdir().unwrap();
+    let tp = file(d.path(), "brain/conv-sub/.system_generated/logs/transcript.jsonl", &[
+        json!({"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-17T04:59:50Z","model":"gemini-4-hydrogen-high","input_tokens":100,"output_tokens":10}),
+    ]);
+    let mut seen = Seen::default();
+    let mut out = Batch::default();
+    agy_scan(&tp, &mut seen, &mut out);
+    // No `messages` directory yet: not known to be a subagent, and not remembered as a root either.
+    assert_eq!(out.evs[0].session, "conv-sub");
+    assert!(seen.x["parent"].is_null(), "{:?}", seen.x);
+
+    let msg = d.path().join("brain/conv-sub/.system_generated/messages/m1.json");
+    std::fs::create_dir_all(msg.parent().unwrap()).unwrap();
+    std::fs::write(&msg, json!({"recipient":"conv-sub","sender":"conv-root","sourceMetadata":{"rootConversationId":"conv-root"}}).to_string()).unwrap();
+    append(&tp, &(json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-17T05:00:10Z","model":"gemini-4-hydrogen-high","input_tokens":200,"output_tokens":20}).to_string() + "\n"));
+    let mut out = Batch::default();
+    agy_scan(&tp, &mut seen, &mut out);
+    assert_eq!((out.evs.len(), out.evs[0].session.as_str(), out.evs[0].sub), (1, "conv-root", true));
+    assert_eq!(seen.x["parent"], "conv-root");
+
+    // A root conversation with a `messages` directory and no parent in it is remembered as a root ("").
+    let root_tp = file(d.path(), "brain/conv-root/.system_generated/logs/transcript.jsonl", &[
+        json!({"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-17T04:58:00Z","content":"<USER_REQUEST>\n查用量\n</USER_REQUEST>"}),
+    ]);
+    std::fs::create_dir_all(d.path().join("brain/conv-root/.system_generated/messages")).unwrap();
+    let mut seen_root = Seen::default();
+    agy_scan(&root_tp, &mut seen_root, &mut Batch::default());
+    assert_eq!(seen_root.x["parent"], "");
+}
+
+#[test]
 fn agy_history_legacy_and_annotation_fallback() {
     // Legacy agy directory without `brain/`: history lines without `conversationId` still group by `cwd@day`.
     let d = tempfile::tempdir().unwrap();

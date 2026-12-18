@@ -461,6 +461,12 @@ fn agy_has_transcript(dir: &Path, session: &str) -> bool {
 /// The root parent conversation id when `session` is an agy subagent (`invoke_subagent`), from
 /// `brain/<session>/.system_generated/messages/*.json`.
 pub fn agy_parent(dir: &Path, session: &str) -> Option<String> {
+    agy_parent_of(dir, session).flatten()
+}
+
+/// `agy_parent`, or None while `session` has no `messages` directory yet: not known, so not to be remembered (a
+/// subagent's transcript may show up before its messages do).
+fn agy_parent_of(dir: &Path, session: &str) -> Option<Option<String>> {
     let msgs = std::fs::read_dir(dir.join("brain").join(session).join(".system_generated").join("messages")).ok()?;
     for e in msgs.flatten() {
         let p = e.path();
@@ -470,17 +476,17 @@ pub fn agy_parent(dir: &Path, session: &str) -> Option<String> {
         let Ok(bytes) = std::fs::read(&p) else { continue };
         let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { continue };
         if let Some(root) = v["sourceMetadata"]["rootConversationId"].as_str().map(str::trim).filter(|r| !r.is_empty() && *r != session) {
-            return Some(root.to_string());
+            return Some(Some(root.to_string()));
         }
         if v["recipient"].as_str() == Some(session)
             && v["sourceMetadata"]["tool"]["toolCall"]["name"].as_str() == Some("invoke_subagent")
         {
             if let Some(sender) = v["sender"].as_str().map(str::trim).filter(|s| !s.is_empty() && *s != session) {
-                return Some(sender.to_string());
+                return Some(Some(sender.to_string()));
             }
         }
     }
-    None
+    Some(None)
 }
 
 /// Unwraps `<USER_REQUEST>…</USER_REQUEST>` in an agy `USER_INPUT` step so `title_of` can read what the user asked.
@@ -519,12 +525,16 @@ pub fn agy_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
         return;
     }
     let data_dir = path.ancestors().nth(5);
-    let parent = match seen.x.get("parent").and_then(Value::as_str) {
-        Some(p) => p.to_string(),
-        None => data_dir.and_then(|d| agy_parent(d, &cid)).unwrap_or_default(),
+    // `""`: a root conversation; None: not known yet (looked at again on the next lines).
+    let parent: Option<String> = match seen.x.get("parent").and_then(Value::as_str) {
+        Some(p) => Some(p.to_string()),
+        None => data_dir.and_then(|d| agy_parent_of(d, &cid)).map(Option::unwrap_or_default),
     };
-    let sub = !parent.is_empty();
-    let session = if sub { parent.clone() } else { cid.clone() };
+    let sub = parent.as_deref().is_some_and(|p| !p.is_empty());
+    let session = match parent.as_deref() {
+        Some(p) if sub => p.to_string(),
+        _ => cid.clone(),
+    };
     let mut model = seen.x["model"].as_str().unwrap_or("").to_string();
     let mut titled = seen.x["titled"] == true;
     let mut last_step = seen.x["last_step"].as_i64().or(prev_step);
