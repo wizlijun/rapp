@@ -2148,6 +2148,29 @@ mod tests {
         assert_eq!(at(&mut mem, other, 190), Err(DOWN));
     }
 
+    /// 2026-12-18 22:4x, a device whose Host runs agy: its program is in front as `antigravity` (`rapp term ls`: `fg`), not as
+    /// the `agy` its start command names. Its terminal was opened again, the Host ran in it and was marked the Host's; yet
+    /// `rapp host send` said down, again and again.
+    #[test]
+    fn an_agy_host_in_front_as_antigravity_takes_a_send() {
+        let c = cfg_of(json!({"start": ["agy", "--settings", "{}"], "name": "小红B"}));
+        let agy = |id: &str, seq: u64| {
+            let ps = json!({"state": "done", "seq": seq, "since": T0, "app": "antigravity"});
+            row(json!({"id": id, "name": "小红B", "fg": "antigravity", "shell": false, "host_agent": true, "ps": ps}))
+        };
+        let mut mem = Mem::new(Waits::default(), T0);
+        // The old terminal, for hours.
+        mem.see(&c, &[agy("term:pty:old", 3)], false, true, T0 + 10);
+        mem.see(&c, &[agy("term:pty:old", 3)], false, true, T0 + 36_000);
+        // Gone; a new one opened, the Host runs in it.
+        mem.see(&c, &[], false, true, T0 + 36_010);
+        mem.opened(Ok(()), T0 + 36_011);
+        mem.see(&c, &[agy("term:pty:new", 10)], false, true, T0 + 36_100);
+        let new = agy("term:pty:new", 10);
+        mem.see(&c, std::slice::from_ref(&new), false, true, T0 + 36_400);
+        assert_eq!((can_send(&new, &mem, T0 + 36_400), mem.present()), (Ok(SendHow::Reply { seq: 10 }), Some(true)));
+    }
+
     #[test]
     fn a_host_send_is_own_input() {
         let c = cfg();
