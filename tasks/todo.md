@@ -5348,3 +5348,17 @@ widget 测试只证明手势分支走对；下面这些要真机。触屏一条�
   - 长按后移动 → 拖起来，Host 卡片亮，放上去交出去，不出菜单；
   - 一按就上下滑 → 列表滚动，不拖、不出菜单；
   - 没有误拖、误开菜单、滚不动。
+
+## dsh-tui 接入（SF-261218-09）
+
+段 1–4 合进本机 main（2026-12-18）。规格 `docs/superpowers/specs/2026-12-18-rapp-dsh-tui-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-dsh-tui.md`，报告 `/Users/bruce/rapp/agent/250068177/crew/dsh-dev-report.md`。
+
+- [ ] 东家定：Host 默认能不能开 dsh-tui（`rust/net/src/trust.rs` DEFAULTS，现在不在里面，Host 开它要东家点允许）。
+- [ ] 东家定：rApp 开 dsh-tui 时要不要带 `DSH_TUI_UPDATE_CHECK=0`、关遥测（默认 FEEDBACK_ONLY 发到 dsh-otel-collector.deepseeksvc.com）。
+- [ ] 东家定：要不要请上游把确认框报成 `kind=permission`、加 `--model`/`--effort`/`--session-id`。
+- [ ] 用量计数：加 `Provider::Dsh`，读 `~/.dsh/storages/session_projcache/sessions/*.json` 的 `record.rows.tokenUsage.val.totals`（会话累计，要自己做差）和 `record.rows.modelSelection.val.lastUsed`。真模型实测结构外面多一层 `record`（研究报告写的是 `rows.*`）。现在设置页只列不计。
+- [ ] 卡片上提示「全放开」：页脚有权限模式（`workspace-write` / `danger-full-access`），holder 每秒已经在读页脚，能加；要定卡片上怎么显示。现在：送给 dsh 的 `/permission danger-full-access` 只有东家能点，Host 自检读配置里的 `defaultPreset`。
+- [ ] 真模型：用东家给的中转跑通了，走 dsh 自带的 pi-ai `openai-completions` 线路（中转的 `/anthropic` 入口不行：流式里 text 块开头缺 `"text": ""`，dsh 报 MALFORMED_RESPONSE）。东家自己要用的话怎么配见报告。
+- [ ] 注意：环境里有 `DEEPSEEK_API_KEY` 时，dsh 启动会拿它去请求 `api.deepseek.com/models`。第三方中转的 key 用别的变量名（pi-ai 线路的 `apiKeyEnv` 指过去），别让它发到官方。
+- [ ] 真机（装了合并后的版本）：在 rApp 里开 dsh-tui（东家点允许），让它申请提权：卡片和手机出「允许一次 / 拒绝」，点了送 `a` / `r`；开它的程序用 `rapp term send <编号> a --no-enter --answer <号>` 被拒（only person）；卡片模型显示 V4F·H；`/model` 换成 pro 后卡片跟着变；结束 rApp 再恢复终端，预填 `dsh-tui --resume session-…`。
+- [ ] Windows 门禁没跑（Host 同意先合）：改了 rust/term、rust/service、rust/patrol 的共用代码，已列入 `tasks/windows-handoff-2026-12-18.md`。
