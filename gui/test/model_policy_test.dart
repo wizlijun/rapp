@@ -239,6 +239,8 @@ void main() {
       addTearDown(() => ModelTable.current = saved);
       expect(hostModelCellText(const HostModelRow('openai', 'opencode/gpt-6.2-sol', 'H', 'strong')), 'GPT-6.2 Sol · H');
       expect(hostModelCellText(const HostModelRow('google', 'gemini-4-neon-high', 'H', 'strong')), 'Gemini 4 Neon · H');
+      expect(hostModelCellText(const HostModelRow('google', 'gemini-3-5-flash-lite-medium', 'M', 'light')), 'Gemini 3.5 Flash-Lite · M');
+      expect(hostModelCellText(const HostModelRow('google', 'gemini-4-hydrogen-tiered-high', 'H', 'mid')), 'Gemini 4 Hydrogen · H');
       expect(hostModelCellText(const HostModelRow('glm', 'opencode/glm-5.3', 'H', 'mid')), 'glm-5.3 · H');
     });
   });
