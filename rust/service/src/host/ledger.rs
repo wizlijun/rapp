@@ -42,29 +42,38 @@ fn team_row(ai: Option<&Shared>, d: &str, now: u64) -> DayRow {
     r
 }
 
+fn ai_ready(ai: &Shared) -> bool {
+    ai.snapshot.lock().unwrap()["backfilling"] == false && ai.store.lock().unwrap().is_some()
+}
+
 /// Works out today's row of the ledger in `dir` at `now`, the earlier rows not settled yet (one last time: it is
 /// past their day), and the days between the last row and today, which the service missed (no time up, gaps as the
-/// attendance has them). `ai`: the AI usage records, when the service keeps them.
+/// attendance has them). `ai`: the AI usage records, when the service keeps them. While `ai` is on but still loading or
+/// backfilling, only today's attendance is written so past days are not prematurely frozen with empty usage.
 pub fn write(ai: Option<&Shared>, dir: &Path, attend: &Attend, now: u64) -> Result<(), String> {
     let today = date_of(now);
+    let ready = ai.is_none_or(ai_ready);
+    let ai_now = ai.filter(|_| ready);
     let rows = ledger::days(dir);
     let gaps = ledger::gaps(dir);
     let dated: Vec<(NaiveDate, &DayRow)> = rows.iter().filter_map(|r| Some((parse(&r.date)?, r))).collect();
     let mut due = BTreeSet::from([today]);
-    due.extend(dated.iter().filter(|(d, r)| *d < today && r.at < ledger::day_end(*d)).map(|(d, _)| *d));
-    if let Some(last) = dated.iter().map(|(d, _)| *d).max() {
-        let mut d = last;
-        while let Some(next) = d.succ_opt().filter(|n| *n < today) {
-            if !dated.iter().any(|(x, _)| *x == next) {
-                due.insert(next);
+    if ready {
+        due.extend(dated.iter().filter(|(d, r)| *d < today && r.at < ledger::day_end(*d)).map(|(d, _)| *d));
+        if let Some(last) = dated.iter().map(|(d, _)| *d).max() {
+            let mut d = last;
+            while let Some(next) = d.succ_opt().filter(|n| *n < today) {
+                if !dated.iter().any(|(x, _)| *x == next) {
+                    due.insert(next);
+                }
+                d = next;
             }
-            d = next;
         }
     }
     for d in due {
         let day = ymd(d);
         let old = dated.iter().find(|(x, _)| *x == d).map(|(_, r)| *r);
-        let mut row = team_row(ai, &day, now);
+        let mut row = team_row(ai_now, &day, now);
         row.up_min = Some(attend.up_min(&day).or(old.and_then(|r| r.up_min)).unwrap_or(0));
         row.down_min = Some(ledger::down_in_by(&gaps, d, now, attend.minute()));
         ledger::upsert_day(dir, &row)?;
@@ -129,8 +138,8 @@ pub struct Books {
     attend: Option<Attend>,
     /// The profile whose days before the ledger are still to be backfilled (`to_backfill`).
     backfill: Option<Profile>,
-    /// When the ledger was last worked out, and that local day.
-    wrote: Option<(u64, NaiveDate)>,
+    /// When the ledger was last worked out, that local day, and whether `ai` was still loading then.
+    wrote: Option<(u64, NaiveDate, bool)>,
 }
 
 impl Books {
@@ -162,12 +171,14 @@ impl Books {
         }
         let today = date_of(now);
         let every = EVERY * self.minute;
-        let due = round || self.wrote.is_none_or(|(t, d)| d != today || now.saturating_sub(t) >= every || now < t);
+        let ready = ai.is_none_or(ai_ready);
+        let due = round
+            || self.wrote.is_none_or(|(t, d, waited)| d != today || (waited && ready) || now.saturating_sub(t) >= every || now < t);
         if !due {
             return Ok(());
         }
         write(ai, dir, attend, now)?;
-        self.wrote = Some((now, today));
+        self.wrote = Some((now, today, !ready));
         if self.backfill.is_none() {
             self.backfill = to_backfill(dir);
         }
@@ -424,6 +435,29 @@ mod tests {
         assert!(ledger::gaps(t.path()).is_empty());
         b.look(None, false, now, t.path(), now + 60, Some(false), false, false).unwrap();
         assert_eq!(ledger::gaps(t.path()).len(), 1);
+    }
+
+    #[test]
+    fn unsettled_past_day_waits_for_ai_usage_before_settling() {
+        let (t, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let now = noon(days_ago(0));
+        let y_time = noon(days_ago(1));
+        let y_unsettled = DayRow { date: ymd(days_ago(1)), up_min: Some(600), at: y_time, ..Default::default() };
+        ledger::upsert_day(t.path(), &y_unsettled).unwrap();
+
+        let sh = records(data.path(), &[("a", "/h", y_time)]);
+        sh.store.lock().unwrap().as_mut().unwrap().set_crew("claude:a", Crew::Own);
+        // Service starts on a new day before `ai_usage` finishes loading its store.
+        let st = sh.store.lock().unwrap().take();
+        let mut b = Books::new(60);
+        b.look(Some(&sh), true, now, t.path(), now, Some(true), false, false).unwrap();
+        // Yesterday is NOT settled with None while store is unloaded.
+        assert_eq!(ledger::days(t.path())[0].at, y_time);
+        // 10 seconds later `ai_usage` finishes loading: the very next look settles yesterday with its real team work.
+        *sh.store.lock().unwrap() = st;
+        b.look(Some(&sh), true, now, t.path(), now + 10, Some(true), false, false).unwrap();
+        let settled_y = &ledger::days(t.path())[0];
+        assert_eq!((settled_y.at, settled_y.work_min, settled_y.up_min), (now + 10, Some(4), Some(600)));
     }
 
     #[test]

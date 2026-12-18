@@ -53,7 +53,7 @@ impl Provider {
         match self {
             Provider::Claude => &["quota", "usage", "activity", "model"],
             Provider::Codex => &["quota", "usage", "activity", "model", "plan"],
-            Provider::Agy => &["quota", "activity"],
+            Provider::Agy => &["quota", "usage", "activity", "model", "plan"],
         }
     }
 
@@ -174,10 +174,16 @@ fn new_lines(path: &Path, seen: &mut Seen) -> Option<(Vec<String>, Option<i64>)>
     Some((text.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect(), skip))
 }
 
-/// A title from a user's message: the first line, at most 80 characters; not a command wrapper.
+/// Whether `s` is a CLI slash command (`/model`, `/resume`, `/settings`), not a path (`/Users/…`).
+fn is_slash_cmd(s: &str) -> bool {
+    let first = s.split_whitespace().next().unwrap_or("");
+    first.starts_with('/') && first.len() > 1 && !first[1..].contains('/')
+}
+
+/// A title from a user's message: the first line, at most 80 characters; not a command wrapper or slash command.
 fn title_of(s: &str) -> Option<String> {
     let s = s.trim();
-    if s.is_empty() || s.starts_with('<') {
+    if s.is_empty() || s.starts_with('<') || is_slash_cmd(s) {
         return None;
     }
     let line = s.lines().next().unwrap_or("").trim();
@@ -434,29 +440,243 @@ fn codex_plan(t: &str) -> Option<String> {
 
 // ---- agy (§7.4) ----
 
-/// `history.jsonl`: each prompt with its time, workspace and conversation; the conversation is the task.
+/// `<agy dir>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`.
+pub fn agy_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(brains) = std::fs::read_dir(dir.join("brain")) else { return out };
+    for b in brains.flatten() {
+        let p = b.path().join(".system_generated").join("logs").join("transcript.jsonl");
+        if p.is_file() {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out
+}
+
+fn agy_has_transcript(dir: &Path, session: &str) -> bool {
+    dir.join("brain").join(session).join(".system_generated").join("logs").join("transcript.jsonl").is_file()
+}
+
+/// The root parent conversation id when `session` is an agy subagent (`invoke_subagent`), from
+/// `brain/<session>/.system_generated/messages/*.json`.
+pub fn agy_parent(dir: &Path, session: &str) -> Option<String> {
+    agy_parent_of(dir, session).flatten()
+}
+
+/// `agy_parent`, or None while `session` has no `messages` directory yet: not known, so not to be remembered (a
+/// subagent's transcript may show up before its messages do).
+fn agy_parent_of(dir: &Path, session: &str) -> Option<Option<String>> {
+    let msgs = std::fs::read_dir(dir.join("brain").join(session).join(".system_generated").join("messages")).ok()?;
+    for e in msgs.flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "json") || p.file_name().and_then(|n| n.to_str()) == Some("read.json") {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&p) else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        if let Some(root) = v["sourceMetadata"]["rootConversationId"].as_str().map(str::trim).filter(|r| !r.is_empty() && *r != session) {
+            return Some(Some(root.to_string()));
+        }
+        if v["recipient"].as_str() == Some(session)
+            && v["sourceMetadata"]["tool"]["toolCall"]["name"].as_str() == Some("invoke_subagent")
+        {
+            if let Some(sender) = v["sender"].as_str().map(str::trim).filter(|s| !s.is_empty() && *s != session) {
+                return Some(Some(sender.to_string()));
+            }
+        }
+    }
+    Some(None)
+}
+
+/// Unwraps `<USER_REQUEST>…</USER_REQUEST>` in an agy `USER_INPUT` step so `title_of` can read what the user asked.
+fn agy_user_text(s: &str) -> &str {
+    if let Some((_, rest)) = s.split_once("<USER_REQUEST>") {
+        return rest.split("</USER_REQUEST>").next().unwrap_or(rest).trim();
+    }
+    s.trim()
+}
+
+/// Fallback title from `annotations/<session>.pbtxt` (`title:"…"`), when the user's prompts were slash commands.
+fn agy_annotation_title(dir: &Path, session: &str) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("annotations").join(format!("{session}.pbtxt"))).ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.trim().strip_prefix("title:").map(str::trim_start) {
+            if rest.starts_with('"') {
+                if let Ok(s) = serde_json::from_str::<String>(rest) {
+                    if let Some(t) = title_of(&s) {
+                        return Some(t);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Scans one agy `transcript.jsonl`: each step's `created_at` builds the working timeline; `PLANNER_RESPONSE` and
+/// `CHECKPOINT` (`/compact`) steps carry per-call `input_tokens` (uncached), `cache_read_tokens` (cached prefix) and
+/// `output_tokens` (output + thinking). Subagents (`agy_parent`) fold into their root conversation with `sub = true`.
+pub fn agy_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
+    let prev_step = (seen.off > 0).then(|| seen.x["last_step"].as_i64()).flatten();
+    let Some((lines, skip)) = new_lines(path, seen) else { return };
+    let cid = path.ancestors().nth(3).and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or("").to_string();
+    if cid.is_empty() {
+        return;
+    }
+    let data_dir = path.ancestors().nth(5);
+    // `""`: a root conversation; None: not known yet (looked at again on the next lines).
+    let parent: Option<String> = match seen.x.get("parent").and_then(Value::as_str) {
+        Some(p) => Some(p.to_string()),
+        None => data_dir.and_then(|d| agy_parent_of(d, &cid)).map(Option::unwrap_or_default),
+    };
+    let sub = parent.as_deref().is_some_and(|p| !p.is_empty());
+    let session = match parent.as_deref() {
+        Some(p) if sub => p.to_string(),
+        _ => cid.clone(),
+    };
+    let mut model = seen.x["model"].as_str().unwrap_or("").to_string();
+    let mut titled = seen.x["titled"] == true;
+    let mut last_step = seen.x["last_step"].as_i64().or(prev_step);
+    let mut check_prev = prev_step;
+    let parsed: Vec<Value> = lines.into_iter().filter_map(|l| serde_json::from_str::<Value>(&l).ok()).collect();
+    if model.is_empty() {
+        if let Some(first_m) = parsed.iter().find_map(|v| v["model"].as_str().map(str::trim).filter(|m| !m.is_empty())) {
+            model = first_m.to_string();
+        }
+    }
+    for v in &parsed {
+        let Some(at) = time::parse(&v["created_at"]).or_else(|| time::parse(&v["timestamp"])) else { continue };
+        let step_idx = v["step_index"].as_i64();
+        if let Some(s) = skip {
+            if at > s {
+                check_prev = None;
+            } else if match (step_idx, check_prev) {
+                (Some(idx), Some(ps)) => idx <= ps,
+                _ => true,
+            } {
+                continue;
+            }
+        }
+        if let Some(idx) = step_idx {
+            last_step = Some(last_step.map_or(idx, |cur| cur.max(idx)));
+        }
+        if let Some(m) = v["model"].as_str().map(str::trim).filter(|m| !m.is_empty()) {
+            model = m.to_string();
+        }
+        if !titled && !sub && v["type"] == "USER_INPUT" {
+            if let Some(t) = v["content"].as_str().map(agy_user_text).and_then(title_of) {
+                out.meta(Provider::Agy, &session, Meta { title: Some(t), cwd: None });
+                titled = true;
+            }
+        }
+        let n = |k: &str| v[k].as_u64().unwrap_or(0);
+        let tok = Tokens {
+            input: n("input_tokens"),
+            cache_write: n("cache_write_tokens").max(n("cache_creation_input_tokens")),
+            write_1h: 0,
+            cache_read: n("cache_read_tokens").max(n("cache_read_input_tokens")),
+            output: n("output_tokens"),
+        };
+        let usage = (!tok.is_empty()).then(|| {
+            let m = if model.is_empty() { "unknown".to_string() } else { model.clone() };
+            (m, tok)
+        });
+        out.evs.push(Ev { provider: Provider::Agy, session: session.clone(), at, sub, usage });
+        seen.last_at = seen.last_at.max(at);
+    }
+    if !titled && !sub {
+        if let Some(t) = data_dir.and_then(|d| agy_annotation_title(d, &cid)) {
+            out.meta(Provider::Agy, &session, Meta { title: Some(t), cwd: None });
+            titled = true;
+        }
+    }
+    seen.x = json!({"model": model, "titled": titled, "parent": parent, "last_step": last_step});
+}
+
+/// First step timestamp of each root `brain/<cid>` transcript, for matching agy 1.5's `conversationId`-less history rows.
+fn agy_brain_starts(dir: &Path) -> Vec<(String, i64)> {
+    let mut out = Vec::new();
+    for p in agy_files(dir) {
+        let Some(cid) = p.ancestors().nth(3).and_then(|x| x.file_name()).and_then(|s| s.to_str()) else { continue };
+        if agy_parent(dir, cid).is_some() {
+            continue;
+        }
+        let Ok(f) = std::fs::File::open(&p) else { continue };
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(f).lines().map_while(Result::ok).take(4) {
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if let Some(at) = time::parse(&v["created_at"]).or_else(|| time::parse(&v["timestamp"])) {
+                    out.push((cid.to_string(), at));
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `history.jsonl`: each prompt with its time, workspace and conversation. Supplies `cwd` and `title`, while avoiding
+/// duplicate `cwd@day` shadow tasks from agy 1.6's pre-ID echo lines, agy 1.5's ID-less initial lines, and slash commands.
 pub fn agy_history(dir: &Path, seen: &mut Seen, out: &mut Batch) {
     let Some((lines, skip)) = new_lines(&dir.join("history.jsonl"), seen) else { return };
-    for line in lines {
-        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+    let parsed: Vec<Value> = lines.into_iter().filter_map(|l| serde_json::from_str::<Value>(&l).ok()).collect();
+    let has_brain = dir.join("brain").is_dir();
+    let mut brain_starts: Option<Vec<(String, i64)>> = None;
+    for (i, v) in parsed.iter().enumerate() {
+        if v["type"] == "slash_command" {
+            continue;
+        }
         let Some(at) = time::parse(&v["timestamp"]) else { continue };
         if skip.is_some_and(|s| at <= s) {
             continue;
         }
+        let display = v["display"].as_str().unwrap_or("");
+        let slash = is_slash_cmd(display);
         let cwd = v["workspace"].as_str().map(String::from);
-        // A prompt before its conversation had an id: the workspace's prompts that day.
-        let session = match v["conversationId"].as_str() {
-            Some(c) => c.to_string(),
-            None => format!("{}@{}", cwd.as_deref().unwrap_or(""), time::day(at)),
-        };
-        let title = v["display"].as_str().and_then(title_of);
-        out.meta(Provider::Agy, &session, Meta { title, cwd });
-        out.evs.push(Ev { provider: Provider::Agy, session, at, sub: false, usage: None });
-        seen.last_at = seen.last_at.max(at);
+        let title = title_of(display);
+        match v["conversationId"].as_str().filter(|c| !c.is_empty()) {
+            Some(c) => {
+                out.meta(Provider::Agy, c, Meta { title, cwd });
+                if !slash && !agy_has_transcript(dir, c) {
+                    out.evs.push(Ev { provider: Provider::Agy, session: c.to_string(), at, sub: false, usage: None });
+                }
+                seen.last_at = seen.last_at.max(at);
+            }
+            None => {
+                if slash {
+                    continue;
+                }
+                // agy 1.6 writes the prompt once before `conversationId` is assigned and again right after with the id.
+                let echoed = parsed[i + 1..].iter().take(4).any(|nxt| {
+                    nxt["conversationId"].as_str().is_some_and(|c| !c.is_empty())
+                        && nxt["workspace"] == v["workspace"]
+                        && time::parse(&nxt["timestamp"]).is_some_and(|nt| (nt - at).abs() <= 5)
+                });
+                if echoed {
+                    seen.last_at = seen.last_at.max(at);
+                    continue;
+                }
+                if has_brain {
+                    let starts = brain_starts.get_or_insert_with(|| agy_brain_starts(dir));
+                    if let Some((cid, _)) = starts.iter().min_by_key(|(_, st)| (st - at).abs()).filter(|(_, st)| (st - at).abs() <= 5) {
+                        out.meta(Provider::Agy, cid, Meta { title, cwd });
+                    }
+                    seen.last_at = seen.last_at.max(at);
+                    continue;
+                }
+                let session = format!("{}@{}", cwd.as_deref().unwrap_or(""), time::day(at));
+                out.meta(Provider::Agy, &session, Meta { title, cwd });
+                out.evs.push(Ev { provider: Provider::Agy, session, at, sub: false, usage: None });
+                seen.last_at = seen.last_at.max(at);
+            }
+        }
     }
 }
 
-/// A conversation's database written since last seen: activity at that time (the conversation is still working).
+/// Legacy fallback for an agy conversation that has no `brain/<id>/.system_generated/logs/transcript.jsonl` (agy ≤ 1.5.21
+/// without brain logs). Skips any conversation with a transcript or a parent subagent link, because SQLite `.db` mtimes
+/// shift during idle WAL flushes and miss uncheckpointed WAL writes.
 pub fn agy_conversations(dir: &Path, mtimes: &mut BTreeMap<String, i64>, out: &mut Batch) {
     let Ok(entries) = std::fs::read_dir(dir.join("conversations")) else { return };
     for e in entries.flatten() {
@@ -465,6 +685,9 @@ pub fn agy_conversations(dir: &Path, mtimes: &mut BTreeMap<String, i64>, out: &m
             continue;
         }
         let (Some(stem), Ok(meta)) = (p.file_stem().and_then(|s| s.to_str()), e.metadata()) else { continue };
+        if agy_has_transcript(dir, stem) || agy_parent(dir, stem).is_some() {
+            continue;
+        }
         let mt = mtime(&meta);
         let was = mtimes.insert(stem.to_string(), mt);
         if was.is_some_and(|w| mt > w) {
