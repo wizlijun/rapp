@@ -44,7 +44,7 @@ for t in tmux curl tar; do command -v "$t" >/dev/null 2>&1 || missing="$missing 
 if [ -n "$missing" ]; then
     command -v apt-get >/dev/null 2>&1 || die "缺${missing}，这台没有 apt-get，先自己装上"
     echo "安装${missing}…"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y$missing >/dev/null || {
+    DEBIAN_FRONTEND=noninteractive apt-get install -y$missing >/dev/null 2>&1 || {
         apt-get update >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y$missing >/dev/null
     } || die "装不上${missing}：联网以后再运行一次"
 fi
