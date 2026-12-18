@@ -361,6 +361,7 @@ impl State {
             .collect();
         let id = cfg.id.clone().unwrap_or_default();
         let (relay, relay_error) = self.relay.lock().unwrap().clone();
+        let (relay_out, relay_out_error) = crate::relay_out::status(self);
         let has_key = cfg.key.as_deref().is_some_and(|k| k.parse::<Key>().is_ok());
         let lan_ids: Vec<String> =
             rapp_net::addr::local_ipv4s().into_iter().map(|ip| rapp_net::addr::at_address(&id, ip, self.port)).collect();
@@ -372,6 +373,7 @@ impl State {
             "permissions_lost_after_update": *self.perms_lost.lock().unwrap(), "sessions": sessions,
             "log_dir": self.log_dir, "update": crate::update::status_json(self),
             "relay_addr": cfg.relay, "has_key": has_key, "relay": relay, "relay_error": relay_error,
+            "relay_out": relay_out, "relay_out_error": relay_out_error,
             "fp": self.identity.fp.to_string(), "auto_lock": cfg.auto_lock(),
             "no_lock": cfg.no_lock(), "no_lock_held": self.no_lock.held(),
             "paired_unreadable": self.paired.is_broken(),

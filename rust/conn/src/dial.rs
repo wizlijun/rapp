@@ -262,7 +262,24 @@ pub struct Outbound {
     chans: Mutex<HashMap<String, Arc<Slot>>>,
     /// By device ID: when it answered `mux` as an older version does (good for `OLD_KEEP`).
     old: Mutex<HashMap<String, Instant>>,
+    /// How the relay answered last (spec 2026-12-18-rapp-service-down-banner §5): None before any try; told to
+    /// `on_relay` whenever it changes.
+    relay_health: Mutex<Option<Result<(), String>>>,
+    on_relay: Mutex<Option<RelayWatcher>>,
+    /// `with_rebind`: a relay that does not answer moves this endpoint to a new UDP port (at most every
+    /// `REBIND_EVERY`), so one port a NAT or router dropped does not cut this device off for good.
+    rebind: bool,
+    rebound_at: Mutex<Option<Instant>>,
 }
+
+/// Told the relay's new state: None when it answered, else why not.
+pub type RelayWatcher = Arc<dyn Fn(Option<&str>) + Send + Sync>;
+
+/// The shortest time between two moves to a new UDP port.
+const REBIND_EVERY: Duration = Duration::from_secs(5);
+
+/// How long `check_relay` waits for the relay's answer to a probe.
+const CHECK_WAIT: Duration = Duration::from_secs(3);
 
 impl Outbound {
     /// The id of this device, carried in every hello this sends (empty: none).
@@ -282,6 +299,88 @@ impl Outbound {
             looked: Mutex::new(HashMap::new()),
             chans: Mutex::new(HashMap::new()),
             old: Mutex::new(HashMap::new()),
+            relay_health: Mutex::new(None),
+            on_relay: Mutex::new(None),
+            rebind: false,
+            rebound_at: Mutex::new(None),
+        }
+    }
+
+    /// A relay that does not answer moves the endpoint to a new UDP port: for an endpoint of its own (the
+    /// service's), never one shared with sessions that move it themselves (the hub's).
+    pub fn with_rebind(mut self) -> Outbound {
+        self.rebind = true;
+        self
+    }
+
+    /// `f` hears every change of the relay's state (`relay_health`).
+    pub fn on_relay(&self, f: RelayWatcher) {
+        *self.on_relay.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+    }
+
+    /// How the relay answered last: None before any try, `Err` with why it did not.
+    pub fn relay_health(&self) -> Option<Result<(), String>> {
+        self.relay_health.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whether the relay was last seen not answering.
+    pub fn relay_failing(&self) -> bool {
+        matches!(self.relay_health(), Some(Err(_)))
+    }
+
+    /// Notes how the relay answered; on a failure that is the network's (not a refused key), moves to a new
+    /// UDP port when this endpoint may (`with_rebind`).
+    fn note_relay(&self, got: Result<(), String>) {
+        if let Err(e) = &got {
+            if e.starts_with("relay unreachable") {
+                self.rebind_now();
+            }
+        }
+        let changed = {
+            let mut h = self.relay_health.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = h.as_ref() != Some(&got);
+            *h = Some(got.clone());
+            changed
+        };
+        if changed {
+            let f = self.on_relay.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(f) = f {
+                f(got.as_ref().err().map(String::as_str));
+            }
+        }
+    }
+
+    fn rebind_now(&self) {
+        if !self.rebind {
+            return;
+        }
+        let now = Instant::now();
+        {
+            let mut at = self.rebound_at.lock().unwrap_or_else(|e| e.into_inner());
+            if at.is_some_and(|t| now.saturating_duration_since(t) < REBIND_EVERY) {
+                return;
+            }
+            *at = Some(now);
+        }
+        // Connections held move with it; the next dial goes out from the new port.
+        let _ = rapp_net::quic::rebind(&self.ep, false);
+    }
+
+    /// Dials the relay for `addr` and `key` (or takes the connection held) and has it answer a probe, noting how
+    /// it went: what the service runs while the relay was last seen failing, so a relay that came back is seen
+    /// without waiting for a request, and a dead UDP port is left.
+    pub async fn check_relay(&self, addr: &str, key: &Key) -> Result<()> {
+        let conn = self.relay_conn(addr, key).await?;
+        match conn.probe(CHECK_WAIT).await {
+            Ok(_) => {
+                self.note_relay(Ok(()));
+                Ok(())
+            }
+            Err(_) => {
+                let why = "relay unreachable: timed out".to_string();
+                self.note_relay(Err(why.clone()));
+                bail!(why)
+            }
         }
     }
 
@@ -573,10 +672,17 @@ impl Outbound {
         let mut looked = match looked {
             Some(l) => l,
             None => {
-                let found = tokio::time::timeout(REPLY_WAIT, relay.connect_to(to.id))
-                    .await
-                    .map_err(|_| anyhow!("relay unreachable: timed out"))?
-                    .map_err(not_reached)?;
+                let found = match tokio::time::timeout(REPLY_WAIT, relay.connect_to(to.id)).await {
+                    Err(_) => {
+                        self.note_relay(Err("relay unreachable: timed out".into()));
+                        bail!("relay unreachable: timed out")
+                    }
+                    Ok(r) => {
+                        // An answer, even `offline`, is the relay answering.
+                        self.note_relay(Ok(()));
+                        r.map_err(not_reached)?
+                    }
+                };
                 Looked { at: Instant::now(), relay: addr.to_string(), key_text: via.key.to_string(), found, dead: Vec::new() }
             }
         };
@@ -611,6 +717,7 @@ impl Outbound {
         if let Some(c) = cache.as_ref() {
             if c.addr == addr && c.key_text == key_text {
                 if let Some(why) = c.conn.refused() {
+                    self.note_relay(Err(why.to_string()));
                     bail!(why);
                 }
                 if !c.conn.is_closed() {
@@ -620,7 +727,13 @@ impl Outbound {
             c.conn.close();
             *cache = None;
         }
-        let conn = RelayConn::dial(&self.ep, addr, key, &self.identity).await?;
+        let conn = match RelayConn::dial(&self.ep, addr, key, &self.identity).await {
+            Ok(c) => c,
+            Err(e) => {
+                self.note_relay(Err(format!("{e:#}")));
+                return Err(e);
+            }
+        };
         *cache = Some(RelayCache { addr: addr.to_string(), key_text, conn: conn.clone() });
         Ok(conn)
     }
@@ -1323,6 +1436,36 @@ mod tests {
         }
         for e in ["no reply", "timed out", "connection lost", "bad reply"] {
             assert!(!is_refusal(&anyhow!(e)), "{e}");
+        }
+    }
+
+    /// A relay that cannot be reached is noted (and told once), and an endpoint that may moves to a new UDP port, at
+    /// most once in `REBIND_EVERY`; one that may not stays where it is (service-down spec §5).
+    #[tokio::test]
+    async fn a_relay_that_does_not_answer_is_noted_and_moves_the_port() {
+        let key = Key { relay: Some([7; 16]), root: [1; 16] };
+        for rebind in [true, false] {
+            let ep = rapp_net::quic::client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+            let mut out = Outbound::new(ep.clone(), Arc::new(Identity::generate().unwrap()), "test-b".into());
+            if rebind {
+                out = out.with_rebind();
+            }
+            let told = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+            let t = told.clone();
+            out.on_relay(Arc::new(move |e: Option<&str>| t.lock().unwrap().push(e.map(str::to_string))));
+            assert_eq!(out.relay_health(), None);
+            let before = ep.local_addr().unwrap().port();
+            let e = out.check_relay("nosuch.invalid:22028", &key).await.unwrap_err();
+            assert!(e.to_string().starts_with("relay unreachable"), "{e:#}");
+            assert!(out.relay_failing());
+            let moved = ep.local_addr().unwrap().port();
+            assert_eq!(moved != before, rebind, "rebind {rebind}");
+            // The same failure again: not told again, and not moved again so soon.
+            out.check_relay("nosuch.invalid:22028", &key).await.unwrap_err();
+            assert_eq!(ep.local_addr().unwrap().port(), moved);
+            let told = told.lock().unwrap().clone();
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(told[0].as_deref().is_some_and(|e| e.starts_with("relay unreachable")));
         }
     }
 

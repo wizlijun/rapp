@@ -16,7 +16,7 @@ enum StateStatus { off, none, connecting, connected, unreachable }
 typedef Row = Map<String, Object?>;
 
 class StateSync extends ChangeNotifier {
-  /// [clock] is accepted for the callers' symmetry with other stores; row times come from the service, so it is unused.
+  /// [clock] times only [nextTry]; row times come from the service.
   StateSync({
     required this.localDir,
     required this.find,
@@ -26,6 +26,7 @@ class StateSync extends ChangeNotifier {
     this.quick,
     this.names,
   }) : out = out ?? StateOut(),
+       _clock = clock ?? DateTime.now,
        _makeLink = link ?? StateLink.new,
        config = StateConfig.load(localDir);
 
@@ -35,6 +36,14 @@ class StateSync extends ChangeNotifier {
 
   final String localDir;
   final Future<String?> Function() find;
+  final DateTime Function() _clock;
+
+  /// Why the last try failed (an exception, or a [StateLinkError]); null until one failed. Kept after a success, so
+  /// the service-down bar can say what it was.
+  Object? lastError;
+
+  /// When the next automatic try is due while unreachable; null when none is waiting.
+  DateTime? nextTry;
   final StateLink Function(Uri) _makeLink;
 
   /// The 快捷区 settings sync: attached to each link that comes up, told when the service goes away or sends `prefs.*`.
@@ -312,9 +321,9 @@ class StateSync extends ChangeNotifier {
     if (status != StateStatus.unreachable) _set(StateStatus.connecting);
     final link = _link = _makeLink(uri);
     try {
-      if (!await link.health()) return _fail(gen);
-    } catch (_) {
-      return _fail(gen);
+      if (!await link.health()) return _fail(gen, 'not a center service');
+    } catch (e) {
+      return _fail(gen, e);
     }
     if (stale()) return;
     // The watch opens first and its pushes wait while the snapshot is fetched (on hello), so nothing that
@@ -322,8 +331,8 @@ class StateSync extends ChangeNotifier {
     _buffer = [];
     _sub = link.watch().listen(
       (e) => _onPush(gen, e),
-      onError: (Object _) => _fail(gen),
-      onDone: () => _fail(gen),
+      onError: (Object e) => _fail(gen, e),
+      onDone: () => _fail(gen, 'connection closed'),
       cancelOnError: true,
     );
   }
@@ -339,8 +348,8 @@ class StateSync extends ChangeNotifier {
       if (_disposed || gen != _gen) return;
       _applyState(st);
       _applyPage(page);
-    } catch (_) {
-      return _fail(gen);
+    } catch (e) {
+      return _fail(gen, e);
     }
     final held = _buffer ?? const <Row>[];
     _buffer = null;
@@ -348,6 +357,7 @@ class StateSync extends ChangeNotifier {
       _apply(e);
     }
     hasSnapshot = true;
+    nextTry = null;
     _attempt = 0;
     _grace = false;
     _set(StateStatus.connected);
@@ -370,8 +380,9 @@ class StateSync extends ChangeNotifier {
 
   void _attachOut(StateLink link) => out.attach(link, {'devices': _devices, if (_hasDesks) 'desks': desks});
 
-  void _fail(int gen) {
+  void _fail(int gen, [Object? error]) {
     if (_disposed || gen != _gen) return;
+    if (error != null) lastError = error;
     // Later failures of this same try (the watch and a fetch both failing) are not new ones.
     _gen++;
     _cancelAll();
@@ -389,6 +400,7 @@ class StateSync extends ChangeNotifier {
     _set(StateStatus.unreachable);
     final secs = _backoff[_attempt < _backoff.length ? _attempt : _backoff.length - 1];
     _attempt++;
+    nextTry = _clock().add(Duration(seconds: secs));
     _timer = Timer(Duration(seconds: secs), _connect);
   }
 

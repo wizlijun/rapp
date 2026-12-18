@@ -8,6 +8,11 @@ publish.workspace = true
 name = "rapp-service"
 path = "src/main.rs"
 
+[features]
+# The headless Linux ARM64 package (headless design §5): its service updates itself from the `linux-arm64-headless`
+# item of latest.json. Only scripts/package-linux-headless.sh turns it on; it does nothing outside Linux.
+headless = []
+
 [dependencies]
 anyhow.workspace = true
 quinn.workspace = true

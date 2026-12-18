@@ -32,7 +32,8 @@ pub(crate) async fn ask_there(state: &State, id: &str, op: &Op) -> Result<(Value
     match tokio::time::timeout(HOSTS_WAIT, pipe::set(state, id, op)).await {
         Ok(Ok(got)) => Ok(got),
         Ok(Err(e)) => Err(err(e.as_str())),
-        Err(_) => Err(err("offline")),
+        // Out of time while the way out to the relay fails is that, not the device being away.
+        Err(_) => Err(err(crate::relay_out::unreached(state))),
     }
 }
 

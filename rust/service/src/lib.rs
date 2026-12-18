@@ -42,6 +42,7 @@ pub mod prelogin;
 mod probe;
 mod public_watch;
 mod relay_link;
+mod relay_out;
 mod res;
 pub mod screen;
 mod share_cmds;
@@ -143,6 +144,19 @@ pub trait Switcher: Send + Sync {
         #[cfg(not(windows))]
         let _ = version_dir;
     }
+
+    /// After a successful `apply` or `rollback` the service itself must exit for the new version to start (the
+    /// headless Linux package: systemd starts it again). False: the switcher restarts the service (Windows
+    /// `rapp-svc`, macOS `rapp-daemon`).
+    fn restarts_itself(&self) -> bool {
+        false
+    }
+
+    /// A version that was put back automatically because it would not start (headless design §5): never installed
+    /// automatically again, on any start of the service. None: the switcher keeps no such version.
+    fn failed_version(&self) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -155,6 +169,9 @@ fn daemon_switcher(resident: Option<Resident>) -> Option<Arc<dyn Switcher>> {
 fn daemon_switcher(_resident: Option<Resident>) -> Option<Arc<dyn Switcher>> {
     None
 }
+
+#[cfg(all(target_os = "linux", feature = "headless"))]
+pub mod update_linux;
 
 /// Snapshot of `rapp-svc`'s upgrade state returned by [`Switcher::status`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -295,6 +312,34 @@ impl UpdateOpts {
             quiet: Duration::from_secs(600),
             auto_backoff: Duration::from_secs(30 * 60),
             switcher: daemon_switcher(resident),
+        }
+    }
+
+    /// The headless Linux package (headless design §5): `root` is the install root (`/opt/rapp`) and `version_dir` the
+    /// `<root>/<version>` this service runs from. Started by systemd (`INVOCATION_ID`, or a parent of 1) plays
+    /// launchd's part; [`update_linux::LinuxSwitcher`] downloads, unpacks and switches.
+    #[cfg(all(target_os = "linux", feature = "headless"))]
+    pub fn linux_headless(root: PathBuf, version_dir: PathBuf, home: PathBuf) -> Self {
+        let cache = std::env::var_os("XDG_CACHE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+            .unwrap_or_else(std::env::temp_dir)
+            .join("rapp/update");
+        let systemd = std::env::var_os("INVOCATION_ID").is_some_and(|v| !v.is_empty());
+        UpdateOpts {
+            bundle: version_dir,
+            launchd: systemd || std::os::unix::process::parent_id() == 1,
+            cache_dir: cache.clone(),
+            first_check: Duration::from_secs(30),
+            tick: Duration::from_secs(3600),
+            idle_poll: Duration::from_secs(60),
+            healthy_after: Duration::from_secs(30),
+            gui_wait: Duration::from_secs(10),
+            install_level: None,
+            quiet: Duration::from_secs(600),
+            auto_backoff: Duration::from_secs(30 * 60),
+            switcher: Some(Arc::new(update_linux::LinuxSwitcher::new(root, home, cache))),
         }
     }
 
@@ -526,7 +571,7 @@ impl Service {
             channels: opts.channels,
             pacer: pace::Pacer::new(opts.pacing),
             own_name: own_name::OwnName::new(&name, opts.data_root.clone()),
-            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id),
+            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
             ai_usage: opts.ai_usage.clone().map(|o| Arc::new(ai_usage::Shared::new(o))),
@@ -579,6 +624,7 @@ impl Service {
             update::spawn(state.clone()),
             autolock::spawn(state.clone(), opts.lock_grace),
             relay_link::spawn(state.clone(), opts.advertise_lan),
+            relay_out::spawn(state.clone()),
             spawn_forward_sums(state.clone(), opts.forward_sum_every),
             sink::spawn(state.clone()),
             outbox::spawn(state.clone()),
@@ -721,7 +767,7 @@ impl Service {
             channels: opts.channels,
             pacer: pace::Pacer::new(opts.pacing),
             own_name: own_name::OwnName::new(&name, None),
-            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id),
+            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
             load: None,
             ai_usage: None,

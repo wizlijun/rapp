@@ -212,6 +212,72 @@ apk_checks_guarded() {
     ' scripts/package-macos.sh
 }
 check "every APK_STASH use is inside an if on APK_ARG or APK_STASH" apk_checks_guarded
+# The headless Linux ARM64 package (headless design §6).
+mkhl() { # <dir> <version> [<inner dir name>] [<drop>]: a package with its SHA256SUMS in <dir>
+    local d=$1 v=$2 inner=${3:-rapp-$2-linux-arm64-headless} drop=${4:-} name="rapp-$2-linux-arm64-headless"
+    rm -rf "$d/src" && mkdir -p "$d/src/$inner"
+    for p in rapp-service rapp-term rapp-cli install.sh; do [ "$p" = "$drop" ] || printf x >"$d/src/$inner/$p"; done
+    tar -czf "$d/$name.tar.gz" -C "$d/src" "$inner"
+    (cd "$d" && shasum -a 256 "$name.tar.gz" >"$name-SHA256SUMS")
+}
+mkdir -p "$T/hl/ok" "$T/hl/sums" "$T/hl/inner" "$T/hl/miss"
+mkhl "$T/hl/ok" 0.5.0
+check "headless package ok" headless_asset_check "$T/hl/ok/rapp-0.5.0-linux-arm64-headless.tar.gz" 0.5.0
+check "headless package of another version refused" not headless_asset_check "$T/hl/ok/rapp-0.5.0-linux-arm64-headless.tar.gz" 0.5.1
+mkhl "$T/hl/sums" 0.5.0 && printf '%s  x\n' "$A64" >"$T/hl/sums/rapp-0.5.0-linux-arm64-headless-SHA256SUMS"
+check "headless package with wrong SHA256SUMS refused" not headless_asset_check "$T/hl/sums/rapp-0.5.0-linux-arm64-headless.tar.gz" 0.5.0
+mkhl "$T/hl/inner" 0.5.0 rapp-0.5.0-omarchy-x86_64
+check "headless package with another inner dir refused" not headless_asset_check "$T/hl/inner/rapp-0.5.0-linux-arm64-headless.tar.gz" 0.5.0
+mkhl "$T/hl/miss" 0.5.0 "" rapp-term
+check "headless package missing rapp-term refused" not headless_asset_check "$T/hl/miss/rapp-0.5.0-linux-arm64-headless.tar.gz" 0.5.0
+manifest_headless() {
+    local f=$T/h.json before after
+    write_manifest "$f" 0.5.0 https://x/r.zip "$A64" 123 "" 2026-11-20T08:00:00Z https://x/rapp-0.5.0-android-arm64.apk "$B64" 456
+    before=$(plutil -extract assets.macos-arm64 json -o - "$f")$(plutil -extract assets.android-arm64 json -o - "$f")
+    add_manifest_asset "$f" linux-arm64-headless https://x/rapp-0.5.0-linux-arm64-headless.tar.gz "$B64" 789
+    after=$(plutil -extract assets.macos-arm64 json -o - "$f")$(plutil -extract assets.android-arm64 json -o - "$f")
+    [ "$before" = "$after" ] &&
+        [ "$(plutil -extract version raw -o - "$f")" = 0.5.0 ] &&
+        [ "$(plutil -extract assets.linux-arm64-headless.url raw -o - "$f")" = https://x/rapp-0.5.0-linux-arm64-headless.tar.gz ] &&
+        [ "$(plutil -extract assets.linux-arm64-headless.sha256 raw -o - "$f")" = "$B64" ] &&
+        [ "$(plutil -extract assets.linux-arm64-headless.size raw -o - "$f")" = 789 ]
+}
+check "manifest gains linux-arm64-headless, macOS and android items unchanged" manifest_headless
+headless_kept_before_wipe() {
+    local check copy wipe add
+    check=$(/usr/bin/grep -n 'headless_asset_check "\$HEADLESS_ARG"' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    copy=$(/usr/bin/grep -n 'cp "\$HEADLESS_ARG"' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    wipe=$(/usr/bin/grep -n 'rm -rf "\$DIST"' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    add=$(/usr/bin/grep -n 'add_manifest_asset "\$DIST/latest.json" linux-arm64-headless' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    [ -n "$check" ] && [ -n "$copy" ] && [ -n "$wipe" ] && [ -n "$add" ] && [ "$check" -lt "$wipe" ] && [ "$copy" -lt "$wipe" ] && [ "$add" -gt "$wipe" ]
+}
+check "package-macos checks and keeps the headless package before wiping dist" headless_kept_before_wipe
+headless_units() {
+    local s=scripts/linux-headless
+    grep -qx 'KillMode=process' $s/rapp.service && grep -qx 'OnFailure=rapp-rollback.service' $s/rapp.service &&
+        grep -qx 'Restart=always' $s/rapp.service && grep -qx 'StartLimitBurst=5' $s/rapp.service &&
+        grep -qx 'User=@USER@' $s/rapp.service && grep -qx 'User=@USER@' $s/rapp-rollback.service &&
+        for f in install.sh uninstall.sh rollback.sh rapp; do sh -n $s/$f || return 1; done
+}
+check "headless units keep terminals, roll back, never run as root" headless_units
+headless_install_refuses_root() {
+    sh scripts/linux-headless/install.sh --user root >"$T/hl/root.out" 2>&1 && return 1
+    # Not root here: it stops at the sudo check, or (as root) at the account check; never installs.
+    grep -qE '要用 sudo 运行|不能用 root 当运行账号' "$T/hl/root.out"
+}
+check "headless install.sh refuses to run without sudo or as root" headless_install_refuses_root
+rollback_sh() {
+    local r=$T/hl/rb
+    rm -rf "$r" && mkdir -p "$r/0.5.0" "$r/0.5.1"
+    printf '#!/bin/sh\n' >"$r/0.5.0/rapp-service" && chmod +x "$r/0.5.0/rapp-service"
+    ln -s 0.5.1 "$r/current"
+    sh scripts/linux-headless/rollback.sh "$r" 2>/dev/null && return 1 # no previous: stays failed
+    ln -s 0.5.0 "$r/previous"
+    [ "$(uname)" = Darwin ] && return 0 # BSD mv has no -T: the swap itself is run in the Linux containers
+    sh scripts/linux-headless/rollback.sh "$r" >/dev/null &&
+        [ "$(readlink "$r/current")" = 0.5.0 ] && [ "$(readlink "$r/previous")" = 0.5.1 ] && [ "$(cat "$r/rolled-back")" = 0.5.1 ]
+}
+check "rollback.sh refuses without a previous version" rollback_sh
 mkdir -p "$T/apk/z/lib/arm64-v8a" "$T/apk/z/assets"
 printf so >"$T/apk/z/lib/arm64-v8a/librapp_android.so"
 printf so >"$T/apk/z/lib/arm64-v8a/librapp_speech_xasr.so"

@@ -52,6 +52,7 @@ import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show ProjectTarget;
 import 'project_pm.dart' show ProjectPmChip;
+import 'project_ended.dart' show EndedLine;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
@@ -67,6 +68,7 @@ import 'terms_entry.dart' show termsEntry;
 import 'workspace_store.dart';
 import 'tokens.dart';
 import 'who_page.dart' show openWhoPage;
+import 'service_bar.dart' show ServiceBars;
 
 const _gap = 12.0;
 const _colWidth = 220.0;
@@ -230,6 +232,7 @@ class Overview extends StatelessWidget {
               hosts: hosts,
               probes: state.probes,
               folded: state.prefs.foldedDevices,
+              relayCut: state.relayCut,
               // The labelled sessions that are not open stand at the end of their device's column (not counted).
               entries: es,
               name: state.deviceName,
@@ -240,7 +243,12 @@ class Overview extends StatelessWidget {
         // In a scope: 本机 always, a device tagged with the project (or 自由区) always (only the scope's things in
         // the column), any other device while something of the scope is open on it (here, elsewhere, or a terminal).
         final scopeCols = columnsOf(split.inside)
-            .where((c) => !scoped || c.id == null || c.entries.isNotEmpty || state.deviceInScope(c.id!))
+            .where((c) =>
+                !scoped ||
+                c.id == null ||
+                c.entries.isNotEmpty ||
+                state.deviceInScope(c.id!) ||
+                state.endedMembers(c.id!).isNotEmpty)
             .toList();
         // The counts row's filter: the wall keeps only its sessions, on every device that has one, folded or not.
         final filter = state.wallFilter;
@@ -255,6 +263,10 @@ class Overview extends StatelessWidget {
         // The page scrolls up and down; the wall wraps its columns into rows when they do not fit across
         // (iPad spec §7.2). With room to spare the project row still sits at the bottom.
         return CustomScrollView(key: const Key('overview'), slivers: [
+          // 公共服务连不上 (spec 2026-12-18-rapp-service-down-banner): above everything, nothing when all is well.
+          SliverToBoxAdapter(
+            child: ServiceBars(watch: state.serviceWatch, padding: const EdgeInsets.fromLTRB(_gap, _gap, _gap, 0)),
+          ),
           SliverToBoxAdapter(
             child: scoped
                 ? _MetricsRow(
@@ -1666,6 +1678,10 @@ class _Column extends StatelessWidget {
                 ],
               ),
             ),
+          // In a scope, its terminals that ended (SF-261218-04): no card each, one grey line at the end; a tap opens the
+          // scope's 恢复终端 list of this device.
+          if (scoped && !filtered && (id ?? localId) != null)
+            EndedLine(state: state, device: (id ?? localId)!, colKey: colKey),
         ]),
         // rapp's own services this device uses (中心服务, LLM 网关), only on 本机.
         if (id == null && !filtered)

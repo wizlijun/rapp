@@ -68,6 +68,34 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## 项目里结束的终端不再一张张出卡：真机检查（SF-261218-04，分支 `fix/project-ended-terms`）
+
+自动测试已过：flutter `test/ui/project_ended_test.dart`（10 个已结束成员不出卡、一行「已结束 10 个」；接回一个出卡、行变 9；清掉、全部清掉后行消失、成员移出；切项目来回、重连不回来；升级后没有记录的老成员自动移出；不记录终端的设备上自动移出；侧栏、切换器不出；自由区同样一行）。上面 SF-261215-01 那条「项目里钉住两个同目录同名、已结束的终端 → 只出一张占位卡」已经不适用：现在一张都不出。**只对专门新开的测试终端操作，不要清掉、接回别人的真终端。** 下面是真机：
+
+- [ ] Mac：升级前项目列里堆着一串「已停止 · 启动」虚线卡的，升级后切进那个项目 → 一张都没了，列末尾一行灰字「已结束 N 个」；设备上已经没有记录的那些不算在 N 里（升级后第一次加载就自动移出项目）
+- [ ] Mac：在项目里新开两个测试终端，各自 `exit` → 列里不出卡，行变「已结束 2 个」（原来就有的话加 2）
+- [ ] Mac：点「已结束 N 个」→ 弹「恢复终端 · <项目名> · <设备名>」，只列这个项目的；点一个测试终端的「接回」→ 它在原目录开回来、卡片回到这个项目的列里，行少 1
+- [ ] Mac：列表里点另一个测试终端的「清掉」→ 它从列表消失、行少 1；切到别的项目再切回来、断网重连、重开总览，都不回来；设备自己的「恢复上次的终端」里也没有它
+- [ ] Mac：「全部清掉」→ 列表关掉，那一行消失，切项目来回、重连后不回来
+- [ ] Mac：侧栏「会话」页、顶栏切换器里切进项目 → 没有已结束的终端，也没有「已结束 N 个」这一行
+- [ ] Mac：「自由区」里放过的已结束终端 → 同样只出一行
+- [ ] iPad：同样的总览列末尾一行，点开能接回、清掉（触屏上那一行够高好点）
+- [ ] Windows：项目里结束的终端（Windows 不留记录，接不回）→ 升级后第一次加载就移出项目，不出行；Linux：同 Mac
+
+## 公共服务连不上的提示条：真机检查（SF-261218-02，分支 `feat/service-down-banner`）
+
+规格 `docs/superpowers/specs/2026-12-18-rapp-service-down-banner-design.md`。自动测试过了（gui `test/ui/service_down_test.dart`，rust `netmon::tests`），真机上没跑过。截图在 `~/rapp/agent/250068177/crew/service-down-shots/`。改中继地址会断掉这台设备所有走中继的连接，挑不忙的时候做，做完改回来。
+
+- [ ] **填错中继地址**：电脑「本机」→ 中继 → 修改，地址改成一个不存在的域名（比如 `nosuch.invalid:22028`），key 不动。30 秒内总览顶上什么都不出；过了 30 秒出一条橙色、带 ⚠ 的「中继连不上（nosuch.invalid:22028，DNS 解析失败），走中继的设备暂时连不上；同一局域网的照常用」。没有弹窗、没有声音、焦点没被抢走、没有系统通知
+- [ ] 点提示条：下面展开「从 … 起连不上」「最后一次连上：…」「受影响的设备：…」「正在重试…」和「重试」「收起」。点「重试」不报错。点「收起」：提示条没了，顶上留一个「⚠ 中继」小标记，托盘菜单和 Dock 菜单最上面有一行「⚠ 中继连不上」
+- [ ] 走中继的那几台设备（不在这个局域网的）：设备列里灯是三角、字是「中继连不上」，不是「离线」；同一局域网里连着的设备照常「在线」
+- [ ] 把地址改回原来的：几秒内提示条（或小标记）、托盘和 Dock 菜单那一行都没了，顶上一行灰字「中继恢复了」，8 秒后自己消失
+- [ ] **断掉中继**（由管中继的人临时停掉，或在路由器上挡住中继的 UDP 端口）：iPad 总览顶上、手机首页顶上都出提示条，原因一般是「连接超时」；手机原来那行「连不上，通了自动恢复」不再出。恢复后都说「中继恢复了」
+- [ ] **只用局域网**：在一台没设中继的手机上（或者所有设备都在同一个局域网里连着时）断掉中继：等 2 分钟，什么都不出
+- [ ] **中心服务**：把中心服务的地址改成手填一个连不上的（「中心服务」→ 手填 `http://127.0.0.1:1`），30 秒后出「中心服务连不上（127.0.0.1:1，拒绝连接），设置和记录暂时不同步；本机的照常用」；改回「自动」以后说「中心服务恢复了」
+- [ ] **本机服务自己出去的路**（东家 12-18 的那次：映射端口全挂、读端口全写「离线」，中继和会话都好）：再遇到时，总览顶上 30 秒后出「本机的服务连不上中继（…），端口映射和读别的设备的端口暂时用不了；远程桌面和终端照常」，读别的设备的端口写「中继连不上，读不到它的端口」；`~/Library/Logs/rapp/service.log` 里有 `relay_out` 的 error 行；不用重启服务，15 秒左右它自己换口再试，好了以后映射端口能用、提示条说「中继恢复了」、日志里 `relay_out` 回到 ok。点提示条里的「重试」也能马上试一次
+- [ ] **分享外链服务**：外链设置里的服务地址改成连不上的（比如 `https://127.0.0.1:1`），对一个 .md 文件点「分享外链」：先弹一句「连不上分享外链的服务」；30 秒后顶上出「分享外链服务连不上（127.0.0.1，没有回应），暂时生成不了外链；其他照常用」。地址改回来以后点提示条里的「重试」：链接生成好、复制到剪贴板，提示条换成「分享外链服务恢复了」。10 分钟不再生成外链，提示条自己收掉
+
 ## 常驻终端开机、服务重启后自动重开：真机检查（SF-261218-01，分支 `feat/kept-restart`）
 
 规格 `docs/superpowers/specs/2026-12-18-rapp-kept-restart-design.md`。自动测试过了（rust/term/tests/serve.rs 里 7 个用真 serve + 假开窗器的测试，gui 的 `test/ui/kept_restart_test.dart`），真机上没跑过。前五条只用新开的测试终端，**不动正在跑的「rapp-llm 服务」终端**；最后一条才重启电脑。Windows 上没做（规格 §8）。
@@ -5349,3 +5377,26 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.241-omarchy-x86_64.tar.gz`（44,385,528 bytes，`8de3a48b251add9c374be9df1452ba134db209e5833de50ed01c69d1373d5ffe`）
   - `rapp-omarchy-0.15.241-1-x86_64.pkg.tar.zst`（41,254,762 bytes，`070bfd6556d4448ce8007d1a00939cabbe115c4663b2886b2b2a26461c68e100`）
   - `rapp-0.15.241-omarchy-x86_64-SHA256SUMS`（211 bytes，`c8227294dd4c09eabae5eb7fac95350b19f69d975ea45febf76bc9e59e618a95`）
+
+## Linux 0.15.242 版本跟随对齐发布（2026-12-18）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.242`（GitHub Release ID `487406872`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-18-linux-015242-parity.md`），涵盖 `feat/service-down-banner`（`SF-261218-02` 公共服务连不上提示条与 `relay_out` 出站中继监测/自动换端口）、`fix/not-trusted-word`（`SF-261218-05`）与 `fix/project-ended-terms`（`SF-261218-04` 项目已结束终端折叠为末尾一行），直接基于上游 `ff9e11ff` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 8 组相关测试全过；Rust `--release --locked` `rapp-conn` `dial` 19/19、`rapp-hub` `netmon` 1/1、`rapp-service` `relay_out` 1/1、`clippy -D warnings` 0 警告；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.242`（Release ID `487406872`，全 4 平台共 12 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.242-omarchy-x86_64.tar.gz`（44,456,843 bytes，`68e8a9cc64a15766b51b5a28235f7c3d78a8df5cb7ccae6b0d7f90329573153e`）
+  - `rapp-omarchy-0.15.242-1-x86_64.pkg.tar.zst`（41,330,568 bytes，`222f24d16158d2d3ac4da54fba741b3600b8f1a226a0dae3b5a6c32fe6df802b`）
+  - `rapp-0.15.242-omarchy-x86_64-SHA256SUMS`（211 bytes，`d457b607bd32f5b450361bce43398126db1ca56edfa09d74a0c3cd26ebb78427`）
+
+## 无界面 Linux ARM64 被控端：真机验收（R1 EDU 的 Jetson，到手后做）
+
+设计 `docs/superpowers/specs/2026-12-18-rapp-linux-arm64-headless-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-linux-arm64-headless.md`。Docker 里的冒烟、升级、自动退回都过了（报告见 Host 目录 crew/linux-headless-report.md）；下面这些只有真机能验。
+
+- [ ] 发版 session：`~/.rapp/release-session/release.sh` 带上无界面包的四处（编包、`RAPP_LINUX_HEADLESS`、上传 tar.gz 和 SHA256SUMS、核对 digest），见 rapp-release skill 第 5 步。没带上之前发的版，latest.json 里没有 `linux-arm64-headless`，机器人不会自己升。
+- [ ] Jetson（Ubuntu 20.04 或 22.04，aarch64）：`sudo ./install.sh` 一条命令装好；`systemctl status rapp` 是 active，`User=unitree`。
+- [ ] 重启机器人：服务自己起来（`systemctl is-enabled rapp` 是 enabled）。
+- [ ] `rapp password set`、`rapp connect`，连接串贴到 Mac 的「添加设备」能加上；Mac 上能在这台开终端、看、打字。
+- [ ] 不在同一个网里：两边设同一个中继（`rapp relay set`），Mac 能按 ID 连上。
+- [ ] 发一版以后：机器人自己升上去（`rapp update status` 看版本）；升级前开着的终端（里面跑着东西）还在。
+- [ ] `ssh unitree@…` 后 `tmux ls` 能看到 rApp 开的终端，`tmux attach -t <名字>` 能一起看。
+- [ ] 国内网络：`rapp update proxy <地址>` 以后自动升级能走代理。
+- [ ] 注意：systemd 249（22.04）对 `KillMode=process` 会在日志里打一行「不推荐」的警告，不影响；真机上看一眼 `journalctl -u rapp` 确认只是警告。

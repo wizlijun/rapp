@@ -23,6 +23,10 @@ pub struct Config {
     /// Where `latest.json` is fetched from; `rapp_update::DEFAULT_URL` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_url: Option<String>,
+    /// The proxy scheduled checks and downloads go through (`rapp update proxy`, headless design §5); a `--proxy` of
+    /// `rapp update` wins. None: straight out, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_proxy: Option<String>,
     /// Install by itself when nobody is using rApp (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,

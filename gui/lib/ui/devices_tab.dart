@@ -14,6 +14,7 @@ import 'host_badge.dart';
 import 'device_apps.dart';
 import 'inline_edit.dart';
 import 'lamp.dart';
+import 'overview_model.dart' show relayCutWord;
 import 'lifecycle.dart';
 import 'main_state.dart';
 import 'password_prompt.dart';
@@ -176,6 +177,7 @@ class _DevicesTabState extends State<DevicesTab> {
   String _label(String id) {
     final p = state.probes[id];
     final name = state.deviceName(id);
+    if (state.relayCut.contains(id)) return '$name，$relayCutWord';
     return p == null ? name : '$name，${p.word}';
   }
 
@@ -318,9 +320,9 @@ class _DevicesTabState extends State<DevicesTab> {
           Text(id, style: _mono(t)),
           if (p != null)
             Row(mainAxisSize: MainAxisSize.min, children: [
-              StatusLamp(p.lamp),
+              StatusLamp(state.relayCut.contains(id) ? Lamp.disconnected : p.lamp),
               const SizedBox(width: 6),
-              Text(p.word, style: TextStyle(color: t.muted)),
+              Text(state.relayCut.contains(id) ? relayCutWord : p.word, style: TextStyle(color: t.muted)),
             ]),
           // 网络弱: a session of it through the relay is slow on the relay-to-host part.
           if (pathWord.isNotEmpty)

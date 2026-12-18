@@ -223,6 +223,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "lease" => crate::share_cmds::lease(state, &cmd).await,
                     "unlease" => crate::share_cmds::unlease(state, &cmd).await,
                     "hosts" => hosts(state).await,
+                    "relay_check" => crate::relay_out::check(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
                     "gather_add" => crate::gather::add_ipc(state, &cmd).await,
@@ -471,6 +472,7 @@ fn handle(state: &State, cmd: &Value) -> Value {
             None => err("password required"),
         },
         "set_relay" => set_relay(state, cmd),
+        "set_update_proxy" => set_update_proxy(state, cmd),
         "connect" => connect(state),
         "show_key" => ok(json!({"key": state.cfg.lock().unwrap().key})),
         "kick" => match cmd["sid"].as_u64() {
@@ -614,6 +616,18 @@ fn set_relay(state: &State, cmd: &Value) -> Value {
     r
 }
 
+/// `set_update_proxy {proxy}` (headless design §5): the proxy of scheduled update checks; null or empty clears it.
+fn set_update_proxy(state: &State, cmd: &Value) -> Value {
+    let proxy = match cmd["proxy"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(p) => match rapp_update::validate_proxy(p) {
+            Ok(p) => Some(p),
+            Err(_) => return err("bad proxy"),
+        },
+    };
+    update(state, |c| c.update_proxy = proxy)
+}
+
 /// What each device in `hosts.json` offers this one, all asked at the same time.
 async fn hosts(state: &Arc<State>) -> Value {
     if let Some(known) = crate::pipe::known_ids(&state.home) {
@@ -630,7 +644,8 @@ async fn hosts(state: &Arc<State>) -> Value {
                 match got {
                     Ok(Ok(shares)) => v["shares"] = reached(&state, &h.id, &h.name, shares, listed).await,
                     Ok(Err(e)) => v["error"] = json!(e.as_str()),
-                    Err(_) => v["error"] = json!(crate::pipe::PipeErr::Offline.as_str()),
+                    // Out of time while the way out to the relay fails is that, not the device being away.
+                    Err(_) => v["error"] = json!(crate::relay_out::unreached(&state)),
                 }
                 v
             })

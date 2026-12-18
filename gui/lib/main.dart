@@ -49,6 +49,7 @@ import 'state/refresh_on.dart';
 import 'state/state_sync.dart';
 import 'ui/main_state.dart';
 import 'ui/main_window.dart';
+import 'ui/service_bar.dart' show serviceTrayLine;
 import 'quick/quick_prefs.dart';
 import 'quick/quick_sync.dart';
 import 'ui/prefs.dart';
@@ -404,6 +405,13 @@ class _Shell with WindowListener, TrayListener {
     state.addListener(_updateMenu);
   }
 
+  /// 公共服务连不上: the tray's and the Dock's small mark, a line on top of their menus while the bar is up or put
+  /// away (spec 2026-12-18-rapp-service-down-banner §3.4); it goes when the service is back.
+  List<MenuItem> _serviceItems() {
+    final line = serviceTrayLine(state.serviceWatch);
+    return line == null ? const [] : [MenuItem(key: 'service-down', label: line, disabled: true), MenuItem.separator()];
+  }
+
   static String _shapeOf(List<MenuItem> items) =>
       [for (final i in items) '${i.type}|${i.key}|${i.label}|${i.disabled}'].join('\n');
 
@@ -412,7 +420,7 @@ class _Shell with WindowListener, TrayListener {
     final favorites =
         menuFavorites(state.favorites, hostName: state.deviceName, offline: state.deviceOffline);
     if (_trayReady) {
-      final items = trayItems(state.entries, favorites: favorites, folded: state.prefs.foldedDevices);
+      final items = [..._serviceItems(), ...trayItems(state.entries, favorites: favorites, folded: state.prefs.foldedDevices)];
       final shape = _shapeOf(items);
       if (shape != _trayShape) {
         _trayShape = shape;
@@ -425,7 +433,7 @@ class _Shell with WindowListener, TrayListener {
     }
     final dock = _dock;
     if (dock != null) {
-      final items = dockItems(state.entries, favorites: favorites, folded: state.prefs.foldedDevices);
+      final items = [..._serviceItems(), ...dockItems(state.entries, favorites: favorites, folded: state.prefs.foldedDevices)];
       final shape = _shapeOf(items);
       if (shape != _dockShape) {
         _dockShape = shape;

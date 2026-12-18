@@ -268,6 +268,25 @@ pub struct Window<W: Write> {
     /// What of a rApp card is in the window.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub card: super::window_card::Drawn,
+    /// The window is a tmux pane (headless design §3): tmux takes no `ESC[8;…t`, so a size goes to
+    /// `tmux resize-window` instead.
+    tmux: Option<Tmux>,
+}
+
+/// The tmux pane a window is, and the sizes asked of it.
+struct Tmux {
+    pane: String,
+    /// False in tests: the sizes are only remembered.
+    run: bool,
+    asked: Vec<(u16, u16)>,
+}
+
+/// The pane this process runs in, when it runs in tmux (Linux only: a Mac's terminals are windows of their own).
+pub fn tmux_pane() -> Option<String> {
+    if !cfg!(target_os = "linux") || std::env::var_os("TMUX").is_none_or(|v| v.is_empty()) {
+        return None;
+    }
+    std::env::var("TMUX_PANE").ok().filter(|p| !p.is_empty())
 }
 
 /// The title writer of a window.
@@ -297,7 +316,20 @@ impl<W: Write> Window<W> {
             title_held: None,
             title_due: false,
             card: Default::default(),
+            tmux: None,
         }
+    }
+
+    /// The window is the tmux pane `pane` (see [`tmux_pane`]); None leaves it a terminal window.
+    pub fn tmux(mut self, pane: Option<String>) -> Self {
+        self.tmux = pane.map(|pane| Tmux { pane, run: true, asked: Vec::new() });
+        self
+    }
+
+    /// The sizes asked of the tmux pane so far (tests).
+    #[cfg(test)]
+    fn tmux_asked(&self) -> Vec<(u16, u16)> {
+        self.tmux.as_ref().map(|t| t.asked.clone()).unwrap_or_default()
     }
 
     /// The window's title becomes `<dir> · <program>`; the program's own title is taken out of what it sees.
@@ -431,6 +463,21 @@ impl<W: Write> Window<W> {
             let mut f = fit.lock().unwrap_or_else(|e| e.into_inner());
             (f.take_reset(), f.take())
         };
+        if let Some(t) = self.tmux.as_mut() {
+            // The last size asked is the one that stays: the reset's standard size, then the asker's.
+            let last = size.or(reset.map(|r| r.then.unwrap_or((STANDARD.0, STANDARD.1))));
+            let Some((cols, rows)) = last else { return Ok(false) };
+            t.asked.push((cols, rows));
+            if t.run {
+                let _ = std::process::Command::new("tmux")
+                    .args(["resize-window", "-t", &t.pane, "-x", &cols.to_string(), "-y", &rows.to_string()])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            return Ok(true);
+        }
         let mut out = String::new();
         if let Some(r) = reset {
             // To the top left, the standard size, then the asker's (SF-261211-03).
@@ -604,6 +651,29 @@ mod tests {
             f.input(a, ms(t0, n * 100));
             assert_eq!(f.take(), None);
         }
+    }
+
+    /// Headless design §3: in a tmux pane a size goes to `tmux resize-window`, never into the output.
+    #[test]
+    fn a_tmux_pane_is_resized_by_tmux_not_by_escape() {
+        let t0 = Instant::now();
+        let fit = Mutex::new(Fit::default());
+        let a = fit.lock().unwrap().join();
+        fit.lock().unwrap().view(a, true, 100, 30, t0);
+        let mut w = Window::new(Vec::new());
+        w.tmux = Some(Tmux { pane: "%1".into(), run: false, asked: Vec::new() });
+        assert!(w.resize_if_idle(&fit).unwrap());
+        assert!(w.get_ref().is_empty(), "nothing written into the pane");
+        assert_eq!(w.tmux_asked(), [(100, 30)]);
+        assert!(!w.resize_if_idle(&fit).unwrap(), "nothing pending");
+        fit.lock().unwrap().reset(None);
+        assert!(w.resize_if_idle(&fit).unwrap());
+        assert_eq!(w.tmux_asked(), [(100, 30), STANDARD]);
+        // Without tmux the window still gets the escape, as before.
+        let mut plain = Window::new(Vec::new()).tmux(None);
+        fit.lock().unwrap().view(a, true, 90, 20, ms(t0, 10));
+        assert!(plain.resize_if_idle(&fit).unwrap());
+        assert_eq!(String::from_utf8_lossy(plain.get_ref()), "\x1b[8;20;90t");
     }
 
     #[test]
