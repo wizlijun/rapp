@@ -32,7 +32,7 @@ name=$(basename "$here")
 version=${name#rapp-}
 version=${version%-linux-arm64-headless}
 case "$version" in
-*[!0-9.]* | "" | .* | *.) die "包的目录名不对：$name（要是 rapp-<版本>-linux-arm64-headless）" ;;
+*[!0-9.]* | "" | .* | *.) die "包的目录名不对：${name}（要是 rapp-<版本>-linux-arm64-headless）" ;;
 esac
 for p in rapp-service rapp-term rapp-cli rapp rollback.sh rapp.service rapp-rollback.service; do
     [ -f "$here/$p" ] || die "包里少了 $p"
@@ -42,11 +42,11 @@ done
 missing=""
 for t in tmux curl tar; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
 if [ -n "$missing" ]; then
-    command -v apt-get >/dev/null 2>&1 || die "缺$missing，这台没有 apt-get，先自己装上"
-    echo "安装$missing…"
+    command -v apt-get >/dev/null 2>&1 || die "缺${missing}，这台没有 apt-get，先自己装上"
+    echo "安装${missing}…"
     DEBIAN_FRONTEND=noninteractive apt-get install -y$missing >/dev/null || {
         apt-get update >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y$missing >/dev/null
-    } || die "装不上$missing：联网以后再运行一次"
+    } || die "装不上${missing}：联网以后再运行一次"
 fi
 
 mkdir -p "$root"
@@ -87,9 +87,9 @@ if [ "$systemd" = 1 ]; then
     systemctl reset-failed rapp.service 2>/dev/null || true
     systemctl enable rapp.service >/dev/null 2>&1
     systemctl restart rapp.service
-    echo "装好了：rApp $version，服务 rapp.service 已经起来，开机自动起。"
+    echo "装好了：rApp ${version}，服务 rapp.service 已经起来，开机自动起。"
 else
-    echo "装好了：rApp $version（没装 systemd 单元）。起服务：sudo -u $user $root/current/rapp-service"
+    echo "装好了：rApp ${version}（没装 systemd 单元）。起服务：sudo -u $user $root/current/rapp-service"
 fi
 cat <<EOF
 

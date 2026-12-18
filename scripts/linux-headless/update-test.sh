@@ -46,7 +46,7 @@ PY
 for _ in $(seq 1 50); do curl -fsS https://updates.test/ >/dev/null 2>&1 && break; sleep 0.2; done
 curl -fsS -o /dev/null -w "https://updates.test 可以连：%{http_code}\n" https://updates.test/
 
-say "装 $OLD（带 systemd 单元）"
+say "装 ${OLD}（带 systemd 单元）"
 mkdir -p /tmp/old && tar -xzf "/pkg/rapp-$OLD-linux-arm64-headless.tar.gz" -C /tmp/old
 /tmp/old/rapp-$OLD-linux-arm64-headless/install.sh --user unitree
 systemctl is-enabled rapp.service
@@ -74,10 +74,10 @@ keys 'sleep 7777 & echo started-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep -q started-42 && break; sleep 0.2; done
 sleep_pid=$(pgrep -f 'sleep 7777' | head -1); run_pid=$(pgrep -f 'rapp-term run' | head -1)
 [ -n "$sleep_pid" ] && [ -n "$run_pid" ] || fail "no terminal"
-echo "sleep 的进程 $sleep_pid，rapp-term run 的进程 $run_pid"
+echo "sleep 的进程 ${sleep_pid}，rapp-term run 的进程 $run_pid"
 svc_pid=$(systemctl show -p MainPID --value rapp.service)
 
-say "在线升级 $OLD → $NEW（rapp update）"
+say "在线升级 $OLD → ${NEW}（rapp update）"
 offer "$NEW" "/pkg/rapp-$NEW-linux-arm64-headless.tar.gz"
 as rapp update --yes --timeout 600
 echo "current → $(readlink /opt/rapp/current)，previous → $(readlink /opt/rapp/previous)"
@@ -91,7 +91,7 @@ keys 'echo after-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep -q after-42 && break; sleep 0.2; done
 as rapp term read keep --lines 4 | grep after-42 || fail "the terminal does not answer after the upgrade"
 
-say "坏版本 $BAD：报得出版本号，一跑就崩"
+say "坏版本 ${BAD}：报得出版本号，一跑就崩"
 mkdir -p /tmp/bad && tar -xzf "/pkg/rapp-$NEW-linux-arm64-headless.tar.gz" -C /tmp/bad
 mv "/tmp/bad/rapp-$NEW-linux-arm64-headless" "/tmp/bad/rapp-$BAD-linux-arm64-headless"
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "rapp-service %s"; exit 0; }\necho "rapp-service %s: crash on purpose" >&2\nexit 1\n' "$BAD" "$BAD" \

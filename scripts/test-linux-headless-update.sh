@@ -18,7 +18,7 @@ for base in ${RAPP_UPDATE_BASES:-ubuntu:22.04 ubuntu:20.04}; do
     tag="rapp-headless-systemd:${base#ubuntu:}"
     docker image inspect "$tag" >/dev/null 2>&1 ||
         nice -n 19 docker build --platform linux/arm64 --build-arg "BASE=$base" -t "$tag" -f scripts/linux-headless/Dockerfile.systemd scripts/linux-headless
-    echo "######## $base（systemd）"
+    echo "######## ${base}（systemd）"
     docker rm -f "$name" >/dev/null 2>&1 || true
     docker run -d --name "$name" --platform linux/arm64 --privileged --cgroupns=host \
         -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock -v "$work:/pkg:ro" "$tag" >/dev/null

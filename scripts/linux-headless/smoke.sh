@@ -90,6 +90,6 @@ set +e
 as rapp term send smoke 'echo from-send' --hold 2
 rc=$?
 set -e
-echo "退出码 $rc（7 = 还在等东家点允许，6 = 没同意）"
+echo "退出码 ${rc}（7 = 还在等东家点允许，6 = 没同意）"
 [ "$rc" = 7 ] || [ "$rc" = 6 ] || fail "the gate did not ask"
 say "PASS $(. /etc/os-release && echo "$PRETTY_NAME")"
