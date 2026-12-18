@@ -43,8 +43,10 @@ open(os.path.join(site, "latest.json"), "w").write(json.dumps(doc, indent=1))
 PY
     echo "latest.json 现在是 $1"
 }
-for _ in $(seq 1 50); do curl -fsS https://updates.test/ >/dev/null 2>&1 && break; sleep 0.2; done
-curl -fsS -o /dev/null -w "https://updates.test 可以连：%{http_code}\n" https://updates.test/
+# curl comes with install.sh below; python checks the site (and the test CA) here.
+probe='import urllib.request; print("https://updates.test 可以连：", urllib.request.urlopen("https://updates.test/").status)'
+for _ in $(seq 1 50); do python3 -c "$probe" >/dev/null 2>&1 && break; sleep 0.2; done
+python3 -c "$probe"
 
 say "装 ${OLD}（带 systemd 单元）"
 mkdir -p /tmp/old && tar -xzf "/pkg/rapp-$OLD-linux-arm64-headless.tar.gz" -C /tmp/old
