@@ -25,7 +25,7 @@ pub enum Provider {
 pub const ALL: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Agy];
 
 /// The CLIs the settings page lists without counting them yet (§7.5).
-pub const LATER: &[(&str, &str)] = &[("gemini", "Gemini CLI"), ("opencode", "opencode")];
+pub const LATER: &[(&str, &str)] = &[("gemini", "Gemini CLI"), ("opencode", "opencode"), ("dsh-tui", "DeepSeek Harness")];
 
 impl Provider {
     pub fn id(self) -> &'static str {

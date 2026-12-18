@@ -1410,6 +1410,7 @@ pub(super) fn pump_output<W: Write>(
     let mut shell_scan = Some(super::ps::Scanner::default());
     let mut resume_scan = Some(pr::Scanner::default());
     let mut clips = super::clip::Clips::default();
+    let mut dsh = DshLook::default();
     loop {
         let n = match pty.read(&mut b) {
             Ok(0) => break,
@@ -1572,10 +1573,51 @@ pub(super) fn pump_output<W: Write>(
             }
             super::reply::finish(shared);
         }
+        dsh.look(shared);
         shared.activity.store(now(), Ordering::Relaxed);
         shared.rev.send_modify(|r| *r += 1);
     }
     let _ = drained.send(());
+}
+
+/// dsh-tui shows the conversation it is in at the top of its screen (`<model> • session-<uuid>` under `DEEPSEEK HARNESS`)
+/// when it starts and when it goes on in another one (`/new`), and takes no id of ours; its footer tells the model and
+/// the effort, which `/model` and `/effort` change. Both are read at most once a second while it is in front.
+#[derive(Default)]
+struct DshLook {
+    last: Option<Instant>,
+    /// The conversation told last.
+    told: Option<saved::Convo>,
+}
+
+impl DshLook {
+    fn look(&mut self, shared: &Shared) {
+        if shared.fg.lock().unwrap_or_else(|e| e.into_inner()).prog.as_deref() != Some("dsh-tui") {
+            *self = DshLook::default();
+            return;
+        }
+        if self.last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.last = Some(Instant::now());
+        let Some((convo, said)) = shared.on_screen(|s| {
+            let rows: Vec<String> = s.lines.iter().map(|l| crate::screen::strip_escapes(l)).collect();
+            let convo = rows.windows(2).filter(|w| w[0].trim() == "DEEPSEEK HARNESS").find_map(|w| super::resume::dsh_session(&w[1]));
+            let said = rows.iter().rfind(|l| !l.trim().is_empty()).and_then(|l| super::ai::dsh_footer(l));
+            (convo, said)
+        }) else {
+            return;
+        };
+        if let Some(said) = said {
+            if shared.ai.lock().unwrap_or_else(|e| e.into_inner()).saw("dsh-tui", said) {
+                shared.touch();
+            }
+        }
+        if let (Some(c), Some(tap)) = (convo.filter(|c| self.told.as_ref() != Some(c)), shared.tap.get()) {
+            tap.convo(c.clone());
+            self.told = Some(c);
+        }
+    }
 }
 
 /// Runs `f` on the tracker; if it panics the tracker is dropped (None) and so is the result. Nothing the program

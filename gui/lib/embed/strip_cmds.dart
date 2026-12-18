@@ -124,6 +124,9 @@ const builtinCmds = <String, BuiltinCmd>{
     'gemini': CmdText('/clear'),
     'agy': CmdText('/clear'),
     'opencode': CmdText('/new'),
+    // dsh-tui 0.3.0-rc.3 (measured 2026-12-18): a bare command runs with one Enter. With an argument, the first Enter only
+    // takes what its list offers, so none of those here.
+    'dsh': CmdText('/new'),
   }),
   // ⇧Tab; checked 2026-11-27 (spec §7): Claude Code cycles permission modes, Codex toggles plan, Gemini cycles
   // approval modes, Antigravity cycles default/accept-edits/plan, opencode switches agent.
@@ -140,6 +143,7 @@ const builtinCmds = <String, BuiltinCmd>{
     'gemini': CmdText('/model'),
     'agy': CmdText('/model'),
     'opencode': CmdText('/models'),
+    'dsh': CmdText('/model'),
   }),
   'compact': BuiltinCmd('压缩', {
     'claude-code': CmdText('/compact'),
@@ -154,6 +158,7 @@ const builtinCmds = <String, BuiltinCmd>{
     'gemini': CmdText('/resume'),
     'agy': CmdText('/resume'),
     'opencode': CmdText('/sessions'),
+    'dsh': CmdText('/sessions'),
   }),
   'usage': BuiltinCmd('用量', {
     'claude-code': CmdText('/usage'),

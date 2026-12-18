@@ -59,6 +59,8 @@ pub enum What {
     Prog(String),
     /// The program has this status now.
     State(Option<State>),
+    /// The program showed which conversation it is in.
+    Convo(saved::Convo),
 }
 
 /// What a stop needs of a [`Ps`].
@@ -188,6 +190,13 @@ impl Tap {
     pub fn prog(&self, p: Option<&str>) {
         if let Some(p) = p.filter(|_| self.is_on()) {
             self.put(What::Prog(p.chars().take(MAX_WORDS).collect()));
+        }
+    }
+
+    /// The program shows that it is in the conversation `c`.
+    pub fn convo(&self, c: saved::Convo) {
+        if self.is_on() {
+            self.put(What::Convo(c));
         }
     }
 
@@ -381,6 +390,7 @@ impl Recorder {
                 }
             }
             What::State(s) => self.state(at, s, now, &mut acts),
+            What::Convo(_) => {}
         }
         self.write_held(now, &mut acts);
         acts.append(&mut self.tell());
@@ -396,6 +406,7 @@ impl Recorder {
             What::Ahead { line, rest: false, .. } => self.convo.text(line),
             What::Cmd { line, .. } => self.convo.cmd(line),
             What::Keys => self.convo.keys(self.was.as_ref().map(|w| w.state.as_str())),
+            What::Convo(c) => self.convo.seen(c.clone()),
             _ => {}
         }
         // Lost notes are newer than all that were in the queue: none of those may give back what they may have voided.
