@@ -5377,3 +5377,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.241-omarchy-x86_64.tar.gz`（44,385,528 bytes，`8de3a48b251add9c374be9df1452ba134db209e5833de50ed01c69d1373d5ffe`）
   - `rapp-omarchy-0.15.241-1-x86_64.pkg.tar.zst`（41,254,762 bytes，`070bfd6556d4448ce8007d1a00939cabbe115c4663b2886b2b2a26461c68e100`）
   - `rapp-0.15.241-omarchy-x86_64-SHA256SUMS`（211 bytes，`c8227294dd4c09eabae5eb7fac95350b19f69d975ea45febf76bc9e59e618a95`）
+
+## Linux 0.15.242 版本跟随对齐发布（2026-12-18）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.242`（GitHub Release ID `487406872`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-18-linux-015242-parity.md`），涵盖 `feat/service-down-banner`（`SF-261218-02` 公共服务连不上提示条与 `relay_out` 出站中继监测/自动换端口）、`fix/not-trusted-word`（`SF-261218-05`）与 `fix/project-ended-terms`（`SF-261218-04` 项目已结束终端折叠为末尾一行），直接基于上游 `ff9e11ff` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 8 组相关测试全过；Rust `--release --locked` `rapp-conn` `dial` 19/19、`rapp-hub` `netmon` 1/1、`rapp-service` `relay_out` 1/1、`clippy -D warnings` 0 警告；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.242`（Release ID `487406872`，全 4 平台共 12 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.242-omarchy-x86_64.tar.gz`（44,456,843 bytes，`68e8a9cc64a15766b51b5a28235f7c3d78a8df5cb7ccae6b0d7f90329573153e`）
+  - `rapp-omarchy-0.15.242-1-x86_64.pkg.tar.zst`（41,330,568 bytes，`222f24d16158d2d3ac4da54fba741b3600b8f1a226a0dae3b5a6c32fe6df802b`）
+  - `rapp-0.15.242-omarchy-x86_64-SHA256SUMS`（211 bytes，`d457b607bd32f5b450361bce43398126db1ca56edfa09d74a0c3cd26ebb78427`）
