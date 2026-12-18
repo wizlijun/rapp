@@ -3,7 +3,7 @@
 //! scheduled jobs (cron spec 2026-12-10): `Mem::lines`, filled by the component; `say` is only read, to be made a job.
 
 use rapp_term::id::session_name;
-use rapp_term::pty::fg::prog_name;
+use rapp_term::pty::fg::same_prog;
 use rapp_term::pty::{input_box, launch, sysdialog};
 use rapp_term::serve::commands::code;
 use serde::Deserialize;
@@ -333,7 +333,7 @@ enum Front {
 fn front(cfg: &HostCfg, row: &TermRow) -> Front {
     match (row.fg.as_deref(), row.shell) {
         (Some(p), Some(true)) if SHELLS.contains(&p.to_ascii_lowercase().as_str()) => Front::Shell,
-        (Some(p), _) if cfg.start.first().is_some_and(|s| prog_name(s) == p) => Front::Host,
+        (Some(p), _) if cfg.start.first().is_some_and(|s| same_prog(p, s)) => Front::Host,
         (Some(_), _) | (None, Some(false)) => Front::Other,
         (None, _) => Front::Unknown,
     }

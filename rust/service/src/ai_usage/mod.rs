@@ -567,12 +567,7 @@ async fn terms(state: &State, home: &Path) -> Vec<Term> {
 /// Whether the foreground program `fg` is the CLI `exe` (by executable basename, accepting `antigravity` /
 /// `antigravity-cli` aliases for `agy` without false substring matches).
 fn runs(fg: &str, exe: &str) -> bool {
-    if exe.is_empty() {
-        return false;
-    }
-    let base = rapp_term::pty::fg::prog_name(fg);
-    base.eq_ignore_ascii_case(exe)
-        || (exe == "agy" && (base.eq_ignore_ascii_case("antigravity") || base.eq_ignore_ascii_case("antigravity-cli")))
+    rapp_term::pty::fg::same_prog(fg, exe)
 }
 
 /// The session the record of terminal `id` (`term:pty:<key>`) names, and when it was written, while the program it is of
