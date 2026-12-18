@@ -13,7 +13,9 @@
 
 use super::console::{self, ConsoleEvent};
 use super::fg::LaunchInfo;
-use super::fit::{tmux_pane, Window};
+#[cfg(unix)]
+use super::fit::tmux_pane;
+use super::fit::Window;
 use super::grid::Emu;
 use super::pr;
 use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
