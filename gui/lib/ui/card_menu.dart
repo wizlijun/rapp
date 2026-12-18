@@ -181,13 +181,29 @@ Future<void> showCardMenu(BuildContext context, Offset at, CardMenu menu, {bool 
   }
   final target = menu.projects;
   await withProjectHold(target, target?.name ?? '', () async {
+    _openMenu = route;
     final picked = await nav.push(route);
+    if (identical(_openMenu, route)) _openMenu = null;
     if (picked == null) return;
     cardActed();
     // Off the screen first: what the row opens (a dialog, a list) comes up over the card, not over the menu.
     await route.completed;
     await picked.onPick(context.mounted ? context : nav.context, at);
   });
+}
+
+/// The card menu last opened ([showCardMenu]) while it is up.
+TransitionRoute<CardMenuAction>? _openMenu;
+
+/// Closes the card menu that is up, if one is, picking nothing (a long-press that goes on to drag the card, adopt-term
+/// spec §2.2.1); whether one was.
+bool closeCardMenu() {
+  final r = _openMenu;
+  _openMenu = null;
+  final nav = r?.navigator;
+  if (r == null || nav == null || !r.isActive) return false;
+  nav.removeRoute(r);
+  return true;
 }
 
 /// A next level of the menu on a wide window ([child]: the projects part folded into 「显示在 ▸」), laid at [at]
@@ -695,6 +711,25 @@ class _RenderMoreArea extends RenderBox with RenderObjectWithChildMixin<RenderBo
   }
 }
 
+/// A card whose long-press may go on to drag it (adopt-term spec §2.2.1), as [CardHoldScope] says to its [CardGestures]: while
+/// [deferMenu], a long-press only buzzes, and the menu opens when the finger lifts, unless the press went on to drag the card
+/// ([dragged]). The menu cannot open while the finger is still down: opening it (a route) cancels every pointer that is down,
+/// and the drag with it.
+class CardHold {
+  bool deferMenu = false;
+  bool dragged = false;
+}
+
+class CardHoldScope extends InheritedWidget {
+  const CardHoldScope({super.key, required this.hold, required super.child});
+  final CardHold hold;
+
+  static CardHold? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<CardHoldScope>()?.hold;
+
+  @override
+  bool updateShouldNotify(CardHoldScope old) => !identical(old.hold, hold);
+}
+
 /// Every card's gestures in one place (spec §2): a tap is [onTap]; with a [menu], the 「⋯」 area (44×44 at the right
 /// edge, centred on the line the card's [CardMoreGlyph] is drawn on, [moreKey]; not with [more] false), a long-press (a light buzz on a touch screen), a right-click
 /// (no preview) and a screen reader's long-press or 「菜单」 open it. Without [onTap] there is no ink on the card.
@@ -734,6 +769,9 @@ class _CardGesturesState extends State<CardGestures> {
   /// Where this card's 「⋯」 is drawn.
   final _anchor = _MoreAnchor();
 
+  /// Where a long-press whose menu waits for the lift began ([CardHold]).
+  Offset? _heldAt;
+
   @override
   Widget build(BuildContext context) {
     final CardGestures(:child, :label, :menu, :moreKey, :tapKey, :selected, :radius, :more) = widget;
@@ -746,6 +784,7 @@ class _CardGesturesState extends State<CardGestures> {
           };
     final m = menu;
     void open(Offset at, {bool preview = true}) => unawaited(showCardMenu(context, at, m!, preview: preview));
+    final hold = CardHoldScope.maybeOf(context);
     Offset middle(BuildContext c) {
       final box = c.findRenderObject() as RenderBox?;
       return box == null ? Offset.zero : box.localToGlobal(box.size.center(Offset.zero));
@@ -797,8 +836,19 @@ class _CardGesturesState extends State<CardGestures> {
         if (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android) {
           unawaited(HapticFeedback.lightImpact());
         }
+        // A card that may be dragged on: the menu when the finger lifts ([CardHold]).
+        if (hold?.deferMenu == true) {
+          _heldAt = d.globalPosition;
+          return;
+        }
         open(d.globalPosition);
       },
+      onLongPressEnd: (_) {
+        final at = _heldAt;
+        _heldAt = null;
+        if (at != null && hold?.dragged != true) open(at);
+      },
+      onLongPressCancel: () => _heldAt = null,
       child: card,
     );
   }

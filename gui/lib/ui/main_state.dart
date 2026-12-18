@@ -97,6 +97,7 @@ import '../view/show_copy.dart' show ViewFile, shownByUsWhenSent;
 import 'app_opens.dart';
 import 'card_memory.dart';
 import 'auto_project.dart';
+import 'adopt_drag.dart' show AdoptDrag;
 import 'crew.dart';
 import 'components_source.dart' show ComponentsSource, componentsSourceOf, switchComponent;
 import 'app_profile_store.dart';
@@ -8110,6 +8111,9 @@ class MainState extends ChangeNotifier {
     say(words);
   }
 
+  /// The card being dragged onto a Host card or back to 「终端」 in the overview, and where it may go (adopt-term spec §2.2.1).
+  final adoptDrag = AdoptDrag();
+
   /// Whether [device] takes 交给 Host (its own row says `adopt`, adopt-term spec §2.2.4); an old one does not.
   bool termAdoptSupported(String device) => _termListOf(device)?.own?.adopt == true;
 
@@ -11707,6 +11711,7 @@ class MainState extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     serviceWatch.dispose();
+    adoptDrag.dispose();
     _dropCanvas(); // before the records and the index it watches go
     for (final stop in [..._wakeStops]) {
       stop();

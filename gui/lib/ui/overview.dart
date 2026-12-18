@@ -62,6 +62,7 @@ import 'card_quit.dart' show quitLocalAction;
 import 'risk_mark.dart' show riskAction;
 import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
+import 'adopt_drag.dart';
 import 'adopt_menu.dart' show adoptAction;
 import 'term_tree.dart' show openedByHost, termIndent;
 import '../term/term_id.dart' show isTermApp;
@@ -1456,15 +1457,22 @@ class _Column extends StatelessWidget {
       ]);
     }
 
+    // A text terminal's card picks up to go to its Host, or back (adopt-term spec §2.2.1).
+    Widget dragged(String device, String term, Widget card) => !isTermApp(term)
+        ? card
+        : AdoptDragSource(state: state, device: device, row: state.listedTermRow(device, term), child: card);
     List<Widget> blocks(List<SessionEntry> part, {required bool under, String? host}) => [
           for (final (entry: e, :depth, :by) in nestEntries(state, part, under: under, host: host))
-            SessionBlock(
-                state: state,
-                entry: e,
-                middle: noLock(e.app),
-                depth: depth,
-                by: by,
-                outside: outsideCrew.contains(e.key)),
+            dragged(
+                e.id,
+                e.app,
+                SessionBlock(
+                    state: state,
+                    entry: e,
+                    middle: noLock(e.app),
+                    depth: depth,
+                    by: by,
+                    outside: outsideCrew.contains(e.key))),
         ];
     final hostGroup = id == null
         ? group<TermRow>('host',
@@ -1477,7 +1485,11 @@ class _Column extends StatelessWidget {
                       in nestItems(state, part, device: (_) => localId!, term: (r) => r.id, under: under, host: crewOf))
                     Padding(
                       padding: EdgeInsets.only(left: termIndent * depth),
-                      child: termRowCard(
+                      child: AdoptDragSource(
+                        state: state,
+                        device: localId!,
+                        row: r,
+                        child: termRowCard(
                         context,
                         r,
                         by: by,
@@ -1488,7 +1500,8 @@ class _Column extends StatelessWidget {
                         strain: localStrain!,
                         now: state.now(),
                         onAnswer: switch (localWiring?.onAnswer) { final a? => (keys) => a(r, keys), _ => null },
-                        policy: state.modelPolicyOf(localId!),
+                        policy: state.modelPolicyOf(localId),
+                      ),
                       ),
                     ),
                 ])
@@ -1501,7 +1514,12 @@ class _Column extends StatelessWidget {
             cards: (part, {required under}) => blocks(part, under: under, host: crewOf));
     // Under the counts row's filter there are no cards: one list, as before the groups (spec: 照原来的位置平排).
     final termGroup = group<SessionEntry>(filtered ? null : 'term',
-        card: switch (defaults?.term) { final f? => _defaultCard(context, f, noLock), _ => null },
+        // Where a card handed to the Host is dragged back (adopt-term spec §2.2.1).
+        card: switch (defaults?.term) {
+          final f? => AdoptDropTarget(
+              state: state, device: f.device, kind: AdoptDropKind.back, child: _defaultCard(context, f, noLock)),
+          _ => null,
+        },
         items: [for (final e in rest) if (filtered || isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
@@ -1616,7 +1634,11 @@ class _Column extends StatelessWidget {
           if (localTerms)
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
-              child: LocalTerms(
+              child: switch (localId) {
+                // Where one of this machine's terminals handed to its Host is dragged back (adopt-term spec §2.2.1).
+                final me? => (Widget w) => AdoptDropTarget(state: state, device: me, kind: AdoptDropKind.back, child: w),
+                _ => (Widget w) => w,
+              }(LocalTerms(
                 rows: localPlan!.shown,
                 folded: localPlan.folded,
                 others: localSplit.outside,
@@ -1638,8 +1660,11 @@ class _Column extends StatelessWidget {
                 onQuit: localWiring.onQuit,
                 onRisk: localWiring.onRisk,
                 onAdopt: localWiring.onAdopt,
+                dragOf: localId == null
+                    ? null
+                    : (r, card) => AdoptDragSource(state: state, device: localId, row: r, child: card),
                 modelPolicy: localId == null ? null : state.modelPolicyOf(localId),
-              ),
+              )),
             ),
           // 终端's group, then 桌面's, 14 apart (8 between the cards in one).
           for (final (i, g) in [?termGroup, ?deskGroup].indexed) ...[

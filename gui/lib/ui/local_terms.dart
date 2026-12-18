@@ -46,7 +46,11 @@ class LocalTerms extends StatelessWidget {
     this.onQuit,
     this.onRisk,
     this.onAdopt,
+    this.dragOf,
   });
+
+  /// A row's card as it picks up to go to the Host or back (adopt-term spec §2.2.1); null: as it is.
+  final Widget Function(TermRow row, Widget card)? dragOf;
 
   /// 「交给 Host」 / 「从 Host 收回」 of a row (adopt-term spec §2.2.2); null, or null for a row: the menu has no such row.
   final CardMenuAction? Function(TermRow row)? onAdopt;
@@ -180,6 +184,11 @@ class LocalTerms extends StatelessWidget {
   }
 
   Widget _row(BuildContext context, TermRow r, String? by) {
+    final card = _card(context, r, by);
+    return dragOf?.call(r, card) ?? card;
+  }
+
+  Widget _card(BuildContext context, TermRow r, String? by) {
     final front = onFront;
     final answer = onAnswer, reset = onReset;
     return termRowCard(
