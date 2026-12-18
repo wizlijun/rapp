@@ -5387,6 +5387,15 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-omarchy-0.15.242-1-x86_64.pkg.tar.zst`（41,330,568 bytes，`222f24d16158d2d3ac4da54fba741b3600b8f1a226a0dae3b5a6c32fe6df802b`）
   - `rapp-0.15.242-omarchy-x86_64-SHA256SUMS`（211 bytes，`d457b607bd32f5b450361bce43398126db1ca56edfa09d74a0c3cd26ebb78427`）
 
+## Linux 0.15.243 版本跟随对齐发布（2026-12-18）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.243`（GitHub Release ID `487549965`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-18-linux-015243-parity.md`），涵盖 `feat/linux-arm64-headless`（`SF-261218-06`：无界面 Linux tmux 终端、`rapp password set`/`rapp relay [set|off]`/`rapp update proxy`、`rapp-service --version` 与 `headless` feature 隔离自升级），并在构建前补齐 `scripts/linux/rapp` 与 `scripts/test-linux-launcher.py` 的 `password`/`relay`/`update proxy` 启动器分发（提交 `72cd2b00`）。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 `platform_caps_test.dart` 全过；Rust `--release --locked` `rapp-update` `headless`、`rapp-cli` `password_relay_and_update_proxy`、`rapp-service` `who_updates_itself`、`rapp-term` `pty::fit` 24/24、默认及 `--features headless` `clippy -D warnings` 0 警告；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.243`（Release ID `487549965`，共 11 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.243-omarchy-x86_64.tar.gz`（44,476,346 bytes，`e4aadfacd0f036f5fbd5009db06b256a0d53833a3a41d848f43af64ee86079f3`）
+  - `rapp-omarchy-0.15.243-1-x86_64.pkg.tar.zst`（41,412,290 bytes，`3bc6ee9aca414d5abc22ccd3470d6879c56ad3c3cb648b4b14356c856e4ee536`）
+  - `rapp-0.15.243-omarchy-x86_64-SHA256SUMS`（211 bytes，`8922554a4162bb3d9e59ce72604f84dac7ad1302c6e3d58eeff01a212d172054`）
+
 ## 无界面 Linux ARM64 被控端：真机验收（R1 EDU 的 Jetson，到手后做）
 
 设计 `docs/superpowers/specs/2026-12-18-rapp-linux-arm64-headless-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-linux-arm64-headless.md`。Docker 里的冒烟、升级、自动退回都过了（报告见 Host 目录 crew/linux-headless-report.md）；下面这些只有真机能验。
