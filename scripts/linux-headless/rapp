@@ -1,0 +1,9 @@
+#!/bin/sh
+# rApp on a machine with no screen (headless design §1): every argument goes to rapp-cli. With none there is no app to
+# open: it prints how to use it.
+here=$(dirname "$(readlink -f "$0")")
+if [ $# -eq 0 ]; then
+    echo "rApp（无界面）。第一次用：rapp password set，然后 rapp connect，把打出来的那串贴到 Mac 的「添加设备」。"
+    echo
+fi
+exec "$here/rapp-cli" "$@"
