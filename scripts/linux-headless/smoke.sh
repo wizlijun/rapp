@@ -63,7 +63,7 @@ session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | sed -n 1p)
 keys() { as tmux send-keys -t "$session" -l "$1" && as tmux send-keys -t "$session" Enter; }
 read_until() { # <名字> <要找的字>
     for _ in $(seq 1 50); do
-        if as rapp term read "$1" --lines 20 | grep -q -- "$2"; then as rapp term read "$1" --lines 6; return 0; fi
+        if as rapp term read "$1" --lines 20 | grep -- "$2" >/dev/null; then as rapp term read "$1" --lines 6; return 0; fi
         sleep 0.2
     done
     as rapp term read "$1" --lines 20 || true

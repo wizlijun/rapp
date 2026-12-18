@@ -73,7 +73,7 @@ session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | sed -n 1p)
 # Typed into the window (rapp term send of a shell command would wait for the owner's yes in rApp).
 keys() { as tmux send-keys -t "$session" -l "$1" && as tmux send-keys -t "$session" Enter; }
 keys 'sleep 7777 & echo started-$((6*7))'
-for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep -q started-42 && break; sleep 0.2; done
+for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep started-42 >/dev/null && break; sleep 0.2; done
 sleep_pid=$(pgrep -f 'sleep 7777' | sed -n 1p); run_pid=$(pgrep -f 'rapp-term run' | sed -n 1p)
 [ -n "$sleep_pid" ] && [ -n "$run_pid" ] || fail "no terminal"
 echo "sleep 的进程 ${sleep_pid}，rapp-term run 的进程 $run_pid"
@@ -90,7 +90,7 @@ kill -0 "$sleep_pid" && echo "sleep $sleep_pid 还在" || fail "the sleep in the
 kill -0 "$run_pid" && echo "rapp-term run $run_pid 还在" || fail "the terminal was killed"
 as tmux ls
 keys 'echo after-$((6*7))'
-for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep -q after-42 && break; sleep 0.2; done
+for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep after-42 >/dev/null && break; sleep 0.2; done
 as rapp term read keep --lines 4 | grep after-42 || fail "the terminal does not answer after the upgrade"
 
 say "坏版本 ${BAD}：报得出版本号，一跑就崩"
@@ -113,9 +113,9 @@ echo "current → $(readlink /opt/rapp/current)，previous → $(readlink /opt/r
 journalctl -u rapp -u rapp-rollback --no-pager -o cat | grep -E "crash on purpose|Start request repeated|rapp-rollback|Failed with result" | tail -12
 wait_up
 as rapp update status || true
-as rapp update status --json | grep -q '新版本没能启动，已回到上一版' || fail "the service does not say it was put back"
+as rapp update status --json | grep '新版本没能启动，已回到上一版' >/dev/null || fail "the service does not say it was put back"
 kill -0 "$sleep_pid" && echo "sleep $sleep_pid 还在" || fail "the sleep in the terminal was killed"
 keys 'echo still-$((6*7))'
-for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep -q still-42 && break; sleep 0.2; done
+for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep still-42 >/dev/null && break; sleep 0.2; done
 as rapp term read keep --lines 4 | grep still-42 || fail "the terminal does not answer after the rollback"
 say "PASS"
