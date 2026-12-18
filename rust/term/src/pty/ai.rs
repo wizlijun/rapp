@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// The programs whose model is told.
-pub const PROGS: [&str; 4] = ["claude", "codex", "agy", "opencode"];
+pub const PROGS: [&str; 5] = ["claude", "codex", "agy", "opencode", "dsh-tui"];
 
 /// How much older than the program's start a status-line record may be and still be its own (seconds): the holder sees a new
 /// program in front up to a second late, and records count whole seconds.
@@ -228,6 +228,16 @@ pub fn at_start(prog: &str, argv: &[String], env: &dyn Fn(&str) -> Option<String
     Said { model: model.or(c.model), effort: effort.or(c.effort) }
 }
 
+/// What dsh-tui's footer, the last row of its screen, says: `deepseek-flash · high · reasoning standard · … · idle`. It
+/// follows `/model` and `/effort`, and is the one place that tells them: dsh-tui takes neither as an option.
+pub fn dsh_footer(row: &str) -> Option<Said> {
+    let mut parts = row.trim().split(" · ");
+    let (model, effort) = (parts.next()?, parts.next()?);
+    let word = |w: &str, more: &str| !w.is_empty() && w.len() <= 64 && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || more.contains(c));
+    (word(model, "-._/") && model.starts_with("deepseek") && word(effort, "") && effort.len() <= 10)
+        .then(|| Said { model: Some(model.into()), effort: Some(effort.into()) })
+}
+
 /// What `rapp statusline` wrote for one terminal.
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -292,6 +302,17 @@ impl Watch {
         true
     }
 
+    /// The screen of the program `prog` in front says `said` (dsh-tui's footer): that from now on. Whether it is news.
+    pub fn saw(&mut self, prog: &str, said: Said) -> bool {
+        match self.run.as_mut().filter(|r| r.prog == prog) {
+            Some(r) if r.start != said => {
+                r.start = said;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// What to tell of the program `prog` of the group `pgrp` in front; none unless it is an AI CLI [`Watch::follow`] saw.
     pub fn now(&mut self, prog: Option<&str>, pgrp: Option<i32>) -> Option<Ai> {
         let (prog, pgrp) = (prog?, pgrp?);
@@ -347,6 +368,24 @@ mod tests {
         // Another CLI's flags are not these.
         assert_eq!(from_argv("claude", &argv(&["claude", "-m", "x"])), said(None, None));
         assert_eq!(from_argv("vim", &argv(&["vim", "--model", "x"])), said(None, None));
+    }
+
+    #[test]
+    fn dsh_tui_says_its_model_in_its_footer() {
+        let row = " deepseek-flash · high · reasoning standard · cards collapsed · ↑504 ↓43 · ctx 0% · workspace-write · running";
+        assert_eq!(dsh_footer(row), Some(said(Some("deepseek-flash"), Some("high"))));
+        assert_eq!(dsh_footer("deepseek-v4-pro · max · 推理 标准 · 空闲"), Some(said(Some("deepseek-v4-pro"), Some("max"))));
+        for row in ["session ASKQ now · /Users/me/ws", "› deepseek-flash · high", "deepseek-flash", "Deepseek-Flash · high · x", "gpt-5 · high · x"] {
+            assert_eq!(dsh_footer(row), None, "{row}");
+        }
+        // Over what it was started with, for its own run only.
+        let mut w = Watch::new(None);
+        assert!(w.follow(Some("dsh-tui"), Some(7), 100, |_, _| Said::default()));
+        assert!(w.saw("dsh-tui", said(Some("deepseek-v4-pro"), Some("max"))));
+        assert!(!w.saw("dsh-tui", said(Some("deepseek-v4-pro"), Some("max"))));
+        assert!(!w.saw("claude", said(Some("x"), None)));
+        let ai = w.now(Some("dsh-tui"), Some(7)).unwrap();
+        assert_eq!((ai.model.as_deref(), ai.effort.as_deref()), (Some("deepseek-v4-pro"), Some("max")));
     }
 
     #[test]

@@ -61,6 +61,8 @@ enum How {
     Append(&'static str, &'static [&'static str]),
     /// Insert these words after the program, unless its first argument is the first of them already.
     Sub(&'static [&'static str]),
+    /// Nothing takes up the last conversation: the command stays as it is. These options name one.
+    Keep(&'static [&'static str]),
 }
 
 const TABLE: &[Resume] = &[
@@ -164,7 +166,27 @@ const TABLE: &[Resume] = &[
         back: Some(Back::Opt { opt: "--conversation", name: false }),
         list: Some(&["conversations", "list", "--limit", "0"]),
     },
+    // dsh-tui (0.3.0-rc.3): `--resume session-<uuid>` only, no "the last one", and no id of ours to start with. The id is
+    // the one its screen shows at the start (`<model> • session-<uuid>`, [`dsh_session`]).
+    Resume {
+        prog: "dsh-tui",
+        how: How::Keep(&["--resume"]),
+        value_options: &["--preset", "--patch"],
+        words: Words::Dir { subs: &["plugin"], prompt: &[] },
+        pin: None,
+        rename: None,
+        back: Some(Back::Opt { opt: "--resume", name: false }),
+        list: None,
+    },
 ];
+
+/// The conversation dsh-tui shows it is in on `row`, a row of its screen at the start: `deepseek-flash • session-<uuid>`.
+pub fn dsh_session(row: &str) -> Option<saved::Convo> {
+    let (model, id) = row.trim().split_once(" • ")?;
+    let uuid = id.strip_prefix("session-")?;
+    (!model.is_empty() && !model.contains(char::is_whitespace) && is_uuid(uuid))
+        .then(|| saved::Convo { prog: "dsh-tui".into(), how: "id".into(), value: id.into() })
+}
 
 /// The longest line that is typed, in bytes. It is sent at the prompt's mark, when the shell may not read key by key yet:
 /// the terminal driver still collects lines then, and macOS's keeps 1024 bytes of one and drops the rest. A command
@@ -332,7 +354,7 @@ fn is_uuid(s: &str) -> bool {
 /// The options of a program in the table that say which conversation it is to go on with.
 fn convo_flags(r: &Resume) -> &'static [&'static str] {
     match r.how {
-        How::Append(_, already) => already,
+        How::Append(_, already) | How::Keep(already) => already,
         How::Sub(_) => &[],
     }
 }
@@ -607,7 +629,7 @@ fn rewrite(cmd: &str, back: Option<(Back, &str)>) -> Option<String> {
     let (first, mut args) = words[at..].split_first()?;
     let r = known(first)?;
     match r.how {
-        How::Append(_, already) if back.is_none() && args.iter().any(|w| is_one_of(w, already)) => return None,
+        How::Append(_, already) | How::Keep(already) if back.is_none() && args.iter().any(|w| is_one_of(w, already)) => return None,
         How::Sub(sub) if args.first().is_some_and(|w| unquote(w) == sub[0]) => {
             back?;
             // Its own subcommand, with what it went on with: ours takes their place.
@@ -788,6 +810,26 @@ mod tests {
             let out = std::process::Command::new(&shell.path).args(["-c", &line]).output().unwrap();
             assert_eq!(String::from_utf8(out.stdout).unwrap().split_terminator('\n').collect::<Vec<_>>(), odd, "{}", shell.path);
         }
+    }
+
+    #[test]
+    fn dsh_tui_takes_up_the_session_its_screen_showed() {
+        let id = "session-0425eeb3-68a0-4cd5-bd20-304719318f32";
+        let c = dsh_session(&format!(" deepseek-flash • {id}")).unwrap();
+        assert_eq!((c.prog.as_str(), c.how.as_str(), c.value.as_str()), ("dsh-tui", "id", id));
+        for row in ["deepseek-flash • session-x", &format!("• {id}"), &format!("a b • {id}"), &format!("deepseek-flash · high · {id}"), &format!("deepseek-flash • {id} x")] {
+            assert_eq!(dsh_session(row), None, "{row}");
+        }
+        let snap = |cmd: &str, convo: Option<saved::Convo>| Snapshot { cmd: Some(cmd.into()), prog: Some("dsh-tui".into()), convo, ..Default::default() };
+        let filled = |s: Snapshot| fill(&s, "/bin/zsh", UTF8, |_| true).map(|f| f.text);
+        assert_eq!(filled(snap("dsh-tui", Some(c.clone()))), Some(format!("dsh-tui --resume {id}")));
+        assert_eq!(filled(snap("dsh-tui --preset workspace-write", Some(c.clone()))), Some(format!("dsh-tui --preset workspace-write --resume {id}")));
+        // The one it was taken up with before gives way to the one it was in.
+        assert_eq!(filled(snap("dsh-tui --resume session-0", Some(c.clone()))), Some(format!("dsh-tui --resume {id}")));
+        // Not known: as it was, as there is no "the last one".
+        assert_eq!(filled(snap("dsh-tui", None)), Some("dsh-tui".into()));
+        assert_eq!(filled(snap("dsh-tui --resume session-0", None)), Some("dsh-tui --resume session-0".into()));
+        assert_eq!(split_convo(&format!("dsh-tui --resume {id}")), ("dsh-tui".into(), Some(c)));
     }
 
     #[test]

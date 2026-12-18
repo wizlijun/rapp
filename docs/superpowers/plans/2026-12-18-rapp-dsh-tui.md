@@ -40,14 +40,14 @@
 
 ## 段 3：接回、用量、模型
 
-1. `pty/resume.rs`：`dsh-tui --resume session-<uuid>`；id 从屏幕第二行 `<模型> • session-<uuid>` 读。不能先定 id。
+1. `pty/resume.rs`：`dsh-tui --resume session-<uuid>`；id 从屏幕顶上 `DEEPSEEK HARNESS` 下面那行 `<模型> • session-<uuid>` 读（holder 每秒看一次，`/new` 换会话会重画这行）。不能先定 id，没读到就原样 `dsh-tui`（没有"接上一个"）。
 2. 换会话的命令（`/clear`、`/resume`、`/sessions` 等，按 `/help` 核对）进 `STARTS_OVER`。
-3. 用量：`ai_usage` 加 dsh：读 `~/.dsh/storages/session_projcache/sessions/*.json` 的 `tokenUsage.totals`（会话累计）和 `modelSelection.lastUsed`。
-4. 模型：`pty/ai.rs` 从页脚或明文 JSON 读当前模型；卡片上显示。
-5. 命令条：`gui/lib/embed/strip_cmds.dart` 加 dsh 的命令（补全弹出时第一次回车只插入）。
+3. 用量：这次先放进 `LATER`，设置页列出、不计。计数（读 `~/.dsh/storages/session_projcache/sessions/*.json` 的 `tokenUsage.totals`，会话累计要自己做差）记进 todo。
+4. 模型：`pty/ai.rs` 从页脚（屏幕最后一行 `<模型> · <effort> · …`）读当前模型和 effort，跟着 `/model`、`/effort` 变；卡片上显示。
+5. 命令条：`gui/lib/embed/strip_cmds.dart` 加 dsh 的 `/new`、`/model`、`/sessions`（实测粘贴加一次回车就执行；带参数的第一次回车只插入补全，所以不放）。
 6. `/permission danger-full-access` 写进配置的提示：卡片上能不能提示，做到哪一步写进报告。
 
-验收：假接口下接回同一会话；用量数字和假接口发的对上；`deepseek-flash` 卡片显示 Flash 档。
+验收：读到的会话号能预填成 `dsh-tui --resume <id>`；页脚读出模型和 effort；`deepseek-flash` 卡片显示 V4F·H（Flash 档）。
 
 ## 段 4：Host、诊断、安装
 

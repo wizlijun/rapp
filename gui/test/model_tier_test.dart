@@ -73,6 +73,11 @@ void main() {
     expect(m('opencode', 'deepseek/deepseek-v4-pro', 'max'),
         const ModelMarkInfo(vendor: Vendor.deepseek, text: 'V4P·MX', tier: Tier.top, pricey: true, spoken: ''));
     expect(m('agy', 'gemini-4-neon-high'), const ModelMarkInfo(vendor: Vendor.google, text: 'Neon·H', tier: Tier.strong, spoken: ''));
+    // dsh-tui's footer: its own name for V4.1 Flash, and its pro.
+    final flash = m('dsh-tui', 'deepseek-flash', 'high');
+    expect((flash.vendor, flash.text, flash.tier), (Vendor.deepseek, 'V4F·H', Tier.mid));
+    expect(m('dsh-tui', 'deepseek-v4-pro', 'max').text, 'V4P·MX');
+    expect(m('dsh-tui', null).vendor, Vendor.deepseek);
     // No depth read: the model alone.
     expect(m('claude', 'claude-haiku-5-5').text, 'Ha');
     // Not read: ?, with the maker's icon where the CLI tells it.

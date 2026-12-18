@@ -184,7 +184,8 @@ class ModelTable {
 
 /// The maker a CLI's own models come from, where it has one maker (claude, codex); null for agy and opencode, which run
 /// more than one maker's.
-Vendor? vendorOfProg(String? prog) => switch (prog) { 'claude' => Vendor.anthropic, 'codex' => Vendor.openai, _ => null };
+Vendor? vendorOfProg(String? prog) =>
+    switch (prog) { 'claude' => Vendor.anthropic, 'codex' => Vendor.openai, 'dsh-tui' => Vendor.deepseek, _ => null };
 
 /// What runs in a terminal, as the device reports it (\`ai\` of a term row): the AI CLI, and the model and depth it
 /// is on as read there (null: not read).
@@ -212,7 +213,7 @@ class AiRun {
 }
 
 /// The AI CLIs whose model a card marks (model-tier spec §4).
-const aiClis = {'claude', 'codex', 'agy', 'opencode'};
+const aiClis = {'claude', 'codex', 'agy', 'opencode', 'dsh-tui'};
 
 /// What runs in a terminal from its row: the row's `ai`; else, when the program in front ([fg], the row's `fg`) is one
 /// of [aiClis], that CLI with the model not read, so its card writes ? (SF-261213-04): a terminal whose process

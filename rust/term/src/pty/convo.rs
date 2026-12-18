@@ -57,6 +57,13 @@ impl Track {
         self.tag = prog.filter(|_| resume::tag_ok(name)).map(|prog| saved::Convo { prog, how: "tag".into(), value: name.into() });
     }
 
+    /// The program showed the conversation `c` it is in (dsh-tui, at its start): that one, when it is the program that runs.
+    pub fn seen(&mut self, c: saved::Convo) {
+        if self.prog.as_deref() == Some(c.prog.as_str()) {
+            self.take(Some(c));
+        }
+    }
+
     /// Something was typed, which is not seen, while the program had the status `state`. Only an answer to a question is
     /// nothing else.
     pub fn keys(&mut self, state: Option<&str>) {
@@ -114,6 +121,22 @@ mod tests {
         assert_eq!(t.now(), Now::default());
         t.cmd(&format!("claude --session-id {V}"));
         assert_eq!(t.now(), now(id(V), false));
+    }
+
+    #[test]
+    fn what_dsh_tui_shows_counts_for_dsh_tui_only() {
+        let seen = saved::Convo { prog: "dsh-tui".into(), how: "id".into(), value: format!("session-{U}") };
+        let mut t = Track::new(None);
+        t.cmd("dsh-tui");
+        t.seen(seen.clone());
+        assert_eq!(t.now(), now(Some(seen.clone()), false));
+        t.text("/new");
+        assert_eq!(t.now(), Now::default());
+        // Another program in front: not its conversation.
+        let mut t = Track::new(None);
+        t.cmd("claude");
+        t.seen(seen);
+        assert_eq!(t.now(), Now::default());
     }
 
     #[test]
