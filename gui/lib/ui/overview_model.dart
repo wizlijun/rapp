@@ -65,6 +65,7 @@ class DeviceColumn {
     required this.os,
     this.version,
     this.prelogin = false,
+    this.relayCut = false,
   });
 
   /// null = this Mac.
@@ -86,7 +87,11 @@ class DeviceColumn {
   /// True when a Windows system-service host is at the pre-login screen (desktop only).
   final bool prelogin;
 
-  bool get offline => lamp == Lamp.offline;
+  /// The relay keeps it away (spec 2026-12-18-rapp-service-down-banner §3.5): its lamp is the triangle and its word
+  /// 「中继连不上」, and it is as unreachable as an offline one.
+  final bool relayCut;
+
+  bool get offline => lamp == Lamp.offline || relayCut;
 }
 
 /// What the lamp of a device the relay keeps away says (spec 2026-12-18-rapp-service-down-banner §3.5).
@@ -158,6 +163,7 @@ List<DeviceColumn> deviceColumns({
       // A fresh app list first; a downgraded host that no longer says keeps what the hub saved.
       os: parseOs(p?.apps?.os ?? h.os),
       prelogin: p?.apps?.prelogin == true,
+      relayCut: !folded.contains(h.id) && relayCut.contains(h.id),
     ));
   }
   for (final e in entries) {

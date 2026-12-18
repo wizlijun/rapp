@@ -103,7 +103,15 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: theme,
-        home: Scaffold(body: RepaintBoundary(key: key, child: SizedBox(width: size.width, height: size.height, child: child))),
+        home: Scaffold(
+          body: RepaintBoundary(
+            key: key,
+            child: Builder(
+              builder: (c) => ColoredBox(
+                  color: RappTokens.of(c).bg, child: SizedBox(width: size.width, height: size.height, child: child)),
+            ),
+          ),
+        ),
       ));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
       await tester.pump(const Duration(milliseconds: 600));

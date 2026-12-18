@@ -240,6 +240,8 @@ void main() {
         ('离线', Lamp.offline),
         ('中继连不上', Lamp.disconnected),
       ]);
+      // As out of reach as an offline one: nothing on it can be opened.
+      expect([for (final c in cols.skip(1)) (c.offline, c.relayCut)], [(true, false), (true, true)]);
       expect(
           relayCutIds(
               relaySet: true,
@@ -448,6 +450,8 @@ void main() {
       await later(tester, 30);
       expect(find.text(_line), findsOneWidget);
       expect(find.text('连不上，通了自动恢复'), findsNothing);
+      // 我的设备 says it in words too.
+      expect(find.byKey(const Key('phone-relay-cut-m2')), findsOneWidget);
       expect(tester.getTopLeft(find.byKey(const Key('service-bar-relay'))).dy, lessThan(80));
       expect(find.byType(Dialog), findsNothing);
     });

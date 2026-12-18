@@ -134,6 +134,9 @@ class _DeviceListState extends State<DeviceList> {
                     child: Text(c.name,
                         style: style?.copyWith(color: c.offline ? t.muted : t.text, fontWeight: FontWeight.w600)),
                   ),
+                  // The relay keeps it away (service-down spec §3.5): said in words, not only by the lamp.
+                  if (c.relayCut)
+                    Text(relayCutWord, key: Key('phone-relay-cut-${c.id}'), style: style?.copyWith(color: t.muted)),
                 ]),
               ),
               // Folded on 全景 (the pad form; the phone form has no fold): left alone here too, and opened from here.
