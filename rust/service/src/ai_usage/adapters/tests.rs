@@ -445,8 +445,11 @@ fn agy_a_schedule_every_five_minutes_is_not_work() {
     push(&mut steps, 25 * 300, "SYSTEM_MESSAGE", &agy_sys("system", "[Notice] The conversation has been idle for 30m with background tasks still running."));
     push(&mut steps, 25 * 300 + 5, "PLANNER_RESPONSE", "");
     push(&mut steps, 25 * 300 + 9, "SYSTEM_MESSAGE", &agy_sys("system", "[Notice] All your subagents and background tasks have finished."));
-    // The person comes back: an ordinary turn.
+    // The person comes back: an ordinary turn, which a note on its own command and a subagent reporting back do not
+    // turn into a timer's.
     push(&mut steps, 26 * 300, "USER_INPUT", "<USER_REQUEST>\n有新版吗\n</USER_REQUEST>");
+    push(&mut steps, 26 * 300 + 20, "SYSTEM_MESSAGE", &agy_sys("conv-m/task-11", "Background command is still running after 60s: cargo build"));
+    push(&mut steps, 26 * 300 + 30, "SYSTEM_MESSAGE", &agy_sys("conv-sub", "已完成对仓库的勘察。"));
     push(&mut steps, 26 * 300 + 40, "PLANNER_RESPONSE", "");
     let p = file(d.path(), "brain/conv-m/.system_generated/logs/transcript.jsonl", &steps);
     let (mut seen, mut b) = (Seen::default(), Batch::default());
@@ -455,7 +458,7 @@ fn agy_a_schedule_every_five_minutes_is_not_work() {
     assert_eq!(&wakes[..2], &[None, None]);
     assert_eq!(&wakes[2..6], &[Some(300); 4], "the command coming back goes on with the tick");
     assert_eq!(&wakes[98..101], &[Some(7500); 3]);
-    assert_eq!(&wakes[101..], &[None, None]);
+    assert_eq!(&wakes[101..], &[None; 4]);
     // The first turn (30 s) and the person's (40 s) count a minute each; the ticks count nothing.
     assert_eq!(work_of(&b.evs)["agy:conv-m"], 60 + 60);
     assert!(!agy_timed("plain text"));

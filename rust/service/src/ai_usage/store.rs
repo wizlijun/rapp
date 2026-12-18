@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 pub const GAP: i64 = 5 * 60;
 /// A stretch with a single event counts as this long.
 pub const MIN_SEG: i64 = 60;
-/// A stretch of a turn a timer started (`Ev::wake`) shorter than this was a look and back to sleep: no work (work-time
-/// rules spec §3).
+/// A turn a timer started (`Ev::wake`) that ended sooner than this after it began was a look and back to sleep: no
+/// work (work-time rules spec §3).
 pub const WAKE_MIN: i64 = 2 * 60;
 pub const KEEP_TASK_DAYS: i64 = 90;
 pub const KEEP_DAILY_DAYS: i64 = 730;
@@ -77,7 +77,7 @@ pub struct Task {
     #[serde(default)]
     pub segs: Vec<(i64, i64)>,
     /// Stretches of turns a timer started: `(turn, start, end)`, sorted. One joins only the events of its own turn not
-    /// more than `GAP` apart, and counts only from `WAKE_MIN` long (work-time rules spec §3).
+    /// more than `GAP` apart; a turn's stretches count only when it ran `WAKE_MIN` or longer (work-time rules spec §3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wakes: Vec<(i64, i64, i64)>,
     /// Local day → model → usage.
@@ -97,6 +97,17 @@ pub struct Task {
     /// for sure (SF-261213-07).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran_in: Option<String>,
+}
+
+/// How long each timer's turn ran: from when it began to its last event.
+fn turn_lengths(wakes: &[(i64, i64, i64)]) -> BTreeMap<i64, i64> {
+    let mut out: BTreeMap<i64, i64> = BTreeMap::new();
+    for &(t, s, e) in wakes {
+        let first = s.min(t);
+        let len = out.entry(t).or_insert(0);
+        *len = (*len).max(e - first);
+    }
+    out
 }
 
 fn is_default(u: &Use) -> bool {
@@ -135,20 +146,24 @@ impl Task {
                 _ => merged.push((t, s, e)),
             }
         }
-        // A look too short to count that can no longer grow is not kept, or a timer every few minutes would swell it.
-        let last = self.last;
-        merged.retain(|&(_, s, e)| e - s >= WAKE_MIN || e + GAP >= last);
+        // A look too short to count that can no longer grow is not kept, or a timer every few minutes would swell it. Only
+        // the session's own file brings a timer's events, in order, so it is judged against the latest of them (not
+        // `last`, which other files' events, read in no order, move: a subagent's).
+        let latest = merged.iter().map(|w| w.2).max().unwrap_or(at);
+        let ran = turn_lengths(&merged);
+        merged.retain(|&(t, _, e)| ran[&t] >= WAKE_MIN || e + GAP >= latest);
         self.wakes = merged;
     }
 
-    /// The stretches as they count, sorted and apart: each of `segs` at least `MIN_SEG` long, and the stretches of
-    /// timers' turns at least `WAKE_MIN` long as they are.
+    /// The stretches as they count, sorted and apart: each of `segs`, and each stretch of a timer's turn that ran
+    /// `WAKE_MIN` or longer, at least `MIN_SEG` long.
     pub fn spans(&self) -> Vec<(i64, i64)> {
         let mut out: Vec<(i64, i64)> = self.segs.iter().map(|&(s, e)| (s, e.max(s + MIN_SEG))).collect();
         if self.wakes.is_empty() {
             return out;
         }
-        out.extend(self.wakes.iter().filter(|&&(_, s, e)| e - s >= WAKE_MIN).map(|&(_, s, e)| (s, e)));
+        let ran = turn_lengths(&self.wakes);
+        out.extend(self.wakes.iter().filter(|w| ran[&w.0] >= WAKE_MIN).map(|&(_, s, e)| (s, e.max(s + MIN_SEG))));
         out.sort();
         let mut merged: Vec<(i64, i64)> = Vec::with_capacity(out.len());
         for (s, e) in out {
@@ -638,9 +653,11 @@ mod tests {
             s.apply(&wake("a", t1, t1 + k * 30));
         }
         s.apply(&ev(Provider::Agy, "a", t1 + 180 + 240, None));
+        // A step of the same turn after a long wait (its command came back) counts as a step of a person's turn would.
+        s.apply(&wake("a", t1, t1 + 1000));
         let t = &s.tasks["agy:a"];
-        assert_eq!(t.spans(), vec![(t0, t0 + 60), (t1, t1 + 180), (t1 + 420, t1 + 480)]);
-        assert_eq!(t.work_in(i64::MIN / 2, i64::MAX / 2), 60 + 180 + 60);
+        assert_eq!(t.spans(), vec![(t0, t0 + 60), (t1, t1 + 180), (t1 + 420, t1 + 480), (t1 + 1000, t1 + 1060)]);
+        assert_eq!(t.work_in(i64::MIN / 2, i64::MAX / 2), 60 + 180 + 60 + 60);
         // Kept and read back as it was; a task written before has no `wakes` and reads as before.
         s.save().unwrap();
         let back = Store::load(d.path());
@@ -649,6 +666,19 @@ mod tests {
         assert!(old.wakes.is_empty());
         assert_eq!(old.work_in(i64::MIN / 2, i64::MAX / 2), 540);
         assert!(!serde_json::to_string(&old).unwrap().contains("wakes"));
+    }
+
+    #[test]
+    fn a_timer_s_turn_still_counts_when_later_events_came_first() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let t0 = noon();
+        // A subagent's file, read before the session's, already brought work an hour on.
+        s.apply(&ev(Provider::Claude, "a", t0 + 3600, None));
+        for k in 0..=6 {
+            s.apply(&Ev { wake: Some(t0), ..ev(Provider::Claude, "a", t0 + k * 30, None) });
+        }
+        assert_eq!(s.tasks["claude:a"].spans(), vec![(t0, t0 + 180), (t0 + 3600, t0 + 3660)]);
     }
 
     #[test]

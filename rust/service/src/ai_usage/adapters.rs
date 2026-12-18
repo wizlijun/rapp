@@ -624,8 +624,9 @@ pub fn agy_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
 
 /// An agy step that starts a turn sets who started it (work-time rules spec §2–3). `USER_INPUT` is a person (or the
 /// Host patrol). A `SYSTEM_MESSAGE` carrying `[Message] … sender=… content=…` is a timer when it is what `schedule` sends
-/// when due, a "still running after" note, or the system's idle notice; a background task's `Task id "…" finished` and
-/// other system notices go on with the turn before. Other steps change nothing.
+/// when due (from `<conversation>/task-N`) or the system's idle notice; the agent's own background command finishing or
+/// still running, a subagent reporting back (from another conversation) and other system notices go on with the turn
+/// before. Other steps change nothing.
 fn agy_turn(v: &Value, at: i64, wake: &mut Option<i64>) {
     match v["type"].as_str() {
         Some("USER_INPUT") => *wake = None,
@@ -648,7 +649,7 @@ fn agy_timed(text: &str) -> bool {
     if sender == "system" {
         content.starts_with("[Notice] The conversation has been idle")
     } else {
-        !content.starts_with("Task id \"")
+        sender.contains("/task-") && !content.starts_with("Task id \"") && !content.starts_with("Background command is still running")
     }
 }
 

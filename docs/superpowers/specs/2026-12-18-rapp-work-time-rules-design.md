@@ -19,7 +19,7 @@
    - agy：`USER_INPUT`。
 2. **agent 自己的后台活回来了**：后台命令跑完、子代理交回、额度恢复后接着干。它不是新的起因，跟着前面那个回合算：前面是人发话就按第 1 条，前面是定时唤醒就按 §3。
    - Claude：`turnOrigin` 是 `task_notification`、`auto_continuation`、`system`（例如别的会话空下来的提醒）。
-   - agy：`SYSTEM_MESSAGE` 里 `content=Task id "…" finished…`，以及 `sender=system` 的「All your subagents and background tasks…」这类事情做完的提醒。
+   - agy：`SYSTEM_MESSAGE` 里 `content=Task id "…" finished…`（后台命令跑完）、「Background command is still running after …」（自己的命令还在跑）、`sender=<另一个会话>`（子代理交回），以及 `sender=system` 的「All your subagents and background tasks…」这类事情做完的提醒。
 3. **Host 巡检送的话**（以 `巡检：` 开头，`rapp_patrol::WAKE_PREFIX`）：认得出，但**照人发话算**。理由：巡检不是按点送的，只在有事时才送（小弟做完、出错、问题有了答复、出了新版本、定时任务出错）；本机 Host 会话里这类回合一次要调 4–30 次工具，验收、合并、派活，是实打实的活。
 
 ## 3. 定时唤醒的回合
@@ -29,14 +29,14 @@
 | 提供方 | 定时唤醒 | 依据 |
 |---|---|---|
 | Claude Code | 用户行的 `turnOrigin` 是 `"scheduled"`（`/loop`、CronCreate、ScheduleWakeup 到点送的话） | 本机记录里 86 条，全部是 /loop、发版检查、巡检清单这类按点送的话 |
-| agy | `SYSTEM_MESSAGE` 里 `[Message] … sender=<会话>/task-N … content=…`，内容**不是** `Task id "…"`：`schedule` 工具到点送的 Prompt，以及「Background command is still running after …」这种按时间发的提醒 | 本机 196 条发版监控的 tick、125 条「自动发版巡检（每 5 分钟）」 |
+| agy | `SYSTEM_MESSAGE` 里 `[Message] … sender=<会话>/task-N … content=…`，内容既不是 `Task id "…"` 也不是「Background command is still running」：就是 `schedule` 工具到点送的 Prompt | 本机 170 条「[release-monitor] 60s tick」、125 条「自动发版巡检（每 5 分钟）」、22 条「Refresh progress bar…」和十几条「Re-check …」 |
 | agy | `sender=system` 且内容是「[Notice] The conversation has been idle …」 | 按时间发的空闲提醒 |
 
 **怎么算**：
 
 1. 定时回合自己成段，**不和前后任何别的段连**，也不和另一个定时回合连。所以前后挂着不动的时间不会因为它连起来。
-2. 回合里相邻两步照样不超过 5 分钟才连；隔得更久，后面的另起一段（还是定时的）。
-3. 一段定时回合**短于 2 分钟**（`WAKE_MIN = 120` 秒）就当「看一眼就睡回去」，**记 0**。够 2 分钟的按实际长度算（从送话那一刻到最后一步）。
+2. 一个定时回合从送话到最后一步**不到 2 分钟**（`WAKE_MIN = 120` 秒）就当「看一眼就睡回去」，**整个回合记 0**。
+3. 够 2 分钟的回合是真干了活，回合里的步照人发话的规则算：相邻两步不超过 5 分钟才连，隔得更久的另起一段，每段至少 1 分钟。比如发版检查发现门禁过了、开始打包，等了 14 分钟包打完又接着干，两段都算。
 4. 定时回合里的步照样记 token 和费用，照样更新任务的最近活动时间；只是不算工时。
 
 **为什么是 2 分钟**：本机近 30 天的定时回合，agy 392 个，长度中位 15 秒、p90 73 秒；Claude 每小时发版检查「这轮跳过」那种 11–24 秒、调 7 次工具。真有事要做的定时回合（发版、门禁）是 20 分钟到 1.5 小时。2 分钟把两类清楚分开，留了余量。
@@ -45,7 +45,7 @@
 
 ## 4. 不算干活的
 
-- 定时回合短于 2 分钟（§3）。
+- 不到 2 分钟就结束的定时回合（§3）。
 - 挂机：两步之间超过 5 分钟（`GAP`），中间那段不算。规则不变。
 
 ## 5. 认不出的（做不到）
@@ -62,6 +62,6 @@
 ## 7. 存法
 
 - `Ev` 加 `wake: Option<i64>`：这一步属于哪个定时回合（回合开始的时间）；人发话的回合是 `None`。
-- `Task` 加 `wakes: Vec<(回合, 开始, 结束)>`（没有时不写进文件，旧版本读到会忽略）。`spans()` 返回普通段（每段至少 1 分钟）和够 2 分钟的定时段的并集，`work_in`、日汇总、Host 账本都走它。
-- 不够 2 分钟、又已经过去 5 分钟以上的定时段不再留着，免得每 5 分钟一次的定时把任务越撑越大。
+- `Task` 加 `wakes: Vec<(回合, 开始, 结束)>`（没有时不写进文件，旧版本读到会忽略）。`spans()` 返回普通段和够 2 分钟的回合的各段（每段至少 1 分钟）的并集，`work_in`、日汇总、Host 账本都走它。
+- 不够 2 分钟、最后一步又比最新的定时步早 5 分钟以上的回合不再留着，免得每 5 分钟一次的定时把任务越撑越大。拿「最新的定时步」比而不是任务的最近活动：子代理的记录是另外的文件，首次扫描时读的先后不按时间，会让任务的最近活动跑到前面去。
 - 适配器在各自的读取位置里记住「当前回合是不是定时的」（Claude、agy 的 `Seen.x["wake"]`），文件从头重读时也照样一路判断过来。
