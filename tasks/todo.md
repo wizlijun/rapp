@@ -5396,6 +5396,15 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-omarchy-0.15.243-1-x86_64.pkg.tar.zst`（41,412,290 bytes，`3bc6ee9aca414d5abc22ccd3470d6879c56ad3c3cb648b4b14356c856e4ee536`）
   - `rapp-0.15.243-omarchy-x86_64-SHA256SUMS`（211 bytes，`8922554a4162bb3d9e59ce72604f84dac7ad1302c6e3d58eeff01a212d172054`）
 
+## Linux 0.15.244 版本跟随对齐发布（2026-12-18）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.244`（GitHub Release ID `487680603`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-18-linux-015244-parity.md`），涵盖 `feat/host-adopt-term` & `feat/host-adopt-ui`（`SF-261218-03` Host 接管终端 1–4 段全量落地：命令行、接管名单、自动重开、巡检叫醒与拖放卡片 UI）及 `review/agy-usage`（`SF-261218-07` `agy` transcript token/子代理/Gemini 4 费用与额度计量修正），直接基于上游 `2ea3ef3d` 打包发布。
+- 验证结果：`test-canvas-rules.sh` / `test-linux-canvas.sh`（8 项原生 WebKitGTK 用例在 `G_DEBUG=fatal-criticals` 下全过）/ `test-linux-desktop.sh` / `test-linux-launcher.py` / `test-linux-build.py` 全过；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误且 7 组相关测试全过；Rust `--release --locked` `rapp-patrol` `people`、`rapp-term` `serve::adopt`、`rapp-service` `ai_usage` 71/71、5-crate `clippy -D warnings` 0 警告；`test-linux-terminal-service.py` 与隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`91` 文件、`16` ELF 全部 `ldd-clean`、`rapp-gui` 零 WebKit 直链）。
+- 已上传至 `v0.15.244`（Release ID `487680603`，全平台共 14 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.244-omarchy-x86_64.tar.gz`（44,694,717 bytes，`b02587f5946e18b1551d0e40623c2923e1b2edefab375550d9c63ebdcc1cbbb0`）
+  - `rapp-omarchy-0.15.244-1-x86_64.pkg.tar.zst`（41,677,697 bytes，`0591dd98f1fb0a13ad4c3e1bd1cb53fee8d8b98d1a70cb351380aba0d86f697a`）
+  - `rapp-0.15.244-omarchy-x86_64-SHA256SUMS`（211 bytes，`a6e6b0f7294e2ed501bc04a552ac71739714e410cdc30f3657ec412b4dc5dfa9`）
+
 ## 无界面 Linux ARM64 被控端：真机验收（R1 EDU 的 Jetson，到手后做）
 
 设计 `docs/superpowers/specs/2026-12-18-rapp-linux-arm64-headless-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-linux-arm64-headless.md`。Docker 里的冒烟、升级、自动退回都过了（报告见 Host 目录 crew/linux-headless-report.md）；下面这些只有真机能验。
