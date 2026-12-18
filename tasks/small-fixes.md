@@ -11,6 +11,8 @@
 
 ## 待办
 
+- [x] SF-261218-06 | 2026-12-18 | 被控端 · 无界面 Linux ARM64（R1 EDU 的 Jetson 等）：装、开终端、自己在线升级、起不来自动退回 | 已完成：合并提交 e8992c10f、637b1a469（功能提交 774d5c7ad、e3f4c4449、11162a253、bb71f0969、41ff33dc4 等，2026-12-18，本机 main，未推送、未发版、没改版本号、没上传、没改 latest.json）。设计 `docs/superpowers/specs/2026-12-18-rapp-linux-arm64-headless-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-linux-arm64-headless.md`。现在：`scripts/package-linux-headless.sh` 在 Docker（linux/arm64 ubuntu:20.04）里编出 `rapp-<版本>-linux-arm64-headless.tar.gz`，只链 libc 这类系统库；`sudo ./install.sh` 装到 `/opt/rapp/<版本>`、systemd 起服务（不用 root）；没桌面时终端开在 tmux 里；`rapp password set`、`rapp relay set|off`、`rapp update proxy` 新命令；服务自己在线升级（feature `headless`，只有这个包认 `linux-arm64-headless`），升级不断终端；新版本起不来 systemd 自动退回上一版、不再自动装它。macOS、Omarchy 的升级不变（有测试）。已过：rapp-update/term/cli/service/testkit 的 cargo test 和 clippy -D warnings、Linux+headless 的 clippy、test-package.sh、Docker 冒烟（20.04、22.04）和 systemd 升级+自动退回（20.04、22.04），合并后在 main 上重跑都过。没做：发版 session 的 `release.sh` 还要带上这一步（rapp-release skill 第 5 步写了改哪四处）；真机步骤在 tasks/todo.md。报告 `/Users/bruce/rapp/agent/250068177/crew/linux-headless-report.md`。
+
 - [x] SF-261218-05 | 2026-12-18 | 连接提示 · 「对方不认这台设备（key 不同？）」换说法 | 已完成：合并提交 1276ef2ac（功能提交 f1ebe7585，2026-12-18，本机 main，未推送、未发版）。
   - 东家定（2026-12-18）：失败提示里这一句换成原样「对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。」；其余带 key 的（走中继的那几句：「key 不对」「中继换了 key，请到 本机 → 输入新 key」「中继的身份对不上，检查接入点和 key」「对方的设备密钥变了」）不动，不改 Rust。
   - 来由：在同一 Wi-Fi 加设备也会碰到（rust/conn/src/hello.rs 的 not trusted），「key」指设备钥匙，界面上看不到；第一次上手规格 5.5 要求不用行话。
