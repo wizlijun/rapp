@@ -244,7 +244,8 @@ mod tests {
         assert_eq!(c.sub(Provider::Codex).unwrap().plan, "api");
         assert!(c.on(Provider::Agy), "a provider the settings do not name follows detection");
         assert_eq!(c.currency, "JPY");
-        assert_eq!(c.json()["subscriptions"].as_array().unwrap().len(), 5);
+        // Three counted, three only listed (gemini, opencode, dsh-tui).
+        assert_eq!(c.json()["subscriptions"].as_array().unwrap().len(), 6);
     }
 
     #[test]
