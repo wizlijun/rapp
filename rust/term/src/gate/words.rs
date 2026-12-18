@@ -69,6 +69,7 @@ const WHAT: &[(&str, &str, &str, Obj)] = &[
     ("codex", "开一个 Codex", "开一个 Codex", Obj::None),
     ("opencode", "开一个 OpenCode", "开一个 OpenCode", Obj::None),
     ("agy", "开一个 agy", "开一个 agy", Obj::None),
+    ("dsh-tui", "开一个 dsh-tui", "开一个 dsh-tui", Obj::None),
 ];
 
 /// What is said of a line that is only looked at.

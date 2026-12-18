@@ -47,6 +47,11 @@ void main() {
     expect(id('deepseek/deepseek-v4-pro'), 'deepseek-v4-pro');
     expect(table.identify('deepseek/deepseek-v4.1-flash#high').effort, Effort.high);
     expect(id('deepseek-v4.1-flash'), 'deepseek-v4.1-flash');
+    // dsh-tui calls the same model deepseek-flash; OpenCode's own provider prefixes it.
+    expect(id('deepseek-flash'), 'deepseek-v4.1-flash');
+    expect(table.identify('deepseek-flash').vendor, Vendor.deepseek);
+    expect(id('ones/deepseek-v4.1-flash'), 'deepseek-v4.1-flash');
+    expect(id('deepseek-v4-pro'), 'deepseek-v4-pro');
     final terra = table.identify('gpt-5.6-terra');
     expect((terra.vendor, terra.model), (Vendor.openai, null));
     expect(table.identify('llama-3').vendor, isNull);

@@ -85,7 +85,7 @@ pub fn unwrap(cmd: &[String]) -> &[String] {
 }
 
 /// The places of secrets under the home directory (spec §4.2), and rApp's own `local/`.
-const SECRET_DIRS: [&str; 6] = [".ssh", ".rapp", ".aws", ".gnupg", ".netrc", ".config/gh"];
+const SECRET_DIRS: [&str; 7] = [".ssh", ".rapp", ".aws", ".gnupg", ".netrc", ".config/gh", ".dsh/.credentials.yaml"];
 
 /// The harness permission files (spec §4.2).
 const HARNESS_FILES: [&str; 6] =
@@ -207,7 +207,8 @@ fn secret(word: &str, at: &Where, fs: &dyn Real) -> bool {
 
 fn harness_file(word: &str) -> bool {
     let w = word.split_once('=').map_or(word, |(_, v)| v);
-    HARNESS_FILES.iter().any(|f| w == *f || w.ends_with(&format!("/{f}"))) || w.contains(".config/opencode")
+    // dsh-tui's whole configuration is a harness file: its `cordis.patch.yml` sets the permission and may run code.
+    HARNESS_FILES.iter().any(|f| w == *f || w.ends_with(&format!("/{f}"))) || w.contains(".config/opencode") || w.contains(".dsh/profiles")
 }
 
 /// Whether `argv` starts Claude Code, Codex, OpenCode or Antigravity with every check off. The options as `--help` of
@@ -215,6 +216,7 @@ fn harness_file(word: &str) -> bool {
 /// 2026-12-11: `--dangerously-skip-permissions`, or `--settings` given inline with `toolPermission` `always-proceed`);
 /// `--yolo` is the spec's, kept though Codex 0.172.0 no longer lists it.
 pub fn allow_all(argv: &[String]) -> bool {
+    let all = argv;
     let argv = unwrap(argv);
     // In any case: Windows takes `Claude.exe` for `claude`.
     let Some(prog) = argv.first().map(|p| prog_name(p).to_ascii_lowercase()) else { return false };
@@ -240,9 +242,19 @@ pub fn allow_all(argv: &[String]) -> bool {
         }
         "opencode" => flag(&["--auto"]),
         "agy" => flag(&["--dangerously-skip-permissions"]) || value(&["--settings"], &|v| v.contains("always-proceed")),
+        // dsh-tui 0.3.0-rc.3: the preset, from its option or the environment; a `--patch` file may set it, or run code
+        // (`!!js`), and is not read here.
+        "dsh-tui" => {
+            value(&["--preset"], &|v| v == DSH_ALL)
+                || all[..all.len() - argv.len()].iter().any(|w| *w == format!("DSH_PERMISSION_MODE={DSH_ALL}"))
+                || args.iter().any(|a| a == "--patch" || a.starts_with("--patch="))
+        }
         _ => false,
     }
 }
+
+/// dsh-tui's preset that runs everything without asking.
+pub const DSH_ALL: &str = "danger-full-access";
 
 /// The value of Antigravity's `--settings` in `argv` (its wrappers taken off), as written; none when `argv` does not
 /// start agy or gives none.

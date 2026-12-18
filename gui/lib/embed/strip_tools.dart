@@ -18,6 +18,7 @@ const agentTools = <AgentTool>[
   AgentTool('gemini', 'Gemini CLI', apps: ['gemini', 'gemini-cli'], progs: ['gemini']),
   AgentTool('agy', 'Antigravity', apps: ['agy', 'antigravity'], progs: ['agy']),
   AgentTool('opencode', 'opencode', apps: ['opencode'], progs: ['opencode']),
+  AgentTool('dsh', 'DeepSeek Harness', apps: ['dsh'], progs: ['dsh-tui']),
 ];
 
 /// JS runtimes an AI CLI shows as its foreground program (`claude` runs under `node`).
