@@ -52,6 +52,7 @@ import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show ProjectTarget;
 import 'project_pm.dart' show ProjectPmChip;
+import 'project_ended.dart' show EndedLine;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
@@ -242,7 +243,12 @@ class Overview extends StatelessWidget {
         // In a scope: 本机 always, a device tagged with the project (or 自由区) always (only the scope's things in
         // the column), any other device while something of the scope is open on it (here, elsewhere, or a terminal).
         final scopeCols = columnsOf(split.inside)
-            .where((c) => !scoped || c.id == null || c.entries.isNotEmpty || state.deviceInScope(c.id!))
+            .where((c) =>
+                !scoped ||
+                c.id == null ||
+                c.entries.isNotEmpty ||
+                state.deviceInScope(c.id!) ||
+                state.endedMembers(c.id!).isNotEmpty)
             .toList();
         // The counts row's filter: the wall keeps only its sessions, on every device that has one, folded or not.
         final filter = state.wallFilter;
@@ -1672,6 +1678,10 @@ class _Column extends StatelessWidget {
                 ],
               ),
             ),
+          // In a scope, its terminals that ended (SF-261218-04): no card each, one grey line at the end; a tap opens the
+          // scope's 恢复终端 list of this device.
+          if (scoped && !filtered && (id ?? localId) != null)
+            EndedLine(state: state, device: (id ?? localId)!, colKey: colKey),
         ]),
         // rapp's own services this device uses (中心服务, LLM 网关), only on 本机.
         if (id == null && !filtered)

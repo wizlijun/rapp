@@ -200,34 +200,18 @@ void main() {
       return p;
     }
 
-    testWidgets('same directory and name stand once, after everything that runs', (tester) async {
+    // SF-261218-04: ended members stand as no card at all (they were one placeholder each by name, after what runs);
+    // the column has one 「已结束 N 个」 instead (project_ended_test.dart).
+    testWidgets('ended members stand as no cards, whatever their names', (tester) async {
       await pinned(tester, live: 2);
-      final stopped = [for (final e in s.memberEntries) if (e.standby == Standby.stopped) e.key];
-      expect(stopped, ['m1/term:pty:g1', 'm1/term:pty:g3'], reason: 'the second 「~」 is no second card');
-      expect(s.wallEntries.map((e) => e.key),
-          ['m1/term:pty:r0', 'm1/term:pty:r1', 'm1/term:pty:g1', 'm1/term:pty:g3']);
-      expect([for (final g in s.groups) for (final e in g.entries) e.key].last, 'm1/term:pty:g3');
+      expect(s.memberEntries.where((e) => e.standby == Standby.stopped), isEmpty);
+      expect(s.wallEntries.map((e) => e.key), ['m1/term:pty:r0', 'm1/term:pty:r1']);
+      expect([for (final e in s.endedMembers('m1')) e.key], ['m1/term:pty:g1', 'm1/term:pty:g2', 'm1/term:pty:g3']);
       await showOverview(tester);
-      double y(String k) => tester.getTopLeft(find.byKey(Key('block-m1/$k'))).dy;
-      expect(y('term:pty:r1') < y('term:pty:g1') && y('term:pty:g1') < y('term:pty:g3'), isTrue);
-      expect(find.byKey(const Key('block-m1/term:pty:g2')), findsNothing);
-      expect(find.byKey(const Key('column-m1-term-more')), findsNothing, reason: 'the column has room');
-    });
-
-    testWidgets('a full column folds the placeholders into 还有 N 个, never what runs', (tester) async {
-      await pinned(tester, live: 6);
-      await showOverview(tester);
-      for (var i = 0; i < 6; i++) {
-        expect(find.byKey(Key('block-m1/term:pty:r$i')), findsOneWidget);
+      for (final g in ['g1', 'g2', 'g3']) {
+        expect(find.byKey(Key('block-m1/term:pty:$g')), findsNothing);
       }
-      expect(find.byKey(const Key('block-m1/term:pty:g1')), findsNothing);
-      expect(find.text('还有 2 个'), findsOneWidget);
-      await tester.tap(find.text('还有 2 个'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('block-m1/term:pty:g1')), findsOneWidget);
-      expect(find.byKey(const Key('block-m1/term:pty:g3')), findsOneWidget);
-      expect(tester.getTopLeft(find.byKey(const Key('block-m1/term:pty:g1'))).dy,
-          greaterThan(tester.getTopLeft(find.byKey(const Key('block-m1/term:pty:r5'))).dy));
+      expect(find.byKey(const Key('column-m1-term-more')), findsNothing);
     });
   });
 
@@ -303,21 +287,6 @@ void main() {
       await pumps(tester);
       expect(find.byKey(const Key('block-m1/term:pty:live')), findsNothing);
       expect(s.wallEntries, isEmpty);
-    });
-
-    testWidgets('a placeholder only goes: no question, nothing to end', (tester) async {
-      await boot(tester);
-      final p = s.createProject('P')!;
-      s.addMember(p.id, const AppRef('m1', 'term:pty:g1', '~'));
-      s.switchProject(p.id);
-      await showOverview(tester);
-      expect(find.byKey(const Key('block-m1/term:pty:g1')), findsOneWidget);
-      await pickQuit(tester, 'm1/term:pty:g1');
-      expect(find.byKey(const Key('quit-dialog')), findsNothing);
-      expect(cmds(), isNot(contains('end_term')));
-      expect(t.sent.singleWhere((m) => m['cmd'] == 'forget_terms')['keys'], ['g1']);
-      expect(s.projects.single.members, isEmpty);
-      expect(find.byKey(const Key('block-m1/term:pty:g1')), findsNothing);
     });
 
     testWidgets('a stream stops here only: it says the app stays open there, and asks the device to quit nothing', (

@@ -241,7 +241,7 @@ void main() {
       expect([for (final g in st.groups) for (final e in g.entries) e.key], contains('222/com.x'));
     });
 
-    test('a terminal member: 打开 while it runs, 已停止 once gone; waits for the list; a desktop is not a member card',
+    test('a terminal member: 打开 while it runs, no card once gone (SF-261218-04); waits for the list; a desktop is not a member card',
         () async {
       final st = make();
       final p = st.createProject('P')!;
@@ -254,7 +254,9 @@ void main() {
         TermRow('term:pty:t1', 't1', 'zsh', null, 1, 0, 0, false, false),
       ]);
       final byKey = {for (final e in st.memberEntries) e.key: e.standby};
-      expect(byKey, {'111/term:pty:t1': Standby.open, '111/term:pty:t2': Standby.stopped});
+      expect(byKey, {'111/term:pty:t1': Standby.open});
+      // The gone one is the column's 「已结束 1 个」.
+      expect(st.endedMembers('111').map((e) => e.key), ['111/term:pty:t2']);
       // The overview lists the running one once.
       expect(st.wallEntries.where((e) => e.key == '111/term:pty:t1'), hasLength(1));
     });

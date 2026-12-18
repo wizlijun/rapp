@@ -243,3 +243,11 @@ String desktopWindowTitle(String device, String title) {
   final name = device.trim();
   return name.isEmpty ? screen : '$name · $screen';
 }
+
+/// A member of a project (or 自由区) whose text terminal [app] on [device] is gone (SF-261218-04): no card, one of the
+/// column's 「已结束 N 个」; [name] is what its row in the project's 恢复终端 says.
+class EndedMember {
+  const EndedMember(this.device, this.app, this.name);
+  final String device, app, name;
+  String get key => '$device/$app';
+}
