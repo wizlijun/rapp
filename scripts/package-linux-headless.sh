@@ -59,11 +59,11 @@ docker run --rm --platform linux/arm64 \
         done
         cp /src/LICENSE "$stage/"
         chmod 0755 "$stage"/rapp "$stage"/install.sh "$stage"/uninstall.sh "$stage"/rollback.sh
-        glibc=$(ldd --version | head -1 | awk "{print \$NF}")
+        glibc=$(ldd --version | sed -n 1p | awk "{print \$NF}")
         os=$(. /etc/os-release && echo "$PRETTY_NAME")
         printf "{\n  \"version\": \"%s\",\n  \"source_commit\": \"%s\",\n  \"source_url\": \"https://github.com/wizlijun/rapp/tree/%s\",\n  \"platform\": \"linux-arm64-headless\",\n  \"rust\": \"%s\",\n  \"built_on\": \"%s\",\n  \"glibc\": \"%s\"\n}\n" \
             "$VERSION" "$COMMIT" "$COMMIT" "$(rustc --version)" "$os" "$glibc" > "$stage/BUILD-INFO.json"
-        "$stage/rapp-service" --version | grep -qx "rapp-service $VERSION"
+        "$stage/rapp-service" --version | grep -x "rapp-service $VERSION" >/dev/null
         # No graphics library may be linked (design, anti-goals).
         if readelf -d "$stage"/rapp-service "$stage"/rapp-term "$stage"/rapp-cli | grep NEEDED | grep -Ei "gtk|gdk|wayland|x11|xcb|webkit|egl|gl[.]so"; then
             echo "a graphics library is linked" >&2; exit 1
