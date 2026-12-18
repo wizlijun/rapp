@@ -5969,7 +5969,7 @@ async fn a_process_in_no_terminal_hands_over_at_once_and_it_outlives_a_restart()
     let list = &w.ask(json!({"op": "list"})).await[0];
     assert_eq!(row(list, &mine).unwrap()["adopted"], true, "{list}");
     assert_eq!(list["hosts"][0]["adopt"], true, "this serve takes adopt: {list}");
-    assert_eq!(adopt_file(&w), [mine.clone()]);
+    assert_eq!(adopt_file(&w), std::slice::from_ref(&mine));
     let (_, _, _, dir) = w.stop_keeping().await;
     let w = Worker::start_in(dir, None, None).await;
     assert_eq!(row(&w.ask(json!({"op": "list"})).await[0], &mine).unwrap()["adopted"], true, "a serve started again knows it");
@@ -6062,7 +6062,7 @@ async fn from_a_terminal_a_person_says_on_a_card() {
     assert_eq!(one(&w, adopt_req(&mine, false, false, Some(from_boss))).await["error"], "waiting");
     let row = row_of(&w, &mine).await;
     assert_eq!(w.ask(person(&mine, &row["ps"]["seq"], "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
-    assert_eq!(adopted_ids(&w).await, [mine.clone()], "handed over once allowed");
+    assert_eq!(adopted_ids(&w).await, std::slice::from_ref(&mine), "handed over once allowed");
     let done = one(&w, adopt_req(&mine, false, false, Some(from_boss))).await;
     eprintln!("adopt: after a yes: {done}");
     assert_eq!(done["adopted"], true, "{done}");
@@ -6114,7 +6114,7 @@ async fn who_takes_back_and_what_the_host_may_not_do() {
     let v = one(&w, adopt_req(&mine, true, false, Some(from_host))).await;
     eprintln!("adopt: the Host gives it back: {v}");
     assert_eq!(v["adopted"], false, "{v}");
-    assert_eq!(adopted_ids(&w).await, [other.clone()]);
+    assert_eq!(adopted_ids(&w).await, std::slice::from_ref(&other));
     w.stop().await;
 }
 
@@ -6170,7 +6170,7 @@ async fn a_risk_mark_gives_it_back() {
     let (_h, _host) = host_on(&w).await;
     let (_b, bot) = window(&w, "bot", CAT).await;
     one(&w, adopt_req(&bot, false, true, None)).await;
-    assert_eq!(adopt_file(&w), [bot.clone()]);
+    assert_eq!(adopt_file(&w), std::slice::from_ref(&bot));
     one(&w, risk_req(&bot, false, false, None)).await;
     let row = told_row(&w, &bot).await;
     eprintln!("adopt: marked 外部风险: {row}");
@@ -6361,7 +6361,7 @@ async fn what_was_ended_or_given_back_stays_away_and_one_put_away_stays_handed_o
     }
     let listed = adopted_ids(&w).await;
     eprintln!("adopt-restart: none came back; on the list now: {listed:?}");
-    assert_eq!(listed, [parked.clone()], "the one ended and the one given back are off it");
+    assert_eq!(listed, std::slice::from_ref(&parked), "the one ended and the one given back are off it");
     // Taken up again: still handed over.
     assert_eq!(one(&w, resume(&parked)).await["ok"], true);
     back(&w, &parked, None, Duration::from_secs(10)).await;

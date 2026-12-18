@@ -48,17 +48,12 @@ fn host_opts() -> HostOpts {
     }
 }
 
-/// The ids in \`terms\` of the answer \`r\`.
-fn row_of(r: &Value, id: &str) -> Value {
-    r["terms"].as_array().into_iter().flatten().find(|t| t["id"] == id).cloned().unwrap_or_else(|| panic!("no {id} in {r}"))
-}
-
 impl Rig {
-    /// The device of \`windows\`; \`gated\`: with the gates on (\`trust.json\` opens \`open\` for the Host); \`host\`: with the Host
-    /// component on, whose script stays idle after a line (\`still\`).
+    /// The device of `windows`; `gated`: with the gates on (`trust.json` opens `open` for the Host); `host`: with the Host
+    /// component on, whose script stays idle after a line (`still`).
     async fn start(windows: Windows, gated: bool, open: &[&str], host: bool) -> Rig {
         let (root, at) = (windows.root.clone(), windows.root.display().to_string());
-        // A shell in a directory with \`.bot\` in it is the bot.
+        // A shell in a directory with `.bot` in it is the bot.
         script(&root.join("bot.sh"), &format!("echo $$ >> '{at}/pids'\nwhile :; do\n  if [ -e cmd.sh ]; then mv cmd.sh run.sh; /bin/bash run.sh; fi\n  sleep 0.1\ndone\n"));
         for f in [".zshrc", ".bash_profile"] {
             let rc = root.join("home").join(f);
@@ -97,7 +92,7 @@ impl Rig {
         Rig { svc, windows }
     }
 
-    /// \`rapp <args>\` run by the test, in no terminal of rApp's.
+    /// `rapp <args>` run by the test, in no terminal of rApp's.
     async fn rapp(&self, args: &[&str]) -> Ran {
         let mut c = tokio::process::Command::new(cli_bin());
         c.args(args).env("RAPP_LOCAL", self.home()).env_remove("RAPP_TERM").current_dir(&self.root);
@@ -113,12 +108,12 @@ impl Rig {
         r.out
     }
 
-    /// A new terminal \`name\`, a shell in \`dir\`; its id.
+    /// A new terminal `name`, a shell in `dir`; its id.
     async fn open(&self, name: &str, dir: &Path) -> String {
         opened_on(&self.id, &self.ok(&["term", "open", "--name", name, "--cwd", dir.to_str().unwrap()]).await)
     }
 
-    /// The bot's terminal: a directory of its own, the shell there runs \`bot.sh\`.
+    /// The bot's terminal: a directory of its own, the shell there runs `bot.sh`.
     async fn bot(&self, name: &str) -> (String, PathBuf) {
         let dir = self.root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
@@ -127,7 +122,7 @@ impl Rig {
         (id, dir)
     }
 
-    /// \`line\` run by the bot in \`dir\`, in a shell with this device's \`RAPP_LOCAL\` and \`$RAPP\` the command line.
+    /// `line` run by the bot in `dir`, in a shell with this device's `RAPP_LOCAL` and `$RAPP` the command line.
     async fn in_card(&self, dir: &Path, line: &str) -> Ran {
         for f in ["out", "err", "code"] {
             let _ = std::fs::remove_file(dir.join(f));
@@ -152,7 +147,7 @@ impl Rig {
         ipc_once(&self.svc, &self.home(), cmd).await
     }
 
-    /// The terminals as \`rapp term ls --json\` has them.
+    /// The terminals as `rapp term ls --json` has them.
     async fn ls(&self) -> Value {
         self.ipc(json!({"cmd": "term_ls"})).await
     }
@@ -167,7 +162,7 @@ impl Rig {
         conn
     }
 
-    /// Waits until \`f\` holds of the row of \`id\`; that row.
+    /// Waits until `f` holds of the row of `id`; that row.
     async fn until_row(&self, id: &str, what: &str, f: impl Fn(&Value) -> bool) -> Value {
         let end = Instant::now() + LONG;
         loop {
@@ -195,7 +190,7 @@ impl Rig {
         }
     }
 
-    /// \`line\` run by the Host (\`go.sh\`); its exit code and what it said.
+    /// `line` run by the Host (`go.sh`); its exit code and what it said.
     async fn in_host(&self, line: &str) -> (i32, String) {
         let at = self.root.display();
         for f in ["go.out", "go.code"] {
