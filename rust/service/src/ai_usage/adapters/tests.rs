@@ -312,3 +312,162 @@ fn window_lengths() {
     assert_eq!(kind_of_minutes(1440), "1d");
     assert_eq!(kind_of_minutes(90), "90m");
 }
+
+// ---- Work-time rules (spec 2026-12-18): a timer's turns are not work unless they run on ----
+
+/// The work, in seconds, of the tasks the events make.
+fn work_of(evs: &[Ev]) -> BTreeMap<String, i64> {
+    let d = tempfile::tempdir().unwrap();
+    let mut st = super::super::store::Store::load(d.path());
+    for e in evs {
+        st.apply(e);
+    }
+    st.tasks.iter().map(|(id, t)| (id.clone(), t.work_in(i64::MIN / 2, i64::MAX / 2))).collect()
+}
+
+/// "2026-12-01T10:MM:SSZ" from seconds after 10:00.
+fn ten(s: i64) -> String {
+    format!("2026-12-01T{:02}:{:02}:{:02}Z", 10 + s / 3600, s / 60 % 60, s % 60)
+}
+
+#[test]
+fn claude_a_loop_every_five_minutes_is_not_work_and_a_person_s_turn_is() {
+    let d = tempfile::tempdir().unwrap();
+    let user = |at: i64, origin: &str, text: &str| json!({"type":"user","sessionId":"s1","timestamp":ten(at),"cwd":"/w/rapp","turnOrigin":origin,"message":{"role":"user","content":text}});
+    let result = |at: i64| json!({"type":"user","sessionId":"s1","timestamp":ten(at),"cwd":"/w/rapp","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]}});
+    let mut lines = vec![];
+    // A /loop every 5 minutes for an hour: each looks for 20 seconds and goes back to sleep.
+    for i in 0..12 {
+        let t = i * 300;
+        lines.push(user(t, "scheduled", "每 5 分钟发版检查"));
+        lines.push(claude_msg(&format!("w{i}"), &format!("rw{i}"), &ten(t + 10), 5));
+        lines.push(result(t + 15));
+        lines.push(claude_msg(&format!("x{i}"), &format!("rx{i}"), &ten(t + 20), 5));
+    }
+    // A tick that finds a release to cut runs on for 10 minutes, with a background task coming back in it.
+    let t = 3600;
+    lines.push(user(t, "scheduled", "每 5 分钟发版检查"));
+    for k in 1..=10 {
+        lines.push(claude_msg(&format!("r{k}"), &format!("rr{k}"), &ten(t + k * 60), 5));
+    }
+    lines.push(user(t + 610, "task_notification", "<task-notification>门禁跑完了</task-notification>"));
+    lines.push(claude_msg("r11", "rr11", &ten(t + 620), 5));
+    // Then a person asks something 2 minutes later: an ordinary turn, as before.
+    lines.push(user(t + 740, "human", "发了吗"));
+    lines.push(claude_msg("h1", "rh1", &ten(t + 760), 5));
+    let p = file(d.path(), "projects/-w-rapp/s1.jsonl", &lines);
+    let (mut seen, mut b) = (Seen::default(), Batch::default());
+    claude_scan(&p, &mut seen, &mut b);
+    assert!(b.evs.iter().take(48).all(|e| e.wake.is_some()), "{:?}", &b.evs[..4]);
+    assert_eq!(b.evs.iter().filter(|e| e.wake == Some(1796119200 + 3600)).count(), 13, "the background task goes on with the timer's turn");
+    assert_eq!(b.evs.last().unwrap().wake, None);
+    // Only the long tick (10 min 20 s) and the person's turn (its two steps 20 s apart, at least a minute) are work.
+    assert_eq!(work_of(&b.evs)["claude:s1"], 620 + 60);
+    // A file read again from the start follows the turns the same way.
+    let mut again = Seen { id: seen.id + 1, last_at: 0, ..Default::default() };
+    let mut b2 = Batch::default();
+    claude_scan(&p, &mut again, &mut b2);
+    assert_eq!(b2.evs.iter().map(|e| e.wake).collect::<Vec<_>>(), b.evs.iter().map(|e| e.wake).collect::<Vec<_>>());
+}
+
+#[test]
+fn claude_a_person_s_long_session_keeps_its_work() {
+    let d = tempfile::tempdir().unwrap();
+    let mut lines = vec![];
+    // Three hours, a step every 4 minutes, one person's turns (some lines without turnOrigin, as older versions write).
+    for i in 0..=45 {
+        let t = i * 240;
+        if i % 5 == 0 {
+            let mut u = json!({"type":"user","sessionId":"s1","timestamp":ten(t),"cwd":"/w/rapp","message":{"role":"user","content":"接着改"}});
+            if i % 10 == 0 {
+                u["turnOrigin"] = json!("human");
+            }
+            lines.push(u);
+        } else {
+            lines.push(claude_msg(&format!("m{i}"), &format!("r{i}"), &ten(t), 5));
+        }
+    }
+    let p = file(d.path(), "projects/-w-rapp/s1.jsonl", &lines);
+    let (mut seen, mut b) = (Seen::default(), Batch::default());
+    claude_scan(&p, &mut seen, &mut b);
+    assert!(b.evs.iter().all(|e| e.wake.is_none()));
+    assert_eq!(work_of(&b.evs)["claude:s1"], 45 * 240);
+}
+
+#[test]
+fn codex_work_is_as_before() {
+    let d = tempfile::tempdir().unwrap();
+    let mut lines = vec![json!({"timestamp":ten(0),"type":"session_meta","payload":{"id":"00000000-0000-0000-0000-00000000000c","cwd":"/w/app"}})];
+    for i in 0..=30 {
+        lines.push(json!({"timestamp":ten(i * 290),"type":"response_item","payload":{"type":"message","role":if i % 6 == 0 {"user"} else {"assistant"},"content":[{"type":"input_text","text":"巡检：小弟做完了"}]}}));
+    }
+    // A step 6 minutes later stands alone.
+    lines.push(json!({"timestamp":ten(30 * 290 + 360),"type":"response_item","payload":{"type":"message","role":"assistant","content":[]}}));
+    let p = file(d.path(), "sessions/2026/12/01/rollout-2026-12-01T10-00-00-00000000-0000-0000-0000-00000000000c.jsonl", &lines);
+    let (mut seen, mut b) = (Seen::default(), Batch::default());
+    codex_scan(&p, &mut seen, &mut b);
+    assert!(b.evs.iter().all(|e| e.wake.is_none()));
+    assert_eq!(work_of(&b.evs)["codex:00000000-0000-0000-0000-00000000000c"], 30 * 290 + 60);
+}
+
+fn agy_step(i: i64, at: i64, ty: &str, content: &str) -> Value {
+    let mut v = json!({"step_index":i.to_string(),"type":ty,"status":"DONE","created_at":ten(at),"content":content});
+    if ty == "PLANNER_RESPONSE" {
+        v["model"] = json!("gemini-4-neon-high");
+        v["input_tokens"] = json!(10);
+        v["output_tokens"] = json!(2);
+    }
+    v
+}
+
+fn agy_sys(sender: &str, content: &str) -> String {
+    format!("The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-01T10:00:00Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={content}\n</SYSTEM_MESSAGE>")
+}
+
+#[test]
+fn agy_a_schedule_every_five_minutes_is_not_work() {
+    let d = tempfile::tempdir().unwrap();
+    let mut steps = vec![agy_step(0, 0, "USER_INPUT", "<USER_REQUEST>\n开始监控发版\n</USER_REQUEST>"), agy_step(1, 30, "PLANNER_RESPONSE", "")];
+    let mut i = 2;
+    let mut push = |steps: &mut Vec<Value>, at: i64, ty: &str, c: &str| {
+        steps.push(agy_step(i, at, ty, c));
+        i += 1;
+    };
+    // 24 ticks 5 minutes apart: fetch, a background command coming back, "没有".
+    for k in 1..=24 {
+        let t = k * 300;
+        push(&mut steps, t, "SYSTEM_MESSAGE", &agy_sys("conv-m/task-9", "自动发版巡检（每 5 分钟）：fetch origin"));
+        push(&mut steps, t, "PLANNER_RESPONSE", "");
+        push(&mut steps, t + 8, "SYSTEM_MESSAGE", &agy_sys("conv-m/task-10", "Task id \"conv-m/task-10\" finished with result:\nexit 0"));
+        push(&mut steps, t + 12, "PLANNER_RESPONSE", "没有。");
+    }
+    // The system's idle notice is a timer too; "all finished" goes on with the turn before.
+    push(&mut steps, 25 * 300, "SYSTEM_MESSAGE", &agy_sys("system", "[Notice] The conversation has been idle for 30m with background tasks still running."));
+    push(&mut steps, 25 * 300 + 5, "PLANNER_RESPONSE", "");
+    push(&mut steps, 25 * 300 + 9, "SYSTEM_MESSAGE", &agy_sys("system", "[Notice] All your subagents and background tasks have finished."));
+    // The person comes back: an ordinary turn, which a note on its own command and a subagent reporting back do not
+    // turn into a timer's.
+    push(&mut steps, 26 * 300, "USER_INPUT", "<USER_REQUEST>\n有新版吗\n</USER_REQUEST>");
+    push(&mut steps, 26 * 300 + 20, "SYSTEM_MESSAGE", &agy_sys("conv-m/task-11", "Background command is still running after 60s: cargo build"));
+    push(&mut steps, 26 * 300 + 30, "SYSTEM_MESSAGE", &agy_sys("conv-sub", "已完成对仓库的勘察。"));
+    push(&mut steps, 26 * 300 + 40, "PLANNER_RESPONSE", "");
+    let p = file(d.path(), "brain/conv-m/.system_generated/logs/transcript.jsonl", &steps);
+    let (mut seen, mut b) = (Seen::default(), Batch::default());
+    agy_scan(&p, &mut seen, &mut b);
+    let wakes: Vec<Option<i64>> = b.evs.iter().map(|e| e.wake.map(|w| w - 1796119200)).collect();
+    assert_eq!(&wakes[..2], &[None, None]);
+    assert_eq!(&wakes[2..6], &[Some(300); 4], "the command coming back goes on with the tick");
+    assert_eq!(&wakes[98..101], &[Some(7500); 3]);
+    assert_eq!(&wakes[101..], &[None; 4]);
+    // The first turn (30 s) and the person's (40 s) count a minute each; the ticks count nothing.
+    assert_eq!(work_of(&b.evs)["agy:conv-m"], 60 + 60);
+    assert!(!agy_timed("plain text"));
+}
+
+#[test]
+fn opencode_is_not_counted_so_it_has_no_work() {
+    // Listed on the settings page only (§7.5): no adapter, no tasks, no work time to get wrong.
+    assert!(LATER.iter().any(|(id, _)| *id == "opencode"));
+    assert_eq!(Provider::of("opencode"), None);
+    assert!(ALL.iter().all(|p| p.id() != "opencode"));
+}
