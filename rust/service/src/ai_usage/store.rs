@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 pub const GAP: i64 = 5 * 60;
 /// A stretch with a single event counts as this long.
 pub const MIN_SEG: i64 = 60;
+/// A stretch of a turn a timer started (`Ev::wake`) shorter than this was a look and back to sleep: no work (work-time
+/// rules spec §3).
+pub const WAKE_MIN: i64 = 2 * 60;
 pub const KEEP_TASK_DAYS: i64 = 90;
 pub const KEEP_DAILY_DAYS: i64 = 730;
 
@@ -69,9 +72,14 @@ pub struct Task {
     pub label: Option<String>,
     pub start: i64,
     pub last: i64,
-    /// Stretches of work, sorted and apart by more than `GAP`; `(t, t)` is a single event.
+    /// Stretches of work, sorted and apart by more than `GAP`; `(t, t)` is a single event. Turns a timer started are
+    /// not in here but in `wakes`.
     #[serde(default)]
     pub segs: Vec<(i64, i64)>,
+    /// Stretches of turns a timer started: `(turn, start, end)`, sorted. One joins only the events of its own turn not
+    /// more than `GAP` apart, and counts only from `WAKE_MIN` long (work-time rules spec §3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wakes: Vec<(i64, i64, i64)>,
     /// Local day → model → usage.
     #[serde(default)]
     pub days: BTreeMap<String, BTreeMap<String, Use>>,
@@ -96,9 +104,13 @@ fn is_default(u: &Use) -> bool {
 }
 
 impl Task {
-    fn add_time(&mut self, at: i64) {
-        self.start = if self.segs.is_empty() { at } else { self.start.min(at) };
+    fn touch(&mut self, at: i64) {
+        self.start = if self.segs.is_empty() && self.wakes.is_empty() { at } else { self.start.min(at) };
         self.last = self.last.max(at);
+    }
+
+    fn add_time(&mut self, at: i64) {
+        self.touch(at);
         self.segs.push((at, at));
         self.segs.sort();
         let mut merged: Vec<(i64, i64)> = Vec::with_capacity(self.segs.len());
@@ -111,14 +123,46 @@ impl Task {
         self.segs = merged;
     }
 
-    /// The stretches as they count: each at least `MIN_SEG` long.
-    pub fn spans(&self) -> impl Iterator<Item = (i64, i64)> + '_ {
-        self.segs.iter().map(|&(s, e)| (s, e.max(s + MIN_SEG)))
+    /// An event of the turn a timer started at `turn`: it joins only its own turn's stretches, never the others'.
+    fn add_wake(&mut self, turn: i64, at: i64) {
+        self.touch(at);
+        self.wakes.push((turn, at, at));
+        self.wakes.sort();
+        let mut merged: Vec<(i64, i64, i64)> = Vec::with_capacity(self.wakes.len());
+        for (t, s, e) in self.wakes.drain(..) {
+            match merged.last_mut() {
+                Some(m) if m.0 == t && s - m.2 <= GAP => m.2 = m.2.max(e),
+                _ => merged.push((t, s, e)),
+            }
+        }
+        // A look too short to count that can no longer grow is not kept, or a timer every few minutes would swell it.
+        let last = self.last;
+        merged.retain(|&(_, s, e)| e - s >= WAKE_MIN || e + GAP >= last);
+        self.wakes = merged;
+    }
+
+    /// The stretches as they count, sorted and apart: each of `segs` at least `MIN_SEG` long, and the stretches of
+    /// timers' turns at least `WAKE_MIN` long as they are.
+    pub fn spans(&self) -> Vec<(i64, i64)> {
+        let mut out: Vec<(i64, i64)> = self.segs.iter().map(|&(s, e)| (s, e.max(s + MIN_SEG))).collect();
+        if self.wakes.is_empty() {
+            return out;
+        }
+        out.extend(self.wakes.iter().filter(|&&(_, s, e)| e - s >= WAKE_MIN).map(|&(_, s, e)| (s, e)));
+        out.sort();
+        let mut merged: Vec<(i64, i64)> = Vec::with_capacity(out.len());
+        for (s, e) in out {
+            match merged.last_mut() {
+                Some(m) if s <= m.1 => m.1 = m.1.max(e),
+                _ => merged.push((s, e)),
+            }
+        }
+        merged
     }
 
     /// Seconds of work within `[a, b)`.
     pub fn work_in(&self, a: i64, b: i64) -> i64 {
-        self.spans().map(|(s, e)| (e.min(b) - s.max(a)).max(0)).sum()
+        self.spans().into_iter().map(|(s, e)| (e.min(b) - s.max(a)).max(0)).sum()
     }
 
     pub fn total(&self) -> Use {
@@ -168,7 +212,7 @@ impl Task {
         let mut v = json!({
             "id": self.id(), "provider": self.provider, "title": self.label.as_ref().or(self.title.as_ref()), "project": project, "cwd": self.cwd,
             "start": self.start, "last": self.last, "work_min": self.work_in(i64::MIN / 2, i64::MAX / 2) as f64 / 60.0,
-            "segments": self.spans().collect::<Vec<_>>(), "tokens": total.tokens.json(),
+            "segments": self.spans(), "tokens": total.tokens.json(),
             "by_model": by_model.iter().map(|(m, u)| model_json(&self.provider, m, u, with_cost)).collect::<Vec<_>>(),
         });
         if with_cost {
@@ -283,7 +327,10 @@ impl Store {
             last: ev.at,
             ..Default::default()
         });
-        t.add_time(ev.at);
+        match ev.wake {
+            Some(turn) => t.add_wake(turn, ev.at),
+            None => t.add_time(ev.at),
+        }
         let day = time::day(ev.at);
         if let Some((model, tokens)) = &ev.usage {
             let u = Use::of(model, tokens);
@@ -371,7 +418,7 @@ impl Store {
             if t.crew == Some(Crew::Own) {
                 own_work += w;
             }
-            spans.extend(t.spans().filter(|(s, e)| *e > a && *s < b).map(|(s, e)| (s.max(a), e.min(b))));
+            spans.extend(t.spans().into_iter().filter(|(s, e)| *e > a && *s < b).map(|(s, e)| (s.max(a), e.min(b))));
             for (m, u) in used.into_iter().flatten() {
                 by_model.entry((t.provider.clone(), m.clone())).or_default().add(u);
             }
@@ -543,7 +590,7 @@ mod tests {
     use super::*;
 
     fn ev(p: Provider, s: &str, at: i64, usage: Option<(&str, Tokens)>) -> Ev {
-        Ev { provider: p, session: s.into(), at, sub: false, usage: usage.map(|(m, t)| (m.to_string(), t)) }
+        Ev { provider: p, session: s.into(), at, sub: false, usage: usage.map(|(m, t)| (m.to_string(), t)), wake: None }
     }
 
     fn noon() -> i64 {
@@ -562,6 +609,46 @@ mod tests {
         // [t0, t0+540] is one stretch (each gap ≤ 5 min, and exactly 5 min counts); the last event stands alone.
         assert_eq!(t.segs, vec![(t0, t0 + 540), (t0 + 841, t0 + 841)]);
         assert_eq!(t.work_in(i64::MIN / 2, i64::MAX / 2), 540 + 60);
+    }
+
+    fn wake(s: &str, turn: i64, at: i64) -> Ev {
+        Ev { wake: Some(turn), ..ev(Provider::Agy, s, at, None) }
+    }
+
+    #[test]
+    fn a_timer_s_turn_never_joins_other_work_and_counts_only_when_it_runs_on() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let t0 = noon();
+        // A person's turn, then ticks every 5 minutes (each 15 s) for two hours: the person's minute only.
+        s.apply(&ev(Provider::Agy, "a", t0, None));
+        for k in 1..=24 {
+            let t = t0 + k * 300;
+            s.apply(&wake("a", t, t));
+            s.apply(&wake("a", t, t + 15));
+        }
+        let t = &s.tasks["agy:a"];
+        assert_eq!(t.work_in(i64::MIN / 2, i64::MAX / 2), MIN_SEG);
+        assert_eq!(t.segs, vec![(t0, t0)]);
+        assert!(t.wakes.len() <= 2, "short looks long gone are not kept: {:?}", t.wakes);
+        assert_eq!((t.start, t.last), (t0, t0 + 24 * 300 + 15));
+        // A tick that runs on 3 minutes counts as it is, and does not join the person's minute 4 minutes after it.
+        let t1 = t0 + 25 * 300;
+        for k in 0..=6 {
+            s.apply(&wake("a", t1, t1 + k * 30));
+        }
+        s.apply(&ev(Provider::Agy, "a", t1 + 180 + 240, None));
+        let t = &s.tasks["agy:a"];
+        assert_eq!(t.spans(), vec![(t0, t0 + 60), (t1, t1 + 180), (t1 + 420, t1 + 480)]);
+        assert_eq!(t.work_in(i64::MIN / 2, i64::MAX / 2), 60 + 180 + 60);
+        // Kept and read back as it was; a task written before has no `wakes` and reads as before.
+        s.save().unwrap();
+        let back = Store::load(d.path());
+        assert_eq!(back.tasks["agy:a"], s.tasks["agy:a"]);
+        let old: Task = serde_json::from_value(json!({"provider":"claude","session":"o","start":t0,"last":t0 + 540,"segs":[[t0, t0 + 540]]})).unwrap();
+        assert!(old.wakes.is_empty());
+        assert_eq!(old.work_in(i64::MIN / 2, i64::MAX / 2), 540);
+        assert!(!serde_json::to_string(&old).unwrap().contains("wakes"));
     }
 
     #[test]

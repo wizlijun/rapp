@@ -78,6 +78,9 @@ pub struct Ev {
     pub sub: bool,
     /// The model and tokens, when the event carries usage.
     pub usage: Option<(String, Tokens)>,
+    /// Part of a turn a timer started, at that time (work-time rules spec §3): it does not join other turns' work and
+    /// counts only when the turn ran on long enough. None for a turn a person started.
+    pub wake: Option<i64>,
 }
 
 /// What a session says about itself.
@@ -234,6 +237,7 @@ pub fn claude_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
     let mut keys: Vec<String> =
         seen.x["keys"].as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default();
     let mut titled = seen.x["titled"] == true;
+    let mut wake = seen.x["wake"].as_i64();
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let session = v["sessionId"].as_str().map(String::from).unwrap_or_else(|| stem.clone());
@@ -250,6 +254,10 @@ pub fn claude_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
         if ty != "assistant" && ty != "user" {
             continue;
         }
+        // Who started the turn, followed through lines already taken too (a file read again starts with none).
+        if ty == "user" {
+            claude_turn(&v, at, &mut wake);
+        }
         if skip.is_some_and(|s| at <= s) {
             continue;
         }
@@ -258,7 +266,7 @@ pub fn claude_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
             let title = if titled || sub { None } else { text_of(&v["message"]["content"]).as_deref().and_then(title_of) };
             titled |= title.is_some();
             out.meta(Provider::Claude, &session, Meta { title, cwd });
-            out.evs.push(Ev { provider: Provider::Claude, session, at, sub, usage: None });
+            out.evs.push(Ev { provider: Provider::Claude, session, at, sub, usage: None, wake });
             seen.last_at = seen.last_at.max(at);
             continue;
         }
@@ -272,10 +280,28 @@ pub fn claude_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
             }
         }
         out.meta(Provider::Claude, &session, Meta { title: None, cwd });
-        out.evs.push(Ev { provider: Provider::Claude, session, at, sub, usage });
+        out.evs.push(Ev { provider: Provider::Claude, session, at, sub, usage, wake });
         seen.last_at = seen.last_at.max(at);
     }
-    seen.x = json!({"keys": keys, "titled": titled});
+    seen.x = json!({"keys": keys, "titled": titled, "wake": wake});
+}
+
+/// A Claude Code user line that starts a turn sets who started it (work-time rules spec §2–3): `turnOrigin` is on the
+/// prompt line only. `scheduled` (/loop, CronCreate, ScheduleWakeup) is a timer; a background task coming back, a
+/// usage limit resetting or a notice goes on with the turn before; anything else (a person, another session, the SDK,
+/// the Host patrol's `巡检：`) is not a timer. Lines without `turnOrigin` (older versions, tool results, skill text)
+/// change nothing unless their `origin` says a person.
+fn claude_turn(v: &Value, at: i64, wake: &mut Option<i64>) {
+    match v["turnOrigin"].as_str() {
+        Some("scheduled") => *wake = Some(at),
+        Some("task_notification" | "auto_continuation" | "system") => {}
+        Some(_) => *wake = None,
+        None => {
+            if matches!(v["origin"]["kind"].as_str(), Some("human" | "peer")) {
+                *wake = None;
+            }
+        }
+    }
 }
 
 fn claude_usage(msg: &Value) -> Option<(String, Tokens)> {
@@ -368,7 +394,7 @@ pub fn codex_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
                 total = now;
                 let t = Tokens { input: d[0].saturating_sub(d[1]), cache_write: 0, write_1h: 0, cache_read: d[1], output: d[2] + d[3] };
                 if fresh(at) && !t.is_empty() {
-                    out.evs.push(Ev { provider: Provider::Codex, session: session.clone(), at, sub: false, usage: Some((model.clone(), t)) });
+                    out.evs.push(Ev { provider: Provider::Codex, session: session.clone(), at, sub: false, usage: Some((model.clone(), t)), wake: None });
                     seen.last_at = seen.last_at.max(at);
                 }
             }
@@ -388,7 +414,7 @@ pub fn codex_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
                         titled = true;
                     }
                 }
-                out.evs.push(Ev { provider: Provider::Codex, session: session.clone(), at, sub: false, usage: None });
+                out.evs.push(Ev { provider: Provider::Codex, session: session.clone(), at, sub: false, usage: None, wake: None });
                 seen.last_at = seen.last_at.max(at);
             }
         }
@@ -539,6 +565,7 @@ pub fn agy_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
     let mut titled = seen.x["titled"] == true;
     let mut last_step = seen.x["last_step"].as_i64().or(prev_step);
     let mut check_prev = prev_step;
+    let mut wake = seen.x["wake"].as_i64();
     let parsed: Vec<Value> = lines.into_iter().filter_map(|l| serde_json::from_str::<Value>(&l).ok()).collect();
     if model.is_empty() {
         if let Some(first_m) = parsed.iter().find_map(|v| v["model"].as_str().map(str::trim).filter(|m| !m.is_empty())) {
@@ -548,6 +575,7 @@ pub fn agy_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
     for v in &parsed {
         let Some(at) = time::parse(&v["created_at"]).or_else(|| time::parse(&v["timestamp"])) else { continue };
         let step_idx = v["step_index"].as_i64();
+        agy_turn(v, at, &mut wake);
         if let Some(s) = skip {
             if at > s {
                 check_prev = None;
@@ -582,7 +610,7 @@ pub fn agy_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
             let m = if model.is_empty() { "unknown".to_string() } else { model.clone() };
             (m, tok)
         });
-        out.evs.push(Ev { provider: Provider::Agy, session: session.clone(), at, sub, usage });
+        out.evs.push(Ev { provider: Provider::Agy, session: session.clone(), at, sub, usage, wake });
         seen.last_at = seen.last_at.max(at);
     }
     if !titled && !sub {
@@ -591,7 +619,37 @@ pub fn agy_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
             titled = true;
         }
     }
-    seen.x = json!({"model": model, "titled": titled, "parent": parent, "last_step": last_step});
+    seen.x = json!({"model": model, "titled": titled, "parent": parent, "last_step": last_step, "wake": wake});
+}
+
+/// An agy step that starts a turn sets who started it (work-time rules spec §2–3). `USER_INPUT` is a person (or the
+/// Host patrol). A `SYSTEM_MESSAGE` carrying `[Message] … sender=… content=…` is a timer when it is what `schedule` sends
+/// when due, a "still running after" note, or the system's idle notice; a background task's `Task id "…" finished` and
+/// other system notices go on with the turn before. Other steps change nothing.
+fn agy_turn(v: &Value, at: i64, wake: &mut Option<i64>) {
+    match v["type"].as_str() {
+        Some("USER_INPUT") => *wake = None,
+        Some("SYSTEM_MESSAGE") => {
+            if agy_timed(v["content"].as_str().unwrap_or("")) {
+                *wake = Some(at);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether an agy `SYSTEM_MESSAGE` is a timer's.
+fn agy_timed(text: &str) -> bool {
+    let body = text.split_once("<SYSTEM_MESSAGE>").map_or(text, |(_, b)| b);
+    let Some((_, msg)) = body.split_once("[Message]") else { return false };
+    let head = msg.lines().next().unwrap_or("");
+    let Some(sender) = head.split_once("sender=").and_then(|(_, r)| r.split_whitespace().next()) else { return false };
+    let content = msg.split_once("content=").map_or("", |(_, c)| c).trim_start();
+    if sender == "system" {
+        content.starts_with("[Notice] The conversation has been idle")
+    } else {
+        !content.starts_with("Task id \"")
+    }
 }
 
 /// First step timestamp of each root `brain/<cid>` transcript, for matching agy 1.5's `conversationId`-less history rows.
@@ -639,7 +697,7 @@ pub fn agy_history(dir: &Path, seen: &mut Seen, out: &mut Batch) {
             Some(c) => {
                 out.meta(Provider::Agy, c, Meta { title, cwd });
                 if !slash && !agy_has_transcript(dir, c) {
-                    out.evs.push(Ev { provider: Provider::Agy, session: c.to_string(), at, sub: false, usage: None });
+                    out.evs.push(Ev { provider: Provider::Agy, session: c.to_string(), at, sub: false, usage: None, wake: None });
                 }
                 seen.last_at = seen.last_at.max(at);
             }
@@ -667,7 +725,7 @@ pub fn agy_history(dir: &Path, seen: &mut Seen, out: &mut Batch) {
                 }
                 let session = format!("{}@{}", cwd.as_deref().unwrap_or(""), time::day(at));
                 out.meta(Provider::Agy, &session, Meta { title, cwd });
-                out.evs.push(Ev { provider: Provider::Agy, session, at, sub: false, usage: None });
+                out.evs.push(Ev { provider: Provider::Agy, session, at, sub: false, usage: None, wake: None });
                 seen.last_at = seen.last_at.max(at);
             }
         }
@@ -691,7 +749,7 @@ pub fn agy_conversations(dir: &Path, mtimes: &mut BTreeMap<String, i64>, out: &m
         let mt = mtime(&meta);
         let was = mtimes.insert(stem.to_string(), mt);
         if was.is_some_and(|w| mt > w) {
-            out.evs.push(Ev { provider: Provider::Agy, session: stem.to_string(), at: mt, sub: false, usage: None });
+            out.evs.push(Ev { provider: Provider::Agy, session: stem.to_string(), at: mt, sub: false, usage: None, wake: None });
         }
     }
 }
