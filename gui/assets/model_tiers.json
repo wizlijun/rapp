@@ -197,7 +197,7 @@
           "name": "DeepSeek V4.1 Flash",
           "short": "V4F",
           "tier": "mid",
-          "match": "^deepseek-v4(-[0-9]+)?-flash"
+          "match": "^deepseek-v4(-[0-9]+)?-flash|^deepseek-flash"
         }
       ],
       "tiers": {

@@ -36,9 +36,18 @@ enum Ahead {
 
 /// Shells: a terminal's own one in front takes a line as a command.
 const SHELLS: [&str; 8] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh"];
-/// Known AI agent CLIs whose foreground text input is a prompt for the agent (not a raw shell command),
-/// matching the four harnesses in `rapp_net::trust::DEFAULTS`.
-const AGENTS: [&str; 4] = ["claude", "codex", "opencode", "agy"];
+/// Known AI agent CLIs whose foreground text input is a prompt for the agent (not a raw shell command): the four
+/// harnesses in `rapp_net::trust::DEFAULTS`, and dsh-tui, which is not open there.
+const AGENTS: [&str; 5] = ["claude", "codex", "opencode", "agy", "dsh-tui"];
+
+/// Whether `t`, sent to dsh-tui in front, would turn every check off: `/permission danger-full-access` in the session
+/// also becomes the default of every session after it (dsh-tui spec §3.3). Only a person does that.
+fn dsh_allows_all(st: &Status, t: &Text) -> bool {
+    agent_in_front(st) == Some("dsh-tui") && {
+        let words: Vec<&str> = t.text.split_whitespace().collect();
+        words.windows(2).any(|w| w[0] == "/permission" && w[1] == crate::gate::DSH_ALL)
+    }
+}
 
 /// Whether one of the known AI agent CLIs is in front (and not the terminal's own shell).
 fn agent_in_front(st: &Status) -> Option<&'static str> {
@@ -243,7 +252,8 @@ impl Worker {
         // card too, but a bare Ctrl-C.
         let stop = t.text.is_empty() && t.keys.len() == 1 && t.keys[0].eq_ignore_ascii_case("Ctrl-C");
         let external = what != Ahead::Typed && !stop && self.in_external_round(who).await;
-        if what == Ahead::Pass && !external {
+        let allows_all = dsh_allows_all(st, t);
+        if what == Ahead::Pass && !external && !allows_all {
             return Ok(());
         }
         if what == Ahead::Typed {
@@ -257,6 +267,7 @@ impl Worker {
         }
         let cwd = st.cwd.clone().unwrap_or_default();
         let verdict = match what {
+            _ if allows_all => Verdict::Never(crate::gate::Never::Security),
             Ahead::Command => self.gate.verdict_line(&t.text, Path::new(&cwd)),
             Ahead::Literal | Ahead::Pass if t.keys.is_empty() && t.enter && !t.text.trim().is_empty() => match agent_in_front(st) {
                 Some(agent) => Verdict::Kinds(vec![agent.into()]),
@@ -1096,6 +1107,19 @@ mod tests {
         let mut s: Status = serde_json::from_value(v).unwrap();
         s.prompt = prompt;
         s
+    }
+
+    #[test]
+    fn only_a_person_turns_dsh_tuis_checks_off() {
+        let mut dsh = st(Some(false), None, true);
+        dsh.fg = Some("/opt/homebrew/Cellar/dsh-tui/0.3.0-rc.3-20261217.1/libexec/dsh-tui".into());
+        assert!(dsh_allows_all(&dsh, &text("/permission danger-full-access", true, &[])));
+        assert!(dsh_allows_all(&dsh, &text("  /permission   danger-full-access ", false, &["Enter"])));
+        assert!(!dsh_allows_all(&dsh, &text("/permission workspace-write", true, &[])));
+        assert!(!dsh_allows_all(&dsh, &text("explain danger-full-access", true, &[])));
+        // The same words to another program are only words.
+        let other = st(Some(false), None, true);
+        assert!(!dsh_allows_all(&other, &text("/permission danger-full-access", true, &[])));
     }
 
     fn text(t: &str, enter: bool, keys: &[&str]) -> Text {

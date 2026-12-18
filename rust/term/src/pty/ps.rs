@@ -610,9 +610,21 @@ fn is_zero(n: &u32) -> bool {
 impl Ps {
     /// Whether what is asked is only on the screen.
     pub fn reads_screen(&self) -> bool {
-        self.state == State::Blocked.as_str() && matches!(self.app.as_deref(), Some("opencode" | "codex"))
+        self.state == State::Blocked.as_str() && matches!(self.app.as_deref(), Some("opencode" | "codex" | DSH))
+    }
+
+    /// dsh-tui's box as it reports it: every one, a request to run something too, says `kind=question`.
+    fn dsh_asks(&self) -> bool {
+        self.app.as_deref() == Some(DSH) && self.state == State::Blocked.as_str() && self.kind.as_deref() == Some(QUESTION)
     }
 }
+
+/// dsh-tui's `app`. Its reports cannot tell a question from a request to run something
+/// (`docs/superpowers/specs/2026-12-18-rapp-dsh-tui-design.md` §3.1): what it asks is taken for a permission, which only a
+/// person answers, until its screen shows a question.
+const DSH: &str = "dsh";
+const QUESTION: &str = "question";
+const PERMISSION: &str = "permission";
 
 /// For `Status.ps`: a snapshot this build cannot read (a newer `run`) is no status, not a failed `Status`.
 pub fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Ps>, D::Error> {
@@ -740,6 +752,9 @@ impl Tracker {
                 None
             }
             (Some(mut n), None) => {
+                if n.dsh_asks() {
+                    n.kind = Some(PERMISSION.into());
+                }
                 self.seq += 1;
                 n.seq = self.seq;
                 changed = true;
@@ -747,6 +762,11 @@ impl Tracker {
             }
             (Some(mut n), Some(old)) => {
                 let new_question = asked && n.state == State::Blocked.as_str();
+                if n.dsh_asks() {
+                    // Still the question its screen showed: one.
+                    let read = !new_question && old.app == n.app && old.state == n.state && old.kind.as_deref() == Some(QUESTION);
+                    n.kind = Some(if read { QUESTION } else { PERMISSION }.into());
+                }
                 if n.state == old.state && !new_question {
                     n.since = old.since;
                 }
@@ -829,6 +849,9 @@ impl Tracker {
         if !ask.is_scope() {
             self.read = Some((ask.clone(), cols));
         }
+        if ps.app.as_deref() == Some(DSH) {
+            ps.kind = Some(if ask.kind == QUESTION { QUESTION } else { PERMISSION }.into());
+        }
         ps.ask = Some(ask);
         true
     }
@@ -894,6 +917,46 @@ mod tests {
     }
 
     const OC_ASKS: &str = "state=blocked:kind=permission:app=opencode";
+
+    const DSH_ASKS: &str = "state=blocked:app=dsh:kind=question:msg=V2FpdGluZyBmb3IgeW91ciBpbnB1dOKApg==";
+
+    fn q(text: &str) -> crate::pty::ask::Ask {
+        crate::pty::ask::Ask { kind: "question".into(), options: vec!["Red".into(), "Blue".into()], ..cmd(text) }
+    }
+
+    #[test]
+    fn a_dsh_question_is_a_permission_until_its_screen_shows_a_question() {
+        let kind = |t: &Tracker| t.ps().and_then(|p| p.kind.clone());
+        let mut t = Tracker::default();
+        t.feed(&rep(DSH_ASKS), 10);
+        assert_eq!(kind(&t).as_deref(), Some("permission"));
+        // A request to run something stays one.
+        assert!(t.saw(cmd("echo approval-probe"), 120));
+        assert_eq!(kind(&t).as_deref(), Some("permission"));
+        // The next box: a permission again until it is read, then a question, with the seq it was asked at.
+        t.feed(&rep("state=working:app=dsh"), 11);
+        t.feed(&rep(DSH_ASKS), 12);
+        let seq = t.ps().unwrap().seq;
+        assert_eq!((kind(&t).as_deref(), t.ps().unwrap().ask.clone()), (Some("permission"), None));
+        assert!(t.saw(q("Which color do you want?"), 120));
+        assert_eq!((kind(&t).as_deref(), t.ps().unwrap().seq), (Some("question"), seq));
+        // Something else the program reports keeps what was read.
+        t.feed(&rep("state=working:id=sub:app=dsh"), 13);
+        assert_eq!((kind(&t).as_deref(), t.ps().unwrap().ask.clone()), (Some("question"), Some(q("Which color do you want?"))));
+        // Another box in its place, with no report: a new seq, and no question.
+        assert!(t.saw(crate::pty::ask::Ask { kind: "plan".into(), ..cmd("Ship it?") }, 120));
+        assert_eq!(kind(&t).as_deref(), Some("permission"));
+        assert!(t.ps().unwrap().seq > seq);
+        // Its next report of a box begins as a permission again.
+        assert!(t.saw(q("Which color do you want?"), 120));
+        t.feed(&rep("state=working:app=dsh"), 14);
+        t.feed(&rep(DSH_ASKS), 15);
+        assert_eq!(kind(&t).as_deref(), Some("permission"));
+        // Others say what they ask themselves.
+        let mut o = Tracker::default();
+        o.feed(&rep("state=blocked:app=claude-code:kind=question"), 1);
+        assert_eq!(kind(&o).as_deref(), Some("question"));
+    }
 
     #[test]
     fn what_the_screen_asks_joins_the_question_and_another_is_a_new_one() {

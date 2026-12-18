@@ -3950,6 +3950,77 @@ async fn codex_questions_are_read_off_its_screen() {
     w.stop().await;
 }
 
+/// dsh-tui (0.3.0-rc.3) with `panel` as its box, drawn the way it does (`gui/test/term/dsh_samples`), and the report it
+/// sends for every box; then it takes keys as `cat` does. No panel: only the report.
+fn dsh_asks(panel: &[&str]) -> Vec<String> {
+    let rule = "─".repeat(40);
+    let mut rows: Vec<&str> = vec![];
+    if !panel.is_empty() {
+        rows.extend(["› RUNX now", "○ Tool / bash · echo hi", "  $ echo hi", "  Probe the box", "dsh> Complete or press Esc in the panel below.", &rule]);
+        rows.extend(panel);
+        rows.extend(["session RUNX now · /tmp", " deepseek-flash · high · running"]);
+    }
+    let screen = rows.join("\r\n");
+    let script = "printf '%s' \"$1\"; printf '\\033]7501;state=blocked:app=dsh:kind=question:msg=V2FpdGluZyBmb3IgeW91ciBpbnB1dOKApg==\\007'; exec cat";
+    vec!["/bin/sh".into(), "-c".into(), script.into(), "sh".into(), screen]
+}
+
+const DSH_REQUEST: &[&str] = &["Approval required", " Tool / bash", " Allow this operation with danger-full-access permissions: Probe", "", " [a] Allow once   [r] Reject"];
+const DSH_QUESTION: &[&str] =
+    &["Question · Color", "Which color do you want?", "", " ❯ Red", "   Blue", "   Other answer…", "", " ↑/↓ move · Enter select · Esc cancel"];
+
+#[tokio::test]
+async fn a_dsh_request_is_only_a_persons_and_its_question_anyones() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_b, boss) = window(&w, "boss", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": boss})).await;
+    let start = |panel: &'static [&'static str], name: &'static str| {
+        let (w, boss) = (&w, boss.clone());
+        async move {
+            let argv = dsh_asks(panel);
+            let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+            child(w, name, &argv, &boss, "boss").await
+        }
+    };
+    let keys = |kid: &str, seq: u64, text: &str, keys: &[&str], enter: bool| {
+        json!({"op": "say", "here": DEV, "caller": caller(&boss), "term": kid, "text": text, "enter": enter, "keys": keys, "answer": seq})
+    };
+    // A request to run something: dsh reports a question, rapp takes it for a permission.
+    let (win, kid) = start(DSH_REQUEST, "dsh1").await;
+    let row = wait_ask(&w, &kid).await;
+    assert_eq!((&row["ps"]["kind"], &row["ps"]["ask"]["kind"], &row["ps"]["ask"]["text"]), (&json!("permission"), &json!("command"), &json!("echo hi")), "{row}");
+    let seq = row["st"]["seq"].as_u64().unwrap();
+    // The one who opened it cannot press "Allow once": not `a`, not Enter, not `y`, not `--allow-once`.
+    for (text, k, enter) in [("a", &[][..], false), ("", &["Enter"][..], false), ("y", &[][..], true), ("a", &["Enter"][..], false)] {
+        let r = one(&w, keys(&kid, seq, text, k, enter)).await;
+        assert_eq!(r["error"], "only person", "{text:?} {k:?}: {r}");
+    }
+    let r = one(&w, json!({"op": "say", "here": DEV, "caller": caller(&boss), "term": kid, "text": "", "enter": false, "keys": [], "answer": seq, "allow_once": true})).await;
+    assert_eq!(r["error"], "only person", "{r}");
+    // A person may.
+    let r = w.ask(json!({"op": "reply", "term": kid, "seq": seq, "text": "a"})).await;
+    assert_eq!(r, [json!({"ok": true})]);
+    win.wait_output("a");
+    // Before its screen was read: a permission too.
+    let (_w2, kid2) = start(&[], "dsh2").await;
+    let seq2 = wait_st(&w, &kid2, "blocked").await;
+    let row2 = row_of(&w, &kid2).await;
+    assert_eq!((&row2["ps"]["kind"], &row2["ps"]["ask"]), (&json!("permission"), &Value::Null), "{row2}");
+    assert_eq!(one(&w, keys(&kid2, seq2, "a", &[], false)).await["error"], "only person");
+    // A question it shows is a question: the text is the answer.
+    let (win3, kid3) = start(DSH_QUESTION, "dsh3").await;
+    let row3 = wait_ask(&w, &kid3).await;
+    assert_eq!((&row3["ps"]["kind"], &row3["ps"]["ask"]["options"]), (&json!("question"), &json!(["Red", "Blue"])), "{row3}");
+    let r = one(&w, keys(&kid3, row3["st"]["seq"].as_u64().unwrap(), "Blue", &[], true)).await;
+    assert_eq!(r["ok"], true, "{r}");
+    win3.wait_output("Blue");
+    let decided: Vec<String> = audit_lines(root.path()).iter().map(|l| l["decision"].as_str().unwrap().to_string()).collect();
+    // The person's answer is counted as one (a text, not the keys rapp would send for "Allow once").
+    assert_eq!(decided, ["refused", "refused", "refused", "refused", "refused", "answered", "refused"], "{decided:?}");
+    w.stop().await;
+}
+
 /// A program that asks `msg` (a permission of Claude Code's), then takes keys as `cat` does.
 fn asks(msg: &str, kind: &str) -> Vec<String> {
     use base64::Engine as _;

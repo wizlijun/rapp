@@ -60,8 +60,29 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
         // checked (spec §4.10).
         "opencode" => Check::Fine,
         "agy" => agy(start, dir, home),
+        "dsh-tui" => dsh(home),
         _ => Check::Unknown(prog),
     }
+}
+
+/// dsh-tui's own settings: `/permission` in a session writes its preset there for every session after it.
+const DSH_PATCH: &str = ".dsh/profiles/tui/cordis.patch.yml";
+
+/// dsh-tui (0.3.0-rc.3): `defaultPreset: danger-full-access` or `approval: never` in its settings runs everything without
+/// asking. A `!!js` there is code run at its start: what it sets cannot be told.
+fn dsh(home: &Path) -> Check {
+    let f = home.join(DSH_PATCH);
+    let Ok(text) = std::fs::read_to_string(&f) else { return Check::Fine };
+    let set = |key: &str, value: &str| {
+        text.lines().any(|l| l.split('#').next().unwrap_or("").trim().strip_prefix(key).and_then(|r| r.strip_prefix(':')).is_some_and(|v| v.trim().trim_matches(['"', '\'']) == value))
+    };
+    if set("defaultPreset", rapp_term::gate::DSH_ALL) || set("approval", "never") {
+        return Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("{} 里的 defaultPreset 不要用 danger-full-access（在 dsh-tui 里打 /permission workspace-write 也行）", shown(&f, home))));
+    }
+    if text.contains("!!js") {
+        return Check::Unknown("dsh-tui".into());
+    }
+    Check::Fine
 }
 
 /// Antigravity's settings of the user.
@@ -155,6 +176,27 @@ mod tests {
 
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn dsh_tui_set_to_run_everything_is_not_started() {
+        let t = tempfile::tempdir().unwrap();
+        let (home, dir) = (t.path().join("home"), t.path().join("host"));
+        let f = home.join(DSH_PATCH);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let with = |text: &str| {
+            std::fs::write(&f, text).unwrap();
+            check(&argv(&["dsh-tui"]), &dir, &home)
+        };
+        // As `/permission danger-full-access` writes it.
+        let written = "- id: permission\n  name: \"@deepseek-ai/dsh-permission-presets\"\n  config:\n    defaultPreset: danger-full-access\n";
+        assert!(matches!(with(written), Check::AllowAll(_)));
+        assert!(matches!(with("    approval: never\n"), Check::AllowAll(_)));
+        assert_eq!(with("    defaultPreset: workspace-write\n    # defaultPreset: danger-full-access\n"), Check::Fine);
+        assert_eq!(with("x: !!js |\n  require('fs')\n"), Check::Unknown("dsh-tui".into()));
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(check(&argv(&["dsh-tui"]), &dir, &home), Check::Fine);
+        assert!(matches!(check(&argv(&["dsh-tui", "--preset", "danger-full-access"]), &dir, &home), Check::AllowAll(_)));
     }
 
     #[cfg(target_os = "macos")]

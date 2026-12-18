@@ -202,6 +202,107 @@ const CODEX_YES: &str = "1. Yes, proceed (y)";
 const CODEX_END: &str = "Press enter to confirm or esc to cancel";
 const CODEX_FOCUS: char = '›';
 
+/// What dsh-tui (0.3.0-rc.3) asks, read off its screen. Its reports say `kind=question` for every box
+/// (`docs/superpowers/specs/2026-12-18-rapp-dsh-tui-design.md` §3.1), so the box is the one place that tells a request
+/// to run something from a question. The box is drawn inline at the bottom: the prompt row (`dsh> …`), a rule across
+/// the window, the box, then the session row and the footer.
+///
+/// A request (`Approval required`) reads as `command`, with the command from the tool's card above the prompt row; a
+/// question (`Question`) as `question`; a plan to approve (`Plan review`) as `plan`. Anything else is nothing.
+pub fn dsh(lines: &[String], cols: u16) -> Option<Seen> {
+    let plain: Vec<String> = lines.iter().map(|l| crate::screen::strip_escapes(l).trim_end().to_string()).collect();
+    let rule = plain.iter().rposition(|l| l.chars().count() >= 20 && l.chars().all(|c| c == '─'))?;
+    let prompt = rule.checked_sub(1)?;
+    if !plain[prompt].starts_with(DSH_PROMPT) {
+        return None;
+    }
+    let title = rule + 1;
+    let head = plain.get(title)?.trim();
+    let rows = &plain[title + 1..];
+    let norm = |r: &str| r.split_whitespace().collect::<Vec<_>>().join(" ");
+    // `Question`, with ` · ` and what it is about, and ` 1/2` when there are several.
+    let progress = |r: &str| r.split_once('/').is_some_and(|(a, b)| [a, b].iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())));
+    let titled = |names: &[&str]| {
+        names.iter().any(|n| head.strip_prefix(n).is_some_and(|r| r.is_empty() || r.starts_with(" · ") || r.strip_prefix(' ').is_some_and(progress)))
+    };
+    let ask = if DSH_APPROVAL.contains(&head) {
+        let buttons = rows.iter().find_map(|r| DSH_BUTTONS.iter().find(|(row, _)| norm(r) == *row).map(|(_, b)| b))?;
+        let (text, whole) = dsh_command(&plain[..prompt], cols)?;
+        Ask { kind: "command".into(), text, options: vec![], whole, buttons: buttons.iter().map(|b| b.to_string()).collect(), of: None }
+    } else if titled(&DSH_QUESTION) {
+        let hint = rows.iter().position(|r| DSH_HINTS.contains(&r.trim()))?;
+        let blank = rows[..hint].iter().position(|r| r.trim().is_empty())?;
+        let text = rows[..blank].iter().map(|r| r.trim()).collect::<Vec<_>>().join("\n");
+        // An option is ` ❯ x` or `   x`; what it says under it is dim, as is nothing else there.
+        let raw = &lines[title + 1..];
+        let options: Vec<String> = (blank + 1..hint)
+            .filter(|&i| !rows[i].trim().is_empty())
+            .filter(|&i| !raw[i].trim_start().starts_with("\x1b[0;2m"))
+            .map(|i| rows[i].trim().trim_start_matches('❯').trim().to_string())
+            .filter(|o| !DSH_OWN_ANSWER.contains(&o.as_str()))
+            .collect();
+        if text.is_empty() || text.len() > MAX_TEXT {
+            return None;
+        }
+        let whole = rows[..blank].iter().all(|r| width(r) < usize::from(cols));
+        Ask { kind: "question".into(), text, options, whole, buttons: vec![], of: None }
+    } else if titled(&DSH_PLAN) {
+        let text = rows.iter().take_while(|r| !r.trim().is_empty()).map(|r| r.trim()).collect::<Vec<_>>().join("\n");
+        Ask { kind: "plan".into(), text: if text.is_empty() { head.to_string() } else { text }, options: vec![], whole: false, buttons: vec![], of: None }
+    } else {
+        return None;
+    };
+    Some(Seen { ask, cols, focus: None })
+}
+
+/// The command of the tool card that waits (`○ Tool / bash · …` and its `$ …` rows, then what it is for) at the end of
+/// `above`; for another tool, its name and what the card says of it. Whether that is sure to be all of it.
+fn dsh_command(above: &[String], cols: u16) -> Option<(String, bool)> {
+    let card = above.iter().rposition(|r| r.starts_with(DSH_WAITING))?;
+    let head = above[card].trim_start_matches(DSH_WAITING).trim();
+    let tool = DSH_TOOL.iter().find_map(|t| head.strip_prefix(t))?;
+    let (name, summary) = tool.split_once(" · ").unwrap_or((tool, ""));
+    // A title of several lines may be drawn over, wrongly, by the rows after it: the command begins at the `$ `.
+    let first = above[card + 1..].iter().position(|r| r.starts_with("  $ ")).map(|i| card + 1 + i);
+    let rows: Vec<&str> = first.map(|f| above[f..].iter().map(String::as_str).collect()).unwrap_or_default();
+    let Some(cmd) = rows.first().and_then(|r| r.strip_prefix("  $ ")) else {
+        let text = if summary.is_empty() { name.trim().to_string() } else { format!("{} · {summary}", name.trim()) };
+        return (!text.is_empty()).then_some((text, false));
+    };
+    let fits = |r: &str| width(r) < usize::from(cols);
+    let (text, whole) = match rows.len() {
+        // The command, maybe what it is for: one row, and the card's title says the same.
+        1 | 2 => (cmd.trim().to_string(), fits(rows[0]) && summary == cmd.trim() && !summary.ends_with("...")),
+        // Wrapped, or of several lines: the last row is what it is for.
+        n => {
+            let mut v = vec![cmd.trim()];
+            v.extend(rows[1..n - 1].iter().map(|r| r.trim()));
+            (v.join("\n"), false)
+        }
+    };
+    (!text.is_empty() && text.len() <= MAX_TEXT).then_some((text, whole))
+}
+
+const DSH_PROMPT: &str = "dsh>";
+const DSH_APPROVAL: [&str; 2] = ["Approval required", "需要审批"];
+const DSH_QUESTION: [&str; 2] = ["Question", "问题"];
+const DSH_PLAN: [&str; 2] = ["Plan review", "计划评审"];
+/// The row of the request's keys, as words, and the buttons it has.
+const DSH_BUTTONS: [(&str, [&str; 2]); 2] = [("[a] Allow once [r] Reject", ["Allow once", "Reject"]), ("[a] 允许一次 [r] 拒绝", ["允许一次", "拒绝"])];
+/// The last row of a question's box: picking one, ticking several, or typing one's own.
+const DSH_HINTS: [&str; 6] = [
+    "↑/↓ move · Enter select · Esc cancel",
+    "↑/↓ move · Space toggle · Enter confirm · Esc cancel",
+    "Type an answer · Enter confirm · Esc back",
+    "↑/↓ 移动 · Enter 选择 · Esc 取消",
+    "↑/↓ 移动 · Space 切换 · Enter 确认 · Esc 取消",
+    "输入答案 · Enter 确认 · Esc 返回",
+];
+const DSH_OWN_ANSWER: [&str; 2] = ["Other answer…", "其他答案…"];
+/// A tool card that has not run yet, and how its title begins.
+const DSH_WAITING: &str = "○ ";
+const DSH_TOOL: [&str; 2] = ["Tool / ", "工具 / "];
+
 /// The rows behind the bar, down to the end of the screen: with their colours (and whether a panel was cut off), and
 /// as text without the bar. What the program itself shows in the box has the bar in front as well, so nothing it shows
 /// can begin a box: the title is the first thing in there.
@@ -425,6 +526,82 @@ pub(super) mod tests {
                 .map(|s| s.to_string()),
         );
         v
+    }
+
+    fn dsh_sample(name: &str) -> (u16, Vec<String>) {
+        let p = format!("{}/../../gui/test/term/dsh_samples/dsh-{name}-120.json", env!("CARGO_MANIFEST_DIR"));
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap_or_else(|e| panic!("{p}: {e}"))).unwrap();
+        let lines = v["lines"].as_array().unwrap().iter().map(|l| l[0].as_str().unwrap().to_string()).collect();
+        (v["cols"].as_u64().unwrap() as u16, lines)
+    }
+
+    fn dsh_seen(name: &str) -> Option<Ask> {
+        let (cols, lines) = dsh_sample(name);
+        dsh(&lines, cols).map(|s| s.ask)
+    }
+
+    /// Replaces the row that is `from` (as text) with `to`.
+    fn dsh_with(name: &str, from: &str, to: &str) -> Vec<String> {
+        let (_, mut l) = dsh_sample(name);
+        let i = l.iter().position(|r| crate::screen::strip_escapes(r).trim() == from).unwrap_or_else(|| panic!("{from}"));
+        l[i] = to.to_string();
+        l
+    }
+
+    #[test]
+    fn dsh_reads_a_request_with_its_command() {
+        let buttons = |b: [&str; 2]| b.map(String::from).to_vec();
+        let en = dsh_seen("approval-en").unwrap();
+        assert_eq!((en.kind.as_str(), en.text.as_str(), en.whole, en.buttons), ("command", "echo approval-probe", true, buttons(["Allow once", "Reject"])));
+        let zh = dsh_seen("approval-zh").unwrap();
+        assert_eq!((zh.kind.as_str(), zh.text.as_str(), zh.whole, zh.buttons), ("command", "echo approval-probe", true, buttons(["允许一次", "拒绝"])));
+        // Wrapped: all of its rows, not what it is for, and maybe not all of it.
+        let long = dsh_seen("approval-long-en").unwrap();
+        assert!(long.text.starts_with("echo word00") && long.text.ends_with("word39") && !long.whole, "{long:?}");
+        // Several lines: its title is drawn over, the `$ ` rows are there.
+        let multi = dsh_seen("approval-multi-en").unwrap();
+        assert_eq!((multi.text.as_str(), multi.whole), ("echo one\necho two\necho three", false));
+    }
+
+    #[test]
+    fn dsh_reads_a_question() {
+        for name in ["question-en", "question-zh"] {
+            let q = dsh_seen(name).expect(name);
+            assert_eq!((q.kind.as_str(), q.text.as_str(), q.options.clone(), q.whole), ("question", "Which color do you want?", vec!["Red".to_string(), "Blue".into()], true), "{name}");
+        }
+        // One of several, and with no word on what it is about.
+        for title in ["Question · Color 1/2", "Question", "问题 2/3"] {
+            let l = dsh_with("question-en", "Question · Color", title);
+            assert_eq!(dsh(&l, 120).map(|s| s.ask.kind), Some("question".into()), "{title}");
+        }
+    }
+
+    #[test]
+    fn dsh_reads_a_plan_as_no_question() {
+        for title in ["Plan review", "计划评审 · 方案"] {
+            let l = dsh_with("question-en", "Question · Color", title);
+            assert_eq!(dsh(&l, 120).map(|s| s.ask.kind), Some("plan".into()), "{title}");
+        }
+    }
+
+    #[test]
+    fn dsh_reads_nothing_else() {
+        assert_eq!(dsh_seen("idle-en"), None);
+        // Still being drawn: no keys under a request, no hint under a question.
+        assert_eq!(dsh(&dsh_with("approval-en", "[a] Allow once   [r] Reject", ""), 120), None);
+        assert_eq!(dsh(&dsh_with("question-en", "↑/↓ move · Enter select · Esc cancel", ""), 120), None);
+        // A title nobody knows, or a question's word that only begins like one.
+        assert_eq!(dsh(&dsh_with("question-en", "Question · Color", "Questions"), 120), None);
+        assert_eq!(dsh(&dsh_with("approval-en", "Approval required", "Approval"), 120), None);
+        // Not under dsh's own prompt row.
+        assert_eq!(dsh(&dsh_with("question-en", "dsh> Complete or press Esc in the panel below.", "› Question"), 120), None);
+        // What the model writes above the prompt is no box, even when it looks like one.
+        let (_, mut l) = dsh_sample("idle-en");
+        let at = l.iter().position(|r| crate::screen::strip_escapes(r).starts_with("dsh>")).unwrap();
+        l[at - 3] = "─".repeat(120);
+        l[at - 2] = "Question · Color".into();
+        l[at - 1] = "↑/↓ move · Enter select · Esc cancel".into();
+        assert_eq!(dsh(&l, 120), None);
     }
 
     #[test]
