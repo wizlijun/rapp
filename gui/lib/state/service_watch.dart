@@ -87,7 +87,7 @@ List<String> serviceDetailLines(PublicService s, ServiceOutage o, DateTime now) 
   if (s == PublicService.shareLink) {
     retry = '你下次生成外链时再试，或者点「重试」';
   } else if (next != null && next.isAfter(now)) {
-    retry = '正在重试，下一次 ${clockWords(next)}（${next.difference(now).inSeconds + 1} 秒后）';
+    retry = '正在重试，下一次 ${clockWords(next)}（${(next.difference(now).inMilliseconds + 999) ~/ 1000} 秒后）';
   } else {
     retry = '正在自动重试';
   }

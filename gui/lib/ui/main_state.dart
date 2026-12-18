@@ -865,7 +865,8 @@ class MainState extends ChangeNotifier {
     if (_disposed) return;
     final h = hub;
     final net = h?.net;
-    if (net != _netFed) {
+    // A new `net` event (even one equal to the last: the same backoff again) sets the next try anew.
+    if (!identical(net, _netFed)) {
       _netFed = net;
       final ms = net?.retryInMs;
       _netNextTry = net?.level == NetLevel.down && ms != null ? _now().add(Duration(milliseconds: ms)) : null;
