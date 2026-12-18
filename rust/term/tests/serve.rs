@@ -3956,7 +3956,7 @@ fn dsh_asks(panel: &[&str]) -> Vec<String> {
     let rule = "─".repeat(40);
     let mut rows: Vec<&str> = vec![];
     if !panel.is_empty() {
-        rows.extend(["› RUNX now", "○ Tool / bash · echo hi", "  $ echo hi", "  Probe the box", "dsh> Complete or press Esc in the panel below.", &rule]);
+        rows.extend(["› RUNX now", "○ Tool / bash · ls -la", "  $ ls -la", "  Probe the box", "dsh> Complete or press Esc in the panel below.", &rule]);
         rows.extend(panel);
         rows.extend(["session RUNX now · /tmp", " deepseek-flash · high · running"]);
     }
@@ -3989,7 +3989,7 @@ async fn a_dsh_request_is_only_a_persons_and_its_question_anyones() {
     // A request to run something: dsh reports a question, rapp takes it for a permission.
     let (win, kid) = start(DSH_REQUEST, "dsh1").await;
     let row = wait_ask(&w, &kid).await;
-    assert_eq!((&row["ps"]["kind"], &row["ps"]["ask"]["kind"], &row["ps"]["ask"]["text"]), (&json!("permission"), &json!("command"), &json!("echo hi")), "{row}");
+    assert_eq!((&row["ps"]["kind"], &row["ps"]["ask"]["kind"], &row["ps"]["ask"]["text"]), (&json!("permission"), &json!("command"), &json!("ls -la")), "{row}");
     let seq = row["st"]["seq"].as_u64().unwrap();
     // The one who opened it cannot press "Allow once": not `a`, not Enter, not `y`, not `--allow-once`.
     for (text, k, enter) in [("a", &[][..], false), ("", &["Enter"][..], false), ("y", &[][..], true), ("a", &["Enter"][..], false)] {
@@ -4018,6 +4018,50 @@ async fn a_dsh_request_is_only_a_persons_and_its_question_anyones() {
     let decided: Vec<String> = audit_lines(root.path()).iter().map(|l| l["decision"].as_str().unwrap().to_string()).collect();
     // The person's answer is counted as one (a text, not the keys rapp would send for "Allow once").
     assert_eq!(decided, ["refused", "refused", "refused", "refused", "refused", "answered", "refused"], "{decided:?}");
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn a_dsh_request_is_allowed_with_a_and_refused_with_r() {
+    let root = gate_root(&["read-only"]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_b, boss) = window(&w, "boss", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": boss})).await;
+    let start = |name: &'static str| {
+        let (w, boss) = (&w, boss.clone());
+        async move {
+            let argv = dsh_asks(DSH_REQUEST);
+            let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+            child(w, name, &argv, &boss, "boss").await
+        }
+    };
+    let answer = |kid: &str, seq: u64, flag: &str| {
+        json!({"op": "say", "here": DEV, "caller": caller(&boss), "term": kid, "text": "", "enter": false, "keys": [], "answer": seq, flag: true})
+    };
+    // What is open (`ls -la` only reads): the Host's `--allow-once` presses `a`, as with any permission.
+    let (win, kid) = start("dsh-a").await;
+    let seq = wait_ask(&w, &kid).await["st"]["seq"].as_u64().unwrap();
+    let r = one(&w, answer(&kid, seq, "allow_once")).await;
+    assert_eq!(r["ok"], true, "{r}");
+    win.wait_output("a");
+    // Its `--deny` presses `r`.
+    let (win2, kid2) = start("dsh-r").await;
+    let seq2 = wait_ask(&w, &kid2).await["st"]["seq"].as_u64().unwrap();
+    assert_eq!(one(&w, answer(&kid2, seq2, "deny")).await["ok"], true);
+    win2.wait_output("r");
+    // A person's `a` and `r` from the phone count as allowed once and refused.
+    let (win3, kid3) = start("dsh-p").await;
+    let seq3 = wait_ask(&w, &kid3).await["st"]["seq"].clone();
+    assert_eq!(w.ask(person(&kid3, &seq3, "a", None)).await, [json!({"ok": true})]);
+    win3.wait_output("a");
+    let (win4, kid4) = start("dsh-q").await;
+    let seq4 = wait_ask(&w, &kid4).await["st"]["seq"].clone();
+    assert_eq!(w.ask(person(&kid4, &seq4, "r", None)).await, [json!({"ok": true})]);
+    win4.wait_output("r");
+    let decided: Vec<(String, String)> =
+        audit_lines(root.path()).iter().map(|l| (l["who"].as_str().unwrap().into(), l["decision"].as_str().unwrap().into())).collect();
+    let want = [("term", "allowed_once"), ("term", "denied"), ("person", "allowed_once"), ("person", "denied")];
+    assert_eq!(decided, want.map(|(a, b)| (a.to_string(), b.to_string())), "{decided:?}");
     w.stop().await;
 }
 

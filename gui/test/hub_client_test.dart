@@ -1143,6 +1143,14 @@ void main() {
       expect(r[5].ps!.progress, 42);
     });
 
+    test("dsh-tui's own words for every turn and every box are no message", () {
+      for (final m in ['Working…', 'Waiting for your input…', '运行中…', '等待你的输入…']) {
+        expect(saidMsg('dsh', m), isNull, reason: m);
+        expect(saidMsg('other', m), m);
+      }
+      expect(saidMsg('dsh', 'echo hi'), 'echo hi');
+    });
+
     test('what opencode asks is its message, its own words never are', () async {
       Map<String, Object> row(String id, Map<String, Object> more) =>
           {'id': 'term:pty:$id', 'ps': {'state': 'blocked', 'app': 'opencode', 'msg': 'Permission needs input', ...more}};

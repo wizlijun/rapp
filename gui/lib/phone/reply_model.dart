@@ -166,6 +166,9 @@ CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? se
   final tool = toolOf(row);
   if (tool?.id == 'opencode') return _opencode(target, row.ps!);
   if (tool?.id == 'codex' && row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command') return _codex(target, seq, row.ps!.ask!);
+  if (tool?.id == 'dsh') {
+    return row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command' ? _dsh(target, seq, row.ps!.ask!) : const CardReply.none();
+  }
   final keys = toolKeysOf(tool);
   if (tool == null || keys == null) return const CardReply.none();
   if (tool.id == 'claude-code' && row.ps?.kind == 'permission' && row.ps?.msg == trustFolderMsg) return _trustFolder(target, seq);
@@ -203,6 +206,20 @@ CardReply _codex(ReplyTarget target, int? seq, TermAsk ask) => CardReply(ReplyKi
     seq: seq,
     allow: ask.whole ? const ['y'] : null,
     deny: const ['Esc'],
+    plain: ask.text.contains('\n') ? null : plainWords(ask.text) ?? plainWordsForTool('Bash'),
+    risk: _risk(ask.text),
+    quote: ask.text,
+    quoteAll: true,
+    note: ask.whole ? null : '命令可能没显示全，进去看过再答');
+
+/// dsh-tui's request, read off its screen by the device (measured with 0.3.0-rc.3): `a` allows it once, `r` refuses it.
+/// The box has no 「总是允许」. A command that may go on, or another tool's request, gets no 「允许」. Its questions move
+/// with the arrows, not digits: they are answered in the session.
+CardReply _dsh(ReplyTarget target, int? seq, TermAsk ask) => CardReply(ReplyKind.approve,
+    target: target,
+    seq: seq,
+    allow: ask.whole ? const ['a'] : null,
+    deny: const ['r'],
     plain: ask.text.contains('\n') ? null : plainWords(ask.text) ?? plainWordsForTool('Bash'),
     risk: _risk(ask.text),
     quote: ask.text,

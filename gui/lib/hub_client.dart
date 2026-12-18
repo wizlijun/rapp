@@ -485,9 +485,16 @@ class TermAsk {
   String? get line => (kind == 'scope' ? of : text)?.trim().replaceAll(RegExp(r'\s+'), ' ');
 }
 
-/// A program's message, without the fixed words OpenCode reports for every question.
-String? saidMsg(String? app, String? msg) =>
-    app == 'opencode' && (msg == 'Permission needs input' || msg == 'Input needs response') ? null : msg;
+/// A program's message, without the fixed words OpenCode reports for every question, and dsh-tui for every question
+/// and every turn.
+String? saidMsg(String? app, String? msg) => switch (app) {
+      'opencode' when msg == 'Permission needs input' || msg == 'Input needs response' => null,
+      'dsh' when _dshFixed.contains(msg) => null,
+      _ => msg,
+    };
+
+/// What dsh-tui (0.3.0-rc.3) reports while it works and while it waits, in English and in Chinese.
+const _dshFixed = {'Working…', 'Waiting for your input…', '运行中…', '等待你的输入…'};
 
 const _psStates = {'idle', 'working', 'done', 'error', 'blocked'};
 
