@@ -109,7 +109,7 @@ const landingCopy = {
     demoPlaceholder: 'Demo video coming soon: Claude Code, Antigravity, OpenCode and dsh-\u2060tui on one screen.',
     downloadsLead: 'Install rApp on each computer that runs your agents, and on the phone or tablet you carry.',
     faqTitle: 'Questions',
-    faqMore: 'More answers:', cmpRc: 'Claude Code Remote Control vs rApp', cmpRcHref: '/compare/claude-code-remote-control-vs-rapp', cmpApprove: 'Approve Codex, OpenCode and agy prompts from your phone', cmpApproveHref: '/guides/approve-agent-prompts-from-phone', cmpSeveral: 'Coding agents on several computers', cmpSeveralHref: '/guides/coding-agents-on-several-computers', compare: 'Compare', compareHref: '/compare/claude-code-remote-control-vs-rapp',
+    faqMore: 'More answers: ', cmpRc: 'Claude Code Remote Control vs rApp', cmpRcHref: '/compare/claude-code-remote-control-vs-rapp', cmpApprove: 'Approve Codex, OpenCode and agy prompts from your phone', cmpApproveHref: '/guides/approve-agent-prompts-from-phone', cmpSeveral: 'Coding agents on several computers', cmpSeveralHref: '/guides/coding-agents-on-several-computers', compare: 'Compare', compareHref: '/compare/claude-code-remote-control-vs-rapp',
     q1: 'Which agents and versions work?',
     a1: 'Claude Code 2.1.295 or later, Codex 0.163.0+, Antigravity CLI (agy) 1.4.0+ and OpenCode 2.4.5+. dsh-tui support is new and was tested with 0.3.0-rc.3. Run the agents on a Mac or a Linux computer.',
     q2: 'Do I start my agents differently?',
