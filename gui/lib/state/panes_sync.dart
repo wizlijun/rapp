@@ -1,5 +1,6 @@
 // 布局 as a synced document (sync spec §7.2, layout spec §6.11): the merge is the layout spec's per-key one
 // (`mergePanes`). The local `at` rides in panes.json as `at`; the center gets only layouts, order and deletes.
+import '../l10n/root/root_now.dart';
 import '../layout/layout_controller.dart';
 import '../layout/layout_store.dart';
 import 'doc_sync.dart';
@@ -15,7 +16,7 @@ class PanesSyncDoc extends SyncedDoc {
   @override
   String get name => 'panes';
   @override
-  String get label => '布局';
+  String get label => rootNow.panesSyncLabel;
 
   @override
   int get at {

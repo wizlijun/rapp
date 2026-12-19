@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../data_dir.dart' show writePrivate;
+import '../l10n/root/root_now.dart';
 import '../state/center_part.dart';
 import '../state/state_link.dart';
 import '../state/sync_log.dart';
@@ -60,21 +61,21 @@ class PosFailed extends PosStatus {
 
 /// 取不到的原因，一句话（「取不到位置：」「位置没取到：」后面那段）。[mac]：这台是 Mac。
 String posFailReason(PosFail f, {bool mac = false}) => switch (f) {
-      PosFail.denied => '没给 rApp 定位权限',
-      PosFail.off => mac ? '这台 Mac 的定位服务关着' : '手机的定位服务关着',
-      PosFail.timeout => '15 秒没定到，换个地方再试',
-      PosFail.error => '定位出了错，过一会儿再试',
+      PosFail.denied => rootNow.posReporterFailDenied,
+      PosFail.off => mac ? rootNow.posReporterFailOffMac : rootNow.posReporterFailOffPhone,
+      PosFail.timeout => rootNow.posReporterFailTimeout,
+      PosFail.error => rootNow.posReporterFailError,
     };
 
 String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
 String posStatusText(PosStatus s, {bool mac = false}) => switch (s) {
-      PosIdle() => '点一下卡片就会记下位置',
-      PosSent(:final at, :final where) => '${_hm(at)} 记下：$where',
-      PosSame(:final at, :final where) => '${_hm(at)} 看过，还在：$where',
-      PosQueued(:final at, :final count) => '${_hm(at)} 记下了，还没交给中心服务（攒了 $count 条）',
-      PosOldCenter() => '中心服务还不认位置，先升级中心服务',
-      PosFailed(:final fail) => '取不到位置：${posFailReason(fail, mac: mac)}',
+      PosIdle() => rootNow.posReporterIdle,
+      PosSent(:final at, :final where) => rootNow.posReporterSent(_hm(at), where),
+      PosSame(:final at, :final where) => rootNow.posReporterSame(_hm(at), where),
+      PosQueued(:final at, :final count) => rootNow.posReporterQueued(_hm(at), count),
+      PosOldCenter() => rootNow.posReporterOldCenter,
+      PosFailed(:final fail) => rootNow.posReporterFailed(posFailReason(fail, mac: mac)),
     };
 
 bool posStatusIsError(PosStatus s) => s is PosFailed;
@@ -84,7 +85,7 @@ String _where(Map<String, Object?> rec) {
   final a = rec['addr'];
   if (a is String && a.isNotEmpty) return a;
   String c(Object? v) => v is num ? v.toStringAsFixed(5) : '?';
-  return '${c(rec['lat'])}, ${c(rec['lon'])}（查不出地名）';
+  return rootNow.posReporterNoPlace(c(rec['lat']), c(rec['lon']));
 }
 
 class PosReporter extends CenterPart {
@@ -207,7 +208,7 @@ class PosReporter extends CenterPart {
       _lastFail = now;
       if (_warned != f) {
         _warned = f;
-        onError?.call('位置没取到：${posFailReason(f, mac: os == 'macos')}');
+        onError?.call(rootNow.posReporterFetchFailed(posFailReason(f, mac: os == 'macos')));
       }
       _save();
       _notify();

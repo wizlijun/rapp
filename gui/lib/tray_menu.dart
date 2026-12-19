@@ -2,6 +2,7 @@
 // The tray adds 显示 rApp and 退出 around them; the Dock has its own (system) items for those.
 import 'package:tray_manager/tray_manager.dart';
 
+import 'l10n/root/root_now.dart';
 import 'ui/lamp.dart';
 import 'ui/main_state.dart';
 import 'ui/pinned_cards.dart';
@@ -68,11 +69,11 @@ List<MenuFavorite> menuFavorites(List<AppRef> idle,
 List<MenuItem> trayItems(List<SessionEntry> sessions,
         {List<MenuFavorite> favorites = const [], Set<String> folded = const {}}) =>
     [
-      MenuItem(key: 'show', label: '显示 rApp'),
+      MenuItem(key: 'show', label: rootNow.trayMenuShow),
       MenuItem.separator(),
       ..._body(sessions, favorites, folded),
       MenuItem.separator(),
-      MenuItem(key: 'quit', label: '退出'),
+      MenuItem(key: 'quit', label: rootNow.trayMenuQuit),
     ];
 
 List<MenuItem> dockItems(List<SessionEntry> sessions,
@@ -87,7 +88,7 @@ List<MenuItem> _body(List<SessionEntry> allSessions, List<MenuFavorite> allFavor
   // A ★ with a session listed here is that session's line, not a second one (SF-261213-21).
   final idle = {for (final a in idleFavoritesOf([for (final f in allFavorites) f.app], sessions)) a.key};
   final favorites = [for (final f in allFavorites) if (!folded.contains(f.app.device) && idle.contains(f.app.key)) f];
-  if (sessions.isEmpty && favorites.isEmpty) return [MenuItem(label: '没有打开的会话', disabled: true)];
+  if (sessions.isEmpty && favorites.isEmpty) return [MenuItem(label: rootNow.trayMenuNoSessions, disabled: true)];
   final hosts = <String, _Host>{};
   for (final g in groupSessions(sessions, Grouping.device)) {
     for (final e in g.entries) {
@@ -107,11 +108,11 @@ List<MenuItem> _body(List<SessionEntry> allSessions, List<MenuFavorite> allFavor
   });
   return [
     for (final h in order) ...[
-      MenuItem(label: '${h.name}${h.offline ? '（离线）' : ''}', disabled: true),
+      MenuItem(label: h.offline ? rootNow.trayMenuHostOffline(h.name) : h.name, disabled: true),
       for (final e in h.open)
         MenuItem(
           key: '$sessionKeyPrefix${e.key}',
-          label: '  ● ${e.title}${e.lamp == Lamp.disconnected ? '（已断开）' : ''}',
+          label: '  ● ${e.lamp == Lamp.disconnected ? rootNow.trayMenuSessionDisconnected(e.title) : e.title}',
         ),
       for (final f in h.idle)
         MenuItem(key: '$favKeyPrefix${f.app.key}', label: '     ${f.app.name}', disabled: f.offline),

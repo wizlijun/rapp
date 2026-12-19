@@ -1,4 +1,5 @@
 // One text terminal of the demo: what is on its screen and what typing does. Nothing here runs a real command.
+import '../l10n/root/root_now.dart';
 import '../term/char_width.dart';
 
 const _dim = '\x1b[2m', _green = '\x1b[32m', _yellow = '\x1b[33m', _cyan = '\x1b[36m', _off = '\x1b[0m';
@@ -95,7 +96,8 @@ abstract class DemoTerm {
 /// A shell that knows a handful of sample commands.
 class DemoShell extends DemoTerm {
   DemoShell(String name, {required super.since}) : super(name, 'zsh') {
-    lines.addAll(['$_dim这是演示，命令不会真的执行$_off', '输入 help 看能试什么', '']);
+    final w = rootNow;
+    lines.addAll(['$_dim${w.demoTermShellIntro}$_off', w.demoTermShellHelpHint, '']);
   }
 
   @override
@@ -105,15 +107,22 @@ class DemoShell extends DemoTerm {
   void enter(String text) {
     lines.add('$prompt$text');
     final words = text.trim().split(RegExp(r'\s+'));
+    final w = rootNow;
     switch (words.first) {
       case '':
         break;
       case 'help':
-        lines.addAll(['ls      看文件', 'cat     看 todo.txt', 'echo    原样显示', 'date    现在几点', 'clear   清屏']);
+        lines.addAll([
+          'ls      ${w.demoTermHelpLs}',
+          'cat     ${w.demoTermHelpCat}',
+          'echo    ${w.demoTermHelpEcho}',
+          'date    ${w.demoTermHelpDate}',
+          'clear   ${w.demoTermHelpClear}',
+        ]);
       case 'ls':
         lines.add('${_cyan}photos$_off  todo.txt  trip.md');
       case 'cat' when words.length > 1 && words[1] == 'todo.txt':
-        lines.addAll(['1. 备份照片', '2. 给路由器升级', '3. 写周报']);
+        lines.addAll(['1. ${w.demoTermTodo1}', '2. ${w.demoTermTodo2}', '3. ${w.demoTermTodo3}']);
       case 'echo':
         lines.add(words.skip(1).join(' '));
       case 'date':
@@ -121,7 +130,7 @@ class DemoShell extends DemoTerm {
       case 'clear':
         lines.clear();
       default:
-        lines.add('演示里没有这个命令：${words.first}');
+        lines.add(w.demoTermNoCommand(words.first));
     }
   }
 }
@@ -129,22 +138,35 @@ class DemoShell extends DemoTerm {
 /// A test run whose progress moves until it is done.
 class DemoTests extends DemoTerm {
   DemoTests(String name, {required super.since}) : super(name, 'npm') {
-    lines.addAll(['~/shop % npm test', '', '$_dim共 48 项$_off']);
+    lines.addAll(['~/shop % npm test', '', '$_dim${rootNow.demoTermTestsTotal(48)}$_off']);
     for (var i = 1; i <= _done; i++) {
       lines.add(_line(i));
     }
   }
 
-  static const _names = ['购物车', '结算', '优惠券', '登录', '搜索', '订单', '地址', '退款'];
+  static List<String> get _names {
+    final w = rootNow;
+    return [
+      w.demoTermSuiteCart,
+      w.demoTermSuiteCheckout,
+      w.demoTermSuiteCoupons,
+      w.demoTermSuiteSignIn,
+      w.demoTermSuiteSearch,
+      w.demoTermSuiteOrders,
+      w.demoTermSuiteAddresses,
+      w.demoTermSuiteRefunds,
+    ];
+  }
+
   static const _groups = 8;
   int _done = 4;
 
-  static String _line(int i) => '$_green✓$_off ${_names[i - 1]}  ${_dim}6 项$_off';
+  static String _line(int i) => '$_green✓$_off ${_names[i - 1]}  $_dim${rootNow.demoTermSuiteCount(6)}$_off';
 
   @override
   Map<String, Object?> get ps => _done < _groups
-      ? {'state': 'working', 'app': 'npm', 'msg': '正在跑测试', 'progress': _done * 100 ~/ _groups, 'since': since, 'seq': seq}
-      : {'state': 'done', 'app': 'npm', 'msg': '48 项测试全部通过', 'since': since, 'stopped': since, 'seq': seq};
+      ? {'state': 'working', 'app': 'npm', 'msg': rootNow.demoTermTestsRunning, 'progress': _done * 100 ~/ _groups, 'since': since, 'seq': seq}
+      : {'state': 'done', 'app': 'npm', 'msg': rootNow.demoTermTestsPassedMsg(48), 'since': since, 'stopped': since, 'seq': seq};
 
   @override
   bool tick() {
@@ -153,7 +175,7 @@ class DemoTests extends DemoTerm {
     lines.add(_line(_done));
     if (_done == _groups) {
       seq++;
-      lines.addAll(['', '${_green}48 项全部通过$_off']);
+      lines.addAll(['', '$_green${rootNow.demoTermTestsPassedLine(48)}$_off']);
     }
     return true;
   }
@@ -165,7 +187,16 @@ class DemoTests extends DemoTerm {
 /// A program that waits for a yes or no, then goes on.
 class DemoDeploy extends DemoTerm {
   DemoDeploy(String name, {required super.since}) : super(name, 'deploy') {
-    lines.addAll(['~/shop % ./deploy', '', '$_green✓$_off 打包完成', '$_green✓$_off 检查通过', '', '$_yellow要发布到测试环境吗？$_off', '输入 y 发布，n 取消']);
+    final w = rootNow;
+    lines.addAll([
+      '~/shop % ./deploy',
+      '',
+      '$_green✓$_off ${w.demoTermDeployBuilt}',
+      '$_green✓$_off ${w.demoTermDeployChecked}',
+      '',
+      '$_yellow${w.demoTermDeployAsk}$_off',
+      w.demoTermDeployHowToAnswer,
+    ]);
   }
 
   /// null: waiting; then the steps still to go, or -1 when it was refused.
@@ -173,14 +204,14 @@ class DemoDeploy extends DemoTerm {
 
   @override
   // Not '> ': the phone's reading view takes that for an AI tool's input box and leaves it out with what follows.
-  String get prompt => _left == null ? '回答：' : '';
+  String get prompt => _left == null ? rootNow.demoTermDeployPrompt : '';
 
   @override
   Map<String, Object?> get ps => switch (_left) {
-        null => {'state': 'blocked', 'kind': 'question', 'app': 'deploy', 'msg': '要发布到测试环境吗？', 'since': since, 'seq': seq},
-        > 0 => {'state': 'working', 'app': 'deploy', 'msg': '正在发布', 'since': since, 'seq': seq},
-        0 => {'state': 'done', 'app': 'deploy', 'msg': '已发布到测试环境', 'since': since, 'stopped': since, 'seq': seq},
-        _ => {'state': 'idle', 'app': 'deploy', 'msg': '已取消', 'since': since, 'seq': seq},
+        null => {'state': 'blocked', 'kind': 'question', 'app': 'deploy', 'msg': rootNow.demoTermDeployAsk, 'since': since, 'seq': seq},
+        > 0 => {'state': 'working', 'app': 'deploy', 'msg': rootNow.demoTermDeploying, 'since': since, 'seq': seq},
+        0 => {'state': 'done', 'app': 'deploy', 'msg': rootNow.demoTermDeployed, 'since': since, 'stopped': since, 'seq': seq},
+        _ => {'state': 'idle', 'app': 'deploy', 'msg': rootNow.demoTermDeployCancelled, 'since': since, 'seq': seq},
       };
 
   @override
@@ -191,13 +222,13 @@ class DemoDeploy extends DemoTerm {
     if (const {'y', 'yes', '1', '好', '是', '发布'}.contains(a)) {
       _left = 2;
       seq++;
-      lines.add('正在发布…');
+      lines.add(rootNow.demoTermDeployingLine);
     } else if (const {'n', 'no', '2', '不', '否', '取消'}.contains(a)) {
       _left = -1;
       seq++;
-      lines.add('已取消，什么都没发布');
+      lines.add(rootNow.demoTermDeployCancelledLine);
     } else {
-      lines.add('请输入 y 或 n');
+      lines.add(rootNow.demoTermDeployYesOrNo);
     }
   }
 
@@ -208,7 +239,7 @@ class DemoDeploy extends DemoTerm {
     _left = n - 1;
     if (n == 1) {
       seq++;
-      lines.add('$_green✓$_off 已发布到测试环境');
+      lines.add('$_green✓$_off ${rootNow.demoTermDeployed}');
     }
     return true;
   }

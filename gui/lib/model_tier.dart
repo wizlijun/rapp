@@ -3,6 +3,8 @@
 // assets/model_tiers.json, read once at start ([ModelTable.current]); rapp-term reads the same file.
 import 'dart:convert';
 
+import 'l10n/root/root_now.dart';
+
 /// The makers the table knows, in its order.
 enum Vendor { anthropic, openai, google, deepseek }
 
@@ -13,19 +15,35 @@ enum Tier { top, strong, mid, light }
 
 Tier? tierOf(String id) => Tier.values.where((t) => t.name == id).firstOrNull;
 
-String tierWord(Tier t) => switch (t) { Tier.top => '顶级', Tier.strong => '强', Tier.mid => '中', Tier.light => '轻' };
+/// The tier's name on screen. MODELS.md's own names (顶级 强 中 轻) are the Host's, not these: rApp writes the ids.
+String tierWord(Tier t) => switch (t) {
+      Tier.top => rootNow.modelTierTop,
+      Tier.strong => rootNow.modelTierStrong,
+      Tier.mid => rootNow.modelTierMid,
+      Tier.light => rootNow.modelTierLight,
+    };
 
 /// The six depths of thinking, least first, with the short form a card writes.
 enum Effort {
-  none('0', '不想'),
-  low('L', '低'),
-  medium('M', '中'),
-  high('H', '高'),
-  xhigh('XH', '很高'),
-  max('MX', '最高');
+  none('0'),
+  low('L'),
+  medium('M'),
+  high('H'),
+  xhigh('XH'),
+  max('MX');
 
-  const Effort(this.abbr, this.word);
-  final String abbr, word;
+  const Effort(this.abbr);
+  final String abbr;
+
+  /// The depth in words, in the language the app shows now.
+  String get word => switch (this) {
+        Effort.none => rootNow.modelTierEffortNone,
+        Effort.low => rootNow.modelTierEffortLow,
+        Effort.medium => rootNow.modelTierEffortMedium,
+        Effort.high => rootNow.modelTierEffortHigh,
+        Effort.xhigh => rootNow.modelTierEffortXhigh,
+        Effort.max => rootNow.modelTierEffortMax,
+      };
 }
 
 Effort? effortOfAbbr(String abbr) => Effort.values.where((e) => e.abbr == abbr).firstOrNull;
@@ -305,7 +323,7 @@ ModelMarkInfo markOf(AiRun run, ModelTable? table, {ModelPolicy? policy}) {
   final progVendor = vendorOfProg(run.prog);
   final raw = run.model;
   if (table == null || raw == null) {
-    return ModelMarkInfo(vendor: progVendor, text: '?', unknown: true, spoken: '模型读不到');
+    return ModelMarkInfo(vendor: progVendor, text: '?', unknown: true, spoken: rootNow.modelTierUnread);
   }
   final id = table.identify(raw);
   final effort = parseEffort(run.effort) ?? id.effort;
@@ -318,15 +336,15 @@ ModelMarkInfo markOf(AiRun run, ModelTable? table, {ModelPolicy? policy}) {
     var short = last.length > 6 ? last.substring(0, 6) : last;
     if (short != '?') short = '${short[0].toUpperCase()}${short.substring(1)}';
     return ModelMarkInfo(
-        vendor: vendor, text: '$short$depth', unknown: true, pricey: effort == Effort.max, spoken: '$raw，对照表里没有这个型号');
+        vendor: vendor, text: '$short$depth', unknown: true, pricey: effort == Effort.max, spoken: rootNow.modelTierNotInTable(raw));
   }
   final tier = (policy ?? ModelPolicy.defaults(table)).tierOf(m, effort);
   final pricey = tier == Tier.top || effort == Effort.max;
   final spoken = [
     '${m.name}${effort == null ? '' : ' · ${effort.abbr}'}',
-    if (tier != null) '${tierWord(tier)}档',
-    if (pricey) '贵',
-  ].join('，');
+    if (tier != null) rootNow.modelTierSpokenTier(tierWord(tier)),
+    if (pricey) rootNow.modelTierPricey,
+  ].join(rootNow.modelTierSpokenSep);
   return ModelMarkInfo(vendor: m.vendor, text: '${m.short}$depth', tier: tier, pricey: pricey, spoken: spoken);
 }
 

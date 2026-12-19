@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/root/root_now.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../phone/widgets.dart' show phoneTap, phoneWhen;
 import '../platform_caps.dart';
@@ -35,7 +37,7 @@ Future<bool> _sure(BuildContext context, {required String title, String? what, r
           title: Text(title),
           content: what == null ? null : Text(what, maxLines: 3, overflow: TextOverflow.ellipsis),
           actions: [
-            RappButton.quiet(key: const Key('from-cancel'), label: '取消', onPressed: () => Navigator.pop(c, false)),
+            RappButton.quiet(key: const Key('from-cancel'), label: c.commonWords.cancel, onPressed: () => Navigator.pop(c, false)),
             RappButton.danger(key: const Key('from-ok'), label: ok, onPressed: () => Navigator.pop(c, true)),
           ],
         ),
@@ -138,7 +140,7 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
   /// Whether [f] is still there; if not, the person is told and the list read again.
   bool _there(FromFile f) {
     if (FileSystemEntity.isFileSync(f.path)) return true;
-    _tell('文件已经不在了');
+    _tell(rootNow.fromListGone);
     _state.copiesChanged();
     return false;
   }
@@ -175,19 +177,20 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
     try {
       await mobileChannel.share(f.path);
     } catch (_) {
-      _tell('没有分享出去');
+      _tell(rootNow.fromListNotShared);
     }
   }
 
   Future<void> _reveal(FromFile f) async {
-    if (_there(f) && !await (widget.reveal ?? revealInFolder)(f.path)) _tell('没有打开文件夹');
+    if (_there(f) && !await (widget.reveal ?? revealInFolder)(f.path)) _tell(rootNow.fromListFolderNotOpened);
   }
 
   Future<void> _delete(FromFile f) async {
-    if (!await _sure(context, title: '删掉本机这一份？', what: f.name, ok: '删除', phone: widget.phone)) return;
+    final w = context.rootWords;
+    if (!await _sure(context, title: w.fromListDeleteAsk, what: f.name, ok: w.fromListDelete, phone: widget.phone)) return;
     final gone = await _store.delete(f);
     _state.copiesChanged();
-    if (!gone) _tell('没有删掉');
+    if (!gone) _tell(rootNow.fromListNotDeleted);
   }
 
   Widget _device(String id) => Padding(
@@ -199,13 +202,14 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
   Widget _file(FromFile f) {
     final t = RappTokens.of(context), gap = controlGapOf(context);
     final muted = TextStyle(color: t.muted);
+    final w = context.rootWords;
     final when = phoneWhen(f.at.millisecondsSinceEpoch ~/ 1000, DateTime.now());
     Widget button(String name, String label, Future<void> Function(FromFile f) act) =>
         RappButton.secondary(key: Key('from-$name-${f.path}'), label: label, onPressed: () => unawaited(act(f)));
     final link = _linkOf(f);
     // 分享 with 分享外链 under it; on a computer, where 显示位置 takes its place, only for a file a link can be made of.
     Widget share(Future<void> Function(FromFile f) first, String label) => Builder(
-        builder: (at) => button('share', '分享',
+        builder: (at) => button('share', w.fromListShare,
             (f) => shareMenu(context, file: () => first(f), link: link, at: boxOf(at), fileLabel: label)));
     return Container(
       key: Key('from-${f.path}'),
@@ -217,7 +221,7 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
         children: [
           Text(f.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
           const SizedBox(height: 2),
-          Text(f.source ?? '送来的', maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+          Text(f.source ?? w.fromListSentHere, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
           Text('${_state.deviceName(f.device)} · $when · ${sizeText(f.size)}', style: muted),
           const SizedBox(height: 6),
           Wrap(
@@ -225,14 +229,14 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
             spacing: gap,
             runSpacing: gap,
             children: [
-              button('open', '打开', _open),
+              button('open', w.fromListOpen, _open),
               if (caps.systemOpen)
-                share(_share, '分享文件')
+                share(_share, w.fromListShareFile)
               else if (link != null && linkable(link.path))
-                share(_reveal, '显示位置')
+                share(_reveal, w.fromListReveal)
               else
-                button('reveal', '显示位置', _reveal),
-              button('delete', '删除', _delete),
+                button('reveal', w.fromListReveal, _reveal),
+              button('delete', w.fromListDelete, _delete),
             ],
           ),
         ],
@@ -244,7 +248,7 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
         alignment: Alignment.centerLeft,
         child: RappButton.quiet(
           key: Key('from-more-$id'),
-          label: '还有 $n 个',
+          label: context.rootWords.fromListMore(n),
           onPressed: () => setState(() {
             _whole.add(id);
             _arrange();
@@ -263,13 +267,13 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
         if (i == 0) {
           return Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: Text('取到本机的文件', style: TextStyle(color: t.muted, letterSpacing: t.labelSpacing * t.textSize)),
+            child: Text(context.rootWords.fromListTitle, style: TextStyle(color: t.muted, letterSpacing: t.labelSpacing * t.textSize)),
           );
         }
         if (rows!.isEmpty) {
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text('还没有从别的设备取来的文件', style: TextStyle(color: t.muted)),
+            child: Text(context.rootWords.fromListEmpty, style: TextStyle(color: t.muted)),
           );
         }
         return rows[i - 1]();
@@ -298,25 +302,27 @@ class _FromSizeRowState extends _OfFilesState<FromSizeRow, int> {
   void _keep(int got) => _bytes = got;
 
   Future<void> _clear() async {
-    if (!await _sure(context, title: '清空取来和送来的文件？原设备上的不动', ok: '清空', phone: widget.phone)) return;
+    final w = context.rootWords;
+    if (!await _sure(context, title: w.fromListClearAsk, ok: w.fromListClear, phone: widget.phone)) return;
     if (mounted) setState(() => _clearing = true);
     final left = (await _store.clear()).left;
     _state.copiesChanged();
     if (mounted) setState(() => _clearing = false);
-    if (left) _tell('有些文件没有删掉');
+    if (left) _tell(rootNow.fromListSomeNotDeleted);
   }
 
   @override
   Widget build(BuildContext context) {
     final bytes = _bytes;
+    final w = context.rootWords;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
       child: Row(children: [
-        Expanded(child: Text(bytes == null ? '取到本机的文件' : '取到本机的文件 · ${sizeText(bytes)}', style: widget.style)),
+        Expanded(child: Text(bytes == null ? w.fromListTitle : '${w.fromListTitle} · ${sizeText(bytes)}', style: widget.style)),
         const SizedBox(width: 8),
         RappButton.secondary(
           key: const Key('from-clear'),
-          label: '清空',
+          label: w.fromListClear,
           onPressed: _clearing || (bytes ?? 0) == 0 ? null : _clear,
         ),
       ]),
