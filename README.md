@@ -2,7 +2,7 @@
 
 **Five agents. One screen. Approve from your phone.**
 
-Claude Code, Codex, Antigravity (agy), OpenCode and dsh-tui, on all your computers. See what each one is doing. When one asks to run a command, allow it with one tap on your phone.
+Claude Code, Codex, Antigravity (agy), OpenCode and dsh-tui (pre-release), on all your computers. See what each one is doing. When one asks to run a command, allow it with one tap on your phone.
 
 You can also open apps on a remote Mac and use them from where you are.
 

@@ -2,7 +2,7 @@
 
 **5 家 Agent，一个屏幕。手机上点一下就批。**
 
-Claude Code、Codex、Antigravity（agy）、OpenCode、dsh-tui，不管在哪台电脑上跑，都能看到它在干什么。它要跑命令时，在手机上点一下就允许。
+Claude Code、Codex、Antigravity（agy）、OpenCode、dsh-tui（预发布版），不管在哪台电脑上跑，都能看到它在干什么。它要跑命令时，在手机上点一下就允许。
 
 远程 Mac 上的应用，也能打开，在手边直接用。
 
