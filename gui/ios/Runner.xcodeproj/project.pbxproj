@@ -25,6 +25,8 @@
 		A1000000000000000000F01D /* WebPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F01C /* WebPreview.swift */; };
 		A1000000000000000000F021 /* CanvasPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F020 /* CanvasPlugin.swift */; };
 		A1000000000000000000F023 /* CanvasWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F022 /* CanvasWeb.swift */; };
+		B1100E000000000000000015 /* RunnerL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000016 /* RunnerL10n.swift */; };
+		B1100E000000000000000017 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000018 /* Localizable.xcstrings */; };
 		A1000000000000000000F007 /* RappSession in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F006 /* RappSession */; };
 		A1000000000000000000F009 /* RappCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F008 /* RappCore */; };
 		A1000000000000000000F00B /* SessionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F00A /* SessionPlugin.swift */; };
@@ -88,6 +90,8 @@
 		A1000000000000000000F01C /* WebPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPreview.swift; sourceTree = "<group>"; };
 		A1000000000000000000F020 /* CanvasPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasPlugin.swift; sourceTree = "<group>"; };
 		A1000000000000000000F022 /* CanvasWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CanvasWeb.swift; path = ../darwin/CanvasWeb.swift; sourceTree = SOURCE_ROOT; };
+		B1100E000000000000000016 /* RunnerL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RunnerL10n.swift; path = ../darwin/RunnerL10n.swift; sourceTree = SOURCE_ROOT; };
+		B1100E000000000000000018 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Localizable.xcstrings; path = ../darwin/Localizable.xcstrings; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F00A /* SessionPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SessionPlugin.swift; path = ../macos/Runner/SessionPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F00C /* UnlockPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UnlockPlugin.swift; path = ../macos/Runner/UnlockPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000005A01 /* PosPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PosPlugin.swift; path = ../macos/Runner/PosPlugin.swift; sourceTree = SOURCE_ROOT; };
@@ -148,6 +152,8 @@
 			isa = PBXGroup;
 			children = (
 				A1000000000000000000F022 /* CanvasWeb.swift */,
+				B1100E000000000000000016 /* RunnerL10n.swift */,
+				B1100E000000000000000018 /* Localizable.xcstrings */,
 			);
 			name = darwin;
 			sourceTree = "<group>";
@@ -303,6 +309,7 @@
 				A1C0FFEE2F00000200000001 /* AppIcon.icon in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
 				B1100E000000000000000003 /* InfoPlist.xcstrings in Resources */,
+				B1100E000000000000000017 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -364,6 +371,7 @@
 				A1000000000000000000F01D /* WebPreview.swift in Sources */,
 				A1000000000000000000F021 /* CanvasPlugin.swift in Sources */,
 				A1000000000000000000F023 /* CanvasWeb.swift in Sources */,
+				B1100E000000000000000015 /* RunnerL10n.swift in Sources */,
 				A1000000000000000000F00B /* SessionPlugin.swift in Sources */,
 				A1000000000000000000F00D /* UnlockPlugin.swift in Sources */,
 				A10000000000000000005A02 /* PosPlugin.swift in Sources */,

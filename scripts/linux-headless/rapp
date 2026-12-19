@@ -3,7 +3,12 @@
 # open: it prints how to use it.
 here=$(dirname "$(readlink -f "$0")")
 if [ $# -eq 0 ]; then
-    echo "rApp（无界面）。第一次用：rapp password set，然后 rapp connect，把打出来的那串贴到 Mac 的「添加设备」。"
+    # For the person at the machine: LC_ALL / LC_MESSAGES / LANG pick 中文 (zh*), 日本語 (ja*) or English.
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+    zh*) echo "rApp（无界面）。第一次用：rapp password set，然后 rapp connect，把打出来的那串贴到 Mac 的「添加设备」。" ;;
+    ja*) echo "rApp（画面なし）。はじめて使うとき: rapp password set、次に rapp connect。表示された文字列を Mac の「デバイスを追加」に貼り付けてください。" ;;
+    *) echo "rApp (no screen). First time: rapp password set, then rapp connect, and paste what it prints into \"Add device\" on the Mac." ;;
+    esac
     echo
 fi
 exec "$here/rapp-cli" "$@"

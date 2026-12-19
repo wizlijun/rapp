@@ -4,6 +4,7 @@ Type=Application
 Name=rApp
 Comment=Remote Mac applications on your Linux desktop
 Comment[zh_CN]=在 Linux 桌面使用远程 Mac 应用
+Comment[ja]=Linux のデスクトップでリモートの Mac アプリを使う
 Exec=/opt/rapp/rapp
 Icon=rapp
 Terminal=false

@@ -57,7 +57,7 @@ public final class EmbeddedComposer: ComposerSink {
         for url in urls {
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
             if values?.isDirectory == true {
-                refusal = refusal ?? "不支持文件夹：\(url.lastPathComponent)"
+                refusal = refusal ?? L10n.folderRefused(url.lastPathComponent)
                 continue
             }
             let bytes = UInt64(max(values?.fileSize ?? 0, 0))
@@ -119,7 +119,7 @@ public final class EmbeddedComposer: ComposerSink {
 
     // MARK: Blocks
 
-    private static let tooBig = "太大了，远端最多收 256 MB"
+    private static var tooBig: String { L10n.attachTooBig }
 
     private func add(_ payload: ChipPayload) -> BlockChip {
         let n = blocks.add(payload)

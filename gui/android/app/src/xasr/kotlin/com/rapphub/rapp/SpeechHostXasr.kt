@@ -3,6 +3,7 @@ package com.rapphub.rapp
 import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
@@ -41,7 +42,7 @@ class SpeechHostXasr(
     // Engine state, main thread only.
     private var checked = false
 
-    /** Why this phone cannot run the model at all (the library failed to load); null: it can. */
+    /** Why this phone cannot run the model at all ([LIB_FAILED]: the library failed to load); null: it can. */
     private var blocked: String? = null
     private var downloading = false
     private var loading = false
@@ -90,6 +91,7 @@ class SpeechHostXasr(
 
     internal val isBusy: Boolean get() = loading || downloading
 
+    /** Why speech can't be used now, as a code ([words] gives what the person reads). */
     internal fun unavailableReason(): String = blocked ?: if (diskShort) DISK_SHORT else NOT_READY
 
     internal fun prepareAtLaunch() {
@@ -169,8 +171,10 @@ class SpeechHostXasr(
         result.success(mapOf(
             "name" to "xasr",
             "final_wait_ms" to FINAL_WAIT_MS,
-            "denied" to DENIED,
-            "unavailable" to unavailableReason(),
+            "denied" to words(app, DENIED),
+            "denied_code" to DENIED,
+            "unavailable" to words(app, unavailableReason()),
+            "unavailable_code" to unavailableReason(),
         ))
     }
 
@@ -575,9 +579,24 @@ class SpeechHostXasr(
         const val WARM_MS = 10_000L
         const val PRE_MS = 300
         const val FINAL_WAIT_MS = 5100
-        const val DENIED = "需要麦克风权限"
-        const val LIB_FAILED = "离线语音模型加载失败"
-        const val NOT_READY = "还没有离线语音模型，到设置的「语音识别」里点下载"
-        const val DISK_SHORT = "空间不够，下载离线语音模型要约 540 MB 空间"
+        // Why speech can't be used: `engine`'s denied_code / unavailable_code, the same in every language; the
+        // words (`denied`, `unavailable`) are in the app's language ([words]).
+        const val DENIED = "mic_denied"
+        const val LIB_FAILED = "lib_failed"
+        const val NOT_READY = "no_model"
+        const val DISK_SHORT = "disk_short"
+        const val SYSTEM_UNAVAILABLE = "system_unavailable"
+
+        /** What the person reads for one of the codes above, in the app's language (AppLanguage). */
+        internal fun words(app: Context, code: String): String = AppLanguage.string(
+            app,
+            when (code) {
+                DENIED -> R.string.speech_mic_denied
+                LIB_FAILED -> R.string.speech_lib_failed
+                DISK_SHORT -> R.string.speech_disk_short
+                SYSTEM_UNAVAILABLE -> R.string.speech_system_unavailable
+                else -> R.string.speech_no_model
+            },
+        )
     }
 }

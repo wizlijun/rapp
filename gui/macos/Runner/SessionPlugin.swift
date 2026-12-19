@@ -315,7 +315,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       result(nil)
     case let .fetchClip(sid, clip):
       guard let entry = live[sid] else {
-        result(["error": "远端已断开"])
+        result(["error": RunnerWords.text("session.disconnected"), "code": "disconnected"])
         return
       }
       // The reply comes back on main (the session hops it), where `copies` lives.
@@ -328,9 +328,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       do {
         let url = try copies.save(copy, textDir: URL(fileURLWithPath: textDir), fileDir: URL(fileURLWithPath: fileDir),
                                   stem: stem)
-        result(url.map { ["path": $0.path] } ?? ["error": "副本已不在"])
+        result(url.map { ["path": $0.path] } ?? ["error": RunnerWords.text("session.copyGone"), "code": "copy_gone"])
       } catch {
-        result(["error": "写不进数据目录"])
+        result(["error": RunnerWords.text("session.cantWriteData"), "code": "cant_write"])
       }
     case let .pinLoad(path):
       if let r = copies.load(URL(fileURLWithPath: path)) { result(["copy": r.n, "kind": r.kind]) } else { result(nil) }

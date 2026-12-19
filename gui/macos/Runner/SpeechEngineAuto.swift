@@ -144,7 +144,7 @@ final class SpeechEngineAuto: SpeechEngine {
         self.resume = why.resume
         if why.resume == nil, why.code != "wifi", why.code != "stopped" { self.attempt += 1 }
         self.changed()
-        return self.log("voice xasr: download failed after \(s)s: \(why.detail)\(why.resume == nil ? "" : "; 重试 goes on from there")")
+        return self.log("voice xasr: download failed after \(s)s: \(why.detail)\(why.resume == nil ? "" : "; Retry goes on from there")")
       }
       self.log("voice xasr: speech pack downloaded and unpacked in \(s)s")
       // Downloaded again when needed: not for the device's backup.
