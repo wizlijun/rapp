@@ -66,6 +66,7 @@ function render() {
   document.title = t.title;
   document.querySelector('meta[name=description]').content = t.intro;
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t[el.dataset.i18n]; });
+  document.querySelectorAll('[data-i18n-href]').forEach(el => { el.href = t[el.dataset.i18nHref]; });
   document.querySelectorAll('[data-i18n-phrases]').forEach(el => phrases(el, t[el.dataset.i18nPhrases]));
   document.querySelectorAll('[data-language]').forEach(el => {
     if (el.dataset.language === language) el.setAttribute('aria-current', 'page');

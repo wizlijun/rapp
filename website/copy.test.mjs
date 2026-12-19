@@ -56,3 +56,16 @@ test('copy: every headline breaks only between whole pieces, and the static one 
   const statics = [...html.matchAll(/<span class="phrase">([^<]*)<\/span>/g)].map(m => m[1]);
   assert.deepEqual(statics, [...COPY.en.headline1.split(/\s*\|\s*/), ...COPY.en.headline2.split(/\s*\|\s*/)]);
 });
+
+test('copy: compare links go to pages that exist, and Japanese links go to /ja/', async () => {
+  const { access } = await import('node:fs/promises');
+  const hrefKeys = [...html.matchAll(/data-i18n-href="([A-Za-z0-9_]+)"/g)].map(m => m[1]);
+  assert.ok(hrefKeys.length >= 4, 'three FAQ links and the footer link');
+  for (const language of ['en', 'ja', 'zh']) for (const key of hrefKeys) {
+    const href = COPY[language][key];
+    assert.match(href, /^\/[a-z0-9/-]+$/, language + '.' + key);
+    if (language === 'ja') assert.ok(href.startsWith('/ja/'), language + '.' + key);
+    else assert.ok(!href.startsWith('/ja/'), language + '.' + key);
+    await access(new URL('.' + href + '.html', import.meta.url));
+  }
+});
