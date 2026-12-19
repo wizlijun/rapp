@@ -1,0 +1,30 @@
+/* Comparison and question pages (compare/, guides/, ja/…). Loaded after style.css; reuses its colours and fonts. */
+.doc{padding:56px 0 40px;max-width:800px}
+.doc h1{font-size:clamp(28px,4.2vw,42px);font-weight:400;line-height:1.2;letter-spacing:-.01em;margin:0 0 22px;text-shadow:var(--glow)}
+.doc h2{font-size:17px;font-weight:500;margin:40px 0 12px;color:var(--text)}
+.doc p,.doc li{font-size:13px;line-height:1.85;color:var(--text)}
+.doc p{margin:0 0 12px;max-width:680px}
+.doc ul,.doc ol{padding-left:22px;margin:0 0 12px;max-width:700px}
+.doc li{margin:4px 0}
+.doc .lead{font-size:15px;color:var(--muted);line-height:1.8}
+.doc .asof{font-size:11px;color:var(--muted)}
+.doc a{text-decoration:underline;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent)}
+.doc strong{font-weight:600;color:var(--on)}
+.doc code{display:inline;white-space:pre-wrap;overflow:visible;flex:none;font-size:12px;padding:1px 5px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-radius:var(--radius);background:var(--panel)}
+.doc a.src{font-size:10px;color:var(--muted);white-space:nowrap;margin-left:4px;text-decoration-style:dotted}
+.doc a.src:hover{color:var(--on)}
+.fit li{margin:8px 0}
+.table-wrap{overflow-x:auto;margin:14px 0 18px;border:1px solid var(--line);border-radius:var(--radius);-webkit-overflow-scrolling:touch}
+.doc table{border-collapse:collapse;width:100%;min-width:760px;font-size:12px}
+.doc th,.doc td{padding:10px 12px;text-align:left;vertical-align:top;line-height:1.65;border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.doc tbody tr:last-child th,.doc tbody tr:last-child td{border-bottom:0}
+.doc thead th{font-weight:500;color:var(--muted);background:var(--panel);font-size:11px}
+.doc tbody th{font-weight:600;color:var(--text);min-width:110px}
+.doc tr.us th,.doc tr.us td{background:color-mix(in srgb,var(--raise) 55%,transparent)}
+.doc tr.us th{color:var(--on)}
+.sources{border-top:1px solid var(--line);margin-top:44px;padding-top:6px}
+.sources ol{font-size:11px}
+.sources li{font-size:11px;line-height:1.7;margin:6px 0}
+.sources .url{color:var(--muted);word-break:break-all;font-size:10px}
+.related ul{padding-left:18px}
+@media(max-width:640px){.doc{padding:32px 0 24px}.doc h2{margin-top:32px}.doc table{min-width:640px}}

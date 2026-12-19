@@ -19,7 +19,18 @@ const files = [
   'trial.js',
   'copy.mjs',
 ];
+// Comparison and question pages, English and Japanese (compare.test.mjs): plain HTML, no scripts of their own.
+const pages = [
+  'compare/claude-code-remote-control-vs-rapp.html',
+  'guides/approve-agent-prompts-from-phone.html',
+  'guides/coding-agents-on-several-computers.html',
+  'ja/compare/claude-code-remote-control-vs-rapp.html',
+  'ja/guides/approve-agent-prompts-from-phone.html',
+  'ja/guides/coding-agents-on-several-computers.html',
+];
+files.push('compare.css', ...pages);
 for (const file of files) {
+  await mkdir(new URL('.', new URL(file, destination)), { recursive: true });
   await copyFile(new URL(file, import.meta.url), new URL(file, destination));
 }
 const fingerprint = content => createHash('sha256').update(content).digest('hex').slice(0, 12);
@@ -41,6 +52,13 @@ const html = withPlausible((await readFile(indexPath, 'utf8'))
   .replace('href="./style.css"', `href="./style.css?v=${cssVersion}"`)
   .replace('src="./app.js"', `src="./app.js?v=${appVersion}"`), plausibleDomain);
 await writeFile(indexPath, html);
+const compareVersion = fingerprint(await readFile(new URL('compare.css', destination)));
+for (const page of pages) {
+  const pagePath = new URL(page, destination);
+  await writeFile(pagePath, withPlausible((await readFile(pagePath, 'utf8'))
+    .replace('href="/style.css"', `href="/style.css?v=${cssVersion}"`)
+    .replace('href="/compare.css"', `href="/compare.css?v=${compareVersion}"`), plausibleDomain));
+}
 const activateVersion = fingerprint(await readFile(new URL('activate.js', destination)));
 const pagePath = new URL('activate.html', destination);
 const page = (await readFile(pagePath, 'utf8'))
@@ -60,6 +78,7 @@ await rm(outputRoot, { recursive: true, force: true });
 await mkdir(bundleDir, { recursive: true });
 await mkdir(assetsDir, { recursive: true });
 for (const file of files) {
+  await mkdir(new URL('.', new URL(file, assetsDir)), { recursive: true });
   await copyFile(new URL(file, destination), new URL(file, assetsDir));
 }
 for (const mod of workerModules) {

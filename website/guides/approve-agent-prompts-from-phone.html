@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en" data-theme="avatar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1418">
+  <title>Approve Codex, OpenCode and Antigravity (agy) prompts from your phone — rApp</title>
+  <meta name="description" content="Run Codex, OpenCode or Antigravity CLI (agy) in an rApp terminal and allow or refuse their commands from your phone with one tap. What you need, which versions, and the limits.">
+  <link rel="canonical" href="https://rapphub.com/guides/approve-agent-prompts-from-phone">
+  <link rel="alternate" hreflang="en" href="https://rapphub.com/guides/approve-agent-prompts-from-phone">
+  <link rel="alternate" hreflang="ja" href="https://rapphub.com/ja/guides/approve-agent-prompts-from-phone">
+  <link rel="alternate" hreflang="x-default" href="https://rapphub.com/guides/approve-agent-prompts-from-phone">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%23020a04'/%3E%3Ctext x='8' y='29' fill='%237dff9e' font-family='monospace' font-size='30'%3Er%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/compare.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <a class="wordmark" href="/" aria-label="rApp home"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
+      <nav aria-label="Language"><a href="/guides/approve-agent-prompts-from-phone" lang="en" hreflang="en" aria-current="page">EN</a><a href="/ja/guides/approve-agent-prompts-from-phone" lang="ja" hreflang="ja">日本語</a></nav>
+    </header>
+    <main class="doc">
+      <article>
+        <h1>How to approve Codex, OpenCode and Antigravity (agy) prompts from your phone</h1>
+
+        <p class="lead">Run the agent in an rApp terminal on your Mac or Linux computer. When it stops to ask, rApp on your phone shows the command with buttons to allow or refuse it. One tap answers it.</p>
+        <p class="asof">Information as of 2026-12-19. Sources are linked after each answer.</p>
+
+        <h2>What do I need?</h2>
+        <ul>
+          <li>On the computer: rApp for macOS or Linux, and Codex 0.163.0 or later, OpenCode 2.4.5 or later, or Antigravity CLI (agy) 1.4.0 or later. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a><a class="src" href="https://github.com/wizlijun/rapp#install">source 2</a></li>
+          <li>On the phone: rApp for iPhone or iPad (TestFlight beta, iOS 17 or later), or for Android (Android 14 or later, arm64). <a class="src" href="https://testflight.apple.com/join/mfmv8HYv">source 3</a><a class="src" href="https://github.com/wizlijun/rapp#install">source 2</a></li>
+          <li>No account. rApp is free during the public beta. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
+        </ul>
+
+        <h2>How do I set it up?</h2>
+        <ol>
+          <li>Install rApp on the computer and on the phone. <a href="/#downloads">Downloads</a></li>
+          <li>On the same Wi-Fi, scan the QR code that rApp shows on the computer.</li>
+          <li>Start the agent in an rApp terminal. On the phone, tap the computer’s 「终端」 (Terminals), then 「新建」 (New), and run <code>codex</code>, <code>opencode</code> or <code>agy</code>. On a Mac you can also run <code>/Applications/rapp.app/Contents/MacOS/rapp-term run -- codex</code> in a terminal you already use. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source</a></li>
+          <li>When the agent asks, its card appears in 「需要你」 (“needs you”) on the phone, with the command. Tap to allow or refuse it. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></li>
+        </ol>
+
+        <h2>What can I answer from the phone?</h2>
+        <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Agent</th><th scope="col">Allow</th><th scope="col">Refuse</th><th scope="col">Open the session for</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Codex</th>
+              <td>Runs the command once, only when the whole command is on the screen <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 5</a></td>
+              <td>Refuses, and Codex ends its turn <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 5</a></td>
+              <td>Commands that may not be shown in full <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 5</a><a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td></tr>
+            <tr><th scope="row">OpenCode</th>
+              <td>The same buttons as on its screen. “Always allow” first shows which commands will stop asking, then waits for your OK. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a><a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 5</a></td>
+              <td>Refuses. Its other waiting requests in that session are refused too. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 5</a></td>
+              <td>File edits (it may change several files at once) and long commands <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 5</a><a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td></tr>
+            <tr><th scope="row">Antigravity CLI (agy)</th>
+              <td>Allows the request <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart">source 6</a></td>
+              <td>Refuses the request <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart">source 6</a></td>
+              <td>Questions with several options <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart">source 6</a></td></tr>
+            <tr><th scope="row">Claude Code</th>
+              <td>Allows the request; you can also pick an option or approve a plan <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart">source 6</a></td>
+              <td>Refuses the request <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart">source 6</a></td>
+              <td>Anything the card cannot show in full <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td></tr>
+            <tr><th scope="row">dsh-tui</th>
+              <td>Allows a command once, when it is shown in full <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 5</a></td>
+              <td>Refuses the command <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 5</a></td>
+              <td>Questions and plan reviews <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 5</a></td></tr>
+          </tbody>
+        </table>
+        </div>
+
+        <h2>OpenCode never asks me. Why?</h2>
+        <p>OpenCode allows everything by default. Add permission rules that ask before shell commands and edits, and it will stop and wait for you. Then rApp can show the request on your phone. <a class="src" href="https://opencode.ai/docs/permissions/">source 7</a></p>
+
+        <h2>Can rApp answer for me?</h2>
+        <p>No. rApp types into the agent only what you send or tap. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></p>
+
+        <h2>Do I have to be on the same Wi-Fi?</h2>
+        <p>No. On the same Wi-Fi, rApp connects directly. Away from it, you need a relay: run your own on a Linux server with one command, or request a spot on our public relay, free during the public beta. Then enter the relay’s key on every device. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 8</a><a class="src" href="https://rapphub.com/#faq">source 4</a></p>
+
+        <h2>Will my phone tell me when an agent asks?</h2>
+        <p>Not yet. Open rApp: 「需要你」 lists everything that is waiting, from every computer. <a class="src" href="https://rapphub.com/#faq">source 4</a><a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></p>
+
+        <h2>What are the limits today?</h2>
+        <ul>
+          <li>The app’s own screens are in Chinese for now. Your agents’ terminals look exactly as they do on the computer. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
+          <li>Agents inside tmux report no status, even in an rApp terminal. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source</a></li>
+          <li>Agents already running in iTerm or tmux do not show up. Start them again in an rApp terminal. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
+          <li>We have checked this with agents on Mac and Linux computers only. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
+        </ul>
+
+        <h2>What else can do this?</h2>
+        <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Product</th><th scope="col">Codex</th><th scope="col">OpenCode</th><th scope="col">Antigravity</th><th scope="col">How you approve</th></tr></thead>
+          <tbody>
+            <tr class="us"><th scope="row">rApp</th>
+              <td>Yes <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td><td>Yes <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td><td>Yes (agy) <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td>
+              <td>One tap on the card in 「需要你」 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td></tr>
+            <tr><th scope="row">Claude Code Remote Control</th>
+              <td colspan="3">Claude Code only <a class="src" href="https://code.claude.com/docs/en/remote-control">source 9</a></td>
+              <td>In the Claude app or claude.ai/code <a class="src" href="https://code.claude.com/docs/en/remote-control#limitations">source 10</a></td></tr>
+            <tr><th scope="row">Happy</th>
+              <td>Yes <a class="src" href="https://github.com/slopus/happy">source 11</a></td><td>Plugs in as a harness <a class="src" href="https://github.com/slopus/happy">source 11</a></td><td>Gemini runs through Antigravity <a class="src" href="https://github.com/slopus/happy">source 11</a></td>
+              <td>Answer the permission request in the Happy app <a class="src" href="https://happy.engineering/mobile-app/">source 12</a></td></tr>
+            <tr><th scope="row">Moshi</th>
+              <td>In the moshi-hook list <a class="src" href="https://getmoshi.app/docs/hooks">source 13</a></td><td>In the moshi-hook list <a class="src" href="https://getmoshi.app/docs/hooks">source 13</a></td><td>In the moshi-hook list <a class="src" href="https://getmoshi.app/docs/hooks">source 13</a></td>
+              <td>From its inbox; 5 approvals to try on the free plan <a class="src" href="https://getmoshi.app/pricing">source 14</a></td></tr>
+            <tr><th scope="row">SSH + tmux</th>
+              <td colspan="3">Any terminal program <a class="src" href="https://github.com/tmux/tmux">source 15</a></td>
+              <td>Type the answer in the terminal <a class="src" href="https://github.com/tmux/tmux">source 15</a></td></tr>
+          </tbody>
+        </table>
+        </div>
+        <p>A longer side-by-side: <a href="/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control vs rApp</a>.</p>
+
+        <h2>Try it</h2>
+        <p>Free during the public beta. <a href="/#downloads">Choose your download</a>, or on iPhone and iPad <a href="https://testflight.apple.com/join/mfmv8HYv">join the TestFlight beta</a>.</p>
+
+        <section class="sources" aria-labelledby="sources">
+          <h2 id="sources">Sources</h2>
+          <p class="asof">Information as of 2026-12-19.</p>
+          <ol>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/README.md">rApp README (Program status)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/README.md</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#install">rApp README — Install</a><br><span class="url">https://github.com/wizlijun/rapp#install</span></li>
+          <li><a href="https://testflight.apple.com/join/mfmv8HYv">rApp TestFlight beta</a><br><span class="url">https://testflight.apple.com/join/mfmv8HYv</span></li>
+          <li><a href="https://rapphub.com/#faq">rapphub.com — FAQ</a><br><span class="url">https://rapphub.com/#faq</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">rApp source — phone reply cards (reply_model.dart)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart">rApp source — keys per agent (reply_table.dart)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart</span></li>
+          <li><a href="https://opencode.ai/docs/permissions/">OpenCode docs — Permissions</a><br><span class="url">https://opencode.ai/docs/permissions/</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">rApp — self-hosted relay (Docker)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control">Claude Code docs: Remote Control</a><br><span class="url">https://code.claude.com/docs/en/remote-control</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#limitations">Claude Code docs: Remote Control — Limitations</a><br><span class="url">https://code.claude.com/docs/en/remote-control#limitations</span></li>
+          <li><a href="https://github.com/slopus/happy">slopus/happy on GitHub (README, MIT license)</a><br><span class="url">https://github.com/slopus/happy</span></li>
+          <li><a href="https://happy.engineering/mobile-app/">Happy — Claude Code Mobile App for iPhone and Android</a><br><span class="url">https://happy.engineering/mobile-app/</span></li>
+          <li><a href="https://getmoshi.app/docs/hooks">Moshi docs — moshi-hook</a><br><span class="url">https://getmoshi.app/docs/hooks</span></li>
+          <li><a href="https://getmoshi.app/pricing">Moshi — Pricing</a><br><span class="url">https://getmoshi.app/pricing</span></li>
+          <li><a href="https://github.com/tmux/tmux">tmux/tmux on GitHub (README, ISC license)</a><br><span class="url">https://github.com/tmux/tmux</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">rApp README — Start your agents in an rApp terminal</a><br><span class="url">https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal</span></li>
+          </ol>
+        </section>
+        <nav class="related" aria-labelledby="related">
+          <h2 id="related">Related</h2>
+          <ul>
+          <li><a href="/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control vs rApp</a></li>
+          <li><a href="/guides/coding-agents-on-several-computers">Manage coding agents on several computers from one phone</a></li>
+          </ul>
+        </nav>
+      </article>
+    </main>
+    <footer><span>rapphub.com</span><div class="footer-links"><a href="/">rApp home</a><a href="https://github.com/wizlijun/rapp">GitHub ↗</a><a href="/privacy.html">Privacy ↗</a><span>GPL-3.0</span></div></footer>
+  </div>
+</body>
+</html>
