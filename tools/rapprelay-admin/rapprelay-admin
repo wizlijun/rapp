@@ -498,28 +498,46 @@ SENT_COPY_LEFT = """
 
 
 def activation_mail(link, ttl):
+    v = {"ttl": ttl, "link": link}
     return (
-        "开通你的 rapp",
+        "Your rApp relay access is ready · 开通你的 rapp",
+        "Hi,\n\n"
+        "An admin set up rApp relay access for you. Open the link below within %(ttl)d hours to create your key:\n\n"
+        "%(link)s\n\n"
+        "The link works once. Open it and click \"Generate my key\". The page shows your relay address and key.\n"
+        "Then open rApp on each of your devices, go to 设备 → 本机 (Devices → This device), and enter them.\n\n"
+        "If the link does not open, has expired, or says it was already used, contact the admin.\n"
+        "\n——— 中文 ———\n\n"
         "你好，\n\n"
-        "管理员为你开通了 rapp。请在 %d 小时内打开下面的链接，生成你的 key：\n\n"
-        "%s\n\n"
+        "管理员为你开通了 rapp。请在 %(ttl)d 小时内打开下面的链接，生成你的 key：\n\n"
+        "%(link)s\n\n"
         "这个链接只能用一次。打开后点「生成我的 key」，页面会显示接入点和 key，\n"
         "在你的每台设备上打开 rapp：设备 → 本机，填进去即可。\n\n"
-        "如果链接打不开、已过期，或者提示已经用过，请联系管理员。\n" % (ttl, link),
+        "如果链接打不开、已过期，或者提示已经用过，请联系管理员。\n" % v,
     )
 
 
 def reset_mail(link, ttl, when):
+    v = {"ttl": ttl, "link": link, "when": when.strftime("%Y-%m-%d %H:%M UTC")}
     return (
-        "你的 rapp key 已重置",
+        "Your rApp key was reset · 你的 rapp key 已重置",
+        "Hi,\n\n"
+        "An admin reset your rApp key. Your old key stopped working at %(when)s.\n"
+        "Your devices will show 「中继换了 key」 (the relay key changed).\n\n"
+        "Open the link below within %(ttl)d hours to create a new key:\n\n"
+        "%(link)s\n\n"
+        "Then on each device, tap 「输入新 key」 (Enter new key) and enter the new key.\n\n"
+        "If you did not ask for this reset, contact the admin.\n"
+        "\n——— 中文 ———\n\n"
         "你好，\n\n"
-        "管理员重置了你的 rapp key。之前的 key 已于 %s 失效，\n"
+        "管理员重置了你的 rapp key。之前的 key 已于 %(when)s 失效，\n"
         "你的设备会提示「中继换了 key」。\n\n"
-        "请在 %d 小时内打开下面的链接，生成新的 key：\n\n"
-        "%s\n\n"
+        "请在 %(ttl)d 小时内打开下面的链接，生成新的 key：\n\n"
+        "%(link)s\n\n"
         "然后在每台设备上点「输入新 key」，填入新 key。\n\n"
-        "如果这次重置不是你要求的，请联系管理员。\n" % (when.strftime("%Y-%m-%d %H:%M UTC"), ttl, link),
+        "如果这次重置不是你要求的，请联系管理员。\n" % v,
     )
+
 
 
 def test_mail():

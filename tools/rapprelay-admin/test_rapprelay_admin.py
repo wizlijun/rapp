@@ -166,29 +166,53 @@ class Inputs(unittest.TestCase):
 class Mails(unittest.TestCase):
     LINK = "https://rapphub.com/activate?relay=relay.example.com:22026#abc.def"
 
+    EN_ACTIVATION = (
+        "Hi,\n\nAn admin set up rApp relay access for you. Open the link below within 24 hours to create your key:\n\n"
+        "{link}\n\nThe link works once. Open it and click \"Generate my key\". The page shows your relay address and key.\n"
+        "Then open rApp on each of your devices, go to 设备 → 本机 (Devices → This device), and enter them.\n\n"
+        "If the link does not open, has expired, or says it was already used, contact the admin.\n"
+    )
+    ZH_ACTIVATION = (
+        "你好，\n\n管理员为你开通了 rapp。请在 24 小时内打开下面的链接，生成你的 key：\n\n"
+        "{link}\n\n这个链接只能用一次。打开后点「生成我的 key」，页面会显示接入点和 key，\n"
+        "在你的每台设备上打开 rapp：设备 → 本机，填进去即可。\n\n"
+        "如果链接打不开、已过期，或者提示已经用过，请联系管理员。\n"
+    )
+
     def test_activation_mail(self):
         subject, text = cli.activation_mail(self.LINK, 24)
-        self.assertEqual(subject, "开通你的 rapp")
+        self.assertEqual(subject, "Your rApp relay access is ready · 开通你的 rapp")
         self.assertEqual(
             text,
-            "你好，\n\n管理员为你开通了 rapp。请在 24 小时内打开下面的链接，生成你的 key：\n\n"
-            + self.LINK
-            + "\n\n这个链接只能用一次。打开后点「生成我的 key」，页面会显示接入点和 key，\n"
-            "在你的每台设备上打开 rapp：设备 → 本机，填进去即可。\n\n"
-            "如果链接打不开、已过期，或者提示已经用过，请联系管理员。\n",
+            self.EN_ACTIVATION.format(link=self.LINK) + "\n——— 中文 ———\n\n" + self.ZH_ACTIVATION.format(link=self.LINK),
         )
 
     def test_reset_mail(self):
         when = cli.datetime(2026, 12, 3, 10, 21, tzinfo=cli.timezone.utc)
         subject, text = cli.reset_mail(self.LINK, 24, when)
-        self.assertEqual(subject, "你的 rapp key 已重置")
+        self.assertEqual(subject, "Your rApp key was reset · 你的 rapp key 已重置")
         self.assertEqual(
             text,
+            "Hi,\n\nAn admin reset your rApp key. Your old key stopped working at 2026-12-03 10:21 UTC.\n"
+            "Your devices will show 「中继换了 key」 (the relay key changed).\n\n"
+            "Open the link below within 24 hours to create a new key:\n\n"
+            + self.LINK
+            + "\n\nThen on each device, tap 「输入新 key」 (Enter new key) and enter the new key.\n\n"
+            "If you did not ask for this reset, contact the admin.\n"
+            "\n——— 中文 ———\n\n"
             "你好，\n\n管理员重置了你的 rapp key。之前的 key 已于 2026-12-03 10:21 UTC 失效，\n"
             "你的设备会提示「中继换了 key」。\n\n请在 24 小时内打开下面的链接，生成新的 key：\n\n"
             + self.LINK
             + "\n\n然后在每台设备上点「输入新 key」，填入新 key。\n\n如果这次重置不是你要求的，请联系管理员。\n",
         )
+
+    def test_mails_put_english_first(self):
+        when = cli.datetime(2026, 12, 3, 10, 21, tzinfo=cli.timezone.utc)
+        for subject, text in [cli.activation_mail(self.LINK, 24), cli.reset_mail(self.LINK, 24, when)]:
+            self.assertTrue(subject.startswith("Your rApp "), subject)
+            self.assertTrue(text.startswith("Hi,"), text[:20])
+            self.assertLess(text.index("Hi,"), text.index("你好"))
+            self.assertEqual(text.count(self.LINK), 2)
 
     def test_no_mail_carries_a_key(self):
         now = cli.datetime.now(cli.timezone.utc)
