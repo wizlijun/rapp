@@ -12,7 +12,7 @@
 .doc strong{font-weight:600;color:var(--on)}
 .doc code{display:inline;white-space:pre-wrap;overflow:visible;flex:none;font-size:12px;padding:1px 5px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-radius:var(--radius);background:var(--panel)}
 /* Source links: 12px, with padding so a finger can hit them. */
-.doc a.src{font-size:12px;color:var(--muted);white-space:nowrap;margin-left:6px;padding:6px 3px;text-decoration-style:dotted}
+.doc a.src{font-size:12px;color:var(--muted);white-space:nowrap;margin-left:4px;padding:2px 3px;text-decoration-style:dotted}
 .doc a.src:hover{color:var(--on)}
 .fit li{margin:8px 0}
 /* Japanese: break between phrases, never before a small kana or ー. */

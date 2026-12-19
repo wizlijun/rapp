@@ -31,14 +31,14 @@
         <ul>
           <li>マシンは 1 台ずつ、一度だけ追加します。同じ Wi-Fi で、そのマシンの rApp に表示される QR コードを読み取ります。</li>
           <li>すべてのエージェントのターミナルが、状態付きで並びます：作業中、承認待ち、質問中、エラー。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></li>
-          <li>どのマシンのものでも、あなたを待っているものは「需要你」（あなた待ち）にまとまります。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a><a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></li>
+          <li>どのマシンのものでも、あなたを待っているものは「需要你」（あなた待ち）にまとまります。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></li>
           <li>カードには、どのマシンのものかが出ます。タップするとそのセッションが開きます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></li>
           <li>コマンドの許可・拒否はカードの上でできます。<a href="/ja/guides/approve-agent-prompts-from-phone">承認のしかた</a></li>
         </ul>
 
         <h2>エージェントを動かせるマシンは？</h2>
         <ul>
-          <li>Mac（macOS 14 以降）と Linux（Arch / Omarchy、x86_64）。エージェントの動作はこの 2 つで確認しています。<a class="src" href="https://github.com/wizlijun/rapp#install">出典 3</a><a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
+          <li>Mac（macOS 14 以降）と Linux（Arch / Omarchy、x86_64）。エージェントの動作はこの 2 つで確認しています。<a class="src" href="https://github.com/wizlijun/rapp#install">出典 3</a> <a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
           <li>Windows 11 と Server 2022 では、アプリとテキストターミナルを共有できます。Windows でのエージェントの状態表示は、このページではまだ扱っていません。<a class="src" href="https://github.com/wizlijun/rapp#windows-11--server-2022-x64">出典 5</a></li>
           <li>エージェントのバージョン：Claude Code 2.1.295 以降、Codex 0.163.0 以降、Antigravity CLI（agy）1.4.0 以降、OpenCode 2.4.5 以降。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></li>
         </ul>
@@ -75,11 +75,11 @@
           <thead><tr><th scope="col">製品</th><th scope="col">複数のマシン</th><th scope="col">対応エージェント</th><th scope="col">外からの接続</th></tr></thead>
           <tbody>
             <tr class="us"><th scope="row">rApp</th>
-              <td>すべてのマシンが 1 つの一覧に。返事待ちは「需要你」にまとまります <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a><a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></td>
+              <td>すべてのマシンが 1 つの一覧に。返事待ちは「需要你」にまとまります <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></td>
               <td>Claude Code、Codex、agy、OpenCode、dsh-tui <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></td>
-              <td>自前の中継か公開中継。エンドツーエンド暗号化 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 6</a><a class="src" href="https://rapphub.com/privacy.html">出典 8</a></td></tr>
+              <td>自前の中継か公開中継。エンドツーエンド暗号化 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 6</a> <a class="src" href="https://rapphub.com/privacy.html">出典 8</a></td></tr>
             <tr><th scope="row">Claude Code Remote Control</th>
-              <td>Claude アプリの Devices 一覧にマシンが並びます。各マシンは電源を入れたまま <code>claude</code> を動かしておく必要があります <a class="src" href="https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser">出典 11</a><a class="src" href="https://code.claude.com/docs/en/remote-control">出典 12</a></td>
+              <td>Claude アプリの Devices 一覧にマシンが並びます。各マシンは電源を入れたまま <code>claude</code> を動かしておく必要があります <a class="src" href="https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser">出典 11</a> <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 12</a></td>
               <td>Claude Code のみ <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 12</a></td>
               <td>Anthropic API を経由 <a class="src" href="https://code.claude.com/docs/en/remote-control#connection-and-security">出典 13</a></td></tr>
             <tr><th scope="row">Happy</th>
