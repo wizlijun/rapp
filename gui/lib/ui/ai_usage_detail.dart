@@ -6,6 +6,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../ai_usage_model.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import 'ai_usage_source.dart';
 import 'controls.dart';
 import 'tab_chip.dart';
@@ -19,14 +22,16 @@ Color aiColour(RappTokens t, AiLevel l) => switch (l) {
       AiLevel.danger => t.danger,
     };
 
-/// A failure as the detail says it.
-String aiErrorWord(Object e) {
+/// A failure as the detail says it, in [words] (`context.uiAWords`; none: Chinese, as without the delegates). The
+/// texts looked for are the service's English errors.
+String aiErrorWord(Object e, [UiAL10n? words]) {
+  final w = words ?? lookupUiAL10n(currentLanguage.locale);
   final s = '$e';
-  if (s.contains('not supported')) return '任务明细只给拿着同一把钥匙的设备看';
-  if (s.contains('component_off')) return 'AI 用量已关闭';
-  if (s.contains('no data')) return '还在统计，稍后再看';
-  if (s.contains('unknown')) return '这台设备的 rApp 版本太旧';
-  return '没读到：$s';
+  if (s.contains('not supported')) return w.aiUsageDetailErrorKey;
+  if (s.contains('component_off')) return w.aiUsageDetailErrorOff;
+  if (s.contains('no data')) return w.aiUsageDetailErrorNoData;
+  if (s.contains('unknown')) return w.aiUsageDetailErrorOld;
+  return w.aiUsageDetailErrorOther(s);
 }
 
 /// Opens the detail of [source]: a dialog, or with [fullScreen] a page (phone). [onSettings] is 「设置」.
@@ -112,11 +117,12 @@ class _AiUsageDetailState extends State<AiUsageDetail> {
       _refreshing = true;
       _note = null;
     });
+    final w = context.uiAWords;
     String? note;
     try {
       await widget.source.refresh();
     } catch (e) {
-      note = aiErrorWord(e);
+      note = aiErrorWord(e, w);
     }
     if (!mounted) return;
     setState(() {
@@ -129,6 +135,7 @@ class _AiUsageDetailState extends State<AiUsageDetail> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     final s = widget.source;
     return ListenableBuilder(
       listenable: s,
@@ -140,20 +147,20 @@ class _AiUsageDetailState extends State<AiUsageDetail> {
             padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
             child: Row(children: [
               Expanded(
-                child: Text('${s.deviceName} · AI 用量',
+                child: Text(w.aiUsageDetailTitle(s.deviceName),
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
               ),
               RappButton.quiet(
                 key: const Key('ai-refresh'),
-                label: _refreshing ? '刷新中…' : '刷新',
+                label: _refreshing ? w.aiUsageDetailRefreshing : w.aiUsageDetailRefresh,
                 onPressed: _refreshing || s.offline || u == null ? null : _refresh,
               ),
               if (widget.onSettings != null)
-                RappButton.quiet(key: const Key('ai-settings'), label: '设置', onPressed: widget.onSettings),
+                RappButton.quiet(key: const Key('ai-settings'), label: context.commonWords.settings, onPressed: widget.onSettings),
               if (widget.onClose != null)
                 IconButton(
                   key: const Key('ai-close'),
-                  tooltip: '关闭',
+                  tooltip: context.commonWords.close,
                   onPressed: widget.onClose,
                   icon: Icon(Icons.close, size: 18, color: t.muted),
                 ),
@@ -163,7 +170,7 @@ class _AiUsageDetailState extends State<AiUsageDetail> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
             child: Row(children: [
-              for (final (i, (tab, label)) in const [(AiTab.overview, '概览'), (AiTab.tasks, '任务'), (AiTab.daily, '每天')].indexed) ...[
+              for (final (i, (tab, label)) in [(AiTab.overview, w.aiUsageDetailTabOverview), (AiTab.tasks, w.aiUsageDetailTabTasks), (AiTab.daily, w.aiUsageDetailTabDaily)].indexed) ...[
                 if (i > 0) const SizedBox(width: 6),
                 Expanded(
                   child: TabChip(
@@ -185,7 +192,7 @@ class _AiUsageDetailState extends State<AiUsageDetail> {
             child: u == null
                 ? Padding(
                     padding: const EdgeInsets.all(16),
-                    child: Text('AI 用量没开，或还没有数据', style: TextStyle(color: t.muted)),
+                    child: Text(w.aiUsageDetailEmpty, style: TextStyle(color: t.muted)),
                   )
                 : switch (_tab) {
                     AiTab.overview => AiOverviewTab(usage: u, offline: s.offline, now: _now()),
@@ -246,6 +253,7 @@ class AiOverviewTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.text);
     final muted = small?.copyWith(color: t.muted);
     final u = usage;
@@ -258,17 +266,17 @@ class AiOverviewTab extends StatelessWidget {
 
     Widget sub(AiSub s) {
       final name = aiProviderName(s.provider, s.name);
-      final plan = s.planSource == 'auto' && s.plan == 'unknown' ? '未知' : aiPlanName(s.plan);
+      final plan = s.planSource == 'auto' && s.plan == 'unknown' ? w.aiUsageDetailUnknown : aiPlanName(s.plan);
       final lines = <Widget>[];
       String? header;
       if (!s.quotaPlan) {
-        lines.add(Text(s.plan == 'api' ? '按量付费，没有额度' : '只统计 token', style: muted));
+        lines.add(Text(s.plan == 'api' ? w.aiUsageDetailPayg : w.aiUsageDetailTokensOnly, style: muted));
       } else if (s.quotaLink == false) {
-        lines.add(Text('未接入额度', key: Key('ai-unlinked-${s.provider}'), style: muted));
+        lines.add(Text(w.aiUsageDetailQuotaUnlinked, key: Key('ai-unlinked-${s.provider}'), style: muted));
       } else if (offline) {
-        lines.add(Text('设备离线，额度不显示', style: muted));
+        lines.add(Text(w.aiUsageDetailOfflineNoQuota, style: muted));
       } else if (s.windows.isEmpty) {
-        lines.add(Text('还没读到额度', style: muted));
+        lines.add(Text(w.aiUsageDetailNoQuotaYet, style: muted));
       } else {
         // agy counts per model family with several windows each: one row per family, 「Gemini 5 小时 已恢复 · 本周
         // 用了 6%（…）」; the others one row per window.
@@ -285,7 +293,7 @@ class AiOverviewTab extends StatelessWidget {
         // Rows read at one time and all out of date say so once, beside the subscription's name.
         final reads = {for (final w in s.windows) readOf(w)};
         if (rows.length > 1 && reads.length == 1 && aiStaleWord(reads.single, now) != null) {
-          header = '  最后刷新 ${aiRefreshWord(reads.single!, now)}（${aiStaleWord(reads.single, now)}）';
+          header = '  ${w.aiUsageDetailRefreshedAgo(aiRefreshWord(reads.single!, now), aiStaleWord(reads.single, now)!)}';
         }
         // Claude counts 5 hours on every plan: a reading without that window still has its row (SF-261212-16).
         if (s.provider == 'claude' && !s.windows.any((w) => w.kind == '5h' && w.model == null)) {
@@ -295,7 +303,7 @@ class AiOverviewTab extends StatelessWidget {
               SizedBox(width: 92, child: Text(aiWindowName('5h'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted)),
               AiBar(used: 0, on: t.muted, off: t.line),
               const SizedBox(width: 8),
-              Expanded(child: Text('还没读到', key: const Key('ai-window-claude-5h'), style: muted)),
+              Expanded(child: Text(w.aiUsageDetailNotReadYet, key: const Key('ai-window-claude-5h'), style: muted)),
             ]),
           ));
         }
@@ -308,9 +316,11 @@ class AiOverviewTab extends StatelessWidget {
           final shown = ws.map((w) => w.shown).reduce(aiMaxLevel);
           final colour = grey ? t.muted : aiColour(t, shown);
           final plain = grey ? t.muted : t.text;
-          String word(AiWindow w) {
-            final reset = aiResetWord(w, now);
-            return w.recovered ? '已恢复' : (reset.isEmpty ? '用了 ${w.used.round()}%' : '用了 ${w.used.round()}% · $reset');
+          String word(AiWindow x) {
+            final reset = aiResetWord(x, now);
+            return x.recovered
+                ? w.aiUsageDetailRecovered
+                : (reset.isEmpty ? w.aiUsageDetailUsed(x.used.round()) : w.aiUsageDetailUsedReset(x.used.round(), reset));
           }
 
           final String label, text;
@@ -321,16 +331,16 @@ class AiOverviewTab extends StatelessWidget {
             label = aiQuotaModel(model);
             final unused = ws.every((w) => w.used == 0 && w.resetsAt == null && !w.recovered);
             text = unused
-                ? '没用过'
+                ? w.aiUsageDetailNeverUsed
                 : ws.length == 1
                     ? '${aiWindowName(top.kind)} ${word(top)}'
                     : [
-                        for (final w in ws)
-                          w.recovered
-                              ? '${aiWindowName(w.kind)} 已恢复'
-                              : aiResetWord(w, now).isEmpty
-                                  ? '${aiWindowName(w.kind)} 用了 ${w.used.round()}%'
-                                  : '${aiWindowName(w.kind)} 用了 ${w.used.round()}%（${aiResetWord(w, now)}）',
+                        for (final x in ws)
+                          x.recovered
+                              ? w.aiUsageDetailWindowRecovered(aiWindowName(x.kind))
+                              : aiResetWord(x, now).isEmpty
+                                  ? w.aiUsageDetailWindowUsed(aiWindowName(x.kind), x.used.round())
+                                  : w.aiUsageDetailWindowUsedReset(aiWindowName(x.kind), x.used.round(), aiResetWord(x, now)),
                       ].join(' · ');
           }
           lines.add(Padding(
@@ -343,17 +353,17 @@ class AiOverviewTab extends StatelessWidget {
                 child: Text.rich(
                   TextSpan(children: [
                     TextSpan(text: text, style: small?.copyWith(color: shown == AiLevel.ok ? plain : colour)),
-                    if (stale != null) TextSpan(text: '  最后刷新 ${aiRefreshWord(read!, now)}（$stale）', style: muted),
+                    if (stale != null) TextSpan(text: '  ${w.aiUsageDetailRefreshedAgo(aiRefreshWord(read!, now), stale)}', style: muted),
                   ]),
                   key: Key('ai-window-${s.provider}-${model ?? top.kind}'),
                 ),
               ),
             ]),
           ));
-          for (final w in ws) {
-            if (w.etaMin != null && !w.recovered) {
-              lines.add(Text('↑ 照现在的速度，${aiWindowName(w.kind)}窗口约 ${w.etaMin} 分钟后用完',
-                  key: Key('ai-eta-${s.provider}-${w.kind}'), style: small?.copyWith(color: t.warn)));
+          for (final x in ws) {
+            if (x.etaMin != null && !x.recovered) {
+              lines.add(Text(w.aiUsageDetailEta(aiWindowName(x.kind), '${x.etaMin}'),
+                  key: Key('ai-eta-${s.provider}-${x.kind}'), style: small?.copyWith(color: t.warn)));
             }
           }
         }
@@ -392,28 +402,28 @@ class AiOverviewTab extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               switch (aiStaleWord(u.at, now)) {
-                final ago? => '最后刷新 ${aiRefreshWord(u.at, now)}（$ago），之后没有新数据',
-                null => '最后刷新 ${aiRefreshWord(u.at, now)}',
+                final ago? => w.aiUsageDetailRefreshedAgoNoNew(aiRefreshWord(u.at, now), ago),
+                null => w.aiUsageDetailRefreshedAt(aiRefreshWord(u.at, now)),
               },
               key: const Key('ai-fresh'),
               style: aiIsStale(u.at, now) ? small?.copyWith(color: t.warn) : muted,
             ),
           ),
-        if (u.backfilling) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('统计中…', style: muted)),
+        if (u.backfilling) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(w.aiUsageDetailCounting, style: muted)),
         for (final s in u.subs) sub(s),
-        if (u.subs.isEmpty) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('没有在统计的订阅', style: muted)),
+        if (u.subs.isEmpty) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(w.aiUsageDetailNoSubs, style: muted)),
         Table(
           key: const Key('ai-periods'),
           columnWidths: const {0: FlexColumnWidth(1.2)},
           children: [
-            row('', ['今天', '本周', '本月']),
-            row('任务', [for (final p in periods) each(p, (p) => '${p.tasks}')]),
+            row('', [w.aiUsageDetailToday, w.aiUsageDetailThisWeek, w.aiUsageDetailThisMonth]),
+            row(w.aiUsageDetailTasks, [for (final p in periods) each(p, (p) => '${p.tasks}')]),
             // 工时 first, then 忙碌, as 今日算力 says them (SF-261213-27).
-            row('工时', [for (final p in periods) each(p, (p) => aiHours(p.workMin))], key: const ValueKey('ai-work-row')),
-            row('忙碌', [for (final p in periods) each(p, (p) => aiHours(p.busyMin))], key: const ValueKey('ai-busy-row')),
+            row(w.aiUsageDetailWork, [for (final p in periods) each(p, (p) => aiHours(p.workMin))], key: const ValueKey('ai-work-row')),
+            row(w.aiUsageDetailBusy, [for (final p in periods) each(p, (p) => aiHours(p.busyMin))], key: const ValueKey('ai-busy-row')),
             row('token', [for (final p in periods) each(p, (p) => aiTokenWord(p.tokens.main))]),
-            row('缓存读取', [for (final p in periods) each(p, (p) => aiTokenWord(p.tokens.cacheRead))]),
-            row('成本', [for (final p in periods) each(p, (p) => money(p.cost))], key: const ValueKey('ai-cost-row')),
+            row(w.aiUsageDetailCacheRead, [for (final p in periods) each(p, (p) => aiTokenWord(p.tokens.cacheRead))]),
+            row(w.aiUsageDetailCost, [for (final p in periods) each(p, (p) => money(p.cost))], key: const ValueKey('ai-cost-row')),
           ],
         ),
         if (fee != null)
@@ -424,10 +434,10 @@ class AiOverviewTab extends StatelessWidget {
         if (models != null)
           Padding(padding: const EdgeInsets.only(top: 8), child: Text(models, key: const Key('ai-models'), style: small)),
         const SizedBox(height: 8),
-        if (anyEquiv) Text('≈ 按 API 价折算，订阅不按这个扣费', style: muted),
-        if (u.currency != 'USD') Text('约 按固定汇率换算', style: muted),
-        if (unpriced) Text('有的模型没有价格，成本没算它', key: const Key('ai-unpriced'), style: muted),
-        if (u.pricedAt != null) Text('价格按 ${u.pricedAt} 的官网价', style: muted),
+        if (anyEquiv) Text(w.aiUsageDetailEquivNote, style: muted),
+        if (u.currency != 'USD') Text(w.aiUsageDetailRateNote, style: muted),
+        if (unpriced) Text(w.aiUsageDetailUnpriced, key: const Key('ai-unpriced'), style: muted),
+        if (u.pricedAt != null) Text(w.aiUsageDetailPricedAt('${u.pricedAt}'), style: muted),
       ]),
     );
   }
@@ -493,7 +503,7 @@ class _AiTasksTabState extends State<AiTasksTab> {
       setState(() => _tasks = list);
     } catch (e) {
       if (!mounted || n != _asked) return;
-      setState(() => _error = aiErrorWord(e));
+      setState(() => _error = aiErrorWord(e, context.uiAWords));
     }
   }
 
@@ -508,32 +518,33 @@ class _AiTasksTabState extends State<AiTasksTab> {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.text);
     final muted = small?.copyWith(color: t.muted);
+    final w = context.uiAWords;
     final tasks = _tasks;
     return ListView(key: const Key('ai-tasks'), padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), children: [
       Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        for (final (r, label) in const [(AiRange.today, '今天'), (AiRange.week, '本周'), (AiRange.all, '全部（90 天）')])
+        for (final (r, label) in [(AiRange.today, w.aiUsageDetailToday), (AiRange.week, w.aiUsageDetailThisWeek), (AiRange.all, w.aiUsageDetailAll90)])
           RappChoice(key: Key('ai-range-${r.name}'), label: label, selected: _range == r, onTap: () {
             if (_range == r) return;
             _range = r;
             _load();
           }),
         const SizedBox(width: 12),
-        Text('排序', style: muted),
-        for (final (s, label) in const [(AiSort.cost, '成本'), (AiSort.work, '工时'), (AiSort.recent, '最近')])
+        Text(w.aiUsageDetailSort, style: muted),
+        for (final (s, label) in [(AiSort.cost, w.aiUsageDetailCost), (AiSort.work, w.aiUsageDetailWork), (AiSort.recent, w.aiUsageDetailRecent)])
           RappChoice(key: Key('ai-sort-${s.name}'), label: label, selected: _sort == s, onTap: () => setState(() => _sort = s)),
       ]),
       if (_error != null)
         Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('ai-tasks-error'), style: muted))
       else if (tasks == null)
-        Padding(padding: const EdgeInsets.only(top: 8), child: Text('正在读取…', style: muted))
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text(w.aiUsageDetailLoading, style: muted))
       else if (tasks.isEmpty)
-        Padding(padding: const EdgeInsets.only(top: 8), child: Text('这段时间没有任务', style: muted))
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text(w.aiUsageDetailNoTasks, style: muted))
       else ...[
         for (final task in _sorted(tasks)) _row(context, t, small, muted, task),
         if (tasks.any((x) => x.term != null))
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text(widget.onTerm == null ? '● = 还开着的终端' : '● = 还开着的终端，点开任务可以跳过去', style: muted),
+            child: Text(widget.onTerm == null ? w.aiUsageDetailOpenTerm : w.aiUsageDetailOpenTermJump, style: muted),
           ),
       ],
     ]);
@@ -560,7 +571,7 @@ class _AiTasksTabState extends State<AiTasksTab> {
             SizedBox(width: 14, child: task.term == null ? null : Text('●', style: small?.copyWith(color: t.accent))),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(task.title.isEmpty ? '（无标题）' : task.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                Text(task.title.isEmpty ? context.uiAWords.aiUsageDetailUntitled : task.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                 Text(where, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
               ]),
             ),
@@ -581,36 +592,39 @@ class _AiTasksTabState extends State<AiTasksTab> {
 
   Widget _opened(RappTokens t, TextStyle? small, TextStyle? muted, AiTask task) {
     final u = widget.usage;
+    final w = context.uiAWords;
     String when(int s) {
       final d = aiTime(s);
       return '${d.month}-${d.day} ${aiClock(d)}';
     }
 
-    String toks(AiTokens k) => '输入 ${aiTokenWord(k.input)} · 缓存写入 ${aiTokenWord(k.cacheWrite)} · '
-        '缓存读取 ${aiTokenWord(k.cacheRead)} · 输出 ${aiTokenWord(k.output)}';
+    String toks(AiTokens k) => w.aiUsageDetailTokens(
+        aiTokenWord(k.input), aiTokenWord(k.cacheWrite), aiTokenWord(k.cacheRead), aiTokenWord(k.output));
     return Padding(
       key: Key('ai-task-open-${task.id}'),
       padding: const EdgeInsets.fromLTRB(14, 0, 0, 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('${when(task.start)} 开始 · ${when(task.last)} 最后活动', style: muted),
+        Text(w.aiUsageDetailStartLast(when(task.start), when(task.last)), style: muted),
         const SizedBox(height: 4),
         SizedBox(height: 8, child: CustomPaint(painter: AiSegmentsPainter(task, t.accent, t.line, thin: t.eink))),
         const SizedBox(height: 4),
         if (task.tokens.isEmpty)
-          Text('token 读不到，只统计工时', style: muted)
+          Text(w.aiUsageDetailNoTokens, style: muted)
         else
           for (final m in task.byModel)
-            Text('${aiProviderName(m.provider)} ${aiModelShort(m.model)}：${toks(m.tokens)} · ${aiTaskCost(u, m.provider, m.usd)}',
+            Text(
+                w.aiUsageDetailModelLine('${aiProviderName(m.provider)} ${aiModelShort(m.model)}', toks(m.tokens),
+                    aiTaskCost(u, m.provider, m.usd)),
                 style: small),
         if (task.subTokens != null)
-          Text('其中子任务 ${aiTokenWord(task.subTokens!.main)} · ${aiTaskCost(u, task.provider, task.subUsd)}',
+          Text(w.aiUsageDetailSubtasks(aiTokenWord(task.subTokens!.main), aiTaskCost(u, task.provider, task.subUsd)),
               key: Key('ai-task-sub-${task.id}'), style: muted),
         if (task.cwd.isNotEmpty) Text(task.cwd, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
         if (task.term != null && widget.onTerm != null)
           Align(
             alignment: Alignment.centerLeft,
             child: RappButton.secondary(
-                key: Key('ai-task-term-${task.id}'), label: '到这个终端', onPressed: () => widget.onTerm!(task)),
+                key: Key('ai-task-term-${task.id}'), label: w.aiUsageDetailGoToTerm, onPressed: () => widget.onTerm!(task)),
           ),
       ]),
     );
@@ -684,9 +698,10 @@ class _AiDailyTabState extends State<AiDailyTab> {
   }
 
   String _title(int p) {
-    if (p == 0) return '最近 30 天';
+    final w = context.uiAWords;
+    if (p == 0) return w.aiUsageDetailLast30;
     final m = DateTime(_today.year, _today.month - p, 1);
-    return '${m.year} 年 ${m.month} 月';
+    return w.aiUsageDetailMonth(m.year, m.month);
   }
 
   /// How many days back page [p] reaches.
@@ -724,7 +739,7 @@ class _AiDailyTabState extends State<AiDailyTab> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = aiErrorWord(e);
+        _error = aiErrorWord(e, context.uiAWords);
         _loading = false;
       });
     }
@@ -760,6 +775,7 @@ class _AiDailyTabState extends State<AiDailyTab> {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.text);
     final muted = small?.copyWith(color: t.muted);
+    final w = context.uiAWords;
     final d = _daily;
     final days = _days(_page);
     final byDate = <String, AiPeriod>{
@@ -770,7 +786,8 @@ class _AiDailyTabState extends State<AiDailyTab> {
     final values = [for (final day in days) _value(byDate[_key(day)])];
     final picked = _picked;
     final total = AiPeriod.sum(rows.map((x) => x.$2));
-    final totalLabel = _page == 0 ? '30 天合计' : '${DateTime(_today.year, _today.month - _page, 1).month} 月合计';
+    final totalLabel =
+        _page == 0 ? w.aiUsageDetailTotal30 : w.aiUsageDetailMonthTotal(DateTime(_today.year, _today.month - _page, 1).month);
 
     TableRow line(List<String> cells, {LocalKey? key, bool head = false}) => TableRow(key: key, children: [
           for (final (i, c) in cells.indexed)
@@ -784,42 +801,42 @@ class _AiDailyTabState extends State<AiDailyTab> {
       Row(children: [
         IconButton(
           key: const Key('ai-daily-older'),
-          tooltip: '往前一个月',
+          tooltip: w.aiUsageDetailOlder,
           onPressed: _page < _maxPage ? () => _go(_page + 1) : null,
           icon: const Icon(Icons.chevron_left, size: 18),
         ),
         Expanded(child: Text(_title(_page), key: const Key('ai-daily-title'), textAlign: TextAlign.center, style: small)),
         IconButton(
           key: const Key('ai-daily-newer'),
-          tooltip: '往后一个月',
+          tooltip: w.aiUsageDetailNewer,
           onPressed: _page > 0 ? () => _go(_page - 1) : null,
           icon: const Icon(Icons.chevron_right, size: 18),
         ),
       ]),
       Wrap(spacing: 4, children: [
-        for (final (m, label) in const [(AiMetric.cost, '成本'), (AiMetric.tokens, 'token'), (AiMetric.work, '工时')])
+        for (final (m, label) in [(AiMetric.cost, w.aiUsageDetailCost), (AiMetric.tokens, 'token'), (AiMetric.work, w.aiUsageDetailWork)])
           RappChoice(key: Key('ai-metric-${m.name}'), label: label, selected: _metric == m, onTap: () => setState(() => _metric = m)),
       ]),
       if (_error != null)
         Text(_error!, key: const Key('ai-daily-error'), style: muted)
       else if (d == null || _loading)
-        Text('正在读取…', style: muted)
+        Text(w.aiUsageDetailLoading, style: muted)
       else ...[
         SizedBox(
           height: 18,
           child: Text(
-            picked == null ? '点柱子看那天' : '${aiDayWord(picked)} · ${_valueWord(byDate[_key(picked)], d)}',
+            picked == null ? w.aiUsageDetailPickBar : '${aiDayWord(picked)} · ${_valueWord(byDate[_key(picked)], d)}',
             key: const Key('ai-daily-picked'),
             style: picked == null ? muted : small,
           ),
         ),
         LayoutBuilder(builder: (context, c) {
-          final w = c.maxWidth / days.length;
+          final bw = c.maxWidth / days.length;
           return GestureDetector(
             key: const Key('ai-daily-chart'),
             behavior: HitTestBehavior.opaque,
             onTapDown: (e) {
-              final i = (e.localPosition.dx / w).floor().clamp(0, days.length - 1);
+              final i = (e.localPosition.dx / bw).floor().clamp(0, days.length - 1);
               setState(() => _picked = days[i]);
             },
             child: CustomPaint(
@@ -837,13 +854,14 @@ class _AiDailyTabState extends State<AiDailyTab> {
         ]),
         const SizedBox(height: 8),
         if (rows.isEmpty)
-          Text('这段时间没有记录', style: muted)
+          Text(w.aiUsageDetailNoRecords, style: muted)
         else
           Table(
             key: const Key('ai-daily-table'),
             columnWidths: const {0: FlexColumnWidth(1.6), 5: FlexColumnWidth(1.6)},
             children: [
-              line(['日期', '任务', '工时', '忙碌', 'token', '成本'], head: true),
+              line([w.aiUsageDetailDate, w.aiUsageDetailTasks, w.aiUsageDetailWork, w.aiUsageDetailBusy, 'token', w.aiUsageDetailCost],
+                  head: true),
               for (final (day, r) in rows)
                 line([
                   aiDayWord(day),
@@ -866,7 +884,7 @@ class _AiDailyTabState extends State<AiDailyTab> {
         if (rows.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text('缓存读取另计：${aiTokenWord(total.tokens.cacheRead)}', style: muted),
+            child: Text(w.aiUsageDetailCacheReadApart(aiTokenWord(total.tokens.cacheRead)), style: muted),
           ),
       ],
     ]);

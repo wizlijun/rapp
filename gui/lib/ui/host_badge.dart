@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../host_profile_model.dart';
+import '../l10n/words.dart';
 import 'host_avatar.dart';
 import 'host_settings_page.dart';
 import 'tokens.dart';
@@ -25,7 +26,7 @@ class HostBadge extends StatelessWidget {
     void open() => openHostSettings(context, id);
     return Semantics(
       button: true,
-      label: p == null ? 'Host 设置' : '${p.name} 的设置',
+      label: p == null ? context.uiAWords.hostBadgeSettings : context.uiAWords.hostBadgeSettingsOf(p.name),
       excludeSemantics: true,
       onTap: open,
       child: MouseRegion(

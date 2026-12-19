@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 
 import '../components_model.dart';
 import '../hub_client.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import 'command_fold.dart';
 import 'ai_usage_settings.dart' show aiUsageSettingsBuilder;
 import 'components_source.dart';
@@ -16,9 +19,12 @@ import 'tokens.dart';
 
 export 'components_source.dart';
 
+/// Words made outside a widget, in the app's language.
+UiAL10n get _words => lookupUiAL10n(currentLanguage.locale);
+
 /// A device whose rApp predates components: only 系统资源, running as before (§8.2).
-const componentsTooOldText = '这台设备的 rApp 版本太旧，只有系统资源';
-const componentsOfflineText = '设备离线，开关暂时不能用';
+String get componentsTooOldText => _words.componentsTooOld;
+String get componentsOfflineText => _words.componentsOffline;
 
 /// A component's own settings page, opened full screen from its 「设置 ›」.
 typedef ComponentSettingsBuilder = Widget Function(BuildContext context, ComponentsSource source, ComponentItem item);
@@ -32,15 +38,22 @@ const Map<String, ComponentSettingsBuilder> componentSettingsPages = {
   'host': hostSettingsBuilder,
 };
 
-/// The title of a device's page.
-String componentsTitle(String deviceName) => deviceName == unnamedHereWord ? '$unnamedHereWord的组件' : '$deviceName 的组件';
+/// The title of a device's page: 「本机的组件」 for this machine while its service gives no name ([unnamed]; Chinese puts
+/// no space after 本机), else 「<名> 的组件」. A caller that has only the name leaves [unnamed] out: then a name that is
+/// [unnamedHereWord] counts as unnamed.
+String componentsTitle(String deviceName, {bool? unnamed, UiAL10n? words}) {
+  final w = words ?? _words;
+  return (unnamed ?? deviceName == unnamedHereWord) ? w.componentsTitleHere : w.componentsTitle(deviceName);
+}
 
 /// A refusal as the row says it.
-String componentRefusalWord(Object e) {
+String componentRefusalWord(Object e, [UiAL10n? words]) {
+  final w = words ?? _words;
   final s = '$e';
-  if (s.contains('not supported')) return '这台设备不让从这里改组件';
-  if (s.contains('service not running')) return '本机服务没在运行';
-  return '没改成：$s';
+  // The service's own English reasons.
+  if (s.contains('not supported')) return w.componentsRefusalNotSupported;
+  if (s.contains('service not running')) return w.componentsRefusalNoService;
+  return w.componentsRefusalOther(s);
 }
 
 Route<void> componentsRoute(ComponentsSource source, {Map<String, ComponentSettingsBuilder> settings = componentSettingsPages}) =>
@@ -75,6 +88,7 @@ class _ComponentsPageState extends State<ComponentsPage> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     final s = widget.source;
     return ListenableBuilder(
       listenable: s,
@@ -86,12 +100,13 @@ class _ComponentsPageState extends State<ComponentsPage> {
           appBar: AppBar(
               backgroundColor: t.bg,
               foregroundColor: t.text,
-              title: Text(componentsTitle(s.deviceName), style: TextStyle(color: t.text))),
+              title: Text(componentsTitle(s.deviceName, unnamed: s is LocalComponents && s.unnamed, words: w),
+                  style: TextStyle(color: t.text))),
           body: ListView(key: const Key('components-page'), padding: const EdgeInsets.all(16), children: [
             if (s.old)
               Text(componentsTooOldText, key: const Key('components-old'), style: muted)
             else if (items == null)
-              Text(s.offline ? '设备离线，读不到组件' : '正在读取…', key: const Key('components-loading'), style: muted)
+              Text(s.offline ? w.componentsLoadingOffline : w.componentsLoading, key: const Key('components-loading'), style: muted)
             else ...[
               if (s.offline)
                 Padding(
@@ -143,6 +158,7 @@ class _ComponentRowState extends State<ComponentRow> {
   String? _note;
 
   Future<void> _set(bool on) async {
+    final w = context.uiAWords;
     setState(() {
       _want = on;
       _note = null;
@@ -150,9 +166,9 @@ class _ComponentRowState extends State<ComponentRow> {
     String? note;
     try {
       final r = await widget.onSet(on);
-      if (r.stale) note = '别的设备刚改过，已换成最新的';
+      if (r.stale) note = w.componentsStale;
     } catch (e) {
-      note = componentRefusalWord(e);
+      note = componentRefusalWord(e, w);
     }
     if (!mounted) return;
     setState(() {
@@ -165,13 +181,14 @@ class _ComponentRowState extends State<ComponentRow> {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final c = widget.item;
+    final w = context.uiAWords;
     final small = Theme.of(context).textTheme.bodySmall;
     final want = _want;
     final trouble = c.status == 'degraded' || c.status == 'error';
     final status = want == true
-        ? '正在开启…'
+        ? w.componentsTurningOn
         : want == false
-            ? '正在关闭…'
+            ? w.componentsTurningOff
             : (trouble && c.reason != null ? '${componentStatusWord(c)} · ${c.reason}' : componentStatusWord(c));
     final canSwitch = widget.enabled && !c.unsupported && want == null;
     final retry = widget.enabled && want == null && c.status == 'error' && !c.unsupported;
@@ -190,7 +207,7 @@ class _ComponentRowState extends State<ComponentRow> {
                   key: Key('component-status-${c.id}'),
                   style: small?.copyWith(color: want == null && c.status == 'error' ? t.accent : t.muted)),
               if (want == null && trouble && c.fix != null)
-                CommandFold(key: Key('component-fix-${c.id}'), label: '怎么改', command: c.fix!, fontSize: small?.fontSize),
+                CommandFold(key: Key('component-fix-${c.id}'), label: w.componentsHowToFix, command: c.fix!, fontSize: small?.fontSize),
             ]),
           ),
           const SizedBox(width: 8),
@@ -208,9 +225,9 @@ class _ComponentRowState extends State<ComponentRow> {
             padding: const EdgeInsets.only(top: 6),
             child: Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.end, children: [
               if (retry)
-                RappButton.secondary(key: Key('component-retry-${c.id}'), label: '重试', onPressed: () => _set(true)),
+                RappButton.secondary(key: Key('component-retry-${c.id}'), label: w.componentsRetry, onPressed: () => _set(true)),
               if (settings != null)
-                RappButton.quiet(key: Key('component-settings-${c.id}'), label: '设置 ›', onPressed: settings),
+                RappButton.quiet(key: Key('component-settings-${c.id}'), label: w.componentsSettings, onPressed: settings),
             ]),
           ),
         if (_note != null)
@@ -224,13 +241,14 @@ class _ComponentRowState extends State<ComponentRow> {
 }
 
 /// What a device's line on the 全局设置 page says beside its name.
-String componentsSummary(ComponentsSource s) {
-  if (s.old) return '版本太旧';
+String componentsSummary(ComponentsSource s, [UiAL10n? words]) {
+  final w = words ?? _words;
+  if (s.old) return w.componentsSummaryOld;
   final items = s.items;
-  if (s.offline) return '离线';
+  if (s.offline) return w.componentsSummaryOffline;
   if (items == null) return '';
   final on = items.where((c) => c.on).length;
-  return on == 0 ? '都关着' : '$on 个开着';
+  return on == 0 ? w.componentsSummaryAllOff : w.componentsSummaryOn(on);
 }
 
 /// 全局设置 → 组件: 本机 first (where it has a service), then every added device; a tap opens its page.
@@ -241,19 +259,20 @@ class ComponentsDevicesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     return ListenableBuilder(
       listenable: Listenable.merge([state, ?state.hub, ?state.monitor]),
       builder: (context, _) {
         final rows = <(String, String, ComponentsSource)>[
-          if (componentsSourceOf(state, null) case final s?) ('local', '本机', s),
+          if (componentsSourceOf(state, null) case final s?) ('local', w.componentsDevicesHere, s),
           for (final h in state.hub?.hosts ?? const <HubHost>[])
             if (componentsSourceOf(state, h.id) case final s?) (h.id, state.deviceName(h.id), s),
         ];
         return Scaffold(
           backgroundColor: t.bg,
-          appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text('组件', style: TextStyle(color: t.text))),
+          appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text(w.componentsDevicesTitle, style: TextStyle(color: t.text))),
           body: ListView(padding: const EdgeInsets.all(16), children: [
-            if (rows.isEmpty) Text('还没有设备', style: TextStyle(color: t.muted)),
+            if (rows.isEmpty) Text(w.componentsNoDevices, style: TextStyle(color: t.muted)),
             for (final (key, name, s) in rows)
               InkWell(
                 key: Key('components-device-$key'),
@@ -265,14 +284,14 @@ class ComponentsDevicesPage extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                     child: Row(children: [
                       Expanded(child: Text(name, style: TextStyle(color: t.text))),
-                      Text(componentsSummary(s), style: TextStyle(color: t.muted)),
+                      Text(componentsSummary(s, w), style: TextStyle(color: t.muted)),
                       Icon(Icons.chevron_right, color: t.muted, size: 18),
                     ]),
                   ),
                 ),
               ),
             const SizedBox(height: 16),
-            Text('组件在各台设备上跑，每台单独开关。', style: TextStyle(color: t.muted)),
+            Text(w.componentsDevicesFooter, style: TextStyle(color: t.muted)),
           ]),
         );
       },

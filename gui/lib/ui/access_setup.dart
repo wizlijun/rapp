@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
+import '../l10n/words.dart';
 import 'lifecycle.dart' show disconnectWord;
 import 'alert_marks.dart';
 import 'secure_text_field.dart';
@@ -93,7 +94,7 @@ class _AccessSetupState extends State<AccessSetup> {
         autocorrect: false,
         enableSuggestions: false,
         textInputAction: TextInputAction.next,
-        decoration: const InputDecoration(labelText: '接入点'),
+        decoration: InputDecoration(labelText: context.uiAWords.accessSetupRelay),
       ),
       const SizedBox(height: 12),
       SecureTextField(
@@ -106,7 +107,7 @@ class _AccessSetupState extends State<AccessSetup> {
       Align(
         child: RappButton.primary(
           key: const Key('access-go'),
-          label: '接入',
+          label: context.uiAWords.accessSetupGo,
           onPressed: _ready ? _go : null,
         ),
       ),
@@ -121,7 +122,7 @@ class _AccessSetupState extends State<AccessSetup> {
 
 /// 设置接入 / 修改接入 as a page of its own (本机, the 还没有设备 card); it closes once the hub saved both.
 Future<void> openAccessPage(BuildContext context, HubClient hub, {VoidCallback? onDone}) {
-  final title = hub.lastAccess?.hasKey == true ? '修改接入' : '设置接入';
+  final title = hub.lastAccess?.hasKey == true ? context.uiAWords.accessSetupChange : context.uiAWords.accessSetupSet;
   return Navigator.of(context).push(MaterialPageRoute<void>(
     builder: (ctx) => Scaffold(
       appBar: AppBar(title: Text(title)),
@@ -147,11 +148,11 @@ class AccessNotice extends StatelessWidget {
     final t = RappTokens.of(context);
     return _frame(context, [
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Flexible(child: Text('没有网络权限', style: TextStyle(color: t.text))),
+        Flexible(child: Text(context.uiAWords.accessSetupNoNetwork, style: TextStyle(color: t.text))),
         const SizedBox(width: 12),
         RappButton.secondary(
           key: const Key('access-settings'),
-          label: '设置',
+          label: context.commonWords.settings,
           onPressed: onSettings,
         ),
       ]),

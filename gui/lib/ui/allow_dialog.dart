@@ -1,6 +1,7 @@
 // "谁能用这个端口": which devices may use one shared port.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../shares.dart';
 import 'controls.dart';
 import 'tokens.dart';
@@ -53,7 +54,7 @@ class _AllowDialogState extends State<AllowDialog> {
     final t = RappTokens.of(context);
     final canSave = _all || _ticked.isNotEmpty;
     return AlertDialog(
-      title: const Text('谁能用这个端口'),
+      title: Text(context.uiAWords.allowTitle),
       content: SizedBox(
         width: 360,
         child: SingleChildScrollView(
@@ -63,13 +64,13 @@ class _AllowDialogState extends State<AllowDialog> {
             children: [
               RappChoice(
                 key: const Key('allow-all'),
-                label: '所有设备',
+                label: context.uiAWords.allowAll,
                 selected: _all,
                 onTap: () => setState(() => _all = true),
               ),
               RappChoice(
                 key: const Key('allow-some'),
-                label: '只给勾选的设备',
+                label: context.uiAWords.allowSome,
                 selected: !_all,
                 onTap: () => setState(() => _all = false),
               ),
@@ -78,17 +79,17 @@ class _AllowDialogState extends State<AllowDialog> {
               if (widget.candidates.length <= 1)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text('别的设备连过这台以后才能选', style: TextStyle(color: t.muted)),
+                  child: Text(context.uiAWords.allowNone, style: TextStyle(color: t.muted)),
                 ),
             ],
           ),
         ),
       ),
       actions: [
-        RappButton.secondary(key: const Key('allow-cancel'), label: '取消', onPressed: () => Navigator.pop(context)),
+        RappButton.secondary(key: const Key('allow-cancel'), label: context.commonWords.cancel, onPressed: () => Navigator.pop(context)),
         RappButton.secondary(
           key: const Key('allow-save'),
-          label: '保存',
+          label: context.uiAWords.allowSave,
           onPressed: canSave ? () => Navigator.pop(context, _all ? <String>[] : _result) : null,
         ),
       ],

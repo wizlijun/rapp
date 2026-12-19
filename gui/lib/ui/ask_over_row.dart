@@ -1,6 +1,7 @@
 // 全局设置 and the phone's 设置 → 超过多大先问: from which size on a tapped file is asked about (session-resources spec §16).
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import 'controls.dart';
 import 'main_state.dart';
 import 'prefs.dart' show askOverSizes;
@@ -19,8 +20,8 @@ class AskOverRow extends StatelessWidget {
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('超过多大先问', style: style),
-            Text('点开终端里的文件，要下载的比这大就先问你', style: style.copyWith(color: RappTokens.of(context).muted)),
+            Text(context.uiAWords.askOverTitle, style: style),
+            Text(context.uiAWords.askOverNote, style: style.copyWith(color: RappTokens.of(context).muted)),
           ]),
         ),
         const SizedBox(width: 8),
@@ -28,7 +29,7 @@ class AskOverRow extends StatelessWidget {
           key: const Key('ask-over'),
           current: now,
           textStyle: style,
-          semanticLabel: '超过多大先问，$now MB',
+          semanticLabel: context.uiAWords.askOverSpoken('$now'),
           label: Text('$now MB'),
           items: [for (final mb in askOverSizes) RappMenuItem(value: mb, label: '$mb MB')],
           onSelected: state.setAskOverMb,

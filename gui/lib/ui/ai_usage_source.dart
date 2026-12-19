@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 
 import '../ai_usage_model.dart';
 import '../hub_client.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
 import 'components_page.dart';
@@ -79,7 +81,7 @@ class LocalAiUsage implements AiUsageSource {
   void removeListener(VoidCallback l) => monitor.removeListener(l);
 
   @override
-  String get deviceName => switch (monitor.status?.name) { final n? when n.isNotEmpty => n, _ => '本机' };
+  String get deviceName => switch (monitor.status?.name) { final n? when n.isNotEmpty => n, _ => lookupUiAL10n(currentLanguage.locale).aiUsageSourceThisDevice };
   @override
   AiUsage? get usage => monitor.aiUsage;
   @override

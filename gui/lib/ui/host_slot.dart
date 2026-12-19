@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../host_presence.dart';
 import '../host_profile_model.dart' show HostProfilesScope;
 import '../hub_client.dart' show TermRow;
+import '../l10n/words.dart';
 import '../term/term_id.dart' show isTermApp, termDisplayName;
 import 'adopt_drag.dart' show AdoptDropKind, AdoptDropTarget;
 import 'card_reveal.dart';
@@ -98,7 +99,8 @@ Widget? hostSlot(
           detail: d,
           labels: hostLabels(state, deviceId, row),
           onReset: switch (local?.onReset) { final r? => () => r(row.id), _ => null },
-          risk: riskAction(state, deviceId, row, offOnly: true)),
+          risk: riskAction(state, deviceId, row, offOnly: true),
+          words: context.uiAWords),
     );
   }
   final key = 'host-slot-$deviceId';

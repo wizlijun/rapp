@@ -2,15 +2,13 @@
 // 本机 settings page (名称). The service has the last word on the name; other devices list this one by it.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../service_client.dart' show ServiceException;
 import 'controls.dart' show RappButton;
 import 'lifecycle.dart' show disconnectWord;
 import 'tokens.dart';
 import 'alert_marks.dart';
 import 'popup_motion.dart';
-
-/// What the service's `bad name` means, in words.
-const deviceNameRule = '名字不能为空，不能有控制字符，最长 64 个字符';
 
 /// Asks for a new name for this computer, starting from [current], and stores it with [save] (the service's
 /// `set_name`, through [ServiceMonitor.setName]). A refusal keeps the box open and says why; an unchanged name
@@ -55,12 +53,12 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
       setState(() {
         _busy = false;
         _error = switch (e) {
-          ServiceException(message: 'bad name') => deviceNameRule,
+          ServiceException(message: 'bad name') => context.uiAWords.deviceNameRule,
           // A service from before 本机名 could be changed.
-          ServiceException(message: 'unknown cmd') => '后台服务版本太旧，更新后再改',
+          ServiceException(message: 'unknown cmd') => context.uiAWords.deviceNameOldService,
           // What the rename said went wrong (the center, or a service too old), in words already.
           final String said => said,
-          _ => '没改成：${disconnectWord('$e')}',
+          _ => context.uiAWords.deviceNameFailed(disconnectWord('$e')),
         };
       });
     }
@@ -68,7 +66,7 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('修改本机名'),
+        title: Text(context.uiAWords.deviceNameTitle),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           TextField(
             key: const Key('device-name-field'),
@@ -76,12 +74,12 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
             autofocus: true,
             maxLines: 1,
             textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(labelText: '名字'),
+            decoration: InputDecoration(labelText: context.uiAWords.deviceNameField),
             onSubmitted: (_) => _submit(),
           ),
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text('别的设备上看到的就是这个名字。', style: TextStyle(color: RappTokens.of(context).muted)),
+            child: Text(context.uiAWords.deviceNameNote, style: TextStyle(color: RappTokens.of(context).muted)),
           ),
           if (_error case final e?)
             Padding(
@@ -90,8 +88,8 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
             ),
         ]),
         actions: [
-          RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(context)),
-          RappButton.primary(label: '保存', onPressed: _busy ? null : _submit),
+          RappButton.quiet(label: context.commonWords.cancel, onPressed: () => Navigator.pop(context)),
+          RappButton.primary(label: context.uiAWords.deviceNameSave, onPressed: _busy ? null : _submit),
         ],
       );
 }

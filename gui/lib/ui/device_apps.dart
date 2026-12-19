@@ -4,6 +4,8 @@
 // (plan 2026-12-04-rapp-installed-apps). What opens streamed goes under 桌面, as on the overview's cards
 // (SF-261212-13, card-groups spec).
 import '../hub_client.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
 import '../term/term_id.dart';
 import 'app_opens.dart';
 import 'terms_entry.dart';
@@ -12,26 +14,39 @@ import 'terms_entry.dart';
 const frequentMax = 8;
 
 /// The streamed side: the device's desktop, and over it the ranked groups below.
-const groupDesk = '桌面';
-const groupFavorites = '常用';
-const groupFrequent = '经常打开';
-const groupRunning = '正在运行';
-const groupRecent = '最近打开过';
-const groupOthers = '其他应用';
+/// The titles are words, in the app's language; what a group is goes by its [AppGroupKind].
+String get groupDesk => _w.deviceAppsDesktop;
+String get groupFavorites => _w.deviceAppsFavorites;
+String get groupFrequent => _w.deviceAppsFrequent;
+String get groupRunning => _w.deviceAppsRunning;
+String get groupRecent => _w.deviceAppsRecent;
+String get groupOthers => _w.deviceAppsOthers;
+
+UiAL10n get _w => lookupUiAL10n(currentLanguage.locale);
+
+/// What a [DeviceAppGroup] is: 终端, 桌面, or one of the ranked groups under 桌面.
+enum AppGroupKind { terms, desk, favorites, frequent, running, recent, others }
 
 /// How far in a ranked group (a part of 桌面) sits under 桌面's title, in the menu and on the device page.
 const subGroupIndent = 12.0;
 
 /// Said on a row whose app is not running now.
-const notRunningWord = '没在运行';
+String get notRunningWord => _w.deviceAppsNotRunning;
 
 class DeviceAppGroup {
-  const DeviceAppGroup(this.title, this.apps, {this.idle = const {}});
+  const DeviceAppGroup(this.title, this.apps, {required this.kind, this.idle = const {}});
   final String title;
+  final AppGroupKind kind;
   final List<HubApp> apps;
 
   /// One of the ranked groups: a part of 桌面, one level in under its title.
-  bool get ranked => const {groupFavorites, groupFrequent, groupRunning, groupRecent, groupOthers}.contains(title);
+  bool get ranked => const {
+        AppGroupKind.favorites,
+        AppGroupKind.frequent,
+        AppGroupKind.running,
+        AppGroupKind.recent,
+        AppGroupKind.others,
+      }.contains(kind);
 
   /// The ids of [apps] that are not running now: a tap starts them.
   final Set<String> idle;
@@ -63,8 +78,8 @@ List<DeviceAppGroup> deviceAppGroups(AppList? apps, TermList? terms,
       : rankedAppGroups(all,
           entry: entry, favorites: favorites, opened: opened, installed: installed, launch: launch && applications);
   return [
-    if (term.isNotEmpty) DeviceAppGroup('终端', term),
-    if (screen.isNotEmpty || ranked.isNotEmpty) DeviceAppGroup(groupDesk, screen),
+    if (term.isNotEmpty) DeviceAppGroup(_w.deviceAppsTerminals, term, kind: AppGroupKind.terms),
+    if (screen.isNotEmpty || ranked.isNotEmpty) DeviceAppGroup(groupDesk, screen, kind: AppGroupKind.desk),
     ...ranked,
   ];
 }
@@ -126,11 +141,11 @@ List<DeviceAppGroup> rankedAppGroups(List<HubApp> running,
   final others = [for (final a in byUse) ?take(a.app, a.name)];
   Set<String> idleOf(List<HubApp> rows) => {for (final a in rows) if (idle.contains(a.app)) a.app};
   return [
-    if (favs.isNotEmpty) DeviceAppGroup(groupFavorites, favs, idle: idleOf(favs)),
-    if (frequent.isNotEmpty) DeviceAppGroup(groupFrequent, frequent, idle: idleOf(frequent)),
-    if (now.isNotEmpty) DeviceAppGroup(groupRunning, now),
-    if (recent.isNotEmpty) DeviceAppGroup(groupRecent, recent, idle: idleOf(recent)),
-    if (others.isNotEmpty) DeviceAppGroup(groupOthers, others, idle: idleOf(others)),
+    if (favs.isNotEmpty) DeviceAppGroup(groupFavorites, favs, kind: AppGroupKind.favorites, idle: idleOf(favs)),
+    if (frequent.isNotEmpty) DeviceAppGroup(groupFrequent, frequent, kind: AppGroupKind.frequent, idle: idleOf(frequent)),
+    if (now.isNotEmpty) DeviceAppGroup(groupRunning, now, kind: AppGroupKind.running),
+    if (recent.isNotEmpty) DeviceAppGroup(groupRecent, recent, kind: AppGroupKind.recent, idle: idleOf(recent)),
+    if (others.isNotEmpty) DeviceAppGroup(groupOthers, others, kind: AppGroupKind.others, idle: idleOf(others)),
   ];
 }
 
@@ -142,9 +157,9 @@ List<DeviceAppGroup> filterAppGroups(List<DeviceAppGroup> groups, String query, 
   bool hits(HubApp a) => a.name.toLowerCase().contains(q) || (shownAs?.call(a).toLowerCase().contains(q) ?? false);
   final kept = [
     for (final g in groups)
-      if (g.apps.where(hits).toList() case final hit when hit.isNotEmpty || g.title == groupDesk)
-        DeviceAppGroup(g.title, hit, idle: g.idle),
+      if (g.apps.where(hits).toList() case final hit when hit.isNotEmpty || g.kind == AppGroupKind.desk)
+        DeviceAppGroup(g.title, hit, kind: g.kind, idle: g.idle),
   ];
   final under = kept.any((g) => g.ranked);
-  return [for (final g in kept) if (g.title != groupDesk || g.apps.isNotEmpty || under) g];
+  return [for (final g in kept) if (g.kind != AppGroupKind.desk || g.apps.isNotEmpty || under) g];
 }
