@@ -122,7 +122,7 @@ a.platform-card:hover{border-color:var(--on);background:var(--raise);color:var(-
 .faq summary:hover{color:var(--on)}
 .faq details p{margin:8px 0 2px;font-size:12px;color:var(--muted);line-height:1.8;max-width:680px}
 .open-note{margin:18px 0 0;font-size:11px;color:var(--muted)}
-.faq-more{margin:18px 0 0;font-size:13px;line-height:1.8;color:var(--muted)}.faq-more a{color:var(--text);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}[lang=ja] .faq-more,[lang=zh-Hans] .faq-more{line-break:strict}
+.faq-more{margin:18px 0 0;font-size:13px;line-height:1.8;color:var(--muted)}.faq-more a{color:var(--text);text-decoration:underline;text-underline-offset:3px}[lang=ja] .faq-more a,[lang=zh-Hans] .faq-more a{white-space:nowrap}[lang=ja] .faq-more,[lang=zh-Hans] .faq-more{line-break:strict}
 @media(max-width:900px){.feature-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.feature,.feature:nth-child(n+4){grid-column:auto}.feature:last-child{grid-column:1/-1}}
 @media(max-width:640px){.feature-grid{grid-template-columns:1fr}.feature:last-child{grid-column:auto}.features,.demo,.faq{padding:24px 0 28px}}
 
