@@ -40,7 +40,7 @@ export const ACTIVATE_COPY = {
     unavailable: 'いまサーバーにつながりません。しばらくしてから、もう一度お試しください。このリンクはまだ使われていません。',
   },
   zh: {
-    title: '生成你的 rapp key',
+    title: '生成你的 rApp key',
     relayLabel: '接入点',
     intro: '点下面的按钮，生成只属于你的 key。这个链接只能用一次。',
     go: '生成我的 key',
