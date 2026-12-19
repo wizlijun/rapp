@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../model_tier.dart';
 import 'svg_path.dart';
 import 'tokens.dart';
@@ -130,7 +131,7 @@ class ModelMark extends StatelessWidget {
         children: [
           if (info.pricey) ...[
             Text(
-              '贵',
+              context.uiMWords.modelMarkPricey,
               key: const Key('model-mark-pricey'),
               style: base.copyWith(
                 fontSize: priceyFontSize,

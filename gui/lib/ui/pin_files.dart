@@ -3,12 +3,13 @@
 import 'dart:io';
 
 import '../embed/session_port.dart';
+import '../l10n/ui_m/ui_m_words.dart';
 import '../paths.dart';
 import 'resources_state.dart';
 
-const pinHint = '固定的条目会同步到你所有的设备；取消固定后各台都会删掉';
+String get pinHint => uiMNow.pinFilesHint;
 const pinHintMarker = 'pin-hint-shown';
-const restoredSource = '之前固定的';
+String get restoredSource => uiMNow.pinFilesRestored;
 
 String _two(int n) => n.toString().padLeft(2, '0');
 

@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../service_client.dart' show ServiceException;
 import '../shares.dart';
 import '../state/service_switch.dart';
@@ -111,21 +112,22 @@ class _StateServiceRowState extends State<StateServiceRow> {
 
   /// Turning on a second center: the user says yes first.
   Future<bool> _confirmSecond(String host) async {
-    final where = host == widget.localId ? '本机' : widget.nameOf(host);
+    final w = context.uiMWords;
+    final where = host == widget.localId ? w.stateServiceThisDevice : widget.nameOf(host);
     return await showDialog<bool>(
           context: context,
           animationStyle: popupMotion(context),
           builder: (ctx) => AlertDialog(
-            title: const Text('已经有中心服务了'),
+            title: Text(w.stateServiceSecondTitle),
             content: SizedBox(
               width: 380,
-              child: Text('$where 上已经开着中心服务。再开一个，各设备可能连到不同的那个，设置和同步会对不上。\n\n一般只开一个就够了。'),
+              child: Text(w.stateServiceSecondBody(where)),
             ),
             actions: [
               RappButton.secondary(
-                  key: const Key('center-second-cancel'), label: '取消', onPressed: () => Navigator.pop(ctx, false)),
+                  key: const Key('center-second-cancel'), label: ctx.commonWords.cancel, onPressed: () => Navigator.pop(ctx, false)),
               RappButton.primary(
-                  key: const Key('center-second-ok'), label: '仍然打开', onPressed: () => Navigator.pop(ctx, true)),
+                  key: const Key('center-second-ok'), label: w.stateServiceTurnOnAnyway, onPressed: () => Navigator.pop(ctx, true)),
             ],
           ),
         ) ??
@@ -134,6 +136,7 @@ class _StateServiceRowState extends State<StateServiceRow> {
 
   Future<void> _set(bool v) async {
     final api = widget.api, to = widget.to;
+    final w = context.uiMWords;
     if (v) {
       setState(() => _busy = true);
       final other = await _otherHost(to ?? widget.localId);
@@ -155,7 +158,7 @@ class _StateServiceRowState extends State<StateServiceRow> {
       setState(() => _reply = r);
     } catch (e) {
       if (!mounted || widget.api != api || widget.to != to) return;
-      setState(() => _error = '${v ? '没开成' : '没关成'}：${shareErrorText(e)}');
+      setState(() => _error = v ? w.stateServiceOnFailed(shareErrorText(e)) : w.stateServiceOffFailed(shareErrorText(e)));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -166,11 +169,12 @@ class _StateServiceRowState extends State<StateServiceRow> {
   }
 
   String? _status(Map<String, Object?> r) {
+    final w = context.uiMWords;
     if (r['on'] != true) return null;
     final err = r['error'];
     if (err is String && err.isNotEmpty) return err;
-    if (r['running'] == true && r['port'] != null) return '运行中，端口 ${r['port']}';
-    return '启动中';
+    if (r['running'] == true && r['port'] != null) return w.stateServiceRunning('${r['port']}');
+    return w.stateServiceStarting;
   }
 
   @override
@@ -178,17 +182,18 @@ class _StateServiceRowState extends State<StateServiceRow> {
     final r = _reply;
     if (_failed || r == null) return const SizedBox.shrink();
     final t = RappTokens.of(context);
+    final w = context.uiMWords;
     final status = _status(r);
     final target = widget.to ?? widget.localId;
     final host = _host;
     final elsewhere = host != null && host != target;
     final lines = [
       ?status,
-      if (elsewhere) '已经有一个在 ${host == widget.localId ? '本机' : widget.nameOf(host)} 上',
+      if (elsewhere) w.stateServiceElsewhere(host == widget.localId ? w.stateServiceThisDevice : widget.nameOf(host)),
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       RappSwitchRow(
-        label: '中心服务',
+        label: w.stateServiceLabel,
         value: r['on'] == true,
         onChanged: _busy ? null : _set,
       ),

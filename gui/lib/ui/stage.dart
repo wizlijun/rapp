@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import '../embed/composer_editor.dart';
 import '../embed/composer_panel.dart';
 import '../layout/cell_body.dart';
+import '../l10n/words.dart';
 import '../embed/remote_session.dart';
 import '../embed/voice_button.dart' show VoiceHold;
 import 'device_os.dart';
@@ -229,7 +230,7 @@ class _ScreenLineBar extends StatelessWidget {
                 SelectableText(line.command!, key: const Key('screen-line-command'), style: style.copyWith(fontFamily: t.mono)),
                 IconButton(
                   key: const Key('screen-line-copy'),
-                  tooltip: '复制命令',
+                  tooltip: context.uiMWords.stageCopyCommand,
                   iconSize: 16,
                   visualDensity: VisualDensity.compact,
                   color: t.muted,
@@ -271,13 +272,13 @@ class _HostNoticeBar extends StatelessWidget {
         child: Row(children: [
           Expanded(child: Text(notice.text, style: TextStyle(color: ink))),
           if (notice.desktop)
-            TextButton(style: style, onPressed: state.noticeDesktop, child: const Text('在桌面会话里处理')),
+            TextButton(style: style, onPressed: state.noticeDesktop, child: Text(context.uiMWords.stageHandleOnDesktop)),
           if (notice.dismissable)
-            TextButton(style: style, onPressed: state.noticeDismiss, child: const Text('关掉它')),
+            TextButton(style: style, onPressed: state.noticeDismiss, child: Text(context.uiMWords.stageDismissIt)),
           if (notice.bundle != null)
-            TextButton(style: style, onPressed: state.noticeOpen, child: const Text('打开')),
+            TextButton(style: style, onPressed: state.noticeOpen, child: Text(context.uiMWords.stageOpen)),
           IconButton(
-            tooltip: '关闭提示',
+            tooltip: context.uiMWords.stageCloseNotice,
             iconSize: 16,
             color: t.eink ? ink : Colors.black54,
             onPressed: state.closeHostNotice,

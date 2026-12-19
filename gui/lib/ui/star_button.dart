@@ -2,6 +2,7 @@
 // pages. One widget for all of them, so they look and read the same.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import 'tokens.dart';
 
 class StarButton extends StatelessWidget {
@@ -16,7 +17,7 @@ class StarButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     return IconButton(
-      tooltip: starred ? '取消星标' : '打星',
+      tooltip: starred ? context.uiMWords.starRemove : context.uiMWords.starAdd,
       icon: Icon(starred ? Icons.star : Icons.star_border, color: starred ? t.accent : t.muted),
       onPressed: onPressed,
     );
