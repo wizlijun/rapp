@@ -370,5 +370,6 @@
   "svcWipeNoMarker": "消去の記録を書けませんでした。中断されると続きから消去できません：{error}",
   "svcWipeNotDeleted": "{path} を削除できませんでした：{error}",
   "svcWipeMarkerUnreadable": "消去の記録 {path} を読めません：{error}",
-  "svcWipeMarkerBroken": "消去の記録 {path} が壊れているため、続きから消去できません。"
+  "svcWipeMarkerBroken": "消去の記録 {path} が壊れているため、続きから消去できません。",
+  "svcAiBothNoQuota": "Claude と agy の利用枠は未接続"
 }

@@ -2316,6 +2316,12 @@ abstract class ServiceL10n {
   /// In en, this message translates to:
   /// **'The erase record {path} is damaged, so the erase cannot go on.'**
   String svcWipeMarkerBroken(String path);
+
+  /// code ai_both_no_quota (rust/service/src/ai_usage/mod.rs missing_why): both at once
+  ///
+  /// In en, this message translates to:
+  /// **'Claude and agy quota not linked'**
+  String get svcAiBothNoQuota;
 }
 
 class _ServiceL10nDelegate extends LocalizationsDelegate<ServiceL10n> {

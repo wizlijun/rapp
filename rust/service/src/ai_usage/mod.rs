@@ -11,7 +11,7 @@ pub mod serve;
 pub mod store;
 pub mod time;
 
-use crate::components::{Coded, Component, Ctx, Run, RunAs, Spec, Why};
+use crate::components::{Component, Ctx, Run, RunAs, Spec, Why};
 use crate::host;
 use crate::state::State;
 use adapters::{Batch, Provider, Reading, Seen};
@@ -135,15 +135,23 @@ pub fn home_err(why: &str) -> Value {
     v
 }
 
-/// Status bars on but not linked, as the component's reason: 「Claude 未接入额度」「agy 未接入额度」, joined with 「，」
-/// (the app joins the codes its own way).
+/// Status bars on but not linked, as the component's reason: 「Claude 未接入额度」「agy 未接入额度」, joined with 「，」.
+/// Both at once have a code of their own (`ai_both_no_quota`), so the app joins them the way this joins them.
 fn missing_why(missing: &[Provider]) -> Why {
     let part = |p: &Provider| match p {
         Provider::Claude => ("ai_claude_no_quota", "Claude 未接入额度"),
         _ => ("ai_agy_no_quota", "agy 未接入额度"),
     };
-    let say: Vec<&str> = missing.iter().map(|p| part(p).1).collect();
-    Why { say: say.join("，"), say_codes: missing.iter().map(|p| Coded::new(part(p).0, json!({}))).collect(), ..Why::default() }
+    let say = missing.iter().map(|p| part(p).1).collect::<Vec<_>>().join("，");
+    let code = match missing {
+        [p] => Some(part(p).0),
+        [Provider::Claude, Provider::Agy] => Some("ai_both_no_quota"),
+        _ => None,
+    };
+    match code {
+        Some(c) => Why::coded(c, json!({}), say),
+        None => Why::from(say),
+    }
 }
 
 fn resolve_user_home(
@@ -1313,7 +1321,10 @@ mod tests {
         let mut v = json!({});
         missing_why(&[Provider::Claude, Provider::Agy]).put(&mut v);
         assert_eq!(v["reason"], "Claude 未接入额度，agy 未接入额度");
-        assert_eq!(v["reason_codes"], json!([{"code": "ai_claude_no_quota", "args": {}}, {"code": "ai_agy_no_quota", "args": {}}]));
+        assert_eq!(v["reason_codes"], json!([{"code": "ai_both_no_quota", "args": {}}]));
+        let mut v = json!({});
+        missing_why(&[Provider::Agy]).put(&mut v);
+        assert_eq!((&v["reason"], &v["reason_codes"]), (&json!("agy 未接入额度"), &json!([{"code": "ai_agy_no_quota", "args": {}}])));
     }
 
     #[cfg(windows)]

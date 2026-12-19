@@ -1399,4 +1399,7 @@ class ServiceL10nEn extends ServiceL10n {
   String svcWipeMarkerBroken(String path) {
     return 'The erase record $path is damaged, so the erase cannot go on.';
   }
+
+  @override
+  String get svcAiBothNoQuota => 'Claude and agy quota not linked';
 }

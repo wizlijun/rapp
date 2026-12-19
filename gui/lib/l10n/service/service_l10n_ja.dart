@@ -1357,4 +1357,7 @@ class ServiceL10nJa extends ServiceL10n {
   String svcWipeMarkerBroken(String path) {
     return '消去の記録 $path が壊れているため、続きから消去できません。';
   }
+
+  @override
+  String get svcAiBothNoQuota => 'Claude と agy の利用枠は未接続';
 }

@@ -2232,5 +2232,9 @@
         "type": "String"
       }
     }
+  },
+  "svcAiBothNoQuota": "Claude and agy quota not linked",
+  "@svcAiBothNoQuota": {
+    "description": "code ai_both_no_quota (rust/service/src/ai_usage/mod.rs missing_why): both at once"
   }
 }

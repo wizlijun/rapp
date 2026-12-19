@@ -56,6 +56,7 @@ String? svcWord(ServiceL10n w, String code, Map<String, Object?> args) => switch
     'ai_system_no_usage' => w.svcAiSystemNoUsage,
     'ai_claude_no_quota' => w.svcAiClaudeNoQuota,
     'ai_agy_no_quota' => w.svcAiAgyNoQuota,
+    'ai_both_no_quota' => w.svcAiBothNoQuota,
     'center_not_found' => w.svcCenterNotFound(argText(args, 'program')),
     'center_not_started' => w.svcCenterNotStarted,
     'center_port_taken' => w.svcCenterPortTaken(argText(args, 'port')),

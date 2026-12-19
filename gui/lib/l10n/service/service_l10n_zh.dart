@@ -1357,4 +1357,7 @@ class ServiceL10nZh extends ServiceL10n {
   String svcWipeMarkerBroken(String path) {
     return '清除记录 $path 损坏，没法接着清';
   }
+
+  @override
+  String get svcAiBothNoQuota => 'Claude 未接入额度，agy 未接入额度';
 }
