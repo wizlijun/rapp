@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../l10n/pages/pages_l10n.dart';
+import '../l10n/pages/pages_now.dart';
 import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import '../user_input.dart';
@@ -31,9 +32,9 @@ VoidCallback watchInput(AppLock lock) {
   };
 }
 
-/// The words of the notice; [secs] counts down. In [words]; Chinese if none (no delegates).
+/// The words of the notice; [secs] counts down. In [words]; the app's language now if none.
 String idleNoticeText(int secs, [PagesL10n? words]) =>
-    (words ?? lookupPagesL10n(const Locale('zh'))).idleNotice(secs);
+    (words ?? pagesNow).idleNotice(secs);
 
 /// Over the app while [AppLock.idleNotice] counts down: the screen dims and a box in the middle says when it locks.
 /// Only to look at: taps, keys and focus go to the app as before.

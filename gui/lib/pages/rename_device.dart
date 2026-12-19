@@ -7,28 +7,26 @@ import 'package:flutter/material.dart';
 
 import '../data_dir.dart' show isValidDeviceId;
 import '../l10n/pages/pages_l10n.dart';
+import '../l10n/pages/pages_now.dart';
 import '../l10n/words.dart';
 import '../state/device_names.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import '../ui/popup_motion.dart';
 
-/// The Chinese words: what callers without a [PagesL10n] get (the fallback, like words.dart without the delegates).
-final PagesL10n zhPagesWords = lookupPagesL10n(const Locale('zh'));
-
-// The Chinese words by their old names, for callers and tests that compare against them; widgets here read
-// context.pagesWords.
-final nameRuleText = zhPagesWords.renameNameRule;
-final renameFailedText = zhPagesWords.renameFailed;
-final upgradeServiceText = zhPagesWords.renameUpgradeService;
-final noCenterText = zhPagesWords.renameNoCenter;
-final oldCenterText = zhPagesWords.renameOldCenter;
-final reopenText = zhPagesWords.renameReopen;
+// The words by their old names, in the app's language now ([pagesNow]), for callers and tests that compare against
+// them; widgets here read context.pagesWords.
+String get nameRuleText => pagesNow.renameNameRule;
+String get renameFailedText => pagesNow.renameFailed;
+String get upgradeServiceText => pagesNow.renameUpgradeService;
+String get noCenterText => pagesNow.renameNoCenter;
+String get oldCenterText => pagesNow.renameOldCenter;
+String get reopenText => pagesNow.renameReopen;
 
 /// Why the entry is grey now: null when this device can be renamed ([names] follows a center with `devices` and
-/// [id] is known), '' when only the id is missing. In [w]'s words (Chinese without it).
+/// [id] is known), '' when only the id is missing. In [w]'s words ([pagesNow] without it).
 String? renameBlocked(DeviceNames names, String? id, [PagesL10n? w]) {
-  final words = w ?? zhPagesWords;
+  final words = w ?? pagesNow;
   if (!names.available) return names.tooOld ? words.renameOldCenter : words.renameNoCenter;
   return id == null || id.isEmpty ? '' : null;
 }
@@ -116,10 +114,10 @@ class _NameBoxState extends State<_NameBox> {
 
 /// Renames this device [id] to [name] (already cleaned): the center first; only when it took the name does [here]
 /// keep it on this device (and say what went wrong, or null). Returns what to tell the person, in [w]'s words
-/// (Chinese without it); null when done.
+/// ([pagesNow] without it); null when done.
 Future<String?> renameDevice(DeviceNames names, String id, String name, Future<String?> Function(String name) here,
     {PagesL10n? w}) async {
-  if (!await names.putName(id, name)) return (w ?? zhPagesWords).renameFailed;
+  if (!await names.putName(id, name)) return (w ?? pagesNow).renameFailed;
   return here(name);
 }
 

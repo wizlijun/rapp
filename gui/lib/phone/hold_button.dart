@@ -8,11 +8,10 @@ import 'package:flutter/material.dart';
 import '../ui/tokens.dart';
 import 'widgets.dart';
 import '../l10n/words.dart';
-import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 
-/// The armed button's words in Chinese, as a widget test without the delegates shows them. The button itself reads
-/// its words from the context.
-String get holdConfirmLabel => lookupPhoneL10n(const Locale('zh')).holdConfirm;
+/// The armed button's words in the app's language now. The button itself reads its words from the context.
+String get holdConfirmLabel => phoneWordsNow.holdConfirm;
 const holdSettleFor = Duration(milliseconds: 600);
 
 /// Press shows the pressed look; sending happens on release over the button. Sliding off before release cancels,

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../l10n/language.dart';
+import '../l10n/pages/pages_now.dart';
 import '../l10n/pages/pages_l10n.dart';
 import '../l10n/words.dart';
 import '../store_build.dart';
@@ -25,9 +26,9 @@ class OpenProject {
   /// The platforms whose app has it; null: all.
   final Set<TargetPlatform>? on;
 
-  /// Its name in [w]; Chinese if none (what a test without the delegates sees).
+  /// Its name in [w]; the app's language now if none.
   String nameIn([PagesL10n? w]) {
-    final words = w ?? _zh;
+    final words = w ?? pagesNow;
     return switch (id) {
       'sherpa-onnx' => words.licensesNameSherpaOnnx,
       'onnxruntime' => words.licensesNameOnnxRuntime,
@@ -68,7 +69,7 @@ class OpenProject {
   String licenseIn(PagesL10n w) => id == 'nerd-fonts' ? w.licensesNerdLicense : license;
 }
 
-final _zh = lookupPagesL10n(const Locale('zh'));
+
 
 /// The names that are the same in every language.
 const _names = {
@@ -137,7 +138,7 @@ const _texts = {
   'net': ['tokio', 'quinn', 'rustls'],
 };
 
-/// The licence texts of this app's projects, under their names in [words] (Chinese if none). Flutter and its packages
+/// The licence texts of this app's projects, under their names in [words] (the app's language now if none). Flutter and its packages
 /// bring their own.
 Stream<LicenseEntry> projectLicenses(TargetPlatform platform, {bool store = storeBuild, PagesL10n? words}) async* {
   for (final p in openProjects(platform, store: store)) {

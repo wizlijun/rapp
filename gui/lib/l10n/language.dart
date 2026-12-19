@@ -76,7 +76,8 @@ Locale resolveLocales(List<Locale>? system, Iterable<Locale> _) {
   return l.locale;
 }
 
-/// Remembers a saved language as the current one ([currentLanguage]).
+/// Remembers a saved language as the current one ([currentLanguage]). Null (跟随系统) leaves it: the MaterialApp,
+/// rebuilt with no locale, sets the system's through [resolveLocales].
 void noteLanguage(AppLanguage? saved) {
   if (saved != null) _current = saved;
 }

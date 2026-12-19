@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show HubHost;
 import '../l10n/pages/pages_l10n.dart';
+import '../l10n/pages/pages_now.dart';
 import '../l10n/words.dart';
 import '../trust_model.dart';
 import '../ui/main_state.dart';
@@ -14,8 +15,8 @@ import '../ui/tokens.dart';
 import '../ui/alert_marks.dart';
 import '../ui/popup_motion.dart';
 
-/// The Chinese of `PagesL10n.trustNote`; the page shows the words of the app's language.
-final trustNote = lookupPagesL10n(const Locale('zh')).trustNote;
+/// `PagesL10n.trustNote` in the app's language now; the page itself reads context.pagesWords.
+String get trustNote => pagesNow.trustNote;
 
 /// [deviceNameOf]: a device's name by its id, null when it is not known (an app let through names the device it is on).
 Future<void> openTrustPage(BuildContext context, TrustSource source, {String? Function(String id)? deviceNameOf}) =>
@@ -33,7 +34,7 @@ String? trustAppLabel(String kind, String? Function(String id)? deviceNameOf, [P
   final slash = rest.indexOf('/');
   if (slash <= 0 || slash == rest.length - 1) return null;
   final device = rest.substring(0, slash), app = rest.substring(slash + 1);
-  final w = words ?? lookupPagesL10n(const Locale('zh'));
+  final w = words ?? pagesNow;
   return w.trustAppLabel(deviceNameOf?.call(device) ?? device, _appNames[app] ?? app);
 }
 
