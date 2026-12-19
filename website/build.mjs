@@ -15,6 +15,7 @@ const files = [
   '_headers',
   'activate.html',
   'activate.js',
+  'activate-copy.mjs',
   'privacy.html',
   'trial.js',
   'copy.mjs',
@@ -59,7 +60,13 @@ for (const page of pages) {
     .replace('href="/style.css"', `href="/style.css?v=${cssVersion}"`)
     .replace('href="/compare.css"', `href="/compare.css?v=${compareVersion}"`), plausibleDomain));
 }
-const activateVersion = fingerprint(await readFile(new URL('activate.js', destination)));
+// The activation page's words (activate-copy.mjs) are imported by activate.js: stamp that import too.
+const activateCopyVersion = fingerprint(await readFile(new URL('activate-copy.mjs', destination)));
+const activatePath = new URL('activate.js', destination);
+const activate = (await readFile(activatePath, 'utf8'))
+  .replace("'./activate-copy.mjs'", `'./activate-copy.mjs?v=${activateCopyVersion}'`);
+await writeFile(activatePath, activate);
+const activateVersion = fingerprint(activate);
 const pagePath = new URL('activate.html', destination);
 const page = (await readFile(pagePath, 'utf8'))
   .replace('href="./style.css"', `href="./style.css?v=${cssVersion}"`)
