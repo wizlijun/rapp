@@ -1,15 +1,18 @@
 # rApp
 
-**More agents. One Pad.**
+**Five agents. One screen. Approve from your phone.**
 
-Your agents work across machines. Keep your attention in one place.
-rApp brings remote Mac apps into one workspace, so you can read, reply, and direct your agents from the computer in front of you.
+Claude Code, Codex, Antigravity (agy), OpenCode and dsh-tui, on all your computers. See what each one is doing. When one asks to run a command, allow it with one tap on your phone.
 
-Recommended: an Omarchy tablet.
+You can also open apps on a remote Mac and use them from where you are.
+
+Free during the public beta · Open source (GPL-3.0) · No account
 
 [Website & downloads](https://rapphub.com) · [Releases](https://github.com/wizlijun/rapp/releases) · [Code signing policy](CODE_SIGNING.md) · [简体中文](README.zh-CN.md)
 
 ## Install
+
+Tip: an Omarchy tablet makes a good screen to watch and approve from.
 
 | Platform | Installation |
 | --- | --- |

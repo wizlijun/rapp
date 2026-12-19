@@ -1,15 +1,18 @@
 # rApp
 
-**更多 Agent。一个 Pad。**
+**5 家 Agent，一个屏幕。手机上点一下就批。**
 
-Agent 分布在不同机器，你的注意力，留在一处。
-rApp 将远程 Mac 上的应用汇入一个工作台，让你在眼前这台电脑上查看、回复、指挥 Agent。
+Claude Code、Codex、Antigravity（agy）、OpenCode、dsh-tui，不管在哪台电脑上跑，都能看到它在干什么。它要跑命令时，在手机上点一下就允许。
 
-推荐使用 Omarchy 平板电脑。
+远程 Mac 上的应用，也能打开，在手边直接用。
+
+公测期间免费 · 开源（GPL-3.0）· 没有账号
 
 [官网与下载](https://rapphub.com/?lang=zh) · [发布记录](https://github.com/wizlijun/rapp/releases) · [代码签名政策](CODE_SIGNING.md) · [English](README.md)
 
 ## 安装
+
+小建议：拿 Omarchy 平板电脑来看和批，很合适。
 
 | 平台 | 安装方式 |
 | --- | --- |
