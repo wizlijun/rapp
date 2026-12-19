@@ -95,7 +95,7 @@ git rev-list --count origin/main..main                    # 本机有没推的
    `notes.txt` 的样子（英文在前，空一行，再中文）：
 
    ```
-   One Host terminal per device, and agy shows up as Host again
+   One Host terminal per device, and agy is recognized as a Host too
    - A new terminal with the same name no longer takes the Host mark; the old Host has to quit first
    - When agy is the Host, it is seen as online even when its program shows as antigravity
    - Works with 0.15.35 and later
