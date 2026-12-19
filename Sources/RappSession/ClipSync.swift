@@ -3,6 +3,7 @@
 // person pastes there and this device holds the later copy. Whoever copied last is what a paste gives.
 // The same rules: gui/lib/embed/clip_sync.dart (the reference), rust/client-core/src/clip_sync.rs.
 import Foundation
+import RappCore
 
 /// The most text carried either way, in UTF-8 bytes (the host sends no more).
 public let clipTextLimit = 1 << 20
@@ -83,10 +84,10 @@ public enum PastePlan: Equatable, CustomStringConvertible {
     }
 }
 
-public let pasteSecretWhy = "本机复制的是密码，没有粘到远程"
-public let pasteTooLongWhy = "本机复制的文字超过 1 MB，没有粘到远程"
-public let pasteNotTextWhy = "本机复制的不是文字，现在只能把文字粘到远程"
-public let copyTooLongWhy = "远程复制的文字超过 1 MB，没有拿到本机"
+public var pasteSecretWhy: String { L10n.pasteSecret }
+public var pasteTooLongWhy: String { L10n.pasteTooLong }
+public var pasteNotTextWhy: String { L10n.pasteNotText }
+public var copyTooLongWhy: String { L10n.copyTooLong }
 
 /// One remote machine's side of the clipboard, seen from this device. Stamps (`LocalPasteboard.stamp`) change
 /// whenever this device's clipboard does: its change count; nil when unknown, which counts as changed. Time only

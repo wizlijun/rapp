@@ -296,7 +296,7 @@ public final class EmbeddedSession {
         if error.isEmpty { return sent }
         // Another screen of the machine without its clipboard: the key alone, as before.
         if error == "no clipboard on this screen" { return .key }
-        return .swallow("粘贴没成功：\(pasteErrorMessage(error))")
+        return .swallow(L10n.pasteFailed(pasteErrorMessage(error)))
     }
 
     /// On the queue: `text` to A's clipboard (`clipSet`, or `paste` with `writeOnly` false), inline or uploaded
@@ -310,7 +310,7 @@ public final class EmbeddedSession {
             self.link.send(writeOnly ? .clipSet(seq: seq, source) : .paste(seq: seq, source))
             self.probe.input(now: self.now())
             self.queue.asyncAfter(deadline: .now() + self.clipPutTimeout) { [weak self] in
-                self?.putAnswered(seq, "远程没有回应")
+                self?.putAnswered(seq, L10n.pasteNoAnswer)
             }
         }
         guard needsUpload(text) else { return send(.text(text)) }
@@ -318,7 +318,7 @@ public final class EmbeddedSession {
         DispatchQueue.main.async { [self] in
             let item = counters.nextItem()
             transfers.upload(item: item, kind: .text, uti: typeUTF8Text, name: "", data: .bytes(Array(text.utf8)),
-                             label: "粘贴") { [weak self] result in
+                             label: L10n.pasteUpload) { [weak self] result in
                 self?.run {
                     guard let self, !self.linkDown else { return }
                     switch result {
@@ -406,7 +406,7 @@ public final class EmbeddedSession {
             guard !linkDown else { return }  // the session already shows it is disconnected
             guard let info = history.info(id) else {
                 // Only until something newer (a transfer that started meanwhile) replaces it.
-                return hint("取用没成功：太旧了，远端已不保留", for: staleClipHintFor)
+                return hint(L10n.clipTooOld, for: staleClipHintFor)
             }
             let hand: (ClipInfo, InsertPayload) -> Void = { [weak self] info, payload in
                 DispatchQueue.main.async { self?.onInsert?(info, payload) }
@@ -426,7 +426,7 @@ public final class EmbeddedSession {
         run { [self] in
             let failure: String?
             let info = history.info(id)
-            if linkDown { failure = "远端已断开" } else if info == nil { failure = "unknown clip" } else { failure = nil }
+            if linkDown { failure = L10n.remoteDisconnected } else if info == nil { failure = "unknown clip" } else { failure = nil }
             DispatchQueue.main.async { [self] in
                 if let failure { return done(.failure(TransferFailure(reason: failure))) }
                 history.fetch(id, info: info!, transfers: transfers, done: done)
@@ -493,7 +493,7 @@ public final class EmbeddedSession {
     private func dropClipWaits() {
         let waits = clipWaits
         clipWaits = [:]
-        waits.values.forEach { $0("远程已断开") }
+        waits.values.forEach { $0(L10n.pasteLinkLost) }
         // Keys that waited behind a paste go nowhere now.
         pasting = false
         waiting = []

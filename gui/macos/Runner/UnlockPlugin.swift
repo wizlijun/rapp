@@ -36,14 +36,14 @@ final class UnlockPlugin: NSObject, FlutterPlugin {
     }
     guard let args = call.arguments as? [String: Any], let device = args["device"] as? String,
           !device.isEmpty else {
-      result(FlutterError(code: "bad_args", message: "设备标识无效", details: nil))
+      result(FlutterError(code: "bad_args", message: RunnerWords.text("unlock.badDevice"), details: nil))
       return
     }
     let method = call.method
     let password = args["password"] as? String
     let auto = args["auto"] as? Bool
     if method == "save" && (password == nil || password!.utf8.count > 1024 || auto == nil) {
-      result(FlutterError(code: "bad_args", message: "密码参数无效", details: nil))
+      result(FlutterError(code: "bad_args", message: RunnerWords.text("unlock.badPassword"), details: nil))
       return
     }
     queue.async { [self] in
@@ -70,7 +70,7 @@ final class UnlockPlugin: NSObject, FlutterPlugin {
 }
 
 #if os(macOS)
-private let keychainError = "无法访问 macOS 钥匙串"
+private var keychainError: String { RunnerWords.text("unlock.keychainMac") }
 #else
-private let keychainError = "无法访问钥匙串"
+private var keychainError: String { RunnerWords.text("unlock.keychain") }
 #endif
