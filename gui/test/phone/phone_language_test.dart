@@ -33,7 +33,7 @@ final _han = RegExp(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]');
 /// Chinese seen on an English screen that comes from code outside the phone's slice (lib/phone, layout, view,
 /// canvas): printed by the test, not failed on. Each entry is the exact text, with where it comes from.
 const _outsideSlice = <String>{
-  '中文', '日本語', // 设置 › 语言: each language in its own name (lib/l10n/language.dart AppLanguage.nativeName), on purpose
+  '中文', '日本語 (Beta)', // 设置 › 语言: each language in its own name (lib/l10n/language.dart AppLanguage.menuName), on purpose
   '本机', // lib/ui/main_state.dart deviceName's fallback, in lib/pages/ios_local_section.dart
   '接入点', '未设置', '本机名', '数据用量', '版本', '屏幕常亮', '有会话时屏幕不自动熄灭', '设置接入', // lib/pages/ios_local_section.dart
   '超过多大先问', '点开终端里的文件，要下载的比这大就先问你', // lib/ui/ask_over_row.dart
@@ -185,13 +185,13 @@ void main() {
     if (dump) debugPrint('--- $screen ${lang.name}:\n${texts.join('\n')}');
     if (lang != AppLanguage.en) {
       for (final s in texts) {
-        if (_outsideSlice.contains(s) && s != '中文' && s != '日本語') debugPrint('Chinese from outside the phone slice on ${lang.name} $screen: $s');
+        if (_outsideSlice.contains(s) && s != '中文' && s != '日本語 (Beta)') debugPrint('Chinese from outside the phone slice on ${lang.name} $screen: $s');
       }
       return;
     }
     final han = [for (final s in texts) if (_han.hasMatch(s)) s];
     for (final s in han) {
-      if (_outsideSlice.contains(s) && s != '中文' && s != '日本語') debugPrint('Chinese from outside the phone slice on en $screen: $s');
+      if (_outsideSlice.contains(s) && s != '中文' && s != '日本語 (Beta)') debugPrint('Chinese from outside the phone slice on en $screen: $s');
     }
     expect([for (final s in han) if (!_outsideSlice.contains(s)) s], isEmpty, reason: 'Chinese on the English $screen');
   }
@@ -276,7 +276,7 @@ void main() {
         expect(find.text(common.settings), findsWidgets);
         expect(find.text(common.language), findsOneWidget);
         expect(find.text('English'), findsOneWidget);
-        expect(find.text('日本語'), findsOneWidget);
+        expect(find.text('日本語 (Beta)'), findsOneWidget);
         await take(tester, 'phone-settings-${lang.name}.png');
         // The rest of the page, below the first screen.
         await tester.dragUntilVisible(find.byKey(const Key('licenses-settings')), find.byType(Scrollable).first, const Offset(0, -300));

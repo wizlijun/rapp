@@ -36,6 +36,13 @@ enum AppLanguage {
         AppLanguage.ja => '日本語',
       };
 
+  /// Not yet read by a native speaker (the ARB files' `@@x-review: 待母语审`): 设置 › 语言 says so after its name.
+  bool get beta => this == AppLanguage.ja;
+
+  /// Its name in 设置 › 语言: [nativeName], then `(Beta)` for a [beta] one, the same in every language
+  /// (峻哥 2026-12-19: 「日本語 (Beta)」).
+  String get menuName => beta ? '$nativeName (Beta)' : nativeName;
+
   /// The saved value (`language` in gui.json); null for a missing or unknown one.
   static AppLanguage? fromJson(Object? v) {
     for (final l in values) {
@@ -103,10 +110,10 @@ void _tellNative(AppLanguage l) {
   } catch (_) {}
 }
 
-/// 设置 › 语言's choices as (id, words): `system` for 跟随系统, then each language in its own name. The id is never
+/// 设置 › 语言's choices as (id, words): `system` for 跟随系统, then each language in its own name ([AppLanguage.menuName]). The id is never
 /// null: a menu reads a null pick as closed without a pick.
 List<(String, String)> languageChoices(CommonL10n words) =>
-    [('system', words.languageSystem), for (final l in AppLanguage.values) (l.name, l.nativeName)];
+    [('system', words.languageSystem), for (final l in AppLanguage.values) (l.name, l.menuName)];
 
 /// The choice id of a saved language ([languageChoices]).
 String languageChoiceOf(AppLanguage? saved) => saved?.name ?? 'system';

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/l10n/common/common_l10n.dart';
 import 'package:rapp/l10n/language.dart';
 import 'package:rapp/l10n/service/service_words.dart';
 import 'package:rapp/l10n/words.dart';
@@ -11,6 +12,15 @@ import 'package:rapp/service_client.dart' show ServiceException;
 import 'package:rapp/ui/prefs.dart';
 
 void main() {
+  test('设置 › 语言: 日本語 says it is a beta, the same in every language; English and 中文 do not', () {
+    for (final l in AppLanguage.values) {
+      final words = lookupCommonL10n(l.locale);
+      expect([for (final (_, label) in languageChoices(words)) label],
+          [words.languageSystem, 'English', '中文', '日本語 (Beta)'], reason: l.name);
+    }
+    expect([for (final l in AppLanguage.values) if (l.beta) l], [AppLanguage.ja]);
+  });
+
   group('languageOfSystem', () {
     test('zh… is Chinese, ja… Japanese, the rest English', () {
       expect(languageOfSystem(const [Locale('zh', 'CN')]), AppLanguage.zh);
