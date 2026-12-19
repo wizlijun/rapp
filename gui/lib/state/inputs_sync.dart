@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../l10n/root/root_now.dart';
 import 'center_part.dart';
 import 'state_link.dart';
 import 'sync_log.dart';
@@ -47,7 +48,7 @@ class InputsSync extends CenterPart {
   @override
   List<SyncItem> get items => [
         SyncItem(
-          '输入历史',
+          rootNow.inputsSyncLabel,
           !_attached
               ? (_reachable ? SyncState.local : SyncState.waiting)
               : !_supported

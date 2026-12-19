@@ -8,6 +8,7 @@ import '../embed/composer_plus.dart';
 import '../embed/session_port.dart';
 import '../files/from_list.dart';
 import '../history/history_list.dart';
+import '../l10n/words.dart';
 import 'controls.dart';
 import 'lamp.dart';
 import '../platform_caps.dart';
@@ -28,6 +29,7 @@ class ResourcesTab extends StatelessWidget {
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
+        final w = context.uiMWords;
         final r = state.resources;
         // What came from a session goes by the project it came in, else by its session's now (scope spec
         // §3.2, §6.2); pinned and restored entries are put in by hand and show everywhere.
@@ -44,9 +46,9 @@ class ResourcesTab extends StatelessWidget {
           children: [
             Expanded(
               child: _Half(
-                title: '剪贴板',
+                title: w.resourcesTabClipboard,
                 children: [
-                  if (clips.inside.isEmpty && clips.outside.isEmpty) const _Empty('还没有剪贴板条目'),
+                  if (clips.inside.isEmpty && clips.outside.isEmpty) _Empty(w.resourcesTabNoClips),
                   for (final e in clips.inside) _ClipRow(key: Key('clip-${e.seq}'), state: state, entry: e),
                   OtherFold(
                     key: const ValueKey('other-fold-clips'),
@@ -63,13 +65,13 @@ class ResourcesTab extends StatelessWidget {
             Divider(height: RappTokens.of(context).stroke, color: RappTokens.of(context).line),
             Expanded(
               child: _Half(
-                title: '文件',
+                title: w.resourcesTabFiles,
                 children: [
-                  const _Sub('进行中'),
-                  if (running.inside.isEmpty && running.outside.isEmpty) const _Empty('没有进行中的传输'),
+                  _Sub(w.resourcesTabRunning),
+                  if (running.inside.isEmpty && running.outside.isEmpty) _Empty(w.resourcesTabNoRunning),
                   for (final x in running.inside) _RunningRow(key: Key('run-${x.seq}'), state: state, row: x),
-                  const _Sub('传过的'),
-                  if (ended.inside.isEmpty && ended.outside.isEmpty) const _Empty('这次启动还没有传过文件'),
+                  _Sub(w.resourcesTabEnded),
+                  if (ended.inside.isEmpty && ended.outside.isEmpty) _Empty(w.resourcesTabNoEnded),
                   for (final x in ended.inside) _EndedRow(key: Key('ended-${x.seq}'), state: state, row: x),
                   OtherFold(
                     key: const ValueKey('other-fold-files'),
@@ -89,7 +91,7 @@ class ResourcesTab extends StatelessWidget {
             Divider(height: RappTokens.of(context).stroke, color: RappTokens.of(context).line),
             Expanded(
               child: _Half(
-                title: '输入历史',
+                title: w.resourcesTabInputHistory,
                 children: [
                   InputHistoryList(
                     history: state.history,
@@ -169,7 +171,8 @@ class KindTag extends StatelessWidget {
     final grey = kind == ClipKind.unsupported;
     final color = grey ? t.muted : t.text;
     final line = grey ? t.muted : t.line;
-    final label = Text(kindWord(kind), style: TextStyle(color: color));
+    final word = kindWord(kind, context.uiMWords);
+    final label = Text(word, style: TextStyle(color: color));
     const pad = EdgeInsets.symmetric(horizontal: 6, vertical: 2);
     final radius = BorderRadius.circular(t.r);
     final Widget tag = switch (kind) {
@@ -192,7 +195,7 @@ class KindTag extends StatelessWidget {
           ),
         ),
     };
-    return Semantics(label: kindWord(kind), excludeSemantics: true, child: tag);
+    return Semantics(label: word, excludeSemantics: true, child: tag);
   }
 }
 
@@ -225,6 +228,7 @@ class _ClipRow extends StatelessWidget {
     final t = RappTokens.of(context);
     final e = entry;
     final blocked = state.copyBlockedWord(e);
+    final w = context.uiMWords;
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -248,12 +252,12 @@ class _ClipRow extends StatelessWidget {
             children: [
               RappButton.secondary(
                 key: Key('pin-${e.seq}'),
-                label: e.pinned ? '取消固定' : '固定',
+                label: e.pinned ? w.resourcesTabUnpin : w.resourcesTabPin,
                 onPressed: e.pinned || state.canPin(e) ? () => state.togglePin(e) : null,
               ),
               RappButton.secondary(
                 key: Key('copy-${e.seq}'),
-                label: blocked ?? '复制到本机',
+                label: blocked ?? w.resourcesTabCopyHere,
                 onPressed: blocked == null ? () => state.copyLocal(e) : null,
               ),
             ],
@@ -282,7 +286,7 @@ class _RunningRow extends StatelessWidget {
             children: [
               const StatusLamp(Lamp.connecting),
               const SizedBox(width: 8),
-              Text(x.down ? '↓ 从远端' : '↑ 到远端', style: TextStyle(color: t.muted)),
+              Text(x.down ? context.uiMWords.resourcesTabFromRemote : context.uiMWords.resourcesTabToRemote, style: TextStyle(color: t.muted)),
               const SizedBox(width: 8),
               Expanded(child: Text(x.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: _mono(t))),
               const SizedBox(width: 8),
@@ -304,7 +308,7 @@ class _RunningRow extends StatelessWidget {
               Expanded(child: Text(x.source, style: TextStyle(color: t.muted))),
               RappButton.secondary(
                 key: Key('cancel-${x.seq}'),
-                label: '取消',
+                label: context.commonWords.cancel,
                 onPressed: () => state.cancelTransfer(x),
               ),
             ],
@@ -324,12 +328,13 @@ class _EndedRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final x = row;
+    final w = context.uiMWords;
     final done = x.state == TransferState.done;
     final size = done
         ? sizeText(x.total)
         : x.state == TransferState.cancelled
-            ? '已取消'
-            : '没传完';
+            ? w.resourcesTabCancelled
+            : w.resourcesNotFinished;
     final at = x.endedAt;
     final path = x.path;
     // A computer makes a link for what came to it; a phone or tablet cannot, nor say which file of the other device it was.
@@ -338,7 +343,7 @@ class _EndedRow extends StatelessWidget {
     Widget share(Future<void> Function() first, String label) => Builder(
           builder: (box) => RappButton.secondary(
             key: Key('share-${x.seq}'),
-            label: '分享',
+            label: w.resourcesTabShare,
             onPressed: () => shareMenu(context, file: first, link: link, at: boxOf(box), fileLabel: label),
           ),
         );
@@ -373,20 +378,20 @@ class _EndedRow extends StatelessWidget {
                     if (caps.fileActions) ...[
                       RappButton.secondary(
                         key: Key('open-${x.seq}'),
-                        label: '打开',
+                        label: w.sessionModelOpen,
                         onPressed: () => state.openTransfer(x, view: (f) async {
                           if (context.mounted) await openView(context, f);
                         }),
                       ),
-                      share(() => state.shareTransfer(x), '分享文件'),
+                      share(() => state.shareTransfer(x), w.resourcesTabShareFile),
                     ],
                     // A computer has no 分享 of its own: 显示位置 goes under the menu that has 分享外链.
                     if (link != null && !caps.fileActions)
-                      share(() => state.reveal(x), '显示位置')
+                      share(() => state.reveal(x), w.resourcesTabShowLocation)
                     else
                       RappButton.secondary(
                         key: Key('reveal-${x.seq}'),
-                        label: '显示位置',
+                        label: w.resourcesTabShowLocation,
                         onPressed: () => state.reveal(x),
                       ),
                   ],

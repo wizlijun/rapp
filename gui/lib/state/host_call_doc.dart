@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../l10n/root/root_now.dart';
 import 'doc_sync.dart';
 
 const hostCallFile = 'host-call.json';
@@ -27,7 +28,7 @@ class HostCallDoc extends SyncedDoc {
   @override
   String get name => 'host-call';
   @override
-  String get label => 'Host 怎么叫你';
+  String get label => rootNow.hostCallDocLabel;
   @override
   int get at => _at;
   @override

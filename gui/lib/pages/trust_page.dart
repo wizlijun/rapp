@@ -6,13 +6,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show HubHost;
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/pages/pages_now.dart';
+import '../l10n/words.dart';
 import '../trust_model.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import '../ui/alert_marks.dart';
 import '../ui/popup_motion.dart';
 
-const trustNote = '放开的种类只对这台的 Host 生效，别的终端照样要问你。追不回的删改、花钱、以你的名义对外、改安全设置本身，这 4 类永远要问，放不开。';
+/// `PagesL10n.trustNote` in the app's language now; the page itself reads context.pagesWords.
+String get trustNote => pagesNow.trustNote;
 
 /// [deviceNameOf]: a device's name by its id, null when it is not known (an app let through names the device it is on).
 Future<void> openTrustPage(BuildContext context, TrustSource source, {String? Function(String id)? deviceNameOf}) =>
@@ -24,16 +28,18 @@ const _appNames = {'claude-desktop': 'Claude', 'antigravity-app': 'Antigravity',
 
 /// An app let through for the Host (`app:<device id>/<app id>`) in words; null for any other kind. An app or a device
 /// not known here is called by its id.
-String? trustAppLabel(String kind, String? Function(String id)? deviceNameOf) {
+String? trustAppLabel(String kind, String? Function(String id)? deviceNameOf, [PagesL10n? words]) {
   if (!kind.startsWith('app:')) return null;
   final rest = kind.substring(4);
   final slash = rest.indexOf('/');
   if (slash <= 0 || slash == rest.length - 1) return null;
   final device = rest.substring(0, slash), app = rest.substring(slash + 1);
-  return '让 Host 用 ${deviceNameOf?.call(device) ?? device} 上的 ${_appNames[app] ?? app}';
+  final w = words ?? pagesNow;
+  return w.trustAppLabel(deviceNameOf?.call(device) ?? device, _appNames[app] ?? app);
 }
 
-/// This machine's page; null when this app has no service of its own here.
+/// This machine's page; null when this app has no service of its own here. Its [TrustSource.deviceName] (本机) is not
+/// shown: the pages show `trustThisDevice` for a [LocalTrustSource].
 TrustSource? localTrustSource(MainState state) {
   final id = state.localLoadId;
   if (id == null) return null;
@@ -117,7 +123,7 @@ class _TrustSettingsRowState extends State<TrustSettingsRow> {
         constraints: const BoxConstraints(minHeight: 56),
         alignment: Alignment.centerLeft,
         child: Row(children: [
-          Expanded(child: Text('放行', style: widget.style?.copyWith(color: t.text))),
+          Expanded(child: Text(context.pagesWords.trustTitle, style: widget.style?.copyWith(color: t.text))),
           if (_n > 0) Text('$_n', key: const Key('trust-settings-count'), style: widget.style?.copyWith(color: t.warn)),
           const SizedBox(width: 4),
           Icon(Icons.chevron_right, size: 18, color: t.muted),
@@ -136,20 +142,21 @@ class TrustDevicesPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final rows = trustSources(state);
+    final w = context.pagesWords;
     return Scaffold(
       backgroundColor: t.bg,
-      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text('放行', style: TextStyle(color: t.text))),
+      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text(w.trustTitle, style: TextStyle(color: t.text))),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        if (rows.isEmpty) Text('还没有设备', style: TextStyle(color: t.muted)),
+        if (rows.isEmpty) Text(w.trustNoDevices, style: TextStyle(color: t.muted)),
         for (final (name, s) in rows)
           ListTile(
             key: Key('trust-device-$name'),
-            title: Text(name, style: TextStyle(color: t.text)),
+            title: Text(s is LocalTrustSource ? w.trustThisDevice : name, style: TextStyle(color: t.text)),
             trailing: Icon(Icons.chevron_right, color: t.muted),
             onTap: () => openTrustPage(context, s, deviceNameOf: state.knownName),
           ),
         const SizedBox(height: 16),
-        Text(trustNote, style: TextStyle(color: t.muted)),
+        Text(w.trustNote, style: TextStyle(color: t.muted)),
       ]),
     );
   }
@@ -181,6 +188,7 @@ class _TrustPageState extends State<TrustPage> {
 
   /// Runs one change; when it throws (a regret can stop half way) the page is read again, not left stale.
   Future<void> _run(Future<TrustView> Function() change) async {
+    final w = context.pagesWords;
     setState(() {
       _busy = true;
       _note = null;
@@ -188,9 +196,9 @@ class _TrustPageState extends State<TrustPage> {
     try {
       final v = await change();
       if (mounted) setState(() => _view = v.failed == null ? v : _view);
-      if (v.failed != null && mounted) setState(() => _note = '没有成功：${v.failed}');
+      if (v.failed != null && mounted) setState(() => _note = w.trustFailed('${v.failed}'));
     } catch (e) {
-      final msg = '没有成功：${e is StateError ? e.message : e}';
+      final msg = w.trustFailed('${e is StateError ? e.message : e}');
       TrustView? fresh;
       try {
         fresh = await widget.source.load();
@@ -208,15 +216,17 @@ class _TrustPageState extends State<TrustPage> {
 
   /// 「这次不该放」 asks first; what it closes, of what is open now, is said in words (spec §5.3).
   Future<void> _regret(AuditLine l, TrustView v) async {
+    final w = context.pagesWords;
     final closes = regretCloses(l).where(v.has).toList();
-    final others = [for (final k in closes) if (k != 'read-only') _label(k, text: l.text)].join('、');
+    final others = [for (final k in closes) if (k != 'read-only') _label(k, text: l.text)].join(w.trustListSeparator);
     final String text;
     if (closes.isEmpty) {
-      text = '这一次放过去的不会收回，只是把这类命令的次数清零。';
+      text = w.trustRegretNoClose;
     } else if (closes.contains('read-only')) {
-      text = '会关掉 只看不改的命令，里面的命令都回到要你点${others.isEmpty ? '' : '；还收回 $others'}';
+      final readOnly = _label('read-only');
+      text = others.isEmpty ? w.trustRegretReadOnly(readOnly) : w.trustRegretReadOnlyMore(readOnly, others);
     } else {
-      text = '收回 $others，次数清零？';
+      text = w.trustRegretOthers(others);
     }
     final ok = await showDialog<bool>(
       context: context,
@@ -225,8 +235,8 @@ class _TrustPageState extends State<TrustPage> {
         key: const Key('trust-regret-dialog'),
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
-          TextButton(key: const Key('trust-regret-confirm'), onPressed: () => Navigator.pop(c, true), child: const Text('确定')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(c.commonWords.cancel)),
+          TextButton(key: const Key('trust-regret-confirm'), onPressed: () => Navigator.pop(c, true), child: Text(w.trustConfirm)),
         ],
       ),
     );
@@ -237,8 +247,8 @@ class _TrustPageState extends State<TrustPage> {
     for (final (k, l) in trustBuiltin) {
       if (k == kind) return l;
     }
-    if (kind.startsWith('lit:')) return '这一条命令：${text ?? kind}';
-    return trustAppLabel(kind, widget.deviceNameOf) ?? kind;
+    if (kind.startsWith('lit:')) return context.pagesWords.trustOneCommand(text ?? kind);
+    return trustAppLabel(kind, widget.deviceNameOf, context.pagesWords) ?? kind;
   }
 
   @override
@@ -246,23 +256,25 @@ class _TrustPageState extends State<TrustPage> {
     final t = RappTokens.of(context);
     final muted = TextStyle(color: t.muted);
     final v = _view;
+    final w = context.pagesWords;
+    final device = widget.source is LocalTrustSource ? w.trustThisDevice : widget.source.deviceName;
     return Scaffold(
       backgroundColor: t.bg,
       appBar: AppBar(
-          backgroundColor: t.bg, foregroundColor: t.text, title: Text('放行 · ${widget.source.deviceName}', style: TextStyle(color: t.text))),
+          backgroundColor: t.bg, foregroundColor: t.text, title: Text(w.trustPageTitle(device), style: TextStyle(color: t.text))),
       body: ListView(key: const Key('trust-page'), padding: const EdgeInsets.all(16), children: [
-        Text(trustNote, style: muted),
+        Text(w.trustNote, style: muted),
         const SizedBox(height: 12),
         if (v == null)
-          Text('正在读取…', style: muted)
+          Text(w.trustLoading, style: muted)
         else if (v.unsupported)
-          Text('这台设备的 rApp 版本太旧，没有放行', style: muted)
+          Text(w.trustTooOld, style: muted)
         else if (v.failed != null)
-          Text('读不到：${v.failed}', style: muted)
+          Text(w.trustCantRead('${v.failed}'), style: muted)
         else ...[
           if (v.why != null) alertText(context, v.why!),
           if (_note != null) alertText(context, _note!, key: const Key('trust-note')),
-          _heading('内置的 4 类', t),
+          _heading(w.trustBuiltinHeading, t),
           for (final (k, l) in trustBuiltin)
             SwitchListTile(
               key: Key('trust-builtin-$k'),
@@ -271,17 +283,17 @@ class _TrustPageState extends State<TrustPage> {
               onChanged: _busy ? null : (on) => _set(k, open: on),
             ),
           if (v.canMark) ..._proposals(v, t),
-          _heading('已放开的', t),
-          if (v.open.where((o) => !trustBuiltin.any((b) => b.$1 == o.kind)).isEmpty) Text('没有别的', style: muted),
+          _heading(w.trustOpenHeading, t),
+          if (v.open.where((o) => !trustBuiltin.any((b) => b.$1 == o.kind)).isEmpty) Text(w.trustNoOthers, style: muted),
           for (final o in v.open.where((o) => !trustBuiltin.any((b) => b.$1 == o.kind)))
             ListTile(
               key: Key('trust-open-${o.kind}'),
               title: Text(_label(o.kind, text: o.text), style: TextStyle(color: t.text)),
-              subtitle: o.device == trustDefaultDevice ? Text('rApp 默认放开', style: muted) : null,
-              trailing: TextButton(onPressed: _busy ? null : () => _set(o.kind, open: false), child: const Text('收回')),
+              subtitle: o.device == trustDefaultDevice ? Text(w.trustDefaultOpen, style: muted) : null,
+              trailing: TextButton(onPressed: _busy ? null : () => _set(o.kind, open: false), child: Text(w.trustRevoke)),
             ),
-          _heading('最近的记录', t),
-          if (v.recent.isEmpty) Text('最近 7 天没有记录', style: muted),
+          _heading(w.trustRecentHeading, t),
+          if (v.recent.isEmpty) Text(w.trustNoRecent, style: muted),
           for (final (i, l) in v.recent.indexed) _line(i, l, v, t),
         ],
       ]),
@@ -291,22 +303,23 @@ class _TrustPageState extends State<TrustPage> {
   List<Widget> _proposals(TrustView v, RappTokens t) {
     final ps = trustProposals(v.seen!, v.open, n: proposeAfter, hostName: v.hostName);
     if (ps.isEmpty) return const [];
+    final w = context.pagesWords;
     return [
-      _heading('可以交给 Host 的', t),
+      _heading(w.trustProposalsHeading, t),
       for (final p in ps)
         ListTile(
           key: Key('trust-proposal-${p.kind}'),
           title: Text(_label(p.kind, text: p.text), style: TextStyle(color: t.text)),
-          subtitle: Text('你放行过 ${p.count} 次，没拒绝过', style: TextStyle(color: t.muted)),
+          subtitle: Text(w.trustProposalCount(p.count), style: TextStyle(color: t.muted)),
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
             TextButton(
                 key: Key('trust-proposal-no-${p.kind}'),
                 onPressed: _busy ? null : () => _run(() => widget.source.decline(p.kind, text: p.text)),
-                child: const Text('不用')),
+                child: Text(w.trustNotNeeded)),
             TextButton(
                 key: Key('trust-proposal-give-${p.kind}'),
                 onPressed: _busy ? null : () => _set(p.kind, open: true, text: p.text),
-                child: const Text('交给 Host')),
+                child: Text(w.trustHandToHost)),
           ]),
         ),
     ];
@@ -317,29 +330,34 @@ class _TrustPageState extends State<TrustPage> {
         child: Text(text, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
       );
 
-  static String _when(int ms) {
+  static String _when(int ms, PagesL10n w) {
     final d = DateTime.fromMillisecondsSinceEpoch(ms);
     String two(int n) => n.toString().padLeft(2, '0');
-    return '${d.month}月${d.day}日 ${two(d.hour)}:${two(d.minute)}';
+    return w.trustWhen(d.month, d.day, '${two(d.hour)}:${two(d.minute)}');
   }
 
-  static const _decisions = {
-    'open': '已放开，直接做了',
-    'allowed_once': '允许了这一次',
-    'denied': '拒绝了',
-    'void': '作废',
-    'expired': '过期',
-    'refused': '没让终端答',
-    'answered': '人答了确认框',
-    'opened': '放开',
-    'closed': '收回',
-  };
+  /// An audit line's decision (its code) in words; null for a code not known here.
+  static String? _decision(String code, PagesL10n w) => switch (code) {
+        'open' => w.trustDecisionOpen,
+        'allowed_once' => w.trustDecisionAllowedOnce,
+        'denied' => w.trustDecisionDenied,
+        'void' => w.trustDecisionVoid,
+        'expired' => w.trustDecisionExpired,
+        'refused' => w.trustDecisionRefused,
+        'answered' => w.trustDecisionAnswered,
+        'opened' => w.trustDecisionOpened,
+        'closed' => w.trustDecisionClosed,
+        _ => null,
+      };
 
   Widget _line(int i, AuditLine l, TrustView v, RappTokens t) {
     final style = Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12);
-    final who = l.who == 'person' ? '你' : (l.caller ?? '一个终端');
+    final w = context.pagesWords;
+    final who = l.who == 'person' ? w.trustWhoYou : (l.caller ?? w.trustWhoTerminal);
     final where = l.target == null ? '' : ' → ${l.target}';
-    final kind = l.never != null ? '永远要问' : l.kinds.map((k) => k.startsWith('lit:') ? '认不出的命令' : _label(k)).join('、');
+    final kind = l.never != null
+        ? w.trustAlwaysAsk
+        : l.kinds.map((k) => k.startsWith('lit:') ? w.trustUnknownCommand : _label(k)).join(w.trustListSeparator);
     // A literal kind is its line; one with none (a question that says nothing of itself) is every such one: not opened.
     final openable = l.never == null && l.via != 'trust'
         ? l.kinds.where((k) => !v.has(k) && (!k.startsWith('lit:') || (l.text?.trim().isNotEmpty ?? false))).toList()
@@ -350,17 +368,17 @@ class _TrustPageState extends State<TrustPage> {
       padding: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(border: Border(bottom: t.side(t.line))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('${_when(l.ts)}  $who$where  ${_decisions[l.decision] ?? l.decision}', style: style.copyWith(color: t.text)),
+        Text('${_when(l.ts, w)}  $who$where  ${_decision(l.decision, w) ?? l.decision}', style: style.copyWith(color: t.text)),
         if (l.text != null) Text(l.text!, maxLines: 3, overflow: TextOverflow.ellipsis, style: t.monoOf(style.copyWith(color: t.text))),
         if (kind.isNotEmpty) Text(kind, style: style.copyWith(color: t.muted)),
-        if (l.said != null) Text('你说：${l.said}', style: style.copyWith(color: t.muted)),
+        if (l.said != null) Text(w.trustYouSaid('${l.said}'), style: style.copyWith(color: t.muted)),
         if (v.canMark && (l.decision == 'open' || l.decision == 'allowed_once'))
           if (regretted)
-            Text('已标不该放', key: Key('trust-regretted-$i'), style: style.copyWith(color: t.muted))
+            Text(w.trustRegretted, key: Key('trust-regretted-$i'), style: style.copyWith(color: t.muted))
           else
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton(key: Key('trust-regret-$i'), onPressed: _busy ? null : () => _regret(l, v), child: const Text('这次不该放')),
+              child: TextButton(key: Key('trust-regret-$i'), onPressed: _busy ? null : () => _regret(l, v), child: Text(w.trustRegret)),
             ),
         for (final k in openable)
           Align(
@@ -368,7 +386,7 @@ class _TrustPageState extends State<TrustPage> {
             child: TextButton(
               key: Key('trust-open-from-$i-$k'),
               onPressed: _busy ? null : () => _set(k, open: true, text: k.startsWith('lit:') ? l.text : null),
-              child: Text(openable.length == 1 ? '放开这一类' : '放开 ${k.startsWith('lit:') ? '这一条' : k}'),
+              child: Text(openable.length == 1 ? w.trustOpenThisKind : k.startsWith('lit:') ? w.trustOpenThisOne : w.trustOpenKind(k)),
             ),
           ),
       ]),

@@ -14,15 +14,17 @@ import '../ui/session_row.dart' show SessionGroupTitle;
 import '../ui/tokens.dart';
 import 'layout_card.dart';
 import 'layout_model.dart';
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/words.dart';
 
 /// The presets' names in the menu (D5), in its order.
-const presetNames = {
-  LayoutPreset.one: '一格',
-  LayoutPreset.leftRight: '左右',
-  LayoutPreset.topBottom: '上下',
-  LayoutPreset.quad: '田字',
-  LayoutPreset.leftOneRightTwo: '左一右二',
-};
+Map<LayoutPreset, String> presetNames(PhoneL10n w) => {
+      LayoutPreset.one: w.layoutAreaPresetOne,
+      LayoutPreset.leftRight: w.layoutAreaPresetLeftRight,
+      LayoutPreset.topBottom: w.layoutAreaPresetTopBottom,
+      LayoutPreset.quad: w.layoutAreaPresetQuad,
+      LayoutPreset.leftOneRightTwo: w.layoutAreaPresetLeftOneRightTwo,
+    };
 
 
 const _unloadLayout = Object();
@@ -33,15 +35,16 @@ class LayoutArea extends StatelessWidget {
 
   Future<void> _new(BuildContext context) async {
     final box = context.findRenderObject() as RenderBox;
+    final w = context.phoneWords;
     final pick = await showRappMenu<Object>(
       context,
       position: menuAt(context, box.localToGlobal(box.size.bottomLeft(Offset.zero))),
       items: [
-        for (final MapEntry(key: p, value: name) in presetNames.entries)
+        for (final MapEntry(key: p, value: name) in presetNames(w).entries)
           RappMenuItem(key: Key('layout-preset-${p.name}'), value: p, label: name),
         if (state.loadedLayout != null) ...[
           const RappMenuItem.divider(),
-          const RappMenuItem(key: Key('layout-off'), value: _unloadLayout, label: '不用布局'),
+          RappMenuItem(key: const Key('layout-off'), value: _unloadLayout, label: w.layoutAreaNoLayout),
         ],
       ],
     );
@@ -61,7 +64,7 @@ class LayoutArea extends StatelessWidget {
     final order = state.layoutsInOrder;
     final layouts = state.scopedLayouts;
     final newButton = Builder(
-      builder: (context) => _TitleAction(key: const Key('layout-new'), label: '新建布局 ▾', onTap: () => _new(context)),
+      builder: (context) => _TitleAction(key: const Key('layout-new'), label: context.phoneWords.layoutAreaNewMenu, onTap: () => _new(context)),
     );
     return Column(
       key: const Key('layout-area'),
@@ -69,7 +72,7 @@ class LayoutArea extends StatelessWidget {
       children: [
         // The action rides on the title's own line, right-aligned, so it costs no height (user 2026-11-30).
         Row(children: [
-          const Expanded(child: SessionGroupTitle('布局')),
+          Expanded(child: SessionGroupTitle(context.phoneWords.layoutAreaTitle)),
           if (layouts.isNotEmpty) newButton,
         ]),
         // As wide as the session cards under it: the whole row, one card per row, 6 apart like them (user 2026-11-30).
@@ -140,12 +143,12 @@ class _NewTile extends StatelessWidget {
       child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         Icon(Icons.add, size: 18, color: t.muted),
         const SizedBox(width: 6),
-        Text('新建布局 ▾', style: TextStyle(color: t.muted)),
+        Text(context.phoneWords.layoutAreaNewMenu, style: TextStyle(color: t.muted)),
       ]),
     );
     return Semantics(
       button: true,
-      label: '新建布局',
+      label: context.phoneWords.layoutAreaNew,
       excludeSemantics: true,
       child: SizedBox(
         width: width,

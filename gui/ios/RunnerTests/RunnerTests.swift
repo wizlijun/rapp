@@ -1,5 +1,6 @@
 import CoreLocation
 import Flutter
+import RappCore
 import UniformTypeIdentifiers
 import WebKit
 import XCTest
@@ -71,6 +72,8 @@ class WebPreviewTests: XCTestCase {
 
   /// `w` is the page's directory, with a link that stays in it and two that lead out.
   override func setUpWithError() throws {
+    // The web pane's words below are asserted in Chinese; the runner otherwise follows the simulator's language.
+    L10n.language = .zh
     let fm = FileManager.default
     root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     for dir in ["w/图 1", "w2"] {

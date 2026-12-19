@@ -10,6 +10,7 @@
 
 use super::component::off_thread_for;
 use super::serve::{READ_WAIT, SLOW};
+use crate::components::{Coded, Why};
 use crate::state::State;
 use rapp_net::line::err;
 use rapp_net::msg::Op;
@@ -37,8 +38,46 @@ const WAKE_BYTES: usize = 800;
 pub const APPROVE_IN_APP: &str = "approve in the app";
 /// The command was changed after the person saw it.
 pub const CHANGED: &str = "这条任务的命令刚改过，再看一眼";
+/// [`CHANGED`]'s code.
+pub const CHANGED_CODE: &str = "cron_changed";
 /// An approval names what the person saw: its `sig`.
 pub const NO_REV: &str = "批准要带上看到的那条命令（rev）";
+/// [`NO_REV`]'s code.
+pub const NO_REV_CODE: &str = "cron_no_rev";
+
+/// A `host_cron` that did not go through: its words, and their code when they have one (i18n spec §2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fail {
+    pub say: String,
+    pub code: Option<Coded>,
+}
+
+impl Fail {
+    fn coded(code: &str, args: Value, say: impl Into<String>) -> Fail {
+        Fail { say: say.into(), code: Some(Coded::new(code, args)) }
+    }
+
+    /// `{"ok":false,"error"}`, with `code` and `args` when it has them.
+    pub fn reply(&self) -> Value {
+        let mut v = err(&self.say);
+        if let Some(c) = &self.code {
+            (v["code"], v["args"]) = (json!(c.code), c.args.clone());
+        }
+        v
+    }
+}
+
+impl From<String> for Fail {
+    fn from(say: String) -> Fail {
+        Fail { say, code: None }
+    }
+}
+
+impl From<&str> for Fail {
+    fn from(say: &str) -> Fail {
+        Fail { say: say.into(), code: None }
+    }
+}
 /// Where commands cannot run yet.
 pub const NO_COMMANDS: &str = "这台设备上还不能跑命令任务";
 /// A command once that was running when the service went away.
@@ -178,7 +217,7 @@ pub struct Looked {
     pub sends: bool,
     pub pending: Vec<Value>,
     /// The component's old `say` could not be made a job: why, for the person to put right.
-    pub problem: Option<String>,
+    pub problem: Option<Why>,
 }
 
 /// One look (§4). `first`: the first of this component: `say` made the job `say` (§7), and the lines decided before and
@@ -189,12 +228,13 @@ pub fn look(dir: &Path, approved: Option<&Path>, say: Option<&Value>, first: boo
     let mut problem = None;
     if first {
         if let Changed::Done { out: Err(e), .. } = cron::change(dir, None, |f| Ok(f.migrate_say(say, now_ms)))? {
-            problem = Some(e);
+            problem = Some(Why::from(e));
         }
     }
     let Changed::Done { out: (a, ignored), .. } = cron::change(dir, None, |f| Ok((settle(dir, approved, f, now_ms)?, f.ignored)))? else { unreachable!("no rev asked") };
     if ignored > 0 && problem.is_none() {
-        problem = Some(format!("cron.json 里有 {ignored} 条任务写得不对，没有管它们；用 rapp host cron 或 Host 设置重新加"));
+        let say = format!("cron.json 里有 {ignored} 条任务写得不对，没有管它们；用 rapp host cron 或 Host 设置重新加");
+        problem = Some(Why::coded("comp_cron_ignored", json!({"n": ignored}), say));
     }
     let mut acts = Vec::new();
     let mut held: Vec<String> = busy.to_vec();
@@ -703,29 +743,33 @@ pub async fn answer(state: &State, dir: Option<PathBuf>, op: Op, local: bool, by
     let approved = approved_path(state);
     let from = (!local).then(|| approver(by, ui.as_deref()));
     let r = off_thread_for(READ_WAIT, move || act_at_from(&dir, approved.as_deref(), &act, id.as_deref(), rev.as_deref(), jobs, now_ms(), from.as_ref())).await;
-    r.unwrap_or_else(|| Err(SLOW.into())).unwrap_or_else(|e| err(&e))
+    r.unwrap_or_else(|| Err(SLOW.into())).unwrap_or_else(|e| e.reply())
 }
 
 /// `host_cron` in `dir`, at `now_ms`. Only `approve` approves, and only what the person saw (`rev`, its sig).
 #[cfg(test)]
 pub fn act_at(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, rev: Option<&str>, jobs: Option<Value>, now_ms: i64) -> Result<Value, String> {
-    act_at_from(dir, approved, act, id, rev, jobs, now_ms, None)
+    act_at_from(dir, approved, act, id, rev, jobs, now_ms, None).map_err(|f| f.say)
 }
 
 /// [`act_at`], an approval recorded as `from` there ([`approver`]).
 #[allow(clippy::too_many_arguments)]
-pub fn act_at_from(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, rev: Option<&str>, jobs: Option<Value>, now_ms: i64, from: Option<&Value>) -> Result<Value, String> {
+pub fn act_at_from(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, rev: Option<&str>, jobs: Option<Value>, now_ms: i64, from: Option<&Value>) -> Result<Value, Fail> {
     // A job's id, checked before anything is done with it.
     let need_id = || match id {
-        None | Some("") => Err("要写任务的 id".to_string()),
-        Some(i) if !cron::valid_id(i) => Err(format!("{}：{i:?}", cron::ID_RULE)),
+        None | Some("") => Err(Fail::coded("cron_no_id", json!({}), "要写任务的 id")),
+        Some(i) if !cron::valid_id(i) => {
+            let shown = format!("{i:?}");
+            Err(Fail::coded("cron_bad_id", json!({"id": shown}), format!("{}：{shown}", cron::ID_RULE)))
+        }
         Some(i) => Ok(i),
     };
     match act {
         "list" => {}
         "put" => {
             let rev = rev.ok_or("rev required")?;
-            let list: Vec<Job> = serde_json::from_value(jobs.unwrap_or(Value::Null)).map_err(|e| format!("任务列表不对：{e}"))?;
+            let list: Vec<Job> = serde_json::from_value(jobs.unwrap_or(Value::Null))
+                .map_err(|e| Fail::coded("cron_bad_list", json!({"err": e.to_string()}), format!("任务列表不对：{e}")))?;
             let at = Some(Some(rev).filter(|r| !r.is_empty()));
             let put = cron::change(dir, at, |f| {
                 let touched = f.put(list, now_ms)?;
@@ -751,23 +795,30 @@ pub fn act_at_from(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&s
         }
         "approve" => {
             let id = need_id()?;
-            let want = rev.filter(|r| !r.is_empty()).ok_or(NO_REV)?;
-            let path = approved.ok_or("这台设备没有数据目录，记不下批准")?;
+            let want = rev.filter(|r| !r.is_empty()).ok_or_else(|| Fail::coded(NO_REV_CODE, json!({}), NO_REV))?;
+            let path = approved.ok_or_else(|| Fail::coded("cron_no_data_dir", json!({}), "这台设备没有数据目录，记不下批准"))?;
+            // The code of the words the change ends with, when they are these.
+            let mut code = None;
             let done = cron::change(dir, None, |f| {
-                let j = f.find(id).ok_or_else(|| format!("没有 id 是 {id} 的任务"))?;
+                let mut coded = |c: &str, args: Value, say: String| -> Result<(), String> {
+                    code = Some(Coded::new(c, args));
+                    Err(say)
+                };
+                let Some(j) = f.find(id) else { return coded("cron_no_job", json!({"id": id}), format!("没有 id 是 {id} 的任务")) };
                 if j.command_sig().as_deref() != Some(want) {
-                    return Err(CHANGED.to_string());
+                    return coded(CHANGED_CODE, json!({}), CHANGED.to_string());
                 }
                 if j.owner_stopped() {
-                    return Err("这条任务停着，先打开再批准".into());
+                    return coded("cron_job_stopped", json!({}), "这条任务停着，先打开再批准".into());
                 }
                 Approved::add(path, j)?;
                 let j = f.approve(id)?.clone();
                 cron::record_edit_from(dir, Who::Owner, "approve", id, &j.when(), now_ms, from)?;
                 Ok(())
-            })?;
+            })
+            .map_err(|say| Fail { say, code: code.take() })?;
             if !matches!(done, Changed::Done { .. }) {
-                return Err("cron.json 刚被改过，再点一次".into());
+                return Err(Fail::coded("cron_busy", json!({}), "cron.json 刚被改过，再点一次"));
             }
             cron::change_state(dir, |st, _| {
                 if let Some(s) = st.jobs.get_mut(id) {
@@ -787,7 +838,7 @@ pub fn act_at_from(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&s
             cron::record_edit(dir, Who::Owner, "reject", id, "", now_ms)?;
         }
         "run" => cron::run_now(dir, need_id()?)?,
-        _ => return Err("act 只能是 list、put、approve、reject 或 run".into()),
+        _ => return Err(Fail::coded("cron_bad_act", json!({}), "act 只能是 list、put、approve、reject 或 run")),
     }
     let mut v = view(dir, approved)?;
     v["ok"] = json!(true);

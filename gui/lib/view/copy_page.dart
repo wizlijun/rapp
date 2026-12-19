@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../ui/tokens.dart';
 import 'browser.dart';
@@ -75,9 +76,10 @@ class _CopyPageState extends State<CopyPage> {
         final route = ModalRoute.of(context);
         if (route == null || !route.isActive) return;
         final file = widget.file;
+        final w = context.phoneWords;
         if (!leaveFailed(context, route, (_) => CopyPage(file, channel: _ch))) return;
         unawaited(openBySystem(file.path, channel: _ch).catchError((_) {
-          if (bar != null && bar.mounted) sayBar(bar, '没有打开');
+          if (bar != null && bar.mounted) sayBar(bar, w.viewNotOpened);
         }));
       case _:
         break;
@@ -90,7 +92,7 @@ class _CopyPageState extends State<CopyPage> {
     try {
       await _ch.share(widget.file.path);
     } catch (_) {
-      _tell('没有分享出去');
+      if (mounted) _tell(context.phoneWords.viewNotShared);
     }
   }
 

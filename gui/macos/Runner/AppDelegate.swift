@@ -57,7 +57,7 @@ class AppDelegate: FlutterAppDelegate {
     if SingleInstance.isConnectionManager {
       // The connection manager's Dock icon is rApp's too: a way to the main window from it.
       let menu = NSMenu()
-      let item = NSMenuItem(title: "打开 rApp", action: #selector(openAppFromDock(_:)), keyEquivalent: "")
+      let item = NSMenuItem(title: RunnerWords.text("dock.openApp"), action: #selector(openAppFromDock(_:)), keyEquivalent: "")
       item.target = self
       menu.addItem(item)
       return menu

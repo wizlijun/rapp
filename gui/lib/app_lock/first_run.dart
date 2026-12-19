@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import 'app_lock.dart';
 import 'lock_keypad.dart';
@@ -17,11 +18,9 @@ class FirstRun extends StatefulWidget {
   State<FirstRun> createState() => _FirstRunState();
 }
 
-const _setPrompt = '设一个密码（4 到 20 个字符）';
-
-/// The hub's words when the device has no ID yet (its service is still starting), and what this screen says then.
+/// The hub's words when the device has no ID yet (its service is still starting): the hub sends them, not a code, so
+/// they stay as the hub has them (rust/hub/src/lock.rs NO_ID). This screen then says lockFirstRunPreparing.
 const _noId = '这台还没有设备 ID';
-const preparingText = '这台还在准备，稍等几秒再试';
 
 class _FirstRunState extends State<FirstRun> {
   String? _owner,
@@ -55,7 +54,7 @@ class _FirstRunState extends State<FirstRun> {
   Future<bool> _pin(String pin) async {
     if (_first == null) {
       if (pin.runes.length < 4) {
-        setState(() => _note = _setPrompt);
+        setState(() => _note = context.pagesWords.lockFirstRunSetPin);
         return true;
       }
       setState(() {
@@ -67,10 +66,11 @@ class _FirstRunState extends State<FirstRun> {
     if (pin != _first) {
       setState(() {
         _first = null;
-        _note = '两次不一样，重新设';
+        _note = context.pagesWords.lockFirstRunMismatch;
       });
       return true;
     }
+    final w = context.pagesWords;
     try {
       final owner = _whose!;
       final s = await _lock.setup(owner, pin);
@@ -90,7 +90,7 @@ class _FirstRunState extends State<FirstRun> {
       if (mounted) {
         setState(() {
           _first = null;
-          _note = e.message == _noId ? preparingText : _setPrompt;
+          _note = e.code == 'lock_no_id' || e.message == _noId ? w.lockFirstRunPreparing : w.lockFirstRunSetPin;
         });
       }
       return true;
@@ -124,6 +124,7 @@ class _FirstRunState extends State<FirstRun> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     final style = t.monoOf(
       TextStyle(fontSize: 22, color: t.text, shadows: t.textGlow),
     );
@@ -134,7 +135,7 @@ class _FirstRunState extends State<FirstRun> {
           children: [
             Text(warn, style: style, textAlign: TextAlign.center),
             const SizedBox(height: 28),
-            _Choice('好', onTap: _afterWarn),
+            _Choice(w.lockFirstRunOk, onTap: _afterWarn),
           ],
         ),
       );
@@ -147,21 +148,21 @@ class _FirstRunState extends State<FirstRun> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '以后用${_face ? '面容' : '指纹'}解锁？',
+                w.lockFirstRunQuickAsk(_face ? 'face' : 'fingerprint'),
                 style: style.copyWith(fontSize: 26),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 32),
-              _Choice('好', onTap: () => _quick(true)),
+              _Choice(w.lockFirstRunOk, onTap: () => _quick(true)),
               const SizedBox(height: 14),
-              _Choice('不用', onTap: () => _quick(false)),
+              _Choice(w.lockFirstRunNo, onTap: () => _quick(false)),
             ],
           ),
         ),
       );
     }
     if (_whose == null) {
-      final pc = _lock.touch ? '设备' : '电脑';
+      final kind = _lock.touch ? 'device' : 'computer';
       return Center(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -169,19 +170,19 @@ class _FirstRunState extends State<FirstRun> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '这是谁的$pc？',
+                w.lockFirstRunWhose(kind),
                 style: style.copyWith(fontSize: 26),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 32),
-              _Choice('我自己的', onTap: () => setState(() => _owner = 'mine')),
+              _Choice(w.appLockMine, onTap: () => setState(() => _owner = 'mine')),
               const SizedBox(height: 14),
               _Choice(
-                '这不是我的$pc',
+                w.appLockNotMine(kind),
                 onTap: () => setState(() => _owner = 'public'),
               ),
               const SizedBox(height: 8),
-              LockLink('以后再说', onTap: _skip),
+              LockLink(w.lockFirstRunLater, onTap: _skip),
             ],
           ),
         ),
@@ -189,7 +190,7 @@ class _FirstRunState extends State<FirstRun> {
     }
     return PinInput(
       touch: _lock.touch,
-      prompt: _first == null ? _setPrompt : '再输一遍',
+      prompt: _first == null ? w.lockFirstRunSetPin : w.appLockAgain,
       note: _note,
       keepPrompt: true,
       onSubmit: _pin,

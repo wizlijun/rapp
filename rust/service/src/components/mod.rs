@@ -24,29 +24,111 @@ use tokio::task::JoinHandle;
 pub const OFF: &str = "component_off";
 /// The reason of a component running on its defaults because its saved settings are bad.
 pub const BAD_CONFIG: &str = "设置有错，先按默认的跑";
+/// [`BAD_CONFIG`]'s code.
+pub const BAD_CONFIG_CODE: &str = "comp_bad_config";
+
+/// Words the app says in its own language (i18n spec §2.3): `code` is an English word that never changes with the
+/// language, `args` (an object, maybe empty) fills in its blanks. The service's Chinese stays next to it, for an app
+/// that does not know the code and for the CLI.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Coded {
+    pub code: String,
+    pub args: Value,
+}
+
+impl Coded {
+    pub fn new(code: impl Into<String>, args: Value) -> Coded {
+        let args = if args.is_object() { args } else { json!({}) };
+        Coded { code: code.into(), args }
+    }
+
+    /// `{"code":…,"args":{…}}`.
+    pub fn json(&self) -> Value {
+        json!({"code": self.code, "args": self.args})
+    }
+
+    /// A list of them as sent: `[{"code":…,"args":{…}},…]`.
+    pub fn list(all: &[Coded]) -> Value {
+        Value::Array(all.iter().map(Coded::json).collect())
+    }
+}
 
 /// What a component says about itself: `say` is for everybody; `fix` is the technical way out, for who wants it.
-#[derive(Debug, Clone, PartialEq)]
+/// `say_codes` / `fix_codes` say the same in the app's language, one part each (a reason can be two joined with 「；」);
+/// empty when the words have no code yet, and the app shows `say` / `fix` as they are.
+#[derive(Debug, Clone, Default)]
 pub struct Why {
     pub say: String,
     pub fix: Option<String>,
+    pub say_codes: Vec<Coded>,
+    pub fix_codes: Vec<Coded>,
+}
+
+/// Two whys are the same when they say the same words: the codes only say them again in another language.
+impl PartialEq for Why {
+    fn eq(&self, o: &Why) -> bool {
+        self.say == o.say && self.fix == o.fix
+    }
 }
 
 impl Why {
     pub fn with_fix(say: impl Into<String>, fix: impl Into<String>) -> Why {
-        Why { say: say.into(), fix: Some(fix.into()) }
+        Why { say: say.into(), fix: Some(fix.into()), ..Why::default() }
+    }
+
+    /// `say` with its code: `Why::coded("host_no_rules", json!({}), NO_RULES_SAY)`.
+    pub fn coded(code: &str, args: Value, say: impl Into<String>) -> Why {
+        Why { say: say.into(), say_codes: vec![Coded::new(code, args)], ..Why::default() }
+    }
+
+    /// This why with a way out, coded too.
+    pub fn fixed(mut self, code: &str, args: Value, fix: impl Into<String>) -> Why {
+        self.fix = Some(fix.into());
+        self.fix_codes = vec![Coded::new(code, args)];
+        self
+    }
+
+    /// `self` then `then`, as one reason: the words joined with 「；」, the codes one after the other. A part without a
+    /// code leaves the joined one without codes (the app cannot say half of it).
+    pub fn and(self, then: Why) -> Why {
+        // Both parts have words: both must be coded. Only one has: its codes.
+        let join = |a: Vec<Coded>, b: Vec<Coded>, both: bool| match both && (a.is_empty() || b.is_empty()) {
+            true => vec![],
+            false => a.into_iter().chain(b).collect(),
+        };
+        let say_codes = join(self.say_codes, then.say_codes, true);
+        let fix_codes = join(self.fix_codes, then.fix_codes, self.fix.is_some() && then.fix.is_some());
+        let fix = match (self.fix, then.fix) {
+            (Some(a), Some(b)) => Some(format!("{a}；{b}")),
+            (a, b) => a.or(b),
+        };
+        Why { say: format!("{}；{}", self.say, then.say), fix, say_codes, fix_codes }
+    }
+
+    /// Puts `reason` / `fix` and their codes (`reason_codes` / `fix_codes`) into `v`.
+    pub fn put(&self, v: &mut Value) {
+        v["reason"] = json!(self.say);
+        if !self.say_codes.is_empty() {
+            v["reason_codes"] = Coded::list(&self.say_codes);
+        }
+        if let Some(f) = &self.fix {
+            v["fix"] = json!(f);
+            if !self.fix_codes.is_empty() {
+                v["fix_codes"] = Coded::list(&self.fix_codes);
+            }
+        }
     }
 }
 
 impl From<String> for Why {
     fn from(say: String) -> Why {
-        Why { say, fix: None }
+        Why { say, ..Why::default() }
     }
 }
 
 impl From<&str> for Why {
     fn from(say: &str) -> Why {
-        Why { say: say.into(), fix: None }
+        Why { say: say.into(), ..Why::default() }
     }
 }
 
@@ -204,7 +286,7 @@ impl Ctx {
     /// It has data: `running` (`degraded` with `BAD_CONFIG` when it runs on its defaults).
     pub fn running(&self) {
         if self.bad_config {
-            self.reg.set_status(self.id, Some(self.gen), Status::Degraded, Some(BAD_CONFIG.into()));
+            self.reg.set_status(self.id, Some(self.gen), Status::Degraded, Some(Why::coded(BAD_CONFIG_CODE, json!({}), BAD_CONFIG)));
         } else {
             self.reg.set_status(self.id, Some(self.gen), Status::Running, None);
         }
@@ -458,17 +540,17 @@ impl<E: Send + Sync + 'static> Components<E> {
             let slots = self.reg.slots.lock().unwrap();
             slots.get(spec.id).map_or((Status::Off, None, Value::Null), |s| (s.status, s.reason.clone(), s.detail.clone()))
         };
+        // The name and sentence by code (i18n spec §2.3): `comp_name_<id>` / `comp_desc_<id>` say exactly `name` / `desc`;
+        // a component that changes its words changes these codes too.
         let mut v = json!({
             "id": spec.id, "name": spec.name, "desc": spec.desc,
+            "name_code": format!("comp_name_{}", spec.id), "desc_code": format!("comp_desc_{}", spec.id),
             "on": c.supported() && entry.on.unwrap_or(spec.default_on), "default": spec.default_on,
             "status": status.as_str(), "supported": c.supported(),
             "config_version": spec.config_version, "rev": entry.rev,
         });
         if let Some(r) = reason {
-            v["reason"] = json!(r.say);
-            if let Some(f) = r.fix {
-                v["fix"] = json!(f);
-            }
+            r.put(&mut v);
         }
         if !detail.is_null() && status != Status::Off {
             v["detail"] = detail;

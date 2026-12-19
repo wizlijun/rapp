@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 
 import '../components_model.dart';
 import '../hub_client.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
 import 'main_state.dart';
@@ -72,13 +74,20 @@ class HubComponents extends _Source {
       hub.setComponent(id, component, on: on, config: config, rev: rev);
 }
 
+/// What [LocalComponents.deviceName] says while the service gives no name ([LocalComponents.unnamed]). The page's
+/// title goes by that flag, not by this word (i18n spec §1.4 D7): Chinese writes 「本机的组件」 without a space.
+String get unnamedHereWord => lookupUiAL10n(currentLanguage.locale).componentsSourceUnnamedHere;
+
 /// This machine, through its service: the list its `watch_components` keeps, and its switches.
 class LocalComponents extends _Source {
   LocalComponents(this.monitor) : super(monitor);
   final ServiceMonitor monitor;
 
   @override
-  String get deviceName => switch (monitor.status?.name) { final n? when n.isNotEmpty => n, _ => '本机' };
+  String get deviceName => switch (monitor.status?.name) { final n? when n.isNotEmpty => n, _ => unnamedHereWord };
+
+  /// The service gives no name (yet): [deviceName] is [unnamedHereWord].
+  bool get unnamed => switch (monitor.status?.name) { final n? when n.isNotEmpty => false, _ => true };
   @override
   String? get deviceId => monitor.status?.id;
   @override

@@ -3,6 +3,7 @@
 import 'dart:io' show InternetAddress;
 
 import '../hub_client.dart' show HubClient, HubException, HubLeases;
+import '../l10n/embed/embed_words.dart';
 import '../platform_caps.dart';
 import '../service_client.dart' show ServiceException, ServiceLeases, ServiceMonitor;
 
@@ -50,13 +51,14 @@ LeaseApi? leaseApiFor({HubClient? hub, ServiceMonitor? monitor}) => caps.hasServ
 
 /// Why no port was leased, in the app's words; [deviceName] is the device that was asked ('' when not known).
 String leaseWords(String why, String deviceName) => switch (why) {
-      'old version' || 'unknown op' || 'unknown cmd' => '对方版本太旧',
-      'not supported' || 'policy' => '${deviceName.isEmpty ? '对方' : '$deviceName '}没允许这台设备分享端口',
-      'not allowed' => '这个端口已经分享了，但没给这台设备',
-      'offline' => '连不上对方',
-      'limit' => '对方分享的端口已经满了',
-      'no answer' => '对方没有回应',
-      _ => '没有借到端口',
+      'old version' || 'unknown op' || 'unknown cmd' => embedNow.folderPageOldVersion,
+      'not supported' || 'policy' =>
+        deviceName.isEmpty ? embedNow.leaseNotAllowed : embedNow.leaseNotAllowedNamed(deviceName),
+      'not allowed' => embedNow.leaseNotForThis,
+      'offline' => embedNow.termSessionPortOffline,
+      'limit' => embedNow.leaseLimit,
+      'no answer' => embedNow.leaseNoAnswer,
+      _ => embedNow.leaseFailed,
     };
 
 /// The link to open for [url] tapped in a session of [device] (its terminal [term] when known): a loopback link is
@@ -74,7 +76,11 @@ Future<({String? url, String? notice})> leaseLink(LeaseApi api,
     // Nothing to change: the link exactly as it was tapped.
     return (
       url: to == l.uri.toString() ? url : to,
-      notice: local == l.port ? null : '${temp ? '已临时分享' : '已分享'} ${l.port} → $local',
+      notice: local == l.port
+          ? null
+          : temp
+              ? embedNow.leaseSharedTemp('${l.port}', '$local')
+              : embedNow.leaseShared('${l.port}', '$local'),
     );
   } on ServiceException catch (e) {
     return (url: null, notice: leaseWords(e.message, deviceName));

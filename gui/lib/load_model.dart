@@ -1,5 +1,8 @@
 // A device's load as its service says (device-load spec §5-§7): the snapshot, its warnings and the last hour.
 // The rules live in the service; this only reads what it concluded (spec §6), it never recomputes a level.
+import 'l10n/root/root_now.dart';
+import 'l10n/service/service_args.dart';
+import 'l10n/service/service_words.dart';
 
 /// Asks a device for its load once; [top] asks for the process list too.
 typedef LoadNow = Future<Map<String, dynamic>> Function({bool top});
@@ -18,17 +21,25 @@ int? _int(Object? v) => v is num ? v.toInt() : null;
 double? _num(Object? v) => v is num ? v.toDouble() : null;
 
 class LoadWarning {
-  const LoadWarning(this.item, this.level, this.text, {this.etaMin});
+  const LoadWarning(this.item, this.level, this._text, {this.etaMin, this.textCode, this.textArgs});
 
   /// `cpu`, `gpu`, `mem`, `heat`, `battery`, `disk:<mount>` or `inode:<mount>`.
   final String item;
   final LoadLevel level;
-  final String text;
+
+  /// What the device says, in the app's language when it came with its code.
+  String get text => serviceWordNow(textCode, argsOf(textArgs)) ?? _text;
+  final String _text;
+
+  /// [text]'s `text_code` and `text_args` (i18n spec §2.3); null from an older service.
+  final String? textCode;
+  final Object? textArgs;
   final int? etaMin;
 
   static LoadWarning? fromJson(Object? v) {
     if (v is! Map || v['item'] is! String) return null;
-    return LoadWarning(v['item'] as String, loadLevelOf(v['level']), '${v['text'] ?? ''}', etaMin: _int(v['eta_min']));
+    return LoadWarning(v['item'] as String, loadLevelOf(v['level']), '${v['text'] ?? ''}',
+        etaMin: _int(v['eta_min']), textCode: v['text_code'] is String ? v['text_code'] as String : null, textArgs: v['text_args']);
   }
 }
 
@@ -163,10 +174,10 @@ double? tightestDiskFree(DeviceLoad l) {
 
 /// 「正常」「偏热」「严重」「危急」 for a `heat.level`.
 String? heatWord(Object? level) => switch (level) {
-      'normal' => '正常',
-      'hot' => '偏热',
-      'serious' => '严重',
-      'critical' => '危急',
+      'normal' => rootNow.loadHeatNormal,
+      'hot' => rootNow.loadHeatHot,
+      'serious' => rootNow.loadHeatSerious,
+      'critical' => rootNow.loadHeatCritical,
       _ => null,
     };
 
@@ -174,15 +185,16 @@ String? heatWord(Object? level) => switch (level) {
 String tightestWord(DeviceLoad l) {
   final items = l.items;
   Map? item(String k) => items[k] is Map ? items[k] as Map : null;
+  final w = rootNow;
   final (String label, String? value) = switch (l.tightest) {
     'cpu' => ('CPU', _num(item('cpu')?['pct']).let((p) => '${p.round()}%')),
     'gpu' => ('GPU', _num(item('gpu')?['pct']).let((p) => '${p.round()}%')),
-    'mem' => ('内存', loadShare(item('mem')?['avail'], item('mem')?['total']).let((f) => '剩 ${_pct(f)}')),
-    'disk' => ('磁盘', tightestDiskFree(l).let((f) => '剩 ${_pct(f)}')),
-    'heat' => ('热度', heatWord(item('heat')?['level'])),
+    'mem' => (w.loadMemory, loadShare(item('mem')?['avail'], item('mem')?['total']).let((f) => w.loadFree(_pct(f)))),
+    'disk' => (w.loadDisk, tightestDiskFree(l).let((f) => w.loadFree(_pct(f)))),
+    'heat' => (w.loadHeat, heatWord(item('heat')?['level'])),
     'battery' => (
-        '电池',
-        item('battery')?['plugged'] == true ? '接着电源' : _num(item('battery')?['pct']).let((p) => '${p.round()}%'),
+        w.loadBattery,
+        item('battery')?['plugged'] == true ? w.loadPluggedIn : _num(item('battery')?['pct']).let((p) => '${p.round()}%'),
       ),
     _ => ('—', null),
   };

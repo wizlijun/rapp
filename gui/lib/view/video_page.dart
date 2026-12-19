@@ -3,6 +3,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../phone/widgets.dart' show phoneTap;
 import '../ui/controls.dart';
@@ -28,14 +30,14 @@ class VideoPreviewPage extends StatefulWidget {
   State<VideoPreviewPage> createState() => _VideoPreviewPageState();
 }
 
-/// '预览视频 · 720p · 12 MB（原视频 340 MB）', without what is not known.
-String _label(PreviewOf p) {
+/// '预览视频 · 720p · 12 MB（原视频 340 MB）', without what is not known; in [words]' language.
+String _label(PreviewOf p, PhoneL10n words) {
   final (w, h) = (p.width ?? 0, p.height ?? 0);
   final orig = p.orig;
   return [
-    '预览视频',
+    words.viewVideoPreview,
     if (w > 0 && h > 0) '${w < h ? w : h}p',
-    '${memBytes(p.bytes)}${orig == null ? '' : '（原视频 ${memBytes(orig)}）'}',
+    orig == null ? memBytes(p.bytes) : words.viewVideoSizeOrig(memBytes(p.bytes), memBytes(orig)),
   ].join(' · ');
 }
 
@@ -65,9 +67,9 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
     try {
       await (widget.play ?? mobileChannel.openFile)(path);
     } on PlatformException {
-      _tell('没有能播放它的应用');
+      if (mounted) _tell(context.phoneWords.viewNoPlayer);
     } catch (_) {
-      _tell('没有打开');
+      if (mounted) _tell(context.phoneWords.viewNotOpened);
     }
   }
 
@@ -78,7 +80,7 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
     try {
       await mobileChannel.share(_original ?? widget.file.path);
     } catch (_) {
-      _tell('没有分享出去');
+      if (mounted) _tell(context.phoneWords.viewNotShared);
     }
   }
 
@@ -134,6 +136,7 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
     final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text);
     final muted = style?.copyWith(color: t.muted);
     final original = _original, stale = _stale, gap = SizedBox(height: controlGapOf(context));
+    final w = context.phoneWords;
     return Scaffold(
       backgroundColor: t.bg,
       body: KeepKeys(
@@ -143,13 +146,13 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
             MediaQuery.withClampedTextScaling(
               maxScaleFactor: 1.3,
               child: Row(children: [
-                _top('back', '返回', () => Navigator.of(context).maybePop(), style),
+                _top('back', w.viewDocBack, () => Navigator.of(context).maybePop(), style),
                 Expanded(
                   child: Text(nameOf(widget.file.source),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: style?.copyWith(fontWeight: FontWeight.w600)),
                 ),
-                Builder(builder: (at) => _top('share', '分享', () => _share(at), style)),
-                _top('done', '完成', () => closeBrowser(context), style),
+                Builder(builder: (at) => _top('share', w.viewDocShare, () => _share(at), style)),
+                _top('done', w.viewDocDone, () => closeBrowser(context), style),
               ]),
             ),
             Divider(height: t.stroke, color: t.line),
@@ -159,7 +162,7 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
                 child: ControlMetrics(
                   minHeight: phoneTap,
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(_label(_preview), style: style),
+                    Text(_label(_preview, w), style: style),
                     if (stale != null) ...[gap, alertText(context, stale, style: style)],
                     if (_waiting)
                       ValueListenableBuilder(
@@ -172,20 +175,20 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
                                 child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                                   Text(note, style: muted),
                                   RappButton.quiet(
-                                      key: const Key('video-original-stop'), label: '取消', onPressed: _preview.original.stop),
+                                      key: const Key('video-original-stop'), label: context.commonWords.cancel, onPressed: _preview.original.stop),
                                 ]),
                               ),
                       )
-                    else if (original != null) ...[gap, Text('原视频取到了', style: muted)],
+                    else if (original != null) ...[gap, Text(w.viewVideoGot, style: muted)],
                     const SizedBox(height: 16),
                     Wrap(spacing: 8, runSpacing: 8, children: [
-                      RappButton.primary(key: const Key('video-play'), label: '播放', onPressed: () => _play(original ?? widget.file.path)),
+                      RappButton.primary(key: const Key('video-play'), label: w.viewVideoPlay, onPressed: () => _play(original ?? widget.file.path)),
                       if (original == null) ...[
                         RappButton.secondary(
-                            key: const Key('video-original'), label: '原视频', onPressed: _waiting ? null : _getOriginal),
+                            key: const Key('video-original'), label: w.viewVideoOriginal, onPressed: _waiting ? null : _getOriginal),
                         if (_preview.opens)
                           RappButton.secondary(
-                              key: const Key('video-there'), label: '在远端打开', onPressed: _waiting ? null : _openThere),
+                              key: const Key('video-there'), label: w.viewOpenThere, onPressed: _waiting ? null : _openThere),
                       ],
                     ]),
                   ]),

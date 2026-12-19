@@ -1,5 +1,6 @@
 // Session list model: entries, grouping, prev/next stepping.
 import '../hub_client.dart' show TermPs;
+import '../l10n/ui_m/ui_m_words.dart';
 import '../labels.dart';
 import '../term/term_id.dart';
 import '../terminal_apps.dart';
@@ -7,11 +8,14 @@ import 'lamp.dart';
 import 'projects.dart';
 import 'workspace_store.dart';
 
-const pathLabels = {'lan': '局域网', 'direct': '直连', 'relay': '中继'};
+Map<String, String> get pathLabels {
+  final w = uiMNow;
+  return {'lan': w.sessionModelLan, 'direct': w.sessionModelDirect, 'relay': w.sessionModelRelay};
+}
 
 /// The label of [path]; 「中继（强制）」 when the host is forced onto a relay it is on. Unknown → ''.
 String routeWord(String? path, {bool forced = false}) =>
-    forced && path == 'relay' ? '中继（强制）' : (pathLabels[path] ?? '');
+    forced && path == 'relay' ? uiMNow.sessionModelRelayForced : (pathLabels[path] ?? '');
 
 class SessionEntry {
   const SessionEntry({
@@ -128,24 +132,30 @@ enum Standby {
 }
 
 /// The open button's word for a row in [lamp]'s state (K10).
-String openVerb(Lamp? lamp, {bool takenOver = false}) => takenOver
-    ? '拿回来'
-    : switch (lamp) {
-        null || Lamp.notOpened => '打开',
-        Lamp.disconnected => '重连',
-        _ => '切到',
-      };
+String openVerb(Lamp? lamp, {bool takenOver = false}) {
+  final w = uiMNow;
+  return takenOver
+      ? w.sessionModelTakeBack
+      : switch (lamp) {
+          null || Lamp.notOpened => w.sessionModelOpen,
+          Lamp.disconnected => w.sessionModelReconnect,
+          _ => w.sessionModelSwitchTo,
+        };
+}
 
 /// What the 会话 tab (and its 盘点) says when there is nothing to list.
-const noSessionsWords = '没有打开的会话。到「设备」里打开一个 app。';
+String get noSessionsWords => uiMNow.sessionModelNoSessions;
 
 enum Grouping { device, app, project }
 
-String groupingLabel(Grouping g) => switch (g) {
-      Grouping.device => '按设备',
-      Grouping.app => '按 App',
-      Grouping.project => '按项目',
-    };
+String groupingLabel(Grouping g) {
+  final w = uiMNow;
+  return switch (g) {
+    Grouping.device => w.sessionModelByDevice,
+    Grouping.app => w.sessionModelByApp,
+    Grouping.project => w.sessionModelByProject,
+  };
+}
 
 class SessionGroup {
   const SessionGroup(this.title, this.entries, {this.projectId});
@@ -156,7 +166,7 @@ class SessionGroup {
   final List<SessionEntry> entries;
 }
 
-const otherGroupTitle = '未归项目的';
+String get otherGroupTitle => uiMNow.sessionModelNoProject;
 
 /// [groups] with each group's standing cards ([SessionEntry.standby]) moved to its end, in their order.
 List<SessionGroup> standLast(List<SessionGroup> groups) => [
@@ -237,9 +247,10 @@ bool isDesktopScreen(String app) => app.length > 8 && app.startsWith('desktop:')
 /// (`MainState.deviceName`), so a device renamed in rApp is not called by its computer name (SF-261212-18). A title
 /// of another shape is left as it is.
 String desktopWindowTitle(String device, String title) {
-  final m = RegExp(r'(?:^|·\s*)(屏幕 \d+)\s*$').firstMatch(title.trim());
+  // 屏幕 N is the device's own words (it names its screens in Chinese): matched as it comes, shown in the app's language.
+  final m = RegExp(r'(?:^|·\s*)屏幕 (\d+)\s*$').firstMatch(title.trim());
   if (m == null) return title;
-  final screen = m.group(1)!;
+  final screen = uiMNow.windowMenuScreenN(int.parse(m.group(1)!));
   final name = device.trim();
   return name.isEmpty ? screen : '$name · $screen';
 }

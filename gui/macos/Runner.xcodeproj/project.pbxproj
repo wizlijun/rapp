@@ -26,6 +26,7 @@
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
 		A1C0FFEE2F00000100000001 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE2F00000100000002 /* AppIcon.icon */; };
+		B1100E000000000000000001 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000002 /* InfoPlist.xcstrings */; };
 		33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F42044A3C60003C045 /* MainMenu.xib */; };
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
@@ -46,6 +47,8 @@
 		A5E552000000000000000002 /* ComposerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000001 /* ComposerPlugin.swift */; };
 		A5E553000000000000000002 /* CanvasPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E553000000000000000001 /* CanvasPlugin.swift */; };
 		A5E553000000000000000004 /* CanvasWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E553000000000000000003 /* CanvasWeb.swift */; };
+		B1100E000000000000000011 /* RunnerL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000012 /* RunnerL10n.swift */; };
+		B1100E000000000000000013 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000014 /* Localizable.xcstrings */; };
 		D0C3E1000000000000000002 /* DockMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C3E1000000000000000001 /* DockMenu.swift */; };
 		5F2612170200000000000002 /* AppReopen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F2612170200000000000001 /* AppReopen.swift */; };
 		A5E552000000000000000012 /* ComposerNative.m in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000011 /* ComposerNative.m */; };
@@ -92,6 +95,7 @@
 		33CC10F22044A3C60003C045 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = Runner/Assets.xcassets; sourceTree = "<group>"; };
 		A1C0FFEE2F00000100000002 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = AppIcon.icon; path = Runner/AppIcon.icon; sourceTree = "<group>"; };
 		33CC10F52044A3C60003C045 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
+		B1100E000000000000000002 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = InfoPlist.xcstrings; path = Runner/InfoPlist.xcstrings; sourceTree = "<group>"; };
 		33CC10F72044A3C60003C045 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Runner/Info.plist; sourceTree = "<group>"; };
 		33CC11122044BFA00003C045 /* MainFlutterWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainFlutterWindow.swift; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
@@ -119,6 +123,8 @@
 		A5E552000000000000000001 /* ComposerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerPlugin.swift; sourceTree = "<group>"; };
 		A5E553000000000000000001 /* CanvasPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasPlugin.swift; sourceTree = "<group>"; };
 		A5E553000000000000000003 /* CanvasWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CanvasWeb.swift; path = ../darwin/CanvasWeb.swift; sourceTree = SOURCE_ROOT; };
+		B1100E000000000000000012 /* RunnerL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RunnerL10n.swift; path = ../darwin/RunnerL10n.swift; sourceTree = SOURCE_ROOT; };
+		B1100E000000000000000014 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Localizable.xcstrings; path = ../darwin/Localizable.xcstrings; sourceTree = SOURCE_ROOT; };
 		D0C3E1000000000000000001 /* DockMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockMenu.swift; sourceTree = "<group>"; };
 		5F2612170200000000000001 /* AppReopen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppReopen.swift; sourceTree = "<group>"; };
 		A5E552000000000000000011 /* ComposerNative.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ComposerNative.m; sourceTree = "<group>"; };
@@ -180,6 +186,8 @@
 			isa = PBXGroup;
 			children = (
 				A5E553000000000000000003 /* CanvasWeb.swift */,
+				B1100E000000000000000012 /* RunnerL10n.swift */,
+				B1100E000000000000000014 /* Localizable.xcstrings */,
 			);
 			name = darwin;
 			sourceTree = "<group>";
@@ -200,6 +208,7 @@
 				A1C0FFEE2F00000100000002 /* AppIcon.icon */,
 				33CC10F42044A3C60003C045 /* MainMenu.xib */,
 				33CC10F72044A3C60003C045 /* Info.plist */,
+				B1100E000000000000000002 /* InfoPlist.xcstrings */,
 			);
 			name = Resources;
 			path = ..;
@@ -339,6 +348,8 @@
 			knownRegions = (
 				en,
 				Base,
+				ja,
+				"zh-Hans",
 			);
 			mainGroup = 33CC10E42044A3C60003C045;
 			packageReferences = (
@@ -371,6 +382,8 @@
 				33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */,
 				A1C0FFEE2F00000100000001 /* AppIcon.icon in Resources */,
 				33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */,
+				B1100E000000000000000001 /* InfoPlist.xcstrings in Resources */,
+				B1100E000000000000000013 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -445,6 +458,7 @@
 				A5E552000000000000000002 /* ComposerPlugin.swift in Sources */,
 				A5E553000000000000000002 /* CanvasPlugin.swift in Sources */,
 				A5E553000000000000000004 /* CanvasWeb.swift in Sources */,
+				B1100E000000000000000011 /* RunnerL10n.swift in Sources */,
 				D0C3E1000000000000000002 /* DockMenu.swift in Sources */,
 				5F2612170200000000000002 /* AppReopen.swift in Sources */,
 				A5E551000000000000000F12 /* UnlockPlugin.swift in Sources */,

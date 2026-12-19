@@ -119,12 +119,22 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
 }
 
 /// An `adopt_term` refused with words for a person (`msg`: why that terminal may not go to the Host, adopt-term spec §2.2.3):
-/// those words as the error, so the GUI says them.
+/// those words as the error, so the GUI says them; and their code (`code`: the device's `msg_code`, else `adopt_<why>` from
+/// an older one), for the GUI to say them in its language (i18n spec §2.3).
 fn why_not(op: &Op, e: &anyhow::Error) -> Option<Value> {
     let Op::AdoptTerm { .. } = op else { return None };
     let r = e.downcast_ref::<crate::link::Refused>()?;
     let msg = r.reply.get("msg").and_then(Value::as_str).filter(|m| !m.is_empty())?;
-    Some(json!({"event":"error","error":msg}))
+    let word = |s: &&str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    let code = match r.reply.get("msg_code").and_then(Value::as_str).filter(word) {
+        Some(c) => Some(c.to_string()),
+        None => r.reply.get("why").and_then(Value::as_str).filter(word).map(|w| format!("adopt_{w}")),
+    };
+    let mut v = json!({"event":"error","error":msg});
+    if let Some(c) = code {
+        v["code"] = json!(c);
+    }
+    Some(v)
 }
 
 /// A park refused as the terminal's program works or asks: the error with that state, so the GUI asks whether to force it.
@@ -465,8 +475,13 @@ mod tests {
     fn a_refused_adopt_says_why() {
         let op = Op::AdoptTerm { term: "term:pty:k".into(), off: false, via: Some("app".into()) };
         let refused = |r: Value| crate::link::accepted(r).unwrap_err();
-        let e = refused(json!({"ok": false, "error": "cannot adopt", "why": "risk", "msg": "外部风险卡片不能交给 Host"}));
-        assert_eq!(why_not(&op, &e), Some(json!({"event":"error","error":"外部风险卡片不能交给 Host"})));
+        let e = refused(json!({"ok": false, "error": "cannot adopt", "why": "risk", "msg": "外部风险卡片不能交给 Host", "msg_code": "adopt_risk"}));
+        assert_eq!(why_not(&op, &e), Some(json!({"event":"error","error":"外部风险卡片不能交给 Host","code":"adopt_risk"})));
+        // An older device sends no msg_code: its why is the code.
+        let old = refused(json!({"ok": false, "error": "cannot adopt", "why": "far", "msg": "是别的电脑开的"}));
+        assert_eq!(why_not(&op, &old), Some(json!({"event":"error","error":"是别的电脑开的","code":"adopt_far"})));
+        let odd = refused(json!({"ok": false, "error": "cannot adopt", "why": "Not A Word", "msg": "x"}));
+        assert_eq!(why_not(&op, &odd), Some(json!({"event":"error","error":"x"})));
         assert_eq!(why_not(&op, &refused(json!({"ok": false, "error": "no host"}))), None);
         assert_eq!(why_not(&Op::EndTerm { term: "term:pty:k".into() }, &e), None);
         assert_eq!(why_not(&op, &anyhow::anyhow!("timed out")), None);

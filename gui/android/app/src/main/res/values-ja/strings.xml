@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 待母語審 / 待母语审：AI の訳。ネイティブの確認待ち。 -->
+<resources>
+    <string name="web_load_failed">このページを開けません</string>
+    <string name="web_no_download">ここではダウンロードできません。「ブラウザで開く」をタップしてください</string>
+    <string name="web_bad_cert">このサイトの証明書に問題があるため、開きませんでした</string>
+    <string name="unlock_keystore">システムのキーストアにアクセスできません</string>
+    <string name="unlock_bad_device">デバイス ID が正しくありません</string>
+    <string name="unlock_bad_password">パスワードのデータが正しくありません</string>
+    <string name="speech_mic_denied">マイクへのアクセス許可が必要です</string>
+    <string name="speech_lib_failed">オフライン音声モデルを読み込めませんでした</string>
+    <string name="speech_no_model">オフライン音声モデルがまだありません。設定の「音声認識」でダウンロードしてください</string>
+    <string name="speech_disk_short">空き容量が足りません。オフライン音声モデルのダウンロードには約 540 MB 必要です</string>
+    <string name="speech_system_unavailable">音声認識は今は使えません。もう一度試すか、キーボードの音声入力キーを使ってください</string>
+</resources>

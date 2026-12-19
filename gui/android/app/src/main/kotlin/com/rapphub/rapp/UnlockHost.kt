@@ -42,7 +42,7 @@ class UnlockHost(private val app: Application, messenger: BinaryMessenger) {
                     main.post { result.success(null) }
                 } catch (e: Exception) {
                     Log.w("rapp", "unlock forgetAll failed: ${e.javaClass.simpleName}")
-                    main.post { result.error("keystore", "无法访问系统密钥库", null) }
+                    main.post { result.error("keystore", words(R.string.unlock_keystore), null) }
                 }
             }
             return
@@ -53,14 +53,14 @@ class UnlockHost(private val app: Application, messenger: BinaryMessenger) {
         }
         val device = call.argument<String>("device")
         if (device.isNullOrEmpty()) {
-            result.error("bad_args", "设备标识无效", null)
+            result.error("bad_args", words(R.string.unlock_bad_device), null)
             return
         }
         val method = call.method
         val password = call.argument<String>("password")
         val auto = call.argument<Boolean>("auto")
         if (method == "save" && (password == null || password.toByteArray(Charsets.UTF_8).size > 1024 || auto == null)) {
-            result.error("bad_args", "密码参数无效", null)
+            result.error("bad_args", words(R.string.unlock_bad_password), null)
             return
         }
         worker.execute {
@@ -74,10 +74,13 @@ class UnlockHost(private val app: Application, messenger: BinaryMessenger) {
             } catch (e: Exception) {
                 // Never the password, only the failing step.
                 Log.w("rapp", "unlock $method failed: ${e.javaClass.simpleName}")
-                main.post { result.error("keystore", "无法访问系统密钥库", null) }
+                main.post { result.error("keystore", words(R.string.unlock_keystore), null) }
             }
         }
     }
+
+    /** An error's message, in the app's language; the code stays the same in every language. */
+    private fun words(id: Int) = AppLanguage.string(app, id)
 
     private fun dir() = File(app.filesDir, "rapp-unlock")
 

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ai_usage_model.dart';
+import '../l10n/words.dart';
 import 'ai_usage_card.dart' show openAiUsageDetail;
 import 'compute_today.dart';
 import 'main_state.dart';
@@ -128,7 +129,8 @@ class ComputeMenu extends StatelessWidget {
           final base = popup.labelTextStyle?.resolve(const {}) ?? theme.textTheme.labelLarge ?? const TextStyle();
           final small = base.copyWith(fontSize: (base.fontSize ?? 14) - 2, color: t.muted, fontWeight: FontWeight.normal);
           final now = state.now();
-          final c = computeToday(state.aiComputeInputs(ids: ids), now);
+          final w = context.uiAWords;
+          final c = computeToday(state.aiComputeInputs(ids: ids), now, words: w);
           final turning = state.aiTodayRefreshing;
           final failed = state.aiTodayFailed;
           final at = c.at;
@@ -136,8 +138,8 @@ class ComputeMenu extends StatelessWidget {
           Widget row(ComputeRow r) {
             final colour = r.counted ? t.text : t.muted;
             final line = [
-              '${r.tasks} 个任务',
-              if (!r.offline) '更新 ${aiRefreshWord(r.at, now)}',
+              w.computeMenuTasks(r.tasks),
+              if (!r.offline) w.computeMenuUpdated(aiRefreshWord(r.at, now)),
               if (r.note.isNotEmpty) r.note,
             ].join(' · ');
             return InkWell(
@@ -197,7 +199,7 @@ class ComputeMenu extends StatelessWidget {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          turning ? '正在刷新…' : (at == null ? '刷新' : '刷新 · 最后更新 ${aiRefreshWord(at, now)}'),
+                          turning ? w.computeMenuRefreshing : (at == null ? w.computeMenuRefresh : w.computeMenuRefreshAt(aiRefreshWord(at, now))),
                           key: const Key('compute-refresh-word'),
                           style: base.copyWith(color: t.text),
                         ),
@@ -208,20 +210,20 @@ class ComputeMenu extends StatelessWidget {
                 if (failed.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                    child: Text('读不到：${failed.values.join('、')}',
+                    child: Text(w.computeMenuFailed(failed.values.join(w.computeMenuListSep)),
                         key: const Key('compute-failed'), style: small.copyWith(color: t.danger)),
                   ),
                 if (c.summed)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                    child: Text('合计是 ${c.counted} 台相加，同一个任务只算一次',
+                    child: Text(w.computeMenuSummed(c.counted),
                         key: const Key('compute-summed'), style: small),
                   ),
                 Divider(height: 1, thickness: 1, color: t.line),
                 // What the two numbers of every row are.
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-                  child: Text(computeWords, key: const Key('compute-head'), textAlign: TextAlign.end, style: small),
+                  child: Text(w.computeTodayHead, key: const Key('compute-head'), textAlign: TextAlign.end, style: small),
                 ),
                 Flexible(
                   child: SingleChildScrollView(

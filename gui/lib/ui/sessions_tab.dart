@@ -3,6 +3,7 @@
 // switch's fourth chip, 盘点, lists them by tier instead ([InventoryList]).
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../term/term_id.dart' show isTermApp;
 import 'inventory_list.dart';
 import 'main_state.dart';
@@ -75,7 +76,7 @@ class SessionsTab extends StatelessWidget {
                   Expanded(
                     child: TabChip(
                       key: const Key('group-inventory'),
-                      label: '盘点',
+                      label: context.uiMWords.sessionsTabInventory,
                       selected: state.inventory,
                       onTap: () => state.setInventory(true),
                     ),
@@ -93,7 +94,7 @@ class SessionsTab extends StatelessWidget {
                       child: Text(noSessionsWords, style: TextStyle(color: t.muted)),
                     ),
                   ..._groups(groups, 'session'),
-                  ..._elsewhere(elsewhere.inside, ''),
+                  ..._elsewhere(context, elsewhere.inside, ''),
                   ..._favorites(context, inPins.pins, ''),
                   // Keyed: the list finds it by key whatever comes and goes above it, so it stays open.
                   OtherFold(
@@ -103,7 +104,7 @@ class SessionsTab extends StatelessWidget {
                     resetToken: state.scopeEpoch,
                     children: [
                       ..._groups(outsideGroups, 'other', outside: true),
-                      ..._elsewhere(elsewhere.outside, 'other-', outside: true),
+                      ..._elsewhere(context, elsewhere.outside, 'other-', outside: true),
                       ..._favorites(context, outPins.pins, 'other-', outside: true),
                     ],
                   ),
@@ -141,9 +142,9 @@ class SessionsTab extends StatelessWidget {
       ];
 
   /// 别处开着, under its title; keys start with [prefix].
-  List<Widget> _elsewhere(List<SessionEntry> entries, String prefix, {bool outside = false}) => [
+  List<Widget> _elsewhere(BuildContext context, List<SessionEntry> entries, String prefix, {bool outside = false}) => [
         if (entries.isNotEmpty) ...[
-          SessionGroupTitle('别处开着', key: Key('${prefix}group-elsewhere')),
+          SessionGroupTitle(context.uiMWords.sessionsTabElsewhere, key: Key('${prefix}group-elsewhere')),
           for (final (entry: e, :depth, :by) in nestEntries(state, entries))
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -159,8 +160,8 @@ class SessionsTab extends StatelessWidget {
   List<Widget> _favorites(BuildContext context, List<Pin> pins, String prefix, {bool outside = false}) {
     bool term(Pin p) => p.favorite.bundle == termsEntry || isTermApp(p.favorite.bundle);
     return [
-      ..._favoriteGroup(context, '终端 · 常用', 'term', [for (final p in pins) if (term(p)) p], prefix, outside),
-      ..._favoriteGroup(context, '桌面 · 常用', 'desk', [for (final p in pins) if (!term(p)) p], prefix, outside),
+      ..._favoriteGroup(context, context.uiMWords.sessionsTabTermFavorites, 'term', [for (final p in pins) if (term(p)) p], prefix, outside),
+      ..._favoriteGroup(context, context.uiMWords.sessionsTabDeskFavorites, 'desk', [for (final p in pins) if (!term(p)) p], prefix, outside),
     ];
   }
 
@@ -190,7 +191,7 @@ class SessionsTab extends StatelessWidget {
                 onTap: state.hubUsable
                     ? () {
                         if (outside) state.enterScopeOf(f.key);
-                        state.favoriteVerb(f) == '恢复'
+                        state.favoriteAction(f) == FavoriteAction.restore
                             ? showTermRestore(context, state, f.device)
                             : state.openFavorite(f);
                       }

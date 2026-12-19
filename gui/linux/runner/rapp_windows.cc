@@ -1,6 +1,7 @@
 #include "rapp_windows.h"
 #include "rapp_candidates_gtk.h"
 #include "rapp_visibility.h"
+#include "rapp_words.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -664,26 +665,30 @@ void tools_menu(Window *w) {
     setint(a, "fps", fps);
     tool_item(menu, label, s, "set_stream", a);
   };
-  choice("最省流", "duogray", "adaptive", 1);
-  choice("最清晰", "color16", "original", 15);
+  choice(rapp::word(rapp::Word::presetLeast), "duogray", "adaptive", 1);
+  choice(rapp::word(rapp::Word::presetSharpest), "color16", "original", 15);
   auto *smart = fl_value_new_map();
   settext(smart, "mode", "color16");
   settext(smart, "density", "adaptive");
   setint(smart, "fps", 15);
   put(smart, "smart", fl_value_new_bool(true));
-  tool_item(menu, s->smart ? "✓ 智能" : "智能", s, "set_stream", smart);
-  const std::pair<const char *, const char *> modes[] = {
-      {"duogray", "双色 · 灰度"},
-      {"duocolor", "双色 · 彩色"},
-      {"color16", "高彩"}};
+  tool_item(menu,
+            (std::string(s->smart ? "✓ " : "") + rapp::word(rapp::Word::presetSmart)).c_str(),
+            s, "set_stream", smart);
+  const std::pair<const char *, rapp::Word> modes[] = {
+      {"duogray", rapp::Word::modeDuoGray},
+      {"duocolor", rapp::Word::modeDuoColor},
+      {"color16", rapp::Word::modeColor16}};
   for (const auto &value : modes)
-    choice((std::string(value.first == s->mode ? "✓ " : "") + value.second)
+    choice((std::string(value.first == s->mode ? "✓ " : "") + rapp::word(value.second))
                .c_str(),
            value.first, s->density.c_str(), s->fps);
-  const std::pair<const char *, const char *> densities[] = {
-      {"saver1x", "省流"}, {"adaptive", "自适应"}, {"original", "原画"}};
+  const std::pair<const char *, rapp::Word> densities[] = {
+      {"saver1x", rapp::Word::densitySaver},
+      {"adaptive", rapp::Word::densityAdaptive},
+      {"original", rapp::Word::densityOriginal}};
   for (const auto &value : densities)
-    choice((std::string(value.first == s->density ? "✓ " : "") + value.second)
+    choice((std::string(value.first == s->density ? "✓ " : "") + rapp::word(value.second))
                .c_str(),
            s->mode.c_str(), value.first, s->fps);
   for (int fps : {1, 5, 15, 30})
@@ -693,8 +698,8 @@ void tools_menu(Window *w) {
         s->mode.c_str(), s->density.c_str(), fps);
   auto *a = fl_value_new_map();
   setint(a, "window", w->id);
-  tool_item(menu, "把远端窗口移到左上角", s, "move_top_left", a);
-  auto *history = gtk_menu_item_new_with_label("远端剪贴板");
+  tool_item(menu, rapp::word(rapp::Word::moveTopLeft), s, "move_top_left", a);
+  auto *history = gtk_menu_item_new_with_label(rapp::word(rapp::Word::remoteClipboard));
   auto *sub = gtk_menu_new();
   gtk_menu_item_set_submenu(GTK_MENU_ITEM(history), sub);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), history);
@@ -710,7 +715,7 @@ void tools_menu(Window *w) {
         auto *args = fl_value_new_map();
         setint(args, "clip", integer(get(c, "id")));
         put(args, "insert", fl_value_new_bool(insert));
-        tool_item(actions, insert ? "插入到输入区" : "复制到本机", s,
+        tool_item(actions, rapp::word(insert ? rapp::Word::clipInsert : rapp::Word::clipCopyHere), s,
                   "clip_pick", args);
       }
     }
@@ -750,14 +755,14 @@ std::unique_ptr<Window> create_window(Session *s, int id, bool popup,
     gtk_box_pack_start(GTK_BOX(root), w->menubar, FALSE, FALSE, 0);
     auto *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     gtk_box_pack_start(GTK_BOX(root), toolbar, FALSE, FALSE, 0);
-    auto *attach = gtk_button_new_with_label("放回主窗口");
+    auto *attach = gtk_button_new_with_label(rapp::word(rapp::Word::putBack));
     gtk_box_pack_start(GTK_BOX(toolbar), attach, FALSE, FALSE, 0);
     g_signal_connect(attach, "clicked",
                      reinterpret_cast<GCallback>(+[](GtkButton *, gpointer p) {
                        static_cast<Session *>(p)->emit("attach");
                      }),
                      s);
-    auto *copy = gtk_button_new_with_label("复制");
+    auto *copy = gtk_button_new_with_label(rapp::word(rapp::Word::copy));
     gtk_box_pack_start(GTK_BOX(toolbar), copy, FALSE, FALSE, 0);
     g_signal_connect(copy, "clicked",
                      reinterpret_cast<GCallback>(+[](GtkButton *, gpointer p) {
@@ -766,7 +771,7 @@ std::unique_ptr<Window> create_window(Session *s, int id, bool popup,
                        key(s, 8, 1 << 20, false);
                      }),
                      s);
-    auto *file = gtk_button_new_with_label("附件");
+    auto *file = gtk_button_new_with_label(rapp::word(rapp::Word::attach));
     gtk_box_pack_start(GTK_BOX(toolbar), file, FALSE, FALSE, 0);
     g_signal_connect(file, "clicked",
                      reinterpret_cast<GCallback>(+[](GtkButton *, gpointer p) {
@@ -774,9 +779,9 @@ std::unique_ptr<Window> create_window(Session *s, int id, bool popup,
                      }),
                      s);
     w->tools = gtk_menu_button_new();
-    gtk_button_set_label(GTK_BUTTON(w->tools), "画质 / 剪贴板");
+    gtk_button_set_label(GTK_BUTTON(w->tools), rapp::word(rapp::Word::qualityClipboard));
     gtk_box_pack_start(GTK_BOX(toolbar), w->tools, FALSE, FALSE, 0);
-    auto *cancel = gtk_button_new_with_label("取消传输");
+    auto *cancel = gtk_button_new_with_label(rapp::word(rapp::Word::cancelTransfer));
     gtk_box_pack_start(GTK_BOX(toolbar), cancel, FALSE, FALSE, 0);
     g_signal_connect(cancel, "clicked",
                      reinterpret_cast<GCallback>(+[](GtkButton *, gpointer p) {
@@ -864,7 +869,7 @@ std::unique_ptr<Window> create_window(Session *s, int id, bool popup,
         }),
         w.get());
     install_drop(editor, s);
-    auto *send = gtk_button_new_with_label("发送 ⏎");
+    auto *send = gtk_button_new_with_label(rapp::word(rapp::Word::send));
     w->send = send;
     gtk_box_pack_start(GTK_BOX(input), send, FALSE, FALSE, 0);
     g_signal_connect(send, "clicked",
@@ -872,7 +877,7 @@ std::unique_ptr<Window> create_window(Session *s, int id, bool popup,
                        send_draft(static_cast<Session *>(p));
                      }),
                      s);
-    w->retry = gtk_button_new_with_label("重试失败内容");
+    w->retry = gtk_button_new_with_label(rapp::word(rapp::Word::retryFailed));
     gtk_box_pack_start(GTK_BOX(input), w->retry, FALSE, FALSE, 0);
     g_signal_connect(w->retry, "clicked",
       reinterpret_cast<GCallback>(+[](GtkButton *, gpointer p) {

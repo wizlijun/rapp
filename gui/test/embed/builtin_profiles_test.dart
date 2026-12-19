@@ -18,7 +18,7 @@ void main() {
   test('every row: authoring field order, return / true / [] / tested false', () {
     for (final e in (raw['apps'] as List).cast<Map>()) {
       expect(e.keys.toList(), [
-        'name', 'ids', 'stream', 'afterSend', 'composer',
+        'name', if (e.containsKey('names')) 'names', 'ids', 'stream', 'afterSend', 'composer',
         if (e.containsKey('phrases')) 'phrases',
         if (e.containsKey('typeToCompose')) 'typeToCompose',
         'windows', 'tested',

@@ -8,7 +8,14 @@
 // Costs come from each device's service, which prices them with the same table as `rapp tokens`: always 「≈」.
 import 'dart:math' as math;
 
+
 import '../ai_usage_model.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+
+/// The words of a caller that passes none (callers not yet given a context's words): the app's language
+/// ([currentLanguage]). Widgets pass `context.uiAWords`.
+UiAL10n get _fallbackWords => lookupUiAL10n(currentLanguage.locale);
 
 /// One device as 今日算力 counts it: its last snapshot, whether that is from a device now offline, and its tasks of
 /// the viewer's day when they were fetched (to count a session once, and to count a device in another time zone).
@@ -81,10 +88,12 @@ class ComputeToday {
 }
 
 /// What the two numbers are: the head of the menu's rows (SF-261213-27). The block says it on a hover only.
-const computeWords = '工时 / 忙碌';
+/// Widgets read `context.uiAWords.computeTodayHead`.
+String get computeWords => _fallbackWords.computeTodayHead;
 
 /// What a hover or a long press on the block says.
-const computeTip = '工时是各任务时长相加，忙碌是有任务在跑的真实时间。工时比忙碌长，说明有任务在并行。';
+/// Widgets read `context.uiAWords.computeTodayTip`.
+String get computeTip => _fallbackWords.computeTodayTip;
 
 /// 「12.4/6.2h」: 工时 first, then 忙碌, in hours as [aiHours] says them, the unit once at the end (SF-261213-32).
 /// Both numbers are said one way: a tenth of an hour (「0.5/0.2h」, 「0.0/0.0h」), or whole hours for both when one
@@ -179,16 +188,18 @@ double? _minus(double? a, double? b) => a == null ? null : math.max(0, a - (b ??
 double? _plus(double? a, double? b) => a == null && b == null ? null : (a ?? 0) + (b ?? 0);
 
 /// A cost as the block says it, always an estimate: 「≈$41.3」, 「实付 ≈$12.0 · 折算 ≈$41.3」.
-String? computeCostWord(AiCost c, {String currency = 'USD', double perUsd = 1}) {
+String? computeCostWord(AiCost c, {String currency = 'USD', double perUsd = 1, UiAL10n? words}) {
+  final w = words ?? _fallbackWords;
   String m(double v) => aiMoney(v, currency: currency, perUsd: perUsd, equiv: true);
-  if (c.real != null && c.equiv != null) return '实付 ${m(c.real!)} · 折算 ${m(c.equiv!)}';
+  if (c.real != null && c.equiv != null) return w.computeTodayPaidEquiv(m(c.real!), m(c.equiv!));
   if (c.real != null) return m(c.real!);
   if (c.equiv != null) return m(c.equiv!);
   return null;
 }
 
-/// The 今日算力 block over [all], in their order, at [now] (the viewer's clock and time zone).
-ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
+/// The 今日算力 block over [all], in their order, at [now] (the viewer's clock and time zone), in [words].
+ComputeToday computeToday(List<ComputeInput> all, DateTime now, {UiAL10n? words}) {
+  final w = words ?? _fallbackWords;
   if (all.isEmpty) return const ComputeToday(value: '—', sub: '');
   final today = computeDayKey(now);
   final (a, b) = computeDayBounds(now);
@@ -215,15 +226,15 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
         note: note);
     if (u.backfilling) {
       filling++;
-      rows.add(left('还在统计，没算'));
+      rows.add(left(w.computeTodayBackfilling));
       continue;
     }
     if (d.offline && date != today) {
-      rows.add(left('离线 · 不是今天的数，没算'));
+      rows.add(left(w.computeTodayOfflineNotToday));
       continue;
     }
     if (!d.offline && aiIsStale(u.at, now)) {
-      rows.add(left('超过 30 分钟没更新，没算'));
+      rows.add(left(w.computeTodayStale));
       continue;
     }
     final same = computeSameDay(u, now);
@@ -231,7 +242,7 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
     final list = d.offline ? null : d.tasks;
     final inDay = [for (final t in list ?? const <AiTask>[]) if (_workIn(t, a, b) > 0) t];
     final dups = [for (final t in inDay) if (seen.contains(t.id)) t];
-    final notes = <String>[if (d.offline) '离线 · ${aiClock(aiTime(u.at))} 的数'];
+    final notes = <String>[if (d.offline) w.computeTodayOfflineAt(aiClock(aiTime(u.at)))];
     int rowWork, rowBusy, rowTasks;
     AiCost rowCost;
     if (list != null && (!same || dups.isNotEmpty)) {
@@ -250,20 +261,20 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
         rowCost = AiCost(real: _minus(p.cost.real, off.real), equiv: _minus(p.cost.equiv, off.equiv), unpriced: p.cost.unpriced);
       } else {
         rowCost = _costIn(u, keep, a, b);
-        notes.add('它那边时区不同，按这里的今天重算');
+        notes.add(w.computeTodayOtherZone);
       }
-      if (dups.isNotEmpty) notes.add('${dups.length} 个任务别的设备已算过');
+      if (dups.isNotEmpty) notes.add(w.computeTodayCountedElsewhere(dups.length));
     } else if (!same) {
       if (date != today) {
         final m = RegExp(r'^\d{4}-(\d{2})-(\d{2})$').firstMatch(date);
-        rows.add(left(m == null ? '它那边不是今天，没算' : '它那边是 ${m[1]}-${m[2]}，没算'));
+        rows.add(left(m == null ? w.computeTodayNotTodayThere : w.computeTodayDateThere('${m[1]}-${m[2]}')));
         continue;
       }
       rowWork = p.workMin;
       rowBusy = p.busyMin;
       rowTasks = p.tasks;
       rowCost = p.cost;
-      notes.add('按它那边的今天算');
+      notes.add(w.computeTodayTheirDay);
     } else {
       rowWork = p.workMin;
       rowBusy = p.busyMin;
@@ -291,15 +302,15 @@ ComputeToday computeToday(List<ComputeInput> all, DateTime now) {
         note: notes.join(' · ')));
   }
   if (counted == 0) {
-    return ComputeToday(value: '—', sub: filling > 0 ? '统计中…' : '没有今天的新数', rows: rows, at: newest);
+    return ComputeToday(value: '—', sub: filling > 0 ? w.computeTodayCounting : w.computeTodayNothingNew, rows: rows, at: newest);
   }
   final first = all.first.usage;
   final cost = computeCostWord(AiCost(real: real, equiv: equiv, unpriced: unpriced),
-      currency: first.currency, perUsd: first.perUsd);
+      currency: first.currency, perUsd: first.perUsd, words: w);
   return ComputeToday(
       value: computePair(work, busy),
-      sub: ['$tasks 个任务', ?cost].join(' · '),
-      subParts: ['$tasks 个任务', ?cost],
+      sub: [w.computeTodayTasks(tasks), ?cost].join(' · '),
+      subParts: [w.computeTodayTasks(tasks), ?cost],
       rows: rows,
       counted: counted,
       at: newest,

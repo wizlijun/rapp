@@ -7,6 +7,7 @@ import 'dart:io';
 import '../embed/app_profile.dart';
 import '../embed/composer_model.dart';
 import '../embed/remote_session.dart';
+import '../l10n/root/root_now.dart';
 import '../paths.dart';
 import 'draft_store.dart';
 import 'input_log.dart';
@@ -543,7 +544,7 @@ class InputRecorder {
     if (rs != null && !_failSaid && _attached.containsKey(rs)) {
       _failSaid = true;
       // A session disposed while the write ran (the app quitting) takes no note: [ComposerModel.note] skips it.
-      rs.composer.note('输入记录没写进去：$why');
+      rs.composer.note(rootNow.inputRecorderNotWritten(why));
     }
     return false;
   }
@@ -553,7 +554,7 @@ class InputRecorder {
   Future<String?> _append(Map<String, Object?> rec, DateTime at) async {
     final dd = data();
     final id = dd.deviceId();
-    if (id == null) return '还不知道这台设备的 id';
+    if (id == null) return rootNow.inputRecorderNoDeviceId;
     rec['from'] ??= {'id': id, 'name': _deviceName(dd, id)};
     try {
       _inputsDir = dd.inputsDir(id);

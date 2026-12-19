@@ -10,7 +10,7 @@
 //! someone connected from far away in the last `quiet`, or a remote window open.
 
 use crate::{Procs, SvcUpdate, Switcher};
-use rapp_update::{headless, Runner, SystemRunner};
+use rapp_update::{headless, said, Runner, SystemRunner};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,10 +55,11 @@ fn fetch_and_unpack(
     proxy: Option<&str>,
     progress: &dyn Fn(u8),
 ) -> Result<(), String> {
+    let say = |code: &str, zh: &str| said::say(code, serde_json::json!({}), zh);
     let m = rapp_update::fetch_manifest_for_with_proxy(r, url, cache, headless::PLATFORM, proxy)?
-        .ok_or("latest.json 里没有这个平台的包")?;
+        .ok_or_else(|| say("upd_no_platform_pkg", "latest.json 里没有这个平台的包"))?;
     if rapp_update::canonical_version(&m.version) != rapp_update::canonical_version(version) {
-        return Err("latest.json 换了版本，下次再试".into());
+        return Err(say("upd_manifest_changed", "latest.json 换了版本，下次再试"));
     }
     progress(5);
     let (file, _) = rapp_update::download_with_proxy(r, cache, &m, proxy).map_err(|f| f.reason)?;

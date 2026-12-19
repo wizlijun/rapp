@@ -3,6 +3,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/embed/embed_words.dart';
+import '../l10n/words.dart';
 import '../phone/widgets.dart' show phoneTap, phoneWhen;
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
@@ -17,17 +19,17 @@ const _hintFor = Duration(seconds: 5);
 
 /// Why a folder was not listed, in the app's words.
 String dirWords(String? why) => switch (why) {
-      'unknown op' || 'old version' => '对方版本太旧',
-      oldService => '本机的 rApp 服务太旧，重启 rApp 再试',
+      'unknown op' || 'old version' => embedNow.folderPageOldVersion,
+      oldService => embedNow.termSessionPortOldService,
       // The device looked on its screen and in the last 2000 rows of the history (SF-261213-35).
-      'not handed over' => '终端里已经找不到这个文件夹了，看不了',
-      'needs a person' => '这个文件夹不在清单里了',
-      'gone' => '文件夹已经不在了',
-      'denied' => '这个位置的文件夹不能看',
-      'cannot read' => '这个文件夹读不了',
-      'offline' => '连不上对方',
-      'no session' => '那个终端已经结束',
-      _ => '没有列出来',
+      'not handed over' => embedNow.folderPageNotHanded,
+      'needs a person' => embedNow.folderPageNotListed,
+      'gone' => embedNow.folderPageGone,
+      'denied' => embedNow.folderPageDenied,
+      'cannot read' => embedNow.folderPageCannotRead,
+      'offline' => embedNow.termSessionPortOffline,
+      'no session' => embedNow.termSessionPortTermOver,
+      _ => embedNow.folderPageFailed,
     };
 
 /// Shows the page of [folder], whose files [opener] gets, over where it was tapped: on a phone, tablet and computer alike.
@@ -118,7 +120,7 @@ class _FolderPageState extends State<FolderPage> {
           phoneEnter: widget.entering,
           phone: _phone);
     }
-    if (!e.enter) return _say('这个文件夹没在屏幕上出现过');
+    if (!e.enter) return _say(context.embedWords.folderPageNeverShown);
     unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => FolderPage(
             opener: widget.opener,
@@ -167,18 +169,19 @@ class _FolderPageState extends State<FolderPage> {
           alignment: Alignment.centerLeft,
           child: ControlMetrics(
             minHeight: _phone ? phoneTap : null,
-            child: RappButton.secondary(key: const Key('folder-again'), label: '再试一次', onPressed: _load),
+            child: RappButton.secondary(
+                key: const Key('folder-again'), label: context.embedWords.folderPageTryAgain, onPressed: _load),
           ),
         ),
       ]);
     } else if (listing == null) {
       body = const SizedBox.shrink();
     } else if (listing.entries.isEmpty && listing.more <= 0) {
-      body = ListView(children: [muted('这个文件夹是空的')]);
+      body = ListView(children: [muted(context.embedWords.folderPageEmpty)]);
     } else {
       body = ListView(children: [
         for (final e in listing.entries) row(e),
-        if (listing.more > 0) muted('还有 ${listing.more} 项没列出'),
+        if (listing.more > 0) muted(context.embedWords.folderPageMore(listing.more)),
       ]);
     }
     return Scaffold(
@@ -197,7 +200,7 @@ class _FolderPageState extends State<FolderPage> {
                     constraints: BoxConstraints(minWidth: tap, minHeight: tap),
                     alignment: Alignment.center,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Text('返回', style: style?.copyWith(color: t.text)),
+                    child: Text(context.embedWords.folderPageBack, style: style?.copyWith(color: t.text)),
                   ),
                 ),
                 Expanded(

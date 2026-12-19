@@ -4,6 +4,7 @@
 
 use crate::components::Why;
 use rapp_term::gate::split::prog_name;
+use serde_json::{json, Value};
 use std::path::Path;
 
 /// What the start command and the files say.
@@ -25,13 +26,16 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
     let Some(prog) = start.first().map(|p| prog_name(p).to_ascii_lowercase()) else { return Check::Fine };
     if rapp_term::gate::allow_all(start) {
         let flag = start[1..].iter().find(|a| a.starts_with('-')).cloned().unwrap_or_default();
-        return Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("启动命令里去掉 {flag}")));
+        let fix = format!("启动命令里去掉 {flag}");
+        return allow_all("comp_fix_drop_flag", json!({"flag": flag}), fix);
     }
     match prog.as_str() {
         "claude" => {
             for f in [dir.join(".claude/settings.json"), dir.join(".claude/settings.local.json"), home.join(".claude/settings.json")] {
                 if claude_bypass(&f) {
-                    return Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("{} 里的 permissions.defaultMode 不要用 bypassPermissions", shown(&f, home))));
+                    let file = shown(&f, home);
+                    let fix = format!("{file} 里的 permissions.defaultMode 不要用 bypassPermissions");
+                    return allow_all("comp_fix_claude_bypass", json!({"file": file}), fix);
                 }
             }
             // osascript is a Mac's: nothing to say elsewhere.
@@ -48,11 +52,20 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
             let ai = rapp_term::ai_start::wants_default(start).filter(|_| !own).and(dir);
             if let Some(example) = ai.as_deref().and_then(rapp_term::ai_start::codex_unusable) {
                 let (say, fix) = rapp_term::ai_start::host_stop_words(&example);
-                return Check::AllowAll(Why::with_fix(say, fix));
+                // Coded only with the default's name known: without it the words have none to fill in.
+                let why = match rapp_term::ai_start::codex_default_model() {
+                    Some(model) => Why::coded("comp_codex_default", json!({"model": model}), say),
+                    None => Why::from(say),
+                };
+                return Check::AllowAll(why.fixed("comp_fix_codex_default", json!({"example": example}), fix));
             }
             let f = home.join(".codex/config.toml");
             match codex_full_access(&f) {
-                true => Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("{} 里的 sandbox_mode 不要用 danger-full-access", shown(&f, home)))),
+                true => {
+                    let file = shown(&f, home);
+                    let fix = format!("{file} 里的 sandbox_mode 不要用 danger-full-access");
+                    allow_all("comp_fix_codex_full", json!({"file": file}), fix)
+                }
                 false => Check::Fine,
             }
         }
@@ -77,7 +90,9 @@ fn dsh(home: &Path) -> Check {
         text.lines().any(|l| l.split('#').next().unwrap_or("").trim().strip_prefix(key).and_then(|r| r.strip_prefix(':')).is_some_and(|v| v.trim().trim_matches(['"', '\'']) == value))
     };
     if set("defaultPreset", rapp_term::gate::DSH_ALL) || set("approval", "never") {
-        return Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("{} 里的 defaultPreset 不要用 danger-full-access（在 dsh-tui 里打 /permission workspace-write 也行）", shown(&f, home))));
+        let file = shown(&f, home);
+        let fix = format!("{file} 里的 defaultPreset 不要用 danger-full-access（在 dsh-tui 里打 /permission workspace-write 也行）");
+        return allow_all("comp_fix_dsh_full", json!({"file": file}), fix);
     }
     if text.contains("!!js") {
         return Check::Unknown("dsh-tui".into());
@@ -102,7 +117,7 @@ fn agy(start: &[String], dir: &Path, home: &Path) -> Check {
         // expand them either); a relative path is from the Host directory, where the command runs.
         Some(v) => match dir.join(v) {
             f if read(&f).is_some() => Some((Some(f.clone()), read(&f))),
-            _ => return Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("启动命令的 --settings 指向的文件（{v}）读不了，改成能读的"))),
+            _ => return allow_all("comp_fix_agy_unreadable", json!({"file": v}), format!("启动命令的 --settings 指向的文件（{v}）读不了，改成能读的")),
         },
     };
     let user = home.join(AGY_SETTINGS);
@@ -111,19 +126,34 @@ fn agy(start: &[String], dir: &Path, home: &Path) -> Check {
         _ => (Some(user.clone()), read(&user).map_or(serde_json::Value::Null, |v| v["toolPermission"].clone())),
     };
     match (mode == "always-proceed", file) {
-        (true, Some(f)) => Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("{} 里的 toolPermission 不要用 always-proceed", shown(&f, home)))),
-        (true, None) => Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, "启动命令的 --settings 里的 toolPermission 不要用 always-proceed")),
+        (true, Some(f)) => {
+            let file = shown(&f, home);
+            let fix = format!("{file} 里的 toolPermission 不要用 always-proceed");
+            allow_all("comp_fix_agy_always", json!({"file": file}), fix)
+        }
+        (true, None) => allow_all("comp_fix_agy_inline", json!({}), "启动命令的 --settings 里的 toolPermission 不要用 always-proceed".into()),
         _ => Check::Fine,
     }
 }
 
 const ALLOW_ALL_SAY: &str = "启动的程序被设成什么都不问你就做，改回来再开";
+/// [`ALLOW_ALL_SAY`]'s code.
+const ALLOW_ALL_CODE: &str = "comp_allow_all";
+
+/// Not started for a harness set to ask for nothing: [`ALLOW_ALL_SAY`], and `fix` with its code.
+fn allow_all(fix_code: &str, args: Value, fix: String) -> Check {
+    Check::AllowAll(Why::coded(ALLOW_ALL_CODE, json!({}), ALLOW_ALL_SAY).fixed(fix_code, args, fix))
+}
 
 pub const OSASCRIPT_SAY: &str = "Host 能模拟按键替你点「允许」，建议关掉";
+/// [`OSASCRIPT_SAY`]'s code.
+pub const OSASCRIPT_SAY_CODE: &str = "comp_osascript";
 pub const OSASCRIPT_FIX: &str = "在 Host 的 .claude/settings.json 的 permissions.deny 里加 Bash(osascript *)";
+/// [`OSASCRIPT_FIX`]'s code.
+pub const OSASCRIPT_FIX_CODE: &str = "comp_fix_osascript";
 
 pub fn osascript_warn() -> Why {
-    Why::with_fix(OSASCRIPT_SAY, OSASCRIPT_FIX)
+    Why::coded(OSASCRIPT_SAY_CODE, json!({}), OSASCRIPT_SAY).fixed(OSASCRIPT_FIX_CODE, json!({}), OSASCRIPT_FIX)
 }
 
 /// Whether one of Claude Code's settings files denies all of `osascript` in `permissions.deny`: the Host directory's two,
@@ -282,6 +312,10 @@ mod tests {
         assert_eq!(c(&["claude"]), Check::Fine, "one that cannot be read does not stop it");
         std::fs::write(home.join(".claude/settings.json"), r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#).unwrap();
         assert!(matches!(c(&["claude"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("~/.claude/settings.json")));
+        // With codes for the app's language (i18n spec §2.3): the file is what is filled in.
+        let Check::AllowAll(why) = c(&["claude"]) else { panic!() };
+        assert_eq!(crate::components::Coded::list(&why.say_codes), json!([{"code": "comp_allow_all", "args": {}}]));
+        assert_eq!(crate::components::Coded::list(&why.fix_codes), json!([{"code": "comp_fix_claude_bypass", "args": {"file": "~/.claude/settings.json"}}]));
         let toml = home.join(".codex/config.toml");
         std::fs::write(&toml, "model = \"o3\"\nsandbox_mode = \"danger-full-access\" # yes\n").unwrap();
         assert!(matches!(c(&["codex"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("~/.codex/config.toml")));
@@ -311,6 +345,9 @@ mod tests {
         let Check::AllowAll(why) = c(&["codex"]) else { panic!("{:?}", c(&["codex"])) };
         assert_eq!(why.say, "Host 用的 codex 用不了默认模型 GPT-6.2 Sol");
         assert_eq!(why.fix.as_deref(), Some("到 Host 设置的启动命令里写明模型，比如：codex -m gpt-6-luna"));
+        let codes = |c: &[crate::components::Coded]| crate::components::Coded::list(c);
+        assert_eq!(codes(&why.say_codes), json!([{"code": "comp_codex_default", "args": {"model": "GPT-6.2 Sol"}}]));
+        assert_eq!(codes(&why.fix_codes), json!([{"code": "comp_fix_codex_default", "args": {"example": "gpt-6-luna"}}]));
         assert!(matches!(c(&["/opt/bin/codex", "resume", "--last"]), Check::AllowAll(_)));
         assert_eq!(c(&["codex", "-m", "gpt-6-luna"]), Check::Fine);
         assert_eq!(c(&["codex", "-c", "model=gpt-6-luna"]), Check::Fine);

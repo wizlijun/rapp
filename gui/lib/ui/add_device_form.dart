@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show Clipboard;
 import '../connect_qr.dart' show notRappCode;
 import '../connect_text.dart';
 import '../hub_client.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import 'controls.dart';
 import 'lifecycle.dart' show connectionFailureHint;
@@ -144,7 +145,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
   Future<void> _paste() async {
     final clip = await clipboardText();
     if (!mounted) return;
-    await _use(clip, missing: '剪贴板里没有连接串');
+    await _use(clip, missing: context.uiAWords.addDeviceNoConnectString);
   }
 
   /// 扫码: what the code says goes the way a paste goes; anything else is only said, never opened or followed.
@@ -190,7 +191,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
     if (r.id case final id?) {
       _id.clear();
       _pw.clear();
-      sayBar(ScaffoldMessenger.maybeOf(context), '已加上 ${r.name}');
+      sayBar(ScaffoldMessenger.maybeOf(context), context.uiAWords.addDeviceAdded('${r.name}'));
       widget.onAdded(id);
     } else {
       _error = r.error;
@@ -214,13 +215,13 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
           child: Wrap(spacing: 8, runSpacing: 8, children: [
             RappButton.secondary(
               key: const Key('paste-connect'),
-              label: '粘贴连接串',
+              label: context.uiAWords.addDevicePaste,
               onPressed: (_busy || !widget.enabled) ? null : _paste,
             ),
             if (_scanner != null)
               RappButton.secondary(
                 key: const Key('scan-connect'),
-                label: '扫码',
+                label: context.uiAWords.addDeviceScan,
                 onPressed: (_busy || !widget.enabled) ? null : _scan,
               ),
           ]),
@@ -228,20 +229,20 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
         if (_connecting != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text('正在连接 $_connecting…', style: TextStyle(color: t.muted)),
+            child: Text(context.uiAWords.addDeviceConnecting('$_connecting'), style: TextStyle(color: t.muted)),
           ),
         const SizedBox(height: 8),
         TextField(
           key: const Key('add-id'),
           controller: _id,
           onChanged: _idChanged,
-          decoration: InputDecoration(labelText: widget.relaySet ? '对方的 ID' : '对方的 ID@IP'),
+          decoration: InputDecoration(labelText: widget.relaySet ? context.uiAWords.addDeviceTheirId : context.uiAWords.addDeviceTheirIdIp),
         ),
         const SizedBox(height: 8),
         SecureTextField(
           key: const Key('add-password'),
           controller: _pw,
-          decoration: const InputDecoration(labelText: '密码'),
+          decoration: InputDecoration(labelText: context.uiAWords.addDevicePassword),
           onSubmitted: (_) => _add(),
         ),
         const SizedBox(height: 8),
@@ -249,7 +250,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
           alignment: Alignment.centerRight,
           child: RappButton.primary(
             key: const Key('add-button'),
-            label: '添加设备',
+            label: context.uiAWords.addDeviceButton,
             onPressed: (_busy || !widget.enabled) ? null : _add,
           ),
         ),
@@ -263,7 +264,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
             alignment: Alignment.centerLeft,
             child: RappButton.quiet(
               key: const Key('scan-settings'),
-              label: '去设置',
+              label: context.uiAWords.addDeviceSettings,
               onPressed: widget.openSettings ?? () => unawaited(mobileChannel.openSettings()),
             ),
           ),

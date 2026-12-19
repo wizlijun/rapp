@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import 'tokens.dart';
 import 'popup_motion.dart';
 
@@ -303,11 +304,12 @@ class ConfirmButton extends StatefulWidget {
     super.key,
     required this.label,
     required this.onConfirmed,
-    this.confirmLabel = '再点一次确认',
+    this.confirmLabel,
     this.reset = const Duration(seconds: 3),
   });
   final String label;
-  final String confirmLabel;
+  /// Null: 「再点一次确认」 in the app's language.
+  final String? confirmLabel;
   final VoidCallback? onConfirmed;
   final Duration reset;
 
@@ -353,7 +355,7 @@ class _ConfirmButtonState extends State<ConfirmButton> {
     final enabled = widget.onConfirmed != null;
     if (_armed) {
       return RappButton.accent(
-        label: widget.confirmLabel,
+        label: widget.confirmLabel ?? context.uiAWords.controlsConfirmAgain,
         onPressed: enabled ? _tap : null,
         focusNode: _focus,
       );

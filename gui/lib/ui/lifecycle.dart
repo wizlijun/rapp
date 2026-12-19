@@ -3,17 +3,25 @@ import '../embed/remote_session.dart';
 import '../embed/stream_choice.dart';
 import '../history/record_id.dart';
 import '../hub_client.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
 import '../term/term_id.dart' show isTermApp;
 import '../term/term_wire.dart' show noSuchTextTerminal;
 import 'lamp.dart';
 import 'term_status.dart';
 
+/// This file's words: made outside a widget, so in the language the app showed last.
+UiAL10n get _w => lookupUiAL10n(currentLanguage.locale);
+
 /// Hub messages the user can meet in the hint, in plain words.
-const hubWords = {
-  'rapp-hub exited': 'rapp-hub 已退出',
-  hubRestartFailed: 'rapp-hub 没能重启，重新打开 app 试试',
-  'unknown sid': '这个会话已经结束了',
-};
+Map<String, String> get hubWords {
+  final w = _w;
+  return {
+    'rapp-hub exited': w.lifecycleHubExited,
+    hubRestartFailed: w.lifecycleHubRestartFailed,
+    'unknown sid': w.lifecycleSessionEnded,
+  };
+}
 
 String hubWord(String message) => hubWords[message] ?? message;
 
@@ -84,20 +92,20 @@ String _stripClient(String raw) => raw.startsWith('rapp-client: ') ? raw.substri
 bool takenOver(String? raw) => raw != null && _stripClient(raw).startsWith(_takenOver);
 
 /// 「拿回来」 for a taken-over session, else 「重连」.
-String reconnectLabel(String? raw) => takenOver(raw) ? '拿回来' : '重连';
+String reconnectLabel(String? raw) => takenOver(raw) ? _w.lifecycleTakeBack : _w.lifecycleReconnect;
 
 /// 「这个窗口在 X 上打开了」, X the name after `taken over by `; unnamed: 「这个窗口在另一台设备上打开了」.
 String _takenWords(String raw) {
   final r = _stripClient(raw);
   final name = r.startsWith(_takenOverBy) ? r.substring(_takenOverBy.length).trim() : '';
-  return name.isEmpty ? '这个窗口在另一台设备上打开了' : '这个窗口在 $name 上打开了';
+  return name.isEmpty ? _w.lifecycleWindowElsewhere : _w.lifecycleWindowOn(name);
 }
 
 /// A taken-over session's card word: 「在 X 上开着」, unnamed 「在别的设备上开着」.
 String takenOverWhere(String raw) {
   final r = _stripClient(raw);
   final name = r.startsWith(_takenOverBy) ? r.substring(_takenOverBy.length).trim() : '';
-  return name.isEmpty ? '在别的设备上开着' : '在 $name 上开着';
+  return name.isEmpty ? _w.lifecycleOpenElsewhere : _w.lifecycleOpenOn(name);
 }
 
 /// The device wants its password (again): none was sent, it was wrong, or the device changed it and closed
@@ -109,70 +117,155 @@ bool needsPassword(String? raw) =>
 /// (「重连」) brings them back.
 const deviceFoldedReason = 'device folded';
 
-/// Plain words for why a session ended (R8); matched in order.
-String disconnectWord(String? raw) {
-  if (raw == null || raw.isEmpty) return hubWord('');
-  if (takenOver(raw)) return _takenWords(raw);
-  if (raw == 'user') return '你断开了';
+/// Why a session ended, as a kind: what the reconnect rules decide on (i18n spec §1.4 D3); [disconnectWord] says it in
+/// words. [dropOf] reads the raw reasons the hub, the device and the relay send (those stay English, B class).
+enum Drop {
+  none,
+  takenOver,
+  user,
+  background,
+  folded,
+  remoteQuit,
+  passwordChanged,
+  passwordRequired,
+  badPassword,
+  relayNotSet,
+  relayUnreachable,
+  relayIdentity,
+  keyChanged,
+  badKey,
+  hostKeyMismatch,
+  notTrusted,
+  unknownId,
+  badAddress,
+  locked,
+  relayLimit,
+  relayClosed,
+  peerOffline,
+  noAddress,
+  timeout,
+  networkDown,
+  guiNotConnected,
+  sessionEnded,
+  other,
+}
+
+/// The kind of a raw reason; matched in order.
+Drop dropOf(String? raw) {
+  if (raw == null || raw.isEmpty) return Drop.none;
+  if (takenOver(raw)) return Drop.takenOver;
+  if (raw == 'user') return Drop.user;
   // The iPad app went to the background (iPad spec §9.1): the picture stays frozen, coming back reconnects.
-  if (raw == 'background') return '切到后台';
-  if (raw == deviceFoldedReason) return '在总览里折叠了';
-  if (raw.startsWith('host says: ') && raw.endsWith('quit')) return '远端关闭了 app';
+  if (raw == 'background') return Drop.background;
+  if (raw == deviceFoldedReason) return Drop.folded;
+  if (raw.startsWith('host says: ') && raw.endsWith('quit')) return Drop.remoteQuit;
   // Before 「密码不对」 and the network words: a link closed for a new password is not a wrong one.
-  if (raw.contains('password changed')) return '对方改了密码，请重新输入';
-  if (raw.contains('password required')) return '需要密码';
-  if (raw.contains('bad password')) return '密码不对';
-  if (raw.contains('relay not set')) return '没设中继，请用 ID@IP 添加';
-  if (raw.contains('relay unreachable')) return '中继连不上';
-  if (raw.contains('relay identity mismatch')) return '中继的身份对不上，检查接入点和 key';
-  if (raw.contains('key changed')) return '中继换了 key，请到 本机 → 输入新 key';
-  if (raw.contains('bad key')) return 'key 不对';
-  if (raw.contains('host key mismatch')) return '对方的设备密钥变了';
-  if (raw.contains('not trusted')) return '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。';
-  if (raw.contains('unknown id')) return '没有这个 ID';
-  if (raw.contains('bad address')) return '接入点地址不对';
-  if (raw.contains('locked, retry in')) {
-    final secs = RegExp(r'locked, retry in (\d+)s').firstMatch(raw)?.group(1);
-    return secs == null ? '试错太多次，稍后再试' : '试错太多次，$secs 秒后再试';
-  }
+  if (raw.contains('password changed')) return Drop.passwordChanged;
+  if (raw.contains('password required')) return Drop.passwordRequired;
+  if (raw.contains('bad password')) return Drop.badPassword;
+  if (raw.contains('relay not set')) return Drop.relayNotSet;
+  if (raw.contains('relay unreachable')) return Drop.relayUnreachable;
+  if (raw.contains('relay identity mismatch')) return Drop.relayIdentity;
+  if (raw.contains('key changed')) return Drop.keyChanged;
+  if (raw.contains('bad key')) return Drop.badKey;
+  if (raw.contains('host key mismatch')) return Drop.hostKeyMismatch;
+  if (raw.contains('not trusted')) return Drop.notTrusted;
+  if (raw.contains('unknown id')) return Drop.unknownId;
+  if (raw.contains('bad address')) return Drop.badAddress;
+  if (raw.contains('locked, retry in')) return Drop.locked;
   // The relay's one-word replies; `closed` (入网已关闭) is not `connection closed`.
-  if (raw == 'limit' || raw.endsWith(': limit')) return '超出中继的限制，稍后再试';
-  if (raw == 'closed' || raw.endsWith(': closed')) return '中继不接受新设备入网';
-  if (raw.contains('offline') || raw.contains('no path to')) {
-    return '对方离线';
-  }
-  if (raw.contains('no address')) return '没有地址，请用 ID@IP 重新添加';
-  if (raw.contains('timed out') || raw.contains('no reply')) return '连接超时';
+  if (raw == 'limit' || raw.endsWith(': limit')) return Drop.relayLimit;
+  if (raw == 'closed' || raw.endsWith(': closed')) return Drop.relayClosed;
+  if (raw.contains('offline') || raw.contains('no path to')) return Drop.peerOffline;
+  if (raw.contains('no address')) return Drop.noAddress;
+  if (raw.contains('timed out') || raw.contains('no reply')) return Drop.timeout;
   if (raw == 'connection closed' ||
       raw == 'the host closed the connection' ||
       raw.startsWith('connection error:') ||
       raw.startsWith('connection failed:') ||
       raw.startsWith('send failed:') ||
       raw.startsWith('cannot reach ')) {
-    return '网络断了';
+    return Drop.networkDown;
   }
-  if (raw == 'GUI did not connect') return '本机没有接上会话';
+  if (raw == 'GUI did not connect') return Drop.guiNotConnected;
   // A terminal's device says its session is gone.
-  if (raw == 'session ended') return hubWord('unknown sid');
+  if (raw == 'session ended') return Drop.sessionEnded;
+  return Drop.other;
+}
+
+/// Plain words for why a session ended (R8), by [dropOf].
+String disconnectWord(String? raw) {
+  final w = _w;
+  return switch (dropOf(raw)) {
+    Drop.none => hubWord(''),
+    Drop.takenOver => _takenWords(raw!),
+    Drop.user => w.lifecycleDropUser,
+    Drop.background => w.lifecycleDropBackground,
+    Drop.folded => w.lifecycleDropFolded,
+    Drop.remoteQuit => w.lifecycleDropRemoteQuit,
+    Drop.passwordChanged => w.lifecycleDropPasswordChanged,
+    Drop.passwordRequired => w.lifecycleDropPasswordRequired,
+    Drop.badPassword => w.lifecycleDropBadPassword,
+    Drop.relayNotSet => w.lifecycleDropRelayNotSet,
+    Drop.relayUnreachable => w.lifecycleDropRelayUnreachable,
+    Drop.relayIdentity => w.lifecycleDropRelayIdentity,
+    Drop.keyChanged => w.lifecycleDropKeyChanged,
+    Drop.badKey => w.lifecycleDropBadKey,
+    Drop.hostKeyMismatch => w.lifecycleDropHostKeyMismatch,
+    Drop.notTrusted => w.lifecycleDropNotTrusted,
+    Drop.unknownId => w.lifecycleDropUnknownId,
+    Drop.badAddress => w.lifecycleDropBadAddress,
+    Drop.locked => switch (int.tryParse(RegExp(r'locked, retry in (\d+)s').firstMatch(raw!)?.group(1) ?? '')) {
+        null => w.lifecycleDropLocked,
+        final secs => w.lifecycleDropLockedFor(secs),
+      },
+    Drop.relayLimit => w.lifecycleDropRelayLimit,
+    Drop.relayClosed => w.lifecycleDropRelayClosed,
+    Drop.peerOffline => w.lifecycleDropPeerOffline,
+    Drop.noAddress => w.lifecycleDropNoAddress,
+    Drop.timeout => w.lifecycleDropTimeout,
+    Drop.networkDown => w.lifecycleDropNetworkDown,
+    Drop.guiNotConnected => w.lifecycleDropGuiNotConnected,
+    Drop.sessionEnded => hubWord('unknown sid'),
+    Drop.other => hubWord(_withoutPrefix(raw!)),
+  };
+}
+
+/// [disconnectWord] of [raw] is a whole sentence of its own (its words end with a full stop), so 「正在重连…」 goes after
+/// it as a sentence too, not after a comma. Ours are known by kind; a device's own message, shown as it came, by how
+/// it ends.
+bool _wholeSentence(String? raw) => switch (dropOf(raw)) {
+      Drop.notTrusted => true,
+      Drop.other => !hubWords.containsKey(_withoutPrefix(raw!)) && RegExp(r'[。．.！!？?]$').hasMatch(_withoutPrefix(raw).trim()),
+      _ => false,
+    };
+
+/// [raw] without the client's and the host's prefix.
+String _withoutPrefix(String raw) {
   var rest = raw;
   const client = 'rapp-client: ';
   const host = 'host says: ';
   if (rest.startsWith(client)) rest = rest.substring(client.length);
   if (rest.startsWith(host)) rest = rest.substring(host.length);
-  return hubWord(rest);
+  return rest;
 }
 
 /// Actionable advice only for connection failures, not every operation containing "timeout".
 /// Keep [disconnectWord] short: reconnect policy also uses its classifications.
-String connectionFailureHint(String raw, {int? peerPort, bool relayed = false}) {
+String connectionFailureHint(String raw, {int? peerPort, bool relayed = false}) =>
+    _failureHint(raw, peerPort: peerPort, relayed: relayed).words;
+
+/// [connectionFailureHint], and whether its words are a whole sentence ([_wholeSentence]).
+({String words, bool sentence}) _failureHint(String raw, {int? peerPort, bool relayed = false}) {
+  final w = _w;
   final lower = raw.toLowerCase().trim().replaceFirst(RegExp(r'^(?:rapp-client|rapp-hub|host says): '), '');
   final timeout = lower.contains('timed out') || lower.contains('timeout') || lower.contains('no reply');
   final connection = lower == 'timed out' || lower == 'timeout' || lower == 'no reply' ||
       lower.startsWith('connect ') || lower.startsWith('connection ') || lower.startsWith('relay unreachable:') || lower.startsWith('relay:');
-  if (lower.contains('password required')) return '要输入对方电脑的设备密码（在那台电脑的「本机」页，不是开机密码）';
-  if (!timeout || !connection) return disconnectWord(raw);
+  if (lower.contains('password required')) return (words: w.lifecyclePasswordHint, sentence: false);
+  if (!timeout || !connection) return (words: disconnectWord(raw), sentence: _wholeSentence(raw));
   if (relayed || lower.startsWith('relay unreachable:') || lower.startsWith('relay:')) {
-    return '连接超时，原因尚未确定。请确认对方在线、ID 正确，并检查中继接入点、网络隔离及防火墙是否允许访问中继配置的端口。';
+    return (words: w.lifecycleTimeoutRelayHint, sentence: true);
   }
   // An explicit peer endpoint in a connect error is authoritative, including a custom port.
   final match = RegExp(r'^connect (?:\[[^\]]+\]|[^:\s]+):([0-9]+):').firstMatch(lower);
@@ -180,34 +273,40 @@ String connectionFailureHint(String raw, {int? peerPort, bool relayed = false}) 
   final port = reportedPort ?? peerPort;
   final udp = port != null && port > 0 && port <= 65535
       ? 'UDP $port'
-      : 'UDP 监听端口（以对方配置为准）';
-  return '连接超时，原因尚未确定。请确认对方在线、ID/IP 正确，检查网络隔离，并在对方及网络防火墙中允许 rApp 的 $udp。';
+      : w.lifecycleUdpListenPort;
+  return (words: w.lifecycleTimeoutDirectHint(udp), sentence: true);
 }
 
 /// The bar's words for a record that is down or coming back; [waiting] replaces the plain
 /// "network down" line (e.g. the peer is offline).
 String offlineWords(SessionRecord r, {String? waiting}) {
-  if (r.phase != Phase.disconnected) return '正在重连…';
+  final words = _w;
+  if (r.phase != Phase.disconnected) return words.lifecycleReconnecting;
   if (waiting != null) return waiting;
-  final w = r.reason == null ? '' : connectionFailureHint(r.reason!, relayed: r.path == 'relay');
-  return r.retry != null ? '$w${w.endsWith('。') ? '' : '，'}正在重连…' : w;
+  final h = r.reason == null ? (words: '', sentence: false) : _failureHint(r.reason!, relayed: r.path == 'relay');
+  if (r.retry == null) return h.words;
+  return h.sentence ? words.lifecycleSentenceThenReconnecting(h.words) : words.lifecycleReasonThenReconnecting(h.words);
 }
 
 /// The link dropped for a reason the network explains: worth trying again by itself.
-bool autoReconnects(String? raw) {
-  final w = disconnectWord(raw);
-  return w == '网络断了' || w == '连接超时' || w == '中继连不上' || w == '对方离线' || w == '切到后台' || w == '在总览里折叠了';
-}
+bool autoReconnects(String? raw) => const {
+      Drop.networkDown,
+      Drop.timeout,
+      Drop.relayUnreachable,
+      Drop.peerOffline,
+      Drop.background,
+      Drop.folded,
+    }.contains(dropOf(raw));
 
 /// What an automatic retry of [r] waits for, in place of the reason and 「正在重连…」 on the
 /// disconnected stage (spec 2026-11-14-rapp-network-status §5.4); null: the usual words.
 /// [relayed]: [r] goes through the relay; [net]: the link to the relay (`HubClient.net`).
 String? waitWord(SessionRecord r, {required bool relayed, NetLevel? net}) {
   if (r.retry == null) return null;
-  if (relayed && net == NetLevel.down) return '连不上中继，通了自动重连';
-  final w = disconnectWord(r.reason);
-  if (w == '对方离线') return '对方离线，上线后自动连';
-  if (relayed && net != null && (w == '网络断了' || w == '连接超时')) return '对方网络不通，正在重试…';
+  if (relayed && net == NetLevel.down) return _w.lifecycleWaitRelay;
+  final d = dropOf(r.reason);
+  if (d == Drop.peerOffline) return _w.lifecycleWaitPeer;
+  if (relayed && net != null && (d == Drop.networkDown || d == Drop.timeout)) return _w.lifecycleWaitPeerNetwork;
   return null;
 }
 
@@ -217,8 +316,8 @@ bool termEnded(String? raw) => raw == 'session ended' || raw == noSuchTextTermin
 /// A reason that ends automatic tries: the person, the app, the host or the password said no.
 bool stopsAutoReconnect(String? raw) {
   if (raw != null && (raw.contains('bad token') || termEnded(raw))) return true;
-  final w = disconnectWord(raw);
-  return w == '你断开了' || w == '远端关闭了 app' || needsPassword(raw) || takenOver(raw);
+  final d = dropOf(raw);
+  return d == Drop.user || d == Drop.remoteQuit || needsPassword(raw) || takenOver(raw);
 }
 
 /// [r]'s lamp. [termRow]: for a text terminal, the lamp its device's list row gives ([termLamp]); null when the

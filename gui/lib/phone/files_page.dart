@@ -8,6 +8,7 @@ import '../ui/main_state.dart';
 import '../ui/tokens.dart' show ControlMetrics;
 import 'phone_nav.dart';
 import 'widgets.dart';
+import '../l10n/words.dart';
 
 class FilesPage extends StatelessWidget {
   const FilesPage({super.key, required this.state, required this.nav});
@@ -16,7 +17,7 @@ class FilesPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => PhonePage(
-        title: '资源',
+        title: context.phoneWords.sheetFiles,
         onBack: nav.home,
         child: ControlMetrics(
           minHeight: phoneTap,

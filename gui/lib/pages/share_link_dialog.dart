@@ -1,6 +1,7 @@
 // 分享外链的设置框: the Worker address, its key and how long a link lives. Opened from the 中心服务 card.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../state/share_link_doc.dart';
 import '../ui/controls.dart' show RappButton;
 import '../ui/tokens.dart';
@@ -35,8 +36,9 @@ class _ShareLinkDialogState extends State<_ShareLinkDialog> {
   void _save() {
     final base = _base.text.trim();
     final key = _key.text.trim();
-    final badBase = base.startsWith('https://') && base.length > 'https://'.length ? null : '要写 https:// 开头的地址';
-    final badKey = key.isEmpty ? '要填密钥' : null;
+    final w = context.pagesWords;
+    final badBase = base.startsWith('https://') && base.length > 'https://'.length ? null : w.shareBadBase;
+    final badKey = key.isEmpty ? w.shareNoKey : null;
     if (badBase != null || badKey != null) {
       setState(() {
         _baseError = badBase;
@@ -50,7 +52,7 @@ class _ShareLinkDialogState extends State<_ShareLinkDialog> {
     if (err != null) {
       setState(() {
         _baseError = _keyError = null;
-        _saveError = '没存下来：$err';
+        _saveError = w.shareNotSaved('$err');
       });
       return;
     }
@@ -61,8 +63,9 @@ class _ShareLinkDialogState extends State<_ShareLinkDialog> {
   Widget build(BuildContext context) {
     final metrics = ControlMetrics.maybeOf(context);
     final gap = metrics?.gap ?? 8;
+    final w = context.pagesWords;
     return AlertDialog(
-      title: const Text('分享外链'),
+      title: Text(w.shareTitle),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           TextField(
@@ -71,7 +74,7 @@ class _ShareLinkDialogState extends State<_ShareLinkDialog> {
             autofocus: true,
             maxLines: 1,
             keyboardType: TextInputType.url,
-            decoration: InputDecoration(labelText: '服务地址', hintText: 'https://', errorText: _baseError),
+            decoration: InputDecoration(labelText: w.shareBase, hintText: 'https://', errorText: _baseError),
           ),
           SizedBox(height: gap),
           TextField(
@@ -79,11 +82,11 @@ class _ShareLinkDialogState extends State<_ShareLinkDialog> {
             controller: _key,
             obscureText: true,
             maxLines: 1,
-            decoration: InputDecoration(labelText: '密钥', errorText: _keyError),
+            decoration: InputDecoration(labelText: w.shareKey, errorText: _keyError),
             onSubmitted: (_) => _save(),
           ),
           SizedBox(height: gap + 4),
-          Text('默认有效期', style: TextStyle(color: RappTokens.of(context).muted)),
+          Text(w.shareExpiry, style: TextStyle(color: RappTokens.of(context).muted)),
           SizedBox(height: gap),
           Wrap(spacing: 8, runSpacing: gap, children: [
             for (final e in ShareExpiry.values)
@@ -103,8 +106,8 @@ class _ShareLinkDialogState extends State<_ShareLinkDialog> {
         ]),
       ),
       actions: [
-        RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(context, false)),
-        RappButton.primary(key: const Key('share-link-save'), label: '保存', onPressed: _save),
+        RappButton.quiet(label: context.commonWords.cancel, onPressed: () => Navigator.pop(context, false)),
+        RappButton.primary(key: const Key('share-link-save'), label: w.shareSave, onPressed: _save),
       ],
     );
   }

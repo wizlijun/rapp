@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 
 import '../embed/session_port.dart';
+import '../l10n/words.dart';
 import 'main_state.dart';
 import 'controls.dart';
 import 'rule_snack.dart' show ruleSnack;
@@ -61,13 +62,18 @@ class WindowMenu extends StatelessWidget {
     String titleOf(RemoteWindow w) =>
         w.title.isEmpty ? app : (cur == null ? w.title : state.shownWindowTitle(cur.id, cur.app, w.title));
     final current = windows.where((w) => w.id == rs.tabs.current).firstOrNull;
+    final words = context.uiMWords;
     // Everything hidden: the button stands for the hidden ones, as the old chip did.
-    final label = current != null ? titleOf(current) : '已隐藏 ${hidden.length} 个';
+    final label = current != null ? titleOf(current) : words.windowMenuHiddenCount(hidden.length);
     // Something to pick from: another window, or a hidden one to bring back.
     final canSwitch = windows.length >= 2 || hidden.isNotEmpty;
     // A hidden window holds A's focus: the same warning the 已隐藏 chip carried.
     final selected = rs.hiddenFocused || current == null;
-    final tip = canSwitch ? '$label（${windows.length} 个窗口${hidden.isEmpty ? '' : '，隐藏 ${hidden.length} 个'}）' : label;
+    final tip = !canSwitch
+        ? label
+        : hidden.isEmpty
+            ? words.windowMenuTip(label, windows.length)
+            : words.windowMenuTipHidden(label, windows.length, hidden.length);
     return Tooltip(
       message: tip,
       child: Semantics(
@@ -106,7 +112,7 @@ class WindowMenu extends StatelessWidget {
                       : Builder(
                           builder: (row) => Semantics(
                             button: true,
-                            label: '关闭 ${titleOf(w)}',
+                            label: words.windowMenuClose(titleOf(w)),
                             excludeSemantics: true,
                             child: InkWell(
                               key: Key('close-window-${w.id}'),
@@ -122,11 +128,11 @@ class WindowMenu extends StatelessWidget {
                 ),
               if (hidden.isNotEmpty) ...[
                 const RappMenuItem<_Pick>.divider(),
-                RappMenuItem<_Pick>.caption(label: '已隐藏 ${hidden.length} 个'),
+                RappMenuItem<_Pick>.caption(label: words.windowMenuHiddenCount(hidden.length)),
                 for (final w in hidden) ...[
                   RappMenuItem<_Pick>.caption(label: titleOf(w)),
-                  RappMenuItem<_Pick>(value: ('show', w.id), label: '这次显示'),
-                  RappMenuItem<_Pick>(value: ('unhide', w.id), label: '不再隐藏'),
+                  RappMenuItem<_Pick>(value: ('show', w.id), label: words.windowMenuShowOnce),
+                  RappMenuItem<_Pick>(value: ('unhide', w.id), label: words.windowMenuUnhide),
                 ],
               ],
             ],
@@ -155,8 +161,9 @@ class WindowMenu extends StatelessWidget {
     final at = state.currentScreenIndex;
     final device = state.currentRecord!.id;
     final cad = state.canSendCtrlAltDel;
-    final label = screens.isEmpty ? '桌面' : (at == null ? '屏幕' : '屏幕 ${at + 1}');
-    final tip = screens.isEmpty ? label : '$label（${screens.length} 块屏）';
+    final words = context.uiMWords;
+    final label = screens.isEmpty ? words.windowMenuDesktop : (at == null ? words.windowMenuScreen : words.windowMenuScreenN(at + 1));
+    final tip = screens.isEmpty ? label : words.windowMenuScreensTip(label, screens.length);
     return Tooltip(
       message: tip,
       child: Semantics(
@@ -173,7 +180,7 @@ class WindowMenu extends StatelessWidget {
             padding: compact ? EdgeInsets.zero : null,
             current: at == null ? null : ('screen', at),
             label: Text(
-              compact ? (screens.isEmpty ? '桌' : '${screens.length}') : label,
+              compact ? (screens.isEmpty ? words.windowMenuDesktopShort : '${screens.length}') : label,
               key: const Key('window-menu-label'),
             ),
             items: [
@@ -181,13 +188,13 @@ class WindowMenu extends StatelessWidget {
                 RappMenuItem<_Pick>(
                   key: Key('screen-row-${screens[i].id}'),
                   value: ('screen', i),
-                  label: screens[i].main ? '屏幕 ${i + 1}（主屏）' : '屏幕 ${i + 1}',
+                  label: screens[i].main ? words.windowMenuScreenMain(i + 1) : words.windowMenuScreenN(i + 1),
                 ),
               if (cad)
-                const RappMenuItem<_Pick>(
-                  key: Key('send-ctrl-alt-del'),
+                RappMenuItem<_Pick>(
+                  key: const Key('send-ctrl-alt-del'),
                   value: ('cad', 0),
-                  label: '发送 Ctrl+Alt+Del',
+                  label: words.windowMenuSendCad,
                 ),
             ],
             onSelected: (pick) {
@@ -206,17 +213,18 @@ class WindowMenu extends StatelessWidget {
   /// A right-click on a row: the two window rules, as the tab chips had them.
   Future<void> _rulesMenu(BuildContext context, Offset p, int window) async {
     final messenger = ScaffoldMessenger.of(context);
+    final words = context.uiMWords;
     final pick = await showRappMenu<String>(
       context,
       position: menuAt(context, p),
       items: [
-        RappMenuItem(value: 'hide', enabled: !state.isMainWindow(window), label: '隐藏这类窗口'),
-        const RappMenuItem(value: 'noComposer', label: '这个窗口不要输入区'),
+        RappMenuItem(value: 'hide', enabled: !state.isMainWindow(window), label: words.windowMenuHideLike),
+        RappMenuItem(value: 'noComposer', label: words.windowMenuNoComposer),
       ],
     );
     if (pick == null) return;
     final undo = pick == 'hide' ? state.hideLike(window) : state.noComposerLike(window);
     if (undo == null) return;
-    ruleSnack(messenger, pick == 'hide' ? '已隐藏，可在 app 配置里改' : '已关掉这个窗口的输入区，可在 app 配置里改', undo);
+    ruleSnack(messenger, pick == 'hide' ? words.windowMenuHiddenSnack : words.windowMenuNoComposerSnack, undo);
   }
 }

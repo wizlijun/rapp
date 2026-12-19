@@ -1,7 +1,7 @@
 {
   "version": 1,
   "apps": [
-    {"name": "终端", "ids": ["com.apple.Terminal"], "stream": {"mode": "duogray", "density": "adaptive", "fps": 15}, "afterSend": "return", "composer": true, "phrases": true, "typeToCompose": false, "windows": [], "tested": false},
+    {"name": "终端", "names": {"en": "Terminal", "zh": "终端", "ja": "ターミナル"}, "ids": ["com.apple.Terminal"], "stream": {"mode": "duogray", "density": "adaptive", "fps": 15}, "afterSend": "return", "composer": true, "phrases": true, "typeToCompose": false, "windows": [], "tested": false},
     {"name": "iTerm2", "ids": ["com.googlecode.iterm2"], "stream": {"mode": "duogray", "density": "adaptive", "fps": 15}, "afterSend": "return", "composer": true, "phrases": true, "typeToCompose": false, "windows": [], "tested": false},
     {"name": "Ghostty", "ids": ["com.mitchellh.ghostty"], "stream": {"mode": "duogray", "density": "adaptive", "fps": 15}, "afterSend": "return", "composer": true, "phrases": true, "typeToCompose": false, "windows": [], "tested": false},
     {"name": "Warp", "ids": ["dev.warp.Warp-Stable"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 15}, "afterSend": "return", "composer": true, "phrases": true, "typeToCompose": false, "windows": [], "tested": false},
@@ -14,9 +14,9 @@
     {"name": "Safari", "ids": ["com.apple.Safari"], "stream": {"mode": "color16", "density": "adaptive", "fps": 15}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
     {"name": "Edge", "ids": ["com.microsoft.edgemac"], "stream": {"mode": "color16", "density": "adaptive", "fps": 15}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
     {"name": "WPS Office", "ids": ["com.kingsoft.wpsoffice.mac.global", "com.kingsoft.wpsoffice.mac"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 5}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
-    {"name": "Word、Excel、PowerPoint", "ids": ["com.microsoft.Word", "com.microsoft.Excel", "com.microsoft.Powerpoint"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 5}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
-    {"name": "微信", "ids": ["com.tencent.xinWeChat"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 5}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
-    {"name": "企业微信", "ids": ["com.tencent.WeWorkMac"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 5}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
+    {"name": "Word、Excel、PowerPoint", "names": {"en": "Word, Excel, PowerPoint", "zh": "Word、Excel、PowerPoint", "ja": "Word、Excel、PowerPoint"}, "ids": ["com.microsoft.Word", "com.microsoft.Excel", "com.microsoft.Powerpoint"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 5}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
+    {"name": "微信", "names": {"en": "WeChat", "zh": "微信", "ja": "WeChat"}, "ids": ["com.tencent.xinWeChat"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 5}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
+    {"name": "企业微信", "names": {"en": "WeCom", "zh": "企业微信", "ja": "WeCom"}, "ids": ["com.tencent.WeWorkMac"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 5}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
     {"name": "Paseo", "ids": ["sh.paseo.desktop"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 15}, "afterSend": "return", "composer": true, "windows": [], "tested": false},
     {"name": "note.md", "ids": ["net.notemd.app"], "stream": {"mode": "duocolor", "density": "adaptive", "fps": 5}, "afterSend": "return", "composer": true, "windows": [], "tested": false}
   ]

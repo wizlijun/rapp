@@ -6,8 +6,9 @@ use rapp_term::id::session_name;
 use rapp_term::pty::fg::same_prog;
 use rapp_term::pty::{input_box, launch, sysdialog};
 use rapp_term::serve::commands::code;
+use crate::components::Why;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,38 @@ pub const STARTS_FAILED: &str = "启动命令连续 3 次没能跑起来，10 �
 pub const NO_STATUS: &str = "看不到 Host 的状态，定时任务的话先不送";
 pub const UNSENT_INPUT: &str = "Host 的输入框里有没发出去的字，定时任务的话先停了";
 pub const TERM_OFF: &str = "文字终端没有打开";
+
+/// `w`, one of the reasons above, with its code (i18n spec §2.3): `comp_` and the reason's name. Words that are none of
+/// them have no code.
+pub fn said(w: &'static str) -> Why {
+    let c = match w {
+        NO_DIR => "comp_no_dir",
+        NO_DESKTOP => "comp_no_desktop",
+        ASKING => "comp_asking",
+        NOT_ON_SCREEN => "comp_not_on_screen",
+        DIALOG => "comp_dialog",
+        DENIED => "comp_denied",
+        UNCLEAR => "comp_unclear",
+        OTHER_PROGRAM => "comp_other_program",
+        SAME_NAME => "comp_same_name",
+        OTHER_HOST => "comp_other_host",
+        LINE_NOT_EMPTY => "comp_line_not_empty",
+        OLD_TERMINAL => "comp_old_terminal",
+        STARTS_FAILED => "comp_starts_failed",
+        NO_STATUS => "comp_no_status",
+        UNSENT_INPUT => "comp_unsent_input",
+        TERM_OFF => "comp_term_off",
+        _ => return Why::from(w),
+    };
+    Why::coded(c, json!({}), w)
+}
+
+/// The terminal window did not open; tried again in `wait` seconds: `comp_open_failed_min` / `comp_open_failed_sec`
+/// with `n` of them, as [`span`] says it.
+fn open_failed(wait: u64) -> Why {
+    let (c, n) = if minutes(wait) { ("comp_open_failed_min", wait / 60) } else { ("comp_open_failed_sec", wait) };
+    Why::coded(c, json!({"n": n}), format!("终端窗口没有开出来，{}后再试", span(wait)))
+}
 
 /// The component's settings. No `Debug`: the directory and the start command must not reach a log.
 pub struct HostCfg {
@@ -221,7 +254,7 @@ pub enum Action {
     /// Take the reminder back.
     Clear,
     /// Show why the Host is not (fully) looked after; with none of these, all is well.
-    Degraded(String),
+    Degraded(Why),
 }
 
 /// How long each thing waits, in seconds; the default is the spec's.
@@ -413,7 +446,7 @@ pub struct Mem {
 
     /// Failed opens in a row, and why the last one failed.
     open_fails: u32,
-    open_why: Option<String>,
+    open_why: Option<Why>,
     /// When an open last ended, and how long the next waits from then.
     open_wait: Option<(u64, u64)>,
     /// The last open that said it worked.
@@ -678,14 +711,14 @@ impl Mem {
         self.open_pending = false;
         self.open_wait = Some((now, wait));
         self.open_why = Some(match e {
-            Some(launch::NO_DESKTOP) => NO_DESKTOP.into(),
-            Some(rapp_term::config::OFF) => TERM_OFF.into(),
-            Some(launch::GHOSTTY_DENIED | launch::ITERM_DENIED) => DENIED.into(),
-            Some(launch::OFFSCREEN) => NOT_ON_SCREEN.into(),
-            Some(e) if is_asking(e) => ASKING.into(),
+            Some(launch::NO_DESKTOP) => said(NO_DESKTOP),
+            Some(rapp_term::config::OFF) => said(TERM_OFF),
+            Some(launch::GHOSTTY_DENIED | launch::ITERM_DENIED) => said(DENIED),
+            Some(launch::OFFSCREEN) => said(NOT_ON_SCREEN),
+            Some(e) if is_asking(e) => said(ASKING),
             // It may be about anything.
-            Some(e) if sysdialog::is_message(e) => DIALOG.into(),
-            _ => format!("终端窗口没有开出来，{}后再试", span(wait)),
+            Some(e) if sysdialog::is_message(e) => said(DIALOG),
+            _ => open_failed(wait),
         });
     }
 
@@ -818,8 +851,13 @@ fn refused(e: &str) -> bool {
     e == TYPED || NOT_SENT.contains(&e)
 }
 
+/// Whether [`span`] says `secs` in minutes.
+fn minutes(secs: u64) -> bool {
+    secs >= 60 && secs.is_multiple_of(60)
+}
+
 fn span(secs: u64) -> String {
-    if secs >= 60 && secs.is_multiple_of(60) {
+    if minutes(secs) {
         format!("{} 分钟", secs / 60)
     } else {
         format!("{secs} 秒")
@@ -842,8 +880,8 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
     let (action, why) = match rows[..] {
         [] => {
             let wait = mem.open_wait.is_some_and(|(t, wait)| within(Some(t), wait, now));
-            let unclear = past(mem.unclear, mem.waits.unclear, now).then_some(UNCLEAR);
-            ((!mem.busy && mem.dir_ok && !wait).then_some(Action::Open), unclear.or(mem.open_why.as_deref()))
+            let unclear = past(mem.unclear, mem.waits.unclear, now).then(|| said(UNCLEAR));
+            ((!mem.busy && mem.dir_ok && !wait).then_some(Action::Open), unclear.or_else(|| mem.open_why.clone()))
         }
         _ => match pick(cfg, &rows, mem) {
             Some(row) => {
@@ -858,14 +896,14 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
                     Front::Shell | Front::Unknown => at_shell(cfg, row, mem, now),
                 };
                 // The others of the name are left alone; the user is told of them first.
-                (action, if rows.len() > 1 { Some(OTHER_HOST) } else { why })
+                (action, if rows.len() > 1 { Some(OTHER_HOST) } else { why }.map(said))
             }
-            None => (None, Some(SAME_NAME)),
+            None => (None, Some(said(SAME_NAME))),
         },
     };
     out.extend(action);
-    let why = if mem.dir_ok { why } else { Some(NO_DIR) };
-    out.extend(why.map(|w| Action::Degraded(w.into())));
+    let why = if mem.dir_ok { why } else { Some(said(NO_DIR)) };
+    out.extend(why.map(Action::Degraded));
     out
 }
 
@@ -1094,6 +1132,21 @@ mod tests {
 
     fn degraded(why: &str) -> Action {
         Action::Degraded(why.into())
+    }
+
+    /// Each reason comes with its code (i18n spec §2.3); a wait is said in minutes or in seconds, and its number is the
+    /// code's `n`.
+    #[test]
+    fn the_reasons_have_codes() {
+        use crate::components::Coded;
+        let codes = |w: &Why| Coded::list(&w.say_codes);
+        assert_eq!((said(NO_DIR).say.as_str(), codes(&said(NO_DIR))), (NO_DIR, json!([{"code": "comp_no_dir", "args": {}}])));
+        assert_eq!(codes(&said(TERM_OFF)), json!([{"code": "comp_term_off", "args": {}}]));
+        assert_eq!(codes(&said("别的")), json!([]));
+        let w = open_failed(60);
+        assert_eq!((w.say.as_str(), codes(&w)), ("终端窗口没有开出来，1 分钟后再试", json!([{"code": "comp_open_failed_min", "args": {"n": 1}}])));
+        let w = open_failed(90);
+        assert_eq!((w.say.as_str(), codes(&w)), ("终端窗口没有开出来，90 秒后再试", json!([{"code": "comp_open_failed_sec", "args": {"n": 90}}])));
     }
 
     /// The component over time, in seconds since it started. A line of `say` in the settings stands for a job every so
@@ -1473,7 +1526,7 @@ mod tests {
             s.open_ok(t);
             assert_eq!(s.at(t + 59, &[]), []);
             t += 60;
-            assert!(matches!(&s.at(t, &[])[..], [Action::Degraded(w)] if w.starts_with("终端窗口没有开出来")));
+            assert!(matches!(&s.at(t, &[])[..], [Action::Degraded(w)] if w.say.starts_with("终端窗口没有开出来")));
             assert!(!s.at(t + wait - 1, &[]).contains(&Action::Open));
             t += wait;
         }

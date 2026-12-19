@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 
+import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import 'voice_overlay.dart' show VoiceBubbleFrame, voiceBubbleTail, voiceTail;
@@ -68,6 +69,7 @@ class VoiceTidyCard extends StatelessWidget {
   // The small box to remember what the AI changed (or what was flipped back); 8 s, [VoiceTidy.offerLife].
   Widget _offerBox(BuildContext context, LearnOffer o) {
     final t = RappTokens.of(context);
+    final w = context.embedWords;
     final small = TextStyle(color: t.text, fontSize: 13, height: 20 / 13);
     return DecoratedBox(
       key: const Key('learn-offer'),
@@ -80,7 +82,7 @@ class VoiceTidyCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(o.done ? '已记住' : '记住这个改法？',
+              Text(o.done ? w.voiceTidyCardRemembered : w.voiceTidyCardRememberAsk,
                   key: o.done ? const Key('learn-done') : null,
                   style: small.copyWith(fontWeight: FontWeight.w600)),
               if (!o.done) ...[
@@ -105,9 +107,9 @@ class VoiceTidyCard extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    RappButton.secondary(key: const Key('learn-ignore'), label: '忽略', onPressed: tidy.dismissOffer),
+                    RappButton.secondary(key: const Key('learn-ignore'), label: w.voiceTidyCardIgnore, onPressed: tidy.dismissOffer),
                     const SizedBox(width: 8),
-                    RappButton.primary(key: const Key('learn-remember'), label: '记住', onPressed: tidy.remember),
+                    RappButton.primary(key: const Key('learn-remember'), label: w.voiceTidyCardRemember, onPressed: tidy.remember),
                   ],
                 ),
               ],
@@ -119,8 +121,9 @@ class VoiceTidyCard extends StatelessWidget {
   }
 
   // The same question in the bubble, one line under the words: only for a flipped word ("别把「X」改成「Y」").
-  Widget _offerLine(RappTokens t, LearnOffer o, TextStyle small, Color ink) {
+  Widget _offerLine(BuildContext context, RappTokens t, LearnOffer o, TextStyle small, Color ink) {
     final it = o.items.first;
+    final w = context.embedWords;
     return _Appear(
       key: const ValueKey('learn-line'),
       child: Padding(
@@ -130,13 +133,13 @@ class VoiceTidyCard extends StatelessWidget {
           children: [
             Expanded(
               child: o.done
-                  ? Text('已记住', key: const Key('learn-done'), style: small.copyWith(fontWeight: FontWeight.w600))
-                  : Text('记住：别把「${it.observed}」改成「${it.avoid}」？',
+                  ? Text(w.voiceTidyCardRemembered, key: const Key('learn-done'), style: small.copyWith(fontWeight: FontWeight.w600))
+                  : Text(w.voiceTidyCardRememberKeep(it.observed, it.avoid ?? ''),
                       style: small, maxLines: 2, overflow: TextOverflow.ellipsis),
             ),
             if (!o.done) ...[
-              _LineAction(key: const Key('learn-ignore'), label: '忽略', color: t.fade(ink, .75), onTap: tidy.dismissOffer),
-              _LineAction(key: const Key('learn-remember'), label: '记住', color: ink, onTap: tidy.remember, bold: true),
+              _LineAction(key: const Key('learn-ignore'), label: w.voiceTidyCardIgnore, color: t.fade(ink, .75), onTap: tidy.dismissOffer),
+              _LineAction(key: const Key('learn-remember'), label: w.voiceTidyCardRemember, color: ink, onTap: tidy.remember, bold: true),
             ],
           ],
         ),
@@ -170,13 +173,14 @@ class VoiceTidyCard extends StatelessWidget {
     final phase = tidy.phase;
     final editFirst = tidy.pick == VoicePick.edit;
     final ready = phase == TidyPhase.ready;
-    final sendLabel = ready ? '发送' : '直接发送';
+    final w = context.embedWords;
+    final sendLabel = ready ? w.voiceTidyCardSend : w.voiceTidyCardSendAsIs;
     final send = editFirst
         ? RappButton.secondary(key: const Key('tidy-send'), label: sendLabel, onPressed: tidy.sendNow)
         : RappButton.primary(key: const Key('tidy-send'), label: sendLabel, onPressed: tidy.sendNow);
     final edit = editFirst
-        ? RappButton.primary(key: const Key('tidy-edit'), label: '编辑', onPressed: tidy.editNow)
-        : RappButton.secondary(key: const Key('tidy-edit'), label: '编辑', onPressed: tidy.editNow);
+        ? RappButton.primary(key: const Key('tidy-edit'), label: w.voiceOverlayEdit, onPressed: tidy.editNow)
+        : RappButton.secondary(key: const Key('tidy-edit'), label: w.voiceOverlayEdit, onPressed: tidy.editNow);
     return Column(
       key: const Key('tidy-card'),
       mainAxisSize: MainAxisSize.min,
@@ -190,7 +194,7 @@ class VoiceTidyCard extends StatelessWidget {
             edit,
             const SizedBox(width: 8),
             if (ready) ...[
-              RappButton.secondary(key: const Key('tidy-restore'), label: '还原', onPressed: tidy.restore),
+              RappButton.secondary(key: const Key('tidy-restore'), label: w.voiceTidyCardRestore, onPressed: tidy.restore),
               const SizedBox(width: 8),
             ],
             send,
@@ -213,7 +217,8 @@ class VoiceTidyCard extends StatelessWidget {
     // Done, and the last of its words is out: a send's wait starts now ([VoiceTidy.settle]).
     final ready = phase == TidyPhase.ready && !tidy.writing;
     final held = tidy.comparing || tidy.stopped;
-    final status = !ready ? 'AI 整理中…' : (held ? '整理好了' : '整理好了，马上发送');
+    final w = context.embedWords;
+    final status = !ready ? w.voiceTidyCardTidying : (held ? w.voiceTidyCardTidied : w.voiceTidyCardTidiedSending);
     // Before the first word the heard words are the body; then the AI's take it, the heard ones kept under them
     // in one faint line to compare (user 2026-11-20), the whole of them on a tap.
     final done = tidy.shown;
@@ -265,7 +270,7 @@ class VoiceTidyCard extends StatelessWidget {
                 onTap: tidy.compare,
                 child: Text.rich(
                   TextSpan(children: [
-                    TextSpan(text: '原话 · ', style: small.copyWith(fontWeight: FontWeight.w600)),
+                    TextSpan(text: w.voiceTidyCardOriginal, style: small.copyWith(fontWeight: FontWeight.w600)),
                     TextSpan(text: tidy.heard), // as recognized, before the device fix (spec D6)
                   ]),
                   key: const Key('tidy-original'),
@@ -276,7 +281,7 @@ class VoiceTidyCard extends StatelessWidget {
               ),
             ],
             if (tidy.offer case final o? when o.inBubble)
-              _offerLine(t, o, small, ink)
+              _offerLine(context, t, o, small, ink)
             else if (tidy.flipHint case final h?)
               _hintLine(h, small),
             const SizedBox(height: 8),

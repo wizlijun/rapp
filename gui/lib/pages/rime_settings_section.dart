@@ -4,13 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:rapp_rime/rapp_rime.dart';
 
 import '../embed/rime_glue.dart';
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/pages/pages_now.dart';
+import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 
 /// Where 「我的目录」 is: the Files app on iOS; on Android the app's folder on shared storage (USB or a file manager).
-String get rimeFolderHint => defaultTargetPlatform == TargetPlatform.android
-    ? '把 Rime 目录放进 Android/data/com.rapphub.rapp/files/Rime 后可选'
-    : '把 Rime 目录放进「文件」→ rApp → Rime 后可选';
+/// In [w]; the app's language now if none.
+String rimeFolderHintIn([PagesL10n? w]) {
+  final words = w ?? pagesNow;
+  return defaultTargetPlatform == TargetPlatform.android ? words.rimeFolderHintAndroid : words.rimeFolderHintIos;
+}
+
+String get rimeFolderHint => rimeFolderHintIn();
 
 class RimeSettingsSection extends StatelessWidget {
   const RimeSettingsSection({super.key, required this.glue});
@@ -62,22 +69,23 @@ class _RimeRowsState extends State<_RimeRows> with WidgetsBindingObserver {
     if (mounted) setState(() => _folderReady = f.ready);
   }
 
-  static String _statusText(RimeStatus s) => switch (s.state) {
+  static String _statusText(RimeStatus s, PagesL10n w) => switch (s.state) {
         RimeState.off => '',
-        RimeState.starting => '部署中…',
-        RimeState.ready => '就绪',
-        RimeState.error => '出错：${s.message}',
+        RimeState.starting => w.rimeDeploying,
+        RimeState.ready => w.rimeReady,
+        RimeState.error => w.rimeError(s.message),
       };
 
   @override
   Widget build(BuildContext context) {
     final user = _glue.dictionary == RimeDictionary.user;
+    final w = context.pagesWords;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(key: const Key('rime-dictionary'), mainAxisSize: MainAxisSize.min, children: [
-        RappChoice(label: '自带雾凇', selected: !user, onTap: () => _glue.setDictionary(RimeDictionary.bundled)),
+        RappChoice(label: w.rimeBundled, selected: !user, onTap: () => _glue.setDictionary(RimeDictionary.bundled)),
         const SizedBox(width: 16),
         RappChoice(
-          label: '我的目录',
+          label: w.rimeMine,
           selected: user,
           dim: !_folderReady,
           onTap: _folderReady ? () => _glue.setDictionary(RimeDictionary.user) : null,
@@ -86,12 +94,12 @@ class _RimeRowsState extends State<_RimeRows> with WidgetsBindingObserver {
       if (!_folderReady)
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
-          child: Text(rimeFolderHint, style: TextStyle(color: RappTokens.of(context).muted, fontSize: 12)),
+          child: Text(rimeFolderHintIn(w), style: TextStyle(color: RappTokens.of(context).muted, fontSize: 12)),
         ),
       Row(children: [
         RappButton.secondary(
           key: const Key('rime-redeploy'),
-          label: '重新部署',
+          label: w.rimeRedeploy,
           onPressed: () {
             _glue.redeploy();
             _loadFolder();
@@ -101,7 +109,7 @@ class _RimeRowsState extends State<_RimeRows> with WidgetsBindingObserver {
         Expanded(
           child: ListenableBuilder(
             listenable: _glue.rime,
-            builder: (context, _) => Text(_statusText(_glue.rime.status), key: const Key('rime-status')),
+            builder: (context, _) => Text(_statusText(_glue.rime.status, w), key: const Key('rime-status')),
           ),
         ),
       ]),

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../embed/app_profile.dart';
+import '../l10n/root/root_now.dart';
 import '../ui/app_profile_store.dart';
 import 'doc_sync.dart';
 import 'keyed_doc.dart';
@@ -38,7 +39,7 @@ class AppsDoc extends SyncedDoc {
   @override
   String get name => 'apps';
   @override
-  String get label => '我的 app 配置';
+  String get label => rootNow.appsSyncLabel;
   @override
   int get at => _at;
   @override

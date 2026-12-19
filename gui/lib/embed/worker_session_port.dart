@@ -12,6 +12,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../l10n/embed/embed_words.dart';
 import '../user_input.dart';
 import 'session_port.dart';
 import 'state_rules.dart' show stateRulesLimit;
@@ -158,7 +159,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         _nativeCall('secure_focus', {'sid': e.sid, 'on': false});
         _nativeCall('status', {
           'sid': e.sid,
-          'text': '已断开：${e.reason}',
+          'text': embedNow.workerSessionPortDisconnected(e.reason),
           'disconnected': true,
         });
       }
@@ -671,11 +672,11 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     final s = _sessions[sid];
     if (method == 'fetch_clip') {
       if (s == null || s.closed || s.disconnected) {
-        return {'error': '远端已断开，复制不到'};
+        return {'error': embedNow.workerSessionPortCopyDisconnected};
       }
       try {
         final value = await s.fetch(args['clip'] as int);
-        if (_disposed) return {'error': '会话已结束'};
+        if (_disposed) return {'error': embedNow.workerSessionPortSessionEnded};
         final copy = _nextCopy++;
         _copies[copy] = value;
         return {'copy': copy};
@@ -701,7 +702,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
             await host.detachChannel?.invokeMethod<void>('attach', {'sid': sid, 'discard': true});
             return null;
           }
-          if (s.disconnected) throw StateError('连接已断开');
+          if (s.disconnected) throw StateError(embedNow.workerSessionPortConnectionLost);
           s.detached = true;
           s.windowVisible = true;
           s.wakeRenderer();
@@ -815,7 +816,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         try {
           return await s.insert(await host.readClipboard());
         } catch (e) {
-          return {'status': '粘贴没成功：$e'};
+          return {'status': embedNow.clipSyncPasteFailed('$e')};
         }
       case 'composer_attach':
         try {
@@ -825,11 +826,11 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
           final now = _sessions[sid];
           if (_disposed || now == null || now.closed || !identical(now, s)) {
             debugPrint('rapp: attach: session gone while picking, ${files.length} file(s) dropped');
-            return {'status': '添加没成功：连接已重开，请再添加一次'};
+            return {'status': embedNow.workerSessionPortAttachReopened};
           }
           return await now.insert(SessionCopy('files', files: files));
         } catch (e) {
-          return {'status': '添加没成功：$e'};
+          return {'status': embedNow.workerSessionPortAttachFailed('$e')};
         }
       case 'composer_drop_block':
         s.blocks.remove(args['block']);
@@ -861,11 +862,13 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
           }
         } catch (e) {
           s.showStatus(
-            '取用没成功：${e is StateError && e.message == 'unknown clip'
-                ? '太旧了，远端已不保留'
-                : e is StateError
-                ? e.message
-                : e}',
+            embedNow.workerSessionPortTakeFailed(
+              e is StateError && e.message == 'unknown clip'
+                  ? embedNow.workerSessionPortClipTooOld
+                  : e is StateError
+                  ? e.message
+                  : '$e',
+            ),
           );
         }
     }
@@ -956,14 +959,17 @@ class _Session {
           ),
         );
         if (p.state == 'running') {
+          final percent = '${p.total == 0 ? 100 : p.done * 100 ~/ p.total}';
           emit(
             TransferStatusEvent(
               sid,
-              '${p.down ? '下载' : '上传'} ${p.name} ${p.total == 0 ? 100 : p.done * 100 ~/ p.total}%',
+              p.down
+                  ? embedNow.workerSessionPortDownloading(p.name, percent)
+                  : embedNow.workerSessionPortUploading(p.name, percent),
             ),
           );
         } else if (p.state == 'failed') {
-          showStatus('传输没成功：${p.error}');
+          showStatus(embedNow.workerSessionPortTransferFailed(p.error ?? ''));
         } else {
           emit(TransferStatusEvent(sid, null));
         }
@@ -1127,7 +1133,7 @@ class _Session {
         }
       }
     } catch (e) {
-      disconnect('画面解码失败：$e');
+      disconnect(embedNow.workerSessionPortDecodeFailed('$e'));
     } finally {
       _renderWait = null;
       _rendering = false;
@@ -1172,7 +1178,7 @@ class _Session {
     emit(ComposerStateEvent(sid, sending: true));
     try {
       for (final piece in pieces) {
-        if (piece is! Map) throw StateError('无效的输入内容');
+        if (piece is! Map) throw StateError(embedNow.workerSessionPortBadInput);
         final copy = piece['text'] is String
             ? SessionCopy(
                 'text',
@@ -1180,10 +1186,10 @@ class _Session {
                 uti: 'public.utf8-plain-text',
               )
             : blocks[piece['block']];
-        if (copy == null) throw StateError('附件已移除');
-        if (closed || disconnected) throw StateError('A 已断开，未发送');
+        if (copy == null) throw StateError(embedNow.workerSessionPortAttachmentRemoved);
+        if (closed || disconnected) throw StateError(embedNow.workerSessionPortHostGoneNotSent);
         if (_nextSeq > 0xffffffff || _nextItem > 0xffffffff) {
-          throw StateError('请重新连接后发送');
+          throw StateError(embedNow.workerSessionPortReconnectToSend);
         }
         final seq = _nextSeq++;
         final source = <String, Object?>{};
@@ -1205,7 +1211,7 @@ class _Session {
           );
           source['item'] = item;
         }
-        if (closed || disconnected) throw StateError('远端已断开，未发送');
+        if (closed || disconnected) throw StateError(embedNow.workerSessionPortNotSent);
         final reply = Completer<String>();
         _pastes[seq] = reply;
         try {
@@ -1215,7 +1221,7 @@ class _Session {
           send({'cmd': 'paste', 'seq': seq, ...source});
           final error = await reply.future.timeout(
             const Duration(seconds: 15),
-            onTimeout: () => '未收到远端的确认，请检查远端内容后再重试',
+            onTimeout: () => embedNow.workerSessionPortNoConfirm,
           );
           if (error.isNotEmpty) {
             failure = error;
@@ -1227,7 +1233,7 @@ class _Session {
         }
       }
     } catch (e) {
-      failure = e is StateError ? e.message.toString() : '发送没成功：$e';
+      failure = e is StateError ? e.message.toString() : embedNow.workerSessionPortSendFailed('$e');
     } finally {
       _sending = false;
       if (!closed) {
@@ -1278,14 +1284,14 @@ class _Session {
             await transfers.download(
                   clip: id,
                   index: 0,
-                  name: kind == 'image' ? '图片' : '数据',
+                  name: kind == 'image' ? embedNow.workerSessionPortImageName : embedNow.workerSessionPortDataName,
                   total: info['bytes'] as int,
                   toDisk: false,
                 )
                 as Uint8List,
       );
     } else {
-      throw StateError(info['label'] as String? ?? '不支持这一项');
+      throw StateError(info['label'] as String? ?? embedNow.linuxTransferUnsupported);
     }
     if (!closed) _fetched[id] = result;
     return result;
@@ -1310,17 +1316,17 @@ class _Session {
       if (value.kind == 'files' &&
           await FileSystemEntity.type(value.files.single) !=
               FileSystemEntityType.file) {
-        status = '文件夹不支持，或文件已不存在';
+        status = embedNow.workerSessionPortFolderOrGone;
         continue;
       }
       if (closed) break;
       final n = _nextItem++;
       blocks[n] = value;
       final label = switch (value.kind) {
-        'text' => '[贴入文字 #$n +${'\n'.allMatches(value.text!).length + 1} 行]',
-        'files' => '[文件 ${value.files.single.split(RegExp(r'[\\/]')).last}]',
-        'image' => '[图片 #$n]',
-        _ => '[数据 #$n ${value.uti}]',
+        'text' => embedNow.workerSessionPortPastedTextChip('$n', '\n'.allMatches(value.text!).length + 1),
+        'files' => embedNow.workerSessionPortFileChip(value.files.single.split(RegExp(r'[\\/]')).last),
+        'image' => embedNow.workerSessionPortImageChip('$n'),
+        _ => embedNow.workerSessionPortDataChip('$n', value.uti),
       };
       chips.add({'n': n, 'label': label});
     }
@@ -1547,7 +1553,7 @@ class _Session {
 
   /// [cmd] `clip_set` or `paste` with [text] on this session's link; '' when the host says it is done.
   Future<String> _putText(String cmd, String text) async {
-    if (closed || disconnected) return '远程已断开';
+    if (closed || disconnected) return embedNow.workerSessionPortRemoteDisconnected;
     final seq = _nextSeq++;
     final source = <String, Object?>{};
     final bytes = utf8.encode(text);
@@ -1562,7 +1568,7 @@ class _Session {
     _pastes[seq] = reply;
     try {
       _write({'cmd': cmd, 'seq': seq, ...source});
-      return await reply.future.timeout(const Duration(seconds: 5), onTimeout: () => '远程没有回应');
+      return await reply.future.timeout(const Duration(seconds: 5), onTimeout: () => embedNow.workerSessionPortNoAnswer);
     } finally {
       _pastes.remove(seq);
     }
@@ -1681,7 +1687,7 @@ class _Session {
       }
       disconnect('remote session ended');
     } catch (e) {
-      disconnect('连接失败：$e');
+      disconnect(embedNow.workerSessionPortConnectFailed('$e'));
     }
   }
 
@@ -1782,7 +1788,7 @@ class _Session {
     _statusTimer?.cancel();
     transfers.close();
     for (final reply in _pastes.values) {
-      if (!reply.isCompleted) reply.complete('远端已断开，发送未确认；请检查远端内容后再重试');
+      if (!reply.isCompleted) reply.complete(embedNow.workerSessionPortSendUnconfirmed);
     }
     held.clear();
     if (_pendingAck) link.ack();
@@ -1962,9 +1968,11 @@ String clipTitle(Map<String, dynamic> info) => switch (info['kind']) {
         .characters
         .take(80)
         .toString(),
-  'image' => '图片 ${info['width']}×${info['height']} · ${info['bytes']} B',
-  'files' =>
-    '${(info['files'] as List).length} 个文件 · ${(info['files'] as List).firstOrNull?['name'] ?? ''}',
-  'data' => '数据 ${info['uti']} · ${info['bytes']} B',
-  _ => info['label'] as String? ?? '不支持的内容',
+  'image' => embedNow.workerSessionPortClipImage('${info['width']}', '${info['height']}', '${info['bytes']}'),
+  'files' => embedNow.workerSessionPortClipFiles(
+    (info['files'] as List).length,
+    '${(info['files'] as List).firstOrNull?['name'] ?? ''}',
+  ),
+  'data' => embedNow.workerSessionPortClipData('${info['uti']}', '${info['bytes']}'),
+  _ => info['label'] as String? ?? embedNow.workerSessionPortClipUnsupported,
 };

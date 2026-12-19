@@ -17,6 +17,7 @@ import '../ui/password_prompt.dart';
 import '../ui/session_model.dart';
 import '../ui/stage.dart' show PixelSnap, keyboardLift;
 import '../ui/tokens.dart';
+import '../l10n/words.dart';
 
 /// What [CellBody.resolve] decided for one session: the [body] and the flags the stage's frame and overlays need.
 class CellView {
@@ -112,10 +113,10 @@ class CellBody extends StatelessWidget {
       body = ShrinkToFit(Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('打开左侧面板，选一个会话或到设备里打开 app',
+          Text(context.phoneWords.layoutCellBodyEmpty,
               textAlign: TextAlign.center),
           const SizedBox(height: 12),
-          RappButton.secondary(label: '打开面板', onPressed: state.togglePanel),
+          RappButton.secondary(label: context.phoneWords.layoutCellBodyOpenPanel, onPressed: state.togglePanel),
         ],
       ));
     } else if (rec != null && rec.frozen && rs != null && !rs.detached && win != null &&
@@ -169,7 +170,7 @@ class CellBody extends StatelessWidget {
         children: [
           StatusLamp(cur.lamp),
           const SizedBox(width: 8),
-          const Text('正在连接'),
+          Text(context.phoneWords.layoutCellBodyConnecting),
         ],
       ));
     } else {
@@ -187,7 +188,7 @@ class CellBody extends StatelessWidget {
                       ?.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 8),
               Text(
-                '${cur.appName} 在单独的窗口里 · ${cur.device}'
+                '${context.phoneWords.layoutCellBodyOwnWindow(cur.appName, cur.device)}'
                 '${path == null ? '' : ' · $path'}',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: t.muted),
@@ -202,13 +203,13 @@ class CellBody extends StatelessWidget {
                   if (rec?.phase != Phase.disconnected)
                     RappButton.primary(
                       key: const Key('focus-button'),
-                      label: '切到窗口',
+                      label: context.phoneWords.layoutCellBodyFocusWindow,
                       onPressed: state.focusCurrent,
                     ),
                   if (rs != null && rs.detached)
                     RappButton.secondary(
                       key: const Key('attach-button'),
-                      label: '放回主窗口',
+                      label: context.phoneWords.layoutCellBodyAttach,
                       onPressed: state.attach,
                     ),
                   // Keyed per session: an armed confirm never carries
@@ -218,14 +219,14 @@ class CellBody extends StatelessWidget {
                     child: ConfirmButton(
                       key: const Key('end-button'),
                       // A text terminal's 「关闭」 only stops viewing it.
-                      label: isTermApp(cur.app) ? '关闭' : '结束会话',
+                      label: isTermApp(cur.app) ? context.commonWords.close : context.phoneWords.layoutCellBodyEndSession,
                       onConfirmed: state.endCurrent,
                     ),
                   ),
                   if (state.canEndTerm(cur.key))
                     RappButton.danger(
                       key: const Key('end-term-button'),
-                      label: '结束终端',
+                      label: context.phoneWords.layoutCellBodyEndTerminal,
                       onPressed: () => askEndTerm(context, state, cur.key),
                     ),
                 ],

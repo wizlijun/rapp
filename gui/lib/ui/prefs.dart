@@ -8,6 +8,7 @@ import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
 import '../embed/tidy_mode.dart';
 import '../embed/voice_key_gate.dart';
+import '../l10n/language.dart';
 import 'tokens.dart';
 
 /// Which layer the window opens on (`first` in gui.json): the devices or the projects.
@@ -33,6 +34,7 @@ const askOverSizes = [1, 5, 20, 100];
 class UiPrefs {
   UiPrefs({
     this.theme = RappTheme.matrix,
+    this.language,
     this.canvasLook = CanvasLook.rapp,
     this.startFullscreen = false,
     this.autoSaveTraffic = true,
@@ -87,6 +89,10 @@ class UiPrefs {
         termApp = termApp ?? {};
 
   RappTheme theme;
+
+  /// 语言 (`language`, i18n spec §3): the one picked in 设置; null (missing, unknown, or 跟随系统 picked) follows the
+  /// system's language.
+  AppLanguage? language;
 
   /// 画布的外观 (`canvas_look`, canvas spec U22): every canvas in the app's theme, or in the system's light or dark
   /// look. Missing or bad means [CanvasLook.rapp].
@@ -310,6 +316,7 @@ class UiPrefs {
           (t) => t.name == name,
           orElse: () => RappTheme.matrix,
         ),
+        language: AppLanguage.fromJson(j['language']),
         canvasLook: CanvasLook.fromJson(j['canvas_look']),
         startFullscreen: fs is bool ? fs : false,
         autoSaveTraffic: save is bool ? save : true,
@@ -388,6 +395,7 @@ class UiPrefs {
     File('$dir/gui.json').writeAsStringSync(
       jsonEncode({
         'theme': theme.name,
+        if (language != null) 'language': language!.name,
         'canvas_look': canvasLook.name,
         'start_fullscreen': startFullscreen,
         'auto_save_traffic': autoSaveTraffic,

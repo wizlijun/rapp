@@ -13,6 +13,7 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		B1100E000000000000000003 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000004 /* InfoPlist.xcstrings */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		A1C0FFEE2F00000200000001 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE2F00000200000002 /* AppIcon.icon */; };
@@ -24,6 +25,8 @@
 		A1000000000000000000F01D /* WebPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F01C /* WebPreview.swift */; };
 		A1000000000000000000F021 /* CanvasPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F020 /* CanvasPlugin.swift */; };
 		A1000000000000000000F023 /* CanvasWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F022 /* CanvasWeb.swift */; };
+		B1100E000000000000000015 /* RunnerL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000016 /* RunnerL10n.swift */; };
+		B1100E000000000000000017 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000018 /* Localizable.xcstrings */; };
 		A1000000000000000000F007 /* RappSession in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F006 /* RappSession */; };
 		A1000000000000000000F009 /* RappCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F008 /* RappCore */; };
 		A1000000000000000000F00B /* SessionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F00A /* SessionPlugin.swift */; };
@@ -79,6 +82,7 @@
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A1C0FFEE2F00000200000002 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		B1100E000000000000000004 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1000000000000000000F001 /* IosPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosPlugin.swift; sourceTree = "<group>"; };
 		A1000000000000000000F003 /* RappViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RappViewController.swift; sourceTree = "<group>"; };
@@ -86,6 +90,8 @@
 		A1000000000000000000F01C /* WebPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPreview.swift; sourceTree = "<group>"; };
 		A1000000000000000000F020 /* CanvasPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasPlugin.swift; sourceTree = "<group>"; };
 		A1000000000000000000F022 /* CanvasWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CanvasWeb.swift; path = ../darwin/CanvasWeb.swift; sourceTree = SOURCE_ROOT; };
+		B1100E000000000000000016 /* RunnerL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RunnerL10n.swift; path = ../darwin/RunnerL10n.swift; sourceTree = SOURCE_ROOT; };
+		B1100E000000000000000018 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Localizable.xcstrings; path = ../darwin/Localizable.xcstrings; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F00A /* SessionPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SessionPlugin.swift; path = ../macos/Runner/SessionPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F00C /* UnlockPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UnlockPlugin.swift; path = ../macos/Runner/UnlockPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000005A01 /* PosPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PosPlugin.swift; path = ../macos/Runner/PosPlugin.swift; sourceTree = SOURCE_ROOT; };
@@ -146,6 +152,8 @@
 			isa = PBXGroup;
 			children = (
 				A1000000000000000000F022 /* CanvasWeb.swift */,
+				B1100E000000000000000016 /* RunnerL10n.swift */,
+				B1100E000000000000000018 /* Localizable.xcstrings */,
 			);
 			name = darwin;
 			sourceTree = "<group>";
@@ -168,6 +176,7 @@
 				A1C0FFEE2F00000200000002 /* AppIcon.icon */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
 				97C147021CF9000F007C117D /* Info.plist */,
+				B1100E000000000000000004 /* InfoPlist.xcstrings */,
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
@@ -263,6 +272,8 @@
 			knownRegions = (
 				en,
 				Base,
+				ja,
+				"zh-Hans",
 			);
 			mainGroup = 97C146E51CF9000F007C117D;
 			packageReferences = (
@@ -297,6 +308,8 @@
 				A1C0FFEE2F00000300000001 /* PrivacyInfo.xcprivacy in Resources */,
 				A1C0FFEE2F00000200000001 /* AppIcon.icon in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+				B1100E000000000000000003 /* InfoPlist.xcstrings in Resources */,
+				B1100E000000000000000017 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -358,6 +371,7 @@
 				A1000000000000000000F01D /* WebPreview.swift in Sources */,
 				A1000000000000000000F021 /* CanvasPlugin.swift in Sources */,
 				A1000000000000000000F023 /* CanvasWeb.swift in Sources */,
+				B1100E000000000000000015 /* RunnerL10n.swift in Sources */,
 				A1000000000000000000F00B /* SessionPlugin.swift in Sources */,
 				A1000000000000000000F00D /* UnlockPlugin.swift in Sources */,
 				A10000000000000000005A02 /* PosPlugin.swift in Sources */,

@@ -2,6 +2,7 @@
 // WebKitGTK on Linux. What is missing, where to get it, and to open the canvas again after.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import '../view/web_page.dart' show openLink;
 import 'canvas_controller.dart';
@@ -19,25 +20,26 @@ class CanvasNoRuntime extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const again = CanvasWords('装好以后，关掉画布再开一次。');
+    final w = context.phoneWords;
+    final again = CanvasWords(w.canvasRuntimeAgain);
     if (platform == TargetPlatform.windows) {
       final t = RappTokens.of(context);
-      return CanvasPanel(title: '这台电脑缺少 WebView2', children: [
-        const CanvasWords('画布要用微软的 WebView2 来显示。Windows 11 自带，有的 Windows 10 没有。'),
+      return CanvasPanel(title: w.canvasNoWebView2, children: [
+        CanvasWords(w.canvasWebView2About),
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: TextButton(
             key: const Key('canvas-get-runtime'),
             style: TextButton.styleFrom(padding: EdgeInsets.zero, alignment: Alignment.centerLeft),
             onPressed: () => openLink(context, webView2Url),
-            child: Text('去微软网站下载 ›', style: TextStyle(color: t.accent)),
+            child: Text(w.canvasWebView2Get, style: TextStyle(color: t.accent)),
           ),
         ),
         again,
       ]);
     }
-    return CanvasPanel(title: '这台电脑缺少 WebKitGTK', children: [
-      const CanvasWords('画布要用 WebKitGTK 来显示。在终端运行：'),
+    return CanvasPanel(title: w.canvasNoWebKitGtk, children: [
+      CanvasWords(w.canvasWebKitGtkAbout),
       CanvasCommand(controller: controller, command: webKitGtkCommand),
       again,
     ]);

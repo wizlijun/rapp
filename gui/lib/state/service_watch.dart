@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/root/root_now.dart';
 import 'state_link.dart' show StateLinkError;
 
 enum PublicService { relay, center, shareLink }
@@ -19,28 +20,28 @@ const recoveredShownFor = Duration(seconds: 8);
 const shareLinkForgetAfter = Duration(minutes: 10);
 
 String serviceName(PublicService s) => switch (s) {
-      PublicService.relay => '中继',
-      PublicService.center => '中心服务',
-      PublicService.shareLink => '分享外链服务',
+      PublicService.relay => rootNow.serviceWatchRelay,
+      PublicService.center => rootNow.serviceWatchCenter,
+      PublicService.shareLink => rootNow.serviceWatchShareLink,
     };
 
 /// What the outage stops, after the address and the cause.
 String _serviceEffect(PublicService s) => switch (s) {
-      PublicService.relay => '走中继的设备暂时连不上；同一局域网的照常用',
-      PublicService.center => '设置和记录暂时不同步；本机的照常用',
-      PublicService.shareLink => '暂时生成不了外链；其他照常用',
+      PublicService.relay => rootNow.serviceWatchRelayEffect,
+      PublicService.center => rootNow.serviceWatchCenterEffect,
+      PublicService.shareLink => rootNow.serviceWatchShareLinkEffect,
     };
 
-const causeTimeout = '连接超时';
-const causeRefused = '拒绝连接';
-const causeKey = '证书或 key 不对';
-const causeDns = 'DNS 解析失败';
-const causeUnknown = '原因不明';
+String get causeTimeout => rootNow.serviceWatchCauseTimeout;
+String get causeRefused => rootNow.serviceWatchCauseRefused;
+String get causeKey => rootNow.serviceWatchCauseKey;
+String get causeDns => rootNow.serviceWatchCauseDns;
+String get causeUnknown => rootNow.serviceWatchCauseUnknown;
 
 /// The cause of [raw] in a few words (§3.3): one of the four kinds, else [raw] itself without its prefixes.
 String serviceCause(Object? raw) {
   if (raw == null) return causeUnknown;
-  if (raw is StateLinkError) return raw.status == 0 ? causeTimeout : '服务回了 HTTP ${raw.status}';
+  if (raw is StateLinkError) return raw.status == 0 ? causeTimeout : rootNow.serviceWatchHttpStatus(raw.status);
   var s = '$raw'.trim();
   // An exception's own name goes, the words stay.
   s = s.replaceFirst(RegExp(r'^(SocketException|HttpException|HandshakeException|TlsException|ClientException|TimeoutException):\s*'), '');
@@ -59,18 +60,20 @@ String serviceCause(Object? raw) {
   for (final p in ['relay unreachable: ', 'rapp-client: ', 'rapp-hub: ', 'host says: ', 'relay: ']) {
     if (s.toLowerCase().startsWith(p)) s = s.substring(p.length);
   }
-  if (s == 'no worker') return '没有回应';
+  if (s == 'no worker') return rootNow.serviceWatchNoAnswer;
   return s.length > 80 ? '${s.substring(0, 80)}…' : s;
 }
 
 /// The bar's line (§3.4): 「中继连不上（<地址>，<原因>），走中继的设备暂时连不上；同一局域网的照常用」.
 String serviceDownLine(PublicService s, {String? addr, Object? error, String? effect}) {
-  final where = [if (addr != null && addr.isNotEmpty) addr, serviceCause(error)].join('，');
-  final who = effect == null ? serviceName(s) : '本机的服务';
-  return '$who连不上${effect == null ? '' : '中继'}（$where），${effect ?? _serviceEffect(s)}';
+  final cause = serviceCause(error);
+  final where = addr != null && addr.isNotEmpty ? rootNow.serviceWatchWhere(addr, cause) : cause;
+  return effect == null
+      ? rootNow.serviceWatchDown(serviceName(s), where, _serviceEffect(s))
+      : rootNow.serviceWatchLocalDown(where, effect);
 }
 
-String serviceRecoveredLine(PublicService s) => '${serviceName(s)}恢复了';
+String serviceRecoveredLine(PublicService s) => rootNow.serviceWatchRecovered(serviceName(s));
 
 /// 14:02:10.
 String clockWords(DateTime t) => [t.hour, t.minute, t.second].map((n) => n.toString().padLeft(2, '0')).join(':');
@@ -80,21 +83,23 @@ List<String> serviceDetailLines(PublicService s, ServiceOutage o, DateTime now) 
   final since = o.downSince;
   final next = o.nextTry;
   final affected = switch (s) {
-    PublicService.relay => o.affected.isEmpty ? '受影响的设备：现在没有' : '受影响的设备：${o.affected.join('、')}',
-    PublicService.center => '受影响的：同步、需要你的提醒、设备名字',
-    PublicService.shareLink => '受影响的：生成外链',
+    PublicService.relay => o.affected.isEmpty
+        ? rootNow.serviceWatchAffectedNone
+        : rootNow.serviceWatchAffectedDevices(o.affected.join(rootNow.serviceWatchListSep)),
+    PublicService.center => rootNow.serviceWatchAffectedCenter,
+    PublicService.shareLink => rootNow.serviceWatchAffectedShareLink,
   };
   final String retry;
   if (s == PublicService.shareLink) {
-    retry = '你下次生成外链时再试，或者点「重试」';
+    retry = rootNow.serviceWatchRetryShareLink;
   } else if (next != null && next.isAfter(now)) {
-    retry = '正在重试，下一次 ${clockWords(next)}（${(next.difference(now).inMilliseconds + 999) ~/ 1000} 秒后）';
+    retry = rootNow.serviceWatchRetryAt(clockWords(next), (next.difference(now).inMilliseconds + 999) ~/ 1000);
   } else {
-    retry = '正在自动重试';
+    retry = rootNow.serviceWatchRetrying;
   }
   return [
-    if (since != null) '从 ${clockWords(since)} 起连不上',
-    o.lastOk == null ? '这次打开 rApp 以后还没连上过' : '最后一次连上：${clockWords(o.lastOk!)}',
+    if (since != null) rootNow.serviceWatchDownSince(clockWords(since)),
+    o.lastOk == null ? rootNow.serviceWatchNeverConnected : rootNow.serviceWatchLastOk(clockWords(o.lastOk!)),
     affected,
     retry,
   ];

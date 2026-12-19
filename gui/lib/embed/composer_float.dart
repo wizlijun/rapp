@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderMetaData;
 
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import 'app_profile.dart';
 import 'composer_panel.dart' show panelWidth;
@@ -278,11 +279,11 @@ class _FloatingComposerState extends State<FloatingComposer> with SingleTickerPr
       child: MouseRegion(
         cursor: _drag == null ? SystemMouseCursors.grab : SystemMouseCursors.grabbing,
         child: Tooltip(
-          message: '拖动；双击回到底部居中',
+          message: context.embedWords.composerFloatGripTip,
           // Hover only: a long-press tooltip would take a touch held still before it moves.
           triggerMode: TooltipTriggerMode.manual,
           child: Semantics(
-            label: '移动写作面板',
+            label: context.embedWords.composerFloatMove,
             child: SizedBox(
               height: gripSize.height,
               width: double.infinity,

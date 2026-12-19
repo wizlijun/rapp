@@ -8,6 +8,8 @@ import '../embed/inline_bar.dart';
 import '../embed/app_state.dart';
 import '../embed/session_port.dart';
 import '../embed/state_rules.dart';
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/words.dart';
 import '../store_build.dart';
 import '../ui/app_profile_store.dart';
 import '../ui/controls.dart';
@@ -28,19 +30,25 @@ Future<void> openAppProfilePage(BuildContext context, AppProfileStore store,
       MaterialPageRoute<void>(builder: (_) => AppProfilePage(store: store, appId: appId, appName: appName, rules: rules)),
     );
 
-const _modeLabels = {'duogray': '双色·灰度', 'duocolor': '双色·彩色', 'color16': '高彩'};
-const _densityLabels = {'saver1x': '省流 1x', 'adaptive': '自适应', 'original': '原画'};
-const _kindLabels = {
-  null: '任意种类',
-  WindowKind.normal: '普通窗口',
-  WindowKind.dialog: '对话框',
-  WindowKind.floating: '浮动窗口',
-  WindowKind.sheet: '附着对话框',
-  WindowKind.popover: '弹出框',
-  WindowKind.menu: '菜单',
-  WindowKind.tooltip: '提示条',
-};
-const _actionLabels = {RuleAction.hide: '隐藏', RuleAction.noComposer: '不要输入区'};
+Map<String, String> _modeLabels(PagesL10n w) =>
+    {'duogray': w.appProfileModeDuogray, 'duocolor': w.appProfileModeDuocolor, 'color16': w.appProfileModeColor16};
+Map<String, String> _densityLabels(PagesL10n w) => {
+      'saver1x': w.appProfileDensitySaver1x,
+      'adaptive': w.appProfileDensityAdaptive,
+      'original': w.appProfileDensityOriginal,
+    };
+Map<WindowKind?, String> _kindLabels(PagesL10n w) => {
+      null: w.appProfileKindAny,
+      WindowKind.normal: w.appProfileKindNormal,
+      WindowKind.dialog: w.appProfileKindDialog,
+      WindowKind.floating: w.appProfileKindFloating,
+      WindowKind.sheet: w.appProfileKindSheet,
+      WindowKind.popover: w.appProfileKindPopover,
+      WindowKind.menu: w.appProfileKindMenu,
+      WindowKind.tooltip: w.appProfileKindTooltip,
+    };
+Map<RuleAction, String> _actionLabels(PagesL10n w) =>
+    {RuleAction.hide: w.appProfileActionHide, RuleAction.noComposer: w.appProfileActionNoComposer};
 
 class AppProfilePage extends StatefulWidget {
   const AppProfilePage({super.key, required this.store, this.appId, this.appName = '', this.rules});
@@ -79,6 +87,9 @@ class _AppProfilePageState extends State<AppProfilePage> {
     _builtin = id == null ? null : s.builtinFor(id);
     _defaultIds = [...(_builtin?.ids ?? (id == null ? const <String>[] : [id]))];
     _draft = _orig?.copy() ?? AppProfile(ids: [..._defaultIds]);
+    // A built-in's own name kept in the person's file (an older app saved it) is no name of theirs: drop it, so the
+    // box shows the name in the app's language and saving keeps following it.
+    if (_draft.name case final n? when _builtin?.isOwnName(n) ?? false) _draft.name = null;
     _base = resolveProfile(id ?? '', mine: const [], builtin: s.builtin);
     _name = TextEditingController(text: _draft.name ?? _base.name ?? '');
     _ids = TextEditingController(text: _draft.ids.join(', '));
@@ -107,9 +118,10 @@ class _AppProfilePageState extends State<AppProfilePage> {
 
   String get _title {
     final id = widget.appId;
-    if (id == null) return '新建 app 配置';
+    final w = context.pagesWords;
+    if (id == null) return w.appProfileNewTitle;
     final n = _draft.name ?? _base.name ?? (widget.appName.isEmpty ? id : widget.appName);
-    return 'app 配置 · $n';
+    return w.appProfileTitle(n);
   }
 
   List<String> _parseIds() => [
@@ -156,9 +168,16 @@ class _AppProfilePageState extends State<AppProfilePage> {
     Navigator.of(context).pop();
   }
 
-  static const _healthWords = {'ok': '正常', 'switched': '自动换了变体', 'unfit': '对不上', 'invalid': '规则读不了'};
+  static String? _healthWord(PagesL10n w, String? health) => switch (health) {
+        'ok' => w.appProfileHealthOk,
+        'switched' => w.appProfileHealthSwitched,
+        'unfit' => w.appProfileHealthUnfit,
+        'invalid' => w.appProfileHealthInvalid,
+        _ => null,
+      };
 
   List<Widget> _rulesSection(RappTokens t) {
+    final w = context.pagesWords;
     final d = _draft;
     final v = widget.rules;
     final mode = _packMode ? 'pack' : (d.stateRules == 'off' ? 'off' : 'auto');
@@ -167,11 +186,11 @@ class _AppProfilePageState extends State<AppProfilePage> {
         child: Text(text, key: key, style: TextStyle(color: muted ? t.muted : t.text)));
     final c = v?.chosen, a = v?.state;
     return [
-      _label(t, '状态规则'),
+      _label(t, w.appProfileStateRules),
       Wrap(spacing: 16, crossAxisAlignment: WrapCrossAlignment.center, children: [
         RappChoice(
             key: const Key('rules-auto'),
-            label: '自动',
+            label: w.appProfileRulesAuto,
             selected: mode == 'auto',
             onTap: () => _set(() {
                   _packMode = false;
@@ -179,7 +198,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
                 })),
         RappChoice(
             key: const Key('rules-off'),
-            label: '关',
+            label: w.appProfileRulesOff,
             selected: mode == 'off',
             onTap: () => _set(() {
                   _packMode = false;
@@ -187,7 +206,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
                 })),
         RappChoice(
             key: const Key('rules-pack'),
-            label: '指定',
+            label: w.appProfileRulesPack,
             selected: mode == 'pack',
             onTap: () => _set(() {
                   _packMode = true;
@@ -200,27 +219,29 @@ class _AppProfilePageState extends State<AppProfilePage> {
             child: TextField(
               key: const Key('rules-pack-field'),
               controller: _pack,
-              decoration: _deco(t, hint: '包名'),
+              decoration: _deco(t, hint: w.appProfileRulesPackHint),
               onChanged: (x) => _set(() => d.stateRules = x.trim().isEmpty ? null : x.trim()),
             ),
           ),
       ]),
       if (v == null)
-        line('会话没开，看不到用的是哪一包', muted: true)
+        line(w.appProfileRulesNoSession, muted: true)
       else ...[
         if (c == null)
-          line('用的包：没有', key: const Key('rules-used'), muted: true)
+          line(w.appProfileRulesNone, key: const Key('rules-used'), muted: true)
         else ...[
-          line('用的包：${c.id} · 修订 ${c.rev} · ${c.layer == RulesLayer.builtin ? '内置' : '我的'}${c.patched ? '（有补丁）' : ''}',
+          line(
+              (c.patched ? w.appProfileRulesUsedPatched : w.appProfileRulesUsed)(
+                  c.id, c.rev, c.layer == RulesLayer.builtin ? w.appProfileLayerBuiltin : w.appProfileLayerMine),
               key: const Key('rules-used')),
-          line('验到：验过 ${c.tally.tested} · 见过 ${c.tally.seen} · 有人报过 ${c.tally.reported} · 未验 ${c.tally.untested}'),
+          line(w.appProfileRulesTally(c.tally.tested, c.tally.seen, c.tally.reported, c.tally.untested)),
         ],
         if (c != null && a != null) ...[
-          line('情况：${_healthWords[a.health] ?? '正常'}'),
-          if (a.health == 'unfit' || a.health == 'invalid') line('状态规则可能过期', muted: true),
-          if (a.appVersion != null && a.appVersion!.isNotEmpty) line('app 版本：${a.appVersion}'),
+          line(w.appProfileRulesHealth(_healthWord(w, a.health) ?? w.appProfileHealthOk)),
+          if (a.health == 'unfit' || a.health == 'invalid') line(w.appProfileRulesStale, muted: true),
+          if (a.appVersion != null && a.appVersion!.isNotEmpty) line(w.appProfileAppVersion(a.appVersion!)),
         ],
-        if (v.errors.isNotEmpty) line('“我的”里有 ${v.errors.length} 个文件读不了', muted: true),
+        if (v.errors.isNotEmpty) line(w.appProfileRulesUnreadable(v.errors.length), muted: true),
       ],
     ];
   }
@@ -278,6 +299,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
       });
 
   Widget _ruleRow(RappTokens t, int i, WindowRule r, bool grey) {
+    final w = context.pagesWords;
     final color = grey ? t.muted : t.text;
     final anyKind = r.kind == null && (r.title == null || r.title!.isEmpty);
     final waiting = r.action == RuleAction.hide && (r.kind == WindowKind.dialog || r.kind == WindowKind.sheet);
@@ -291,7 +313,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
             child: _dropdown<WindowKind?>(t,
                 key: Key('rule-kind-$i'),
                 value: r.kind,
-                labels: _kindLabels,
+                labels: _kindLabels(w),
                 grey: grey,
                 onChanged: (v) => _editRule(i, WindowRule(kind: v, title: r.title, child: r.child, action: r.action))),
           ),
@@ -301,7 +323,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
               key: Key('rule-title-$i'),
               initial: r.title ?? '',
               color: color,
-              decoration: _deco(t, hint: '标题，* 配任意字；空着就不看标题'),
+              decoration: _deco(t, hint: w.appProfileRuleTitleHint),
               onChanged: (v) => _editRule(
                   i, WindowRule(kind: r.kind, title: v.isEmpty ? null : v, child: r.child, action: r.action)),
             ),
@@ -311,18 +333,18 @@ class _AppProfilePageState extends State<AppProfilePage> {
             child: _dropdown<RuleAction>(t,
                 key: Key('rule-action-$i'),
                 value: r.action,
-                labels: _actionLabels,
+                labels: _actionLabels(w),
                 grey: grey,
                 onChanged: (v) => _editRule(i, WindowRule(kind: r.kind, title: r.title, child: r.child, action: v))),
           ),
-          RappButton.secondary(label: '上移', onPressed: () => _move(i, -1)),
-          RappButton.secondary(label: '下移', onPressed: () => _move(i, 1)),
-          RappButton.secondary(label: '删除', onPressed: () => _delete(i)),
+          RappButton.secondary(label: w.appProfileMoveUp, onPressed: () => _move(i, -1)),
+          RappButton.secondary(label: w.appProfileMoveDown, onPressed: () => _move(i, 1)),
+          RappButton.secondary(label: w.appProfileDelete, onPressed: () => _delete(i)),
         ]),
         if (anyKind)
-          Padding(padding: const EdgeInsets.only(top: 4), child: Text('这条会作用于这个 app 的所有子窗口', style: TextStyle(color: t.muted))),
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text(w.appProfileRuleAllWindows, style: TextStyle(color: t.muted))),
         if (waiting)
-          Padding(padding: const EdgeInsets.only(top: 4), child: Text('它可能在等你回应', style: TextStyle(color: t.muted))),
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text(w.appProfileRuleMayWait, style: TextStyle(color: t.muted))),
       ]),
     );
   }
@@ -330,6 +352,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     final d = _draft, b = _base;
     final afterSend = d.afterSend ?? b.afterSend;
     final composer = d.composer ?? b.composer;
@@ -350,7 +373,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
           Flexible(child: Text(_title, style: TextStyle(color: t.text), overflow: TextOverflow.ellipsis)),
           if (_builtin != null && !b.tested) ...[
             const SizedBox(width: 10),
-            Text('未实测', style: TextStyle(color: t.muted)),
+            Text(w.appProfileUntested, style: TextStyle(color: t.muted)),
           ],
         ]),
       ),
@@ -362,8 +385,9 @@ class _AppProfilePageState extends State<AppProfilePage> {
             controller: _name,
             maxLength: 40,
             style: TextStyle(color: d.name == null ? t.muted : t.text),
-            decoration: _deco(t, hint: widget.appName, counter: true).copyWith(labelText: '名字'),
-            onChanged: (v) => _set(() => d.name = v.trim().isEmpty ? null : v),
+            decoration: _deco(t, hint: widget.appName, counter: true).copyWith(labelText: w.appProfileName),
+            // Typing a built-in's own name back (in any language) is no new name.
+            onChanged: (v) => _set(() => d.name = v.trim().isEmpty || (_builtin?.isOwnName(v.trim()) ?? false) ? null : v),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -371,32 +395,32 @@ class _AppProfilePageState extends State<AppProfilePage> {
             controller: _ids,
             readOnly: _builtin != null,
             style: TextStyle(color: _builtin != null ? t.muted : t.text),
-            decoration: _deco(t).copyWith(labelText: '标识（用逗号分开）'),
+            decoration: _deco(t).copyWith(labelText: w.appProfileIds),
             onChanged: (_) => setState(() => _idsMissing = false),
           ),
           if (_idsMissing)
-            Padding(padding: const EdgeInsets.only(top: 4), child: alertText(context, '至少写一个标识', kind: AlertKind.fault)),
-          _label(t, '画面'),
+            Padding(padding: const EdgeInsets.only(top: 4), child: alertText(context, w.appProfileIdsMissing, kind: AlertKind.fault)),
+          _label(t, w.appProfilePicture),
           _field(
-              '档位',
+              w.appProfileMode,
               _dropdown<String>(t,
                   key: const Key('mode-dd'),
                   value: d.mode ?? b.stream.mode,
-                  labels: _modeLabels,
+                  labels: _modeLabels(w),
                   grey: d.mode == null,
                   onChanged: (v) => d.mode = v),
               t),
           _field(
-              '密度',
+              w.appProfileDensity,
               _dropdown<String>(t,
                   key: const Key('density-dd'),
                   value: d.density ?? b.stream.density,
-                  labels: _densityLabels,
+                  labels: _densityLabels(w),
                   grey: d.density == null,
                   onChanged: (v) => d.density = v),
               t),
           _field(
-              '帧率',
+              w.appProfileFps,
               _dropdown<int>(t,
                   key: const Key('fps-dd'),
                   value: d.fps ?? b.stream.fps,
@@ -406,44 +430,44 @@ class _AppProfilePageState extends State<AppProfilePage> {
               t),
           RappSwitchRow(
             switchKey: const Key('focus-pane-switch'),
-            label: '智能时按焦点分区',
+            label: w.appProfileFocusPane,
             value: focusPane,
             dim: d.focusPane == null,
             onChanged: (v) => _set(() => d.focusPane = v),
           ),
-          _label(t, '发送后'),
+          _label(t, w.appProfileAfterSend),
           RappChoice(
-            label: '只贴，不按回车',
+            label: w.appProfilePasteOnly,
             selected: afterSend == AfterSend.none,
             dim: d.afterSend == null,
             onTap: () => _set(() => _draft.afterSend = AfterSend.none),
           ),
           RappChoice(
-            label: '贴完按回车并收起输入板',
+            label: w.appProfilePasteEnter,
             selected: afterSend == AfterSend.pressReturn,
             dim: d.afterSend == null,
             onTap: () => _set(() => _draft.afterSend = AfterSend.pressReturn),
           ),
-          _label(t, '输入区'),
+          _label(t, w.appProfileComposer),
           RappSwitchRow(
             switchKey: const Key('composer-switch'),
-            label: '显示「输入」',
+            label: w.appProfileShowComposer,
             value: composer,
             dim: d.composer == null,
             onChanged: (v) => _set(() => d.composer = v),
           ),
           RappSwitchRow(
             switchKey: const Key('record-input-switch'),
-            label: '记下发给这个 app 的话',
-            note: '关掉后草稿只存在本机',
+            label: w.appProfileRecordInput,
+            note: w.appProfileRecordInputNote,
             value: recordInput,
             dim: d.recordInput == null,
             onChanged: (v) => _set(() => d.recordInput = v),
           ),
           RappSwitchRow(
             switchKey: const Key('type-to-compose-switch'),
-            label: '在画面上按字母键时打开写作面板',
-            note: '关掉后字母直接发给这个 app，适合 Figma、游戏、密码管理器',
+            label: w.appProfileTypeToCompose,
+            note: w.appProfileTypeToComposeNote,
             value: typeToCompose,
             dim: d.typeToCompose == null,
             onChanged: (v) => _set(() => d.typeToCompose = v),
@@ -451,7 +475,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
           // INLINE-BAR (inline-ime §4.6): what a key typed with a Chinese input method on this device opens. Gone while
           // the bar is switched off.
           if (inlineBarOn) ...[
-            _label(t, '在画面上打中文'),
+            _label(t, w.appProfileChinese),
             for (final c in ChineseOnPicture.values)
               RappChoice(
                 key: Key('chinese-${c.name}'),
@@ -464,10 +488,10 @@ class _AppProfilePageState extends State<AppProfilePage> {
               padding: const EdgeInsets.only(left: 4, bottom: 4),
               child: Text(
                 chinese == ChineseOnPicture.live
-                    ? '上屏就发：每上屏一段就发出，不进输入历史。这一版还没做好，先按「就地写作条」处理'
+                    ? w.appProfileChineseLiveNote
                     : chinese == ChineseOnPicture.panel
-                        ? '本机切到中文后按字母，打开写作版，字母进拼音'
-                        : '本机切到中文后按字母，在光标处出现一行写作条，回车才发出',
+                        ? w.appProfileChinesePanelNote
+                        : w.appProfileChineseBarNote,
                 key: const Key('chinese-note'),
                 style: TextStyle(color: t.muted),
               ),
@@ -475,8 +499,8 @@ class _AppProfilePageState extends State<AppProfilePage> {
           ],
           RappSwitchRow(
             switchKey: const Key('remote-ime-switch'),
-            label: '用远端输入法',
-            note: '按键原样发过去，由远端的输入法打字；写作条不出现',
+            label: w.appProfileRemoteIme,
+            note: w.appProfileRemoteImeNote,
             value: remoteIme,
             dim: d.remoteIme == null,
             onChanged: (v) => _set(() => d.remoteIme = v),
@@ -485,8 +509,8 @@ class _AppProfilePageState extends State<AppProfilePage> {
           if (touchPlatform(defaultTargetPlatform))
             RappSwitchRow(
               switchKey: const Key('phrases-profile-switch'),
-              label: '常用语条',
-              note: '按键区上方一排常用的话，点一下就发出并回车',
+              label: w.appProfilePhraseStrip,
+              note: w.appProfilePhraseStripNote,
               value: phrases,
               dim: d.phrases == null,
               onChanged: (v) => _set(() => d.phrases = v),
@@ -497,8 +521,8 @@ class _AppProfilePageState extends State<AppProfilePage> {
               (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android))
             RappSwitchRow(
               switchKey: const Key('rime-profile-switch'),
-              label: '接实体键盘时用内置输入法',
-              note: '关掉后这个 app 的输入板用系统输入法',
+              label: w.appProfileRime,
+              note: w.appProfileRimeNote,
               value: rime,
               dim: d.rime == null,
               onChanged: (v) => _set(() => d.rime = v),
@@ -507,24 +531,24 @@ class _AppProfilePageState extends State<AppProfilePage> {
             Expanded(
               child: Text(
                 d.input == null
-                    ? '输入框位置：没标记（会话的「本机」菜单里「标记输入区」）'
-                    : '输入框位置：左起 ${(d.input!.x * 100).round()}%，距${d.input!.fromBottom ? '底' : '顶'} '
-                        '${d.input!.dy.round()} 点；发送前先点它',
+                    ? w.appProfileInputPointNone
+                    : (d.input!.fromBottom ? w.appProfileInputPointBottom : w.appProfileInputPointTop)(
+                        (d.input!.x * 100).round(), d.input!.dy.round()),
                 key: const Key('input-point'),
                 style: TextStyle(color: d.input == null ? t.muted : t.text),
               ),
             ),
             if (d.input != null)
               RappButton.secondary(
-                  key: const Key('input-point-clear'), label: '清除', onPressed: () => _set(() => d.input = null)),
+                  key: const Key('input-point-clear'), label: w.appProfileClear, onPressed: () => _set(() => d.input = null)),
           ]),
           Row(children: [
             Expanded(
               child: Text(
                 d.composerAt == null
-                    ? '写作面板位置：底部居中（默认）'
-                    : '写作面板位置：左起 ${(d.composerAt!.x * 100).round()}%，'
-                        '距${d.composerAt!.fromBottom ? '底' : '顶'} ${d.composerAt!.dy.round()}',
+                    ? w.appProfileComposerAtDefault
+                    : (d.composerAt!.fromBottom ? w.appProfileComposerAtBottom : w.appProfileComposerAtTop)(
+                        (d.composerAt!.x * 100).round(), d.composerAt!.dy.round()),
                 key: const Key('composer-at'),
                 style: TextStyle(color: d.composerAt == null ? t.muted : t.text),
               ),
@@ -532,18 +556,18 @@ class _AppProfilePageState extends State<AppProfilePage> {
             if (d.composerAt != null)
               RappButton.secondary(
                   key: const Key('composer-at-clear'),
-                  label: '回到默认',
+                  label: w.appProfileBackToDefault,
                   onPressed: () => _set(() => d.composerAt = null)),
           ]),
           ..._rulesSection(t),
-          _label(t, '窗口规则'),
+          _label(t, w.appProfileWindowRules),
           for (var i = 0; i < rules.length; i++) _ruleRow(t, i, rules[i], d.windows == null),
-          Align(alignment: Alignment.centerLeft, child: RappButton.secondary(label: '加一条', onPressed: _add)),
+          Align(alignment: Alignment.centerLeft, child: RappButton.secondary(label: w.appProfileAddRule, onPressed: _add)),
           const SizedBox(height: 24),
           Row(children: [
-            RappButton.primary(label: '保存', onPressed: _save),
+            RappButton.primary(label: w.appProfileSave, onPressed: _save),
             const SizedBox(width: 8),
-            RappButton.secondary(label: '取消', onPressed: () => Navigator.of(context).pop()),
+            RappButton.secondary(label: context.commonWords.cancel, onPressed: () => Navigator.of(context).pop()),
           ]),
         ]),
       ),

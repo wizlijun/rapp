@@ -4,6 +4,12 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'host_soul.dart';
+import 'l10n/root/root_now.dart';
+import 'l10n/root/root_l10n.dart';
+import 'l10n/service/comp_words.dart';
+import 'l10n/service/service_args.dart';
+import 'l10n/service/service_words.dart';
+import 'service_client.dart' show ServiceException;
 import 'model_tier.dart';
 import 'ui/components_page.dart';
 
@@ -24,10 +30,10 @@ class Stops {
 }
 
 /// 巡检频率: `every_minutes`.
-const frequencyStops = Stops([60, 30, 15, 10, 5], ['60 分钟一轮', '30 分钟一轮', '15 分钟一轮', '10 分钟一轮', '5 分钟一轮']);
+Stops get frequencyStops => Stops(const [60, 30, 15, 10, 5], [for (final n in const [60, 30, 15, 10, 5]) rootNow.hostSettingsFrequencyStop(n)]);
 
 /// 卡住就报: `blocked_rounds`.
-const promptStops = Stops([5, 3, 2, 1, 0], ['等 5 轮', '等 3 轮', '等 2 轮', '等 1 轮', '马上报']);
+Stops get promptStops => Stops(const [5, 3, 2, 1, 0], [for (final n in const [5, 3, 2, 1]) rootNow.hostSettingsPromptStop(n), rootNow.hostSettingsPromptNow]);
 
 /// One AI tool a Host may run, as the device's table has it (`host_get` → `tools`), or one the device found that the
 /// table does not have (named by its program).
@@ -40,9 +46,10 @@ class HostTool {
 /// with `-` or `.`, at most 64.
 bool hostProgramOk(String s) => RegExp(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$').hasMatch(s);
 
-const hostProgramText = '程序名只能用字母、数字、.、_ 和 -，比如 gemini';
-const hostAgentsMdText = '技能写进 AGENTS.md，这个工具要能读它';
-const hostOtherTool = '其他…';
+String get hostProgramText => rootNow.hostSettingsProgramRule;
+String get hostAgentsMdText => rootNow.hostSettingsAgentsMd;
+// Stays Chinese for now: host_settings_page.dart puts it in a const Text (see the i18n notes).
+String get hostOtherTool => rootNow.hostSettingsOtherTool;
 
 /// The rows of the device's table; none from a service before it.
 List<Map> _table(Map? got) => [for (final t in _list(got?['tools'])) if (t is Map && t['program'] is String) t];
@@ -159,8 +166,8 @@ class CronJob {
 
   /// All that runs besides the command, line by line, for a person to read before 批准: where, and with what.
   List<String> get runs => [
-        if (cwd case final w?) '在 $w 里跑',
-        for (final e in env.entries) '环境变量 ${e.key}=${e.value}',
+        if (cwd case final w?) rootNow.hostSettingsCronRunsIn(w),
+        for (final e in env.entries) rootNow.hostSettingsCronEnv(e.key, e.value),
       ];
 
   /// The Host added it (else its owner).
@@ -173,7 +180,7 @@ class CronJob {
   /// What an approval names: the service's fingerprint of the job's command.
   String? get sig => raw['sig'] as String?;
   String get when => cronWhen(schedule);
-  String get what => isCommand ? '跑 $command' : '送话：$message';
+  String get what => isCommand ? rootNow.hostSettingsCronRun(command) : rootNow.hostSettingsCronSend(message);
 
   /// `ok`, `error` or `skipped`; null before it ran.
   String? get lastStatus => _map(raw['state'])['lastRunStatus'] as String?;
@@ -184,8 +191,14 @@ class CronJob {
 
   /// 「Host 加的 · 上次没跑成」.
   String get note {
-    final who = byHost ? 'Host 加的' : '你加的';
-    final last = switch (lastStatus) { 'ok' => '上次跑了', 'error' => '上次出错了', 'skipped' => '上次错过了', _ => '还没跑过' };
+    final w = rootNow;
+    final who = byHost ? w.hostSettingsCronByHost : w.hostSettingsCronByYou;
+    final last = switch (lastStatus) {
+      'ok' => w.hostSettingsCronLastOk,
+      'error' => w.hostSettingsCronLastError,
+      'skipped' => w.hostSettingsCronLastSkipped,
+      _ => w.hostSettingsCronNeverRan,
+    };
     return '$who · $last';
   }
 }
@@ -195,12 +208,11 @@ String _shellWord(String w) =>
     w.isNotEmpty && RegExp(r'^[A-Za-z0-9_./:=@%+,-]+$').hasMatch(w) ? w : "'${w.replaceAll("'", r"'\''")}'";
 
 /// A command that waits, changed on the page and not written: 批准 is for what the device has.
-const cronWriteFirstText = '改过了，先写入再批准';
+String get cronWriteFirstText => rootNow.hostSettingsCronWriteFirst;
 
 /// Under a command that waits: what 批准 also lets through.
-const cronScriptNote = '批准后，命令里用到的脚本 Host 以后还能改，改了不用再批准';
+String get cronScriptNote => rootNow.hostSettingsCronScriptNote;
 
-const _week = ['日', '一', '二', '三', '四', '五', '六'];
 const _dayNames = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 /// A cron field's numbers (`*`, lists, ranges, steps, day names); null when it is not one.
@@ -250,26 +262,53 @@ String? _zoneLabel(Object? tz) {
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
+/// The short name of a weekday, 0 Sunday … 6 Saturday.
+String _weekday(RootL10n w, int d) => [
+      w.hostSettingsWeek0,
+      w.hostSettingsWeek1,
+      w.hostSettingsWeek2,
+      w.hostSettingsWeek3,
+      w.hostSettingsWeek4,
+      w.hostSettingsWeek5,
+      w.hostSettingsWeek6,
+    ][d];
+
+/// A month, 1 … 12: an abbreviation in English, its number in 中文 and 日本語.
+String _month(RootL10n w, int m) => [
+      w.hostSettingsMonth1,
+      w.hostSettingsMonth2,
+      w.hostSettingsMonth3,
+      w.hostSettingsMonth4,
+      w.hostSettingsMonth5,
+      w.hostSettingsMonth6,
+      w.hostSettingsMonth7,
+      w.hostSettingsMonth8,
+      w.hostSettingsMonth9,
+      w.hostSettingsMonth10,
+      w.hostSettingsMonth11,
+      w.hostSettingsMonth12,
+    ][m - 1];
+
 /// How a schedule reads (§7): 「每天 09:00」「工作日 10:00」「每 30 分钟」「12 月 12 日 15:00 一次」; the expression itself when
 /// it is not one of those.
 String cronWhen(Map schedule) {
   switch (schedule['kind']) {
     case 'every':
       final m = RegExp(r'^(\d+)([mhd])$').firstMatch('${schedule['every'] ?? ''}'.trim());
-      if (m == null) return '每 ${schedule['every']}';
+      if (m == null) return rootNow.hostSettingsCronEveryRaw('${schedule['every']}');
       final n = int.parse(m.group(1)!);
       final minutes = n * switch (m.group(2)) { 'h' => 60, 'd' => 1440, _ => 1 };
-      if (minutes % 1440 == 0) return minutes == 1440 ? '每天一次' : '每 ${minutes ~/ 1440} 天';
-      if (minutes % 60 == 0) return '每 ${minutes ~/ 60} 小时';
-      return '每 $minutes 分钟';
+      if (minutes % 1440 == 0) return minutes == 1440 ? rootNow.hostSettingsCronOnceADay : rootNow.hostSettingsCronEveryDays(minutes ~/ 1440);
+      if (minutes % 60 == 0) return rootNow.hostSettingsCronEveryHours(minutes ~/ 60);
+      return rootNow.hostSettingsCronEveryMinutes(minutes);
     case 'at':
       final at = '${schedule['at'] ?? ''}';
       final t = DateTime.tryParse(at)?.toLocal();
-      return t == null ? '$at 一次' : '${t.month} 月 ${t.day} 日 ${_two(t.hour)}:${_two(t.minute)} 一次';
+      return t == null ? rootNow.hostSettingsCronOnceAtRaw(at) : rootNow.hostSettingsCronOnceAt(_month(rootNow, t.month), t.day, '${_two(t.hour)}:${_two(t.minute)}');
     case 'cron':
       final expr = '${schedule['expr'] ?? ''}'.trim();
       final zone = _zoneLabel(schedule['tz']);
-      final tail = zone == null ? '' : '（$zone）';
+      final w = rootNow;
       final f = expr.split(RegExp(r'\s+'));
       final words = () {
         if (f.length != 5 || f[2] != '*' || f[3] != '*') return null;
@@ -277,14 +316,17 @@ String cronWhen(Map schedule) {
         final hours = _cronField(f[1], 0, 23);
         final days = _cronField(f[4], 0, 7, days: true);
         if (minute == null || minute > 59 || hours == null || hours.isEmpty || hours.length > 4 || days == null) return null;
-        final times = (hours.toList()..sort()).map((h) => '${_two(h)}:${_two(minute)}').join('、');
+        final times = (hours.toList()..sort()).map((h) => '${_two(h)}:${_two(minute)}').join(w.hostSettingsListComma);
         final d = days.toList()..sort();
-        final day = d.length == 7
-            ? '每天'
-            : (d.join(',') == '1,2,3,4,5' ? '工作日' : (d.join(',') == '0,6' ? '周末' : '每周${d.map((x) => _week[x]).join('、')}'));
-        return '$day $times';
+        return switch (d.join(',')) {
+          _ when d.length == 7 => w.hostSettingsCronDaily(times),
+          '1,2,3,4,5' => w.hostSettingsCronWeekdays(times),
+          '0,6' => w.hostSettingsCronWeekends(times),
+          _ => w.hostSettingsCronWeekly(d.map((x) => _weekday(w, x)).join(w.hostSettingsListComma), times),
+        };
       }();
-      return (words ?? 'cron $expr') + tail;
+      final when = words ?? 'cron $expr';
+      return zone == null ? when : w.hostSettingsCronZone(when, zone);
   }
   return '—';
 }
@@ -691,20 +733,21 @@ class HostSettingsDraft extends ChangeNotifier {
 }
 
 /// A 写入 of the soul matrix that a service on the way did not pass on; [who] is whose rApp that is ([hostOldWho]).
-String soulOldText(String who) => '灵魂矩阵没写成：$who的 rApp 版本太旧，升级后再写入';
+String soulOldText(String who) => rootNow.hostSettingsSoulOld(who);
 
 /// A 写入 of the scope that a service on the way did not pass on, as [soulOldText].
-String scopeOldText(String who) => '范围没写成：$who的 rApp 版本太旧，升级后再写入';
+String scopeOldText(String who) => rootNow.hostSettingsScopeOld(who);
 
 /// Whose rApp may have dropped the soul matrix: this computer's own service passes the request on ([ownService]) to
 /// the device named [name], unless it is this one ([local]); without one, the device alone.
 String hostOldWho({required bool ownService, required bool local, required String name}) =>
-    ownService ? (local ? '这台电脑' : '这台电脑或「$name」') : '「$name」';
+    ownService ? (local ? rootNow.hostSettingsWhoThisComputer : rootNow.hostSettingsWhoThisOr(name)) : rootNow.hostSettingsWhoNamed(name);
 
 /// A 写入 that found the files changed elsewhere: the page has the newest, with its edits on top.
-const hostStaleText = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
+String get hostStaleText => rootNow.hostSettingsStale;
 
-/// What a service says of a `host_set` past its time (`WRITE_SLOW`): the write goes on behind it.
+/// What a service says of a `host_set` past its time (`WRITE_SLOW`): the write goes on behind it. The service's own
+/// words, compared: not translated.
 const hostWriteSlow = '写得太慢，没等到结果：可能已经写进去了，刷新看看';
 
 /// What an older service says then (`SLOW`): its write goes on behind it too.
@@ -712,17 +755,30 @@ const _oldSlow = '读 Host 目录太慢，过一会儿再试';
 
 bool _isSlow(String why) => why.contains(hostWriteSlow) || why.contains(_oldSlow);
 
+/// The codes a service gives those two (i18n spec §2.3): judged first, as the words may be in another language.
+const _slowCodes = {'hset_write_slow', 'hset_slow'};
+
+/// A failed reply [r] is a slow one.
+bool _slowReply(Map r) => _slowCodes.contains(r['code']) || _isSlow('${r['error'] ?? ''}');
+
+/// A thrown [e] is a slow one.
+bool _slowError(Object e) => e is ServiceException ? _slowCodes.contains(e.code) || _isSlow(e.said) : _isSlow(_why(e));
+
+/// A failed reply's words in the app's language (its codes), else as the service said them.
+String _replyWhy(Map r, RootL10n w) => compFailureNow(r) ?? '${r['error'] ?? w.hostSettingsUnknownError}';
+
 /// Writes [d]'s edits in parts, each if it has edits: the component settings through [comps], `rapp-host.json`, the
-/// jobs through [hostCron], and then SOUL.md and CORE.md's 「## 范围」 each through a [hostSet] of its own. Both are tried; null when all went, else the reason in Chinese, naming the part that did not.
+/// jobs through [hostCron], and then SOUL.md and CORE.md's 「## 范围」 each through a [hostSet] of its own. Both are tried; null when all went, else the reason in words, naming the part that did not.
 /// A part that went is the base now; a stale one is rebased onto what the device holds.
 Future<String?> writeDraft(
   HostSettingsDraft d, {
   required ComponentsSource comps,
   required Future<Map<String, dynamic>> Function(Map) hostSet,
   Future<Map<String, dynamic>> Function()? hostGet,
-  String oldWho = '这台设备',
+  String? oldWho,
   Future<Map<String, dynamic>> Function(Map)? hostCron,
 }) async {
+  final w = rootNow;
   final p = d.pending();
   d.notes.clear();
   final failed = <String>[];
@@ -732,25 +788,24 @@ Future<String?> writeDraft(
   // A part past its time may be written behind it: read again ([hostGet]) and see. Null: it is.
   // [doc]: `soul` or `scope`, a file written alone; null: rapp-host.json.
   Future<String?> slow(String part, {String? doc}) async {
-    const maybe = '写得太慢：可能已经写进去了，过一会儿刷新看看';
-    if (hostGet == null) return '$part$maybe';
+    if (hostGet == null) return w.hostSettingsPartSlow(part);
     final Map<String, dynamic> got;
     try {
       got = await hostGet();
     } catch (_) {
-      return '$part$maybe';
+      return w.hostSettingsPartSlow(part);
     }
     if (doc != null) {
       if (got[doc] case final Map now) take(doc, now);
       final left = doc == 'soul' ? d._edits.keys.any((k) => k.startsWith('s.')) : d._edits.containsKey('scope');
-      return left ? '$part写得太慢，还没看到写进去：可能还在写，过一会儿刷新看看' : null;
+      return left ? w.hostSettingsPartSlowNotSeen(part) : null;
     }
     final cfg = got['config'];
     d.rebase(hostConfig: cfg is Map ? cfg : null, hostRev: got['rev'] as String?);
     final pic = d._avatar;
     final picLeft = pic != null && _map(_map(cfg)['profile'])['avatar'] != avatarFileName(pic);
     if (d._edits.keys.any((k) => k.startsWith('h.')) || picLeft) {
-      return '$part写得太慢，还没看到写进去：可能还在写，过一会儿刷新看看';
+      return w.hostSettingsPartSlowNotSeen(part);
     }
     d._avatar = null;
     return null;
@@ -759,11 +814,11 @@ Future<String?> writeDraft(
   // stale, the device's version taken. [part] names it in a failure; [oldText] is said of an ok without [doc] back,
   // which a service on the way (this device's own, older) dropped: nothing was written.
   Future<void> alone(String doc, Map<String, dynamic> body, String part, String oldText) async {
-    Future<void> fail(String why) async {
-      if (!_isSlow(why)) {
-        failed.add('$part没写成：$why');
-      } else if (await slow(part, doc: doc) case final w?) {
-        failed.add(w);
+    Future<void> fail(String why, bool isSlow) async {
+      if (!isSlow) {
+        failed.add(w.hostSettingsPartFailed(part, why));
+      } else if (await slow(part, doc: doc) case final s?) {
+        failed.add(s);
       }
     }
 
@@ -773,14 +828,14 @@ Future<String?> writeDraft(
         stale = true;
         if (r[doc] case final Map now) take(doc, now);
       } else if (r['error'] != null || r['ok'] == false) {
-        await fail('${r['error'] ?? '未知错误'}');
+        await fail(_replyWhy(r, w), _slowReply(r));
       } else if (r[doc] case final Map now) {
         take(doc, now);
       } else {
         failed.add(oldText);
       }
     } catch (e) {
-      await fail(_why(e));
+      await fail(_why(e), _slowError(e));
     }
   }
 
@@ -792,7 +847,7 @@ Future<String?> writeDraft(
       d.rebase(component: item.config, componentRev: item.rev);
       stale = stale || r.stale;
     } catch (e) {
-      failed.add('组件设置没写成：${_why(e)}');
+      failed.add(w.hostSettingsPartFailed(w.hostSettingsPartComponent, _why(e)));
     }
   }
   final h = p.hostSet;
@@ -803,11 +858,11 @@ Future<String?> writeDraft(
         stale = true;
         d.rebase(hostConfig: r['config'] is Map ? r['config'] as Map : null, hostRev: r['rev'] as String?);
       } else if (r['error'] != null || r['ok'] == false) {
-        final why = '${r['error'] ?? '未知错误'}';
-        if (!_isSlow(why)) {
-          failed.add('rapp-host.json 没写成：$why');
-        } else if (await slow('rapp-host.json ') case final w?) {
-          failed.add(w);
+        final why = _replyWhy(r, w);
+        if (!_slowReply(r)) {
+          failed.add(w.hostSettingsPartFailed(w.hostSettingsPartConfig, why));
+        } else if (await slow(w.hostSettingsPartConfig) case final s?) {
+          failed.add(s);
         }
       } else {
         final cfg = {..._map(d._host), ..._map(h['set'])};
@@ -831,10 +886,10 @@ Future<String?> writeDraft(
       }
     } catch (e) {
       final why = _why(e);
-      if (!_isSlow(why)) {
-        failed.add('rapp-host.json 没写成：$why');
-      } else if (await slow('rapp-host.json ') case final w?) {
-        failed.add(w);
+      if (!_slowError(e)) {
+        failed.add(w.hostSettingsPartFailed(w.hostSettingsPartConfig, why));
+      } else if (await slow(w.hostSettingsPartConfig) case final s?) {
+        failed.add(s);
       }
     }
   }
@@ -846,20 +901,21 @@ Future<String?> writeDraft(
         stale = true;
         d.rebaseCron(r);
       } else if (r['error'] != null || r['ok'] == false) {
-        failed.add('定时任务没写成：${r['error'] ?? '未知错误'}');
+        failed.add(w.hostSettingsPartFailed(w.hostSettingsPartCron, _replyWhy(r, w)));
       } else {
         d._cronEdit = null;
         d.rebaseCron(r);
       }
     } catch (e) {
-      failed.add('定时任务没写成：${_why(e)}');
+      failed.add(w.hostSettingsPartFailed(w.hostSettingsPartCron, _why(e)));
     }
   }
   // SOUL.md, then CORE.md's 「## 范围」 (who-directory spec §5.5): a service takes each only alone.
-  if (p.soul case final s?) await alone('soul', s, '灵魂矩阵', soulOldText(oldWho));
-  if (p.scope case final s?) await alone('scope', s, '范围', scopeOldText(oldWho));
+  final who = oldWho ?? w.hostSettingsWhoThisDevice;
+  if (p.soul case final s?) await alone('soul', s, w.hostSettingsPartSoul, soulOldText(who));
+  if (p.scope case final s?) await alone('scope', s, w.hostSettingsPartScope, scopeOldText(who));
   if (failed.isEmpty && !stale) return null;
-  return [...failed, if (stale) hostStaleText].join('；');
+  return [...failed, if (stale) hostStaleText].join(w.hostSettingsListSemicolon);
 }
 
 // ---- 模型 (model tier spec §5) ----
@@ -921,12 +977,12 @@ class HostModels {
 }
 
 /// The 模型 tab's words.
-const hostModelsUnconfirmedText = 'Host 标的这一版还没确认，确认后才生效';
-const hostModelsConfirmedText = '已确认，卡片和派小弟按这一版';
-const hostModelsErrorsText = '表里有读不懂的行，先改好再确认';
-const hostModelsEmptyText = '表里还没有模型，加一个再确认';
-const hostModelsStaleText = 'Host 刚改过，已刷新';
-const hostModelsNoUsesText = '还没写';
+String get hostModelsUnconfirmedText => rootNow.hostSettingsModelsUnconfirmed;
+String get hostModelsConfirmedText => rootNow.hostSettingsModelsConfirmed;
+String get hostModelsErrorsText => rootNow.hostSettingsModelsErrors;
+String get hostModelsEmptyText => rootNow.hostSettingsModelsEmpty;
+String get hostModelsStaleText => rootNow.hostSettingsModelsStale;
+String get hostModelsNoUsesText => rootNow.hostSettingsModelsNoUses;
 
 /// `host_set`'s body for the model policy: `models` alone, at [m]'s revision; [rows] and [uses] when they change,
 /// [confirm] to record the rows as the owner's. The device writes no rows over lines of the table it could not read
@@ -944,17 +1000,20 @@ Map<String, dynamic> hostModelsBody(HostModels m, {List<HostModelRow>? rows, Str
 /// Writes [body] through [hostSet]: what MODELS.md is now ([now]; null when the device did not say), and what to tell
 /// the owner ([said]; null when it went).
 Future<({HostModels? now, String? said})> writeHostModels(Future<Map<String, dynamic>> Function(Map) hostSet, Map body,
-    {String oldWho = '这台设备'}) async {
+    {String? oldWho}) async {
+  final w = rootNow;
   try {
     final r = await hostSet(body);
     final now = r['models'] is Map ? HostModels.from(r['models'] as Map) : null;
     if (r['error'] == 'stale') return (now: now, said: hostModelsStaleText);
-    if (r['error'] != null || r['ok'] == false) return (now: now, said: '模型没写成：${r['error'] ?? '未知错误'}');
+    if (r['error'] != null || r['ok'] == false) {
+      return (now: now, said: w.hostSettingsPartFailed(w.hostSettingsPartModels, _replyWhy(r, w)));
+    }
     // An ok with nothing back: a service on the way dropped it, nothing was written.
-    if (now == null) return (now: null, said: '模型没写成：$oldWho的 rApp 版本太旧，升级后再改');
+    if (now == null) return (now: null, said: w.hostSettingsModelsOld(oldWho ?? w.hostSettingsWhoThisDevice));
     return (now: now, said: null);
   } catch (e) {
-    return (now: null, said: '模型没写成：${_why(e)}');
+    return (now: null, said: w.hostSettingsPartFailed(w.hostSettingsPartModels, _why(e)));
   }
 }
 
@@ -1036,7 +1095,7 @@ List<HostModelGroup> hostModelChoices(ModelTable table, List<HostModelRow> have,
     os = [
       for (final o in os)
         if (os.where((x) => x.name == o.name && x.effort == o.effort).length > 1 && o.model.contains('/'))
-          o.named('${o.name}（${o.model.substring(0, o.model.lastIndexOf('/'))}）')
+          o.named(rootNow.hostSettingsModelProvider(o.name, o.model.substring(0, o.model.lastIndexOf('/'))))
         else
           o,
     ];
@@ -1202,11 +1261,13 @@ class HostActResult {
 
   factory HostActResult.from(Map m) => HostActResult(
         ok: m['ok'] == true,
-        error: m['ok'] == true ? null : hostActWhy('${m['error'] ?? '没生效'}'),
+        error: m['ok'] == true
+            ? null
+            : (m['error'] == null ? rootNow.hostSettingsNotApplied : compFailureNow(m) ?? hostActWhy('${m['error']}')),
         told: m['told'] == true,
         later: m['later'] == true,
         resumed: m['resumed'] is bool ? m['resumed'] as bool : null,
-        note: m['note'] is String ? m['note'] as String : null,
+        note: m['note'] is String ? serviceWordNow(m['note_code'] as String?, argsOf(m['note_args'])) ?? m['note'] as String : null,
         term: m['term'] is String ? m['term'] as String : null,
       );
 
@@ -1232,13 +1293,13 @@ class HostActResult {
   final String? instead;
 }
 
-const hostApplyOldText = '这台设备的 rApp 版本旧，要等下一轮巡检才用上';
-const hostApplyOffText = 'Host 没在岗，下次上岗时用上';
-const hostActOldText = '这台设备的 rApp 版本太旧，升级后才能用';
-const hostActNoAnswer = '等了很久没有回音';
+String get hostApplyOldText => rootNow.hostSettingsApplyOld;
+String get hostApplyOffText => rootNow.hostSettingsApplyOff;
+String get hostActOldText => rootNow.hostSettingsActOld;
+String get hostActNoAnswer => rootNow.hostSettingsActNoAnswer;
 
 /// After 「退回上次」 took effect.
-const hostBackText = '退回了上次的设置，已生效';
+String get hostBackText => rootNow.hostSettingsBack;
 
 /// How long the app waits for a `host_act`: past the device's own wait (30 s, restart 50 s), the hub's (60 s) and the
 /// service's for another device (75 s).
@@ -1247,27 +1308,28 @@ Duration hostActWait(String act) => Duration(seconds: act == 'restart' ? 95 : 85
 /// What a device that has no `host_act` answers: these words only (not every error with `unknown` in it).
 const _oldWords = {'old version', 'unknown cmd', 'unknown op'};
 
-/// The words the services and the hub refuse with, as the page says them.
-const _actWords = {
-  'no reply': '那台设备没及时回话，可能已经办了，过一会儿看看 Host 卡片',
-  'unsure': '那台设备没及时回话，可能已经办了，过一会儿看看 Host 卡片',
-  'offline': '这台设备不在线',
-  'timed out': '这台设备不在线',
-  'service not running': '这台电脑的 rApp 服务没在运行',
-  'not trusted': '这台设备不让你改它的 Host',
-  'component_off': 'Host 已经下岗了',
-  'unknown name': '找不到这台设备',
-  'unknown host': '找不到这台设备',
-  'bad request': '这台设备看不懂这个请求，可能要升级 rApp',
-  'not supported': '这台设备不支持 Host',
-};
+/// The words the services and the hub refuse with (theirs, in English: never translated), as the page says them.
+String? _actWord(String why) {
+  final w = rootNow;
+  return switch (why) {
+    'no reply' || 'unsure' => w.hostSettingsActNoReply,
+    'offline' || 'timed out' => w.hostSettingsActOffline,
+    'service not running' => w.hostSettingsActNoService,
+    'not trusted' => w.hostSettingsActNotTrusted,
+    'component_off' => w.hostSettingsActOffDuty,
+    'unknown name' || 'unknown host' => w.hostSettingsActUnknownDevice,
+    'bad request' => w.hostSettingsActBadRequest,
+    'not supported' => w.hostSettingsActNotSupported,
+    _ => null,
+  };
+}
 
 /// [why] in words for the page: a refusal it knows in its own words, another without a Chinese character with what it said.
 String hostActWhy(String why) {
   final w = why.trim();
-  if (_actWords[w] case final s?) return s;
+  if (_actWord(w) case final s?) return s;
   if (w.runes.any((r) => r >= 0x4e00 && r <= 0x9fff)) return w;
-  return '这台设备没办成（$w）';
+  return rootNow.hostSettingsActFailedCode(w);
 }
 
 /// Asks [ask] (a `host_act` [act]) and reads its answer; a refusal or no answer within [wait] is a result too. An
@@ -1276,40 +1338,45 @@ Future<HostActResult> askHostAct(String act, Future<Map<String, dynamic>> Functi
   try {
     return HostActResult.from(await ask().timeout(wait ?? hostActWait(act)));
   } on TimeoutException {
-    return const HostActResult(ok: false, error: hostActNoAnswer);
+    return HostActResult(ok: false, error: hostActNoAnswer);
   } catch (e) {
-    final why = _why(e).trim();
+    // Compared as the service said it: a ServiceException's message is in the app's language.
+    final why = (e is ServiceException ? e.said : _why(e)).trim();
     if (_oldWords.contains(why)) {
       return act == 'apply'
-          ? const HostActResult(ok: true, old: true, instead: hostApplyOldText)
-          : const HostActResult(ok: false, old: true, error: hostActOldText);
+          ? HostActResult(ok: true, old: true, instead: hostApplyOldText)
+          : HostActResult(ok: false, old: true, error: hostActOldText);
     }
-    if (why == 'component_off' && act == 'apply') return const HostActResult(ok: true, instead: hostApplyOffText);
-    return HostActResult(ok: false, error: hostActWhy(why));
+    if (why == 'component_off' && act == 'apply') return HostActResult(ok: true, instead: hostApplyOffText);
+    return HostActResult(ok: false, error: e is ServiceException && e.code != null ? hostActWhy(e.message) : hostActWhy(why));
   }
 }
 
 /// What the page says after a 写入 that took effect: with [notes], they come after it as a reminder, not as a failure.
 String appliedText(HostActResult r, List<String> notes) {
+  final w = rootNow;
   final head = r.instead != null
-      ? '写好了，${r.instead}'
-      : ['已生效', if (r.told) '已告诉 Host 重读', if (r.later) '新的启动命令要重新上岗后才用上'].join(' · ');
-  return [head, if (notes.isNotEmpty) '提醒：${notes.join('；')}'].join('。');
+      ? w.hostSettingsWroteInstead(r.instead!)
+      : [w.hostSettingsApplied, if (r.told) w.hostSettingsAppliedTold, if (r.later) w.hostSettingsAppliedLater].join(' · ');
+  return notes.isEmpty ? head : w.hostSettingsAppliedNotes(head, notes.join(w.hostSettingsListSemicolon));
 }
 
 /// What a Host in state [state] (its terminal's `ps`) is doing that 重新上岗 cuts off; null: nothing.
-String? hostBusyWord(String? state) => switch (state) { 'working' => '干活', 'blocked' => '等你确认', _ => null };
+String? hostBusyWord(String? state) =>
+    switch (state) { 'working' => rootNow.hostSettingsBusyWorking, 'blocked' => rootNow.hostSettingsBusyBlocked, _ => null };
 
 String hostRestartQuestion(String name, String? busy) =>
-    '让$name重新上岗？它的终端会关掉再开，接着刚才的对话，用现在的设置。${busy == null ? '' : '它正在$busy，会被打断。'}';
+    busy == null ? rootNow.hostSettingsRestartQuestion(name) : rootNow.hostSettingsRestartQuestionBusy(name, busy);
 
 String hostRestartedText(String name, HostActResult r) =>
-    r.resumed == false ? '$name重新上岗了。${r.note ?? '没能接上原来的对话，开了新的'}' : '$name重新上岗了，接着刚才的对话';
+    r.resumed == false
+        ? rootNow.hostSettingsRestartedNew(name, r.note ?? rootNow.hostSettingsRestartNoResume)
+        : rootNow.hostSettingsRestartedResumed(name);
 
-String hostOnboardedText(String name) => '$name上岗了';
+String hostOnboardedText(String name) => rootNow.hostSettingsOnboarded(name);
 
 /// A 写入, 立即上岗 or 重新上岗 that did not take effect.
-String hostNotAppliedText(String why) => '没生效：$why';
+String hostNotAppliedText(String why) => rootNow.hostSettingsNotAppliedWhy(why);
 
 /// The banner a 写入 (or an act) that did not take effect leaves on the page (spec §3): [why], and which buttons.
 class HostApplyProblem {
@@ -1381,7 +1448,7 @@ class HostApply extends ChangeNotifier {
     try {
       wrote = await write();
     } catch (e) {
-      wrote = '没写成：${_why(e)}';
+      wrote = rootNow.hostSettingsNotSaved(_why(e));
     }
     if (!back && s.avatar != null && d.avatar == null) s.avatarWritten = true;
     final notes = [...d.notes];
@@ -1394,8 +1461,8 @@ class HostApply extends ChangeNotifier {
       if (back) _snap = null;
       said = wrote ?? (back ? hostBackText : appliedText(r, notes));
     } else {
-      final why = [?(failed ? wrote : null), if (!r.ok) r.error ?? '没生效'].join('；');
-      _problem = back ? HostApplyProblem('没退回去：$why') : HostApplyProblem(hostNotAppliedText(why), retry: true, back: true);
+      final why = [?(failed ? wrote : null), if (!r.ok) r.error ?? rootNow.hostSettingsNotApplied].join(rootNow.hostSettingsListSemicolon);
+      _problem = back ? HostApplyProblem(rootNow.hostSettingsBackFailed(why)) : HostApplyProblem(hostNotAppliedText(why), retry: true, back: true);
       if (back) _snap = null;
     }
     notifyListeners();
@@ -1418,7 +1485,7 @@ class HostApply extends ChangeNotifier {
       _act = null;
       said = ok(r);
     } else {
-      _actProblem = HostApplyProblem(hostNotAppliedText(r.error ?? '没生效'), retry: true);
+      _actProblem = HostApplyProblem(hostNotAppliedText(r.error ?? rootNow.hostSettingsNotApplied), retry: true);
       _act = (f: f, ok: ok, restart: restart);
     }
     notifyListeners();

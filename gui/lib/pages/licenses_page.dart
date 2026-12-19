@@ -4,85 +4,147 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../l10n/language.dart';
+import '../l10n/pages/pages_now.dart';
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/words.dart';
 import '../store_build.dart';
 import '../system_open.dart';
 import '../ui/tokens.dart';
 
 class OpenProject {
-  const OpenProject(this.name, this.use, this.license, this.url, {this.on});
-  final String name, use, license, url;
+  const OpenProject(this.id, this.license, this.url, {this.on});
+
+  /// What the app judges it by (its licence texts, the App Store build leaving it out); never shown, never translated
+  /// (i18n spec §1.4 D9).
+  final String id;
+
+  /// Its licence, an SPDX name (not translated); [licenseIn] says it.
+  final String license;
+  final String url;
 
   /// The platforms whose app has it; null: all.
   final Set<TargetPlatform>? on;
+
+  /// Its name in [w]; the app's language now if none.
+  String nameIn([PagesL10n? w]) {
+    final words = w ?? pagesNow;
+    return switch (id) {
+      'sherpa-onnx' => words.licensesNameSherpaOnnx,
+      'onnxruntime' => words.licensesNameOnnxRuntime,
+      'ort' => words.licensesNameOrt,
+      'rime-ice' => words.licensesNameRimeIce,
+      'markdown' => words.licensesNameMarkdown,
+      'conpty' => words.licensesNameConpty,
+      'webview2' => words.licensesNameWebview2,
+      'net' => words.licensesNameNet,
+      _ => _names[id] ?? id,
+    };
+  }
+
+  String get name => nameIn();
+
+  /// What it does in rApp, in [w].
+  String useIn(PagesL10n w) => switch (id) {
+        'x-asr' => w.licensesUseXAsr,
+        'sherpa-onnx' => w.licensesUseSherpaOnnx,
+        'onnxruntime' => w.licensesUseOnnxRuntime,
+        'ort' => w.licensesUseOrt,
+        'voicekey' => w.licensesUseVoicekey,
+        'librime' => w.licensesUseLibrime,
+        'rime-ice' => w.licensesUseRimeIce,
+        'markdown' => w.licensesUseMarkdown,
+        'gascity' => w.licensesUseGascity,
+        'zellij' => w.licensesUseZellij,
+        'conpty' => w.licensesUseConpty,
+        'webview2' => w.licensesUseWebview2,
+        'webkitgtk' => w.licensesUseWebkitgtk,
+        'jetbrains-mono' => w.licensesUseJetbrainsMono,
+        'nerd-fonts' => w.licensesUseNerdFonts,
+        'net' => w.licensesUseNet,
+        _ => w.licensesUseFlutter,
+      };
+
+  /// Its licence in [w]: the SPDX name, with a note where there is one.
+  String licenseIn(PagesL10n w) => id == 'nerd-fonts' ? w.licensesNerdLicense : license;
 }
+
+
+
+/// The names that are the same in every language.
+const _names = {
+  'x-asr': 'X-ASR',
+  'voicekey': 'voicekey',
+  'librime': 'librime',
+  'gascity': 'gascity',
+  'zellij': 'zellij',
+  'webkitgtk': 'WebKitGTK',
+  'jetbrains-mono': 'JetBrains Mono',
+  'nerd-fonts': 'Nerd Fonts',
+  'flutter': 'Flutter',
+};
 
 const _xasrOn = {TargetPlatform.macOS, TargetPlatform.iOS, TargetPlatform.android, TargetPlatform.windows};
 const _touch = {TargetPlatform.iOS, TargetPlatform.android};
 
 /// The speech projects first. The same list, with the design references, is the READMEs' 致谢.
 const _projects = [
-  OpenProject('X-ASR', '离线语音识别的中英文模型。模型不在安装包里，你点「下载」后才从 GitHub 或 ModelScope 下载', 'Apache-2.0',
-      'https://github.com/Gilgamesh-J/X-ASR',
-      on: _xasrOn),
-  OpenProject('sherpa-onnx（k2-fsa）', '提供转换好的 X-ASR 模型下载；识别的解码方法参考了它', 'Apache-2.0',
-      'https://github.com/k2-fsa/sherpa-onnx',
-      on: _xasrOn),
-  OpenProject('ONNX Runtime（Microsoft）', '在本机运行语音模型', 'MIT', 'https://github.com/microsoft/onnxruntime', on: _xasrOn),
-  OpenProject('ort（pyke）', 'ONNX Runtime 的 Rust 接口和编译好的库', 'MIT / Apache-2.0', 'https://github.com/pykeio/ort', on: _xasrOn),
-  OpenProject('voicekey', '安卓的录音和识别接口，改自它', 'Apache-2.0', 'https://github.com/J3n5en/voicekey',
-      on: {TargetPlatform.android}),
-  OpenProject('librime', '内置输入法的引擎', 'BSD-3-Clause', 'https://github.com/rime/librime', on: _touch),
-  OpenProject('雾凇拼音', '内置输入法的词库和方案', 'GPL-3.0', 'https://github.com/iDvel/rime-ice', on: _touch),
-  OpenProject('markdown（Dart）', '解析取来的 Markdown 文档', 'BSD-3-Clause', 'https://github.com/dart-lang/tools/tree/main/pkgs/markdown',
-      on: _touch),
-  OpenProject('gascity', '终端程序状态的探测和扫描，移植自它', 'MIT', 'https://github.com/gastownhall/gascity'),
-  OpenProject('zellij', '终端程序状态报告的解析，移植自它', 'MIT', 'https://github.com/zellij-org/zellij'),
-  OpenProject('ConPTY（Microsoft）', 'Windows 文本终端的运行时', 'MIT', 'https://github.com/microsoft/terminal',
+  OpenProject('x-asr', 'Apache-2.0', 'https://github.com/Gilgamesh-J/X-ASR', on: _xasrOn),
+  OpenProject('sherpa-onnx', 'Apache-2.0', 'https://github.com/k2-fsa/sherpa-onnx', on: _xasrOn),
+  OpenProject('onnxruntime', 'MIT', 'https://github.com/microsoft/onnxruntime', on: _xasrOn),
+  OpenProject('ort', 'MIT / Apache-2.0', 'https://github.com/pykeio/ort', on: _xasrOn),
+  OpenProject('voicekey', 'Apache-2.0', 'https://github.com/J3n5en/voicekey', on: {TargetPlatform.android}),
+  OpenProject('librime', 'BSD-3-Clause', 'https://github.com/rime/librime', on: _touch),
+  OpenProject('rime-ice', 'GPL-3.0', 'https://github.com/iDvel/rime-ice', on: _touch),
+  OpenProject('markdown', 'BSD-3-Clause', 'https://github.com/dart-lang/tools/tree/main/pkgs/markdown', on: _touch),
+  OpenProject('gascity', 'MIT', 'https://github.com/gastownhall/gascity'),
+  OpenProject('zellij', 'MIT', 'https://github.com/zellij-org/zellij'),
+  OpenProject('conpty', 'MIT', 'https://github.com/microsoft/terminal', on: {TargetPlatform.windows}),
+  OpenProject('webview2', 'BSD-3-Clause', 'https://www.nuget.org/packages/Microsoft.Web.WebView2',
       on: {TargetPlatform.windows}),
-  OpenProject('WebView2 SDK（Microsoft）', 'Windows 上显示项目画布', 'BSD-3-Clause',
-      'https://www.nuget.org/packages/Microsoft.Web.WebView2', on: {TargetPlatform.windows}),
   // The system's own, not in the package: no text in assets/licenses/.
-  OpenProject('WebKitGTK', 'Linux 上显示项目画布，用的是系统装的', 'LGPL-2.1 / BSD-2-Clause', 'https://webkitgtk.org',
-      on: {TargetPlatform.linux}),
-  OpenProject('JetBrains Mono', '终端和等宽文字的字体', 'OFL-1.1', 'https://github.com/JetBrains/JetBrainsMono'),
-  OpenProject('Nerd Fonts', '终端里的图标和 Powerline 符号', 'MIT（图标各有许可）', 'https://github.com/ryanoasis/nerd-fonts'),
-  OpenProject('Tokio、Quinn、rustls', '网络连接', 'MIT / Apache-2.0', 'https://github.com/quinn-rs/quinn'),
-  OpenProject('Flutter', '界面', 'BSD-3-Clause', 'https://github.com/flutter/flutter'),
+  OpenProject('webkitgtk', 'LGPL-2.1 / BSD-2-Clause', 'https://webkitgtk.org', on: {TargetPlatform.linux}),
+  OpenProject('jetbrains-mono', 'OFL-1.1', 'https://github.com/JetBrains/JetBrainsMono'),
+  OpenProject('nerd-fonts', 'MIT', 'https://github.com/ryanoasis/nerd-fonts'),
+  // Tokio, Quinn and rustls: the network connections.
+  OpenProject('net', 'MIT / Apache-2.0', 'https://github.com/quinn-rs/quinn'),
+  OpenProject('flutter', 'BSD-3-Clause', 'https://github.com/flutter/flutter'),
 ];
 
 /// What this build has on [platform]. The App Store build has no 雾凇 data.
 List<OpenProject> openProjects(TargetPlatform platform, {bool store = storeBuild}) => [
       for (final p in _projects)
-        if ((p.on?.contains(platform) ?? true) && !(store && p.name == '雾凇拼音')) p,
+        if ((p.on?.contains(platform) ?? true) && !(store && p.id == 'rime-ice')) p,
     ];
 
 bool _registered = false;
 
-/// The texts in assets/licenses/ of a project this app has, by its name in [openProjects].
+/// The texts in assets/licenses/ of a project this app has, by its [OpenProject.id].
 const _texts = {
-  'X-ASR': ['apache-2.0'],
-  'sherpa-onnx（k2-fsa）': ['apache-2.0'],
-  'ONNX Runtime（Microsoft）': ['onnxruntime-mit', 'onnxruntime-third-party'],
-  'ort（pyke）': ['ort-mit'],
+  'x-asr': ['apache-2.0'],
+  'sherpa-onnx': ['apache-2.0'],
+  'onnxruntime': ['onnxruntime-mit', 'onnxruntime-third-party'],
+  'ort': ['ort-mit'],
   'voicekey': ['apache-2.0'],
   'librime': ['librime'],
-  '雾凇拼音': ['gpl-3.0'],
-  'markdown（Dart）': ['markdown'],
+  'rime-ice': ['gpl-3.0'],
+  'markdown': ['markdown'],
   'gascity': ['gascity'],
   'zellij': ['zellij'],
-  'ConPTY（Microsoft）': ['conpty'],
-  'WebView2 SDK（Microsoft）': ['webview2'],
-  'JetBrains Mono': ['jetbrains-mono'],
-  'Nerd Fonts': ['nerd-fonts-symbols'],
-  'Tokio、Quinn、rustls': ['tokio', 'quinn', 'rustls'],
+  'conpty': ['conpty'],
+  'webview2': ['webview2'],
+  'jetbrains-mono': ['jetbrains-mono'],
+  'nerd-fonts': ['nerd-fonts-symbols'],
+  'net': ['tokio', 'quinn', 'rustls'],
 };
 
-/// The licence texts of this app's projects. Flutter and its packages bring their own.
-Stream<LicenseEntry> projectLicenses(TargetPlatform platform, {bool store = storeBuild}) async* {
+/// The licence texts of this app's projects, under their names in [words] (the app's language now if none). Flutter and its packages
+/// bring their own.
+Stream<LicenseEntry> projectLicenses(TargetPlatform platform, {bool store = storeBuild, PagesL10n? words}) async* {
   for (final p in openProjects(platform, store: store)) {
-    for (final f in _texts[p.name] ?? const <String>[]) {
+    for (final f in _texts[p.id] ?? const <String>[]) {
       final text = await rootBundle.loadString('assets/licenses/$f.txt');
-      yield LicenseEntryWithLineBreaks([p.name], p.name == 'voicekey' ? 'Copyright 2026 J3n5en\n\n$text' : text);
+      yield LicenseEntryWithLineBreaks([p.nameIn(words)], p.id == 'voicekey' ? 'Copyright 2026 J3n5en\n\n$text' : text);
     }
   }
 }
@@ -91,7 +153,9 @@ Stream<LicenseEntry> projectLicenses(TargetPlatform platform, {bool store = stor
 void registerLicenses() {
   if (_registered) return;
   _registered = true;
-  LicenseRegistry.addLicense(() => projectLicenses(defaultTargetPlatform));
+  // Read each time the licence page gathers them: in the language the app shows then.
+  LicenseRegistry.addLicense(
+      () => projectLicenses(defaultTargetPlatform, words: lookupPagesL10n(currentLanguage.locale)));
 }
 
 Future<void> openLicensesPage(BuildContext context) =>
@@ -103,26 +167,27 @@ class OpenLicensesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     final text = TextStyle(color: t.text);
     final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     return Scaffold(
       backgroundColor: t.bg,
-      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text('开源许可', style: text)),
+      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text(w.licensesTitle, style: text)),
       body: ListView(key: const Key('licenses-page'), padding: const EdgeInsets.all(16), children: [
-        Text('rApp 用到了这些开源项目，感谢它们的作者。', style: text),
+        Text(w.licensesThanks, style: text),
         const SizedBox(height: 8),
         for (final p in openProjects(defaultTargetPlatform)) ...[
           InkWell(
-            key: ValueKey('license-${p.name}'),
+            key: ValueKey('license-${p.id}'),
             onTap: () => openWithSystem(p.url, OpenKind.url),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(p.name, style: text),
+                    Text(p.nameIn(w), style: text),
                     const SizedBox(height: 2),
-                    Text('${p.use}。${p.license} 许可', style: muted),
+                    Text(w.licensesLine(p.useIn(w), p.licenseIn(w)), style: muted),
                   ]),
                 ),
                 const SizedBox(width: 8),
@@ -141,7 +206,7 @@ class OpenLicensesPage extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),
             child: Row(children: [
-              Expanded(child: Text('许可原文', style: text)),
+              Expanded(child: Text(w.licensesFullTexts, style: text)),
               Icon(Icons.chevron_right, size: 18, color: t.muted),
             ]),
           ),

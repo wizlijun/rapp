@@ -5,6 +5,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import '../pages/section_card.dart';
 import '../system_open.dart' show openUrl;
 import 'controls.dart';
@@ -27,9 +29,9 @@ const _ghosttyUrl = 'https://ghostty.org/download';
 /// listed is suggested too: its link is where the new one is.
 List<TermSuggestion> termSuggestions(DeviceOs os, List<String> launchers) => [
       for (final s in switch (os) {
-        DeviceOs.macos => const [
-            TermSuggestion('Ghostty', 'Ghostty', _ghosttyUrl, note: '要 1.4 以上'),
-            TermSuggestion('iTerm', 'iTerm', 'https://iterm2.com/downloads.html'),
+        DeviceOs.macos => [
+            TermSuggestion('Ghostty', 'Ghostty', _ghosttyUrl, note: uiMNow.termAppsNeedsVersion('1.4')),
+            const TermSuggestion('iTerm', 'iTerm', 'https://iterm2.com/downloads.html'),
           ],
         DeviceOs.linux || DeviceOs.omarchy => const [
             TermSuggestion('ghostty', 'Ghostty', _ghosttyUrl),
@@ -118,11 +120,12 @@ class _TermAppsState extends State<TermApps> {
       _want = l;
       _error = null;
     });
+    final words = context.uiMWords;
     String? error;
     try {
       await widget.onOrder(l);
     } catch (e) {
-      error = '没改成：$e';
+      error = words.termAppsOrderFailed('$e');
     }
     if (!mounted) return;
     setState(() {
@@ -134,6 +137,7 @@ class _TermAppsState extends State<TermApps> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiMWords;
     final muted = TextStyle(color: t.muted);
     final more = termSuggestions(widget.os, widget.apps);
     final on = widget.on;
@@ -146,8 +150,8 @@ class _TermAppsState extends State<TermApps> {
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 6),
             child: Wrap(spacing: 12, children: [
-              if (widget.title) Text('终端 app', style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
-              if (sortable) Text('拖动排序，新建时用最前面的', style: muted),
+              if (widget.title) Text(w.termAppsTitle, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+              if (sortable) Text(w.termAppsDragHint, style: muted),
             ]),
           ),
         _list(t, sortable: sortable),
@@ -160,7 +164,7 @@ class _TermAppsState extends State<TermApps> {
       if (more.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 6),
-          child: Text(on == null ? '还可以装' : '还可以装（装在「$on」上）', style: muted),
+          child: Text(on == null ? w.termAppsMore : w.termAppsMoreOn(on), style: muted),
         ),
         for (final s in more) _install(t, s),
       ],
@@ -174,7 +178,7 @@ class _TermAppsState extends State<TermApps> {
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text('终端 app', style: TextStyle(color: t.text)),
+            Text(context.uiMWords.termAppsTitle, style: TextStyle(color: t.text)),
             for (final l in widget.apps)
               RappChoice(
                   key: Key('term-app-$l'), label: l, selected: widget.picked == l, onTap: () => widget.onPick(l)),
@@ -241,7 +245,7 @@ class _TermAppsState extends State<TermApps> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: first && !held ? t.pickInk : t.text, fontWeight: first ? FontWeight.w600 : null)),
             ),
-            if (first) ...[const SizedBox(width: 8), Text('新建时用', style: TextStyle(color: t.eink && !held ? t.pickInk : t.muted))],
+            if (first) ...[const SizedBox(width: 8), Text(context.uiMWords.termAppsUsedForNew, style: TextStyle(color: t.eink && !held ? t.pickInk : t.muted))],
             if (handle != null) ...[
               const SizedBox(width: 8),
               if (first && !held && t.eink)
@@ -270,8 +274,8 @@ class _TermAppsState extends State<TermApps> {
               const SizedBox(width: 8),
               RappButton.secondary(
                 key: Key('term-install-${s.id}'),
-                label: '去官网 ↗',
-                semanticLabel: '去官网装 ${s.name}',
+                label: context.uiMWords.termAppsWebsite,
+                semanticLabel: context.uiMWords.termAppsInstallFrom(s.name),
                 onPressed: () => unawaited(widget.open(s.url)),
               ),
             ]),
@@ -289,7 +293,7 @@ List<Widget> _localApps(BuildContext context, MainState state) {
     if (own?.ordered != null && apps.isNotEmpty && termSuggestions(state.localOs, apps).isNotEmpty)
       Padding(
         padding: const EdgeInsets.only(top: 4),
-        child: Text('装好后约 30 秒出现在列表最后，拖到最前就用它。', style: TextStyle(color: RappTokens.of(context).muted)),
+        child: Text(context.uiMWords.termAppsShowsUp, style: TextStyle(color: RappTokens.of(context).muted)),
       ),
   ];
 }
@@ -305,7 +309,7 @@ class LocalTermAppsSection extends StatelessWidget {
         listenable: Listenable.merge([state, ?state.monitor]),
         builder: (context, _) =>
             showsTermApps(state.localOs, state.monitor?.localTerms?.own?.launchers ?? const [])
-                ? SectionCard(title: '终端 app', children: _localApps(context, state))
+                ? SectionCard(title: context.uiMWords.termAppsTitle, children: _localApps(context, state))
                 : const SizedBox.shrink(),
       );
 }
@@ -322,13 +326,13 @@ class TermAppsPage extends StatelessWidget {
     return Scaffold(
       backgroundColor: t.bg,
       appBar: AppBar(
-          backgroundColor: t.bg, foregroundColor: t.text, title: Text('本机的终端 app', style: TextStyle(color: t.text))),
+          backgroundColor: t.bg, foregroundColor: t.text, title: Text(context.uiMWords.termAppsLocalTitle, style: TextStyle(color: t.text))),
       body: ListenableBuilder(
         listenable: Listenable.merge([state, ?state.monitor]),
         builder: (context, _) {
           final apps = state.monitor?.localTerms?.own?.launchers ?? const <String>[];
           return ListView(padding: const EdgeInsets.all(16), children: [
-            if (apps.isEmpty) Text('本机现在没有可用的文本终端', style: muted),
+            if (apps.isEmpty) Text(context.uiMWords.termAppsNoneHere, style: muted),
             ..._localApps(context, state),
           ]);
         },

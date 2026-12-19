@@ -5,6 +5,8 @@
 import 'package:flutter/foundation.dart';
 
 import '../embed/session_port.dart';
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
 import 'pin_files.dart';
 
 const maxUnpinned = 100;
@@ -214,7 +216,7 @@ class ResourcesState extends ChangeNotifier {
     if (hit.isEmpty) return;
     for (final r in hit) {
       r.state = TransferState.failed;
-      r.error = '没传完';
+      r.error = uiMNow.resourcesNotFinished;
       _finish(r);
     }
     notifyListeners();
@@ -231,10 +233,14 @@ String sizeText(int bytes) {
   return '${(bytes / gb).toStringAsFixed(1)} GB';
 }
 
-String kindWord(ClipKind k) => switch (k) {
-      ClipKind.text => '文字',
-      ClipKind.image => '图片',
-      ClipKind.files => '文件',
-      ClipKind.data => '数据',
-      ClipKind.unsupported => '其他',
-    };
+/// [k] in words; [w]: a widget's words (else the app's language).
+String kindWord(ClipKind k, [UiML10n? w]) {
+  final words = w ?? uiMNow;
+  return switch (k) {
+    ClipKind.text => words.resourcesKindText,
+    ClipKind.image => words.resourcesKindImage,
+    ClipKind.files => words.resourcesKindFiles,
+    ClipKind.data => words.resourcesKindData,
+    ClipKind.unsupported => words.resourcesKindOther,
+  };
+}

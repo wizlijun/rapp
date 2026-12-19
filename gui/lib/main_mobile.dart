@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'android_update.dart';
+import 'l10n/language.dart';
+import 'l10n/root/root_now.dart';
 import 'app_lock/app_lock.dart';
 import 'app_lock/system_auth.dart';
 import 'app_lock/away.dart';
@@ -75,7 +77,7 @@ Future<void> mainMobile({
   try {
     paths = await channel.paths();
   } catch (e) {
-    runApp(_MobileApp(home: Scaffold(body: Center(child: Text('找不到数据目录：$e')))));
+    runApp(_MobileApp(home: Scaffold(body: Center(child: Text(rootNow.mainMobileNoDataDir('$e'))))));
     return;
   }
   final root = paths.dataRoot;
@@ -113,7 +115,7 @@ Future<void> mainMobile({
   try {
     hubClient = HubClient(hub(data, root, name));
   } catch (e) {
-    hubError = 'hub 起不来：$e';
+    hubError = rootNow.mainMobileHubFailed('$e');
   }
 
   // The relay said this id is taken (the hub never writes service.json): take a new one, then start the hub over so
@@ -352,9 +354,14 @@ class _MobileApp extends StatelessWidget {
   /// 设置 shows 应用锁 ([AppLockScope]); not in 看演示, whose settings must not change the real lock.
   final bool settings;
 
-  MaterialApp _app(RappTheme theme) => MaterialApp(
+  MaterialApp _app(RappTheme theme, [AppLanguage? language]) => MaterialApp(
         title: 'rApp',
         debugShowCheckedModeBanner: false,
+        // 设置 › 语言, or the system's (i18n spec §3).
+        locale: appLocale(language),
+        localeListResolutionCallback: resolveLocales,
+        supportedLocales: supportedLocales,
+        localizationsDelegates: l10nDelegates,
         theme: themeDataFor(theme, textSize: fallbackTextSize),
         themeMode: ThemeMode.dark,
         // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.
@@ -382,6 +389,6 @@ class _MobileApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final st = state;
     if (st == null) return _app(RappTheme.matrix);
-    return ListenableBuilder(listenable: st, builder: (context, _) => _app(st.prefs.theme));
+    return ListenableBuilder(listenable: st, builder: (context, _) => _app(st.prefs.theme, st.prefs.language));
   }
 }

@@ -7,6 +7,7 @@ import '../embed/geometry.dart';
 import '../embed/picture.dart' show windowSurface;
 import '../embed/remote_session.dart';
 import '../embed/session_port.dart';
+import '../l10n/words.dart';
 import 'controls.dart';
 import 'lamp.dart';
 import 'tokens.dart';
@@ -16,7 +17,7 @@ class DisconnectedStage extends StatefulWidget {
     super.key,
     required this.session,
     required this.reason,
-    this.reconnectWord = '重连',
+    this.reconnectWord,
     required this.connecting,
     this.onReconnect,
     this.retrying = false,
@@ -34,7 +35,7 @@ class DisconnectedStage extends StatefulWidget {
   final String reason;
 
   /// The button's word: 「拿回来」 after a takeover.
-  final String reconnectWord;
+  final String? reconnectWord;
 
   /// A reconnect is under way: the button gives way to 「正在连接」.
   final bool connecting;
@@ -106,10 +107,13 @@ class _DisconnectedStageState extends State<DisconnectedStage> {
                       children: [
                         const StatusLamp(Lamp.connecting),
                         const SizedBox(width: 8),
-                        Text(widget.retrying ? '正在重连…' : '正在连接', style: TextStyle(color: t.text)),
+                        Text(widget.retrying ? context.uiAWords.disconnectedRetrying : context.uiAWords.disconnectedConnecting, style: TextStyle(color: t.text)),
                         if (widget.retrying) ...[
                           const SizedBox(width: 8),
-                          RappButton.accent(key: const Key('stop-reconnect-button'), label: '停止', onPressed: widget.onStop),
+                          RappButton.accent(
+                              key: const Key('stop-reconnect-button'),
+                              label: context.uiAWords.disconnectedStop,
+                              onPressed: widget.onStop),
                         ],
                       ],
                     )
@@ -120,15 +124,20 @@ class _DisconnectedStageState extends State<DisconnectedStage> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             if (widget.retrying)
-                              RappButton.accent(key: const Key('stop-reconnect-button'), label: '停止', onPressed: widget.onStop)
+                              RappButton.accent(
+                                  key: const Key('stop-reconnect-button'),
+                                  label: context.uiAWords.disconnectedStop,
+                                  onPressed: widget.onStop)
                             else
                               RappButton.accent(
-                                  key: const Key('reconnect-button'), label: widget.reconnectWord, onPressed: widget.onReconnect),
+                                  key: const Key('reconnect-button'), label: widget.reconnectWord ?? context.uiAWords.disconnectedReconnect,
+                                  onPressed: widget.onReconnect),
                             const SizedBox(width: 8),
                             KeyedSubtree(
                               key: ValueKey(('end', widget.sessionKey)),
                               child: ConfirmButton(
-                                  key: const Key('disconnected-end-button'), label: '结束会话', onConfirmed: widget.onEnd),
+                                  key: const Key('disconnected-end-button'), label: context.uiAWords.disconnectedEnd,
+                                  onConfirmed: widget.onEnd),
                             ),
                           ],
                         ),
@@ -137,11 +146,12 @@ class _DisconnectedStageState extends State<DisconnectedStage> {
                         if (widget.onEnterPassword != null) ...[
                           const SizedBox(height: 8),
                           RappButton.secondary(
-                              key: const Key('enter-password'), label: '输入密码', onPressed: widget.onEnterPassword),
+                              key: const Key('enter-password'), label: context.uiAWords.disconnectedPassword,
+                              onPressed: widget.onEnterPassword),
                         ],
                         if (widget.retrying && widget.waiting == null) ...[
                           const SizedBox(height: 4),
-                          Text('正在重连…', key: const Key('retrying-note'), style: TextStyle(color: t.text)),
+                          Text(context.uiAWords.disconnectedRetrying, key: const Key('retrying-note'), style: TextStyle(color: t.text)),
                         ],
                       ],
                     ),

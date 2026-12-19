@@ -19,6 +19,13 @@ use tokio::io::AsyncWriteExt;
 const LISTENING_WAIT: Duration = Duration::from_millis(200);
 /// Said with a share of a port that usually exposes a login, a proxy, a database or a container API.
 pub const SENSITIVE_WARN: &str = "分享这个端口，等于把这台机器能到的网络也交出去";
+/// [`SENSITIVE_WARN`]'s code (sent as `warn_code`, with empty `warn_args`).
+pub const SENSITIVE_WARN_CODE: &str = "share_sensitive";
+
+/// `warn` of a share of a sensitive port into `v`, with its code.
+pub fn put_warn(v: &mut Value) {
+    (v["warn"], v["warn_code"], v["warn_args"]) = (json!(SENSITIVE_WARN), json!(SENSITIVE_WARN_CODE), json!({}));
+}
 
 /// Who sets the table; the `share` / `unshare` log lines say so.
 pub enum By<'a> {
@@ -501,7 +508,7 @@ fn shared_item(s: &Share) -> Value {
         v["local"] = json!(local);
     }
     if sensitive(s.port) {
-        v["warn"] = json!(SENSITIVE_WARN);
+        put_warn(&mut v);
     }
     v
 }
@@ -520,6 +527,14 @@ fn device(fp: &Fp, name: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// i18n spec §2.3: the warning of a sensitive port says its code too.
+    #[test]
+    fn a_sensitive_share_warns_with_its_code() {
+        let mut v = json!({"port": 22});
+        put_warn(&mut v);
+        assert_eq!(v, json!({"port": 22, "warn": SENSITIVE_WARN, "warn_code": "share_sensitive", "warn_args": {}}));
+    }
 
     #[test]
     fn by_fields_say_who_set_it() {

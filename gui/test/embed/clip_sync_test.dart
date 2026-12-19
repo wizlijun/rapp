@@ -215,12 +215,12 @@ void main() {
 
     test('#15 a password here is refused', () {
       inUse();
-      expect(sync.withLocal(text: 'pw', concealed: true), const PasteRefuse(pasteSecretWhy));
+      expect(sync.withLocal(text: 'pw', concealed: true), PasteRefuse(pasteSecretWhy));
     });
 
     test('#16 an image or files here: refused, the remote\'s own is not pasted in their place', () {
       inUse();
-      expect(sync.withLocal(other: true), const PasteRefuse(pasteNotTextWhy));
+      expect(sync.withLocal(other: true), PasteRefuse(pasteNotTextWhy));
       expect(sync.withLocal(text: 'caption', other: true), const PastePush('caption'), reason: 'rich text goes as text');
     });
 
@@ -231,7 +231,7 @@ void main() {
 
     test('#17 over 1 MB here: refused', () {
       inUse();
-      expect(sync.withLocal(text: 'x' * (clipTextLimit + 1)), const PasteRefuse(pasteTooLongWhy));
+      expect(sync.withLocal(text: 'x' * (clipTextLimit + 1)), PasteRefuse(pasteTooLongWhy));
     });
 
     test('an unknown stamp counts as changed', () {

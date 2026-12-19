@@ -12,8 +12,8 @@ final class SpeechEngineXasr: SpeechEngine {
   /// The final can take longer than the system's, more so on a phone (design §5.4).
   let finalGrace: TimeInterval = 5
   let dartWait: TimeInterval = 5.1
-  let deniedText = "需要麦克风权限"
-  let unavailableText = "没有离线语音模型"
+  var deniedText: String { RunnerWords.text("speech.xasr.denied") }
+  var unavailableText: String { RunnerWords.text("speech.xasr.unavailable") }
 
   /// Everything that touches the library: loading, pushing, partials, finals and frees, in order.
   private let queue = DispatchQueue(label: "rapp.speech.xasr", qos: .userInitiated)

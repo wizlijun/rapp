@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/material.dart';
 
 import '../ai_usage_model.dart';
+import '../l10n/words.dart';
 import 'ai_usage_detail.dart';
 import 'ai_usage_settings.dart' show openAiUsageSettings;
 import 'ai_usage_source.dart';
@@ -61,6 +62,7 @@ class _AiUsageCardState extends State<AiUsageCard> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     final small = Theme.of(context).textTheme.bodySmall;
     final now = (widget.now ?? DateTime.now)();
     _scheduleGreying(now);
@@ -68,11 +70,11 @@ class _AiUsageCardState extends State<AiUsageCard> {
     final stale = aiIsStale(usage.at, now);
     final quota = widget.offline ? null : aiQuotaLine(usage, now: now);
     final today = aiTodayLine(usage, offline: widget.offline);
-    final label = [?quota?.text, today, if (stale) '最后刷新 ${aiRefreshWord(usage.at, now)}，已过期'].join('，');
+    final label = [?quota?.text, today, if (stale) w.aiUsageCardStale(aiRefreshWord(usage.at, now))].join(w.aiUsageCardSep);
     final fresh = quota == null || quota.level == AiLevel.ok ? t.text : aiColour(t, quota.level);
     return Semantics(
       button: onTap != null,
-      label: 'AI 用量，$label',
+      label: w.aiUsageCardSemantics(label),
       excludeSemantics: true,
       onTap: onTap,
       child: Material(
@@ -94,7 +96,7 @@ class _AiUsageCardState extends State<AiUsageCard> {
                     if (quota != null)
                       Text.rich(
                         TextSpan(children: [
-                          const TextSpan(text: '额度 '),
+                          TextSpan(text: '${w.aiUsageCardQuota} '),
                           for (final (i, p) in quota.parts.indexed) ...[
                             if (i > 0) const TextSpan(text: ' · '),
                             TextSpan(text: p.text, style: TextStyle(color: stale || p.stale ? t.muted : fresh)),

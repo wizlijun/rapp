@@ -2,6 +2,7 @@
 // Folded at first; it asks the gateway only when opened, and the whole row goes when the gateway cannot answer.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../llm_api.dart';
 import 'main_state.dart';
 import 'side_panel.dart' show settingsRowHeight;
@@ -78,6 +79,7 @@ class _VoiceLearnedRowState extends State<VoiceLearnedRow> {
         _syncEndpoint();
         if (!widget.state.llm.configured || _gone) return const SizedBox.shrink();
         final t = RappTokens.of(context);
+        final w = context.uiMWords;
         final small = widget.style;
         final entries = _entries;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -88,14 +90,14 @@ class _VoiceLearnedRowState extends State<VoiceLearnedRow> {
             child: SizedBox(
               height: settingsRowHeight(Theme.of(context).platform),
               child: Row(children: [
-                Expanded(child: Text('语音学到的词', style: small)),
+                Expanded(child: Text(w.voiceLearnedTitle, style: small)),
                 Icon(_open ? Icons.expand_more : Icons.chevron_right, color: t.muted, size: 18),
               ]),
             ),
           ),
           if (_open && _loading) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('…', style: small.copyWith(color: t.muted))),
           if (_open && !_loading && entries != null && entries.isEmpty)
-            Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('还没有', style: small.copyWith(color: t.muted))),
+            Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(w.voiceLearnedNone, style: small.copyWith(color: t.muted))),
           if (_open && entries != null)
             for (final e in entries)
               SizedBox(

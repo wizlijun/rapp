@@ -10,6 +10,7 @@
 //! `rapp-service` never links `rapp-center`: it only starts the program.
 
 use crate::forward::{admit, Caller};
+use crate::host::settings::Said;
 use crate::outbox::send;
 use crate::sharing::{self, Allow, By};
 use crate::sink;
@@ -143,8 +144,8 @@ struct Slot {
     /// The entry it was (or will be) started with.
     cfg: ServiceCfg,
     phase: Phase,
-    /// Why the last start failed (Chinese, for the user).
-    error: Option<String>,
+    /// Why the last start failed (Chinese, for the user, with its code).
+    error: Option<Said>,
     /// The running program's pid.
     pid: Option<u32>,
     run: Option<Run>,
@@ -300,7 +301,7 @@ fn start(state: &Arc<State>, c: &'static Companion) {
 
 /// The supervisor of `c` says what it is doing. Once the slot is off (`set` turned it off while
 /// the supervisor was still ending) it stays `Off`, without an error.
-fn phase(state: &State, c: &'static Companion, phase: Phase, error: Option<String>) {
+fn phase(state: &State, c: &'static Companion, phase: Phase, error: Option<Said>) {
     state.companions.with(c.name, |s| {
         if !s.on {
             return;
@@ -317,8 +318,8 @@ fn phase(state: &State, c: &'static Companion, phase: Phase, error: Option<Strin
 
 /// How one start ended.
 enum Outcome {
-    /// It never answered: (why for the log, reason for the user).
-    Failed(&'static str, String),
+    /// It never answered: (why for the log, reason for the user). The log's `why` is the reason's code too.
+    Failed(&'static str, Said),
     /// It answered, then ended after running this long.
     Ended(Duration),
 }
@@ -384,11 +385,16 @@ async fn supervise(state: Arc<State>, c: &'static Companion, cfg: ServiceCfg, st
     sink::set_local(&state, None);
 }
 
+/// 「没有起来」: started, but it never answered (or never started).
+fn not_started() -> Said {
+    Said::coded("center_not_started", json!({}), "没有起来")
+}
+
 /// One start of `c`: the program, its health check, then (once it answers) its share and the
 /// local sink, until it ends. `child` holds the program while it runs, so a stop can end it.
 async fn run_once(state: &Arc<State>, c: &'static Companion, cfg: &ServiceCfg, child: &mut Option<Child>) -> Outcome {
     let port = cfg.port.unwrap_or(c.port);
-    let not_found = || Outcome::Failed("not found", format!("找不到 {}", c.program));
+    let not_found = || Outcome::Failed("not found", Said::coded("center_not_found", json!({"program": c.program}), format!("找不到 {}", c.program)));
     let Some(bin) = rapp_net::bins::find(c.program, state.bin_dir.as_deref()) else { return not_found() };
     let mut cmd = rapp_net::proc::tokio_command(bin);
     let data = if cfg.store.as_deref() == Some("memory") {
@@ -407,7 +413,7 @@ async fn run_once(state: &Arc<State>, c: &'static Companion, cfg: &ServiceCfg, c
     let ch = match cmd.spawn() {
         Ok(ch) => child.insert(ch),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return not_found(),
-        Err(_) => return Outcome::Failed("spawn", "没有起来".into()),
+        Err(_) => return Outcome::Failed("spawn", not_started()),
     };
     let pid = ch.id();
     state.companions.with(c.name, |s| s.pid = pid);
@@ -431,7 +437,7 @@ async fn run_once(state: &Arc<State>, c: &'static Companion, cfg: &ServiceCfg, c
                 let code = ch.wait().await.ok().and_then(|s| s.code());
                 state.log.event(Lvl::Info, "companion_exit", json!({"name": c.name, "code": code}));
             }
-            return Outcome::Failed("not ready", "没有起来".into());
+            return Outcome::Failed("not ready", not_started());
         }
         let exited = tokio::select! {
             status = ch.wait() => Some(status),
@@ -455,9 +461,9 @@ async fn run_once(state: &Arc<State>, c: &'static Companion, cfg: &ServiceCfg, c
         let port_taken =
             line.contains("Address already in use") || line.contains("AddrInUse") || line.contains("(os error 10048)");
         if quick && port_taken {
-            return Outcome::Failed("port taken", format!("端口 {port} 被占用"));
+            return Outcome::Failed("port taken", Said::coded("center_port_taken", json!({"port": port}), format!("端口 {port} 被占用")));
         }
-        return Outcome::Failed("exited", "没有起来".into());
+        return Outcome::Failed("exited", not_started());
     }
 
     ready(state, c, port);
@@ -504,7 +510,7 @@ enum Taken {
     /// elsewhere. Moving would make two centers write one data dir.
     Mine,
     /// Every port up to the last is taken: say so.
-    All(String),
+    All(Said),
 }
 
 /// macOS (multi-account design §3.4): the port `cfg` names was taken. Moves `cfg` (and the slot,
@@ -519,7 +525,10 @@ async fn after_taken(state: &State, c: &'static Companion, cfg: &mut ServiceCfg,
     } else {
         match next_center_port(tried, first_center_port(start, c.port)) {
             Some(next) => (Taken::Next, Some(next)),
-            None => (Taken::All(format!("端口 {start}–{tried} 都被占用")), configured),
+            None => {
+                let say = format!("端口 {start}–{tried} 都被占用");
+                (Taken::All(Said::coded("center_ports_taken", json!({"from": start, "to": tried}), say)), configured)
+            }
         }
     };
     cfg.port = port;
@@ -772,11 +781,20 @@ pub async fn status(state: &Arc<State>, name: &str) -> Value {
         other => sink_url(other.as_ref(), |_, _| None),
     };
     let mut r = sink::ipc(state);
-    let extra = json!({"url": url, "on": on, "port": port, "share": share, "running": running, "error": error, "stored": stored, "outbox": crate::outbox::status(state)});
+    let mut extra = json!({"url": url, "on": on, "port": port, "share": share, "running": running, "stored": stored, "outbox": crate::outbox::status(state)});
+    put_error(&mut extra, error.as_ref());
     if let (Some(m), Value::Object(e)) = (r.as_object_mut(), extra) {
         m.extend(e);
     }
     r
+}
+
+/// `error` of the `state` reply (null while there is none), with `error_code` / `error_args` (i18n spec §2.3).
+fn put_error(v: &mut Value, error: Option<&Said>) {
+    v["error"] = Value::Null;
+    if let Some(e) = error {
+        e.put(v, "error");
+    }
 }
 
 /// Answers `set_service` from another device with one JSON line, then closes the stream. The
@@ -841,6 +859,18 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn why_it_did_not_start_carries_its_code() {
+        let mut v = json!({});
+        put_error(&mut v, None);
+        assert_eq!(v, json!({"error": null}));
+        put_error(&mut v, Some(&not_started()));
+        assert_eq!(v, json!({"error": "没有起来", "error_code": "center_not_started", "error_args": {}}));
+        let mut v = json!({});
+        put_error(&mut v, Some(&Said::coded("center_port_taken", json!({"port": 8102}), "端口 8102 被占用")));
+        assert_eq!((&v["error_code"], &v["error_args"]), (&json!("center_port_taken"), &json!({"port": 8102})));
+    }
 
     #[test]
     fn sink_url_points_at_the_local_port_or_the_map() {

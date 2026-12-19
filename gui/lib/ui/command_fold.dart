@@ -2,15 +2,16 @@
 // the lines that go with it (where, what kind).
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import 'tokens.dart';
 
 class CommandFold extends StatefulWidget {
-  const CommandFold({super.key, required this.command, this.label = '看命令', this.open = false, this.more = const [], this.fontSize});
+  const CommandFold({super.key, required this.command, this.label, this.open = false, this.more = const [], this.fontSize});
 
   final String command;
 
-  /// What the toggle says before its arrow: 看命令, 看原文, 怎么改.
-  final String label;
+  /// What the toggle says before its arrow: 看命令 (null), 看原文, 怎么改.
+  final String? label;
 
   /// Starts open (a command rapp could not read).
   final bool open;
@@ -34,6 +35,7 @@ class _CommandFoldState extends State<CommandFold> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final label = widget.label ?? context.uiAWords.commandFoldShow;
     final base = (Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12))
         .copyWith(fontSize: widget.fontSize);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -42,7 +44,7 @@ class _CommandFoldState extends State<CommandFold> {
         onTap: () => setState(() => _open = !_open),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Text(_open ? '${widget.label} ▴' : '${widget.label} ▾', style: base.copyWith(color: t.muted)),
+          child: Text(_open ? '$label ▴' : '$label ▾', style: base.copyWith(color: t.muted)),
         ),
       ),
       if (_open) ...[

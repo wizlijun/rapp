@@ -4,8 +4,19 @@ import RappCore
 public enum DownloadResult { case bytes([UInt8]), file(URL) }
 public enum UploadData { case bytes([UInt8]), file(URL) }
 
-/// A's `error` text, or "连接断开" / "已取消".
-public struct TransferFailure: Error { public let reason: String }
+/// A's `error` text, or this side's (the connection lost, a file it cannot read or write); [cancelled] for one the
+/// person stopped, whose [reason] is only for showing.
+public struct TransferFailure: Error {
+    public let reason: String
+    public let cancelled: Bool
+
+    public init(reason: String, cancelled: Bool = false) {
+        self.reason = reason
+        self.cancelled = cancelled
+    }
+
+    static var byPerson: TransferFailure { TransferFailure(reason: L10n.transferCancelled, cancelled: true) }
+}
 
 public enum TransferDirection: String { case down, up }
 public enum TransferState: String { case running, done, failed, cancelled }
@@ -83,8 +94,8 @@ public final class TransferQueue {
             guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? UInt64 else {
                 let id = takeID()
                 emit(TransferProgress(id: id, dir: .up, name: name, kind: kind, done: 0, total: 0, state: .failed,
-                                      path: nil, error: "无法读取文件"))
-                done(.failure(TransferFailure(reason: "无法读取文件")))
+                                      path: nil, error: L10n.transferCantRead))
+                done(.failure(TransferFailure(reason: L10n.transferCantRead)))
                 return id
             }
             total = size
@@ -110,7 +121,7 @@ public final class TransferQueue {
         } else {
             queue.removeAll { $0 === job }
         }
-        let failure = TransferFailure(reason: "已取消")
+        let failure = TransferFailure.byPerson
         emitEnd(job, .failure(failure))
         job.finish(.failure(failure))
         pump()
@@ -127,8 +138,8 @@ public final class TransferQueue {
         for job in all { job.close() }
         setStatus(nil)
         for job in all {
-            emitEnd(job, .failure(TransferFailure(reason: "已取消")))
-            job.finish(.failure(TransferFailure(reason: "已取消")))
+            emitEnd(job, .failure(.byPerson))
+            job.finish(.failure(.byPerson))
         }
     }
 
@@ -214,7 +225,7 @@ public final class TransferQueue {
         case .success:
             if queue.isEmpty { setStatus(nil) }
         case let .failure(failure):
-            setStatus("\(statusPrefix(job)) 失败：\(failure.reason)")
+            setStatus(L10n.transferFailed(statusPrefix(job), failure.reason))
             let shown = generation
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.errorShownFor) { [weak self] in
                 guard let self, self.generation == shown, self.running == nil else { return }
@@ -230,7 +241,7 @@ public final class TransferQueue {
         connection?.cancel()
         connection = nil
         guard job.attempt < retryDelays.count else {
-            return complete(job, .failure(TransferFailure(reason: "连接断开")))
+            return complete(job, .failure(TransferFailure(reason: L10n.transferLinkLost)))
         }
         let delay = retryDelays[job.attempt]
         job.attempt += 1
@@ -253,8 +264,8 @@ public final class TransferQueue {
 
     private func statusPrefix(_ job: Job) -> String {
         switch job.work {
-        case .download: return "下载 \(job.label)"
-        case .upload: return "上传 \(job.label)"
+        case .download: return L10n.downloading(job.label)
+        case .upload: return L10n.uploading(job.label)
         }
     }
 
@@ -295,7 +306,7 @@ public final class TransferQueue {
             case let .download(d): received = d.received
             case let .upload(u): received = u.sent
             }
-            if failure.reason == "已取消" {
+            if failure.cancelled {
                 send(job, done: received, total: total, state: .cancelled)
             } else {
                 send(job, done: received, total: total, state: .failed, error: failure.reason)
@@ -330,7 +341,7 @@ public final class TransferQueue {
                 try prepareDiskFile(job, &d)
             } catch {
                 job.work = .download(d)
-                return complete(job, .failure(TransferFailure(reason: "无法写入 \(downloads.path)")))
+                return complete(job, .failure(TransferFailure(reason: L10n.transferCantWrite(downloads.path))))
             }
         } else {
             d.received = resumeOffset(partSize: UInt64(job.buffer.count), total: d.total)
@@ -379,7 +390,7 @@ public final class TransferQueue {
             do {
                 try job.handle?.write(contentsOf: bytes)
             } catch {
-                return complete(job, .failure(TransferFailure(reason: "无法写入 \(downloads.path)")))
+                return complete(job, .failure(TransferFailure(reason: L10n.transferCantWrite(downloads.path))))
             }
         } else {
             job.buffer.append(contentsOf: bytes)
@@ -401,7 +412,7 @@ public final class TransferQueue {
         do {
             try FileManager.default.moveItem(at: part, to: url)
         } catch {
-            return complete(job, .failure(TransferFailure(reason: "无法写入 \(directory.path)")))
+            return complete(job, .failure(TransferFailure(reason: L10n.transferCantWrite(directory.path))))
         }
         log?("downloaded \(url.path)")
         complete(job, .success(.file(url)))
@@ -446,7 +457,7 @@ public final class TransferQueue {
         job.close()
         if case let .file(url) = u.data {
             guard let handle = try? FileHandle(forReadingFrom: url) else {
-                return complete(job, .failure(TransferFailure(reason: "无法读取文件")))
+                return complete(job, .failure(TransferFailure(reason: L10n.transferCantRead)))
             }
             job.handle = handle
         }
@@ -487,7 +498,7 @@ public final class TransferQueue {
                 guard let data = try job.handle?.read(upToCount: count), !data.isEmpty else { throw CocoaError(.fileReadUnknown) }
                 chunk = [UInt8](data)
             } catch {
-                return complete(job, .failure(TransferFailure(reason: "无法读取文件")))
+                return complete(job, .failure(TransferFailure(reason: L10n.transferCantRead)))
             }
         }
         connection?.send(.chunk(chunk)) { [weak self, weak job] in

@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import '../l10n/embed/embed_words.dart';
 import 'linux_transfer.dart';
 
 /// More than [linuxMemoryLimit] of it.
 class CopyTooBig extends StateError {
-  CopyTooBig() : super('这一项超过 256 MB');
+  CopyTooBig() : super(embedNow.sessionCopyTooBig);
 }
 
 class SessionCopy {
@@ -96,14 +97,14 @@ Future<String> saveSessionCopy(
         await Directory(tmp).create();
         for (final path in copy.files) {
           if (await FileSystemEntity.type(path) != FileSystemEntityType.file) {
-            throw StateError('文件不存在或是文件夹');
+            throw StateError(embedNow.sessionCopyNotAFile);
           }
           await File(
             path,
           ).copy(await unusedTransferPath(tmp, path.split(RegExp(r'[\\/]')).last));
         }
       default:
-        throw StateError('不支持这一项');
+        throw StateError(embedNow.sessionCopyUnsupported);
     }
     if (copy.kind == 'files' || copy.kind == 'data') {
       await Directory(tmp).rename(target);

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import 'fold_more.dart';
 
 /// The 「其他 N」 row at the bottom of a scoped list: what the scope hides, folded to one quiet line.
@@ -45,7 +46,7 @@ class _OtherFoldState extends State<OtherFold> {
     if (widget.count == 0) return const SizedBox.shrink();
     return FoldMore(
       foldKey: widget.foldKey,
-      label: widget.label ?? '其他 ${widget.count}',
+      label: widget.label ?? context.uiMWords.otherFoldCount(widget.count),
       open: _open,
       waiting: widget.waiting,
       dim: true,

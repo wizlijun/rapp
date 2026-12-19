@@ -5,8 +5,9 @@
 //! The words are each tool's own, as found on 2026-12-11 (a run without a sign-in, and the program's strings): Claude
 //! Code 2.1.345, Codex 0.172.0, Antigravity (agy) of that day, OpenCode 2.4.5. A program not in the table is not read.
 
-use crate::components::Why;
+use crate::components::{Coded, Why};
 use rapp_term::pty::fg::prog_name;
+use serde_json::json;
 
 /// What the user is to do: the tool's name on screen, the command that signs it in, and another way if there is one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +149,41 @@ pub fn watched(program: &str) -> bool {
 
 /// What the status says while the Host waits for `n`.
 pub fn why(n: Need) -> Why {
-    Why::with_fix(format!("Host 用的 {} {}", n.tool, what(n)), how(n))
+    let (code, fix) = (what_code(n), how_code(n));
+    Why::coded(code, json!({"tool": n.tool}), format!("Host 用的 {} {}", n.tool, what(n))).fixed(&fix.code, fix.args, how(n))
+}
+
+/// The code of `Host 用的 {tool} ` and [`what`].
+fn what_code(n: Need) -> &'static str {
+    if n.menu {
+        "comp_login_page"
+    } else {
+        "comp_login_again"
+    }
+}
+
+/// [`how`]'s code. A tool signed in inside only names its command after its program (`dsh-tui，在里面输入 /login`).
+fn how_code(n: Need) -> Coded {
+    match n.or {
+        _ if n.menu => Coded::new("comp_fix_login_page", json!({})),
+        Some(or) => Coded::new("comp_fix_login_run_or", json!({"cmd": n.cmd, "or": or})),
+        None => match n.cmd.split_once(INSIDE) {
+            Some((prog, cmd)) => Coded::new("comp_fix_login_inside", json!({"prog": prog, "cmd": cmd})),
+            None => Coded::new("comp_fix_login_run", json!({"cmd": n.cmd})),
+        },
+    }
+}
+
+/// What the command of a tool signed in inside only says between its program and what to type there.
+const INSIDE: &str = "，在里面输入 ";
+
+/// [`ask_text`]'s code and its args (`device` when there is one); the app fills in `why` and `how` from the
+/// notice's `text_why_codes` / `text_fix_codes` ([`why`]'s codes).
+pub fn ask_code(device: &str) -> Coded {
+    match device {
+        "" => Coded::new("notice_relogin", json!({})),
+        d => Coded::new("notice_relogin_on", json!({"device": d})),
+    }
 }
 
 /// What the user is told, once: on the phone, of the device `device` (empty: none known).
@@ -522,6 +557,30 @@ mod tests {
         let m = need("codex", "Choose how you want to use Codex.").unwrap();
         assert_eq!(why(m), Why::with_fix("Host 用的 Codex 停在登录页面", "到 Host 的终端里登录"));
         assert_eq!(ask_text("书房 Mac", m), "书房 Mac 上的 Host 用的 Codex 停在登录页面，Host 自己登录不了。在书房 Mac 上到 Host 的终端里登录。");
+    }
+
+    /// The words of the status come with codes (i18n spec §2.3); the tool and its command are what is filled in.
+    #[test]
+    fn the_status_words_have_codes() {
+        let codes = |w: &Why| (Coded::list(&w.say_codes), Coded::list(&w.fix_codes));
+        let n = need("claude", "  ⎿  Not logged in · Please run /login").unwrap();
+        assert_eq!(
+            codes(&why(n)),
+            (
+                json!([{"code": "comp_login_again", "args": {"tool": "Claude Code"}}]),
+                json!([{"code": "comp_fix_login_run_or", "args": {"cmd": "claude auth login", "or": "/login"}}])
+            )
+        );
+        let m = need("codex", "Choose how you want to use Codex.").unwrap();
+        assert_eq!(codes(&why(m)), (json!([{"code": "comp_login_page", "args": {"tool": "Codex"}}]), json!([{"code": "comp_fix_login_page", "args": {}}])));
+        let c = need("codex", "■ Your access token could not be refreshed. Please sign in again.").unwrap();
+        assert_eq!(codes(&why(c)).1, json!([{"code": "comp_fix_login_run", "args": {"cmd": "codex login"}}]));
+        let d = TOOLS[4].need;
+        assert_eq!(d.tool, "dsh-tui");
+        assert_eq!(why(d).fix.as_deref(), Some("运行 dsh-tui，在里面输入 /login"));
+        assert_eq!(codes(&why(d)).1, json!([{"code": "comp_fix_login_inside", "args": {"prog": "dsh-tui", "cmd": "/login"}}]));
+        assert_eq!(ask_code("").json(), json!({"code": "notice_relogin", "args": {}}));
+        assert_eq!(ask_code("书房 Mac").json(), json!({"code": "notice_relogin_on", "args": {"device": "书房 Mac"}}));
     }
 
     #[test]

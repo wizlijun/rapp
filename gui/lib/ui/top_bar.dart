@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 
 import '../embed/stream_menu.dart';
 import '../embed/traffic_label.dart';
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/words.dart';
 import '../layout/peek_menu.dart';
 import '../term/end_term_dialog.dart';
 import '../pages/app_profile_page.dart';
@@ -54,6 +56,7 @@ class TopBar extends StatelessWidget {
         return ListenableBuilder(
           listenable: Listenable.merge([state, formChoice]),
           builder: (context, _) {
+            final w = context.uiMWords;
             final cur = state.current;
             final rs = state.currentRemote;
             // Embedded mode with a current session adds the stream anchor (the bars, 48) to the
@@ -139,10 +142,10 @@ class TopBar extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  _icon('panel-button', Icons.view_sidebar_outlined, '面板', state.togglePanel),
+                  _icon('panel-button', Icons.view_sidebar_outlined, w.topBarPanel, state.togglePanel),
                   SizedBox(width: gap),
                   if (showOverview) ...[
-                    _overviewButton(t),
+                    _overviewButton(t, w),
                     SizedBox(width: gap),
                   ],
                   // The project menu, ahead of the session list: it is 全景 for a scope, and narrows what the list holds.
@@ -151,7 +154,7 @@ class TopBar extends StatelessWidget {
                     SizedBox(width: gap),
                   ],
                   // Back / forward through the sessions viewed here, as a browser's (session overhaul step 4).
-                  _icon('prev', Icons.chevron_left, '后退', state.canGoBack ? state.goBack : null),
+                  _icon('prev', Icons.chevron_left, w.topBarBack, state.canGoBack ? state.goBack : null),
                   SizedBox(width: gap),
                   ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: sessionMax),
@@ -163,15 +166,14 @@ class TopBar extends StatelessWidget {
                           ? Semantics(
                               button: canSwitch,
                               onTap: canSwitch ? _toggleSessions : null,
-                              child: _noSession(t, small),
+                              child: _noSession(t, small, w),
                             )
                           : Semantics(
                               container: true,
                               excludeSemantics: true,
                               button: canSwitch,
                               onTap: canSwitch ? _toggleSessions : null,
-                              label:
-                                  '$title，${lampWord(cur.lamp)}，$sub',
+                              label: w.topBarSessionLabel(title, lampWord(cur.lamp), sub),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -213,7 +215,7 @@ class TopBar extends StatelessWidget {
                       ),
                   ),
                   SizedBox(width: gap),
-                  _icon('next', Icons.chevron_right, '前进', state.canGoForward ? state.goForward : null),
+                  _icon('next', Icons.chevron_right, w.topBarForward, state.canGoForward ? state.goForward : null),
                   SizedBox(width: gap),
                   // One button for every window, hidden ones included: the title, and a menu to
                   // switch. It is not flexible, so it can never push the rest of the row out.
@@ -235,12 +237,12 @@ class TopBar extends StatelessWidget {
                     if (split) _menu(context, cur, {MenuPart.session}, Corner.session),
                   ],
                   if (phoneButton)
-                    _icon('phone-form-button', Icons.smartphone_outlined, '手机界面', formChoice!.wantPhone),
+                    _icon('phone-form-button', Icons.smartphone_outlined, w.topBarPhoneLayout, formChoice!.wantPhone),
                   if (fullscreenButton)
                     _icon(
                       'fullscreen-button',
                       fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                      fullscreen ? '退出全屏' : '进入全屏',
+                      fullscreen ? w.topBarExitFullscreen : w.topBarEnterFullscreen,
                       toggleFullscreen,
                     ),
                 ],
@@ -270,7 +272,7 @@ class TopBar extends StatelessWidget {
       onEnd: state.endCurrent,
       onEndTerm: state.canEndTerm(cur.key) ? () => unawaited(askEndTerm(context, state, cur.key)) : null,
       onToggleDetach: state.canToggleDetach ? state.toggleDetach : null,
-      detachNote: state.detachInLayout ? '在布局里，不能分离' : null,
+      detachNote: state.detachInLayout ? context.uiMWords.topBarDetachInLayout : null,
       onRememberStream: state.rememberStream,
       onRememberRemoteIme: state.rememberRemoteIme,
       onOpenProfile: () => openAppProfilePage(context, state.profiles,
@@ -352,10 +354,10 @@ class TopBar extends StatelessWidget {
 
   /// The session's place when no session is current: the current project's name, and under it the
   /// cue while it shows (a project with nothing open still gets its cue, project spec §6.2).
-  Widget _noSession(RappTokens t, TextStyle? small) {
+  Widget _noSession(RappTokens t, TextStyle? small, UiML10n w) {
     final project = _projectName();
     final name = Text(
-      project ?? '没有选中的会话',
+      project ?? w.topBarNoSession,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(color: t.muted),
@@ -398,7 +400,7 @@ class TopBar extends StatelessWidget {
     return '${e.device} · $p';
   }
 
-  Widget _overviewButton(RappTokens t) {
+  Widget _overviewButton(RappTokens t, UiML10n w) {
     final on = state.overview;
     return Semantics(
       selected: on ? true : null,
@@ -408,7 +410,7 @@ class TopBar extends StatelessWidget {
         decoration: on
             ? (t.eink ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r), border: t.frame(t.text)) : t.raiseBox(border: t.select))
             : const BoxDecoration(),
-        child: _picked(t, on, _icon('overview-button', Icons.grid_view, '全景', state.toggleOverview)),
+        child: _picked(t, on, _icon('overview-button', Icons.grid_view, w.topBarOverview, state.toggleOverview)),
       ),
     );
   }

@@ -5,7 +5,7 @@
 
 use crate::ipc::HOSTS_WAIT;
 use crate::pipe::{self, known_hosts, target_id};
-use crate::sharing::{self, Allow, By, SENSITIVE_WARN};
+use crate::sharing::{self, put_warn, Allow, By};
 use crate::shares::{sensitive, Proto};
 use crate::state::State;
 use rapp_net::line::{err, ok};
@@ -264,7 +264,7 @@ pub async fn share(state: &State, cmd: &Value) -> Value {
                 v["allow"] = json!(allow_names(state, allow));
             }
             if sensitive(port) {
-                v["warn"] = json!(SENSITIVE_WARN);
+                put_warn(&mut v);
             }
             v
         })

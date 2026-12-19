@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/embed/embed_words.dart';
 import '../user_input.dart';
 import 'state_rules.dart' show stateRulesLimit;
 import 'clip_sync.dart' show ClipKeys;
@@ -802,7 +803,7 @@ abstract class SessionPort {
 
   /// Fetches A's clip `clip` into a copy held by the runner; the copy's number, or why not.
   Future<({int? copy, String? error})> fetchClip(Object sid, int clip) async {
-    const down = (copy: null, error: '没有连上 runner');
+    final ({int? copy, String? error}) down = (copy: null, error: embedNow.sessionPortNoRunner);
     try {
       final r = await invoke('fetch_clip', {'sid': sid, 'clip': clip});
       if (r is! Map) return down;

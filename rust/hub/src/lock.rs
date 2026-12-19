@@ -8,15 +8,50 @@
 
 use crate::Hub;
 use anyhow::{bail, Context, Result};
+use rapp_applock::said::{codes, texts};
 use rapp_applock::wipe::{self, Places};
-use rapp_applock::{Checked, Lock, Owner, PinError, State, Status};
+use rapp_applock::{pin, Checked, Lock, Owner, PinError, Said, State, Status};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 
+/// The app compares this text (gui/lib/app_lock/first_run.dart): keep it as it is.
 const NO_ID: &str = "这台还没有设备 ID";
+/// Code of [`NO_ID`].
+const NO_ID_CODE: &str = "lock_no_id";
 /// A device with the public mark (a wiped public computer) is set up as public again; only the password changes that.
 const STAYS_PUBLIC: &str = "这台是公共电脑，先设密码，再在设置里改";
+/// Code of [`STAYS_PUBLIC`].
+const STAYS_PUBLIC_CODE: &str = "lock_stays_public";
+/// `lock_setup` where a lock is set already (a broken record too).
+const ALREADY_SET: &str = "锁已经设过了";
+/// Code of [`ALREADY_SET`].
+const ALREADY_SET_CODE: &str = "lock_already_set";
+
+/// [text] as an error the app says by [code] (the `error` event carries it, lib.rs).
+fn said(code: &'static str, text: &str) -> anyhow::Error {
+    Said::new(code, text).into()
+}
+
+/// The code of a reminder the rules give (`warn`), for `warn_code`; null for none.
+fn warn_code(w: Option<&str>) -> Value {
+    match w {
+        Some(pin::SHORT_PIN) => json!(pin::SHORT_PIN_CODE),
+        _ => Value::Null,
+    }
+}
+
+/// `warn` with `warn_code` and `warn_args` next to it (i18n spec §2.3).
+fn put_warn(ev: &mut Value, w: Option<&str>) {
+    ev["warn"] = json!(w);
+    let code = warn_code(w);
+    ev["warn_args"] = if code.is_null() {
+        Value::Null
+    } else {
+        json!({})
+    };
+    ev["warn_code"] = code;
+}
 
 /// This hub's hold on `<home>/hub.lock` for its whole run. One it cannot take (another hub holds it) is only logged.
 pub(crate) fn hold_running(
@@ -194,19 +229,19 @@ fn lock_of(hub: &Hub) -> Result<Lock> {
             if matches!(none.status().state, State::None | State::Skipped) {
                 Ok(none)
             } else {
-                bail!(NO_ID)
+                Err(said(NO_ID_CODE, NO_ID))
             }
         }
     }
 }
 
 /// The wipe a hub that owns the device does itself; what was left (empty: done).
-async fn wipe_here(hub: &Arc<Hub>) -> Result<Vec<String>> {
+async fn wipe_here(hub: &Arc<Hub>) -> Result<Vec<Said>> {
     let places = hub.places();
     // Said before: the wipe may take the log with it.
     hub.log
         .event(rapp_net::log::Lvl::Info, "wipe_start", json!({}));
-    let left = tokio::task::spawn_blocking(move || wipe::run(&places))
+    let left = tokio::task::spawn_blocking(move || wipe::run_said(&places))
         .await
         .context("wipe")?;
     hub.log.event(
@@ -227,7 +262,8 @@ async fn checked(hub: &Arc<Hub>, c: Checked) -> Result<Value> {
     if c == Checked::Wipe && hub.owns_access {
         let left = wipe_here(hub).await?;
         ev["wiped"] = json!(left.is_empty());
-        ev["failed"] = json!(left);
+        ev["failed"] = json!(texts(&left));
+        ev["failed_codes"] = codes(&left);
     }
     Ok(ev)
 }
@@ -266,14 +302,14 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Opti
                 blocking(move || Lock::new(&home, "").status()).await?
             };
             if !matches!(before.state, State::None | State::Skipped) {
-                bail!("锁已经设过了");
+                return Err(said(ALREADY_SET_CODE, ALREADY_SET));
             }
             let was_public = hub.public();
             // The public mark is the one truth (it outlives a wipe): leaving it takes the password, in `lock_owner`.
             if was_public && owner != Owner::Public {
-                bail!(STAYS_PUBLIC);
+                return Err(said(STAYS_PUBLIC_CODE, STAYS_PUBLIC));
             }
-            let id = device_id(&home).context(NO_ID)?;
+            let id = device_id(&home).ok_or_else(|| said(NO_ID_CODE, NO_ID))?;
             let lock = Lock::new(&home, &id);
             // Public on: the mark first, so a failure leaves the device refusing visitors, not unmarked.
             if owner == Owner::Public {
@@ -288,7 +324,7 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Opti
             }
             let st = lock_of(hub)?.status();
             let mut ev = lock_event(&st, hub);
-            ev["warn"] = json!(warn);
+            put_warn(&mut ev, warn);
             Ok(Some(ev))
         }
         "lock_check" | "lock_quick_passed" => {
@@ -346,16 +382,18 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Opti
             let st = lock_of(hub)?.status();
             // The new status rides in the answer, so a request is answered by exactly one line.
             let (ok, wipe_now) = (c == Checked::Open, c == Checked::Wipe);
-            Ok(Some(
-                json!({"event": "lock_done", "ok": ok, "wipe": wipe_now, "warn": warn, "status": lock_event(&st, hub)}),
-            ))
+            let mut ev = json!({"event": "lock_done", "ok": ok, "wipe": wipe_now, "status": lock_event(&st, hub)});
+            put_warn(&mut ev, warn);
+            Ok(Some(ev))
         }
         "wipe" => {
             if !hub.owns_access {
                 bail!("wipe goes through rapp wipe");
             }
             let left = wipe_here(hub).await?;
-            Ok(Some(json!({"event": "wiped", "failed": left})))
+            Ok(Some(
+                json!({"event": "wiped", "failed": texts(&left), "failed_codes": codes(&left)}),
+            ))
         }
         _ => bail!("unknown cmd"),
     }
