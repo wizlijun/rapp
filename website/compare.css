@@ -7,24 +7,35 @@
 .doc ul,.doc ol{padding-left:22px;margin:0 0 12px;max-width:700px}
 .doc li{margin:4px 0}
 .doc .lead{font-size:15px;color:var(--muted);line-height:1.8}
-.doc .asof{font-size:11px;color:var(--muted)}
+.doc .asof{font-size:12px;color:var(--muted)}
 .doc a{text-decoration:underline;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent)}
 .doc strong{font-weight:600;color:var(--on)}
 .doc code{display:inline;white-space:pre-wrap;overflow:visible;flex:none;font-size:12px;padding:1px 5px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-radius:var(--radius);background:var(--panel)}
-.doc a.src{font-size:10px;color:var(--muted);white-space:nowrap;margin-left:4px;text-decoration-style:dotted}
+/* Source links: 12px, with padding so a finger can hit them. */
+.doc a.src{font-size:12px;color:var(--muted);white-space:nowrap;margin-left:2px;padding:6px 4px;text-decoration-style:dotted}
 .doc a.src:hover{color:var(--on)}
 .fit li{margin:8px 0}
+/* Japanese: break between phrases, never before a small kana or ー. */
+[lang=ja] .doc h1,[lang=ja] .doc h2{word-break:auto-phrase;line-break:strict}
+[lang=ja] .doc td,[lang=ja] .doc th,[lang=ja] .doc li,[lang=ja] .doc p{line-break:strict}
+.doc h1 .ph{display:inline-block}
+/* Tables scroll sideways on phones; the first column stays put, so it shows that the rest moves. */
 .table-wrap{overflow-x:auto;margin:14px 0 18px;border:1px solid var(--line);border-radius:var(--radius);-webkit-overflow-scrolling:touch}
-.doc table{border-collapse:collapse;width:100%;min-width:760px;font-size:12px}
-.doc th,.doc td{padding:10px 12px;text-align:left;vertical-align:top;line-height:1.65;border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.doc table{border-collapse:separate;border-spacing:0;width:100%;min-width:700px;font-size:12px}
+.doc th,.doc td{padding:9px 10px;text-align:left;vertical-align:top;line-height:1.6;overflow-wrap:anywhere;border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
 .doc tbody tr:last-child th,.doc tbody tr:last-child td{border-bottom:0}
-.doc thead th{font-weight:500;color:var(--muted);background:var(--panel);font-size:11px}
-.doc tbody th{font-weight:600;color:var(--text);min-width:110px}
-.doc tr.us th,.doc tr.us td{background:color-mix(in srgb,var(--raise) 55%,transparent)}
+.doc thead th{font-weight:500;color:var(--muted);background:var(--panel);font-size:11px;overflow-wrap:normal}
+.doc thead th.wide{min-width:150px}
+.doc tbody th{font-weight:600;color:var(--text);min-width:96px;max-width:130px;overflow-wrap:normal;background:var(--bg)}
+.doc th:first-child{position:sticky;left:0;z-index:1;box-shadow:inset -1px 0 0 var(--line),6px 0 8px -6px #0008}
+.doc tr.us th,.doc tr.us td{background:color-mix(in srgb,var(--raise) 55%,var(--bg))}
 .doc tr.us th{color:var(--on)}
 .sources{border-top:1px solid var(--line);margin-top:44px;padding-top:6px}
-.sources ol{font-size:11px}
-.sources li{font-size:11px;line-height:1.7;margin:6px 0}
-.sources .url{color:var(--muted);word-break:break-all;font-size:10px}
+.sources ol{font-size:12px}
+.sources li{font-size:12px;line-height:1.7;margin:6px 0}
+.sources .url{color:var(--muted);word-break:break-all;font-size:11px}
+/* style.css lays every nav out as a row; this one is a heading and a list. */
+.related{display:block}
 .related ul{padding-left:18px}
-@media(max-width:640px){.doc{padding:32px 0 24px}.doc h2{margin-top:32px}.doc table{min-width:640px}}
+.related a{display:inline;min-height:0;font-size:13px;color:var(--text)}
+@media(max-width:640px){.doc{padding:32px 0 24px}.doc h2{margin-top:32px}.doc table{min-width:620px}}
