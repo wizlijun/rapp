@@ -76,3 +76,10 @@ test('page: the demo block stays hidden until the video exists', () => {
   assert.match(section[0], /\shidden(\s|>)/, section[0]);
   assert.doesNotMatch(html, /<video|youtube\.com\/embed/, 'no video yet');
 });
+
+test('copy: Chinese says 中继 for the relay, never 中转 (glossary)', () => {
+  const zh = [...Object.values(COPY.zh), ...Object.values(TRIAL_COPY.zh)].filter(v => typeof v === 'string').join('\n');
+  assert.ok(zh.includes('公共中继'));
+  assert.doesNotMatch(zh, /中转/);
+  assert.doesNotMatch(html, /中转/);
+});

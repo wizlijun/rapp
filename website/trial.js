@@ -23,7 +23,7 @@ export const TRIAL_COPY = {
     trialFailed: '送信できませんでした。しばらくしてからお試しください。',
   },
   zh: {
-    trialTitle: '没有服务器？先用公共中转。',
+    trialTitle: '没有服务器？先用公共中继。',
     trialLead: '公测期间免费，限 100 个名额。留下邮箱，按顺序开通，激活链接发到你的邮箱。',
     trialSubmit: '申请试用',
     trialNote: '端到端加密 · 按申请顺序开通',
