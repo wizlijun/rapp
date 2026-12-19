@@ -19,17 +19,22 @@ import '../ui/tokens.dart';
 import 'layout_geometry.dart';
 import 'layout_model.dart';
 import '../ui/popup_motion.dart';
+import '../l10n/words.dart';
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 
 /// 「k 格 · 设备名…」: the cell count, then the devices of its sessions in cell order, … after two.
-String layoutSecondLine(MainState state, Layout l) {
+String layoutSecondLine(MainState state, Layout l, {PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
   final cells = cellsOf(l.root);
   final devices = <String>[];
   for (final c in cells) {
     final d = c.ref == null ? null : state.deviceName(c.ref!.device);
     if (d != null && !devices.contains(d)) devices.add(d);
   }
-  final names = devices.length > 2 ? '${devices.take(2).join('、')}…' : devices.join('、');
-  return names.isEmpty ? '${cells.length} 格' : '${cells.length} 格 · $names';
+  final sep = w.layoutCardNameSeparator;
+  final names = devices.length > 2 ? '${devices.take(2).join(sep)}…' : devices.join(sep);
+  return names.isEmpty ? w.layoutCardCells(cells.length) : '${w.layoutCardCells(cells.length)} · $names';
 }
 
 class LayoutCard extends StatelessWidget {
@@ -60,27 +65,27 @@ class LayoutCard extends StatelessWidget {
   }
 
   /// The card's menu: the label rows, 复制一份, 详情…, the projects part, and 删除… (asked first) last.
-  CardMenu _menu(String title, String second, LabelEdit labels) => CardMenu(
+  CardMenu _menu(PhoneL10n w, String title, String second, LabelEdit labels) => CardMenu(
         detail: CardDetail(lines: cardLines(title: title, kind: null, others: [second]), note: layout.note),
         primary: labelEditAction(labels),
         actions: [
           CardMenuAction(
             key: const Key('layout-copy'),
-            label: '复制一份',
+            label: w.layoutCardDuplicate,
             onPick: (_, _) async => state.copyLayout(layout.id),
           ),
         ],
         destructive: [
           CardMenuAction(
             key: const Key('layout-delete'),
-            label: '删除…',
+            label: w.layoutCardDelete,
             onPick: (c, _) async {
               final yes = await showDialog<bool>(context: c, animationStyle: popupMotion(c), builder: (_) => DeleteLayoutDialog(name: title)) == true;
               if (!yes) return;
               try {
                 state.deleteLayout(layout.id);
               } catch (e) {
-                state.say('删除失败：$e');
+                state.say(w.layoutCardDeleteFailed('$e'));
               }
             },
           ),
@@ -93,7 +98,8 @@ class LayoutCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final title = state.layoutName(layout, index);
-    final second = layoutSecondLine(state, layout);
+    final w = context.phoneWords;
+    final second = layoutSecondLine(state, layout, words: w);
     return SessionCard(
       frameKey: Key('frame-layout-${layout.id}'),
       lamp: Lamp.idle,
@@ -103,14 +109,14 @@ class LayoutCard extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
-      spoken: '布局 $title，$second',
+      spoken: w.layoutCardSpoken(title, second),
       note: layout.note,
       selected: state.loadedLayout?.id == layout.id,
       onTap: () {
         outside ? state.openLayoutOutside(layout.id) : state.loadLayout(layout.id);
         onTap?.call();
       },
-      menu: _menu(title, second, _labels),
+      menu: _menu(w, title, second, _labels),
     );
   }
 }
@@ -143,18 +149,18 @@ class _DeleteLayoutDialogState extends State<DeleteLayoutDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: Text('删除布局「${widget.name}」？'),
-        content: const Text('里面的会话不会关掉'),
+        title: Text(context.phoneWords.layoutCardDeleteTitle(widget.name)),
+        content: Text(context.phoneWords.layoutCardDeleteBody),
         actions: [
           RappButton.quiet(
             key: const Key('layout-delete-cancel'),
-            label: '取消',
+            label: context.commonWords.cancel,
             focusNode: _cancel,
             onPressed: () => Navigator.pop(context, false),
           ),
           RappButton.danger(
             key: const Key('layout-delete-ok'),
-            label: '删除',
+            label: context.phoneWords.layoutCardDeleteOk,
             onPressed: () => Navigator.pop(context, true),
           ),
         ],

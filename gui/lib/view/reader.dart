@@ -10,6 +10,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../files/came.dart';
+import '../l10n/phone/phone_now.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../ui/tokens.dart';
 import 'beside.dart' show isCard;
@@ -117,7 +119,9 @@ class ReaderPage extends StatefulWidget {
 
 class _ReaderPageState extends State<ReaderPage> {
   final _id = 'r${DateTime.now().microsecondsSinceEpoch}-${_made++}';
-  late final _companions = DocCompanions(() => widget.file, markdown: _markdown, tell: _tell)..addListener(_changed);
+  late final _companions = DocCompanions(() => widget.file,
+      markdown: _markdown, tell: _tell, words: () => mounted ? context.phoneWords : phoneWordsNow)
+    ..addListener(_changed);
   late final StreamSubscription<PageEvent> _events;
   late final bool _outline = _markdown && hasOutline(widget.text);
 
@@ -194,15 +198,16 @@ class _ReaderPageState extends State<ReaderPage> {
     try {
       await _ch.share(widget.file.path);
     } catch (_) {
-      _tell('没有分享出去');
+      if (mounted) _tell(context.phoneWords.viewNotShared);
     }
   }
 
   /// A copy beside this one, on a page over this one ([openView]), or as [showCopy] has it.
   Future<void> _follow(String rel) async {
     final f = widget.file;
+    final w = mounted ? context.phoneWords : phoneWordsNow;
     final to = copyAt(_dir, rel);
-    if (to == null) return _tell(leadsOut(_dir, rel) ? '这里打不开这个链接' : '这个文件没有取来');
+    if (to == null) return _tell(leadsOut(_dir, rel) ? w.viewLinkLeadsOut : w.viewLinkNotFetched);
     final source = f.source, sep = source.contains('/') ? '/' : r'\';
     final there = source.substring(0, source.length - nameOf(source).length) + to.below.join(sep);
     // It need not be from the same time as this one.
@@ -211,7 +216,7 @@ class _ReaderPageState extends State<ReaderPage> {
       source: there,
       device: f.device,
       deviceName: f.deviceName,
-      staleLine: f.staleLine == null ? null : gotWords(cameAt(to.path)),
+      staleLine: f.staleLine == null ? null : gotWords(cameAt(to.path), words: w),
       link: f.link?.withPath(there),
     );
     try {
@@ -219,7 +224,7 @@ class _ReaderPageState extends State<ReaderPage> {
         if (mounted) await openView(context, n, channel: _ch);
       });
     } catch (_) {
-      _tell('没有打开');
+      _tell(w.viewNotOpened);
     }
   }
 

@@ -21,6 +21,7 @@ import 'cell_menu.dart';
 import 'layout_geometry.dart';
 import 'layout_model.dart';
 import 'session_picker.dart';
+import '../l10n/words.dart';
 
 class LayoutStage extends StatefulWidget {
   /// [onReopen] is 「重开」 on a cell whose terminal ended; null: the button shows, disabled.
@@ -195,7 +196,7 @@ class _ZoomMap extends StatelessWidget {
     final focus = state.focusCell;
     return Semantics(
       button: true,
-      label: '回到布局',
+      label: context.phoneWords.layoutStageBackToLayout,
       child: GestureDetector(
         key: const Key('zoom-map'),
         behavior: HitTestBehavior.opaque,
@@ -292,7 +293,7 @@ class _CellView extends StatelessWidget {
       body = _gate(_Empty(onPlace: () => pickIntoCell(context, state, n)));
     } else if (state.entryFor(ref.key) == null && state.deviceOffline(ref.device)) {
       // Not open, and its device is away: it comes back with the device.
-      body = _gate(_Note('离线 · ${state.deviceName(ref.device)}'));
+      body = _gate(_Note(context.phoneWords.layoutStageOffline(state.deviceName(ref.device))));
     } else if (_termEnded(state, ref)) {
       final reopen = onReopen;
       // Its first press out of focus only focuses the cell (D16): 「重开」 needs a second.
@@ -421,7 +422,7 @@ class _TitleStrip extends StatelessWidget {
           if (e != null) ...[const SizedBox(width: 6), StatusLamp(e.lamp, size: 9)],
           Semantics(
             button: true,
-            label: '第 $n 格的菜单',
+            label: context.phoneWords.layoutStageCellMenu('$n'),
             child: GestureDetector(
               key: const Key('cell-more'),
               behavior: HitTestBehavior.opaque,
@@ -456,7 +457,7 @@ class _Empty extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text('＋', style: TextStyle(fontSize: 28, color: t.muted)),
             const SizedBox(height: 4),
-            Text('放一个会话', style: TextStyle(color: t.text)),
+            Text(context.phoneWords.layoutStagePlace, style: TextStyle(color: t.text)),
           ]),
         )),
       ),
@@ -484,8 +485,8 @@ class _Ended extends StatelessWidget {
     final t = RappTokens.of(context);
     return Center(
       child: ShrinkToFit(wraps: false, Row(mainAxisSize: MainAxisSize.min, children: [
-        Text('已结束 · ', style: TextStyle(color: t.muted)),
-        RappButton.secondary(key: const Key('cell-reopen'), label: '重开', onPressed: onReopen),
+        Text(context.phoneWords.layoutStageEnded, style: TextStyle(color: t.muted)),
+        RappButton.secondary(key: const Key('cell-reopen'), label: context.phoneWords.layoutStageReopen, onPressed: onReopen),
       ])),
     );
   }
@@ -508,7 +509,7 @@ class _SmallBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          child: Text('缩小了 · 点一下看清', style: TextStyle(fontSize: 12, color: t.text)),
+          child: Text(context.phoneWords.layoutStageSmall, style: TextStyle(fontSize: 12, color: t.text)),
         ),
       ),
     );

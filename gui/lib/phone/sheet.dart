@@ -7,6 +7,7 @@ import '../ui/tokens.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
 import '../ui/popup_motion.dart';
+import '../l10n/words.dart';
 
 Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
   return showModalBottomSheet<void>(
@@ -59,13 +60,13 @@ Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                row('助理', PhoneView.assistant),
+                row(sheet.phoneWords.sheetAssistant, PhoneView.assistant),
                 const SizedBox(height: 12), // Q2
-                row('资源', PhoneView.files),
+                row(sheet.phoneWords.sheetFiles, PhoneView.files),
                 const SizedBox(height: 12),
-                row('设备', PhoneView.devices),
+                row(sheet.phoneWords.devicesTitle, PhoneView.devices),
                 const SizedBox(height: 12),
-                row('设置', PhoneView.settings, dot: nav.update, dotOn: () => nav.update?.badge ?? false),
+                row(sheet.commonWords.settings, PhoneView.settings, dot: nav.update, dotOn: () => nav.update?.badge ?? false),
               ],
             ),
           ),

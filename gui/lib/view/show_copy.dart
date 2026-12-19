@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 import 'package:flutter/services.dart' show PlatformException;
 
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
@@ -217,8 +219,12 @@ bool isPlainText(String path) {
   }
 }
 
-/// Says from when a copy is. [sent]: its device sent it here.
-String gotWords(DateTime at, {bool sent = false}) => '这是 ${at.month}月${at.day}日 ${hhmm(at)} ${sent ? '送来' : '取'}的';
+/// Says from when a copy is. [sent]: its device sent it here. In [words]' language, else [phoneWordsNow].
+String gotWords(DateTime at, {bool sent = false, PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
+  final (month, day, time) = ('${at.month}', '${at.day}', hhmm(at));
+  return sent ? w.viewGotSent(month, day, time) : w.viewGotFetched(month, day, time);
+}
 
 Future<bool> _hasRunBit(String path) async => (await FileStat.stat(path)).mode & 0x49 != 0;
 
@@ -236,14 +242,17 @@ bool _readable(String path) {
 }
 
 /// Opens [f] on this device: with [showCopy] on a phone or tablet, by the system on a computer, where what could run is only
-/// shown in its folder. Gives what to tell the person about that, if anything. Never throws.
+/// shown in its folder. Gives what to tell the person about that, if anything, in [words]' language (else
+/// [phoneWordsNow]). Never throws.
 Future<String?> openCopy(ViewFile f,
     {required Future<void> Function(ViewFile f) view,
     String? os,
+    PhoneL10n? words,
     Future<bool> Function(String path)? openLocal,
     Future<bool> Function(String path)? reveal,
     Future<bool> Function(String path)? executable}) async {
   final path = f.path;
+  final w = words ?? phoneWordsNow;
   os ??= Platform.operatingSystem;
   try {
     if (caps.systemOpen) {
@@ -253,15 +262,15 @@ Future<String?> openCopy(ViewFile f,
     // A copy never has the bit; the file of a session on this very computer can.
     if (runnable(path, os, executable: os != 'windows' && await (executable ?? _hasRunBit)(path))) {
       await (reveal ?? revealInFolder)(path);
-      return '这个文件能运行，没有直接打开';
+      return w.viewRunnable;
     }
     if (await (openLocal?.call(path) ?? openWithSystem(path, OpenKind.file))) return null;
     // No app has it (SF-261212-08): text to the text editor, anything else to its folder, to be saved.
     final text = (os == 'macos' || os == 'windows') && File(path).existsSync() && _readable(path) && isPlainText(path);
     if (text && await textEditor(path)) return null;
-    return await (reveal ?? revealInFolder)(path) ? '这个格式打不开，已在文件夹里显示，可以另存到别处' : '没有能打开它的应用';
+    return await (reveal ?? revealInFolder)(path) ? w.viewRevealed : w.viewNoApp;
   } catch (_) {
-    return '没有打开';
+    return w.viewNotOpened;
   }
 }
 

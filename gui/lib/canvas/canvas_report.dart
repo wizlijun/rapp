@@ -4,6 +4,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/common/common_l10n.dart';
+import '../l10n/language.dart' show currentLanguage;
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import '../view/reader.dart' show openView;
 import '../view/show_copy.dart' show ViewFile;
@@ -12,34 +17,71 @@ import 'canvas_controller.dart';
 import 'canvas_link.dart' show CanvasFail;
 import 'live.dart' show sessionOf;
 
-const _kinds = {
-  'delivery': '交付', 'milestone': '里程碑', 'item': '工作项', 'gate': '验收', 'defect': '缺陷', 'testrun': '测试',
-  'alert': '告警', 'deploy': '部署', 'action': '处置', 'message': '消息', 'recovery': '恢复', 'risk': '风险',
-  'metric': '指标', 'slo': 'SLO',
-};
+/// A record's `kind` (canvas spec §5.3) in [words] (the app's language when not given); a word not known as it is
+/// (U20). SLO is the same in every language.
+String kindWord(String kind, [PhoneL10n? words]) {
+  final w = words ?? phoneWordsNow;
+  return (switch (kind) {
+        'delivery' => w.canvasKindDelivery,
+        'milestone' => w.canvasKindMilestone,
+        'item' => w.canvasKindItem,
+        'gate' => w.canvasKindGate,
+        'defect' => w.canvasKindDefect,
+        'testrun' => w.canvasKindTestrun,
+        'alert' => w.canvasKindAlert,
+        'deploy' => w.canvasKindDeploy,
+        'action' => w.canvasKindAction,
+        'message' => w.canvasKindMessage,
+        'recovery' => w.canvasKindRecovery,
+        'risk' => w.canvasKindRisk,
+        'metric' => w.canvasKindMetric,
+        'slo' => 'SLO',
+        _ => null,
+      }) ??
+      kind;
+}
 
-const _states = {
-  'done': '完成', 'blocked': '卡住了', 'planned': '计划中', 'hit': '达成', 'missed': '没赶上', 'todo': '待办',
-  'doing': '进行中', 'review': '评审', 'pass': '通过', 'fail': '没通过', 'waived': '豁免', 'open': '未解决',
-  'fixed': '已修复', 'closed': '已关闭', 'passed': '通过', 'failed': '没通过', 'mitigating': '处理中', 'ok': '正常',
-  'warn': '要留意', 'breach': '超标',
-};
+/// A record's `state` (canvas spec §5.3) in [words] (the app's language when not given); a word not known as it is
+/// (U20).
+String stateWord(String state, [PhoneL10n? words]) {
+  final w = words ?? phoneWordsNow;
+  return (switch (state) {
+        'done' => w.canvasStateDone,
+        'blocked' => w.canvasStateBlocked,
+        'planned' => w.canvasStatePlanned,
+        'hit' => w.canvasStateHit,
+        'missed' => w.canvasStateMissed,
+        'todo' => w.canvasStateTodo,
+        'doing' => w.canvasStateDoing,
+        'review' => w.canvasStateReview,
+        'pass' || 'passed' => w.canvasStatePassed,
+        'fail' || 'failed' => w.canvasStateFailed,
+        'waived' => w.canvasStateWaived,
+        'open' => w.canvasStateOpen,
+        'fixed' => w.canvasStateFixed,
+        'closed' => w.canvasStateClosed,
+        'mitigating' => w.canvasStateMitigating,
+        'ok' => w.canvasStateOk,
+        'warn' => w.canvasStateWarn,
+        'breach' => w.canvasStateBreach,
+        _ => null,
+      }) ??
+      state;
+}
 
-/// A record's `kind` (canvas spec §5.3) in Chinese; a word not known as it is (U20).
-String kindWord(String kind) => _kinds[kind] ?? kind;
-
-/// A record's `state` (canvas spec §5.3) in Chinese; a word not known as it is (U20).
-String stateWord(String state) => _states[state] ?? state;
-
-/// What is said when a file of the repo could not be had from [device] (its name; null when not known) for [word].
-String fetchFailWords(String word, String? device) => switch (word) {
-      'offline' => '${awayWords(device)}，取不到这个文件',
-      'not_found' => '仓库里没有这个文件',
-      'outside' => '这个文件不在项目里，不能取',
-      'too_big' => '文件太大，超过 768 KB',
-      'unsupported' => '${device == null ? '有仓库的设备' : '$device '}上的 rApp 版本旧，取不到文件',
-      _ => '没取到这个文件',
-    };
+/// What is said when a file of the repo could not be had from [device] (its name; null when not known) for [word], in
+/// [words] (the app's language when not given).
+String fetchFailWords(String word, String? device, [PhoneL10n? words]) {
+  final w = words ?? phoneWordsNow;
+  return switch (word) {
+    'offline' => w.canvasFetchOffline(awayWords(device, w)),
+    'not_found' => w.canvasFetchNotFound,
+    'outside' => w.canvasFetchOutside,
+    'too_big' => w.canvasFetchTooBig,
+    'unsupported' => device == null ? w.canvasFetchOldAppRepo : w.canvasFetchOldApp(device),
+    _ => w.canvasFetchFailed,
+  };
+}
 
 /// Shows a file brought from the repo; tests put their own in.
 @visibleForTesting
@@ -48,26 +90,29 @@ Future<void> Function(BuildContext context, ViewFile f) canvasOpenView = openVie
 /// Brings [path] (relative to the repo) from the repo device into [dataRoot] and opens it (C13); says why when it
 /// cannot, also when the report it was asked from has closed meanwhile.
 Future<void> openCanvasFile(BuildContext context, CanvasController c, String path, {required String dataRoot}) async {
+  // Taken before the wait: the report may be gone after it.
+  final w = context.phoneWords;
   final ViewFile f;
   try {
     f = await c.fetchFile(path, dataRoot: dataRoot);
   } on CanvasFail catch (e) {
     final dev = c.device;
-    c.say(fetchFailWords(e.word, dev == null ? null : c.deviceName(dev)));
+    c.say(fetchFailWords(e.word, dev == null ? null : c.deviceName(dev), w));
     return;
   } catch (e) {
     debugPrint('rapp: canvas file: $e');
-    c.say(fetchFailWords('', null));
+    c.say(fetchFailWords('', null, w));
     return;
   }
-  if (!context.mounted) return c.say('汇报关了，文件没有打开');
+  if (!context.mounted) return c.say(w.canvasReportClosed);
   await canvasOpenView(context, f);
 }
 
-/// Copies [text] and says so.
-Future<void> copyCanvasText(CanvasController c, String text) async {
+/// Copies [text] and says so, in [words] (the app's language when not given).
+Future<void> copyCanvasText(CanvasController c, String text, [CommonL10n? words]) async {
+  final w = words ?? lookupCommonL10n(currentLanguage.locale);
   await Clipboard.setData(ClipboardData(text: text));
-  c.say('已复制');
+  c.say(w.copied);
 }
 
 /// The report of [report]'s card. [computer]: there is no reader page here, a file opens in the viewer.
@@ -102,29 +147,41 @@ class CanvasReportView extends StatelessWidget {
     final style = _map(rapp['style']);
     final r = report.record;
     final now = controller.clock();
+    final w = context.phoneWords;
+    final common = context.commonWords;
 
     final title = _text(r?['title']) ?? _text(data['title']) ?? '';
     final at = _secs(r?['at']) ?? _secs(data['at']);
     final until = r == null ? null : _secs(r['until']);
-    final when = at == null ? null : canvasTime(at, now) + (until == null ? '' : ' 到 ${canvasTime(until, now)}');
+    final when = at == null
+        ? null
+        : until == null
+            ? canvasTime(at, now)
+            : w.canvasTimeRange(canvasTime(at, now), canvasTime(until, now));
 
     final rows = <(String, Widget)>[];
     Widget plain(String s) => Text(s, style: text.bodyMedium?.copyWith(color: t.text));
-    if (when != null) rows.add(('时间', plain(when)));
+    if (when != null) rows.add((w.canvasReportTime, plain(when)));
     if (r != null) {
       final by = _map(r['by']);
-      final who = _text(by['name']) ?? const {'host': 'Host', 'person': '有人', 'program': '程序'}[by['who']];
-      if (who != null) rows.add(('谁做的', plain(who)));
+      final who = _text(by['name']) ??
+          (switch (by['who']) {
+            'host' => 'Host',
+            'person' => w.canvasReportBySomeone,
+            'program' => w.canvasReportByProgram,
+            _ => null,
+          });
+      if (who != null) rows.add((w.canvasReportBy, plain(who)));
       final ref = _map(r['ref']);
       if (sessionOf(ref['session']) case final s?) {
         final shown = '${controller.deviceName(s.device)} · ${s.term.replaceFirst('term:pty:', '')}';
         final how = !controller.link.online(s.device)
-            ? '设备不在线'
+            ? w.canvasSessionDeviceOffline
             : controller.liveOf(s.device, s.term) != null
-                ? '还开着'
-                : '已经结束';
+                ? w.canvasSessionOpen
+                : w.canvasSessionEnded;
         rows.add((
-          '会话',
+          w.canvasReportSession,
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             plain(shown),
             Text(how, style: text.bodySmall?.copyWith(color: t.muted)),
@@ -133,19 +190,19 @@ class CanvasReportView extends StatelessWidget {
       }
       if (_text(ref['commit']) case final commit?) {
         rows.add((
-          '提交',
+          w.canvasReportCommit,
           Row(children: [
             Expanded(child: plain(commit.length > 8 ? commit.substring(0, 8) : commit)),
-            _SmallButton(key: const Key('canvas-copy-commit'), label: '复制', onTap: () => copyCanvasText(controller, commit)),
+            _SmallButton(key: const Key('canvas-copy-commit'), label: common.copy, onTap: () => copyCanvasText(controller, commit, common)),
           ]),
         ));
       }
     }
 
     final chips = <Widget>[
-      if (_text(r?['state']) case final s?) _Chip(stateWord(s), tone: _tone(t, style['tone'])),
-      if (_text(r?['kind']) case final k?) _Chip(kindWord(k)),
-      if (r?['layer'] == 'personal' || style['personal'] == true) const _Chip('个人'),
+      if (_text(r?['state']) case final s?) _Chip(stateWord(s, w), tone: _tone(t, style['tone'])),
+      if (_text(r?['kind']) case final k?) _Chip(kindWord(k, w)),
+      if (r?['layer'] == 'personal' || style['personal'] == true) _Chip(w.canvasReportPersonal),
     ];
     final ref = _map(r?['ref']);
     final file = _text(ref['file']), url = _text(ref['url']);
@@ -155,11 +212,11 @@ class CanvasReportView extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(child: Text('这件事的汇报', style: text.bodySmall?.copyWith(color: t.muted))),
+          Expanded(child: Text(w.canvasReportTitle, style: text.bodySmall?.copyWith(color: t.muted))),
           IconButton(
             key: const Key('canvas-report-close'),
             icon: const Icon(Icons.close, size: 20),
-            tooltip: '关闭',
+            tooltip: common.close,
             onPressed: onClose,
           ),
         ]),
@@ -186,17 +243,17 @@ class CanvasReportView extends StatelessWidget {
         if (file != null)
           _Link(
             key: const Key('canvas-open-file'),
-            what: '文件',
+            what: w.canvasLinkFile,
             target: file,
-            action: computer ? '打开 ›' : '在阅读页打开 ›',
+            action: computer ? w.canvasOpenHere : w.canvasOpenInReader,
             onTap: () => openCanvasFile(context, controller, file, dataRoot: dataRoot),
           ),
         if (url != null)
           _Link(
             key: const Key('canvas-open-url'),
-            what: '网址',
+            what: w.canvasLinkUrl,
             target: url,
-            action: '在浏览器打开 ›',
+            action: w.canvasOpenInBrowser,
             onTap: () => openLink(context, url),
           ),
       ]),

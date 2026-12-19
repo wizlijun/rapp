@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../ui/alert_marks.dart';
 import '../ui/command_fold.dart';
 import '../ui/tokens.dart';
@@ -14,9 +15,6 @@ import 'phone_voice.dart';
 import 'replies.dart';
 import 'reply_model.dart';
 import 'widgets.dart';
-
-const _sourceAgent = '它自己写的要点 · 点上面的字看全文';
-const _sourceRule = '取自计划原文 · 点上面的字看全文';
 
 class ReplyActions extends StatelessWidget {
   const ReplyActions({
@@ -59,6 +57,7 @@ class ReplyActions extends StatelessWidget {
 
   Widget _build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.phoneWords, common = context.commonWords;
     final style = Theme.of(context).textTheme.bodyMedium!;
     final outcome = replies.outcomeOf(item.id);
     final mono = t.monoOf(style.copyWith(color: t.text));
@@ -104,7 +103,7 @@ class ReplyActions extends StatelessWidget {
         }
         children.add(Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: Text(item.pointsBy == PointsBy.rule ? _sourceRule : _sourceAgent, style: style.copyWith(color: t.muted)),
+          child: Text(item.pointsBy == PointsBy.rule ? w.replySourceRule : w.replySourceAgent, style: style.copyWith(color: t.muted)),
         ));
       case ReplyKind.options:
       case ReplyKind.done:
@@ -120,37 +119,37 @@ class ReplyActions extends StatelessWidget {
     switch (reply.kind) {
       case ReplyKind.approve:
         if (reply.buttons.isNotEmpty) {
-          children.add(_own(reply.buttons));
+          children.add(_own(context, reply.buttons));
           break;
         }
         if (reply.denySays && reply.allow != null && reply.deny != null) {
           final (allow, deny) = (reply.allow!, reply.deny!);
           children.add(_SaysNo(
             armKey: _arm,
-            allowWord: reply.allowWord ?? '允许这一次',
+            allowWord: reply.allowWord ?? common.allowOnce,
             risky: reply.risk != null,
-            onDeny: (said) => _keys(deny, '已拒绝', text: said.trim().isEmpty ? null : said.trim()),
-            onAllow: () => _keys(allow, '已允许'),
+            onDeny: (said) => _keys(deny, w.replyDenied, text: said.trim().isEmpty ? null : said.trim()),
+            onAllow: () => _keys(allow, w.replyAllowed),
           ));
           break;
         }
         final deny = reply.deny;
         final allow = reply.allow;
         if (allow == null && deny != null) {
-          final refuse = PhoneHoldButton(label: '拒绝', armKey: _arm, onSend: () => _keys(deny, '已拒绝'));
-          children.add(onGoLook == null ? refuse : _pair(refuse, PhoneButton(label: '进去看', primary: true, tall: true, onPressed: onGoLook)));
+          final refuse = PhoneHoldButton(label: common.deny, armKey: _arm, onSend: () => _keys(deny, w.replyDenied));
+          children.add(onGoLook == null ? refuse : _pair(refuse, PhoneButton(label: w.replyGoIn, primary: true, tall: true, onPressed: onGoLook)));
           break;
         }
         children.add(_pair(
           deny == null
               ? null
-              : PhoneHoldButton(label: '拒绝', armKey: _arm, onSend: () => _keys(deny, '已拒绝')),
+              : PhoneHoldButton(label: common.deny, armKey: _arm, onSend: () => _keys(deny, w.replyDenied)),
           PhoneHoldButton(
-            label: '允许',
+            label: w.replyAllow,
             armKey: _arm,
             primary: true,
             risky: reply.risk != null,
-            onSend: allow == null ? null : () => _keys(allow, '已允许'),
+            onSend: allow == null ? null : () => _keys(allow, w.replyAllowed),
           ),
         ));
       case ReplyKind.options:
@@ -161,25 +160,25 @@ class ReplyActions extends StatelessWidget {
             label: reply.options[i],
             armKey: _arm,
             leading: Text('${i + 1}', style: mono.copyWith(fontWeight: FontWeight.w600)),
-            onSend: () => _keys(keys, '已回复 ${i + 1}'),
+            onSend: () => _keys(keys, w.replyAnswered('${i + 1}')),
           ));
         }
         // No 「说一句」 here: Enter on the question picks its first item, and a free answer is not probed yet.
       case ReplyKind.review:
         final ok = reply.planOk;
         children.add(_pair(
-          voice?.call('要改', ReplyVoiceUse.revise),
+          voice?.call(w.replyRevise, ReplyVoiceUse.revise),
           PhoneHoldButton(
-            label: '同意',
+            label: w.replyApprove,
             armKey: _arm,
             primary: true,
-            onSend: ok == null ? null : () => _keys(ok, '已同意', plan: true),
+            onSend: ok == null ? null : () => _keys(ok, w.replyApproved, plan: true),
           ),
         ));
       case ReplyKind.done:
         children.add(_pair(
-          voice?.call('说一句', ReplyVoiceUse.say),
-          PhoneButton(label: '知道了', primary: true, tall: true, onPressed: onGotIt),
+          voice?.call(w.replySay, ReplyVoiceUse.say),
+          PhoneButton(label: w.replyGotIt, primary: true, tall: true, onPressed: onGotIt),
         ));
       case ReplyKind.none:
         break;
@@ -188,7 +187,7 @@ class ReplyActions extends StatelessWidget {
   }
 
   /// The program's own buttons: in a row as long as they fit, else with the last (the first of the program) on top.
-  Widget _own(List<ReplyButton> buttons) {
+  Widget _own(BuildContext context, List<ReplyButton> buttons) {
     final row = buttons.length <= 3 && buttons.every((b) => b.label.length <= 6);
     final all = <Widget>[
       for (final b in buttons)
@@ -202,7 +201,8 @@ class ReplyActions extends StatelessWidget {
           dense: buttons.length > 2,
           onSend: () => _keys(b.keys, b.word),
         ),
-      if (buttons.length == 1 && onGoLook != null) PhoneButton(label: '进去看', primary: true, tall: true, onPressed: onGoLook),
+      if (buttons.length == 1 && onGoLook != null)
+        PhoneButton(label: context.phoneWords.replyGoIn, primary: true, tall: true, onPressed: onGoLook),
     ];
     if (!row) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -238,7 +238,7 @@ class ReplyActions extends StatelessWidget {
     return Row(children: [
       Expanded(child: word),
       const SizedBox(width: 12),
-      PhoneButton(label: '进去看', tall: true, onPressed: onGoLook),
+      PhoneButton(label: context.phoneWords.replyGoIn, tall: true, onPressed: onGoLook),
     ]);
   }
 }
@@ -274,14 +274,14 @@ class _SaysNoState extends State<_SaysNo> {
         key: const Key('rapp-said'),
         controller: _said,
         maxLength: 200,
-        decoration: const InputDecoration(hintText: '拒绝时可以说一句（不填也行）', counterText: ''),
+        decoration: InputDecoration(hintText: context.phoneWords.replyDenyHint, counterText: ''),
         // On-screen keyboard typing: no key event, so the app lock's idle count hears of it here.
         onChanged: (_) => userInput(),
       ),
       const SizedBox(height: 12),
       IntrinsicHeight(
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(child: PhoneHoldButton(label: '拒绝', armKey: widget.armKey, onSend: () => widget.onDeny(_said.text))),
+          Expanded(child: PhoneHoldButton(label: context.commonWords.deny, armKey: widget.armKey, onSend: () => widget.onDeny(_said.text))),
           const SizedBox(width: 12),
           Expanded(
             child: PhoneHoldButton(label: widget.allowWord, armKey: widget.armKey, primary: true, risky: widget.risky, onSend: widget.onAllow),

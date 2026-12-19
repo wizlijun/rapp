@@ -1,5 +1,7 @@
 // Layout model: up to 4 numbered cells on one stage (design §6.1). Pure Dart, immutable edits.
 import '../term/term_id.dart';
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 
 const maxCells = 4;
 
@@ -289,14 +291,15 @@ class Layout {
 }
 
 /// The suggested title when the user set none (D22): rule-based only.
-String autoName(Layout l, {required String Function(CellRef) dirOf, required int index}) {
+String autoName(Layout l, {required String Function(CellRef) dirOf, required int index, PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
   final refs = [for (final c in cellsOf(l.root)) if (c.ref != null) c.ref!];
   if (refs.isNotEmpty) {
     final dirs = {for (final r in refs) dirOf(r)};
     if (dirs.length == 1 && dirs.first.isNotEmpty) {
       final allTerm = refs.every((r) => isTermApp(r.bundle));
-      return '${dirs.first} · ${refs.length} 个${allTerm ? '终端' : '会话'}';
+      return allTerm ? w.layoutModelAutoTerminals(dirs.first, refs.length) : w.layoutModelAutoSessions(dirs.first, refs.length);
     }
   }
-  return '布局 ${index + 1}';
+  return w.layoutModelAutoNumbered('${index + 1}');
 }

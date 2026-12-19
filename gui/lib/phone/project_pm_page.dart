@@ -7,6 +7,7 @@ import '../ui/project_pm.dart';
 import '../ui/projects.dart' show orderedProjects;
 import '../ui/tokens.dart';
 import 'widgets.dart';
+import '../l10n/words.dart';
 
 Future<void> openProjectPmPage(BuildContext context, MainState state) => Navigator.of(context).push(
   MaterialPageRoute<void>(
@@ -27,7 +28,7 @@ class ProjectPmPage extends StatelessWidget {
     return Scaffold(
       backgroundColor: t.bg,
       body: PhonePage(
-        title: '项目经理',
+        title: context.phoneWords.pmTitle,
         onBack: onBack,
         child: ListenableBuilder(
           listenable: state,
@@ -39,13 +40,13 @@ class ProjectPmPage extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                    '每个项目归一台设备上的 Host 管。点一行换一台，或者去掉。',
+                    context.phoneWords.pmIntro,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted),
                   ),
                 ),
                 if (projects.isEmpty)
                   Text(
-                    '还没有项目。',
+                    context.phoneWords.pmEmpty,
                     key: const Key('pm-page-empty'),
                     style: style?.copyWith(color: t.muted),
                   ),
