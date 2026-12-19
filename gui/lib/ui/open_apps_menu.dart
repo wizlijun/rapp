@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../hub_client.dart';
+import '../l10n/words.dart';
 import 'controls.dart';
 import 'device_apps.dart';
 import 'lamp.dart';
@@ -15,7 +16,7 @@ import 'password_prompt.dart';
 import 'main_state.dart';
 import 'session_model.dart';
 import 'term_restore_dialog.dart' show showTermRestore;
-import 'terms_entry.dart' show termsEntry, termsEntryName;
+import 'terms_entry.dart' show termsEntry, termsEntryLabel, termsEntryName;
 import 'tokens.dart';
 import 'workspace_store.dart' show AppRef;
 
@@ -46,7 +47,7 @@ Future<void> showOpenAppsMenu(BuildContext anchor, MainState state, String id) {
   return showGeneralDialog<void>(
     context: anchor,
     barrierDismissible: true,
-    barrierLabel: '关闭',
+    barrierLabel: anchor.commonWords.close,
     barrierColor: Colors.transparent,
     transitionDuration: Duration.zero,
     pageBuilder: (context, _, _) => CustomSingleChildLayout(
@@ -186,14 +187,15 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
     final apps = p?.apps;
     final offline = p?.lamp == Lamp.offline && p?.error != null;
     final termError = state.hub?.termLists[id]?.error;
+    final w = context.uiMWords;
     return [
       if (offline) disconnectWord(p!.error),
-      if (apps == null && !offline) '正在读取…',
-      if (apps != null && apps.capabilities?['graphical'] == false) '这台设备支持文本终端和端口分享，暂不提供应用画面',
+      if (apps == null && !offline) w.openAppsLoading,
+      if (apps != null && apps.capabilities?['graphical'] == false) w.openAppsNoScreens,
       if (apps != null && apps.capabilities?['graphical'] != false && apps.apps.isEmpty && !groups.any((g) => g.idle.isNotEmpty))
-        '对方没有可共享的窗口',
-      if (termError != null) '终端：$termError',
-      if (groups.isNotEmpty && shown.isEmpty) '没有匹配的应用',
+        w.openAppsNoWindows,
+      if (termError != null) w.openAppsTermError(termError),
+      if (groups.isNotEmpty && shown.isEmpty) w.openAppsNoMatch,
     ];
   }
 
@@ -225,7 +227,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
               builder: (context, _) {
                 final p = state.probes[id];
                 final groups = state.appGroupsOf(id);
-                final shown = filterAppGroups(groups, _filter.text, shownAs: (a) => state.titleOf(id, a.app, a.name));
+                final shown = filterAppGroups(groups, _filter.text, shownAs: (a) => _shownOf(context, a));
                 _rows = [for (final g in shown) ...g.apps];
                 final notes = _notes(p, groups, shown);
                 var i = 0;
@@ -249,7 +251,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                               alignment: Alignment.centerLeft,
                               child: RappButton.secondary(
                                 key: const Key('enter-password'),
-                                label: '输入密码',
+                                label: context.uiMWords.openAppsEnterPassword,
                                 onPressed: state.hubUsable
                                     ? () => askDevicePassword(context,
                                         device: state.deviceName(id), login: (pw) => state.loginDevice(id, pw))
@@ -278,11 +280,11 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                           controller: _filter,
                           // On iOS focusing would raise the on-screen keyboard over the menu.
                           autofocus: !_touch,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             isDense: true,
-                            hintText: '输入筛选…',
-                            prefixIcon: Icon(Icons.search, size: 16),
-                            prefixIconConstraints: BoxConstraints(minWidth: 28),
+                            hintText: context.uiMWords.openAppsFilterHint,
+                            prefixIcon: const Icon(Icons.search, size: 16),
+                            prefixIconConstraints: const BoxConstraints(minWidth: 28),
                           ),
                           onChanged: (_) => setState(() => _pickApp = null),
                           onSubmitted: (_) => _openPicked(),
@@ -303,7 +305,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                               _close();
                               state.showDevice(id);
                             },
-                            child: Text('设备详情 ›', style: TextStyle(color: t.info)),
+                            child: Text(context.uiMWords.openAppsDeviceDetails, style: TextStyle(color: t.info)),
                           ),
                         ),
                       ],
@@ -322,6 +324,10 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
     );
   }
 
+  /// What row [a] is called: its label's title, else its name; the 终端 entry in the app's language.
+  String _shownOf(BuildContext context, HubApp a) =>
+      state.titleOf(id, a.app, a.app == termsEntry ? termsEntryLabel(context.uiMWords) : a.name);
+
   /// [running] false: an app opened before that is not running now; a tap starts it. [indent]: a 桌面 part's row.
   Widget _row(BuildContext context, HubApp a, int index, {bool running = true, double indent = 0}) {
     final t = RappTokens.of(context);
@@ -331,17 +337,20 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
     // Paper: the picked row is a solid black block, everything on it white.
     final block = picked && t.eink;
     final quiet = block ? small?.copyWith(color: t.pickInk) : small;
+    final w = context.uiMWords;
     final word = switch (session?.lamp) {
       null => picked
-          ? (a.app == termsEntry ? state.favoriteVerb(AppRef(id, termsEntry, termsEntryName)) : '打开')
+          ? (a.app == termsEntry ? state.favoriteVerb(AppRef(id, termsEntry, termsEntryName)) : w.sessionModelOpen)
           : (running ? '' : notRunningWord),
-      Lamp.connecting => '连接中',
-      Lamp.disconnected => '已断开',
-      _ => '已打开',
+      Lamp.connecting => w.openAppsConnecting,
+      Lamp.disconnected => w.sessionBlockDisconnected,
+      _ => w.openAppsAlreadyOpen,
     };
-    final shown = state.titleOf(id, a.app, a.name);
+    // The 终端 entry's name is data (termsEntryName); it shows in the app's language.
+    final name = a.app == termsEntry ? termsEntryLabel(w) : a.name;
+    final shown = _shownOf(context, a);
     final fav = state.isFavorite(id, a.app);
-    final favWord = fav ? '取消常用' : '设为常用';
+    final favWord = fav ? w.openAppsUnfavorite : w.openAppsFavorite;
     // Like the device panel: a row already connecting does not open again.
     final tappable = _canOpen && session?.lamp != Lamp.connecting;
     return SizedBox(
@@ -350,8 +359,8 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
       child: Semantics(
         button: true,
         enabled: tappable,
-        label: [shown, if (shown != a.name) a.name, session == null ? '没打开' : word, if (!running) notRunningWord, if (fav) '常用']
-            .join('，'),
+        label: [shown, if (shown != name) name, session == null ? w.openAppsNotOpen : word, if (!running) notRunningWord, if (fav) w.sessionBlockFavorite]
+            .join(w.sessionBlockListSep),
         child: Material(
           key: Key('open-apps-row-${a.app}'),
           type: MaterialType.transparency,
@@ -390,10 +399,10 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                           ),
                         ),
                         // A labelled app: its own name in small type after the label's title (spec §7.6).
-                        if (shown != a.name) ...[
+                        if (shown != name) ...[
                           const SizedBox(width: 6),
                           Flexible(
-                            child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
+                            child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
                           ),
                         ],
                       ],

@@ -3,6 +3,8 @@
 // The side panel and the switcher have no such line.
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/words.dart';
 import 'controls.dart';
 import 'main_state.dart';
 import 'popup_motion.dart';
@@ -22,7 +24,7 @@ class EndedLine extends StatelessWidget {
     if (n == 0) return const SizedBox.shrink();
     final t = RappTokens.of(context);
     final touch = touchPlatform(Theme.of(context).platform);
-    final words = '已结束 $n 个';
+    final words = context.uiMWords.projectEndedCount(n);
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Semantics(
@@ -86,7 +88,7 @@ class _ProjectEndedDialogState extends State<ProjectEndedDialog> {
 
   String get _scopeName {
     final s = state.scope;
-    if (s.projectId == null) return '自由区';
+    if (s.projectId == null) return MainState.freeZoneLabel;
     return state.projects.where((p) => p.id == s.projectId).firstOrNull?.name ?? '';
   }
 
@@ -102,21 +104,22 @@ class _ProjectEndedDialogState extends State<ProjectEndedDialog> {
             });
           }
           final t = RappTokens.of(context);
+          final w = context.uiMWords;
           return AlertDialog(
             key: const Key('project-ended'),
-            title: Text('恢复终端 · $_scopeName · ${state.deviceName(widget.device)}'),
+            title: Text(w.projectEndedTitle(_scopeName, state.deviceName(widget.device))),
             content: SizedBox(
               width: 420,
               child: SingleChildScrollView(
                 child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  for (final e in ended) _row(e, t),
+                  for (final e in ended) _row(e, t, w),
                 ]),
               ),
             ),
             actions: [
               RappButton.secondary(
                 key: const Key('ended-forget-all'),
-                label: '全部清掉',
+                label: w.projectEndedClearAll,
                 onPressed: ended.isEmpty || _busy.isNotEmpty
                     ? null
                     : () => _act([for (final e in ended) e.app],
@@ -124,7 +127,7 @@ class _ProjectEndedDialogState extends State<ProjectEndedDialog> {
               ),
               RappButton.primary(
                 key: const Key('ended-close'),
-                label: '关闭',
+                label: context.commonWords.close,
                 onPressed: () => Navigator.of(context).pop(),
               ),
             ],
@@ -132,7 +135,7 @@ class _ProjectEndedDialogState extends State<ProjectEndedDialog> {
         },
       );
 
-  Widget _row(EndedMember e, RappTokens t) {
+  Widget _row(EndedMember e, RappTokens t, UiML10n w) {
     final busy = _busy.contains(e.app);
     return Padding(
       key: Key('ended-row-${e.app}'),
@@ -141,13 +144,13 @@ class _ProjectEndedDialogState extends State<ProjectEndedDialog> {
         Expanded(child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
         _Word(
           key: Key('ended-forget-${e.app}'),
-          label: '清掉',
+          label: w.projectEndedClear,
           color: t.muted,
           onTap: busy ? null : () => _act([e.app], () => state.forgetEndedMembers(widget.device, [e.app])),
         ),
         _Word(
           key: Key('ended-resume-${e.app}'),
-          label: '接回',
+          label: w.projectEndedResume,
           color: t.accent,
           onTap: busy ? null : () => _act([e.app], () => state.resumeEndedMember(widget.device, e.app)),
         ),

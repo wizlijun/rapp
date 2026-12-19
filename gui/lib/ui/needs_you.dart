@@ -9,6 +9,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import '../phone/replies.dart';
 import '../phone/reply_model.dart';
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
@@ -85,7 +87,7 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
     return Semantics(
       button: true,
       selected: open,
-      label: n == 0 ? '需要你：没有' : '需要你：$n 件',
+      label: n == 0 ? context.uiMWords.needsYouCountNone : context.uiMWords.needsYouCount(n),
       excludeSemantics: true,
       onTap: () => _s.toggleCorner(Corner.needs),
       child: Material(
@@ -170,10 +172,10 @@ class _NeedsList extends StatelessWidget {
       key: const ValueKey('quiet-fold-needs-widget'),
       foldKey: 'needs-quiet-fold',
       count: quiet.length,
-      label: '已忽略 ${quiet.length}',
+      label: context.uiMWords.needsYouIgnoredCount(quiet.length),
       resetToken: state.scopeEpoch,
       onToggle: state.logNeedsFold,
-      children: [for (final n in quiet) _quietRow(t, n)],
+      children: [for (final n in quiet) _quietRow(context, t, n)],
     );
     if (needs.isEmpty) {
       return SingleChildScrollView(
@@ -184,7 +186,7 @@ class _NeedsList extends StatelessWidget {
             child: Row(children: [
               const StatusLamp(Lamp.active),
               const SizedBox(width: 8),
-              Expanded(child: Text('没有需要你处理的事', style: TextStyle(color: t.muted))),
+              Expanded(child: Text(context.uiMWords.needsYouNothing, style: TextStyle(color: t.muted))),
             ]),
           ),
           if (outside.isNotEmpty) fold,
@@ -208,13 +210,14 @@ class _NeedsList extends StatelessWidget {
 
   /// One row: its sentence, at most one button, and ✕ (needs-ignore spec §7). A tap on the row goes there.
   Widget _row(BuildContext c, RappTokens t, NeedItem n) {
+    final w = c.uiMWords;
     final where = switch (n.kind) {
-      NeedKind.device || NeedKind.resource => '查看这台设备',
-      NeedKind.component => '打开本机的组件',
-      NeedKind.aiUsage => '到全景看看',
+      NeedKind.device || NeedKind.resource => w.needsYouShowDevice,
+      NeedKind.component => w.needsYouOpenComponents,
+      NeedKind.aiUsage => w.needsYouSeeOverview,
       NeedKind.hostSuggest => hostSetUpWord,
-      NeedKind.hostCron => '打开 Host 设置',
-      _ => '切到这个会话',
+      NeedKind.hostCron => w.needsYouOpenHostSettings,
+      _ => w.needsYouGoToSession,
     };
     final go = switch (n.kind) {
       NeedKind.component => () => _components(c),
@@ -225,7 +228,7 @@ class _NeedsList extends StatelessWidget {
     final grey = n.greyWord;
     final text = grey != null ? '${n.text} · $grey' : n.text;
     final button = grey != null ? null : _button(c, n, go);
-    final answers = grey != null ? null : _answers(t, n);
+    final answers = grey != null ? null : _answers(c, t, n);
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -245,7 +248,7 @@ class _NeedsList extends StatelessWidget {
                 Semantics(
                   container: true,
                   button: grey == null,
-                  label: grey != null ? '${n.text}，$grey' : '${n.text}，$where',
+                  label: w.needsYouRowLabel(n.text, grey ?? where),
                   excludeSemantics: true,
                   onTap: grey != null
                       ? null
@@ -257,7 +260,7 @@ class _NeedsList extends StatelessWidget {
                   child: Text(text,
                       maxLines: n.kind == NeedKind.modelStop ? 6 : 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
                 ),
-                if (n.raw case final raw?) CommandFold(key: Key('need-raw-${n.target}'), label: '看原文', command: raw, fontSize: t.textSize - 1),
+                if (n.raw case final raw?) CommandFold(key: Key('need-raw-${n.target}'), label: w.needsYouShowOriginal, command: raw, fontSize: t.textSize - 1),
                 ?answers,
               ]),
             ),
@@ -275,28 +278,29 @@ class _NeedsList extends StatelessWidget {
           state.logNeedAct(n, action);
           f();
         };
+    final w = c.uiMWords;
     switch (n.kind) {
       case NeedKind.hostSuggest:
         return Row(mainAxisSize: MainAxisSize.min, children: [
           RappButton.secondary(
-              key: Key('need-nothanks-${n.target}'), label: '不用', onPressed: act('nothanks', () => state.ignoreNeed(n, via: 'x'))),
+              key: Key('need-nothanks-${n.target}'), label: w.needsYouNoThanks, onPressed: act('nothanks', () => state.ignoreNeed(n, via: 'x'))),
           const SizedBox(width: 8),
           RappButton.accent(key: Key('need-host-${n.target}'), label: '$hostSetUpWord ›', onPressed: act('host', go)),
         ]);
       case NeedKind.hostCron:
         // 批准 only where the whole command shows: the Host's settings (cron spec §12).
         return Row(mainAxisSize: MainAxisSize.min, children: [
-          RappButton.secondary(key: Key('need-cron-reject-${n.target}'), label: '不要', onPressed: act('reject', () => _reject(n))),
+          RappButton.secondary(key: Key('need-cron-reject-${n.target}'), label: w.needsYouReject, onPressed: act('reject', () => _reject(n))),
           const SizedBox(width: 8),
-          RappButton.accent(key: Key('need-cron-look-${n.target}'), label: '去看看', onPressed: act('look', go)),
+          RappButton.accent(key: Key('need-cron-look-${n.target}'), label: w.needsYouTakeLook, onPressed: act('look', go)),
         ]);
       case NeedKind.component:
-        return RappButton.secondary(key: const Key('need-components'), label: '去看看', onPressed: act('components', go));
+        return RappButton.secondary(key: const Key('need-components'), label: w.needsYouTakeLook, onPressed: act('components', go));
       // A terminal whose AI CLI did not start (model tier spec §3): going there is where the model is named.
       case NeedKind.terminal || NeedKind.modelStop:
         return RappButton.accent(
           key: Key('need-open-${n.target}'),
-          label: '打开',
+          label: w.needsYouOpen,
           onPressed: state.hubUsable
               ? act('open', () {
                   state.openOrSwitch(n.device!, n.target, n.title!);
@@ -306,11 +310,11 @@ class _NeedsList extends StatelessWidget {
         );
       case NeedKind.app:
         return RappButton.secondary(
-            key: Key('need-look-${n.target}'), label: '看看', onPressed: act('look', () => state.goToNeed(n)));
+            key: Key('need-look-${n.target}'), label: w.needsYouLook, onPressed: act('look', () => state.goToNeed(n)));
       // A kept terminal its device stopped opening again (kept-restart spec §5): 「恢复」 opens it again by hand.
       case NeedKind.keptStop:
         return RappButton.accent(
-            key: Key('need-restore-${n.target}'), label: '恢复', onPressed: state.hubUsable ? act('restore', go) : null);
+            key: Key('need-restore-${n.target}'), label: w.needsYouReopen, onPressed: state.hubUsable ? act('restore', go) : null);
       case NeedKind.session:
         return RappButton.accent(
           key: Key('need-reconnect-${n.target}'),
@@ -324,14 +328,14 @@ class _NeedsList extends StatelessWidget {
         );
       case NeedKind.device:
         return RappButton.secondary(
-            key: Key('need-show-${n.target}'), label: '查看', onPressed: act('show', () => state.showDevice(n.target)));
+            key: Key('need-show-${n.target}'), label: w.needsYouView, onPressed: act('show', () => state.showDevice(n.target)));
       // CPU, memory or a disk on a Mac: 「找原因」 opens 资源诊断 (SF-261211-01 §11). The rest only remind: what to do
       // about it, and on which device, is the person's call (needs-ignore spec §12).
       case NeedKind.resource:
         final device = n.device;
         if (device == null || !diagnosable(n.title) || !state.canDiagnose(device)) return null;
         return RappButton.secondary(
-            key: Key('need-diag-${n.target}'), label: '找原因', onPressed: act('diag', () => _diagnose(c, device)));
+            key: Key('need-diag-${n.target}'), label: w.needsYouFindCause, onPressed: act('diag', () => _diagnose(c, device)));
       // A tier reminder (model tier spec §6) holds nothing back either: the row goes to its terminal.
       case NeedKind.aiUsage || NeedKind.modelTier:
         return null;
@@ -342,7 +346,7 @@ class _NeedsList extends StatelessWidget {
   /// and 「拒绝」, with the phone's keys (answer-in-place spec §2); null when the phone would give neither. A risky yes
   /// takes a second press. Sent through the phone's reply controller: once per question, never to a newer one; its
   /// word stands in for the buttons until the question moves.
-  Widget? _answers(RappTokens t, NeedItem n) {
+  Widget? _answers(BuildContext c, RappTokens t, NeedItem n) {
     if (n.kind != NeedKind.terminal) return null;
     final reply = _replyOf(n);
     final allow = reply.allow, deny = reply.deny, target = reply.target;
@@ -356,7 +360,10 @@ class _NeedsList extends StatelessWidget {
           };
     final small = TextStyle(color: t.muted, fontSize: t.textSize - 1);
     final risk = reply.risk;
-    final riskLine = risk == null ? null : '${risk.word}：${risk.why}';
+    final w = c.uiMWords;
+    final riskLine = risk == null ? null : w.needsYouRiskLine(risk.word, risk.why);
+    // The card's own 「永远要问：…」 line says what [riskLine] says: shown once.
+    final riskNote = risk == null ? null : uiMNow.cardAlwaysAsk(risk.why);
     final quote = reply.quote;
     final outcome = replies.outcomeOf(id);
     final Widget act;
@@ -365,8 +372,8 @@ class _NeedsList extends StatelessWidget {
           key: Key('need-replied-${n.target}'),
           style: TextStyle(color: outcome.failed ? t.warn : t.text, fontWeight: FontWeight.w600));
     } else {
-      final yes = allow == null ? null : send('allow', allow, '已允许');
-      final yesWord = reply.allowWord ?? (reply.lasting ? '允许' : '允许这一次');
+      final yes = allow == null ? null : send('allow', allow, w.needsYouAllowed);
+      final yesWord = reply.allowWord ?? (reply.lasting ? w.needsYouAllow : c.commonWords.allowOnce);
       act = Wrap(spacing: 8, runSpacing: 4, children: [
         if (allow != null)
           risk != null
@@ -376,7 +383,7 @@ class _NeedsList extends StatelessWidget {
                   child: ConfirmButton(key: ValueKey(('need-confirm', id, reply.seq)), label: yesWord, onConfirmed: yes))
               : RappButton.accent(key: Key('need-allow-${n.target}'), label: yesWord, onPressed: yes),
         if (deny != null)
-          RappButton.secondary(key: Key('need-deny-${n.target}'), label: '拒绝', onPressed: send('deny', deny, '已拒绝')),
+          RappButton.secondary(key: Key('need-deny-${n.target}'), label: c.commonWords.deny, onPressed: send('deny', deny, w.needsYouDenied)),
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -389,7 +396,7 @@ class _NeedsList extends StatelessWidget {
             style: t.monoOf(TextStyle(color: t.text, fontSize: t.textSize - 1))),
       if (riskLine != null) Builder(builder: (c) => alertText(c, riskLine, style: TextStyle(fontSize: t.textSize - 1))),
       for (final l in (reply.note ?? '').split('\n'))
-        if (l.isNotEmpty && l != riskLine) Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
+        if (l.isNotEmpty && l != riskLine && l != riskNote) Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
       if (reply.fold case final f?)
         CommandFold(
             key: ValueKey(('command-fold', id, reply.seq)),
@@ -413,11 +420,11 @@ class _NeedsList extends StatelessWidget {
     final side = touchPlatform(Theme.of(c).platform) ? 44.0 : 32.0;
     return Semantics(
       button: true,
-      label: '忽略',
+      label: c.uiMWords.needsYouIgnore,
       excludeSemantics: true,
       onTap: () => state.ignoreNeed(n),
       child: Tooltip(
-        message: '忽略',
+        message: c.uiMWords.needsYouIgnore,
         child: InkWell(
           key: Key('need-ignore-${n.target}'),
           customBorder: const CircleBorder(),
@@ -429,7 +436,8 @@ class _NeedsList extends StatelessWidget {
   }
 
   /// A row in 「已忽略」: its sentence, then 这类以后不提醒 (or that it already is) and 恢复.
-  Widget _quietRow(RappTokens t, NeedItem n) {
+  Widget _quietRow(BuildContext c, RappTokens t, NeedItem n) {
+    final w = c.uiMWords;
     final muted = state.needMuted(n);
     return Container(
       key: Key('need-quiet-${n.target}'),
@@ -439,11 +447,11 @@ class _NeedsList extends StatelessWidget {
         Expanded(child: Text(n.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted))),
         const SizedBox(width: 8),
         if (muted)
-          Text('这类不提醒', key: Key('need-muted-${n.target}'), style: TextStyle(color: t.muted, fontSize: t.textSize - 1))
+          Text(w.needsYouMuted, key: Key('need-muted-${n.target}'), style: TextStyle(color: t.muted, fontSize: t.textSize - 1))
         else
-          RappButton.quiet(key: Key('need-mute-${n.target}'), label: '这类以后不提醒', onPressed: () => state.muteNeed(n)),
+          RappButton.quiet(key: Key('need-mute-${n.target}'), label: w.needsYouMute, onPressed: () => state.muteNeed(n)),
         const SizedBox(width: 4),
-        RappButton.secondary(key: Key('need-restore-${n.target}'), label: '恢复', onPressed: () => state.restoreNeed(n)),
+        RappButton.secondary(key: Key('need-restore-${n.target}'), label: w.needsYouRestore, onPressed: () => state.restoreNeed(n)),
       ]),
     );
   }

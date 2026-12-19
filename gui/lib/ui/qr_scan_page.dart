@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../connect_qr.dart' show readQr;
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import 'controls.dart';
 
 /// How a scan ended.
@@ -40,10 +42,10 @@ final class ScanNoCamera extends ScanResult {
 typedef QrScanner = Future<ScanResult> Function(BuildContext context);
 
 /// The line under the camera on the scan page.
-const scanHint = '对准电脑上 rApp 的二维码';
+String get scanHint => uiMNow.qrScanHint;
 
-const cameraDeniedText = '相机没有开放给 rApp，去系统设置里打开。也可以粘贴连接串，或者手填 ID 和密码';
-const noCameraText = '相机打不开。可以粘贴连接串，或者手填 ID 和密码';
+String get cameraDeniedText => uiMNow.qrScanCameraDenied;
+String get noCameraText => uiMNow.qrScanNoCamera;
 
 /// Phones and tablets scan; macOS, Windows and Linux have no 扫码.
 bool scanSupported(TargetPlatform p) => p == TargetPlatform.iOS || p == TargetPlatform.android;
@@ -173,14 +175,15 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver {
               ),
             ]),
           ),
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text(scanHint, style: TextStyle(color: Colors.white), textAlign: TextAlign.center),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(context.uiMWords.qrScanHint,
+                style: const TextStyle(color: Colors.white), textAlign: TextAlign.center),
           ),
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
             child: RappButton.secondary(
-                key: const Key('scan-cancel'), label: '取消', onPressed: () => _finish(const ScanCancelled())),
+                key: const Key('scan-cancel'), label: context.commonWords.cancel, onPressed: () => _finish(const ScanCancelled())),
           ),
         ]),
       ),

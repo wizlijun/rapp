@@ -4,13 +4,17 @@ import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import 'tokens.dart';
 import 'waits.dart';
 
 /// How long it has waited: 「12 秒」; in minutes (「不到 1 分钟」「3 分钟」) when [minutes] (Paper).
-String waitedFor(Duration d, {bool minutes = false}) {
-  if (!minutes) return '${d.inSeconds} 秒';
-  return d.inMinutes < 1 ? '不到 1 分钟' : '${d.inMinutes} 分钟';
+String waitedFor(Duration d, {bool minutes = false, UiML10n? words}) {
+  final w = words ?? uiMNow;
+  if (!minutes) return w.waitCardSeconds(d.inSeconds);
+  return d.inMinutes < 1 ? w.waitCardUnderMinute : w.waitCardMinutes(d.inMinutes);
 }
 
 /// The card over the stage while something slow is waited for (a new text terminal, a restore): a spinner, what it
@@ -136,7 +140,7 @@ class _WaitCardState extends State<WaitCard> {
                       child: Text(first.what, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text, fontSize: 18)),
                     ),
                     const SizedBox(width: 16),
-                    Text(waitedFor(clock.now().difference(first.started), minutes: t.eink), style: small),
+                    Text(waitedFor(clock.now().difference(first.started), minutes: t.eink, words: context.uiMWords), style: small),
                   ]),
                 if (first?.detail case final d?)
                   Padding(
@@ -156,7 +160,7 @@ class _WaitCardState extends State<WaitCard> {
                       child: TextButton(
                         key: const Key('wait-cancel'),
                         onPressed: () => w.cancelAll(),
-                        child: Text(cancels > 1 ? '取消 $cancels 个' : '取消'),
+                        child: Text(cancels > 1 ? context.uiMWords.waitCardCancelCount(cancels) : context.commonWords.cancel),
                       ),
                     ),
                   ),

@@ -8,6 +8,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import 'main_state.dart';
 import 'controls.dart';
 import 'projects.dart';
@@ -103,7 +104,7 @@ class ProjectMenu extends StatelessWidget {
       );
     }
     final back = state.projects.where((p) => p.id == state.previousProject).firstOrNull;
-    final names = '全景：$label${outside ? '，其他有等你' : ''}';
+    final names = outside ? context.uiMWords.projectMenuTipOutside(label) : context.uiMWords.projectMenuTip(label);
     final icon = Icon(buttonIcon, key: const Key('project-menu-icon'), size: 18, color: t.muted);
     return ConstrainedBox(
       key: const Key('project-menu'),
@@ -119,7 +120,7 @@ class ProjectMenu extends StatelessWidget {
           labelTip: names,
           onLabel: state.toggleOverview,
           arrowKey: const Key('project-menu-arrow'),
-          arrowTip: '切换范围',
+          arrowTip: context.uiMWords.projectMenuSwitch,
           arrowWidth: compact ? compactWidth / 2 : 28,
         ),
         // Room for a row's keys beside a project name.

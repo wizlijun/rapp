@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/material.dart';
 
 import '../embed/traffic_label.dart' show LevelBars, formatRate;
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/words.dart';
 import '../labels.dart';
 import '../model_tier.dart' show ModelMarkInfo;
 import 'controls.dart' show DashedOutline, RappButton;
@@ -139,8 +141,9 @@ class _LabelDialogState extends State<LabelDialog> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiMWords;
     return AlertDialog(
-      title: const Text('改标题和备注'),
+      title: Text(w.sessionBlockEditLabel),
       scrollable: true,
       insetPadding: shortWindowDialogInset(context),
       actionsPadding: shortWindowDialogActions(context),
@@ -155,7 +158,7 @@ class _LabelDialogState extends State<LabelDialog> {
               controller: _title,
               autofocus: true,
               maxLines: 1,
-              decoration: const InputDecoration(labelText: '标题'),
+              decoration: InputDecoration(labelText: w.sessionBlockTitle),
               onSubmitted: (_) => _save(),
             ),
             const SizedBox(height: 8),
@@ -163,11 +166,11 @@ class _LabelDialogState extends State<LabelDialog> {
               key: const Key('label-note'),
               controller: _note,
               maxLines: 1,
-              decoration: const InputDecoration(labelText: '备注'),
+              decoration: InputDecoration(labelText: w.sessionBlockNote),
               onSubmitted: (_) => _save(),
             ),
             const SizedBox(height: 8),
-            Text('留空用默认：${widget.edit.defaultTitle}', style: TextStyle(color: t.muted)),
+            Text(w.sessionBlockDefaultHint(widget.edit.defaultTitle), style: TextStyle(color: t.muted)),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -177,8 +180,8 @@ class _LabelDialogState extends State<LabelDialog> {
         ),
       ),
       actions: [
-        RappButton.secondary(key: const Key('label-cancel'), label: '取消', onPressed: () => Navigator.pop(context)),
-        RappButton.secondary(key: const Key('label-save'), label: '保存', onPressed: _saving ? null : _save),
+        RappButton.secondary(key: const Key('label-cancel'), label: context.commonWords.cancel, onPressed: () => Navigator.pop(context)),
+        RappButton.secondary(key: const Key('label-save'), label: w.sessionBlockSave, onPressed: _saving ? null : _save),
       ],
     );
   }
@@ -604,17 +607,18 @@ class SessionBlock extends StatelessWidget {
 
   TermPs? get _ps => shownPs(entry);
 
-  CardPart get _status {
-    if (entry.viewOnly) return const CardPart(otherUserCardText);
+  CardPart _status(UiML10n w) {
+    if (entry.viewOnly) return CardPart(w.msOtherUserCard);
     final ps = _ps;
     if (ps != null) return programPart(ps);
     return switch (entry.standby) {
-      Standby.stopped => const CardPart('已停止'),
-      Standby.open => const CardPart('没有打开'),
+      Standby.stopped => CardPart(w.sessionBlockStopped),
+      Standby.open => CardPart(w.sessionBlockNotOpen),
       // Another device has it open: not open here, plainly (the next part says where); nothing takes it back by itself.
-      null when entry.takenOver => const CardPart('没在本机打开'),
+      null when entry.takenOver => CardPart(w.sessionBlockNotOpenHere),
       null => switch (entry.lamp) {
-        Lamp.disconnected => CardPart(entry.reason == null ? '已断开' : '已断开：${entry.reason}'),
+        Lamp.disconnected =>
+          CardPart(entry.reason == null ? w.sessionBlockDisconnected : w.sessionBlockDisconnectedWhy(entry.reason!)),
         final l => lampPart(l),
       },
     };
@@ -622,7 +626,7 @@ class SessionBlock extends StatelessWidget {
 
   /// The card's two lines (card-lines spec): the label, else a GUI window's title, else the session's name; then
   /// `program · status · terminal · device · where else it is open`.
-  CardLines _lines(int windows) {
+  CardLines _lines(int windows, UiML10n w) {
     final label = entry.label?.title;
     final window = _cli ? null : state.windowTitleOf(entry.key);
     final row = _cli ? state.termRowFor(entry.id, entry.app) : null;
@@ -632,9 +636,9 @@ class SessionBlock extends StatelessWidget {
       kind: _cli ? CardKind.cli : CardKind.gui,
       program: _cli ? (entry.program ?? ps?.app) : guiAppName(entry.app, entry.appName),
       // A card open elsewhere says where in place of 没有打开.
-      status: entry.openOn != null && ps == null ? null : _status,
+      status: entry.openOn != null && ps == null ? null : _status(w),
       extraStatus: [
-        if (ps != null && entry.inferred) const CardPart('推断'),
+        if (ps != null && entry.inferred) CardPart(w.sessionBlockInferred),
         if (entry.takenOver && entry.reason != null) CardPart(entry.reason!),
       ],
       where: _cli ? (row == null ? null : termDisplayName(row.name, row.host)) : windowsWord(windows),
@@ -651,7 +655,7 @@ class SessionBlock extends StatelessWidget {
   /// The long-press detail: [lines] in full, then what the card does not say: the title a label hides (the
   /// program's or the window's own, the session's name), the device where the line does not name it, the traffic,
   /// who opened it.
-  CardDetail _detail(CardLines lines, {required bool rate, ModelMarkInfo? model}) {
+  CardDetail _detail(CardLines lines, UiML10n w, {required bool rate, ModelMarkInfo? model}) {
     final title = lines.title;
     final own = _cli ? state.termRowFor(entry.id, entry.app)?.shown : state.windowTitleOf(entry.key);
     final ownWord = own?.trim();
@@ -660,11 +664,11 @@ class SessionBlock extends StatelessWidget {
       lines: lines,
       note: entry.note,
       facts: [
-        if (ownWord != null && ownWord.isNotEmpty && ownWord != title) CardFact(_cli ? '程序标题' : '窗口标题', ownWord),
-        if (entry.defaultTitle != title && entry.defaultTitle != ownWord) CardFact('名称', entry.defaultTitle),
-        if (!named) CardFact('设备', entry.device),
-        if (model != null) CardFact('模型', model.spoken),
-        if (rate) CardFact('网速', formatRate(entry.bytesPerSecond ?? 0)),
+        if (ownWord != null && ownWord.isNotEmpty && ownWord != title) CardFact(_cli ? w.sessionBlockProgramTitle : w.sessionBlockWindowTitle, ownWord),
+        if (entry.defaultTitle != title && entry.defaultTitle != ownWord) CardFact(w.sessionBlockName, entry.defaultTitle),
+        if (!named) CardFact(w.sessionBlockDevice, entry.device),
+        if (model != null) CardFact(w.sessionBlockModel, model.spoken),
+        if (rate) CardFact(w.sessionBlockSpeed, formatRate(entry.bytesPerSecond ?? 0)),
         if (by case final words?) CardFact(null, words),
       ],
     );
@@ -688,7 +692,8 @@ class SessionBlock extends StatelessWidget {
     final t = RappTokens.of(context);
     final standby = entry.standby;
     final selected = standby == null && entry.key == state.currentKey;
-    final lines = _lines(standby == null ? state.windowsOf(entry.key) : 0);
+    final w = context.uiMWords;
+    final lines = _lines(standby == null ? state.windowsOf(entry.key) : 0, w);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final rate = standby == null && state.embeds && entry.lamp == Lamp.active && _ps == null && !entry.viewOnly;
     final canAct = standby == null || (state.hubUsable && !state.deviceOffline(entry.id));
@@ -714,8 +719,8 @@ class SessionBlock extends StatelessWidget {
     final tagged = state.projects.isNotEmpty;
 
     final verb = switch (standby) {
-      Standby.stopped => '启动',
-      Standby.open => '打开',
+      Standby.stopped => w.sessionBlockStart,
+      Standby.open => w.sessionModelOpen,
       null => null,
     };
     final second = CardSecondLine(
@@ -740,7 +745,7 @@ class SessionBlock extends StatelessWidget {
         : switch (state.hostRowOf(h.deviceId)) { final r? => MainState.localTermLamp(r), _ => null };
     // The AI CLI in front of a text terminal, and the model it is on (model-tier spec §4).
     final model = _cli ? modelMarkOf(state.termAiOf(entry.id, entry.app), policy: state.modelPolicyOf(entry.id)) : null;
-    final detail = _detail(lines, rate: rate, model: model);
+    final detail = _detail(lines, w, rate: rate, model: model);
     // One menu (card-menu spec §4). The Host's: 设置… first, 下岗… last, no projects part (it follows its device's
     // column). Every other card's: 改标题和备注… first where the device keeps labels, else 详情….
     // A text terminal open here: 复位窗口 (SF-261211-03).
@@ -793,8 +798,8 @@ class SessionBlock extends StatelessWidget {
         spoken: [
           lines.spoken,
           if (rate) formatRate(entry.bytesPerSecond ?? 0),
-          if (verb != null && canAct) '点按$verb',
-        ].join('，'),
+          if (verb != null && canAct) w.sessionBlockTapTo(verb),
+        ].join(w.sessionBlockListSep),
         onTap: canAct ? onTap : null,
         host: h,
         model: model,
@@ -827,7 +832,7 @@ class FavoriteBlock extends StatelessWidget {
     this.keyPrefix = 'ov-favorite',
     this.device,
     this.middle,
-    this.role = '常用',
+    this.role,
     this.state,
     this.lead = false,
   });
@@ -850,8 +855,8 @@ class FavoriteBlock extends StatelessWidget {
   /// Between the name and the verb: the 常用 桌面's 不锁屏. It keeps its own semantics; the rest is the button's.
   final Widget? middle;
 
-  /// What the screen reader says first: 「常用」, or empty for a device's default 终端 and 桌面 cards.
-  final String role;
+  /// What the screen reader says first: 「常用」 when null, or empty for a device's default 终端 and 桌面 cards.
+  final String? role;
 
   @override
   Widget build(BuildContext context) {
@@ -859,17 +864,23 @@ class FavoriteBlock extends StatelessWidget {
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final radius = BorderRadius.circular(t.r);
     final s = state;
+    final w = context.uiMWords;
+    final role = this.role ?? w.sessionBlockFavorite;
     final kind = _launcherKind(favorite.bundle);
     // A 常用 tile's menu (card-menu spec §4): 打开 first, 详情… (it is no session yet: no label), the projects part.
     final menu = s == null
         ? null
         : CardMenu(
             detail: CardDetail(lines: cardLines(title: label, kind: kind, others: [?device])),
-            primary: openAction('打开', onTap ?? () {}, enabled: onTap != null),
+            primary: openAction(w.sessionModelOpen, onTap ?? () {}, enabled: onTap != null),
             projects: s.projects.isEmpty ? null : ProjectTarget.session(s, favorite.key, favorite),
           );
-    final spoken =
-        '${role.isEmpty ? '' : '$role '}$label，${cardKindWord(kind)}，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}';
+    final spoken = [
+      role.isEmpty ? label : '$role $label',
+      cardKindWord(kind),
+      ?device,
+      onTap != null ? w.sessionBlockTapTo(verb) : w.sessionBlockCantOpenNow,
+    ].join(w.sessionBlockListSep);
     // The controls: 不锁屏, the verb, the 「⋯」. With a device line they sit at its right end (the second line, as on
     // every card: card-menu spec §2) and the name has the whole first line; without one, at the right of the one line.
     final controls = [

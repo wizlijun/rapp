@@ -4,6 +4,8 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show BuildContext;
 
+import '../l10n/ui_m/ui_m_words.dart';
+
 /// One slow thing being waited for: what it is (「正在新建终端…」), on what, since when.
 class WaitItem {
   WaitItem._(this.what, this.detail, this.started, this._onCancel);
@@ -26,7 +28,7 @@ class WaitCancelled implements Exception {
   const WaitCancelled();
 
   @override
-  String toString() => '已取消';
+  String toString() => uiMNow.waitsCancelled;
 }
 
 /// A next step a failure's words offer, as a button under them: 重试, 换一个终端 app, 看诊断.
@@ -82,7 +84,8 @@ class Waits extends ChangeNotifier {
     if (first == null) return null;
     final rest = [for (final i in _items) if (!identical(i, first)) i];
     if (rest.isEmpty) return null;
-    return rest.every((i) => i.what == first.what) ? '还有 ${rest.length} 个排队' : '另有 ${rest.length} 件在等';
+    final w = uiMNow;
+    return rest.every((i) => i.what == first.what) ? w.waitsQueued(rest.length) : w.waitsOthers(rest.length);
   }
 
   /// Waits for [f] (called right away) under [what]. A failure shows [words] of it (else the error), with the

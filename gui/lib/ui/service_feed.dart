@@ -1,6 +1,7 @@
 // What MainState feeds the service-down watch (spec 2026-12-18-rapp-service-down-banner §3.1), worked out from what
 // the hub, this computer's service and the center link say. Pure, so the rules can be tested without a window.
 import '../hub_client.dart' show HubHost, NetLevel, NetStatus;
+import '../l10n/ui_m/ui_m_words.dart';
 import '../service_client.dart' show ServiceStatus;
 import '../state/service_watch.dart';
 import '../state/state_sync.dart' show StateStatus;
@@ -69,7 +70,7 @@ ServiceReading relayReading({
 }
 
 /// What the relay bar says is stopped when only this computer's way out fails (§5).
-const relayOutEffect = '端口映射和读别的设备的端口暂时用不了；远程桌面和终端照常';
+String get relayOutEffect => uiMNow.serviceFeedRelayOutEffect;
 
 /// The devices whose lamp says 「中继连不上」 instead of 「离线」 (§3.5): the relay fails now (no 30 s wait) and they
 /// are not connected and not folded.

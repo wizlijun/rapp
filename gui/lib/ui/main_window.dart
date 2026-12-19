@@ -25,6 +25,7 @@ import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
 import '../pos/pos_settings_row.dart' show PosSection;
 import '../hub_client.dart';
+import '../l10n/words.dart';
 import '../layout/layout_keys.dart';
 import '../layout/layout_stage.dart';
 import '../mobile_channel.dart';
@@ -63,7 +64,7 @@ Future<void> Function(String dir)? _folderOpener(BuildContext context) => caps.o
         } catch (e) {
           // A failed share (the zip could not be made, no such folder) is shown, not left as an uncaught error.
           if (context.mounted) {
-            sayBar(ScaffoldMessenger.maybeOf(context), '打不开这个文件夹');
+            sayBar(ScaffoldMessenger.maybeOf(context), context.uiMWords.mainWindowCantOpenFolder);
           }
           debugPrint('rapp: open folder failed: ${e.runtimeType}');
         }
@@ -73,7 +74,7 @@ Future<void> Function(String dir)? _folderOpener(BuildContext context) => caps.o
 /// Opens [dir] in the platform's file manager (iOS / Android: the share sheet).
 Future<void> _openFolder(String dir) async {
   if (caps.systemOpen) return mobileChannel.share(dir);
-  if (!await openWithSystem(dir, OpenKind.folder)) throw const FileSystemException('打不开这个文件夹');
+  if (!await openWithSystem(dir, OpenKind.folder)) throw const FileSystemException('cannot open the folder');
 }
 
 class MainWindow extends StatefulWidget {

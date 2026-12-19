@@ -4,13 +4,19 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import '../l10n/ui_m/ui_m_words.dart';
+
 const workspaceVersion = 1;
 
 /// The most sessions [Workspace.byHand] keeps; the oldest go first.
 const byHandMax = 200;
 const workspaceFile = 'workspace.json';
-const loadProblem = '项目和常用没有读到，已从空白开始';
-const loadOldProblem = '项目和常用没有读到，先用升级前存的';
+String get loadProblem => uiMNow.wsLoadProblem;
+String get loadOldProblem => uiMNow.wsLoadOldProblem;
+
+/// The name a project member's terminal was saved with, before versions saved an empty one, when it was gone before
+/// its row came. A stored marker, not a word: it is read as empty and never translated (i18n spec §1.4 D7).
+const legacyEndedTermName = '已结束';
 
 /// An app on a device, with the display name it had when it was saved.
 class AppRef {
@@ -159,7 +165,8 @@ class Workspace {
       final members = <Member>[];
       final seenKeys = <String>{};
       for (final m in _list(p['members'])) {
-        final a = _appRef(m);
+        final saved = _appRef(m);
+        final a = saved.name == legacyEndedTermName ? AppRef(saved.device, saved.bundle, '') : saved;
         final task = (m as Map).containsKey('task') ? oneLine(_str(m['task'])) : '';
         final free = m.containsKey('freeZone') ? _bool(m['freeZone']) : false;
         if (seenKeys.add(a.key)) members.add(Member(a, task, free));

@@ -1,5 +1,7 @@
 // Overview (全景) model: counts, device columns, window word and resource sentences. Pure Dart.
 import '../hub_client.dart';
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
 import '../load_model.dart';
 import 'device_os.dart';
 import 'lamp.dart';
@@ -35,11 +37,14 @@ bool wallKeeps(WallFilter f, SessionEntry e) => switch (f) {
     };
 
 /// The filter's words: 「只看在忙」, 「现在没有在忙的会话」.
-String wallFilterWord(WallFilter f) => switch (f) {
-      WallFilter.waiting => '等你和已断开',
-      WallFilter.busy => '在忙',
-      WallFilter.streaming => '在传画面',
-    };
+String wallFilterWord(WallFilter f, [UiML10n? words]) {
+  final w = words ?? uiMNow;
+  return switch (f) {
+    WallFilter.waiting => w.ovModelFilterWaiting,
+    WallFilter.busy => w.ovModelFilterBusy,
+    WallFilter.streaming => w.ovModelFilterStreaming,
+  };
+}
 
 /// The 设备 block's 在忙: devices with a session at work (lamp 活动) among [entries].
 int busyDevices(Iterable<SessionEntry> entries) => {for (final e in entries) if (e.lamp == Lamp.active) e.id}.length;
@@ -95,10 +100,10 @@ class DeviceColumn {
 }
 
 /// What the lamp of a device the relay keeps away says (spec 2026-12-18-rapp-service-down-banner §3.5).
-const relayCutWord = '中继连不上';
+String get relayCutWord => uiMNow.ovModelRelayCut;
 
 /// What the lamp of a device folded on 全景 says: it is left alone, so there is no link to tell of.
-const foldedLampWord = '没连接';
+String get foldedLampWord => uiMNow.ovModelFolded;
 
 /// This Mac, then [hosts] in order, then devices that only sessions know about (C3).
 List<DeviceColumn> deviceColumns({
@@ -127,12 +132,13 @@ List<DeviceColumn> deviceColumns({
   // 本机 goes by the name this computer's service gives it, as other devices list it; 本机 then moves beside the lamp.
   // No service (iOS, Android) or no status yet: just 本机.
   final named = localName?.trim() ?? '';
+  final w = uiMNow;
   final cols = <DeviceColumn>[
     DeviceColumn(
         id: null,
-        name: named.isEmpty ? '本机' : named,
+        name: named.isEmpty ? w.ovModelThisDevice : named,
         lamp: Lamp.active,
-        word: named.isEmpty ? '在线' : '本机 · 在线',
+        word: named.isEmpty ? w.ovModelOnline : w.ovModelThisDeviceOnline,
         path: '',
         entries: const [],
         version: localVersion,
@@ -156,7 +162,7 @@ List<DeviceColumn> deviceColumns({
           ? foldedLampWord
           : relayCut.contains(h.id)
               ? relayCutWord
-              : p?.word ?? '连接中',
+              : p?.word ?? w.ovModelConnecting,
       path: pathOf(es),
       entries: es,
       version: p?.apps?.version,
@@ -174,7 +180,7 @@ List<DeviceColumn> deviceColumns({
       id: e.id,
       name: name(e.id),
       lamp: folded.contains(e.id) ? Lamp.notOpened : p?.lamp ?? Lamp.offline,
-      word: folded.contains(e.id) ? foldedLampWord : p?.word ?? '离线',
+      word: folded.contains(e.id) ? foldedLampWord : p?.word ?? w.ovModelOffline,
       path: pathOf(es),
       entries: es,
       os: DeviceOs.unknown,
@@ -208,7 +214,7 @@ String badgeName(String name) {
 }
 
 /// K2: only from two windows on.
-String? windowsWord(int n) => n >= 2 ? '$n 个窗口' : null;
+String? windowsWord(int n) => n >= 2 ? uiMNow.ovModelWindows(n) : null;
 
 /// The two cards every remote device column starts with (user, 2026-11-30): 终端, then 桌面. [term] is the 终端
 /// entry when the device lists terminals; [desk] the open desktop session, else [deskRef] the card that opens it when

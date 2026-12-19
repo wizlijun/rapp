@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import 'tokens.dart';
 
 /// A flat 5-step slider row: name (and its English), the track, and the word for the current step.
@@ -61,7 +63,8 @@ class _StepSliderState extends State<StepSlider> {
     final text = Theme.of(context).textTheme;
     final enabled = widget.onChanged != null;
     final shown = _drag ?? widget.index / 4;
-    final word = widget.unset ? unsetWord : (widget.custom ? '${widget.word}（自定）' : widget.word);
+    final words = context.uiMWords;
+    final word = widget.unset ? words.stepSliderUnset : (widget.custom ? words.stepSliderCustom(widget.word) : widget.word);
     final h = widget.height;
     return Semantics(
       slider: true,
@@ -124,7 +127,7 @@ class _StepSliderState extends State<StepSlider> {
 }
 
 /// What an unset slider says on the right.
-const unsetWord = '未设';
+String get unsetWord => uiMNow.stepSliderUnset;
 
 class _TrackPainter extends CustomPainter {
   const _TrackPainter(this.t, this.frac, this.enabled, {this.faded = false});

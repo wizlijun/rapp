@@ -3,6 +3,7 @@
 import 'dart:math' as math;
 
 import '../hub_client.dart' show TermBy, TermRow;
+import '../l10n/ui_m/ui_m_words.dart';
 import 'crew.dart' show hostWhoseOf;
 
 /// How far in each level of [nestTerms] goes.
@@ -69,6 +70,7 @@ String? byWord(
   required String Function(String) deviceName,
 }) {
   if (by == null || nested) return null;
-  final who = by.dev == device ? by.name : '${deviceName(by.dev)} 的 ${by.name}';
-  return parentLives == false ? '原来由 $who 开的' : '由 $who 开的';
+  final w = uiMNow;
+  final who = by.dev == device ? by.name : w.termTreeWhoOnDevice(deviceName(by.dev), by.name);
+  return parentLives == false ? w.termTreeOpenedByGone(who) : w.termTreeOpenedBy(who);
 }
