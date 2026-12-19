@@ -1,7 +1,9 @@
 //! Fetching the manifest and downloading the asset into the cache, resumably.
 
 use crate::runner::{curl, Runner};
+use crate::said;
 use crate::{canonical_version, parse_manifest_for, Manifest, PLATFORM};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -36,6 +38,18 @@ fn fail(stage: Stage, reason: impl Into<String>) -> Failure {
     Failure { stage, reason: reason.into() }
 }
 
+impl Failure {
+    /// `reason`'s codes for the app (i18n spec §2.3), when it was made with [`said::say`].
+    pub fn codes(&self) -> Option<Vec<said::Part>> {
+        said::parts_of(&self.reason)
+    }
+}
+
+/// Fixed words with their code (no blanks).
+fn say(code: &str, zh: &str) -> String {
+    said::say(code, json!({}), zh)
+}
+
 fn s(p: &Path) -> String {
     p.display().to_string()
 }
@@ -49,8 +63,8 @@ fn http_status(stderr: &str) -> Option<u16> {
 
 fn curl_reason(o: &crate::runner::Out) -> String {
     match http_status(&o.stderr) {
-        Some(n) => format!("升级源返回 HTTP {n}"),
-        None => format!("curl 退出码 {}", o.code),
+        Some(n) => said::say("upd_http", json!({"status": n.to_string()}), format!("升级源返回 HTTP {n}")),
+        None => said::say("upd_curl_exit", json!({"exit": o.code.to_string()}), format!("curl 退出码 {}", o.code)),
     }
 }
 
@@ -65,27 +79,27 @@ pub fn validate_proxy(raw: &str) -> Result<String, String> {
         || raw.starts_with('-')
         || raw.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
     {
-        return Err("代理地址不对".to_string());
+        return Err(say("upd_bad_proxy", "代理地址不对"));
     }
     let Some((scheme, rest)) = raw.split_once("://") else {
-        return Err("代理地址不对".to_string());
+        return Err(say("upd_bad_proxy", "代理地址不对"));
     };
     let scheme_lc = scheme.to_ascii_lowercase();
     if !matches!(scheme_lc.as_str(), "http" | "https" | "socks5" | "socks5h") {
-        return Err("代理地址不对".to_string());
+        return Err(say("upd_bad_proxy", "代理地址不对"));
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let host = if let Some(after) = hostport.strip_prefix('[') {
         let Some((ipv6, _)) = after.split_once(']') else {
-            return Err("代理地址不对".to_string());
+            return Err(say("upd_bad_proxy", "代理地址不对"));
         };
         ipv6
     } else {
         hostport.split_once(':').map_or(hostport, |(h, _)| h)
     };
     if host.is_empty() {
-        return Err("代理地址不对".to_string());
+        return Err(say("upd_bad_proxy", "代理地址不对"));
     }
     Ok(format!("{scheme_lc}://{rest}"))
 }
@@ -128,17 +142,17 @@ pub fn fetch_manifest_for_with_proxy(
         .map(|a| a.to_string())
         .collect();
     push_proxy_args(&mut args, proxy)?;
-    std::fs::create_dir_all(cache_dir).map_err(|_| "建不了缓存目录".to_string())?;
+    std::fs::create_dir_all(cache_dir).map_err(|_| say("upd_no_cache_dir", "建不了缓存目录"))?;
     let tmp = cache_dir.join("latest.json.tmp");
     let _ = std::fs::remove_file(&tmp);
     args.push("-o".to_string());
     args.push(s(&tmp));
     args.push(url.to_string());
     let curl_prog = curl();
-    let out = r.run(&curl_prog, &args).map_err(|_| "无法运行 curl".to_string());
+    let out = r.run(&curl_prog, &args).map_err(|_| say("upd_no_curl", "无法运行 curl"));
     let bytes = match out {
-        Ok(o) if o.code == 0 => std::fs::read(&tmp).map_err(|_| "读不到 manifest".to_string()),
-        Ok(o) if http_status(&o.stderr) == Some(404) => Err("最新的 Release 里没有 latest.json（404）".to_string()),
+        Ok(o) if o.code == 0 => std::fs::read(&tmp).map_err(|_| say("upd_manifest_unreadable", "读不到 manifest")),
+        Ok(o) if http_status(&o.stderr) == Some(404) => Err(say("upd_no_latest_json", "最新的 Release 里没有 latest.json（404）")),
         Ok(o) => Err(curl_reason(&o)),
         Err(e) => Err(e),
     };
@@ -206,9 +220,9 @@ pub fn download_with_proxy(
         Some(p) => Some(validate_proxy(p).map_err(|reason| fail(d, reason))?),
         None => None,
     };
-    let v = canonical_version(&m.version).ok_or_else(|| fail(d, "版本号无法解析"))?;
+    let v = canonical_version(&m.version).ok_or_else(|| fail(d, say("upd_bad_version", "版本号无法解析")))?;
     let a = &m.asset;
-    std::fs::create_dir_all(dir).map_err(|_| fail(d, "建不了缓存目录"))?;
+    std::fs::create_dir_all(dir).map_err(|_| fail(d, say("upd_no_cache_dir", "建不了缓存目录")))?;
     let zip = zip_path(dir, &v);
     if zip.exists() {
         if sha_matches(&zip, &a.sha256).unwrap_or(false) {
@@ -216,14 +230,14 @@ pub fn download_with_proxy(
         }
         let _ = std::fs::remove_file(&zip);
     }
-    let free = free_bytes(r, dir).ok_or_else(|| fail(d, "读不到可用空间"))?;
+    let free = free_bytes(r, dir).ok_or_else(|| fail(d, say("upd_no_free_space_info", "读不到可用空间")))?;
     if free < a.size.saturating_mul(3) {
-        return Err(fail(d, "可用空间不够"));
+        return Err(fail(d, say("upd_no_space", "可用空间不够")));
     }
     let part = part_path(dir, &v);
     let mut before = len_of(&part);
     if before > a.size {
-        std::fs::remove_file(&part).map_err(|_| fail(d, "删不掉旧的下载文件"))?;
+        std::fs::remove_file(&part).map_err(|_| fail(d, say("upd_old_part", "删不掉旧的下载文件")))?;
         before = 0;
     }
     if before < a.size {
@@ -251,7 +265,7 @@ pub fn download_with_proxy(
         args.push(s(&part));
         args.push(a.url.clone());
         let curl_prog = curl();
-        let o = r.run(&curl_prog, &args).map_err(|_| fail(d, "无法运行 curl"))?;
+        let o = r.run(&curl_prog, &args).map_err(|_| fail(d, say("upd_no_curl", "无法运行 curl")))?;
         if o.code != 0 {
             if o.code == 33 {
                 let _ = std::fs::remove_file(&part);
@@ -264,13 +278,13 @@ pub fn download_with_proxy(
         if after > a.size {
             let _ = std::fs::remove_file(&part);
         }
-        return Err(fail(d, "大小不对"));
+        return Err(fail(d, say("upd_wrong_size", "大小不对")));
     }
-    if !sha_matches(&part, &a.sha256).map_err(|_| fail(d, "读不了下载的文件"))? {
+    if !sha_matches(&part, &a.sha256).map_err(|_| fail(d, say("upd_download_unreadable", "读不了下载的文件")))? {
         let _ = std::fs::remove_file(&part);
-        return Err(fail(d, "sha256 不对"));
+        return Err(fail(d, say("upd_wrong_sha", "sha256 不对")));
     }
-    std::fs::rename(&part, &zip).map_err(|_| fail(d, "下载完了但改名失败"))?;
+    std::fs::rename(&part, &zip).map_err(|_| fail(d, say("upd_rename_failed", "下载完了但改名失败")))?;
     Ok((zip, after.saturating_sub(before)))
 }
 

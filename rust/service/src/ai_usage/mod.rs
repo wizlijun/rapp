@@ -11,7 +11,7 @@ pub mod serve;
 pub mod store;
 pub mod time;
 
-use crate::components::{Component, Ctx, Run, RunAs, Spec};
+use crate::components::{Coded, Component, Ctx, Run, RunAs, Spec, Why};
 use crate::host;
 use crate::state::State;
 use adapters::{Batch, Provider, Reading, Seen};
@@ -98,6 +98,54 @@ pub fn user_home(state: &State, opts: &AiUsageOpts) -> Result<(PathBuf, link::Ow
     resolve_user_home(opts.home.as_deref(), state.prelogin, state.resident)
 }
 
+/// Why the user's home is not known yet: before anyone logs in.
+pub const WAIT_LOGIN: &str = "等用户登录";
+/// No `HOME` / `USERPROFILE`.
+pub const NO_HOME: &str = "找不到用户目录";
+/// The user at the screen has no home directory to read.
+pub const NO_LOGIN_HOME: &str = "找不到登录用户的目录";
+/// A system service on Linux: it cannot tell whose home to read.
+pub const SYSTEM_NO_USAGE: &str = "服务以系统身份运行时，这台设备暂时读不到用户的 AI 用量";
+
+/// The code of a [`user_home`] failure (i18n spec §2.3).
+fn home_code(why: &str) -> Option<&'static str> {
+    match why {
+        WAIT_LOGIN => Some("ai_wait_login"),
+        NO_HOME => Some("ai_no_home"),
+        NO_LOGIN_HOME => Some("ai_no_login_home"),
+        SYSTEM_NO_USAGE => Some("ai_system_no_usage"),
+        _ => None,
+    }
+}
+
+/// A [`user_home`] failure as the component's reason.
+pub fn home_why(why: &str) -> Why {
+    match home_code(why) {
+        Some(c) => Why::coded(c, json!({}), why),
+        None => Why::from(why),
+    }
+}
+
+/// A [`user_home`] failure as a reply: `error` with its `code`.
+pub fn home_err(why: &str) -> Value {
+    let mut v = rapp_net::line::err(why);
+    if let Some(c) = home_code(why) {
+        (v["code"], v["args"]) = (json!(c), json!({}));
+    }
+    v
+}
+
+/// Status bars on but not linked, as the component's reason: 「Claude 未接入额度」「agy 未接入额度」, joined with 「，」
+/// (the app joins the codes its own way).
+fn missing_why(missing: &[Provider]) -> Why {
+    let part = |p: &Provider| match p {
+        Provider::Claude => ("ai_claude_no_quota", "Claude 未接入额度"),
+        _ => ("ai_agy_no_quota", "agy 未接入额度"),
+    };
+    let say: Vec<&str> = missing.iter().map(|p| part(p).1).collect();
+    Why { say: say.join("，"), say_codes: missing.iter().map(|p| Coded::new(part(p).0, json!({}))).collect(), ..Why::default() }
+}
+
 fn resolve_user_home(
     opts_home: Option<&Path>,
     prelogin: bool,
@@ -107,7 +155,7 @@ fn resolve_user_home(
         return Ok((h.to_path_buf(), None));
     }
     if prelogin {
-        return Err("等用户登录");
+        return Err(WAIT_LOGIN);
     }
     // On Windows, non-prelogin system mode (`--resident system`) still runs `rapp-service.exe` inside the logged-in
     // user's session (launched by rapp-svc's elevate module), so `USERPROFILE` / `HOME` is already that user's own home.
@@ -117,16 +165,16 @@ fn resolve_user_home(
     }
     #[cfg(windows)]
     let _ = resident;
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| (PathBuf::from(h), None)).ok_or("找不到用户目录")
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| (PathBuf::from(h), None)).ok_or(NO_HOME)
 }
 
 /// The user at the screen, from the owner of `/dev/console` (macOS system mode).
 #[cfg(target_os = "macos")]
 fn system_user() -> Result<(PathBuf, link::Owner), &'static str> {
     use std::os::unix::fs::MetadataExt;
-    let uid = std::fs::metadata("/dev/console").map(|m| m.uid()).map_err(|_| "等用户登录")?;
+    let uid = std::fs::metadata("/dev/console").map(|m| m.uid()).map_err(|_| WAIT_LOGIN)?;
     if uid == 0 {
-        return Err("等用户登录");
+        return Err(WAIT_LOGIN);
     }
     let mut buf = vec![0 as libc::c_char; 4096];
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
@@ -134,7 +182,7 @@ fn system_user() -> Result<(PathBuf, link::Owner), &'static str> {
     // SAFETY: getpwuid_r writes into `pw` and `buf`, both live for the call; `out` points at `pw` or is null.
     let rc = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
     if rc != 0 || out.is_null() || pw.pw_dir.is_null() {
-        return Err("找不到登录用户的目录");
+        return Err(NO_LOGIN_HOME);
     }
     // SAFETY: pw_dir is a NUL-terminated string inside `buf`.
     let dir = unsafe { std::ffi::CStr::from_ptr(pw.pw_dir) }.to_string_lossy().into_owned();
@@ -143,7 +191,7 @@ fn system_user() -> Result<(PathBuf, link::Owner), &'static str> {
 
 #[cfg(all(not(target_os = "macos"), not(windows)))]
 fn system_user() -> Result<(PathBuf, link::Owner), &'static str> {
-    Err("服务以系统身份运行时，这台设备暂时读不到用户的 AI 用量")
+    Err(SYSTEM_NO_USAGE)
 }
 
 /// The command a linked status bar runs: `rapp-cli statusline` beside this program (`--agy` for agy).
@@ -388,8 +436,12 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
         let (home, _owner) = match user_home(&state, &shared.opts) {
             Ok(h) => h,
             Err(why) => {
-                ctx.degraded(why);
-                set_snapshot(&shared, json!({"at": time::now(), "waiting": why}));
+                ctx.degraded(home_why(why));
+                let mut snap = json!({"at": time::now(), "waiting": why});
+                if let Some(c) = home_code(why) {
+                    (snap["waiting_code"], snap["waiting_args"]) = (json!(c), json!({}));
+                }
+                set_snapshot(&shared, snap);
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_secs(30)) => {}
                     _ = shared.wake.notified() => {}
@@ -506,18 +558,11 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
             account = claude_account(&home, &account);
         }
         let snap = snapshot(&shared, &home, &cfg, &found, &s, &account, &mut trend, backfilling, now);
-        let missing: Vec<&str> = on
-            .iter()
-            .filter(|p| p.linkable() && !link::linked(**p, &home))
-            .map(|p| match p {
-                Provider::Claude => "Claude 未接入额度",
-                _ => "agy 未接入额度",
-            })
-            .collect();
+        let missing: Vec<Provider> = on.iter().filter(|p| p.linkable() && !link::linked(**p, &home)).copied().collect();
         if missing.is_empty() {
             ctx.running();
         } else {
-            ctx.degraded(missing.join("，"));
+            ctx.degraded(missing_why(&missing));
         }
         set_snapshot(&shared, snap);
         scan = Some(s);
@@ -1256,6 +1301,19 @@ mod tests {
     #[test]
     fn prelogin_waits_for_user_login() {
         assert_eq!(resolve_user_home(None, true, Some(crate::supervise::Resident::System)), Err("等用户登录"));
+    }
+
+    /// i18n spec §2.3: the reasons and failures of the user's home and the quota links say their codes.
+    #[test]
+    fn home_and_quota_reasons_carry_codes() {
+        assert_eq!(home_err(WAIT_LOGIN), json!({"ok": false, "error": "等用户登录", "code": "ai_wait_login", "args": {}}));
+        let mut v = json!({});
+        home_why(SYSTEM_NO_USAGE).put(&mut v);
+        assert_eq!(v, json!({"reason": SYSTEM_NO_USAGE, "reason_codes": [{"code": "ai_system_no_usage", "args": {}}]}));
+        let mut v = json!({});
+        missing_why(&[Provider::Claude, Provider::Agy]).put(&mut v);
+        assert_eq!(v["reason"], "Claude 未接入额度，agy 未接入额度");
+        assert_eq!(v["reason_codes"], json!([{"code": "ai_claude_no_quota", "args": {}}, {"code": "ai_agy_no_quota", "args": {}}]));
     }
 
     #[cfg(windows)]

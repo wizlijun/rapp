@@ -907,6 +907,11 @@ const HOLDS: std::ops::RangeInclusive<u64> = 1..=600;
 const LOOK_WAIT: Duration = Duration::from_secs(20);
 /// What the card calls a caller whose name could not be had.
 const SOME_TERM: &str = "一个终端";
+/// The card's title (`{who} 要往 {device} 的 {app}（对话「{chat}」）发一句话`) as a code, for the apps to say in their
+/// language (i18n spec §2.3): by name, by the Host, by [SOME_TERM].
+const TITLE_CODE: &str = "gate_ask_send";
+const TITLE_CODE_HOST: &str = "gate_ask_send_host";
+const TITLE_CODE_SOME: &str = "gate_ask_send_some";
 
 /// Whether `hold` is none, or whole seconds in [`HOLDS`]: one that is not is refused, not made to fit.
 fn hold_ok(hold: &Value) -> bool {
@@ -938,16 +943,17 @@ async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, ar
     let id = app["id"].as_str().unwrap_or_default();
     let grant = app["confirmEach"] == false;
     let (name, host) = called_here(state, term).await;
-    let title = format!(
-        "{} 要往 {called} 的 {}（对话「{}」）发一句话",
-        if host { "Host" } else { &name },
-        app["name"].as_str().unwrap_or(id),
-        args["chat"].as_str().unwrap_or_default(),
-    );
+    let (app_name, chat) = (app["name"].as_str().unwrap_or(id), args["chat"].as_str().unwrap_or_default());
+    let title = format!("{} 要往 {called} 的 {app_name}（对话「{chat}」）发一句话", if host { "Host" } else { name.as_deref().unwrap_or(SOME_TERM) });
+    let (title_code, title_args) = match (host, &name) {
+        (true, _) => (TITLE_CODE_HOST, json!({"device": called, "app": app_name, "chat": chat})),
+        (false, Some(n)) => (TITLE_CODE, json!({"who": n, "device": called, "app": app_name, "chat": chat})),
+        (false, None) => (TITLE_CODE_SOME, json!({"device": called, "app": app_name, "chat": chat})),
+    };
     let hold = args["hold"].as_u64().unwrap_or(HOLD);
     let req = json!({
         "op": "ask", "here": here, "caller": Caller { dev: here.into(), term: term.into() }, "key": format!("app:{device}/{id}"),
-        "grant": grant, "title": title, "allow": if grant { "允许使用" } else { "允许发送" }, "text": args["text"], "hold": hold,
+        "grant": grant, "title": title, "title_code": title_code, "title_args": title_args, "allow": if grant { "允许使用" } else { "允许发送" }, "text": args["text"], "hold": hold,
     });
     // Serve's own answer: nothing but its yes is one.
     let r = match crate::term::allowed(state) {
@@ -976,13 +982,13 @@ async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, ar
     })
 }
 
-/// What the terminal `term` of this device is called, and whether it is the Host's, for the card's title only; [`SOME_TERM`], not
+/// What the terminal `term` of this device is called, and whether it is the Host's, for the card's title only; none ([`SOME_TERM`]), not
 /// the Host, when that cannot be told.
-async fn called_here(state: &Arc<State>, term: &str) -> (String, bool) {
+async fn called_here(state: &Arc<State>, term: &str) -> (Option<String>, bool) {
     let r = timeout(LOOK_WAIT, crate::term::local(state, &json!({"op": "told"}), LOOK_WAIT)).await.unwrap_or_default();
     let found = r["terms"].as_array().and_then(|all| all.iter().find(|t| t["id"] == term));
-    let name = found.and_then(|t| t["name"].as_str()).filter(|n| plain(n, 200)).unwrap_or(SOME_TERM);
-    (name.into(), found.is_some_and(|t| t["host_agent"] == true))
+    let name = found.and_then(|t| t["name"].as_str()).filter(|n| plain(n, 200)).map(String::from);
+    (name, found.is_some_and(|t| t["host_agent"] == true))
 }
 
 /// The id of the app `query` means among the `apps` of an `ls` reply, as `AppProfile.matches` has it: case, spaces and hyphens
@@ -2173,9 +2179,20 @@ exit "$(cat "$d/app-$verb.code")"
         all(&mut d.asked).into_iter().filter(|v| v["op"] == "ask").collect()
     }
 
+    /// The ask of `title`, with its code and blanks read back out of its Chinese.
     fn ask_of(key: &str, grant: bool, title: &str, text: &str, hold: u64) -> Value {
+        let (who, rest) = title.split_once(" 要往 ").unwrap();
+        let (device, rest) = rest.split_once(" 的 ").unwrap();
+        let (app, rest) = rest.split_once("（对话「").unwrap();
+        let chat = rest.strip_suffix("」）发一句话").unwrap();
+        let (code, mut args) = match who {
+            "Host" => (TITLE_CODE_HOST, json!({})),
+            SOME_TERM => (TITLE_CODE_SOME, json!({})),
+            _ => (TITLE_CODE, json!({"who": who})),
+        };
+        (args["device"], args["app"], args["chat"]) = (json!(device), json!(app), json!(chat));
         json!({"op": "ask", "here": ID, "caller": {"dev": ID, "term": ME}, "key": key, "grant": grant, "title": title,
-            "allow": if grant { "允许使用" } else { "允许发送" }, "text": text, "hold": hold})
+            "title_code": code, "title_args": args, "allow": if grant { "允许使用" } else { "允许发送" }, "text": text, "hold": hold})
     }
 
     #[tokio::test]

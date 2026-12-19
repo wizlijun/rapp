@@ -76,13 +76,7 @@ impl Shared {
         let st = self.state.lock().unwrap();
         let sw = crate::switch::read_switch_state(&self.updater.layout.switch_file());
         let update = self.updater.snapshot().or_else(|| {
-            sw.failed.last().map(|v| crate::proto::Update {
-                version: v.clone(),
-                phase: crate::proto::Phase::Failed,
-                progress: 0,
-                error: Some("新版本没能启动，已回到上一版".into()),
-                needs_confirm: false,
-            })
+            sw.failed.last().map(|v| crate::update::taken_back(v.clone()))
         });
         Status {
             mode: Mode::User,

@@ -21,6 +21,8 @@ const ID: &str = "host";
 pub(super) const READ_WAIT: Duration = Duration::from_secs(5);
 /// The reply when they took longer.
 pub(crate) const SLOW: &str = "读 Host 目录太慢，过一会儿再试";
+/// [`SLOW`]'s code.
+pub(crate) const SLOW_CODE: &str = "hset_slow";
 
 /// The reply to `host_profile`; `have` is the avatar tag the asker has. The files are read on a thread of their own.
 pub async fn reply(state: &State, have: Option<&str>) -> Value {
@@ -34,7 +36,15 @@ pub async fn reply(state: &State, have: Option<&str>) -> Value {
 
 /// `f` off the async threads, or `SLOW` after `wait`.
 async fn within(wait: Duration, f: impl FnOnce() -> Value + Send + 'static) -> Value {
-    super::component::off_thread_for(wait, f).await.unwrap_or_else(|| err(SLOW))
+    super::component::off_thread_for(wait, f).await.unwrap_or_else(slow)
+}
+
+/// The reply when the files took too long: `SLOW` and its code.
+fn slow() -> Value {
+    let mut v = err(SLOW);
+    v["code"] = json!(SLOW_CODE);
+    v["args"] = json!({});
+    v
 }
 
 /// `component_off` while the component is off, `no data` before it started; else the profile with `"ok": true`, the
@@ -118,7 +128,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(500));
             json!({"ok": true})
         });
-        assert_eq!(slow.await, err(SLOW));
+        assert_eq!(slow.await, json!({"ok": false, "error": SLOW, "code": "hset_slow", "args": {}}));
     }
 
     #[test]

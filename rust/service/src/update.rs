@@ -14,6 +14,7 @@ use crate::UpdateOpts;
 use rapp_net::line::{err, ok};
 use rapp_net::log::Lvl;
 use rapp_update::runner::{IOREG, OPEN, PS};
+use rapp_update::said::{self, Part};
 use rapp_update::{self as up, InstallError, Manifest, Marker, Runner, Stage};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -25,18 +26,39 @@ use tokio::time::Instant;
 
 const LEFTOVER: &str =
     "上次升级没收拾干净：请手动删除 rapp.app 同目录的 .rapp-new.app，或 previous 里的 .rapp-old.backup / .rapp-old.app";
+/// Code of [`LEFTOVER`] (i18n spec §2.3); its replies keep `code: "failed"` for the CLI and carry this as `error_code`.
+const LEFTOVER_CODE: &str = "upd_leftover";
 const STILL_OPEN: &str = "rApp 还开着";
+/// Code of [`STILL_OPEN`]; also the status's `error_code` (the CLI reads it).
+const STILL_OPEN_CODE: &str = "still_open";
 const NOT_LAUNCHD: &str = "服务不是由系统启动的，请从 release 页面手动装 pkg";
+/// Code of [`NOT_LAUNCHD`]; also the status's `error_code`.
+const NOT_LAUNCHD_CODE: &str = "not_launchd";
 const NEEDS_ADMIN: &str = "这次需要管理员密码";
+/// Code of [`NEEDS_ADMIN`]; also the status's `error_code`.
+const NEEDS_ADMIN_CODE: &str = "needs_admin";
 const BAD_URL: &str = "更新地址不对";
+/// Code of [`BAD_URL`].
+const BAD_URL_CODE: &str = "upd_bad_url";
 const NOTHING_TO_INSTALL: &str = "没有可装的新版本";
+/// Code of [`NOTHING_TO_INSTALL`].
+const NOTHING_TO_INSTALL_CODE: &str = "nothing_to_install";
 const NO_PREVIOUS: &str = "没有上一版";
+/// Code of [`NO_PREVIOUS`].
+const NO_PREVIOUS_CODE: &str = "no_previous";
 const BUSY: &str = "正在忙，请稍后再试";
 const TAKE_OVER_FAILED: &str = "新版本没能启动，已回到上一版";
+/// Code of [`TAKE_OVER_FAILED`] (`rapp-svc` says the same words with the same code).
+const TAKE_OVER_FAILED_CODE: &str = "upd_take_over_failed";
 /// Multi-account §6.2: this account cannot write the app another account installed.
 const BY_INSTALLER: &str = "由安装 rApp 的账户升级";
 /// The reply to a B that opens a session while the new version goes in.
 pub const UPGRADING: &str = "远端正在升级，请稍后再连";
+/// Code of [`UPGRADING`], for the refusals that send it (peer.rs, peek.rs, term.rs: not sent yet).
+#[allow(dead_code)]
+pub const UPGRADING_CODE: &str = "upd_upgrading";
+/// The status `error_code`s other than `failed` (cli-update §5.4): the CLI fails with them.
+const ERROR_CODES: [&str; 3] = [STILL_OPEN_CODE, NEEDS_ADMIN_CODE, NOT_LAUNCHD_CODE];
 /// How often a manual install looks again for nobody using rApp (K20).
 const MANUAL_POLL: Duration = Duration::from_millis(500);
 
@@ -49,6 +71,8 @@ pub struct UpdState {
     pub latest: Option<String>,
     pub progress: Option<u8>,
     pub error: Option<String>,
+    /// `error`'s codes, kept with the text they were found for (sent only while `error` is still that text).
+    error_parts: Option<(String, Vec<Part>)>,
     /// The stage of the last failure; None for a failed check.
     failed_stage: Option<Stage>,
     pub notes: Option<String>,
@@ -85,6 +109,7 @@ impl Default for UpdState {
             latest: None,
             progress: None,
             error: None,
+            error_parts: None,
             failed_stage: None,
             notes: None,
             needs_confirm: false,
@@ -237,12 +262,23 @@ async fn blocking<T: Send + 'static>(state: &State, f: impl FnOnce(&dyn Runner) 
     tokio::task::spawn_blocking(move || f(&*r)).await.expect("update task panicked")
 }
 
+/// Fixed words with their code (i18n spec §2.3), for [`fail`] to find.
+fn said(code: &str, zh: &str) -> String {
+    said::say(code, json!({}), zh)
+}
+
+/// `reason` with the codes it was said with, for the status's `error_codes`.
+fn parts(reason: &str) -> Option<(String, Vec<Part>)> {
+    said::parts_of(reason).map(|p| (reason.to_string(), p))
+}
+
 /// `update_failed {stage, reason}` and state `failed`. `reason` is never a URL (spec §7).
 fn fail(state: &State, stage: Stage, reason: &str) {
     state.log.event(Lvl::Warn, "update_failed", json!({"stage": stage.as_str(), "reason": reason}));
     modify(state, |u| {
         u.state = "failed";
         u.error = Some(reason.to_string());
+        u.error_parts = parts(reason);
         u.failed_stage = Some(stage);
         u.progress = None;
     });
@@ -261,6 +297,7 @@ fn check_failed(state: &State, reason: &str, was_ready: bool) {
         }
         u.state = "failed";
         u.error = Some(reason.to_string());
+        u.error_parts = parts(reason);
         u.failed_stage = None;
     });
 }
@@ -290,6 +327,7 @@ pub fn status_json(state: &State) -> Value {
         .and_then(|o| o.install_level.as_ref())
         .is_some_and(|f| up::needs_reinstall(std::fs::read_to_string(f).ok().as_deref()));
     let u = state.update.lock().unwrap();
+    let codes = u.error_parts.as_ref().filter(|(t, _)| u.error.as_ref() == Some(t)).map(|(_, p)| p.as_slice());
     let mut v = json!({
         "state": u.state, "current": u.current, "latest": u.latest, "progress": u.progress, "error": u.error,
         "notes": u.notes, "auto_update": auto_update, "check_updates": check_updates,
@@ -298,9 +336,12 @@ pub fn status_json(state: &State) -> Value {
         "needs_reinstall": needs_reinstall, "reinstall_page": up::RELEASES_PAGE,
         "quit_gui": u.quit_gui, "auto_wait": u.auto_wait,
         "launchd": state.update_opts.as_ref().is_some_and(|o| o.launchd),
-        "error_code": u.error.as_deref().map(error_code),
+        "error_code": u.error.as_ref().map(|_| error_code(codes)),
         "proxy": proxy,
     });
+    if let Some(p) = codes {
+        v["error_codes"] = said::to_json(p);
+    }
     if u.by_installer {
         v["by_installer"] = json!(true);
     }
@@ -409,10 +450,14 @@ pub async fn on_start(state: &Arc<State>) {
                 u.failed_auto_version = Some(to_canon.clone());
                 u.latest = Some(to_canon.clone());
             });
-            fail(state, Stage::Install, TAKE_OVER_FAILED);
+            fail(state, Stage::Install, &said(TAKE_OVER_FAILED_CODE, TAKE_OVER_FAILED));
         } else {
-            let now = current.as_deref().unwrap_or("未知");
-            fail(state, Stage::Restart, &format!("重启后是 {now}，不是 {}", m.to));
+            let to = &m.to;
+            let why = match current.as_deref() {
+                Some(now) => said::say("upd_restart_version", json!({"now": now, "want": to}), format!("重启后是 {now}，不是 {to}")),
+                None => said::say("upd_restart_unknown", json!({"want": to}), format!("重启后是 未知，不是 {to}")),
+            };
+            fail(state, Stage::Restart, &why);
         }
     }
 }
@@ -590,7 +635,7 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
             (state.cfg.lock().unwrap().update_url(), up::MACOS_PLATFORM)
         };
         if !url_ok(&url) {
-            return check_failed(state, BAD_URL, was_ready);
+            return check_failed(state, &said(BAD_URL_CODE, BAD_URL), was_ready);
         }
         modify(state, |u| {
             u.state = "checking";
@@ -659,7 +704,7 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
         let sw_proxy = proxy.clone();
         if let Err(reason) = tokio::task::spawn_blocking(move || sw_fetch.fetch_with_proxy(&vv, sw_proxy.as_deref()))
             .await
-            .unwrap_or_else(|_| Err("fetch 任务异常".into()))
+            .unwrap_or_else(|_| Err(task_crashed("fetch")))
         {
             return fail(state, Stage::Download, &reason);
         }
@@ -669,7 +714,8 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
             let sw_poll = sw.clone();
             let st = tokio::task::spawn_blocking(move || sw_poll.status()).await.ok().flatten();
             let Some(st) = st else {
-                return fail(state, Stage::Download, &format!("{} 未响应", sw.name()));
+                let name = sw.name();
+                return fail(state, Stage::Download, &said::say("upd_not_answering", json!({"name": name}), format!("{name} 未响应")));
             };
             if let Some((uv, phase, pct, err, needs_confirm)) = st.update {
                 if uv == v {
@@ -698,14 +744,15 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
                             return;
                         }
                         "failed" => {
-                            return fail(state, Stage::Download, err.as_deref().unwrap_or("下载失败"));
+                            let why = err.unwrap_or_else(|| said("upd_download_failed", "下载失败"));
+                            return fail(state, Stage::Download, &why);
                         }
                         _ => {}
                     }
                 }
             }
             if Instant::now() >= deadline {
-                return fail(state, Stage::Download, "下载超时");
+                return fail(state, Stage::Download, &said("upd_download_timeout", "下载超时"));
             }
             tokio::time::sleep(poll).await;
         }
@@ -854,8 +901,8 @@ async fn procs(state: &State) -> Option<Procs> {
 /// Why the swap must wait: a bundle process that blocks it, or a ps that cannot be read.
 async fn procs_in_use(state: &State) -> Option<String> {
     match procs(state).await {
-        None => Some("查不了进程表".into()),
-        Some(p) if p.blocking => Some(STILL_OPEN.into()),
+        None => Some(said("upd_no_ps", "查不了进程表")),
+        Some(p) if p.blocking => Some(said(STILL_OPEN_CODE, STILL_OPEN)),
         Some(_) => None,
     }
 }
@@ -1020,7 +1067,7 @@ fn leftover(state: &State) -> bool {
     let aside = [dir.join(up::ASIDE), dir.join(up::LEGACY_ASIDE)];
     let found = staged.iter().chain(&aside).any(|p| std::fs::symlink_metadata(p).is_ok());
     if found {
-        fail(state, Stage::Install, LEFTOVER);
+        fail(state, Stage::Install, &said(LEFTOVER_CODE, LEFTOVER));
     }
     found
 }
@@ -1052,12 +1099,21 @@ fn page_err(code: &str, msg: &str, page: Option<String>) -> Value {
     json!({"ok": false, "error": msg, "code": code, "page": page})
 }
 
-/// The `code` of a failure text the updater sets (`error_code` in the status).
-fn error_code(error: &str) -> &'static str {
-    match error {
-        STILL_OPEN => "still_open",
-        NEEDS_ADMIN => "needs_admin",
-        NOT_LAUNCHD => "not_launchd",
+/// LEFTOVER's refusal: `code` stays `failed` (the CLI fails with it), the words' code goes in `error_code`.
+fn leftover_err() -> Value {
+    json!({"ok": false, "error": LEFTOVER, "code": "failed", "error_code": LEFTOVER_CODE})
+}
+
+/// "<what> 任务异常": a blocking task of the updater panicked.
+fn task_crashed(what: &str) -> String {
+    said::say("upd_task_crashed", json!({"what": what}), format!("{what} 任务异常"))
+}
+
+/// The status's `error_code` (cli-update §5.4) from the failure's codes: one of [`ERROR_CODES`] when the failure
+/// is just that, else `failed`.
+fn error_code(codes: Option<&[Part]>) -> &'static str {
+    match codes {
+        Some([p]) => ERROR_CODES.into_iter().find(|c| *c == p.code).unwrap_or("failed"),
         _ => "failed",
     }
 }
@@ -1081,13 +1137,13 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
                 .flatten();
             match prev {
                 Some(p) => p,
-                None => return failed(Stage::Install, NO_PREVIOUS).await,
+                None => return failed(Stage::Install, &said(NO_PREVIOUS_CODE, NO_PREVIOUS)).await,
             }
         } else {
             let latest = state.update.lock().unwrap().latest.clone();
             match latest {
                 Some(v) => v,
-                None => return failed(Stage::Install, NOTHING_TO_INSTALL).await,
+                None => return failed(Stage::Install, &said(NOTHING_TO_INSTALL_CODE, NOTHING_TO_INSTALL)).await,
             }
         };
         let from = state.update.lock().unwrap().current.clone().unwrap_or_default();
@@ -1112,7 +1168,7 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
             });
             return match (manual, why) {
                 (true, Some(why)) => failed(Stage::Install, &why).await,
-                (true, None) => failed(Stage::Install, NOTHING_TO_INSTALL).await,
+                (true, None) => failed(Stage::Install, &said(NOTHING_TO_INSTALL_CODE, NOTHING_TO_INSTALL)).await,
                 (false, _) => give_back_gui(state, &o, gui_was_open).await,
             };
         }
@@ -1132,12 +1188,12 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
         let res = if mode == Mode::Rollback {
             tokio::task::spawn_blocking(move || sw.rollback())
                 .await
-                .unwrap_or_else(|_| Err("rollback 任务异常".into()))
+                .unwrap_or_else(|_| Err(task_crashed("rollback")))
         } else {
             let to_c = to.clone();
             tokio::task::spawn_blocking(move || sw.apply(&to_c, confirm))
                 .await
-                .unwrap_or_else(|_| Err("apply 任务异常".into()))
+                .unwrap_or_else(|_| Err(task_crashed("apply")))
         };
         match res {
             Ok(()) => {
@@ -1167,7 +1223,7 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
         let s = src.clone();
         match blocking(state, move |r| up::verify_local(r, &s).map(|_| up::bundle_version(r, &s))).await {
             Err(f) => return failed(f.stage, &f.reason).await,
-            Ok(None) => return failed(Stage::Verify, "读不到上一版的版本号").await,
+            Ok(None) => return failed(Stage::Verify, &said("upd_previous_version_unreadable", "读不到上一版的版本号")).await,
             Ok(Some(v)) => (src, v),
         }
     } else {
@@ -1177,7 +1233,7 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
         };
         match ready {
             Some(r) => r,
-            None => return failed(Stage::Install, NOTHING_TO_INSTALL).await,
+            None => return failed(Stage::Install, &said(NOTHING_TO_INSTALL_CODE, NOTHING_TO_INSTALL)).await,
         }
     };
     let from = state.update.lock().unwrap().current.clone().unwrap_or_default();
@@ -1209,7 +1265,7 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
         return match (manual, why) {
             (true, Some(why)) => failed(Stage::Install, &why).await,
             // Dismissed or superseded while the GUI was going: `rapp update` must hear of it.
-            (true, None) => failed(Stage::Install, NOTHING_TO_INSTALL).await,
+            (true, None) => failed(Stage::Install, &said(NOTHING_TO_INSTALL_CODE, NOTHING_TO_INSTALL)).await,
             (false, _) => give_back_gui(state, &o, gui_was_open).await,
         };
     }
@@ -1242,7 +1298,7 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
         }
         Err(InstallError::NeedsAdmin) => {
             state.update.lock().unwrap().needs_admin = true;
-            failed(Stage::Install, NEEDS_ADMIN).await;
+            failed(Stage::Install, &said(NEEDS_ADMIN_CODE, NEEDS_ADMIN)).await;
         }
         Err(InstallError::Failed(reason)) => failed(Stage::Install, &reason).await,
     }
@@ -1278,38 +1334,38 @@ async fn quit_gui_and_wait(state: &Arc<State>, o: &UpdateOpts, closed: Option<wa
 
 /// `update_apply` (K20). On ok the GUI quits; the install runs once rApp is closed.
 pub async fn apply(state: &Arc<State>, confirm: bool, by: By, closed: watch::Receiver<()>) -> Value {
-    let Some(o) = opts(state) else { return code_err("nothing_to_install", NOTHING_TO_INSTALL) };
+    let Some(o) = opts(state) else { return code_err(NOTHING_TO_INSTALL_CODE, NOTHING_TO_INSTALL) };
     if by_installer(state) {
         return not_owner();
     }
     {
         let u = state.update.lock().unwrap();
         if u.state != "ready" {
-            return code_err("nothing_to_install", NOTHING_TO_INSTALL);
+            return code_err(NOTHING_TO_INSTALL_CODE, NOTHING_TO_INSTALL);
         }
         if u.needs_confirm && !confirm {
             return code_err("needs_confirm", "需要确认");
         }
         if u.needs_admin {
-            return page_err("needs_admin", NEEDS_ADMIN, u.page.clone());
+            return page_err(NEEDS_ADMIN_CODE, NEEDS_ADMIN, u.page.clone());
         }
         if !o.launchd {
-            return page_err("not_launchd", NOT_LAUNCHD, u.page.clone());
+            return page_err(NOT_LAUNCHD_CODE, NOT_LAUNCHD, u.page.clone());
         }
     }
     if leftover(state) {
-        return code_err("failed", LEFTOVER);
+        return leftover_err();
     }
     // A pipeline or install already running would leave the GUI gone with nothing happening.
     let Some(busy) = Busy::begin(state) else { return code_err("busy", BUSY) };
     if state.update.lock().unwrap().state != "ready" {
-        return code_err("nothing_to_install", NOTHING_TO_INSTALL);
+        return code_err(NOTHING_TO_INSTALL_CODE, NOTHING_TO_INSTALL);
     }
     let state = state.clone();
     tokio::spawn(async move {
         match quit_gui_and_wait(&state, &o, Some(closed), by).await {
             Ok(gui_was_open) => put_in_place(&state, busy, Mode::Manual, by, gui_was_open, confirm).await,
-            Err(_) => fail(&state, Stage::Install, STILL_OPEN),
+            Err(_) => fail(&state, Stage::Install, &said(STILL_OPEN_CODE, STILL_OPEN)),
         }
     });
     ok(json!({}))
@@ -1317,12 +1373,12 @@ pub async fn apply(state: &Arc<State>, confirm: bool, by: By, closed: watch::Rec
 
 /// `update_rollback` (K13): swap with `previous/rapp.backup`, the same way as a manual install.
 pub async fn rollback(state: &Arc<State>, by: By, closed: watch::Receiver<()>) -> Value {
-    let Some(o) = opts(state) else { return code_err("no_previous", NO_PREVIOUS) };
+    let Some(o) = opts(state) else { return code_err(NO_PREVIOUS_CODE, NO_PREVIOUS) };
     if by_installer(state) {
         return not_owner();
     }
     if !o.launchd {
-        return page_err("not_launchd", NOT_LAUNCHD, state.update.lock().unwrap().page.clone());
+        return page_err(NOT_LAUNCHD_CODE, NOT_LAUNCHD, state.update.lock().unwrap().page.clone());
     }
     let has_prev = if let Some(sw) = o.switcher.as_ref() {
         sw.status().is_some_and(|s| s.previous.is_some())
@@ -1330,10 +1386,10 @@ pub async fn rollback(state: &Arc<State>, by: By, closed: watch::Receiver<()>) -
         up::previous_app(&previous_dir(state)).is_dir()
     };
     if state.update.lock().unwrap().state == "off" || !has_prev {
-        return code_err("no_previous", NO_PREVIOUS);
+        return code_err(NO_PREVIOUS_CODE, NO_PREVIOUS);
     }
     if leftover(state) {
-        return code_err("failed", LEFTOVER);
+        return leftover_err();
     }
     let Some(busy) = Busy::begin(state) else { return code_err("busy", BUSY) };
     // An earlier failure (a check, say) is not this rollback's: `rapp update rollback` reads
@@ -1355,7 +1411,7 @@ pub async fn rollback(state: &Arc<State>, by: By, closed: watch::Receiver<()>) -
                 }
                 put_in_place(&state, busy, Mode::Rollback, by, gui_was_open, false).await;
             }
-            Err(_) => fail(&state, Stage::Install, STILL_OPEN),
+            Err(_) => fail(&state, Stage::Install, &said(STILL_OPEN_CODE, STILL_OPEN)),
         }
     });
     ok(json!({}))
@@ -1363,7 +1419,7 @@ pub async fn rollback(state: &Arc<State>, by: By, closed: watch::Receiver<()>) -
 
 /// `update_dismiss {version}`: that version is not offered again until 检查更新.
 pub fn dismiss(state: &State, version: &str) -> Value {
-    let Some(v) = up::canonical_version(version) else { return err("版本号不对") };
+    let Some(v) = up::canonical_version(version) else { return code_err("upd_version_invalid", "版本号不对") };
     let p = cache_file(state);
     let mut c = up::load_cache(&p);
     c.dismissed_version = Some(v.clone());
@@ -1465,7 +1521,16 @@ mod tests {
 
     #[test]
     fn failure_texts_have_codes() {
-        assert_eq!([STILL_OPEN, NEEDS_ADMIN, NOT_LAUNCHD, "x"].map(error_code), ["still_open", "needs_admin", "not_launchd", "failed"]);
+        let one = |code: &str, zh: &str| said::parts_of(&said(code, zh));
+        let codes = [
+            one(STILL_OPEN_CODE, STILL_OPEN),
+            one(NEEDS_ADMIN_CODE, NEEDS_ADMIN),
+            one(NOT_LAUNCHD_CODE, NOT_LAUNCHD),
+            one(LEFTOVER_CODE, LEFTOVER),
+            None,
+        ];
+        assert_eq!(codes.each_ref().map(|c| error_code(c.as_deref())), ["still_open", "needs_admin", "not_launchd", "failed", "failed"]);
+        assert_eq!(leftover_err(), json!({"ok": false, "error": LEFTOVER, "code": "failed", "error_code": "upd_leftover"}));
         assert_eq!([By::Gui, By::Cli, By::Auto].map(By::as_str), ["gui", "cli", "auto"]);
     }
 

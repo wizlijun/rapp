@@ -27,6 +27,16 @@ impl Never {
         }
     }
 
+    /// The code of [Never::label]'s words (`card.never_label_code`, i18n spec §2.3).
+    pub fn label_code(self) -> &'static str {
+        match self {
+            Never::Delete => "gate_never_delete",
+            Never::Money => "gate_never_money",
+            Never::Publish => "gate_never_publish",
+            Never::Security => "gate_never_security",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Never::Delete => "追不回的删改",

@@ -45,7 +45,14 @@ class ServiceException implements Exception {
 
   /// A reply's failure: its `error`, `code`, `args` and `page`.
   factory ServiceException.of(Map<Object?, Object?> r) => ServiceException('${r['error'] ?? 'request failed'}',
-      page: r['page']?.toString(), code: r['code'] is String ? r['code'] as String : null, args: argsOf(r['args']));
+      page: r['page']?.toString(), code: codeOf(r), args: argsOf(r['error_code'] is String ? r['error_args'] : r['args']));
+
+  /// A reply's failure code: `error_code` where the reply's `code` says something else (the update commands keep
+  /// `code:"failed"` for the CLI), else `code`.
+  static String? codeOf(Map<Object?, Object?> r) {
+    final c = r['error_code'] ?? r['code'];
+    return c is String && c.isNotEmpty ? c : null;
+  }
 
   /// What went wrong in the language the app shows now: [code] said by the app, or [said] for a code it does not
   /// know (an older or newer service).
@@ -383,8 +390,7 @@ class ServiceConnection {
     if (m['ok'] == true || raw) {
       c.complete(m);
     } else {
-      c.completeError(ServiceException('${m['error'] ?? 'request failed'}',
-          page: m['page']?.toString(), code: m['code']?.toString(), args: argsOf(m['args'])));
+      c.completeError(ServiceException.of(m));
     }
   }
 

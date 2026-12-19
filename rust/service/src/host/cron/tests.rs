@@ -182,7 +182,36 @@ fn a_look_runs_what_is_approved_and_shows_what_waits() {
     // An old say a new check refuses is said.
     let bad = json!({"every_minutes": 5, "text": "a\u{7}b"});
     let l = look(&r.dir, Some(&r.ap), Some(&bad), true, T + 60 * 60_000 + 3, &[], 2).unwrap();
-    assert!(l.problem.as_deref().is_some_and(|p| p.contains("定时送话")), "{:?}", l.problem);
+    assert!(l.problem.as_ref().is_some_and(|p| p.say.contains("定时送话")), "{:?}", l.problem);
+}
+
+/// Jobs left out of `cron.json` are said with their count, and the code of those words (i18n spec §2.3).
+#[test]
+fn jobs_left_out_are_said_with_a_code() {
+    let r = rig();
+    let jobs = json!([line_job("ok", "1h"), line_job("../x", "1h"), line_job("ok", "1h")]);
+    std::fs::write(r.dir.join(cron::FILE), json!({"version": 1, "jobs": jobs}).to_string()).unwrap();
+    let p = r.look(T).problem.unwrap();
+    assert_eq!(p.say, "cron.json 里有 2 条任务写得不对，没有管它们；用 rapp host cron 或 Host 设置重新加");
+    assert_eq!(Coded::list(&p.say_codes), json!([{"code": "comp_cron_ignored", "args": {"n": 2}}]));
+}
+
+/// A failure of `host_cron` says its code beside its words (i18n spec §2.3); words of another part have none.
+#[test]
+fn a_failure_has_its_code() {
+    let r = rig();
+    r.act("put", None, Some(""), Some(json!([cmd_job("mine", "make")]))).unwrap();
+    let a = |id: Option<&str>, rev: Option<&str>| act_at_from(&r.dir, Some(&r.ap), "approve", id, rev, None, T, None).unwrap_err().reply();
+    assert_eq!(a(Some("mine"), None), json!({"ok": false, "error": NO_REV, "code": "cron_no_rev", "args": {}}));
+    assert_eq!(a(Some("mine"), Some("x")), json!({"ok": false, "error": CHANGED, "code": "cron_changed", "args": {}}));
+    assert_eq!(a(Some("gone"), Some("x")), json!({"ok": false, "error": "没有 id 是 gone 的任务", "code": "cron_no_job", "args": {"id": "gone"}}));
+    assert_eq!(a(None, None)["code"], "cron_no_id");
+    let bad = a(Some("Bad"), None);
+    assert_eq!((&bad["code"], &bad["args"]), (&json!("cron_bad_id"), &json!({"id": "\"Bad\""})));
+    assert_eq!(bad["error"], format!("{}：\"Bad\"", cron::ID_RULE));
+    let wrong = act_at_from(&r.dir, Some(&r.ap), "zq", None, None, None, T, None).unwrap_err().reply();
+    assert_eq!(wrong["code"], "cron_bad_act");
+    assert_eq!(Fail::from("x").reply(), json!({"ok": false, "error": "x"}));
 }
 
 #[test]

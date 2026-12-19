@@ -9,6 +9,7 @@
 //! cannot say who sent them, and a program can type into a terminal app's window; allowing takes 「需要你」.
 
 use crate::by::Caller;
+use crate::gate::words::coded;
 use crate::gate::{self as rules, headline, project_of, Headline, Verdict, Where, Who};
 use crate::list::TermRow;
 use crate::pty::ask::Ask;
@@ -17,6 +18,7 @@ use crate::pty::ps::Ps;
 use rapp_net::audit::{self, Line, Term};
 use rapp_net::trust::Trust;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use crate::pty::window_card::{plain, width};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -106,6 +108,25 @@ pub struct CardView {
     /// 外部风险, so what `trust.json` lets through is asked all the same. The apps say 「在处理外部的话」.
     #[serde(default, skip_serializing_if = "is_false")]
     pub external: bool,
+    /// The words of the service's on this card as codes, for the apps to say in their language (i18n spec §2.3); the
+    /// Chinese stays where it is. `head`: the question's text (`Ps.msg`), as `{"code", "args"}` or the parts of a
+    /// headline (`gate_head`); `text_code`/`text_args`: `ask.text`, where the service wrote it; `by_code`: `by`, where
+    /// no terminal asks; `note_code`: `note`, where the service wrote it; `allow_code`: `allow`; `never_label_code`:
+    /// `never_label`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_args: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never_label_code: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -134,9 +155,37 @@ pub struct AskOf {
     pub granted: Option<bool>,
 }
 
-/// The allow buttons of an ask card: a grant's, and one that only sends.
+/// The allow buttons of an ask card: a grant's, and one that only sends. These very words are also what an `ask` request
+/// says it wants (`allow`): never to change.
 pub const ALLOW_USE: &str = "允许使用";
 pub const ALLOW_SEND: &str = "允许发送";
+/// Their codes, for the apps to say them in their language (`card.allow_code`, i18n spec §2.3).
+pub const ALLOW_USE_CODE: &str = "gate_allow_use";
+pub const ALLOW_SEND_CODE: &str = "gate_allow_send";
+
+/// The code of an allow button's words (`AskOf::allow`): none for words that have none.
+pub fn allow_code(allow: &str) -> Option<&'static str> {
+    match allow {
+        ALLOW_USE => Some(ALLOW_USE_CODE),
+        ALLOW_SEND => Some(ALLOW_SEND_CODE),
+        crate::serve::risk::ALLOW_OFF => Some(crate::serve::risk::ALLOW_OFF_CODE),
+        crate::serve::adopt::ALLOW_ON => Some(crate::serve::adopt::ALLOW_ON_CODE),
+        _ => None,
+    }
+}
+
+/// Who asks on a card when it is no terminal of rApp's; the same as a code (`card.by_code`).
+pub const NO_TERM: &str = "一个不在 rapp 终端里的程序";
+pub const NO_TERM_CODE: &str = "gate_by_no_term";
+/// Who asks on the card of a kept terminal opened again, and what it adds (kept-restart spec §6); their codes
+/// (`card.by_code`, `card.note_code`).
+pub const RESTARTER: &str = "自动重开";
+pub const RESTARTER_CODE: &str = "gate_by_restart";
+pub const RESTART_NOTE: &str = "常驻终端重开了，要接着跑原来的命令";
+pub const RESTART_NOTE_CODE: &str = "gate_note_restart";
+/// The same for a terminal handed to the Host (adopt-term spec §2.4).
+pub const RESTART_NOTE_ADOPTED: &str = "交给 Host 的终端重开了，要接着跑原来的命令";
+pub const RESTART_NOTE_ADOPTED_CODE: &str = "gate_note_restart_adopted";
 
 /// The most bytes an `ask` takes: more is refused, never cut.
 pub const ASK_MAX: usize = 8192;
@@ -201,6 +250,22 @@ impl Card {
             unknown: self.head.unknown,
             allow: self.ask.as_ref().map(|a| a.allow.clone()),
             external: self.external,
+            head: self.head.code.clone(),
+            text_code: self.head.body.as_ref().and_then(|b| b["code"].as_str()).map(Into::into),
+            text_args: self.head.body.as_ref().and_then(|b| b.get("args")).cloned(),
+            // Only the service's own names are said by a code: a terminal's is its own.
+            by_code: match self.caller_name.as_str() {
+                NO_TERM if self.caller.is_none() => Some(NO_TERM_CODE.into()),
+                RESTARTER if self.restart => Some(RESTARTER_CODE.into()),
+                _ => None,
+            },
+            note_code: match self.note.as_deref() {
+                Some(RESTART_NOTE) if self.restart => Some(RESTART_NOTE_CODE.into()),
+                Some(RESTART_NOTE_ADOPTED) if self.restart => Some(RESTART_NOTE_ADOPTED_CODE.into()),
+                _ => None,
+            },
+            allow_code: self.ask.as_ref().and_then(|a| allow_code(&a.allow)).map(Into::into),
+            never_label_code: never.map(|n| n.label_code().into()),
         }
     }
 
@@ -215,7 +280,7 @@ impl Card {
         let name = plain(&self.caller_name);
         let project = project_of(self.target.cwd.as_deref().map(Path::new));
         let h = headline(&Who { name: &name, host: self.caller_host }, project.as_deref(), &self.whole_text(), &self.verdict);
-        self.head = Headline { text: plain(&h.text), unknown: h.unknown };
+        self.head = Headline { text: plain(&h.text), code: h.code.map(plain_all), ..h };
     }
 
     /// What is asked, in a short line of plain words.
@@ -317,6 +382,21 @@ impl Card {
             ..Default::default()
         }
     }
+}
+
+/// `v` with every string in it [plain]: the blanks of a card's codes are shown as its words are.
+pub fn plain_all(v: Value) -> Value {
+    match v {
+        Value::String(s) => Value::String(plain(&s)),
+        Value::Array(a) => Value::Array(a.into_iter().map(plain_all).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, plain_all(v))).collect()),
+        v => v,
+    }
+}
+
+/// `{"code", "args"}` of a card's words, the blanks [plain] ([Headline::code], [Headline::body]).
+pub fn card_words(code: &str, args: Value) -> Value {
+    plain_all(coded(code, args))
 }
 
 /// What the line in a window adds when the whole of it fits.

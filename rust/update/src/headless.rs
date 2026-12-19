@@ -4,7 +4,9 @@
 //! programs (`tar`, the new `rapp-service --version`) through a [`Runner`]: tested on any Unix.
 
 use crate::runner::Runner;
+use crate::said;
 use crate::{canonical_version, parse_version};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 /// The asset name in `latest.json`; only the headless package's service asks for it.
@@ -57,48 +59,65 @@ fn tar() -> &'static str {
 /// Unpacks the downloaded archive `tgz` into `<root>/<version>` and makes sure its service starts far enough to
 /// say its version. Err: a reason for `update_failed`. The running version is never touched.
 pub fn unpack(r: &dyn Runner, tgz: &Path, root: &Path, version: &str) -> Result<PathBuf, String> {
-    let v = canonical_version(version).ok_or("版本号不对")?;
+    let v = canonical_version(version).ok_or_else(bad_version)?;
     if linked(root, CURRENT).as_deref() == Some(v.as_str()) {
-        return Err("已经是这个版本".into());
+        return Err(say("upd_same_version", "已经是这个版本"));
     }
     let staging = root.join(format!(".staging-{v}"));
     let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| format!("建不了解包目录：{e}"))?;
+    std::fs::create_dir_all(&staging).map_err(|e| said::say("upd_no_unpack_dir", json!({"error": e.to_string()}), format!("建不了解包目录：{e}")))?;
     let done = (|| {
         let args = ["-xzf", &tgz.display().to_string(), "-C", &staging.display().to_string(), "--no-same-owner"]
             .map(String::from);
         match r.run(tar(), &args) {
             Ok(o) if o.code == 0 => {}
-            _ => return Err("解不开下载的包".to_string()),
+            _ => return Err(say("upd_cannot_unpack", "解不开下载的包")),
         }
         let want = dir_name(&v);
         let names: Vec<String> = std::fs::read_dir(&staging)
-            .map_err(|_| "读不了解包目录".to_string())?
+            .map_err(|_| say("upd_unpack_dir_unreadable", "读不了解包目录"))?
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         if names != [want.clone()] {
-            return Err("包里的目录不对".into());
+            return Err(say("upd_package_wrong_dir", "包里的目录不对"));
         }
         let inner = staging.join(&want);
         if let Some(p) = PROGRAMS.iter().find(|p| !inner.join(p).is_file()) {
-            return Err(format!("包里少了 {p}"));
+            return Err(said::say("upd_package_missing", json!({"name": p}), format!("包里少了 {p}")));
         }
         let svc = inner.join("rapp-service").display().to_string();
         let said = match r.run(&svc, &["--version".to_string()]) {
             Ok(o) if o.code == 0 => o.stdout,
-            _ => return Err("新版本的服务起不来".into()),
+            _ => return Err(say("upd_new_service_fails", "新版本的服务起不来")),
         };
         if said.split_whitespace().last().and_then(canonical_version).as_deref() != Some(v.as_str()) {
-            return Err("新版本的服务报的版本号不对".into());
+            return Err(say("upd_new_service_version", "新版本的服务报的版本号不对"));
         }
         let dest = root.join(&v);
         let _ = std::fs::remove_dir_all(&dest);
-        r.rename(&inner, &dest).map_err(|e| format!("放不进 {}：{e}", dest.display()))?;
+        r.rename(&inner, &dest).map_err(|e| {
+            let path = dest.display().to_string();
+            said::say("upd_cannot_place", json!({"path": &path, "error": e.to_string()}), format!("放不进 {path}：{e}"))
+        })?;
         Ok(dest)
     })();
     let _ = std::fs::remove_dir_all(&staging);
     done
+}
+
+/// Fixed words with their code (no blanks).
+fn say(code: &str, zh: &str) -> String {
+    said::say(code, json!({}), zh)
+}
+
+fn bad_version() -> String {
+    say("upd_version_invalid", "版本号不对")
+}
+
+/// 「改不了 previous：…」: the link (`previous` / `current`, a file name) could not be pointed.
+fn cannot_point(link: &str, e: &std::io::Error) -> String {
+    said::say("upd_cannot_point", json!({"link": link, "error": e.to_string()}), format!("改不了 {link}：{e}"))
 }
 
 /// Points `link` at `version` in one rename, so a reader never sees it missing.
@@ -113,15 +132,15 @@ fn point(root: &Path, link: &str, version: &str) -> std::io::Result<()> {
 /// forgotten, and version directories neither link points at are removed (a running terminal keeps its open
 /// program). `previous` is set first, so a stop in between leaves both on the running version.
 pub fn switch_to(root: &Path, version: &str) -> Result<(), String> {
-    let v = canonical_version(version).ok_or("版本号不对")?;
+    let v = canonical_version(version).ok_or_else(bad_version)?;
     if !root.join(&v).join("rapp-service").is_file() {
-        return Err(format!("没有解好的 {v}"));
+        return Err(said::say("upd_not_unpacked", json!({"version": &v}), format!("没有解好的 {v}")));
     }
     let now = linked(root, CURRENT);
     if let Some(now) = now.as_deref().filter(|n| *n != v) {
-        point(root, PREVIOUS, now).map_err(|e| format!("改不了 previous：{e}"))?;
+        point(root, PREVIOUS, now).map_err(|e| cannot_point(PREVIOUS, &e))?;
     }
-    point(root, CURRENT, &v).map_err(|e| format!("改不了 current：{e}"))?;
+    point(root, CURRENT, &v).map_err(|e| cannot_point(CURRENT, &e))?;
     let _ = std::fs::remove_file(root.join(ROLLED_BACK));
     prune(root);
     Ok(())
@@ -130,13 +149,13 @@ pub fn switch_to(root: &Path, version: &str) -> Result<(), String> {
 /// Swaps `current` and `previous`. Ok((from, to)).
 pub fn roll_back(root: &Path) -> Result<(String, String), String> {
     let (Some(now), Some(prev)) = (linked(root, CURRENT), linked(root, PREVIOUS)) else {
-        return Err("没有上一版".into());
+        return Err(say("no_previous", "没有上一版"));
     };
     if !root.join(&prev).join("rapp-service").is_file() {
-        return Err("上一版的程序不在了".into());
+        return Err(say("upd_previous_gone", "上一版的程序不在了"));
     }
-    point(root, PREVIOUS, &now).map_err(|e| format!("改不了 previous：{e}"))?;
-    point(root, CURRENT, &prev).map_err(|e| format!("改不了 current：{e}"))?;
+    point(root, PREVIOUS, &now).map_err(|e| cannot_point(PREVIOUS, &e))?;
+    point(root, CURRENT, &prev).map_err(|e| cannot_point(CURRENT, &e))?;
     Ok((now, prev))
 }
 

@@ -6,6 +6,7 @@
 use crate::proto::Response;
 use crate::secure::trusted_dir;
 use rapp_update::runner::Runner;
+use rapp_update::said::{self, Part};
 use rapp_update::{apply, canonical_version, fetch, is_newer, Manifest, MACOS_PLATFORM};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -20,8 +21,14 @@ pub const LAUNCHCTL: &str = "/bin/launchctl";
 pub const MANUAL_INSTALL: &str = "manual_install";
 pub const SIGNER_CHANGED: &str = "signer changed";
 pub const BUSY: &str = "正在忙，请稍后再试";
+/// Code of [`BUSY`] (i18n spec §2.3), the same as the service's.
+pub const BUSY_CODE: &str = "busy";
 pub const NO_PREVIOUS: &str = "没有上一版";
+/// Code of [`NO_PREVIOUS`], the same as the service's.
+pub const NO_PREVIOUS_CODE: &str = "no_previous";
 pub const NOT_READY: &str = "新版还没下载好";
+/// Code of [`NOT_READY`] (not `not_ready`: that one is kept unknown to the app).
+pub const NOT_READY_CODE: &str = "upd_not_downloaded";
 /// The owner's `service.json` is read only this far (it is the owner's file; root reads it).
 const MAX_SERVICE_JSON: u64 = 64 * 1024;
 const MAX_URL_FILE: u64 = 4096;
@@ -83,7 +90,14 @@ pub fn secure_cache(support: &Path, uid: u32) -> Result<PathBuf, String> {
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(format!("建不了 {}: {e}", dir.display())),
+            Err(e) => {
+                let path = dir.display().to_string();
+                return Err(said::say(
+                    "upd_cannot_make_dir",
+                    json!({"path": &path, "error": e.to_string()}),
+                    format!("建不了 {path}: {e}"),
+                ));
+            }
         }
         trusted_dir(&dir, uid)?;
     }
@@ -94,6 +108,20 @@ fn signer_changed() -> Response {
     Response::err(SIGNER_CHANGED).with("code", Value::from(MANUAL_INSTALL))
 }
 
+/// Fixed words with their code (i18n spec §2.3).
+fn say(code: &str, zh: &str) -> String {
+    said::say(code, json!({}), zh)
+}
+
+/// A refusal with `text`'s codes beside it (`error_codes`), for the owner's service to send on to the app.
+fn refuse(text: &str) -> Response {
+    let r = Response::err(text);
+    match said::codes_json(text) {
+        Some(c) => r.with("error_codes", c),
+        None => r,
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Progress {
     version: String,
@@ -101,6 +129,8 @@ struct Progress {
     phase: &'static str,
     size: u64,
     error: Option<String>,
+    /// `error`'s codes for the app, sent as `error_codes`.
+    error_codes: Option<Vec<Part>>,
     code: Option<&'static str>,
 }
 
@@ -195,6 +225,9 @@ impl Updater {
                 if let Some(e) = p.error {
                     u["error"] = Value::from(e);
                 }
+                if let Some(c) = &p.error_codes {
+                    u["error_codes"] = said::to_json(c);
+                }
                 if let Some(c) = p.code {
                     u["code"] = Value::from(c);
                 }
@@ -230,6 +263,7 @@ impl Updater {
             phase: "failed",
             size: 0,
             error: Some(error.to_string()),
+            error_codes: said::parts_of(error),
             code,
         });
     }
@@ -245,7 +279,7 @@ impl Updater {
             return Err(signer_changed());
         }
         if st.busy {
-            return Err(Response::err(BUSY));
+            return Err(refuse(&say(BUSY_CODE, BUSY)));
         }
         if st.ready.as_ref().is_some_and(|(v, _)| v == version) {
             return Ok(false);
@@ -257,6 +291,7 @@ impl Updater {
             phase: "fetching",
             size: 0,
             error: None,
+            error_codes: None,
             code: None,
         });
         Ok(true)
@@ -285,7 +320,7 @@ impl Updater {
     pub fn run_fetch_with_proxy(&self, version: &str, proxy: Option<&str>) -> Result<(), String> {
         let m = match self
             .manifest_with_proxy(proxy)
-            .and_then(|m| m.ok_or_else(|| "升级源里没有这台 Mac 的安装包".to_string()))
+            .and_then(|m| m.ok_or_else(|| say("upd_no_mac_pkg", "升级源里没有这台 Mac 的安装包")))
         {
             Ok(m) => m,
             Err(e) => {
@@ -329,9 +364,11 @@ impl Updater {
     ) -> Result<PathBuf, (String, Option<&'static str>)> {
         let plain = |e: String| (e, None);
         if canonical_version(&m.version).as_deref() != Some(version) {
-            return Err(plain(format!(
-                "升级源现在给的是 {}，不是 {version}",
-                m.version.chars().take(32).collect::<String>()
+            let got: String = m.version.chars().take(32).collect();
+            return Err(plain(said::say(
+                "upd_feed_version",
+                json!({"got": &got, "want": version}),
+                format!("升级源现在给的是 {got}，不是 {version}"),
             )));
         }
         if let Some(p) = self.st().current.as_mut() {
@@ -358,7 +395,7 @@ impl Updater {
                 return Err(signer_changed());
             }
             if st.busy {
-                return Err(Response::err(BUSY));
+                return Err(refuse(&say(BUSY_CODE, BUSY)));
             }
             let Some(app) = st
                 .ready
@@ -366,7 +403,7 @@ impl Updater {
                 .filter(|(v, _)| v == version)
                 .map(|(_, a)| a.clone())
             else {
-                return Err(Response::err(NOT_READY));
+                return Err(refuse(&say(NOT_READY_CODE, NOT_READY)));
             };
             st.busy = true;
             if let Some(p) = st.current.as_mut() {
@@ -397,7 +434,7 @@ impl Updater {
         }
         r.map_err(|(e, code)| match code {
             Some(_) => signer_changed(),
-            None => Response::err(e),
+            None => refuse(&e),
         })
     }
 
@@ -410,7 +447,7 @@ impl Updater {
         self.cache().map_err(plain)?;
         apply::verify_local(self.r(), new_app).map_err(|f| plain(f.reason))?;
         if apply::bundle_version(self.r(), new_app).as_deref() != Some(version) {
-            return Err(plain("新版的版本号对不上".to_string()));
+            return Err(plain(say("upd_new_version_mismatch", "新版的版本号对不上")));
         }
         let current = apply::designated(self.r(), &self.app).unwrap_or_default();
         let new = apply::designated(self.r(), new_app).unwrap_or_default();
@@ -425,14 +462,14 @@ impl Updater {
         {
             let mut st = self.st();
             if st.busy {
-                return Err(Response::err(BUSY));
+                return Err(refuse(&say(BUSY_CODE, BUSY)));
             }
             st.busy = true;
         }
         let prev_dir = self.previous_dir();
         let prev = apply::previous_app(&prev_dir);
         let r = if !prev.is_dir() {
-            Err(NO_PREVIOUS.to_string())
+            Err(say(NO_PREVIOUS_CODE, NO_PREVIOUS))
         } else if let Err(e) = trusted_dir(&self.support_dir, self.dir_uid) {
             Err(e)
         } else {
@@ -450,7 +487,7 @@ impl Updater {
             st.current = None;
             st.previous = None;
         }
-        r.map_err(|e| Response::err(&e))
+        r.map_err(|e| refuse(&e))
     }
 
     /// `launchctl kickstart -k gui/<uid>/com.rapp.service`: the owner's service restarts from the new app.
@@ -477,7 +514,7 @@ impl Updater {
         if !is_newer(&m.version, own) {
             return Ok(Checked::UpToDate);
         }
-        let v = canonical_version(&m.version).ok_or("版本号无法解析")?;
+        let v = canonical_version(&m.version).ok_or_else(|| say("upd_bad_version", "版本号无法解析"))?;
         if Self::refused_before(&self.st(), &v) {
             return Ok(Checked::Refused(v));
         }
@@ -502,7 +539,7 @@ fn install(
     previous_dir: &Path,
 ) -> Result<(), String> {
     apply::install(r, new_app, bundle, previous_dir).map_err(|e| match e {
-        apply::InstallError::NeedsAdmin => "没有权限换掉 /Applications 里的 rapp.app".to_string(),
+        apply::InstallError::NeedsAdmin => say("upd_no_permission_apps", "没有权限换掉 /Applications 里的 rapp.app"),
         apply::InstallError::Failed(m) => m,
     })
 }
@@ -698,20 +735,31 @@ mod tests {
     #[test]
     fn failed_apply_drops_ready_and_previous() {
         let (_d, up) = failing_swap(false);
-        let e = up.apply("1.2.3").unwrap_err().error.unwrap_or_default();
+        let resp = up.apply("1.2.3").unwrap_err();
+        let e = resp.error.clone().unwrap_or_default();
         assert!(e.contains("搬不动"), "failed before the swap: {e}");
-        let st = up.st();
-        assert!(st.ready.is_none(), "the half-swapped version stayed ready");
-        assert!(st.previous.is_none(), "the cached previous version survived a failed swap");
-        assert!(!st.busy);
+        // The refusal and the status both carry the words' codes for the app (i18n spec §2.3).
+        let codes = said::codes_json(&e).expect("coded");
+        assert!(codes[0]["code"].as_str().unwrap().starts_with("upd_cannot_move"), "{codes}");
+        assert_eq!(resp.extra.get("error_codes"), Some(&codes));
+        {
+            let st = up.st();
+            assert!(st.ready.is_none(), "the half-swapped version stayed ready");
+            assert!(st.previous.is_none(), "the cached previous version survived a failed swap");
+            assert!(!st.busy);
+        }
         assert!(up.app.is_dir());
+        let u = up.status_fields()["update"].clone();
+        assert_eq!((&u["error"], &u["error_codes"]), (&json!(e), &codes), "{u}");
     }
 
     #[test]
     fn failed_rollback_drops_previous() {
         let (_d, up) = failing_swap(true);
-        let e = up.rollback().unwrap_err().error.unwrap_or_default();
+        let resp = up.rollback().unwrap_err();
+        let e = resp.error.clone().unwrap_or_default();
         assert!(e.contains("搬不动"), "failed before the swap: {e}");
+        assert_eq!(resp.extra.get("error_codes"), said::codes_json(&e).as_ref());
         let st = up.st();
         assert!(st.previous.is_none(), "the cached previous version survived a failed swap");
         assert!(!st.busy);

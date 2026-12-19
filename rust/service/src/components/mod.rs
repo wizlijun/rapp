@@ -540,8 +540,11 @@ impl<E: Send + Sync + 'static> Components<E> {
             let slots = self.reg.slots.lock().unwrap();
             slots.get(spec.id).map_or((Status::Off, None, Value::Null), |s| (s.status, s.reason.clone(), s.detail.clone()))
         };
+        // The name and sentence by code (i18n spec §2.3): `comp_name_<id>` / `comp_desc_<id>` say exactly `name` / `desc`;
+        // a component that changes its words changes these codes too.
         let mut v = json!({
             "id": spec.id, "name": spec.name, "desc": spec.desc,
+            "name_code": format!("comp_name_{}", spec.id), "desc_code": format!("comp_desc_{}", spec.id),
             "on": c.supported() && entry.on.unwrap_or(spec.default_on), "default": spec.default_on,
             "status": status.as_str(), "supported": c.supported(),
             "config_version": spec.config_version, "rev": entry.rev,

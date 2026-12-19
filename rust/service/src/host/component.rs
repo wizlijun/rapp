@@ -9,7 +9,7 @@ use super::login;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::send;
 use super::upgrade;
-use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade, Why};
+use crate::components::{Coded, Component, Ctx, Run, RunAs, Spec, Upgrade, Why};
 use crate::state::State;
 use crate::term;
 use rapp_net::log::Lvl;
@@ -39,6 +39,8 @@ pub static SPEC: Spec = Spec {
 
 /// The reason while its saved settings are bad: it does nothing, where others run on their defaults.
 pub(crate) const BAD_CONFIG: &str = "设置有错，Host 先不动";
+/// [`BAD_CONFIG`]'s code.
+pub(crate) const BAD_CONFIG_CODE: &str = "comp_host_bad_config";
 /// The reminder's key in the center service.
 const KEY: &str = "host-say-stuck";
 /// The key of the notice that the Host is not started for a harness set to ask for nothing.
@@ -74,16 +76,38 @@ const FILES_WAIT: Duration = Duration::from_secs(10);
 const WHO_WAIT: Duration = Duration::from_secs(25);
 /// Shown while the patrol is on and the Host's directory has no rules.
 pub const NO_RULES_SAY: &str = "Host 的设置文件不见了，也没能自动补上";
+/// [`NO_RULES_SAY`]'s code.
+const NO_RULES_SAY_CODE: &str = "comp_no_rules";
 pub const NO_RULES_FIX: &str = "看看 Host 目录在不在、能不能写；或者在 Host 目录里运行 rapp host init";
+/// [`NO_RULES_FIX`]'s code.
+const NO_RULES_FIX_CODE: &str = "comp_fix_no_rules";
 
 pub fn no_rules() -> Why {
-    Why::with_fix(NO_RULES_SAY, NO_RULES_FIX)
+    Why::coded(NO_RULES_SAY_CODE, json!({}), NO_RULES_SAY).fixed(NO_RULES_FIX_CODE, json!({}), NO_RULES_FIX)
 }
 /// Shown while the patrol fails; why went to the Host.
 pub(crate) const PATROL_FAILED: &str = "巡检出错了，已经告诉 Host";
+/// [`PATROL_FAILED`]'s code.
+const PATROL_FAILED_CODE: &str = "comp_patrol_failed";
 pub(crate) const PATROL_SLOW: &str = "这一轮巡检没跑完，Host 的文件读得太慢";
+/// [`PATROL_SLOW`]'s code.
+const PATROL_SLOW_CODE: &str = "comp_patrol_slow";
 /// Shown while `cron.json` cannot be read or written: no job runs.
 const CRON_FAILED: &str = "定时任务的文件 cron.json 读不了或不对，定时任务先停了";
+/// [`CRON_FAILED`]'s code.
+const CRON_FAILED_CODE: &str = "comp_cron_failed";
+
+fn patrol_failed() -> Why {
+    Why::coded(PATROL_FAILED_CODE, json!({}), PATROL_FAILED)
+}
+
+fn patrol_slow() -> Why {
+    Why::coded(PATROL_SLOW_CODE, json!({}), PATROL_SLOW)
+}
+
+fn cron_failed() -> Why {
+    Why::coded(CRON_FAILED_CODE, json!({}), CRON_FAILED)
+}
 
 /// While the app waits on the component (`host_act`), it looks at least this often.
 const WAITING_LOOK: Duration = Duration::from_secs(1);
@@ -96,11 +120,19 @@ const BACK_SETTLE: Duration = Duration::from_secs(3);
 const GONE_WAIT: Duration = Duration::from_secs(5);
 /// A round asked for now while `rapp host patrol` runs one.
 const ROUND_BUSY: &str = "另一轮巡检正在跑，等一会儿再试";
+/// [`ROUND_BUSY`]'s code.
+const ROUND_BUSY_CODE: &str = "hact_round_busy";
 /// Why 立即上岗 and 重新上岗 did not take effect, when nothing else is known.
 const NO_TERM: &str = "终端没出来";
+/// [`NO_TERM`]'s code.
+const NO_TERM_CODE: &str = "hact_no_term";
 const NOT_BACK: &str = "终端没回来";
+/// [`NOT_BACK`]'s code.
+const NOT_BACK_CODE: &str = "hact_not_back";
 /// 重新上岗 that could not end the Host's terminal, or saw it still there after `GONE_WAIT`.
 const END_FAILED: &str = "没能关掉 Host 的终端，再试一次";
+/// [`END_FAILED`]'s code.
+const END_FAILED_CODE: &str = "hact_end_failed";
 
 /// How long switching the component off waits for the heartbeat to say so.
 const OFF_WAIT: Duration = Duration::from_secs(1);
@@ -209,7 +241,7 @@ impl Component<State> for HostComponent {
         let last_dir = self.last_dir.clone();
         Box::pin(async move {
             let Some(cfg) = cfg else {
-                ctx.degraded(BAD_CONFIG);
+                ctx.degraded(Why::coded(BAD_CONFIG_CODE, json!({}), BAD_CONFIG));
                 ctx.stopped().await;
                 return Ok(());
             };
@@ -347,7 +379,7 @@ struct Host {
     /// Whether the last look at the jobs went well: a failure is logged once, and shown while it lasts.
     cron_ok: bool,
     /// Why `say` could not be made a job, shown until it is.
-    cron_problem: Option<String>,
+    cron_problem: Option<Why>,
     /// `Bash(osascript *)` was put in the Host's deny list in this run, or tried: once a run, so that one the owner took
     /// out is left out until the settings change.
     osascript_tried: bool,
@@ -357,7 +389,7 @@ struct Host {
     share_ask_failed: bool,
     /// What the owner is still to be told of the rules put back, oldest first: a notice made before the center service is
     /// known (the first look of a start comes before it) waits for it, and goes at a later look.
-    share_ask_unsent: VecDeque<String>,
+    share_ask_unsent: VecDeque<Value>,
     /// What the app asked for and waits on (`host_act`), settled after each look.
     waiting: Vec<Waiting>,
     /// 重新上岗: the conversation the next start takes up.
@@ -368,7 +400,7 @@ struct Host {
     resume_lost: bool,
     /// A round is asked for now, whenever the last one was (`apply`); how it ended, once it did.
     round_now: bool,
-    round_end: Option<Result<Value, String>>,
+    round_end: Option<Result<Value, Why>>,
     /// The parts of the settings the Host is still to be told of (`act::line`), while their line waits; kept in
     /// `.rapp-host/reread` too, so that the next run tells it when this one ends first.
     reread: Vec<String>,
@@ -573,12 +605,12 @@ impl Host {
         self.round_now = false;
         let mut out = json!({"ok": true, "told": told, "later": later, "round": null});
         if let Some(why) = &self.settings_why {
-            out = act::failed("apply", &act::say_why(why));
+            out = act::failed_why("apply", why);
         } else if patrol && self.cfg.patrol {
             match self.round_end.take() {
                 Some(Ok(r)) => out["round"] = r,
-                Some(Err(e)) => out = act::failed("apply", &e),
-                None => out = act::failed("apply", PATROL_SLOW),
+                Some(Err(e)) => out = act::failed_why("apply", &e),
+                None => out = act::failed_why("apply", &patrol_slow()),
             }
         }
         let _ = reply.send(out);
@@ -615,7 +647,7 @@ impl Host {
     async fn restart(&mut self, ctx: &Ctx, o: Order) -> Option<()> {
         let rows: Vec<String> = self.seen.iter().map(|r| r.id.clone()).collect();
         if rows.len() > 1 {
-            let _ = o.reply.send(act::failed("restart", plan::SAME_NAME));
+            let _ = o.reply.send(act::failed_why("restart", &plan::said(plan::SAME_NAME)));
             return Some(());
         }
         let dir = self.cfg.dir.clone();
@@ -629,7 +661,7 @@ impl Host {
             if r.is_err() {
                 // What rapp-term said is in the log (`host_end`); the app shows words of its own.
                 self.resume = None;
-                let _ = o.reply.send(act::failed("restart", END_FAILED));
+                let _ = o.reply.send(act::failed_coded("restart", END_FAILED_CODE, END_FAILED));
                 return Some(());
             }
             // Gone before another is opened: else the next look takes the old one for the Host's.
@@ -644,7 +676,7 @@ impl Host {
                 if Instant::now() >= end {
                     if there {
                         self.resume = None;
-                        let _ = o.reply.send(act::failed("restart", END_FAILED));
+                        let _ = o.reply.send(act::failed_coded("restart", END_FAILED_CODE, END_FAILED));
                         return Some(());
                     }
                     break;
@@ -695,8 +727,8 @@ impl Host {
             let out = match done {
                 Some(v) => v,
                 None if self.blocked || now >= w.until => match back {
-                    true => act::failed("restart", &act::say(&self.why, NOT_BACK)),
-                    false => act::failed("onboard", &act::say(&self.why, NO_TERM)),
+                    true => act::failed_or("restart", &self.why, NOT_BACK_CODE, NOT_BACK),
+                    false => act::failed_or("onboard", &self.why, NO_TERM_CODE, NO_TERM),
                 },
                 None => {
                     self.waiting.push(w);
@@ -839,23 +871,23 @@ impl Host {
         let why = self.login.now().flatten().map(login::why);
         let why = why.or_else(|| {
             plan::next(&self.cfg, &terms, &self.mem, now()).into_iter().find_map(|a| match a {
-                Action::Degraded(why) => Some(Why::from(why)),
+                Action::Degraded(why) => Some(why),
                 _ => None,
             })
         });
         let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
-        let why = why.or_else(|| (!self.cron_ok).then(|| Why::from(CRON_FAILED.to_string())));
-        let why = why.or_else(|| self.cron_problem.clone().map(Why::from));
+        let why = why.or_else(|| (!self.cron_ok).then(cron_failed));
+        let why = why.or_else(|| self.cron_problem.clone());
         // What keeps written settings from taking effect (`apply`).
         let settings = match &checked {
             Check::AllowAll(w) => Some(w.clone()),
             _ => None,
         };
         let settings = settings
-            .or_else(|| (!dir_ok).then(|| plan::NO_DIR.into()))
+            .or_else(|| (!dir_ok).then(|| plan::said(plan::NO_DIR)))
             .or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol))
-            .or_else(|| (!self.cron_ok).then(|| Why::from(CRON_FAILED)))
-            .or_else(|| self.cron_problem.clone().map(Why::from));
+            .or_else(|| (!self.cron_ok).then(cron_failed))
+            .or_else(|| self.cron_problem.clone());
         self.settings_why = settings;
         self.why = reason(checked, why);
         match self.why.clone() {
@@ -967,7 +999,9 @@ impl Host {
             }
             Action::Remind { term } => {
                 let text = remind_text(&self.cfg.name);
-                if self.emit("host_remind", json!({"level": "ask", "text": text, "session": term})) {
+                let mut body = json!({"level": "ask", "text": text, "session": term});
+                put_text_code(&mut body, &Coded::new(REMIND_CODE, json!({"name": self.cfg.name})), None);
+                if self.emit("host_remind", body) {
                     self.mem.reminded();
                 }
             }
@@ -1212,13 +1246,17 @@ impl Host {
             self.login.look(seen);
         }
         let Some(now) = self.login.now() else { return };
-        let want = now.map(|n| login::ask_text(&self.state.own_name.name.get(), n));
+        let device = self.state.own_name.name.get();
+        let want = now.map(|n| login::ask_text(&device, n));
         if relogin_told(&self.relogin, &self.state).as_ref() == Some(&want) {
             return;
         }
         let sent = match &want {
             Some(text) => {
                 let mut body = json!({"level": "ask", "text": text});
+                if let Some(n) = now {
+                    put_text_code(&mut body, &login::ask_code(&device), Some(&login::why(n)));
+                }
                 if let Some(s) = self.marked.clone().flatten() {
                     body["session"] = json!(s);
                 }
@@ -1308,7 +1346,7 @@ impl Host {
                 if self.share_ask_unsent.len() >= SHARE_ASK_UNSENT_MAX {
                     self.share_ask_unsent.pop_front();
                 }
-                self.share_ask_unsent.push_back(share_ask_text(&self.cfg.name, &added));
+                self.share_ask_unsent.push_back(share_ask_body(&self.cfg.name, &added));
                 self.send_share_ask();
             }
             Err(_) if self.share_ask_failed => {}
@@ -1321,8 +1359,8 @@ impl Host {
 
     /// Tells the owner what is still to be told of the rules put back, oldest first, while the center service takes it.
     fn send_share_ask(&mut self) {
-        while let Some(text) = self.share_ask_unsent.front() {
-            if !emit(&self.state, "host_share_ask_told", SHARE_ASK_KEY, json!({"level": "info", "text": text})) {
+        while let Some(body) = self.share_ask_unsent.front() {
+            if !emit(&self.state, "host_share_ask_told", SHARE_ASK_KEY, body.clone()) {
                 return;
             }
             self.share_ask_unsent.pop_front();
@@ -1337,7 +1375,9 @@ impl Host {
         match checked {
             Check::AllowAll(why) if told.as_deref() != Some(allow_all_text(why).as_str()) => {
                 let text = format!("{} 没有启动：{}", self.cfg.name, allow_all_text(why));
-                if emit(&self.state, "host_allow_all", ALLOW_ALL_KEY, json!({"level": "ask", "text": text})) {
+                let mut body = json!({"level": "ask", "text": text});
+                put_text_code(&mut body, &Coded::new(NOT_STARTED_CODE, json!({"name": self.cfg.name})), Some(why));
+                if emit(&self.state, "host_allow_all", ALLOW_ALL_KEY, body) {
                     set(Some(allow_all_text(why)));
                 }
                 if let Some(root) = self.state.own_name.data_root() {
@@ -1482,11 +1522,11 @@ impl Host {
             }
             (b, w, fixed)
         });
-        let ended = |r: Result<Value, String>| forced.then_some(r);
+        let ended = |r: Result<Value, Why>| forced.then_some(r);
         let Some((begun, queued, fixed)) = begun else {
-            self.patrol_why = Some(PATROL_SLOW.into());
+            self.patrol_why = Some(patrol_slow());
             self.next_round = Some(now.epoch + 15 * minute);
-            self.round_end = ended(Err(PATROL_SLOW.into()));
+            self.round_end = ended(Err(patrol_slow()));
             return;
         };
         if let Some(r) = fixed {
@@ -1500,16 +1540,16 @@ impl Host {
             }
             Begun::NoConfig => {
                 (self.next_round, self.patrol_why) = (Some(now.epoch + minute), Some(no_rules()));
-                self.round_end = ended(Err(NO_RULES_SAY.into()));
+                self.round_end = ended(Err(Why::coded(NO_RULES_SAY_CODE, json!({}), NO_RULES_SAY)));
                 return;
             }
             Begun::Busy => {
                 self.next_round = Some(now.epoch + minute);
-                self.round_end = ended(Err(ROUND_BUSY.into()));
+                self.round_end = ended(Err(Why::coded(ROUND_BUSY_CODE, json!({}), ROUND_BUSY)));
                 return;
             }
             Begun::Failed(e) => {
-                self.round_end = ended(Err(PATROL_FAILED.into()));
+                self.round_end = ended(Err(patrol_failed()));
                 return self.patrol_failed(now, e, 15 * minute).await;
             }
             Begun::Run(p, every) => (p, every),
@@ -1531,8 +1571,8 @@ impl Host {
         })
         .await
         else {
-            self.patrol_why = Some(PATROL_SLOW.into());
-            self.round_end = ended(Err(PATROL_SLOW.into()));
+            self.patrol_why = Some(patrol_slow());
+            self.round_end = ended(Err(patrol_slow()));
             return;
         };
         // As the Host's own `rapp emit` did: the reports are of its terminal.
@@ -1569,12 +1609,12 @@ impl Host {
                 self.who_round().await;
             }
             Some((Err(e), ..)) => {
-                self.round_end = ended(Err(PATROL_FAILED.into()));
+                self.round_end = ended(Err(patrol_failed()));
                 self.patrol_failed(now, e, every).await;
             }
             None => {
-                self.patrol_why = Some(PATROL_SLOW.into());
-                self.round_end = ended(Err(PATROL_SLOW.into()));
+                self.patrol_why = Some(patrol_slow());
+                self.round_end = ended(Err(patrol_slow()));
             }
         }
     }
@@ -1646,7 +1686,7 @@ impl Host {
         {
             self.set_wake(queued);
         }
-        (self.next_round, self.patrol_why) = (Some(now.epoch + wait), Some(PATROL_FAILED.into()));
+        (self.next_round, self.patrol_why) = (Some(now.epoch + wait), Some(patrol_failed()));
     }
 
     /// What is queued to wake the Host.
@@ -1811,7 +1851,10 @@ fn allow_all_text(why: &Why) -> String {
 pub(crate) fn reason(checked: Check, why: Option<Why>) -> Option<Why> {
     match checked {
         Check::AllowAll(w) => Some(w),
-        Check::Unknown(p) => why.or(Some(Why::from(format!("rApp 看不懂 {p} 的权限设置，没检查它会不会不问你就做")))),
+        Check::Unknown(p) => why.or_else(|| {
+            let say = format!("rApp 看不懂 {p} 的权限设置，没检查它会不会不问你就做");
+            Some(Why::coded("comp_unknown_perms", json!({"prog": p}), say))
+        }),
         Check::Warn(w) => Some(match why {
             Some(y) => y.and(w),
             None => w,
@@ -1825,9 +1868,38 @@ fn share_ask_text(name: &str, added: &[&str]) -> String {
     format!("{name} 分享笔记前要先问你，这条设置刚才缺了，已经补上（{}）", added.join("、"))
 }
 
+/// The notice of the rules put back: [`share_ask_text`], with its code `notice_share_ask` (`rules`: the rules as
+/// the text has them, joined with 「、」).
+fn share_ask_body(name: &str, added: &[&str]) -> Value {
+    let mut body = json!({"level": "info", "text": share_ask_text(name, added)});
+    put_text_code(&mut body, &Coded::new("notice_share_ask", json!({"name": name, "rules": added.join("、")})), None);
+    body
+}
+
 /// The reminder that the Host's input line may hold words that were not sent.
 pub(crate) fn remind_text(name: &str) -> String {
     format!("{name} 的定时任务停了，输入框里可能有没发出去的字，去看一下")
+}
+
+/// [`remind_text`]'s code.
+const REMIND_CODE: &str = "notice_cron_stopped";
+/// The code of the notice that the Host is not started (「{name} 没有启动：{why}」).
+const NOT_STARTED_CODE: &str = "notice_not_started";
+
+/// Puts the code of a notice's `text` beside it (i18n spec §2.3): `text_code` and `text_args`. With `why`, the app fills
+/// in the code's `why` and `how` from `text_why_codes` and `text_fix_codes` (`why`'s codes); nothing is put when the
+/// app could not say all of `why`, and it shows `text`.
+fn put_text_code(body: &mut Value, c: &Coded, why: Option<&Why>) {
+    if let Some(w) = why {
+        if w.say_codes.is_empty() || (w.fix.is_some() && w.fix_codes.is_empty()) {
+            return;
+        }
+        body["text_why_codes"] = Coded::list(&w.say_codes);
+        if w.fix.is_some() {
+            body["text_fix_codes"] = Coded::list(&w.fix_codes);
+        }
+    }
+    (body["text_code"], body["text_args"]) = (json!(c.code), c.args.clone());
 }
 
 /// Where the conversation of the Host's last start is kept (`.rapp-host/convo`), for 重新上岗.
@@ -1894,6 +1966,31 @@ mod tests {
             relogin: Arc::default(),
             last_dir: Arc::default(),
         }
+    }
+
+    /// Notices carry the code of their text beside it (i18n spec §2.3): the app fills in `why`/`how` from the why's
+    /// codes, and a why it cannot say all of leaves the notice without a code.
+    #[test]
+    fn notices_carry_the_code_of_their_text() {
+        let b = share_ask_body("森", &["Bash(notemd share*)", "Bash(x)"]);
+        assert_eq!(b["text"], "森 分享笔记前要先问你，这条设置刚才缺了，已经补上（Bash(notemd share*)、Bash(x)）");
+        assert_eq!((&b["text_code"], &b["text_args"]), (&json!("notice_share_ask"), &json!({"name": "森", "rules": "Bash(notemd share*)、Bash(x)"})));
+        let t = tempfile::tempdir().unwrap();
+        let Check::AllowAll(why) = check::check(&["claude".into(), "--dangerously-skip-permissions".into()], t.path(), t.path()) else { panic!() };
+        let mut body = json!({"text": "x"});
+        put_text_code(&mut body, &Coded::new(NOT_STARTED_CODE, json!({"name": "森"})), Some(&why));
+        assert_eq!(
+            body,
+            json!({"text": "x", "text_code": "notice_not_started", "text_args": {"name": "森"},
+                "text_why_codes": [{"code": "comp_allow_all", "args": {}}],
+                "text_fix_codes": [{"code": "comp_fix_drop_flag", "args": {"flag": "--dangerously-skip-permissions"}}]})
+        );
+        let mut body = json!({"text": "x"});
+        put_text_code(&mut body, &Coded::new(NOT_STARTED_CODE, json!({})), Some(&Why::with_fix("w", "f")));
+        assert_eq!(body, json!({"text": "x"}), "words without codes");
+        let r = reason(Check::Unknown("aider".into()), None).unwrap();
+        assert_eq!(Coded::list(&r.say_codes), json!([{"code": "comp_unknown_perms", "args": {"prog": "aider"}}]));
+        assert_eq!(Coded::list(&no_rules().fix_codes), json!([{"code": "comp_fix_no_rules", "args": {}}]));
     }
 
     #[test]

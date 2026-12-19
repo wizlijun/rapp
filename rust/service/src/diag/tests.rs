@@ -598,3 +598,39 @@ fn only_a_key_trusted_device_may_ask() {
     assert_eq!(admitted(&peer), Err("not supported"));
     assert_eq!(by_remote(&peer), json!({"via": "remote", "device": "111222333", "name": "iPad"}));
 }
+
+// ---- the app's words (i18n spec §2.3) ----
+
+/// Every failure and note says its code beside the Chinese: in the reply, in the record (`log` shows it later) and in
+/// `show`.
+#[test]
+fn failures_and_notes_carry_codes() {
+    let r = rig(&[job("backup", "备份"), job("report", "日报")]);
+    cron::change(&r.host, None, |f| f.edit("report", Patch { enabled: Some(false), ..Patch::default() }, Who::Host, T - 500)).unwrap();
+    r.plans(RUN, json!({"plans": [pause_plan("停两条", json!(["backup", "report"])), pause_plan("停没有的", json!(["gone", "nope"])), {"title": "x", "kind": "rm"}]}));
+    let plans = r.show(Some(RUN))["plans"].clone();
+    assert_eq!((&plans[0]["note"], &plans[0]["note_code"], &plans[0]["note_args"]), (&json!("已经停着的会跳过：report"), &json!("diag_skip_stopped"), &json!({"jobs": "report"})));
+    assert_eq!((&plans[1]["note"], &plans[1]["note_code"], &plans[1]["note_args"]), (&json!("Host 没有这条定时任务：gone、nope"), &json!("diag_no_jobs"), &json!({"jobs": "gone、nope"})));
+    assert_eq!((&plans[2]["note_code"], &plans[2]["note_args"]), (&json!("diag_not_ours"), &json!({})));
+    // A failure of apply: the reply and the record.
+    let out = r.apply(2, "");
+    assert_eq!((&out["error"], &out["code"], &out["args"]), (&json!("Host 没有这条定时任务：gone、nope"), &json!("diag_no_jobs"), &json!({"jobs": "gone、nope"})));
+    assert_eq!((&out["record"]["error_code"], &out["record"]["error_args"]), (&json!("diag_no_jobs"), &json!({"jobs": "gone、nope"})));
+    let out = r.apply(9, "");
+    assert_eq!((&out["error"], &out["code"], &out["args"]), (&json!("没有第 9 个方案"), &json!("diag_no_plan"), &json!({"n": 9})));
+    let log = log_at(&r.root);
+    assert_eq!((&log[0]["error"], &log[0]["error_code"], &log[0]["error_args"]), (&json!("没有第 9 个方案"), &json!("diag_no_plan"), &json!({"n": 9})));
+    // A plans.json that cannot be read: `why` and its code.
+    std::fs::write(r.root.join(DIR).join(RUN).join(PLANS_FILE), "{\"summary\": 1}").unwrap();
+    let v = r.show(Some(RUN));
+    assert_eq!((&v["why"], &v["why_code"], &v["why_args"]), (&json!("plans.json 里没有 plans 列表"), &json!("diag_plans_no_list"), &json!({})));
+    // The prompt and the tool.
+    let t = tempfile::tempdir().unwrap();
+    let long = prompt_set(t.path(), &"x".repeat(PROMPT_MAX + 1));
+    assert_eq!(long, json!({"ok": false, "error": "提示词太长了（最多 32 KB）", "code": "diag_prompt_too_long", "args": {"kb": 32}}));
+    let bad = choose_tool(Some("a b"), &[], |_| true).unwrap_err();
+    assert_eq!(bad.err()["args"], json!({"tool": "\"a b\""}));
+    assert_eq!(bad.say, format!("工具名不对：\"a b\"；{}", tools::PROGRAM_RULE));
+    assert_eq!(choose_tool(Some("dsh-tui"), &[], |_| true).unwrap_err().err()["code"], "diag_no_first_line");
+    assert_eq!(dir_failed(TOO_MANY), json!({"ok": false, "error": "诊断的文件夹没建成：这一秒的诊断太多了", "code": "diag_too_many", "args": {}}));
+}
