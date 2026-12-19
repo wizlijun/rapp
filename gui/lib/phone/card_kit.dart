@@ -11,6 +11,7 @@ import 'home_model.dart';
 import 'phone_nav.dart';
 import 'phone_voice.dart';
 import 'reply_model.dart';
+import '../l10n/phone/phone_now.dart';
 
 class PhoneCardKit {
   PhoneCardKit(this.state, this.nav);
@@ -131,7 +132,7 @@ class PhoneCardKit {
     void Function(HomeItem, String) editIn,
     bool Function() mounted,
   ) async {
-    final ok = await nav.replies.keys(item.id, t, seq, keys, doneWord: '已发出');
+    final ok = await nav.replies.keys(item.id, t, seq, keys, doneWord: phoneWordsNow.cardKitSent);
     if (!ok) return state.keepSaid('${t.device}/${t.term}', text); // the words are not lost with the key (voice-keep)
     final eid = item.pointsEid;
     if (eid != null) nav.replies.markEid(eid);

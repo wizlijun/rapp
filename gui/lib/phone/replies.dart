@@ -8,6 +8,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../hub_client.dart' show HubException, TermRow;
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 import '../ui/main_state.dart';
 import 'reply_model.dart';
 
@@ -17,16 +19,31 @@ const replySettle = Duration(seconds: 3);
 /// How long 「它已经不在等这一问了」 stays on the card before the card shows the session as it is now (C12, F-11).
 const replyGoneFor = Duration(seconds: 3);
 
-const _gone = '它已经不在等这一问了';
-const _goLook = '没成功，进去看看';
-const _oldRun = '这个会话是升级前开的，进去看看';
-const _noLink = '连不上 A，没发';
-const _cardFirst = '先点上面卡片的按钮';
+/// Which of the controller's own words an outcome carries: judged by this, never by the word (i18n spec §1.4).
+enum ReplyWhy {
+  /// 「它已经不在等这一问了」
+  gone,
+
+  /// 「没成功，进去看看」
+  goLook,
+
+  /// 「这个会话是升级前开的，进去看看」
+  oldRun,
+
+  /// 「连不上 A，没发」
+  noLink,
+
+  /// 「先点上面卡片的按钮」
+  cardFirst,
+}
 
 /// What a card says about the reply it just sent.
 class ReplyOutcome {
-  const ReplyOutcome(this.word, {this.pending = false, this.failed = false});
+  const ReplyOutcome(this.word, {this.pending = false, this.failed = false, this.why});
   final String word;
+
+  /// Which of the controller's own words [word] is; null: a done word the caller gave.
+  final ReplyWhy? why;
 
   /// Sent, and the 3 s watch is still running.
   final bool pending;
@@ -55,12 +72,29 @@ class _Kept {
 typedef ReplySender = Future<void> Function(ReplyTarget t, {int? seq, String? text, bool enter, List<String> keys});
 
 class PhoneReplies extends ChangeNotifier {
-  PhoneReplies(this.state, {ReplySender? send, this.settle = replySettle, this.reviseGap = const Duration(milliseconds: 400)})
-      : _send = send; // ignore: prefer_initializing_formals
+  PhoneReplies(this.state,
+      {ReplySender? send, this.settle = replySettle, this.reviseGap = const Duration(milliseconds: 400), PhoneL10n? words})
+      : _send = send, // ignore: prefer_initializing_formals
+        _words = words; // ignore: prefer_initializing_formals
 
   final MainState state;
   final Duration settle, reviseGap;
   final ReplySender? _send;
+
+  /// The words; null: the language the app shows now ([phoneWordsNow]).
+  final PhoneL10n? _words;
+  PhoneL10n get _w => _words ?? phoneWordsNow;
+
+  ReplyOutcome _word(ReplyWhy why, {bool failed = true}) => ReplyOutcome(
+      switch (why) {
+        ReplyWhy.gone => _w.replyGone,
+        ReplyWhy.goLook => _w.replyGoLook,
+        ReplyWhy.oldRun => _w.replyOldRun,
+        ReplyWhy.noLink => _w.replyNoLink,
+        ReplyWhy.cardFirst => _w.replyCardFirst,
+      },
+      failed: failed,
+      why: why);
   final Map<String, _Kept> _outcomes = {};
   final Map<String, ({Timer timer, VoidCallback off})> _watches = {};
   final Map<String, Timer> _goneTimers = {};
@@ -74,7 +108,7 @@ class PhoneReplies extends ChangeNotifier {
     if (k == null) return null;
     final t = k.t;
     if (k.o.pending || k.timed || t == null) return k.o;
-    final moved = k.o.word == _noLink ? !identical(_row(t), k.row) : _base(t) != k.base;
+    final moved = k.o.why == ReplyWhy.noLink ? !identical(_row(t), k.row) : _base(t) != k.base;
     if (moved) {
       _outcomes.remove(itemId);
       return null;
@@ -107,7 +141,7 @@ class PhoneReplies extends ChangeNotifier {
   void _fail(String id, ReplyOutcome o, ReplyTarget t, (String, int)? pressed) {
     if (_disposed) return;
     _goneTimers.remove(id)?.cancel();
-    final timed = o.word == _gone;
+    final timed = o.why == ReplyWhy.gone;
     final k = _outcomes[id] = _Kept(o, t, pressed, _row(t), timed: timed);
     if (timed) {
       _goneTimers[id] = Timer(replyGoneFor, () {
@@ -138,10 +172,10 @@ class PhoneReplies extends ChangeNotifier {
   Future<bool> say(String itemId, ReplyTarget t, String text, {int? seq}) async {
     if (text.trim().isEmpty || !_ready(itemId, t, seq, 'done')) return false;
     final base = _base(t);
-    if (!await _sendOnce(itemId, t, base, '已发出', () => _go(t, seq: seq, text: text, enter: true))) return false;
+    if (!await _sendOnce(itemId, t, base, _w.replySent, () => _go(t, seq: seq, text: text, enter: true))) return false;
     _record(t, text);
     if (base != null && (base.$1 == 'blocked' || base.$1 == 'done')) {
-      _watch(itemId, t, base, '已发出');
+      _watch(itemId, t, base, _w.replySent);
     } else {
       _set(itemId, null);
     }
@@ -153,7 +187,7 @@ class PhoneReplies extends ChangeNotifier {
   Future<bool> sayFromBar(String barId, String itemId, ReplyTarget t, String text) async {
     if (text.trim().isEmpty) return false;
     if (_row(t)?.ps?.state == 'blocked') {
-      _set(barId, const ReplyOutcome(_cardFirst), t);
+      _set(barId, _word(ReplyWhy.cardFirst, failed: false), t);
       return false;
     }
     return say(itemId, t, text);
@@ -164,14 +198,14 @@ class PhoneReplies extends ChangeNotifier {
   Future<bool> revise(String itemId, ReplyTarget t, int seq, List<String> keys, String text) async {
     if (text.trim().isEmpty || !_ready(itemId, t, seq, 'blocked')) return false;
     final base = _base(t);
-    final ok = await _sendOnce(itemId, t, base, '已发出', () async {
+    final ok = await _sendOnce(itemId, t, base, _w.replySent, () async {
       await _go(t, seq: seq, keys: keys);
       await Future<void>.delayed(reviseGap);
       await _go(t, text: text, enter: true);
     });
     if (!ok) return false;
     _record(t, text);
-    _watch(itemId, t, base, '已发出');
+    _watch(itemId, t, base, _w.replySent);
     return true;
   }
 
@@ -182,14 +216,14 @@ class PhoneReplies extends ChangeNotifier {
   /// was pressed: 'blocked' (a [seq] must be a waiting question's) or 'done' (any snapshot's, a done card's).
   bool _ready(String id, ReplyTarget t, int? seq, String card) {
     if (_watches.containsKey(id) || _outcomes[id]?.o.pending == true) return false;
-    if (!state.hubUsable || state.offlineWord(t.device, t.term) == deviceOfflineWord) {
-      _set(id, const ReplyOutcome(_noLink, failed: true), t);
+    if (!state.hubUsable || state.queuedDeviceOffline(t.device)) {
+      _set(id, _word(ReplyWhy.noLink), t);
       return false;
     }
     final ps = _row(t)?.ps;
     if (seq != null && (ps == null || (card == 'blocked' && ps.state != 'blocked') || ps.seq != seq)) {
       // The pressed card is out of date: it says so for 3 s, then shows the session as it is now.
-      _fail(id, const ReplyOutcome(_gone, failed: true), t, (card, seq));
+      _fail(id, _word(ReplyWhy.gone), t, (card, seq));
       return false;
     }
     return true;
@@ -208,12 +242,12 @@ class PhoneReplies extends ChangeNotifier {
       return true;
     } on HubException catch (e) {
       final m = e.message;
-      final word = m.contains('older version')
-          ? _oldRun
-          : (m == 'changed' || m == 'typed' ? _gone : _goLook);
-      _fail(id, ReplyOutcome(word, failed: true), t, pressed);
+      final why = m.contains('older version')
+          ? ReplyWhy.oldRun
+          : (m == 'changed' || m == 'typed' ? ReplyWhy.gone : ReplyWhy.goLook);
+      _fail(id, _word(why), t, pressed);
     } catch (_) {
-      _fail(id, const ReplyOutcome(_goLook, failed: true), t, pressed);
+      _fail(id, _word(ReplyWhy.goLook), t, pressed);
     }
     return false;
   }
@@ -251,7 +285,7 @@ class PhoneReplies extends ChangeNotifier {
 
     hub.addListener(onPush);
     _watches[id] = (
-      timer: Timer(settle, () => end(const ReplyOutcome(_goLook, failed: true))),
+      timer: Timer(settle, () => end(_word(ReplyWhy.goLook))),
       off: () => hub.removeListener(onPush),
     );
   }

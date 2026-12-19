@@ -7,8 +7,12 @@ import 'package:flutter/material.dart';
 
 import '../ui/tokens.dart';
 import 'widgets.dart';
+import '../l10n/words.dart';
+import '../l10n/phone/phone_l10n.dart';
 
-const holdConfirmLabel = '再点一次确认';
+/// The armed button's words in Chinese, as a widget test without the delegates shows them. The button itself reads
+/// its words from the context.
+String get holdConfirmLabel => lookupPhoneL10n(const Locale('zh')).holdConfirm;
 const holdSettleFor = Duration(milliseconds: 600);
 
 /// Press shows the pressed look; sending happens on release over the button. Sliding off before release cancels,
@@ -157,7 +161,7 @@ class _PhoneHoldButtonState extends State<PhoneHoldButton> {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
     final enabled = widget.onSend != null;
-    final text = _armed ? holdConfirmLabel : widget.label;
+    final text = _armed ? context.phoneWords.holdConfirm : widget.label;
     Color bg;
     Color fg;
     Color border;

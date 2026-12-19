@@ -30,6 +30,8 @@ library;
 import 'dart:math' as math;
 
 import '../hub_client.dart';
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 import '../model_tier.dart' show AiRun, aiRunOfRow;
 import '../term/term_id.dart';
 import '../ui/crew.dart';
@@ -58,11 +60,10 @@ List<String> pointLines(String text) {
   return out;
 }
 
-const _planWaitingLine = '出了计划，等你点头';
-
 enum HomeButton { goLook, reconnect, gotIt, enterPassword }
 
-/// What a card says when the program gave no message.
+/// What a card says when the program gave no message, in Chinese: the model says [PhoneL10n.homeGoLook] in the
+/// language shown. Kept for the tests that use it as a sample line (a const default); nothing on screen reads it.
 const goLookLine = '它没说要做什么。点上面的字进去看。';
 
 /// The device and the session of a terminal's card, row or done row by its id; null for the other things.
@@ -223,25 +224,16 @@ String? _s(Object? v) => v is String && v.isNotEmpty ? v : null;
 String termWord(String? name, {required String program, String? fg, String? host}) =>
     name == null || name.isEmpty || (host == null && (name == program || name == fg)) ? '' : termDisplayName(name, host);
 
-String _whatWaiting(String? kind) => switch (kind) {
-      'permission' => '在等确认',
-      'question' => '在问你',
-      'auth' => '要登录',
-      _ => '在等你',
+String _whatWaiting(String? kind, PhoneL10n say) => switch (kind) {
+      'permission' => say.homeWhatPermission,
+      'question' => say.homeWhatQuestion,
+      'auth' => say.homeWhatAuth,
+      _ => say.homeWhatWaiting,
     };
-
-/// The kind of an ask from the word `termAskWord` put in a need's text, for a need made without [NeedItem.askKind]
-/// (tests build them so); the app's own needs carry the kind (i18n spec §1.4 D1).
-String? _kindOfText(String text) {
-  if (text.contains('等确认')) return 'permission';
-  if (text.contains('在提问')) return 'question';
-  if (text.contains('要登录')) return 'auth';
-  return null;
-}
 
 /// [termByOf] and [parentLives] are [MainState]'s: the terminal that opened one, under the name it has now, and whether
 /// that still runs. [hostCards]: the devices whose Host has its own card at the top of the page; their Host's working
-/// row is left out.
+/// row is left out. [words]: the language to say things in; the one shown last ([phoneWordsNow]) when not given.
 HomeModel buildHome({
   required List<NeedItem> needs,
   required Map<String, TermList> lists,
@@ -255,7 +247,9 @@ HomeModel buildHome({
   required TermBy? Function(String device, String term) termByOf,
   required bool? Function(TermBy) parentLives,
   Set<String> hostCards = const {},
+  PhoneL10n? words,
 }) {
+  final say = words ?? phoneWordsNow;
   final svc = fromService ? serviceSessions.toList() : const <(String, _Row)>[];
   // The center's or a saved device's name for [dev], else the name the outbox reported, else the id.
   String namedFor(String dev, String? reported) {
@@ -353,7 +347,7 @@ HomeModel buildHome({
           }
         }
         final sr = isTerm && local == null ? svcRow(dev, n.target) : null;
-        final psKind = local?.ps?.kind ?? _s(sr?['kind']) ?? n.askKind ?? _kindOfText(n.text);
+        final psKind = local?.ps?.kind ?? _s(sr?['kind']) ?? n.askKind;
         final msg = local?.ps?.msg ?? saidMsg(_s(sr?['app']), _s(sr?['msg'])) ?? '';
         final program = isTerm
             ? (local?.ps?.app ?? local?.fg ?? _s(sr?['app']) ?? _s(sr?['fg']) ?? n.title ?? '')
@@ -377,12 +371,12 @@ HomeModel buildHome({
             kind: HomeKind.waiting,
             id: id,
             lamp: Lamp.waiting,
-            what: _whatWaiting(psKind),
+            what: _whatWaiting(psKind, say),
             program: program,
             term: term,
             by: local == null ? null : openedBy(dev, termByOf(dev, n.target)),
             device: deviceName(dev),
-            line: planWait ? _planWaitingLine : (msg.isEmpty ? goLookLine : said.line),
+            line: planWait ? say.homePlanWaiting : (msg.isEmpty ? say.homeGoLook : said.line),
             raw: said.raw,
             since: since,
             sessionKey: isTerm ? sessionKeyOf(dev, n.target) : n.target,
@@ -399,20 +393,18 @@ HomeModel buildHome({
           0,
         );
       case NeedKind.session:
-        // The app's needs carry the parts (i18n spec §1.4 D2); one made without them (tests) is cut out of its text.
-        final at = n.sessionApp != null ? -1 : n.text.indexOf(' @ ');
-        final reason = n.sessionWhy != null ? -1 : n.text.indexOf('已断开：');
+        // The need carries the parts (i18n spec §1.4 D2): its app and why it dropped, not cut out of its text.
         final dev = n.device ?? (n.target.contains('/') ? n.target.substring(0, n.target.indexOf('/')) : '');
         add(
           HomeItem(
             kind: HomeKind.disconnected,
             id: 'session\n${n.target}',
             lamp: Lamp.disconnected,
-            what: '断开了',
-            program: n.sessionApp ?? (at > 0 ? n.text.substring(0, at) : ''),
+            what: say.homeWhatDisconnected,
+            program: n.sessionApp ?? '',
             by: openedBy(dev, termByOf(dev, n.target.substring(n.target.indexOf('/') + 1))),
             device: deviceName(dev),
-            line: n.sessionWhy ?? (reason >= 0 ? n.text.substring(reason + 4) : n.text),
+            line: n.sessionWhy ?? n.text,
             since: n.at,
             sessionKey: n.target,
             need: n,
@@ -427,7 +419,7 @@ HomeModel buildHome({
             kind: HomeKind.device,
             id: 'device\n${n.target}',
             lamp: Lamp.offline,
-            what: n.password ? '需要密码' : '离线',
+            what: n.password ? say.homeWhatPassword : say.homeWhatOffline,
             program: '',
             device: deviceName(n.target),
             line: n.text,
@@ -444,7 +436,7 @@ HomeModel buildHome({
             kind: HomeKind.resource,
             id: 'resource\n${n.target}',
             lamp: Lamp.idle,
-            what: '资源',
+            what: say.homeWhatResource,
             program: n.title ?? '',
             device: deviceName(n.device ?? ''),
             line: n.text,
@@ -462,7 +454,7 @@ HomeModel buildHome({
             kind: HomeKind.resource,
             id: n.target,
             lamp: Lamp.idle,
-            what: 'AI 额度',
+            what: say.homeWhatAiQuota,
             program: '',
             device: '',
             line: n.text,
@@ -517,7 +509,7 @@ HomeModel buildHome({
             kind: HomeKind.resource,
             id: n.sit,
             lamp: Lamp.idle,
-            what: '模型',
+            what: say.homeWhatModel,
             program: n.title ?? '',
             device: deviceName(dev),
             line: n.text,
@@ -538,7 +530,7 @@ HomeModel buildHome({
             kind: HomeKind.resource,
             id: n.sit,
             lamp: Lamp.waiting,
-            what: '等你选模型',
+            what: say.homeWhatPickModel,
             program: n.title ?? '',
             device: deviceName(dev),
             line: n.text,
@@ -559,7 +551,7 @@ HomeModel buildHome({
             kind: HomeKind.resource,
             id: n.sit,
             lamp: Lamp.waiting,
-            what: '没再自动重开',
+            what: say.homeWhatNotReopened,
             program: n.title ?? '',
             device: deviceName(dev),
             line: n.text,
@@ -636,12 +628,12 @@ HomeModel buildHome({
         kind: isErr ? HomeKind.error : HomeKind.done,
         id: id,
         lamp: isErr ? Lamp.disconnected : Lamp.idle,
-        what: isErr ? '出错了' : '做完了',
+        what: isErr ? say.homeWhatError : say.homeWhatDone,
         program: program,
         term: term,
         by: openedBy(dev, by),
         device: device,
-        line: msg.isEmpty ? (isErr ? '出错了' : '做完了') : said.line,
+        line: msg.isEmpty ? (isErr ? say.homeErrorLine : say.homeDoneLine) : said.line,
         raw: said.raw,
         since: since,
         sessionKey: key,
@@ -736,10 +728,10 @@ HomeModel buildHome({
           kind: HomeKind.message,
           id: 'msg\n$eid',
           lamp: level == 'ask' ? Lamp.waiting : Lamp.idle,
-          what: '消息',
+          what: say.homeWhatMessage,
           program: '',
           device: dev.isEmpty ? _s(r['device']) ?? '' : namedFor(dev, _s(r['device'])),
-          line: text.isEmpty ? (level == 'done' ? '做完了' : goLookLine) : said.line,
+          line: text.isEmpty ? (level == 'done' ? say.homeDoneLine : say.homeGoLook) : said.line,
           raw: said.raw,
           since: _int(r['at']),
           sessionKey: session == null || dev.isEmpty ? null : sessionKeyOf(dev, session),

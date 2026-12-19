@@ -2,23 +2,36 @@
 // and look at, each marked 示例. They are made here from the canvas's own node kinds (containers, lane heads, cards, what
 // people write, edges) and drawn by the same page; nothing is written to the repo or sent to the center, so they stay on
 // this device. One that is deleted is remembered in this device's canvas cache and does not come back.
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 import '../ui/workspace_store.dart' show Project;
 
 /// One example: [id] is what a deletion remembers.
 typedef CanvasExample = ({String id, String name, String about});
 
-const canvasExamples = <CanvasExample>[
-  (id: 'board', name: '项目看板', about: '待办、在做、做完三列，每张卡片是一件事'),
-  (id: 'devices', name: '设备和终端', about: '这个项目用到哪些设备和终端，它们怎么连'),
-  (id: 'week', name: '本周计划', about: '一条时间线排这周的事，旁边贴几张便签'),
-];
+/// The examples, their words in [words] (the app's language when not given).
+List<CanvasExample> canvasExamplesIn([PhoneL10n? words]) {
+  final w = words ?? phoneWordsNow;
+  return [
+    (id: 'board', name: w.canvasExampleBoardName, about: w.canvasExampleBoardAbout),
+    (id: 'devices', name: w.canvasExampleDevicesName, about: w.canvasExampleDevicesAbout),
+    (id: 'week', name: w.canvasExampleWeekName, about: w.canvasExampleWeekAbout),
+  ];
+}
+
+/// The examples in the app's language.
+List<CanvasExample> get canvasExamples => canvasExamplesIn();
 
 /// Example [id]'s name; null for one that is not an example.
-CanvasExample? canvasExample(String id) => canvasExamples.where((e) => e.id == id).firstOrNull;
+CanvasExample? canvasExample(String id, [PhoneL10n? words]) =>
+    canvasExamplesIn(words).where((e) => e.id == id).firstOrNull;
 
-/// The words on every example's frame and in its note.
-const exampleMark = '示例';
-const _note = '**这是示例**\n不是你项目里的数据，只在这台设备上看得到。不想要了，回到列表点「删除」。';
+/// The words on every example's frame and in its note, in the app's language.
+String get exampleMark => phoneWordsNow.canvasExampleMark;
+
+/// The scene's `rapp.from`: what the page compares to know a new picture came (it fits the view then). Not shown, so not
+/// translated.
+const _fromMark = '示例';
 
 // The page's geometry (gui/pages/src/canvas/layout.ts, rust/canvas/src/derive.rs).
 const _pad = 20, _label = 40, _headH = 32, _gap = 12, _cardW = 200, _cardH = 56;
@@ -72,27 +85,35 @@ Map<String, Object?> _card(String frame, String id, int x, int y, String title,
 }
 
 Map<String, Object?> _scene(String id, int now, List<Map<String, Object?>> nodes, List<Map<String, Object?>> edges) => {
-      'rapp': {'v': 1, 'kind': 'scene', 'from': '$exampleMark/$id', 'at': now},
+      'rapp': {'v': 1, 'kind': 'scene', 'from': '$_fromMark/$id', 'at': now},
       'nodes': nodes,
       'edges': edges,
     };
 
-/// Example [id]'s scene for project [project], its times around [now]; null for an id that is not an example.
-Map<String, Object?>? exampleScene(String id, {required Project? project, required DateTime now}) => switch (id) {
-      'board' => _board(now),
-      'devices' => _devices(project),
-      'week' => _week(now),
-      _ => null,
-    };
+/// Example [id]'s scene for project [project], its times around [now], its words in [words] (the app's language when
+/// not given); null for an id that is not an example.
+Map<String, Object?>? exampleScene(String id, {required Project? project, required DateTime now, PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
+  return switch (id) {
+    'board' => _board(now, w),
+    'devices' => _devices(project, w),
+    'week' => _week(now, w),
+    _ => null,
+  };
+}
+
+/// The note beside every example.
+String _note(PhoneL10n w) => w.canvasExampleNote;
 
 /// 待办 / 在做 / 做完 with a few cards each.
-Map<String, Object?> _board(DateTime now) {
+Map<String, Object?> _board(DateTime now, PhoneL10n w) {
   const f = 'board';
-  const lanes = [('todo', '待办'), ('doing', '在做'), ('done', '做完')];
-  const cards = {
-    'todo': [('写画布的使用说明', '你', null), ('手机上试一遍', 'Host', null)],
-    'doing': [('项目里加画布入口', 'Host', 'warn'), ('修登录超时', '你', 'bad')],
-    'done': [('定本周目标', '你', 'ok'), ('跑完全量测试', 'Host', 'ok'), ('合进 main', 'Host', 'ok')],
+  final lanes = [('todo', w.canvasLaneTodo), ('doing', w.canvasLaneDoing), ('done', w.canvasLaneDone)];
+  final you = w.canvasExampleYou;
+  final cards = <String, List<(String, String, String?)>>{
+    'todo': [(w.canvasExampleCardGuide, you, null), (w.canvasExampleCardPhone, 'Host', null)],
+    'doing': [(w.canvasExampleCardEntry, 'Host', 'warn'), (w.canvasExampleCardLogin, you, 'bad')],
+    'done': [(w.canvasExampleCardGoals, you, 'ok'), (w.canvasExampleCardTests, 'Host', 'ok'), (w.canvasExampleCardMerge, 'Host', 'ok')],
   };
   const col = 240, top = _label + _headH + _gap, step = _cardH + _gap;
   final rows = cards.values.map((l) => l.length).reduce((a, b) => a > b ? a : b);
@@ -107,7 +128,7 @@ Map<String, Object?> _board(DateTime now) {
       'y': 0,
       'width': col * lanes.length,
       'height': height,
-      'label': '$exampleMark · 项目看板',
+      'label': '${w.canvasExampleMark} · ${w.canvasExampleBoardName}',
       'rapp': {
         'v': 1,
         'role': 'frame',
@@ -128,14 +149,14 @@ Map<String, Object?> _board(DateTime now) {
     for (final (i, (v, _)) in lanes.indexed)
       for (final (j, (title, who, tone)) in cards[v]!.indexed)
         _card(f, '$v-$j', i * col + _pad, top + j * step, title, sub: who, tone: tone),
-    _text('board/note', col * lanes.length + 40, 0, 260, 120, _note, color: '5'),
+    _text('board/note', col * lanes.length + 40, 0, 260, 120, _note(w), color: '5'),
   ], const []);
 }
 
 /// The devices of a project and its terminals, as boxes and lines.
-Map<String, Object?> _devices(Project? project) {
+Map<String, Object?> _devices(Project? project, PhoneL10n w) {
   const f = 'devices';
-  final name = project?.name ?? '这个项目';
+  final name = project?.name ?? w.canvasExampleThisProject;
   final nodes = <Map<String, Object?>>[
     {
       'id': f,
@@ -144,29 +165,29 @@ Map<String, Object?> _devices(Project? project) {
       'y': 0,
       'width': 900,
       'height': 420,
-      'label': '$exampleMark · 设备和终端',
+      'label': '${w.canvasExampleMark} · ${w.canvasExampleDevicesName}',
     },
-    _text('mac', 40, 60, 220, 80, '**这台电脑**\n$name 的仓库在这里', color: '4'),
-    _text('term-code', 340, 40, 220, 70, '**终端 · Claude Code**\n写代码'),
-    _text('term-test', 340, 140, 220, 70, '**终端 · 跑测试**\n测试和门禁'),
-    _text('center', 340, 290, 220, 80, '**中心服务**\n收 Host 推来的记录', color: '6'),
-    _text('phone', 640, 290, 220, 80, '**手机**\n看画布，点卡片进终端', color: '5'),
-    _text('pc', 40, 290, 220, 80, '**另一台电脑**\n跑别的系统的门禁'),
-    _text('devices/note', 940, 0, 260, 120, _note, color: '5'),
+    _text('mac', 40, 60, 220, 80, w.canvasExampleThisComputer(name), color: '4'),
+    _text('term-code', 340, 40, 220, 70, w.canvasExampleTermCode),
+    _text('term-test', 340, 140, 220, 70, w.canvasExampleTermTest),
+    _text('center', 340, 290, 220, 80, w.canvasExampleCenter, color: '6'),
+    _text('phone', 640, 290, 220, 80, w.canvasExamplePhone, color: '5'),
+    _text('pc', 40, 290, 220, 80, w.canvasExampleOtherComputer),
+    _text('devices/note', 940, 0, 260, 120, _note(w), color: '5'),
   ];
   final edges = [
-    _edge('e1', 'mac', 'term-code', label: '开'),
-    _edge('e2', 'mac', 'term-test', label: '开'),
-    _edge('e3', 'term-test', 'center', label: '推记录', fromSide: 'bottom', toSide: 'top'),
-    _edge('e4', 'phone', 'center', label: '取记录', fromSide: 'left', toSide: 'right'),
-    _edge('e5', 'phone', 'term-test', label: '点进终端', fromSide: 'top', toSide: 'right'),
-    _edge('e6', 'pc', 'mac', label: '同一个仓库', fromSide: 'top', toSide: 'bottom'),
+    _edge('e1', 'mac', 'term-code', label: w.canvasExampleEdgeOpens),
+    _edge('e2', 'mac', 'term-test', label: w.canvasExampleEdgeOpens),
+    _edge('e3', 'term-test', 'center', label: w.canvasExampleEdgeSends, fromSide: 'bottom', toSide: 'top'),
+    _edge('e4', 'phone', 'center', label: w.canvasExampleEdgeGets, fromSide: 'left', toSide: 'right'),
+    _edge('e5', 'phone', 'term-test', label: w.canvasExampleEdgeEnters, fromSide: 'top', toSide: 'right'),
+    _edge('e6', 'pc', 'mac', label: w.canvasExampleEdgeSameRepo, fromSide: 'top', toSide: 'bottom'),
   ];
   return _scene(f, 0, nodes, edges);
 }
 
 /// This week, Monday to Sunday, on a time line; notes beside it.
-Map<String, Object?> _week(DateTime now) {
+Map<String, Object?> _week(DateTime now, PhoneL10n w) {
   const f = 'week';
   final day = DateTime(now.year, now.month, now.day);
   final monday = day.subtract(Duration(days: day.weekday - DateTime.monday));
@@ -177,11 +198,11 @@ Map<String, Object?> _week(DateTime now) {
   int x(int t) => lo + ((t - from) * (hi - lo)) ~/ (to - from);
   int at(int d, int h) => _secs(DateTime(monday.year, monday.month, monday.day + d, h));
   final plan = [
-    (at(0, 10), '定本周目标', 'ok'),
-    (at(1, 15), '画布入口做完', 'ok'),
-    (at(2, 11), '真机验收', null),
-    (at(3, 16), '发版', null),
-    (at(4, 17), '周结', null),
+    (at(0, 10), w.canvasExampleCardGoals, 'ok'),
+    (at(1, 15), w.canvasExampleWeekEntry, 'ok'),
+    (at(2, 11), w.canvasExampleWeekDevices, null),
+    (at(3, 16), w.canvasExampleWeekRelease, null),
+    (at(4, 17), w.canvasExampleWeekReview, null),
   ];
   return _scene(f, _secs(now), [
     {
@@ -191,7 +212,7 @@ Map<String, Object?> _week(DateTime now) {
       'y': 0,
       'width': width,
       'height': height,
-      'label': '$exampleMark · 本周计划',
+      'label': '${w.canvasExampleMark} · ${w.canvasExampleWeekName}',
       'rapp': {
         'v': 1,
         'role': 'frame',
@@ -205,9 +226,9 @@ Map<String, Object?> _week(DateTime now) {
     },
     for (final (i, (t, title, tone)) in plan.indexed)
       _card(f, 'w$i', x(t), _label + (i % rows) * (_cardH + _gap), title, tone: tone, at: t),
-    _text('week/n1', 0, height + 40, 240, 110, '**别忘了**\n周四发版前把全量测试跑完', color: '3'),
-    _text('week/n2', 280, height + 40, 240, 110, '**要问的**\n示例画布要不要多几个？', color: '6'),
-    _text('week/n3', 560, height + 40, 240, 110, '**下周**\nWindows 上也能看画布', color: '4'),
-    _text('week/note', 840, height + 40, 260, 120, _note, color: '5'),
+    _text('week/n1', 0, height + 40, 240, 110, w.canvasExampleNoteRemember, color: '3'),
+    _text('week/n2', 280, height + 40, 240, 110, w.canvasExampleNoteAsk, color: '6'),
+    _text('week/n3', 560, height + 40, 240, 110, w.canvasExampleNoteNext, color: '4'),
+    _text('week/note', 840, height + 40, 260, 120, _note(w), color: '5'),
   ], const []);
 }

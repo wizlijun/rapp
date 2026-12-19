@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 import '../term/files_api.dart';
 import 'beside.dart';
 import 'show_copy.dart';
@@ -25,12 +27,16 @@ String readCopy(String path) =>
 
 class DocCompanions extends ChangeNotifier {
   /// [file]: the document shown now (a preview may give way to its original). [markdown]: a card can be asked for it.
-  /// [tell]: a line for the person.
-  DocCompanions(this._file, {required this.markdown, required this.tell});
+  /// [tell]: a line for the person. [words]: the language of what it says; null: [phoneWordsNow].
+  DocCompanions(this._file, {required this.markdown, required this.tell, this.words});
 
   final ViewFile Function() _file;
   final bool markdown;
   final void Function(String text) tell;
+  /// The language of what it says; null: [phoneWordsNow].
+  final PhoneL10n Function()? words;
+
+  PhoneL10n get _w => words?.call() ?? phoneWordsNow;
 
   Companion? card, toc;
 
@@ -86,7 +92,7 @@ class DocCompanions extends ChangeNotifier {
     } on FileError catch (e) {
       if (e.why != 'no session' || _gone || !(_again?.isActive ?? false)) return;
       _stopLooking();
-      said = '那个会话已经结束';
+      said = _w.viewSessionEnded;
       _changed();
     } catch (_) {
       // The document is here: that is what was asked for.
@@ -136,12 +142,12 @@ class DocCompanions extends ChangeNotifier {
       _changed();
       return tell(refused);
     }
-    said = '已经请它写了，写好会出现在这里';
+    said = _w.viewCardAsked;
     _changed();
     _again = Timer.periodic(_lookEvery, (_) => look());
     _end = Timer(_lookFor, () {
       _stopLooking();
-      said = '还没有写好，可以去那个会话看看';
+      said = _w.viewCardNotYet;
       _changed();
     });
   }

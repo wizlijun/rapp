@@ -5,6 +5,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 import '../platform_caps.dart';
 import '../ui/main_state.dart';
 import '../view/browser.dart' show closeBrowser, openInBrowser;
@@ -16,23 +18,27 @@ import 'canvas_page.dart';
 typedef CanvasEntryWords = ({String value, String sub});
 
 /// A project with canvases, in one line: how many containers its first canvas has, and when the newest card came.
-String canvasReadyLine(CanvasSummary s, DateTime now) {
-  final frames = '${s.frames} 个图';
+/// [words]: the app's language when not given.
+String canvasReadyLine(CanvasSummary s, DateTime now, {PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
+  final frames = w.canvasFrames(s.frames);
   final at = s.latest;
-  return at == null ? frames : '$frames · 最新 ${canvasTime(at, now)}';
+  return at == null ? frames : w.canvasReadyLatest(frames, canvasTime(at, now));
 }
 
-/// The 画布 block's words for summary [s] (C14); [away]: the name of the canvas now in a window of its own.
-CanvasEntryWords canvasEntryWords(CanvasSummary? s, {required DateTime now, String? away}) {
-  if (away != null) return (value: away, sub: '在独立窗口里');
+/// The 画布 block's words for summary [s] (C14); [away]: the name of the canvas now in a window of its own. [words]:
+/// the app's language when not given.
+CanvasEntryWords canvasEntryWords(CanvasSummary? s, {required DateTime now, String? away, PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
+  if (away != null) return (value: away, sub: w.canvasInOwnWindow);
   final first = s?.canvases.firstOrNull;
-  final name = first == null ? '画布' : canvasName(first);
+  final name = first == null ? w.canvasWord : canvasName(first);
   return switch (s?.state) {
-    SummaryState.ready => (value: name, sub: canvasReadyLine(s!, now)),
-    SummaryState.none => (value: '还没有', sub: '点开看怎么建'),
-    SummaryState.noRepo => (value: '画布', sub: '找不到仓库'),
-    SummaryState.offline => (value: name, sub: '有仓库的设备不在线'),
-    SummaryState.loading || null => (value: '画布', sub: ''),
+    SummaryState.ready => (value: name, sub: canvasReadyLine(s!, now, words: w)),
+    SummaryState.none => (value: w.canvasNoneYet, sub: w.canvasNoneHint),
+    SummaryState.noRepo => (value: w.canvasWord, sub: w.canvasNoRepoShort),
+    SummaryState.offline => (value: name, sub: w.canvasRepoDeviceOffline),
+    SummaryState.loading || null => (value: w.canvasWord, sub: ''),
   };
 }
 

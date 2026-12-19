@@ -53,7 +53,7 @@ void main() {
 
   test('a waiting terminal takes its row\'s; the center service\'s rows are parsed too', () {
     final m = _build(
-      needs: [NeedItem(NeedKind.terminal, 'w', 'w @ A：等确认', 1, device: 'A', title: 'w', at: 1)],
+      needs: [NeedItem(NeedKind.terminal, 'w', 'w @ A：等确认', 1, device: 'A', title: 'w', at: 1, askKind: 'permission')],
       lists: {
         'A': TermList('A', terms: [_row('w', 'blocked', ai: _opus)]),
       },

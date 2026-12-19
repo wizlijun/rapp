@@ -58,6 +58,7 @@ import 'reply_card.dart';
 import 'reply_model.dart';
 import 'session_more.dart';
 import 'widgets.dart';
+import '../l10n/words.dart';
 
 const _edgeWidth = 20.0;
 const _edgeSwipe = 80.0;
@@ -183,7 +184,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                     Positioned(
                       top: 0,
                       left: 0,
-                      child: PhoneFloatButton(key: const Key('phone-back'), label: '返回', onPressed: _nav.home),
+                      child: PhoneFloatButton(key: const Key('phone-back'), label: context.phoneWords.widgetsBack, onPressed: _nav.home),
                     ),
                     Positioned(
                       top: 0,
@@ -218,7 +219,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
 
   Widget _rawToggle() => PhoneFloatButton(
       key: const Key('raw-toggle'),
-      label: _raw ? '看阅读视图' : '看原样',
+      label: _raw ? context.phoneWords.sessionViewReading : context.phoneWords.sessionViewRaw,
       onPressed: () => setState(() {
             _raw = !_raw;
             _rawByDirect = false;
@@ -227,7 +228,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   /// 「⋯」: Esc, ⌃C and the commands (8b), the strip's 命令 sheet with the two keys on top.
   Widget _moreButton(RemoteSession rs) => PhoneFloatButton(
         key: const Key('session-more'),
-        label: '更多',
+        label: context.phoneWords.sessionViewMore,
         icon: Icons.more_horiz,
         onPressed: () {
           final port = _s.portOf(rs.sid);
@@ -254,11 +255,11 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
       toggle = composerToggle(context, c);
     } else if (c.direct) {
       toggle = _directFresh
-          ? (label: '输入板', icon: Icons.edit_note, active: true, onPressed: () => _directAgain(c))
-          : (label: '收键盘', icon: Icons.keyboard_hide_outlined, active: true, onPressed: () => _directAgain(c));
+          ? (label: context.phoneWords.sessionViewWritingPanel, icon: Icons.edit_note, active: true, onPressed: () => _directAgain(c))
+          : (label: context.phoneWords.sessionViewHideKeyboard, icon: Icons.keyboard_hide_outlined, active: true, onPressed: () => _directAgain(c));
     } else {
       toggle = (
-        label: '打字输入',
+        label: context.phoneWords.sessionViewType,
         icon: Icons.keyboard_outlined,
         active: false,
         onPressed: () {
@@ -395,7 +396,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
       body = Picture(state: state, session: rs, window: win, keyboard: keyboard, fill: true);
     } else {
       body = Center(
-        child: Text('正在连接', style: TextStyle(color: t.muted)),
+        child: Text(context.phoneWords.layoutCellBodyConnecting, style: TextStyle(color: t.muted)),
       );
     }
     // The Pad's own composer layer, offline bar, lock banner and host notice over the body (R34). They float over
@@ -478,7 +479,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
 
   HomeItem? _pinned(String? key) {
     if (key == null) return null;
-    return phoneHomeModel(_s, _nav).items.where((i) => i.sessionKey == key).firstOrNull;
+    return phoneHomeModel(_s, _nav, words: context.phoneWords).items.where((i) => i.sessionKey == key).firstOrNull;
   }
 
   void _toDraft(RemoteSession rs, String text) {
@@ -530,7 +531,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
             ),
             PhoneReplyBar(
               hold: h,
-              label: isTerm ? replyBarVoiceLabel : replyBarPictureLabel,
+              label: isTerm ? context.phoneWords.replyBarVoice : context.phoneWords.replyBarPicture,
               onAttach: plus && kinds.isNotEmpty ? () => unawaited(_attach(rs, kinds)) : null,
             ),
           ],
@@ -616,7 +617,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                   alignment: Alignment.centerRight,
                   child: RappButton.stage(
                     key: const Key('zoom-reset'),
-                    label: '还原',
+                    label: context.phoneWords.sessionViewZoomReset,
                     icon: Icons.zoom_in_map,
                     size: stageButtonSize,
                     onPressed: rs.restoreCurrent,
@@ -717,7 +718,7 @@ class _BarLines extends StatelessWidget {
                   ),
                   if (o.failed) ...[
                     const SizedBox(width: 12),
-                    PhoneButton(label: '进去看', tall: true, onPressed: onLook),
+                    PhoneButton(label: context.phoneWords.widgetsGoLook, tall: true, onPressed: onLook),
                   ],
                 ]),
               ),
@@ -725,9 +726,9 @@ class _BarLines extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: sending != null
-                    ? stageLine(context, sending, PhoneButton(label: '取消', onPressed: () => p.cancelTransfer(session.sid)))
+                    ? stageLine(context, sending, PhoneButton(label: context.commonWords.cancel, onPressed: () => p.cancelTransfer(session.sid)))
                     // 重试 and 放回输入框 are there.
-                    : stageLine(context, failed!.failure ?? '', PhoneButton(label: '打开输入框', onPressed: () => c.open = true),
+                    : stageLine(context, failed!.failure ?? '', PhoneButton(label: context.phoneWords.sessionViewOpenTextBox, onPressed: () => c.open = true),
                         wrap: true),
               ),
             if (h != null && h.hint != null && !h.active)

@@ -1,4 +1,6 @@
 import '../embed/strip_tools.dart';
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 
 /// Keys one AI tool takes for the phone reply cards. A null list means the tool has no such key.
 class ToolKeys {
@@ -128,50 +130,74 @@ List<String> _segments(String command) =>
 
 bool _starts(String seg, String prefix) => seg == prefix || seg.startsWith('$prefix ');
 
-const _plain = <(String, String)>[
-  ('cargo test', '想跑测试'),
-  ('flutter test', '想跑测试'),
-  ('npm test', '想跑测试'),
-  ('pytest', '想跑测试'),
-  ('go test', '想跑测试'),
-  ('cargo build', '想编译'),
-  ('flutter build', '想编译'),
-  ('npm run build', '想编译'),
-  ('git commit', '想提交改动'),
-  ('git push', '想把改动推到远端'),
-  ('rm', '想删文件'),
-  ('npm install', '想装依赖'),
-  ('pip install', '想装依赖'),
-  ('cargo add', '想装依赖'),
+enum _Plain { test, build, commit, push, delete, install }
+
+const _plain = <(String, _Plain)>[
+  ('cargo test', _Plain.test),
+  ('flutter test', _Plain.test),
+  ('npm test', _Plain.test),
+  ('pytest', _Plain.test),
+  ('go test', _Plain.test),
+  ('cargo build', _Plain.build),
+  ('flutter build', _Plain.build),
+  ('npm run build', _Plain.build),
+  ('git commit', _Plain.commit),
+  ('git push', _Plain.push),
+  ('rm', _Plain.delete),
+  ('npm install', _Plain.install),
+  ('pip install', _Plain.install),
+  ('cargo add', _Plain.install),
 ];
 
-/// Plain words for a shell command (first matching segment); null when unknown.
-String? plainWords(String command) {
+String _plainWord(_Plain p, PhoneL10n w) => switch (p) {
+      _Plain.test => w.replyPlainTest,
+      _Plain.build => w.replyPlainBuild,
+      _Plain.commit => w.replyPlainCommit,
+      _Plain.push => w.replyPlainPush,
+      _Plain.delete => w.replyPlainDelete,
+      _Plain.install => w.replyPlainInstall,
+    };
+
+/// Plain words for a shell command (first matching segment); null when unknown. [words]: null for the language the
+/// app shows now.
+String? plainWords(String command, {PhoneL10n? words}) {
   for (final seg in _segments(command)) {
-    for (final (prefix, words) in _plain) {
-      if (_starts(seg, prefix)) return words;
+    for (final (prefix, p) in _plain) {
+      if (_starts(seg, prefix)) return _plainWord(p, words ?? phoneWordsNow);
     }
   }
   return null;
 }
 
 /// Plain words for a tool name such as `Write`.
-String? plainWordsForTool(String toolName) => switch (toolName) {
-      'Write' || 'Edit' => '想改文件',
-      'Read' => '想读文件',
+String? plainWordsForTool(String toolName, {PhoneL10n? words}) => switch (toolName) {
+      'Write' || 'Edit' => (words ?? phoneWordsNow).replyPlainEdit,
+      'Read' => (words ?? phoneWordsNow).replyPlainRead,
       _ => null,
     };
 
-const _risky = <(String, String)>[
-  ('rm', '删了找不回来'),
-  ('git clean', '删了找不回来'),
-  ('git reset --hard', '删了找不回来'),
-  ('git push', '推上去收不回来'),
-  ('npm publish', '发布出去就收不回来'),
-  ('cargo publish', '发布出去就收不回来'),
-  ('gh pr merge', '合并以后要另做一次才能撤'),
-  ('gh release', '发布了别人马上能看到'),
+enum _Why { deleted, pushed, published, merged, released, request, data }
+
+const _risky = <(String, _Why)>[
+  ('rm', _Why.deleted),
+  ('git clean', _Why.deleted),
+  ('git reset --hard', _Why.deleted),
+  ('git push', _Why.pushed),
+  ('npm publish', _Why.published),
+  ('cargo publish', _Why.published),
+  ('gh pr merge', _Why.merged),
+  ('gh release', _Why.released),
 ];
+
+String _whyWord(_Why why, PhoneL10n w) => switch (why) {
+      _Why.deleted => w.replyRiskDeleted,
+      _Why.pushed => w.replyRiskPushed,
+      _Why.published => w.replyRiskPublished,
+      _Why.merged => w.replyRiskMerged,
+      _Why.released => w.replyRiskReleased,
+      _Why.request => w.replyRiskRequest,
+      _Why.data => w.replyRiskData,
+    };
 
 final _dataWords = RegExp(r'\b(drop|delete|truncate)\b', caseSensitive: false);
 
@@ -208,23 +234,26 @@ bool _curlSends(String seg) {
   return false;
 }
 
-/// The first can't-undo thing in the command, with the reason; null when none.
-({String word, String why})? riskOf(String command) {
+/// The first can't-undo thing in the command, with the reason; null when none. [word] is the command's own word;
+/// [why] is in [words] (null: the language the app shows now).
+({String word, String why})? riskOf(String command, {PhoneL10n? words}) {
+  String why(_Why y) => _whyWord(y, words ?? phoneWordsNow);
   for (final seg in _segments(command)) {
-    for (final (prefix, why) in _risky) {
-      if (_starts(seg, prefix)) return (word: prefix, why: why);
+    for (final (prefix, y) in _risky) {
+      if (_starts(seg, prefix)) return (word: prefix, why: why(y));
     }
-    if (_curlSends(seg)) return (word: 'curl', why: '请求发出去就收不回来');
+    if (_curlSends(seg)) return (word: 'curl', why: why(_Why.request));
     final m = _dataWords.firstMatch(seg);
-    if (m != null) return (word: m[0]!.toLowerCase(), why: '数据删了找不回来');
+    if (m != null) return (word: m[0]!.toLowerCase(), why: why(_Why.data));
   }
   return null;
 }
 
 final _mdLink = RegExp(r'\[([^\]]*)\]\([^)]*\)');
 
-/// One line for a finished turn; markdown links shrink to their text.
-String doneLine(String? msg) {
+/// One line for a finished turn; markdown links shrink to their text. [words]: null for the language the app shows
+/// now.
+String doneLine(String? msg, {PhoneL10n? words}) {
   final s = (msg ?? '').replaceAllMapped(_mdLink, (m) => m[1]!).trim();
-  return s.isEmpty ? '做完了' : s;
+  return s.isEmpty ? (words ?? phoneWordsNow).replyDone : s;
 }

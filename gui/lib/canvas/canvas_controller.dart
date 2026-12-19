@@ -12,6 +12,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 import '../view/show_copy.dart' show ViewFile;
 import '../ui/workspace_store.dart' show Project;
 import 'canvas_examples.dart';
@@ -69,6 +71,8 @@ class CanvasReport {
 
 bool _yes() => true;
 
+PhoneL10n _wordsNow() => phoneWordsNow;
+
 class CanvasController extends ChangeNotifier {
   CanvasController({
     required this.project,
@@ -92,6 +96,7 @@ class CanvasController extends ChangeNotifier {
     this.findEvery = const Duration(seconds: 15),
     this.timeout = const Duration(seconds: 10),
     this.hubAlive = _yes,
+    this.words = _wordsNow,
   }) {
     // Right away, before the view is placed: the shell says ready once per load and never again (Task 6).
     _events = pane.events.listen(_onEvent);
@@ -129,6 +134,9 @@ class CanvasController extends ChangeNotifier {
 
   /// The hub (the app's way to other devices) is up; when it is not, the strip does not blame the device.
   final bool Function() hubAlive;
+
+  /// The words of the lines this says ([strip], [say], [place]); the app's language when not given.
+  final PhoneL10n Function() words;
 
   /// Where taps go; the canvas page sets it while it is up.
   void Function(CanvasOpen)? onOpen;
@@ -188,15 +196,15 @@ class CanvasController extends ChangeNotifier {
   String? get strip {
     if (_status != CanvasStatus.ready || _bundle == null) return null;
     final dev = _device;
+    final w = words();
     String? where;
     if (_stale) {
       final at = fetchedAt;
-      final when = at == null ? '' : '，这是 ${_when(at)} 的样子';
-      where = '${_away(dev)}$when';
+      where = at == null ? _away(dev) : w.canvasStaleSince(_away(dev), _when(at));
     } else if (dev != null && !local) {
-      where = '$projectName 的画布 · 画面来自 ${deviceName(dev)}';
+      where = w.canvasFromDevice(projectName, deviceName(dev));
     }
-    final old = records.attached && !records.supported ? '中心服务要升级，画布上才有卡片' : null;
+    final old = records.attached && !records.supported ? w.canvasCenterOld : null;
     final lines = [?where, ?old];
     return lines.isEmpty ? null : lines.join('\n');
   }
@@ -213,10 +221,13 @@ class CanvasController extends ChangeNotifier {
   bool get _bare => _status == CanvasStatus.empty || _status == CanvasStatus.noRepo;
 
   /// The examples to offer: while the project has no canvas content, those not deleted on this device.
-  List<CanvasExample> get examples {
+  List<CanvasExample> get examples => examplesIn();
+
+  /// [examples], their words in [w] ([words] when not given).
+  List<CanvasExample> examplesIn([PhoneL10n? w]) {
     if (!_bare) return const [];
     final hidden = index.cache(project).hiddenExamples;
-    return [for (final e in canvasExamples) if (!hidden.contains(e.id)) e];
+    return [for (final e in canvasExamplesIn(w ?? words())) if (!hidden.contains(e.id)) e];
   }
 
   /// The example shown on the page instead of a canvas; null when none is (or the project has canvas content now).
@@ -225,7 +236,7 @@ class CanvasController extends ChangeNotifier {
   /// Shows example [id] on the page. Nothing is written anywhere.
   void openExample(String id) {
     if (_disposed || !_bare) return;
-    final scene = exampleScene(id, project: _projectOf(), now: clock());
+    final scene = exampleScene(id, project: _projectOf(), now: clock(), words: words());
     if (scene == null) return;
     _example = id;
     _shown = scene;
@@ -291,13 +302,14 @@ class CanvasController extends ChangeNotifier {
   /// person, and the page has been set back.
   Future<String?> place(String node, CanvasRect r) async {
     final dev = _device, file = _file, gen = _gen;
+    final w = words();
     if (dev == null || file == null) {
       await _set();
-      return '没放成：找不到这个项目的仓库';
+      return w.canvasPlaceNoRepo;
     }
     if (_stale) {
       await _set();
-      return '没放成：${_away(dev)}';
+      return w.canvasPlaceFailed(_away(dev));
     }
     try {
       await link.place(dev, project, file, node, r).timeout(timeout);
@@ -306,9 +318,9 @@ class CanvasController extends ChangeNotifier {
       final word = e is CanvasFail ? e.word : 'offline';
       if (word == 'no_link') _noLink = true;
       return switch (word) {
-        'offline' || 'no_link' => '没放成：${_away(dev)}',
-        'unsupported' => '没放成：${deviceName(dev)} 上的 rApp 版本旧',
-        _ => '没放成：画布文件没改成',
+        'offline' || 'no_link' => w.canvasPlaceFailed(_away(dev)),
+        'unsupported' => w.canvasPlaceOldApp(deviceName(dev)),
+        _ => w.canvasPlaceNotWritten,
       };
     }
     if (gen == _gen && !_disposed) unawaited(_round());
@@ -413,7 +425,7 @@ class CanvasController extends ChangeNotifier {
         case 'too_big':
           if (!_toldTooBig) {
             _toldTooBig = true;
-            say('这张画布的文件太大，打不开');
+            say(words().canvasFileTooBig);
           }
       }
       return;
@@ -698,8 +710,9 @@ class CanvasController extends ChangeNotifier {
 
   /// Why the repo device cannot be asked, for a line: the hub is gone, or the device is away.
   String _away(String? dev) {
-    if (_noLink || !hubAlive()) return '现在连不上';
-    return awayWords(dev == null ? null : deviceName(dev));
+    final w = words();
+    if (_noLink || !hubAlive()) return w.canvasCantConnect;
+    return awayWords(dev == null ? null : deviceName(dev), w);
   }
 
   String _when(int secs) => canvasTime(secs, clock());
@@ -721,8 +734,11 @@ String canvasTime(int secs, DateTime now) {
   return hm;
 }
 
-/// The device with the repo ([name]; null when it is not known) is away.
-String awayWords(String? name) => name == null ? '有仓库的设备不在线' : '$name 不在线';
+/// The device with the repo ([name]; null when it is not known) is away, in [words] (the app's language when not given).
+String awayWords(String? name, [PhoneL10n? words]) {
+  final w = words ?? phoneWordsNow;
+  return name == null ? w.canvasRepoDeviceOffline : w.canvasDeviceOffline(name);
+}
 
 /// Each card's `live` by node id, as text.
 Map<String, String> _livesIn(Map<String, Object?>? scene) {

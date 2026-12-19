@@ -12,6 +12,8 @@ import '../user_input.dart';
 import 'assistant_store.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
+import '../l10n/words.dart';
+import '../l10n/phone/phone_l10n.dart';
 
 class AssistantPage extends StatefulWidget {
   const AssistantPage({super.key, required this.store, required this.nav});
@@ -61,10 +63,10 @@ class _AssistantPageState extends State<AssistantPage> {
     _input.clear();
   }
 
-  static String _when(int at) {
+  static String _when(int at, PhoneL10n w) {
     final d = DateTime.fromMillisecondsSinceEpoch(at);
     String two(int v) => v.toString().padLeft(2, '0');
-    return '${d.month}月${d.day}日 ${two(d.hour)}:${two(d.minute)}';
+    return w.widgetsDate('${d.month}', '${d.day}', '${two(d.hour)}:${two(d.minute)}');
   }
 
   @override
@@ -72,12 +74,12 @@ class _AssistantPageState extends State<AssistantPage> {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium!;
     return PhonePage(
-      title: '助理',
+      title: context.phoneWords.sheetAssistant,
       onBack: widget.nav.home,
       trailing: _copied
           ? Padding(
               padding: const EdgeInsets.only(right: 16),
-              child: Text('已复制', style: style.copyWith(color: t.on)),
+              child: Text(context.commonWords.copied, style: style.copyWith(color: t.on)),
             )
           : null,
       child: ListenableBuilder(
@@ -89,7 +91,7 @@ class _AssistantPageState extends State<AssistantPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text('助理还不会回答，先替你记着。', style: style.copyWith(color: t.muted)),
+                child: Text(context.phoneWords.assistantNotYet, style: style.copyWith(color: t.muted)),
               ),
               const SizedBox(height: 12),
               Expanded(
@@ -110,7 +112,7 @@ class _AssistantPageState extends State<AssistantPage> {
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Text(n.text, style: style.copyWith(color: t.text)),
                                   Text(
-                                    [_when(n.at), if (n.project != null) n.project!].join(' · '),
+                                    [_when(n.at, context.phoneWords), if (n.project != null) n.project!].join(' · '),
                                     style: style.copyWith(color: t.muted),
                                   ),
                                 ]),
@@ -124,7 +126,7 @@ class _AssistantPageState extends State<AssistantPage> {
                             child: Container(
                               constraints: const BoxConstraints(minWidth: phoneTap, minHeight: phoneTap),
                               alignment: Alignment.center,
-                              child: Text('删', style: style.copyWith(color: t.muted)),
+                              child: Text(context.phoneWords.assistantDelete, style: style.copyWith(color: t.muted)),
                             ),
                           ),
                         ]),
@@ -144,13 +146,13 @@ class _AssistantPageState extends State<AssistantPage> {
                       minLines: 1,
                       maxLines: 4,
                       style: style.copyWith(color: t.text),
-                      decoration: const InputDecoration(hintText: '写一句，记下来'),
+                      decoration: InputDecoration(hintText: context.phoneWords.assistantHint),
                       // On-screen keyboard typing: no key event, so the app lock's idle count hears of it here.
                       onChanged: (_) => userInput(),
                     ),
                   ),
                   const SizedBox(width: 12),
-                  PhoneButton(label: '存下', primary: true, onPressed: _input.text.trim().isEmpty ? null : _save),
+                  PhoneButton(label: context.phoneWords.assistantSave, primary: true, onPressed: _input.text.trim().isEmpty ? null : _save),
                 ]),
               ),
             ],
