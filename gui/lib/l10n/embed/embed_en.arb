@@ -1,3 +1,1306 @@
 {
-  "@@locale": "en"
+  "@@locale": "en",
+  "trafficLabelWeakBoth": "Weak network",
+  "@trafficLabelWeakBoth": {
+    "description": "After the traffic rate: both ends are weak"
+  },
+  "trafficLabelWeakHere": "Weak network here",
+  "trafficLabelWeakPeer": "Weak network on the other end",
+  "trafficLabelSaving": "Saving data·{level}",
+  "@trafficLabelSaving": {
+    "description": "The data-saving level the remote computer is at (1, 2…)",
+    "placeholders": {
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "trafficLabelRate": "Traffic {rate}",
+  "@trafficLabelRate": {
+    "description": "rate is like \"12.3 KB/s\"",
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "trafficLabelRoundTripUnknown": "Round trip unknown",
+  "trafficLabelRoundTrip": "Round trip {whole}ms",
+  "@trafficLabelRoundTrip": {
+    "placeholders": {
+      "whole": {
+        "type": "int"
+      }
+    }
+  },
+  "trafficLabelRoundTripSplit": "Round trip {whole}ms (this device {local} · other end about {peer})",
+  "@trafficLabelRoundTripSplit": {
+    "description": "Through the relay: whole = round trip, local = this device to the relay, peer = the relay to the other device, all in ms",
+    "placeholders": {
+      "whole": {
+        "type": "int"
+      },
+      "local": {
+        "type": "int"
+      },
+      "peer": {
+        "type": "int"
+      }
+    }
+  },
+  "trafficLabelOpenMenu": "{row}, open the traffic menu",
+  "@trafficLabelOpenMenu": {
+    "description": "Screen reader label of the traffic button; row is the traffic row (\"Traffic 12.3 KB/s · Weak network here\")",
+    "placeholders": {
+      "row": {
+        "type": "String"
+      }
+    }
+  },
+  "quickToggleHide": "Hide the quick bar",
+  "quickToggleShow": "Show the quick bar",
+  "directKeysHint": "Your keyboard now types straight into the remote computer",
+  "@directKeysHint": {
+    "description": "Shown once when the writing panel folds and keys go straight to the remote"
+  },
+  "sessionCopyTooBig": "This item is over 256 MB",
+  "sessionCopyNotAFile": "The file is missing or is a folder",
+  "sessionCopyUnsupported": "This item isn't supported",
+  "attachStripRemove": "Remove {name}",
+  "@attachStripRemove": {
+    "description": "The ✕ on an attachment in the writing panel; name is the file name",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "composerFloatGripTip": "Drag to move. Double-click to put it back at the bottom center",
+  "@composerFloatGripTip": {
+    "description": "Hover tooltip on the writing panel grip"
+  },
+  "composerFloatMove": "Move the writing panel",
+  "picturePopupCloseTip": "Close this pop-up (sends Esc to the remote computer)",
+  "picturePopupClose": "Close pop-up",
+  "picturePopupHideLike": "Hide windows like this",
+  "picturePopupHidden": "Pop-ups like this are hidden now. You can change it in Per-app settings",
+  "@picturePopupHidden": {
+    "description": "Snack bar with Undo; \"Per-app settings\" is the page streamMenuAppProfile opens"
+  },
+  "sessionPortNoRunner": "Not connected to the session",
+  "@sessionPortNoRunner": {
+    "description": "Why pinning a remote clipboard item failed: the native session part (runner) did not answer. Shown after \"固定没成功：\""
+  },
+  "streamMenuReconnect": "Reconnect",
+  "streamMenuRemoteIme": "Remote input method",
+  "@streamMenuRemoteIme": {
+    "description": "Tag beside the traffic bars, and the menu group heading"
+  },
+  "streamMenuRemoteLabel": "Remote menu (the remote app's menus)",
+  "@streamMenuRemoteLabel": {
+    "description": "Screen reader label of the ≡ button"
+  },
+  "streamMenuLocalLabel": "This device's menu (session, clipboard, input method)",
+  "@streamMenuLocalLabel": {
+    "description": "Screen reader label of the ⋯ button"
+  },
+  "streamMenuRemoteTip": "Remote menu: the remote app's own menus",
+  "streamMenuLocalTip": "This device's menu: session, clipboard, input method",
+  "streamMenuDuoGrayShort": "two-tone gray",
+  "@streamMenuDuoGrayShort": {
+    "description": "What the stream was lowered to, inside streamMenuSavingDown"
+  },
+  "streamMenuSavingData": "(Weak network: saving data for now)",
+  "streamMenuSavingDown": "(Weak network: down to {what} for now)",
+  "@streamMenuSavingDown": {
+    "description": "what: \"two-tone gray\", \"5 fps\", or both joined by \" · \"",
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "streamMenuPath": "Path {path}",
+  "@streamMenuPath": {
+    "description": "path is the route word (LAN, relay…)",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "streamMenuThisDevice": "This device",
+  "@streamMenuThisDevice": {
+    "description": "Group heading in a terminal traffic menu"
+  },
+  "streamMenuFollowWindow": "Follow my window",
+  "@streamMenuFollowWindow": {
+    "description": "The terminal resizes to this window"
+  },
+  "streamMenuCantWhileDown": "Can't change this while disconnected",
+  "streamMenuRemote": "Remote menu",
+  "streamMenuRemoteDown": "Disconnected. The remote menu isn't available",
+  "streamMenuRemoteNone": "The remote app has no menu yet",
+  "streamMenuAppMenu": "{app} menus",
+  "@streamMenuAppMenu": {
+    "description": "Heading; app is the remote app name",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "streamMenuLayout": "Layout",
+  "streamMenuPlaceInCell": "Put in a cell",
+  "@streamMenuPlaceInCell": {
+    "description": "Put this session into a cell of the layout"
+  },
+  "streamMenuBackToLayout": "Back to layout",
+  "streamMenuSession": "Session",
+  "streamMenuAutoRoute": "Pick the route automatically again",
+  "streamMenuViaRelay": "Go through the relay",
+  "streamMenuDisconnect": "Disconnect",
+  "streamMenuAttach": "Put back in the main window",
+  "streamMenuDetach": "Open in its own window",
+  "streamMenuTopLeft": "Move to the top left",
+  "streamMenuLoginWindow": "Login window",
+  "streamMenuLoginConfirm": "The Mac's screen goes back to the login window. {owner} stays logged in and apps keep running.",
+  "@streamMenuLoginConfirm": {
+    "description": "owner is the macOS user name",
+    "placeholders": {
+      "owner": {
+        "type": "String"
+      }
+    }
+  },
+  "streamMenuLoginGo": "Go",
+  "@streamMenuLoginGo": {
+    "description": "Confirm button: go to the login window"
+  },
+  "streamMenuEndSession": "End session",
+  "streamMenuEndTerm": "End terminal",
+  "@streamMenuEndTerm": {
+    "description": "Ends the text terminal on its device for good"
+  },
+  "streamMenuClipboard": "Remote clipboard",
+  "streamMenuEmpty": "(Empty)",
+  "streamMenuAllClips": "All clipboard items",
+  "streamMenuUseRemoteIme": "Use the remote input method (keys go as they are)",
+  "streamMenuInputNow": "Now: {name}",
+  "@streamMenuInputNow": {
+    "description": "name: the remote input method, or streamMenuInputEnglish",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "streamMenuInputEnglish": "English ({name})",
+  "@streamMenuInputEnglish": {
+    "description": "name: the remote ASCII input source, like \"ABC\"",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "streamMenuToEnglish": "Switch to English",
+  "streamMenuBackTo": "Switch back to {name}",
+  "@streamMenuBackTo": {
+    "description": "name: the input method used last",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "streamMenuRemember": "Make this the app's default",
+  "streamMenuInputArea": "Input area",
+  "streamMenuRemarkInput": "Mark the input area again (then tap the screen)",
+  "streamMenuMarkInput": "Mark the input area (then tap the screen)",
+  "streamMenuClearInput": "Clear the input area mark",
+  "streamMenuRulesSwitched": "Status rules switched to another variant",
+  "streamMenuRulesStale": "Status rules may be out of date",
+  "streamMenuAppProfile": "Per-app settings…",
+  "@streamMenuAppProfile": {
+    "description": "Opens this app's profile page (stream, input area, status rules for this remote app)"
+  },
+  "streamMenuPresets": "Presets",
+  "streamMenuPresetLeast": "Least data (two-tone gray + adaptive + 1 fps)",
+  "streamMenuPresetSmart": "Smart (adjusts to the network and focus)",
+  "streamMenuPresetSharpest": "Sharpest (full color + original + 15 fps)",
+  "streamMenuMode": "Colors",
+  "streamMenuModeDuoGray": "Two-tone gray (best for text)",
+  "streamMenuModeDuoColor": "Two-tone color",
+  "streamMenuModeColor": "Full color (best for images)",
+  "streamMenuDensity": "Density",
+  "streamMenuDensitySaver": "Data saver 1x",
+  "streamMenuDensityAdaptive": "Adaptive",
+  "streamMenuDensityOriginal": "Original",
+  "streamMenuFrameRate": "Frame rate",
+  "streamMenuFps30": "30 fps (for video)",
+  "streamMenuInsert": "Insert",
+  "@streamMenuInsert": {
+    "description": "Put this clipboard item into the writing panel"
+  },
+  "streamMenuItemNote": "{label}, {note}",
+  "@streamMenuItemNote": {
+    "description": "Screen reader: a greyed menu item and why it is greyed",
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortDisconnected": "Disconnected: {reason}",
+  "@workerSessionPortDisconnected": {
+    "description": "Linux 独立窗口状态栏；reason 是原始断线原因",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortCopyDisconnected": "Disconnected from the remote computer, so nothing was copied",
+  "workerSessionPortSessionEnded": "The session has ended",
+  "workerSessionPortConnectionLost": "The connection dropped",
+  "workerSessionPortAttachReopened": "Couldn't add it: the connection reopened. Please add it again",
+  "workerSessionPortAttachFailed": "Couldn't add it: {error}",
+  "@workerSessionPortAttachFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortTakeFailed": "Couldn't get it: {reason}",
+  "@workerSessionPortTakeFailed": {
+    "description": "从「远程剪贴板」取一项失败",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortClipTooOld": "it is too old, and the remote computer no longer keeps it",
+  "@workerSessionPortClipTooOld": {
+    "description": "接在 workerSessionPortTakeFailed 的冒号后面"
+  },
+  "workerSessionPortDownloading": "Downloading {name} {percent}%",
+  "@workerSessionPortDownloading": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortUploading": "Uploading {name} {percent}%",
+  "@workerSessionPortUploading": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortTransferFailed": "Transfer failed: {error}",
+  "@workerSessionPortTransferFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortDecodeFailed": "Couldn't decode the picture: {error}",
+  "@workerSessionPortDecodeFailed": {
+    "description": "断线原因；英文不要写 offline / timed out / connection failed 这类词，lifecycle.dart 的 dropOf 按这些英文分类",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortBadInput": "This input is invalid",
+  "workerSessionPortAttachmentRemoved": "The attachment was removed",
+  "workerSessionPortHostGoneNotSent": "Disconnected from the remote computer. Not sent",
+  "@workerSessionPortHostGoneNotSent": {
+    "description": "中文里的 A 指被控端（旧叫法），英日按被控端译"
+  },
+  "workerSessionPortReconnectToSend": "Reconnect, then send",
+  "workerSessionPortNotSent": "Disconnected from the remote computer. Not sent",
+  "workerSessionPortNoConfirm": "The remote computer didn't confirm. Check what's there before you try again",
+  "workerSessionPortSendFailed": "Couldn't send: {error}",
+  "@workerSessionPortSendFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortImageName": "image",
+  "@workerSessionPortImageName": {
+    "description": "传输进度里的名字：「下载 图片 40%」"
+  },
+  "workerSessionPortDataName": "data",
+  "@workerSessionPortDataName": {
+    "description": "传输进度里的名字：「下载 数据 40%」"
+  },
+  "workerSessionPortFolderOrGone": "Folders aren't supported, or the file no longer exists",
+  "workerSessionPortPastedTextChip": "[Pasted text #{n} +{lines, plural, =1{1 line} other{{lines} lines}}]",
+  "@workerSessionPortPastedTextChip": {
+    "description": "Linux 写作面板里的块标签，只在本机显示，不发给远端",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      },
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "workerSessionPortFileChip": "[File {name}]",
+  "@workerSessionPortFileChip": {
+    "description": "块标签，只在本机显示",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortImageChip": "[Image #{n}]",
+  "@workerSessionPortImageChip": {
+    "description": "块标签，只在本机显示",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortDataChip": "[Data #{n} {uti}]",
+  "@workerSessionPortDataChip": {
+    "description": "块标签，只在本机显示；uti 是类型标识，如 public.png",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      },
+      "uti": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortRemoteDisconnected": "Disconnected from the remote computer",
+  "workerSessionPortNoAnswer": "The remote computer didn't answer",
+  "workerSessionPortConnectFailed": "Couldn't connect: {error}",
+  "@workerSessionPortConnectFailed": {
+    "description": "断线原因；英文不要以小写 connection failed: 开头（dropOf 会把它当成网络断了）",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortSendUnconfirmed": "Disconnected before the remote computer confirmed. Check what's there before you try again",
+  "workerSessionPortClipImage": "Image {width}×{height} · {bytes} B",
+  "@workerSessionPortClipImage": {
+    "description": "「远程剪贴板」菜单里一项的标题",
+    "placeholders": {
+      "width": {
+        "type": "String"
+      },
+      "height": {
+        "type": "String"
+      },
+      "bytes": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortClipFiles": "{count, plural, =1{1 file} other{{count} files}} · {name}",
+  "@workerSessionPortClipFiles": {
+    "description": "「远程剪贴板」菜单里一项的标题；name 是第一个文件名",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortClipData": "Data {uti} · {bytes} B",
+  "@workerSessionPortClipData": {
+    "placeholders": {
+      "uti": {
+        "type": "String"
+      },
+      "bytes": {
+        "type": "String"
+      }
+    }
+  },
+  "workerSessionPortClipUnsupported": "Unsupported content",
+  "clipSyncPasteSecret": "You copied a password on this device. It wasn't pasted on the remote computer",
+  "clipSyncPasteTooLong": "The text you copied on this device is over 1 MB. It wasn't pasted on the remote computer",
+  "clipSyncPasteNotText": "You copied something that isn't text on this device. For now, only text can be pasted on the remote computer",
+  "clipSyncCopyTooLong": "The text copied on the remote computer is over 1 MB. It wasn't brought to this device",
+  "clipSyncPasteFailed": "Couldn't paste: {reason}",
+  "@clipSyncPasteFailed": {
+    "description": "clip_sync.dart 和 worker_session_port.dart 共用",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "clipSyncTargetNotFrontmost": "the target window on the remote computer isn't in front",
+  "@clipSyncTargetNotFrontmost": {
+    "description": "接在 clipSyncPasteFailed 的冒号后面"
+  },
+  "clipSyncScreenLocked": "the remote computer is locked. Unlock it there",
+  "@clipSyncScreenLocked": {
+    "description": "接在 clipSyncPasteFailed 的冒号后面"
+  },
+  "clipSyncNotUploaded": "the remote computer hasn't received all of this item yet",
+  "@clipSyncNotUploaded": {
+    "description": "接在冒号后面；中文里的 A 指被控端（旧叫法）"
+  },
+  "clipSyncNotSupported": "the remote computer doesn't support pasting",
+  "@clipSyncNotSupported": {
+    "description": "接在冒号后面；中文里的 A 指被控端（旧叫法）"
+  },
+  "linuxTransferCancelled": "Cancelled",
+  "linuxTransferTooBig": "This item is over 256 MB",
+  "linuxTransferUnsupported": "This item isn't supported",
+  "@linuxTransferUnsupported": {
+    "description": "linux_transfer.dart 和 worker_session_port.dart 共用"
+  },
+  "linuxTransferNoUploadStart": "The remote computer didn't start the upload",
+  "@linuxTransferNoUploadStart": {
+    "description": "传输失败原因，会显示在「传输没成功：…」后面"
+  },
+  "linuxTransferBadUploadOffset": "The upload's resume point is invalid",
+  "linuxTransferFileChanged": "The file changed, so the upload can't continue",
+  "linuxTransferNoUploadAck": "The remote computer didn't confirm the upload finished",
+  "linuxTransferNoDownloadStart": "The remote computer didn't start the download",
+  "linuxTransferRemoteKeepsChanging": "The file on the remote computer keeps changing",
+  "linuxTransferRemoteChanged": "The file on the remote computer changed. Downloading it again",
+  "linuxTransferBadDownloadData": "The downloaded data is invalid",
+  "linuxTransferStringTooLong": "The text is too long",
+  "linuxTransferConnectionLost": "The transfer connection dropped",
+  "linuxTransferBadReply": "The remote computer's transfer reply is invalid",
+  "linuxTransferBadErrorReply": "The remote computer's error reply is invalid",
+  "linuxCandidatesNextPage": "Next candidates",
+  "@linuxCandidatesNextPage": {
+    "description": "无障碍 label：Linux 输入法候选条的翻页箭头"
+  },
+  "linuxCandidatesPreviousPage": "Previous candidates",
+  "@linuxCandidatesPreviousPage": {
+    "description": "无障碍 label：Linux 输入法候选条的翻页箭头"
+  },
+  "phrasesDefaultContinue": "Continue",
+  "@phrasesDefaultContinue": {
+    "description": "Default phrase. Sent to the AI tool as typed, and shown as the chip. Only seeds a fresh install; a saved list is never rewritten."
+  },
+  "phrasesDefaultYourCall": "Go with your recommendation",
+  "@phrasesDefaultYourCall": {
+    "description": "Default phrase, sent to the AI tool as typed (see phrasesDefaultContinue)."
+  },
+  "phrasesDefaultProgress": "Progress?",
+  "@phrasesDefaultProgress": {
+    "description": "Default phrase, sent to the AI tool as typed: asking how far it got."
+  },
+  "phrasesDefaultFinishAll": "Finish it all, don't ask me",
+  "@phrasesDefaultFinishAll": {
+    "description": "Default phrase, sent to the AI tool as typed."
+  },
+  "phrasesDefaultPlanFirst": "Write a plan first, don't change code",
+  "@phrasesDefaultPlanFirst": {
+    "description": "Default phrase, sent to the AI tool as typed."
+  },
+  "phrasesDefaultRunTests": "Run the tests",
+  "@phrasesDefaultRunTests": {
+    "description": "Default phrase, sent to the AI tool as typed."
+  },
+  "phrasesDefaultCommitPush": "Commit and push",
+  "@phrasesDefaultCommitPush": {
+    "description": "Default phrase, sent to the AI tool as typed."
+  },
+  "stripCmdsNew": "New conversation",
+  "@stripCmdsNew": {
+    "description": "Built-in command chip: starts a new conversation in the AI tool (/clear, /new). Only the face is translated."
+  },
+  "stripCmdsMode": "Switch mode",
+  "@stripCmdsMode": {
+    "description": "Built-in command chip (sends ⇧Tab)."
+  },
+  "stripCmdsModel": "Change model",
+  "@stripCmdsModel": {
+    "description": "Built-in command chip (/model)."
+  },
+  "stripCmdsCompact": "Compact",
+  "@stripCmdsCompact": {
+    "description": "Built-in command chip (/compact): shrink the conversation."
+  },
+  "stripCmdsResume": "Resume",
+  "@stripCmdsResume": {
+    "description": "Built-in command chip (/resume): pick an earlier conversation."
+  },
+  "stripCmdsUsage": "Usage",
+  "@stripCmdsUsage": {
+    "description": "Built-in command chip (/usage)."
+  },
+  "stripCmdsSearch": "Search history",
+  "@stripCmdsSearch": {
+    "description": "Built-in command chip (⌃R in the AI tool)."
+  },
+  "phraseSendOffline": "Disconnected",
+  "@phraseSendOffline": {
+    "description": "Why a phrase tap did nothing."
+  },
+  "phraseSendBusy": "Still sending the last one",
+  "phraseSendMissing": "{tool} doesn't have this command",
+  "@phraseSendMissing": {
+    "description": "tool: an AI tool name such as Codex.",
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "phraseStripNoTool": "No AI tool here that rApp knows, so commands can't be sent",
+  "phraseStripCommands": "Commands",
+  "@phraseStripCommands": {
+    "description": "Title of the Commands▾ sheet."
+  },
+  "phraseStripPhrases": "Phrases",
+  "@phraseStripPhrases": {
+    "description": "Title of the Phrases▾ sheet."
+  },
+  "phraseStripSettings": "Settings…",
+  "@phraseStripSettings": {
+    "description": "Last row of the sheet: opens that kind's settings page."
+  },
+  "phraseStripStar": "Star",
+  "phraseStripUnstar": "Unstar",
+  "phraseStripPut": "Put in the box to edit",
+  "@phraseStripPut": {
+    "description": "Long-press menu on a phrase: puts it in the writing panel instead of sending."
+  },
+  "phraseStripEdit": "Edit",
+  "phraseStripMoveFirst": "Move to front",
+  "phraseStripDelete": "Delete",
+  "phraseStripCommandSpoken": "Command: {label}",
+  "@phraseStripCommandSpoken": {
+    "description": "Screen reader label of a command chip.",
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "phraseStripCommandsMenu": "Commands▾",
+  "@phraseStripCommandsMenu": {
+    "description": "Quick bar menu name, with ▾."
+  },
+  "phraseStripPhrasesMenu": "Phrases▾",
+  "@phraseStripPhrasesMenu": {
+    "description": "Quick bar menu name, with ▾."
+  },
+  "keyBarKeysLeft": "Left",
+  "@keyBarKeysLeft": {
+    "description": "Screen reader name of the ← key."
+  },
+  "keyBarKeysUp": "Up",
+  "@keyBarKeysUp": {
+    "description": "Screen reader name of the ↑ key."
+  },
+  "keyBarKeysDown": "Down",
+  "@keyBarKeysDown": {
+    "description": "Screen reader name of the ↓ key."
+  },
+  "keyBarKeysRight": "Right",
+  "@keyBarKeysRight": {
+    "description": "Screen reader name of the → key."
+  },
+  "keyBarKeysReturn": "Return",
+  "@keyBarKeysReturn": {
+    "description": "Screen reader name of the ⏎ key."
+  },
+  "keyBarKeysDelete": "Delete",
+  "@keyBarKeysDelete": {
+    "description": "Screen reader name of the ⌫ key."
+  },
+  "keyBarKeysPaste": "Paste",
+  "@keyBarKeysPaste": {
+    "description": "Screen reader name of the ⌘V key."
+  },
+  "keyBarKeysMore": "More keys",
+  "@keyBarKeysMore": {
+    "description": "Screen reader name of the ⋯ key, and the switch in the ＋ menu."
+  },
+  "inlineBarLocalTag": "This device",
+  "@inlineBarLocalTag": {
+    "description": "Label on the inline writing bar: the text is typed with this device's own input method."
+  },
+  "inlineBarKeysHint": "⏎ Send　⌃⏎ Expand　Esc Hide",
+  "@inlineBarKeysHint": {
+    "description": "Faint key hint under the inline writing bar. Keep the key symbols."
+  },
+  "inlineBarOfflineNote": "Disconnected. Your text stays; press ⏎ to send once reconnected",
+  "inlineBarImeDoubao": "Doubao",
+  "@inlineBarImeDoubao": {
+    "description": "Input method name (ByteDance Doubao)."
+  },
+  "inlineBarImeIflytek": "iFlytek",
+  "@inlineBarImeIflytek": {
+    "description": "Input method name (iFlytek / 讯飞)."
+  },
+  "inlineBarImeSogou": "Sogou",
+  "@inlineBarImeSogou": {
+    "description": "Input method name."
+  },
+  "inlineBarImeWechat": "WeChat Keyboard",
+  "@inlineBarImeWechat": {
+    "description": "Input method name (WeType / 微信输入法)."
+  },
+  "inlineBarImeBaidu": "Baidu",
+  "@inlineBarImeBaidu": {
+    "description": "Input method name."
+  },
+  "inlineBarImeSquirrel": "Squirrel",
+  "@inlineBarImeSquirrel": {
+    "description": "Input method name (Rime on macOS)."
+  },
+  "inlineBarChoiceBar": "Inline writing bar",
+  "@inlineBarChoiceBar": {
+    "description": "Choice for typing Chinese on a remote picture: a one-line bar where you type."
+  },
+  "inlineBarChoicePanel": "Open the writing panel",
+  "@inlineBarChoicePanel": {
+    "description": "Choice for typing Chinese on a remote picture."
+  },
+  "inlineBarChoiceLive": "Send as you commit (LAN only)",
+  "@inlineBarChoiceLive": {
+    "description": "Choice for typing Chinese on a remote picture: each committed word goes at once. Not built yet."
+  },
+  "composerModelAttachComing": "Getting attachments ready…",
+  "composerModelAttachNone": "Couldn't add the attachments",
+  "composerModelNotSentWhy": "{why}. Not sent yet",
+  "@composerModelNotSentWhy": {
+    "description": "why: a reason such as composerModelAttachNone.",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "composerModelWaitCutOff": "The connection dropped and nothing was sent. Press Send again",
+  "@composerModelWaitCutOff": {
+    "description": "Send is composerPanelSend."
+  },
+  "composerModelTooManyBlocks": "Too many pasted blocks: {label} wasn't added",
+  "@composerModelTooManyBlocks": {
+    "description": "label: the name of a pasted block (a file, an image).",
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "composerModelNotSent": "Didn't send",
+  "@composerModelNotSent": {
+    "description": "An outgoing item that failed, when nobody says why."
+  },
+  "composerModelRemoteCopiedNothing": "Nothing was copied on the remote computer",
+  "composerPanelCutOff": "Disconnected or moving. Nothing was sent",
+  "composerPanelRemoteIme": "The remote computer is using {name}. It switches to English before sending · Tap to switch now",
+  "@composerPanelRemoteIme": {
+    "description": "name: the input method on the remote computer.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "composerPanelSending": "Sending…",
+  "@composerPanelSending": {
+    "description": "Also the inline writing bar label while sending."
+  },
+  "composerPanelRetry": "Retry",
+  "composerPanelPutBack": "Put back in the box",
+  "@composerPanelPutBack": {
+    "description": "A failed item goes back into the writing panel to edit."
+  },
+  "composerPanelPutBackShort": "Put back",
+  "@composerPanelPutBackShort": {
+    "description": "Short form of composerPanelPutBack, on the inline bar."
+  },
+  "composerPanelWriteTo": "Write to {to}",
+  "@composerPanelWriteTo": {
+    "description": "Editor placeholder. to: the terminal's command or the app's name, e.g. claude, Safari.",
+    "placeholders": {
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "composerPanelWriteToRecall": "Write to {to} · ↑ last one",
+  "@composerPanelWriteToRecall": {
+    "description": "Like composerPanelWriteTo; ↑ brings back the last one sent.",
+    "placeholders": {
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "composerPanelSend": "Send",
+  "composerPanelRestore": "Reset zoom",
+  "@composerPanelRestore": {
+    "description": "Button on a zoomed picture: back to fit."
+  },
+  "composerPanelType": "Type",
+  "@composerPanelType": {
+    "description": "Opens the writing panel (closed state of the one toggle button)."
+  },
+  "composerPanelHideKeyboard": "Hide keyboard",
+  "composerPlusPhotos": "Photos",
+  "composerPlusCamera": "Take photo",
+  "composerPlusFiles": "Files",
+  "composerPlusTooOld": "Their rApp is too old",
+  "@composerPlusTooOld": {
+    "description": "Beside an attach row when the remote computer's rApp is too old to take files."
+  },
+  "composerPlusAttach": "Attach…",
+  "composerPlusOrPaste": "Or just paste",
+  "composerPlusReturnHide": "Press Return and hide",
+  "@composerPlusReturnHide": {
+    "description": "Switch: after a send is pasted, press Return, then hide the panel."
+  },
+  "composerPlusReturnHideNote": "After pasting, press Return, then hide",
+  "composerPlusSize": "Size",
+  "@composerPlusSize": {
+    "description": "Zoom slider of the writing panel."
+  },
+  "composerPlusQuick": "Quick bar",
+  "composerPlusAutoHide": "Hide after typing",
+  "@composerPlusAutoHide": {
+    "description": "Quick bar switch."
+  },
+  "composerPlusShowStrip": "Show the phrases row",
+  "@composerPlusShowStrip": {
+    "description": "Quick bar switch: the row of phrase and command chips."
+  },
+  "composerPlusEditPhrases": "Edit phrases…",
+  "composerPlusCopyRemote": "Copy on the remote computer",
+  "composerPlusHistory": "Input history",
+  "composerPlusMore": "More",
+  "@composerPlusMore": {
+    "description": "Screen reader label of the ＋ button."
+  },
+  "voiceButtonNoResponse": "Speech recognition on this device isn't responding. Use the mic key on your keyboard instead.",
+  "@voiceButtonNoResponse": {
+    "description": "按住说话：系统识别没有回应时的提示"
+  },
+  "voiceButtonLinuxPreparing": "Downloading the on-device speech model for first use (about 142MB). Try again in a moment.",
+  "voiceButtonLinuxUnavailable": "On-device speech isn't available. Check your network, microphone and libpulse, then try again.",
+  "voiceButtonLinuxLanguageHint": "Speech is recognized on this computer, in your system language. Recordings aren't saved or uploaded.",
+  "voiceButtonWindowsLanguageHint": "Speech is recognized on this computer. Windows speech recognition is used until the WeChat model has downloaded, then it switches over.",
+  "voiceButtonBlank": "Didn't catch that",
+  "voiceButtonNoMic": "Can't turn on the microphone. Try again in a moment.",
+  "voiceButtonTooEarly": "Start talking once you see “Listening…”",
+  "@voiceButtonTooEarly": {
+    "description": "里面的「正在听…」要和 voiceButtonListening 一致"
+  },
+  "voiceButtonListening": "Listening…",
+  "voiceButtonGettingReady": "Getting ready…",
+  "voiceButtonBlocked": "The connection is down or the session is moving. Nothing was sent yet.",
+  "voiceButtonBusy": "The last one is still sending, so this went into the writing panel.",
+  "voiceButtonKept": "Recording stopped. What was heard is in the writing panel.",
+  "voiceButtonOfflineMissed": "Offline, so this wasn't taken down.",
+  "voiceButtonWithAttachments": "Put in the writing panel to send with your attachments.",
+  "voiceButtonDenied": "Needs microphone and speech recognition access.",
+  "voiceButtonPreparing": "Speech recognition is getting ready. Try again in a moment.",
+  "voiceButtonUnavailable": "Speech recognition doesn't support this system language yet. You can pick another one in System Settings.",
+  "voiceButtonLanguageHint": "Speech recognition follows your system language. To change it: System Settings → General → Language & Region.",
+  "@voiceButtonLanguageHint": {
+    "description": "macOS 系统设置里的路径，英日用系统自己的名字"
+  },
+  "voiceButtonVoice": "Voice",
+  "@voiceButtonVoice": {
+    "description": "语音按钮的名字 / 无障碍 label"
+  },
+  "voiceButtonOpenSettings": "Open Settings",
+  "@voiceButtonOpenSettings": {
+    "description": "提示框里打开系统设置的按钮"
+  },
+  "voiceDesktopHoldToTalk": "Hold to talk",
+  "voiceOverlayEdit": "Edit",
+  "@voiceOverlayEdit": {
+    "description": "语音面板和 AI 整理卡片上的「编辑」"
+  },
+  "voiceOverlayReleaseSend": "Release to send",
+  "voiceOverlayReleaseCancel": "Release to cancel",
+  "voiceOverlayReleaseEdit": "Release to edit first",
+  "voiceOverlayReleaseSendBelow": "Release to send, or drag down to cancel or edit",
+  "voiceInputMicAsked": "Allow the microphone, then tap again.",
+  "voiceInputMicDenied": "Needs microphone access. Turn it on in System Settings.",
+  "voiceInputMicUnavailable": "Can't open the microphone right now. Try again in a moment.",
+  "voiceTidyVocabularyHint": "This word is in your vocabulary list. To change it, edit note.md.",
+  "voiceTidyCardRemembered": "Remembered",
+  "voiceTidyCardRememberAsk": "Remember this fix?",
+  "voiceTidyCardIgnore": "Ignore",
+  "voiceTidyCardRemember": "Remember",
+  "voiceTidyCardRememberKeep": "Remember: don’t change “{observed}” to “{avoid}”?",
+  "@voiceTidyCardRememberKeep": {
+    "description": "observed：用户说的词；avoid：AI 改成的、以后别再改成的词",
+    "placeholders": {
+      "observed": {
+        "type": "String"
+      },
+      "avoid": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceTidyCardSend": "Send",
+  "voiceTidyCardSendAsIs": "Send as is",
+  "@voiceTidyCardSendAsIs": {
+    "description": "AI 还没整理完时，直接发原话"
+  },
+  "voiceTidyCardRestore": "Revert",
+  "@voiceTidyCardRestore": {
+    "description": "不用 AI 整理的结果，改发原话"
+  },
+  "voiceTidyCardTidying": "AI is tidying up…",
+  "voiceTidyCardTidied": "Tidied up",
+  "voiceTidyCardTidiedSending": "Tidied up, sending now",
+  "voiceTidyCardOriginal": "Heard · ",
+  "@voiceTidyCardOriginal": {
+    "description": "后面紧跟识别出来的原话；结尾的「 · 」和空格要留着"
+  },
+  "tidyModeChat": "For people",
+  "@tidyModeChat": {
+    "description": "AI 整理的用途：发给人看的（聊天、邮件），保留语气"
+  },
+  "tidyModePrompt": "Prompt",
+  "@tidyModePrompt": {
+    "description": "AI 整理的用途：发给 AI 的提示词"
+  },
+  "tidyDiffKeep": "Keep: {word}",
+  "@tidyDiffKeep": {
+    "description": "要记住的一条：这个词以后不改",
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceHotkeyRight": "Right {key}",
+  "@voiceHotkeyRight": {
+    "description": "key 是 ⌥ ⌃ ⇧ ⌘ 这些符号；Windows/Linux 上代码会把符号换成 Alt/Ctrl/Shift/Win，所以符号要原样留在句子里",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceHotkeyLeft": "Left {key}",
+  "@voiceHotkeyLeft": {
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceHotkeyKeyCode": "Key {code}",
+  "@voiceHotkeyKeyCode": {
+    "description": "没有名字的按键，按键码",
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "voiceHotkeyOff": "Off",
+  "voiceHotkeyLongPress": "Hold {name}",
+  "@voiceHotkeyLongPress": {
+    "description": "快捷键是单个修饰键：长按它说话",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceHotkeyHold": "Hold {combo}",
+  "@voiceHotkeyHold": {
+    "description": "快捷键是组合键：按住它说话",
+    "placeholders": {
+      "combo": {
+        "type": "String"
+      }
+    }
+  },
+  "endTermDialogTitle": "End terminal?",
+  "endTermDialogRunning": "A program is still running in it. Ending the terminal closes it too.",
+  "@endTermDialogRunning": {
+    "description": "设备没报出前台程序名时"
+  },
+  "endTermDialogRunningNamed": "{program} is still running in it. Ending the terminal closes it too.",
+  "@endTermDialogRunningNamed": {
+    "description": "program 是前台程序名，如 claude、codex",
+    "placeholders": {
+      "program": {
+        "type": "String"
+      }
+    }
+  },
+  "endTermDialogEnd": "End",
+  "@endTermDialogEnd": {
+    "description": "结束终端的按钮"
+  },
+  "termSessionPortOffline": "Can't reach the other device",
+  "@termSessionPortOffline": {
+    "description": "对方 = 文件、终端所在的那台设备"
+  },
+  "termSessionPortOldService": "The rApp service on this device is too old. Restart rApp and try again.",
+  "termSessionPortTermOver": "That terminal has ended",
+  "folderPageOldVersion": "The other device's rApp is too old",
+  "folderPageNotHanded": "That folder is no longer in the terminal, so it can't be opened",
+  "folderPageNotListed": "This folder is no longer on the list",
+  "folderPageGone": "The folder is gone",
+  "folderPageDenied": "Folders in this location can't be viewed",
+  "folderPageCannotRead": "This folder can't be read",
+  "folderPageFailed": "Couldn't list the folder",
+  "folderPageNeverShown": "This folder hasn't appeared on the screen",
+  "folderPageTryAgain": "Try again",
+  "folderPageEmpty": "This folder is empty",
+  "folderPageMore": "{count, plural, =1{1 more item not listed} other{{count} more items not listed}}",
+  "@folderPageMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "folderPageBack": "Back",
+  "leaseNotAllowed": "The other device hasn't allowed sharing its ports with this device",
+  "@leaseNotAllowed": {
+    "description": "设备名不知道时"
+  },
+  "leaseNotAllowedNamed": "{device} hasn't allowed sharing its ports with this device",
+  "@leaseNotAllowedNamed": {
+    "description": "device 是被问的那台设备的名字",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "leaseNotForThis": "This port is shared, but not with this device",
+  "leaseLimit": "The other device has shared as many ports as it can",
+  "leaseNoAnswer": "No answer from the other device",
+  "leaseFailed": "Couldn't borrow the port",
+  "leaseSharedTemp": "Shared for now: {port} → {local}",
+  "@leaseSharedTemp": {
+    "description": "对方的端口号 → 本机上用的端口号",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      },
+      "local": {
+        "type": "String"
+      }
+    }
+  },
+  "leaseShared": "Shared: {port} → {local}",
+  "@leaseShared": {
+    "description": "对方的端口号 → 本机上用的端口号",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      },
+      "local": {
+        "type": "String"
+      }
+    }
+  },
+  "getProgressLeft": "{far} · {rate}/s · {left} left",
+  "@getProgressLeft": {
+    "description": "far 是「a.png 3.2 / 12 MB」，rate 是「1.1 MB」，left 是 getProgressSeconds/Minutes/Hours",
+    "placeholders": {
+      "far": {
+        "type": "String"
+      },
+      "rate": {
+        "type": "String"
+      },
+      "left": {
+        "type": "String"
+      }
+    }
+  },
+  "getProgressSeconds": "{count, plural, =1{1 second} other{{count} seconds}}",
+  "@getProgressSeconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "getProgressMinutes": "{count, plural, =1{1 minute} other{{count} minutes}}",
+  "@getProgressMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "getProgressHours": "{count, plural, =1{1 hour} other{{count} hours}}",
+  "@getProgressHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "getProgressQueued": "{ahead, plural, =1{Waiting to compress {name} (1 ahead)} other{Waiting to compress {name} ({ahead} ahead)}}",
+  "@getProgressQueued": {
+    "description": "对方设备给大文件做压缩预览，排队中",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "ahead": {
+        "type": "int"
+      }
+    }
+  },
+  "getProgressMaking": "Compressing {name} {pct}%",
+  "@getProgressMaking": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "attachStoreTooBig": "Too big: 256 MB at most",
+  "attachStoreDenied": "Files in this location can't be sent",
+  "attachStoreNotAdded": "Couldn't add {name}",
+  "@attachStoreNotAdded": {
+    "description": "name 是文件名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "attachStoreGone": "{name} is gone",
+  "@attachStoreGone": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "attachStoreFolder": "Folders can't be added: {name}",
+  "@attachStoreFolder": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "attachStoreSep": "; ",
+  "@attachStoreSep": {
+    "description": "把几条原因连成一行时中间的分隔符（英文带空格）"
+  },
+  "attachChannelNoCamera": "rApp doesn't have access to the camera. Turn it on in system settings.",
+  "attachChannelSomeFailed": "{count, plural, =1{1 couldn't be added} other{{count} couldn't be added}}",
+  "@attachChannelSomeFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "termSessionPortTooLong": "Too long: a terminal takes at most 1 MiB per paste",
+  "termSessionPortNoAttach": "Terminal sessions don't support this",
+  "@termSessionPortNoAttach": {
+    "description": "「附件…」那一行后面的原因"
+  },
+  "termSessionPortNoText": "No text on the clipboard: terminal sessions can't paste images or files",
+  "termSessionPortPasteFailed": "Couldn't paste",
+  "termSessionPortLinkGone": "Connection lost",
+  "termSessionPortNothingToPaste": "Nothing on the clipboard to paste",
+  "termSessionPortAttachFailed": "Couldn't add the attachment",
+  "termSessionPortPickFailed": "Couldn't add it. Try again.",
+  "termSessionPortResetTooOld": "rApp on this device is too old to reset the window. Update it first.",
+  "@termSessionPortResetTooOld": {
+    "description": "「这台设备」指正在看的那台被控端"
+  },
+  "termSessionPortTabOver": "That tab has ended. Nothing was pasted.",
+  "termSessionPortCancelled": "Cancelled",
+  "termSessionPortPutTooOld": "The other device's rApp is too old to take attachments. Update it first.",
+  "termSessionPortNoSpace": "The other device is out of space",
+  "termSessionPortBrokenOff": "The transfer broke off. Retry to pick up where it stopped.",
+  "termSessionPortNoAnswer": "No answer from the other device. The attachment may have arrived; retrying won't send it twice.",
+  "termSessionPortPutFailed": "The attachment didn't get there",
+  "termSessionPortTextBlock": "[Pasted text #{n} +{lines, plural, =1{1 line} other{{lines} lines}}]",
+  "@termSessionPortTextBlock": {
+    "description": "写作面板里一大段贴入文字的块，只在本机显示，不送进终端；和 worker_session_port.dart 的同一个块一致",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      },
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "termSessionPortImageBlock": "[Image #{n}]",
+  "@termSessionPortImageBlock": {
+    "description": "写作面板里图片的块，只在本机显示，不送进终端",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "termSessionPortSending": "Sending {index}/{total} {name}",
+  "@termSessionPortSending": {
+    "description": "附件一个一个送到对方设备；后面可能再接「 45%」",
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "termWireExited": "{command} · exited",
+  "@termWireExited": {
+    "description": "终端标签（tmux 窗格）的名字：命令名，那个窗格已经退出时",
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "termStageSelected": "{count, plural, =1{1 character selected · Copy to this device} other{{count} characters selected · Copy to this device}}",
+  "@termStageSelected": {
+    "description": "终端里选中文字后左上角的小条，点它复制",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "termStageAtEarliest": "At the start · Back to latest",
+  "termStageNewOutput": "New output · Back to latest",
+  "termStageHistory": "Viewing history · Back to latest",
+  "termStageDrop": "Drop to attach",
+  "openFileNotHanded": "That path is no longer in the terminal, so it can't be fetched",
+  "openFileNotListed": "This file is no longer on the list. Wait a moment and tap again.",
+  "openFileGone": "The file is gone",
+  "openFileDenied": "Files in this location can't be fetched",
+  "openFileNoSpace": "This device is out of space",
+  "openFileChanged": "The file is being written. Wait a moment and tap again.",
+  "openFileBrokenOff": "The transfer broke off. Tap again to pick up where it stopped.",
+  "openFileFailed": "Couldn't fetch it",
+  "openFileRunnable": "This file can run, so it wasn't opened on the other device",
+  "openFileNoApp": "No app on that device can open it",
+  "openFileNotSupported": "That device can't open files",
+  "openFileThereDenied": "Files in this location can't be opened",
+  "openFileThereFailed": "The app on that device didn't open it. Try again.",
+  "openFileThereNot": "Couldn't open it on the other device",
+  "openFileStale": "{why}. {when}",
+  "@openFileStale": {
+    "description": "why 是没取到新文件的原因；when 是「这是以前取的」或「这是 12月3日 14:05 取的」",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      },
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "openFileGotEarlier": "This copy was fetched earlier",
+  "openFileGotTapAgain": "Got {name}. Tap it again to open.",
+  "@openFileGotTapAgain": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "openFileOpeningThereWait": "Opening on that device… (tap here to stop waiting)",
+  "openFileOpeningThere": "Opening on that device…",
+  "openFileTapToCancel": "{words} (tap here to cancel)",
+  "@openFileTapToCancel": {
+    "description": "words 是「正在压缩 a.mov 40%」",
+    "placeholders": {
+      "words": {
+        "type": "String"
+      }
+    }
+  },
+  "openFileGettingCancel": "Getting {name}… (tap here to cancel)",
+  "@openFileGettingCancel": {
+    "description": "还不知道进度时",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "openFileGettingFarCancel": "Getting {far} (tap here to cancel)",
+  "@openFileGettingFarCancel": {
+    "description": "far 是「a.png 3.2 / 12 MB · 1.1 MB/s · 还要 8 秒」",
+    "placeholders": {
+      "far": {
+        "type": "String"
+      }
+    }
+  },
+  "openFileGetting": "Getting {name}…",
+  "@openFileGetting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "openFileBigTitle": "{name} is {size}",
+  "@openFileBigTitle": {
+    "description": "大文件先问一句；size 如「120 MB」",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "openFileDownloadAnyway": "Download anyway",
+  "openFileOpenThere": "Open on the other device",
+  "@openFileOpenThere": {
+    "description": "大文件：不下载，在文件所在的那台设备上打开"
+  }
 }

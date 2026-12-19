@@ -9,6 +9,7 @@ import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/embed/embed_words.dart';
 import '../llm_api.dart';
 import 'composer_model.dart' show VoiceAi, VoiceOrigin;
 import 'voice_fix.dart' show VoiceHeard;
@@ -198,7 +199,7 @@ class VoiceTidy extends ChangeNotifier {
   String? get flipHint => _flipHint;
   String? _flipHint;
   int? _hintFor; // the change [flipHint] is about
-  static const vocabularyHint = '这条在正式词表里，要改请去 note.md';
+  static String get vocabularyHint => embedNow.voiceTidyVocabularyHint;
 
   /// The question to remember a correction, if any.
   LearnOffer? get offer => _offer;

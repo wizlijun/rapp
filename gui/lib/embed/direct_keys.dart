@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../keyboard_attached.dart';
+import '../l10n/embed/embed_words.dart';
 import '../user_input.dart';
 import '../ui/main_state.dart';
 import 'direct_input.dart';
@@ -19,7 +20,7 @@ import 'session_port.dart';
 /// The keyboard at 0 this long is gone; a shorter dip (Android restarting the input for the new config) is not.
 const directDipGrace = Duration(milliseconds: 300);
 
-const directHint = '键盘直接打到远端';
+String get directHint => embedNow.directKeysHint;
 
 // Once per app launch (spec §4.5): later entries would only pile up in the ▾ queue.
 bool _directHinted = false;

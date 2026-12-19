@@ -113,7 +113,7 @@ class RemoteSession extends ChangeNotifier {
   /// A key typed with a Chinese local input method (inline-ime §4.3 rule 6): the bar opens at [barAnchor] (or, the
   /// app set to 「打开写作版」, the writing panel), takes the caret, and the held key is replayed into it. The local
   /// input method is left as the user set it. [tag]: the input method's label, when known.
-  void openInline({String tag = barLocalTag}) {
+  void openInline({String? tag}) {
     onComposeKey?.call();
     composer.keepImeOnFocus = true;
     if (profile.chinese == ChineseOnPicture.panel) {

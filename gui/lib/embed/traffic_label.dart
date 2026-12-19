@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'dart:math' as math;
 
 import '../hub_client.dart';
+import '../l10n/embed/embed_words.dart';
+import '../l10n/words.dart';
 import '../ui/net_marker.dart' show netDimAlpha, weakRttMs;
 import '../ui/tokens.dart';
 
@@ -22,10 +24,10 @@ Segments segments({required String path, int? wholeMs, NetStatus? net}) {
 /// The word after the rate: which end is weak when the path tells (relayed sessions only), else
 /// the saving level A is at; null when all is well.
 String? trafficWord({required int saving, bool localWeak = false, bool peerWeak = false}) {
-  if (localWeak && peerWeak) return '弱网';
-  if (localWeak) return '本机网络弱';
-  if (peerWeak) return '对方网络弱';
-  if (saving > 0) return '省流·$saving';
+  if (localWeak && peerWeak) return embedNow.trafficLabelWeakBoth;
+  if (localWeak) return embedNow.trafficLabelWeakHere;
+  if (peerWeak) return embedNow.trafficLabelWeakPeer;
+  if (saving > 0) return embedNow.trafficLabelSaving(saving);
   return null;
 }
 
@@ -39,7 +41,8 @@ String? sessionTrafficWord({required String path, required int saving, int? whol
 }
 
 /// The stream menu's first row: `流量 12.3 KB/s`, and the [word] after it when there is one.
-String trafficRow(int bytesPerSecond, String? word) => ['流量 ${formatRate(bytesPerSecond)}', ?word].join(' · ');
+String trafficRow(int bytesPerSecond, String? word) =>
+    [embedNow.trafficLabelRate(formatRate(bytesPerSecond)), ?word].join(' · ');
 
 /// The 会话 group's first row after `路径 中继 · 活动`: `整条路 420ms（本机 80 · 对方约 340）` on the
 /// relay (`整条路 未知` with no round trip yet, no brackets without the local part), the round trip
@@ -47,9 +50,9 @@ String trafficRow(int bytesPerSecond, String? word) => ['流量 ${formatRate(byt
 String? pathDetail({required String path, int? wholeMs, NetStatus? net}) {
   if (path != 'relay') return wholeMs == null ? null : '${wholeMs}ms';
   final seg = segments(path: path, wholeMs: wholeMs, net: net);
-  if (seg.whole == null) return '整条路 未知';
-  if (seg.local == null) return '整条路 ${seg.whole}ms';
-  return '整条路 ${seg.whole}ms（本机 ${seg.local} · 对方约 ${seg.peer}）';
+  if (seg.whole == null) return embedNow.trafficLabelRoundTripUnknown;
+  if (seg.local == null) return embedNow.trafficLabelRoundTrip(seg.whole!);
+  return embedNow.trafficLabelRoundTripSplit(seg.whole!, seg.local!, seg.peer!);
 }
 
 /// How many of the four bars are lit for [bytesPerSecond] (KB = 1000 B).
@@ -152,7 +155,7 @@ class TrafficLabel extends StatelessWidget {
     return Semantics(
       button: true,
       selected: open,
-      label: '${trafficRow(bytesPerSecond, word)}，打开流量优化菜单',
+      label: context.embedWords.trafficLabelOpenMenu(trafficRow(bytesPerSecond, word)),
       excludeSemantics: true,
       onTap: onTap,
       child: Material(

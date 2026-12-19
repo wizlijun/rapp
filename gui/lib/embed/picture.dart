@@ -10,6 +10,7 @@ import 'package:flutter/gestures.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../layout/layout_keys.dart';
 import '../platform_caps.dart' show pinchZoom;
 import '../ui/controls.dart';
@@ -510,10 +511,10 @@ class _PictureState extends State<Picture> implements TouchSink {
       width: d,
       height: d,
       child: Tooltip(
-        message: '关闭这个弹出窗口（给远端发 Esc）',
+        message: context.embedWords.picturePopupCloseTip,
         child: Semantics(
           button: true,
-          label: '关闭弹出窗口',
+          label: context.embedWords.picturePopupClose,
           excludeSemantics: true,
           child: GestureDetector(
             onSecondaryTapUp: (e) => _popupMenu(e.globalPosition, p.win.id),
@@ -549,17 +550,18 @@ class _PictureState extends State<Picture> implements TouchSink {
   /// ones like it from now on (a window rule of the app, with 撤销).
   Future<void> _popupMenu(Offset at, int window) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final words = context.embedWords;
     final pick = await showRappMenu<String>(
       context,
       position: menuAt(context, at),
-      items: const [RappMenuItem(value: 'hide', label: '隐藏这类窗口')],
+      items: [RappMenuItem(value: 'hide', label: words.picturePopupHideLike)],
     );
     if (pick != 'hide' || !mounted) return;
     final s = widget.state;
     final undo = s.hideLike(window);
     if (undo == null) return;
     s.closeWindow(window);
-    if (messenger != null) ruleSnack(messenger, '已隐藏这类弹出窗口，可在 app 配置里改', undo);
+    if (messenger != null) ruleSnack(messenger, words.picturePopupHidden, undo);
   }
 
   Widget? _inputMark(RappTokens t, RemoteWindow win, Rect fit) => _inputMarkAt(t, widget.session, win, fit);

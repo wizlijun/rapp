@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../keyboard_attached.dart';
+import '../l10n/embed/embed_words.dart';
+import '../l10n/words.dart';
 import '../term/attach_source.dart';
 import '../term/term_session_port.dart';
 import 'attach_strip.dart';
@@ -276,7 +278,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
     switch (await _m.submit()) {
       case SubmitPieces(:final pieces):
         if (_blocked) {
-          _m.done(0, '连接已断开或正在移动，内容尚未发送');
+          _m.done(0, embedNow.composerPanelCutOff); // after an await: the panel may be gone
           return;
         }
         _s.prepareInput();
@@ -365,7 +367,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                         alignment: Alignment.centerLeft,
                         widthFactor: 1,
                         child: Text(
-                          '远端在用输入法 ${src.name}，发送前会切到英文 · 点按现在就切',
+                          context.embedWords.composerPanelRemoteIme(src.name),
                           maxLines: 1,
                           overflow: cut,
                           style: TextStyle(color: t.accent, fontWeight: FontWeight.w600),
@@ -381,7 +383,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
             gap,
             Flexible(child: Text(transfer, maxLines: 1, overflow: cut, style: TextStyle(color: t.muted))),
             gap,
-            RappButton.secondary(label: '取消', onPicture: true, onPressed: () => widget.port.cancelTransfer(_s.sid)),
+            RappButton.secondary(label: context.commonWords.cancel, onPicture: true, onPressed: () => widget.port.cancelTransfer(_s.sid)),
           ],
         ],
       ),
@@ -407,7 +409,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                 children: [
                   Flexible(
                     child: Text(
-                      failure ?? '发送中',
+                      failure ?? context.embedWords.composerPanelSending,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: failure == null ? t.muted : t.accent),
@@ -422,9 +424,9 @@ class _ComposerPanelState extends State<ComposerPanel> {
             ),
             if (failure != null) ...[
               gap,
-              RappButton.secondary(label: '重试', onPressed: _m.sending || _m.taking || _blocked ? null : () => _retry(o)),
+              RappButton.secondary(label: context.embedWords.composerPanelRetry, onPressed: _m.sending || _m.taking || _blocked ? null : () => _retry(o)),
               const SizedBox(width: 4),
-              RappButton.secondary(label: '放回输入框', onPressed: () => _putBack(o)),
+              RappButton.secondary(label: context.embedWords.composerPanelPutBack, onPressed: () => _putBack(o)),
             ],
           ],
         ),
@@ -446,15 +448,15 @@ class _ComposerPanelState extends State<ComposerPanel> {
     if (failed != null) {
       side = Row(mainAxisSize: MainAxisSize.min, spacing: 4, children: [
         Flexible(
-          child: Text(failed.failure ?? '没有发出去',
+          child: Text(failed.failure ?? context.embedWords.composerModelNotSent,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.accent)),
         ),
         RappButton.secondary(
             key: const Key('bar-retry'),
-            label: '重试',
+            label: context.embedWords.composerPanelRetry,
             size: 32,
             onPressed: _m.sending || _m.taking || _blocked ? null : () => _retry(failed)),
-        RappButton.secondary(key: const Key('bar-put-back'), label: '放回', size: 32, onPressed: () => _putBack(failed)),
+        RappButton.secondary(key: const Key('bar-put-back'), label: context.embedWords.composerPanelPutBackShort, size: 32, onPressed: () => _putBack(failed)),
       ]);
     } else {
       side = Text(_m.inFlight != null ? barSending : b.tag, key: const Key('bar-tag'), style: small);
@@ -486,7 +488,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                       child: _ed.view(
                         context,
                         style: style,
-                        hint: '写给 $_to',
+                        hint: context.embedWords.composerPanelWriteTo(_to),
                         maxHeight: math.max(line, math.min(widget.maxHeight, line * 4)),
                       ),
                     ),
@@ -632,7 +634,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                                         child: _ed.view(
                                           context,
                                           style: style,
-                                          hint: _m.canRecall ? '写给 $_to · ↑ 上一条' : '写给 $_to',
+                                          hint: _m.canRecall ? context.embedWords.composerPanelWriteToRecall(_to) : context.embedWords.composerPanelWriteTo(_to),
                                           maxHeight: math.max(line, c.maxHeight),
                                         ),
                                       ),
@@ -653,8 +655,8 @@ class _ComposerPanelState extends State<ComposerPanel> {
                         children: [
                           RappButton.primary(
                             key: const Key('composer-send'),
-                            label: '发送',
-                            semanticLabel: '发送',
+                            label: context.embedWords.composerPanelSend,
+                            semanticLabel: context.embedWords.composerPanelSend,
                             icon: Icons.arrow_upward,
                             size: 40 * kk * unit,
                             onPressed: _m.sending || _blocked ? null : _submit,
@@ -771,14 +773,14 @@ Widget _cornerRow(BuildContext context, MainState state, RemoteSession session, 
         ),
       ),
       const SizedBox(width: 8),
-      RappButton.secondary(label: '取消', onPicture: true, onPressed: () => port.cancelTransfer(session.sid)),
+      RappButton.secondary(label: context.commonWords.cancel, onPicture: true, onPressed: () => port.cancelTransfer(session.sid)),
       const SizedBox(width: 8),
     ],
     if (zoomed) ...[
       RappButton.secondary(
         key: const Key('zoom-reset'),
-        label: '还原',
-        semanticLabel: '还原',
+        label: context.embedWords.composerPanelRestore,
+        semanticLabel: context.embedWords.composerPanelRestore,
         icon: Icons.zoom_in_map,
         onPicture: true,
         seeThrough: true,
@@ -878,7 +880,7 @@ Widget _iosStack(BuildContext context, MainState state, RemoteSession session, S
         restore: zoomed
             ? RappButton.stage(
                 key: const Key('zoom-reset'),
-                label: '还原',
+                label: context.embedWords.composerPanelRestore,
                 icon: Icons.zoom_in_map,
                 size: stageButtonSize,
                 onPressed: session.restoreCurrent,
@@ -888,7 +890,7 @@ Widget _iosStack(BuildContext context, MainState state, RemoteSession session, S
           ?hint,
           if (transfer != null && !open)
             stageLine(context, transfer,
-                RappButton.secondary(label: '取消', onPicture: true, onPressed: () => port.cancelTransfer(session.sid))),
+                RappButton.secondary(label: context.commonWords.cancel, onPicture: true, onPressed: () => port.cancelTransfer(session.sid))),
         ],
       ),
     ),
@@ -1002,17 +1004,17 @@ typedef ComposerToggle = ({String label, IconData icon, bool active, VoidCallbac
 /// 输入, 收起 and 收键盘 are one key (direct keyboard spec §4.3): open, 收起 folds the panel and, with the soft
 /// keyboard on screen, keeps it typing to the remote (直打); there, 收键盘 puts it away. [off] is the closed label
 /// (the phone bar's 「打字输入」).
-ComposerToggle composerToggle(BuildContext context, ComposerModel c, {String off = '输入'}) {
+ComposerToggle composerToggle(BuildContext context, ComposerModel c, {String? off}) {
   if (c.open) {
     return (
-      label: '收起',
+      label: context.commonWords.hide,
       icon: Icons.keyboard_hide_outlined,
       active: true,
       onPressed: () => c.fold(softKeyboard: softKeyboardUp(context)),
     );
   }
-  if (c.direct) return (label: '收键盘', icon: Icons.keyboard_hide_outlined, active: true, onPressed: c.endDirect);
-  return (label: off, icon: Icons.keyboard_outlined, active: false, onPressed: () => c.open = true);
+  if (c.direct) return (label: context.embedWords.composerPanelHideKeyboard, icon: Icons.keyboard_hide_outlined, active: true, onPressed: c.endDirect);
+  return (label: off ?? context.embedWords.composerPanelType, icon: Icons.keyboard_outlined, active: false, onPressed: () => c.open = true);
 }
 
 Widget _cornerToggle(ComposerToggle t) => RappButton.secondary(

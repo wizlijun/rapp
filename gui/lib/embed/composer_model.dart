@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show TextSelection;
 
+import '../l10n/embed/embed_words.dart';
 import 'composer_editor.dart';
 import 'inline_bar.dart';
 import 'session_port.dart';
@@ -105,12 +106,11 @@ const returnKeyCode = 36;
 const escKeyCode = 53;
 
 /// On the hint line while attachments are being got or copied.
-const attachComing = '正在准备附件…';
+String get attachComing => embedNow.composerModelAttachComing;
 
 /// Why a send that waited for attachments did not go, when nobody says more.
-const attachNone = '附件没能加上';
-const notSentYet = '还没有发';
-const waitCutOff = '连接断过，还没有发，再按一次「发送」';
+String get attachNone => embedNow.composerModelAttachNone;
+String get waitCutOff => embedNow.composerModelWaitCutOff;
 
 class ComposerModel extends ChangeNotifier {
   /// [onDrop]: a block left the composer (removed, or sent); the runner forgets what it held.
@@ -263,7 +263,7 @@ class ComposerModel extends ChangeNotifier {
       return _marks[b.n] = u;
     }
     onDrop?.call(b.n);
-    _show('块太多，${b.label} 没有放进去', const Duration(seconds: 5));
+    _show(embedNow.composerModelTooManyBlocks(b.label), const Duration(seconds: 5));
     return null;
   }
 
@@ -719,7 +719,7 @@ class ComposerModel extends ChangeNotifier {
     if (_disposed) return false;
     final why = _lack ?? (_got || holdsAttachments ? null : attachNone);
     if (why != null) {
-      _show('$why；$notSentYet', const Duration(seconds: 5));
+      _show(embedNow.composerModelNotSentWhy(why), const Duration(seconds: 5));
       open = true;
     }
     notifyListeners();
@@ -1243,7 +1243,7 @@ class ComposerModel extends ChangeNotifier {
     }
     final all = after >= total;
     if (!all) {
-      o.failure = (failure != null && failure.isNotEmpty) ? failure : '没有发出去';
+      o.failure = (failure != null && failure.isNotEmpty) ? failure : embedNow.composerModelNotSent;
       _failed.add(o);
     } else if (failure != null) {
       o.failure = failure; // all went, but the round said something: no after-send step
@@ -1286,7 +1286,7 @@ class ComposerModel extends ChangeNotifier {
     final made = <Outgoing, Outgoing>{
       for (final o in [...old._failed, ?old._inFlight])
         if (left(o) case final parts when parts.isNotEmpty)
-          o: Outgoing(parts, voice: o.voice, phrase: o.phrase, command: o.command)..failure = o.failure ?? '没有发出去',
+          o: Outgoing(parts, voice: o.voice, phrase: o.phrase, command: o.command)..failure = o.failure ?? embedNow.composerModelNotSent,
     };
     _failed.insertAll(0, made.values);
     // The AI mark (or the heard words) goes with the draft it belongs to, not onto a draft of this composer's own.
@@ -1430,12 +1430,12 @@ class ComposerModel extends ChangeNotifier {
   /// 「复制」 was pressed (the caller sent ⌘C to A): A's clipboard should change within 2 s.
   void copyPressed() {
     _copyPending = true;
-    status = '已复制';
+    status = commonNow.copied;
     _statusTimer?.cancel();
     _statusTimer = Timer(const Duration(seconds: 2), () {
       if (!_copyPending) return;
       _copyPending = false;
-      _show('远端没有复制到东西', const Duration(seconds: 2));
+      _show(embedNow.composerModelRemoteCopiedNothing, const Duration(seconds: 2));
       notifyListeners();
     });
     notifyListeners();
@@ -1445,7 +1445,7 @@ class ComposerModel extends ChangeNotifier {
   void clipArrived() {
     if (!_copyPending) return;
     _copyPending = false;
-    _show('已复制', const Duration(seconds: 2));
+    _show(commonNow.copied, const Duration(seconds: 2));
     notifyListeners();
   }
 

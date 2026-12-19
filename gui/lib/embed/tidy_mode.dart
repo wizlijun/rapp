@@ -1,5 +1,6 @@
 // 按用途整理: the gateway app a voice tidy runs depends on where the text goes. `dictation` writes prompts
 // (bullet points allowed); `dictation-chat` keeps the speaker's tone and does not list.
+import '../l10n/embed/embed_words.dart';
 import '../term/term_id.dart';
 import '../ui/session_model.dart' show isDesktopApp;
 
@@ -7,7 +8,7 @@ enum TidyMode { prompt, chat }
 
 extension TidyModeInfo on TidyMode {
   String get app => this == TidyMode.chat ? 'dictation-chat' : 'dictation';
-  String get label => this == TidyMode.chat ? '对人' : '提示词';
+  String get label => this == TidyMode.chat ? embedNow.tidyModeChat : embedNow.tidyModePrompt;
   String get json => name;
   TidyMode get other => this == TidyMode.chat ? TidyMode.prompt : TidyMode.chat;
 }
