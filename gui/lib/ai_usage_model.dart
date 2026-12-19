@@ -3,6 +3,8 @@
 // does every sum and every level; this only reads what it concluded and says it.
 import 'dart:math' as math;
 
+import 'l10n/root/root_now.dart';
+
 double? _dn(Object? v) => v is num ? v.toDouble() : null;
 int _i(Object? v) => v is num ? v.toInt() : 0;
 int? _in(Object? v) => v is num ? v.toInt() : null;
@@ -478,9 +480,9 @@ String aiPlanName(String plan) => switch (plan) {
       'chatgpt-enterprise' => 'Enterprise',
       'google-ai-pro' => 'Google AI Pro',
       'google-ai-ultra' => 'Google AI Ultra',
-      'api' => 'API 按量',
-      'none' => '只统计 token',
-      'unknown' || '' || 'auto' => '未知',
+      'api' => rootNow.aiUsagePlanApi,
+      'none' => rootNow.aiUsagePlanTokensOnly,
+      'unknown' || '' || 'auto' => rootNow.aiUsagePlanUnknown,
       _ => plan,
     };
 
@@ -510,17 +512,20 @@ String aiModelShort(String model, {bool cap = false}) {
 /// The model a quota counts: 「Gemini」 for agy's `gemini` bucket, 「第三方」 for its `3p` (other makers' models),
 /// 「Pro」 for `gemini-3-pro`.
 String aiQuotaModel(String model) {
-  if (model.toLowerCase() == '3p') return '第三方';
+  if (model.toLowerCase() == '3p') return rootNow.aiUsageThirdParty;
   final s = aiModelShort(model, cap: true);
   return s.isEmpty ? model : '${s[0].toUpperCase()}${s.substring(1)}';
 }
 
 /// A window's length: 「5 小时」「本周」「7 天」.
 String aiWindowName(String kind) {
-  if (kind == '5h') return '5 小时';
-  if (kind == 'week' || kind == '7d') return '本周';
+  if (kind == '5h') return rootNow.aiUsageWindow5h;
+  if (kind == 'week' || kind == '7d') return rootNow.aiUsageWindowWeek;
   final m = RegExp(r'^(\d+)([hd])$').firstMatch(kind);
-  if (m != null) return '${m[1]} ${m[2] == 'h' ? '小时' : '天'}';
+  if (m != null) {
+    final n = int.parse(m[1]!);
+    return m[2] == 'h' ? rootNow.aiUsageWindowHours(n) : rootNow.aiUsageWindowDays(n);
+  }
   return kind;
 }
 
@@ -529,8 +534,18 @@ int aiUnix(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String aiClock(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
-const _weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-String aiWeekday(DateTime t) => _weekdays[t.weekday - 1];
+String aiWeekday(DateTime t) {
+  final w = rootNow;
+  return switch (t.weekday) {
+    DateTime.monday => w.aiUsageWeekdayMon,
+    DateTime.tuesday => w.aiUsageWeekdayTue,
+    DateTime.wednesday => w.aiUsageWeekdayWed,
+    DateTime.thursday => w.aiUsageWeekdayThu,
+    DateTime.friday => w.aiUsageWeekdayFri,
+    DateTime.saturday => w.aiUsageWeekdaySat,
+    _ => w.aiUsageWeekdaySun,
+  };
+}
 
 /// 「12-01 周二」, for a daily row.
 String aiDayWord(DateTime d) => '${_two(d.month)}-${_two(d.day)} ${aiWeekday(d)}';
@@ -538,17 +553,16 @@ String aiDayWord(DateTime d) => '${_two(d.month)}-${_two(d.day)} ${aiWeekday(d)}
 /// When a window comes back: 「2h14m 后恢复」 within 12 hours, else 「周四 09:00 恢复」; 「已恢复」 when past.
 String aiResetWord(AiWindow w, DateTime now) {
   final r = w.resetsAt;
-  if (w.recovered) return '已恢复';
+  if (w.recovered) return rootNow.aiUsageRecovered;
   if (r == null) return '';
   final secs = r - aiUnix(now);
-  if (secs <= 0) return '已恢复';
+  if (secs <= 0) return rootNow.aiUsageRecovered;
   if (secs < 12 * 3600) {
     final mins = (secs / 60).ceil();
     final h = mins ~/ 60, m = mins % 60;
-    if (h == 0) return '${m}m 后恢复';
-    return m == 0 ? '${h}h 后恢复' : '${h}h${m}m 后恢复';
+    return rootNow.aiUsageResetsIn(h == 0 ? '${m}m' : (m == 0 ? '${h}h' : '${h}h${m}m'));
   }
-  return '${_dayWord(aiTime(r), now)} 恢复';
+  return rootNow.aiUsageResetsAt(_dayWord(aiTime(r), now));
 }
 
 /// The same in a sentence (需要你): 「2 小时 14 分后恢复」「周六 21:00 恢复」.
@@ -556,20 +570,21 @@ String aiResetSentence(AiWindow w, DateTime now) {
   final r = w.resetsAt;
   if (r == null) return '';
   final secs = r - aiUnix(now);
-  if (secs <= 0) return '已恢复';
+  final say = rootNow;
+  if (secs <= 0) return say.aiUsageRecoveredInSentence;
   if (secs < 12 * 3600) {
     final mins = (secs / 60).ceil();
     final h = mins ~/ 60, m = mins % 60;
-    if (h == 0) return '$m 分钟后恢复';
-    return m == 0 ? '$h 小时后恢复' : '$h 小时 $m 分后恢复';
+    if (h == 0) return say.aiUsageResetInMinutes(m);
+    return m == 0 ? say.aiUsageResetInHours(h) : say.aiUsageResetInHoursMinutes(h, m);
   }
-  return '${_dayWord(aiTime(r), now)} 恢复';
+  return say.aiUsageResetAtInSentence(_dayWord(aiTime(r), now));
 }
 
 String _dayWord(DateTime t, DateTime now) {
   final days = DateTime(t.year, t.month, t.day).difference(DateTime(now.year, now.month, now.day)).inDays;
-  if (days == 0) return '今天 ${aiClock(t)}';
-  if (days == 1) return '明天 ${aiClock(t)}';
+  if (days == 0) return rootNow.aiUsageTodayAt(aiClock(t));
+  if (days == 1) return rootNow.aiUsageTomorrowAt(aiClock(t));
   if (days < 7) return '${aiWeekday(t)} ${aiClock(t)}';
   return '${t.month}-${t.day} ${aiClock(t)}';
 }
@@ -591,26 +606,28 @@ String aiRefreshWord(int unix, DateTime now) {
   final t = aiTime(unix);
   final days = DateTime(now.year, now.month, now.day).difference(DateTime(t.year, t.month, t.day)).inDays;
   if (days == 0) return aiClock(t);
-  if (days == 1) return '昨天 ${aiClock(t)}';
+  if (days == 1) return rootNow.aiUsageYesterdayAt(aiClock(t));
   return '${_two(t.month)}-${_two(t.day)} ${aiClock(t)}';
 }
 
 /// A reading older than 30 minutes: 「45 分钟前」「3 小时前」; null when fresh (spec §8).
 String? aiStaleWord(int? readAt, DateTime now) {
   if (!aiIsStale(readAt, now)) return null;
-  final mins = (aiUnix(now) - readAt!) ~/ 60;
-  if (mins < 60) return '$mins 分钟前';
-  if (mins < 48 * 60) return '${mins ~/ 60} 小时前';
-  return '${mins ~/ (24 * 60)} 天前';
+  return _agoWord((aiUnix(now) - readAt!) ~/ 60);
+}
+
+String _agoWord(int mins) {
+  final w = rootNow;
+  if (mins < 60) return w.aiUsageMinutesAgo(mins);
+  if (mins < 48 * 60) return w.aiUsageHoursAgo(mins ~/ 60);
+  return w.aiUsageDaysAgo(mins ~/ (24 * 60));
 }
 
 /// 「3 分钟前」「1 小时前」「2 天前」, for 最近使用.
 String aiAgoWord(int unix, DateTime now) {
   final mins = math.max(0, (aiUnix(now) - unix) ~/ 60);
-  if (mins < 1) return '刚刚';
-  if (mins < 60) return '$mins 分钟前';
-  if (mins < 48 * 60) return '${mins ~/ 60} 小时前';
-  return '${mins ~/ (24 * 60)} 天前';
+  if (mins < 1) return rootNow.aiUsageJustNow;
+  return _agoWord(mins);
 }
 
 /// Hours: 「6.2h」, 「102h」 from 100 on.
@@ -644,8 +661,12 @@ String aiCurrencySymbol(String currency) => switch (currency) {
       _ => r'$',
     };
 
-/// The display currencies the settings page offers.
-const aiCurrencies = <String, String>{'USD': '美元', 'CNY': '人民币', 'JPY': '日元'};
+/// The display currencies the settings page offers, by code, with their names in the app's language.
+Map<String, String> get aiCurrencies => {
+      'USD': rootNow.aiUsageCurrencyUsd,
+      'CNY': rootNow.aiUsageCurrencyCny,
+      'JPY': rootNow.aiUsageCurrencyJpy,
+    };
 
 /// A number of money in [currency]: 「$41.3」「$1,050」「JP¥6,200」.
 String aiAmount(double v, String currency) {
@@ -658,15 +679,16 @@ String aiAmount(double v, String currency) {
 /// converted, 「$12.0」 for a paid amount in dollars.
 String aiMoney(double usd, {String currency = 'USD', double perUsd = 1, bool equiv = false}) {
   final converted = currency != 'USD';
-  final mark = equiv ? '≈' : (converted ? '约' : '');
-  return '$mark${aiAmount(usd * (converted ? perUsd : 1), currency)}';
+  final amount = aiAmount(usd * (converted ? perUsd : 1), currency);
+  if (equiv) return '≈$amount';
+  return converted ? rootNow.aiUsageAbout(amount) : amount;
 }
 
 /// A cost as one word: 「≈$41.3」, 「$12.0」, or both apart 「实付 $12.0 · 折算 ≈$41.3」; null when it has none.
 String? aiCostWord(AiCost c, {String currency = 'USD', double perUsd = 1}) {
   final real = c.real, equiv = c.equiv;
   String m(double v, bool e) => aiMoney(v, currency: currency, perUsd: perUsd, equiv: e);
-  if (real != null && equiv != null) return '实付 ${m(real, false)} · 折算 ${m(equiv, true)}';
+  if (real != null && equiv != null) return rootNow.aiUsagePaidAndEquiv(m(real, false), m(equiv, true));
   if (real != null) return m(real, false);
   if (equiv != null) return m(equiv, true);
   return null;
@@ -683,7 +705,7 @@ String? aiFeeWord(AiUsage u) {
   final feeWord = same
       ? (sum == sum.roundToDouble() ? '${aiCurrencySymbol(u.currency)}${_grouped(sum.round())}' : aiAmount(sum, u.currency))
       : aiMoney(fee, currency: u.currency, perUsd: u.perUsd);
-  return '月费 $feeWord · 约 ${(equiv / fee).toStringAsFixed(1)} 倍';
+  return rootNow.aiUsageFeeTimes(feeWord, (equiv / fee).toStringAsFixed(1));
 }
 
 /// One subscription's part of the card's first line: 「Claude 剩 38%」, and whether its reading is out of date.
@@ -699,34 +721,37 @@ typedef AiQuotaPart = ({String text, bool stale});
     if (!s.quotaPlan) continue;
     final name = aiProviderName(s.provider, s.name);
     if (s.quotaLink == false) {
-      parts.add((text: '$name 未接入额度', stale: false));
+      parts.add((text: rootNow.aiUsageQuotaNotLinked(name), stale: false));
       continue;
     }
     final w = s.tightest;
     if (w == null) continue;
     final stale = now != null && aiIsStale(s.quotaReadAt, now);
     parts.add((
-      text: w.model == null ? '$name 剩 ${w.left}%' : '$name 剩 ${w.left}%（${aiQuotaModel(w.model!)}）',
+      text: w.model == null
+          ? rootNow.aiUsageQuotaLeft(name, w.left)
+          : rootNow.aiUsageQuotaLeftModel(name, w.left, aiQuotaModel(w.model!)),
       stale: stale,
     ));
     if (!stale) level = aiMaxLevel(level, s.worst);
   }
   if (parts.isEmpty) return null;
-  return (text: '额度 ${parts.map((p) => p.text).join(' · ')}', level: level, parts: parts);
+  return (text: rootNow.aiUsageQuotaLine(parts.map((p) => p.text).join(' · ')), level: level, parts: parts);
 }
 
 /// The card's second line: 「今天 7 个任务 · 工时 12.4h · 忙碌 6.2h · ≈$41.3」 (工时 first, as 今日算力 says them);
 /// 「统计中…」 while backfilling; offline puts 「离线 · 截至 18:20」 first.
 String aiTodayLine(AiUsage u, {bool offline = false}) {
   // Offline goes first: a long line is cut at its end, and that it is offline matters most (SF-261213-27).
-  final parts = <String>[if (offline) '离线 · 截至 ${aiClock(aiTime(u.at))}'];
+  final w = rootNow;
+  final parts = <String>[if (offline) w.aiUsageOfflineAsOf(aiClock(aiTime(u.at)))];
   if (u.backfilling) {
-    parts.add('统计中…');
+    parts.add(w.aiUsageCounting);
   } else {
     final d = u.today ?? const AiPeriod();
-    parts.add('今天 ${d.tasks} 个任务');
-    parts.add('工时 ${aiHours(d.workMin)}');
-    parts.add('忙碌 ${aiHours(d.busyMin)}');
+    parts.add(w.aiUsageTodayTasks(d.tasks));
+    parts.add(w.aiUsageWorkTime(aiHours(d.workMin)));
+    parts.add(w.aiUsageBusyTime(aiHours(d.busyMin)));
     final c = aiCostWord(d.cost, currency: u.currency, perUsd: u.perUsd);
     if (c != null) parts.add(c);
   }
@@ -750,7 +775,7 @@ String? aiModelsLine(AiPeriod p, {String currency = 'USD', double perUsd = 1}) {
       parts.add(i == 0 ? '$name $label$money' : '$label$money');
     }
   }
-  return '按模型：${parts.join(' · ')}';
+  return rootNow.aiUsageByModel(parts.join(' · '));
 }
 
 // ---- 需要你 (spec §12, §13) ----
@@ -810,15 +835,17 @@ List<AiQuotaNeed> aiQuotaNeeds(List<AiDeviceUsage> devices, DateTime now) {
       names.add(d.name);
     }
     final name = aiProviderName(s.provider, s.name);
-    final model = w.model == null ? '' : ' ${aiQuotaModel(w.model!)}';
-    final head = '$name$model ${aiWindowName(w.kind)}额度用了 ${w.used.round()}%';
-    final tail =
-        w.level == AiLevel.ok && w.etaMin != null ? '照现在的速度约 ${w.etaMin} 分钟后用完' : aiResetSentence(w, now);
-    final where = names.length > 1 ? '（${names.join('、')} 共用）' : '（${names.single}）';
+    final say = rootNow;
+    final window = aiWindowName(w.kind), used = w.used.round();
+    final head = w.model == null
+        ? say.aiUsageNeedHead(name, window, used)
+        : say.aiUsageNeedHeadModel(name, aiQuotaModel(w.model!), window, used);
+    final tail = w.level == AiLevel.ok && w.etaMin != null ? say.aiUsageRunsOutIn(w.etaMin!) : aiResetSentence(w, now);
+    final where = names.length > 1 ? say.aiUsageNeedShared(names.join(say.aiUsageNameSep)) : say.aiUsageNeedOne(names.single);
     out.add(AiQuotaNeed(
       key: key,
       provider: s.provider,
-      text: tail.isEmpty ? '$head$where' : '$head，$tail$where',
+      text: tail.isEmpty ? '$head$where' : say.aiUsageNeedWithTail(head, tail, where),
       level: w.shown,
       devices: ids,
     ));

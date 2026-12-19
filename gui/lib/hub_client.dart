@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'ai_usage_model.dart';
 import 'components_model.dart';
+import 'l10n/root/root_now.dart';
 import 'labels.dart';
 import 'load_model.dart';
 import 'log_view.dart';
@@ -178,7 +179,8 @@ class ScreenInfo {
   String get key => '$who/${name ?? ''}/$own';
 
   /// 「登录窗口」 or the account's name; null while unclear.
-  String? get label => who == 'loginwindow' ? '登录窗口' : (who == 'user' ? (name ?? '另一个账户') : null);
+  String? get label =>
+      who == 'loginwindow' ? rootNow.hubClientLoginWindow : (who == 'user' ? (name ?? rootNow.hubClientOtherAccount) : null);
 
   static ScreenInfo? parse(Object? v) {
     if (v is! Map || v['who'] is! String) return null;
@@ -1238,8 +1240,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   TrustView _trustOf(Map<String, dynamic> m) {
     if (m['unsupported'] == true) return const TrustView(unsupported: true);
     final page = m['page'];
-    if (page is! Map) return const TrustView(failed: '没有回应');
-    if (page['ok'] != true) return TrustView(failed: '${page['error'] ?? '没有成功'}');
+    if (page is! Map) return TrustView(failed: rootNow.hubClientNoAnswer);
+    if (page['ok'] != true) return TrustView(failed: '${page['error'] ?? rootNow.hubClientNotDone}');
     return TrustView.parse(page.cast<String, Object?>());
   }
 

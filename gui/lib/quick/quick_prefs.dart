@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 
 import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
+import '../l10n/root/root_now.dart';
 import 'key_layout.dart';
 import 'quick_usage.dart';
 
@@ -150,12 +151,12 @@ class QuickPrefs extends ChangeNotifier {
         f.renameSync('$dir/quick.json.bad');
       } catch (_) {
         // The user's only copy: kept as it is, and this run's settings live in memory.
-        return QuickPrefs.migrate(legacy, dir: dir, clock: clock, keep: '快捷区设置文件读不了，也挪不开，原样留着');
+        return QuickPrefs.migrate(legacy, dir: dir, clock: clock, keep: () => rootNow.quickPrefsKeepUnreadable);
       }
       return QuickPrefs.migrate(legacy, dir: dir, clock: clock);
     }
     final ver = j['v'];
-    final keep = ver is int && ver > 1 ? '快捷区设置文件是更新的版本写的，原样留着' : null;
+    final String Function()? keep = ver is int && ver > 1 ? () => rootNow.quickPrefsKeepNewer : null;
     final at = <String, int>{};
     var repaired = false;
     T doc<T>(String name, T? Function(Object?) parse, T Function() fallback) {
@@ -219,9 +220,9 @@ class QuickPrefs extends ChangeNotifier {
 
   /// The docs as gui.json's list gives them, every `at` 0 (spec §10.1); written at once when [dir] is set, so the
   /// new phrase ids stay.
-  /// [keep]: the file in [dir] is not to be written over; why, in words (see [load]).
+  /// [keep]: the file in [dir] is not to be written over; why, in words of the language shown at the time (see [load]).
   factory QuickPrefs.migrate(List<StripItem> legacy,
-      {String? dir, DateTime Function() clock = DateTime.now, String? keep}) {
+      {String? dir, DateTime Function() clock = DateTime.now, String Function()? keep}) {
     final q = QuickPrefs._(dir, clock, legacy, _migrateList(legacy), KeyLayout.fallback, [], {},
         {for (final n in _allNames) n: 0})
       .._keep = keep;
@@ -258,7 +259,7 @@ class QuickPrefs extends ChangeNotifier {
   Object? lastSaveError;
 
   /// Set when quick.json must stay as it was found (see [load]): every write is refused with this reason.
-  String? _keep;
+  String Function()? _keep;
 
   /// 常用语和命令, in list order (命令▾ and 常用语▾ each show their own kind).
   List<StripItem> get phrases => _phrases;
@@ -388,7 +389,7 @@ class QuickPrefs extends ChangeNotifier {
     final dir = dirOf != null ? dirOf!() : _dir;
     if (dir == null) return;
     if (_keep != null) {
-      lastSaveError = FileSystemException(_keep!, '$dir/quick.json');
+      lastSaveError = FileSystemException(_keep!(), '$dir/quick.json');
       onSaveError?.call(lastSaveError!);
       return;
     }

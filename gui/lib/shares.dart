@@ -1,4 +1,5 @@
 // A device's shared ports: what the service says about them (this device or another one).
+import 'l10n/root/root_now.dart';
 import 'service_client.dart';
 
 /// The share numbers (`rust/ports/src/maps.rs`: FIRST, COUNT): a share is the same `localhost` port on every device.
@@ -125,24 +126,25 @@ abstract class SharesApi {
 
 String shareErrorText(Object e) {
   final s = e is ServiceException ? e.message : '$e';
+  final w = rootNow;
   switch (s) {
     case 'offline' || 'no key' || 'unknown name':
-      return '离线，读不到它的端口';
+      return w.sharesOffline;
     // The way out to the relay failed, not the device (service-down spec §5).
     case 'relay unreachable':
-      return '中继连不上，读不到它的端口';
+      return w.sharesRelayDown;
     case 'old version':
-      return '对方的 rApp 还不支持分享端口';
+      return w.sharesOldVersion;
     case 'policy':
-      return '对方的策略不允许远程设置';
+      return w.sharesPolicy;
     case 'limit':
-      return '最多分享 64 个端口';
+      return w.sharesLimit;
     case 'bad port':
-      return '端口号是 1 到 65535 的数字';
+      return w.sharesBadPort;
     case 'service not running' || 'service connection closed':
-      return '本机的 rApp 服务没有在运行';
+      return w.sharesNoService;
   }
-  return '出错了：$s';
+  return w.sharesError(s);
 }
 
 /// The error leaves nothing to type into: offline, old version, policy, no local service.

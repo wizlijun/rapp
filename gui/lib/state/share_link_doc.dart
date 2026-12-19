@@ -7,19 +7,22 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../data_dir.dart' show writePrivate;
+import '../l10n/root/root_now.dart';
 import 'doc_sync.dart';
 
 const shareLinkFile = 'share-link.json';
 
 enum ShareExpiry {
-  never(0, '永久'),
-  d7(7, '7 天'),
-  d30(30, '30 天'),
-  d90(90, '90 天');
+  never(0),
+  d7(7),
+  d30(30),
+  d90(90);
 
-  const ShareExpiry(this.days, this.label);
+  const ShareExpiry(this.days);
   final int days;
-  final String label;
+
+  /// What the choice reads: 「永久」, 「7 天」….
+  String get label => this == never ? rootNow.shareLinkDocNever : rootNow.shareLinkDocDays(days);
 
   /// Unknown days: [d30].
   static ShareExpiry of(Object? days) {
@@ -50,7 +53,7 @@ class ShareLinkDoc extends SyncedDoc with ChangeNotifier {
   @override
   String get name => 'share-link';
   @override
-  String get label => '分享外链';
+  String get label => rootNow.shareLinkDocLabel;
   @override
   int get at => _at;
   @override

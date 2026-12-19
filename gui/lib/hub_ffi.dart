@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 
 import 'hub_client.dart';
+import 'l10n/root/root_now.dart';
 
 /// [s] without one trailing newline: the hub takes a line with or without it, and [encodeLine] adds one.
 String toHubLine(String s) => s.endsWith('\n') ? s.substring(0, s.length - 1) : s;
@@ -33,19 +34,19 @@ bool hubPortMessage(Object? m, void Function(String) line) {
 /// The [HubException] text for a non-zero rapp_hub_start result.
 @visibleForTesting
 String hubStartError(int rc) => switch (rc) {
-      -1 => 'hub 已经在运行',
-      -2 => 'hub 的参数不对',
-      -4 => 'hub 内部出错（-4）',
-      -5 => '上一次清除没做完',
-      _ => 'hub 起不来（$rc）',
+      -1 => rootNow.hubFfiRunning,
+      -2 => rootNow.hubFfiBadArguments,
+      -4 => rootNow.hubFfiInternalError,
+      -5 => rootNow.hubFfiWipeUnfinished,
+      _ => rootNow.hubFfiStartFailed(rc),
     };
 
 /// The [HubException] text for a non-zero rapp_hub_send result.
 @visibleForTesting
 String hubSendError(int rc) => switch (rc) {
-      -1 || -3 => 'hub 已退出',
-      -4 => 'hub 内部出错（-4）',
-      _ => 'hub 不收这一行（$rc）',
+      -1 || -3 => rootNow.hubFfiExited,
+      -4 => rootNow.hubFfiInternalError,
+      _ => rootNow.hubFfiRefused(rc),
     };
 
 /// The app binary itself (iOS, statically linked) when [library] is null, else that shared library (Android:
@@ -55,7 +56,7 @@ DynamicLibrary _open(String? library) {
   try {
     return DynamicLibrary.open(library);
   } on ArgumentError catch (e) {
-    throw HubException('打不开 $library：${e.message}');
+    throw HubException(rootNow.hubFfiOpenFailed(library, '${e.message}'));
   }
 }
 

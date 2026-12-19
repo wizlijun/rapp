@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
+import 'l10n/root/root_now.dart';
+
 /// Asks device [deviceId] for its Host's profile (`host_profile`); [avatarTag] is the tag of the picture already held,
 /// whose data then does not come again. Throws with the reply's error (`component_off`, `old version`, `offline`…).
 typedef HostProfileFetch = Future<Map<String, dynamic>> Function(String deviceId, String? avatarTag);
@@ -197,7 +199,8 @@ class HostProfile {
       );
 }
 
-/// The rows of the table, in order (as `rapp host profile` prints them).
+/// The rows of the table, in order (as `rapp host profile` prints them): [hostCell]'s keys, the command's words, not
+/// shown by the app as they are.
 const hostProfileRows = ['出勤', '掉线', '工时', '忙碌时长', '派出去的', '工作量', '工资', '用满率', '整台设备'];
 
 /// Under 100 dollars one decimal, from 100 whole dollars.
@@ -210,16 +213,19 @@ String hostPct(num? p) => p == null ? '—' : '${p.round()}%';
 /// Work done in dollars, ≈ as it is priced by list.
 String hostUsd(num? x) => x == null ? '—' : '≈\$${hostMoney(x)}';
 
-String _times(num? x) => x == null ? '—' : '${x.toStringAsFixed(1)} 倍';
+String _times(num? x) => x == null ? '—' : rootNow.hostProfileTimes(x.toStringAsFixed(1));
 
 /// One cell: what [row] shows for [t]; [today] is the first column.
 String hostCell(String row, HostTense t, {required bool today}) => switch (row) {
-      '出勤' when today => t.upPct == null ? '—' : '在岗 ${hostPct(t.upPct)}',
-      '出勤' => '${t.days ?? '—'} 天 ${hostPct(t.upPct)}',
+      '出勤' when today => t.upPct == null ? '—' : rootNow.hostProfileOnDutyPct(hostPct(t.upPct)),
+      '出勤' => switch (t.days) {
+          final n? => rootNow.hostProfileDaysPct(n, hostPct(t.upPct)),
+          null => rootNow.hostProfileNoDaysPct(hostPct(t.upPct)),
+        },
       '掉线' => switch (t.drops) {
           null => '—',
           0 => '0',
-          final n => '$n（自己回来 ${t.dropsBack ?? 0}）',
+          final n => rootNow.hostProfileDrops(n, t.dropsBack ?? 0),
         },
       '工时' => hostHours(t.workMin),
       '忙碌时长' => hostHours(t.busyMin),
@@ -232,11 +238,11 @@ String hostCell(String row, HostTense t, {required bool today}) => switch (row) 
 
 /// Why there is no profile, in words.
 String hostProfileProblem(Object e) => switch ('$e') {
-      'component_off' => '这台设备的 Host 没打开',
-      'old version' || 'unknown op' || 'unknown cmd' => '那台设备的 rApp 版本太旧，升级后才看得到档案',
-      'offline' => '那台设备不在线',
-      'no data' => 'Host 刚打开，还没有档案，过一会儿再看',
-      final s => '没取到档案：$s',
+      'component_off' => rootNow.hostProfileOff,
+      'old version' || 'unknown op' || 'unknown cmd' => rootNow.hostProfileOld,
+      'offline' => rootNow.hostProfileOffline,
+      'no data' => rootNow.hostProfileNoData,
+      final s => rootNow.hostProfileFailed(s),
     };
 
 /// The Hosts' profiles by device id, and their pictures by tag. A card asks at most every [every]; the profile page

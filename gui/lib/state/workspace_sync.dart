@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import '../l10n/root/root_now.dart';
 import '../ui/workspace_store.dart';
 import 'doc_sync.dart';
 import 'keyed_doc.dart';
@@ -178,7 +179,7 @@ class WorkspaceDoc extends SyncedDoc {
   @override
   String wire(StateLink link) => link.prefsProjects ? name : 'workspace';
   @override
-  String get label => '项目和常用';
+  String get label => rootNow.workspaceSyncLabel;
   @override
   int get at => _at;
   @override

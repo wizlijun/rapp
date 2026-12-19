@@ -1,5 +1,6 @@
 // Session labels (spec 2026-11-26-rapp-session-labels-design.md): the title and note the user gave a session, kept by
 // the device that runs it (its service's labels.json) and the same on every client.
+import 'l10n/root/root_now.dart';
 
 /// One session's label; either part may be empty (never both: that is no label).
 class SessionLabel {
@@ -44,16 +45,16 @@ const labelNoteMax = 200;
 /// The title as the device keeps it, or why it would refuse it (the same rule as the service's).
 ({String? value, String? error}) cleanLabelTitle(String s) {
   final t = s.trim();
-  if (t.runes.any(_control)) return (value: null, error: '标题只能是一行');
-  if (t.runes.length > labelTitleMax) return (value: null, error: '标题最多 $labelTitleMax 个字');
+  if (t.runes.any(_control)) return (value: null, error: rootNow.labelsTitleOneLine);
+  if (t.runes.length > labelTitleMax) return (value: null, error: rootNow.labelsTitleTooLong(labelTitleMax));
   return (value: t, error: null);
 }
 
 /// The note as the device keeps it (line breaks become spaces), or why it would refuse it.
 ({String? value, String? error}) cleanLabelNote(String s) {
   final t = s.replaceAll(RegExp(r'[\r\n\t]'), ' ').trim();
-  if (t.runes.any(_control)) return (value: null, error: '备注里有不能显示的字符');
-  if (t.runes.length > labelNoteMax) return (value: null, error: '备注最多 $labelNoteMax 个字');
+  if (t.runes.any(_control)) return (value: null, error: rootNow.labelsNoteBadCharacter);
+  if (t.runes.length > labelNoteMax) return (value: null, error: rootNow.labelsNoteTooLong(labelNoteMax));
   return (value: t, error: null);
 }
 

@@ -2,6 +2,7 @@
 import 'dart:convert';
 
 import 'access_log.dart';
+import 'l10n/root/root_now.dart';
 
 enum LogKind {
   unreachable,
@@ -146,18 +147,19 @@ class LogLine {
   final List<(String, String)> fields;
 }
 
-const _names = {
-  'peer': '来源地址',
-  'path': '路径',
-  'reason': '原因',
-  'sid': '会话',
-  'secs': '时长',
-  'id': '设备',
-  'name': '名称',
-  'result': '结果',
-  'error': '错误',
-  'msg': '消息',
-};
+String? _name(String k) => switch (k) {
+      'peer' => rootNow.logViewFieldPeer,
+      'path' => rootNow.logViewFieldPath,
+      'reason' => rootNow.logViewFieldReason,
+      'sid' => rootNow.logViewFieldSession,
+      'secs' => rootNow.logViewFieldDuration,
+      'id' => rootNow.logViewFieldDevice,
+      'name' => rootNow.logViewFieldName,
+      'result' => rootNow.logViewFieldResult,
+      'error' => rootNow.logViewFieldError,
+      'msg' => rootNow.logViewFieldMessage,
+      _ => null,
+    };
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -186,22 +188,22 @@ LogLine logLine(LogEntry e, {DateTime? now, String? Function(String id)? nameOf}
   final ev = s('ev');
   var summary = switch (ev) {
     _ when f.isEmpty => e.raw,
-    'auth_fail' || 'rejected' => head('拒绝', [s('peer'), s('reason')]),
-    'map_refused' => head('端口映射被拒绝', [
+    'auth_fail' || 'rejected' => head(rootNow.logViewRefused, [s('peer'), s('reason')]),
+    'map_refused' => head(rootNow.logViewMapRefused, [
         dev(),
-        s('port').isEmpty ? (s('local').isEmpty ? '' : '本地 ${s('local')}') : '端口 ${s('port')}',
+        s('port').isEmpty ? (s('local').isEmpty ? '' : rootNow.logViewLocalPort(s('local'))) : rootNow.logViewPort(s('port')),
         s('reason'),
       ]),
-    'forward_refused' => head('端口转发被拒绝', [s('peer'), s('reason')]),
-    'relay_revoked' => '中继撤销了本机',
+    'forward_refused' => head(rootNow.logViewForwardRefused, [s('peer'), s('reason')]),
+    'relay_revoked' => rootNow.logViewRelayRevoked,
     'request' => s('result') == 'ok'
-        ? head('请求', [s('peer'), s('op'), s('app')])
-        : head('请求失败', [s('peer'), s('op'), s('result')]),
-    'trust' => head(s('result') == 'refused' ? '信任被拒绝' : '信任', [dev().isEmpty ? s('peer') : dev(), s('reason')]),
-    'route' => head('路由失败', [dev(), pathWords[s('path')] ?? s('path'), s('result').isEmpty ? s('reason') : s('result')]),
-    'relay' => head('中继', [s('state') == 'error' ? '出错' : s('state'), s('error')]),
+        ? head(rootNow.logViewRequest, [s('peer'), s('op'), s('app')])
+        : head(rootNow.logViewRequestFailed, [s('peer'), s('op'), s('result')]),
+    'trust' => head(s('result') == 'refused' ? rootNow.logViewTrustRefused : rootNow.logViewTrust, [dev().isEmpty ? s('peer') : dev(), s('reason')]),
+    'route' => head(rootNow.logViewRouteFailed, [dev(), pathWords[s('path')] ?? s('path'), s('result').isEmpty ? s('reason') : s('result')]),
+    'relay' => head(rootNow.logViewRelay, [s('state') == 'error' ? rootNow.logViewRelayError : s('state'), s('error')]),
     // A start's result is 开始 again: only the end says one (i18n spec §1.4 D7).
-    'session_start' || 'session_end' => head('会话${ev == 'session_start' ? '开始' : '结束'}', [
+    'session_start' || 'session_end' => head(ev == 'session_start' ? rootNow.logViewSessionStart : rootNow.logViewSessionEnd, [
         s('peer'),
         if (ev == 'session_end') historyRow(f).result,
       ]),
@@ -213,28 +215,32 @@ LogLine logLine(LogEntry e, {DateTime? now, String? Function(String id)? nameOf}
     'no_lock_refused' ||
     'no_lock_hold_failed' =>
       historyRow(f).result,
-    'term_inputs' => head('终端输入', [s('inputs').isEmpty ? '' : '${s('inputs')} 次']),
-    'service_start' => '服务启动',
-    'service_stop' => '服务停止',
+    'term_inputs' => head(rootNow.logViewTermInputs, [
+        if (s('inputs').isNotEmpty) int.tryParse(s('inputs')) == null ? s('inputs') : rootNow.logViewTimes(int.parse(s('inputs'))),
+      ]),
+    'service_start' => rootNow.logViewServiceStart,
+    'service_stop' => rootNow.logViewServiceStop,
     'update_check' => switch (s('result')) {
-        'available' => head('检查更新', ['有新版本', s('latest')]),
-        'up_to_date' => head('检查更新', ['已是最新', s('latest')]),
-        'failed' => head('检查更新失败', [s('reason')]),
-        _ => head('检查更新', [s('result'), s('reason')]),
+        'available' => head(rootNow.logViewUpdateCheck, [rootNow.logViewUpdateAvailable, s('latest')]),
+        'up_to_date' => head(rootNow.logViewUpdateCheck, [rootNow.logViewUpToDate, s('latest')]),
+        'failed' => head(rootNow.logViewUpdateCheckFailed, [s('reason')]),
+        _ => head(rootNow.logViewUpdateCheck, [s('result'), s('reason')]),
       },
-    'update_failed' => head('更新失败', [s('stage'), s('reason')]),
-    'update_applied' => head('更新已安装', [s('from').isEmpty && s('to').isEmpty ? '' : '${s('from')} → ${s('to')}']),
-    'presence' => '${dev().isEmpty ? s('name') : dev()} ${f['online'] == false || s('state') == 'offline' ? '离线' : '上线'}',
-    'opened' => head('已打开', [s('host_name').isEmpty ? dev() : s('host_name'), s('app'), pathWords[s('path')] ?? s('path')]),
-    'closed' => head('已关闭', [dev(), s('app'), s('reason')]),
-    'worker_exit' => head('worker 退出', [
+    'update_failed' => head(rootNow.logViewUpdateFailed, [s('stage'), s('reason')]),
+    'update_applied' => head(rootNow.logViewUpdateApplied, [s('from').isEmpty && s('to').isEmpty ? '' : '${s('from')} → ${s('to')}']),
+    'presence' => f['online'] == false || s('state') == 'offline'
+        ? rootNow.logViewOffline(dev().isEmpty ? s('name') : dev())
+        : rootNow.logViewOnline(dev().isEmpty ? s('name') : dev()),
+    'opened' => head(rootNow.logViewOpened, [s('host_name').isEmpty ? dev() : s('host_name'), s('app'), pathWords[s('path')] ?? s('path')]),
+    'closed' => head(rootNow.logViewClosed, [dev(), s('app'), s('reason')]),
+    'worker_exit' => head(rootNow.logViewWorkerExit, [
         s('app'),
         s('reason'),
-        if (f['code'] is num && f['code'] != 0) '代码 ${f['code']}',
+        if (f['code'] is num && f['code'] != 0) rootNow.logViewExitCode('${f['code']}'),
       ]),
     final other => join([other, s('msg')]),
   };
-  if (e.repeat > 0) summary += '（又重复 ${e.repeat} 次）';
+  if (e.repeat > 0) summary += rootNow.logViewRepeated(e.repeat);
 
   final lvl = s('lvl');
   final warn = e.kind != null || lvl == 'warn' || lvl == 'error';
@@ -246,10 +252,10 @@ LogLine logLine(LogEntry e, {DateTime? now, String? Function(String id)? nameOf}
       for (final k in f.keys)
         if (k != 'ts' && k != 'ev' && k != 'lvl')
           (
-            _names[k] ?? k,
+            _name(k) ?? k,
             switch (k) {
               'path' => pathWords[s(k)] ?? s(k),
-              'secs' when f[k] is int => '${f[k]} 秒',
+              'secs' when f[k] is int => rootNow.logViewSecs(f[k] as int),
               _ => s(k),
             }
           ),

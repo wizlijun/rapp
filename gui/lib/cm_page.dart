@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'l10n/words.dart';
 import 'service_client.dart';
 import 'ui/controls.dart';
 import 'ui/say_bar.dart';
@@ -68,7 +69,7 @@ class _CmPageState extends State<CmPage> {
     try {
       await widget.monitor.kick(sid);
     } catch (e) {
-      if (mounted) sayBar(ScaffoldMessenger.of(context), '断开失败：$e');
+      if (mounted) sayBar(ScaffoldMessenger.of(context), context.rootWords.cmDisconnectFailed('$e'));
     }
   }
 
@@ -76,12 +77,13 @@ class _CmPageState extends State<CmPage> {
   Widget build(BuildContext context) {
     final st = widget.monitor.status;
     final sessions = st?.sessions ?? const <ServiceSession>[];
+    final w = context.rootWords;
     return Scaffold(
-      appBar: AppBar(title: const Text('rApp 连接管理'), toolbarHeight: 44),
+      appBar: AppBar(title: Text(w.cmTitle), toolbarHeight: 44),
       body: st == null
-          ? Center(child: Text('服务未运行（${widget.monitor.error ?? 'connecting'}）'))
+          ? Center(child: Text(w.cmServiceDown(widget.monitor.error ?? 'connecting')))
           : sessions.isEmpty
-              ? const Center(child: Text('没有会话，5 秒后关闭'))
+              ? Center(child: Text(w.cmNoSessions))
               : ListView(
                   children: [
                     for (final s in sessions)
@@ -91,7 +93,7 @@ class _CmPageState extends State<CmPage> {
                         leading: const Icon(Icons.desktop_windows_outlined),
                         title: Text(s.app),
                         subtitle: Text('${s.peer} · ${s.path}'),
-                        trailing: RappButton.secondary(label: '断开', onPressed: () => _kick(s.sid)),
+                        trailing: RappButton.secondary(label: w.cmDisconnect, onPressed: () => _kick(s.sid)),
                       ),
                   ],
                 ),

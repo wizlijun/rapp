@@ -10,6 +10,7 @@ import '../embed/local_ime.dart';
 import '../embed/session_port.dart';
 import '../embed/voice_input.dart';
 import '../hub_client.dart';
+import '../l10n/words.dart';
 import '../paths.dart';
 import '../term/term_session_port.dart';
 import '../ui/controls.dart';
@@ -91,8 +92,8 @@ class DemoFrame extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line))),
             child: Row(children: [
-              Expanded(child: Text('演示 · 没有连真的电脑', style: style.copyWith(color: t.muted))),
-              RappButton.secondary(key: const Key('demo-exit'), label: '退出', onPressed: onExit),
+              Expanded(child: Text(context.rootWords.demoModeBar, style: style.copyWith(color: t.muted))),
+              RappButton.secondary(key: const Key('demo-exit'), label: context.rootWords.demoModeExit, onPressed: onExit),
             ]),
           ),
         ),
