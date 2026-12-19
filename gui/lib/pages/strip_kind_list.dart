@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
+import '../l10n/words.dart';
 import '../ui/main_state.dart';
 import '../ui/star_button.dart';
 import '../ui/tokens.dart';
@@ -61,7 +62,7 @@ class StripKindList<T extends StripItem> extends StatelessWidget {
               padding: const EdgeInsets.only(right: 16),
               // Paper: solid red with white words, nothing see-through.
               color: t.eink ? t.accent : Colors.red.withValues(alpha: .7),
-              child: Text('删除', style: TextStyle(color: t.eink ? t.accentInk : Colors.white)),
+              child: Text(context.pagesWords.appProfileDelete, style: TextStyle(color: t.eink ? t.accentInk : Colors.white)),
             ),
             onDismissed: (_) => state.setStripItems([
               for (final it in state.quick.phrases)

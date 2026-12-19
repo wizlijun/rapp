@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../permissions.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
@@ -13,7 +14,7 @@ class PermissionsPanel extends StatelessWidget {
     super.key,
     required this.permissions,
     required this.onOpenSettings,
-    this.restartLabel = '重启',
+    this.restartLabel,
     this.onReset,
     this.accessibilityResetFailed = false,
   });
@@ -22,8 +23,8 @@ class PermissionsPanel extends StatelessWidget {
   final Map<String, dynamic> permissions;
   final Future<void> Function(Permission) onOpenSettings;
 
-  /// The nearby button that restarts rapp-service, named in the footnote.
-  final String restartLabel;
+  /// The nearby button that restarts rapp-service, named in the footnote; null names it 重启 (`permRestart`).
+  final String? restartLabel;
 
   /// Clears rApp's own records (K29); null hides the button.
   final Future<void> Function()? onReset;
@@ -35,6 +36,7 @@ class PermissionsPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final missing = missingPermissions(permissions);
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     final grey = TextStyle(color: t.eink ? t.muted : Theme.of(context).hintColor);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       for (final p in Permission.values) ...[
@@ -49,7 +51,7 @@ class PermissionsPanel extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             missing.contains(p)
-                ? RappButton.secondary(label: '打开系统设置', onPressed: () => onOpenSettings(p))
+                ? RappButton.secondary(label: w.permOpenSettings, onPressed: () => onOpenSettings(p))
                 : Icon(Icons.check_circle, color: t.eink ? t.ok : Colors.green),
           ]),
         ),
@@ -57,7 +59,7 @@ class PermissionsPanel extends StatelessWidget {
         if (onReset != null && missing.contains(p))
           ConfirmButton(
             key: ValueKey('reset:${p.name}'),
-            label: '设置里已经打开了还是 ✗？重置授权记录',
+            label: w.permResetRecords,
             onConfirmed: () => onReset!(),
           ),
       ],
@@ -65,16 +67,16 @@ class PermissionsPanel extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(children: [
-            const Expanded(child: Text('辅助功能的旧记录要在系统设置里删：选中 rApp，点「−」，再重新添加。')),
+            Expanded(child: Text(w.permAccessibilityManual)),
             const SizedBox(width: 8),
             RappButton.secondary(
               key: const Key('reset-open-accessibility'),
-              label: '打开系统设置',
+              label: w.permOpenSettings,
               onPressed: () => onOpenSettings(Permission.accessibility),
             ),
           ]),
         ),
-      if (missing.isNotEmpty) Text('授权后这里会自动变成 ✓；如果一直不变，点「$restartLabel」。', style: grey),
+      if (missing.isNotEmpty) Text(w.permAutoCheck(restartLabel ?? w.permRestart), style: grey),
     ]);
   }
 }
@@ -103,24 +105,25 @@ class PermissionGuideDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final perms = permissions;
     final missing = perms == null || missingPermissions(perms).isNotEmpty;
+    final w = context.pagesWords;
     return AlertDialog(
-      title: const Text('让另一台电脑使用这台电脑上的 app'),
+      title: Text(w.permGuideTitle),
       content: SizedBox(
         width: 420,
         child: perms == null
-            ? const Text('服务未运行')
+            ? Text(w.permServiceNotRunning)
             : PermissionsPanel(
                 permissions: perms,
                 onOpenSettings: onOpenSettings,
-                restartLabel: '重启服务',
+                restartLabel: w.permRestartService,
                 onReset: onReset,
                 accessibilityResetFailed: accessibilityResetFailed,
               ),
       ),
       actions: [
-        RappButton.quiet(label: '稍后', onPressed: () => Navigator.pop(context)),
-        if (missing && onRestart != null) RappButton.quiet(label: '重启服务', onPressed: onRestart),
-        RappButton.primary(label: '完成', onPressed: missing ? null : () => Navigator.pop(context)),
+        RappButton.quiet(label: w.permLater, onPressed: () => Navigator.pop(context)),
+        if (missing && onRestart != null) RappButton.quiet(label: w.permRestartService, onPressed: onRestart),
+        RappButton.primary(label: w.permDone, onPressed: missing ? null : () => Navigator.pop(context)),
       ],
     );
   }
