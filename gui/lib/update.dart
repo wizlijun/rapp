@@ -2,6 +2,7 @@
 
 import 'hub_client.dart';
 import 'l10n/root/root_now.dart';
+import 'l10n/service/service_words.dart';
 import 'term/term_id.dart';
 
 /// The remote windows that keep the auto-update out (cli-update §5.1): text-terminal tabs come
@@ -14,6 +15,7 @@ class UpdateInfo {
     required this.state,
     this.latest,
     this.error,
+    this.errorCodes,
     this.notes,
     this.page,
     this.progress,
@@ -35,6 +37,9 @@ class UpdateInfo {
   /// off | idle | checking | downloading | ready | installing | failed | up_to_date
   final String state;
   final String? latest, error, notes, page;
+
+  /// [error]'s `error_codes` (`[{code, args}]`, i18n spec §2.3), said in the app's language; null from an older service.
+  final Object? errorCodes;
 
   /// Download progress in percent.
   final int? progress;
@@ -63,6 +68,7 @@ class UpdateInfo {
       state: s('state') ?? 'off',
       latest: s('latest'),
       error: s('error'),
+      errorCodes: j['error_codes'],
       notes: s('notes'),
       page: s('page'),
       progress: p is num ? p.round() : null,
@@ -103,7 +109,7 @@ enum UpdateAction { check, apply, applyAnyway, dismiss, openPage, reinstall }
   if (u.needsReinstall) {
     return (line: w.updateNeedsReinstall, actions: const [UpdateAction.reinstall]);
   }
-  if (u.state == 'failed') return (line: w.updateFailed(u.error ?? ''), actions: check);
+  if (u.state == 'failed') return (line: w.updateFailed(serviceWordsNow(u.errorCodes) ?? u.error ?? ''), actions: check);
   if (u.dismissed && u.latest != null) return (line: '$cur · ${w.updateSkipped(v)}', actions: check);
   if (u.state == 'ready') {
     // An admin password blocks the install whatever is confirmed, so it is said first.

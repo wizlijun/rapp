@@ -30,6 +30,7 @@ import '../embed/traffic_label.dart' show segments;
 import '../history/input_history.dart';
 import '../history/input_recorder.dart';
 import '../l10n/language.dart';
+import '../l10n/service/comp_words.dart';
 import '../l10n/ui_m/ui_m_words.dart';
 import '../ai_usage_model.dart';
 import '../components_model.dart';
@@ -2912,7 +2913,7 @@ class MainState extends ChangeNotifier {
       if (h == null || !hubUsable) return uiMNow.msCronNotConnected;
       try {
         final r = await h.hostCron(deviceId, {'act': 'approve', 'job': job, 'rev': sig, 'ui': approveUi});
-        if (r['ok'] == false) return uiMNow.msCronApproveFailed('${r['error'] ?? uiMNow.msUnknownError}');
+        if (r['ok'] == false) return uiMNow.msCronApproveFailed(compFailureNow(r) ?? '${r['error'] ?? uiMNow.msUnknownError}');
       } catch (e) {
         return uiMNow.msCronApproveFailed('$e');
       }
@@ -2926,7 +2927,7 @@ class MainState extends ChangeNotifier {
   Future<String?> rejectHostCron(String deviceId, String job) async {
     try {
       final r = await hostCron(deviceId, {'act': 'reject', 'job': job});
-      if (r['ok'] == false) return uiMNow.msCronStopFailed('${r['error'] ?? uiMNow.msUnknownError}');
+      if (r['ok'] == false) return uiMNow.msCronStopFailed(compFailureNow(r) ?? '${r['error'] ?? uiMNow.msUnknownError}');
     } catch (e) {
       return uiMNow.msCronStopFailed('$e');
     }
@@ -4204,9 +4205,9 @@ class MainState extends ChangeNotifier {
   /// The sentence of a blocked terminal's row. A card of rapp says first that it asks for a permission: who wants to
   /// run what, where (answer-in-place spec §2); it needs the device's list [row] (a service row carries no card).
   String _termNeedText(String title, String device, TermPs ps, TermRow? row) {
-    final by = row?.card?.by;
+    final by = row?.card?.byWord;
     final head = ps.msg;
-    if (ps.app == 'rapp' && row?.card?.plain == true && head != null && head.isNotEmpty) return head;
+    if (ps.app == 'rapp' && row?.card?.plain == true && head != null && head.isNotEmpty) return row!.card!.headline(head) ?? head;
     final what = ps.ask?.line;
     if (ps.app == 'rapp' && by != null && what != null && what.isNotEmpty) return uiMNow.msNeedRappRun(by, title, what);
     final said = ps.msg == null || ps.msg!.isEmpty || ps.app == 'rapp' || ps.ask != null ? null : cleanAgentLine(ps.msg!);
@@ -8199,7 +8200,7 @@ class MainState extends ChangeNotifier {
       return now == on;
     } catch (err) {
       if (_disposed) return false;
-      say(adoptFailWords(err is HubException ? err.message : '$err', on: on));
+      say((err is HubException ? err.coded : null) ?? adoptFailWords(err is HubException ? err.message : '$err', on: on));
       return false;
     }
   }

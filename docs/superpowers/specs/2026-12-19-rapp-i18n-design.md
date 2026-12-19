@@ -341,10 +341,22 @@ every gui/lib file with Chinese strings is in a slice
 
 ### 7.2 还没接上的（合并时记下的，期次待 Host 定）
 
-- **服务的 code 还没全部接到界面上**：S8 让服务带上了 code，但不少显示的地方在别片的文件里，还在原样显示服务给的中文。
-  - 涉及：HubException、应用锁和分享的 warn、确认卡片的标题和按钮、升级的 error_codes、诊断、资源提醒、中心服务状态等。
-  - 清单在 S8 报告的「要 Host 协调的别片文件」。
-  - 经过 `ServiceException` 的、和 `ComponentItem` 的字已经跟着语言走了。
+- **服务的 code 接到界面上**（12-19 补上，只改了 Dart）：
+  - 现在按 code 显示的：
+    - 确认卡片的标题、谁问的、备注、按钮、「永远要问」（`TermCard.headline` / `byWord` / `noteWord` / `allowWord` / `neverLabelWord`，送回服务的 `allow` 不变）；
+    - hub 的应用锁拒绝和交给 Host 被拒（`HubException.code` / `shown`，`message` 不变，照旧给比较用）；
+    - 应用锁的提醒（`warn_code`）；
+    - 升级失败（`error_codes`）；
+    - Host 设置、上岗、定时任务、模型、host_act 的失败和 note。「写得太慢」改成先认 code `hset_write_slow` / `hset_slow`，中文的 contains 留着认旧服务；
+    - 诊断的方案备注、执行记录、拒绝；
+    - 资源提醒（`text_code`）；
+    - 中心服务状态（`error_code`）；
+    - 手机首页的中心服务提醒（`compNoticeNow`）；
+    - 应用锁首次设置认 `lock_no_id`。
+  - 还没接的：
+    - 清除没删掉的那几项（`failed_codes`）：手机上只写进日志，不上界面；
+    - 电脑上的 `wipe-result.json`：命令行还没写 code，这一期命令行不翻；
+    - `phone/reply_table.dart` 的 `_risky`：抄了一份危险表，可以改用 `svcGateHalf*`，它认的是远端屏幕上的选项字。
 - **状态规则包的名字**：app 里不显示包名（「用的包」显示 id），所以 `state_rules.json` 没加 `names`。要显示包名的那天再加。注意这份 JSON 也被 Swift 和 host-core 的对照样本读。
 - **语音提示**（S7 报告第 4 条）：`embed/voice_input.dart` 只在 loadEngine 时读一次「被拒 / 不可用」的提示，换语言以后要等下一次 loadEngine 才变。
 - **Windows 安装向导的按钮**：中文向导的「下一步 / 取消」还是英文，因为 Inno 官方不带简体中文的 .isl。要中文就得放一份非官方的 `ChineseSimplified.isl`。

@@ -31,6 +31,7 @@ import 'dart:math' as math;
 
 import '../hub_client.dart';
 import '../l10n/phone/phone_l10n.dart';
+import '../l10n/service/comp_words.dart';
 import '../l10n/phone/phone_now.dart';
 import '../model_tier.dart' show AiRun, aiRunOfRow;
 import '../term/term_id.dart';
@@ -721,7 +722,7 @@ HomeModel buildHome({
       }
       final dev = _s(r['id']) ?? '';
       final session = _s(r['session']);
-      final text = _s(r['text']) ?? '';
+      final text = compNoticeNow(r) ?? _s(r['text']) ?? '';
       final said = text.isEmpty ? (line: text, raw: null) : _said(_s(r['app']), text);
       add(
         HomeItem(

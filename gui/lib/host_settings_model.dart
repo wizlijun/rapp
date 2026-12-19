@@ -6,6 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'host_soul.dart';
 import 'l10n/root/root_now.dart';
 import 'l10n/root/root_l10n.dart';
+import 'l10n/service/comp_words.dart';
+import 'l10n/service/service_args.dart';
+import 'l10n/service/service_words.dart';
+import 'service_client.dart' show ServiceException;
 import 'model_tier.dart';
 import 'ui/components_page.dart';
 
@@ -751,6 +755,18 @@ const _oldSlow = '读 Host 目录太慢，过一会儿再试';
 
 bool _isSlow(String why) => why.contains(hostWriteSlow) || why.contains(_oldSlow);
 
+/// The codes a service gives those two (i18n spec §2.3): judged first, as the words may be in another language.
+const _slowCodes = {'hset_write_slow', 'hset_slow'};
+
+/// A failed reply [r] is a slow one.
+bool _slowReply(Map r) => _slowCodes.contains(r['code']) || _isSlow('${r['error'] ?? ''}');
+
+/// A thrown [e] is a slow one.
+bool _slowError(Object e) => e is ServiceException ? _slowCodes.contains(e.code) || _isSlow(e.said) : _isSlow(_why(e));
+
+/// A failed reply's words in the app's language (its codes), else as the service said them.
+String _replyWhy(Map r, RootL10n w) => compFailureNow(r) ?? '${r['error'] ?? w.hostSettingsUnknownError}';
+
 /// Writes [d]'s edits in parts, each if it has edits: the component settings through [comps], `rapp-host.json`, the
 /// jobs through [hostCron], and then SOUL.md and CORE.md's 「## 范围」 each through a [hostSet] of its own. Both are tried; null when all went, else the reason in words, naming the part that did not.
 /// A part that went is the base now; a stale one is rebased onto what the device holds.
@@ -798,8 +814,8 @@ Future<String?> writeDraft(
   // stale, the device's version taken. [part] names it in a failure; [oldText] is said of an ok without [doc] back,
   // which a service on the way (this device's own, older) dropped: nothing was written.
   Future<void> alone(String doc, Map<String, dynamic> body, String part, String oldText) async {
-    Future<void> fail(String why) async {
-      if (!_isSlow(why)) {
+    Future<void> fail(String why, bool isSlow) async {
+      if (!isSlow) {
         failed.add(w.hostSettingsPartFailed(part, why));
       } else if (await slow(part, doc: doc) case final s?) {
         failed.add(s);
@@ -812,14 +828,14 @@ Future<String?> writeDraft(
         stale = true;
         if (r[doc] case final Map now) take(doc, now);
       } else if (r['error'] != null || r['ok'] == false) {
-        await fail('${r['error'] ?? w.hostSettingsUnknownError}');
+        await fail(_replyWhy(r, w), _slowReply(r));
       } else if (r[doc] case final Map now) {
         take(doc, now);
       } else {
         failed.add(oldText);
       }
     } catch (e) {
-      await fail(_why(e));
+      await fail(_why(e), _slowError(e));
     }
   }
 
@@ -842,8 +858,8 @@ Future<String?> writeDraft(
         stale = true;
         d.rebase(hostConfig: r['config'] is Map ? r['config'] as Map : null, hostRev: r['rev'] as String?);
       } else if (r['error'] != null || r['ok'] == false) {
-        final why = '${r['error'] ?? w.hostSettingsUnknownError}';
-        if (!_isSlow(why)) {
+        final why = _replyWhy(r, w);
+        if (!_slowReply(r)) {
           failed.add(w.hostSettingsPartFailed(w.hostSettingsPartConfig, why));
         } else if (await slow(w.hostSettingsPartConfig) case final s?) {
           failed.add(s);
@@ -870,7 +886,7 @@ Future<String?> writeDraft(
       }
     } catch (e) {
       final why = _why(e);
-      if (!_isSlow(why)) {
+      if (!_slowError(e)) {
         failed.add(w.hostSettingsPartFailed(w.hostSettingsPartConfig, why));
       } else if (await slow(w.hostSettingsPartConfig) case final s?) {
         failed.add(s);
@@ -885,7 +901,7 @@ Future<String?> writeDraft(
         stale = true;
         d.rebaseCron(r);
       } else if (r['error'] != null || r['ok'] == false) {
-        failed.add(w.hostSettingsPartFailed(w.hostSettingsPartCron, '${r['error'] ?? w.hostSettingsUnknownError}'));
+        failed.add(w.hostSettingsPartFailed(w.hostSettingsPartCron, _replyWhy(r, w)));
       } else {
         d._cronEdit = null;
         d.rebaseCron(r);
@@ -991,7 +1007,7 @@ Future<({HostModels? now, String? said})> writeHostModels(Future<Map<String, dyn
     final now = r['models'] is Map ? HostModels.from(r['models'] as Map) : null;
     if (r['error'] == 'stale') return (now: now, said: hostModelsStaleText);
     if (r['error'] != null || r['ok'] == false) {
-      return (now: now, said: w.hostSettingsPartFailed(w.hostSettingsPartModels, '${r['error'] ?? w.hostSettingsUnknownError}'));
+      return (now: now, said: w.hostSettingsPartFailed(w.hostSettingsPartModels, _replyWhy(r, w)));
     }
     // An ok with nothing back: a service on the way dropped it, nothing was written.
     if (now == null) return (now: null, said: w.hostSettingsModelsOld(oldWho ?? w.hostSettingsWhoThisDevice));
@@ -1245,11 +1261,13 @@ class HostActResult {
 
   factory HostActResult.from(Map m) => HostActResult(
         ok: m['ok'] == true,
-        error: m['ok'] == true ? null : (m['error'] == null ? rootNow.hostSettingsNotApplied : hostActWhy('${m['error']}')),
+        error: m['ok'] == true
+            ? null
+            : (m['error'] == null ? rootNow.hostSettingsNotApplied : compFailureNow(m) ?? hostActWhy('${m['error']}')),
         told: m['told'] == true,
         later: m['later'] == true,
         resumed: m['resumed'] is bool ? m['resumed'] as bool : null,
-        note: m['note'] is String ? m['note'] as String : null,
+        note: m['note'] is String ? serviceWordNow(m['note_code'] as String?, argsOf(m['note_args'])) ?? m['note'] as String : null,
         term: m['term'] is String ? m['term'] as String : null,
       );
 
@@ -1322,14 +1340,15 @@ Future<HostActResult> askHostAct(String act, Future<Map<String, dynamic>> Functi
   } on TimeoutException {
     return HostActResult(ok: false, error: hostActNoAnswer);
   } catch (e) {
-    final why = _why(e).trim();
+    // Compared as the service said it: a ServiceException's message is in the app's language.
+    final why = (e is ServiceException ? e.said : _why(e)).trim();
     if (_oldWords.contains(why)) {
       return act == 'apply'
           ? HostActResult(ok: true, old: true, instead: hostApplyOldText)
           : HostActResult(ok: false, old: true, error: hostActOldText);
     }
     if (why == 'component_off' && act == 'apply') return HostActResult(ok: true, instead: hostApplyOffText);
-    return HostActResult(ok: false, error: hostActWhy(why));
+    return HostActResult(ok: false, error: e is ServiceException && e.code != null ? hostActWhy(e.message) : hostActWhy(why));
   }
 }
 

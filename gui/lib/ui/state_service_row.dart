@@ -4,6 +4,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../l10n/words.dart';
+import '../l10n/service/service_args.dart';
+import '../l10n/service/service_words.dart';
 import '../service_client.dart' show ServiceException;
 import '../shares.dart';
 import '../state/service_switch.dart';
@@ -172,7 +174,9 @@ class _StateServiceRowState extends State<StateServiceRow> {
     final w = context.uiMWords;
     if (r['on'] != true) return null;
     final err = r['error'];
-    if (err is String && err.isNotEmpty) return err;
+    if (err is String && err.isNotEmpty) {
+      return serviceWordNow(r['error_code'] is String ? r['error_code'] as String : null, argsOf(r['error_args'])) ?? err;
+    }
     if (r['running'] == true && r['port'] != null) return w.stateServiceRunning('${r['port']}');
     return w.stateServiceStarting;
   }

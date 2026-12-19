@@ -156,16 +156,16 @@ CardReply _rapp(ReplyTarget target, int? seq, TermRow row, PhoneL10n w) {
       seq: seq,
       allow: rappAllowKeys,
       deny: rappDenyKeys,
-      plain: row.ps?.msg,
-      quote: c?.plain == true && row.ps?.ask != null ? null : row.ps?.ask?.text,
+      plain: c?.headline(row.ps?.msg) ?? row.ps?.msg,
+      quote: c?.plain == true && row.ps?.ask != null ? null : (c?.askText(row.ps?.ask?.text) ?? row.ps?.ask?.text),
       quoteAll: true,
       fold: c?.plain == true && row.ps?.ask != null
           ? (command: row.ps?.ask?.text ?? '', open: rappFoldOpen(c!), more: rappFoldMore(c))
           : null,
-      risk: c?.neverLabel == null ? null : (word: w.replyAlwaysAsk, why: c!.neverLabel!),
+      risk: c?.neverLabelWord == null ? null : (word: w.replyAlwaysAsk, why: c!.neverLabelWord!),
       note: rappCardLines(row).join('\n'),
       denySays: true,
-      allowWord: c?.allow);
+      allowWord: c?.allowWord);
 }
 
 CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? seq, PhoneL10n w) {

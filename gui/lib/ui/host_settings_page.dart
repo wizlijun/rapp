@@ -16,6 +16,9 @@ import '../host_profile_model.dart';
 import '../host_settings_model.dart';
 import '../host_soul.dart';
 import '../l10n/language.dart';
+import '../l10n/service/comp_words.dart';
+import '../l10n/service/service_args.dart';
+import '../l10n/service/service_words.dart';
 import '../l10n/ui_a/ui_a_l10n.dart';
 import '../l10n/words.dart';
 import '../model_tier.dart';
@@ -633,7 +636,10 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         });
         if (!hostInitOk(init)) {
           final failed = [for (final s in (init['steps'] as List? ?? const [])) if (s is Map && s['ok'] != true) s].firstOrNull;
-          return w.hostSettingsNewDirNotReady('${failed?['step'] ?? ''}', '${failed?['why'] ?? init['error'] ?? ''}').trim();
+          final why = failed == null
+              ? compFailureNow(init) ?? init['error']
+              : serviceWordNow(failed['why_code'] as String?, argsOf(failed['why_args'])) ?? failed['why'] ?? init['error'];
+          return w.hostSettingsNewDirNotReady('${failed?['step'] ?? ''}', '${why ?? ''}').trim();
         }
         // Putting the Host to work set the component as a new Host has it (the bare tool, patrol on, switched on):
         // what this 写入 asked for goes back over that.
@@ -665,7 +671,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final send = pic != null && pic.length <= 512 * 1024 && _isPicture(pic);
     try {
       final r = await link.hostSet(_id, {'rev': rev, 'set': {'profile': p}, if (send) 'avatar': base64Encode(pic)});
-      if (r['error'] != null || r['ok'] == false) return w.hostSettingsNewDirProfileNotSaved('${r['error'] ?? w.hostSettingsUnknownError}');
+      if (r['error'] != null || r['ok'] == false) {
+        return w.hostSettingsNewDirProfileNotSaved(compFailureNow(r) ?? '${r['error'] ?? w.hostSettingsUnknownError}');
+      }
     } catch (e) {
       return w.hostSettingsNewDirProfileNotSaved('$e');
     }
@@ -1321,7 +1329,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     try {
       final r = await link.hostCron(_id, {'act': 'reject', 'job': j.id});
       if (r['ok'] == false) {
-        why = w.hostSettingsCronStopFailed('${r['error'] ?? w.hostSettingsUnknownError}');
+        why = w.hostSettingsCronStopFailed(compFailureNow(r) ?? '${r['error'] ?? w.hostSettingsUnknownError}');
       } else {
         d.rebaseCron(r);
       }

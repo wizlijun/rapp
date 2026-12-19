@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../host_profile_model.dart';
 import '../host_settings_model.dart';
 import '../l10n/language.dart';
+import '../l10n/service/comp_words.dart';
 import '../l10n/ui_a/ui_a_l10n.dart';
 import '../l10n/words.dart';
 import 'host_avatar.dart';
@@ -214,7 +215,7 @@ class _HostOnboardState extends State<HostOnboard> {
       });
       steps = [for (final s in (r['steps'] as List? ?? const [])) if (s is Map) s];
       ok = hostInitOk(r);
-      if (!ok && steps.every((s) => s['ok'] == true)) failure = w.hostOnboardFailed('${r['error'] ?? w.hostOnboardNoReason}');
+      if (!ok && steps.every((s) => s['ok'] == true)) failure = w.hostOnboardFailed(compFailureNow(r) ?? '${r['error'] ?? w.hostOnboardNoReason}');
       if (ok) {
         // The call given is the default of the next 上岗, on every device.
         link.noteCall(call);

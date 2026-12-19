@@ -90,7 +90,7 @@ class _FirstRunState extends State<FirstRun> {
       if (mounted) {
         setState(() {
           _first = null;
-          _note = e.message == _noId ? w.lockFirstRunPreparing : w.lockFirstRunSetPin;
+          _note = e.code == 'lock_no_id' || e.message == _noId ? w.lockFirstRunPreparing : w.lockFirstRunSetPin;
         });
       }
       return true;

@@ -101,7 +101,7 @@ class _AppLockSectionState extends State<AppLockSection> {
       if (d.ok && d.warn != null) _say(d.warn!);
       return d.ok ? null : _no(w);
     } on HubException catch (e) {
-      return e.message;
+      return e.shown;
     }
   }
 
@@ -125,7 +125,7 @@ class _AppLockSectionState extends State<AppLockSection> {
       final s = await _lock.turnOn(pin);
       if (s.warn != null) _say(s.warn!);
     } on HubException catch (e) {
-      _say(w.appLockNotSet(e.message));
+      _say(w.appLockNotSet(e.shown));
     }
   }
 

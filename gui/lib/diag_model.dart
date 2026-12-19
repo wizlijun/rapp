@@ -2,6 +2,8 @@
 // record of what was done (`log`), the prompt (`prompt_get`/`prompt_set`) — read so that a missing or odd field
 // never throws, and a refusal in words a person reads.
 import 'l10n/root/root_now.dart';
+import 'l10n/service/service_args.dart';
+import 'l10n/service/service_words.dart';
 
 /// Where a run is: never diagnosed, the AI tool still writing, plans to read, or plans the service could not read.
 enum DiagState { none, waiting, ready, bad }
@@ -42,6 +44,9 @@ String? _word(String w) => switch (w) {
     };
 
 /// [why] (a device's `error`, or what a refusal threw) in the panel's words.
+/// A refusal's `code` and `args` in the app's language; null when it has none this app knows (then [diagWhy]).
+String? _codedWhy(Map m) => serviceWordNow(m['code'] is String ? m['code'] as String : null, argsOf(m['args']));
+
 String diagWhy(Object? why) {
   var w = '${why ?? ''}'.trim();
   // A thrown refusal reads 「ServiceException: …」 or 「HubException: …」 when it is printed.
@@ -164,7 +169,7 @@ class DiagPlan {
         steps: _str(m['steps']),
         runnable: m['runnable'] == true && _opt(m['sig']) != null,
         sig: _opt(m['sig']),
-        note: _opt(m['note']),
+        note: serviceWordNow(_opt(m['note_code']), argsOf(m['note_args'])) ?? _opt(m['note']),
         done: diagTime(m['done']),
       );
 
@@ -213,7 +218,7 @@ class DiagRun {
     final ok = m['ok'] != false;
     return DiagRun(
       ok: ok,
-      error: ok ? null : diagWhy(m['error']),
+      error: ok ? null : _codedWhy(m) ?? diagWhy(m['error']),
       run: run,
       at: diagTime(m['at']) ?? diagRunTime(run),
       tool: _opt(m['tool']),
@@ -311,6 +316,8 @@ class DiagRecord {
     this.skipped = const [],
     this.ok = false,
     this.error,
+    this.errorCode,
+    this.errorArgs,
     this.by = const DiagBy(),
   });
 
@@ -325,6 +332,8 @@ class DiagRecord {
         skipped: _jobs(m['skipped']),
         ok: m['ok'] == true,
         error: _opt(m['error']),
+        errorCode: _opt(m['error_code']),
+        errorArgs: m['error_args'],
         by: DiagBy.fromJson(m['by']),
       );
 
@@ -354,7 +363,11 @@ class DiagRecord {
   }
 
   /// Why it did not go through, in words; null when it did.
-  String? get why => ok ? null : diagWhy(error ?? rootNow.diagModelNoReason);
+  String? get why => ok ? null : serviceWordNow(errorCode, argsOf(errorArgs)) ?? diagWhy(error ?? rootNow.diagModelNoReason);
+
+  /// [error]'s `error_code` and `error_args` (i18n spec §2.3); null from an older service.
+  final String? errorCode;
+  final Object? errorArgs;
 }
 
 /// The prompt (`prompt_get`, `prompt_set`): what it says now, where it is, and whether that is rApp's default (A15).
@@ -365,7 +378,7 @@ class DiagPrompt {
     final ok = m['ok'] != false;
     return DiagPrompt(
       ok: ok,
-      error: ok ? null : diagWhy(m['error']),
+      error: ok ? null : _codedWhy(m) ?? diagWhy(m['error']),
       text: m['text'] is String ? m['text'] as String : '',
       path: _opt(m['path']),
       isDefault: m['default'] == true,

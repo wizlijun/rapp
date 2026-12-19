@@ -1,6 +1,8 @@
 // A device's load as its service says (device-load spec §5-§7): the snapshot, its warnings and the last hour.
 // The rules live in the service; this only reads what it concluded (spec §6), it never recomputes a level.
 import 'l10n/root/root_now.dart';
+import 'l10n/service/service_args.dart';
+import 'l10n/service/service_words.dart';
 
 /// Asks a device for its load once; [top] asks for the process list too.
 typedef LoadNow = Future<Map<String, dynamic>> Function({bool top});
@@ -19,17 +21,25 @@ int? _int(Object? v) => v is num ? v.toInt() : null;
 double? _num(Object? v) => v is num ? v.toDouble() : null;
 
 class LoadWarning {
-  const LoadWarning(this.item, this.level, this.text, {this.etaMin});
+  const LoadWarning(this.item, this.level, this._text, {this.etaMin, this.textCode, this.textArgs});
 
   /// `cpu`, `gpu`, `mem`, `heat`, `battery`, `disk:<mount>` or `inode:<mount>`.
   final String item;
   final LoadLevel level;
-  final String text;
+
+  /// What the device says, in the app's language when it came with its code.
+  String get text => serviceWordNow(textCode, argsOf(textArgs)) ?? _text;
+  final String _text;
+
+  /// [text]'s `text_code` and `text_args` (i18n spec §2.3); null from an older service.
+  final String? textCode;
+  final Object? textArgs;
   final int? etaMin;
 
   static LoadWarning? fromJson(Object? v) {
     if (v is! Map || v['item'] is! String) return null;
-    return LoadWarning(v['item'] as String, loadLevelOf(v['level']), '${v['text'] ?? ''}', etaMin: _int(v['eta_min']));
+    return LoadWarning(v['item'] as String, loadLevelOf(v['level']), '${v['text'] ?? ''}',
+        etaMin: _int(v['eta_min']), textCode: v['text_code'] is String ? v['text_code'] as String : null, textArgs: v['text_args']);
   }
 }
 

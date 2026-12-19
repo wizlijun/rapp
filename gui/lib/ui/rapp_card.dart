@@ -22,12 +22,12 @@ List<String> rappCardLines(TermRow row, {UiML10n? words}) {
     out.add(hostSays(c, words: w));
   } else if (c != null) {
     if (c.cwd case final cwd?) out.add(w.cardFolder(cwd));
-    if (c.neverLabel case final never?) {
+    if (c.neverLabelWord case final never?) {
       out.add(w.cardAlwaysAsk(never));
     } else if (c.kinds.isNotEmpty) {
       out.add(_kindsLine(c, w));
     }
-    if (c.note case final note?) out.add(w.cardSays(c.by, note));
+    if (c.noteWord case final note?) out.add(w.cardSays(c.byWord, note));
   }
   out.addAll(noteLines(row.notes, words: w));
   return out;
@@ -52,8 +52,8 @@ bool rappFoldOpen(TermCard c) => c.unknown || c.kinds.any((k) => k.startsWith('l
 /// Why, as the asker said it: `Host 说：「…」`; a note longer than 120 characters is cut.
 String hostSays(TermCard c, {UiML10n? words}) {
   final w = words ?? uiMNow;
-  final by = c.host ? 'Host' : c.by;
-  final n = c.note?.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final by = c.host ? 'Host' : c.byWord;
+  final n = c.noteWord?.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (n == null || n.isEmpty) return w.cardNoReason(by);
   final r = n.runes.toList();
   return w.cardSaysQuoted(by, r.length > 120 ? '${String.fromCharCodes(r.take(120))}…' : n);
@@ -76,7 +76,8 @@ class RappCardPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12);
-    final ask = row.ps?.ask?.text ?? '';
+    final ask = row.card?.askText(row.ps?.ask?.text) ?? row.ps?.ask?.text ?? '';
+    final msg = row.card?.headline(row.ps?.msg) ?? row.ps?.msg ?? '';
     final answer = onAnswer;
     final plain = row.card?.plain == true;
     final w = context.uiMWords;
@@ -87,9 +88,9 @@ class RappCardPanel extends StatelessWidget {
       decoration: BoxDecoration(border: t.frame(t.attention), borderRadius: BorderRadius.circular(6)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         if (plain)
-          Text(row.ps?.msg ?? '', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600))
+          Text(msg, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600))
         else ...[
-          Text(w.cardRappAsks(row.ps?.msg ?? ''), style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+          Text(w.cardRappAsks(msg), style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
           SelectableText(ask, style: t.monoOf(style.copyWith(color: t.text))),
         ],
@@ -112,7 +113,7 @@ class RappCardPanel extends StatelessWidget {
           FilledButton(
             key: Key('rapp-allow-${row.id}'),
             onPressed: answer == null ? null : () => answer(rappAllowKeys),
-            child: Text(row.card?.allow ?? context.commonWords.allowOnce),
+            child: Text(row.card?.allowWord ?? context.commonWords.allowOnce),
           ),
         ]),
       ]),
