@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
 import 'tokens.dart';
 
 enum Lamp {
@@ -26,15 +28,19 @@ typedef LampSpec = ({
   bool blinks,
 });
 
-String lampWord(Lamp l) => switch (l) {
-  Lamp.active => '活动',
-  Lamp.idle => '空闲',
-  Lamp.connecting => '连接中',
-  Lamp.disconnected => '已断开',
-  Lamp.waiting => '等你',
-  Lamp.offline => '离线',
-  Lamp.notOpened => '未打开',
-};
+/// The lamp's word, in the app's language (made outside a widget too: the hub's probes, the stream menu).
+String lampWord(Lamp l) {
+  final w = lookupUiAL10n(currentLanguage.locale);
+  return switch (l) {
+    Lamp.active => w.lampActive,
+    Lamp.idle => w.lampIdle,
+    Lamp.connecting => w.lampConnecting,
+    Lamp.disconnected => w.lampDisconnected,
+    Lamp.waiting => w.lampWaiting,
+    Lamp.offline => w.lampOffline,
+    Lamp.notOpened => w.lampNotOpened,
+  };
+}
 
 LampSpec lampSpec(Lamp l) {
   LampSpec s(

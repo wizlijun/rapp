@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../llm_api.dart';
 import 'alert_marks.dart';
 import 'controls.dart';
@@ -96,15 +97,16 @@ class _LlmSettingsRowState extends State<LlmSettingsRow> {
           hintStyle: style.copyWith(color: t.muted),
           contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         );
+    final w = context.uiAWords;
     final p = _probe;
-    final status = _testing ? '测试中…' : p?.line;
+    final status = _testing ? w.llmSettingsTesting : p?.line;
     return Padding(
       key: const Key('llm-settings'),
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(child: Text('LLM 接入点', style: style)),
-          RappButton.secondary(key: const Key('llm-test'), label: '测试', onPressed: _testing ? null : _test),
+          Expanded(child: Text(w.llmSettingsTitle, style: style)),
+          RappButton.secondary(key: const Key('llm-test'), label: w.llmSettingsTest, onPressed: _testing ? null : _test),
         ]),
         const SizedBox(height: 4),
         TextField(

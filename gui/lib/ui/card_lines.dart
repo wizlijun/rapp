@@ -4,6 +4,8 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show TermPs;
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
 import 'lamp.dart';
 import 'tokens.dart';
 import 'alert_marks.dart';
@@ -29,10 +31,13 @@ class CardPart {
   String toString() => tone == CardTone.plain ? text : '$text($tone)';
 }
 
+/// Words made outside a widget, in the app's language.
+UiAL10n get _words => lookupUiAL10n(currentLanguage.locale);
+
 /// What a screen reader says for each glyph.
-String cardKindWord(CardKind k) => switch (k) {
-      CardKind.cli => '命令行',
-      CardKind.gui => '图形界面',
+String cardKindWord(CardKind k, [UiAL10n? words]) => switch (k) {
+      CardKind.cli => (words ?? _words).cardLinesKindCli,
+      CardKind.gui => (words ?? _words).cardLinesKindGui,
     };
 
 /// A card's two lines. [parts] follow the glyph, joined by ` · `; [message] is the program's own words, for the
@@ -57,7 +62,7 @@ class CardLines {
         ?kind == null ? null : cardKindWord(kind!),
         for (final p in parts) p.text,
         ?message,
-      ].join('，');
+      ].join(_words.cardLinesSpokenJoin);
 }
 
 /// Builds the lines. [title] is the first that is not empty of: the user's label, the program's own title, a GUI
@@ -85,10 +90,11 @@ CardLines cardLines({
   final msg = message == null || message.trim().isEmpty ? null : message.trim();
   bool some(String? s) => s != null && s.trim().isNotEmpty;
   final said = [?status, ...extraStatus];
+  final w = _words;
   final facts = <CardFact>[
-    if (some(program)) CardFact('程序', program!.trim()),
-    if (said.isNotEmpty) CardFact('状态', said.map((p) => p.text).join(' · '), said.first.tone),
-    if (some(where) && where != program) CardFact(kind == CardKind.cli ? '终端' : null, where!.trim()),
+    if (some(program)) CardFact(w.cardLinesFactProgram, program!.trim()),
+    if (said.isNotEmpty) CardFact(w.cardLinesFactStatus, said.map((p) => p.text).join(' · '), said.first.tone),
+    if (some(where) && where != program) CardFact(kind == CardKind.cli ? w.cardLinesFactTerminal : null, where!.trim()),
     for (final o in others)
       if (some(o)) CardFact(null, o.trim()),
   ];
@@ -124,19 +130,23 @@ String firstTitle(List<String?> candidates, String fallback) {
 
 /// What a program says it is doing, short: the state's word with its progress, never its message (that goes to
 /// [CardLines.message]).
-CardPart programPart(TermPs ps) => switch (ps.state) {
-      'blocked' => CardPart(switch (ps.kind) {
-          'permission' => '等确认',
-          'question' => '在提问',
-          'auth' => '要登录',
-          _ => '在等你',
-        }, CardTone.attention),
-      'working' => CardPart(ps.progress != null ? '在干活 ${ps.progress}%' : '在干活'),
-      'error' => const CardPart('出错', CardTone.fault),
-      'done' => const CardPart('完成'),
-      'idle' => const CardPart('空闲'),
-      _ => const CardPart('在干活'),
-    };
+CardPart programPart(TermPs ps) {
+  final w = _words;
+  // The state and kind are the program's own codes; only the words are the app's.
+  return switch (ps.state) {
+    'blocked' => CardPart(switch (ps.kind) {
+        'permission' => w.cardLinesPermission,
+        'question' => w.cardLinesQuestion,
+        'auth' => w.cardLinesAuth,
+        _ => w.cardLinesWaiting,
+      }, CardTone.attention),
+    'working' => CardPart(switch (ps.progress) { final p? => w.cardLinesWorkingProgress(p), _ => w.cardLinesWorking }),
+    'error' => CardPart(w.cardLinesError, CardTone.fault),
+    'done' => CardPart(w.cardLinesDone),
+    'idle' => CardPart(w.cardLinesIdle),
+    _ => CardPart(w.cardLinesWorking),
+  };
+}
 
 /// The status of a session with no program status: its lamp's word, the waiting one in the accent.
 CardPart lampPart(Lamp l) => CardPart(lampWord(l), l == Lamp.waiting ? CardTone.attention : CardTone.plain);

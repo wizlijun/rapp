@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import '../log_view.dart';
 import 'controls.dart';
 import 'lamp.dart';
@@ -13,7 +15,11 @@ import 'tab_chip.dart';
 import '../platform_caps.dart';
 import 'tokens.dart';
 
-const _cardWords = {LogKind.unreachable: '连不上', LogKind.refused: '被拒绝', LogKind.fault: '服务出错'};
+String _cardWord(UiAL10n w, LogKind k) => switch (k) {
+      LogKind.unreachable => w.logScreenUnreachable,
+      LogKind.refused => w.logScreenRefused,
+      LogKind.fault => w.logScreenFault,
+    };
 const _cardWidth = 220.0;
 const _gap = 8.0;
 
@@ -22,14 +28,14 @@ String _two(int n) => n.toString().padLeft(2, '0');
 DateTime? _tsOf(LogEntry e) => DateTime.tryParse('${e.fields['ts'] ?? ''}')?.toLocal();
 
 /// A card's 「最近一次」: today the time, yesterday 「昨天」, earlier the date.
-String _when(LogEntry e, DateTime now) {
+String _when(UiAL10n w, LogEntry e, DateTime now) {
   final t = _tsOf(e);
   if (t == null) return '';
   final hm = '${_two(t.hour)}:${_two(t.minute)}';
   final day = DateTime(t.year, t.month, t.day);
   final today = DateTime(now.year, now.month, now.day);
   if (day == today) return hm;
-  if (day == today.subtract(const Duration(days: 1))) return '昨天 $hm';
+  if (day == today.subtract(const Duration(days: 1))) return w.logScreenYesterday(hm);
   return '${_two(t.month)}-${_two(t.day)} $hm';
 }
 
@@ -172,6 +178,7 @@ class _LogScreenState extends State<LogScreen> {
   }
 
   Widget _header(RappTokens t) {
+    final w = context.uiAWords;
     final err = m.error;
     final local = m.device == null;
     return Wrap(
@@ -181,8 +188,8 @@ class _LogScreenState extends State<LogScreen> {
       runSpacing: 8,
       children: [
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 8, children: [
-          RappButton.secondary(key: const Key('log-back'), label: '‹ 返回', onPressed: widget.onBack),
-          Text('日志', style: TextStyle(color: t.text, fontWeight: FontWeight.w700)),
+          RappButton.secondary(key: const Key('log-back'), label: w.logScreenBack, onPressed: widget.onBack),
+          Text(w.logScreenTitle, style: TextStyle(color: t.text, fontWeight: FontWeight.w700)),
           _picker(t),
           if (err != null) Text(err, key: const Key('log-error'), style: TextStyle(color: t.accent)),
         ]),
@@ -194,16 +201,16 @@ class _LogScreenState extends State<LogScreen> {
               controller: _search,
               onChanged: m.setSearch,
               decoration: InputDecoration(
-                hintText: '搜索…',
+                hintText: w.logScreenSearch,
                 prefixIcon: const Icon(Icons.search, size: 18),
               ),
             ),
           ),
-          RappButton.secondary(key: const Key('log-refresh'), label: '刷新', icon: Icons.refresh, onPressed: m.refresh),
+          RappButton.secondary(key: const Key('log-refresh'), label: w.logScreenRefresh, icon: Icons.refresh, onPressed: m.refresh),
           if (local && widget.openFolder != null)
             RappButton.secondary(
               key: const Key('log-open-folder'),
-              label: '打开文件夹',
+              label: w.logScreenOpenFolder,
               onPressed: widget.logDir == null ? null : () => widget.openFolder!(widget.logDir!),
             ),
         ]),
@@ -214,7 +221,8 @@ class _LogScreenState extends State<LogScreen> {
   Widget _picker(RappTokens t) {
     final sel = m.device;
     Lamp? lamp;
-    var label = '本机';
+    final here = context.uiAWords.logScreenThisDevice;
+    var label = here;
     if (sel != null) {
       label = sel;
       for (final d in widget.devices) {
@@ -235,8 +243,8 @@ class _LogScreenState extends State<LogScreen> {
       ]),
       // 本机 and every other device with its lamp, the way the devices tab's picker lists them.
       items: [
-        const RappMenuItem<String>(
-            key: Key('log-device-local'), value: '', label: '本机', lead: SizedBox.square(dimension: 13)),
+        RappMenuItem<String>(
+            key: const Key('log-device-local'), value: '', label: here, lead: const SizedBox.square(dimension: 13)),
         for (final d in widget.devices)
           RappMenuItem<String>(key: Key('log-device-${d.$1}'), value: d.$1, label: d.$2, lead: StatusLamp(d.$3)),
       ],
@@ -273,6 +281,7 @@ class _LogScreenState extends State<LogScreen> {
     final last = m.latest?[k];
     final radius = BorderRadius.circular(t.r);
     final line = last == null ? null : logLine(last, nameOf: _nameOf);
+    final w = context.uiAWords;
     return Semantics(
       button: true,
       selected: selected,
@@ -293,16 +302,16 @@ class _LogScreenState extends State<LogScreen> {
                     : BoxDecoration(borderRadius: radius, border: t.frame(zero ? t.line : t.muted)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-                Text(_cardWords[k]!, style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                Text(_cardWord(w, k), style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
                 const SizedBox(width: 10),
                 Text('$n', style: TextStyle(color: fg, fontSize: 22, fontWeight: FontWeight.w700)),
               ]),
               const SizedBox(height: 4),
               if (zero || line == null)
-                Text('24 小时内没有', style: TextStyle(color: quiet))
+                Text(w.logScreenNoneIn24h, style: TextStyle(color: quiet))
               else ...[
                 Text(line.summary, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: block ? t.pickInk : t.text)),
-                Text(_when(last!, DateTime.now()), style: TextStyle(color: quiet)),
+                Text(_when(w, last!, DateTime.now()), style: TextStyle(color: quiet)),
               ],
             ]),
           ),
@@ -314,21 +323,22 @@ class _LogScreenState extends State<LogScreen> {
   Widget _filters(RappTokens t) {
     // iPad 本机 has only hub.log: nothing to choose between.
     final showSrc = !(!caps.hasService && m.device == null);
+    final w = context.uiAWords;
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
       runSpacing: 8,
       children: [
-        _chip('log-problems', '只看问题', m.problemsOnly, () => m.setProblemsOnly(true)),
-        _chip('log-all', '全部', !m.problemsOnly, () => m.setProblemsOnly(false)),
+        _chip('log-problems', w.logScreenProblemsOnly, m.problemsOnly, () => m.setProblemsOnly(true)),
+        _chip('log-all', w.logScreenAll, !m.problemsOnly, () => m.setProblemsOnly(false)),
         if (showSrc) ...[
           const SizedBox(width: 8),
-          Text('来源：', style: TextStyle(color: t.muted)),
+          Text(w.logScreenSource, style: TextStyle(color: t.muted)),
           for (final s in const ['service', 'hub']) _chip('log-src-$s', s, m.sources.contains(s), () => m.toggleSource(s)),
         ],
         if (m.launchd != null) ...[
           const SizedBox(width: 8),
-          _chip('log-launchd-toggle', '启动输出 ${_launchdOpen ? '▾' : '▸'}', _launchdOpen,
+          _chip('log-launchd-toggle', w.logScreenStartupOutput(_launchdOpen ? '▾' : '▸'), _launchdOpen,
               () => setState(() => _launchdOpen = !_launchdOpen)),
         ],
       ],
@@ -360,7 +370,7 @@ class _LogScreenState extends State<LogScreen> {
         const SizedBox(height: 8),
         RappButton.secondary(
           key: const Key('log-launchd-copy'),
-          label: '复制',
+          label: context.commonWords.copy,
           onPressed: () => Clipboard.setData(ClipboardData(text: text)),
         ),
       ]),
@@ -378,8 +388,8 @@ class _LogScreenState extends State<LogScreen> {
       padding: const EdgeInsets.only(left: 12),
       decoration: t.raiseBox(border: t.select),
       child: Row(children: [
-        Expanded(child: Text('前后 1 分钟$span', style: TextStyle(color: t.text, fontWeight: FontWeight.w600))),
-        RappButton.secondary(key: const Key('log-around-close'), label: '× 返回', onPressed: m.leaveAround),
+        Expanded(child: Text(context.uiAWords.logScreenAround(span), style: TextStyle(color: t.text, fontWeight: FontWeight.w600))),
+        RappButton.secondary(key: const Key('log-around-close'), label: context.uiAWords.logScreenAroundClose, onPressed: m.leaveAround),
       ]),
     );
   }
@@ -399,7 +409,7 @@ class _LogScreenState extends State<LogScreen> {
               constraints: const BoxConstraints(minHeight: 48),
               alignment: Alignment.center,
               decoration: t.floatBox(border: t.accent),
-              child: Text('有 ${m.pendingNew} 条新的', style: TextStyle(color: t.accent, fontWeight: FontWeight.w600)),
+              child: Text(context.uiAWords.logScreenPendingNew(m.pendingNew), style: TextStyle(color: t.accent, fontWeight: FontWeight.w600)),
             ),
           ),
         ),
@@ -434,13 +444,13 @@ class _LogScreenState extends State<LogScreen> {
   Widget _footer(RappTokens t) {
     final Widget child;
     if (m.rows.isEmpty && m.loading) {
-      child = Text('读取中…', style: TextStyle(color: t.muted));
+      child = Text(context.uiAWords.logScreenLoading, style: TextStyle(color: t.muted));
     } else if (m.error != null) {
       child = const SizedBox.shrink();
     } else if (m.more) {
-      child = RappButton.secondary(key: const Key('log-load-older'), label: '加载更早的', onPressed: m.loadOlder);
+      child = RappButton.secondary(key: const Key('log-load-older'), label: context.uiAWords.logScreenLoadOlder, onPressed: m.loadOlder);
     } else {
-      child = Text('没有更早的了', key: const Key('log-end'), style: TextStyle(color: t.muted));
+      child = Text(context.uiAWords.logScreenNoOlder, key: const Key('log-end'), style: TextStyle(color: t.muted));
     }
     return Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Center(child: child));
   }
@@ -463,7 +473,7 @@ class _LogScreenState extends State<LogScreen> {
         if (rows.isEmpty && m.error == null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Center(child: Text('读取中…', style: TextStyle(color: t.muted))),
+            child: Center(child: Text(context.uiAWords.logScreenLoading, style: TextStyle(color: t.muted))),
           ),
       ]),
     );
@@ -517,12 +527,12 @@ class _LogScreenState extends State<LogScreen> {
           Wrap(spacing: 8, runSpacing: 8, children: [
             RappButton.secondary(
               key: Key('log-copy-${e.at}'),
-              label: '复制',
+              label: context.commonWords.copy,
               onPressed: () => Clipboard.setData(ClipboardData(text: e.raw)),
             ),
             RappButton.secondary(
               key: Key('log-around-${e.at}'),
-              label: '看前后 ±1 分钟',
+              label: context.uiAWords.logScreenSeeAround,
               onPressed: () => m.around(e),
             ),
           ]),

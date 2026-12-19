@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../embed/frame_sink.dart';
+import '../l10n/words.dart';
 
 /// Counts the pictures the port makes; hands everything on.
 class CountingFrameSink implements FrameSink {
@@ -105,11 +106,12 @@ class _DebugPanelState extends State<DebugPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final w = context.uiAWords;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('调试', style: const TextStyle(fontWeight: FontWeight.w700)),
-        Text('画面 $_fps 帧/秒'),
+        Text(w.debugPanelTitle, style: const TextStyle(fontWeight: FontWeight.w700)),
+        Text(w.debugPanelFps(_fps)),
         for (final l in widget.keys.lines)
           Text(l, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
       ]),

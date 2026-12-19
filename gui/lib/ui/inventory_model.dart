@@ -1,17 +1,25 @@
 // 盘点 (session history part 3, spec §9): the tiers sessions are listed in, and the words for how long and for a
 // record's lines. Pure functions only.
 import '../hub_client.dart' show HubException, TermEnded;
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+
+/// This file's words: made outside a widget, so in the language the app showed last.
+UiAL10n get _w => lookupUiAL10n(currentLanguage.locale);
 
 /// The tiers of 盘点, in the order they are listed (S7).
 enum Tier { waiting, fault, done, working, idle }
 
-String tierLabel(Tier t) => switch (t) {
-      Tier.waiting => '等你',
-      Tier.fault => '出错',
-      Tier.done => '做完',
-      Tier.working => '在干活',
-      Tier.idle => '空闲',
-    };
+String tierLabel(Tier t) {
+  final w = _w;
+  return switch (t) {
+    Tier.waiting => w.inventoryTierWaiting,
+    Tier.fault => w.inventoryTierFault,
+    Tier.done => w.inventoryTierDone,
+    Tier.working => w.inventoryTierWorking,
+    Tier.idle => w.inventoryTierIdle,
+  };
+}
 
 /// A program state's tier: `blocked` waits for you, `error` is a fault, `done` and `working` are themselves; any
 /// other (`idle`, none, a GUI app) is idle.
@@ -47,26 +55,31 @@ List<({Tier tier, List<T> items})> byTier<T>(List<T> items,
 
 /// How long [seconds] is, rounded down: 「不到 1 分钟」, 「N 分钟」, 「N 小时」, 「N 天」.
 String spanWords(int seconds) {
-  if (seconds < 60) return '不到 1 分钟';
-  if (seconds < 3600) return '${seconds ~/ 60} 分钟';
-  if (seconds < 86400) return '${seconds ~/ 3600} 小时';
-  return '${seconds ~/ 86400} 天';
+  final w = _w;
+  if (seconds < 60) return w.inventoryUnderAMinute;
+  if (seconds < 3600) return w.inventoryMinutes(seconds ~/ 60);
+  if (seconds < 86400) return w.inventoryHours(seconds ~/ 3600);
+  return w.inventoryDays(seconds ~/ 86400);
 }
 
 /// 「开了 10 分钟」 for a session opened at [started] (Unix seconds, [spanWords] since); '' when that is not known.
-String openForWords(int now, int started) => started <= 0 ? '' : '开了 ${spanWords(now - started)}';
+String openForWords(int now, int started) => started <= 0 ? '' : _w.inventoryOpenFor(spanWords(now - started));
 
 /// How a text terminal ended: 收起, 结束, 退出, else 断开.
-String howWord(String? how) => switch (how) {
-      'parked' => '收起',
-      'ended' => '结束',
-      'exited' => '退出',
-      _ => '断开',
-    };
+String howWord(String? how) {
+  final w = _w;
+  return switch (how) {
+    'parked' => w.inventoryHowParked,
+    'ended' => w.inventoryHowEnded,
+    'exited' => w.inventoryHowExited,
+    _ => w.inventoryHowDropped,
+  };
+}
 
 /// 「3 小时前收起」 for ended terminal [r]: [spanWords] since it ended, then [howWord]; only the latter when its end
 /// time is not known.
-String endedWords(int now, TermEnded r) => r.at <= 0 ? howWord(r.how) : '${spanWords(now - r.at)}前${howWord(r.how)}';
+String endedWords(int now, TermEnded r) =>
+    r.at <= 0 ? howWord(r.how) : _w.inventoryEndedAgo(spanWords(now - r.at), howWord(r.how));
 
 /// A request's failure in the device's or the hub's own words.
 String failureWords(Object e) => switch (e) {
@@ -79,20 +92,21 @@ String failureWords(Object e) => switch (e) {
 /// and what happened; a `stop` has the screen's text as [body]. Null for a line not shown.
 ({String head, String? body})? recordLine(Map<String, dynamic> line) {
   String? str(String k) => line[k] is String ? line[k] as String : null;
+  final w = _w;
   final what = switch (str('t')) {
-    'open' => '打开',
-    'resume' => str('convo') == 'latest' ? '接回（最近一次对话）' : '接回',
+    'open' => w.inventoryLineOpen,
+    'resume' => str('convo') == 'latest' ? w.inventoryLineResumeLatest : w.inventoryLineResume,
     'in' => switch (str('src')) {
-        'text' => '说：${str('text') ?? ''}${line['cut'] == true ? '…' : ''}',
-        'cmd' => (str('text') ?? '').isEmpty ? '有一条命令没记' : '命令：${str('text')}',
-        'keys' => '有键盘输入',
+        'text' => w.inventoryLineSaid('${str('text') ?? ''}${line['cut'] == true ? '…' : ''}'),
+        'cmd' => (str('text') ?? '').isEmpty ? w.inventoryLineCommandNotKept : w.inventoryLineCommand(str('text')!),
+        'keys' => w.inventoryLineKeys,
         _ => null,
       },
-    'prog' => '程序：${str('prog') ?? ''}',
-    'stop' => '停下：${tierLabel(tierOf(str('state')))}',
+    'prog' => w.inventoryLineProgram(str('prog') ?? ''),
+    'stop' => w.inventoryLineStop(tierLabel(tierOf(str('state')))),
     'end' => howWord(str('how')),
-    'lost' => '丢了 ${line['n'] is num ? (line['n'] as num).toInt() : 0} 条',
-    'full' => '记录满了，之后只记接回和结束',
+    'lost' => w.inventoryLineLost(line['n'] is num ? (line['n'] as num).toInt() : 0),
+    'full' => w.inventoryLineFull,
     _ => null,
   };
   if (what == null) return null;

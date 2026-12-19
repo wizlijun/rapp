@@ -15,6 +15,9 @@ import '../host_presence.dart' show HostKind;
 import '../host_profile_model.dart';
 import '../host_settings_model.dart';
 import '../host_soul.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import '../model_tier.dart';
 import '../platform_caps.dart';
 import '../term/attach_source.dart';
@@ -33,19 +36,21 @@ import 'alert_marks.dart';
 import 'popup_motion.dart';
 import 'say_bar.dart';
 
-const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
-const hostNoneText = '这台设备还没有 Host';
+// Words outside a widget, in the app's language ([currentLanguage]); widgets read `context.uiAWords`.
+UiAL10n get _w => lookupUiAL10n(currentLanguage.locale);
+String get hostOldText => _w.hostSettingsOld;
+String get hostNoneText => _w.hostSettingsNone;
 
 /// Under the soul matrix (soul matrix spec §8).
-const soulNoteText = '这些话 Host 会照着做，但不保证次次照做。';
+String get soulNoteText => _w.hostSettingsSoulNote;
 
-/// The soul matrix's tab.
+/// The soul matrix's tab: its [HostTab.key], the same in every language.
 const soulTab = '灵魂矩阵';
 
 /// What the 范围 box asks for (who-directory spec §5.5).
-const hostScopeHint = '这台电脑管哪一摊。比如：公司电脑，跑 XX 公司的项目和服务';
+String get hostScopeHint => _w.hostSettingsScopeHint;
 
-/// The model policy's tab (model tier spec §5).
+/// The model policy's tab (model tier spec §5): its [HostTab.key], the same in every language.
 const modelsTab = '模型';
 
 /// The page's tabs, judged by value, not by their words (i18n spec §1.4 D8). [key] stays in the widget keys
@@ -59,11 +64,17 @@ enum HostTab {
 
   const HostTab(this.key);
   final String key;
-  String get label => key;
+  String label(UiAL10n w) => switch (this) {
+        HostTab.profile => w.hostSettingsTabProfile,
+        HostTab.soul => w.hostSettingsTabSoul,
+        HostTab.models => w.hostSettingsTabModels,
+        HostTab.patrol => w.hostSettingsTabPatrol,
+        HostTab.post => w.hostSettingsTabPost,
+      };
 }
 
 /// The 定时任务 of a device whose service does not know them: its old 定时送话 shows, greyed.
-const hostCronOldText = '这台设备的 rApp 版本太旧，升级后才能加定时任务';
+String get hostCronOldText => _w.hostSettingsCronOld;
 
 /// From this width the page is laid out in landscape: two columns per tab (all five tabs kept).
 const hostWideAt = 1000.0;
@@ -144,7 +155,7 @@ Future<Uint8List> avatarBytes(Uint8List raw) async {
         final frame = await codec.getNextFrame();
         final png = await frame.image.toByteData(format: ui.ImageByteFormat.png);
         frame.image.dispose();
-        if (png == null) throw const FormatException('读不了这张图片');
+        if (png == null) throw FormatException(lookupUiAL10n(currentLanguage.locale).hostSettingsPictureUnreadable);
         return png.buffer.asUint8List();
       } finally {
         codec.dispose();
@@ -167,7 +178,7 @@ class MainStateHostLink implements HostSettingsLink {
   ComponentsSource? componentsOf(String deviceId) => componentsSourceOf(state, _local(deviceId) ? null : deviceId);
   @override
   String deviceName(String deviceId) => _local(deviceId)
-      ? switch (state.monitor?.status?.name) { final n? when n.isNotEmpty => n, _ => '本机' }
+      ? switch (state.monitor?.status?.name) { final n? when n.isNotEmpty => n, _ => lookupUiAL10n(currentLanguage.locale).hostSettingsThisDevice }
       : state.deviceName(deviceId);
   @override
   String oldWho(String deviceId) => hostOldWho(ownService: caps.hasService, local: _local(deviceId), name: deviceName(deviceId));
@@ -214,9 +225,9 @@ class MainStateHostLink implements HostSettingsLink {
     try {
       return await avatarBytes(await File(paths.first).readAsBytes());
     } on FileSystemException catch (e) {
-      throw FormatException('读不了这个文件：${e.osError?.message ?? e.message}');
+      throw FormatException(lookupUiAL10n(currentLanguage.locale).hostSettingsFileUnreadable(e.osError?.message ?? e.message));
     } on Exception {
-      throw const FormatException('这不是一张能打开的图片');
+      throw FormatException(lookupUiAL10n(currentLanguage.locale).hostSettingsNotPicture);
     } finally {
       // Copies made for this: each alone in a directory of its own.
       if (src.givesCopies) {
@@ -249,9 +260,6 @@ class HostSettingsScope extends InheritedWidget {
   bool updateShouldNotify(HostSettingsScope o) => o.link != link;
 }
 
-/// What the wait card says while it is asked whether a device has a Host.
-const hostOpeningText = '正在打开 Host 设置…';
-
 /// The devices being asked whether they have a Host: a second tap meanwhile opens nothing more.
 final _deciding = <String>{};
 
@@ -269,7 +277,7 @@ Future<void> openHostSettings(BuildContext context, String deviceId) async {
     if (!_deciding.add(deviceId)) return;
     final bool none;
     try {
-      none = await link.waitFor(hostOpeningText, () => _noHost(link, deviceId), detail: link.deviceName(deviceId));
+      none = await link.waitFor(context.uiAWords.hostSettingsOpening, () => _noHost(link, deviceId), detail: link.deviceName(deviceId));
     } finally {
       _deciding.remove(deviceId);
     }
@@ -283,7 +291,7 @@ Future<void> openHostSettings(BuildContext context, String deviceId) async {
 }
 
 /// What every way to set up a Host is called: the device menu's 「设置 Host…」, 需要你's 「设置 Host ›」 (SF-261213-22).
-const hostSetUpWord = '设置 Host';
+String get hostSetUpWord => _w.hostSettingsSetUp;
 
 /// 「设置 Host ›」 (the 需要你 reminder, the phone's card) and the device menu's 「设置 Host…」: 上岗 for device [deviceId],
 /// then its settings, saying 「上岗了，Host 正在启动」 (spec §5). Closed before the Host is at work: nothing more opens. A
@@ -296,7 +304,7 @@ Future<void> openHostSetUp(BuildContext context, String deviceId) {
 
 Future<void> _onboardThenSettings(NavigatorState nav, String deviceId) async {
   if (!await openHostOnboard(nav.context, deviceId) || !nav.mounted) return;
-  return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId, hint: onboardDoneText)));
+  return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId, hint: lookupUiAL10n(currentLanguage.locale).hostOnboardDone)));
 }
 
 /// `host_get` says no rapp-host.json and the Host component is off (or not in a list asked for once). When
@@ -322,7 +330,7 @@ Future<bool> _noHost(HostSettingsLink link, String deviceId) async {
 /// The Host row's 「设置 ›」 on the 组件 page.
 Widget hostSettingsBuilder(BuildContext context, ComponentsSource source, ComponentItem item) => switch (source.deviceId) {
       final id? => HostSettingsPage(id),
-      _ => Scaffold(appBar: AppBar(title: const Text('Host')), body: const Center(child: Text('还没读到这台设备'))),
+      _ => Scaffold(appBar: AppBar(title: const Text('Host')), body: Center(child: Text(context.uiAWords.hostSettingsDeviceNotRead))),
     };
 
 String hostToday() {
@@ -407,13 +415,14 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   /// 「上岗」 on a device without a Host; once it is at work the page reads it again.
   Future<void> _onboard() async {
     if (!await openHostOnboard(context, _id) || !mounted) return;
+    final done = context.uiAWords.hostOnboardDone;
     final profiles = HostProfilesScope.maybeOf(context);
     if (profiles != null) unawaited(profiles.load(_id));
     _comps?.refresh().catchError((_) {});
     final was = _draft;
     await _load();
     if (!identical(was, _draft)) was?.dispose();
-    _say(onboardDoneText);
+    _say(done);
   }
 
   @override
@@ -441,13 +450,14 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   Future<void> _load() async {
+    final w = context.uiAWords;
     Map<String, dynamic>? got;
     try {
       got = await _link!.hostGet(_id);
     } catch (e) {
       final s = '$e';
       _old = s == 'old version' || s.contains('unknown');
-      if (!_old) _getProblem = '读不到 rapp-host.json：$s';
+      if (!_old) _getProblem = w.hostSettingsHostFileUnreadable(s);
     }
     if (!mounted) return;
     final item = _item;
@@ -490,10 +500,10 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   /// The line that says why the soul matrix is greyed.
   String? get _soulLine {
-    if (_old) return hostOldText;
+    if (_old) return context.uiAWords.hostSettingsOld;
     if (_getProblem case final p?) return p;
-    if (_draft?.soulProblem case final p?) return '读不到灵魂：$p';
-    if (!(_draft?.hasSoul ?? false)) return hostOldText;
+    if (_draft?.soulProblem case final p?) return context.uiAWords.hostSettingsSoulUnreadable(p);
+    if (!(_draft?.hasSoul ?? false)) return context.uiAWords.hostSettingsOld;
     return null;
   }
 
@@ -504,11 +514,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   /// The line that says why rapp-host.json's fields are greyed.
   String? get _hostLine {
-    if (_old) return hostOldText;
+    if (_old) return context.uiAWords.hostSettingsOld;
     if (_getProblem case final p?) return p;
     if (_draft != null && !_draft!.hasHostFile) {
       // The device writes the default for a Host at work within a round (host component's heal).
-      return (_item?.on ?? false) ? 'Host 的设置文件还没写好，开着的 Host 会在一分钟内自动补上' : 'Host 目录里还没有 rapp-host.json';
+      return (_item?.on ?? false) ? context.uiAWords.hostSettingsHostFileHealing : context.uiAWords.hostSettingsHostFileMissing;
     }
     return null;
   }
@@ -590,6 +600,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   bool get _atWork => switch (_link?.hostKind(_id)) { final k? => k == HostKind.on, _ => _item?.status == 'running' };
 
   Future<String?> _writeAll(HostSettingsDraft d, HostSettingsLink link) async {
+    final w = context.uiAWords;
     final comps = _comps ?? _NoComponents();
     final c = d.pending().component;
     final to = '${c?['config']?['dir'] ?? ''}';
@@ -606,7 +617,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         d.rebase(component: r.item.config ?? const {}, componentRev: r.item.rev);
         if (r.stale) return hostStaleText;
       } catch (e) {
-        return '组件设置没写成：$e';
+        return w.hostSettingsComponentNotSaved('$e');
       }
       var got = await link.hostGet(_id);
       if (got['config'] == null) {
@@ -622,7 +633,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         });
         if (!hostInitOk(init)) {
           final failed = [for (final s in (init['steps'] as List? ?? const [])) if (s is Map && s['ok'] != true) s].firstOrNull;
-          return '新目录没准备好：${failed?['step'] ?? ''} ${failed?['why'] ?? init['error'] ?? ''}'.trim();
+          return w.hostSettingsNewDirNotReady('${failed?['step'] ?? ''}', '${failed?['why'] ?? init['error'] ?? ''}').trim();
         }
         // Putting the Host to work set the component as a new Host has it (the bare tool, patrol on, switched on):
         // what this 写入 asked for goes back over that.
@@ -649,13 +660,14 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   /// The whole [profile] (and the picture [pic], when it is one the service takes) into the new directory's
   /// rapp-host.json at [rev]: 上岗 wrote only the name, the first day and the call.
   Future<String?> _carryProfile(HostSettingsLink link, HostSettingsDraft d, Map<String, dynamic> profile, Uint8List? pic, Object? rev) async {
+    final w = context.uiAWords;
     final p = {...profile}..remove('avatar'); // named in the old directory; the service names the new one
     final send = pic != null && pic.length <= 512 * 1024 && _isPicture(pic);
     try {
       final r = await link.hostSet(_id, {'rev': rev, 'set': {'profile': p}, if (send) 'avatar': base64Encode(pic)});
-      if (r['error'] != null || r['ok'] == false) return '新目录的档案没写成：${r['error'] ?? '未知错误'}';
+      if (r['error'] != null || r['ok'] == false) return w.hostSettingsNewDirProfileNotSaved('${r['error'] ?? w.hostSettingsUnknownError}');
     } catch (e) {
-      return '新目录的档案没写成：$e';
+      return w.hostSettingsNewDirProfileNotSaved('$e');
     }
     if (send && d.avatar != null) d.avatar = null;
     return null;
@@ -663,6 +675,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   /// Writes the component settings [want] (and the switch as it was, [on]) again, at whatever revision the device has now.
   Future<String?> _componentAgain(ComponentsSource comps, HostSettingsDraft d, Map<String, dynamic> want, bool? on) async {
+    final w = context.uiAWords;
     var rev = d.componentRev;
     try {
       for (var i = 0; i < 3; i++) {
@@ -673,25 +686,26 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         }
         rev = r.item.rev;
       }
-      return '组件设置没写成：一直被别处改着，再点一次写入';
+      return w.hostSettingsComponentBusy;
     } catch (e) {
-      return '组件设置没写成：$e';
+      return w.hostSettingsComponentNotSaved('$e');
     }
   }
 
   /// 「上一轮巡检 N 分钟前 · 下一轮 N 分钟后」: from the last round `host_get` read and the interval in the file.
   String get _rounds {
+    final w = context.uiAWords;
     final item = _item;
-    if (item != null && (!item.on || item.config?['patrol'] != true)) return '巡检关着';
+    if (item != null && (!item.on || item.config?['patrol'] != true)) return w.hostSettingsPatrolOff;
     final r = _got?['round'];
     final epoch = r is Map ? r['epoch'] : null;
-    if (epoch is! num || epoch <= 0) return '上一轮巡检 — · 下一轮 —';
+    if (epoch is! num || epoch <= 0) return w.hostSettingsRoundsUnknown;
     final cfg = _got?['config'];
     final every = switch (cfg is Map ? cfg['every_minutes'] : null) { final num n when n > 0 => n, _ => 15 };
     final now = DateTime.now().millisecondsSinceEpoch / 1000;
     final ago = math.max(0, ((now - epoch) / 60).floor());
     final next = ((epoch + every * 60 - now) / 60).ceil();
-    return '上一轮巡检 $ago 分钟前 · ${next > 0 ? '下一轮 $next 分钟后' : '下一轮马上'}';
+    return next > 0 ? w.hostSettingsRounds(ago, next) : w.hostSettingsRoundsNextNow(ago);
   }
 
   void _revert() {
@@ -712,10 +726,10 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       context: context,
       animationStyle: popupMotion(context),
       builder: (ctx) => AlertDialog(
-        content: Text('有 $n 处没写入，丢掉吗？'),
+        content: Text(ctx.uiAWords.hostSettingsLeaveAsk(n)),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('留下')),
-          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('丢掉')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(ctx.uiAWords.hostSettingsKeep)),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(ctx.uiAWords.hostSettingsDiscard)),
         ],
       ),
     );
@@ -756,7 +770,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             final none = d != null && _got != null && _got!['config'] == null && !(_item?.on ?? false);
             Widget body;
             if (link == null) {
-              body = _center(context, '读不到 Host 设置');
+              body = _center(context, context.uiAWords.hostSettingsCantRead);
             } else if (d == null) {
               body = const Center(child: BusyMark(spinner: CircularProgressIndicator()));
             } else if (none) {
@@ -937,7 +951,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       ],
     ]);
     final radar = SoulRadar(key: const Key('soul-radar'), values: soulAverages(levels), names: [for (final g in soulGroups) g.name]);
-    final note = Text(soulNoteText, style: base.copyWith(color: t.muted));
+    final note = Text(context.uiAWords.hostSettingsSoulNote, style: base.copyWith(color: t.muted));
     final warn = line == null
         ? null
         : SizedBox(
@@ -966,7 +980,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                 child: Padding(
                   padding: EdgeInsets.symmetric(vertical: vpad),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    const _Head('四组平均', 'AVERAGE'),
+                    _Head(context.uiAWords.hostSettingsSoulAverage, 'AVERAGE'),
                     // 260 high where there is room; a low page gives it less, the note stays under it.
                     Flexible(child: SizedBox(height: 260, child: radar)),
                     const SizedBox(height: 8),
@@ -1000,11 +1014,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   /// Why the 模型 tab is greyed; null when it can be used.
   String? get _modelsLine {
-    if (_old) return hostOldText;
+    if (_old) return context.uiAWords.hostSettingsOld;
     if (_getProblem case final p?) return p;
     final m = _models;
-    if (m == null) return hostOldText;
-    if (m.problem case final p?) return '读不到模型：$p';
+    if (m == null) return context.uiAWords.hostSettingsOld;
+    if (m.problem case final p?) return context.uiAWords.hostSettingsModelsUnreadable(p);
     return null;
   }
 
@@ -1018,6 +1032,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final m = _models;
     if (m == null) return null;
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     final base = _base(context);
     final quiet = m.confirmed && m.errors.isEmpty;
     final say = m.errors.isNotEmpty
@@ -1039,13 +1054,13 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
               TextButton(
                 key: const Key('models-drop-bad'),
                 onPressed: _modelsEditable ? () => _sendModels(rows: m.rows, confirm: false, dropUnreadable: true) : null,
-                child: const Text('删掉读不懂的行'),
+                child: Text(w.hostSettingsModelsDropBad),
               ),
             const SizedBox(width: 8),
             FilledButton(
               key: const Key('models-confirm'),
               onPressed: _modelsEditable && m.canConfirm ? () => _sendModels() : null,
-              child: const Text('确认'),
+              child: Text(w.hostSettingsModelsConfirm),
             ),
           ],
         ]),
@@ -1053,7 +1068,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           Padding(
             key: Key('models-error-${e.line}'),
             padding: const EdgeInsets.only(top: 4),
-            child: Text('第 ${e.line} 行：${e.text}${e.why.isEmpty ? '' : '（${e.why}）'}',
+            child: Text(e.why.isEmpty ? w.hostSettingsModelsErrorLine(e.line, e.text) : w.hostSettingsModelsErrorLineWhy(e.line, e.text, e.why),
                 style: _mono(context, (base.fontSize ?? 15) - 2, t.warn)),
           ),
       ]),
@@ -1073,9 +1088,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _Head(
-        '模型',
+        context.uiAWords.hostSettingsTabModels,
         'MODELS',
-        trailing: TextButton(key: const Key('models-add'), onPressed: edit ? _addModel : null, child: const Text('＋ 加一个')),
+        trailing: TextButton(key: const Key('models-add'), onPressed: edit ? _addModel : null, child: Text(context.uiAWords.hostSettingsAddOne)),
       ),
       if (m != null && rows.isEmpty)
         Text(hostModelsEmptyText, style: _base(context).copyWith(color: t.muted))
@@ -1095,7 +1110,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final t = RappTokens.of(context);
     final uses = _models?.uses?.trim() ?? '';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const _Head('哪类活用哪一档', 'USES'),
+      _Head(context.uiAWords.hostSettingsUses, 'USES'),
       InkWell(
         key: const Key('models-uses'),
         onTap: _modelsEditable ? _editUses : null,
@@ -1193,13 +1208,15 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   Future<void> _editUses() async {
-    final v = await _askText(context, '哪类活用哪一档', _models?.uses ?? '', hint: '比如：写代码用强', lines: 6);
+    final w = context.uiAWords;
+    final v = await _askText(context, w.hostSettingsUses, _models?.uses ?? '', hint: w.hostSettingsUsesHint, lines: 6);
     if (v == null || !mounted || v.trim() == (_models?.uses ?? '').trim()) return;
     await _sendModels(uses: v.trim());
   }
 
   // 巡检
   Widget _patrolLeft(BuildContext context, HostSettingsDraft d, bool short) {
+    final w = context.uiAWords;
     final host = _hostEditable;
     final r = d.report;
     final config = _got?['config'];
@@ -1217,7 +1234,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _Head(
-        '巡检回路',
+        w.hostSettingsPatrolLoop,
         'PATROL LOOP',
         trailing: Switch(
           key: const Key('host-patrol'),
@@ -1226,49 +1243,50 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         ),
       ),
       StepSlider(
-        label: '巡检频率',
+        label: w.hostSettingsFrequency,
         en: 'FREQUENCY',
         index: d.frequencyIndex,
-        word: d.frequencyCustom ? '${d.everyMinutes} 分钟' : frequencyStops.words[d.frequencyIndex],
+        word: d.frequencyCustom ? w.hostSettingsEveryMinutes(d.everyMinutes) : frequencyStops.words[d.frequencyIndex],
         custom: d.frequencyCustom,
         onChanged: host ? (i) => d.frequencyIndex = i : null,
       ),
       StepSlider(
-        label: '卡住就报',
+        label: w.hostSettingsPromptness,
         en: 'PROMPTNESS',
         index: d.promptIndex,
-        word: d.promptCustom ? '等 ${d.blockedRounds} 轮' : promptStops.words[d.promptIndex],
+        word: d.promptCustom ? w.hostSettingsWaitRounds(d.blockedRounds) : promptStops.words[d.promptIndex],
         custom: d.promptCustom,
         onChanged: host ? (i) => d.promptIndex = i : null,
       ),
       const SizedBox(height: 8),
-      const _Head('叫醒与汇报', 'REPORTS'),
-      _SwitchRow('bad', '出事', '坏了、卡住，马上叫醒 Host', r.bad, host ? (v) => rep(bad: v) : null, short: short),
-      _SwitchRow('recovered', '恢复', '好了也说一声', r.recovered, host ? (v) => rep(recovered: v) : null, short: short),
-      _SwitchRow('status', '现状', '每轮巡检记一句', r.status, host ? (v) => rep(status: v) : null, short: short),
-      _SwitchRow('decide', '待定有了答复', '你答了 $ask 里的事', r.decide, host ? (v) => rep(decide: v) : null, short: short),
-      _SwitchRow('daily', '日报', '每天一份日报', r.daily, host ? (v) => rep(daily: v) : null, short: short),
+      _Head(w.hostSettingsReports, 'REPORTS'),
+      _SwitchRow('bad', w.hostSettingsReportBad, w.hostSettingsReportBadDesc, r.bad, host ? (v) => rep(bad: v) : null, short: short),
+      _SwitchRow('recovered', w.hostSettingsReportRecovered, w.hostSettingsReportRecoveredDesc, r.recovered, host ? (v) => rep(recovered: v) : null, short: short),
+      _SwitchRow('status', w.hostSettingsReportStatus, w.hostSettingsReportStatusDesc, r.status, host ? (v) => rep(status: v) : null, short: short),
+      _SwitchRow('decide', w.hostSettingsReportDecide, w.hostSettingsReportDecideDesc(ask), r.decide, host ? (v) => rep(decide: v) : null, short: short),
+      _SwitchRow('daily', w.hostSettingsReportDaily, w.hostSettingsReportDailyDesc, r.daily, host ? (v) => rep(daily: v) : null, short: short),
     ]);
   }
 
   /// 定时任务 (cron spec §7): one row a job, 「＋ 加一条」; a command the Host added waits with 「批准」「不要」.
   Widget _schedule(BuildContext context, HostSettingsDraft d) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     final ok = !_old && d.hasCron;
     final jobs = d.cronJobs;
     final muted = _base(context).copyWith(color: t.muted);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _Head(
-        '定时任务',
+        w.hostSettingsSchedule,
         'SCHEDULE',
-        trailing: ok ? TextButton(key: const Key('cron-add'), onPressed: () => _editCron(d, null), child: const Text('＋ 加一条')) : null,
+        trailing: ok ? TextButton(key: const Key('cron-add'), onPressed: () => _editCron(d, null), child: Text(w.hostSettingsAddLine)) : null,
       ),
       if (!ok) ...[
         if (d.say case final say? when '${say['text'] ?? ''}'.isNotEmpty)
-          _ListRow(id: 'say', label: '每 ${say['every_minutes'] ?? '—'} 分钟', value: '送话：${say['text']}'),
-        Text(d.cronProblem != null ? '定时任务读不出来：${d.cronProblem}' : hostCronOldText, key: const Key('cron-old'), style: muted),
+          _ListRow(id: 'say', label: w.hostSettingsSayEvery('${say['every_minutes'] ?? '—'}'), value: w.hostSettingsSayText('${say['text']}')),
+        Text(d.cronProblem != null ? w.hostSettingsCronUnreadable('${d.cronProblem}') : w.hostSettingsCronOld, key: const Key('cron-old'), style: muted),
       ] else if (jobs.isEmpty)
-        Text('还没有定时任务', key: const Key('cron-none'), style: muted)
+        Text(w.hostSettingsCronNone, key: const Key('cron-none'), style: muted)
       else
         for (final j in jobs)
           _CronRow(
@@ -1292,26 +1310,27 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final why = await link.approveHostCron(_id, j.id, j.sig ?? '');
     if (!mounted) return;
     if (why == null) setState(() => _cronAnswered.add(j.id));
-    _say(why ?? '批准了，半分钟内开始按时跑');
+    _say(why ?? context.uiAWords.hostSettingsCronApproved);
   }
 
   Future<void> _rejectCron(HostSettingsDraft d, CronJob j) async {
+    final w = context.uiAWords;
     final link = _link;
     if (link == null) return;
     String? why;
     try {
       final r = await link.hostCron(_id, {'act': 'reject', 'job': j.id});
       if (r['ok'] == false) {
-        why = '没停成：${r['error'] ?? '未知错误'}';
+        why = w.hostSettingsCronStopFailed('${r['error'] ?? w.hostSettingsUnknownError}');
       } else {
         d.rebaseCron(r);
       }
     } catch (e) {
-      why = '没停成：$e';
+      why = w.hostSettingsCronStopFailed('$e');
     }
     if (!mounted) return;
     if (why == null) setState(() => _cronAnswered.add(j.id));
-    _say(why ?? '这条任务停了，Host 不能再打开它');
+    _say(why ?? w.hostSettingsCronStopped);
   }
 
   Future<void> _editCron(HostSettingsDraft d, CronJob? j) async {
@@ -1325,39 +1344,40 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Widget _postLeft(BuildContext context, HostSettingsDraft d) {
     final comp = _compEditable;
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     // 范围 (who-directory spec §5.5): a device that says nothing of it has no row.
     final scopeProblem = d.scopeProblem;
     final scopeEditable = !_old && _getProblem == null && d.hasScope;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const _Head('岗位', 'POST'),
+      _Head(w.hostSettingsTabPost, 'POST'),
       if (d.hasScope || scopeProblem != null)
         _ListRow(
           id: 'scope',
-          label: '范围',
-          value: scopeProblem != null ? '读不到 CORE.md，请直接打开文件看看' : (d.scopeText.isEmpty ? '没写' : d.scopeText),
+          label: w.hostSettingsScope,
+          value: scopeProblem != null ? w.hostSettingsScopeUnreadable : (d.scopeText.isEmpty ? w.hostSettingsNotSet : d.scopeText),
           lines: 2,
           onTap: scopeEditable
               ? () async {
-                  final v = await _askText(context, '范围', d.scopeText, hint: hostScopeHint, lines: 3);
+                  final v = await _askText(context, w.hostSettingsScope, d.scopeText, hint: w.hostSettingsScopeHint, lines: 3);
                   if (v != null) d.scopeText = v;
                 }
               : null,
         ),
       _ListRow(
         id: 'dir',
-        label: 'Host 目录',
+        label: w.hostSettingsDir,
         value: _dir.isEmpty ? '—' : _dir,
         lines: 2,
         onTap: comp
             ? () async {
-                final v = await _askText(context, 'Host 目录', _dir, hint: '完整的路径');
+                final v = await _askText(context, w.hostSettingsDir, _dir, hint: w.hostSettingsDirHint);
                 if (v != null && v.trim().isNotEmpty) d.dir = v.trim();
               }
             : null,
       ),
       _ListRow(
         id: 'tool',
-        label: 'AI 工具',
+        label: w.hostSettingsTool,
         value: hostToolName(d.tool, _got),
         onTap: comp ? () => _pickTool(d) : null,
       ),
@@ -1368,13 +1388,13 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         ),
       _ListRow(
         id: 'start',
-        label: '启动命令',
+        label: w.hostSettingsStart,
         value: d.start.isEmpty ? '—' : d.start.join(' '),
         onTap: comp
             ? () async {
-                final v = await _askText(context, '启动命令', d.start.join(' '));
+                final v = await _askText(context, w.hostSettingsStart, d.start.join(' '));
                 if (v == null) return;
-                final words = v.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+                final words = v.trim().split(RegExp(r'\s+')).where((x) => x.isNotEmpty).toList();
                 if (words.isNotEmpty) {
                   _toolNote = null;
                   d.start = words;
@@ -1384,17 +1404,17 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       ),
       _ListRow(
         id: 'name',
-        label: '终端名',
+        label: w.hostSettingsTermName,
         value: d.termName.isEmpty ? '—' : d.termName,
         onTap: comp
             ? () async {
-                final v = await _askText(context, '终端名', d.termName);
+                final v = await _askText(context, w.hostSettingsTermName, d.termName);
                 if (v != null && v.trim().isNotEmpty) d.termName = v.trim();
               }
             : null,
       ),
       const SizedBox(height: 8),
-      Text(_toolNote ?? '改了目录或 AI 工具，Host 的终端会重开一次',
+      Text(_toolNote ?? w.hostSettingsPostNote,
           key: const Key('host-post-note'), style: _base(context).copyWith(color: _toolNote == null ? t.muted : t.warn)),
     ]);
   }
@@ -1403,8 +1423,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final host = _hostEditable;
     final t = RappTokens.of(context);
     final style = _base(context).copyWith(color: t.text);
+    final words = context.uiAWords;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const _Head('盯着的文件', 'WATCH'),
+      _Head(words.hostSettingsWatch, 'WATCH'),
       const SizedBox(height: 4),
       // Each chip is 48 high for the finger: the rows need no gap of their own on a short tablet.
       Wrap(spacing: 8, runSpacing: short ? 0 : 8, children: [
@@ -1421,12 +1442,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         ActionChip(
           key: const Key('host-watch-add'),
           chipAnimationStyle: chipMotion(context),
-          label: Text('＋ 加一个', style: style),
+          label: Text(words.hostSettingsAddOne, style: style),
           backgroundColor: t.bg,
           side: t.side(),
           onPressed: host
               ? () async {
-                  final v = (await _askText(context, '盯着的文件', '', hint: '相对 Host 目录的路径'))?.trim();
+                  final v = (await _askText(context, words.hostSettingsWatch, '', hint: words.hostSettingsWatchHint))?.trim();
                   if (v != null && v.isNotEmpty && !d.watch.contains(v)) d.watch = [...d.watch, v];
                 }
               : null,
@@ -1442,42 +1463,43 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final versions = d.versions;
     final n = versions.isNotEmpty ? versions.length : (d.since.isNotEmpty ? 1 : 0);
     final since = versions.isNotEmpty ? '${versions.last['since'] ?? ''}' : d.since;
+    final w = context.uiAWords;
     return [
-      const _Head('身份', 'IDENTITY'),
+      _Head(w.hostSettingsIdentity, 'IDENTITY'),
       _ListRow(
         id: 'name',
-        label: _link?.canPickAvatar ?? false ? '名字和头像' : '名字',
+        label: _link?.canPickAvatar ?? false ? w.hostSettingsNameAvatar : w.hostSettingsName,
         leading: HostAvatar(
             name: d.name.isEmpty ? (p?.name ?? 'Host') : d.name, id: _id, bytes: d.avatar ?? profiles?.avatarOf(_id), size: 28),
         value: d.name.isEmpty ? (p?.name ?? 'Host') : d.name,
         onTap: host ? () => _editIdentity(d) : null,
       ),
-      _ListRow(id: 'call', label: '它叫你', value: d.call.isEmpty ? '没写（叫你东家）' : d.call, onTap: host ? () => _editCall(d) : null),
+      _ListRow(id: 'call', label: w.hostSettingsCall, value: d.call.isEmpty ? w.hostSettingsCallUnset : d.call, onTap: host ? () => _editCall(d) : null),
       _ListRow(
         id: 'since',
-        label: '入职',
-        value: d.since.isEmpty ? '没写' : d.since,
+        label: w.hostSettingsSince,
+        value: d.since.isEmpty ? w.hostSettingsNotSet : d.since,
         onTap: host
             ? () async {
-                final v = (await _askText(context, '入职日', d.since, hint: hostToday()))?.trim();
+                final v = (await _askText(context, w.hostSettingsSinceTitle, d.since, hint: hostToday()))?.trim();
                 if (v == null) return;
                 if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(v)) {
                   d.since = v;
                 } else if (mounted) {
-                  sayBar(ScaffoldMessenger.maybeOf(this.context), '日期要写成 ${hostToday()} 这样');
+                  sayBar(ScaffoldMessenger.maybeOf(this.context), w.hostSettingsDateFormat(hostToday()));
                 }
               }
             : null,
       ),
       _ListRow(
         id: 'version',
-        label: '版本',
-        value: n == 0 ? '—' : '第 $n 版 · $since 起',
+        label: w.hostSettingsVersion,
+        value: n == 0 ? '—' : w.hostSettingsVersionSince(n, since),
         lines: 2,
         trailing: TextButton(
           key: const Key('host-version-up'),
           onPressed: host && d.since.isNotEmpty ? () => _versionUp(d) : null,
-          child: const Text('＋ 升一版'),
+          child: Text(w.hostSettingsVersionUp),
         ),
       ),
     ];
@@ -1490,15 +1512,16 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Widget _workload(BuildContext context, HostProfile? p) {
     final profiles = HostProfilesScope.maybeOf(context);
     final t = RappTokens.of(context);
+    final words = context.uiAWords;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const _Head('工作量', 'WORKLOAD'),
-      _ListRow(id: 'period-work', label: '这一期工时', value: hostHours(p?.period?.workMin)),
+      _Head(words.hostSettingsWorkload, 'WORKLOAD'),
+      _ListRow(id: 'period-work', label: words.hostSettingsPeriodWork, value: hostHours(p?.period?.workMin)),
       _ListRow(
         id: 'period-fee',
-        label: '这一期成本',
+        label: words.hostSettingsPeriodFee,
         value: switch (p?.period?.feeUsd) { final f? => '\$${hostMoney(f)}', _ => '—' },
       ),
-      _ListRow(id: 'total-work', label: '累计工时', value: hostHours(p?.total?.workMin)),
+      _ListRow(id: 'total-work', label: words.hostSettingsTotalWork, value: hostHours(p?.total?.workMin)),
       if (p == null)
         if (profiles?.problemOf(_id) case final w?)
           Padding(padding: const EdgeInsets.only(top: 8), child: Text(w, style: _base(context).copyWith(color: t.muted))),
@@ -1509,13 +1532,14 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   Future<void> _pickTool(HostSettingsDraft d) async {
     final tools = hostToolChoices(_got);
+    final w = context.uiAWords;
     final picked = await showDialog<String>(
       context: context,
       animationStyle: popupMotion(context),
       builder: (ctx) => SimpleDialog(
-        title: const Text('AI 工具'),
+        title: Text(w.hostSettingsTool),
         children: [
-          if (tools.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text(hostNoToolText)),
+          if (tools.isEmpty) Padding(padding: const EdgeInsets.all(16), child: Text(w.hostSettingsNoTool)),
           for (final h in tools)
             SimpleDialogOption(
               key: Key('host-tool-${h.program}'),
@@ -1537,7 +1561,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     if (!hostProgramOk(to)) return setState(() => _toolNote = hostProgramText);
     if (to == d.tool) return;
     final start = startFor(to, d.start);
-    setState(() => _toolNote = start == null ? '启动命令是你自己写的，没改' : null);
+    setState(() => _toolNote = start == null ? w.hostSettingsToolSelfWritten : null);
     if (start != null) d.start = start;
   }
 
@@ -1545,6 +1569,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Future<void> _editIdentity(HostSettingsDraft d) async {
     final link = _link;
     if (link == null) return;
+    final w = context.uiAWords;
     if (link.canPickAvatar) {
       Widget option(BuildContext ctx, String what, String text) => SimpleDialogOption(
             key: Key('host-edit-$what'),
@@ -1554,23 +1579,24 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       final what = await showDialog<String>(
         context: context,
         animationStyle: popupMotion(context),
-        builder: (ctx) => SimpleDialog(title: const Text('名字和头像'), children: [option(ctx, 'name', '改名字'), option(ctx, 'avatar', '换头像')]),
+        builder: (ctx) => SimpleDialog(title: Text(w.hostSettingsNameAvatar), children: [option(ctx, 'name', w.hostSettingsRename), option(ctx, 'avatar', w.hostSettingsChangeAvatar)]),
       );
       if (what == null || !mounted) return;
       if (what == 'avatar') return _pickAvatar(link, d);
     }
     if (!mounted) return;
-    final v = await _askText(context, '名字', d.name, maxLength: 40);
+    final v = await _askText(context, w.hostSettingsName, d.name, maxLength: 40);
     if (v != null && v.trim().isNotEmpty) d.name = v.trim();
   }
 
   Future<void> _pickAvatar(HostSettingsLink link, HostSettingsDraft d) async {
+    final w = context.uiAWords;
     String? why;
     try {
       final b = await link.pickAvatar();
       if (b == null || !mounted) return;
       if (b.length > 512 * 1024) {
-        why = '图片太大，最大 512 KB';
+        why = w.hostSettingsAvatarTooBig;
       } else {
         d.avatar = b;
       }
@@ -1582,13 +1608,14 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       why = '$e';
     }
     if (why != null && mounted) {
-      sayBar(ScaffoldMessenger.maybeOf(context), '头像没换成：$why');
+      sayBar(ScaffoldMessenger.maybeOf(context), w.hostSettingsAvatarFailed(why));
     }
   }
 
   Future<void> _editCall(HostSettingsDraft d) async {
-    final a = await _askForm(context, '它叫你', [_Field('host-call-field', d.call, hint: '空着就叫你东家', maxLength: 20)],
-        box: '所有 Host 都这么叫我', boxValue: _callAllBox);
+    final w = context.uiAWords;
+    final a = await _askForm(context, w.hostSettingsCall, [_Field('host-call-field', d.call, hint: w.hostSettingsCallHint, maxLength: 20)],
+        box: w.hostSettingsCallAll, boxValue: _callAllBox);
     if (a == null || !mounted) return;
     final v = a.values.first.trim();
     _callAllBox = a.box;
@@ -1599,7 +1626,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   Future<void> _versionUp(HostSettingsDraft d) async {
-    final note = await _askText(context, '这一版改了什么', '', hint: '一行，可以空着');
+    final w = context.uiAWords;
+    final note = await _askText(context, w.hostSettingsVersionNote, '', hint: w.hostSettingsVersionNoteHint);
     if (note == null) return;
     final today = hostToday();
     final v = [
@@ -1621,11 +1649,12 @@ TextStyle _mono(BuildContext context, double size, Color color) {
 
 TextStyle _tag(BuildContext context) => _mono(context, 12, RappTokens.of(context).muted).copyWith(letterSpacing: 1.4);
 
-const hostNoToolText = '这台设备上没找到能用的 AI 工具，可以选「其他…」自己填';
+/// [UiAL10n.hostSettingsNoTool] outside a widget.
+String get hostNoToolText => _w.hostSettingsNoTool;
 
 /// 其他…: the program of an AI tool the user names, trimmed; null when cancelled.
 Future<String?> askHostProgram(BuildContext context) async =>
-    (await _askText(context, 'AI 工具', '', hint: '程序名，比如 gemini、qwen、kimi'))?.trim();
+    (await _askText(context, context.uiAWords.hostSettingsTool, '', hint: context.uiAWords.hostSettingsProgramHint))?.trim();
 
 Future<String?> _askText(BuildContext context, String title, String initial, {String? hint, int? maxLength, int lines = 1}) async {
   final a = await _askForm(context, title, [_Field('host-ask-field', initial, hint: hint, maxLength: maxLength, lines: lines)]);
@@ -1705,8 +1734,8 @@ class _FormDialogState extends State<_FormDialog> {
           ]),
       ]),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
-        TextButton(onPressed: _done, child: const Text('确定')),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(context.commonWords.cancel)),
+        TextButton(onPressed: _done, child: Text(context.uiAWords.hostSettingsOk)),
       ],
     );
   }
@@ -1728,7 +1757,7 @@ class _NoComponents extends ChangeNotifier implements ComponentsSource {
   Future<void> refresh() async {}
   @override
   Future<ComponentSet> set(String component, {bool? on, Map<String, dynamic>? config, int? rev}) =>
-      Future.error(StateError('读不到这台设备的组件'));
+      Future.error(StateError(lookupUiAL10n(currentLanguage.locale).hostSettingsNoComponents));
 }
 
 // ---- pieces ----
@@ -1758,6 +1787,7 @@ class _TopBar extends StatelessWidget {
     final t = RappTokens.of(context);
     final base = _base(context);
     final dirty = changes > 0 && !writing;
+    final w = context.uiAWords;
     // A phone: the tabs get a row of their own under the bar.
     final width = MediaQuery.sizeOf(context).width;
     final narrow = width < _narrowAt;
@@ -1787,7 +1817,7 @@ class _TopBar extends StatelessWidget {
                                 ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r))
                                 : t.raiseBox(border: t.select),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Text(x.label,
+                          Text(x.label(w),
                               style: base.copyWith(
                                   color: x == tab ? t.pickInk : t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
                         ]),
@@ -1801,7 +1831,7 @@ class _TopBar extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(children: [
-          IconButton(key: const Key('host-back'), tooltip: '返回', onPressed: onBack, icon: Icon(Icons.arrow_back, color: t.text)),
+          IconButton(key: const Key('host-back'), tooltip: w.hostSettingsBack, onPressed: onBack, icon: Icon(Icons.arrow_back, color: t.text)),
           const SizedBox(width: 4),
           Text('Host', style: base.copyWith(color: t.text, fontWeight: FontWeight.w600)),
           const SizedBox(width: 20),
@@ -1817,9 +1847,9 @@ class _TopBar extends StatelessWidget {
           ] else
             const Spacer(),
           if (changes > 0) ...[
-            alertText(context, '改了 $changes 处', key: const Key('host-changes'), style: base),
+            alertText(context, w.hostSettingsChanges(changes), key: const Key('host-changes'), style: base),
             const SizedBox(width: 4),
-            TextButton(key: const Key('host-revert'), onPressed: writing ? null : onRevert, child: const Text('还原')),
+            TextButton(key: const Key('host-revert'), onPressed: writing ? null : onRevert, child: Text(w.hostSettingsRevert)),
             const SizedBox(width: 8),
           ],
           FilledButton(
@@ -1835,7 +1865,7 @@ class _TopBar extends StatelessWidget {
               disabledForegroundColor: t.muted,
               side: t.eink && !dirty ? t.side(t.muted) : null,
             ),
-            child: Text(writing ? '写入中' : '写入'),
+            child: Text(writing ? w.hostSettingsWriting : w.hostSettingsWrite),
           ),
         ]),
       ),
@@ -1863,9 +1893,9 @@ class _NoHost extends StatelessWidget {
     final t = RappTokens.of(context);
     return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(hostNoneText, style: _base(context).copyWith(color: t.text)),
+        Text(context.uiAWords.hostSettingsNone, style: _base(context).copyWith(color: t.text)),
         const SizedBox(height: 16),
-        FilledButton(key: const Key('host-onboard'), onPressed: onOnboard, child: const Text('上岗')),
+        FilledButton(key: const Key('host-onboard'), onPressed: onOnboard, child: Text(context.uiAWords.hostSettingsOnboard)),
       ]),
     );
   }
@@ -1903,8 +1933,8 @@ class _ApplyBanner extends StatelessWidget {
         runSpacing: 4,
         children: [
           alertText(context, problem.why, key: Key('$keys-why'), style: base.copyWith(fontWeight: FontWeight.w600)),
-          if (problem.retry) TextButton(key: Key('$keys-retry'), onPressed: busy ? null : onRetry, child: const Text('重试')),
-          if (problem.back) TextButton(key: Key('$keys-back'), onPressed: busy ? null : onBack, child: const Text('退回上次')),
+          if (problem.retry) TextButton(key: Key('$keys-retry'), onPressed: busy ? null : onRetry, child: Text(context.uiAWords.hostSettingsRetry)),
+          if (problem.back) TextButton(key: Key('$keys-back'), onPressed: busy ? null : onBack, child: Text(context.uiAWords.hostSettingsBackToLast)),
         ],
       ),
     );
@@ -1941,7 +1971,7 @@ class _TroubleBanner extends StatelessWidget {
         children: [
           alertText(context, reason, key: const Key('host-status-why'), style: base.copyWith(fontWeight: FontWeight.w600)),
           if (fix case final f?)
-            CommandFold(key: const Key('host-status-fix'), label: '怎么改', command: f, open: true, fontSize: (base.fontSize ?? 15) - 2),
+            CommandFold(key: const Key('host-status-fix'), label: context.uiAWords.hostSettingsHowToFix, command: f, open: true, fontSize: (base.fontSize ?? 15) - 2),
         ],
       ),
     );
@@ -1992,9 +2022,10 @@ class _StatusBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = _mono(context, _base(context).fontSize ?? 15, t.muted);
+    final w = context.uiAWords;
     final act = _ActChip(
       key: Key(atWork ? 'host-restart' : 'host-onboard-now'),
-      label: atWork ? '重新上岗…' : '立即上岗',
+      label: atWork ? w.hostSettingsRestart : w.hostSettingsOnboardNow,
       onTap: switch (onAct) { final f? => () => f(atWork), _ => null },
     );
     // A phone: the rounds get the first line to themselves, the rest goes under them (one line cut both short).
@@ -2006,7 +2037,7 @@ class _StatusBar extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             Text(rounds, key: const Key('host-rounds'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
             Row(children: [
-              Expanded(child: Text('Host 不能改这一页', key: const Key('host-readonly'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+              Expanded(child: Text(w.hostSettingsReadOnly, key: const Key('host-readonly'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
               const SizedBox(width: 12),
               act,
             ]),
@@ -2023,7 +2054,7 @@ class _StatusBar extends StatelessWidget {
           const SizedBox(width: 12),
           act,
           const SizedBox(width: 12),
-          Flexible(child: Text('Host 不能改这一页', key: const Key('host-readonly'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+          Flexible(child: Text(w.hostSettingsReadOnly, key: const Key('host-readonly'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
         ]),
       ),
     );
@@ -2057,6 +2088,7 @@ class _CronRow extends StatelessWidget {
     final t = RappTokens.of(context);
     final base = _base(context);
     final waits = job.pending && !answered;
+    final w = context.uiAWords;
     final color = job.enabled ? t.text : t.muted;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       InkWell(
@@ -2074,7 +2106,7 @@ class _CronRow extends StatelessWidget {
                 if (job.isCommand)
                   for (final l in job.runs)
                     Text(l, maxLines: waits ? null : 1, overflow: waits ? null : TextOverflow.ellipsis, style: base.copyWith(color: color)),
-                Text(waits ? '${job.note} · 等你批准' : job.note,
+                Text(waits ? w.hostSettingsCronWaits(job.note) : job.note,
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: waits ? t.warn : t.muted)),
               ]),
             ),
@@ -2087,12 +2119,12 @@ class _CronRow extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            RappButton.secondary(key: Key('cron-reject-${job.id}'), label: '不要', onPressed: onReject),
+            RappButton.secondary(key: Key('cron-reject-${job.id}'), label: w.hostSettingsCronReject, onPressed: onReject),
             const SizedBox(width: 8),
             if (edited || job.sig == null)
               alertText(context, cronWriteFirstText, key: Key('cron-write-first-${job.id}'), style: base)
             else
-              RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove),
+              RappButton.accent(key: Key('cron-approve-${job.id}'), label: w.hostSettingsCronApprove, onPressed: onApprove),
           ]),
         ),
     ]);
@@ -2125,6 +2157,7 @@ class _ModelMatrix extends StatelessWidget {
     // No letter spacing, as on the cards' marks (and the mock): Material's 0.5 would wrap names that fit.
     final base = _base(context).copyWith(letterSpacing: 0);
     final small = base.copyWith(fontSize: (base.fontSize ?? 15) - 2, color: t.muted);
+    final words = context.uiAWords;
     // Paper: no grey wash under 强 (the tier mark and 默认 say it).
     final Color? ground = t.eink ? null : t.muted.withValues(alpha: .06);
     // The makers' column: as wide as the widest icon and name, where they share a line.
@@ -2160,8 +2193,8 @@ class _ModelMatrix extends StatelessWidget {
       height: _headHeight,
       child: LayoutBuilder(builder: (context, c) {
         final column = (c.maxWidth - vendorWidth) / Tier.values.length - 20;
-        final under = column < strongBox + 8 + measure('默认', small);
-        final top = math.max(0.0, (_headHeight - modelMarkHeight(context) - 2 - measure('默认', small, high: true)) / 2);
+        final under = column < strongBox + 8 + measure(words.hostSettingsModelsDefault, small);
+        final top = math.max(0.0, (_headHeight - modelMarkHeight(context) - 2 - measure(words.hostSettingsModelsDefault, small, high: true)) / 2);
         return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SizedBox(width: vendorWidth),
           for (final tier in Tier.values)
@@ -2179,7 +2212,7 @@ class _ModelMatrix extends StatelessWidget {
                             ModelTierBox(tier),
                             if (tier == Tier.strong) ...[
                               const SizedBox(height: 2),
-                              Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
+                              Text(words.hostSettingsModelsDefault, key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
                             ],
                           ]),
                         ),
@@ -2188,7 +2221,7 @@ class _ModelMatrix extends StatelessWidget {
                         ModelTierBox(tier),
                         if (tier == Tier.strong) ...[
                           const SizedBox(width: 8),
-                          Text('默认', key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
+                          Text(words.hostSettingsModelsDefault, key: const Key('models-default'), maxLines: 1, softWrap: false, style: small),
                         ],
                       ]),
               ),
@@ -2277,7 +2310,7 @@ class _ModelMatrix extends StatelessWidget {
                               borderRadius: BorderRadius.circular(t.r),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                                child: Text('＋', semanticsLabel: '加一个${vendorName(l)}的模型到${tierWord(tier)}档', style: base.copyWith(color: t.fade(t.muted, .55))),
+                                child: Text('＋', semanticsLabel: words.hostSettingsModelsAddAt(vendorName(l), tierWord(tier)), style: base.copyWith(color: t.fade(t.muted, .55))),
                               ),
                             ),
                           ),
@@ -2350,6 +2383,7 @@ class _ModelPickDialogState extends State<_ModelPickDialog> {
     final t = RappTokens.of(context);
     final table = ModelTable.current;
     final current = widget.current, into = widget.into;
+    final w = context.uiAWords;
     String makerName(String v) => switch (vendorOf(v)) { final k? => table?.vendorNames[k] ?? v, _ => v };
     Widget option(HostModelOption o) {
       final on = current != null && o.isRow(current);
@@ -2365,9 +2399,9 @@ class _ModelPickDialogState extends State<_ModelPickDialog> {
     }
 
     final title = switch ((current, into)) {
-      (final c?, final i?) => '${makerName(c.vendor)} · ${tierWord(i)}档',
-      (null, final i?) => '加到${tierWord(i)}档',
-      _ => '加一个模型',
+      (final c?, final i?) => w.hostSettingsModelsPickTitle(makerName(c.vendor), tierWord(i)),
+      (null, final i?) => w.hostSettingsModelsAddTo(tierWord(i)),
+      _ => w.hostSettingsModelsAdd,
     };
     return SimpleDialog(
       title: Text(title),
@@ -2393,7 +2427,7 @@ class _ModelPickDialogState extends State<_ModelPickDialog> {
                 SimpleDialogOption(
                   key: Key('models-add-more-${g.vendor}'),
                   onPressed: () => setState(() => _open.add(g.vendor)),
-                  child: Text('更多 ▾', style: TextStyle(color: t.muted)),
+                  child: Text(w.hostSettingsMore, style: TextStyle(color: t.muted)),
                 ),
           ],
         if (current != null) ...[
@@ -2402,7 +2436,7 @@ class _ModelPickDialogState extends State<_ModelPickDialog> {
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 4, 16, 4),
             child: Row(children: [
-              Expanded(child: Text('放到别的档', style: TextStyle(color: t.muted))),
+              Expanded(child: Text(w.hostSettingsModelsMove, style: TextStyle(color: t.muted))),
               for (final tier in Tier.values)
                 InkWell(
                   key: Key('models-tier-${tier.name}'),
@@ -2412,7 +2446,7 @@ class _ModelPickDialogState extends State<_ModelPickDialog> {
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                     child: Semantics(
                       selected: current.tier == tier.name,
-                      label: '${tierWord(tier)}档',
+                      label: w.hostSettingsTier(tierWord(tier)),
                       child: Opacity(opacity: current.tier == tier.name ? 1 : .55, child: ModelTierBox(tier)),
                     ),
                   ),
@@ -2422,7 +2456,7 @@ class _ModelPickDialogState extends State<_ModelPickDialog> {
           SimpleDialogOption(
             key: const Key('models-delete'),
             onPressed: () => _done((pick: null, move: null, delete: true)),
-            child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text('删掉 ${hostModelCellText(current)}')),
+            child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text(w.hostSettingsModelsDelete(hostModelCellText(current)))),
           ),
         ],
       ],
@@ -2560,13 +2594,14 @@ class _Band extends StatelessWidget {
         );
     // A landscape band under 1000 (or a short one) has one line for the chips: the call gives way.
     final tight = wide && (short || MediaQuery.sizeOf(context).width < hostWideAt);
-    final onDutyChip = chip(onDuty ? '● 在岗' : '● 离岗', color: onDuty ? t.on : t.muted);
-    final callChip = chip('叫你 ${call.isEmpty ? '东家' : call}');
+    final w = context.uiAWords;
+    final onDutyChip = chip(onDuty ? w.hostSettingsOnDuty : w.hostSettingsOffDuty, color: onDuty ? t.on : t.muted);
+    final callChip = chip(call.isEmpty ? w.hostSettingsCallChipOwner : w.hostSettingsCallChip(call));
     final who = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
       nameText,
       SizedBox(height: short ? 0 : 4),
       // Portrait has the height for a second line (a phone's width cuts it at one).
-      Text(v == null ? deviceName : ['第 ${v.n} 版', if (v.note?.trim() case final n? when n.isNotEmpty) n, deviceName].join(' · '),
+      Text(v == null ? deviceName : [w.hostSettingsVersionN(v.n), if (v.note?.trim() case final n? when n.isNotEmpty) n, deviceName].join(' · '),
           key: const Key('host-version-line'), maxLines: wide ? 1 : 2, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
       SizedBox(height: short ? 2 : 8),
       if (tight)
@@ -2579,11 +2614,11 @@ class _Band extends StatelessWidget {
     // The numbers' size: a short band's, a phone's (four in its width), else the full one.
     final size = short ? 28.0 : (narrow ? 32.0 : 40.0);
     final vitals = [
-      _Vital('入职', 'DAY', p?.day == null ? '—' : '${p!.day}', '天', size: size),
-      _Vital('今天工时', 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h', size: size),
+      _Vital(w.hostSettingsSince, 'DAY', p?.day == null ? '—' : '${p!.day}', w.hostSettingsUnitDays, size: size),
+      _Vital(w.hostSettingsVitalToday, 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h', size: size),
       // A ratio, in 倍.
-      _Vital('用满率', 'LOAD', fill == null ? '—' : fill.toStringAsFixed(1), '倍', size: size),
-      _Vital('待定', 'ASK', asks == null ? '—' : '$asks', '件', size: size),
+      _Vital(w.hostSettingsVitalFill, 'LOAD', fill == null ? '—' : fill.toStringAsFixed(1), w.hostSettingsUnitTimes, size: size),
+      _Vital(w.hostSettingsVitalAsk, 'ASK', asks == null ? '—' : '$asks', w.hostSettingsUnitItems, size: size),
     ];
     final days = _Days(p?.recent ?? const []);
     if (wide) {
@@ -2718,7 +2753,7 @@ class _Days extends StatelessWidget {
         ]),
       ),
       const SizedBox(height: 6),
-      Text('14 天在岗 · 平均 ${avg == null ? '—' : '${avg.round()}%'}',
+      Text(context.uiAWords.hostSettingsDaysOnDuty(avg == null ? '—' : '${avg.round()}%'),
           maxLines: 1, overflow: TextOverflow.ellipsis, style: _base(context).copyWith(color: t.muted)),
     ]);
   }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../connect_qr.dart' show notRappCode;
 import '../hub_client.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../phone/widgets.dart' show PhoneButton, phoneTap;
 import 'add_device_form.dart' show clipboardText, scanWords, tryConnect;
@@ -68,7 +69,7 @@ class _LanStartState extends State<LanStart> {
     _start();
     final clip = await clipboardText();
     if (!mounted) return;
-    await _use(clip, missing: '剪贴板里没有连接串');
+    await _use(clip, missing: context.uiAWords.lanStartNoConnectString);
   }
 
   /// 扫码添加: the scanner at once. A code goes the way a paste goes; closed without one, nothing is said.
@@ -94,12 +95,13 @@ class _LanStartState extends State<LanStart> {
   /// takes the card away.
   Future<void> _use(String? raw, {required String missing}) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final w = context.uiAWords;
     final onAdded = widget.onAdded;
     final r = await tryConnect(widget.hub, raw, missing: missing, onNamed: (name) {
       if (mounted) setState(() => _connecting = name);
     });
     if (r.id case final id?) {
-      sayBar(messenger, '已加上 ${r.name}');
+      sayBar(messenger, w.lanStartAdded('${r.name}'));
       onAdded(id);
     }
     if (mounted) {
@@ -119,6 +121,7 @@ class _LanStartState extends State<LanStart> {
     final head = style.copyWith(color: t.text, fontWeight: FontWeight.w600);
     final note = style.copyWith(color: t.muted);
     final access = widget.onAccess, demo = widget.onDemo;
+    final w = context.uiAWords;
     VoidCallback? on(VoidCallback f) => _busy ? null : f;
     Widget button(String label, Key key, VoidCallback onTap, {bool primary = false}) => phone
         ? PhoneButton(key: key, label: label, onPressed: on(onTap), primary: primary)
@@ -143,17 +146,17 @@ class _LanStartState extends State<LanStart> {
       padding: const EdgeInsets.all(16),
       decoration: t.panelBox(),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('还没有设备', style: head),
+        Text(w.lanStartNoDevices, style: head),
         const SizedBox(height: 12),
-        button('扫码添加', const Key('lan-start-scan'), _scan, primary: true),
+        button(w.lanStartScan, const Key('lan-start-scan'), _scan, primary: true),
         gap,
-        button('粘贴连接串', const Key('lan-start-paste'), _paste),
+        button(w.lanStartPaste, const Key('lan-start-paste'), _paste),
         if (_connecting case final name?)
-          Padding(padding: const EdgeInsets.only(top: 8), child: Text('正在连接 $name…', style: note)),
+          Padding(padding: const EdgeInsets.only(top: 8), child: Text(w.lanStartConnecting(name), style: note)),
         gap,
-        weak('手动填 ID 和密码', const Key('lan-start-add'), widget.onManual),
-        if (demo != null) weak('看演示', const Key('lan-start-demo'), demo),
-        Padding(padding: const EdgeInsets.only(top: 8), child: Text('在电脑的 rApp 里能看到二维码', style: note)),
+        weak(w.lanStartManual, const Key('lan-start-add'), widget.onManual),
+        if (demo != null) weak(w.lanStartDemo, const Key('lan-start-demo'), demo),
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text(w.lanStartQrNote, style: note)),
         if (access != null)
           InkWell(
             key: const Key('lan-start-access'),
@@ -162,7 +165,7 @@ class _LanStartState extends State<LanStart> {
               constraints: BoxConstraints(minHeight: phone ? phoneTap : controlHeightOf(context)),
               alignment: Alignment.centerLeft,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Flexible(child: Text('离开 Wi-Fi 也想连？', style: note)),
+                Flexible(child: Text(w.lanStartAway, style: note)),
                 Text(' ›', style: note),
               ]),
             ),
@@ -177,7 +180,7 @@ class _LanStartState extends State<LanStart> {
             alignment: Alignment.centerLeft,
             child: RappButton.quiet(
               key: const Key('lan-start-settings'),
-              label: '去设置',
+              label: w.lanStartSettings,
               onPressed: () => mobileChannel.openSettings(),
             ),
           ),

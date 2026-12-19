@@ -3,23 +3,28 @@
 import 'package:flutter/material.dart';
 
 import '../host_settings_model.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import 'tokens.dart';
 import 'alert_marks.dart';
 import 'controls.dart' show RappDropdown, RappMenuItem;
 
 enum _When { daily, weekdays, weekly, every, at, cron }
 
-const _whenWords = {
-  _When.daily: '每天',
-  _When.weekdays: '工作日',
-  _When.weekly: '每周',
-  _When.every: '每隔一段时间',
-  _When.at: '只一次',
-  _When.cron: '自己写 cron 表达式',
-};
+Map<_When, String> _whenWords(UiAL10n w) => {
+      _When.daily: w.hostCronDaily,
+      _When.weekdays: w.hostCronWeekdays,
+      _When.weekly: w.hostCronWeekly,
+      _When.every: w.hostCronEvery,
+      _When.at: w.hostCronOnce,
+      _When.cron: w.hostCronOwnExpr,
+    };
 
-const _days = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-const _units = {'m': '分钟', 'h': '小时', 'd': '天'};
+/// The days of the week, Sunday first (cron's 0).
+List<String> _days(UiAL10n w) => [w.hostCronSun, w.hostCronMon, w.hostCronTue, w.hostCronWed, w.hostCronThu, w.hostCronFri, w.hostCronSat];
+
+/// The units of 每隔, by their letter in `every`.
+Map<String, String> _units(UiAL10n w) => {'m': w.hostCronMinutes, 'h': w.hostCronHours, 'd': w.hostCronDays};
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -119,38 +124,40 @@ class _CronJobDialogState extends State<CronJobDialog> {
 
   /// The schedule as the form says it, or why not.
   (Map<String, dynamic>?, String?) _schedule() {
+    final w = context.uiAWords;
     switch (_when) {
       case _When.daily || _When.weekdays || _When.weekly:
         final t = _hm(_time.text);
-        if (t == null) return (null, '时间要写成 09:00 这样');
+        if (t == null) return (null, w.hostCronBadTime);
         final days = switch (_when) { _When.weekdays => '1-5', _When.weekly => '$_day', _ => '*' };
         return ({'kind': 'cron', 'expr': '${t.$2} ${t.$1} * * $days'}, null);
       case _When.every:
         final n = int.tryParse(_every.text.trim());
-        if (n == null || n < 1) return (null, '间隔要写一个大于 0 的数');
+        if (n == null || n < 1) return (null, w.hostCronBadEvery);
         return ({'kind': 'every', 'every': '$n$_unit'}, null);
       case _When.at:
         final m = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2})[:：](\d{2})$').firstMatch(_at.text.trim());
-        if (m == null) return (null, '时刻要写成 2026-12-12 15:00 这样');
+        if (m == null) return (null, w.hostCronBadAt);
         final v = [for (var i = 1; i <= 5; i++) int.parse(m.group(i)!)];
         final t = DateTime(v[0], v[1], v[2], v[3], v[4]);
-        if (t.month != v[1] || t.day != v[2] || v[3] > 23 || v[4] > 59) return (null, '没有这个时刻');
+        if (t.month != v[1] || t.day != v[2] || v[3] > 23 || v[4] > 59) return (null, w.hostCronNoSuchTime);
         return ({'kind': 'at', 'at': '${v[0]}-${_two(v[1])}-${_two(v[2])}T${_two(v[3])}:${_two(v[4])}'}, null);
       case _When.cron:
         final expr = _expr.text.trim().split(RegExp(r'\s+')).join(' ');
-        if (expr.split(' ').length != 5) return (null, 'cron 表达式要写 5 段：分 时 日 月 星期');
+        if (expr.split(' ').length != 5) return (null, w.hostCronBadExpr);
         final tz = widget.job?.schedule['tz'];
         return ({'kind': 'cron', 'expr': expr, if (tz is String && tz.isNotEmpty) 'tz': tz}, null);
     }
   }
 
   void _save() {
+    final w = context.uiAWords;
     final (schedule, why) = _schedule();
     final text = _text.text.trim();
     final error = why ??
-        (text.isEmpty ? (_command ? '命令要写' : '送什么话要写') : null) ??
-        (text.contains('\n') ? '只能写一行' : null) ??
-        (_name.text.trim().characters.length > 40 ? '名字最多 40 个字' : null);
+        (text.isEmpty ? (_command ? w.hostCronNeedCommand : w.hostCronNeedMessage) : null) ??
+        (text.contains('\n') ? w.hostCronOneLine : null) ??
+        (_name.text.trim().characters.length > 40 ? w.hostCronNameTooLong : null);
     if (error != null) return setState(() => _error = error);
     final old = widget.job;
     final keep = old != null && old.isCommand ? old.payload : const <String, dynamic>{};
@@ -175,25 +182,27 @@ class _CronJobDialogState extends State<CronJobDialog> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
+    final whenWords = _whenWords(w), days = _days(w), units = _units(w);
     InputDecoration label(String l, [String? hint]) => InputDecoration(labelText: l, hintText: hint);
     Widget gap() => const SizedBox(height: 12);
-    final timeField = TextField(key: const Key('cron-time'), controller: _time, decoration: label('几点', '09:00'));
+    final timeField = TextField(key: const Key('cron-time'), controller: _time, decoration: label(w.hostCronTime, '09:00'));
     return AlertDialog(
       key: const Key('cron-dialog'),
-      title: Text(widget.job == null ? '加一条定时任务' : '改定时任务'),
+      title: Text(widget.job == null ? w.hostCronAddTitle : w.hostCronEditTitle),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            TextField(key: const Key('cron-name'), controller: _name, autofocus: widget.job == null, decoration: label('名字', '比如：看日志')),
+            TextField(key: const Key('cron-name'), controller: _name, autofocus: widget.job == null, decoration: label(w.hostCronName, w.hostCronNameHint)),
             gap(),
             t.eink
-                ? _paperPick(context, const Key('cron-kind'), '什么时候', _when, _whenWords, (v) => setState(() => _when = v))
+                ? _paperPick(context, const Key('cron-kind'), w.hostCronWhen, _when, whenWords, (v) => setState(() => _when = v))
                 : DropdownButtonFormField<_When>(
               key: const Key('cron-kind'),
               initialValue: _when,
-              decoration: label('什么时候'),
-              items: [for (final e in _whenWords.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+              decoration: label(w.hostCronWhen),
+              items: [for (final e in whenWords.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
               onChanged: (v) => setState(() => _when = v ?? _when),
             ),
             gap(),
@@ -201,13 +210,13 @@ class _CronJobDialogState extends State<CronJobDialog> {
               _When.daily || _When.weekdays => [timeField],
               _When.weekly => [
                   t.eink
-                      ? _paperPick(context, const Key('cron-day'), '星期几', _day, {for (final d in [1, 2, 3, 4, 5, 6, 0]) d: _days[d]},
+                      ? _paperPick(context, const Key('cron-day'), w.hostCronDay, _day, {for (final d in [1, 2, 3, 4, 5, 6, 0]) d: days[d]},
                           (v) => setState(() => _day = v))
                       : DropdownButtonFormField<int>(
                     key: const Key('cron-day'),
                     initialValue: _day,
-                    decoration: label('星期几'),
-                    items: [for (final d in [1, 2, 3, 4, 5, 6, 0]) DropdownMenuItem(value: d, child: Text(_days[d]))],
+                    decoration: label(w.hostCronDay),
+                    items: [for (final d in [1, 2, 3, 4, 5, 6, 0]) DropdownMenuItem(value: d, child: Text(days[d]))],
                     onChanged: (v) => setState(() => _day = v ?? _day),
                   ),
                   gap(),
@@ -217,35 +226,35 @@ class _CronJobDialogState extends State<CronJobDialog> {
                   Row(children: [
                     Expanded(
                         child: TextField(
-                            key: const Key('cron-every'), controller: _every, keyboardType: TextInputType.number, decoration: label('每隔'))),
+                            key: const Key('cron-every'), controller: _every, keyboardType: TextInputType.number, decoration: label(w.hostCronEveryLabel))),
                     const SizedBox(width: 12),
                     Expanded(
                       child: t.eink
-                          ? _paperPick(context, const Key('cron-unit'), '单位', _unit, _units, (v) => setState(() => _unit = v))
+                          ? _paperPick(context, const Key('cron-unit'), w.hostCronUnit, _unit, units, (v) => setState(() => _unit = v))
                           : DropdownButtonFormField<String>(
                         key: const Key('cron-unit'),
                         initialValue: _unit,
-                        decoration: label('单位'),
-                        items: [for (final e in _units.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                        decoration: label(w.hostCronUnit),
+                        items: [for (final e in units.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
                         onChanged: (v) => setState(() => _unit = v ?? _unit),
                       ),
                     ),
                   ]),
                 ],
-              _When.at => [TextField(key: const Key('cron-at'), controller: _at, decoration: label('哪天几点', '2026-12-12 15:00'))],
-              _When.cron => [TextField(key: const Key('cron-expr'), controller: _expr, decoration: label('cron 表达式', '0 9 * * 1-5'))],
+              _When.at => [TextField(key: const Key('cron-at'), controller: _at, decoration: label(w.hostCronAt, '2026-12-12 15:00'))],
+              _When.cron => [TextField(key: const Key('cron-expr'), controller: _expr, decoration: label(w.hostCronExpr, '0 9 * * 1-5'))],
             },
             gap(),
             t.eink
-                ? _paperPick(context, const Key('cron-what'), '做什么', _command, const {false: '给 Host 送一句话', true: '跑一条命令'},
+                ? _paperPick(context, const Key('cron-what'), w.hostCronWhat, _command, {false: w.hostCronSendLine, true: w.hostCronRunCommand},
                     (v) => setState(() => _command = v))
                 : DropdownButtonFormField<bool>(
               key: const Key('cron-what'),
               initialValue: _command,
-              decoration: label('做什么'),
-              items: const [
-                DropdownMenuItem(value: false, child: Text('给 Host 送一句话')),
-                DropdownMenuItem(value: true, child: Text('跑一条命令')),
+              decoration: label(w.hostCronWhat),
+              items: [
+                DropdownMenuItem(value: false, child: Text(w.hostCronSendLine)),
+                DropdownMenuItem(value: true, child: Text(w.hostCronRunCommand)),
               ],
               onChanged: (v) => setState(() => _command = v ?? _command),
             ),
@@ -253,12 +262,12 @@ class _CronJobDialogState extends State<CronJobDialog> {
             TextField(
               key: const Key('cron-text'),
               controller: _text,
-              decoration: label(_command ? '命令' : '送什么话', _command ? '在 Host 目录里跑，比如 ./backup.sh' : '比如：看看昨天的日志'),
+              decoration: label(_command ? w.hostCronCommand : w.hostCronMessage, _command ? w.hostCronCommandHint : w.hostCronMessageHint),
             ),
             if (_command)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text('出错了才叫醒 Host，不花它的额度', style: TextStyle(color: t.muted)),
+                child: Text(w.hostCronCommandNote, style: TextStyle(color: t.muted)),
               ),
             if (_error case final e?)
               Padding(padding: const EdgeInsets.only(top: 8), child: alertText(context, e, key: const Key('cron-error'))),
@@ -267,9 +276,9 @@ class _CronJobDialogState extends State<CronJobDialog> {
       ),
       actions: [
         if (widget.job != null)
-          TextButton(key: const Key('cron-delete'), onPressed: () => Navigator.of(context).pop(CronJobDialog.delete), child: const Text('删掉')),
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
-        TextButton(key: const Key('cron-save'), onPressed: _save, child: const Text('确定')),
+          TextButton(key: const Key('cron-delete'), onPressed: () => Navigator.of(context).pop(CronJobDialog.delete), child: Text(w.hostCronDelete)),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(context.commonWords.cancel)),
+        TextButton(key: const Key('cron-save'), onPressed: _save, child: Text(w.hostCronOk)),
       ],
     );
   }

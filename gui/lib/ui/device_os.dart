@@ -2,6 +2,9 @@
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+
 enum DeviceOs { macos, windows, omarchy, linux, ipad, iphone, androidTablet, androidPhone, unknown }
 
 /// A device's `os` as its service reports it; anything this build does not know is [DeviceOs.unknown].
@@ -25,9 +28,9 @@ String osWord(DeviceOs os) => switch (os) {
       DeviceOs.linux => 'Linux',
       DeviceOs.ipad => 'iPad',
       DeviceOs.iphone => 'iPhone',
-      DeviceOs.androidTablet => 'Android 平板',
-      DeviceOs.androidPhone => 'Android 手机',
-      DeviceOs.unknown => '系统未知',
+      DeviceOs.androidTablet => lookupUiAL10n(currentLanguage.locale).deviceOsAndroidTablet,
+      DeviceOs.androidPhone => lookupUiAL10n(currentLanguage.locale).deviceOsAndroidPhone,
+      DeviceOs.unknown => lookupUiAL10n(currentLanguage.locale).deviceOsUnknown,
     };
 
 /// The path the service also checks: Omarchy is a Linux whose shell config is installed.

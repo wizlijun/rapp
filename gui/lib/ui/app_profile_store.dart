@@ -8,17 +8,21 @@ import '../embed/app_profile.dart';
 import '../embed/session_port.dart';
 import '../embed/stream_choice.dart';
 import '../embed/window_rules.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
 
 const appsFile = 'apps.json';
-const appsLoadProblem = 'app 配置没有读到，已从空白开始';
-const appsSaveProblem = 'app 配置没有存上';
+String get appsLoadProblem => _w.appProfileLoadProblem;
+String get appsSaveProblem => _w.appProfileSaveProblem;
+
+UiAL10n get _w => lookupUiAL10n(currentLanguage.locale);
 
 enum ProfileSource { builtin, mine, changed }
 
 String sourceLabel(ProfileSource s) => switch (s) {
-      ProfileSource.builtin => '内置',
-      ProfileSource.mine => '我的',
-      ProfileSource.changed => '内置 + 我改过',
+      ProfileSource.builtin => _w.appProfileBuiltin,
+      ProfileSource.mine => _w.appProfileMine,
+      ProfileSource.changed => _w.appProfileChanged,
     };
 
 class ProfileRow {
@@ -49,6 +53,10 @@ class AppProfileStore extends ChangeNotifier {
   final List<AppProfile> builtin;
   final List<AppProfile> _mine;
   String? problem;
+
+  /// [problem] is [appsSaveProblem]: the last save failed (told by this flag, not by comparing the words).
+  bool get saveFailed => _saveFailed;
+  bool _saveFailed = false;
 
   List<AppProfile> get mine => _mine;
 
@@ -229,19 +237,29 @@ class AppProfileStore extends ChangeNotifier {
       ..addAll(mine);
     try {
       _save();
-      if (problem == appsSaveProblem) problem = null;
+      _saved();
     } catch (_) {
-      problem = appsSaveProblem;
+      _saveFailedNow();
     }
     notifyListeners();
+  }
+
+  void _saved() {
+    if (_saveFailed) problem = null;
+    _saveFailed = false;
+  }
+
+  void _saveFailedNow() {
+    problem = appsSaveProblem;
+    _saveFailed = true;
   }
 
   void _commit() {
     try {
       _save();
-      if (problem == appsSaveProblem) problem = null;
+      _saved();
     } catch (_) {
-      problem = appsSaveProblem;
+      _saveFailedNow();
     }
     notifyListeners();
     onCommit?.call();

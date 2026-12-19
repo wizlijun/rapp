@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show TermRow;
 import '../term/term_id.dart' show termDisplayName;
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import 'card_menu.dart' show CardMenuAction;
 import 'controls.dart';
 import 'main_state.dart';
@@ -14,10 +17,13 @@ import 'session_model.dart' show SessionEntry;
 /// The row's key, on every card.
 const quitKey = Key('menu-quit');
 
+/// The row's word, made outside a widget, in the app's language.
+String get _quitWord => lookupUiAL10n(currentLanguage.locale).cardQuitQuit;
+
 /// 「退出」 of session card [e]: grey while its device cannot be reached.
 CardMenuAction quitAction(MainState state, SessionEntry e) => CardMenuAction(
       key: quitKey,
-      label: '退出',
+      label: _quitWord,
       enabled: state.hubUsable && !state.deviceOffline(e.id),
       onPick: (c, _) => quitAsking(c, state, e),
     );
@@ -25,7 +31,7 @@ CardMenuAction quitAction(MainState state, SessionEntry e) => CardMenuAction(
 /// 「退出」 of 本机's terminal row [r].
 CardMenuAction quitLocalAction(MainState state, String localId, TermRow r) => CardMenuAction(
       key: quitKey,
-      label: '退出',
+      label: _quitWord,
       onPick: (c, _) async {
         if (!r.dead && MainState.unfinished(r.ps)) {
           final q = MainState.quitRunningQuestion(termDisplayName(r.shown, r.host), r.ps!);
@@ -42,8 +48,9 @@ Future<void> quitAsking(BuildContext context, MainState state, SessionEntry e) a
   await state.quitCard(e);
 }
 
-/// The question [question], [cancel] (focused: Return keeps it) and [ok]. True: go ahead.
-Future<bool> confirmQuit(BuildContext context, String question, {String ok = '退出', String cancel = '取消'}) async =>
+/// The question [question], [cancel] (focused: Return keeps it; 「取消」 when null) and [ok] (「退出」 when null). True: go
+/// ahead.
+Future<bool> confirmQuit(BuildContext context, String question, {String? ok, String? cancel}) async =>
     await showDialog<bool>(
       context: context,
       animationStyle: popupMotion(context),
@@ -52,8 +59,11 @@ Future<bool> confirmQuit(BuildContext context, String question, {String ok = '�
     true;
 
 class QuitDialog extends StatefulWidget {
-  const QuitDialog({super.key, required this.question, this.ok = '退出', this.cancel = '取消'});
-  final String question, ok, cancel;
+  const QuitDialog({super.key, required this.question, this.ok, this.cancel});
+  final String question;
+
+  /// Null: 「退出」 and 「取消」.
+  final String? ok, cancel;
 
   @override
   State<QuitDialog> createState() => _QuitDialogState();
@@ -83,13 +93,13 @@ class _QuitDialogState extends State<QuitDialog> {
         actions: [
           RappButton.quiet(
             key: const Key('quit-cancel'),
-            label: widget.cancel,
+            label: widget.cancel ?? context.commonWords.cancel,
             focusNode: _cancel,
             onPressed: () => Navigator.pop(context, false),
           ),
           RappButton.danger(
             key: const Key('quit-ok'),
-            label: widget.ok,
+            label: widget.ok ?? context.uiAWords.cardQuitQuit,
             onPressed: () => Navigator.pop(context, true),
           ),
         ],
