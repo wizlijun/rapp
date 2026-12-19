@@ -652,5 +652,11 @@
   "platformCapsCredentialManager": "資格情報マネージャー",
   "platformCapsKeychain": "キーチェーン",
   "serviceControlConfigFailed": "サービスの設定を書き込めませんでした：{error}",
-  "serviceControlCommandFailed": "サービスのコマンドを実行できませんでした：{error}"
+  "serviceControlCommandFailed": "サービスのコマンドを実行できませんでした：{error}",
+  "componentStatusUnsupported": "このデバイスでは使えません",
+  "componentStatusStarting": "オンにしています…",
+  "componentStatusRunning": "動作中",
+  "componentStatusDegraded": "一部のみ動作",
+  "componentStatusError": "エラー",
+  "componentStatusOff": "オフ"
 }

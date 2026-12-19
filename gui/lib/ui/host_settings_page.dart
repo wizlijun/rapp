@@ -1550,7 +1550,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             SimpleDialogOption(
               key: const Key('host-tool-other'),
               onPressed: () => Navigator.of(ctx).pop(''),
-              child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text(hostOtherTool)),
+              child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(hostOtherTool)),
             ),
         ],
       ),

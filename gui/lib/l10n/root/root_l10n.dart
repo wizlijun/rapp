@@ -4008,6 +4008,42 @@ abstract class RootL10n {
   /// In en, this message translates to:
   /// **'The service command didn’t run: {error}'**
   String serviceControlCommandFailed(String error);
+
+  /// 组件页：这台设备不支持这个组件
+  ///
+  /// In en, this message translates to:
+  /// **'Not supported on this device'**
+  String get componentStatusUnsupported;
+
+  /// 组件状态：正在开启
+  ///
+  /// In en, this message translates to:
+  /// **'Turning on…'**
+  String get componentStatusStarting;
+
+  /// 组件状态：运行中
+  ///
+  /// In en, this message translates to:
+  /// **'Running'**
+  String get componentStatusRunning;
+
+  /// 组件状态：部分可用
+  ///
+  /// In en, this message translates to:
+  /// **'Partly working'**
+  String get componentStatusDegraded;
+
+  /// 组件状态：出错
+  ///
+  /// In en, this message translates to:
+  /// **'Error'**
+  String get componentStatusError;
+
+  /// 组件状态：关（开关的「关」）
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get componentStatusOff;
 }
 
 class _RootL10nDelegate extends LocalizationsDelegate<RootL10n> {

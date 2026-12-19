@@ -186,6 +186,204 @@ abstract class CommonL10n {
   /// In en, this message translates to:
   /// **'Language: {language}'**
   String languageNow(String language);
+
+  /// 共用词（各片报上来的，保存）
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get save;
+
+  /// 共用词（各片报上来的，已保存）
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get saved;
+
+  /// 共用词（各片报上来的，确定）
+  ///
+  /// In en, this message translates to:
+  /// **'OK'**
+  String get ok;
+
+  /// 共用词（各片报上来的，重试）
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get retry;
+
+  /// 共用词（各片报上来的，再试一次）
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get tryAgain;
+
+  /// 共用词（各片报上来的，下一步）
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get next;
+
+  /// 共用词（各片报上来的，返回）
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get back;
+
+  /// 共用词（各片报上来的，删除）
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get delete;
+
+  /// 共用词（各片报上来的，编辑）
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get edit;
+
+  /// 共用词（各片报上来的，刷新）
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get refresh;
+
+  /// 共用词（各片报上来的，读取中…）
+  ///
+  /// In en, this message translates to:
+  /// **'Loading…'**
+  String get loading;
+
+  /// 共用词（各片报上来的，完成）
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get done;
+
+  /// 共用词（各片报上来的，在线）
+  ///
+  /// In en, this message translates to:
+  /// **'Online'**
+  String get online;
+
+  /// 共用词（各片报上来的，离线）
+  ///
+  /// In en, this message translates to:
+  /// **'Offline'**
+  String get offline;
+
+  /// 共用词（各片报上来的，退出）
+  ///
+  /// In en, this message translates to:
+  /// **'Quit'**
+  String get quit;
+
+  /// 共用词（各片报上来的，粘贴）
+  ///
+  /// In en, this message translates to:
+  /// **'Paste'**
+  String get paste;
+
+  /// 共用词（各片报上来的，更多）
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get more;
+
+  /// 共用词（各片报上来的，发送）
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get send;
+
+  /// 共用词（各片报上来的，知道了）
+  ///
+  /// In en, this message translates to:
+  /// **'Got it'**
+  String get gotIt;
+
+  /// 共用词（各片报上来的，打开系统设置）
+  ///
+  /// In en, this message translates to:
+  /// **'Open System Settings'**
+  String get openSystemSettings;
+
+  /// 共用词（各片报上来的，本机）
+  ///
+  /// In en, this message translates to:
+  /// **'This device'**
+  String get thisDevice;
+
+  /// 共用词（各片报上来的，重连）
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnect'**
+  String get reconnect;
+
+  /// 共用词（各片报上来的，断开）
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect'**
+  String get disconnect;
+
+  /// 共用词（各片报上来的，分享）
+  ///
+  /// In en, this message translates to:
+  /// **'Share'**
+  String get share;
+
+  /// 共用词（各片报上来的，恢复默认）
+  ///
+  /// In en, this message translates to:
+  /// **'Restore defaults'**
+  String get restoreDefaults;
+
+  /// 共用词（各片报上来的，未设置）
+  ///
+  /// In en, this message translates to:
+  /// **'Not set'**
+  String get notSet;
+
+  /// 共用词（各片报上来的，稍后）
+  ///
+  /// In en, this message translates to:
+  /// **'Later'**
+  String get later;
+
+  /// 共用词（各片报上来的，安装）
+  ///
+  /// In en, this message translates to:
+  /// **'Install'**
+  String get install;
+
+  /// 共用词（各片报上来的，未知）
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown'**
+  String get unknown;
+
+  /// 共用词（各片报上来的，连接中）
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting'**
+  String get connecting;
+
+  /// 共用词（各片报上来的，打开）
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get open;
+
+  /// 共用词（各片报上来的，新建）
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get newItem;
+
+  /// 共用词（各片报上来的，允许）
+  ///
+  /// In en, this message translates to:
+  /// **'Allow'**
+  String get allow;
 }
 
 class _CommonL10nDelegate extends LocalizationsDelegate<CommonL10n> {

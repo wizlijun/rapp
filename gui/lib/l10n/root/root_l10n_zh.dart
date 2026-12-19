@@ -2313,4 +2313,22 @@ class RootL10nZh extends RootL10n {
   String serviceControlCommandFailed(String error) {
     return '服务命令没执行成功：$error';
   }
+
+  @override
+  String get componentStatusUnsupported => '这台设备不支持';
+
+  @override
+  String get componentStatusStarting => '正在开启…';
+
+  @override
+  String get componentStatusRunning => '运行中';
+
+  @override
+  String get componentStatusDegraded => '部分可用';
+
+  @override
+  String get componentStatusError => '出错';
+
+  @override
+  String get componentStatusOff => '关';
 }

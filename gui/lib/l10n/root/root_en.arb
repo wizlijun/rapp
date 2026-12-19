@@ -3300,5 +3300,29 @@
         "type": "String"
       }
     }
+  },
+  "componentStatusUnsupported": "Not supported on this device",
+  "@componentStatusUnsupported": {
+    "description": "组件页：这台设备不支持这个组件"
+  },
+  "componentStatusStarting": "Turning on…",
+  "@componentStatusStarting": {
+    "description": "组件状态：正在开启"
+  },
+  "componentStatusRunning": "Running",
+  "@componentStatusRunning": {
+    "description": "组件状态：运行中"
+  },
+  "componentStatusDegraded": "Partly working",
+  "@componentStatusDegraded": {
+    "description": "组件状态：部分可用"
+  },
+  "componentStatusError": "Error",
+  "@componentStatusError": {
+    "description": "组件状态：出错"
+  },
+  "componentStatusOff": "Off",
+  "@componentStatusOff": {
+    "description": "组件状态：关（开关的「关」）"
   }
 }

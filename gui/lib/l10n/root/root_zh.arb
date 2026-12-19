@@ -651,5 +651,11 @@
   "platformCapsCredentialManager": "凭据管理器",
   "platformCapsKeychain": "钥匙串",
   "serviceControlConfigFailed": "服务配置没写成功：{error}",
-  "serviceControlCommandFailed": "服务命令没执行成功：{error}"
+  "serviceControlCommandFailed": "服务命令没执行成功：{error}",
+  "componentStatusUnsupported": "这台设备不支持",
+  "componentStatusStarting": "正在开启…",
+  "componentStatusRunning": "运行中",
+  "componentStatusDegraded": "部分可用",
+  "componentStatusError": "出错",
+  "componentStatusOff": "关"
 }

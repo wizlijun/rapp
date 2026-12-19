@@ -56,4 +56,103 @@ class CommonL10nEn extends CommonL10n {
   String languageNow(String language) {
     return 'Language: $language';
   }
+
+  @override
+  String get save => 'Save';
+
+  @override
+  String get saved => 'Saved';
+
+  @override
+  String get ok => 'OK';
+
+  @override
+  String get retry => 'Retry';
+
+  @override
+  String get tryAgain => 'Try again';
+
+  @override
+  String get next => 'Next';
+
+  @override
+  String get back => 'Back';
+
+  @override
+  String get delete => 'Delete';
+
+  @override
+  String get edit => 'Edit';
+
+  @override
+  String get refresh => 'Refresh';
+
+  @override
+  String get loading => 'Loading…';
+
+  @override
+  String get done => 'Done';
+
+  @override
+  String get online => 'Online';
+
+  @override
+  String get offline => 'Offline';
+
+  @override
+  String get quit => 'Quit';
+
+  @override
+  String get paste => 'Paste';
+
+  @override
+  String get more => 'More';
+
+  @override
+  String get send => 'Send';
+
+  @override
+  String get gotIt => 'Got it';
+
+  @override
+  String get openSystemSettings => 'Open System Settings';
+
+  @override
+  String get thisDevice => 'This device';
+
+  @override
+  String get reconnect => 'Reconnect';
+
+  @override
+  String get disconnect => 'Disconnect';
+
+  @override
+  String get share => 'Share';
+
+  @override
+  String get restoreDefaults => 'Restore defaults';
+
+  @override
+  String get notSet => 'Not set';
+
+  @override
+  String get later => 'Later';
+
+  @override
+  String get install => 'Install';
+
+  @override
+  String get unknown => 'Unknown';
+
+  @override
+  String get connecting => 'Connecting';
+
+  @override
+  String get open => 'Open';
+
+  @override
+  String get newItem => 'New';
+
+  @override
+  String get allow => 'Allow';
 }

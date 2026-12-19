@@ -45,7 +45,7 @@ bool hostProgramOk(String s) => RegExp(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$').ha
 String get hostProgramText => rootNow.hostSettingsProgramRule;
 String get hostAgentsMdText => rootNow.hostSettingsAgentsMd;
 // Stays Chinese for now: host_settings_page.dart puts it in a const Text (see the i18n notes).
-const hostOtherTool = '其他…';
+String get hostOtherTool => rootNow.hostSettingsOtherTool;
 
 /// The rows of the device's table; none from a service before it.
 List<Map> _table(Map? got) => [for (final t in _list(got?['tools'])) if (t is Map && t['program'] is String) t];

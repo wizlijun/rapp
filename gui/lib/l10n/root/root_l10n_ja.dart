@@ -2313,4 +2313,22 @@ class RootL10nJa extends RootL10n {
   String serviceControlCommandFailed(String error) {
     return 'サービスのコマンドを実行できませんでした：$error';
   }
+
+  @override
+  String get componentStatusUnsupported => 'このデバイスでは使えません';
+
+  @override
+  String get componentStatusStarting => 'オンにしています…';
+
+  @override
+  String get componentStatusRunning => '動作中';
+
+  @override
+  String get componentStatusDegraded => '一部のみ動作';
+
+  @override
+  String get componentStatusError => 'エラー';
+
+  @override
+  String get componentStatusOff => 'オフ';
 }

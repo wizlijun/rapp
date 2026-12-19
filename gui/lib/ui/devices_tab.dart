@@ -467,7 +467,7 @@ class _DevicesTabState extends State<DevicesTab> {
         child: _AppRow(
           id: id,
           app: termsEntry,
-          name: termsEntryName,
+          name: termsEntryLabel(context.uiMWords),
           session: null,
           enabled: state.hubUsable,
           favorite: state.isFavorite(id, termsEntry),

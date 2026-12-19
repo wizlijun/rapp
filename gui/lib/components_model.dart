@@ -1,5 +1,7 @@
 // Service components (components spec 2026-12-01 §5, §8): one item of a device's list, as both this machine's service
 // and the hub hand it over, and the words the screens use for its status.
+import 'l10n/root/root_l10n.dart';
+import 'l10n/root/root_now.dart';
 
 /// One component of a device: `{id, name, desc, on, default, status, reason?, supported, config_version, rev, config?}`.
 class ComponentItem {
@@ -79,14 +81,16 @@ class ComponentSet {
   final bool stale;
 }
 
-/// The status as the screens say it (spec §5): 关、正在开启…、运行中、部分可用、出错、这台设备不支持.
-String componentStatusWord(ComponentItem c) {
-  if (c.unsupported) return '这台设备不支持';
+/// The status as the screens say it (spec §5): 关、正在开启…、运行中、部分可用、出错、这台设备不支持. In [w]; the app's
+/// language now if none.
+String componentStatusWord(ComponentItem c, [RootL10n? w]) {
+  final words = w ?? rootNow;
+  if (c.unsupported) return words.componentStatusUnsupported;
   return switch (c.status) {
-    'starting' => '正在开启…',
-    'running' => '运行中',
-    'degraded' => '部分可用',
-    'error' => '出错',
-    _ => c.on ? '正在开启…' : '关',
+    'starting' => words.componentStatusStarting,
+    'running' => words.componentStatusRunning,
+    'degraded' => words.componentStatusDegraded,
+    'error' => words.componentStatusError,
+    _ => c.on ? words.componentStatusStarting : words.componentStatusOff,
   };
 }

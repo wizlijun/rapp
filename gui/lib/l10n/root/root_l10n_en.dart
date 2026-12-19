@@ -2505,4 +2505,22 @@ class RootL10nEn extends RootL10n {
   String serviceControlCommandFailed(String error) {
     return 'The service command didn’t run: $error';
   }
+
+  @override
+  String get componentStatusUnsupported => 'Not supported on this device';
+
+  @override
+  String get componentStatusStarting => 'Turning on…';
+
+  @override
+  String get componentStatusRunning => 'Running';
+
+  @override
+  String get componentStatusDegraded => 'Partly working';
+
+  @override
+  String get componentStatusError => 'Error';
+
+  @override
+  String get componentStatusOff => 'Off';
 }
