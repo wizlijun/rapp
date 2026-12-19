@@ -261,9 +261,15 @@ headless_units() {
 }
 check "headless units keep terminals, roll back, never run as root" headless_units
 headless_install_refuses_root() {
-    sh scripts/linux-headless/install.sh --user root >"$T/hl/root.out" 2>&1 && return 1
-    # Not root here: it stops at the sudo check, or (as root) at the account check; never installs.
-    grep -qE '要用 sudo 运行|不能用 root 当运行账号' "$T/hl/root.out"
+    # Not root here: it stops at the sudo check, or (as root) at the account check; never installs. It says so in
+    # the installing person's language (LC_ALL / LC_MESSAGES / LANG; English when none of them is zh or ja).
+    local l said
+    for l in C:"Run it with sudo|root can't run the service" zh_CN.UTF-8:'要用 sudo 运行|不能用 root 当运行账号' \
+        ja_JP.UTF-8:'sudo で実行してください|root では動かせません'; do
+        said=${l#*:}
+        LC_ALL=${l%%:*} sh scripts/linux-headless/install.sh --user root >"$T/hl/root.out" 2>&1 && return 1
+        grep -qE "$said" "$T/hl/root.out" || return 1
+    done
 }
 check "headless install.sh refuses to run without sudo or as root" headless_install_refuses_root
 rollback_sh() {
