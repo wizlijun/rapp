@@ -100,3 +100,26 @@ a.platform-card:hover{border-color:var(--on);background:var(--raise);color:var(-
 .trial .relay-note{margin-left:0}
 @media(max-width:640px){.trial{padding:24px 0 34px}.trial-form input{font-size:11px;min-height:52px}#trial-submit{padding:0 12px;font-size:11px}}
 [data-theme=paper] *{transition:none!important}[data-theme=paper] .lamp{box-shadow:none}[data-theme=paper] ::selection{background:#c8c8c8;color:#000}
+
+/* Landing (GTM 2026-12-19): a longer two-line headline, the relay link, selling points, demo slot, questions. */
+.hero h1{font-size:clamp(40px,4.3vw,54px)}
+@media(max-width:1000px){.hero h1{font-size:clamp(40px,6.4vw,58px)}}
+@media(max-width:640px){.hero h1{font-size:40px}}
+.trial-jump{display:inline-block;margin-top:12px;font-size:11px;color:var(--muted);line-height:1.6}
+.trial-jump:hover{color:var(--on);text-decoration:underline}
+.features,.demo,.faq{border-top:1px solid var(--line);padding:28px 0 36px;width:100%}
+.features h2,.demo h2,.faq h2{margin-bottom:16px}
+.feature-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.feature{padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.feature h3{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--on);line-height:1.4}
+.feature p{margin:0;font-size:11px;color:var(--muted);line-height:1.7}
+.demo-frame{aspect-ratio:16/9;display:grid;place-items:center;border:1px dashed var(--line);border-radius:var(--radius);background:var(--panel);padding:24px;text-align:center}
+.demo-frame p{margin:0;max-width:420px;font-size:12px;color:var(--muted);line-height:1.8}
+.section-lead{margin:-6px 0 16px;font-size:11px;color:var(--muted);line-height:1.8}
+.faq details{border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent);padding:12px 0}
+.faq summary{cursor:pointer;font-size:13px;color:var(--text);line-height:1.6}
+.faq summary:hover{color:var(--on)}
+.faq details p{margin:8px 0 2px;font-size:12px;color:var(--muted);line-height:1.8;max-width:680px}
+.open-note{margin:18px 0 0;font-size:11px;color:var(--muted)}
+@media(max-width:900px){.feature-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.feature-grid{grid-template-columns:1fr}.features,.demo,.faq{padding:24px 0 28px}}

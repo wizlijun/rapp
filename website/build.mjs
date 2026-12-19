@@ -16,6 +16,7 @@ const files = [
   'activate.js',
   'privacy.html',
   'trial.js',
+  'copy.mjs',
 ];
 for (const file of files) {
   await copyFile(new URL(file, import.meta.url), new URL(file, destination));
@@ -24,9 +25,11 @@ const fingerprint = content => createHash('sha256').update(content).digest('hex'
 const moduleVersion = fingerprint(await readFile(new URL('releases.mjs', destination)));
 const appPath = new URL('app.js', destination);
 const trialVersion = fingerprint(await readFile(new URL('trial.js', destination)));
+const copyVersion = fingerprint(await readFile(new URL('copy.mjs', destination)));
 const app = (await readFile(appPath, 'utf8'))
   .replace("'./releases.mjs'", `'./releases.mjs?v=${moduleVersion}'`)
-  .replace("'./trial.js'", `'./trial.js?v=${trialVersion}'`);
+  .replace("'./trial.js'", `'./trial.js?v=${trialVersion}'`)
+  .replace("'./copy.mjs'", `'./copy.mjs?v=${copyVersion}'`);
 await writeFile(appPath, app);
 const cssVersion = fingerprint(await readFile(new URL('style.css', destination)));
 const appVersion = fingerprint(app);
