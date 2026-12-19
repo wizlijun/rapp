@@ -506,6 +506,8 @@ class MainState extends ChangeNotifier {
         llm = LlmEndpoint.load(data.localDir),
         llmApi = llmApi ?? const LlmApi(),
         _log = log ?? ((_) {}) {
+    // Words made outside a widget (uiMNow) and the theme's fonts speak the picked language from the start.
+    noteLanguage(prefs.language);
     recorder = InputRecorder(data: () => data, enabled: () => prefs.inputHistory,
         recordsApp: (a) => this.profiles.resolve(a).recordInput,
         log: _log, clock: clock);
@@ -9363,6 +9365,7 @@ class MainState extends ChangeNotifier {
   /// 设置 › 语言 (i18n spec §3): a language, kept from now on whatever the system says; null goes back to the system's.
   void setLanguage(AppLanguage? l) {
     prefs.language = l;
+    noteLanguage(l);
     _save();
   }
 

@@ -2100,7 +2100,7 @@
       }
     }
   },
-  "overviewFreeZone": "Free Zone",
+  "overviewFreeZone": "Free zone",
   "@overviewFreeZone": {
     "description": "不在任何项目里的会话合起来叫自由区"
   },

@@ -1775,7 +1775,7 @@ class UiML10nEn extends UiML10n {
   }
 
   @override
-  String get overviewFreeZone => 'Free Zone';
+  String get overviewFreeZone => 'Free zone';
 
   @override
   String overviewOtherProjects(int count) {

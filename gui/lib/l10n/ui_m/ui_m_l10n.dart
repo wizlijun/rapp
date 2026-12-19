@@ -2848,7 +2848,7 @@ abstract class UiML10n {
   /// 不在任何项目里的会话合起来叫自由区
   ///
   /// In en, this message translates to:
-  /// **'Free Zone'**
+  /// **'Free zone'**
   String get overviewFreeZone;
 
   /// No description provided for @overviewOtherProjects.
