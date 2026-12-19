@@ -9,7 +9,7 @@ import 'package:rapp/l10n/language.dart';
 
 void main() {
   final root = Directory('lib/l10n');
-  final slices = [for (final d in root.listSync().whereType<Directory>()) d.path.split('/').last]..sort();
+  final slices = [for (final d in root.listSync().whereType<Directory>()) d.path.split(RegExp(r'[\\/]')).last]..sort();
 
   Map<String, Object?> read(String slice, AppLanguage l) =>
       jsonDecode(File('lib/l10n/$slice/${slice}_${l.name}.arb').readAsStringSync()) as Map<String, Object?>;
