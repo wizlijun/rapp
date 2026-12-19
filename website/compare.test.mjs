@@ -85,3 +85,18 @@ test('compare pages: Plausible is the only script, and only when PLAUSIBLE_DOMAI
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('compare pages: Japanese pages go back to the Japanese home page', async () => {
+  const dir = await build();
+  try {
+    for (const page of PAGES) {
+      const html = await read(dir, page.path);
+      const home = [...html.matchAll(/href="(\/(?:\?[^"#]*)?(?:#[^"]*)?)"/g)].map(m => m[1]);
+      assert.ok(home.length >= 2, page.path + ' has home links');
+      for (const href of home) {
+        if (page.lang === 'ja') assert.match(href, /^\/\?lang=ja(#|$)/, page.path + ' ' + href);
+        else assert.doesNotMatch(href, /lang=ja/, page.path + ' ' + href);
+      }
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
