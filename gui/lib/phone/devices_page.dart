@@ -196,7 +196,7 @@ class _DeviceListState extends State<DeviceList> {
                           label: state.labelOf(_termsOf(c.id!)),
                           verb: state.favoriteVerb(_termsOf(c.id!)),
                           onTap: state.hubUsable && !c.offline
-                              ? () => state.favoriteVerb(_termsOf(c.id!)) == '恢复'
+                              ? () => state.favoriteAction(_termsOf(c.id!)) == FavoriteAction.restore
                                   ? showTermRestore(context, state, c.id!)
                                   : state.openFavorite(_termsOf(c.id!))
                               : null,
@@ -222,7 +222,7 @@ class _DeviceListState extends State<DeviceList> {
                           label: state.labelOf(f),
                           verb: state.favoriteVerb(f),
                           onTap: state.hubUsable && !c.offline
-                              ? () => state.favoriteVerb(f) == '恢复'
+                              ? () => state.favoriteAction(f) == FavoriteAction.restore
                                   ? showTermRestore(context, state, f.device)
                                   : state.openFavorite(f)
                               : null,

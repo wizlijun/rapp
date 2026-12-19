@@ -467,7 +467,7 @@ class _DevicesTabState extends State<DevicesTab> {
           // As the overview's 终端 card: 新建 (or 打开 in pixels), 恢复 the list when only saved ones are left; a running
           // terminal opens from its own row below.
           verb: state.favoriteVerb(termsRef),
-          onOpen: () => state.favoriteVerb(termsRef) == '恢复'
+          onOpen: () => state.favoriteAction(termsRef) == FavoriteAction.restore
               ? showTermRestore(context, state, id)
               : state.openFavorite(termsRef),
         ),

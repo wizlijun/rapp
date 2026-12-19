@@ -33,7 +33,7 @@ const Map<String, ComponentSettingsBuilder> componentSettingsPages = {
 };
 
 /// The title of a device's page.
-String componentsTitle(String deviceName) => deviceName == '本机' ? '本机的组件' : '$deviceName 的组件';
+String componentsTitle(String deviceName) => deviceName == unnamedHereWord ? '$unnamedHereWord的组件' : '$deviceName 的组件';
 
 /// A refusal as the row says it.
 String componentRefusalWord(Object e) {

@@ -107,7 +107,7 @@ import 'device_os.dart';
 import 'ime_intent.dart';
 import 'lamp.dart';
 import '../phone/plain_line.dart';
-import 'term_status.dart' show programLamp, programWord, termAskWord, termLamp;
+import 'term_status.dart' show askKindOf, programLamp, programWord, termAskWord, termLamp;
 import 'card_lines.dart' show firstTitle, programMessage, programPart;
 import 'lifecycle.dart';
 import 'net_marker.dart' show weakRttMs;
@@ -249,6 +249,19 @@ const componentsUnreadableText = '组件设置读不出来，已按默认运行'
 /// item), or this machine's component settings that cannot be read ([target] `components`), or an AI quota window over
 /// the line (device-tokens §13: [target] `ai\n<account and window>`, [title] the account and window, [level] how far
 /// over). Newer [seq] first.
+/// The name a project member is saved with when its terminal was gone before its row came (it is stored in the
+/// workspace). A marker as much as a word: [MainState._endedName] skips it. Translating it needs a stored empty name and
+/// old data's 已结束 read as empty (i18n spec §1.4 D7).
+const endedTermName = '已结束';
+
+/// [MainState.offlineWord]'s word for an offline device. The phone's replies compare against this one constant (the
+/// tests drive them through [MainState.offlineWord]); translating it, they switch to [MainState.queuedDeviceOffline]
+/// together with their tests (i18n spec §1.4 D5).
+const deviceOfflineWord = '设备离线';
+
+/// What a 常用 tile does ([MainState.favoriteAction]): opens, creates a new terminal, or restores the saved ones.
+enum FavoriteAction { open, create, restore }
+
 class NeedItem {
   const NeedItem(this.kind, this.target, this.text, this.seq,
       {this.reconnectWord = '重连',
@@ -259,6 +272,9 @@ class NeedItem {
       this.password = false,
       this.raw,
       this.level = LoadLevel.normal,
+      this.askKind,
+      this.sessionApp,
+      this.sessionWhy,
       String? key,
       String? sit})
       : _keyGiven = key,
@@ -294,6 +310,14 @@ class NeedItem {
 
   /// A load or AI quota row's level ([rank]: a rise past what was ignored comes back).
   final LoadLevel level;
+
+  /// A terminal's or app's ask whose [text] says it with [termAskWord]: what it waits for (`permission`, `question`,
+  /// `auth`), so the phone's list need not read it back from the words (i18n spec §1.4 D1). Null: the text says no kind.
+  final String? askKind;
+
+  /// A dropped session's app and why it dropped, as [text] says them (`<app> @ <device> 已断开：<why>`), so the phone's
+  /// list need not cut them out of the words (i18n spec §1.4 D2).
+  final String? sessionApp, sessionWhy;
   final String reconnectWord;
   final String? device, title;
 
@@ -1719,10 +1743,13 @@ class MainState extends ChangeNotifier {
 
   /// Why a queued line about [termId] on [device] cannot be followed, in the word the list shows; null when it can.
   String? offlineWord(String device, String termId) {
-    if (_offlineSince.containsKey(device) || probes[device]?.lamp == Lamp.offline) return '设备离线';
+    if (queuedDeviceOffline(device)) return deviceOfflineWord;
     if (_records['$device/$termId']?.phase == Phase.disconnected) return '已断开';
     return null;
   }
+
+  /// [offlineWord]'s 设备离线: the device of a queued line is offline. Judge by this, not by the words (i18n spec §1.4 D5).
+  bool queuedDeviceOffline(String device) => _offlineSince.containsKey(device) || probes[device]?.lamp == Lamp.offline;
 
   /// Whether a service row is one the person has not looked at yet.
   bool queuedFresh(HintRecord r) {
@@ -4157,7 +4184,7 @@ class MainState extends ChangeNotifier {
         if (_records.containsKey(key)) continue;
         final title = _text(row?['name']) ?? _text(n['name']) ?? session;
         yield NeedItem(NeedKind.app, key, '$title @ ${deviceName(id)}：${termAskWord(ps)}（推断）', seq is num ? seq.toInt() : 0,
-            device: id, title: title, at: since is num ? since.toInt() : 0, greyWord: deviceOffline(id) ? '设备离线' : null);
+            askKind: askKindOf(ps), device: id, title: title, at: since is num ? since.toInt() : 0, greyWord: deviceOffline(id) ? '设备离线' : null);
         continue;
       }
       if (local.contains(id)) continue;
@@ -4165,7 +4192,7 @@ class MainState extends ChangeNotifier {
       final host = row?['host'] ?? n['host'];
       final title = termDisplayName(nm, host is String ? host : null);
       yield NeedItem(NeedKind.terminal, session, _termNeedText(title, id, ps, null), seq is num ? seq.toInt() : 0,
-          raw: _termNeedRaw(ps),
+          raw: _termNeedRaw(ps), askKind: _termNeedAskKind(ps, null),
           device: id, title: title, at: since is num ? since.toInt() : 0, greyWord: offlineWord(id, session),
           sit: 'term\n$id\n$session\n${seq is num ? seq.toInt() : 0}');
     }
@@ -4181,6 +4208,15 @@ class MainState extends ChangeNotifier {
     if (ps.app == 'rapp' && by != null && what != null && what.isNotEmpty) return '$by 想在 $title 运行 $what · 要你允许';
     final said = ps.msg == null || ps.msg!.isEmpty || ps.app == 'rapp' || ps.ask != null ? null : cleanAgentLine(ps.msg!);
     return '$title @ ${deviceName(device)}：${termAskWord(ps, msg: said)}';
+  }
+
+  /// What [_termNeedText] says the ask waits for: the kind when its words come from [termAskWord], else null.
+  String? _termNeedAskKind(TermPs ps, TermRow? row) {
+    final head = ps.msg;
+    if (ps.app == 'rapp' && row?.card?.plain == true && head != null && head.isNotEmpty) return null;
+    final what = ps.ask?.line;
+    if (ps.app == 'rapp' && row?.card?.by != null && what != null && what.isNotEmpty) return null;
+    return askKindOf(ps);
   }
 
   /// What the program said, when its row shows a cleaned-up version of it ([cleanAgentLine]); else null.
@@ -4215,6 +4251,7 @@ class MainState extends ChangeNotifier {
       for (final r in _records.values)
         if (r.phase == Phase.disconnected && !takenOver(r.reason))
           NeedItem(NeedKind.session, r.key, '${r.appName} @ ${deviceName(r.id)} 已断开：${disconnectWord(r.reason)}', r.seq,
+              sessionApp: r.appName, sessionWhy: disconnectWord(r.reason),
               reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}'), password: needsPassword(r.reason)),
       for (final h in hub?.hosts ?? const <HubHost>[])
         if (_seenOnline.contains(h.id) && _offlineSince.containsKey(h.id))
@@ -4235,7 +4272,7 @@ class MainState extends ChangeNotifier {
               final title = termDisplayName(r.shown, r.host);
               return NeedItem(NeedKind.terminal, r.id, _termNeedText(title, e.key, r.ps!, r),
                   _termNeedSeq.putIfAbsent(key, () => ++_seq),
-                  raw: _termNeedRaw(r.ps!),
+                  raw: _termNeedRaw(r.ps!), askKind: _termNeedAskKind(r.ps!, r),
                   device: e.key, title: title, at: _serviceSince(e.key, r.id) ?? _firstSeen(key), sit: 'term\n$key');
             }(),
       // An app whose screen shows a sure block waits for the person; a guess (or out-of-date rules) does not.
@@ -4246,7 +4283,7 @@ class MainState extends ChangeNotifier {
             seen.add(key);
             return NeedItem(NeedKind.app, r.key,
                 '${r.appName} @ ${deviceName(r.id)}：${termAskWord(remote[r.sid]!.inferredPs!)}',
-                _termNeedSeq.putIfAbsent(key, () => ++_seq), at: _firstSeen(key));
+                _termNeedSeq.putIfAbsent(key, () => ++_seq), at: _firstSeen(key), askKind: askKindOf(remote[r.sid]!.inferredPs!));
           }(),
       // A load warning on an online device (device-load §8); a rise comes first again.
       for (final MapEntry(key: id, value: l) in deviceLoads.entries)
@@ -4652,7 +4689,7 @@ class MainState extends ChangeNotifier {
   String _endedName(String device, AppRef app) {
     final t = labelFor(device, app.bundle)?.title;
     if (t != null && t.isNotEmpty) return t;
-    if (app.name.isNotEmpty && app.name != '已结束') return app.name;
+    if (app.name.isNotEmpty && app.name != endedTermName) return app.name;
     return parseTermId(app.bundle)?.name ?? app.bundle;
   }
 
@@ -6019,15 +6056,15 @@ class MainState extends ChangeNotifier {
   /// [r] goes (or went) through the relay: its path says so, or its failure was the relay's word.
   bool relayed(SessionRecord r) {
     if (r.path == 'relay') return true;
-    final w = disconnectWord(r.reason);
-    return w == '对方离线' || w == '中继连不上';
+    final d = dropOf(r.reason);
+    return d == Drop.peerOffline || d == Drop.relayUnreachable;
   }
 
   /// What [r]'s automatic retry waits for, for the disconnected stage (`waitWord`).
   String? waitWordOf(SessionRecord r) => waitWord(r, relayed: relayed(r), net: hub?.net?.level);
 
   /// [r] waits for its host to come online (an automatic retry after 对方离线).
-  bool waitsForPeer(SessionRecord r) => r.retry != null && disconnectWord(r.reason) == '对方离线';
+  bool waitsForPeer(SessionRecord r) => r.retry != null && dropOf(r.reason) == Drop.peerOffline;
 
   /// [r]'s automatic retry waits for the link to the relay.
   bool _held(SessionRecord r) => relayed(r) && netDown;
@@ -7082,11 +7119,18 @@ class MainState extends ChangeNotifier {
   /// What a 常用 tile says: the 终端 entry says 「恢复」 when the device has no live text terminal but some saved one from
   /// before it started; else 「新建」 when it creates a new terminal (the running ones have their own cards on the
   /// overview); every other tile says 「打开」.
-  String favoriteVerb(AppRef f) {
-    if (f.bundle != termsEntry) return '打开';
+  String favoriteVerb(AppRef f) => switch (favoriteAction(f)) {
+        FavoriteAction.open => '打开',
+        FavoriteAction.create => '新建',
+        FavoriteAction.restore => '恢复',
+      };
+
+  /// What a tap on a 常用 tile does, as [favoriteVerb] says it: judge by this, not by the words (i18n spec §1.4 D4).
+  FavoriteAction favoriteAction(AppRef f) {
+    if (f.bundle != termsEntry) return FavoriteAction.open;
     final live = (hub?.termLists[f.device]?.terms ?? const <TermRow>[]).any((r) => !r.dead && parseTermId(r.id)?.backend == 'pty');
-    if (!live && savedTerms(f.device).any((x) => x.boot)) return '恢复';
-    return _termsNewTargetOf(f.device) is NewText ? '新建' : '打开';
+    if (!live && savedTerms(f.device).any((x) => x.boot)) return FavoriteAction.restore;
+    return _termsNewTargetOf(f.device) is NewText ? FavoriteAction.create : FavoriteAction.open;
   }
 
   /// The terminal app a new or restored text terminal of [id] opens in; throws when the device has none.
@@ -7107,7 +7151,7 @@ class MainState extends ChangeNotifier {
     void stage(List<String> ids) {
       for (final (i, id) in ids.indexed) {
         final row = hub?.termLists[device]?.terms.where((r) => r.id == id).firstOrNull;
-        final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
+        final shown = row == null ? endedTermName : termDisplayName(row.shown, row.host);
         if (project != null) addMember(project, AppRef(device, id, shown));
         unawaited(_open(device, id, shown, select: i == 0, quiet: true, tagCurrentProject: false));
       }
@@ -7357,10 +7401,14 @@ class MainState extends ChangeNotifier {
   /// user sees it: 终端 for Terminal. Null when it names none.
   @visibleForTesting
   static String? consentApp(String message) {
-    final m = RegExp(r'(?:whether rApp may control |allow rApp to control |rApp may not control )([^\s:]+)').firstMatch(message);
-    final app = m?.group(1);
+    final app = consentAppId(message);
     return app == 'Terminal' ? '终端' : app;
   }
+
+  /// The app a consent message names, as the device sends it (`Terminal`, `Ghostty`): judge by this, not by
+  /// [consentApp]'s words (i18n spec §1.4 D6).
+  static String? consentAppId(String message) =>
+      RegExp(r'(?:whether rApp may control |allow rApp to control |rApp may not control )([^\s:]+)').firstMatch(message)?.group(1);
 
   /// The host refused a new terminal because a system dialog is up on its screen (a permission prompt, a security
   /// check): `a system dialog is up on that Mac (<owner>)[: <what it says>]`.
@@ -7596,7 +7644,7 @@ class MainState extends ChangeNotifier {
       'macOS 弹出了授权框「“rApp”想要控制“${consentApp(message) ?? '终端”或“Ghostty'}”」：点「允许」${_twoPrompts(message)}，点完再试一次';
 
   /// Terminal needs two prompts (Terminal and System Events), the other apps one.
-  static String _twoPrompts(String message) => consentApp(message) == '终端' ? '（可能连着两个）' : '';
+  static String _twoPrompts(String message) => consentAppId(message) == 'Terminal' ? '（可能连着两个）' : '';
 
   /// What the hint says when a 新建 or a front of this machine's terminal failed with [e]: a 新建's as [termFail] says it
   /// for this machine.
@@ -7724,7 +7772,7 @@ class MainState extends ChangeNotifier {
       await hub?.terms(id);
     } catch (_) {}
     final row = hub?.termLists[id]?.terms.where((r) => r.id == term).firstOrNull;
-    final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
+    final shown = row == null ? endedTermName : termDisplayName(row.shown, row.host);
     if (project != null) addMember(project, AppRef(id, term, shown));
     // D21: in a layout whose focus cell is empty the new terminal goes straight into it; anywhere else [_route]
     // peeks at it.

@@ -230,7 +230,8 @@ String _whatWaiting(String? kind) => switch (kind) {
       _ => '在等你',
     };
 
-/// The kind of an ask from the word `termAskWord` put in a need's text (an app's inferred block has no ps).
+/// The kind of an ask from the word `termAskWord` put in a need's text, for a need made without [NeedItem.askKind]
+/// (tests build them so); the app's own needs carry the kind (i18n spec §1.4 D1).
 String? _kindOfText(String text) {
   if (text.contains('等确认')) return 'permission';
   if (text.contains('在提问')) return 'question';
@@ -352,7 +353,7 @@ HomeModel buildHome({
           }
         }
         final sr = isTerm && local == null ? svcRow(dev, n.target) : null;
-        final psKind = local?.ps?.kind ?? _s(sr?['kind']) ?? _kindOfText(n.text);
+        final psKind = local?.ps?.kind ?? _s(sr?['kind']) ?? n.askKind ?? _kindOfText(n.text);
         final msg = local?.ps?.msg ?? saidMsg(_s(sr?['app']), _s(sr?['msg'])) ?? '';
         final program = isTerm
             ? (local?.ps?.app ?? local?.fg ?? _s(sr?['app']) ?? _s(sr?['fg']) ?? n.title ?? '')
@@ -398,8 +399,9 @@ HomeModel buildHome({
           0,
         );
       case NeedKind.session:
-        final at = n.text.indexOf(' @ ');
-        final reason = n.text.indexOf('已断开：');
+        // The app's needs carry the parts (i18n spec §1.4 D2); one made without them (tests) is cut out of its text.
+        final at = n.sessionApp != null ? -1 : n.text.indexOf(' @ ');
+        final reason = n.sessionWhy != null ? -1 : n.text.indexOf('已断开：');
         final dev = n.device ?? (n.target.contains('/') ? n.target.substring(0, n.target.indexOf('/')) : '');
         add(
           HomeItem(
@@ -407,10 +409,10 @@ HomeModel buildHome({
             id: 'session\n${n.target}',
             lamp: Lamp.disconnected,
             what: '断开了',
-            program: at > 0 ? n.text.substring(0, at) : '',
+            program: n.sessionApp ?? (at > 0 ? n.text.substring(0, at) : ''),
             by: openedBy(dev, termByOf(dev, n.target.substring(n.target.indexOf('/') + 1))),
             device: deviceName(dev),
-            line: reason >= 0 ? n.text.substring(reason + 4) : n.text,
+            line: n.sessionWhy ?? (reason >= 0 ? n.text.substring(reason + 4) : n.text),
             since: n.at,
             sessionKey: n.target,
             need: n,

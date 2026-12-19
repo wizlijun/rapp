@@ -7,6 +7,9 @@ import 'dart:io';
 import '../hub_client.dart';
 import 'demo_term.dart';
 
+/// The number in a demo terminal's name (`终端 n`), for the next free one.
+final _demoTermNumbers = Expando<int>();
+
 const demoRefusal = '演示里没有这一项';
 
 class DemoDevice {
@@ -137,11 +140,14 @@ class DemoHub implements HubTransport {
       case 'load' when d != null:
         reply(_load(d));
       case 'open_term' when d != null:
+        // The first number no demo terminal has (i18n spec §1.4 D7: by the number, not by the name's words).
+        final used = {for (final t in d.terms) _demoTermNumbers[t]};
         var n = 1;
-        while (d.terms.any((t) => t.name == '终端 $n')) {
+        while (used.contains(n)) {
           n++;
         }
         final t = DemoShell('终端 $n', since: DateTime.now().millisecondsSinceEpoch ~/ 1000);
+        _demoTermNumbers[t] = n;
         d.terms.add(t);
         reply({'event': 'term_created', 'term': t.id});
         _emit(_terms(d));

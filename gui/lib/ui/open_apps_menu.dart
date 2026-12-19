@@ -143,7 +143,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
     // The list opens over the window once the menu has gone: from the navigator's own context, which stays.
     final host = Navigator.of(context).context;
     _close();
-    if (state.favoriteVerb(entry) == '恢复') {
+    if (state.favoriteAction(entry) == FavoriteAction.restore) {
       showTermRestore(host, state, id);
     } else {
       state.openFavorite(entry);

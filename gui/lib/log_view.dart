@@ -200,10 +200,11 @@ LogLine logLine(LogEntry e, {DateTime? now, String? Function(String id)? nameOf}
     'trust' => head(s('result') == 'refused' ? '信任被拒绝' : '信任', [dev().isEmpty ? s('peer') : dev(), s('reason')]),
     'route' => head('路由失败', [dev(), pathWords[s('path')] ?? s('path'), s('result').isEmpty ? s('reason') : s('result')]),
     'relay' => head('中继', [s('state') == 'error' ? '出错' : s('state'), s('error')]),
+    // A start's result is 开始 again: only the end says one (i18n spec §1.4 D7).
     'session_start' || 'session_end' => head('会话${ev == 'session_start' ? '开始' : '结束'}', [
         s('peer'),
-        historyRow(f).result,
-      ].where((x) => x != '开始')),
+        if (ev == 'session_end') historyRow(f).result,
+      ]),
     'input_blocked' ||
     'unlock' ||
     'auto_lock' ||

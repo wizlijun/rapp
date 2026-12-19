@@ -50,6 +50,10 @@ Lamp programLamp(TermPs ps) => switch (ps.state) {
       _ => Lamp.idle,
     };
 
+/// What a blocked program waits for, when [termAskWord] has a word of its own for it: `permission`, `question` or
+/// `auth`; else null (it says 在等你). For judging without reading the words back (i18n spec §1.4 D1).
+String? askKindOf(TermPs ps) => switch (ps.kind) { 'permission' || 'question' || 'auth' => ps.kind, _ => null };
+
 /// The line of a blocked program: what it waits for, then its message (plain text).
 String termAskWord(TermPs ps, {String? msg}) {
   final word = switch (ps.kind) {

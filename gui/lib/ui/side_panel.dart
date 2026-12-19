@@ -20,6 +20,7 @@ import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/trust_page.dart' show openTrustDevicesPage, openTrustPage, trustSources;
 import '../pages/phrases_page.dart';
 import '../store_build.dart';
+import '../trust_model.dart' show LocalTrustSource;
 import '../view/web_data_row.dart';
 import 'ask_over_row.dart';
 import 'components_page.dart' show openComponentsDevicesPage;
@@ -403,7 +404,7 @@ class _Footer extends StatelessWidget {
               InkWell(
                 key: const Key('trust-settings'),
                 borderRadius: BorderRadius.circular(t.r),
-                onTap: () => trusts.length == 1 && trusts.first.$1 == '本机'
+                onTap: () => trusts.length == 1 && trusts.first.$2 is LocalTrustSource
                     ? openTrustPage(context, trusts.first.$2, deviceNameOf: state.knownName)
                     : openTrustDevicesPage(context, state),
                 child: SizedBox(

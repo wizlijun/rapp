@@ -190,7 +190,7 @@ class SessionsTab extends StatelessWidget {
                 onTap: state.hubUsable
                     ? () {
                         if (outside) state.enterScopeOf(f.key);
-                        state.favoriteVerb(f) == '恢复'
+                        state.favoriteAction(f) == FavoriteAction.restore
                             ? showTermRestore(context, state, f.device)
                             : state.openFavorite(f);
                       }

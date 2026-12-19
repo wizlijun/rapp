@@ -3,6 +3,7 @@
 - 2026-12-19。派单：森·太一（任务单 `~/rapp/agent/250068177/crew/i18n-base-task.md`，来源峻哥微信 wx-1797663918-406408）。
 - 分支 `feat/i18n-base`。术语表在 `2026-12-19-rapp-i18n-glossary.md`。
 - 首批中文、English、日本語；框架能再加语言（§2.1 末尾）。
+- **英文优先**（2026-12-19 峻哥定，长期有效）：英文是默认和主版本，中文、日文是翻译。ARB 模板是 `_en.arb`；新界面字先写英文；语言菜单里「跟随系统」之后 English 排第一；系统语言认不出时用英文。官网、GitHub 首页、changelog、发版说明同样英文在前。
 - 本段做完的：§1 清单、§2 架构、§3 语言规则、§4 拆片、§5 打底实现。全量翻译先做 S0（§1.4 的字比较改成枚举），再按 §4 分 8 片并行。
 
 ## 1. 给人看的字在哪
@@ -173,6 +174,37 @@ $ rg -n --pcre2 "(==|!=)\s*'[^'\n]*[\p{Han}\p{Hiragana}\p{Katakana}]|'[^'\n]*[\p
 
 搜不到的同类：先把字存进变量、过几层再比较的，上面的正则抓不到。S0 改完以后，每片翻译时再看一眼自己片里有没有「字比较」。
 
+**S0 做完（2026-12-19）**：D1–D9 都改成按键或枚举判断，界面字一个没改，旧测试一个没改。
+
+- D1：`NeedItem.askKind`（`term_status.dart` 的 `askKindOf`），四处出「需要你」的地方都带上。
+- D2：`NeedItem.sessionApp` / `sessionWhy`。
+- D3：`lifecycle.dart` 的 `enum Drop` + `dropOf`。`disconnectWord` 改成按 Drop 出字；`autoReconnects`、`waitWord`、`stopsAutoReconnect`、`MainState.relayed`、`waitsForPeer` 都按 Drop 判断。
+- D4：`enum FavoriteAction` + `MainState.favoriteAction`，7 处调用都换了。
+- D5：`MainState.queuedDeviceOffline` 负责判断，`offlineWord` 由它出字。但 `phone/replies.dart` 还在比 `offlineWord(...) == deviceOfflineWord`：旧测试是靠重写 `offlineWord` 来模拟设备离线的，「旧测试不改」就只能先比同一个常量。S6 翻 replies 时，连同测试一起改成 `queuedDeviceOffline`（见下面的「留着」）。
+- D6：`MainState.consentAppId`，按设备发来的英文 app 名（`Terminal`）判断。
+- D7：
+  - 放行行改按 `LocalTrustSource` 判断；
+  - 日志的「会话开始」按事件名判断；
+  - 演示终端按编号判断；
+  - 组件页的「本机」和成员的「已结束」两边改读同一个常量（`unnamedHereWord`、`endedTermName`），见下面的「留着」。
+- D8：`enum HostTab`，控件的 key 仍是 `host-tab-<中文名>`，不随语言变。
+- D9：`OpenProject.id`（雾凇是 `rime-ice`，许可文本按 id 找）。
+
+重跑搜法，从 31 行降到 8 行，每行为什么留着：
+
+| 行 | 为什么留着 |
+|---|---|
+| `gui/lib/ai_usage_model.dart:499` `indexOf('·')` | 只找分隔符 ·，不是字 |
+| `gui/lib/phone/reply_table.dart:77`、`:79` `split(' · ')`、`contains('·')` | 同上 |
+| `gui/lib/phone/home_model.dart:236-238`（`_kindOfText`） | 只给没带 `askKind` 的 NeedItem 用。app 自己出的都带；旧测试直接拿中文字造 NeedItem，「旧测试不改」就要留着。S6 翻 home_model 时连同测试一起删掉 |
+| `gui/lib/phone/home_model.dart:404` `indexOf('已断开：')` | 同上：只给没带 `sessionWhy` 的用 |
+| `gui/lib/ui/lifecycle.dart:261` `w.endsWith('。')` | 拼句子时看前半句结尾有没有句号，是标点，不分类。S1 翻译时改成 ARB 带占位符的整句 |
+
+正则抓不到、但仍是「同一个常量」的三处，翻译时要注意：
+- `gui/lib/phone/replies.dart:185` 比 `deviceOfflineWord`（「设备离线」）：S6 改成 `queuedDeviceOffline`，同时把 `test/phone/replies_test.dart` 的 `_Offline` 替身改成重写 `queuedDeviceOffline`。
+- `gui/lib/ui/components_page.dart:36` 和 `components_source.dart` 的 `unnamedHereWord`：中文「本机的组件」不加空格，别的名字加空格。S1 翻译时改成两条 ARB（有名字 / 没名字）。
+- `gui/lib/ui/main_state.dart` 的 `endedTermName`（「已结束」）：存进了 workspace 的成员名，所以不只是界面字。S2 翻译时改成存空名、显示时再出字，旧数据里的「已结束」当成空名读。
+
 ## 2. 架构
 
 ### 2.1 Flutter：flutter_localizations + gen-l10n + ARB，一片一套
@@ -183,7 +215,7 @@ $ rg -n --pcre2 "(==|!=)\s*'[^'\n]*[\p{Han}\p{Hiragana}\p{Katakana}]|'[^'\n]*[\p
   - 代价：MaterialApp 挂 8 个 delegate；跨片的同一个词各写一遍。共用的词放 `common/`（本段建好、以后只在需要时由 Host 统一加），片里不重复定义术语表里的按钮词。
 - 读字一律走 `gui/lib/l10n/words.dart`：`context.uiAWords.firstRunAddDevice`。没有 delegate 的地方（大多数旧的 widget 测试直接 pump 一个 MaterialApp）**退回中文**，所以旧测试照旧找中文、不用改。app 自己永远挂着 `l10nDelegates`。
 - widget 外面造的字（菜单栏、通知、tray）用 `lookupXxxL10n(currentLanguage.locale)`；`currentLanguage` 由 app 每次 build 时记下。
-- ARB 规矩：模板是 `_zh.arb`；数量用 ICU plural（英文要分单复数）；日文文件顶上 `"@@x-review": "待母语审"`，母语的人审过再去掉；`test/l10n/arb_test.dart` 核对三种语言键一样、占位符一样、生成的 .dart 跟得上。
+- ARB 规矩：**模板是 `_en.arb`**（英文优先）；描述（`@key.description`）和占位符只写在英文模板里；新界面字先写英文，再配中文、日文；数量用 ICU plural（英文要分单复数）；日文文件顶上 `"@@x-review": "待母语审"`，母语的人审过再去掉；`test/l10n/arb_test.dart` 核对三种语言键一样、占位符一样、生成的 .dart 跟得上。
 - 再加一种语言：`AppLanguage` 加一个值，每片加一个 `_<lang>.arb`，术语表加一栏，`languageOfSystem` 加一条规则。
 - 替代方案：`easy_localization`、`slang` 这类包。不用：要加第三方依赖；gen-l10n 是 Flutter 自带、类型安全、少一个要跟着升级的东西。
 - 字体：日文界面要先用日文字形（Hiragino Sans），不能落到 PingFang SC 的中文字形上。归 S2（`ui/tokens.dart`）：locale 是 ja 时 fallback 列表把 Hiragino 放前面。
@@ -208,8 +240,8 @@ $ rg -n --pcre2 "(==|!=)\s*'[^'\n]*[\p{Han}\p{Hiragana}\p{Katakana}]|'[^'\n]*[\p
 
 - `rapp …` 的输出和错误照旧中文。
 - 理由：Host 的技能照着命令输出做判断（P13–P16），命令输出一变，Host 就认错；输出里人看的和 AI 看的字混在一起，要一行一行分类。
-- 风险：英文的开发者在终端里看到中文报错（`rapp-term run`、`rapp term`）。**要 Host 问峻哥**：首个英文版接不接受命令行仍是中文；不接受的话，下一段做「只给人看的错误跟 `LANG` 走、协议行不变」。
-- Host 技能（`integrations/`）也不翻：AI 读中文没问题。但技能里写着「用中文说」（`rapp-host-patrol.md:23`、`rapp-host-dispatch.md:208`），英文东家的 Host 也会说中文。**要 Host 问峻哥**：Host 对东家说话用不用东家 app 的语言。
+- 风险：英文的开发者在终端里看到中文报错（`rapp-term run`、`rapp term`）。Host 定（峻哥同意照推荐）：本期命令行不翻。
+- Host 技能（`integrations/`）也不翻：AI 读中文没问题。但技能里写着「用中文说」（`rapp-host-patrol.md:23`、`rapp-host-dispatch.md:208`），英文东家的 Host 也会说中文。Host 定：本期 Host 对东家说话还是中文。
 
 ### 2.5 永远不翻的
 
@@ -225,10 +257,11 @@ $ rg -n --pcre2 "(==|!=)\s*'[^'\n]*[\p{Han}\p{Hiragana}\p{Katakana}]|'[^'\n]*[\p
 - **用户改过**：设置里选了一种就记住，以后不再跟系统；选「跟随系统」就回到跟系统，什么也不存。
 - **存在哪**：每台设备自己的 `gui.json`（`<数据目录>/devices/<设备号>/gui.json`）的 `language` 键，值 `zh` / `en` / `ja`；没有这个键 = 跟系统。每台设备各记各的，不同步。Mac、手机、平板一样。
 - **读不到时**：文件坏了、值不认识（比如以后删掉的语言）→ 当作没选，跟系统。还没有设备号的那一刻（全新装的手机，R22）不写文件，只是这一次跟系统；有了设备号以后再选就存得下。
-- **在哪改**：电脑在侧栏「全局设置」里「主题」下面的语言菜单（收起时显示「语言：English」）；手机在「设置」里主题下面一组选项。选项是「跟随系统」加三种语言，每种语言用它自己的名字写（中文 / English / 日本語），这样看不懂当前语言的人也找得到。
+- **在哪改**：电脑在侧栏「全局设置」里「主题」下面的语言菜单（收起时显示「语言：English」）；手机在「设置」里主题下面一组选项。选项依次是「跟随系统」、English、中文、日本語（英文优先）；每种语言用它自己的名字写，这样看不懂当前语言的人也找得到。
+- **认不出的系统语言**（fr、de……，或列表是空的）一律英文：`languageOfSystem` 的默认分支，测试里有 fr、de+ja、空列表三条。
 - **跟系统时系统改了语言**：app 开着也马上换（MaterialApp 的 `localeListResolutionCallback`，测试 `following the system, a change of the system language shows at once`）。
 - **系统授权框** 只跟系统语言（§2.2）。
-- **繁体中文** 用户看到简体中文。**要 Host 问峻哥**：要不要以后加 zh-Hant。
+- **繁体中文** 用户看到简体中文。Host 定：繁体以后再说。
 - **怎么测**：
   - 规则：`gui/test/l10n/language_test.dart`（系统 zh/ja/fr/de+ja、选了的赢、gui.json 存取、坏值、跟系统时系统改语言、没有 delegate 时回中文）。
   - 整屏：`gui/test/l10n/home_language_test.dart`：系统中文 → 首页中文；系统日文 → 首页日文；在「全局设置」的语言菜单点 English → 英文、`gui.json` 写上 `"language":"en"`；再点「跟随系统」→ 回到日文、`gui.json` 里没有 `language`。带 `RAPP_I18N_SHOTS=<目录>` 时出三张截图。
@@ -270,6 +303,11 @@ every gui/lib file with Chinese strings is in a slice
 
 规矩（每片）：
 
+- 从 `feat/i18n-base` 开自己的分支 `feat/i18n-s<n>`，做完合回 `feat/i18n-base`；不合 main、不 push。`feat/i18n-base` 是多语言的总分支：合进 main 会被发版 session 当成代码改动自动发版，半翻好的界面不能先发出去。
+- 只跑自己片相关的测试和 `test/l10n/arb_test.dart`；全量 flutter test 不在片里跑。
+- 限流：`CARGO_BUILD_JOBS=2`、flutter 加 `--concurrency=2`、重活前加 `nice -n 19`。
+- S7、S8 改了 `rust/` 或 Windows 壳的，合回前停下问 Host（Windows 门禁要在 Windows 机器上跑）。
+- 新加的字先写英文（`_en.arb` 是模板），再配中文、日文；日文文件保留 `"@@x-review": "待母语审"`。
 - 只改自己的文件；要改别片的文件，写进报告请 Host 协调，不自己改。
 - 共用词先查 `common/`；没有的、又是术语表里的词，写进报告，由 Host 统一加进 `common/`。
 - 用词照术语表；表里没有的新词写进报告。

@@ -72,13 +72,17 @@ class HubComponents extends _Source {
       hub.setComponent(id, component, on: on, config: config, rev: rev);
 }
 
+/// What [LocalComponents.deviceName] says while the service gives no name. [componentsTitle] writes it without a
+/// space; both read this one constant, so translating it keeps them together (i18n spec §1.4 D7).
+const unnamedHereWord = '本机';
+
 /// This machine, through its service: the list its `watch_components` keeps, and its switches.
 class LocalComponents extends _Source {
   LocalComponents(this.monitor) : super(monitor);
   final ServiceMonitor monitor;
 
   @override
-  String get deviceName => switch (monitor.status?.name) { final n? when n.isNotEmpty => n, _ => '本机' };
+  String get deviceName => switch (monitor.status?.name) { final n? when n.isNotEmpty => n, _ => unnamedHereWord };
   @override
   String? get deviceId => monitor.status?.id;
   @override

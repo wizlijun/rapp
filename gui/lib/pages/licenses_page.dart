@@ -9,8 +9,13 @@ import '../system_open.dart';
 import '../ui/tokens.dart';
 
 class OpenProject {
-  const OpenProject(this.name, this.use, this.license, this.url, {this.on});
+  const OpenProject(this.name, this.use, this.license, this.url, {this.on, this.idGiven});
   final String name, use, license, url;
+
+  /// What the app judges it by (its licence texts, the App Store build leaving it out): [name] unless it was given
+  /// one; a project whose name gets translated needs one (i18n spec §1.4 D9).
+  String get id => idGiven ?? name;
+  final String? idGiven;
 
   /// The platforms whose app has it; null: all.
   final Set<TargetPlatform>? on;
@@ -32,7 +37,7 @@ const _projects = [
   OpenProject('voicekey', '安卓的录音和识别接口，改自它', 'Apache-2.0', 'https://github.com/J3n5en/voicekey',
       on: {TargetPlatform.android}),
   OpenProject('librime', '内置输入法的引擎', 'BSD-3-Clause', 'https://github.com/rime/librime', on: _touch),
-  OpenProject('雾凇拼音', '内置输入法的词库和方案', 'GPL-3.0', 'https://github.com/iDvel/rime-ice', on: _touch),
+  OpenProject('雾凇拼音', '内置输入法的词库和方案', 'GPL-3.0', 'https://github.com/iDvel/rime-ice', on: _touch, idGiven: 'rime-ice'),
   OpenProject('markdown（Dart）', '解析取来的 Markdown 文档', 'BSD-3-Clause', 'https://github.com/dart-lang/tools/tree/main/pkgs/markdown',
       on: _touch),
   OpenProject('gascity', '终端程序状态的探测和扫描，移植自它', 'MIT', 'https://github.com/gastownhall/gascity'),
@@ -53,7 +58,7 @@ const _projects = [
 /// What this build has on [platform]. The App Store build has no 雾凇 data.
 List<OpenProject> openProjects(TargetPlatform platform, {bool store = storeBuild}) => [
       for (final p in _projects)
-        if ((p.on?.contains(platform) ?? true) && !(store && p.name == '雾凇拼音')) p,
+        if ((p.on?.contains(platform) ?? true) && !(store && p.id == 'rime-ice')) p,
     ];
 
 bool _registered = false;
@@ -66,7 +71,7 @@ const _texts = {
   'ort（pyke）': ['ort-mit'],
   'voicekey': ['apache-2.0'],
   'librime': ['librime'],
-  '雾凇拼音': ['gpl-3.0'],
+  'rime-ice': ['gpl-3.0'],
   'markdown（Dart）': ['markdown'],
   'gascity': ['gascity'],
   'zellij': ['zellij'],
@@ -80,9 +85,9 @@ const _texts = {
 /// The licence texts of this app's projects. Flutter and its packages bring their own.
 Stream<LicenseEntry> projectLicenses(TargetPlatform platform, {bool store = storeBuild}) async* {
   for (final p in openProjects(platform, store: store)) {
-    for (final f in _texts[p.name] ?? const <String>[]) {
+    for (final f in _texts[p.id] ?? const <String>[]) {
       final text = await rootBundle.loadString('assets/licenses/$f.txt');
-      yield LicenseEntryWithLineBreaks([p.name], p.name == 'voicekey' ? 'Copyright 2026 J3n5en\n\n$text' : text);
+      yield LicenseEntryWithLineBreaks([p.name], p.id == 'voicekey' ? 'Copyright 2026 J3n5en\n\n$text' : text);
     }
   }
 }

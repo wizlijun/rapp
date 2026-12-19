@@ -1257,7 +1257,7 @@ class _Column extends StatelessWidget {
         label: state.labelOf(f),
         verb: state.favoriteVerb(f),
         onTap: state.hubUsable && !col.offline
-            ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
+            ? () => state.favoriteAction(f) == FavoriteAction.restore ? showTermRestore(context, state, f.device) : state.openFavorite(f)
             : null,
         middle: noLock(f.bundle),
       );
@@ -1389,7 +1389,7 @@ class _Column extends StatelessWidget {
           label: state.labelOf(f),
           verb: state.favoriteVerb(f),
           onTap: state.hubUsable && !col.offline
-              ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
+              ? () => state.favoriteAction(f) == FavoriteAction.restore ? showTermRestore(context, state, f.device) : state.openFavorite(f)
               : null,
           middle: noLock(f.bundle),
         );

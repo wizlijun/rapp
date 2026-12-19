@@ -48,6 +48,20 @@ const hostScopeHint = '这台电脑管哪一摊。比如：公司电脑，跑 XX
 /// The model policy's tab (model tier spec §5).
 const modelsTab = '模型';
 
+/// The page's tabs, judged by value, not by their words (i18n spec §1.4 D8). [key] stays in the widget keys
+/// (`host-tab-<key>`) whatever the language; [label] is what shows.
+enum HostTab {
+  profile('档案'),
+  soul(soulTab),
+  models(modelsTab),
+  patrol('巡检'),
+  post('岗位');
+
+  const HostTab(this.key);
+  final String key;
+  String get label => key;
+}
+
 /// The 定时任务 of a device whose service does not know them: its old 定时送话 shows, greyed.
 const hostCronOldText = '这台设备的 rApp 版本太旧，升级后才能加定时任务';
 
@@ -348,7 +362,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   /// Why `host_get` failed otherwise.
   String? _getProblem;
-  String? _tab;
+  HostTab? _tab;
   bool _writing = false;
 
   /// MODELS.md as the device said it (model tier spec §5); null: the device says nothing of it (an older rApp).
@@ -736,9 +750,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             final full = box.maxWidth >= hostWideAt;
             final wide = full || (pad && screen.width > screen.height && screen.width >= hostPadWideAt);
             final short = wide && pad && screen.height < _shortAt;
-            const tabs = ['档案', soulTab, modelsTab, '巡检', '岗位'];
+            const tabs = HostTab.values;
             // Landscape lands on 巡检, portrait on 档案 (spec §2).
-            final tab = tabs.contains(_tab) ? _tab! : (wide ? '巡检' : tabs.first);
+            final tab = _tab ?? (wide ? HostTab.patrol : HostTab.profile);
             final none = d != null && _got != null && _got!['config'] == null && !(_item?.on ?? false);
             Widget body;
             if (link == null) {
@@ -816,8 +830,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Widget _center(BuildContext context, String s) =>
       Center(child: Text(s, style: _base(context).copyWith(color: RappTokens.of(context).muted)));
 
-  Widget _tabBody(BuildContext context, String tab, bool wide, bool short, HostSettingsDraft d, HostProfile? p) {
-    if (tab == soulTab) {
+  Widget _tabBody(BuildContext context, HostTab tab, bool wide, bool short, HostSettingsDraft d, HostProfile? p) {
+    if (tab == HostTab.soul) {
       // Landscape: the sliders scroll on their own and the radar stays put (SF-261213-09); portrait: the tab scrolls.
       if (wide) return _soul(context, d, wide, short);
       return LayoutBuilder(
@@ -826,16 +840,16 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         ),
       );
     }
-    final models = tab == modelsTab;
+    final models = tab == HostTab.models;
     final line = models ? _modelsLine : _hostLine;
     final (left, right) = switch (tab) {
-      '档案' => (_identity(context, d, p), _workload(context, p)),
-      '岗位' => (_postLeft(context, d), _watch(context, d, short)),
-      modelsTab => (_modelsLeft(context, wide), _modelsUses(context)),
-      _ => (_patrolLeft(context, d, short), _schedule(context, d)),
+      HostTab.profile => (_identity(context, d, p), _workload(context, p)),
+      HostTab.post => (_postLeft(context, d), _watch(context, d, short)),
+      HostTab.models => (_modelsLeft(context, wide), _modelsUses(context)),
+      HostTab.patrol || HostTab.soul => (_patrolLeft(context, d, short), _schedule(context, d)),
     };
     // 盯着的文件 needs more room on a short tablet: its chips would not fit a narrow column.
-    final (flexLeft, flexRight) = tab == '档案' || (short && tab == '岗位') ? (1, 1) : (3, 2);
+    final (flexLeft, flexRight) = tab == HostTab.profile || (short && tab == HostTab.post) ? (1, 1) : (3, 2);
     return LayoutBuilder(builder: (context, box) {
       final content = Padding(
         padding: EdgeInsets.symmetric(horizontal: wide ? 28 : 24, vertical: short ? 4 : 12),
@@ -859,7 +873,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             ])
           else ...[
             left,
-            SizedBox(height: tab == '档案' ? 12 : 16),
+            SizedBox(height: tab == HostTab.profile ? 12 : 16),
             right,
           ],
         ]),
@@ -1731,10 +1745,10 @@ class _TopBar extends StatelessWidget {
     required this.onRevert,
     required this.onWrite,
   });
-  final List<String> tabs;
-  final String tab;
+  final List<HostTab> tabs;
+  final HostTab tab;
   final bool short;
-  final ValueChanged<String> onTab;
+  final ValueChanged<HostTab> onTab;
   final int changes;
   final bool writing;
   final VoidCallback onBack, onRevert, onWrite;
@@ -1760,7 +1774,7 @@ class _TopBar extends StatelessWidget {
                     button: true,
                     selected: x == tab,
                     child: InkWell(
-                      key: Key('host-tab-$x'),
+                      key: Key('host-tab-${x.key}'),
                       borderRadius: BorderRadius.circular(t.r),
                       onTap: () => onTab(x),
                       child: Container(
@@ -1773,7 +1787,7 @@ class _TopBar extends StatelessWidget {
                                 ? BoxDecoration(color: t.pickFill, borderRadius: BorderRadius.circular(t.r))
                                 : t.raiseBox(border: t.select),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Text(x,
+                          Text(x.label,
                               style: base.copyWith(
                                   color: x == tab ? t.pickInk : t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
                         ]),

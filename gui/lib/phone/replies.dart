@@ -182,7 +182,7 @@ class PhoneReplies extends ChangeNotifier {
   /// was pressed: 'blocked' (a [seq] must be a waiting question's) or 'done' (any snapshot's, a done card's).
   bool _ready(String id, ReplyTarget t, int? seq, String card) {
     if (_watches.containsKey(id) || _outcomes[id]?.o.pending == true) return false;
-    if (!state.hubUsable || state.offlineWord(t.device, t.term) == '设备离线') {
+    if (!state.hubUsable || state.offlineWord(t.device, t.term) == deviceOfflineWord) {
       _set(id, const ReplyOutcome(_noLink, failed: true), t);
       return false;
     }

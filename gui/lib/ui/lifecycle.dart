@@ -109,57 +109,125 @@ bool needsPassword(String? raw) =>
 /// (「重连」) brings them back.
 const deviceFoldedReason = 'device folded';
 
-/// Plain words for why a session ended (R8); matched in order.
-String disconnectWord(String? raw) {
-  if (raw == null || raw.isEmpty) return hubWord('');
-  if (takenOver(raw)) return _takenWords(raw);
-  if (raw == 'user') return '你断开了';
+/// Why a session ended, as a kind: what the reconnect rules decide on (i18n spec §1.4 D3); [disconnectWord] says it in
+/// words. [dropOf] reads the raw reasons the hub, the device and the relay send (those stay English, B class).
+enum Drop {
+  none,
+  takenOver,
+  user,
+  background,
+  folded,
+  remoteQuit,
+  passwordChanged,
+  passwordRequired,
+  badPassword,
+  relayNotSet,
+  relayUnreachable,
+  relayIdentity,
+  keyChanged,
+  badKey,
+  hostKeyMismatch,
+  notTrusted,
+  unknownId,
+  badAddress,
+  locked,
+  relayLimit,
+  relayClosed,
+  peerOffline,
+  noAddress,
+  timeout,
+  networkDown,
+  guiNotConnected,
+  sessionEnded,
+  other,
+}
+
+/// The kind of a raw reason; matched in order.
+Drop dropOf(String? raw) {
+  if (raw == null || raw.isEmpty) return Drop.none;
+  if (takenOver(raw)) return Drop.takenOver;
+  if (raw == 'user') return Drop.user;
   // The iPad app went to the background (iPad spec §9.1): the picture stays frozen, coming back reconnects.
-  if (raw == 'background') return '切到后台';
-  if (raw == deviceFoldedReason) return '在总览里折叠了';
-  if (raw.startsWith('host says: ') && raw.endsWith('quit')) return '远端关闭了 app';
+  if (raw == 'background') return Drop.background;
+  if (raw == deviceFoldedReason) return Drop.folded;
+  if (raw.startsWith('host says: ') && raw.endsWith('quit')) return Drop.remoteQuit;
   // Before 「密码不对」 and the network words: a link closed for a new password is not a wrong one.
-  if (raw.contains('password changed')) return '对方改了密码，请重新输入';
-  if (raw.contains('password required')) return '需要密码';
-  if (raw.contains('bad password')) return '密码不对';
-  if (raw.contains('relay not set')) return '没设中继，请用 ID@IP 添加';
-  if (raw.contains('relay unreachable')) return '中继连不上';
-  if (raw.contains('relay identity mismatch')) return '中继的身份对不上，检查接入点和 key';
-  if (raw.contains('key changed')) return '中继换了 key，请到 本机 → 输入新 key';
-  if (raw.contains('bad key')) return 'key 不对';
-  if (raw.contains('host key mismatch')) return '对方的设备密钥变了';
-  if (raw.contains('not trusted')) return '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。';
-  if (raw.contains('unknown id')) return '没有这个 ID';
-  if (raw.contains('bad address')) return '接入点地址不对';
-  if (raw.contains('locked, retry in')) {
-    final secs = RegExp(r'locked, retry in (\d+)s').firstMatch(raw)?.group(1);
-    return secs == null ? '试错太多次，稍后再试' : '试错太多次，$secs 秒后再试';
-  }
+  if (raw.contains('password changed')) return Drop.passwordChanged;
+  if (raw.contains('password required')) return Drop.passwordRequired;
+  if (raw.contains('bad password')) return Drop.badPassword;
+  if (raw.contains('relay not set')) return Drop.relayNotSet;
+  if (raw.contains('relay unreachable')) return Drop.relayUnreachable;
+  if (raw.contains('relay identity mismatch')) return Drop.relayIdentity;
+  if (raw.contains('key changed')) return Drop.keyChanged;
+  if (raw.contains('bad key')) return Drop.badKey;
+  if (raw.contains('host key mismatch')) return Drop.hostKeyMismatch;
+  if (raw.contains('not trusted')) return Drop.notTrusted;
+  if (raw.contains('unknown id')) return Drop.unknownId;
+  if (raw.contains('bad address')) return Drop.badAddress;
+  if (raw.contains('locked, retry in')) return Drop.locked;
   // The relay's one-word replies; `closed` (入网已关闭) is not `connection closed`.
-  if (raw == 'limit' || raw.endsWith(': limit')) return '超出中继的限制，稍后再试';
-  if (raw == 'closed' || raw.endsWith(': closed')) return '中继不接受新设备入网';
-  if (raw.contains('offline') || raw.contains('no path to')) {
-    return '对方离线';
-  }
-  if (raw.contains('no address')) return '没有地址，请用 ID@IP 重新添加';
-  if (raw.contains('timed out') || raw.contains('no reply')) return '连接超时';
+  if (raw == 'limit' || raw.endsWith(': limit')) return Drop.relayLimit;
+  if (raw == 'closed' || raw.endsWith(': closed')) return Drop.relayClosed;
+  if (raw.contains('offline') || raw.contains('no path to')) return Drop.peerOffline;
+  if (raw.contains('no address')) return Drop.noAddress;
+  if (raw.contains('timed out') || raw.contains('no reply')) return Drop.timeout;
   if (raw == 'connection closed' ||
       raw == 'the host closed the connection' ||
       raw.startsWith('connection error:') ||
       raw.startsWith('connection failed:') ||
       raw.startsWith('send failed:') ||
       raw.startsWith('cannot reach ')) {
-    return '网络断了';
+    return Drop.networkDown;
   }
-  if (raw == 'GUI did not connect') return '本机没有接上会话';
+  if (raw == 'GUI did not connect') return Drop.guiNotConnected;
   // A terminal's device says its session is gone.
-  if (raw == 'session ended') return hubWord('unknown sid');
+  if (raw == 'session ended') return Drop.sessionEnded;
+  return Drop.other;
+}
+
+/// Plain words for why a session ended (R8), by [dropOf].
+String disconnectWord(String? raw) => switch (dropOf(raw)) {
+      Drop.none => hubWord(''),
+      Drop.takenOver => _takenWords(raw!),
+      Drop.user => '你断开了',
+      Drop.background => '切到后台',
+      Drop.folded => '在总览里折叠了',
+      Drop.remoteQuit => '远端关闭了 app',
+      Drop.passwordChanged => '对方改了密码，请重新输入',
+      Drop.passwordRequired => '需要密码',
+      Drop.badPassword => '密码不对',
+      Drop.relayNotSet => '没设中继，请用 ID@IP 添加',
+      Drop.relayUnreachable => '中继连不上',
+      Drop.relayIdentity => '中继的身份对不上，检查接入点和 key',
+      Drop.keyChanged => '中继换了 key，请到 本机 → 输入新 key',
+      Drop.badKey => 'key 不对',
+      Drop.hostKeyMismatch => '对方的设备密钥变了',
+      Drop.notTrusted => '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。',
+      Drop.unknownId => '没有这个 ID',
+      Drop.badAddress => '接入点地址不对',
+      Drop.locked => switch (RegExp(r'locked, retry in (\d+)s').firstMatch(raw!)?.group(1)) {
+          null => '试错太多次，稍后再试',
+          final secs => '试错太多次，$secs 秒后再试',
+        },
+      Drop.relayLimit => '超出中继的限制，稍后再试',
+      Drop.relayClosed => '中继不接受新设备入网',
+      Drop.peerOffline => '对方离线',
+      Drop.noAddress => '没有地址，请用 ID@IP 重新添加',
+      Drop.timeout => '连接超时',
+      Drop.networkDown => '网络断了',
+      Drop.guiNotConnected => '本机没有接上会话',
+      Drop.sessionEnded => hubWord('unknown sid'),
+      Drop.other => hubWord(_withoutPrefix(raw!)),
+    };
+
+/// [raw] without the client's and the host's prefix.
+String _withoutPrefix(String raw) {
   var rest = raw;
   const client = 'rapp-client: ';
   const host = 'host says: ';
   if (rest.startsWith(client)) rest = rest.substring(client.length);
   if (rest.startsWith(host)) rest = rest.substring(host.length);
-  return hubWord(rest);
+  return rest;
 }
 
 /// Actionable advice only for connection failures, not every operation containing "timeout".
@@ -194,10 +262,14 @@ String offlineWords(SessionRecord r, {String? waiting}) {
 }
 
 /// The link dropped for a reason the network explains: worth trying again by itself.
-bool autoReconnects(String? raw) {
-  final w = disconnectWord(raw);
-  return w == '网络断了' || w == '连接超时' || w == '中继连不上' || w == '对方离线' || w == '切到后台' || w == '在总览里折叠了';
-}
+bool autoReconnects(String? raw) => const {
+      Drop.networkDown,
+      Drop.timeout,
+      Drop.relayUnreachable,
+      Drop.peerOffline,
+      Drop.background,
+      Drop.folded,
+    }.contains(dropOf(raw));
 
 /// What an automatic retry of [r] waits for, in place of the reason and 「正在重连…」 on the
 /// disconnected stage (spec 2026-11-14-rapp-network-status §5.4); null: the usual words.
@@ -205,9 +277,9 @@ bool autoReconnects(String? raw) {
 String? waitWord(SessionRecord r, {required bool relayed, NetLevel? net}) {
   if (r.retry == null) return null;
   if (relayed && net == NetLevel.down) return '连不上中继，通了自动重连';
-  final w = disconnectWord(r.reason);
-  if (w == '对方离线') return '对方离线，上线后自动连';
-  if (relayed && net != null && (w == '网络断了' || w == '连接超时')) return '对方网络不通，正在重试…';
+  final d = dropOf(r.reason);
+  if (d == Drop.peerOffline) return '对方离线，上线后自动连';
+  if (relayed && net != null && (d == Drop.networkDown || d == Drop.timeout)) return '对方网络不通，正在重试…';
   return null;
 }
 
@@ -217,8 +289,8 @@ bool termEnded(String? raw) => raw == 'session ended' || raw == noSuchTextTermin
 /// A reason that ends automatic tries: the person, the app, the host or the password said no.
 bool stopsAutoReconnect(String? raw) {
   if (raw != null && (raw.contains('bad token') || termEnded(raw))) return true;
-  final w = disconnectWord(raw);
-  return w == '你断开了' || w == '远端关闭了 app' || needsPassword(raw) || takenOver(raw);
+  final d = dropOf(raw);
+  return d == Drop.user || d == Drop.remoteQuit || needsPassword(raw) || takenOver(raw);
 }
 
 /// [r]'s lamp. [termRow]: for a text terminal, the lamp its device's list row gives ([termLamp]); null when the
