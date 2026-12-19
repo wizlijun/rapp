@@ -99,80 +99,80 @@ abstract class UiAL10n {
 
   /// No description provided for @firstRunConnectable.
   ///
-  /// In zh, this message translates to:
-  /// **'让这台电脑可以被连'**
+  /// In en, this message translates to:
+  /// **'Let other devices connect to this computer'**
   String get firstRunConnectable;
 
   /// No description provided for @firstRunAddDevice.
   ///
-  /// In zh, this message translates to:
-  /// **'加上你的另一台设备'**
+  /// In en, this message translates to:
+  /// **'Add your other device'**
   String get firstRunAddDevice;
 
   /// No description provided for @firstRunFirstTerm.
   ///
-  /// In zh, this message translates to:
-  /// **'开第一个终端'**
+  /// In en, this message translates to:
+  /// **'Open your first terminal'**
   String get firstRunFirstTerm;
 
   /// No description provided for @firstRunDone.
   ///
-  /// In zh, this message translates to:
-  /// **'上手完成：已连上 {devices} 台设备，开了 {terms} 个终端'**
+  /// In en, this message translates to:
+  /// **'All set: {devices, plural, =1{1 device} other{{devices} devices}} connected, {terms, plural, =1{1 terminal} other{{terms} terminals}} opened'**
   String firstRunDone(int devices, int terms);
 
   /// No description provided for @firstRunAway.
   ///
-  /// In zh, this message translates to:
-  /// **'离开 Wi-Fi 也想连？'**
+  /// In en, this message translates to:
+  /// **'Want to connect away from this Wi-Fi?'**
   String get firstRunAway;
 
   /// 「终端」「新建」是手机界面上的名字，翻译要和那两处一致
   ///
-  /// In zh, this message translates to:
-  /// **'在手机上点这台电脑的「终端」，再点「新建」'**
+  /// In en, this message translates to:
+  /// **'On your phone, tap this computer’s “Terminals”, then “New”'**
   String get firstRunTermHow;
 
   /// No description provided for @firstRunOpenSettings.
   ///
-  /// In zh, this message translates to:
-  /// **'打开系统设置'**
+  /// In en, this message translates to:
+  /// **'Open System Settings'**
   String get firstRunOpenSettings;
 
   /// No description provided for @firstRunGrantNote.
   ///
-  /// In zh, this message translates to:
-  /// **'授权后这里会自动变成 ✓'**
+  /// In en, this message translates to:
+  /// **'This turns into ✓ once you allow it'**
   String get firstRunGrantNote;
 
   /// No description provided for @firstRunScan.
   ///
-  /// In zh, this message translates to:
-  /// **'用手机上的 rApp 扫一下'**
+  /// In en, this message translates to:
+  /// **'Scan this with rApp on your phone'**
   String get firstRunScan;
 
   /// No description provided for @firstRunScanNote.
   ///
-  /// In zh, this message translates to:
-  /// **'它等同于密码，别让别人拍到'**
+  /// In en, this message translates to:
+  /// **'It works like a password. Don’t let anyone photograph it.'**
   String get firstRunScanNote;
 
   /// No description provided for @firstRunShowQr.
   ///
-  /// In zh, this message translates to:
-  /// **'显示二维码'**
+  /// In en, this message translates to:
+  /// **'Show QR code'**
   String get firstRunShowQr;
 
   /// No description provided for @firstRunCopy.
   ///
-  /// In zh, this message translates to:
-  /// **'复制连接串'**
+  /// In en, this message translates to:
+  /// **'Copy connect string'**
   String get firstRunCopy;
 
   /// 「添加设备」是界面上的名字
   ///
-  /// In zh, this message translates to:
-  /// **'另一台是电脑？在它的「添加设备」里粘贴'**
+  /// In en, this message translates to:
+  /// **'Is the other one a computer? Paste it in its “Add device”.'**
   String get firstRunPasteNote;
 }
 

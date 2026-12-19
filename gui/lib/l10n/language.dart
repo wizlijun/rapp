@@ -1,5 +1,6 @@
 // Which language the app speaks (i18n spec §3): the one picked in 设置 › 语言, saved per device in gui.json; until one
-// is picked, the system's first language: zh… is Chinese, ja… Japanese, anything else English.
+// is picked, the system's first language: zh… is Chinese, ja… Japanese, anything else English. English is the main
+// version: the ARB template, the first language in the menu, the fallback.
 //
 // Each slice of the translation has its own ARB files and class under lib/l10n/<slice>/ (spec §4), so slices never edit
 // the same file. [l10nDelegates] lists every slice's class once; the slices only fill theirs.
@@ -18,9 +19,11 @@ import 'ui_a/ui_a_l10n.dart';
 import 'ui_m/ui_m_l10n.dart';
 
 /// The languages the app has. Add one: a value here, an ARB file per slice, and its row in the glossary.
+/// English first (2026-12-19, 峻哥: English is the main version, 中文 and 日本語 translations): the menu lists it first
+/// after 跟随系统, and a system language the app does not have falls to it.
 enum AppLanguage {
-  zh,
   en,
+  zh,
   ja;
 
   Locale get locale => Locale(name);

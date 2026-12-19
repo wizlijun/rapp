@@ -1,4 +1,7 @@
 {
   "@@locale": "en",
-  "serviceBusy": "Busy right now. Try again in a moment."
+  "serviceBusy": "Busy right now. Try again in a moment.",
+  "@serviceBusy": {
+    "description": "rapp-service 回 code=busy（rust/service/src/update.rs 的 code_err(\"busy\", BUSY)）"
+  }
 }

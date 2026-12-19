@@ -4,29 +4,13 @@
   "firstRunAddDevice": "加上你的另一台设备",
   "firstRunFirstTerm": "开第一个终端",
   "firstRunDone": "上手完成：已连上 {devices} 台设备，开了 {terms} 个终端",
-  "@firstRunDone": {
-    "placeholders": {
-      "devices": {
-        "type": "int"
-      },
-      "terms": {
-        "type": "int"
-      }
-    }
-  },
   "firstRunAway": "离开 Wi-Fi 也想连？",
   "firstRunTermHow": "在手机上点这台电脑的「终端」，再点「新建」",
-  "@firstRunTermHow": {
-    "description": "「终端」「新建」是手机界面上的名字，翻译要和那两处一致"
-  },
   "firstRunOpenSettings": "打开系统设置",
   "firstRunGrantNote": "授权后这里会自动变成 ✓",
   "firstRunScan": "用手机上的 rApp 扫一下",
   "firstRunScanNote": "它等同于密码，别让别人拍到",
   "firstRunShowQr": "显示二维码",
   "firstRunCopy": "复制连接串",
-  "firstRunPasteNote": "另一台是电脑？在它的「添加设备」里粘贴",
-  "@firstRunPasteNote": {
-    "description": "「添加设备」是界面上的名字"
-  }
+  "firstRunPasteNote": "另一台是电脑？在它的「添加设备」里粘贴"
 }

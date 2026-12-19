@@ -99,8 +99,8 @@ abstract class ServiceL10n {
 
   /// rapp-service 回 code=busy（rust/service/src/update.rs 的 code_err("busy", BUSY)）
   ///
-  /// In zh, this message translates to:
-  /// **'正在忙，请稍后再试'**
+  /// In en, this message translates to:
+  /// **'Busy right now. Try again in a moment.'**
   String get serviceBusy;
 }
 

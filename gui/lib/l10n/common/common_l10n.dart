@@ -99,92 +99,92 @@ abstract class CommonL10n {
 
   /// 设置里选语言的那一项
   ///
-  /// In zh, this message translates to:
-  /// **'语言'**
+  /// In en, this message translates to:
+  /// **'Language'**
   String get language;
 
   /// 语言菜单里的一项：不选具体语言，照系统
   ///
-  /// In zh, this message translates to:
-  /// **'跟随系统'**
+  /// In en, this message translates to:
+  /// **'Same as system'**
   String get languageSystem;
 
   /// 电脑侧栏下面那一组设置的标题
   ///
-  /// In zh, this message translates to:
-  /// **'全局设置'**
+  /// In en, this message translates to:
+  /// **'App settings'**
   String get globalSettings;
 
   /// No description provided for @settings.
   ///
-  /// In zh, this message translates to:
-  /// **'设置'**
+  /// In en, this message translates to:
+  /// **'Settings'**
   String get settings;
 
   /// No description provided for @cancel.
   ///
-  /// In zh, this message translates to:
-  /// **'取消'**
+  /// In en, this message translates to:
+  /// **'Cancel'**
   String get cancel;
 
   /// No description provided for @close.
   ///
-  /// In zh, this message translates to:
-  /// **'关闭'**
+  /// In en, this message translates to:
+  /// **'Close'**
   String get close;
 
   /// No description provided for @copy.
   ///
-  /// In zh, this message translates to:
-  /// **'复制'**
+  /// In en, this message translates to:
+  /// **'Copy'**
   String get copy;
 
   /// No description provided for @copied.
   ///
-  /// In zh, this message translates to:
-  /// **'已复制'**
+  /// In en, this message translates to:
+  /// **'Copied'**
   String get copied;
 
   /// 收起一张卡片（上手卡片右上角）
   ///
-  /// In zh, this message translates to:
-  /// **'收起'**
+  /// In en, this message translates to:
+  /// **'Hide'**
   String get hide;
 
   /// No description provided for @failed.
   ///
-  /// In zh, this message translates to:
-  /// **'失败：{error}'**
+  /// In en, this message translates to:
+  /// **'Failed: {error}'**
   String failed(String error);
 
   /// 术语：等你答复的那一栏，见术语表
   ///
-  /// In zh, this message translates to:
-  /// **'需要你'**
+  /// In en, this message translates to:
+  /// **'Needs you'**
   String get needsYou;
 
   /// 确认框按钮
   ///
-  /// In zh, this message translates to:
-  /// **'允许这一次'**
+  /// In en, this message translates to:
+  /// **'Allow once'**
   String get allowOnce;
 
   /// 确认框按钮
   ///
-  /// In zh, this message translates to:
-  /// **'拒绝'**
+  /// In en, this message translates to:
+  /// **'Deny'**
   String get deny;
 
   /// 确认框按钮
   ///
-  /// In zh, this message translates to:
-  /// **'总是允许'**
+  /// In en, this message translates to:
+  /// **'Always allow'**
   String get alwaysAllow;
 
   /// 电脑「全局设置」里语言菜单收起时显示的字
   ///
-  /// In zh, this message translates to:
-  /// **'语言：{language}'**
+  /// In en, this message translates to:
+  /// **'Language: {language}'**
   String languageNow(String language);
 }
 
