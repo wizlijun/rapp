@@ -1,5 +1,8 @@
 // 常用语条 commands: intents ("新对话") that each AI tool spells its own way (`/clear`, `/new`, a key).
 // Spec: docs/superpowers/specs/2026-11-26-rapp-strip-commands-design.md §6, §7, §10.
+import '../l10n/embed/embed_l10n.dart';
+import '../l10n/embed/embed_words.dart';
+import '../l10n/language.dart';
 import 'key_bar_keys.dart';
 import 'phrases.dart';
 import 'strip_tools.dart';
@@ -108,17 +111,33 @@ class StripCmd implements StripItem {
 }
 
 /// A built-in command: its face and what each tool that has it is sent. A tool missing from [per] has none.
+/// The face is in the app's current language; what [per] sends is never translated (the tools' own commands).
 class BuiltinCmd {
-  const BuiltinCmd(this.label, this.per);
-  final String label;
+  const BuiltinCmd(this._label, this.per);
+  final String Function(EmbedL10n) _label;
   final Map<String, CmdAction> per;
+
+  /// The face in the app's current language ([currentLanguage]).
+  String get label => _label(embedNow);
+
+  /// Whether [s] is this command's face in any of the app's languages (a label saved under another language is
+  /// still the built-in face, not the user's own).
+  bool isLabel(String s) => AppLanguage.values.any((l) => _label(lookupEmbedL10n(l.locale)) == s);
 }
+
+String _newLabel(EmbedL10n w) => w.stripCmdsNew;
+String _modeLabel(EmbedL10n w) => w.stripCmdsMode;
+String _modelLabel(EmbedL10n w) => w.stripCmdsModel;
+String _compactLabel(EmbedL10n w) => w.stripCmdsCompact;
+String _resumeLabel(EmbedL10n w) => w.stripCmdsResume;
+String _usageLabel(EmbedL10n w) => w.stripCmdsUsage;
+String _searchLabel(EmbedL10n w) => w.stripCmdsSearch;
 
 const builtinCmdOrder = ['new', 'mode', 'model', 'compact', 'resume', 'usage', 'search'];
 
 // Verified against the tools' docs on 2026-11-26 (spec §7); primary command only.
 const builtinCmds = <String, BuiltinCmd>{
-  'new': BuiltinCmd('新对话', {
+  'new': BuiltinCmd(_newLabel, {
     'claude-code': CmdText('/clear'),
     'codex': CmdText('/new'),
     'gemini': CmdText('/clear'),
@@ -130,14 +149,14 @@ const builtinCmds = <String, BuiltinCmd>{
   }),
   // ⇧Tab; checked 2026-11-27 (spec §7): Claude Code cycles permission modes, Codex toggles plan, Gemini cycles
   // approval modes, Antigravity cycles default/accept-edits/plan, opencode switches agent.
-  'mode': BuiltinCmd('切模式', {
+  'mode': BuiltinCmd(_modeLabel, {
     'claude-code': CmdKey('stab'),
     'codex': CmdKey('stab'),
     'gemini': CmdKey('stab'),
     'agy': CmdKey('stab'),
     'opencode': CmdKey('stab'),
   }),
-  'model': BuiltinCmd('换模型', {
+  'model': BuiltinCmd(_modelLabel, {
     'claude-code': CmdText('/model'),
     'codex': CmdText('/model'),
     'gemini': CmdText('/model'),
@@ -145,14 +164,14 @@ const builtinCmds = <String, BuiltinCmd>{
     'opencode': CmdText('/models'),
     'dsh': CmdText('/model'),
   }),
-  'compact': BuiltinCmd('压缩', {
+  'compact': BuiltinCmd(_compactLabel, {
     'claude-code': CmdText('/compact'),
     'codex': CmdText('/compact'),
     'gemini': CmdText('/compress'),
     'agy': CmdText('/compact'),
     'opencode': CmdText('/compact'),
   }),
-  'resume': BuiltinCmd('恢复', {
+  'resume': BuiltinCmd(_resumeLabel, {
     'claude-code': CmdText('/resume'),
     'codex': CmdText('/resume'),
     'gemini': CmdText('/resume'),
@@ -160,14 +179,14 @@ const builtinCmds = <String, BuiltinCmd>{
     'opencode': CmdText('/sessions'),
     'dsh': CmdText('/sessions'),
   }),
-  'usage': BuiltinCmd('用量', {
+  'usage': BuiltinCmd(_usageLabel, {
     'claude-code': CmdText('/usage'),
     'codex': CmdText('/usage'),
     'gemini': CmdText('/stats'),
     'agy': CmdText('/usage'),
     'opencode': CmdText('/usage'),
   }),
-  'search': BuiltinCmd('搜历史', {
+  'search': BuiltinCmd(_searchLabel, {
     'claude-code': CmdKey('cr'),
     'codex': CmdKey('cr'),
     'gemini': CmdKey('cr'),

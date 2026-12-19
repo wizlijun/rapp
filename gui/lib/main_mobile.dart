@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show rootBundle;
 
 import 'android_update.dart';
 import 'l10n/language.dart';
+import 'l10n/root/root_now.dart';
 import 'app_lock/app_lock.dart';
 import 'app_lock/system_auth.dart';
 import 'app_lock/away.dart';
@@ -76,7 +77,7 @@ Future<void> mainMobile({
   try {
     paths = await channel.paths();
   } catch (e) {
-    runApp(_MobileApp(home: Scaffold(body: Center(child: Text('找不到数据目录：$e')))));
+    runApp(_MobileApp(home: Scaffold(body: Center(child: Text(rootNow.mainMobileNoDataDir('$e'))))));
     return;
   }
   final root = paths.dataRoot;
@@ -114,7 +115,7 @@ Future<void> mainMobile({
   try {
     hubClient = HubClient(hub(data, root, name));
   } catch (e) {
-    hubError = 'hub 起不来：$e';
+    hubError = rootNow.mainMobileHubFailed('$e');
   }
 
   // The relay said this id is taken (the hub never writes service.json): take a new one, then start the hub over so

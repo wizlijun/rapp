@@ -1,21 +1,31 @@
 // macOS permissions A needs to share an app: names, purposes, settings links, and hints;
 // plus Windows host display/session unavailability reasons (spec §6.1, §10.6).
+import 'l10n/root/root_now.dart';
 
 enum Permission {
-  screenRecording('screen_recording', 'Screen Recording', '屏幕录制', '把这台电脑上 app 窗口的画面传给另一台电脑',
+  screenRecording('screen_recording', 'Screen Recording',
       'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'),
-  accessibility('accessibility', 'Accessibility', '辅助功能', '让另一台电脑的鼠标键盘操作这里的 app，并移动窗口、使用菜单',
+  accessibility('accessibility', 'Accessibility',
       'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
 
-  const Permission(this.key, this.hostName, this.label, this.purpose, this.settingsUrl);
+  const Permission(this.key, this.hostName, this.settingsUrl);
 
   /// Key in the service's `permissions` map.
   final String key;
 
   /// Name in rapp-host's `missing permission: …` line.
   final String hostName;
-  final String label;
-  final String purpose;
+
+  /// The name the UI shows, in the language shown now.
+  String get label => switch (this) {
+        Permission.screenRecording => rootNow.permissionsScreenRecording,
+        Permission.accessibility => rootNow.permissionsAccessibility,
+      };
+
+  String get purpose => switch (this) {
+        Permission.screenRecording => rootNow.permissionsScreenRecordingPurpose,
+        Permission.accessibility => rootNow.permissionsAccessibilityPurpose,
+      };
   final String settingsUrl;
 }
 
@@ -29,10 +39,10 @@ List<Permission> missingPermissions(Object? perms) =>
 /// Translates the four fixed Windows host unavailability reasons (spec §6.1, §10.6).
 /// Unknown reasons are returned verbatim.
 String windowsReasonText(String reason) => switch (reason) {
-      'no display' => '这台电脑没有接显示器，画面出不来；文本终端和端口共享不受影响',
-      'session disconnected' => '这台电脑的桌面不在本机屏幕上（远程桌面断开，或被别的用户切走了）',
-      'not interactive' => '这台电脑还没有登录的桌面',
-      'other user' => '别的用户正在使用这台电脑',
+      'no display' => rootNow.permissionsNoDisplay,
+      'session disconnected' => rootNow.permissionsSessionDisconnected,
+      'not interactive' => rootNow.permissionsNotInteractive,
+      'other user' => rootNow.permissionsOtherUser,
       _ => reason,
     };
 
@@ -58,4 +68,4 @@ List<Permission>? missingFromError(String error) {
 
 /// For B: what A lacks and where to fix it (only someone at A can).
 String remoteHint(String host, List<Permission> missing) =>
-    '「$host」缺少 ${missing.map((p) => p.label).join('、')} 权限。请在那台电脑上打开 rApp，在 本机 › 权限 里点「打开系统设置」。';
+    rootNow.permissionsRemoteHint(host, missing.map((p) => p.label).join(rootNow.permissionsListSeparator));

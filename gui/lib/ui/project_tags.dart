@@ -8,6 +8,9 @@ import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import 'card_menu.dart' show openCardMenuPage, showCardSubmenu;
 import 'controls.dart' show RappButton;
 import 'main_state.dart';
@@ -160,7 +163,7 @@ Future<void> withProjectHold(ProjectTarget? target, String name, Future<void> Fu
     if (project == null) return;
     where = project.name;
   }
-  state.showToast('$name 已移出 $where', () {
+  state.showToast(uiMNow.projectTagsMovedOut(name, where), () {
     if (wasEverywhere && !target.everywhere) {
       target.setEverywhere(true);
     } else if (current == null) {
@@ -180,13 +183,14 @@ const projectsInlineMax = 6;
 
 /// The small words beside 「显示在 ▸」: 「所有项目」, the one project's name, 「N 个项目」, or in none 「自由区」 (a card's, or
 /// a device's with its own 自由区 tick, [freeOn]) or else 「没选项目」 (also a card the rule left out, [unplacedTag]).
-String projectsSummary(List<String> tags, List<Project> projects, {bool Function()? freeOn}) {
-  if (tags.contains(allProjectsTag)) return '所有项目';
+String projectsSummary(List<String> tags, List<Project> projects, {bool Function()? freeOn, UiML10n? words}) {
+  final w = words ?? uiMNow;
+  if (tags.contains(allProjectsTag)) return w.projectTagsAll;
   final mine = [for (final p in projects) if (tags.contains(p.id)) p];
   return switch (mine.length) {
-    0 => (freeOn == null && !tags.contains(unplacedTag)) || (freeOn?.call() ?? false) ? MainState.freeZoneLabel : '没选项目',
+    0 => (freeOn == null && !tags.contains(unplacedTag)) || (freeOn?.call() ?? false) ? MainState.freeZoneLabel : w.projectTagsNone,
     1 => mine.single.name,
-    final n => '$n 个项目',
+    final n => w.projectTagsCount(n),
   };
 }
 
@@ -228,13 +232,13 @@ class _NewProjectDialogState extends State<_NewProjectDialog> {
             autofocus: true,
             maxLines: 1,
             textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(hintText: '新项目的名字'),
+            decoration: InputDecoration(hintText: context.uiMWords.projectTagsNewName),
             onSubmitted: (_) => _make(),
           ),
         ),
         actions: [
-          RappButton.secondary(key: const Key('tag-new-cancel'), label: '取消', onPressed: () => Navigator.pop(context)),
-          RappButton.secondary(key: const Key('tag-new-ok'), label: '建立', onPressed: _make),
+          RappButton.secondary(key: const Key('tag-new-cancel'), label: context.commonWords.cancel, onPressed: () => Navigator.pop(context)),
+          RappButton.secondary(key: const Key('tag-new-ok'), label: context.uiMWords.projectTagsCreate, onPressed: _make),
         ],
       );
 }
@@ -314,7 +318,7 @@ class ProjectSection extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(children: [
-                  Text('显示在 ▸', style: style?.copyWith(color: t.text)),
+                  Text(context.uiMWords.projectTagsShowInMore, style: style?.copyWith(color: t.text)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
@@ -346,7 +350,7 @@ class ProjectSection extends StatelessWidget {
         if (projects.isEmpty) return const SizedBox.shrink();
         final all = target.tags();
         if (!expanded && projects.length > projectsInlineMax) {
-          return _more(context, projectsSummary(all, projects, freeOn: target.freeOn));
+          return _more(context, projectsSummary(all, projects, freeOn: target.freeOn, words: context.uiMWords));
         }
         final everywhere = target.everywhere;
         final tags = [for (final tag in all) if (tag != allProjectsTag) tag];
@@ -363,14 +367,14 @@ class ProjectSection extends StatelessWidget {
               child: Padding(
                 key: const Key('menu-projects-title'),
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                child: Text('显示在', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+                child: Text(context.uiMWords.projectTagsShowIn, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
               ),
             ),
             _row(
               context,
               key: const Key('menu-everywhere'),
               tickKey: const Key('menu-everywhere-on'),
-              label: '所有项目',
+              label: context.uiMWords.projectTagsAll,
               on: everywhere,
               either: true,
               onTap: () => target.setEverywhere(true),
@@ -379,7 +383,7 @@ class ProjectSection extends StatelessWidget {
               context,
               key: const Key('menu-chosen'),
               tickKey: const Key('menu-chosen-on'),
-              label: '选中的项目',
+              label: context.uiMWords.projectTagsChosen,
               on: !everywhere,
               either: true,
               onTap: () => target.setEverywhere(false),
@@ -410,7 +414,7 @@ class ProjectSection extends StatelessWidget {
                 builder: (row) => _row(
                   row,
                   key: const Key('tag-new'),
-                  label: '新项目…',
+                  label: row.uiMWords.projectTagsNew,
                   on: false,
                   indent: _indent,
                   onTap: () async {
@@ -451,7 +455,7 @@ class ScopeToast extends StatelessWidget {
               Flexible(
                 child: Text('${toast.text} · ', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
               ),
-              RappButton.quiet(key: const Key('toast-undo'), label: '撤销', onPressed: toast.undo),
+              RappButton.quiet(key: const Key('toast-undo'), label: context.uiMWords.projectTagsUndo, onPressed: toast.undo),
             ]),
           ),
         );

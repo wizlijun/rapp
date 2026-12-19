@@ -2,6 +2,7 @@
 // optional note, a lamp per member, and open/switch per member.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../model_tier.dart' show Tier, tierOf, tierWord;
 import 'controls.dart';
 import 'inline_edit.dart';
@@ -54,11 +55,11 @@ class _ProjectsTabState extends State<ProjectsTab> {
             if (undo != null) ...[
               Row(children: [
                 Expanded(
-                  child: Text('已删除「$undo」', style: TextStyle(color: t.muted)),
+                  child: Text(context.uiMWords.projectsTabDeleted(undo), style: TextStyle(color: t.muted)),
                 ),
                 RappButton.secondary(
                   key: const Key('undo-delete'),
-                  label: '撤销',
+                  label: context.uiMWords.projectsTabUndo,
                   onPressed: state.undoDelete,
                 ),
               ]),
@@ -128,6 +129,7 @@ class _NewProjectState extends State<_NewProject> {
   @override
   Widget build(BuildContext context) {
     final can = widget.state.canSaveOpenAsProject;
+    final w = context.uiMWords;
     if (_saveOpen && !can) _saveOpen = false; // nothing left to save
     return Row(children: [
       Expanded(
@@ -137,7 +139,7 @@ class _NewProjectState extends State<_NewProject> {
           focusNode: _focus,
           textInputAction: TextInputAction.done,
           decoration: InputDecoration(
-            hintText: _saveOpen ? '存成项目' : '新建项目',
+            hintText: _saveOpen ? w.projectsTabSaveAsProject : w.projectsTabNewProject,
           ),
           onSubmitted: _submit,
         ),
@@ -146,14 +148,14 @@ class _NewProjectState extends State<_NewProject> {
         const SizedBox(width: 6),
         RappButton.secondary(
           key: const Key('new-mode'),
-          label: '新建项目',
+          label: w.projectsTabNewProject,
           onPressed: () => setState(() => _saveOpen = false),
         ),
       ],
       const SizedBox(width: 6),
       RappButton.secondary(
         key: const Key('save-open'),
-        label: '存成项目',
+        label: w.projectsTabSaveAsProject,
         onPressed: can
             ? () {
                 setState(() => _saveOpen = true);
@@ -169,6 +171,7 @@ class _NewProjectState extends State<_NewProject> {
 /// reminded of once in 需要你; nothing is held back.
 Future<void> _pickMinTier(BuildContext context, MainState s, Project p) async {
   final now = tierOf(p.minTier ?? '');
+  final w = context.uiMWords;
   Widget option(BuildContext ctx, String key, String word, Tier? tier) => SimpleDialogOption(
         key: Key('min-tier-option-$key'),
         onPressed: () => Navigator.of(ctx).pop((tier,)),
@@ -184,10 +187,10 @@ Future<void> _pickMinTier(BuildContext context, MainState s, Project p) async {
     context: context,
     animationStyle: popupMotion(context),
     builder: (ctx) => SimpleDialog(
-      title: const Text('至少用哪一档'),
+      title: Text(w.projectsTabMinTierTitle),
       children: [
-        option(ctx, 'none', '不限', null),
-        for (final t in Tier.values) option(ctx, t.name, '${tierWord(t)}档', t),
+        option(ctx, 'none', w.projectsTabAnyTier, null),
+        for (final t in Tier.values) option(ctx, t.name, w.projectsTabTier(tierWord(t)), t),
       ],
     ),
   );
@@ -212,6 +215,7 @@ class _ProjectCardState extends State<_ProjectCard> {
     final s = widget.state;
     final p = widget.project;
     final current = s.currentProject == p.id;
+    final w = context.uiMWords;
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: current
@@ -227,7 +231,7 @@ class _ProjectCardState extends State<_ProjectCard> {
                 child: InlineEdit(
                   key: Key('project-name-${p.id}'),
                   text: p.name,
-                  semanticLabel: '项目名 ${p.name}',
+                  semanticLabel: w.projectsTabNameLabel(p.name),
                   style: TextStyle(color: t.text, fontWeight: FontWeight.w600),
                   onCommit: (v) => s.renameProject(p.id, v),
                 ),
@@ -250,15 +254,15 @@ class _ProjectCardState extends State<_ProjectCard> {
               const SizedBox(width: 8),
               RappButton.secondary(
                 key: Key('switch-${p.id}'),
-                label: '切到',
-                semanticLabel: '切到 ${p.name}',
+                label: w.projectsTabSwitch,
+                semanticLabel: w.projectsTabSwitchTo(p.name),
                 onPressed: () => s.switchProject(p.id),
               ),
               const SizedBox(width: 6),
               RappButton.secondary(
                 key: Key('pin-${p.id}'),
-                label: p.pinned ? '取消固定' : '固定',
-                semanticLabel: '${p.pinned ? '取消固定' : '固定'} ${p.name}',
+                label: p.pinned ? w.projectsTabUnpin : w.projectsTabPin,
+                semanticLabel: p.pinned ? w.projectsTabUnpinName(p.name) : w.projectsTabPinName(p.name),
                 onPressed: () => s.togglePinned(p.id),
               ),
             ],
@@ -273,14 +277,14 @@ class _ProjectCardState extends State<_ProjectCard> {
             children: [
               RappButton.primary(
                 key: Key('open-all-${p.id}'),
-                label: '全部打开',
+                label: w.projectsTabOpenAll,
                 onPressed: s.hubUsable && p.members.isNotEmpty
                     ? () => s.openAll(p.id)
                     : null,
               ),
               ConfirmButton(
                 key: Key('end-all-${p.id}'),
-                label: '全部结束',
+                label: w.projectsTabEndAll,
                 onConfirmed: p.members.any((m) => s.entryFor(m.key) != null)
                     ? () => s.endAll(p.id)
                     : null,
@@ -288,12 +292,12 @@ class _ProjectCardState extends State<_ProjectCard> {
               // 至少用哪一档 (model tier spec §6): it shows the current one.
               RappButton.secondary(
                 key: Key('min-tier-${p.id}'),
-                label: switch (tierOf(p.minTier ?? '')) { final t? => '至少用${tierWord(t)}档…', _ => '至少用哪一档…' },
+                label: switch (tierOf(p.minTier ?? '')) { final t? => w.projectsTabMinTierIs(tierWord(t)), _ => w.projectsTabMinTierPick },
                 onPressed: () => _pickMinTier(context, s, p),
               ),
               RappButton.secondary(
                 key: Key('delete-project-${p.id}'),
-                label: '删除项目',
+                label: w.projectsTabDeleteProject,
                 onPressed: () => s.deleteProject(p.id),
               ),
             ],
@@ -307,7 +311,7 @@ class _ProjectCardState extends State<_ProjectCard> {
             alignment: Alignment.centerLeft,
             child: RappButton.secondary(
               key: Key('add-member-${p.id}'),
-              label: '添加 app',
+              label: w.projectsTabAddApp,
               onPressed: () => setState(() => _adding = !_adding),
             ),
           ),
@@ -337,6 +341,7 @@ class _MemberRow extends StatelessWidget {
     final entry = s.entryFor(m.key);
     final lamp = entry?.lamp ?? Lamp.notOpened;
     final status = s.memberStatus(m);
+    final w = context.uiMWords;
     final title = '${s.labelOf(m.app)} @ ${s.deviceName(m.app.device)}';
     final verb = openVerb(entry?.lamp, takenOver: entry?.takenOver ?? false);
     final dashed = entry == null;
@@ -346,7 +351,7 @@ class _MemberRow extends StatelessWidget {
       height: 68,
       child: Semantics(
         container: true,
-        label: '$title，$status',
+        label: w.projectsTabMemberLabel(title, status),
         child: CustomPaint(
           foregroundPainter: dashed ? DashedOutline(t.line, t.r, width: t.stroke) : null,
           child: Container(
@@ -395,10 +400,10 @@ class _MemberRow extends StatelessWidget {
                           child: InlineEdit(
                             key: Key('task-$id-${m.key}'),
                             text: m.task,
-                            placeholder: '备注',
+                            placeholder: w.projectsTabNote,
                             semanticLabel: m.task.isEmpty
-                                ? '备注 ${s.labelOf(m.app)}'
-                                : '备注 ${m.task}',
+                                ? w.projectsTabNoteFor(s.labelOf(m.app))
+                                : w.projectsTabNoteIs(m.task),
                             style: TextStyle(color: t.text),
                             onCommit: (v) => s.setTask(id, m.key, v),
                           ),
@@ -413,7 +418,7 @@ class _MemberRow extends StatelessWidget {
                                   s.openOrSwitch(
                                     m.app.device,
                                     m.app.bundle,
-                                    m.app.name,
+                                    s.memberName(m.app),
                                     tagCurrentProject: id == s.currentProject,
                                   );
                                   s.closePanel();
@@ -423,8 +428,8 @@ class _MemberRow extends StatelessWidget {
                         const SizedBox(width: 6),
                         RappButton.secondary(
                           key: Key('member-remove-$id-${m.key}'),
-                          label: '移出',
-                          semanticLabel: '移出 ${s.labelOf(m.app)}',
+                          label: w.projectsTabRemove,
+                          semanticLabel: w.projectsTabRemoveName(s.labelOf(m.app)),
                           onPressed: () => s.removeMember(id, m.key),
                         ),
                       ],
@@ -453,7 +458,7 @@ class _AddList extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.only(top: 8),
         child: Text(
-          '没有可加的 app：先在「设备」里连上一台设备，或设一个常用',
+          context.uiMWords.projectsTabNothingToAdd,
           style: TextStyle(color: t.muted),
         ),
       );

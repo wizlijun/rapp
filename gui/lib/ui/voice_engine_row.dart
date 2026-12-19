@@ -5,58 +5,65 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/material.dart';
 
 import '../embed/voice_input.dart';
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import 'controls.dart';
 import 'side_panel.dart' show settingsRowHeight;
 import 'tokens.dart';
 import 'popup_motion.dart';
 
 /// The engine's name as the row shows it.
-String voiceEngineLabel(String engine) => switch (engine) {
-      'xasr' => 'X-ASR 离线识别',
-      'wx' => '微信离线识别',
-      'apple' || 'system' => '系统识别',
-      'whisper' => 'Whisper 本地识别',
-      _ => '暂不可用',
-    };
+String voiceEngineLabel(String engine, [UiML10n? w]) {
+  w ??= uiMNow;
+  return switch (engine) {
+    'xasr' => w.voiceEngineXasr,
+    'wx' => w.voiceEngineWx,
+    'apple' || 'system' => w.voiceEngineSystem,
+    'whisper' => w.voiceEngineWhisper,
+    _ => w.voiceEngineUnavailable,
+  };
+}
 
 String _mb(int bytes) => '${(bytes / 1000000).round()}';
 
 /// The line under the engine: where the model is; null where there is no model to download.
-String? voiceModelNote(VoiceEngineStatus s) {
+String? voiceModelNote(VoiceEngineStatus s, [UiML10n? w]) {
+  w ??= uiMNow;
   final whisper = s.engine == 'whisper';
   final xasr = s.kind == 'xasr';
-  final kind = whisper ? 'Whisper 模型' : (xasr ? 'X-ASR 模型' : '微信模型');
-  final size = s.size > 0 ? '（约 ${_mb(s.size)} MB）' : '';
+  final kind = whisper ? w.voiceEngineModelWhisper : (xasr ? w.voiceEngineModelXasr : w.voiceEngineModelWx);
+  final size = s.size > 0 ? w.voiceEngineSize(_mb(s.size)) : '';
   switch (s.model) {
     case null:
       return null;
     case 'ready':
-      return '$kind已就绪';
+      return w.voiceEngineReady(kind);
     case 'missing':
-      if (xasr) return '可以下载 X-ASR 离线模型$size，在本机识别，录音不上传';
-      return whisper ? '$kind未下载$size，第一次按住说话也会自动下载' : '$kind未下载$size，下好后自动换成微信离线识别';
+      if (xasr) return w.voiceEngineXasrMissing(size);
+      return whisper ? w.voiceEngineWhisperMissing(kind, size) : w.voiceEngineWxMissing(kind, size);
     case 'downloading':
       final pct = ((s.fraction ?? 0) * 100).floor();
-      final of = s.total > 0 ? '（${_mb(s.received)} / ${_mb(s.total)} MB）' : '';
-      return '$kind下载中 $pct%$of';
+      final of = s.total > 0 ? w.voiceEngineProgressOf(_mb(s.received), _mb(s.total)) : '';
+      return w.voiceEngineDownloading(kind, pct, of);
     case 'unpacking':
-      return '$kind下载好了，正在解压';
+      return w.voiceEngineUnpacking(kind);
     case 'loading':
-      return '正在加载$kind';
+      return w.voiceEngineLoading(kind);
     case 'unsupported':
-      return '这台设备跑不了$kind';
+      return w.voiceEngineUnsupported(kind);
     case 'disk_short':
-      return s.size > 0 ? '空间不够，下载$kind要约 ${_mb((xasr ? 4 : 3) * s.size)} MB 空间' : '空间不够，下不了$kind';
+      return s.size > 0 ? w.voiceEngineDiskShortSize(kind, _mb((xasr ? 4 : 3) * s.size)) : w.voiceEngineDiskShort(kind);
     case 'failed':
       return switch (s.error) {
-        'load' => '$kind加载失败，点重试重新下载',
-        'wifi' => '$kind只在 Wi-Fi 下下载，连上 Wi-Fi 再点重试',
-        'network' => '$kind下载失败：网络不通',
-        'stopped' => '$kind没下完，点重试接着下',
-        'check' => '$kind下载失败：文件不完整',
-        'unpack' => '$kind下载失败：解压不了',
-        'disk' => '$kind下载失败：存不下',
-        _ => '$kind下载失败',
+        'load' => w.voiceEngineFailedLoad(kind),
+        'wifi' => w.voiceEngineFailedWifi(kind),
+        'network' => w.voiceEngineFailedNetwork(kind),
+        'stopped' => w.voiceEngineFailedStopped(kind),
+        'check' => w.voiceEngineFailedCheck(kind),
+        'unpack' => w.voiceEngineFailedUnpack(kind),
+        'disk' => w.voiceEngineFailedDisk(kind),
+        _ => w.voiceEngineFailed(kind),
       };
     default:
       return null;
@@ -64,27 +71,32 @@ String? voiceModelNote(VoiceEngineStatus s) {
 }
 
 /// The line about other people's voices: what the picked microphone mode does, or that 语音突显 is there to pick.
-String micModeNote(String mode) =>
-    mode == 'isolation' ? '已开「语音突显」，会压低旁边的声音' : '旁边有人说话？在麦克风模式里选「语音突显」';
+String micModeNote(String mode, [UiML10n? w]) {
+  w ??= uiMNow;
+  return mode == 'isolation' ? w.voiceEngineIsolationOn : w.voiceEngineIsolationHint;
+}
 
 /// Asked before the X-ASR model's first download: whose it is, where it comes from, its licence. False on 取消.
 Future<bool> confirmModelDownload(BuildContext context, int size) async =>
     await showDialog<bool>(
       context: context,
       animationStyle: popupMotion(context),
-      builder: (context) => AlertDialog(
-        title: const Text('下载离线语音模型？'),
-        content: Text('X-ASR 中英文语音模型，约 ${_mb(size)} MB。下好后在这台设备上识别，录音不上传。\n\n'
-            '模型由 X-ASR 项目制作、sherpa-onnx 项目转换，按 Apache-2.0 许可使用。rApp 的安装包里不带它。\n\n'
-            'rapphub.com 会按你的地区转到 GitHub 或 ModelScope 下载，下完核对是不是原文件。'
-            '${defaultTargetPlatform == TargetPlatform.iOS ? '\n\n可以锁屏或切到别的 app，会接着下。下好后回到 rApp 解压。' : ''}'),
-        actions: [
-          RappButton.quiet(
-              key: const Key('voice-model-cancel'), label: '取消', onPressed: () => Navigator.pop(context, false)),
-          RappButton.secondary(
-              key: const Key('voice-model-ok'), label: '下载', onPressed: () => Navigator.pop(context, true)),
-        ],
-      ),
+      builder: (context) {
+        final w = context.uiMWords;
+        return AlertDialog(
+          title: Text(w.voiceEngineDownloadTitle),
+          content: Text('${w.voiceEngineDownloadBody(_mb(size))}'
+              '${defaultTargetPlatform == TargetPlatform.iOS ? '\n\n${w.voiceEngineDownloadIos}' : ''}'),
+          actions: [
+            RappButton.quiet(
+                key: const Key('voice-model-cancel'),
+                label: context.commonWords.cancel,
+                onPressed: () => Navigator.pop(context, false)),
+            RappButton.secondary(
+                key: const Key('voice-model-ok'), label: w.voiceEngineDownload, onPressed: () => Navigator.pop(context, true)),
+          ],
+        );
+      },
     ) ==
     true;
 
@@ -93,16 +105,21 @@ Future<bool> confirmModelDelete(BuildContext context) async =>
     await showDialog<bool>(
       context: context,
       animationStyle: popupMotion(context),
-      builder: (context) => AlertDialog(
-        title: const Text('删除离线语音模型？'),
-        content: const Text('删除后用系统识别。想再用，要重新下载。'),
-        actions: [
-          RappButton.quiet(
-              key: const Key('voice-model-cancel'), label: '取消', onPressed: () => Navigator.pop(context, false)),
-          RappButton.danger(
-              key: const Key('voice-model-ok'), label: '删除', onPressed: () => Navigator.pop(context, true)),
-        ],
-      ),
+      builder: (context) {
+        final w = context.uiMWords;
+        return AlertDialog(
+          title: Text(w.voiceEngineDeleteTitle),
+          content: Text(w.voiceEngineDeleteBody),
+          actions: [
+            RappButton.quiet(
+                key: const Key('voice-model-cancel'),
+                label: context.commonWords.cancel,
+                onPressed: () => Navigator.pop(context, false)),
+            RappButton.danger(
+                key: const Key('voice-model-ok'), label: w.voiceEngineDelete, onPressed: () => Navigator.pop(context, true)),
+          ],
+        );
+      },
     ) ==
     true;
 
@@ -135,11 +152,11 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
     final voice = widget.voice;
     if (voice == null) {
       if (defaultTargetPlatform != TargetPlatform.android) return const SizedBox.shrink();
-      return _view(context, const VoiceEngineStatus(engine: 'none'), note: '本机没有可用的中文语音识别');
+      return _view(context, const VoiceEngineStatus(engine: 'none'), note: context.uiMWords.voiceEngineNone);
     }
     return ValueListenableBuilder<VoiceEngineStatus?>(
       valueListenable: voice.engineStatus,
-      builder: (context, s, _) => s == null ? const SizedBox.shrink() : _view(context, s, note: voiceModelNote(s)),
+      builder: (context, s, _) => s == null ? const SizedBox.shrink() : _view(context, s, note: voiceModelNote(s, context.uiMWords)),
     );
   }
 
@@ -162,6 +179,7 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
 
   Widget _view(BuildContext context, VoiceEngineStatus s, {String? note}) {
     final t = RappTokens.of(context);
+    final w = context.uiMWords;
     final small = widget.style;
     final muted = small.copyWith(color: t.muted);
     final mic = s.micMode;
@@ -180,8 +198,8 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
       SizedBox(
         height: settingsRowHeight(Theme.of(context).platform),
         child: Row(children: [
-          Expanded(child: Text('语音识别', style: small)),
-          Text(voiceEngineLabel(s.engine), key: const Key('voice-engine-name'), style: muted),
+          Expanded(child: Text(w.voiceEngineTitle, style: small)),
+          Text(voiceEngineLabel(s.engine, w), key: const Key('voice-engine-name'), style: muted),
         ]),
       ),
       if (note != null)
@@ -193,13 +211,13 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
               const SizedBox(width: 8),
               RappButton.quiet(
                 key: const Key('voice-engine-download'),
-                label: s.model == 'missing' ? '下载' : '重试',
+                label: s.model == 'missing' ? w.voiceEngineDownload : w.voiceEngineRetry,
                 onPressed: () => _download(s),
               ),
             ],
             if (s.canDelete) ...[
               const SizedBox(width: 8),
-              RappButton.quiet(key: const Key('voice-engine-delete'), label: '删除', onPressed: _delete),
+              RappButton.quiet(key: const Key('voice-engine-delete'), label: w.voiceEngineDelete, onPressed: _delete),
             ],
           ]),
         ),
@@ -213,9 +231,9 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: Row(children: [
-            Expanded(child: Text(_micError ?? micModeNote(mic), key: const Key('voice-mic-note'), style: muted)),
+            Expanded(child: Text(_micError ?? micModeNote(mic, w), key: const Key('voice-mic-note'), style: muted)),
             const SizedBox(width: 8),
-            RappButton.quiet(key: const Key('voice-mic-mode'), label: '麦克风模式', onPressed: _micMode),
+            RappButton.quiet(key: const Key('voice-mic-mode'), label: w.voiceEngineMicMode, onPressed: _micMode),
           ]),
         ),
     ]);

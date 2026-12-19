@@ -215,15 +215,15 @@ final class WebPane: NSObject, FlutterPlatformView {
   /// other failure (offline, no such site, refused) is said too; not a load that was stopped (cancelled, or a download this
   /// page refused, which says so itself).
   static func words(for error: Error) -> String? {
-    if badCertificate(error) { return "这个网站的证书有问题，没有打开" }
+    if badCertificate(error) { return RunnerWords.text("web.badCertificate") }
     let error = error as NSError
     if error.domain == NSURLErrorDomain && error.code == NSURLErrorAppTransportSecurityRequiresSecureConnection {
-      return "这个网站没有加密，没有打开"
+      return RunnerWords.text("web.notEncrypted")
     }
     if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return nil }
     // WebKitErrorFrameLoadInterruptedByPolicyChange (102), WebKitErrorPlugInWillHandleLoad (204).
     if error.domain == "WebKitErrorDomain" && [102, 204].contains(error.code) { return nil }
-    return "打不开这个网页"
+    return RunnerWords.text("web.cantOpen")
   }
 
   private func tell(_ text: String) { told("webTell", ["text": text]) }
@@ -252,7 +252,7 @@ extension WebPane: WKNavigationDelegate, WKUIDelegate {
     guard Self.isDownload(canShow: response.canShowMIMEType, disposition: disposition) else { return decisionHandler(.allow) }
     decisionHandler(.cancel)
     // Said for the page itself; a frame's is only left out.
-    if response.isForMainFrame { tell("这里不能下载，点「在浏览器打开」") }
+    if response.isForMainFrame { tell(RunnerWords.text("web.noDownload")) }
   }
 
   /// The system judges the certificate; a bad one is not opened.

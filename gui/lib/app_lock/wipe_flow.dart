@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
 import '../l10n/language.dart';
+import '../l10n/pages/pages_now.dart';
 import '../l10n/pages/pages_l10n.dart';
 import '../l10n/words.dart';
 import '../paths.dart';
@@ -17,11 +18,8 @@ import '../ui/unlock.dart';
 import 'app_lock.dart';
 import 'lock_keypad.dart';
 
-const _zh = Locale('zh');
-
-/// What 忘了密码 says before it wipes, in Chinese (what a test without the delegates sees); the screen says
-/// wipeForgotBody in the app's language.
-String get forgotWipeText => lookupPagesL10n(_zh).wipeForgotBody;
+/// What 忘了密码 says before it wipes, in the app's language now; the screen reads wipeForgotBody from the context.
+String get forgotWipeText => pagesNow.wipeForgotBody;
 
 /// A wipe that could not start; [message] is for the screen.
 class WipeError implements Exception {
@@ -65,7 +63,7 @@ Future<void> startWipe({
 
 /// How the last `rapp wipe` ended: the command runs on after the app quit and writes `wipe-result.json` into
 /// [markerDir]. What it could not do, or null when it finished or there is nothing (an unreadable one too). The file
-/// goes once read, so it is said once. [words]: for the one line of its own (no reason written down); Chinese if none.
+/// goes once read, so it is said once. [words]: for the one line of its own (no reason written down); the app's language now if none.
 List<String>? takeWipeResult(String markerDir, [PagesL10n? words]) {
   final f = File('$markerDir${Platform.pathSeparator}wipe-result.json');
   if (!f.existsSync()) return null;
@@ -81,12 +79,12 @@ List<String>? takeWipeResult(String markerDir, [PagesL10n? words]) {
   if (v is! Map || v['ok'] != false) return null;
   final failures = v['failures'];
   final left = failures is List ? [for (final x in failures) '$x'] : <String>[];
-  return left.isEmpty ? [(words ?? lookupPagesL10n(_zh)).wipeNoReason] : left;
+  return left.isEmpty ? [(words ?? pagesNow).wipeNoReason] : left;
 }
 
-/// What the app says at its start when the last wipe did not finish; in [words], Chinese if none.
+/// What the app says at its start when the last wipe did not finish; in [words], the app's language now if none.
 String lastWipeText(List<String> left, [PagesL10n? words]) {
-  final w = words ?? lookupPagesL10n(_zh);
+  final w = words ?? pagesNow;
   return w.wipeLastLeft(left.join(w.wipeJoin));
 }
 

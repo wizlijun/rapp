@@ -4,6 +4,9 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show TermRow;
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import 'card_menu.dart' show CardMenuAction;
 import 'card_quit.dart' show confirmQuit;
 import 'main_state.dart';
@@ -40,14 +43,17 @@ class RiskMark extends StatelessWidget {
   final bool large;
 
   /// What the mark says, and what a screen reader says of it.
-  static const word = '外部风险';
-  static const roundWord = '在处理外部的话';
+  static String get word => uiMNow.riskWord;
+  static String get roundWord => uiMNow.riskRoundWord;
 
   /// The keys, so a test can find them.
   static const cardKey = Key('risk-mark');
   static const roundKey = Key('risk-round-mark');
 
-  String get text => kind == RiskKind.card ? word : roundWord;
+  String get text => textOf(uiMNow);
+
+  /// [text] in [w]'s language.
+  String textOf(UiML10n w) => kind == RiskKind.card ? w.riskWord : w.riskRoundWord;
 
   @override
   Widget build(BuildContext context) {
@@ -64,7 +70,7 @@ class RiskMark extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(Icons.warning_amber_rounded, size: size, color: c.ink),
         SizedBox(width: large ? 4 : 2),
-        Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+        Flexible(child: Text(textOf(context.uiMWords), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
       ]),
     );
   }
@@ -75,10 +81,6 @@ class RiskBar extends StatelessWidget {
   const RiskBar({super.key, this.kind = RiskKind.card});
   final RiskKind kind;
 
-  /// What it says after the mark.
-  static const cardLine = '这里的程序只能给 Host 传话，别的 rapp 命令都不让用';
-  static const roundLine = '这一轮开终端、往终端里送话，都要你点头';
-
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -86,10 +88,12 @@ class RiskBar extends StatelessWidget {
     final style = (Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12))
         .copyWith(color: c.ink, fontWeight: FontWeight.w600, shadows: const []);
     final mark = RiskMark(kind: kind, large: true);
-    final line = kind == RiskKind.card ? cardLine : roundLine;
+    // What it says after the mark.
+    final w = context.uiMWords;
+    final line = kind == RiskKind.card ? w.riskCardLine : w.riskRoundLine;
     return Semantics(
       container: true,
-      label: '${mark.text}，$line',
+      label: w.riskBarLabel(mark.textOf(w), line),
       excludeSemantics: true,
       child: Container(
         key: const Key('risk-bar'),
@@ -128,7 +132,7 @@ RiskKind? riskOfTerm(MainState state, String device, String term) {
 const riskMenuKey = Key('menu-risk');
 
 /// The question before the mark comes off.
-const riskOffQuestion = '取消外部风险？\n取消后，这个终端里的程序又能用 rapp 命令了。';
+String get riskOffQuestion => uiMNow.riskOffQuestion;
 
 /// 「标为外部风险」 / 「取消外部风险」 of text terminal [row] on [device], by whether it is marked now; null without a
 /// row (not listed) or for one that has ended. [offOnly]: only 「取消外部风险」, and only while it is marked (the Host's
@@ -141,10 +145,12 @@ CardMenuAction? riskAction(MainState state, String device, TermRow? row, {bool o
   final term = row.id;
   return CardMenuAction(
     key: riskMenuKey,
-    label: marked ? '取消外部风险' : '标为外部风险',
+    label: marked ? uiMNow.riskOff : uiMNow.riskOn,
     enabled: state.hubUsable && !state.deviceOffline(device),
     onPick: (c, _) async {
-      if (marked && (!c.mounted || !await confirmQuit(c, riskOffQuestion, ok: '取消外部风险', cancel: '保留'))) return;
+      if (marked && (!c.mounted || !await confirmQuit(c, c.uiMWords.riskOffQuestion, ok: c.uiMWords.riskOff, cancel: c.uiMWords.riskKeep))) {
+        return;
+      }
       await state.setTermRisk(device, term, on: !marked);
     },
   );

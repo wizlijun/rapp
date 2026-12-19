@@ -7,6 +7,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
+
 /// How long a line with words only stays: Flutter's own default, as it always was.
 const sayPlainFor = Duration(seconds: 4);
 
@@ -128,7 +130,7 @@ class _SayBarBodyState extends State<SayBarBody> {
                 ),
               IconButton(
                 key: const Key('say-close'),
-                tooltip: '关闭',
+                tooltip: context.commonWords.close,
                 icon: const Icon(Icons.close),
                 color: bar.closeIconColor ?? bar.actionTextColor ?? theme.colorScheme.onInverseSurface,
                 onPressed: () => ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar(reason: SnackBarClosedReason.dismiss),

@@ -1,3 +1,3328 @@
 {
-  "@@locale": "en"
+  "@@locale": "en",
+  "hostSettingsFrequencyStop": "{n, plural, =1{Every minute} other{Every {n} minutes}}",
+  "@hostSettingsFrequencyStop": {
+    "description": "Host 设置「巡检频率」滑块的一档：多久巡检一轮",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "hostSettingsPromptStop": "{n, plural, =1{Wait 1 round} other{Wait {n} rounds}}",
+  "@hostSettingsPromptStop": {
+    "description": "Host 设置「卡住就报」滑块的一档：卡住以后等几轮巡检再报",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "hostSettingsPromptNow": "Right away",
+  "@hostSettingsPromptNow": {
+    "description": "「卡住就报」滑块最后一档：一卡住就报"
+  },
+  "hostSettingsProgramRule": "A program name can only use letters, digits, ., _ and -, like gemini",
+  "@hostSettingsProgramRule": {
+    "description": "用户自己填 AI 工具的程序名时，填得不对的提示"
+  },
+  "hostSettingsAgentsMd": "Skills go into AGENTS.md. This tool needs to be able to read it.",
+  "@hostSettingsAgentsMd": {
+    "description": "选了表里没有的 AI 工具时的提醒"
+  },
+  "hostSettingsCronRunsIn": "Runs in {dir}",
+  "@hostSettingsCronRunsIn": {
+    "description": "定时任务的命令在哪个目录跑",
+    "placeholders": {
+      "dir": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronEnv": "Environment variable {name}={value}",
+  "@hostSettingsCronEnv": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronRun": "Run {command}",
+  "@hostSettingsCronRun": {
+    "description": "定时任务做什么：跑一条命令",
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronSend": "Message: {message}",
+  "@hostSettingsCronSend": {
+    "description": "定时任务做什么：到点给 Host 送一句话",
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronByHost": "Added by Host",
+  "hostSettingsCronByYou": "Added by you",
+  "hostSettingsCronLastOk": "Ran last time",
+  "hostSettingsCronLastError": "Failed last time",
+  "hostSettingsCronLastSkipped": "Missed last time",
+  "hostSettingsCronNeverRan": "Hasn’t run yet",
+  "hostSettingsCronWriteFirst": "Changed. Save it first, then approve.",
+  "@hostSettingsCronWriteFirst": {
+    "description": "「写入」「批准」是同一页上两个按钮的名字，翻译要和按钮一致"
+  },
+  "hostSettingsCronScriptNote": "Once approved, Host can still change the scripts this command uses, and won’t need approval again.",
+  "@hostSettingsCronScriptNote": {
+    "description": "「批准」是按钮名"
+  },
+  "hostSettingsWeek0": "Sun",
+  "@hostSettingsWeek0": {
+    "description": "星期几的短名（0 是星期日，这条是 0）；用在定时任务的「每周一、三 09:00」里"
+  },
+  "hostSettingsWeek1": "Mon",
+  "@hostSettingsWeek1": {
+    "description": "星期几的短名（0 是星期日，这条是 1）；用在定时任务的「每周一、三 09:00」里"
+  },
+  "hostSettingsWeek2": "Tue",
+  "@hostSettingsWeek2": {
+    "description": "星期几的短名（0 是星期日，这条是 2）；用在定时任务的「每周一、三 09:00」里"
+  },
+  "hostSettingsWeek3": "Wed",
+  "@hostSettingsWeek3": {
+    "description": "星期几的短名（0 是星期日，这条是 3）；用在定时任务的「每周一、三 09:00」里"
+  },
+  "hostSettingsWeek4": "Thu",
+  "@hostSettingsWeek4": {
+    "description": "星期几的短名（0 是星期日，这条是 4）；用在定时任务的「每周一、三 09:00」里"
+  },
+  "hostSettingsWeek5": "Fri",
+  "@hostSettingsWeek5": {
+    "description": "星期几的短名（0 是星期日，这条是 5）；用在定时任务的「每周一、三 09:00」里"
+  },
+  "hostSettingsWeek6": "Sat",
+  "@hostSettingsWeek6": {
+    "description": "星期几的短名（0 是星期日，这条是 6）；用在定时任务的「每周一、三 09:00」里"
+  },
+  "hostSettingsMonth1": "Jan",
+  "@hostSettingsMonth1": {
+    "description": "1 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth2": "Feb",
+  "@hostSettingsMonth2": {
+    "description": "2 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth3": "Mar",
+  "@hostSettingsMonth3": {
+    "description": "3 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth4": "Apr",
+  "@hostSettingsMonth4": {
+    "description": "4 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth5": "May",
+  "@hostSettingsMonth5": {
+    "description": "5 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth6": "Jun",
+  "@hostSettingsMonth6": {
+    "description": "6 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth7": "Jul",
+  "@hostSettingsMonth7": {
+    "description": "7 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth8": "Aug",
+  "@hostSettingsMonth8": {
+    "description": "8 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth9": "Sep",
+  "@hostSettingsMonth9": {
+    "description": "9 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth10": "Oct",
+  "@hostSettingsMonth10": {
+    "description": "10 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth11": "Nov",
+  "@hostSettingsMonth11": {
+    "description": "11 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsMonth12": "Dec",
+  "@hostSettingsMonth12": {
+    "description": "12 月：英文是缩写，中文、日文是数字（后面跟「月」）"
+  },
+  "hostSettingsListComma": ", ",
+  "@hostSettingsListComma": {
+    "description": "列表里各项之间的分隔（几个星期几、几个时刻）；英文带一个空格"
+  },
+  "hostSettingsListSemicolon": "; ",
+  "@hostSettingsListSemicolon": {
+    "description": "几条原因之间的分隔；英文带一个空格"
+  },
+  "hostSettingsCronEveryRaw": "Every {every}",
+  "@hostSettingsCronEveryRaw": {
+    "description": "定时任务「每隔多久」读不懂时原样写出",
+    "placeholders": {
+      "every": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronOnceADay": "Once a day",
+  "hostSettingsCronEveryDays": "{n, plural, =1{Every day} other{Every {n} days}}",
+  "@hostSettingsCronEveryDays": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "hostSettingsCronEveryHours": "{n, plural, =1{Every hour} other{Every {n} hours}}",
+  "@hostSettingsCronEveryHours": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "hostSettingsCronEveryMinutes": "{n, plural, =1{Every minute} other{Every {n} minutes}}",
+  "@hostSettingsCronEveryMinutes": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "hostSettingsCronOnceAtRaw": "Once at {at}",
+  "@hostSettingsCronOnceAtRaw": {
+    "description": "只跑一次的定时任务，时间读不懂时原样写出",
+    "placeholders": {
+      "at": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronOnceAt": "Once on {month} {day} at {time}",
+  "@hostSettingsCronOnceAt": {
+    "description": "只跑一次的定时任务：几月几日几点；month 是 hostSettingsMonth 的字，time 是 15:00 这样的时刻",
+    "placeholders": {
+      "month": {
+        "type": "String"
+      },
+      "day": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronDaily": "Every day at {times}",
+  "@hostSettingsCronDaily": {
+    "description": "times 是一个或几个时刻，如「09:00、21:00」",
+    "placeholders": {
+      "times": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronWeekdays": "Weekdays at {times}",
+  "@hostSettingsCronWeekdays": {
+    "placeholders": {
+      "times": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronWeekends": "Weekends at {times}",
+  "@hostSettingsCronWeekends": {
+    "placeholders": {
+      "times": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronWeekly": "Every {days} at {times}",
+  "@hostSettingsCronWeekly": {
+    "description": "days 是几个星期几（hostSettingsWeekday）连起来",
+    "placeholders": {
+      "days": {
+        "type": "String"
+      },
+      "times": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsCronZone": "{when} ({zone})",
+  "@hostSettingsCronZone": {
+    "description": "定时任务的时间带上时区，zone 如 UTC+9",
+    "placeholders": {
+      "when": {
+        "type": "String"
+      },
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsSoulOld": "Soul matrix not saved: rApp on {who} is too old. Update it, then save again.",
+  "@hostSettingsSoulOld": {
+    "description": "who 是 hostSettingsWho… 那几条：这台电脑、这台电脑或「名字」、「名字」、这台设备。「写入」是按钮名",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsScopeOld": "Scope not saved: rApp on {who} is too old. Update it, then save again.",
+  "@hostSettingsScopeOld": {
+    "description": "「范围」是 Host 词表的 scope",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsWhoThisComputer": "this computer",
+  "@hostSettingsWhoThisComputer": {
+    "description": "句中的一段：谁的 rApp 太旧"
+  },
+  "hostSettingsWhoThisOr": "this computer or “{name}”",
+  "@hostSettingsWhoThisOr": {
+    "description": "句中的一段：这台电脑的服务或名为 name 的设备，二者之一的 rApp 太旧",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsWhoNamed": "“{name}”",
+  "@hostSettingsWhoNamed": {
+    "description": "句中的一段：设备名加引号",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsWhoThisDevice": "this device",
+  "@hostSettingsWhoThisDevice": {
+    "description": "句中的一段：谁的 rApp 太旧（不知道是哪台时）"
+  },
+  "hostSettingsStale": "Changed somewhere else. The page now shows the newest, with your changes still on it. Save again.",
+  "@hostSettingsStale": {
+    "description": "「写入」是按钮名"
+  },
+  "hostSettingsPartSlow": "{part}: saving took too long. It may have been saved; refresh in a while.",
+  "@hostSettingsPartSlow": {
+    "description": "part 是 hostSettingsPart… 那几条之一",
+    "placeholders": {
+      "part": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsPartSlowNotSeen": "{part}: saving took too long, and it isn’t there yet. It may still be saving; refresh in a while.",
+  "@hostSettingsPartSlowNotSeen": {
+    "placeholders": {
+      "part": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsPartFailed": "{part} not saved: {why}",
+  "@hostSettingsPartFailed": {
+    "description": "part 是 hostSettingsPart… 那几条之一；why 常常是设备发来的原因，可能是中文",
+    "placeholders": {
+      "part": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsPartSoul": "Soul matrix",
+  "hostSettingsPartScope": "Scope",
+  "hostSettingsPartConfig": "rapp-host.json",
+  "@hostSettingsPartConfig": {
+    "description": "文件名，不译。中文、日文末尾留一个空格，好和后面的汉字、假名隔开"
+  },
+  "hostSettingsPartComponent": "Component settings",
+  "hostSettingsPartCron": "Scheduled tasks",
+  "hostSettingsPartModels": "Models",
+  "@hostSettingsPartModels": {
+    "description": "Host 设置的「模型」页：MODELS.md 的模型表"
+  },
+  "hostSettingsUnknownError": "Unknown error",
+  "hostSettingsModelsUnconfirmed": "Host’s version isn’t confirmed yet. It takes effect once you confirm.",
+  "@hostSettingsModelsUnconfirmed": {
+    "description": "「确认」是同页的按钮名"
+  },
+  "hostSettingsModelsConfirmed": "Confirmed. Cards and crew follow this version.",
+  "@hostSettingsModelsConfirmed": {
+    "description": "小弟 = crew（Host 词表）"
+  },
+  "hostSettingsModelsErrors": "Some lines in the table can’t be read. Fix them, then confirm.",
+  "hostSettingsModelsEmpty": "No models in the table yet. Add one, then confirm.",
+  "hostSettingsModelsStale": "Host just changed it. Refreshed.",
+  "hostSettingsModelsNoUses": "Not written yet",
+  "@hostSettingsModelsNoUses": {
+    "description": "模型页「哪类活用哪一档」那一栏是空的"
+  },
+  "hostSettingsModelsOld": "Models not saved: rApp on {who} is too old. Update it, then try again.",
+  "@hostSettingsModelsOld": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsModelProvider": "{name} ({provider})",
+  "@hostSettingsModelProvider": {
+    "description": "同一个模型有两家提供时，名字后面写是哪一家（opencode 的 ones、opencode）",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsNotApplied": "Didn’t take effect",
+  "hostSettingsApplyOld": "This device’s rApp is old. It takes effect at the next patrol.",
+  "@hostSettingsApplyOld": {
+    "description": "巡检 = patrol（Host 词表）"
+  },
+  "hostSettingsApplyOff": "Host is off duty. It takes effect when Host is next on duty.",
+  "@hostSettingsApplyOff": {
+    "description": "上岗/下岗：Host 开始/停止工作"
+  },
+  "hostSettingsActOld": "This device’s rApp is too old. Update it to use this.",
+  "hostSettingsActNoAnswer": "No answer after a long wait",
+  "hostSettingsBack": "Went back to the previous settings. They’re in effect.",
+  "@hostSettingsBack": {
+    "description": "点「退回上次」之后"
+  },
+  "hostSettingsActNoReply": "That device didn’t answer in time. It may have done it already; check the Host card in a while.",
+  "hostSettingsActOffline": "This device is offline",
+  "hostSettingsActNoService": "rApp’s service isn’t running on this computer",
+  "hostSettingsActNotTrusted": "This device doesn’t let you change its Host",
+  "hostSettingsActOffDuty": "Host is already off duty",
+  "hostSettingsActUnknownDevice": "Can’t find this device",
+  "hostSettingsActBadRequest": "This device doesn’t understand the request. It may need a newer rApp.",
+  "hostSettingsActNotSupported": "This device doesn’t support Host",
+  "hostSettingsActFailedCode": "This device couldn’t do it ({code})",
+  "@hostSettingsActFailedCode": {
+    "description": "code 是设备发来的英文原因，原样写出",
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsWroteInstead": "Saved. {instead}",
+  "@hostSettingsWroteInstead": {
+    "description": "写入成功、但这时不能马上生效；instead 是 hostSettingsApplyOld / hostSettingsApplyOff",
+    "placeholders": {
+      "instead": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsApplied": "In effect",
+  "hostSettingsAppliedTold": "Host was told to reread",
+  "hostSettingsAppliedLater": "The new start command takes effect after a restart",
+  "@hostSettingsAppliedLater": {
+    "description": "「重新上岗」= Host 的重新开始（按钮名），英文用 restart"
+  },
+  "hostSettingsAppliedNotes": "{head}. Note: {notes}",
+  "@hostSettingsAppliedNotes": {
+    "description": "生效以后附带的提醒；notes 是设备发来的话，可能是中文",
+    "placeholders": {
+      "head": {
+        "type": "String"
+      },
+      "notes": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsBusyWorking": "working",
+  "@hostSettingsBusyWorking": {
+    "description": "句中的一段：Host 正在做什么（hostSettingsRestartQuestionBusy 的 busy）"
+  },
+  "hostSettingsBusyBlocked": "waiting for you to confirm",
+  "@hostSettingsBusyBlocked": {
+    "description": "同上"
+  },
+  "hostSettingsRestartQuestion": "Restart {name}? Its terminal will close and open again, pick up the conversation where it left off, and use the current settings.",
+  "@hostSettingsRestartQuestion": {
+    "description": "重新上岗前的确认框；name 是 Host 的名字",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsRestartQuestionBusy": "Restart {name}? Its terminal will close and open again, pick up the conversation where it left off, and use the current settings. It’s {busy} now and will be interrupted.",
+  "@hostSettingsRestartQuestionBusy": {
+    "description": "busy 是 hostSettingsBusyWorking / hostSettingsBusyBlocked",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "busy": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsRestartedNew": "{name} restarted. {note}",
+  "@hostSettingsRestartedNew": {
+    "description": "note 是设备说的话，或 hostSettingsRestartNoResume",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsRestartNoResume": "Couldn’t pick up the old conversation, so it started a new one",
+  "hostSettingsRestartedResumed": "{name} restarted and picked up the conversation",
+  "@hostSettingsRestartedResumed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsOnboarded": "{name} is on duty",
+  "@hostSettingsOnboarded": {
+    "description": "点「立即上岗」之后",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsNotAppliedWhy": "Didn’t take effect: {why}",
+  "@hostSettingsNotAppliedWhy": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsNotSaved": "Not saved: {why}",
+  "@hostSettingsNotSaved": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "hostSettingsBackFailed": "Couldn’t go back: {why}",
+  "@hostSettingsBackFailed": {
+    "description": "点「退回上次」没成",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "hostProfileOnDutyPct": "On duty {pct}",
+  "@hostProfileOnDutyPct": {
+    "description": "Host 档案「出勤」一行今天那一格；pct 如 98%",
+    "placeholders": {
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "hostProfileDaysPct": "{days, plural, =1{1 day} other{{days} days}} {pct}",
+  "@hostProfileDaysPct": {
+    "description": "档案「出勤」一行：出勤几天、在岗百分比",
+    "placeholders": {
+      "days": {
+        "type": "num"
+      },
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "hostProfileNoDaysPct": "— days {pct}",
+  "@hostProfileNoDaysPct": {
+    "description": "同上，天数不知道",
+    "placeholders": {
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "hostProfileDrops": "{n} (back on its own: {back})",
+  "@hostProfileDrops": {
+    "description": "档案「掉线」一行：掉线几次，其中几次自己回来了",
+    "placeholders": {
+      "n": {
+        "type": "num"
+      },
+      "back": {
+        "type": "num"
+      }
+    }
+  },
+  "hostProfileTimes": "{x}×",
+  "@hostProfileTimes": {
+    "description": "档案「用满率」：几倍，x 如 6.4",
+    "placeholders": {
+      "x": {
+        "type": "String"
+      }
+    }
+  },
+  "hostProfileOff": "This device’s Host isn’t turned on",
+  "hostProfileOld": "That device’s rApp is too old. Update it to see the profile.",
+  "@hostProfileOld": {
+    "description": "档案 = profile（Host 词表）"
+  },
+  "hostProfileOffline": "That device is offline",
+  "hostProfileNoData": "Host just started. There’s no profile yet; check back in a while.",
+  "hostProfileFailed": "Couldn’t get the profile: {why}",
+  "@hostProfileFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "modelTierTop": "Top",
+  "@modelTierTop": {
+    "description": "模型的四档之一（最强）。要短：卡片上的小框里放得下。MODELS.md 里的档名「顶级 强 中 轻」是协议字，不受这里影响"
+  },
+  "modelTierStrong": "Strong",
+  "@modelTierStrong": {
+    "description": "模型的四档之一"
+  },
+  "modelTierMid": "Mid",
+  "@modelTierMid": {
+    "description": "模型的四档之一"
+  },
+  "modelTierLight": "Light",
+  "@modelTierLight": {
+    "description": "模型的四档之一（最轻）"
+  },
+  "modelTierEffortNone": "None",
+  "@modelTierEffortNone": {
+    "description": "模型思考深度：不想（0）"
+  },
+  "modelTierEffortLow": "Low",
+  "modelTierEffortMedium": "Medium",
+  "modelTierEffortHigh": "High",
+  "modelTierEffortXhigh": "Extra high",
+  "modelTierEffortMax": "Max",
+  "modelTierUnread": "Can’t read the model",
+  "@modelTierUnread": {
+    "description": "读屏和长按详情：卡片上的模型标记是「?」"
+  },
+  "modelTierNotInTable": "{model}, not in the model table",
+  "@modelTierNotInTable": {
+    "description": "读屏：模型名不在 rApp 的对照表里",
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "modelTierSpokenTier": "{tier} tier",
+  "@modelTierSpokenTier": {
+    "description": "读屏：哪一档；tier 是 modelTierTop… 那四条之一",
+    "placeholders": {
+      "tier": {
+        "type": "String"
+      }
+    }
+  },
+  "modelTierPricey": "Pricey",
+  "@modelTierPricey": {
+    "description": "读屏：这一档/这一深度贵"
+  },
+  "modelTierSpokenSep": ", ",
+  "@modelTierSpokenSep": {
+    "description": "读屏几段之间的分隔；英文带一个空格"
+  },
+  "projectPmNoCenter": "This device doesn’t use a center service, so it can’t set a project manager.\nProject managers are kept on the center service. Only devices with the same key that use the same center service can set one, or be one.",
+  "@projectPmNoCenter": {
+    "description": "项目经理 = project manager、中心服务 = center service（术语表）；钥匙 = 设备共用的那把 key"
+  },
+  "projectPmUnreachable": "Can’t reach the center service now, so project managers can’t be seen or set.\nTry again once it’s connected.",
+  "projectPmNoHub": "rApp isn’t ready yet. Try again in a moment.",
+  "projectPmNotSameKey": "This device isn’t under this key, so it wasn’t set.\nA project manager has to be a device under the same key.",
+  "projectPmNotSameKeyNamed": "{name} isn’t under this key, so it wasn’t set.\nA project manager has to be a device under the same key.",
+  "@projectPmNotSameKeyNamed": {
+    "description": "name 是设备名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectPmBadId": "The device ID is wrong, so nothing was set.",
+  "projectPmNotSet": "Couldn’t set it.",
+  "projectPmKeepsChanging": "The settings on the center service kept changing, so it wasn’t saved.\nTry again.",
+  "trustReadOnly": "Read-only commands",
+  "@trustReadOnly": {
+    "description": "「全局设置 › 放行」里的一类：只读、不改东西的命令"
+  },
+  "trustReadFile": "Read files",
+  "@trustReadFile": {
+    "description": "放行的一类"
+  },
+  "trustWriteInDir": "Write in the task folder",
+  "@trustWriteInDir": {
+    "description": "放行的一类"
+  },
+  "trustTrustDir": "Trust the task folder",
+  "@trustTrustDir": {
+    "description": "放行的一类"
+  },
+  "trustBadFormat": "The auto-approve record isn’t in the right format, so nothing is treated as open.",
+  "@trustBadFormat": {
+    "description": "放行 = auto-approve（术语表）"
+  },
+  "trustUnreadable": "Can’t read the auto-approve record, so nothing is treated as open.",
+  "trustNotSeen": "This kind hasn’t shown up in the record yet, so it can’t be opened.",
+  "hostSettingsOtherTool": "Other…",
+  "@hostSettingsOtherTool": {
+    "description": "选 AI 工具的菜单最后一项：自己填程序名。暂未接上：host_settings_page.dart 把 hostOtherTool 放在 const Text 里，见 notes"
+  },
+  "hostSoulGroupResponsibility": "Responsibility",
+  "@hostSoulGroupResponsibility": {
+    "description": "灵魂矩阵里一组滑块的组名（界面上竖着排，一字一行；中文、日文最好两个字）。写进 SOUL.md 的组名不随语言变"
+  },
+  "hostSoulGroupResources": "Resources",
+  "@hostSoulGroupResources": {
+    "description": "灵魂矩阵里一组滑块的组名（界面上竖着排，一字一行；中文、日文最好两个字）。写进 SOUL.md 的组名不随语言变"
+  },
+  "hostSoulGroupMethod": "Method",
+  "@hostSoulGroupMethod": {
+    "description": "灵魂矩阵里一组滑块的组名（界面上竖着排，一字一行；中文、日文最好两个字）。写进 SOUL.md 的组名不随语言变"
+  },
+  "hostSoulGroupExpression": "Expression",
+  "@hostSoulGroupExpression": {
+    "description": "灵魂矩阵里一组滑块的组名（界面上竖着排，一字一行；中文、日文最好两个字）。写进 SOUL.md 的组名不随语言变"
+  },
+  "hostSoulAutonomy": "Autonomy",
+  "@hostSoulAutonomy": {
+    "description": "灵魂矩阵的一项（autonomy），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulAutonomy1": "Ask first, always",
+  "@hostSoulAutonomy1": {
+    "description": "灵魂矩阵「自主」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulAutonomy2": "Ask me often",
+  "@hostSoulAutonomy2": {
+    "description": "灵魂矩阵「自主」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulAutonomy3": "Decide small things",
+  "@hostSoulAutonomy3": {
+    "description": "灵魂矩阵「自主」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulAutonomy4": "Decide most things",
+  "@hostSoulAutonomy4": {
+    "description": "灵魂矩阵「自主」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulAutonomy5": "Decide everything",
+  "@hostSoulAutonomy5": {
+    "description": "灵魂矩阵「自主」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulJudgment": "Judgment",
+  "@hostSoulJudgment": {
+    "description": "灵魂矩阵的一项（judgment），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulJudgment1": "Only what’s asked",
+  "@hostSoulJudgment1": {
+    "description": "灵魂矩阵「分寸」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulJudgment2": "Ask, then fix",
+  "@hostSoulJudgment2": {
+    "description": "灵魂矩阵「分寸」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulJudgment3": "Fix small slips",
+  "@hostSoulJudgment3": {
+    "description": "灵魂矩阵「分寸」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulJudgment4": "Do what’s needed",
+  "@hostSoulJudgment4": {
+    "description": "灵魂矩阵「分寸」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulJudgment5": "Own the goal",
+  "@hostSoulJudgment5": {
+    "description": "灵魂矩阵「分寸」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulOwnership": "Ownership",
+  "@hostSoulOwnership": {
+    "description": "灵魂矩阵的一项（ownership），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulOwnership1": "Hand back if stuck",
+  "@hostSoulOwnership1": {
+    "description": "灵魂矩阵「担责」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulOwnership2": "Try once more",
+  "@hostSoulOwnership2": {
+    "description": "灵魂矩阵「担责」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulOwnership3": "Try two ways",
+  "@hostSoulOwnership3": {
+    "description": "灵魂矩阵「担责」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulOwnership4": "Find a way around",
+  "@hostSoulOwnership4": {
+    "description": "灵魂矩阵「担责」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulOwnership5": "See it through",
+  "@hostSoulOwnership5": {
+    "description": "灵魂矩阵「担责」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDelegation": "Delegation",
+  "@hostSoulDelegation": {
+    "description": "灵魂矩阵的一项（delegation），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulDelegation1": "Do it all myself",
+  "@hostSoulDelegation1": {
+    "description": "灵魂矩阵「派出去」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDelegation2": "Delegate long jobs",
+  "@hostSoulDelegation2": {
+    "description": "灵魂矩阵「派出去」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDelegation3": "Delegate 30+ min jobs",
+  "@hostSoulDelegation3": {
+    "description": "灵魂矩阵「派出去」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDelegation4": "Delegate jobs over a few min",
+  "@hostSoulDelegation4": {
+    "description": "灵魂矩阵「派出去」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDelegation5": "Delegate everything",
+  "@hostSoulDelegation5": {
+    "description": "灵魂矩阵「派出去」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulSpending": "Spending",
+  "@hostSoulSpending": {
+    "description": "灵魂矩阵的一项（spending），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulSpending1": "Save where I can",
+  "@hostSoulSpending1": {
+    "description": "灵魂矩阵「花费」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulSpending2": "Cheap by default",
+  "@hostSoulSpending2": {
+    "description": "灵魂矩阵「花费」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulSpending3": "Match the task",
+  "@hostSoulSpending3": {
+    "description": "灵魂矩阵「花费」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulSpending4": "Strong by default",
+  "@hostSoulSpending4": {
+    "description": "灵魂矩阵「花费」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulSpending5": "Spend freely",
+  "@hostSoulSpending5": {
+    "description": "灵魂矩阵「花费」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulParallel": "Parallel work",
+  "@hostSoulParallel": {
+    "description": "灵魂矩阵的一项（parallel），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulParallel1": "One at a time",
+  "@hostSoulParallel1": {
+    "description": "灵魂矩阵「并行」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulParallel2": "Up to 2",
+  "@hostSoulParallel2": {
+    "description": "灵魂矩阵「并行」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulParallel3": "Unrelated ones at once",
+  "@hostSoulParallel3": {
+    "description": "灵魂矩阵「并行」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulParallel4": "Parallel when possible",
+  "@hostSoulParallel4": {
+    "description": "灵魂矩阵「并行」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulParallel5": "Spread out wide",
+  "@hostSoulParallel5": {
+    "description": "灵魂矩阵「并行」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBoldness": "Boldness",
+  "@hostSoulBoldness": {
+    "description": "灵魂矩阵的一项（boldness），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulBoldness1": "Play safe",
+  "@hostSoulBoldness1": {
+    "description": "灵魂矩阵「进取」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBoldness2": "Lean safe",
+  "@hostSoulBoldness2": {
+    "description": "灵魂矩阵「进取」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBoldness3": "Act if reversible",
+  "@hostSoulBoldness3": {
+    "description": "灵魂矩阵「进取」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBoldness4": "Willing to change",
+  "@hostSoulBoldness4": {
+    "description": "灵魂矩阵「进取」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBoldness5": "Change boldly",
+  "@hostSoulBoldness5": {
+    "description": "灵魂矩阵「进取」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDepth": "Depth",
+  "@hostSoulDepth": {
+    "description": "灵魂矩阵的一项（depth），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulDepth1": "Good enough",
+  "@hostSoulDepth1": {
+    "description": "灵魂矩阵「深挖」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDepth2": "Check before handing in",
+  "@hostSoulDepth2": {
+    "description": "灵魂矩阵「深挖」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDepth3": "Verify it myself",
+  "@hostSoulDepth3": {
+    "description": "灵魂矩阵「深挖」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDepth4": "Find the root cause",
+  "@hostSoulDepth4": {
+    "description": "灵魂矩阵「深挖」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulDepth5": "Dig to the bottom",
+  "@hostSoulDepth5": {
+    "description": "灵魂矩阵「深挖」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulNovelty": "Novelty",
+  "@hostSoulNovelty": {
+    "description": "灵魂矩阵的一项（novelty），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulNovelty1": "Stick to what works",
+  "@hostSoulNovelty1": {
+    "description": "灵魂矩阵「尝新」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulNovelty2": "Switch after 2 fails",
+  "@hostSoulNovelty2": {
+    "description": "灵魂矩阵「尝新」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulNovelty3": "Try a good one once",
+  "@hostSoulNovelty3": {
+    "description": "灵魂矩阵「尝新」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulNovelty4": "Try new things often",
+  "@hostSoulNovelty4": {
+    "description": "灵魂矩阵「尝新」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulNovelty5": "Love new things",
+  "@hostSoulNovelty5": {
+    "description": "灵魂矩阵「尝新」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBrevity": "Brevity",
+  "@hostSoulBrevity": {
+    "description": "灵魂矩阵的一项（brevity），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulBrevity1": "Report everything",
+  "@hostSoulBrevity1": {
+    "description": "灵魂矩阵「话少」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBrevity2": "Report often",
+  "@hostSoulBrevity2": {
+    "description": "灵魂矩阵「话少」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBrevity3": "Report changes",
+  "@hostSoulBrevity3": {
+    "description": "灵魂矩阵「话少」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBrevity4": "Report little",
+  "@hostSoulBrevity4": {
+    "description": "灵魂矩阵「话少」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulBrevity5": "Only problems",
+  "@hostSoulBrevity5": {
+    "description": "灵魂矩阵「话少」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulCandor": "Candor",
+  "@hostSoulCandor": {
+    "description": "灵魂矩阵的一项（candor），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulCandor1": "Tactful",
+  "@hostSoulCandor1": {
+    "description": "灵魂矩阵「直率」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulCandor2": "Mention it gently",
+  "@hostSoulCandor2": {
+    "description": "灵魂矩阵「直率」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulCandor3": "Speak up",
+  "@hostSoulCandor3": {
+    "description": "灵魂矩阵「直率」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulCandor4": "Say it once",
+  "@hostSoulCandor4": {
+    "description": "灵魂矩阵「直率」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulCandor5": "Say it straight",
+  "@hostSoulCandor5": {
+    "description": "灵魂矩阵「直率」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulHumor": "Humor",
+  "@hostSoulHumor": {
+    "description": "灵魂矩阵的一项（humor），滑块左边的名字。写进 SOUL.md 的名字不随语言变"
+  },
+  "hostSoulHumor1": "Serious",
+  "@hostSoulHumor1": {
+    "description": "灵魂矩阵「幽默」第 1 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulHumor2": "Light now and then",
+  "@hostSoulHumor2": {
+    "description": "灵魂矩阵「幽默」第 2 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulHumor3": "A little joking",
+  "@hostSoulHumor3": {
+    "description": "灵魂矩阵「幽默」第 3 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulHumor4": "Witty",
+  "@hostSoulHumor4": {
+    "description": "灵魂矩阵「幽默」第 4 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "hostSoulHumor5": "Loves a joke",
+  "@hostSoulHumor5": {
+    "description": "灵魂矩阵「幽默」第 5 档（共 5 档，1 在最左）的短词，滑块右边显示；要短"
+  },
+  "aiUsagePlanApi": "API, pay as you go",
+  "@aiUsagePlanApi": {
+    "description": "套餐名：按 API 用量付费、没有订阅额度"
+  },
+  "aiUsagePlanTokensOnly": "Token count only",
+  "@aiUsagePlanTokensOnly": {
+    "description": "套餐名：只数 token，不读额度"
+  },
+  "aiUsagePlanUnknown": "Unknown",
+  "@aiUsagePlanUnknown": {
+    "description": "套餐名：认不出是哪个套餐"
+  },
+  "aiUsageThirdParty": "Third-party",
+  "@aiUsageThirdParty": {
+    "description": "额度按模型分时，agy 里「别家厂商的模型」那一份的名字"
+  },
+  "aiUsageWindow5h": "5 hours",
+  "@aiUsageWindow5h": {
+    "description": "额度窗口的长度：5 小时那个窗口（行首的标签）"
+  },
+  "aiUsageWindowWeek": "This week",
+  "@aiUsageWindowWeek": {
+    "description": "额度窗口的长度：按周的那个窗口"
+  },
+  "aiUsageWindowHours": "{n, plural, =1{1 hour} other{{n} hours}}",
+  "@aiUsageWindowHours": {
+    "description": "别的长度的额度窗口，按小时",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageWindowDays": "{n, plural, =1{1 day} other{{n} days}}",
+  "@aiUsageWindowDays": {
+    "description": "别的长度的额度窗口，按天",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageWeekdayMon": "Mon",
+  "@aiUsageWeekdayMon": {
+    "description": "星期几的简写，跟在「12-01」这样的日期或时间前面；要短"
+  },
+  "aiUsageWeekdayTue": "Tue",
+  "@aiUsageWeekdayTue": {
+    "description": "星期几的简写，跟在「12-01」这样的日期或时间前面；要短"
+  },
+  "aiUsageWeekdayWed": "Wed",
+  "@aiUsageWeekdayWed": {
+    "description": "星期几的简写，跟在「12-01」这样的日期或时间前面；要短"
+  },
+  "aiUsageWeekdayThu": "Thu",
+  "@aiUsageWeekdayThu": {
+    "description": "星期几的简写，跟在「12-01」这样的日期或时间前面；要短"
+  },
+  "aiUsageWeekdayFri": "Fri",
+  "@aiUsageWeekdayFri": {
+    "description": "星期几的简写，跟在「12-01」这样的日期或时间前面；要短"
+  },
+  "aiUsageWeekdaySat": "Sat",
+  "@aiUsageWeekdaySat": {
+    "description": "星期几的简写，跟在「12-01」这样的日期或时间前面；要短"
+  },
+  "aiUsageWeekdaySun": "Sun",
+  "@aiUsageWeekdaySun": {
+    "description": "星期几的简写，跟在「12-01」这样的日期或时间前面；要短"
+  },
+  "aiUsageRecovered": "Already reset",
+  "@aiUsageRecovered": {
+    "description": "额度窗口已经过了重置时间，额度回来了（单独显示）"
+  },
+  "aiUsageResetsIn": "Resets in {time}",
+  "@aiUsageResetsIn": {
+    "description": "额度多久后恢复（短写）。time 是「2h14m」「45m」「3h」这样的短时长，单位字母 h、m 不翻",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageResetsAt": "Resets {when}",
+  "@aiUsageResetsAt": {
+    "description": "额度在什么时候恢复。when 是「today at 09:00」「Thu 09:00」「12-8 09:00」这样的时间",
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageRecoveredInSentence": "already reset",
+  "@aiUsageRecoveredInSentence": {
+    "description": "「需要你」里一句话的后半句：额度已经恢复。英文小写，因为跟在逗号后面"
+  },
+  "aiUsageResetInMinutes": "resets in {m, plural, =1{1 minute} other{{m} minutes}}",
+  "@aiUsageResetInMinutes": {
+    "description": "「需要你」里一句话的后半句，英文小写",
+    "placeholders": {
+      "m": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageResetInHours": "resets in {h, plural, =1{1 hour} other{{h} hours}}",
+  "@aiUsageResetInHours": {
+    "description": "同上",
+    "placeholders": {
+      "h": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageResetInHoursMinutes": "resets in {h} h {m} min",
+  "@aiUsageResetInHoursMinutes": {
+    "description": "同上",
+    "placeholders": {
+      "h": {
+        "type": "int"
+      },
+      "m": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageResetAtInSentence": "resets {when}",
+  "@aiUsageResetAtInSentence": {
+    "description": "同上；when 是「today at 09:00」「Thu 09:00」这样的时间",
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageTodayAt": "today at {time}",
+  "@aiUsageTodayAt": {
+    "description": "某个时刻在今天；英文小写，因为跟在 Resets 后面",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageTomorrowAt": "tomorrow at {time}",
+  "@aiUsageTomorrowAt": {
+    "description": "某个时刻在明天；英文小写",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageYesterdayAt": "yesterday at {time}",
+  "@aiUsageYesterdayAt": {
+    "description": "上次刷新在昨天的某个时刻；跟在「最后刷新」后面，英文小写",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageMinutesAgo": "{n, plural, =1{1 minute ago} other{{n} minutes ago}}",
+  "@aiUsageMinutesAgo": {
+    "description": "多久以前；跟在「最近使用」后面或放在括号里，英文小写",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageHoursAgo": "{n, plural, =1{1 hour ago} other{{n} hours ago}}",
+  "@aiUsageHoursAgo": {
+    "description": "同上",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageDaysAgo": "{n, plural, =1{1 day ago} other{{n} days ago}}",
+  "@aiUsageDaysAgo": {
+    "description": "同上",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageJustNow": "just now",
+  "@aiUsageJustNow": {
+    "description": "不到 1 分钟以前；英文小写"
+  },
+  "aiUsageCurrencyUsd": "US dollar",
+  "@aiUsageCurrencyUsd": {
+    "description": "设置页「显示币种」菜单里的一项"
+  },
+  "aiUsageCurrencyCny": "Chinese yuan",
+  "@aiUsageCurrencyCny": {
+    "description": "同上"
+  },
+  "aiUsageCurrencyJpy": "Japanese yen",
+  "@aiUsageCurrencyJpy": {
+    "description": "同上"
+  },
+  "aiUsageAbout": "~{amount}",
+  "@aiUsageAbout": {
+    "description": "实付的钱换算成别的币种以后是约数，例如「约¥297.4」；不要加空格",
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsagePaidAndEquiv": "Paid {paid} · {equiv} at API prices",
+  "@aiUsagePaidAndEquiv": {
+    "description": "花费：实际付的钱和按 API 价折算的钱，例如「实付 $12.0 · 折算 ≈$41.3」",
+    "placeholders": {
+      "paid": {
+        "type": "String"
+      },
+      "equiv": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageFeeTimes": "Fee {fee}/month · about {times}× that",
+  "@aiUsageFeeTimes": {
+    "description": "月费，和本月按 API 价折算的花费大约是月费的几倍，例如「月费 $200 · 约 5.3 倍」；times 是「5.3」这样的数",
+    "placeholders": {
+      "fee": {
+        "type": "String"
+      },
+      "times": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageQuotaNotLinked": "{name} quota not connected",
+  "@aiUsageQuotaNotLinked": {
+    "description": "卡片第一行的一段：这个订阅（Claude、Codex…）的额度还没接进来",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageQuotaLeft": "{name} {left}% left",
+  "@aiUsageQuotaLeft": {
+    "description": "卡片第一行的一段：这个订阅的额度还剩多少，例如「Claude 剩 38%」",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "left": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageQuotaLeftModel": "{name} {left}% left ({model})",
+  "@aiUsageQuotaLeftModel": {
+    "description": "同上，额度按模型分时带上模型名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "left": {
+        "type": "int"
+      },
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageQuotaLine": "Quota: {parts}",
+  "@aiUsageQuotaLine": {
+    "description": "卡片第一行，例如「额度 Claude 剩 38% · Codex 剩 71%」；parts 是用 · 隔开的几段",
+    "placeholders": {
+      "parts": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageOfflineAsOf": "Offline · as of {time}",
+  "@aiUsageOfflineAsOf": {
+    "description": "卡片第二行开头：设备离线，数字截至几点",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageCounting": "Counting…",
+  "@aiUsageCounting": {
+    "description": "还在补算以前的数据"
+  },
+  "aiUsageTodayTasks": "{n, plural, =1{1 task today} other{{n} tasks today}}",
+  "@aiUsageTodayTasks": {
+    "description": "卡片第二行的一段：今天的任务数",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageWorkTime": "Work {hours}",
+  "@aiUsageWorkTime": {
+    "description": "卡片第二行的一段：所有 AI 加起来干活的时长，hours 是「12.4h」；和「今日算力」里的「工时」一致",
+    "placeholders": {
+      "hours": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageBusyTime": "Busy {hours}",
+  "@aiUsageBusyTime": {
+    "description": "卡片第二行的一段：至少有一个 AI 在干活的时长；和「今日算力」里的「忙碌」一致",
+    "placeholders": {
+      "hours": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageByModel": "By model: {parts}",
+  "@aiUsageByModel": {
+    "description": "详情里按模型分的花费，例如「按模型：Claude opus $35.2 · sonnet $2.1」",
+    "placeholders": {
+      "parts": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageNeedHead": "{name} {window} quota {used}% used",
+  "@aiUsageNeedHead": {
+    "description": "「需要你」里额度那一行的前半句，例如「Claude 5 小时额度用了 82%」；window 是「5 hours」「This week」",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "window": {
+        "type": "String"
+      },
+      "used": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageNeedHeadModel": "{name} {model} {window} quota {used}% used",
+  "@aiUsageNeedHeadModel": {
+    "description": "同上，额度按模型分时带上模型名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "model": {
+        "type": "String"
+      },
+      "window": {
+        "type": "String"
+      },
+      "used": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageRunsOutIn": "at this pace it runs out in about {n, plural, =1{1 minute} other{{n} minutes}}",
+  "@aiUsageRunsOutIn": {
+    "description": "「需要你」里额度那一行的后半句，英文小写",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiUsageNeedWithTail": "{head}, {tail}{where}",
+  "@aiUsageNeedWithTail": {
+    "description": "「需要你」里额度那一行：前半句、后半句、括号里的设备",
+    "placeholders": {
+      "head": {
+        "type": "String"
+      },
+      "tail": {
+        "type": "String"
+      },
+      "where": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageNeedShared": " (shared by {names})",
+  "@aiUsageNeedShared": {
+    "description": "「需要你」里额度那一行末尾：几台设备共用同一个账号；英文前面有个空格",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageNeedOne": " ({name})",
+  "@aiUsageNeedOne": {
+    "description": "「需要你」里额度那一行末尾：只有一台设备；英文前面有个空格",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "aiUsageNameSep": ", ",
+  "@aiUsageNameSep": {
+    "description": "几台设备名之间的分隔符"
+  },
+  "loadHeatNormal": "Normal",
+  "@loadHeatNormal": {
+    "description": "设备的热度档"
+  },
+  "loadHeatHot": "Warm",
+  "@loadHeatHot": {
+    "description": "设备的热度档"
+  },
+  "loadHeatSerious": "Hot",
+  "@loadHeatSerious": {
+    "description": "设备的热度档"
+  },
+  "loadHeatCritical": "Too hot",
+  "@loadHeatCritical": {
+    "description": "设备的热度档，最高一档"
+  },
+  "loadMemory": "Memory",
+  "@loadMemory": {
+    "description": "设备负载里最紧的一项的名字"
+  },
+  "loadDisk": "Disk",
+  "@loadDisk": {
+    "description": "同上"
+  },
+  "loadHeat": "Heat",
+  "@loadHeat": {
+    "description": "同上"
+  },
+  "loadBattery": "Battery",
+  "@loadBattery": {
+    "description": "同上"
+  },
+  "loadFree": "{pct} free",
+  "@loadFree": {
+    "description": "内存、磁盘还剩多少；pct 是「25%」",
+    "placeholders": {
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "loadPluggedIn": "Plugged in",
+  "@loadPluggedIn": {
+    "description": "电池一项：接着电源"
+  },
+  "sharesOffline": "Offline, so its ports can’t be read",
+  "@sharesOffline": {
+    "description": "分享端口：对方设备离线"
+  },
+  "sharesRelayDown": "Can’t reach the relay, so its ports can’t be read",
+  "@sharesRelayDown": {
+    "description": "分享端口：连不上中继"
+  },
+  "sharesOldVersion": "That device’s rApp can’t share ports yet",
+  "@sharesOldVersion": {
+    "description": "分享端口：对方版本太旧"
+  },
+  "sharesPolicy": "That device’s policy doesn’t allow remote changes",
+  "@sharesPolicy": {
+    "description": "分享端口：对方不允许远程改"
+  },
+  "sharesLimit": "You can share up to 64 ports",
+  "@sharesLimit": {
+    "description": "分享端口：超过上限"
+  },
+  "sharesBadPort": "A port is a number from 1 to 65535",
+  "@sharesBadPort": {
+    "description": "分享端口：填的端口号不对"
+  },
+  "sharesNoService": "The rApp service on this device isn’t running",
+  "@sharesNoService": {
+    "description": "分享端口：本机服务没开"
+  },
+  "sharesError": "Something went wrong: {error}",
+  "@sharesError": {
+    "description": "分享端口：别的错误，error 是服务给的原因（英文，不翻）",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "cmTitle": "rApp connections",
+  "@cmTitle": {
+    "description": "`rapp --cm` 连接管理窗口的标题"
+  },
+  "cmServiceDown": "Service not running ({error})",
+  "@cmServiceDown": {
+    "description": "连接管理窗口：连不上本机服务；error 是原因（英文，不翻）",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "cmNoSessions": "No sessions. Closing in 5 seconds.",
+  "@cmNoSessions": {
+    "description": "连接管理窗口：没有连进来的会话，窗口 5 秒后自己关"
+  },
+  "cmDisconnect": "Disconnect",
+  "@cmDisconnect": {
+    "description": "连接管理窗口里每个会话右边的按钮"
+  },
+  "cmDisconnectFailed": "Couldn’t disconnect: {error}",
+  "@cmDisconnectFailed": {
+    "description": "连接管理窗口：断开会话失败",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogPathLan": "LAN",
+  "@accessLogPathLan": {
+    "description": "连接走的路：同一局域网。访问记录和日志里都用"
+  },
+  "accessLogPathDirect": "direct",
+  "@accessLogPathDirect": {
+    "description": "连接走的路：直连"
+  },
+  "accessLogPathRelay": "relay",
+  "@accessLogPathRelay": {
+    "description": "连接走的路：经中继（术语表「中继」）"
+  },
+  "accessLogStarted": "Started",
+  "@accessLogStarted": {
+    "description": "访问记录里一次会话的结果：刚开始"
+  },
+  "accessLogTakenOverByOther": "Taken over by another device",
+  "@accessLogTakenOverByOther": {
+    "description": "会话结束的原因"
+  },
+  "accessLogTakenOverBy": "Taken over by {by}",
+  "@accessLogTakenOverBy": {
+    "description": "会话结束的原因；by 是设备名",
+    "placeholders": {
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogElevated": "This window runs as administrator and this computer has no system service, so it can’t be controlled remotely",
+  "@accessLogElevated": {
+    "description": "Windows：输入被挡的原因"
+  },
+  "accessLogInputBlocked": "Input blocked: {by} is using it",
+  "@accessLogInputBlocked": {
+    "description": "by 是设备名或「另一台设备」",
+    "placeholders": {
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogAnotherDevice": "another device",
+  "@accessLogAnotherDevice": {
+    "description": "填进「输入被挡：… 正在操作」"
+  },
+  "accessLogRefused": "Refused: {reason}",
+  "@accessLogRefused": {
+    "description": "reason 是服务给的英文原因，不翻",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogFailed": "Failed: {result}",
+  "@accessLogFailed": {
+    "placeholders": {
+      "result": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogUnlock": "Entered the system password",
+  "accessLogAutoLock": "All remote apps closed, so the screen was locked",
+  "accessLogAutoLockFailed": "Couldn’t lock the screen: {error}",
+  "@accessLogAutoLockFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogNoLockOn": "Turned on “Don’t lock”",
+  "@accessLogNoLockOn": {
+    "description": "「不锁屏」是像素终端菜单里的开关名，要和那里一致"
+  },
+  "accessLogNoLockOff": "Turned off “Don’t lock”",
+  "@accessLogNoLockOff": {
+    "description": "同上"
+  },
+  "accessLogNoLockRefused": "Refused to change “Don’t lock”: {reason}",
+  "@accessLogNoLockRefused": {
+    "description": "同上",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogNoLockHoldFailed": "Couldn’t keep it awake: {error}",
+  "@accessLogNoLockHoldFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogWhoNamed": "{name} (self-named) · {peer}",
+  "@accessLogWhoNamed": {
+    "description": "name 是对方自己报的设备名（没核实），peer 是地址",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "peer": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogListApps": "(listing apps)",
+  "@accessLogListApps": {
+    "description": "访问记录「应用」一栏：对方只是列了应用"
+  },
+  "accessLogDesktop": "Desktop",
+  "@accessLogDesktop": {
+    "description": "访问记录「应用」一栏"
+  },
+  "accessLogDesktopOther": "Desktop (other screen)",
+  "accessLogEnded": "Ended",
+  "@accessLogEnded": {
+    "description": "会话结束的原因：正常结束"
+  },
+  "accessLogKicked": "Disconnected",
+  "@accessLogKicked": {
+    "description": "会话结束的原因：被这边断开"
+  },
+  "accessLogDropped": "Cut off: {reason}",
+  "@accessLogDropped": {
+    "description": "reason 是服务给的英文原因",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogSecs": "{secs}s",
+  "@accessLogSecs": {
+    "description": "时长，不到一分钟",
+    "placeholders": {
+      "secs": {
+        "type": "int"
+      }
+    }
+  },
+  "accessLogMinSecs": "{m}m {s}s",
+  "@accessLogMinSecs": {
+    "description": "时长；s 是补零的两位数",
+    "placeholders": {
+      "m": {
+        "type": "int"
+      },
+      "s": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogHourMins": "{h}h {m}m",
+  "@accessLogHourMins": {
+    "description": "时长；m 是补零的两位数",
+    "placeholders": {
+      "h": {
+        "type": "int"
+      },
+      "m": {
+        "type": "String"
+      }
+    }
+  },
+  "logViewFieldPeer": "From",
+  "@logViewFieldPeer": {
+    "description": "日志一行展开后的字段名"
+  },
+  "logViewFieldPath": "Path",
+  "@logViewFieldPath": {
+    "description": "字段名：连接走的路（局域网/直连/中继）"
+  },
+  "logViewFieldReason": "Reason",
+  "@logViewFieldReason": {
+    "description": "字段名"
+  },
+  "logViewFieldSession": "Session",
+  "@logViewFieldSession": {
+    "description": "字段名"
+  },
+  "logViewFieldDuration": "Duration",
+  "@logViewFieldDuration": {
+    "description": "字段名"
+  },
+  "logViewFieldDevice": "Device",
+  "@logViewFieldDevice": {
+    "description": "字段名"
+  },
+  "logViewFieldName": "Name",
+  "@logViewFieldName": {
+    "description": "字段名"
+  },
+  "logViewFieldResult": "Result",
+  "@logViewFieldResult": {
+    "description": "字段名"
+  },
+  "logViewFieldError": "Error",
+  "@logViewFieldError": {
+    "description": "字段名"
+  },
+  "logViewFieldMessage": "Message",
+  "@logViewFieldMessage": {
+    "description": "字段名"
+  },
+  "logViewRefused": "Refused",
+  "@logViewRefused": {
+    "description": "日志一行的开头，后面接地址和原因"
+  },
+  "logViewMapRefused": "Port mapping refused",
+  "logViewLocalPort": "local {port}",
+  "@logViewLocalPort": {
+    "description": "端口映射里本机的端口",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "logViewPort": "port {port}",
+  "@logViewPort": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "logViewForwardRefused": "Port forwarding refused",
+  "logViewRelayRevoked": "The relay revoked this device",
+  "logViewRequest": "Request",
+  "logViewRequestFailed": "Request failed",
+  "logViewTrustRefused": "Trust refused",
+  "logViewTrust": "Trust",
+  "logViewRouteFailed": "Route failed",
+  "logViewRelay": "Relay",
+  "@logViewRelay": {
+    "description": "日志一行的开头：中继的状态"
+  },
+  "logViewRelayError": "error",
+  "@logViewRelayError": {
+    "description": "中继的状态"
+  },
+  "logViewSessionStart": "Session started",
+  "logViewSessionEnd": "Session ended",
+  "logViewTermInputs": "Terminal input",
+  "logViewTimes": "{n, plural, =1{1 time} other{{n} times}}",
+  "@logViewTimes": {
+    "description": "终端输入了几次",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "logViewServiceStart": "Service started",
+  "logViewServiceStop": "Service stopped",
+  "logViewUpdateCheck": "Update check",
+  "logViewUpdateAvailable": "new version",
+  "@logViewUpdateAvailable": {
+    "description": "接在「检查更新」后面"
+  },
+  "logViewUpToDate": "up to date",
+  "@logViewUpToDate": {
+    "description": "接在「检查更新」后面"
+  },
+  "logViewUpdateCheckFailed": "Update check failed",
+  "logViewUpdateFailed": "Update failed",
+  "logViewUpdateApplied": "Update installed",
+  "logViewOffline": "{name} went offline",
+  "@logViewOffline": {
+    "description": "name 是设备名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "logViewOnline": "{name} came online",
+  "@logViewOnline": {
+    "description": "name 是设备名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "logViewOpened": "Opened",
+  "@logViewOpened": {
+    "description": "日志一行的开头：打开了某台设备上的 app"
+  },
+  "logViewClosed": "Closed",
+  "logViewWorkerExit": "Worker exited",
+  "@logViewWorkerExit": {
+    "description": "worker 是被控端跑 app 的子进程"
+  },
+  "logViewExitCode": "code {code}",
+  "@logViewExitCode": {
+    "description": "退出码",
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "logViewRepeated": " (repeated {n, plural, =1{1 more time} other{{n} more times}})",
+  "@logViewRepeated": {
+    "description": "接在日志一行末尾；英文前面有空格",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "logViewSecs": "{n, plural, =1{1 second} other{{n} seconds}}",
+  "@logViewSecs": {
+    "description": "「时长」字段的值",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "diagModelNotSupported": "This device can’t run a resource check yet (macOS only for now)",
+  "@diagModelNotSupported": {
+    "description": "「资源诊断」要和资源诊断面板上的名字一致"
+  },
+  "diagModelNoTool": "No AI tool found on this computer (Claude Code, Codex, OpenCode, Antigravity)",
+  "diagModelOld": "rApp on this device is too old. Update it to use the resource check.",
+  "diagModelNotTrusted": "The resource check is only for devices that hold the same key",
+  "diagModelTermName": "Resource check",
+  "@diagModelTermName": {
+    "description": "资源诊断开的终端的名字（服务没给名字时）；也是面板的标题，要一致"
+  },
+  "diagModelOffline": "This device is offline",
+  "diagModelServiceNotRunning": "rApp’s service isn’t running on this computer",
+  "diagModelHubNotRunning": "Not connected. Try again once it connects.",
+  "diagModelNameTaken": "This device already has a terminal with that name. Try again in a moment.",
+  "diagModelUnknownDevice": "Can’t find this device",
+  "diagModelNotDone": "It didn’t go through",
+  "@diagModelNotDone": {
+    "description": "没说原因的失败"
+  },
+  "diagModelAiTool": "AI tool",
+  "@diagModelAiTool": {
+    "description": "不知道是哪个 AI 工具时的叫法"
+  },
+  "diagModelNoReply": "No reply",
+  "diagModelByCli": "Confirmed on the command line",
+  "@diagModelByCli": {
+    "description": "谁执行了方案"
+  },
+  "diagModelByRemote": "Tapped on {who}",
+  "@diagModelByRemote": {
+    "description": "who 是设备名",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "diagModelAnotherDevice": "another device",
+  "@diagModelAnotherDevice": {
+    "description": "填进「从 … 点的」"
+  },
+  "diagModelByApp": "Tapped in rApp",
+  "diagModelPaused": "Paused: {jobs}",
+  "@diagModelPaused": {
+    "description": "jobs 是定时任务的名字列表",
+    "placeholders": {
+      "jobs": {
+        "type": "String"
+      }
+    }
+  },
+  "diagModelAlreadyOff": "Already off: {jobs}",
+  "@diagModelAlreadyOff": {
+    "placeholders": {
+      "jobs": {
+        "type": "String"
+      }
+    }
+  },
+  "diagModelJobs": "Scheduled tasks: {jobs}",
+  "@diagModelJobs": {
+    "description": "术语表「定时任务」",
+    "placeholders": {
+      "jobs": {
+        "type": "String"
+      }
+    }
+  },
+  "diagModelNoReason": "No reason given",
+  "diagModelListSep": ", ",
+  "@diagModelListSep": {
+    "description": "列表里名字之间的分隔"
+  },
+  "diagModelPartSep": "; ",
+  "@diagModelPartSep": {
+    "description": "两段说明之间的分隔"
+  },
+  "diagModelJobWord": "{name} ({id})",
+  "@diagModelJobWord": {
+    "description": "定时任务的名字加 id",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "llmApiProbeOk": "Connected · {ms} ms · {apps}",
+  "@llmApiProbeOk": {
+    "description": "测试 LLM 网关成功；apps 是网关提供的小 API 名字列表",
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      },
+      "apps": {
+        "type": "String"
+      }
+    }
+  },
+  "llmApiNoApps": "no small APIs",
+  "llmApiListSep": ", ",
+  "@llmApiListSep": {
+    "description": "列表里名字之间的分隔"
+  },
+  "llmApiBadAddress": "The endpoint isn’t a valid address",
+  "@llmApiBadAddress": {
+    "description": "「接入点」是 LLM 网关设置里的名字，要和设置页一致"
+  },
+  "llmApiNoKey": "No key yet",
+  "llmApiWrongKey": "Wrong key",
+  "llmApiNotGateway": "There’s no rapp-llm gateway at this address",
+  "llmApiGatewayStatus": "The gateway returned {status}{code}",
+  "@llmApiGatewayStatus": {
+    "description": "code 为空或以空格开头的错误码",
+    "placeholders": {
+      "status": {
+        "type": "int"
+      },
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "llmApiNoAnswerIn": "No answer in {secs, plural, =1{1 second} other{{secs} seconds}}",
+  "@llmApiNoAnswerIn": {
+    "placeholders": {
+      "secs": {
+        "type": "int"
+      }
+    }
+  },
+  "llmApiCantConnect": "Can’t connect: {error}",
+  "@llmApiCantConnect": {
+    "description": "error 是系统给的原因，不翻",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "llmApiTls": "TLS handshake failed",
+  "llmApiError": "Error: {error}",
+  "@llmApiError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "llmApiNotSetUp": "No LLM endpoint set up",
+  "llmApiTimeout": "The LLM didn’t answer in time",
+  "llmApiUnreachable": "Can’t reach the LLM endpoint",
+  "llmApiDropped": "The LLM disconnected midway",
+  "llmApiFailed": "The LLM ran into an error",
+  "llmApiWrongEndpointKey": "The LLM endpoint’s key is wrong",
+  "llmApiNoFeature": "The LLM gateway doesn’t offer this",
+  "llmApiNoModel": "The LLM gateway can’t reach the model",
+  "llmApiBusy": "The LLM is busy (rate limited)",
+  "llmApiFailedStatus": "LLM error ({status})",
+  "@llmApiFailedStatus": {
+    "description": "status 是 HTTP 状态码",
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "llmApiLearnKeep": "Keep as is: {observed}",
+  "@llmApiLearnKeep": {
+    "description": "学到的纠正：这个词保持原样",
+    "placeholders": {
+      "observed": {
+        "type": "String"
+      }
+    }
+  },
+  "appsSyncLabel": "My app settings",
+  "@appsSyncLabel": {
+    "description": "「中心服务」一节里同步的一项"
+  },
+  "hostCallDocLabel": "What Host calls you",
+  "@hostCallDocLabel": {
+    "description": "同步的一项；Host 怎么称呼东家"
+  },
+  "needsQuietLabel": "Ignored reminders",
+  "@needsQuietLabel": {
+    "description": "同步的一项：「需要你」里忽略的提醒"
+  },
+  "panesSyncLabel": "Layout",
+  "@panesSyncLabel": {
+    "description": "同步的一项"
+  },
+  "workspaceSyncLabel": "Projects and favorites",
+  "@workspaceSyncLabel": {
+    "description": "同步的一项"
+  },
+  "inputsSyncLabel": "Input history",
+  "@inputsSyncLabel": {
+    "description": "同步的一项"
+  },
+  "rulesSyncLabel": "Status rules",
+  "@rulesSyncLabel": {
+    "description": "同步的一项"
+  },
+  "pinsSyncLabel": "Pinned text",
+  "@pinsSyncLabel": {
+    "description": "同步的一项"
+  },
+  "shareLinkDocLabel": "Share link",
+  "@shareLinkDocLabel": {
+    "description": "同步的一项；术语表「分享外链」"
+  },
+  "shareLinkDocNever": "Never expires",
+  "@shareLinkDocNever": {
+    "description": "分享外链多久失效的选项"
+  },
+  "shareLinkDocDays": "{days, plural, =1{1 day} other{{days} days}}",
+  "@shareLinkDocDays": {
+    "description": "分享外链多久失效的选项",
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "stateConfigBadUrl": "The address must start with http:// or https://",
+  "@stateConfigBadUrl": {
+    "description": "中心服务地址的输入提示"
+  },
+  "serviceWatchRelay": "Relay",
+  "@serviceWatchRelay": {
+    "description": "公共服务名；单独显示，也填进句子开头"
+  },
+  "serviceWatchCenter": "Center service",
+  "@serviceWatchCenter": {
+    "description": "公共服务名；术语表「中心服务」"
+  },
+  "serviceWatchShareLink": "Share link service",
+  "@serviceWatchShareLink": {
+    "description": "公共服务名"
+  },
+  "serviceWatchRelayEffect": "Devices that go through the relay can’t connect for now. Devices on the same LAN still work.",
+  "@serviceWatchRelayEffect": {
+    "description": "服务连不上时的影响"
+  },
+  "serviceWatchCenterEffect": "Settings and records won’t sync for now. This device works as usual.",
+  "serviceWatchShareLinkEffect": "Share links can’t be made for now. Everything else works.",
+  "serviceWatchCauseTimeout": "timed out",
+  "@serviceWatchCauseTimeout": {
+    "description": "连不上的原因，放在括号里"
+  },
+  "serviceWatchCauseRefused": "connection refused",
+  "serviceWatchCauseKey": "wrong certificate or key",
+  "serviceWatchCauseDns": "DNS lookup failed",
+  "serviceWatchCauseUnknown": "unknown cause",
+  "serviceWatchHttpStatus": "the service answered HTTP {status}",
+  "@serviceWatchHttpStatus": {
+    "description": "连不上的原因",
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "serviceWatchNoAnswer": "no answer",
+  "@serviceWatchNoAnswer": {
+    "description": "连不上的原因"
+  },
+  "serviceWatchDown": "{service} can’t be reached ({where}). {effect}",
+  "@serviceWatchDown": {
+    "description": "提示条的一句：service 是服务名，where 是地址和原因，effect 是影响（一整句）",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      },
+      "where": {
+        "type": "String"
+      },
+      "effect": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceWatchLocalDown": "This device’s service can’t reach the relay ({where}). {effect}",
+  "@serviceWatchLocalDown": {
+    "description": "effect 是别处给的一整句",
+    "placeholders": {
+      "where": {
+        "type": "String"
+      },
+      "effect": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceWatchWhere": "{addr}, {cause}",
+  "@serviceWatchWhere": {
+    "description": "括号里的地址和原因",
+    "placeholders": {
+      "addr": {
+        "type": "String"
+      },
+      "cause": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceWatchRecovered": "{service} is back",
+  "@serviceWatchRecovered": {
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceWatchListSep": ", ",
+  "@serviceWatchListSep": {
+    "description": "列表里名字之间的分隔"
+  },
+  "serviceWatchAffectedNone": "Devices affected: none right now",
+  "serviceWatchAffectedDevices": "Devices affected: {devices}",
+  "@serviceWatchAffectedDevices": {
+    "placeholders": {
+      "devices": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceWatchAffectedCenter": "Affected: sync, Needs you reminders, device names",
+  "@serviceWatchAffectedCenter": {
+    "description": "「需要你」照术语表"
+  },
+  "serviceWatchAffectedShareLink": "Affected: making share links",
+  "serviceWatchRetryShareLink": "It tries again the next time you make a share link, or tap “Retry”",
+  "@serviceWatchRetryShareLink": {
+    "description": "「重试」是提示条上的按钮名，要一致"
+  },
+  "serviceWatchRetryAt": "Retrying. Next try at {time} (in {secs, plural, =1{1 second} other{{secs} seconds}})",
+  "@serviceWatchRetryAt": {
+    "description": "time 是 14:02:10 这样的时刻",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "secs": {
+        "type": "int"
+      }
+    }
+  },
+  "serviceWatchRetrying": "Retrying automatically",
+  "serviceWatchDownSince": "Unreachable since {time}",
+  "@serviceWatchDownSince": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceWatchNeverConnected": "Not connected since rApp opened",
+  "serviceWatchLastOk": "Last connected: {time}",
+  "@serviceWatchLastOk": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "demoHubRefusal": "Not in the demo",
+  "@demoHubRefusal": {
+    "description": "演示模式里点了真电脑才有的功能时，出错提示里的原因"
+  },
+  "demoHubStudioMac": "Studio Mac",
+  "@demoHubStudioMac": {
+    "description": "演示设备的名字（一台 Mac）"
+  },
+  "demoHubHomeComputer": "Home computer",
+  "@demoHubHomeComputer": {
+    "description": "演示设备的名字（一台 Linux 电脑）"
+  },
+  "demoHubTermDeploy": "Deploy",
+  "@demoHubTermDeploy": {
+    "description": "演示终端的名字：在等你回答要不要发布的那个"
+  },
+  "demoHubTermTests": "Tests",
+  "@demoHubTermTests": {
+    "description": "演示终端的名字：在跑测试的那个"
+  },
+  "demoHubTermNotes": "Notes",
+  "@demoHubTermNotes": {
+    "description": "演示终端的名字：一个普通的 shell"
+  },
+  "demoHubTermNumbered": "Terminal {n}",
+  "@demoHubTermNumbered": {
+    "description": "演示里新建的终端的名字，n 是编号",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "demoModeBar": "Demo · not connected to a real computer",
+  "@demoModeBar": {
+    "description": "演示模式顶上那一行"
+  },
+  "demoModeExit": "Exit",
+  "@demoModeExit": {
+    "description": "演示模式顶上退出演示的按钮"
+  },
+  "demoTermShellIntro": "This is a demo. Commands don’t really run.",
+  "@demoTermShellIntro": {
+    "description": "演示终端（shell）开头第一行"
+  },
+  "demoTermShellHelpHint": "Type help to see what you can try",
+  "@demoTermShellHelpHint": {
+    "description": "演示终端开头第二行；help 是命令，不翻"
+  },
+  "demoTermHelpLs": "see the files",
+  "@demoTermHelpLs": {
+    "description": "演示终端 help 输出里 ls 命令的说明"
+  },
+  "demoTermHelpCat": "show todo.txt",
+  "@demoTermHelpCat": {
+    "description": "演示终端 help 输出里 cat 命令的说明"
+  },
+  "demoTermHelpEcho": "show what you type",
+  "@demoTermHelpEcho": {
+    "description": "演示终端 help 输出里 echo 命令的说明"
+  },
+  "demoTermHelpDate": "what time it is",
+  "@demoTermHelpDate": {
+    "description": "演示终端 help 输出里 date 命令的说明"
+  },
+  "demoTermHelpClear": "clear the screen",
+  "@demoTermHelpClear": {
+    "description": "演示终端 help 输出里 clear 命令的说明"
+  },
+  "demoTermTodo1": "Back up photos",
+  "@demoTermTodo1": {
+    "description": "演示终端里 todo.txt 的第 1 条"
+  },
+  "demoTermTodo2": "Update the router",
+  "@demoTermTodo2": {
+    "description": "演示终端里 todo.txt 的第 2 条"
+  },
+  "demoTermTodo3": "Write the weekly report",
+  "@demoTermTodo3": {
+    "description": "演示终端里 todo.txt 的第 3 条"
+  },
+  "demoTermNoCommand": "The demo doesn’t have this command: {command}",
+  "@demoTermNoCommand": {
+    "description": "演示终端里输了不认识的命令",
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "demoTermTestsTotal": "{n, plural, =1{1 test in all} other{{n} tests in all}}",
+  "@demoTermTestsTotal": {
+    "description": "演示终端「测试」开头：一共几项测试",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "demoTermSuiteCart": "Cart",
+  "@demoTermSuiteCart": {
+    "description": "演示测试里一组测试的名字（网店）"
+  },
+  "demoTermSuiteCheckout": "Checkout",
+  "@demoTermSuiteCheckout": {
+    "description": "同上"
+  },
+  "demoTermSuiteCoupons": "Coupons",
+  "@demoTermSuiteCoupons": {
+    "description": "同上"
+  },
+  "demoTermSuiteSignIn": "Sign-in",
+  "@demoTermSuiteSignIn": {
+    "description": "同上"
+  },
+  "demoTermSuiteSearch": "Search",
+  "@demoTermSuiteSearch": {
+    "description": "同上"
+  },
+  "demoTermSuiteOrders": "Orders",
+  "@demoTermSuiteOrders": {
+    "description": "同上"
+  },
+  "demoTermSuiteAddresses": "Addresses",
+  "@demoTermSuiteAddresses": {
+    "description": "同上"
+  },
+  "demoTermSuiteRefunds": "Refunds",
+  "@demoTermSuiteRefunds": {
+    "description": "同上"
+  },
+  "demoTermSuiteCount": "{n, plural, =1{1 test} other{{n} tests}}",
+  "@demoTermSuiteCount": {
+    "description": "演示测试里每一组后面的项数",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "demoTermTestsRunning": "Running tests",
+  "@demoTermTestsRunning": {
+    "description": "演示终端「测试」卡片上的状态"
+  },
+  "demoTermTestsPassedMsg": "{n, plural, =1{The 1 test passed} other{All {n} tests passed}}",
+  "@demoTermTestsPassedMsg": {
+    "description": "演示终端「测试」跑完后卡片上的状态",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "demoTermTestsPassedLine": "{n, plural, =1{It passed} other{All {n} passed}}",
+  "@demoTermTestsPassedLine": {
+    "description": "演示终端「测试」跑完后屏幕上最后一行",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "demoTermDeployBuilt": "Build done",
+  "@demoTermDeployBuilt": {
+    "description": "演示终端「发布」屏幕上的一步"
+  },
+  "demoTermDeployChecked": "Checks passed",
+  "@demoTermDeployChecked": {
+    "description": "演示终端「发布」屏幕上的一步"
+  },
+  "demoTermDeployAsk": "Deploy to the test environment?",
+  "@demoTermDeployAsk": {
+    "description": "演示终端「发布」问你的问题；屏幕上和卡片上（需要你）都用这一句"
+  },
+  "demoTermDeployHowToAnswer": "Type y to deploy, n to cancel",
+  "@demoTermDeployHowToAnswer": {
+    "description": "演示终端「发布」：怎么回答；y、n 是要输的字母，不翻"
+  },
+  "demoTermDeployPrompt": "Answer: ",
+  "@demoTermDeployPrompt": {
+    "description": "演示终端「发布」输入行前面的提示，后面紧跟用户输的字；不能用「> 」开头（手机阅读视图会当成 AI 工具的输入框）"
+  },
+  "demoTermDeploying": "Deploying",
+  "@demoTermDeploying": {
+    "description": "演示终端「发布」卡片上的状态"
+  },
+  "demoTermDeployed": "Deployed to the test environment",
+  "@demoTermDeployed": {
+    "description": "演示终端「发布」完成：卡片状态和屏幕最后一行"
+  },
+  "demoTermDeployCancelled": "Cancelled",
+  "@demoTermDeployCancelled": {
+    "description": "演示终端「发布」被取消后卡片上的状态"
+  },
+  "demoTermDeployingLine": "Deploying…",
+  "@demoTermDeployingLine": {
+    "description": "演示终端「发布」：回答 y 之后屏幕上的一行"
+  },
+  "demoTermDeployCancelledLine": "Cancelled. Nothing was deployed.",
+  "@demoTermDeployCancelledLine": {
+    "description": "演示终端「发布」：回答 n 之后屏幕上的一行"
+  },
+  "demoTermDeployYesOrNo": "Type y or n",
+  "@demoTermDeployYesOrNo": {
+    "description": "演示终端「发布」：回答既不是 y 也不是 n"
+  },
+  "fromListGone": "The file isn’t there anymore",
+  "@fromListGone": {
+    "description": "「取到本机的文件」列表：点了一个已经被删掉的文件"
+  },
+  "fromListNotShared": "Couldn’t share it",
+  "@fromListNotShared": {
+    "description": "「取到本机的文件」：分享失败"
+  },
+  "fromListFolderNotOpened": "Couldn’t open the folder",
+  "@fromListFolderNotOpened": {
+    "description": "「取到本机的文件」：「显示位置」失败"
+  },
+  "fromListDeleteAsk": "Delete the copy on this device?",
+  "@fromListDeleteAsk": {
+    "description": "删除一个取来的文件前的确认框标题；只删本机这份，原设备上的不动"
+  },
+  "fromListDelete": "Delete",
+  "@fromListDelete": {
+    "description": "「取到本机的文件」每个文件的删除按钮，也是确认框的确认按钮"
+  },
+  "fromListNotDeleted": "Couldn’t delete it",
+  "@fromListNotDeleted": {
+    "description": "「取到本机的文件」：删除失败"
+  },
+  "fromListShare": "Share",
+  "@fromListShare": {
+    "description": "「取到本机的文件」每个文件的分享按钮（点开有「分享文件」和「分享外链」）"
+  },
+  "fromListSentHere": "Sent to this device",
+  "@fromListSentHere": {
+    "description": "「取到本机的文件」：别的设备送过来的文件，没有原路径时显示这一句"
+  },
+  "fromListOpen": "Open",
+  "@fromListOpen": {
+    "description": "「取到本机的文件」每个文件的打开按钮"
+  },
+  "fromListShareFile": "Share file",
+  "@fromListShareFile": {
+    "description": "「分享」菜单里的一项：把文件本身分享出去（和「分享外链」相对）"
+  },
+  "fromListReveal": "Show in folder",
+  "@fromListReveal": {
+    "description": "电脑上：在访达/文件夹里显示这个文件"
+  },
+  "fromListMore": "{n, plural, =1{1 more} other{{n} more}}",
+  "@fromListMore": {
+    "description": "一台设备的文件太多时，列表最后的按钮：点了显示剩下的",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "fromListTitle": "Files fetched to this device",
+  "@fromListTitle": {
+    "description": "「资源」页和设置里那一组的标题：从别的设备取来、送来的文件"
+  },
+  "fromListEmpty": "No files from other devices yet",
+  "@fromListEmpty": {
+    "description": "「取到本机的文件」列表是空的"
+  },
+  "fromListClearAsk": "Clear the files fetched and sent here? The originals on the other devices stay.",
+  "@fromListClearAsk": {
+    "description": "设置里「清空」前的确认框标题"
+  },
+  "fromListClear": "Clear",
+  "@fromListClear": {
+    "description": "设置里「取到本机的文件」那一行的按钮，也是确认框的确认按钮"
+  },
+  "fromListSomeNotDeleted": "Some files couldn’t be deleted",
+  "@fromListSomeNotDeleted": {
+    "description": "「清空」后还有删不掉的"
+  },
+  "historyListDate": "{month}/{day} {time}",
+  "@historyListDate": {
+    "description": "输入历史每一行的时间（不是今天时带日期）；time 是「23:59」这种",
+    "placeholders": {
+      "month": {
+        "type": "int"
+      },
+      "day": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "historyListSearchHint": "Search what you’ve typed",
+  "@historyListSearchHint": {
+    "description": "输入历史顶上搜索框的提示字"
+  },
+  "historyListScopeSession": "This session",
+  "@historyListScopeSession": {
+    "description": "输入历史的范围：只看这个会话"
+  },
+  "historyListScopeHost": "This computer",
+  "@historyListScopeHost": {
+    "description": "输入历史的范围：只看这台被控端"
+  },
+  "historyListScopeAll": "All",
+  "@historyListScopeAll": {
+    "description": "输入历史的范围：全部"
+  },
+  "historyListEmpty": "No input history yet",
+  "@historyListEmpty": {
+    "description": "输入历史是空的"
+  },
+  "historyListNoMatch": "No matches",
+  "@historyListNoMatch": {
+    "description": "输入历史搜不到"
+  },
+  "historyListShowMore": "{n, plural, =1{Show 1 more} other{Show {n} more}}",
+  "@historyListShowMore": {
+    "description": "输入历史最下面的按钮",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "historyListPut": "Put in the input box",
+  "@historyListPut": {
+    "description": "输入历史一行的菜单项：把这条放进写作面板的输入框"
+  },
+  "historyListPutOriginal": "Put what you said in the input box",
+  "@historyListPutOriginal": {
+    "description": "菜单项：这条是 AI 整理过的语音，把整理前听到的原话放进输入框"
+  },
+  "historyListCopyOriginal": "Copy what you said",
+  "@historyListCopyOriginal": {
+    "description": "菜单项：复制整理前听到的原话"
+  },
+  "historyListCopy": "Copy to this device",
+  "@historyListCopy": {
+    "description": "菜单项：复制到本机的剪贴板"
+  },
+  "historyListAddPhrase": "Add to Phrases",
+  "@historyListAddPhrase": {
+    "description": "菜单项；「常用语」要和「常用语▾」菜单一致"
+  },
+  "historyListRemove": "Remove from history",
+  "@historyListRemove": {
+    "description": "菜单项：从输入历史里去掉这一条"
+  },
+  "historyListMoreLines": "+{n, plural, =1{1 line} other{{n} lines}}",
+  "@historyListMoreLines": {
+    "description": "一条多行的输入，后面还有几行",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "historyListPhraseBadge": "Phrase",
+  "@historyListPhraseBadge": {
+    "description": "一行后面的小标记：这条是从常用语发的"
+  },
+  "historyListDraftBadge": "Not sent",
+  "@historyListDraftBadge": {
+    "description": "一行后面的小标记：这条是没发出去的草稿"
+  },
+  "historyListMoreActions": "More actions",
+  "@historyListMoreActions": {
+    "description": "⋮ 按钮的读屏标签"
+  },
+  "inputRecorderNotWritten": "Input history wasn’t saved: {why}",
+  "@inputRecorderNotWritten": {
+    "description": "写作面板里的一行提示：输入记录写不进磁盘；why 是原因",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "inputRecorderNoDeviceId": "This device’s ID isn’t known yet",
+  "@inputRecorderNoDeviceId": {
+    "description": "输入记录写不进去的原因之一（接在上一条后面）"
+  },
+  "posReporterFailDenied": "rApp isn’t allowed to use your location",
+  "@posReporterFailDenied": {
+    "description": "汇报位置：取不到位置的原因"
+  },
+  "posReporterFailOffMac": "Location Services are off on this Mac",
+  "@posReporterFailOffMac": {
+    "description": "同上"
+  },
+  "posReporterFailOffPhone": "Location Services are off on this phone",
+  "@posReporterFailOffPhone": {
+    "description": "同上"
+  },
+  "posReporterFailTimeout": "No location after 15 seconds. Try from somewhere else.",
+  "@posReporterFailTimeout": {
+    "description": "同上"
+  },
+  "posReporterFailError": "Something went wrong with location. Try again in a while.",
+  "@posReporterFailError": {
+    "description": "同上"
+  },
+  "posReporterIdle": "Your location is noted the next time you tap a card",
+  "@posReporterIdle": {
+    "description": "「汇报位置」开着、还没取过时下面那一行"
+  },
+  "posReporterSent": "{time} Noted: {where}",
+  "@posReporterSent": {
+    "description": "「汇报位置」下面那一行：time 是「14:30」，where 是地名或坐标",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "where": {
+        "type": "String"
+      }
+    }
+  },
+  "posReporterSame": "{time} Checked, still at: {where}",
+  "@posReporterSame": {
+    "description": "「汇报位置」：取到了，没挪地方",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "where": {
+        "type": "String"
+      }
+    }
+  },
+  "posReporterQueued": "{time} Noted, not yet sent to the center service ({count} waiting)",
+  "@posReporterQueued": {
+    "description": "「汇报位置」：记下了，中心服务连不上，攒着；「中心服务」照术语表",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "posReporterOldCenter": "The center service doesn’t take locations yet. Update the center service first.",
+  "@posReporterOldCenter": {
+    "description": "「汇报位置」：要用户先升级中心服务"
+  },
+  "posReporterFailed": "Can’t get your location: {reason}",
+  "@posReporterFailed": {
+    "description": "「汇报位置」下面那一行（红字）；reason 是上面几条原因之一",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "posReporterNoPlace": "{lat}, {lon} (no place name found)",
+  "@posReporterNoPlace": {
+    "description": "坐标查不出地名时显示坐标；lat、lon 是数字",
+    "placeholders": {
+      "lat": {
+        "type": "String"
+      },
+      "lon": {
+        "type": "String"
+      }
+    }
+  },
+  "posReporterFetchFailed": "Didn’t get your location: {reason}",
+  "@posReporterFetchFailed": {
+    "description": "点卡片时取位置失败，弹出的提示",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "posSettingsRowOffNote": "When this is on, tapping a card also notes where you are and sends it to the center service. At most once every 30 minutes, and not again if you haven’t moved.",
+  "@posSettingsRowOffNote": {
+    "description": "「汇报位置」开关关着时下面的说明"
+  },
+  "posSettingsRowSection": "Location",
+  "@posSettingsRowSection": {
+    "description": "「全局设置」里「汇报位置」所在那一组的标题"
+  },
+  "posSettingsRowSwitch": "Report location",
+  "@posSettingsRowSwitch": {
+    "description": "开关的名字；术语表「汇报位置」，系统授权框里也用"
+  },
+  "posSettingsRowOpenSettings": "Open Settings",
+  "@posSettingsRowOpenSettings": {
+    "description": "没给定位权限或定位服务关着时的按钮：打开系统设置"
+  },
+  "connectTextNone": "There’s no connect string on the clipboard",
+  "@connectTextNone": {
+    "description": "粘贴连接串加设备时的错误；「连接串」照术语表"
+  },
+  "connectTextIncomplete": "The connect string is incomplete. Copy it again.",
+  "@connectTextIncomplete": {
+    "description": "同上"
+  },
+  "connectTextTooNew": "Update rApp to use this connect string",
+  "@connectTextTooNew": {
+    "description": "同上"
+  },
+  "connectTextBadPassword": "The password has changed. Ask for a new connect string.",
+  "@connectTextBadPassword": {
+    "description": "同上：设备密码改过了"
+  },
+  "connectTextSavedBefore": "{name} was added before but can’t sign in now. Delete that device, then paste again.",
+  "@connectTextSavedBefore": {
+    "description": "同上；name 是设备名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectTextUnreachable": "Can’t reach {name}. It needs to be on the same local network, with rApp running.",
+  "@connectTextUnreachable": {
+    "description": "同上；name 是设备名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectQrHint": "Scan this with rApp on another device to add it. It works like a password. Don’t let anyone photograph it.",
+  "@connectQrHint": {
+    "description": "二维码下面的一句"
+  },
+  "connectQrNotRapp": "This isn’t an rApp device code",
+  "@connectQrNotRapp": {
+    "description": "扫到的二维码里没有连接串"
+  },
+  "connectQrTitle": "Scan to add this device",
+  "@connectQrTitle": {
+    "description": "显示本机二维码的对话框标题"
+  },
+  "quickPrefsKeepUnreadable": "Can’t read the quick bar settings file or move it aside, so it’s left as it is",
+  "@quickPrefsKeepUnreadable": {
+    "description": "快捷区设置存不上的原因；「快捷区」照术语表"
+  },
+  "quickPrefsKeepNewer": "The quick bar settings file was written by a newer version, so it’s left as it is",
+  "@quickPrefsKeepNewer": {
+    "description": "同上"
+  },
+  "trayMenuShow": "Show rApp",
+  "@trayMenuShow": {
+    "description": "菜单栏（托盘）菜单第一项：把 rApp 窗口叫出来"
+  },
+  "trayMenuQuit": "Quit",
+  "@trayMenuQuit": {
+    "description": "菜单栏（托盘）菜单最后一项"
+  },
+  "trayMenuNoSessions": "No open sessions",
+  "@trayMenuNoSessions": {
+    "description": "菜单栏和 Dock 菜单里没有会话、也没有常用时的灰字"
+  },
+  "trayMenuHostOffline": "{host} (offline)",
+  "@trayMenuHostOffline": {
+    "description": "菜单栏/Dock 菜单里一台设备的组标题，这台离线",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "trayMenuSessionDisconnected": "{title} (disconnected)",
+  "@trayMenuSessionDisconnected": {
+    "description": "菜单栏/Dock 菜单里一个会话，连接已断开；前面的「● 」留在代码里",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "mainCmTitle": "rApp connections",
+  "@mainCmTitle": {
+    "description": "`--cm` 打开的连接管理小窗口的窗口标题"
+  },
+  "mainHubNotFound": "rapp-hub not found in {bin} (set RAPP_BIN_DIR to point to it)",
+  "@mainHubNotFound": {
+    "description": "电脑上找不到 rapp-hub 程序时界面上说的话；rapp-hub、RAPP_BIN_DIR 不译。中文原文就是半英文的",
+    "placeholders": {
+      "bin": {
+        "type": "String"
+      }
+    }
+  },
+  "mainNoService": "rapp-service not found",
+  "@mainNoService": {
+    "description": "改数据目录后要重启服务，但找不到 rapp-service 程序；会接在「服务没重启成功：」后面"
+  },
+  "mainQuitTitle": "Quit rApp?",
+  "@mainQuitTitle": {
+    "description": "退出前的确认框标题（还开着远程窗口时）"
+  },
+  "mainQuitBody": "{n, plural, =1{1 remote window is open. It will disconnect when you quit.} other{{n} remote windows are open. They will all disconnect when you quit.}}",
+  "@mainQuitBody": {
+    "description": "退出确认框正文；n 至少是 1",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "mainQuitOk": "Quit",
+  "@mainQuitOk": {
+    "description": "退出确认框的确定按钮"
+  },
+  "mainUpgradeTitle": "Update rApp?",
+  "@mainUpgradeTitle": {
+    "description": "升级前的确认框标题（还开着远程窗口时）"
+  },
+  "mainUpgradeBody": "{n, plural, =1{1 remote window is open. It will disconnect during the update.} other{{n} remote windows are open. They will disconnect during the update.}}",
+  "@mainUpgradeBody": {
+    "description": "升级确认框正文；n 至少是 1",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "mainUpgradeOk": "Update",
+  "@mainUpgradeOk": {
+    "description": "升级确认框的确定按钮"
+  },
+  "mainMobileNoDataDir": "Can’t find the data folder: {error}",
+  "@mainMobileNoDataDir": {
+    "description": "手机/平板启动时拿不到数据目录，整屏只有这一行",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "mainMobileHubFailed": "The hub didn’t start: {error}",
+  "@mainMobileHubFailed": {
+    "description": "手机/平板上内置的 hub 起不来；hub 不译",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "updateCurrent": "Version {version}",
+  "@updateCurrent": {
+    "description": "「全局设置 › 版本与升级」那一行的开头：现在装的版本；后面常接「 · 」和状态",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateDevBuild": "Development build, no update checks",
+  "@updateDevBuild": {
+    "description": "版本与升级：开发构建"
+  },
+  "updateChecking": "Checking",
+  "@updateChecking": {
+    "description": "版本与升级：接在「当前 x.y.z · 」后面"
+  },
+  "updateDownloading": "Downloading {version} ({percent}%)",
+  "@updateDownloading": {
+    "description": "版本与升级：下载中",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "updateInstalling": "Installing {version}",
+  "@updateInstalling": {
+    "description": "版本与升级：安装中",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateByInstaller": "Updated by the account that installed rApp",
+  "@updateByInstaller": {
+    "description": "macOS 多账户：这个账户不负责升级；接在「当前 x.y.z · 」后面"
+  },
+  "updateNeedsReinstall": "Run the installer once more to use the rapp command in the terminal",
+  "@updateNeedsReinstall": {
+    "description": "版本与升级：要重装 pkg；rapp 是命令名，不译"
+  },
+  "updateFailed": "Update didn’t finish: {error}",
+  "@updateFailed": {
+    "description": "版本与升级：失败；error 是服务给的原因，可能为空",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "updateSkipped": "{version} skipped for now",
+  "@updateSkipped": {
+    "description": "版本与升级：用户点了「先不装」；接在「当前 x.y.z · 」后面",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateNeedsAdmin": "This update needs an administrator password",
+  "@updateNeedsAdmin": {
+    "description": "版本与升级：下好了，但装要管理员密码"
+  },
+  "updateNewSignature": "This version has a new signature. After it installs, allow Screen Recording and Accessibility again.",
+  "@updateNewSignature": {
+    "description": "版本与升级：换了签名；「屏幕录制」「辅助功能」是 macOS 隐私设置里的名字，和 permissionsScreenRecording / permissionsAccessibility 一致"
+  },
+  "updateReadyAuto": "{version} downloaded. It installs itself after 10 minutes with no one using the computer.",
+  "@updateReadyAuto": {
+    "description": "版本与升级：下好了，开着自动升级",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateReady": "{version} downloaded",
+  "@updateReady": {
+    "description": "版本与升级：下好了，没开自动升级",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateNewVersion": "New version {version}",
+  "@updateNewVersion": {
+    "description": "版本与升级：有新版本；接在「当前 x.y.z · 」后面",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateUpToDate": "Up to date",
+  "@updateUpToDate": {
+    "description": "版本与升级：接在「当前 x.y.z · 」后面"
+  },
+  "androidUpdateInstallNote": "Android may ask you to tick a risk warning and enter your screen lock. After it installs you’ll be on the home screen: open rApp again.",
+  "@androidUpdateInstallNote": {
+    "description": "安卓「版本与升级」按钮下的小字"
+  },
+  "androidUpdateCurrent": "Version {version}",
+  "@androidUpdateCurrent": {
+    "description": "安卓「版本与升级」那一行的开头；和 updateCurrent 一致",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "androidUpdateUpToDate": "Up to date",
+  "@androidUpdateUpToDate": {
+    "description": "安卓版本与升级；和 updateUpToDate 一致"
+  },
+  "androidUpdateChecking": "Checking",
+  "@androidUpdateChecking": {
+    "description": "安卓版本与升级；和 updateChecking 一致"
+  },
+  "androidUpdateAvailable": "New version {version} ({size} MB)",
+  "@androidUpdateAvailable": {
+    "description": "安卓版本与升级：有新版本；size 是已经格式化好的数字（一位小数）",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "androidUpdateDownloading": "Downloading {version} · {percent}%",
+  "@androidUpdateDownloading": {
+    "description": "安卓版本与升级：下载中",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "androidUpdateNeedsPermission": "Allow rApp to install apps",
+  "@androidUpdateNeedsPermission": {
+    "description": "安卓版本与升级：要在系统设置里允许安装未知应用"
+  },
+  "androidUpdateReady": "{version} downloaded",
+  "@androidUpdateReady": {
+    "description": "安卓版本与升级：下好了",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "androidUpdateInstalling": "Installing {version}",
+  "@androidUpdateInstalling": {
+    "description": "安卓版本与升级：安装中",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "androidUpdateDownloadFailed": "Download failed",
+  "@androidUpdateDownloadFailed": {
+    "description": "安卓版本与升级：失败原因"
+  },
+  "androidUpdateHashMismatch": "The download didn’t pass the check",
+  "@androidUpdateHashMismatch": {
+    "description": "安卓版本与升级：下载的安装包 sha256 对不上"
+  },
+  "androidUpdateRejected": "Android refused it",
+  "@androidUpdateRejected": {
+    "description": "安卓版本与升级：系统安装器拒绝了"
+  },
+  "androidUpdateCheckFailed": "Couldn’t check for updates",
+  "@androidUpdateCheckFailed": {
+    "description": "安卓版本与升级：检查失败"
+  },
+  "androidVoiceDenied": "Needs microphone access",
+  "@androidVoiceDenied": {
+    "description": "安卓按住说话：没给麦克风权限"
+  },
+  "androidVoiceUnavailable": "Speech recognition isn’t available right now. Try again, or use the voice key on your keyboard.",
+  "@androidVoiceUnavailable": {
+    "description": "安卓按住说话：系统识别不可用"
+  },
+  "androidVoiceLanguageHint": "Recognizes your system language, and Chinese if your system languages include it. Uses the system’s own recognition service.",
+  "@androidVoiceLanguageHint": {
+    "description": "安卓按住说话第一次用时的提示（只有系统识别的包）"
+  },
+  "androidVoiceXasrLanguageHint": "Using the system’s recognition for now. Download the offline model in Settings › “Speech recognition” to recognize Chinese and English on this device.",
+  "@androidVoiceXasrLanguageHint": {
+    "description": "安卓按住说话第一次用时的提示（带离线模型的包）；「设置」「语音识别」是界面上的名字，见术语表"
+  },
+  "labelsTitleOneLine": "The title must be one line",
+  "@labelsTitleOneLine": {
+    "description": "给会话起标题时的错误"
+  },
+  "labelsTitleTooLong": "{max, plural, =1{The title can be at most 1 character} other{The title can be at most {max} characters}}",
+  "@labelsTitleTooLong": {
+    "description": "给会话起标题时的错误；max 现在是 64",
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "labelsNoteBadCharacter": "The note has characters that can’t be shown",
+  "@labelsNoteBadCharacter": {
+    "description": "给会话写备注时的错误"
+  },
+  "labelsNoteTooLong": "{max, plural, =1{The note can be at most 1 character} other{The note can be at most {max} characters}}",
+  "@labelsNoteTooLong": {
+    "description": "给会话写备注时的错误；max 现在是 200",
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "dataRelocateSamePlace": "It’s already there",
+  "@dataRelocateSamePlace": {
+    "description": "改数据目录：选的就是现在的位置"
+  },
+  "dataRelocateNested": "The new place can’t be inside the current data folder or contain it",
+  "@dataRelocateNested": {
+    "description": "改数据目录：新旧位置互相包含；「数据目录」= data folder（术语表）"
+  },
+  "dataRelocateNotEmpty": "This folder already has other things in it. Pick an empty folder.",
+  "@dataRelocateNotEmpty": {
+    "description": "改数据目录：目标文件夹不空"
+  },
+  "dataRelocateCopyFailed": "Copy failed: {error}",
+  "@dataRelocateCopyFailed": {
+    "description": "改数据目录：复制失败；error 是 cp 的报错",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "dataRelocateChangeFailed": "Couldn’t change it: {error}",
+  "@dataRelocateChangeFailed": {
+    "description": "改数据目录：写文件失败；error 是系统的报错",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "dataRelocateDone": "Data folder moved to {path}. The service restarted.",
+  "@dataRelocateDone": {
+    "description": "改数据目录成功",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "dataRelocateDoneNoRestart": "Data folder moved to {path}, but the service didn’t restart: {error}",
+  "@dataRelocateDoneNoRestart": {
+    "description": "改数据目录成功，但服务没重启成功",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "permissionsScreenRecording": "Screen Recording",
+  "@permissionsScreenRecording": {
+    "description": "macOS 隐私设置里的项名（「本机 › 权限」里显示）；要和 macOS 系统设置里的叫法一致"
+  },
+  "permissionsScreenRecordingPurpose": "Sends the picture of app windows on this computer to another computer",
+  "@permissionsScreenRecordingPurpose": {
+    "description": "屏幕录制权限的用途说明"
+  },
+  "permissionsAccessibility": "Accessibility",
+  "@permissionsAccessibility": {
+    "description": "macOS 隐私设置里的项名；要和 macOS 系统设置里的叫法一致"
+  },
+  "permissionsAccessibilityPurpose": "Lets another computer’s mouse and keyboard work the apps here, move windows, and use menus",
+  "@permissionsAccessibilityPurpose": {
+    "description": "辅助功能权限的用途说明"
+  },
+  "permissionsNoDisplay": "This computer has no display connected, so there’s no picture. Text terminals and port sharing still work.",
+  "@permissionsNoDisplay": {
+    "description": "Windows 被控端报 no display 时的说明"
+  },
+  "permissionsSessionDisconnected": "This computer’s desktop isn’t on its own screen (a remote desktop disconnected, or another user switched in)",
+  "@permissionsSessionDisconnected": {
+    "description": "Windows 被控端报 session disconnected 时的说明"
+  },
+  "permissionsNotInteractive": "No one has signed in to a desktop on this computer yet",
+  "@permissionsNotInteractive": {
+    "description": "Windows 被控端报 not interactive 时的说明"
+  },
+  "permissionsOtherUser": "Another user is using this computer",
+  "@permissionsOtherUser": {
+    "description": "Windows 被控端报 other user 时的说明"
+  },
+  "permissionsListSeparator": ", ",
+  "@permissionsListSeparator": {
+    "description": "把几个权限名连起来的分隔符（放进 permissionsRemoteHint 的 permissions）"
+  },
+  "permissionsRemoteHint": "“{host}” doesn’t have the {permissions} permission. On that computer, open rApp, go to This device › Permissions, and click “Open System Settings”.",
+  "@permissionsRemoteHint": {
+    "description": "另一台 Mac 缺权限时，这台看到的提示。「本机 › 权限」「打开系统设置」是那台电脑界面上的名字，翻译要和那几处一致（本机 = This device，见术语表；按钮和 ui_a 的 firstRunOpenSettings 一致）",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "permissions": {
+        "type": "String"
+      }
+    }
+  },
+  "hubFfiRunning": "The hub is already running",
+  "@hubFfiRunning": {
+    "description": "手机/平板内置 hub 起不来的原因（会接在「hub 起不来：」后面）；hub 不译"
+  },
+  "hubFfiBadArguments": "The hub got the wrong arguments",
+  "@hubFfiBadArguments": {
+    "description": "同上"
+  },
+  "hubFfiInternalError": "The hub hit an internal error (-4)",
+  "@hubFfiInternalError": {
+    "description": "同上；-4 是错误码，照抄"
+  },
+  "hubFfiWipeUnfinished": "The last wipe didn’t finish",
+  "@hubFfiWipeUnfinished": {
+    "description": "同上；「清除」是应用锁的「清除并退出」"
+  },
+  "hubFfiStartFailed": "The hub didn’t start ({code})",
+  "@hubFfiStartFailed": {
+    "description": "同上；code 是错误码",
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "hubFfiExited": "The hub has quit",
+  "@hubFfiExited": {
+    "description": "手机/平板上往 hub 送一行失败的原因"
+  },
+  "hubFfiRefused": "The hub didn’t take this line ({code})",
+  "@hubFfiRefused": {
+    "description": "同上；code 是错误码",
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "hubFfiOpenFailed": "Can’t open {library}: {error}",
+  "@hubFfiOpenFailed": {
+    "description": "安卓打不开 hub 的 .so 库",
+    "placeholders": {
+      "library": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "hubClientLoginWindow": "Login window",
+  "@hubClientLoginWindow": {
+    "description": "被控端屏幕上是 macOS 登录窗口（术语表「登录窗口」）；会放进「屏幕：…」「屏幕上是…」这类句子"
+  },
+  "hubClientOtherAccount": "Another account",
+  "@hubClientOtherAccount": {
+    "description": "被控端屏幕上是另一个账户，但不知道名字"
+  },
+  "hubClientNoAnswer": "No answer",
+  "@hubClientNoAnswer": {
+    "description": "「放行」页读不到时的原因，接在「读不到：」后面"
+  },
+  "hubClientNotDone": "Didn’t work",
+  "@hubClientNotDone": {
+    "description": "「放行」页设备没给原因时的原因"
+  },
+  "platformCapsKeystore": "Keystore",
+  "@platformCapsKeystore": {
+    "description": "安卓存密码的地方；放进「无法读取…」「未能保存到…」这类句子"
+  },
+  "platformCapsCredentialManager": "Credential Manager",
+  "@platformCapsCredentialManager": {
+    "description": "Windows 存密码的地方（Windows 自己的叫法）"
+  },
+  "platformCapsKeychain": "Keychain",
+  "@platformCapsKeychain": {
+    "description": "macOS / iOS 存密码的地方（Apple 自己的叫法）"
+  },
+  "serviceControlConfigFailed": "Couldn’t write the service settings: {error}",
+  "@serviceControlConfigFailed": {
+    "description": "启停或重启本机服务失败；error 是系统的报错",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceControlCommandFailed": "The service command didn’t run: {error}",
+  "@serviceControlCommandFailed": {
+    "description": "同上",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "componentStatusUnsupported": "Not supported on this device",
+  "@componentStatusUnsupported": {
+    "description": "组件页：这台设备不支持这个组件"
+  },
+  "componentStatusStarting": "Turning on…",
+  "@componentStatusStarting": {
+    "description": "组件状态：正在开启"
+  },
+  "componentStatusRunning": "Running",
+  "@componentStatusRunning": {
+    "description": "组件状态：运行中"
+  },
+  "componentStatusDegraded": "Partly working",
+  "@componentStatusDegraded": {
+    "description": "组件状态：部分可用"
+  },
+  "componentStatusError": "Error",
+  "@componentStatusError": {
+    "description": "组件状态：出错"
+  },
+  "componentStatusOff": "Off",
+  "@componentStatusOff": {
+    "description": "组件状态：关（开关的「关」）"
+  }
 }

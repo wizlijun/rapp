@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'l10n/root/root_now.dart';
 import 'ui/tokens.dart' show touchPlatform;
 
 enum UnlockBackend { none, system, memory }
@@ -205,9 +206,9 @@ set caps(PlatformCaps value) =>
 
 /// What the UI calls the secret store: 系统密钥库 on Android, 凭据管理器 on Windows, 钥匙串 elsewhere.
 String get secretStoreName => switch (caps.secretStore) {
-      SecretStore.keystore => '系统密钥库',
-      SecretStore.credential => '凭据管理器',
-      _ => '钥匙串',
+      SecretStore.keystore => rootNow.platformCapsKeystore,
+      SecretStore.credential => rootNow.platformCapsCredentialManager,
+      _ => rootNow.platformCapsKeychain,
     };
 
 /// Fingers and a trackpad's pinch zoom the picture and the terminal (pinch-zoom spec §6.2): iOS only, so macOS and

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 中文（简体）：照英文的 values/strings.xml 翻；zh 开头的系统语言（含繁体）都用这一份。 -->
+<resources>
+    <string name="web_load_failed">打不开这个网页</string>
+    <string name="web_no_download">这里不能下载，点「在浏览器打开」</string>
+    <string name="web_bad_cert">这个网站的证书有问题，没有打开</string>
+    <string name="unlock_keystore">无法访问系统密钥库</string>
+    <string name="unlock_bad_device">设备标识无效</string>
+    <string name="unlock_bad_password">密码参数无效</string>
+    <string name="speech_mic_denied">需要麦克风权限</string>
+    <string name="speech_lib_failed">离线语音模型加载失败</string>
+    <string name="speech_no_model">还没有离线语音模型，到设置的「语音识别」里点下载</string>
+    <string name="speech_disk_short">空间不够，下载离线语音模型要约 540 MB 空间</string>
+    <string name="speech_system_unavailable">语音识别暂时不可用，请重试，或用输入法上的语音键</string>
+</resources>

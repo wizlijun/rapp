@@ -1,11 +1,15 @@
 // The keys of the virtual key bar (iOS input toggle) and which of them each row holds at a given width and mode.
 // Pure data and layout: the widget draws what keyBarRows says and sends what barKeys says.
+import '../l10n/common/common_l10n.dart';
+import '../l10n/embed/embed_l10n.dart';
+import '../l10n/language.dart';
 import '../quick/key_layout.dart';
 import 'modifier_latch.dart';
 
 enum BarKind { send, mod, copy, paste, cmdT, more }
 
-/// One key. [wire] is the terminal wire name; [code] and [mods] the macOS key code and modifier bits for app sessions;
+/// One key. [label] is its face (never translated); [spoken] what a screen reader says, in the app's language.
+/// [wire] is the terminal wire name; [code] and [mods] the macOS key code and modifier bits for app sessions;
 /// [bit] the latch bit of a mod key.
 typedef BarKey = ({
   String id,
@@ -28,7 +32,15 @@ double keyBarHeight(int rows) => rows * keyBarKeyHeight + (rows - 1) * keyBarGap
 /// macOS key codes of the letters, for the ⌃-letter keys and ⌘T.
 const macLetterCodes = <String, int>{'a':0,'s':1,'d':2,'f':3,'h':4,'g':5,'z':6,'x':7,'c':8,'v':9,'b':11,'q':12,'w':13,'e':14,'r':15,'y':16,'t':17,'o':31,'u':32,'i':34,'p':35,'l':37,'j':38,'k':40,'n':45,'m':46};
 
-const barKeys = <String, BarKey>{
+/// The keys by id, their [BarKey.spoken] in the app's current language ([currentLanguage]); one map per language.
+Map<String, BarKey> get barKeys {
+  final l = currentLanguage;
+  return _barKeys[l] ??= _barKeysIn(lookupEmbedL10n(l.locale), lookupCommonL10n(l.locale));
+}
+
+final _barKeys = <AppLanguage, Map<String, BarKey>>{};
+
+Map<String, BarKey> _barKeysIn(EmbedL10n w, CommonL10n c) => Map.unmodifiable(<String, BarKey>{
   'esc': (id: 'esc', label: 'Esc', spoken: 'Esc', kind: BarKind.send, wire: 'Esc', code: 53, mods: 0, bit: null, repeats: false),
   'stab': (id: 'stab', label: '⇧Tab', spoken: 'Shift Tab', kind: BarKind.send, wire: 'Shift-Tab', code: 48, mods: latchShift, bit: null, repeats: false),
   'tab': (id: 'tab', label: 'Tab', spoken: 'Tab', kind: BarKind.send, wire: 'Tab', code: 48, mods: 0, bit: null, repeats: false),
@@ -38,22 +50,22 @@ const barKeys = <String, BarKey>{
   'ct': (id: 'ct', label: '⌃T', spoken: 'Control T', kind: BarKind.send, wire: 'Ctrl-T', code: 17, mods: latchCtrl, bit: null, repeats: false),
   'cb': (id: 'cb', label: '⌃B', spoken: 'Control B', kind: BarKind.send, wire: 'Ctrl-B', code: 11, mods: latchCtrl, bit: null, repeats: false),
   'cl': (id: 'cl', label: '⌃L', spoken: 'Control L', kind: BarKind.send, wire: 'Ctrl-L', code: 37, mods: latchCtrl, bit: null, repeats: false),
-  'left': (id: 'left', label: '←', spoken: '左', kind: BarKind.send, wire: 'Left', code: 123, mods: 0, bit: null, repeats: true),
-  'up': (id: 'up', label: '↑', spoken: '上', kind: BarKind.send, wire: 'Up', code: 126, mods: 0, bit: null, repeats: true),
-  'down': (id: 'down', label: '↓', spoken: '下', kind: BarKind.send, wire: 'Down', code: 125, mods: 0, bit: null, repeats: true),
-  'right': (id: 'right', label: '→', spoken: '右', kind: BarKind.send, wire: 'Right', code: 124, mods: 0, bit: null, repeats: true),
-  'enter': (id: 'enter', label: '⏎', spoken: '回车', kind: BarKind.send, wire: 'Enter', code: 36, mods: 0, bit: null, repeats: false),
+  'left': (id: 'left', label: '←', spoken: w.keyBarKeysLeft, kind: BarKind.send, wire: 'Left', code: 123, mods: 0, bit: null, repeats: true),
+  'up': (id: 'up', label: '↑', spoken: w.keyBarKeysUp, kind: BarKind.send, wire: 'Up', code: 126, mods: 0, bit: null, repeats: true),
+  'down': (id: 'down', label: '↓', spoken: w.keyBarKeysDown, kind: BarKind.send, wire: 'Down', code: 125, mods: 0, bit: null, repeats: true),
+  'right': (id: 'right', label: '→', spoken: w.keyBarKeysRight, kind: BarKind.send, wire: 'Right', code: 124, mods: 0, bit: null, repeats: true),
+  'enter': (id: 'enter', label: '⏎', spoken: w.keyBarKeysReturn, kind: BarKind.send, wire: 'Enter', code: 36, mods: 0, bit: null, repeats: false),
   'pgup': (id: 'pgup', label: 'PgUp', spoken: 'Page Up', kind: BarKind.send, wire: 'PageUp', code: 116, mods: 0, bit: null, repeats: false),
   'pgdn': (id: 'pgdn', label: 'PgDn', spoken: 'Page Down', kind: BarKind.send, wire: 'PageDown', code: 121, mods: 0, bit: null, repeats: false),
-  'bksp': (id: 'bksp', label: '⌫', spoken: '删除', kind: BarKind.send, wire: 'Backspace', code: 51, mods: 0, bit: null, repeats: true),
+  'bksp': (id: 'bksp', label: '⌫', spoken: w.keyBarKeysDelete, kind: BarKind.send, wire: 'Backspace', code: 51, mods: 0, bit: null, repeats: true),
   'ctrl': (id: 'ctrl', label: 'Ctrl', spoken: 'Control', kind: BarKind.mod, wire: null, code: null, mods: 0, bit: latchCtrl, repeats: false),
   'opt': (id: 'opt', label: '⌥', spoken: 'Option', kind: BarKind.mod, wire: null, code: null, mods: 0, bit: latchOpt, repeats: false),
   'cmd': (id: 'cmd', label: '⌘', spoken: 'Command', kind: BarKind.mod, wire: null, code: null, mods: 0, bit: latchCmd, repeats: false),
-  'copy': (id: 'copy', label: '⌘C', spoken: '复制', kind: BarKind.copy, wire: null, code: null, mods: 0, bit: null, repeats: false),
-  'paste': (id: 'paste', label: '⌘V', spoken: '粘贴', kind: BarKind.paste, wire: null, code: null, mods: 0, bit: null, repeats: false),
+  'copy': (id: 'copy', label: '⌘C', spoken: c.copy, kind: BarKind.copy, wire: null, code: null, mods: 0, bit: null, repeats: false),
+  'paste': (id: 'paste', label: '⌘V', spoken: w.keyBarKeysPaste, kind: BarKind.paste, wire: null, code: null, mods: 0, bit: null, repeats: false),
   'cmdt': (id: 'cmdt', label: '⌘T', spoken: 'Command T', kind: BarKind.cmdT, wire: null, code: null, mods: 0, bit: null, repeats: false),
-  'more': (id: 'more', label: '⋯', spoken: '更多按键', kind: BarKind.more, wire: null, code: null, mods: 0, bit: null, repeats: false),
-};
+  'more': (id: 'more', label: '⋯', spoken: w.keyBarKeysMore, kind: BarKind.more, wire: null, code: null, mods: 0, bit: null, repeats: false),
+});
 
 /// The rows of the bar, each a list of cell ids, from [layout] cleaned.
 /// The default layout is the grouping of the key-bar-keys research (2026-11-25, bar-cmd 2026-11-27): first row Tab

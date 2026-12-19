@@ -1,18 +1,20 @@
 import '../hub_client.dart';
+import '../l10n/ui_m/ui_m_words.dart';
 import 'lamp.dart';
 
 /// The status line of a terminal row: the program's own status when it reports one, else the quiet-time rules.
 /// Whether a finished program was looked at shows in the lamp ([termLamp]), not here.
 String termStatus(TermRow r, int nowSecs) {
-  if (r.dead) return '已退出';
+  final w = uiMNow;
+  if (r.dead) return w.termStatusExited;
   final ps = r.ps;
   if (ps != null) return programWord(ps);
-  if (r.unread) return '未读';
+  if (r.unread) return w.termStatusUnread;
   final idle = nowSecs - r.activity;
-  if (idle < 10) return '刚刚有输出';
-  if (idle < 60) return '不到 1 分钟没动静';
-  if (idle < 3600) return '${idle ~/ 60} 分钟没动静';
-  return '${idle ~/ 3600} 小时没动静';
+  if (idle < 10) return w.termStatusJustNow;
+  if (idle < 60) return w.termStatusQuietUnderMinute;
+  if (idle < 3600) return w.termStatusQuietMinutes(idle ~/ 60);
+  return w.termStatusQuietHours(idle ~/ 3600);
 }
 
 Lamp termLamp(TermRow r, int nowSecs) {
@@ -33,14 +35,17 @@ Lamp termLamp(TermRow r, int nowSecs) {
 }
 
 /// What a program says it is doing, in words: every one of the five states (overview, rows, the status queue).
-String programWord(TermPs ps) => switch (ps.state) {
-      'blocked' => termAskWord(ps),
-      'working' => ps.progress != null ? '在干活 · ${ps.progress}%' : '在干活',
-      'error' => _msg(ps) == null ? '出错' : '出错 · ${ps.msg}',
-      'done' => _msg(ps) == null ? '完成' : '完成 · ${ps.msg}',
-      'idle' => '空闲',
-      _ => '在干活',
-    };
+String programWord(TermPs ps) {
+  final w = uiMNow;
+  return switch (ps.state) {
+    'blocked' => termAskWord(ps),
+    'working' => ps.progress != null ? w.termStatusWorkingProgress(ps.progress!) : w.termStatusWorking,
+    'error' => _msg(ps) == null ? w.termStatusError : w.termStatusErrorMsg(ps.msg!),
+    'done' => _msg(ps) == null ? w.termStatusDone : w.termStatusDoneMsg(ps.msg!),
+    'idle' => w.termStatusIdle,
+    _ => w.termStatusWorking,
+  };
+}
 
 /// The lamp of a program's state in the status queue: working is active, an ask waits, an error is a fault.
 Lamp programLamp(TermPs ps) => switch (ps.state) {
@@ -56,11 +61,12 @@ String? askKindOf(TermPs ps) => switch (ps.kind) { 'permission' || 'question' ||
 
 /// The line of a blocked program: what it waits for, then its message (plain text).
 String termAskWord(TermPs ps, {String? msg}) {
+  final w = uiMNow;
   final word = switch (ps.kind) {
-    'permission' => '等确认',
-    'question' => '在提问',
-    'auth' => '要登录',
-    _ => '在等你',
+    'permission' => w.termStatusAskPermission,
+    'question' => w.termStatusAskQuestion,
+    'auth' => w.termStatusAskAuth,
+    _ => w.termStatusAskWaiting,
   };
   return _msg(ps) == null ? word : '$word · ${msg ?? ps.msg}';
 }

@@ -5,14 +5,15 @@ import 'package:rapp_rime/rapp_rime.dart';
 
 import '../embed/rime_glue.dart';
 import '../l10n/pages/pages_l10n.dart';
+import '../l10n/pages/pages_now.dart';
 import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 
 /// Where 「我的目录」 is: the Files app on iOS; on Android the app's folder on shared storage (USB or a file manager).
-/// In [w]; Chinese if none (what a test without the delegates sees).
+/// In [w]; the app's language now if none.
 String rimeFolderHintIn([PagesL10n? w]) {
-  final words = w ?? lookupPagesL10n(const Locale('zh'));
+  final words = w ?? pagesNow;
   return defaultTargetPlatform == TargetPlatform.android ? words.rimeFolderHintAndroid : words.rimeFolderHintIos;
 }
 

@@ -6,6 +6,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import '../load_model.dart';
 import 'tokens.dart';
 
@@ -13,11 +16,14 @@ import 'tokens.dart';
 const noLockPendingFor = Duration(seconds: 15);
 
 /// What the device does now, for the long-press hint: not what the switch was just asked.
-List<String> noLockHint(DeviceLoad load, {required bool mac}) => load.noLock != true
-    ? const ['没人连着时，会按系统设置熄屏、锁屏']
-    : load.noLockHeld
-        ? ['一直亮着，不会自动锁屏', if (mac) '合上笔记本盖子仍会睡眠']
-        : const ['没能保持唤醒，正在重试'];
+List<String> noLockHint(DeviceLoad load, {required bool mac, UiML10n? w}) {
+  w ??= uiMNow;
+  return load.noLock != true
+      ? [w.noLockOffHint]
+      : load.noLockHeld
+          ? [w.noLockHeld, if (mac) w.noLockLid]
+          : [w.noLockRetrying];
+}
 
 /// The switch is on but the device could not hold it: the hint is a warning, and the word is the warn colour.
 bool noLockTrouble(DeviceLoad load) => load.noLock == true && !load.noLockHeld;
@@ -95,6 +101,7 @@ class _NoLockToggleState extends State<NoLockToggle> {
 
   Future<void> _set(bool on) async {
     final id = widget.id;
+    final w = context.uiMWords, common = context.commonWords;
     setState(() => _busy = true);
     try {
       await widget.onSet(on);
@@ -107,7 +114,7 @@ class _NoLockToggleState extends State<NoLockToggle> {
         });
       }
     } catch (e) {
-      widget.say('$e'.contains('not supported') ? '这台设备不能改它的设置' : '失败：$e');
+      widget.say('$e'.contains('not supported') ? w.noLockNotSupported : common.failed('$e'));
     } finally {
       if (mounted && widget.id == id) setState(() => _busy = false);
     }
@@ -119,10 +126,11 @@ class _NoLockToggleState extends State<NoLockToggle> {
     final on = load?.noLock;
     if (load == null || on == null) return const SizedBox.shrink();
     final t = RappTokens.of(context);
+    final w = context.uiMWords;
     final value = _pending ?? on;
     final onChanged = _busy ? null : _set;
     final trouble = noLockTrouble(load);
-    final hint = noLockHint(load, mac: widget.mac).join('\n');
+    final hint = noLockHint(load, mac: widget.mac, w: w).join('\n');
     // On (and on but not held) is something to notice: the warn colour. Off is the quiet default, a lock.
     final colour = value || trouble ? t.warn : t.muted;
     final word = Theme.of(context).textTheme.bodySmall?.copyWith(color: colour);
@@ -136,7 +144,7 @@ class _NoLockToggleState extends State<NoLockToggle> {
         button: true,
         toggled: value,
         enabled: tap != null,
-        label: '不锁屏',
+        label: w.noLockLabel,
         hint: hint,
         onTap: tap,
         excludeSemantics: true,
@@ -153,7 +161,7 @@ class _NoLockToggleState extends State<NoLockToggle> {
                     key: Key('no-lock-switch-${widget.id}'), size: 16, color: colour),
                 if (value) ...[
                   const SizedBox(width: 3),
-                  Text('不锁屏', key: Key('no-lock-word-${widget.id}'), maxLines: 1, style: word),
+                  Text(w.noLockLabel, key: Key('no-lock-word-${widget.id}'), maxLines: 1, style: word),
                 ],
               ]),
             ),

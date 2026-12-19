@@ -13,6 +13,9 @@ import '../ui/risk_mark.dart' show RiskKind, RiskMark, riskColors, riskFrameWidt
 import '../ui/tokens.dart';
 import 'home_model.dart';
 import '../ui/alert_marks.dart';
+import '../l10n/words.dart';
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 
 /// The reply stack of a session (pinned card, outcome line, 按住说话) stays this wide at most, centred: a hold
 /// button across a landscape phone reads as a banner, not a button. The pages and the picture use the whole width
@@ -21,7 +24,6 @@ const phoneStackMaxWidth = 480.0;
 const phoneTap = 56.0;
 const phonePrimaryTap = 64.0;
 
-const offlineLine = '连不上，通了自动恢复';
 
 /// The page frame: background, safe area, the content across the whole width (7e, 2026-12-04; F4's 480 cap is gone).
 class PhonePage extends StatelessWidget {
@@ -47,7 +49,7 @@ class PhonePage extends StatelessWidget {
             if (offline)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-                child: Text(offlineLine, style: style?.copyWith(color: t.muted)),
+                child: Text(context.phoneWords.widgetsOffline, style: style?.copyWith(color: t.muted)),
               ),
             if (onBack != null || title != null)
               SizedBox(
@@ -62,7 +64,7 @@ class PhonePage extends StatelessWidget {
                           height: phoneTap,
                           alignment: Alignment.center,
                           padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Text('返回', style: style?.copyWith(color: t.text)),
+                          child: Text(context.phoneWords.widgetsBack, style: style?.copyWith(color: t.text)),
                         ),
                       ),
                     if (title != null)
@@ -185,38 +187,49 @@ class PhoneButton extends StatelessWidget {
 }
 
 /// When a message was sent ([at] in Unix seconds): today the time, yesterday 「昨天」, earlier the date.
-String phoneWhen(int at, DateTime now) {
+String phoneWhen(int at, DateTime now, {PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
   String two(int v) => v.toString().padLeft(2, '0');
   final d = DateTime.fromMillisecondsSinceEpoch(at * 1000);
   final hm = '${two(d.hour)}:${two(d.minute)}';
   bool on(DateTime day) => d.year == day.year && d.month == day.month && d.day == day.day;
   if (on(now)) return hm;
-  if (on(DateTime(now.year, now.month, now.day - 1))) return '昨天 $hm';
-  return '${d.year == now.year ? '' : '${d.year}年'}${d.month}月${d.day}日 $hm';
+  if (on(DateTime(now.year, now.month, now.day - 1))) return w.widgetsYesterday(hm);
+  return d.year == now.year
+      ? w.widgetsDate('${d.month}', '${d.day}', hm)
+      : w.widgetsDateYear('${d.year}', '${d.month}', '${d.day}', hm);
 }
 
 /// Only a message has a time to show: the others are about now.
-String? _sent(HomeItem i) => i.kind == HomeKind.message && i.since > 0 ? phoneWhen(i.since, DateTime.now()) : null;
+String? _sent(HomeItem i, PhoneL10n w) =>
+    i.kind == HomeKind.message && i.since > 0 ? phoneWhen(i.since, DateTime.now(), words: w) : null;
 
-String _source(HomeItem i) =>
-    [i.what, i.program, i.term, i.device, ?_sent(i)].where((s) => s.isNotEmpty).join(' · ');
+String _source(HomeItem i, PhoneL10n w) =>
+    [i.what, i.program, i.term, i.device, ?_sent(i, w)].where((s) => s.isNotEmpty).join(' · ');
 
-String _spoken(HomeItem i, [ModelMarkInfo? model, RiskKind? risk]) {
-  final said = model == null ? _said(i) : '${_said(i)}，${model.spoken}';
-  final whose = i.hostAgent ? 'Host，$said' : said;
-  return risk == null ? whose : '${risk == RiskKind.card ? RiskMark.word : RiskMark.roundWord}，$whose';
+String _spoken(HomeItem i, PhoneL10n w, [ModelMarkInfo? model, RiskKind? risk]) {
+  final sep = w.widgetsSpokenSeparator;
+  final said = model == null ? _said(i, w) : '${_said(i, w)}$sep${model.spoken}';
+  final whose = i.hostAgent ? 'Host$sep$said' : said;
+  return risk == null ? whose : '${risk == RiskKind.card ? RiskMark.word : RiskMark.roundWord}$sep$whose';
 }
 
-String _said(HomeItem i) => i.kind == HomeKind.message
-    ? [i.what, if (i.device.isNotEmpty) i.device, ?_sent(i), i.line].join('，')
-    : ['${i.what}，${i.program}${i.term.isEmpty ? '' : '，${i.term}'} 在 ${i.device}，${i.line}', ?i.by].join('，');
+String _said(HomeItem i, PhoneL10n w) {
+  final sep = w.widgetsSpokenSeparator;
+  if (i.kind == HomeKind.message) return [i.what, if (i.device.isNotEmpty) i.device, ?_sent(i, w), i.line].join(sep);
+  final who = '${i.what}$sep${i.program}${i.term.isEmpty ? '' : '$sep${i.term}'}';
+  return ['${w.widgetsSpokenOn(who, i.device)}$sep${i.line}', ?i.by].join(sep);
+}
 
-String buttonLabel(HomeButton b) => switch (b) {
-      HomeButton.goLook => '进去看',
-      HomeButton.reconnect => '重连',
-      HomeButton.gotIt => '知道了',
-      HomeButton.enterPassword => '输入密码',
-    };
+String buttonLabel(HomeButton b, {PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
+  return switch (b) {
+    HomeButton.goLook => w.widgetsGoLook,
+    HomeButton.reconnect => w.widgetsReconnect,
+    HomeButton.gotIt => w.widgetsGotIt,
+    HomeButton.enterPassword => w.widgetsEnterPassword,
+  };
+}
 
 /// A compact list row: lamp, `what · program · terminal · device`, then the line, then who opened the terminal.
 class PhoneRow extends StatelessWidget {
@@ -234,17 +247,18 @@ class PhoneRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
+    final w = context.phoneWords;
     // Bull: a row that waits for you shows its source on a yellow block with a bell (SF-261213-11).
     Widget source() => item.kind == HomeKind.waiting && t.alertShapes
-        ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item), style: style, maxLines: null))
-        : Text(_source(item), style: style?.copyWith(color: t.text));
+        ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item, w), style: style, maxLines: null))
+        : Text(_source(item, w), style: style?.copyWith(color: t.text));
     // Q2: two rows to tap are 12 apart.
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Semantics(
         button: true,
         excludeSemantics: true,
-        label: _spoken(item, model, risk),
+        label: _spoken(item, w, model, risk),
         onTap: onTap,
         child: InkWell(
           onTap: onTap,
@@ -310,6 +324,7 @@ class PhoneCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
+    final w = context.phoneWords;
     final waiting = item.kind == HomeKind.waiting;
     final deco = BoxDecoration(
       // Paper: no pale fill; a card that needs you has a 3 px red frame (its source line is red too).
@@ -326,7 +341,7 @@ class PhoneCard extends StatelessWidget {
     final open = item.sessionKey == null && item.need?.kind != NeedKind.hostSuggest && item.need?.kind != NeedKind.hostCron ? null : onOpen;
     return Semantics(
       container: true,
-      label: _spoken(item, model, risk),
+      label: _spoken(item, w, model, risk),
       onTap: open,
       child: DecoratedBox(
         decoration: deco,
@@ -354,9 +369,9 @@ class PhoneCard extends StatelessWidget {
                             Expanded(
                               // Bull: what waits for you is a solid yellow block with a bell, not the theme's red.
                               child: waiting && t.alertShapes
-                                  ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item), style: style, maxLines: null))
+                                  ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item, w), style: style, maxLines: null))
                                   : Text(
-                                      _source(item),
+                                      _source(item, w),
                                       style: style?.copyWith(color: waiting ? t.attention : t.text, fontWeight: FontWeight.w600),
                                     ),
                             ),
@@ -369,7 +384,7 @@ class PhoneCard extends StatelessWidget {
                             child: Text(item.line, style: style?.copyWith(color: t.text)),
                           ),
                         if (item.raw case final raw?)
-                          CommandFold(key: const Key('card-raw'), label: '看原文', command: raw, fontSize: style?.fontSize),
+                          CommandFold(key: const Key('card-raw'), label: w.widgetsShowRaw, command: raw, fontSize: style?.fontSize),
                         if (item.by case final words?)
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
@@ -387,11 +402,11 @@ class PhoneCard extends StatelessWidget {
                   child: Container(
                     constraints: const BoxConstraints(minHeight: phoneTap),
                     alignment: Alignment.centerLeft,
-                    child: Text('这个会话交出了 ${item.files} 个文件', style: style?.copyWith(color: t.muted)),
+                    child: Text(w.widgetsFiles(item.files), style: style?.copyWith(color: t.muted)),
                   ),
                 ),
               const SizedBox(height: 12),
-              actions ?? PhoneButton(label: buttonLabel(item.button), onPressed: onButton, tall: true),
+              actions ?? PhoneButton(label: buttonLabel(item.button, words: w), onPressed: onButton, tall: true),
             ],
           ),
         ),

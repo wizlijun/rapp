@@ -2,6 +2,7 @@
 // draft; refused, never queued, while the session cannot take it.
 import 'dart:async';
 
+import '../l10n/embed/embed_words.dart';
 import '../ui/main_state.dart';
 import 'composer_model.dart';
 import 'phrases.dart';
@@ -36,14 +37,14 @@ enum PhraseOutcome {
 
 /// The strip's words for a refused tap; null when there is nothing to say.
 String? phraseHint(PhraseOutcome o) => switch (o) {
-      PhraseOutcome.offline => '连接已断开',
-      PhraseOutcome.busy => '上一条还在发',
+      PhraseOutcome.offline => embedNow.phraseSendOffline,
+      PhraseOutcome.busy => embedNow.phraseSendBusy,
       _ => null,
     };
 
 /// [phraseHint], and the strip command that [tool] does not have.
 String? stripHint(PhraseOutcome o, {AgentTool? tool}) =>
-    o == PhraseOutcome.missing ? '${tool!.name} 没有这个命令' : phraseHint(o);
+    o == PhraseOutcome.missing ? embedNow.phraseSendMissing(tool!.name) : phraseHint(o);
 
 /// Why a tap would be refused right now, or null when one may go; the strip greys while it is not null.
 PhraseOutcome? phraseBlock(MainState state, RemoteSession session) {

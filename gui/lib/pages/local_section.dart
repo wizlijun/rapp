@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../connect_qr.dart' show showConnectQr;
 import '../l10n/common/common_l10n.dart';
+import '../l10n/pages/pages_now.dart';
 import '../l10n/language.dart';
 import '../l10n/pages/pages_l10n.dart';
 import '../l10n/words.dart';
@@ -40,8 +41,8 @@ const keyMask = '••••••';
 
 /// macOS, two or more accounts logged in at once (multi-account phase 2 §5): a background account can be worked
 /// remotely with its rApp device password alone. One line on 本机, nothing to press.
-/// In Chinese, for tests; the page shows context.pagesWords.localMultiAccount.
-final multiAccountNotice = zhPagesWords.localMultiAccount;
+/// In the app's language now, for tests; the page shows context.pagesWords.localMultiAccount.
+String get multiAccountNotice => pagesNow.localMultiAccount;
 
 /// The distinct users `who` lists on `console`: each account logged in to the Mac's screen, in front or switched
 /// away from.
@@ -80,10 +81,10 @@ Future<void> openInstallerPage(String page) async {
 
 /// macOS system service: what stands between a reboot and reaching this Mac, bad ones only.
 /// With the background service down, whether the data can be read is unknown: no line for it. In [w]'s words
-/// (Chinese without it).
+/// (the app's language now without it).
 List<String> systemCheckLines(Map<String, bool>? c, [PagesL10n? w]) {
   if (c == null) return const [];
-  final words = w ?? zhPagesWords;
+  final words = w ?? pagesNow;
   final daemonUp = c['daemon'] != false;
   return [
     if (c['filevault'] == true) words.localCheckFileVault,
@@ -130,16 +131,16 @@ class LocalSection extends StatefulWidget {
 }
 
 /// 复制连接串: puts this computer's connect string on the clipboard; what to tell the person, in [words] and
-/// [common] (Chinese without them: the first-run card compares the answer with [upgradeServiceText]).
+/// [common] (the app's language now without them: the first-run card compares the answer with [upgradeServiceText]).
 Future<String> copyConnectString(ServiceMonitor m, {PagesL10n? words, CommonL10n? common}) async {
-  final w = words ?? zhPagesWords;
+  final w = words ?? pagesNow;
   try {
     final text = await m.connectString();
     if (text == null) return w.renameUpgradeService;
     await Clipboard.setData(ClipboardData(text: text));
     return w.localCopiedConnect;
   } catch (e) {
-    return (common ?? lookupCommonL10n(const Locale('zh'))).failed('$e');
+    return (common ?? lookupCommonL10n(currentLanguage.locale)).failed('$e');
   }
 }
 

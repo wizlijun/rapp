@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'embed/tidy_diff.dart' show LearnAction, LearnItem;
 import 'embed/voice_fix.dart' show FixRule;
 import 'data_dir.dart' show writePrivate;
+import 'l10n/root/root_now.dart';
 
 const llmFile = 'llm.json';
 
@@ -88,7 +89,7 @@ class LlmProbeOk extends LlmProbe {
   bool get ok => true;
 
   @override
-  String get line => '已连通 · ${elapsed.inMilliseconds} ms · ${apps.isEmpty ? '没有小 API' : apps.join('、')}';
+  String get line => rootNow.llmApiProbeOk(elapsed.inMilliseconds, apps.isEmpty ? rootNow.llmApiNoApps : apps.join(rootNow.llmApiListSep));
 }
 
 class LlmProbeFailed extends LlmProbe {
@@ -162,8 +163,8 @@ class LlmApi {
   /// `GET /v1/apps` with the key: checks the address, the key and that the gateway answers.
   Future<LlmProbe> probe(LlmEndpoint e) async {
     final base = e.base;
-    if (base == null) return const LlmProbeFailed('接入点不是有效的地址');
-    if (e.key.isEmpty) return const LlmProbeFailed('还没有填 key');
+    if (base == null) return LlmProbeFailed(rootNow.llmApiBadAddress);
+    if (e.key.isEmpty) return LlmProbeFailed(rootNow.llmApiNoKey);
     final client = HttpClient()..connectionTimeout = probeTimeout;
     final t0 = DateTime.now();
     try {
@@ -183,19 +184,19 @@ class LlmApi {
         return LlmProbeOk(apps, elapsed);
       }
       final code = _errorCode(body);
-      if (res.statusCode == 401) return const LlmProbeFailed('key 不对');
-      if (res.statusCode == 404) return const LlmProbeFailed('这个地址上不是 rapp-llm 网关');
-      return LlmProbeFailed('网关返回 ${res.statusCode}${code.isEmpty ? '' : ' $code'}');
+      if (res.statusCode == 401) return LlmProbeFailed(rootNow.llmApiWrongKey);
+      if (res.statusCode == 404) return LlmProbeFailed(rootNow.llmApiNotGateway);
+      return LlmProbeFailed(rootNow.llmApiGatewayStatus(res.statusCode, code.isEmpty ? '' : ' $code'));
     } on TimeoutException {
-      return LlmProbeFailed('${probeTimeout.inSeconds} 秒没有回应');
+      return LlmProbeFailed(rootNow.llmApiNoAnswerIn(probeTimeout.inSeconds));
     } on SocketException catch (x) {
-      return LlmProbeFailed('连不上：${x.osError?.message ?? x.message}');
+      return LlmProbeFailed(rootNow.llmApiCantConnect(x.osError?.message ?? x.message));
     } on HandshakeException {
-      return const LlmProbeFailed('TLS 握手失败');
+      return LlmProbeFailed(rootNow.llmApiTls);
     } on FormatException {
-      return const LlmProbeFailed('这个地址上不是 rapp-llm 网关');
+      return LlmProbeFailed(rootNow.llmApiNotGateway);
     } catch (x) {
-      return LlmProbeFailed('出错：$x');
+      return LlmProbeFailed(rootNow.llmApiError('$x'));
     } finally {
       client.close(force: true);
     }
@@ -362,7 +363,7 @@ class LlmApi {
   Future<void> _run(LlmCall call, HttpClient client, LlmEndpoint e, String app, String input,
       Map<String, String>? vars, void Function(String)? onText, Duration firstByte, bool think) async {
     final base = e.base;
-    if (base == null || e.key.isEmpty) return call._finish(const LlmFailed('没有设置 LLM 接入点'));
+    if (base == null || e.key.isEmpty) return call._finish(LlmFailed(rootNow.llmApiNotSetUp));
     try {
       final req = await client.postUrl(Uri.parse('$base/v1/apps/$app'));
       req.headers
@@ -385,23 +386,23 @@ class LlmApi {
       if (call.cancelled) return;
       call._finish(LlmDone(buf.toString()));
     } on TimeoutException {
-      call._finish(const LlmFailed('LLM 没有及时回应', log: 'timeout'));
+      call._finish(LlmFailed(rootNow.llmApiTimeout, log: 'timeout'));
     } on SocketException catch (x) {
-      call._finish(LlmFailed('连不上 LLM 接入点', log: x.osError?.message ?? x.message));
+      call._finish(LlmFailed(rootNow.llmApiUnreachable, log: x.osError?.message ?? x.message));
     } on HttpException catch (x) {
-      call._finish(LlmFailed('LLM 中途断开', log: x.message));
+      call._finish(LlmFailed(rootNow.llmApiDropped, log: x.message));
     } catch (x) {
-      call._finish(LlmFailed('LLM 出错', log: '$x'));
+      call._finish(LlmFailed(rootNow.llmApiFailed, log: '$x'));
     }
   }
 
   static String _statusReason(int status, String code) => switch ((status, code)) {
-        (401, _) => 'LLM 接入点的 key 不对',
-        (404, _) => 'LLM 网关没有这个功能',
-        (504, _) || (_, 'upstream_timeout') => 'LLM 没有及时回应',
-        (502, 'upstream_unreachable') => 'LLM 网关连不上模型',
-        (429, _) => 'LLM 正忙（限流）',
-        _ => 'LLM 出错（$status）',
+        (401, _) => rootNow.llmApiWrongEndpointKey,
+        (404, _) => rootNow.llmApiNoFeature,
+        (504, _) || (_, 'upstream_timeout') => rootNow.llmApiTimeout,
+        (502, 'upstream_unreachable') => rootNow.llmApiNoModel,
+        (429, _) => rootNow.llmApiBusy,
+        _ => rootNow.llmApiFailedStatus(status),
       };
 
   static String _errorCode(String body) {
@@ -424,7 +425,7 @@ class LearnedEntry {
   final String observed;
   final String? output;
 
-  String get label => action == LearnAction.replace ? '$observed → $output' : '不改：$observed';
+  String get label => action == LearnAction.replace ? '$observed → $output' : rootNow.llmApiLearnKeep(observed);
 }
 
 

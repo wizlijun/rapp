@@ -1,3 +1,1681 @@
 {
-  "@@locale": "en"
+  "@@locale": "en",
+  "canvasLookLight": "Light",
+  "@canvasLookLight": {
+    "description": "画布「外观」菜单：系统浅色"
+  },
+  "canvasLookDark": "Dark",
+  "@canvasLookDark": {
+    "description": "画布「外观」菜单：系统深色"
+  },
+  "canvasLookTitle": "Look",
+  "@canvasLookTitle": {
+    "description": "画布页「更多」菜单和手机底部弹出的「外观」标题"
+  },
+  "canvasEmptyTitle": "{name} has no canvas yet",
+  "@canvasEmptyTitle": {
+    "description": "项目没有画布时的标题；name 是项目名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasEmptyAbout": "A canvas lays out what Host and you have done as a timeline and a board. Tap a card to see its report.",
+  "@canvasEmptyAbout": {
+    "description": "没有画布时，说画布是什么"
+  },
+  "canvasEmptyOnPhone": "You can't make one on a phone. On a computer with the {name} repo, go into the repo and run:",
+  "@canvasEmptyOnPhone": {
+    "description": "手机、平板上没有画布时；下面跟一条命令",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasEmptyOnComputer": "Open a terminal in the {name} repo and run:",
+  "@canvasEmptyOnComputer": {
+    "description": "电脑上没有画布时；下面跟一条命令",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasEmptyAfter": "Once it's made, it shows up here.",
+  "canvasNoRepoTitle": "Can't find the {name} repo",
+  "@canvasNoRepoTitle": {
+    "description": "哪台设备都没有这个项目的仓库",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasNoRepoRun": "On a computer that has this repo, go into the repo and run:",
+  "@canvasNoRepoRun": {
+    "description": "下面跟一条 rapp ctx here 命令"
+  },
+  "canvasNoRepoAfter": "Once you run it, it shows up here.",
+  "canvasOfflineBody": "The canvas files are on it. Once it's online, they show up here.",
+  "@canvasOfflineBody": {
+    "description": "标题是「某设备不在线」，这一句在它下面"
+  },
+  "canvasExamplesLead": "Try an example first:",
+  "@canvasExamplesLead": {
+    "description": "示例列表上面的一句"
+  },
+  "canvasExampleDelete": "Delete",
+  "@canvasExampleDelete": {
+    "description": "示例那一行右边的按钮，删了不再出现"
+  },
+  "canvasExampleMark": "Example",
+  "@canvasExampleMark": {
+    "description": "示例画布的标记（列表里的小框、画布上每个容器的标签前缀）"
+  },
+  "canvasExampleBoardName": "Project board",
+  "@canvasExampleBoardName": {
+    "description": "示例画布名"
+  },
+  "canvasExampleBoardAbout": "To do, doing and done in three columns. Each card is one thing.",
+  "@canvasExampleBoardAbout": {
+    "description": "示例画布的说明"
+  },
+  "canvasExampleDevicesName": "Devices and terminals",
+  "@canvasExampleDevicesName": {
+    "description": "示例画布名"
+  },
+  "canvasExampleDevicesAbout": "Which devices and terminals this project uses, and how they connect",
+  "@canvasExampleDevicesAbout": {
+    "description": "示例画布的说明"
+  },
+  "canvasExampleWeekName": "This week's plan",
+  "@canvasExampleWeekName": {
+    "description": "示例画布名"
+  },
+  "canvasExampleWeekAbout": "This week's work on a timeline, with a few notes beside it",
+  "@canvasExampleWeekAbout": {
+    "description": "示例画布的说明"
+  },
+  "canvasExampleNote": "**This is an example**\nIt's not your project's data, and only this device can see it. Don't want it? Go back to the list and tap Delete.",
+  "@canvasExampleNote": {
+    "description": "每张示例画布旁边的便签（Markdown，**…** 是粗体，\\n 换行）"
+  },
+  "canvasLaneTodo": "To do",
+  "@canvasLaneTodo": {
+    "description": "示例看板的一列"
+  },
+  "canvasLaneDoing": "Doing",
+  "@canvasLaneDoing": {
+    "description": "示例看板的一列"
+  },
+  "canvasLaneDone": "Done",
+  "@canvasLaneDone": {
+    "description": "示例看板的一列"
+  },
+  "canvasExampleYou": "You",
+  "@canvasExampleYou": {
+    "description": "示例卡片上「谁的事」"
+  },
+  "canvasExampleCardGuide": "Write the canvas how-to",
+  "@canvasExampleCardGuide": {
+    "description": "示例卡片"
+  },
+  "canvasExampleCardPhone": "Try it on a phone",
+  "@canvasExampleCardPhone": {
+    "description": "示例卡片"
+  },
+  "canvasExampleCardEntry": "Add a way into the canvas from the project",
+  "@canvasExampleCardEntry": {
+    "description": "示例卡片"
+  },
+  "canvasExampleCardLogin": "Fix the login timeout",
+  "@canvasExampleCardLogin": {
+    "description": "示例卡片"
+  },
+  "canvasExampleCardGoals": "Set this week's goals",
+  "@canvasExampleCardGoals": {
+    "description": "示例卡片（看板和本周计划都用）"
+  },
+  "canvasExampleCardTests": "Run the full test suite",
+  "@canvasExampleCardTests": {
+    "description": "示例卡片"
+  },
+  "canvasExampleCardMerge": "Merge into main",
+  "@canvasExampleCardMerge": {
+    "description": "示例卡片；main 是分支名，不译"
+  },
+  "canvasExampleThisProject": "this project",
+  "@canvasExampleThisProject": {
+    "description": "示例里项目没有名字时代替项目名，放进 canvasExampleThisComputer"
+  },
+  "canvasExampleThisComputer": "**This computer**\nThe repo of {name} is here",
+  "@canvasExampleThisComputer": {
+    "description": "示例「设备和终端」里的一个框；name 是项目名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasExampleTermCode": "**Terminal · Claude Code**\nWrites code",
+  "@canvasExampleTermCode": {
+    "description": "示例里的一个框"
+  },
+  "canvasExampleTermTest": "**Terminal · Tests**\nTests and checks",
+  "@canvasExampleTermTest": {
+    "description": "示例里的一个框"
+  },
+  "canvasExampleCenter": "**Center service**\nTakes in the records Host sends",
+  "@canvasExampleCenter": {
+    "description": "示例里的一个框"
+  },
+  "canvasExamplePhone": "**Phone**\nSee the canvas, tap a card to go into its terminal",
+  "@canvasExamplePhone": {
+    "description": "示例里的一个框"
+  },
+  "canvasExampleOtherComputer": "**Another computer**\nRuns the checks for another system",
+  "@canvasExampleOtherComputer": {
+    "description": "示例里的一个框"
+  },
+  "canvasExampleEdgeOpens": "opens",
+  "@canvasExampleEdgeOpens": {
+    "description": "示例里连线上的字"
+  },
+  "canvasExampleEdgeSends": "sends records",
+  "@canvasExampleEdgeSends": {
+    "description": "示例里连线上的字"
+  },
+  "canvasExampleEdgeGets": "gets records",
+  "@canvasExampleEdgeGets": {
+    "description": "示例里连线上的字"
+  },
+  "canvasExampleEdgeEnters": "tap into the terminal",
+  "@canvasExampleEdgeEnters": {
+    "description": "示例里连线上的字"
+  },
+  "canvasExampleEdgeSameRepo": "same repo",
+  "@canvasExampleEdgeSameRepo": {
+    "description": "示例里连线上的字"
+  },
+  "canvasExampleWeekEntry": "Canvas entry done",
+  "@canvasExampleWeekEntry": {
+    "description": "示例时间线上的卡片"
+  },
+  "canvasExampleWeekDevices": "Check on real devices",
+  "@canvasExampleWeekDevices": {
+    "description": "示例时间线上的卡片"
+  },
+  "canvasExampleWeekRelease": "Release",
+  "@canvasExampleWeekRelease": {
+    "description": "示例时间线上的卡片"
+  },
+  "canvasExampleWeekReview": "Week review",
+  "@canvasExampleWeekReview": {
+    "description": "示例时间线上的卡片"
+  },
+  "canvasExampleNoteRemember": "**Don't forget**\nRun the full tests before Thursday's release",
+  "@canvasExampleNoteRemember": {
+    "description": "示例里的便签"
+  },
+  "canvasExampleNoteAsk": "**To ask**\nShould there be more example canvases?",
+  "@canvasExampleNoteAsk": {
+    "description": "示例里的便签"
+  },
+  "canvasExampleNoteNext": "**Next week**\nSee canvases on Windows too",
+  "@canvasExampleNoteNext": {
+    "description": "示例里的便签"
+  },
+  "canvasExampleTitle": "{name} (example)",
+  "@canvasExampleTitle": {
+    "description": "打开示例时页面顶上的标题；name 是示例名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasExampleStrip": "Example: not {project}'s data, only on this device",
+  "@canvasExampleStrip": {
+    "description": "打开示例时画布上方的一行",
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasBackToExamples": "Back to examples",
+  "@canvasBackToExamples": {
+    "description": "示例那一行右边的按钮"
+  },
+  "canvasFrames": "{n, plural, =1{1 diagram} other{{n} diagrams}}",
+  "@canvasFrames": {
+    "description": "全景画布块、手机首页画布行：第一张画布有几个图（容器）",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasReadyLatest": "{frames} · latest {time}",
+  "@canvasReadyLatest": {
+    "description": "frames 是 canvasFrames 的字，time 是最新卡片的时间（12-13 23:05 这样）",
+    "placeholders": {
+      "frames": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasInOwnWindow": "In its own window",
+  "@canvasInOwnWindow": {
+    "description": "全景画布块：画布开在独立窗口里"
+  },
+  "canvasWord": "Canvas",
+  "@canvasWord": {
+    "description": "画布块、页面标题：还不知道画布名时"
+  },
+  "canvasNoneYet": "None yet",
+  "@canvasNoneYet": {
+    "description": "全景画布块：项目没有画布（大字）"
+  },
+  "canvasNoneHint": "Tap to see how to make one",
+  "@canvasNoneHint": {
+    "description": "全景画布块：项目没有画布（小字）"
+  },
+  "canvasNoRepoShort": "Can't find the repo",
+  "@canvasNoRepoShort": {
+    "description": "全景画布块（小字）"
+  },
+  "canvasRepoDeviceOffline": "The device with the repo is offline",
+  "@canvasRepoDeviceOffline": {
+    "description": "有仓库的设备不在线、又不知道它的名字时"
+  },
+  "canvasDeviceOffline": "{name} is offline",
+  "@canvasDeviceOffline": {
+    "description": "有仓库的设备不在线；name 是设备名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasStaleSince": "{away}. This is how it looked at {time}",
+  "@canvasStaleSince": {
+    "description": "画布上方一行：连不上有仓库的设备，画的是旧的；away 是 canvasDeviceOffline 等一句，time 是时间",
+    "placeholders": {
+      "away": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasFromDevice": "{project}'s canvas · from {device}",
+  "@canvasFromDevice": {
+    "description": "画布上方一行：画面来自别的设备",
+    "placeholders": {
+      "project": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasCenterOld": "Update the center service to see cards on the canvas",
+  "@canvasCenterOld": {
+    "description": "画布上方一行"
+  },
+  "canvasPlaceNoRepo": "Couldn't move it: can't find this project's repo",
+  "@canvasPlaceNoRepo": {
+    "description": "拖动容器后没写进画布文件"
+  },
+  "canvasPlaceFailed": "Couldn't move it: {why}",
+  "@canvasPlaceFailed": {
+    "description": "拖动容器后没写进画布文件；why 是 canvasDeviceOffline / canvasCantConnect 等一句",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasPlaceOldApp": "Couldn't move it: the rApp on {device} is too old",
+  "@canvasPlaceOldApp": {
+    "description": "拖动容器后没写进画布文件",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasPlaceNotWritten": "Couldn't move it: the canvas file wasn't changed",
+  "@canvasPlaceNotWritten": {
+    "description": "拖动容器后没写进画布文件"
+  },
+  "canvasFileTooBig": "This canvas file is too big to open",
+  "@canvasFileTooBig": {
+    "description": "提示"
+  },
+  "canvasCantConnect": "Can't connect right now",
+  "@canvasCantConnect": {
+    "description": "本机和别的设备之间断了"
+  },
+  "canvasSyncData": "Canvas data",
+  "@canvasSyncData": {
+    "description": "同步状态里的一项"
+  },
+  "canvasRuntimeAgain": "Once it's installed, close the canvas and open it again.",
+  "@canvasRuntimeAgain": {
+    "description": "缺显示画布要用的组件时"
+  },
+  "canvasNoWebView2": "This computer doesn't have WebView2",
+  "@canvasNoWebView2": {
+    "description": "Windows 上缺 WebView2 时的标题"
+  },
+  "canvasWebView2About": "The canvas needs Microsoft's WebView2 to show. Windows 11 has it built in. Some Windows 10 PCs don't.",
+  "canvasWebView2Get": "Download from Microsoft ›",
+  "@canvasWebView2Get": {
+    "description": "链接按钮"
+  },
+  "canvasNoWebKitGtk": "This computer doesn't have WebKitGTK",
+  "@canvasNoWebKitGtk": {
+    "description": "Linux 上缺 WebKitGTK 时的标题"
+  },
+  "canvasWebKitGtkAbout": "The canvas needs WebKitGTK to show. Run this in a terminal:",
+  "@canvasWebKitGtkAbout": {
+    "description": "下面跟一条命令"
+  },
+  "canvasKindDelivery": "Delivery",
+  "@canvasKindDelivery": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindMilestone": "Milestone",
+  "@canvasKindMilestone": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindItem": "Work item",
+  "@canvasKindItem": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindGate": "Sign-off",
+  "@canvasKindGate": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindDefect": "Defect",
+  "@canvasKindDefect": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindTestrun": "Test",
+  "@canvasKindTestrun": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindAlert": "Alert",
+  "@canvasKindAlert": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindDeploy": "Deploy",
+  "@canvasKindDeploy": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindAction": "Response",
+  "@canvasKindAction": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindMessage": "Message",
+  "@canvasKindMessage": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindRecovery": "Recovery",
+  "@canvasKindRecovery": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindRisk": "Risk",
+  "@canvasKindRisk": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasKindMetric": "Metric",
+  "@canvasKindMetric": {
+    "description": "汇报里记录的种类（record.kind）"
+  },
+  "canvasStateDone": "Done",
+  "@canvasStateDone": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateBlocked": "Blocked",
+  "@canvasStateBlocked": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStatePlanned": "Planned",
+  "@canvasStatePlanned": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateHit": "Met",
+  "@canvasStateHit": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateMissed": "Missed",
+  "@canvasStateMissed": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateTodo": "To do",
+  "@canvasStateTodo": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateDoing": "In progress",
+  "@canvasStateDoing": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateReview": "In review",
+  "@canvasStateReview": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStatePassed": "Passed",
+  "@canvasStatePassed": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateFailed": "Failed",
+  "@canvasStateFailed": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateWaived": "Waived",
+  "@canvasStateWaived": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateOpen": "Open",
+  "@canvasStateOpen": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateFixed": "Fixed",
+  "@canvasStateFixed": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateClosed": "Closed",
+  "@canvasStateClosed": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateMitigating": "Mitigating",
+  "@canvasStateMitigating": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateOk": "OK",
+  "@canvasStateOk": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateWarn": "Needs a look",
+  "@canvasStateWarn": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasStateBreach": "Over the limit",
+  "@canvasStateBreach": {
+    "description": "汇报里记录的状态（record.state）"
+  },
+  "canvasFetchOffline": "{away}. Can't get this file",
+  "@canvasFetchOffline": {
+    "description": "从仓库取文件失败；away 是 canvasDeviceOffline / canvasRepoDeviceOffline 的一句",
+    "placeholders": {
+      "away": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasFetchNotFound": "This file isn't in the repo",
+  "canvasFetchOutside": "This file is outside the project, so it can't be fetched",
+  "canvasFetchTooBig": "The file is too big (over 768 KB)",
+  "canvasFetchOldApp": "The rApp on {device} is too old to get files",
+  "@canvasFetchOldApp": {
+    "description": "device 是设备名",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasFetchOldAppRepo": "The rApp on the device with the repo is too old to get files",
+  "canvasFetchFailed": "Couldn't get this file",
+  "canvasReportClosed": "The report closed, so the file didn't open",
+  "canvasTimeRange": "{from} to {to}",
+  "@canvasTimeRange": {
+    "description": "汇报里的时间段",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasReportTime": "Time",
+  "@canvasReportTime": {
+    "description": "汇报里的一行的名字"
+  },
+  "canvasReportBy": "Done by",
+  "@canvasReportBy": {
+    "description": "汇报里的一行的名字"
+  },
+  "canvasReportBySomeone": "Someone",
+  "@canvasReportBySomeone": {
+    "description": "汇报「谁做的」：一个人，没有名字"
+  },
+  "canvasReportByProgram": "A program",
+  "@canvasReportByProgram": {
+    "description": "汇报「谁做的」：一个程序"
+  },
+  "canvasSessionDeviceOffline": "Device offline",
+  "@canvasSessionDeviceOffline": {
+    "description": "汇报「会话」下面的小字"
+  },
+  "canvasSessionOpen": "Still open",
+  "@canvasSessionOpen": {
+    "description": "汇报「会话」下面的小字"
+  },
+  "canvasSessionEnded": "Ended",
+  "@canvasSessionEnded": {
+    "description": "汇报「会话」下面的小字"
+  },
+  "canvasReportSession": "Session",
+  "@canvasReportSession": {
+    "description": "汇报里的一行的名字"
+  },
+  "canvasReportCommit": "Commit",
+  "@canvasReportCommit": {
+    "description": "汇报里的一行的名字（git 提交）"
+  },
+  "canvasReportPersonal": "Personal",
+  "@canvasReportPersonal": {
+    "description": "汇报的小标签：个人层的记录"
+  },
+  "canvasReportTitle": "Report on this",
+  "@canvasReportTitle": {
+    "description": "汇报顶上的小字"
+  },
+  "canvasLinkFile": "File",
+  "@canvasLinkFile": {
+    "description": "汇报里链接前的小标签"
+  },
+  "canvasLinkUrl": "Link",
+  "@canvasLinkUrl": {
+    "description": "汇报里链接前的小标签"
+  },
+  "canvasOpenHere": "Open ›",
+  "@canvasOpenHere": {
+    "description": "汇报里文件链接右边（电脑上）"
+  },
+  "canvasOpenInReader": "Open in reader ›",
+  "@canvasOpenInReader": {
+    "description": "汇报里文件链接右边（手机、平板）"
+  },
+  "canvasOpenInBrowser": "Open in browser ›",
+  "@canvasOpenInBrowser": {
+    "description": "汇报里网址链接右边"
+  },
+  "canvasSwitch": "Switch canvas",
+  "@canvasSwitch": {
+    "description": "画布名旁边 ▾ 的提示"
+  },
+  "canvasBackToOverview": "Back to Overview",
+  "@canvasBackToOverview": {
+    "description": "画布页左上角返回的提示"
+  },
+  "canvasMore": "More",
+  "@canvasMore": {
+    "description": "画布页右上角菜单的提示"
+  },
+  "canvasAttach": "Put back in main window",
+  "@canvasAttach": {
+    "description": "菜单项和按钮"
+  },
+  "canvasDetach": "Open in its own window",
+  "@canvasDetach": {
+    "description": "菜单项"
+  },
+  "canvasPageError": "The canvas page hit an error. Close it and open it again.",
+  "canvasAwayInWindow": "The canvas is in its own window",
+  "@canvasAwayInWindow": {
+    "description": "主窗口里画布那块"
+  },
+  "canvasRaise": "Go to window",
+  "@canvasRaise": {
+    "description": "按钮"
+  },
+  "viewDocBack": "Back",
+  "@viewDocBack": {
+    "description": "文档页顶栏左边的按钮（提示和读屏）"
+  },
+  "viewDocOutline": "Outline",
+  "@viewDocOutline": {
+    "description": "文档页顶栏：看标题目录"
+  },
+  "viewDocCard": "Card",
+  "@viewDocCard": {
+    "description": "文档页顶栏：看这份文档的卡片"
+  },
+  "viewDocAskCard": "Make a card",
+  "@viewDocAskCard": {
+    "description": "文档页顶栏：请会话里的 AI 工具写一张卡片"
+  },
+  "viewDocOriginal": "Original",
+  "@viewDocOriginal": {
+    "description": "文档页顶栏：取预览图的原图"
+  },
+  "viewDocShare": "Share",
+  "@viewDocShare": {
+    "description": "文档页顶栏、视频页、分享链接提示条上的按钮"
+  },
+  "viewDocForward": "Forward",
+  "@viewDocForward": {
+    "description": "网页顶栏：前进一页"
+  },
+  "viewDocBrowser": "Open in browser",
+  "@viewDocBrowser": {
+    "description": "网页顶栏：用系统浏览器打开"
+  },
+  "viewDocFit": "Fit to window",
+  "@viewDocFit": {
+    "description": "画布顶栏"
+  },
+  "viewDocLook": "Appearance",
+  "@viewDocLook": {
+    "description": "文档页顶栏：外观"
+  },
+  "viewDocDone": "Done",
+  "@viewDocDone": {
+    "description": "文档页顶栏右边：关掉整个浏览器"
+  },
+  "viewBesideOffline": "Can't reach the other device",
+  "@viewBesideOffline": {
+    "description": "为什么现在不能请会话写卡片"
+  },
+  "viewSessionEnded": "That session has ended",
+  "viewBesideNoAiTool": "That session has no AI tool that can write a card",
+  "viewBesideAnswerFirst": "It's waiting for your answer. Answer it first.",
+  "viewBesideBadName": "This file name can't go into a command",
+  "viewBesideUpgrade": "The other device needs rApp {version} or later to write cards",
+  "@viewBesideUpgrade": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "viewBesideBusy": "That session is busy. Try again in a moment.",
+  "viewBesideTyped": "Someone typed in that session. Ask there.",
+  "viewBesideFailed": "That didn't work. Check the session.",
+  "viewCardAsked": "Asked for a card. It shows up here when it's ready.",
+  "viewCardNotYet": "The card isn't ready yet. You can check the session.",
+  "viewNotOpened": "Couldn't open it",
+  "viewNotShared": "Couldn't share it",
+  "viewLinkLeadsOut": "This link can't open here",
+  "@viewLinkLeadsOut": {
+    "description": "文档里点的链接指到目录外面"
+  },
+  "viewLinkNotFetched": "This file wasn't fetched",
+  "@viewLinkNotFetched": {
+    "description": "文档里点的链接指的文件没取到本机"
+  },
+  "viewLinkCannot": "Share links can't be made for this kind of file yet",
+  "viewLinkFailed": "Couldn't make a share link",
+  "viewLinkTooBig": "This file is too big. Web pages can be up to 25 MB, pictures and videos up to 50 MB.",
+  "viewLinkTooBigNamed": "{name} is too big. Web pages can be up to 25 MB, pictures and videos up to 50 MB.",
+  "@viewLinkTooBigNamed": {
+    "description": "name 是文件名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLinkOldPeer": "The other device needs a newer rApp to make share links",
+  "viewLinkOldService": "This device's rApp service is too old. Restart rApp and try again.",
+  "viewLinkBadKey": "The share link key is wrong. Change it in the center service settings.",
+  "viewLinkNotWorker": "The share link service address is wrong. Change it in the center service settings.",
+  "viewLinkNoWorker": "Can't reach the share link service",
+  "viewLinkWorkerFailed": "The share link service had an error. Try again later.",
+  "viewLinkBadSettings": "The share link settings are wrong. Change them in the center service settings.",
+  "viewLinkNotListed": "This file is no longer in the list. Wait a moment and tap again.",
+  "viewLinkCopied": "Link copied",
+  "viewLinkCopiedExpires": "Link copied. It stops working in {days, plural, =1{1 day} other{{days} days}}.",
+  "@viewLinkCopiedExpires": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "viewLinkMaking": "Making a share link…",
+  "viewShareFile": "Share file",
+  "@viewShareFile": {
+    "description": "「分享」菜单里的一项"
+  },
+  "viewShareLink": "Share link",
+  "@viewShareLink": {
+    "description": "「分享」菜单里的一项（术语表 #78）"
+  },
+  "viewLeasing": "Borrowing port {port}…",
+  "@viewLeasing": {
+    "description": "点别的设备的 localhost 链接时，临时借端口",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLoopbackOn": "This address is on {device}. It can't open here.",
+  "@viewLoopbackOn": {
+    "description": "device 是设备名",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLoopback": "This address is on that device. It can't open here.",
+  "viewGotSent": "This copy was sent here on {month}/{day} at {time}",
+  "@viewGotSent": {
+    "description": "说这份副本是什么时候的；time 是 13:20 这样的时刻",
+    "placeholders": {
+      "month": {
+        "type": "String"
+      },
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "viewGotFetched": "This copy was fetched on {month}/{day} at {time}",
+  "@viewGotFetched": {
+    "description": "同上，是本机去取的",
+    "placeholders": {
+      "month": {
+        "type": "String"
+      },
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "viewRunnable": "This file can run, so it wasn't opened",
+  "viewRevealed": "This format can't be opened. It's shown in its folder, so you can save it elsewhere.",
+  "viewNoApp": "No app can open it",
+  "viewVideoPreview": "Video preview",
+  "viewVideoSizeOrig": "{size} (original {orig})",
+  "@viewVideoSizeOrig": {
+    "description": "预览视频的大小和原视频的大小，如 12 MB",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "orig": {
+        "type": "String"
+      }
+    }
+  },
+  "viewNoPlayer": "No app can play it",
+  "viewVideoGot": "Got the original video",
+  "viewVideoPlay": "Play",
+  "@viewVideoPlay": {
+    "description": "按钮"
+  },
+  "viewVideoOriginal": "Original video",
+  "@viewVideoOriginal": {
+    "description": "按钮：取原视频"
+  },
+  "viewOpenThere": "Open on that device",
+  "@viewOpenThere": {
+    "description": "按钮：让文件所在的设备自己打开它"
+  },
+  "viewOriginalSize": "{name} is {size}",
+  "@viewOriginalSize": {
+    "description": "取原文件前问一句；size 如 340 MB",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "viewDownloadAnyway": "Download anyway",
+  "viewGone": "The file is gone",
+  "viewPreviewPicture": "Picture preview",
+  "viewPreviewPictureOrig": "Picture preview · original {size}",
+  "@viewPreviewPictureOrig": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "viewOpening": "Opening…",
+  "viewCantOpenFormat": "This format can't be opened",
+  "viewSaveHint": "Save it as a file, then open it in another app.",
+  "viewSaveAs": "Save as file",
+  "@viewSaveAs": {
+    "description": "按钮"
+  },
+  "viewBadPicture": "This picture can't be opened",
+  "viewDocChanged": "The document changed after this was written",
+  "@viewDocChanged": {
+    "description": "卡片或大纲上方：写完以后文档又改过"
+  },
+  "viewWebDataAsk": "Clear web data?",
+  "@viewWebDataAsk": {
+    "description": "确认框标题"
+  },
+  "viewWebDataLogout": "You'll be signed out of web pages",
+  "viewWebDataClear": "Clear",
+  "@viewWebDataClear": {
+    "description": "确认框按钮"
+  },
+  "viewWebDataCleared": "Web data cleared",
+  "viewWebDataNotCleared": "Couldn't clear it",
+  "viewWebDataRow": "Clear web data",
+  "@viewWebDataRow": {
+    "description": "设置里的一行"
+  },
+  "viewWebDataNoKeep": "Web pages on this device don't keep sign-ins. They're cleared when you close the browser.",
+  "viewChecked": "Checked",
+  "@viewChecked": {
+    "description": "Markdown 勾选框的读屏名"
+  },
+  "viewUnchecked": "Not checked",
+  "@viewUnchecked": {
+    "description": "同上"
+  },
+  "viewNoPicture": "Missing picture: {name}",
+  "@viewNoPicture": {
+    "description": "文档里的图没取到",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "replyGone": "It's no longer waiting on this question",
+  "@replyGone": {
+    "description": "手机卡片：按下时那一问已经过去了"
+  },
+  "replyGoLook": "Didn't work. Go in and look",
+  "@replyGoLook": {
+    "description": "手机卡片：回复没成功"
+  },
+  "replyOldRun": "This session started before the update. Go in and look",
+  "@replyOldRun": {
+    "description": "手机卡片：会话太旧，不能在卡片上答"
+  },
+  "replyNoLink": "Can't reach A. Not sent",
+  "@replyNoLink": {
+    "description": "手机卡片：连不上中枢（A）或设备离线，没有发出去。A 是那台中枢电脑的代号，照抄"
+  },
+  "replyCardFirst": "Use the buttons on the card above first",
+  "@replyCardFirst": {
+    "description": "手机会话底栏：会话在等卡片上的问题时说话不发"
+  },
+  "replySent": "Sent",
+  "@replySent": {
+    "description": "手机卡片：说的话已经发出"
+  },
+  "replySourceAgent": "Points it wrote itself · Tap the text above to read it all",
+  "@replySourceAgent": {
+    "description": "计划审阅卡片：要点是 AI 自己写的"
+  },
+  "replySourceRule": "Taken from the plan · Tap the text above to read it all",
+  "@replySourceRule": {
+    "description": "计划审阅卡片：要点是从计划原文里摘的"
+  },
+  "replyDenied": "Denied",
+  "@replyDenied": {
+    "description": "卡片：按了拒绝以后"
+  },
+  "replyAllowed": "Allowed",
+  "@replyAllowed": {
+    "description": "卡片：按了允许以后"
+  },
+  "replyGoIn": "Go in",
+  "@replyGoIn": {
+    "description": "卡片按钮：打开这个会话看"
+  },
+  "replyAllow": "Allow",
+  "@replyAllow": {
+    "description": "确认框按钮（不说这一次还是以后）"
+  },
+  "replyAnswered": "Answered {n}",
+  "@replyAnswered": {
+    "description": "选项卡片：按了第 n 个选项以后",
+    "placeholders": {
+      "n": {
+        "type": "String",
+        "example": "2"
+      }
+    }
+  },
+  "replyRevise": "Ask for changes",
+  "@replyRevise": {
+    "description": "计划审阅卡片：按住说要改什么"
+  },
+  "replyApprove": "Approve",
+  "@replyApprove": {
+    "description": "计划审阅卡片按钮"
+  },
+  "replyApproved": "Approved",
+  "@replyApproved": {
+    "description": "计划审阅卡片：按了同意以后"
+  },
+  "replySay": "Say something",
+  "@replySay": {
+    "description": "做完了的卡片：按住说一句"
+  },
+  "replyGotIt": "Got it",
+  "@replyGotIt": {
+    "description": "做完了的卡片按钮"
+  },
+  "replyDenyHint": "Say why, if you like",
+  "@replyDenyHint": {
+    "description": "rapp 卡片：拒绝旁边的输入框提示"
+  },
+  "replyBarVoice": "Hold to talk and reply",
+  "@replyBarVoice": {
+    "description": "手机会话底部的语音按钮（文字终端）"
+  },
+  "replyBarPicture": "Hold to talk",
+  "@replyBarPicture": {
+    "description": "手机会话底部的语音按钮（像素终端），术语：按住说话"
+  },
+  "replyAttach": "Add attachment",
+  "@replyAttach": {
+    "description": "手机会话底部 ＋ 按钮的无障碍标签"
+  },
+  "replyAlwaysAsk": "Always asks",
+  "@replyAlwaysAsk": {
+    "description": "rapp 卡片的警示条：这一类命令每次都要人点"
+  },
+  "replyMaybeCut": "The command may not show in full. Go in and look before you answer",
+  "@replyMaybeCut": {
+    "description": "Codex / dsh 的确认卡片"
+  },
+  "replyTrustFolder": "Trust this folder? Then Claude Code can read, change and run the files here",
+  "@replyTrustFolder": {
+    "description": "Claude Code 启动时问信不信任目录"
+  },
+  "replyTrustDenyNote": "If you deny, Claude Code quits",
+  "@replyTrustDenyNote": {
+    "description": "同上，按钮上面的提示"
+  },
+  "replyDenyAllNote": "Denying also denies the other requests waiting in this session",
+  "@replyDenyAllNote": {
+    "description": "OpenCode 的确认卡片"
+  },
+  "replyCutNote": "The command doesn't fit here. To allow it, go in and read it all first.",
+  "@replyCutNote": {
+    "description": "OpenCode 的确认卡片：命令太长"
+  },
+  "replyScopeNote": "The command, or what won't be asked again, doesn't fit here. To always allow, go in and read it all first.",
+  "@replyScopeNote": {
+    "description": "OpenCode 的「总是允许」范围卡片"
+  },
+  "replyEditNote": "It may change several files at once, and only one shows here. To allow it, go in and read it all first.",
+  "@replyEditNote": {
+    "description": "OpenCode 改文件的确认卡片"
+  },
+  "replyCheckingScope": "Checking what it covers",
+  "@replyCheckingScope": {
+    "description": "OpenCode：按了总是允许，先看它会放行哪些"
+  },
+  "replyAllowOnce": "Allow once",
+  "@replyAllowOnce": {
+    "description": "OpenCode 卡片按钮（中文和共用词「允许这一次」不同，照原样）"
+  },
+  "replyPressed": "Pressed {label}",
+  "@replyPressed": {
+    "description": "卡片：按了程序自己的按钮以后；label 是远端屏幕上的按钮名，不译",
+    "placeholders": {
+      "label": {
+        "type": "String",
+        "example": "Allow a day"
+      }
+    }
+  },
+  "replyBack": "Back",
+  "@replyBack": {
+    "description": "OpenCode 范围卡片按钮"
+  },
+  "replyWentBack": "Went back",
+  "@replyWentBack": {
+    "description": "按了返回以后"
+  },
+  "replyConfirmAlways": "Yes, always allow",
+  "@replyConfirmAlways": {
+    "description": "OpenCode 范围卡片：确认总是允许"
+  },
+  "replyNeverAskInProject": "Won't ask again in this project:",
+  "@replyNeverAskInProject": {
+    "description": "OpenCode 范围卡片的标题，下面是范围"
+  },
+  "replyRunsNow": "Once you confirm, this runs right away: {command}",
+  "@replyRunsNow": {
+    "description": "OpenCode 范围卡片；command 是命令原文",
+    "placeholders": {
+      "command": {
+        "type": "String",
+        "example": "touch a"
+      }
+    }
+  },
+  "replyCantUndo": "Can't undo",
+  "@replyCantUndo": {
+    "description": "确认卡片的警示条标签"
+  },
+  "replyPlainTest": "Wants to run tests",
+  "@replyPlainTest": {
+    "description": "确认卡片：用人话说命令要做什么"
+  },
+  "replyPlainBuild": "Wants to build",
+  "@replyPlainBuild": {
+    "description": "同上"
+  },
+  "replyPlainCommit": "Wants to commit changes",
+  "@replyPlainCommit": {
+    "description": "同上"
+  },
+  "replyPlainPush": "Wants to push changes to the remote",
+  "@replyPlainPush": {
+    "description": "同上"
+  },
+  "replyPlainDelete": "Wants to delete files",
+  "@replyPlainDelete": {
+    "description": "同上"
+  },
+  "replyPlainInstall": "Wants to install dependencies",
+  "@replyPlainInstall": {
+    "description": "同上"
+  },
+  "replyPlainEdit": "Wants to change files",
+  "@replyPlainEdit": {
+    "description": "同上（改文件的工具）"
+  },
+  "replyPlainRead": "Wants to read files",
+  "@replyPlainRead": {
+    "description": "同上（读文件的工具）"
+  },
+  "replyRiskDeleted": "Deleted files can't be brought back",
+  "@replyRiskDeleted": {
+    "description": "警示条「撤不回」后面的原因"
+  },
+  "replyRiskPushed": "Once pushed, it can't be taken back",
+  "@replyRiskPushed": {
+    "description": "同上"
+  },
+  "replyRiskPublished": "Once published, it can't be taken back",
+  "@replyRiskPublished": {
+    "description": "同上"
+  },
+  "replyRiskMerged": "Undoing a merge takes another step",
+  "@replyRiskMerged": {
+    "description": "同上"
+  },
+  "replyRiskReleased": "Others can see a release right away",
+  "@replyRiskReleased": {
+    "description": "同上"
+  },
+  "replyRiskRequest": "Once the request is sent, it can't be taken back",
+  "@replyRiskRequest": {
+    "description": "同上"
+  },
+  "replyRiskData": "Deleted data can't be brought back",
+  "@replyRiskData": {
+    "description": "同上"
+  },
+  "replyDone": "Done",
+  "@replyDone": {
+    "description": "做完了的卡片没有消息时的一行；术语表 #23"
+  },
+  "homePlanWaiting": "Made a plan. Waiting for your OK.",
+  "@homePlanWaiting": {
+    "description": "手机首页卡片：AI 出了计划、等你批准时的那一行"
+  },
+  "homeGoLook": "It didn't say what it needs. Tap the words above to look.",
+  "@homeGoLook": {
+    "description": "手机首页卡片：程序没给消息时的那一行"
+  },
+  "homeWhatPermission": "Waiting for your OK",
+  "@homeWhatPermission": {
+    "description": "手机首页卡片的类别：在等确认框"
+  },
+  "homeWhatQuestion": "Asking you",
+  "@homeWhatQuestion": {
+    "description": "手机首页卡片的类别：程序在问你"
+  },
+  "homeWhatAuth": "Needs sign-in",
+  "@homeWhatAuth": {
+    "description": "手机首页卡片的类别：要登录"
+  },
+  "homeWhatWaiting": "Waiting for you",
+  "@homeWhatWaiting": {
+    "description": "手机首页卡片的类别：其他在等你的"
+  },
+  "homeWhatDisconnected": "Disconnected",
+  "@homeWhatDisconnected": {
+    "description": "手机首页卡片的类别：会话断开了"
+  },
+  "homeWhatPassword": "Needs password",
+  "@homeWhatPassword": {
+    "description": "手机首页卡片的类别：设备要输设备密码"
+  },
+  "homeWhatOffline": "Offline",
+  "@homeWhatOffline": {
+    "description": "手机首页卡片的类别：设备离线"
+  },
+  "homeWhatResource": "Resources",
+  "@homeWhatResource": {
+    "description": "手机首页卡片的类别：资源（内存、磁盘…）提醒"
+  },
+  "homeWhatAiQuota": "AI quota",
+  "@homeWhatAiQuota": {
+    "description": "手机首页卡片的类别：AI 额度快用完"
+  },
+  "homeWhatModel": "Model",
+  "@homeWhatModel": {
+    "description": "手机首页卡片的类别：项目最低档模型提醒"
+  },
+  "homeWhatPickModel": "Pick a model",
+  "@homeWhatPickModel": {
+    "description": "手机首页卡片的类别：AI 工具因为没选模型没开起来"
+  },
+  "homeWhatNotReopened": "Didn't reopen on its own",
+  "@homeWhatNotReopened": {
+    "description": "手机首页卡片的类别：常驻终端设备没再自动重开"
+  },
+  "homeWhatError": "Error",
+  "@homeWhatError": {
+    "description": "手机首页卡片的类别：出错了（术语表 #22）"
+  },
+  "homeWhatDone": "Done",
+  "@homeWhatDone": {
+    "description": "手机首页卡片的类别：做完了（术语表 #23）"
+  },
+  "homeWhatMessage": "Message",
+  "@homeWhatMessage": {
+    "description": "手机首页卡片的类别：中心服务来的消息"
+  },
+  "homeErrorLine": "Something went wrong.",
+  "@homeErrorLine": {
+    "description": "手机首页卡片：出错了、程序没给消息时的那一行"
+  },
+  "homeDoneLine": "Done.",
+  "@homeDoneLine": {
+    "description": "手机首页卡片：做完了、程序没给消息时的那一行"
+  },
+  "homeHoldAssistant": "Hold to talk to the assistant",
+  "@homeHoldAssistant": {
+    "description": "手机首页最下面的按住说话：话交给助理"
+  },
+  "homeHoldRevise": "Hold to talk to change this plan",
+  "@homeHoldRevise": {
+    "description": "手机首页最下面的按住说话：改卡片上的计划"
+  },
+  "homeHoldSay": "Hold to talk to reply",
+  "@homeHoldSay": {
+    "description": "手机首页最下面的按住说话：回卡片一句"
+  },
+  "homeAssistantShort": "Assistant",
+  "@homeAssistantShort": {
+    "description": "手机首页最下面左边那个小方块：助理"
+  },
+  "homeBusy": "{n, plural, other{{n} working}}",
+  "@homeBusy": {
+    "description": "手机首页第二行：几个在干活",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "homeDoneCount": "{n, plural, other{{n} done}}",
+  "@homeDoneCount": {
+    "description": "手机首页第二行：做完几件",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "homeNothingWaiting": "Nothing is waiting for you.",
+  "@homeNothingWaiting": {
+    "description": "手机首页大标题：没有等你的"
+  },
+  "homeWaitingCount": "{n, plural, other{{n} waiting for you}}",
+  "@homeWaitingCount": {
+    "description": "手机首页大标题：几件等你；数字用醒目的颜色，所以句子里要有这个数字",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "homeCameFrom": "You were just in: {name}",
+  "@homeCameFrom": {
+    "description": "手机首页：点一下回到刚才看的会话",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "homeMoreItems": "{n, plural, other{{n} more}}",
+  "@homeMoreItems": {
+    "description": "手机首页：等你的那一列还有几件没列出，点开看全部",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "homeMyDevices": "My devices",
+  "@homeMyDevices": {
+    "description": "手机首页：什么都没有时，下面列设备的小标题"
+  },
+  "homeCronReject": "Decline",
+  "@homeCronReject": {
+    "description": "手机首页定时任务卡片的按钮：不要这个定时任务"
+  },
+  "homeCronLook": "Take a look",
+  "@homeCronLook": {
+    "description": "手机首页定时任务卡片的按钮：去 Host 设置看"
+  },
+  "homeWorkedFor": "Working for {time}",
+  "@homeWorkedFor": {
+    "description": "手机首页在干活的一行：干了多久；time 是 homeUnderAMinute / homeMinutes / homeHours",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "homeWorkingHeading": "Working",
+  "@homeWorkingHeading": {
+    "description": "手机首页小标题：在干活的（术语表 #20）"
+  },
+  "homeRestWorking": "{n, plural, other{{n} more}}",
+  "@homeRestWorking": {
+    "description": "手机首页在干活的那一列还有几个没列出",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "homeCanvases": "Canvases",
+  "@homeCanvases": {
+    "description": "手机首页小标题：画布（术语表 #46）"
+  },
+  "homeMoreCanvases": "{n, plural, other{{n} more}}",
+  "@homeMoreCanvases": {
+    "description": "手机首页画布那一列还有几个没列出",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "homeDoneUnseenHeading": "Done, not seen yet",
+  "@homeDoneUnseenHeading": {
+    "description": "手机首页小标题：做完了还没看的"
+  },
+  "homeUnderAMinute": "under a minute",
+  "@homeUnderAMinute": {
+    "description": "干了多久：不到 1 分钟"
+  },
+  "homeMinutes": "{n, plural, =1{1 minute} other{{n} minutes}}",
+  "@homeMinutes": {
+    "description": "干了多久：几分钟",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "homeHours": "{n, plural, =1{1 hour} other{{n} hours}}",
+  "@homeHours": {
+    "description": "干了多久：几小时",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "layoutAreaPresetOne": "One cell",
+  "@layoutAreaPresetOne": {
+    "description": "「新建布局 ▾」菜单里的预设"
+  },
+  "layoutAreaPresetLeftRight": "Left and right",
+  "layoutAreaPresetTopBottom": "Top and bottom",
+  "layoutAreaPresetQuad": "Four cells",
+  "layoutAreaPresetLeftOneRightTwo": "One left, two right",
+  "layoutAreaNoLayout": "No layout",
+  "layoutAreaNewMenu": "New layout ▾",
+  "layoutAreaNew": "New layout",
+  "@layoutAreaNew": {
+    "description": "读屏念的按钮名"
+  },
+  "layoutAreaTitle": "Layouts",
+  "@layoutAreaTitle": {
+    "description": "会话列表里布局那一组的标题"
+  },
+  "layoutCellMenuSwap": "Swap…",
+  "@layoutCellMenuSwap": {
+    "description": "一格的 ⋯ 菜单"
+  },
+  "layoutCellMenuSplitRow": "Split left and right",
+  "layoutCellMenuSplitColumn": "Split top and bottom",
+  "layoutCellMenuMerge": "Merge with the next cell",
+  "layoutCellMenuClear": "Clear this cell",
+  "layoutCellBodyEmpty": "Open the left panel and pick a session, or open an app on a device.",
+  "@layoutCellBodyEmpty": {
+    "description": "一格里还没有会话时"
+  },
+  "layoutCellBodyOpenPanel": "Open panel",
+  "layoutCellBodyConnecting": "Connecting",
+  "layoutCellBodyOwnWindow": "{app} is in its own window · {device}",
+  "@layoutCellBodyOwnWindow": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutCellBodyFocusWindow": "Go to window",
+  "layoutCellBodyAttach": "Back to main window",
+  "layoutCellBodyEndSession": "End session",
+  "layoutCellBodyEndTerminal": "End terminal",
+  "layoutCardCells": "{n, plural, =1{1 cell} other{{n} cells}}",
+  "@layoutCardCells": {
+    "description": "布局卡片第二行：几格",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "layoutCardNameSeparator": ", ",
+  "@layoutCardNameSeparator": {
+    "description": "布局卡片第二行里设备名之间的分隔"
+  },
+  "layoutCardDuplicate": "Duplicate",
+  "layoutCardDelete": "Delete…",
+  "layoutCardDeleteFailed": "Couldn't delete: {error}",
+  "@layoutCardDeleteFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutCardSpoken": "Layout {title}, {second}",
+  "@layoutCardSpoken": {
+    "description": "读屏念的卡片",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutCardDeleteTitle": "Delete layout “{name}”?",
+  "@layoutCardDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutCardDeleteBody": "Its sessions stay open.",
+  "layoutCardDeleteOk": "Delete",
+  "layoutStageBackToLayout": "Back to layout",
+  "@layoutStageBackToLayout": {
+    "description": "读屏念的：放大一格时角上的小地图"
+  },
+  "layoutStageOffline": "Offline · {device}",
+  "@layoutStageOffline": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutStageCellMenu": "Cell {n} menu",
+  "@layoutStageCellMenu": {
+    "description": "读屏念的",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutStagePlace": "Add a session",
+  "@layoutStagePlace": {
+    "description": "空的一格"
+  },
+  "layoutStageEnded": "Ended · ",
+  "@layoutStageEnded": {
+    "description": "终端已结束的一格，后面跟「重开」按钮"
+  },
+  "layoutStageReopen": "Reopen",
+  "layoutStageSmall": "Shown smaller · tap to zoom",
+  "sessionPickerNone": "No open sessions yet",
+  "sessionPickerInto": "Put in cell {n}",
+  "@sessionPickerInto": {
+    "description": "选会话放进一格的对话框标题",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutPeekInto": "Put in cell {n} · {title}",
+  "@layoutPeekInto": {
+    "description": "会话 ⋯ 菜单的「布局」组",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutPeekEmpty": "empty",
+  "@layoutPeekEmpty": {
+    "description": "上一条里一格没有会话时的标题"
+  },
+  "layoutModelAutoTerminals": "{dir} · {n, plural, =1{1 terminal} other{{n} terminals}}",
+  "@layoutModelAutoTerminals": {
+    "description": "布局没起名时按规则给的名字",
+    "placeholders": {
+      "dir": {
+        "type": "String"
+      },
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "layoutModelAutoSessions": "{dir} · {n, plural, =1{1 session} other{{n} sessions}}",
+  "@layoutModelAutoSessions": {
+    "placeholders": {
+      "dir": {
+        "type": "String"
+      },
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "layoutModelAutoNumbered": "Layout {n}",
+  "@layoutModelAutoNumbered": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "widgetsOffline": "Can't connect. It comes back on its own once the network is back.",
+  "@widgetsOffline": {
+    "description": "手机页面顶上的断线一行"
+  },
+  "widgetsBack": "Back",
+  "widgetsYesterday": "Yesterday {time}",
+  "@widgetsYesterday": {
+    "description": "消息时间：昨天",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "widgetsDate": "{month}/{day} {time}",
+  "@widgetsDate": {
+    "description": "消息时间：今年更早的日子",
+    "placeholders": {
+      "month": {
+        "type": "String"
+      },
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "widgetsDateYear": "{year}/{month}/{day} {time}",
+  "@widgetsDateYear": {
+    "description": "消息时间：往年",
+    "placeholders": {
+      "year": {
+        "type": "String"
+      },
+      "month": {
+        "type": "String"
+      },
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "widgetsSpokenSeparator": ", ",
+  "@widgetsSpokenSeparator": {
+    "description": "读屏念的一串话之间的分隔"
+  },
+  "widgetsSpokenOn": "{what} on {device}",
+  "@widgetsSpokenOn": {
+    "description": "读屏念的：某个终端在哪台设备上",
+    "placeholders": {
+      "what": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "widgetsGoLook": "Take a look",
+  "widgetsReconnect": "Reconnect",
+  "widgetsGotIt": "Got it",
+  "widgetsEnterPassword": "Enter password",
+  "widgetsShowRaw": "Show original",
+  "widgetsFiles": "{n, plural, =1{This session handed over 1 file} other{This session handed over {n} files}}",
+  "@widgetsFiles": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionViewReading": "Reading view",
+  "@sessionViewReading": {
+    "description": "会话上方的浮动按钮：切到阅读视图"
+  },
+  "sessionViewRaw": "Raw view",
+  "sessionViewMore": "More",
+  "sessionViewWritingPanel": "Writing panel",
+  "sessionViewHideKeyboard": "Hide keyboard",
+  "sessionViewType": "Type",
+  "sessionViewZoomReset": "Reset",
+  "@sessionViewZoomReset": {
+    "description": "把放大的终端画面还原"
+  },
+  "sessionViewOpenTextBox": "Open text box",
+  "devicesFirstTerminal": "Open your first terminal",
+  "devicesFavorite": "Favorite",
+  "@devicesFavorite": {
+    "description": "读屏念的：终端卡片是设备上标星的常用"
+  },
+  "devicesAdd": "Add device",
+  "devicesTitle": "Devices",
+  "@devicesTitle": {
+    "description": "页名，也是底部菜单里的一行"
+  },
+  "settingsComponents": "Components",
+  "pmTitle": "Project manager",
+  "@pmTitle": {
+    "description": "设置里的一行，也是那一页的标题"
+  },
+  "settingsLicenses": "Open source licenses",
+  "settingsThemeNote": "The phone and the unfolded Pad view use the same theme.",
+  "sheetAssistant": "Assistant",
+  "@sheetAssistant": {
+    "description": "底部菜单的一行，也是那一页的标题"
+  },
+  "sheetFiles": "Files",
+  "@sheetFiles": {
+    "description": "底部菜单的一行（会话交出的文件），也是那一页的标题"
+  },
+  "assistantNotYet": "The assistant can't answer yet. It keeps your notes for now.",
+  "assistantDelete": "Delete",
+  "@assistantDelete": {
+    "description": "删一条记下的话"
+  },
+  "assistantHint": "Write a note",
+  "@assistantHint": {
+    "description": "输入框里的提示"
+  },
+  "assistantSave": "Save",
+  "formPad": "Tablet",
+  "@formPad": {
+    "description": "切到平板界面的按钮"
+  },
+  "cardKitSent": "Sent",
+  "@cardKitSent": {
+    "description": "卡片上按了「编辑」后，按键送出去了"
+  },
+  "filesSheetFolder": "Folder",
+  "filesSheetLoadFailed": "Couldn't get the list",
+  "filesSheetRetry": "Try again",
+  "filesSheetEmpty": "No files left in the list",
+  "pmIntro": "Each project is looked after by the Host on one device. Tap a row to pick another device, or to remove it.",
+  "pmEmpty": "No projects yet.",
+  "holdConfirm": "Tap again to confirm",
+  "@holdConfirm": {
+    "description": "按钮第一次点下后的字"
+  }
 }

@@ -2,6 +2,7 @@
 // canvas is and the one command that makes one, where to run it; no repo; the repo device away; still looking.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import '../ui/workspace_store.dart';
 import 'canvas_controller.dart';
@@ -26,6 +27,7 @@ class CanvasEmpty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
+    final w = context.phoneWords;
     final name = c.projectName;
     // A phone or a tablet has no terminal of its own to make a canvas in.
     final phone = c.touch;
@@ -33,36 +35,37 @@ class CanvasEmpty extends StatelessWidget {
       case CanvasStatus.finding || CanvasStatus.ready:
         return const Center(child: BusyMark(spinner: CircularProgressIndicator()));
       case CanvasStatus.empty:
-        return CanvasPanel(title: '$name 还没有画布', children: [
-          const CanvasWords('画布把 Host 和你做完的事排成时间线和看板，点一张卡片就能看到当时的汇报。'),
-          CanvasWords(phone ? '手机上建不了。在一台有 $name 仓库的电脑上，进到仓库里运行：' : '在 $name 的仓库里打开终端，运行：'),
+        return CanvasPanel(title: w.canvasEmptyTitle(name), children: [
+          CanvasWords(w.canvasEmptyAbout),
+          CanvasWords(phone ? w.canvasEmptyOnPhone(name) : w.canvasEmptyOnComputer(name)),
           CanvasCommand(controller: c, command: 'rapp canvas new ${c.canvasDir ?? 'canvas/'}进度.canvas'),
-          const CanvasWords('建好以后，这里会自动显示。'),
-          ?_examples(c),
+          CanvasWords(w.canvasEmptyAfter),
+          ?_examples(context, c),
         ]);
       case CanvasStatus.noRepo:
-        return CanvasPanel(title: '找不到 $name 的仓库', children: [
-          const CanvasWords('在有这个仓库的电脑上，进到仓库里运行：'),
+        return CanvasPanel(title: w.canvasNoRepoTitle(name), children: [
+          CanvasWords(w.canvasNoRepoRun),
           CanvasCommand(controller: c, command: 'rapp ctx here ${ctxHereWord(c.project, c.index.projects())}'),
-          const CanvasWords('运行以后，这里会自动显示。'),
-          ?_examples(c),
+          CanvasWords(w.canvasNoRepoAfter),
+          ?_examples(context, c),
         ]);
       case CanvasStatus.offline:
         final dev = c.device;
-        return CanvasPanel(title: awayWords(dev == null ? null : c.deviceName(dev)), children: const [
-          CanvasWords('画布的文件在它上面。它上线以后，这里会自动显示。'),
+        return CanvasPanel(title: awayWords(dev == null ? null : c.deviceName(dev), w), children: [
+          CanvasWords(w.canvasOfflineBody),
         ]);
     }
   }
 }
 
 /// The examples not deleted yet (SF-261214-05); null when none is left.
-Widget? _examples(CanvasController c) {
-  final all = c.examples;
+Widget? _examples(BuildContext context, CanvasController c) {
+  final w = context.phoneWords;
+  final all = c.examplesIn(w);
   if (all.isEmpty) return null;
   return Column(key: const Key('canvas-examples'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     const SizedBox(height: 4),
-    const CanvasWords('先看看示例：'),
+    CanvasWords(w.canvasExamplesLead),
     for (final e in all) _ExampleRow(controller: c, example: e),
   ]);
 }
@@ -77,6 +80,7 @@ class _ExampleRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final text = Theme.of(context).textTheme;
+    final w = context.phoneWords;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(color: t.bg, border: t.frame()),
@@ -101,7 +105,7 @@ class _ExampleRow extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5),
                       decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(t.r)),
-                      child: Text(exampleMark, style: text.bodySmall?.copyWith(color: t.muted)),
+                      child: Text(w.canvasExampleMark, style: text.bodySmall?.copyWith(color: t.muted)),
                     ),
                   ]),
                   const SizedBox(height: 2),
@@ -114,7 +118,7 @@ class _ExampleRow extends StatelessWidget {
         TextButton(
           key: Key('canvas-example-del-${example.id}'),
           onPressed: () => controller.deleteExample(example.id),
-          child: Text('删除', style: TextStyle(color: t.muted)),
+          child: Text(w.canvasExampleDelete, style: TextStyle(color: t.muted)),
         ),
       ]),
     );
@@ -182,8 +186,8 @@ class CanvasCommand extends StatelessWidget {
         ),
         TextButton(
           key: const Key('canvas-copy-cmd'),
-          onPressed: () => copyCanvasText(controller, command),
-          child: Text('复制', style: TextStyle(color: t.muted)),
+          onPressed: () => copyCanvasText(controller, command, context.commonWords),
+          child: Text(context.commonWords.copy, style: TextStyle(color: t.muted)),
         ),
       ]),
     );

@@ -11,6 +11,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/embed/embed_words.dart';
+
 /// [noResponse]: the recogniser gave no sign in 3 s (Android; it is then recorded as dead).
 /// [cancelled]: a stop or cancel came while starting (or native was overtaken); nothing to show.
 enum VoiceStart { ok, asked, denied, unavailable, preparing, cancelled, noResponse }
@@ -177,12 +179,12 @@ class VoiceInput extends ChangeNotifier {
     try {
       return switch (await _channel.invokeMethod<Object?>('mic_mode')) {
         'ok' => null,
-        'asked' => '允许使用麦克风后再点一次',
-        'denied' => '需要麦克风权限，在系统设置里打开',
-        _ => '现在打不开麦克风，稍后再试',
+        'asked' => embedNow.voiceInputMicAsked,
+        'denied' => embedNow.voiceInputMicDenied,
+        _ => embedNow.voiceInputMicUnavailable,
       };
     } on PlatformException {
-      return '现在打不开麦克风，稍后再试';
+      return embedNow.voiceInputMicUnavailable;
     } on MissingPluginException {
       return null;
     }

@@ -559,42 +559,6 @@ abstract class ServiceL10n {
   /// **'Puts the Host of this computer back to work after startup and runs its scheduled tasks on time'**
   String get svcCompDescHost;
 
-  /// app only (components_model.dart componentStatusWord)
-  ///
-  /// In en, this message translates to:
-  /// **'Not supported on this device'**
-  String get svcCompStatusUnsupported;
-
-  /// app only (components_model.dart componentStatusWord)
-  ///
-  /// In en, this message translates to:
-  /// **'Turning on…'**
-  String get svcCompStatusStarting;
-
-  /// app only (components_model.dart componentStatusWord)
-  ///
-  /// In en, this message translates to:
-  /// **'Running'**
-  String get svcCompStatusRunning;
-
-  /// app only (components_model.dart componentStatusWord)
-  ///
-  /// In en, this message translates to:
-  /// **'Partly working'**
-  String get svcCompStatusDegraded;
-
-  /// app only (components_model.dart componentStatusWord)
-  ///
-  /// In en, this message translates to:
-  /// **'Error'**
-  String get svcCompStatusError;
-
-  /// app only (components_model.dart componentStatusWord)
-  ///
-  /// In en, this message translates to:
-  /// **'Off'**
-  String get svcCompStatusOff;
-
   /// code hset_slow (rust/service/src/host/serve.rs SLOW)
   ///
   /// In en, this message translates to:

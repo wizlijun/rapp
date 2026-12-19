@@ -310,24 +310,6 @@ class ServiceL10nEn extends ServiceL10n {
   String get svcCompDescHost => 'Puts the Host of this computer back to work after startup and runs its scheduled tasks on time';
 
   @override
-  String get svcCompStatusUnsupported => 'Not supported on this device';
-
-  @override
-  String get svcCompStatusStarting => 'Turning on…';
-
-  @override
-  String get svcCompStatusRunning => 'Running';
-
-  @override
-  String get svcCompStatusDegraded => 'Partly working';
-
-  @override
-  String get svcCompStatusError => 'Error';
-
-  @override
-  String get svcCompStatusOff => 'Off';
-
-  @override
   String get svcHsetSlow => 'Reading the Host folder took too long. Try again in a moment.';
 
   @override

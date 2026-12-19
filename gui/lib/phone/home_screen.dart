@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import '../canvas/canvas_entry.dart' show canvasReadyLine, openCanvasPage;
 import '../canvas/canvas_index.dart' show CanvasSummary, canvasName;
 import '../view/browser.dart' show closeBrowser;
+import '../l10n/phone/phone_l10n.dart' show PhoneL10n;
+import '../l10n/words.dart';
 import '../ui/access_setup.dart' show openAccessPage;
 import '../ui/card_menu.dart' show cardActed;
 import '../ui/host_badge.dart';
@@ -45,13 +47,15 @@ const _maxWorking = 3;
 /// The 画布 rows shown before 「还有 N 个」.
 const _maxCanvases = 3;
 
-/// The bottom row's labels (voice-bottom design): the wide bar says where the words go.
+/// The bottom row's labels (voice-bottom design): the wide bar says where the words go. These are the Chinese words,
+/// kept for the tests that look for them; the page shows [PhoneL10n.homeHoldAssistant], [PhoneL10n.homeHoldRevise] and
+/// [PhoneL10n.homeHoldSay] in the language shown.
 const homeAssistantLabel = '按住说话，跟助理说';
 const homeReviseLabel = '按住说话，改这份计划';
 const homeSayLabel = '按住说话，回一句';
 
-/// The one home model of the phone: the home page and the fold (what waits) both read it.
-HomeModel phoneHomeModel(MainState s, PhoneNav nav) {
+/// The one home model of the phone: the home page and the fold (what waits) both read it. [words]: as [buildHome].
+HomeModel phoneHomeModel(MainState s, PhoneNav nav, {PhoneL10n? words}) {
   final sync = s.stateSync;
   final needs = s.needs;
   return buildHome(
@@ -67,6 +71,7 @@ HomeModel phoneHomeModel(MainState s, PhoneNav nav) {
     termByOf: s.termByOf,
     parentLives: s.parentLives,
     hostCards: phoneHostCards(s).toSet(),
+    words: words,
   );
 }
 
@@ -138,7 +143,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// A service-down bar or mark is up: it says why, so the plain 「连不上，通了自动恢复」 line stays away.
   bool get _barUp => _s.serviceWatch.bars.isNotEmpty || _s.serviceWatch.marks.isNotEmpty;
 
-  HomeModel _model() => phoneHomeModel(_s, _nav);
+  HomeModel _model() => phoneHomeModel(_s, _nav, words: context.phoneWords);
 
   void _goLook(HomeItem item) {
     cardActed();
@@ -224,6 +229,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _body(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.phoneWords;
     final style = Theme.of(context).textTheme.bodyMedium!;
     final big = style.copyWith(fontSize: (style.fontSize ?? 14) * 2, fontWeight: FontWeight.w700, color: t.text);
     final m = _model();
@@ -244,10 +250,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final shown = _all || rows.length <= cap + 1 ? rows : rows.take(cap).toList();
     final more = rows.length - shown.length;
     // What works under the Host cards counts too.
-    final busy = m.working.length + m.crew.values.fold(0, (n, l) => n + l.length);
+    final busy = m.working.length + m.crew.values.fold<int>(0, (n, l) => n + l.length);
     final second = [
-      if (busy > 0) '$busy 个在干活',
-      if (m.doneUnseen > 0) '做完 ${m.doneUnseen} 件',
+      if (busy > 0) w.homeBusy(busy),
+      if (m.doneUnseen > 0) w.homeDoneCount(m.doneUnseen),
     ].join(' · ');
     final noMotion = MediaQuery.disableAnimationsOf(context);
     // H10: eight taps in all. Header, second line, 刚才在 and the working rows come first; done rows take what is left.
@@ -284,12 +290,8 @@ class _HomeScreenState extends State<HomeScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: items.isEmpty
-                    ? Text('没有等你的。', style: big)
-                    : Text.rich(TextSpan(style: big, children: [
-                        // How many wait: the attention colour (Bull's yellow, the accent elsewhere).
-                        TextSpan(text: '${items.length}', style: TextStyle(color: t.attention)),
-                        const TextSpan(text: ' 件等你'),
-                      ])),
+                    ? Text(w.homeNothingWaiting, style: big)
+                    : Text.rich(_waitingCount(w.homeWaitingCount(items.length), items.length, big, t)),
               ),
               if (_s.noDevicesYet)
                 Padding(
@@ -337,7 +339,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Container(
                         constraints: const BoxConstraints(minHeight: phoneTap),
                         alignment: Alignment.centerLeft,
-                        child: Text('刚才在：$fromName', style: style.copyWith(color: t.text)),
+                        child: Text(w.homeCameFrom(fromName), style: style.copyWith(color: t.text)),
                       ),
                     ),
                   AnimatedSwitcher(
@@ -374,7 +376,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     constraints: const BoxConstraints(minHeight: phoneTap),
                     alignment: Alignment.centerLeft,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Text('还有 $more 件', style: style.copyWith(color: t.muted)),
+                    child: Text(w.homeMoreItems(more), style: style.copyWith(color: t.muted)),
                   ),
                 ),
               if (listOn)
@@ -391,7 +393,7 @@ class _HomeScreenState extends State<HomeScreen> {
               if (empty && !_s.noDevicesYet) ...[
                 Padding(
                   padding: const EdgeInsets.only(top: 16, bottom: 8),
-                  child: Text('我的设备', style: style.copyWith(color: t.muted)),
+                  child: Text(w.homeMyDevices, style: style.copyWith(color: t.muted)),
                 ),
                 SizedBox(height: 480, child: DeviceList(state: _s, nav: _nav, takesAsks: false)),
               ],
@@ -451,8 +453,9 @@ class _HomeScreenState extends State<HomeScreen> {
               _nav.open(PhoneView.assistant);
             },
             builder: (context, hold) => onCard
-                ? phoneVoiceSquare(hold, '助理', homeAssistantLabel, key: const Key('assistant-voice'), around: row)
-                : phoneVoiceButton(hold, homeAssistantLabel, key: const Key('assistant-voice'), around: row),
+                ? phoneVoiceSquare(hold, context.phoneWords.homeAssistantShort, context.phoneWords.homeHoldAssistant,
+                    key: const Key('assistant-voice'), around: row)
+                : phoneVoiceButton(hold, context.phoneWords.homeHoldAssistant, key: const Key('assistant-voice'), around: row),
           );
           if (!onCard) return assistant;
           // As tall as the bar's label needs (at least 64), the 助理 square with it.
@@ -467,7 +470,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: _kit.voiceFor(
                     card,
                     reply,
-                    use == ReplyVoiceUse.revise ? homeReviseLabel : homeSayLabel,
+                    use == ReplyVoiceUse.revise ? context.phoneWords.homeHoldRevise : context.phoneWords.homeHoldSay,
                     use,
                     editIn: _editIn,
                     mounted: () => mounted,
@@ -513,9 +516,9 @@ class _HomeScreenState extends State<HomeScreen> {
         onOpen: look,
         onButton: null,
         actions: Row(children: [
-          Expanded(child: PhoneButton(key: Key('phone-cron-reject-${n.target}'), label: '不要', tall: true, onPressed: _offline ? null : reject)),
+          Expanded(child: PhoneButton(key: Key('phone-cron-reject-${n.target}'), label: context.phoneWords.homeCronReject, tall: true, onPressed: _offline ? null : reject)),
           const SizedBox(width: 8),
-          Expanded(child: PhoneButton(key: Key('phone-cron-look-${n.target}'), label: '去看看', primary: true, tall: true, onPressed: _offline ? null : look)),
+          Expanded(child: PhoneButton(key: Key('phone-cron-look-${n.target}'), label: context.phoneWords.homeCronLook, primary: true, tall: true, onPressed: _offline ? null : look)),
         ]),
       );
     }
@@ -675,7 +678,8 @@ class _HomeScreenState extends State<HomeScreen> {
             w.sessionKey,
             style,
             t,
-            line: '干了 ${_elapsed(nowSec - w.since, w.since)}${w.progress == null ? '' : ' · ${w.progress!.round()}%'}',
+            line: context.phoneWords.homeWorkedFor(_elapsed(context.phoneWords, nowSec - w.since, w.since)) +
+                (w.progress == null ? '' : ' · ${w.progress!.round()}%'),
             by: w.by,
             depth: w.depth,
             hostAgent: w.hostAgent,
@@ -709,7 +713,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _heading('在干活的', style, t),
+        _heading(context.phoneWords.homeWorkingHeading, style, t),
         for (final w in list) _workRow(w, style, t, nowSec),
         if (rest > 0)
           InkWell(
@@ -717,7 +721,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Container(
               constraints: const BoxConstraints(minHeight: phoneTap),
               alignment: Alignment.centerLeft,
-              child: Text('其余 $rest 个', style: style.copyWith(color: t.muted)),
+              child: Text(context.phoneWords.homeRestWorking(rest), style: style.copyWith(color: t.muted)),
             ),
           ),
       ],
@@ -734,7 +738,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _heading('画布', style, t),
+        _heading(context.phoneWords.homeCanvases, style, t),
         for (final c in list) _canvasRow(context, c, now, style, t),
         if (rest > 0)
           InkWell(
@@ -743,7 +747,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Container(
               constraints: const BoxConstraints(minHeight: phoneTap),
               alignment: Alignment.centerLeft,
-              child: Text('还有 $rest 个', style: style.copyWith(color: t.muted)),
+              child: Text(context.phoneWords.homeMoreCanvases(rest), style: style.copyWith(color: t.muted)),
             ),
           ),
       ],
@@ -765,7 +769,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Text('$project · ${canvasName(c.canvases.first)}',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text)),
-              Text(canvasReadyLine(c, now),
+              Text(canvasReadyLine(c, now, words: context.phoneWords),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: style.copyWith(color: t.muted, fontSize: (style.fontSize ?? 14) - 2)),
@@ -792,7 +796,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _done(List<DoneRow> done, TextStyle style, RappTokens t) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _heading('做完没看的', style, t),
+          _heading(context.phoneWords.homeDoneUnseenHeading, style, t),
           for (final d in done)
             _small(d.program, d.term, d.device, d.sessionKey, style, t,
                 line: d.line,
@@ -805,8 +809,20 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 }
 
-String _elapsed(int secs, int since) {
-  if (since <= 0 || secs < 60) return '不到 1 分钟';
-  if (secs < 3600) return '${secs ~/ 60} 分钟';
-  return '${secs ~/ 3600} 小时';
+String _elapsed(PhoneL10n w, int secs, int since) {
+  if (since <= 0 || secs < 60) return w.homeUnderAMinute;
+  if (secs < 3600) return w.homeMinutes(secs ~/ 60);
+  return w.homeHours(secs ~/ 3600);
+}
+
+/// 「N 件等你」 with N in the attention colour (Bull's yellow, the accent elsewhere), wherever the language puts it.
+TextSpan _waitingCount(String words, int n, TextStyle big, RappTokens t) {
+  final at = words.indexOf('$n');
+  if (at < 0) return TextSpan(text: words, style: big);
+  final end = at + '$n'.length;
+  return TextSpan(style: big, children: [
+    if (at > 0) TextSpan(text: words.substring(0, at)),
+    TextSpan(text: '$n', style: TextStyle(color: t.attention)),
+    if (end < words.length) TextSpan(text: words.substring(end)),
+  ]);
 }

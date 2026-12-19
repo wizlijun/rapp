@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/embed/embed_words.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../term/term_session_port.dart';
 import '../ui/controls.dart';
@@ -20,31 +22,31 @@ import 'voice_fix.dart';
 import 'voice_input.dart';
 import 'voice_ring.dart';
 
-const voiceNoResponse = '这台设备的语音识别没有回应，请用输入法上的语音键';
-const linuxVoicePreparing = '首次使用正在下载本地语音模型（约 142MB），请稍后再试';
-const linuxVoiceUnavailable = '本地语音不可用，请检查网络、麦克风和 libpulse，再重试';
-const linuxVoiceLanguageHint = '语音在本机识别，语言跟随系统；录音不保存、不上传';
-const windowsVoiceLanguageHint = '语音在本机识别；微信模型下好后自动切换，未就绪前用 Windows 系统识别';
+String get voiceNoResponse => embedNow.voiceButtonNoResponse;
+String get linuxVoicePreparing => embedNow.voiceButtonLinuxPreparing;
+String get linuxVoiceUnavailable => embedNow.voiceButtonLinuxUnavailable;
+String get linuxVoiceLanguageHint => embedNow.voiceButtonLinuxLanguageHint;
+String get windowsVoiceLanguageHint => embedNow.voiceButtonWindowsLanguageHint;
 bool get _linux => defaultTargetPlatform == TargetPlatform.linux;
 bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
 
-const voiceBlank = '没听清';
+String get voiceBlank => embedNow.voiceButtonBlank;
 
 /// The microphone did not come on for this press.
-const voiceNoMic = '打不开麦克风，稍后再试';
-const voiceTooEarly = '等出现「正在听…」再说';
+String get voiceNoMic => embedNow.voiceButtonNoMic;
+String get voiceTooEarly => embedNow.voiceButtonTooEarly;
 
 /// The bubble before any words: 「准备中…」 until audio comes in (say nothing yet), then 「正在听…」.
-String voiceWaiting(VoiceInput voice) => voice.ready ? '正在听…' : '准备中…';
-const voiceBlocked = '连接已断开或正在移动，内容尚未发送';
-const voiceBusy = '上一段还在发送，已放进输入板';
-const voiceKept = '录音停了，听到的话放进输入框了';
-const voiceOfflineMissed = '断线中，这段没记下';
-const voiceWithAttachments = '已放进输入框，和附件一起发';
-const voiceDenied = '需要麦克风和语音识别权限';
-const voicePreparing = '正在准备语音识别，请稍后再试';
-const voiceUnavailable = '这种系统语言暂不支持语音识别，可以在系统设置里换一种';
-const voiceLanguageHint = '识别语言跟随系统。要换语言：系统设置 → 通用 → 语言与地区';
+String voiceWaiting(VoiceInput voice) => voice.ready ? embedNow.voiceButtonListening : embedNow.voiceButtonGettingReady;
+String get voiceBlocked => embedNow.voiceButtonBlocked;
+String get voiceBusy => embedNow.voiceButtonBusy;
+String get voiceKept => embedNow.voiceButtonKept;
+String get voiceOfflineMissed => embedNow.voiceButtonOfflineMissed;
+String get voiceWithAttachments => embedNow.voiceButtonWithAttachments;
+String get voiceDenied => embedNow.voiceButtonDenied;
+String get voicePreparing => embedNow.voiceButtonPreparing;
+String get voiceUnavailable => embedNow.voiceButtonUnavailable;
+String get voiceLanguageHint => embedNow.voiceButtonLanguageHint;
 
 /// What the hint's 「去设置」 opens (and whether it shows at all).
 enum VoiceSettings { none, privacy, language }
@@ -152,12 +154,14 @@ String? sendVoice({
 /// as a put-back).
 /// An engine's own hints ([VoiceInput.deniedText] / [VoiceInput.unavailableText]) stay like the denied one and
 /// like a language hint, unless they are the system engine's, which keep their times.
+/// The hints are words in the app's language now, not constants, so they are matched with guards (same order as before).
 Duration _life(String hint, VoiceInput voice) => switch (hint) {
-  voiceBlank => const Duration(milliseconds: 1500),
-  voiceDenied => _windows ? const Duration(seconds: 10) : const Duration(seconds: 4),
-  voiceLanguageHint || linuxVoiceLanguageHint => const Duration(seconds: 6),
-  linuxVoicePreparing || linuxVoiceUnavailable || voiceNoResponse => const Duration(seconds: 4),
-  voiceUnavailable || voiceNoMic => const Duration(seconds: 2),
+  _ when hint == voiceBlank => const Duration(milliseconds: 1500),
+  _ when hint == voiceDenied => _windows ? const Duration(seconds: 10) : const Duration(seconds: 4),
+  _ when hint == voiceLanguageHint || hint == linuxVoiceLanguageHint => const Duration(seconds: 6),
+  _ when hint == linuxVoicePreparing || hint == linuxVoiceUnavailable || hint == voiceNoResponse =>
+    const Duration(seconds: 4),
+  _ when hint == voiceUnavailable || hint == voiceNoMic => const Duration(seconds: 2),
   _ when hint == voice.deniedText => _windows ? const Duration(seconds: 10) : const Duration(seconds: 4),
   _ when hint == voice.unavailableText => _windows ? const Duration(seconds: 8) : const Duration(seconds: 6),
   _ when hint == voice.languageHint => const Duration(seconds: 6),
@@ -663,13 +667,15 @@ Widget voiceButton(VoiceHold hold) => voiceHoldArea(
   child: ValueListenableBuilder<double>(
     valueListenable: hold.buttonOpacity,
     builder: (context, o, child) => Opacity(opacity: o, child: child),
-    child: RappButton.stage(
-      key: const Key('voice-hold'),
-      label: '语音',
-      icon: Icons.mic_none,
-      size: stageButtonSize,
-      // A no-op keeps the enabled look; the Listener above does the work.
-      onPressed: () {},
+    child: Builder(
+      builder: (context) => RappButton.stage(
+        key: const Key('voice-hold'),
+        label: context.embedWords.voiceButtonVoice,
+        icon: Icons.mic_none,
+        size: stageButtonSize,
+        // A no-op keeps the enabled look; the Listener above does the work.
+        onPressed: () {},
+      ),
     ),
   ),
 );
@@ -753,7 +759,7 @@ Widget voiceHint(VoiceHold hold, {double? maxWidth}) => Builder(
               const SizedBox(width: 8),
               RappButton.secondary(
                 key: const Key('voice-settings'),
-                label: '去设置',
+                label: context.embedWords.voiceButtonOpenSettings,
                 onPicture: true,
                 onPressed: () => unawaited(_touch ? mobileChannel.openSettings() : openVoiceSettings(hold.settings)),
               ),

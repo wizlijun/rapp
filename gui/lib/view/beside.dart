@@ -3,6 +3,7 @@
 import 'dart:convert';
 
 import '../hub_client.dart';
+import '../l10n/phone/phone_now.dart';
 import '../term/files_api.dart';
 import '../update.dart' show isNewerVersion;
 
@@ -138,16 +139,17 @@ class SessionBeside implements Beside {
   @override
   String? whyNotAsk() {
     final list = hub.termLists[device], row = _row, ps = row?.ps;
-    if (list == null || list.error != null) return '连不上对方';
-    if (row == null) return '那个会话已经结束';
+    final w = phoneWordsNow;
+    if (list == null || list.error != null) return w.viewBesideOffline;
+    if (row == null) return w.viewSessionEnded;
     // A shell would run it.
-    if (ps == null || row.shell != false || !row.reply) return '那个会话里没有能写卡片的 AI 工具';
+    if (ps == null || row.shell != false || !row.reply) return w.viewBesideNoAiTool;
     // It would be taken for the answer.
-    if (ps.state == 'blocked') return '它在等你回答，先去回答';
+    if (ps.state == 'blocked') return w.viewBesideAnswerFirst;
     try {
       cardRequest(source);
     } on FormatException {
-      return '这个文件名没法写进命令';
+      return w.viewBesideBadName;
     }
     return null;
   }
@@ -163,14 +165,15 @@ class SessionBeside implements Beside {
     } on HubException {
       // Not known: the session is asked all the same.
     }
-    if (version != null && isNewerVersion(_cardsSince, version)) throw const NotAsked('对方的 rApp 升级到 $_cardsSince 才能写卡片');
+    final w = phoneWordsNow;
+    if (version != null && isNewerVersion(_cardsSince, version)) throw NotAsked(w.viewBesideUpgrade(_cardsSince));
     try {
       await hub.replyTerm(device, term, seq: seq, text: cardRequest(source), enter: true);
     } on HubException catch (e) {
       throw NotAsked(switch (e.message) {
-        'changed' => '那个会话正忙，等一下再试',
-        'typed' => '那个会话里有人打过字，去那里说吧',
-        _ => '没成功，去那个会话看看',
+        'changed' => w.viewBesideBusy,
+        'typed' => w.viewBesideTyped,
+        _ => w.viewBesideFailed,
       });
     }
   }

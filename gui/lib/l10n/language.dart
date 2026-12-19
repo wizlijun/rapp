@@ -7,6 +7,7 @@
 import 'dart:ui' show Locale, PlatformDispatcher;
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'common/common_l10n.dart';
@@ -73,12 +74,33 @@ Locale? appLocale(AppLanguage? saved) => saved?.locale;
 Locale resolveLocales(List<Locale>? system, Iterable<Locale> _) {
   final l = languageOfSystem(system ?? const []);
   _current = l;
+  _tellNative(l);
   return l.locale;
 }
 
-/// Remembers a saved language as the current one ([currentLanguage]).
+/// Remembers a saved language as the current one ([currentLanguage]). Null (跟随系统) leaves it: the MaterialApp,
+/// rebuilt with no locale, sets the system's through [resolveLocales].
 void noteLanguage(AppLanguage? saved) {
-  if (saved != null) _current = saved;
+  if (saved != null) {
+    _current = saved;
+    _tellNative(saved);
+  }
+}
+
+const _nativeLanguage = MethodChannel('rapp/language');
+AppLanguage? _told;
+
+/// Tells the native side (the macOS / iOS / Android / Linux shells, RappCore and RappSession) the language its own
+/// words should be in (i18n spec §2.2), once per change: at launch ([noteLanguage] from MainState, or the first
+/// [resolveLocales]) and whenever it changes. Until then they go by the system's first language, the same rule.
+/// The Windows shell has no words of its own and no handler: its MissingPluginException is dropped, as is the
+/// error of a test that has no binding.
+void _tellNative(AppLanguage l) {
+  if (_told == l) return;
+  _told = l;
+  try {
+    _nativeLanguage.invokeMethod<void>('setLanguage', l.name).catchError((Object _) {});
+  } catch (_) {}
 }
 
 /// 设置 › 语言's choices as (id, words): `system` for 跟随系统, then each language in its own name. The id is never

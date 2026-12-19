@@ -13,8 +13,8 @@ final class SpeechEngineApple: SpeechEngine {
   /// Dart waits 1 s, so this lands just before.
   let finalGrace: TimeInterval = 0.9
   let dartWait: TimeInterval = 1
-  let deniedText = "需要麦克风和语音识别权限"
-  let unavailableText = "这种系统语言暂不支持语音识别，可以在系统设置里换一种"
+  var deniedText: String { RunnerWords.text("speech.apple.denied") }
+  var unavailableText: String { RunnerWords.text("speech.apple.unavailable") }
 
   /// The language to recognise, from the system's preferred languages (not `Locale.current`, which is English
   /// here): a Chinese entry anywhere in the list comes first, on iOS and macOS alike (user, 2026-11-25).

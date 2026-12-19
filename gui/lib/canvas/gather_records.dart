@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../l10n/phone/phone_now.dart';
 import '../state/center_part.dart';
 import '../state/state_link.dart';
 import '../state/sync_log.dart';
@@ -70,7 +71,7 @@ class GatherRecords extends CenterPart {
     }
     return [
       SyncItem(
-        '画布的数据',
+        phoneWordsNow.canvasSyncData,
         !_attached
             ? (_reachable ? SyncState.local : SyncState.waiting)
             : !_supported

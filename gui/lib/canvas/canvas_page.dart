@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../platform_caps.dart' show CanvasHost;
 import '../ui/bar_icon.dart';
 import '../ui/controls.dart' show RappButton;
@@ -19,7 +20,7 @@ import '../view/doc_actions.dart';
 import '../view/web_page.dart' show openLink;
 import 'canvas_controller.dart';
 import 'canvas_empty.dart';
-import 'canvas_examples.dart' show canvasExample, exampleMark;
+import 'canvas_examples.dart' show canvasExample;
 import 'canvas_index.dart' show canvasName;
 import 'canvas_pane.dart';
 import 'canvas_report.dart';
@@ -222,9 +223,10 @@ class _CanvasPageState extends State<CanvasPage> {
       );
 
   String get _title {
-    if (_c.example case final id?) return '${canvasExample(id)?.name ?? '画布'}（$exampleMark）';
+    final w = context.phoneWords;
+    if (_c.example case final id?) return w.canvasExampleTitle(canvasExample(id, w)?.name ?? w.canvasWord);
     final f = _c.file;
-    return f == null ? '画布' : canvasName(f);
+    return f == null ? w.canvasWord : canvasName(f);
   }
 
   /// The canvas's name, and a ▾ to switch when the project has more than one.
@@ -238,7 +240,7 @@ class _CanvasPageState extends State<CanvasPage> {
       alignment: Alignment.centerLeft,
       child: PopupMenuButton<String>(
         key: const Key('canvas-switch'),
-        tooltip: '换一张画布',
+        tooltip: context.phoneWords.canvasSwitch,
         popUpAnimationStyle: popupMotion(context),
         onSelected: (f) => unawaited(_c.switchTo(f)),
         itemBuilder: (_) => [
@@ -283,7 +285,7 @@ class _CanvasPageState extends State<CanvasPage> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('外观', style: style?.copyWith(color: t.muted)),
+            Text(context.phoneWords.canvasLookTitle, style: style?.copyWith(color: t.muted)),
             const SizedBox(height: 4),
             for (final l in CanvasLook.values)
               InkWell(
@@ -297,7 +299,7 @@ class _CanvasPageState extends State<CanvasPage> {
                   alignment: Alignment.centerLeft,
                   child: Row(children: [
                     Expanded(
-                      child: Text(l.label,
+                      child: Text(l.label(context.phoneWords),
                           style: style?.copyWith(
                               color: l == _look ? t.text : t.muted, fontWeight: l == _look ? FontWeight.w600 : null)),
                     ),
@@ -330,12 +332,12 @@ class _CanvasPageState extends State<CanvasPage> {
       height: topBarHeight,
       decoration: BoxDecoration(color: t.bg, border: Border(bottom: t.side())),
       child: Row(children: [
-        barIcon(key: const Key('canvas-back'), icon: Icons.chevron_left, tip: '回到全景', onTap: widget.onBack),
+        barIcon(key: const Key('canvas-back'), icon: Icons.chevron_left, tip: context.phoneWords.canvasBackToOverview, onTap: widget.onBack),
         Expanded(child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: _titleWidget(context))),
-        barIcon(key: DocAction.fit.key, icon: DocAction.fit.icon, tip: DocAction.fit.label, onTap: fit),
+        barIcon(key: DocAction.fit.key, icon: DocAction.fit.icon, tip: DocAction.fit.labelIn(context.phoneWords), onTap: fit),
         PopupMenuButton<void>(
           key: const Key('canvas-more'),
-          tooltip: '更多',
+          tooltip: context.phoneWords.canvasMore,
           popUpAnimationStyle: popupMotion(context),
           icon: const Icon(Icons.more_horiz, size: barIconSize),
           itemBuilder: (_) => [
@@ -343,21 +345,22 @@ class _CanvasPageState extends State<CanvasPage> {
             PopupMenuItem<void>(
               enabled: false,
               height: 32,
-              child: Text('外观', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+              child: Text(context.phoneWords.canvasLookTitle,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
             ),
             for (final l in CanvasLook.values)
               CheckedPopupMenuItem<void>(
                 key: Key('canvas-look-${l.name}'),
                 checked: l == _look,
                 onTap: () => _setLook(l),
-                child: Text(l.label),
+                child: Text(l.label(context.phoneWords)),
               ),
             if (_pane.canDetach) ...[
               const PopupMenuDivider(),
               PopupMenuItem<void>(
                 key: const Key('canvas-detach'),
                 onTap: () => unawaited(_detached ? _pane.attach() : _pane.detach('${_c.projectName} · $_title')),
-                child: Text(_detached ? '放回主窗口' : '分离成独立窗口'),
+                child: Text(_detached ? context.phoneWords.canvasAttach : context.phoneWords.canvasDetach),
               ),
             ],
           ],
@@ -378,13 +381,13 @@ class _CanvasPageState extends State<CanvasPage> {
         decoration: BoxDecoration(color: t.panel.first, border: Border(bottom: t.side())),
         child: Row(children: [
           Expanded(
-            child: Text('$exampleMark：不是 ${_c.projectName} 的数据，只在这台设备上',
+            child: Text(context.phoneWords.canvasExampleStrip(_c.projectName),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
           ),
           TextButton(
             key: const Key('canvas-example-back'),
             onPressed: _c.closeExample,
-            child: Text('回到示例列表', style: TextStyle(color: t.text)),
+            child: Text(context.phoneWords.canvasBackToExamples, style: TextStyle(color: t.text)),
           ),
         ]),
       );
@@ -406,7 +409,7 @@ class _CanvasPageState extends State<CanvasPage> {
     if (_failed && _noRuntime) return CanvasNoRuntime(platform: defaultTargetPlatform, controller: _c);
     if (_failed) {
       return Center(
-        child: Text('画布页出错了，关掉再开一次', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text)),
+        child: Text(context.phoneWords.canvasPageError, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text)),
       );
     }
     if (_c.status != CanvasStatus.ready && _c.example == null) return CanvasEmpty(controller: _c);
@@ -415,11 +418,11 @@ class _CanvasPageState extends State<CanvasPage> {
     return Center(
       key: const Key('canvas-away'),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('画布在独立窗口里', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text)),
+        Text(context.phoneWords.canvasAwayInWindow, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text)),
         const SizedBox(height: 16),
         Wrap(spacing: 12, runSpacing: 12, alignment: WrapAlignment.center, children: [
-          RappButton.primary(key: const Key('canvas-raise'), label: '切到窗口', onPressed: () => unawaited(_pane.raise())),
-          RappButton.secondary(key: const Key('canvas-attach'), label: '放回主窗口', onPressed: () => unawaited(_pane.attach())),
+          RappButton.primary(key: const Key('canvas-raise'), label: context.phoneWords.canvasRaise, onPressed: () => unawaited(_pane.raise())),
+          RappButton.secondary(key: const Key('canvas-attach'), label: context.phoneWords.canvasAttach, onPressed: () => unawaited(_pane.attach())),
         ]),
       ]),
     );

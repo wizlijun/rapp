@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Native words (i18n spec §2.2). English is the default and the main version; values-zh and values-ja are translations.
+     Read through AppLanguage, so they follow the language picked in the app. -->
+<resources>
+    <!-- Web page (rapp/web): told to the person as webTell -->
+    <string name="web_load_failed">Couldn’t open this page</string>
+    <string name="web_no_download">You can’t download here. Tap “Open in browser”</string>
+    <string name="web_bad_cert">This site’s certificate has a problem, so it wasn’t opened</string>
+    <!-- Remembered device passwords (rapp/unlock): messages of its errors -->
+    <string name="unlock_keystore">Can\'t reach the system keystore</string>
+    <string name="unlock_bad_device">The device ID isn’t valid</string>
+    <string name="unlock_bad_password">The password data isn’t valid</string>
+    <!-- Hold to talk (rapp/speech engine): why speech can't be used -->
+    <string name="speech_mic_denied">rApp needs access to the microphone</string>
+    <string name="speech_lib_failed">The offline speech model didn\'t load</string>
+    <string name="speech_no_model">No offline speech model yet. Download it under “Speech recognition” in Settings.</string>
+    <string name="speech_disk_short">Not enough space. The offline speech model needs about 540 MB.</string>
+    <string name="speech_system_unavailable">Speech recognition isn\'t available right now. Try again, or use the voice key on your keyboard.</string>
+</resources>

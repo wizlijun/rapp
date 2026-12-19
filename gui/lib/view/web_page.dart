@@ -7,6 +7,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
+import '../l10n/words.dart';
 import '../loopback_http.dart';
 import '../mobile_channel.dart';
 import '../shares.dart';
@@ -40,8 +43,8 @@ String? Function() thisDeviceId = () => null;
 /// The leases on their way, as `'<device id>:<port>'`: a second tap on the link meanwhile does nothing.
 final _leasing = <String>{};
 
-/// What is said while a port is leased: it can take seconds.
-String leasingWords(int port) => '正在借 $port…';
+/// What is said while a port is leased: it can take seconds. In [words]' language, else [phoneWordsNow].
+String leasingWords(int port, {PhoneL10n? words}) => (words ?? phoneWordsNow).viewLeasing('$port');
 
 /// The bar's title for [url]: its host without a leading `www.`; [url] itself when it has none.
 String webTitle(String url) {
@@ -50,9 +53,12 @@ String webTitle(String url) {
   return host.toLowerCase().startsWith('www.') ? host.substring(4) : host;
 }
 
-/// What is said when an address is [device]'s own (§7.3); [device] '' when its name is not known.
-String loopbackWords(String device) =>
-    device.isNotEmpty ? '这个地址在 $device 上，这里打不开' : '这个地址在那台设备上，这里打不开';
+/// What is said when an address is [device]'s own (§7.3); [device] '' when its name is not known. In [words]' language,
+/// else [phoneWordsNow].
+String loopbackWords(String device, {PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
+  return device.isNotEmpty ? w.viewLoopbackOn(device) : w.viewLoopback;
+}
 
 /// Opens [url]: http and https in the browser on a phone or tablet, as a page on top of it; what else, and every address on
 /// a computer, in the system's browser. [device]: the display name of the device it came from ('' when not known), null
@@ -76,7 +82,7 @@ Future<void> openLink(BuildContext context, String url,
     bar
       ?..clearSnackBars()
       ..removeCurrentSnackBar();
-    final waiting = sayBar(bar, leasingWords(uri.port), duration: const Duration(seconds: 30));
+    final waiting = sayBar(bar, leasingWords(uri.port, words: context.phoneWords), duration: const Duration(seconds: 30));
     var shown = waiting != null;
     unawaited(waiting?.closed.then((_) => shown = false));
     final ({String? url, String? notice}) r;
@@ -110,7 +116,7 @@ Future<void> openLink(BuildContext context, String url,
 /// An address that is the device's of [device] itself, on a phone or tablet, when its port cannot be leased: the person
 /// is told it cannot be opened here.
 void _anotherDevicesOwn(BuildContext context, String device) =>
-    sayBar(ScaffoldMessenger.maybeOf(context), loopbackWords(device));
+    sayBar(ScaffoldMessenger.maybeOf(context), loopbackWords(device, words: context.phoneWords));
 
 var _made = 0;
 
@@ -182,7 +188,7 @@ class _WebPageState extends State<WebPage> {
     try {
       await _ch.shareUrl(_url);
     } catch (_) {
-      _tell('没有分享出去');
+      if (mounted) _tell(context.phoneWords.viewNotShared);
     }
   }
 

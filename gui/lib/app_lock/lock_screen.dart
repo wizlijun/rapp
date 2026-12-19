@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
-import '../l10n/pages/pages_l10n.dart';
+import '../l10n/pages/pages_now.dart';
 import '../l10n/words.dart';
 import '../ui/native_cover.dart';
 import '../ui/tokens.dart';
@@ -17,9 +17,9 @@ import 'pin_input.dart';
 import 'wipe_flow.dart';
 
 /// What the lock screen says when the hub never answers: no status after [noStatusAfter], or a check out longer than
-/// [slowCheckAfter]. Nothing opens then; only 退出. The screen says it in the app's language; this is the Chinese, what
-/// a test without the delegates sees.
-String get hubStuckText => lookupPagesL10n(const Locale('zh')).lockScreenHubStuck;
+/// [slowCheckAfter]. Nothing opens then; only 退出. The screen reads context.pagesWords; this is the same words in
+/// the app's language now.
+String get hubStuckText => pagesNow.lockScreenHubStuck;
 const noStatusAfter = Duration(seconds: 5);
 const slowCheckAfter = Duration(seconds: 10);
 

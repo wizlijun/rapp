@@ -3,6 +3,8 @@
 // are not shown. With no service, or one that cannot be reached, it says so and shows nothing from before.
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/words.dart';
 import '../state/who_dir.dart';
 import 'lamp.dart';
 import 'tokens.dart';
@@ -21,14 +23,14 @@ String _mdhm(DateTime t) => '${_two(t.month)}-${_two(t.day)} ${_hm(t)}';
 String _str(Object? v) => v is String ? v.trim() : '';
 
 /// Where a service runs: 终端「…」, app「…」 or the words given.
-String _where(Object? runsIn) {
+String _where(Object? runsIn, UiML10n w) {
   if (runsIn is! Map || runsIn.isEmpty) return '';
   final e = runsIn.entries.first;
   final v = _str(e.value);
   if (v.isEmpty) return '';
   return switch (e.key) {
-    'term' => '终端「$v」',
-    'app' => 'app「$v」',
+    'term' => w.whoRunsInTerm(v),
+    'app' => w.whoRunsInApp(v),
     _ => v,
   };
 }
@@ -54,7 +56,7 @@ class WhoPage extends StatelessWidget {
       listenable: dir,
       builder: (context, _) => Scaffold(
         backgroundColor: t.bg,
-        appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text('能力目录', style: TextStyle(color: t.text))),
+        appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text(context.uiMWords.whoTitle, style: TextStyle(color: t.text))),
         body: _body(context, t),
       ),
     );
@@ -65,21 +67,22 @@ class WhoPage extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: Text(words, key: const Key('who-note'), style: TextStyle(color: t.muted)),
         );
-    if (!dir.supported) return say('中心服务的版本还没有能力目录，要先升级中心服务那台');
+    final w = context.uiMWords;
+    if (!dir.supported) return say(w.whoCenterTooOld);
     final all = dir.all;
-    if (dir.noCenter) return say('没有在用中心服务');
-    if (!dir.reachable) return say('中心服务连不上');
-    if (all == null) return say('正在读目录…');
+    if (dir.noCenter) return say(w.whoNoCenter);
+    if (!dir.reachable) return say(w.whoCenterUnreachable);
+    if (all == null) return say(w.whoLoading);
     final groups = _groups(all);
     final seen = all['seen'] is Map ? all['seen'] as Map : const {};
     final at = dir.at;
     return ListView(key: const Key('who-list'), padding: const EdgeInsets.all(16), children: [
       if (at != null)
-        Text('目录 ${_mdhm(at)} 的样子', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+        Text(w.whoAsOf(_mdhm(at)), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
       if (groups.isEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: Text('目录是空的，还没有 Host 写过', style: TextStyle(color: t.muted)),
+          child: Text(w.whoEmpty, style: TextStyle(color: t.muted)),
         ),
       for (final e in groups.entries) _group(context, t, e.key, e.value, seen),
     ]);
@@ -108,10 +111,11 @@ class WhoPage extends StatelessWidget {
   Widget _group(BuildContext context, RappTokens t, String device, _Group g, Map seen) {
     final body = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text);
     final head = Theme.of(context).textTheme.titleSmall?.copyWith(color: t.text);
+    final w = context.uiMWords;
     final h = g.host;
     final deviceName = _str(h?['device_name']).isNotEmpty ? _str(h?['device_name']) : (nameOf?.call(device) ?? '');
     final names = [if (h != null) _str(h['name']), deviceName].where((n) => n.isNotEmpty).toList();
-    final title = names.isEmpty ? '设备 $device' : '${names.join(' · ')} ($device)';
+    final title = names.isEmpty ? w.whoDeviceTitle(device) : '${names.join(' · ')} ($device)';
     final duties = [
       if (h?['duties'] is List)
         for (final d in h!['duties'] as List)
@@ -124,19 +128,19 @@ class WhoPage extends StatelessWidget {
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(title, style: head),
-        if (h == null) line('这台没有 Host'),
+        if (h == null) line(w.whoNoHost),
         if (h != null) ...[
-          if (_str(h['scope']).isNotEmpty) line('范围：${_str(h['scope'])}'),
-          if (_str(h['note']).isNotEmpty) line('备注：${_str(h['note'])}'),
-          if (duties.isEmpty) line('职责：还没有') else ...[
-            line('职责：'),
+          if (_str(h['scope']).isNotEmpty) line(w.whoScope(_str(h['scope']))),
+          if (_str(h['note']).isNotEmpty) line(w.whoNote(_str(h['note']))),
+          if (duties.isEmpty) line(w.whoDutiesNone) else ...[
+            line(w.whoDuties),
             for (final d in duties) Padding(padding: const EdgeInsets.only(left: 16, top: 2), child: Text('· $d', style: body)),
           ],
         ],
         if (g.services.isEmpty)
-          line('服务：还没有')
+          line(w.whoServicesNone)
         else ...[
-          line('服务：'),
+          line(w.whoServices),
           for (final e in g.services.entries)
             _ServiceRow(key: Key('who-svc-${e.key}'), rec: e.value, seen: seen[e.key], now: now()),
         ],
@@ -160,38 +164,39 @@ class _ServiceRow extends StatefulWidget {
 class _ServiceRowState extends State<_ServiceRow> {
   bool _open = false;
 
-  (Lamp, String) _state() {
+  (Lamp, String) _state(UiML10n w) {
     final s = widget.seen;
     final state = s is Map ? s['state'] : null;
     final at = s is Map && s['at'] is int ? DateTime.fromMillisecondsSinceEpoch(s['at'] as int) : null;
     final (lamp, word) = switch (state) {
-      'up' => (Lamp.active, '在跑'),
-      'down' => (Lamp.disconnected, '停了'),
+      'up' => (Lamp.active, w.whoUp),
+      'down' => (Lamp.disconnected, w.whoDown),
       _ => (Lamp.offline, ''),
     };
-    if (word.isEmpty || at == null) return (Lamp.offline, '没核对过');
+    if (word.isEmpty || at == null) return (Lamp.offline, w.whoNeverChecked);
     final age = widget.now.difference(at);
     if (age > _stale) {
       final hours = age.inHours;
-      return (lamp, '$word · ${hours < 48 ? '$hours 小时' : '${hours ~/ 24} 天'}没核对了');
+      return (lamp, hours < 48 ? w.whoUncheckedHours(word, hours) : w.whoUncheckedDays(word, hours ~/ 24));
     }
     final today = at.year == widget.now.year && at.month == widget.now.month && at.day == widget.now.day;
-    return (lamp, '$word · ${today ? _hm(at) : _mdhm(at)} 核对');
+    return (lamp, w.whoCheckedAt(word, today ? _hm(at) : _mdhm(at)));
   }
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
+    final w = context.uiMWords;
     final r = widget.rec;
-    final (lamp, state) = _state();
+    final (lamp, state) = _state(w);
     final ports = [
       if (r['ports'] is List)
         for (final p in r['ports'] as List)
           if (p is int) ':$p',
     ].join(' ');
     final title = _str(r['title']).isNotEmpty ? _str(r['title']) : _str(r['name']);
-    final rest = [_where(r['runs_in']), ports].where((s) => s.isNotEmpty).join('  ');
+    final rest = [_where(r['runs_in'], w), ports].where((s) => s.isNotEmpty).join('  ');
     // One line of the text, so the lamp sits centred on the first line.
     final lineH = (style?.fontSize ?? 14) * (style?.height ?? 1.4) * MediaQuery.textScalerOf(context).scale(1);
     Widget detail(String s) => Padding(padding: const EdgeInsets.only(top: 2), child: Text(s, style: style?.copyWith(color: t.text)));
@@ -217,10 +222,10 @@ class _ServiceRowState extends State<_ServiceRow> {
                 softWrap: true,
               ),
               if (_open) ...[
-                if (_str(r['does']).isNotEmpty) detail('能做：${_str(r['does'])}'),
-                if (_str(r['input']).isNotEmpty) detail('要给它：${_str(r['input'])}'),
-                if (_str(r['output']).isNotEmpty) detail('交回：${_str(r['output'])}'),
-                if (r['ask_owner'] == true) detail('每次都先问你'),
+                if (_str(r['does']).isNotEmpty) detail(w.whoDoes(_str(r['does']))),
+                if (_str(r['input']).isNotEmpty) detail(w.whoInput(_str(r['input']))),
+                if (_str(r['output']).isNotEmpty) detail(w.whoOutput(_str(r['output']))),
+                if (r['ask_owner'] == true) detail(w.whoAsksOwner),
               ],
             ]),
           ),

@@ -8,7 +8,7 @@ TermRow row(String id, String state, {int since = 1, String? msg}) =>
         ps: TermPs(state, kind: state == 'blocked' ? 'permission' : null, msg: msg, since: since, seq: 1), fg: 'claude');
 
 NeedItem blocked(String dev, String term, int at) =>
-    NeedItem(NeedKind.terminal, term, '$term @ $dev：等确认', 1, device: dev, title: term, at: at);
+    NeedItem(NeedKind.terminal, term, '$term @ $dev：等确认', 1, device: dev, title: term, at: at, askKind: 'permission');
 
 Map<String, Object?> emit(String key, String text, int at, {String eid = 'e1', String session = 't'}) =>
     {'t': 'emit', 'level': 'info', 'id': 'A', 'key': key, 'session': session, 'text': text, 'at': at, 'eid': eid};

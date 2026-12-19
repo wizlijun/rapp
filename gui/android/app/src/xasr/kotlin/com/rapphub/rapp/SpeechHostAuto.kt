@@ -13,7 +13,7 @@ import io.flutter.plugin.common.MethodChannel
  * without the model says where to download it.
  */
 class SpeechHostAuto(
-    app: Application,
+    private val app: Application,
     messenger: BinaryMessenger,
     host: AndroidHost,
 ) : Speech {
@@ -101,12 +101,15 @@ class SpeechHostAuto(
         xasr.prepareAtLaunch()
         val hasSystem = system.mode != null || systemAvailable
         val supported = xasr.isSupported
+        val unavailable = if (hasSystem) SpeechHostXasr.SYSTEM_UNAVAILABLE else xasr.unavailableReason()
         result.success(
             mapOf(
                 "name" to if (xasr.isLoaded) "xasr" else if (hasSystem) "system" else if (supported) "xasr" else "none",
                 "final_wait_ms" to if (supported) SpeechHostXasr.FINAL_WAIT_MS else SYSTEM_FINAL_WAIT_MS,
-                "denied" to SpeechHostXasr.DENIED,
-                "unavailable" to if (hasSystem) SYSTEM_UNAVAILABLE else xasr.unavailableReason(),
+                "denied" to SpeechHostXasr.words(app, SpeechHostXasr.DENIED),
+                "denied_code" to SpeechHostXasr.DENIED,
+                "unavailable" to SpeechHostXasr.words(app, unavailable),
+                "unavailable_code" to unavailable,
             ),
         )
     }
@@ -172,6 +175,5 @@ class SpeechHostAuto(
 
     companion object {
         private const val SYSTEM_FINAL_WAIT_MS = 2000
-        private const val SYSTEM_UNAVAILABLE = "语音识别暂时不可用，请重试，或用输入法上的语音键"
     }
 }

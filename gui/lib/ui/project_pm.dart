@@ -5,6 +5,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import '../project_pm_model.dart';
 import 'alert_marks.dart';
 import 'controls.dart';
@@ -15,22 +18,24 @@ import 'tokens.dart';
 ({String text, bool noHost, bool offline, bool none}) pmLineWords(
   ProjectPms pms,
   String project,
-  PmDevice Function(String id) info,
-) {
+  PmDevice Function(String id) info, {
+  UiML10n? words,
+}) {
+  final w = words ?? uiMNow;
   final id = pms.pmOf(project);
   if (id == null) {
-    if (pms.loaded) return (text: '还没有项目经理', noHost: false, offline: false, none: true);
+    if (pms.loaded) return (text: w.projectPmNone, noHost: false, offline: false, none: true);
     final why = switch (pms.blocked) {
-      PmBlock.noCenter => '没用中心服务',
-      PmBlock.unreachable => '连不上中心服务',
+      PmBlock.noCenter => w.projectPmNoCenter,
+      PmBlock.unreachable => w.projectPmUnreachable,
       _ => '…',
     };
-    return (text: '项目经理：$why', noHost: false, offline: false, none: true);
+    return (text: w.projectPmLine(why), noHost: false, offline: false, none: true);
   }
   final d = info(id);
-  final here = d.here ? '（本机）' : '';
-  final who = d.host == null ? '${d.name}$here' : '${d.host} · ${d.name}$here';
-  return (text: '项目经理：$who', noHost: d.host == null, offline: !d.online, none: false);
+  final name = d.here ? w.projectPmNameHere(d.name) : d.name;
+  final who = d.host == null ? name : '${d.host} · $name';
+  return (text: w.projectPmLine(who), noHost: d.host == null, offline: !d.online, none: false);
 }
 
 /// A mark that never breaks across lines (「不在线」 split into 「不」 and 「在线」 reads wrong).
@@ -82,7 +87,8 @@ class _ProjectPmLineState extends State<ProjectPmLine> {
     return ListenableBuilder(
       listenable: widget.pms,
       builder: (context, _) {
-        final w = pmLineWords(widget.pms, widget.project, widget.info);
+        final words = context.uiMWords;
+        final w = pmLineWords(widget.pms, widget.project, widget.info, words: words);
         final base = Theme.of(context).textTheme.bodySmall?.copyWith(color: w.none ? t.muted : t.text);
         return InkWell(
           key: Key('pm-line-${widget.project}'),
@@ -107,8 +113,8 @@ class _ProjectPmLineState extends State<ProjectPmLine> {
                     TextSpan(
                       children: [
                         TextSpan(text: w.text),
-                        if (w.noHost) pmMark(' · 没有在岗的 Host', t.warn),
-                        if (w.offline) pmMark(' · 不在线', t.warn),
+                        if (w.noHost) pmMark(' · ${words.projectPmNoHost}', t.warn),
+                        if (w.offline) pmMark(' · ${words.projectPmOffline}', t.warn),
                       ],
                     ),
                     key: Key('pm-words-${widget.project}'),
@@ -180,12 +186,13 @@ class _ProjectPmChipState extends State<ProjectPmChip> {
       builder: (context, _) {
         final id = widget.pms.pmOf(widget.project);
         final d = id == null ? null : widget.info(id);
-        final w = pmLineWords(widget.pms, widget.project, widget.info);
-        final label = d != null ? (d.host ?? d.name) : (widget.pms.loaded ? '设项目经理' : '项目经理');
+        final words = context.uiMWords;
+        final w = pmLineWords(widget.pms, widget.project, widget.info, words: words);
+        final label = d != null ? (d.host ?? d.name) : (widget.pms.loaded ? words.projectPmSet : words.projectPmTitle);
         final colour = d != null && (!d.online || d.host == null)
             ? t.warn
             : (d == null && !widget.pms.loaded ? t.muted : t.text);
-        final said = [w.text, if (w.noHost) '没有在岗的 Host', if (w.offline) '不在线'].join('，');
+        final said = [w.text, if (w.noHost) words.projectPmNoHost, if (w.offline) words.projectPmOffline].join(words.projectPmSep);
         return Tooltip(
           message: said,
           excludeFromSemantics: true,
@@ -296,6 +303,7 @@ class _ProjectPmDialogState extends State<ProjectPmDialog> {
 
   Widget _row(BuildContext context, PmDevice d, String? current) {
     final t = RappTokens.of(context);
+    final w = context.uiMWords;
     final picked = d.id == current;
     return InkWell(
       key: Key('pm-option-${d.id}'),
@@ -318,19 +326,19 @@ class _ProjectPmDialogState extends State<ProjectPmDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${d.name}${d.here ? '（本机）' : ''}',
+                    d.here ? w.projectPmNameHere(d.name) : d.name,
                     style: TextStyle(color: t.text, fontWeight: picked ? FontWeight.w600 : null),
                   ),
                   Text.rich(
                     TextSpan(
                       children: [
                         TextSpan(
-                          text: d.host ?? '没有在岗的 Host',
+                          text: d.host ?? w.projectPmNoHost,
                           style: TextStyle(color: d.host == null ? t.warn : t.muted),
                         ),
                         const TextSpan(text: ' · '),
                         TextSpan(
-                          text: d.online ? '在线' : '不在线',
+                          text: d.online ? w.projectPmOnline : w.projectPmOffline,
                           style: TextStyle(color: d.online ? t.muted : t.warn),
                         ),
                       ],
@@ -349,9 +357,10 @@ class _ProjectPmDialogState extends State<ProjectPmDialog> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiMWords;
     final current = widget.pms.pmOf(widget.project);
     return AlertDialog(
-      title: Text('${widget.projectName} 的项目经理'),
+      title: Text(w.projectPmDialogTitle(widget.projectName)),
       content: SizedBox(
         width: 360,
         child: FutureBuilder<Set<String>>(
@@ -370,9 +379,9 @@ class _ProjectPmDialogState extends State<ProjectPmDialog> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('选一台设备，它上面的 Host 管这个项目。', style: TextStyle(color: t.muted, fontSize: 12)),
+                  Text(w.projectPmPickHint, style: TextStyle(color: t.muted, fontSize: 12)),
                   const SizedBox(height: 6),
-                  if (ids.isEmpty) Text('这把钥匙下还没有别的设备。', style: TextStyle(color: t.muted)),
+                  if (ids.isEmpty) Text(w.projectPmNoDevices, style: TextStyle(color: t.muted)),
                   for (final d in _order(ids)) _row(context, d, current),
                   if (_error case final e?) ...[
                     const SizedBox(height: 8),
@@ -391,11 +400,11 @@ class _ProjectPmDialogState extends State<ProjectPmDialog> {
             // Not the loudest button: taking the manager away is the rarer act.
             builder: (context, snap) => RappButton.quiet(
               key: const Key('pm-clear'),
-              label: '去掉',
+              label: w.projectPmRemove,
               onPressed: snap.hasData && _busy == null ? () => _pick(null) : null,
             ),
           ),
-        RappButton.secondary(key: const Key('pm-close'), label: '关闭', onPressed: () => Navigator.of(context).pop()),
+        RappButton.secondary(key: const Key('pm-close'), label: context.commonWords.close, onPressed: () => Navigator.of(context).pop()),
       ],
     );
   }

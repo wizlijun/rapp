@@ -8,16 +8,18 @@ import 'package:qr/qr.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:zxing2/qrcode.dart';
 
+import 'l10n/root/root_now.dart';
+import 'l10n/words.dart';
 import 'platform_caps.dart';
 import 'ui/controls.dart';
 import 'ui/popup_motion.dart';
 import 'ui/tokens.dart';
 
 /// Under the code, word for word from the request.
-const qrHint = '用另一台设备的 rApp 扫一下就能加上。它等同于密码，别让别人拍到';
+String get qrHint => rootNow.connectQrHint;
 
 /// A code that holds no connect string.
-const notRappCode = '这不是 rApp 的设备码';
+String get notRappCode => rootNow.connectQrNotRapp;
 
 /// How long the code stays up; to see it again, press again.
 const qrShownFor = Duration(seconds: 60);
@@ -200,16 +202,16 @@ class _ConnectQrDialogState extends State<ConnectQrDialog> {
     final t = RappTokens.of(context);
     return AlertDialog(
       key: const Key('connect-qr'),
-      title: const Text('扫码加上这台设备'),
+      title: Text(context.rootWords.connectQrTitle),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 280),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           QrShown(text: widget.text, onHide: _close),
           const SizedBox(height: 12),
-          Text(qrHint, key: const Key('connect-qr-hint'), style: TextStyle(color: t.muted)),
+          Text(context.rootWords.connectQrHint, key: const Key('connect-qr-hint'), style: TextStyle(color: t.muted)),
         ]),
       ),
-      actions: [RappButton.primary(key: const Key('connect-qr-close'), label: '收起', onPressed: _close)],
+      actions: [RappButton.primary(key: const Key('connect-qr-close'), label: context.commonWords.hide, onPressed: _close)],
     );
   }
 }

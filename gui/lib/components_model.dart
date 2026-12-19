@@ -3,6 +3,8 @@
 import 'l10n/language.dart';
 import 'l10n/service/service_l10n.dart';
 import 'l10n/service/service_words.dart';
+import 'l10n/root/root_l10n.dart';
+import 'l10n/root/root_now.dart';
 
 /// One component of a device: `{id, name, desc, on, default, status, reason?, reason_codes?, fix?, fix_codes?, supported,
 /// config_version, rev, config?}`. Its words come out in the app's language when it knows them (i18n spec §2.3): the
@@ -118,15 +120,16 @@ class ComponentSet {
   final bool stale;
 }
 
-/// The status as the screens say it (spec §5), in the app's language: 关、正在开启…、运行中、部分可用、出错、这台设备不支持.
-String componentStatusWord(ComponentItem c) {
-  final w = lookupServiceL10n(currentLanguage.locale);
-  if (c.unsupported) return w.svcCompStatusUnsupported;
+/// The status as the screens say it (spec §5): 关、正在开启…、运行中、部分可用、出错、这台设备不支持. In [w]; the app's
+/// language now if none.
+String componentStatusWord(ComponentItem c, [RootL10n? w]) {
+  final words = w ?? rootNow;
+  if (c.unsupported) return words.componentStatusUnsupported;
   return switch (c.status) {
-    'starting' => w.svcCompStatusStarting,
-    'running' => w.svcCompStatusRunning,
-    'degraded' => w.svcCompStatusDegraded,
-    'error' => w.svcCompStatusError,
-    _ => c.on ? w.svcCompStatusStarting : w.svcCompStatusOff,
+    'starting' => words.componentStatusStarting,
+    'running' => words.componentStatusRunning,
+    'degraded' => words.componentStatusDegraded,
+    'error' => words.componentStatusError,
+    _ => c.on ? words.componentStatusStarting : words.componentStatusOff,
   };
 }

@@ -3,6 +3,8 @@
 // All offsets are rune (code point) offsets, never UTF-16 units.
 import 'dart:typed_data';
 
+import '../l10n/embed/embed_words.dart';
+
 /// A span of the AI's text that can flip back to what was heard.
 class TidyChange {
   const TidyChange({required this.start, required this.end, required this.before, required this.after});
@@ -43,7 +45,7 @@ class LearnItem {
       ? {'action': 'replace', 'observed': observed, 'output': output!, 'excerpt': excerpt}
       : {'action': 'preserve', 'observed': observed, 'avoid': avoid!, 'excerpt': excerpt};
 
-  String get label => action == LearnAction.replace ? '$observed → $output' : '不改：$observed';
+  String get label => action == LearnAction.replace ? '$observed → $output' : embedNow.tidyDiffKeep(observed);
 
   @override
   bool operator ==(Object other) =>

@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/other_fold.dart';
 import '../ui/session_model.dart' show desktopWindowTitle, isDesktopApp;
@@ -99,11 +100,11 @@ class _InputHistoryListState extends State<InputHistoryList> {
     super.dispose();
   }
 
-  String _when(DateTime ts) {
+  String _when(BuildContext context, DateTime ts) {
     final now = widget.clock(), t = ts.toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
     final hm = '${two(t.hour)}:${two(t.minute)}';
-    return t.year == now.year && t.month == now.month && t.day == now.day ? hm : '${t.month}月${t.day}日 $hm';
+    return t.year == now.year && t.month == now.month && t.day == now.day ? hm : context.rootWords.historyListDate(t.month, t.day, hm);
   }
 
   /// The width of the longest time label in the current text style.
@@ -111,7 +112,7 @@ class _InputHistoryListState extends State<InputHistoryList> {
     final p = TextPainter(
       // Bold text (always on in Paper) makes the label wider; Text widgets add the weight themselves, this does not.
       text: TextSpan(
-          text: '12月30日 23:59',
+          text: context.rootWords.historyListDate(12, 30, '23:59'),
           style: MediaQuery.boldTextOf(context)
               ? DefaultTextStyle.of(context).style.merge(const TextStyle(fontWeight: FontWeight.bold))
               : DefaultTextStyle.of(context).style),
@@ -176,7 +177,7 @@ class _InputHistoryListState extends State<InputHistoryList> {
               },
               style: TextStyle(color: t.text),
               decoration: InputDecoration(
-                hintText: '搜索输入过的内容',
+                hintText: context.rootWords.historyListSearchHint,
                 prefixIcon: Icon(Icons.search, size: 18, color: t.muted),
               ),
             ),
@@ -185,16 +186,16 @@ class _InputHistoryListState extends State<InputHistoryList> {
               spacing: 8,
               runSpacing: 6,
               children: [
-                _scopeButton(_Scope.session, '这个会话', 'scope-session'),
-                _scopeButton(_Scope.host, '这台主机', 'scope-host'),
-                _scopeButton(_Scope.all, '全部', 'scope-all'),
+                _scopeButton(_Scope.session, context.rootWords.historyListScopeSession, 'scope-session'),
+                _scopeButton(_Scope.host, context.rootWords.historyListScopeHost, 'scope-host'),
+                _scopeButton(_Scope.all, context.rootWords.historyListScopeAll, 'scope-all'),
               ],
             ),
             const SizedBox(height: 6),
             if (shown.isEmpty && outside.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(_query.text.isEmpty ? '还没有输入记录' : '没有匹配的记录', style: TextStyle(color: t.muted)),
+                child: Text(_query.text.isEmpty ? context.rootWords.historyListEmpty : context.rootWords.historyListNoMatch, style: TextStyle(color: t.muted)),
               ),
             if (shown.isNotEmpty) Divider(height: t.stroke, thickness: t.stroke, color: t.line),
             for (final e in shown) row(e),
@@ -204,7 +205,7 @@ class _InputHistoryListState extends State<InputHistoryList> {
                 alignment: Alignment.centerRight,
                 child: RappButton.secondary(
                   key: const Key('history-more'),
-                  label: '再显示 $historyPage 条',
+                  label: context.rootWords.historyListShowMore(historyPage),
                   onPressed: () => setState(() => _limit += historyPage),
                 ),
               ),
@@ -220,7 +221,7 @@ class _InputHistoryListState extends State<InputHistoryList> {
                     alignment: Alignment.centerRight,
                     child: RappButton.secondary(
                       key: const Key('history-more-other'),
-                      label: '再显示 $historyPage 条',
+                      label: context.rootWords.historyListShowMore(historyPage),
                       onPressed: () => setState(() => _outsideLimit += historyPage),
                     ),
                   ),
@@ -252,6 +253,7 @@ class _HistoryRow extends StatelessWidget {
     final t = RappTokens.of(context);
     Icon icon(IconData i) => Icon(i, size: 16, color: t.muted);
     final original = e.aiOriginal;
+    final words = context.rootWords;
     final pick = await showRappMenu<String>(
       context,
       position: at,
@@ -259,26 +261,26 @@ class _HistoryRow extends StatelessWidget {
         RappMenuItem(
             key: Key('put-${e.id}'),
             value: 'put',
-            label: '放进输入框',
+            label: words.historyListPut,
             enabled: w.onPut != null,
             lead: icon(Icons.keyboard_return)),
         if (original != null) ...[
           RappMenuItem(
               key: Key('put-original-${e.id}'),
               value: 'put-original',
-              label: '原话放进输入框',
+              label: words.historyListPutOriginal,
               enabled: w.onPut != null,
               lead: icon(Icons.record_voice_over_outlined)),
           RappMenuItem(
-              key: Key('copy-original-${e.id}'), value: 'copy-original', label: '复制原话', lead: icon(Icons.copy_all)),
+              key: Key('copy-original-${e.id}'), value: 'copy-original', label: words.historyListCopyOriginal, lead: icon(Icons.copy_all)),
         ],
-        RappMenuItem(key: Key('copy-${e.id}'), value: 'copy', label: '复制到本机', lead: icon(Icons.copy)),
+        RappMenuItem(key: Key('copy-${e.id}'), value: 'copy', label: words.historyListCopy, lead: icon(Icons.copy)),
         if (w.onAddPhrase != null)
           RappMenuItem(
-              key: Key('add-phrase-${e.id}'), value: 'add-phrase', label: '加到常用语', lead: icon(Icons.bolt_outlined)),
+              key: Key('add-phrase-${e.id}'), value: 'add-phrase', label: words.historyListAddPhrase, lead: icon(Icons.bolt_outlined)),
         if (e.mine) ...[
           const RappMenuItem.divider(),
-          RappMenuItem(key: Key('remove-${e.id}'), value: 'remove', label: '从记录里去掉', lead: icon(Icons.close)),
+          RappMenuItem(key: Key('remove-${e.id}'), value: 'remove', label: words.historyListRemove, lead: icon(Icons.close)),
         ],
       ],
     );
@@ -346,7 +348,7 @@ class _HistoryRow extends StatelessWidget {
           children: [
             SizedBox(
               width: stampWidth,
-              child: Text(view._when(e.ts), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+              child: Text(view._when(context, e.ts), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -355,7 +357,7 @@ class _HistoryRow extends StatelessWidget {
                   Flexible(
                     child: Text(lines.first, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
                   ),
-                  if (lines.length > 1) ...[const SizedBox(width: 6), Text('+${lines.length - 1} 行', style: small)],
+                  if (lines.length > 1) ...[const SizedBox(width: 6), Text(context.rootWords.historyListMoreLines(lines.length - 1), style: small)],
                 ],
               ),
             ),
@@ -375,7 +377,7 @@ class _HistoryRow extends StatelessWidget {
                 key: Key('phrase-${e.id}'),
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                 decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(t.r)),
-                child: Text('常用语', style: TextStyle(color: t.on, fontSize: t.textSize - 2)),
+                child: Text(context.rootWords.historyListPhraseBadge, style: TextStyle(color: t.on, fontSize: t.textSize - 2)),
               ),
             ],
             if (e.kind == 'draft') ...[
@@ -384,7 +386,7 @@ class _HistoryRow extends StatelessWidget {
                 key: Key('draft-${e.id}'),
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                 decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(t.r)),
-                child: Text('没发出', style: TextStyle(color: t.on, fontSize: t.textSize - 2)),
+                child: Text(context.rootWords.historyListDraftBadge, style: TextStyle(color: t.on, fontSize: t.textSize - 2)),
               ),
             ],
             if (view._scope != _Scope.session && sourceWidth > 0) ...[
@@ -405,7 +407,7 @@ class _HistoryRow extends StatelessWidget {
                   onTap: () => _menu(button, _under(button)),
                   child: Semantics(
                     button: true,
-                    label: '更多操作',
+                    label: context.rootWords.historyListMoreActions,
                     child: Icon(Icons.more_vert, size: 18, color: t.muted),
                   ),
                 ),

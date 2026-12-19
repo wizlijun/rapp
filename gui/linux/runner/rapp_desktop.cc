@@ -3,6 +3,7 @@
 #include "rapp_candidates.h"
 #include "rapp_secure_input.h"
 #include "rapp_visibility.h"
+#include "rapp_words.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -71,8 +72,11 @@ void put(FlValue *m, const char *k, FlValue *v) {
 void success(FlMethodCall *call, FlValue *v = nullptr) {
   fl_method_call_respond_success(call, v, nullptr);
 }
-void failure(FlMethodCall *call, const char *text) {
-  fl_method_call_respond_error(call, "desktop", text, nullptr, nullptr);
+// The code stays "desktop"; [reason] is a fixed English key Dart can tell errors apart by (details), and
+// the message follows the app's language.
+void failure(FlMethodCall *call, const char *reason, rapp::Word message) {
+  g_autoptr(FlValue) details = fl_value_new_string(reason);
+  fl_method_call_respond_error(call, "desktop", rapp::word(message), details, nullptr);
 }
 std::string mime(const std::string &uti) {
   if (uti == "public.png")
@@ -142,7 +146,7 @@ void read_clip(FlMethodCall *call) {
     g_object_unref(img);
     if (!ok || n > kLimit) {
       g_free(bytes);
-      return failure(call, "图片读取失败或超过 256 MB");
+      return failure(call, "image_unreadable", rapp::Word::errImage);
     }
     put(result, "kind", fl_value_new_string("image"));
     put(result, "uti", fl_value_new_string("public.png"));
@@ -155,7 +159,7 @@ void read_clip(FlMethodCall *call) {
   if (text) {
     if (strlen(text) > kLimit) {
       g_free(text);
-      return failure(call, "文字超过 256 MB");
+      return failure(call, "text_too_large", rapp::Word::errText);
     }
     put(result, "kind", fl_value_new_string("text"));
     put(result, "text", fl_value_new_string(text));
@@ -203,14 +207,14 @@ void write_clip(FlMethodCall *call, FlValue *args) {
       std::string urls;
       if (!files || fl_value_get_type(files) != FL_VALUE_TYPE_LIST) {
         delete c;
-        return failure(call, "文件列表无效");
+        return failure(call, "bad_file_list", rapp::Word::errFileList);
       }
       for (size_t i = 0; i < fl_value_get_length(files); i++) {
         gchar *uri = g_filename_to_uri(str(fl_value_get_list_value(files, i)),
                                        nullptr, nullptr);
         if (!uri) {
           delete c;
-          return failure(call, "文件路径无效");
+          return failure(call, "bad_file_path", rapp::Word::errFilePath);
         }
         urls += uri;
         urls += "\r\n";
@@ -223,7 +227,7 @@ void write_clip(FlMethodCall *call, FlValue *args) {
       if (!b || fl_value_get_type(b) != FL_VALUE_TYPE_UINT8_LIST ||
           fl_value_get_length(b) > kLimit) {
         delete c;
-        return failure(call, "剪贴板数据无效");
+        return failure(call, "bad_clipboard_data", rapp::Word::errClipData);
       }
       c->type = kind == "image"
                     ? "image/png"
@@ -234,7 +238,7 @@ void write_clip(FlMethodCall *call, FlValue *args) {
     GtkTargetEntry target{const_cast<gchar *>(c->type.c_str()), 0, 0};
     if (!gtk_clipboard_set_with_data(cb, &target, 1, clip_get, clip_clear, c)) {
       delete c;
-      return failure(call, "剪贴板写入失败");
+      return failure(call, "clipboard_write_failed", rapp::Word::errClipWrite);
     }
     gtk_clipboard_set_can_store(cb, nullptr, 0);
   }
@@ -245,8 +249,11 @@ void choose(Desktop *d, FlMethodCall *call) {
   auto *parent =
       gtk_application_get_active_window(gtk_window_get_application(d->main));
   auto *chooser =
-      gtk_file_chooser_native_new("添加附件", parent ? parent : d->main,
-                                  GTK_FILE_CHOOSER_ACTION_OPEN, "添加", "取消");
+      gtk_file_chooser_native_new(rapp::word(rapp::Word::chooserTitle),
+                                  parent ? parent : d->main,
+                                  GTK_FILE_CHOOSER_ACTION_OPEN,
+                                  rapp::word(rapp::Word::chooserAdd),
+                                  rapp::word(rapp::Word::cancel));
   gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(chooser), TRUE);
   g_object_ref(call);
   g_signal_connect(

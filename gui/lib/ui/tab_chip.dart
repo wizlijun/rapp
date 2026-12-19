@@ -2,6 +2,7 @@
 // --raise fill, weight 600; unselected = --line border, transparent.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import 'tokens.dart';
 
 class TabChip extends StatelessWidget {
@@ -75,7 +76,7 @@ class TabChip extends StatelessWidget {
                 if (onClose != null)
                   Semantics(
                     button: true,
-                    label: '关闭 $label',
+                    label: context.uiMWords.tabChipClose(label),
                     excludeSemantics: true,
                     onTap: onClose,
                     child: InkResponse(

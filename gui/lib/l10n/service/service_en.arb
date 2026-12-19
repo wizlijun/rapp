@@ -462,30 +462,6 @@
   "@svcCompDescHost": {
     "description": "code comp_desc_host: the component's one sentence (rust/service/src/components/mod.rs item() name_code/desc_code)"
   },
-  "svcCompStatusUnsupported": "Not supported on this device",
-  "@svcCompStatusUnsupported": {
-    "description": "app only (components_model.dart componentStatusWord)"
-  },
-  "svcCompStatusStarting": "Turning on…",
-  "@svcCompStatusStarting": {
-    "description": "app only (components_model.dart componentStatusWord)"
-  },
-  "svcCompStatusRunning": "Running",
-  "@svcCompStatusRunning": {
-    "description": "app only (components_model.dart componentStatusWord)"
-  },
-  "svcCompStatusDegraded": "Partly working",
-  "@svcCompStatusDegraded": {
-    "description": "app only (components_model.dart componentStatusWord)"
-  },
-  "svcCompStatusError": "Error",
-  "@svcCompStatusError": {
-    "description": "app only (components_model.dart componentStatusWord)"
-  },
-  "svcCompStatusOff": "Off",
-  "@svcCompStatusOff": {
-    "description": "app only (components_model.dart componentStatusWord)"
-  },
   "svcHsetSlow": "Reading the Host folder took too long. Try again in a moment.",
   "@svcHsetSlow": {
     "description": "code hset_slow (rust/service/src/host/serve.rs SLOW)"

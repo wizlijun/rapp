@@ -24,6 +24,7 @@ import '../ui/workspace_store.dart' show AppRef;
 import 'enter_when_open.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
+import '../l10n/words.dart';
 
 class DeviceList extends StatefulWidget {
   const DeviceList({super.key, required this.state, required this.nav, this.takesAsks = true});
@@ -148,7 +149,7 @@ class _DeviceListState extends State<DeviceList> {
                     const SizedBox(height: 8),
                     PhoneButton(
                       key: Key('phone-folded-reconnect-${c.id}'),
-                      label: '重连',
+                      label: context.phoneWords.widgetsReconnect,
                       onPressed: state.hubUsable ? () => state.reconnectDevice(c.id!) : null,
                     ),
                   ]),
@@ -168,7 +169,7 @@ class _DeviceListState extends State<DeviceList> {
                     const SizedBox(height: 8),
                     PhoneButton(
                       key: const Key('enter-password'),
-                      label: '输入密码',
+                      label: context.phoneWords.widgetsEnterPassword,
                       onPressed: enterDevicePassword(context, state, c.id!),
                     ),
                   ]),
@@ -178,7 +179,7 @@ class _DeviceListState extends State<DeviceList> {
                   key: Key('phone-first-term-${c.id}'),
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('开第一个终端', style: style?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+                    Text(context.phoneWords.devicesFirstTerminal, style: style?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
                     Text(words, style: style?.copyWith(color: t.muted)),
                   ]),
                 ),
@@ -191,7 +192,7 @@ class _DeviceListState extends State<DeviceList> {
                     child: switch (state.isFavorite(c.id!, termsEntry)) {
                       final starred => FavoriteBlock(
                           state: starred ? state : null,
-                          role: starred ? '常用' : '',
+                          role: starred ? context.phoneWords.devicesFavorite : '',
                           favorite: _termsOf(c.id!),
                           label: state.labelOf(_termsOf(c.id!)),
                           verb: state.favoriteVerb(_termsOf(c.id!)),
@@ -247,7 +248,7 @@ class _DeviceListState extends State<DeviceList> {
                   ),
                 ),
             ],
-            PhoneButton(label: '添加设备', onPressed: state.hub == null ? null : () => setState(() => _adding = !_adding)),
+            PhoneButton(label: context.phoneWords.devicesAdd, onPressed: state.hub == null ? null : () => setState(() => _adding = !_adding)),
             if (_adding && state.hub != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -277,5 +278,5 @@ class DevicesPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      PhonePage(title: '设备', onBack: nav.home, child: DeviceList(state: state, nav: nav));
+      PhonePage(title: context.phoneWords.devicesTitle, onBack: nav.home, child: DeviceList(state: state, nav: nav));
 }

@@ -53,5 +53,137 @@
         "type": "String"
       }
     }
+  },
+  "save": "Save",
+  "@save": {
+    "description": "共用词（各片报上来的，保存）"
+  },
+  "saved": "Saved",
+  "@saved": {
+    "description": "共用词（各片报上来的，已保存）"
+  },
+  "ok": "OK",
+  "@ok": {
+    "description": "共用词（各片报上来的，确定）"
+  },
+  "retry": "Retry",
+  "@retry": {
+    "description": "共用词（各片报上来的，重试）"
+  },
+  "tryAgain": "Try again",
+  "@tryAgain": {
+    "description": "共用词（各片报上来的，再试一次）"
+  },
+  "next": "Next",
+  "@next": {
+    "description": "共用词（各片报上来的，下一步）"
+  },
+  "back": "Back",
+  "@back": {
+    "description": "共用词（各片报上来的，返回）"
+  },
+  "delete": "Delete",
+  "@delete": {
+    "description": "共用词（各片报上来的，删除）"
+  },
+  "edit": "Edit",
+  "@edit": {
+    "description": "共用词（各片报上来的，编辑）"
+  },
+  "refresh": "Refresh",
+  "@refresh": {
+    "description": "共用词（各片报上来的，刷新）"
+  },
+  "loading": "Loading…",
+  "@loading": {
+    "description": "共用词（各片报上来的，读取中…）"
+  },
+  "done": "Done",
+  "@done": {
+    "description": "共用词（各片报上来的，完成）"
+  },
+  "online": "Online",
+  "@online": {
+    "description": "共用词（各片报上来的，在线）"
+  },
+  "offline": "Offline",
+  "@offline": {
+    "description": "共用词（各片报上来的，离线）"
+  },
+  "quit": "Quit",
+  "@quit": {
+    "description": "共用词（各片报上来的，退出）"
+  },
+  "paste": "Paste",
+  "@paste": {
+    "description": "共用词（各片报上来的，粘贴）"
+  },
+  "more": "More",
+  "@more": {
+    "description": "共用词（各片报上来的，更多）"
+  },
+  "send": "Send",
+  "@send": {
+    "description": "共用词（各片报上来的，发送）"
+  },
+  "gotIt": "Got it",
+  "@gotIt": {
+    "description": "共用词（各片报上来的，知道了）"
+  },
+  "openSystemSettings": "Open System Settings",
+  "@openSystemSettings": {
+    "description": "共用词（各片报上来的，打开系统设置）"
+  },
+  "thisDevice": "This device",
+  "@thisDevice": {
+    "description": "共用词（各片报上来的，本机）"
+  },
+  "reconnect": "Reconnect",
+  "@reconnect": {
+    "description": "共用词（各片报上来的，重连）"
+  },
+  "disconnect": "Disconnect",
+  "@disconnect": {
+    "description": "共用词（各片报上来的，断开）"
+  },
+  "share": "Share",
+  "@share": {
+    "description": "共用词（各片报上来的，分享）"
+  },
+  "restoreDefaults": "Restore defaults",
+  "@restoreDefaults": {
+    "description": "共用词（各片报上来的，恢复默认）"
+  },
+  "notSet": "Not set",
+  "@notSet": {
+    "description": "共用词（各片报上来的，未设置）"
+  },
+  "later": "Later",
+  "@later": {
+    "description": "共用词（各片报上来的，稍后）"
+  },
+  "install": "Install",
+  "@install": {
+    "description": "共用词（各片报上来的，安装）"
+  },
+  "unknown": "Unknown",
+  "@unknown": {
+    "description": "共用词（各片报上来的，未知）"
+  },
+  "connecting": "Connecting",
+  "@connecting": {
+    "description": "共用词（各片报上来的，连接中）"
+  },
+  "open": "Open",
+  "@open": {
+    "description": "共用词（各片报上来的，打开）"
+  },
+  "newItem": "New",
+  "@newItem": {
+    "description": "共用词（各片报上来的，新建）"
+  },
+  "allow": "Allow",
+  "@allow": {
+    "description": "共用词（各片报上来的，允许）"
   }
 }

@@ -292,24 +292,6 @@ class ServiceL10nJa extends ServiceL10n {
   String get svcCompDescHost => '起動後にこのコンピューターのホストを仕事に戻し、定期タスクを時間どおりに実行します';
 
   @override
-  String get svcCompStatusUnsupported => 'このデバイスでは使えません';
-
-  @override
-  String get svcCompStatusStarting => 'オンにしています…';
-
-  @override
-  String get svcCompStatusRunning => '実行中';
-
-  @override
-  String get svcCompStatusDegraded => '一部のみ使用可';
-
-  @override
-  String get svcCompStatusError => 'エラー';
-
-  @override
-  String get svcCompStatusOff => 'オフ';
-
-  @override
   String get svcHsetSlow => 'ホストのフォルダーの読み込みに時間がかかりすぎました。少し待ってからもう一度お試しください。';
 
   @override

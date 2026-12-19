@@ -29,6 +29,7 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    LanguagePlugin.register(messenger: flutterViewController.engine.binaryMessenger)
     UnlockPlugin.register(with: flutterViewController.registrar(forPlugin: "RappUnlock"))
     SessionPlugin.register(with: flutterViewController.registrar(forPlugin: "RappSession"))
     SecureInputPlugin.register(with: flutterViewController.registrar(forPlugin: "RappSecureInput"), window: self)

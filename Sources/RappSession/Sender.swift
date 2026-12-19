@@ -91,7 +91,7 @@ public final class Sender {
         case let .text(text):
             upload(item: counters.nextItem(), kind: .text, uti: typeUTF8Text, name: "", data: .bytes(Array(text.utf8)))
         case let .chunk(chip):
-            guard let payload = r.payloads[chip] else { return finish(failure: "找不到这一块的内容") }
+            guard let payload = r.payloads[chip] else { return finish(failure: L10n.blockMissing) }
             // A text block short enough for a `paste` goes inline, like typed text.
             if case let .text(text) = payload, !needsUpload(text) { return paste(.text(text)) }
             // The number goes on the block first, so a resend after a failure continues this upload.

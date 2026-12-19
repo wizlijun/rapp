@@ -6,6 +6,7 @@
 // cell, it does not go anywhere).
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../layout/layout_area.dart';
 import '../layout/layout_card.dart';
 import '../layout/layout_model.dart';
@@ -60,7 +61,7 @@ class SessionList extends StatelessWidget {
       children: [
         ...header,
         if (recent.isNotEmpty) ...[
-          const SessionGroupTitle('最近', key: Key('group-recent')),
+          SessionGroupTitle(context.uiMWords.sessionSwitcherRecent, key: const Key('group-recent')),
           for (final e in recent)
             Padding(
               key: ValueKey('recent-${e.key}'),
@@ -107,16 +108,16 @@ class SessionList extends StatelessWidget {
                 ),
               ),
         ],
-        ..._elsewhere(elsewhere.inside, ''),
-        if (pick == null) _others(elsewhere.outside),
+        ..._elsewhere(context, elsewhere.inside, ''),
+        if (pick == null) _others(context, elsewhere.outside),
       ],
     );
   }
 
   /// 别处开着, under its title, keys `<prefix>elsewhere-<key>`; [outside] cards take the scope with them.
-  List<Widget> _elsewhere(List<SessionEntry> entries, String prefix, {bool outside = false}) => [
+  List<Widget> _elsewhere(BuildContext context, List<SessionEntry> entries, String prefix, {bool outside = false}) => [
         if (entries.isNotEmpty) ...[
-          SessionGroupTitle('别处开着', key: Key('${prefix}group-elsewhere')),
+          SessionGroupTitle(context.uiMWords.sessionsTabElsewhere, key: Key('${prefix}group-elsewhere')),
           for (final (entry: e, :depth, :by) in nestEntries(state, entries))
             Padding(
               key: ValueKey('${prefix}elsewhere-${e.key}'),
@@ -135,7 +136,7 @@ class SessionList extends StatelessWidget {
       ];
 
   /// 「其他 N」: the layouts, sessions and [elsewhere] cards outside the scope, layouts first. Nothing in 全部.
-  Widget _others(List<SessionEntry> elsewhere) {
+  Widget _others(BuildContext context, List<SessionEntry> elsewhere) {
     final layouts = state.outsideLayouts;
     final entries = state.outsideEntries;
     final order = state.layoutsInOrder;
@@ -176,7 +177,7 @@ class SessionList extends StatelessWidget {
               ),
             ),
         ],
-        ..._elsewhere(elsewhere, 'other-', outside: true),
+        ..._elsewhere(context, elsewhere, 'other-', outside: true),
       ],
     );
   }

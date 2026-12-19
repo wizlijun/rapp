@@ -10,6 +10,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../embed/session_copy.dart';
 import '../embed/session_port.dart';
+import '../l10n/embed/embed_words.dart';
 import '../user_input.dart';
 import 'attach_source.dart';
 import 'attach_store.dart';
@@ -21,32 +22,32 @@ import 'term_wire.dart';
 /// The most one paste may be, in UTF-8 bytes (`MAX_PASTE` in the worker).
 const int maxPaste = 1048576;
 
-const pasteTooLong = '太长了：终端一次最多贴 1 MiB';
-const termNoAttach = '终端会话不支持';
-const termNoText = '剪贴板里没有文字：终端会话不能贴图片或文件';
-const pasteFailed = '没有贴进去';
-const linkGone = '连接断了';
-const nothingToPaste = '剪贴板里没有能贴的东西';
-const attachFailed = '附件没能加上';
-const pickFailed = '没有加上，再试一次';
-const termOver = '那个终端已经结束';
+String get pasteTooLong => embedNow.termSessionPortTooLong;
+String get termNoAttach => embedNow.termSessionPortNoAttach;
+String get termNoText => embedNow.termSessionPortNoText;
+String get pasteFailed => embedNow.termSessionPortPasteFailed;
+String get linkGone => embedNow.termSessionPortLinkGone;
+String get nothingToPaste => embedNow.termSessionPortNothingToPaste;
+String get attachFailed => embedNow.termSessionPortAttachFailed;
+String get pickFailed => embedNow.termSessionPortPickFailed;
+String get termOver => embedNow.termSessionPortTermOver;
 
 /// 复位窗口 on a device whose rApp predates it (proto 4).
-const termResetTooOld = '这台设备的 rApp 太旧，不能复位窗口：先升级它';
-const termTabOver = '那个标签已经结束，没有贴进去';
-const sendCancelled = '已取消';
+String get termResetTooOld => embedNow.termSessionPortResetTooOld;
+String get termTabOver => embedNow.termSessionPortTabOver;
+String get sendCancelled => embedNow.termSessionPortCancelled;
 
 /// Why an attachment did not get to the device, for a person; [why] is a [FileError]'s.
 String putWord(String why) => switch (why) {
-      'unknown op' || 'old version' || 'unknown cmd' => '对方的 rApp 太旧，收不了附件，先升级',
-      oldService => '本机的 rApp 服务太旧，重启 rApp 再试',
-      'offline' => '连不上对方',
+      'unknown op' || 'old version' || 'unknown cmd' => embedNow.termSessionPortPutTooOld,
+      oldService => embedNow.termSessionPortOldService,
+      'offline' => embedNow.termSessionPortOffline,
       'denied' => attachDenied,
-      'no space' => '对方空间不够',
+      'no space' => embedNow.termSessionPortNoSpace,
       'no session' => termOver,
-      brokenOff => '传到一半断了，重试会接着传',
-      noAnswer => '对方没有回话，附件可能已经送到；重试不会重复送',
-      _ => '附件没有送到',
+      brokenOff => embedNow.termSessionPortBrokenOff,
+      noAnswer => embedNow.termSessionPortNoAnswer,
+      _ => embedNow.termSessionPortPutFailed,
     };
 
 /// The writing panel's paste rule (W14): under 800 characters and under 10 lines goes in as text, else a block.
@@ -540,9 +541,9 @@ class TermSessionPort extends SessionPort {
           return _pasteText(h, text);
         case SessionCopy(kind: 'image' || 'files') when !_takes(h):
           dropCopies(copy);
-          return const PasteResult(status: termNoText);
+          return PasteResult(status: termNoText);
         case SessionCopy(kind: 'image', :final bytes?):
-          if (bytes.length > maxAttach) return const PasteResult(status: attachTooBig);
+          if (bytes.length > maxAttach) return PasteResult(status: attachTooBig);
           return _chips(h, [await h.files.addImage(bytes, jpeg: copy.uti == 'public.jpeg')]);
         case SessionCopy(kind: 'files', files: final paths) when paths.isNotEmpty:
           return await _addGiven(h, paths, of, why);
@@ -552,7 +553,7 @@ class TermSessionPort extends SessionPort {
           return PasteResult(status: _source == null ? termNoText : nothingToPaste);
       }
     } catch (_) {
-      return const PasteResult(status: attachFailed);
+      return PasteResult(status: attachFailed);
     }
   }
 
@@ -562,7 +563,8 @@ class TermSessionPort extends SessionPort {
     h.texts[n] = text;
     final lines = '\n'.allMatches(text).length + 1;
     return PasteResult(blocks: [
-      BlockChip(n, '[贴入文字 #$n +$lines 行]', kind: 'text', bytes: utf8.encode(text).length, text: text),
+      BlockChip(n, embedNow.termSessionPortTextBlock(n, lines),
+          kind: 'text', bytes: utf8.encode(text).length, text: text),
     ]);
   }
 
@@ -581,7 +583,7 @@ class TermSessionPort extends SessionPort {
   /// Lets the user pick attachments from [kind].
   Future<PasteResult> composerAttachKind(Object sid, AttachKind kind) async {
     final h = _held[sid], of = Object();
-    if (h == null || !_takes(h)) return const PasteResult(status: termNoAttach);
+    if (h == null || !_takes(h)) return PasteResult(status: termNoAttach);
     try {
       try {
         return _called(of, await _addGiven(h, await _source!.pick(kind, coming: () => _comes(h, of)), of));
@@ -596,7 +598,7 @@ class TermSessionPort extends SessionPort {
   /// Files dropped on the terminal.
   Future<PasteResult> addDropped(Object sid, List<String> paths) async {
     final h = _held[sid], of = Object();
-    return h != null && _takes(h) ? _called(of, await _add(h, paths, of)) : const PasteResult(status: termNoAttach);
+    return h != null && _takes(h) ? _called(of, await _add(h, paths, of)) : PasteResult(status: termNoAttach);
   }
 
   /// Files for the writing panel [h] are on their way, those of the paste, pick or drop [of]. It may have another session by
@@ -642,7 +644,7 @@ class TermSessionPort extends SessionPort {
   PasteResult _chips(_Held h, List<Attachment> added, [String? refusal]) => PasteResult(blocks: [
         for (final a in added)
           if (h.files[a.n] != null)
-            BlockChip(a.n, a.image ? '[图片 #${a.n}]' : '[${a.name}]',
+            BlockChip(a.n, a.image ? embedNow.termSessionPortImageBlock(a.n) : '[${a.name}]',
                 kind: a.image ? 'image' : 'file', bytes: a.bytes, name: a.name, path: a.staged),
       ], status: refusal);
 
@@ -706,7 +708,7 @@ class TermSessionPort extends SessionPort {
       final r = _rounds[sid] = _Round(sid, to, done);
       String? why;
       for (final (i, a) in attached.indexed) {
-        why = await _put(r, at, a, '正在送 ${i + 1}/${attached.length} ${a.name}');
+        why = await _put(r, at, a, embedNow.termSessionPortSending(i + 1, attached.length, a.name));
         if (r.ended.isCompleted) return; // [_breakRound] said why
         if (why != null) break;
       }

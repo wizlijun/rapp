@@ -2,6 +2,7 @@
 // it still takes; and how far the other device is with a preview it makes.
 import 'dart:math' as math;
 
+import '../l10n/embed/embed_words.dart';
 import '../ui/load_row.dart' show memBytes;
 
 /// How fast bytes come: bytes a second over the last 3 s.
@@ -39,7 +40,7 @@ String gettingWords(String name, int got, int size, double? rate) {
   if (size <= 0) return name;
   final far = '$name ${_inUnitOf(got, size)} / ${memBytes(size)}';
   if (rate == null || rate <= 0) return far;
-  return '$far · ${memBytes(rate)}/s · 还要 ${_left(math.max(0, size - got) / rate)}';
+  return embedNow.getProgressLeft(far, memBytes(rate), _left(math.max(0, size - got) / rate));
 }
 
 /// [b] in the unit [memBytes] writes [size] in, by its rules; without the unit.
@@ -55,10 +56,11 @@ String _inUnitOf(int b, int size) {
 
 /// Seconds to the nearest, at least 1; minutes rounded up from a minute on; hours rounded up from 2 h on.
 String _left(double seconds) {
-  if (seconds < 59.5) return '${math.max(1, seconds.round())} 秒';
-  if (seconds < 2 * 3600) return '${(seconds / 60).ceil()} 分钟';
-  return '${(seconds / 3600).ceil()} 小时';
+  if (seconds < 59.5) return embedNow.getProgressSeconds(math.max(1, seconds.round()));
+  if (seconds < 2 * 3600) return embedNow.getProgressMinutes((seconds / 60).ceil());
+  return embedNow.getProgressHours((seconds / 3600).ceil());
 }
 
 /// How far the other device is with the preview of [name]: [pct] made, or [ahead] others before it in the queue.
-String makingWords(String name, int pct, int ahead) => ahead > 0 ? '排队压缩 $name（前面还有 $ahead 个）' : '正在压缩 $name $pct%';
+String makingWords(String name, int pct, int ahead) =>
+    ahead > 0 ? embedNow.getProgressQueued(name, ahead) : embedNow.getProgressMaking(name, pct);

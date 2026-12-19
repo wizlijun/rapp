@@ -1,6 +1,7 @@
 #include "my_application.h"
 #include "rapp_canvas.h"
 #include "rapp_desktop.h"
+#include "rapp_words.h"
 
 #include <flutter_linux/flutter_linux.h>
 #include <initializer_list>
@@ -30,6 +31,38 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   const GdkRGBA transparent = {0, 0, 0, 0};
   fl_view_set_background_color(view, &transparent);
   gtk_widget_show(window);
+}
+
+// 'rapp/language' 'setLanguage' with 'en' / 'zh' / 'ja' (a string, or a map with "language"): the
+// words the shell draws itself follow the app's language from then on (rapp_words.h). One process,
+// one language, whichever engine sends it.
+static void language_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
+  if (g_strcmp0(fl_method_call_get_name(call), "setLanguage") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  FlValue* args = fl_method_call_get_args(call);
+  if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+    args = fl_value_lookup_string(args, "language");
+  }
+  const char* tag = args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_STRING
+                        ? fl_value_get_string(args)
+                        : nullptr;
+  if (!rapp::set_language(tag)) {
+    fl_method_call_respond_error(call, "bad_language",
+                                 "setLanguage takes en, zh or ja", nullptr, nullptr);
+    return;
+  }
+  fl_method_call_respond_success(call, nullptr, nullptr);
+}
+
+static void register_language(FlView* view) {
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  FlMethodChannel* channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "rapp/language",
+      FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(channel, language_call, nullptr, nullptr);
+  g_object_set_data_full(G_OBJECT(view), "rapp-language", channel, g_object_unref);
 }
 
 // Both roles live in one process, with at most one window/engine per role.
@@ -98,6 +131,7 @@ static void show_window(GApplication* application, gboolean connection_manager,
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  register_language(view);
   rapp_desktop_register(view, window);
   if (!connection_manager) {
     rapp_canvas_register(

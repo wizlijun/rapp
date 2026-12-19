@@ -2,6 +2,7 @@
 // Command construction and the plist are pure; only [ServiceController] runs anything.
 import 'dart:io';
 
+import 'l10n/root/root_now.dart';
 import 'paths.dart';
 import 'system_open.dart';
 
@@ -289,9 +290,9 @@ class ServiceController {
       }
       return null;
     } on FileSystemException catch (e) {
-      return '服务配置没写成功：${e.osError?.message ?? e.message}';
+      return rootNow.serviceControlConfigFailed(e.osError?.message ?? e.message);
     } on ProcessException catch (e) {
-      return '服务命令没执行成功：${e.message}';
+      return rootNow.serviceControlCommandFailed(e.message);
     }
   }
 

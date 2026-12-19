@@ -6,6 +6,7 @@ import '../ui/main_state.dart';
 import '../ui/session_switcher.dart';
 import 'layout_model.dart';
 import '../ui/popup_motion.dart';
+import '../l10n/words.dart';
 
 /// Asks for a session; its key, or null on a tap outside. [title] heads the dialog.
 Future<String?> showSessionPicker(BuildContext context, MainState state, {String? title}) => showDialog<String>(
@@ -19,7 +20,7 @@ Future<String?> showSessionPicker(BuildContext context, MainState state, {String
           child: ListenableBuilder(
             listenable: state,
             builder: (context, _) => sessionListGroups(state, all: true).isEmpty
-                ? const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('还没有开着的会话'))
+                ? Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: Text(context.phoneWords.sessionPickerNone))
                 : SessionList(state, onPick: (key) => Navigator.pop(context, key)),
           ),
         ),
@@ -29,7 +30,7 @@ Future<String?> showSessionPicker(BuildContext context, MainState state, {String
 /// 「放进第 N 格」: picks a session and puts it in cell [n]. A card that is not open (a labelled one) opens into the
 /// cell, as 「重开」 does: the cell takes it while it is still as it was when picked.
 Future<void> pickIntoCell(BuildContext context, MainState state, int n) async {
-  final key = await showSessionPicker(context, state, title: '放进第 $n 格');
+  final key = await showSessionPicker(context, state, title: context.phoneWords.sessionPickerInto('$n'));
   if (key == null) return;
   final l = state.loadedLayout;
   final standby = state.standbyEntries.where((e) => e.key == key).firstOrNull;

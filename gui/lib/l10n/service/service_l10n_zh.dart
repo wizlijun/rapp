@@ -292,24 +292,6 @@ class ServiceL10nZh extends ServiceL10n {
   String get svcCompDescHost => '开机后让这台电脑的 Host 回到岗位，到点做它的定时任务';
 
   @override
-  String get svcCompStatusUnsupported => '这台设备不支持';
-
-  @override
-  String get svcCompStatusStarting => '正在开启…';
-
-  @override
-  String get svcCompStatusRunning => '运行中';
-
-  @override
-  String get svcCompStatusDegraded => '部分可用';
-
-  @override
-  String get svcCompStatusError => '出错';
-
-  @override
-  String get svcCompStatusOff => '关';
-
-  @override
   String get svcHsetSlow => '读 Host 目录太慢，过一会儿再试';
 
   @override

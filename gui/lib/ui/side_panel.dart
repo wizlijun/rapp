@@ -13,6 +13,7 @@ import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
 import '../files/from_list.dart' show FromSizeRow;
 import '../l10n/language.dart';
+import '../l10n/ui_m/ui_m_l10n.dart';
 import '../l10n/words.dart';
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
@@ -43,11 +44,11 @@ List<PanelTab> tabOrder(FirstLayer f) => [
       PanelTab.resources,
     ];
 
-String _tabLabel(PanelTab t) => switch (t) {
-      PanelTab.sessions => '会话',
-      PanelTab.devices => '设备',
-      PanelTab.projects => '项目',
-      PanelTab.resources => '资源',
+String _tabLabel(PanelTab t, UiML10n w) => switch (t) {
+      PanelTab.sessions => w.sidePanelTabSessions,
+      PanelTab.devices => w.sidePanelTabDevices,
+      PanelTab.projects => w.sidePanelTabProjects,
+      PanelTab.resources => w.sidePanelTabResources,
     };
 
 /// The panel's width in a [window] this wide: half of it, the same for every tab.
@@ -117,7 +118,7 @@ class SidePanel extends StatelessWidget {
                             child: LayoutBuilder(builder: (context, available) {
                               final tabs = tabOrder(state.prefs.first);
                               Widget chip(PanelTab tab) => TabChip(
-                                key: Key('tab-${tab.name}'), label: _tabLabel(tab),
+                                key: Key('tab-${tab.name}'), label: _tabLabel(tab, context.uiMWords),
                                 selected: _selected(tab), onTap: () => _tab(tab),
                             );
                             if (available.maxWidth >= tabs.length * tabWidth + (tabs.length - 1) * 6) {
@@ -140,7 +141,7 @@ class SidePanel extends StatelessWidget {
                         ),
                         IconButton(
                           key: const Key('panel-close'),
-                          tooltip: '收起面板',
+                          tooltip: context.uiMWords.sidePanelClosePanel,
                           constraints: const BoxConstraints(
                             minWidth: 48,
                             minHeight: 48,
@@ -192,7 +193,7 @@ class SidePanel extends StatelessWidget {
       // Selected and unselected glyphs can have different widths with real fonts.
       for (final weight in weights) {
         final painter = TextPainter(
-          text: TextSpan(text: _tabLabel(tab), style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: weight)),
+          text: TextSpan(text: _tabLabel(tab, context.uiMWords), style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: weight)),
           textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context),
           locale: Localizations.maybeLocaleOf(context), maxLines: 1,
         )..layout();
@@ -226,6 +227,7 @@ class _Footer extends StatelessWidget {
     // theme's text style instead of merging into it, so the size and font are given in full.
     final small = Theme.of(context).textTheme.bodyMedium!.copyWith(
           color: t.text, fontSize: settingsTextSize(t.textSize), height: 1.3);
+    final w = context.uiMWords;
     final folded = state.prefs.settingsFolded;
     final rowHeight = settingsRowHeight(Theme.of(context).platform);
     Widget box<T>(Key key, T value, List<(T, String)> items, void Function(T) onChanged) => RappDropdown<T>(
@@ -282,31 +284,31 @@ class _Footer extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             box(const Key('first-dropdown'), state.prefs.first,
-                const [(FirstLayer.device, '设备在前'), (FirstLayer.project, '项目在前')], state.setFirst),
+                [(FirstLayer.device, w.sidePanelDevicesFirst), (FirstLayer.project, w.sidePanelProjectsFirst)], state.setFirst),
             const SizedBox(height: 4),
-            toggle(const Key('start-fullscreen'), '启动时全屏', state.prefs.startFullscreen, state.setStartFullscreen),
-            toggle(const Key('auto-save-traffic'), '网络差时自动省流量', state.prefs.autoSaveTraffic,
+            toggle(const Key('start-fullscreen'), w.sidePanelStartFullscreen, state.prefs.startFullscreen, state.setStartFullscreen),
+            toggle(const Key('auto-save-traffic'), w.sidePanelAutoSaveTraffic, state.prefs.autoSaveTraffic,
                 state.setAutoSaveTraffic),
-            toggle(const Key('input-history'), '记下写作面板发出去的话', state.prefs.inputHistory, state.setInputHistory,
-                note: '存在数据目录的 inputs/ 里，会同步到你所有的设备'),
-            toggle(const Key('needs-log'), '记下提醒和我的处理', state.prefs.needsLog, state.setNeedsLog,
-                note: '「需要你」里出现了什么、你怎么处理的，存在数据目录的 needs-log/ 里，只在这台设备上'),
+            toggle(const Key('input-history'), w.sidePanelInputHistory, state.prefs.inputHistory, state.setInputHistory,
+                note: w.sidePanelInputHistoryNote),
+            toggle(const Key('needs-log'), w.sidePanelNeedsLog, state.prefs.needsLog, state.setNeedsLog,
+                note: w.sidePanelNeedsLogNote),
             // Of this computer's service, not of this app.
             if (state.termHistory case final on?)
-              toggle(const Key('term-history'), '记录终端历史', on, state.setTermHistory,
-                  note: '这台电脑上的终端：你说过的话和程序每次停下的那一屏。只存在这台电脑上'),
+              toggle(const Key('term-history'), w.sidePanelTermHistory, on, state.setTermHistory,
+                  note: w.sidePanelTermHistoryNote),
             AskOverRow(state: state, style: small),
             FromSizeRow(state: state, style: small),
             // The built-in browser's, on a tablet.
             if (webDataHere) WebDataRow(style: small),
             // Only where there is a local input method to switch (not Windows/Android).
             if (state.imeIntent != null)
-              toggle(const Key('ime-intent-switch'), '打开写作版时切到中文，回到画面时切回英文', state.prefs.imeIntent,
+              toggle(const Key('ime-intent-switch'), w.sidePanelImeIntent, state.prefs.imeIntent,
                   state.setImeIntent),
             if (!storeBuild &&
                 (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android))
-              toggle(const Key('rime-switch'), '实体键盘用内置输入法', state.prefs.rimeEnabled, state.setRimeEnabled,
-                  note: 'Rime 雾凇拼音，候选在文字下一行'),
+              toggle(const Key('rime-switch'), w.sidePanelRime, state.prefs.rimeEnabled, state.setRimeEnabled,
+                  note: w.sidePanelRimeNote),
             if (defaultTargetPlatform == TargetPlatform.macOS ||
                 defaultTargetPlatform == TargetPlatform.linux ||
                 defaultTargetPlatform == TargetPlatform.windows)
@@ -318,8 +320,8 @@ class _Footer extends StatelessWidget {
               child: SizedBox(
                 height: rowHeight,
                 child: Row(children: [
-                  Expanded(child: Text('常用语', style: small)),
-                  Text(state.prefs.phraseStrip ? '${state.quick.phrases.whereType<Phrase>().length} 条' : '已关',
+                  Expanded(child: Text(w.sidePanelPhrases, style: small)),
+                  Text(state.prefs.phraseStrip ? w.sidePanelPhraseCount(state.quick.phrases.whereType<Phrase>().length) : w.sidePanelOff,
                       style: small.copyWith(color: t.muted)),
                   Icon(Icons.chevron_right, color: t.muted, size: 18),
                 ]),
@@ -332,8 +334,8 @@ class _Footer extends StatelessWidget {
               child: SizedBox(
                 height: rowHeight,
                 child: Row(children: [
-                  Expanded(child: Text('命令', style: small)),
-                  Text('${state.quick.phrases.whereType<StripCmd>().length} 个', style: small.copyWith(color: t.muted)),
+                  Expanded(child: Text(w.sidePanelCommands, style: small)),
+                  Text(w.sidePanelCmdCount(state.quick.phrases.whereType<StripCmd>().length), style: small.copyWith(color: t.muted)),
                   Icon(Icons.chevron_right, color: t.muted, size: 18),
                 ]),
               ),
@@ -345,7 +347,7 @@ class _Footer extends StatelessWidget {
               child: SizedBox(
                 height: rowHeight,
                 child: Row(children: [
-                  Expanded(child: Text('键盘布局', style: small)),
+                  Expanded(child: Text(w.sidePanelKeyboardLayout, style: small)),
                   Icon(Icons.chevron_right, color: t.muted, size: 18),
                 ]),
               ),
@@ -358,43 +360,43 @@ class _Footer extends StatelessWidget {
               child: SizedBox(
                 height: rowHeight,
                 child: Row(children: [
-                  Expanded(child: Text('组件', style: small)),
+                  Expanded(child: Text(w.sidePanelComponents, style: small)),
                   Icon(Icons.chevron_right, color: t.muted, size: 18),
                 ]),
               ),
             ),
             if (state.dictation != null)
-              toggle(const Key('dictation-direct'), '豆包说完直接发到远端', state.prefs.dictationDirect,
+              toggle(const Key('dictation-direct'), w.sidePanelDictationDirect, state.prefs.dictationDirect,
                   state.setDictationDirect,
-                  note: '看着远程画面用豆包输入法说话，文字直接发过去；回车按「直接回车且隐藏」'),
+                  note: w.sidePanelDictationDirectNote),
             if (state.voiceSwitchable)
-              toggle(const Key('builtin-voice'), '内置语音输入', state.builtinVoice, state.setBuiltinVoice,
-                  note: state.voiceIme ? '这台电脑装了语音输入法，所以默认关；打开后有「按住说话」和语音快捷键' : '「按住说话」和语音快捷键'),
+              toggle(const Key('builtin-voice'), w.sidePanelBuiltinVoice, state.builtinVoice, state.setBuiltinVoice,
+                  note: state.voiceIme ? w.sidePanelBuiltinVoiceNoteIme : w.sidePanelBuiltinVoiceNote),
             if (state.builtinVoice) ...[
               VoiceEngineRow(voice: state.voice, style: small),
               if (defaultTargetPlatform == TargetPlatform.macOS ||
                   defaultTargetPlatform == TargetPlatform.linux ||
                   defaultTargetPlatform == TargetPlatform.windows)
                 _VoiceHotkeyRow(state: state, style: small, minHeight: rowHeight),
-              toggle(const Key('voice-ai-tidy'), '长语音先让 AI 整理', state.prefs.voiceAiTidy, state.setVoiceAiTidy,
-                  note: '超过 10 个字时，先用 LLM 接入点整理再发'),
+              toggle(const Key('voice-ai-tidy'), w.sidePanelVoiceAiTidy, state.prefs.voiceAiTidy, state.setVoiceAiTidy,
+                  note: w.sidePanelVoiceAiTidyNote),
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
                   Expanded(
-                    child: Text('发给聊天软件的话按『对人』整理（保留口气，不分点），其余按『提示词』；在整理气泡上点用途可改',
+                    child: Text(w.sidePanelVoiceTidyModeNote,
                         key: const Key('voice-tidy-mode-note'), style: small.copyWith(color: t.muted)),
                   ),
                   const SizedBox(width: 8),
                   RappButton.quiet(
                     key: const Key('voice-tidy-mode-reset'),
-                    label: '恢复默认',
+                    label: w.sidePanelResetDefault,
                     onPressed: state.prefs.voiceTidyMode.isEmpty ? null : state.resetVoiceTidyModes,
                   ),
                 ]),
               ),
-              toggle(const Key('voice-ai-think'), 'AI 整理时先思考', state.prefs.voiceAiThink, state.setVoiceAiThink,
-                  note: '新名词更准，出字慢 1～2 秒'),
+              toggle(const Key('voice-ai-think'), w.sidePanelVoiceAiThink, state.prefs.voiceAiThink, state.setVoiceAiThink,
+                  note: w.sidePanelVoiceAiThinkNote),
               VoiceLearnedRow(state: state, style: small),
             ],
             LlmSettingsRow(state: state, style: small),
@@ -410,7 +412,7 @@ class _Footer extends StatelessWidget {
                 child: SizedBox(
                   height: rowHeight,
                   child: Row(children: [
-                    Expanded(child: Text('放行', style: small)),
+                    Expanded(child: Text(w.sidePanelTrust, style: small)),
                     Icon(Icons.chevron_right, color: t.muted, size: 18),
                   ]),
                 ),
@@ -422,7 +424,7 @@ class _Footer extends StatelessWidget {
               child: SizedBox(
                 height: rowHeight,
                 child: Row(children: [
-                  Expanded(child: Text('开源许可', style: small)),
+                  Expanded(child: Text(w.sidePanelLicenses, style: small)),
                   Icon(Icons.chevron_right, color: t.muted, size: 18),
                 ]),
               ),
@@ -514,6 +516,7 @@ class _VoiceHotkeyRowState extends State<_VoiceHotkeyRow> {
     final t = RappTokens.of(context);
     final style = widget.style;
     final recording = _recorder != null;
+    final w = context.uiMWords;
     Widget button(String key, String label, VoidCallback onPressed) =>
         RappButton.secondary(key: Key(key), label: label, onPressed: onPressed);
     final row = Padding(
@@ -524,12 +527,12 @@ class _VoiceHotkeyRowState extends State<_VoiceHotkeyRow> {
           ConstrainedBox(
             constraints: BoxConstraints(minHeight: widget.minHeight),
             child: Row(children: [
-              Text('语音快捷键', style: style),
+              Text(w.sidePanelVoiceHotkey, style: style),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   recording
-                      ? '请按下快捷键…（Esc 取消）'
+                      ? w.sidePanelPressHotkey
                       : voiceHotkeyLabel(
                           widget.state.prefs.voiceHotkey,
                           linux: defaultTargetPlatform == TargetPlatform.linux,
@@ -542,13 +545,13 @@ class _VoiceHotkeyRowState extends State<_VoiceHotkeyRow> {
             ]),
           ),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            button('voice-hotkey-change', '改', _start),
-            button('voice-hotkey-off', '关', () => _set(VoiceHotkey.off)),
-            button('voice-hotkey-default', '恢复默认', () => _set(VoiceHotkey.standard)),
+            button('voice-hotkey-change', w.sidePanelChange, _start),
+            button('voice-hotkey-off', w.sidePanelTurnOff, () => _set(VoiceHotkey.off)),
+            button('voice-hotkey-default', w.sidePanelResetDefault, () => _set(VoiceHotkey.standard)),
           ]),
           if (defaultTargetPlatform == TargetPlatform.linux)
-            Text('本机识别 · 首次使用下载约 142MB 模型', style: style.copyWith(color: t.muted)),
-          if (recording && _rejected) Text('这个键不能用', style: style.copyWith(color: t.muted)),
+            Text(w.sidePanelLinuxVoiceNote, style: style.copyWith(color: t.muted)),
+          if (recording && _rejected) Text(w.sidePanelKeyNotAllowed, style: style.copyWith(color: t.muted)),
         ],
       ),
     );
@@ -627,12 +630,12 @@ class _ComposerHotkeyRowState extends State<_ComposerHotkeyRow> {
       case ComposerRecordSet(:final hotkey):
         final v = widget.state.prefs.voiceHotkey;
         if (!v.isOff && !v.isModifier && v.keyCode == hotkey.keyCode && v.modifiers == hotkey.modifiers) {
-          setState(() => _why = '和语音快捷键重了');
+          setState(() => _why = context.uiMWords.sidePanelSameAsVoiceHotkey);
         } else {
           _set(hotkey);
         }
       case ComposerRecordRejected():
-        setState(() => _why = '这个键不能用');
+        setState(() => _why = context.uiMWords.sidePanelKeyNotAllowed);
       case ComposerRecordAborted():
         _stop();
       case ComposerRecordPending():
@@ -645,6 +648,7 @@ class _ComposerHotkeyRowState extends State<_ComposerHotkeyRow> {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = widget.style;
+    final w = context.uiMWords;
     final h = widget.state.prefs.composerHotkey;
     final name = comboName(h.keyCode, h.modifiers,
         linux: defaultTargetPlatform == TargetPlatform.linux, windows: defaultTargetPlatform == TargetPlatform.windows);
@@ -658,11 +662,11 @@ class _ComposerHotkeyRowState extends State<_ComposerHotkeyRow> {
           ConstrainedBox(
             constraints: BoxConstraints(minHeight: widget.minHeight),
             child: Row(children: [
-              Text('写作面板快捷键', style: style),
+              Text(w.sidePanelComposerHotkey, style: style),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _recording ? '请按下快捷键…（Esc 取消）' : name,
+                  _recording ? w.sidePanelPressHotkey : name,
                   key: const Key('composer-hotkey-value'),
                   textAlign: TextAlign.end,
                   style: style.copyWith(color: t.muted),
@@ -671,11 +675,11 @@ class _ComposerHotkeyRowState extends State<_ComposerHotkeyRow> {
             ]),
           ),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            button('composer-hotkey-change', '改', _start),
-            button('composer-hotkey-default', '恢复默认',
+            button('composer-hotkey-change', w.sidePanelChange, _start),
+            button('composer-hotkey-default', w.sidePanelResetDefault,
                 h == ComposerHotkey.standard ? null : () => _set(ComposerHotkey.standard)),
           ]),
-          Text('打开写作面板，光标在面板和画面之间来回切', style: style.copyWith(color: t.muted)),
+          Text(w.sidePanelComposerHotkeyNote, style: style.copyWith(color: t.muted)),
           if (_recording && _why != null) Text(_why!, key: const Key('composer-hotkey-why'), style: style.copyWith(color: t.muted)),
         ],
       ),

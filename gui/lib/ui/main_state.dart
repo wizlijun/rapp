@@ -30,6 +30,7 @@ import '../embed/traffic_label.dart' show segments;
 import '../history/input_history.dart';
 import '../history/input_recorder.dart';
 import '../l10n/language.dart';
+import '../l10n/ui_m/ui_m_words.dart';
 import '../ai_usage_model.dart';
 import '../components_model.dart';
 import '../data_dir.dart' show writePrivate;
@@ -205,19 +206,19 @@ enum NeedKind { session, device, terminal, app, resource, component, aiUsage, ho
 /// 「需要你」's row for a kept terminal its device stopped opening again (kept-restart spec §5): [name] the terminal's,
 /// [device] the device's name, [n] how many times it had been opened again (taken away once more since).
 String keptStopText(String name, String device, int n) =>
-    '「$name」@ $device：10 分钟里断了 ${n + 1} 次，先不自动重开了。查一下原因，再点「恢复」';
+    uiMNow.msKeptStop(name, device, n + 1);
 
 /// 「需要你」's row for an AI terminal of a project on a tier below the project's least (model tier spec §6): [title]
 /// the card's, [mark] what its mark says, [tier] its tier, [project] the project's name, [least] what it asks.
 String modelTierText(String title, String mark, Tier tier, String project, Tier least) =>
-    '「$title」在用 $mark（${tierWord(tier)}档），项目「$project」要求至少${tierWord(least)}档';
+    uiMNow.msModelTier(title, mark, tierWord(tier), project, tierWord(least));
 
 /// 「需要你」's row for a command job that waits for 批准 (cron spec §10, §12): [NeedItem.target] `hostcron\n<device>\n<job>`,
 /// [NeedItem.title] the job's id, [NeedItem.device] its device. What it runs is not in the component list every device
 /// sees: the row only says one waits, and its settings (for key-trusted devices) show the rest.
 String hostCronText(Map pending) {
   final name = '${pending['name'] ?? ''}'.isEmpty ? '${pending['id']}' : '${pending['name']}';
-  return 'Host 加了一条定时命令「$name」（${pending['when'] ?? ''}），等你看过再批准';
+  return uiMNow.msHostCronPending(name, '${pending['when'] ?? ''}');
 }
 
 /// Writes this machine's approval of job [job] at [sig] (a person's, in this app) as the service's record: one file a
@@ -240,7 +241,7 @@ int workingTerms(TermList? l) => l == null ? 0 : l.terms.where((r) => !r.dead &&
 
 /// 「需要你」's row while this machine's component settings cannot be read (components spec §6); its button opens
 /// 本机's 组件 page.
-const componentsUnreadableText = '组件设置读不出来，已按默认运行';
+String get componentsUnreadableText => uiMNow.msComponentsUnreadable;
 
 /// One thing waiting for the person: a disconnected session ([target] its record key) or a
 /// device that dropped ([target] its id), or a text terminal blocked on the person ([target] its session id,
@@ -249,22 +250,20 @@ const componentsUnreadableText = '组件设置读不出来，已按默认运行'
 /// item), or this machine's component settings that cannot be read ([target] `components`), or an AI quota window over
 /// the line (device-tokens §13: [target] `ai\n<account and window>`, [title] the account and window, [level] how far
 /// over). Newer [seq] first.
-/// The name a project member is saved with when its terminal was gone before its row came (it is stored in the
-/// workspace). A marker as much as a word: [MainState._endedName] skips it. Translating it needs a stored empty name and
-/// old data's 已结束 read as empty (i18n spec §1.4 D7).
-const endedTermName = '已结束';
+// A project member whose terminal was gone before its row came is saved with an empty name (it is stored in the
+// workspace) and its session is called msEnded; old data's [legacyEndedTermName] reads as empty (i18n spec §1.4 D7).
 
 /// [MainState.offlineWord]'s word for an offline device. The phone's replies compare against this one constant (the
 /// tests drive them through [MainState.offlineWord]); translating it, they switch to [MainState.queuedDeviceOffline]
 /// together with their tests (i18n spec §1.4 D5).
-const deviceOfflineWord = '设备离线';
+String get deviceOfflineWord => uiMNow.msDeviceOffline;
 
 /// What a 常用 tile does ([MainState.favoriteAction]): opens, creates a new terminal, or restores the saved ones.
 enum FavoriteAction { open, create, restore }
 
 class NeedItem {
   const NeedItem(this.kind, this.target, this.text, this.seq,
-      {this.reconnectWord = '重连',
+      {String? reconnectWord,
       this.device,
       this.title,
       this.at = 0,
@@ -278,9 +277,10 @@ class NeedItem {
       String? key,
       String? sit})
       : _keyGiven = key,
-        _sitGiven = sit;
+        _sitGiven = sit,
+        _reconnectGiven = reconnectWord;
 
-  final String? _keyGiven, _sitGiven;
+  final String? _keyGiven, _sitGiven, _reconnectGiven;
 
   /// What kind of thing it is, for 这类以后不提醒 (needs-ignore spec §3): one terminal's asks, one device's going offline,
   /// one device's one load item, one quota window…
@@ -318,7 +318,9 @@ class NeedItem {
   /// A dropped session's app and why it dropped, as [text] says them (`<app> @ <device> 已断开：<why>`), so the phone's
   /// list need not cut them out of the words (i18n spec §1.4 D2).
   final String? sessionApp, sessionWhy;
-  final String reconnectWord;
+
+  /// The word on its reconnect button: 「重连」 unless given.
+  String get reconnectWord => _reconnectGiven ?? uiMNow.msReconnect;
   final String? device, title;
 
   /// Unix seconds it was first seen (the service's `since` for a service need); newest first.
@@ -348,7 +350,7 @@ class DeviceProbe {
 }
 
 /// Why a terminal session cannot open on a GUI without a terminal port.
-const noTermPortWord = '这台主控台还不能看终端会话';
+String get noTermPortWord => uiMNow.msNoTermPort;
 
 class LockBanner {
   const LockBanner(this.text, this.action);
@@ -381,22 +383,21 @@ class HostNotice {
 /// How long a host notice stays unless acted on or closed.
 const hostNoticeFor = Duration(seconds: 15);
 
-String coveredText(String name, {String? bundle}) {
-  final base = 'A 上「$name」的弹窗挡住了点击';
-  return bundle == 'consent.exe' ? '$base，请打开桌面会话处理' : base;
-}
-String openedText(String name) => 'A 上打开了「$name」';
+String coveredText(String name, {String? bundle}) =>
+    bundle == 'consent.exe' ? uiMNow.msCoveredDesktop(name) : uiMNow.msCovered(name);
+String openedText(String name) => uiMNow.msOpenedOnA(name);
 
-const desktopLockText = '远程电脑已锁屏；输入系统密码解锁';
-const childLockText = '远程电脑已锁屏；请在主窗口输入系统密码解锁';
-const userModeLockText = '这台电脑没装系统服务，要在本机解锁';
-const preloginCardText = '未登录，只能打开桌面';
-const elevatedBlockedHint = '这个窗口以管理员身份运行，这台电脑没装系统服务，不能远程操作';
-const sasBlockedHint = '这台电脑现在收不到 Ctrl+Alt+Del';
+String get desktopLockText => uiMNow.msDesktopLock;
+String get childLockText => uiMNow.msChildLock;
+String get userModeLockText => uiMNow.msUserModeLock;
+String get preloginCardText => uiMNow.msPreloginCard;
+String get elevatedBlockedHint => uiMNow.msElevatedBlocked;
+String get sasBlockedHint => uiMNow.msSasBlocked;
 
 /// A Mac whose screen another macOS account has (multi-account §4.3): the stage's words, and the card's shorter ones.
-const otherUserViewOnlyText = '别的用户正在用这台电脑的屏幕，现在只能看';
-const otherUserCardText = '别的用户在用屏幕，只能看';
+String get otherUserViewOnlyText => uiMNow.msOtherUserViewOnly;
+/// The card line of a desktop someone else is on (view only).
+String get otherUserCardText => uiMNow.msOtherUserCard;
 
 /// The `inputBlocked` reason a Mac host sends for it, every second while it lasts (reserved, as `elevated`).
 const otherUserBy = 'other user';
@@ -433,7 +434,7 @@ class _SitWatch {
 }
 
 /// A screen was plugged into A while its desktop is open: it is not opened by itself.
-const screenAddedHint = 'A 多了一块屏，在顶栏的屏幕菜单里切过去';
+String get screenAddedHint => uiMNow.msScreenAdded;
 
 /// Where a spoken sentence goes for a key that is not an embedded session (the phone card's reply path): returns a
 /// hint to show, or null when it went.
@@ -505,6 +506,8 @@ class MainState extends ChangeNotifier {
         llm = LlmEndpoint.load(data.localDir),
         llmApi = llmApi ?? const LlmApi(),
         _log = log ?? ((_) {}) {
+    // Words made outside a widget (uiMNow) and the theme's fonts speak the picked language from the start.
+    noteLanguage(prefs.language);
     recorder = InputRecorder(data: () => data, enabled: () => prefs.inputHistory,
         recordsApp: (a) => this.profiles.resolve(a).recordInput,
         log: _log, clock: clock);
@@ -521,9 +524,9 @@ class MainState extends ChangeNotifier {
     resources.addListener(notifyListeners);
     this.quick.addListener(notifyListeners);
     this.quick.dirOf = () => data.prefsDir();
-    this.quick.onSaveError = (e) => hint = '快捷区设置没有保存：${_fsReason(e)}';
+    this.quick.onSaveError = (e) => hint = uiMNow.msQuickNotSaved(_fsReason(e));
     final saveError = this.quick.lastSaveError; // a write at load, before the line above
-    if (saveError != null) hint = '快捷区设置没有保存：${_fsReason(saveError)}';
+    if (saveError != null) hint = uiMNow.msQuickNotSaved(_fsReason(saveError));
     _portSub = port?.events.listen(_onPortEvent);
     _termSub = termPort?.events.listen(_onPortEvent);
     termPort?.files = _filesApi;
@@ -567,7 +570,7 @@ class MainState extends ChangeNotifier {
     );
     this.profiles = profiles ?? AppProfileStore.load(data.sharedDir, null);
     final pp = this.profiles.problem;
-    if (pp != null) hint = hint.isEmpty ? pp : '$hint；$pp';
+    if (pp != null) hint = hint.isEmpty ? pp : hintJoin(hint, pp);
     this.profiles.addListener(_onProfiles);
     positions.dropExcept({for (final p in workspace.projects) p.id});
     _layout = LayoutControl(
@@ -710,7 +713,7 @@ class MainState extends ChangeNotifier {
     profiles.removeListener(_onProfiles);
     profiles = AppProfileStore.loadWith(d.sharedDir, profiles.builtin);
     final pp = profiles.problem;
-    if (pp != null) hint = hint.isEmpty ? pp : '$hint；$pp';
+    if (pp != null) hint = hint.isEmpty ? pp : hintJoin(hint, pp);
     profiles.addListener(_onProfiles);
     profiles.onCommit = appsDoc.saved;
     appsDoc.reload();
@@ -955,7 +958,7 @@ class MainState extends ChangeNotifier {
             unawaited(openOrSwitch(id, app, name));
             return null;
           }
-          final told = '已在 ${deviceName(id)} 上用 ${appNameOf(id, app, name)} 打开';
+          final told = uiMNow.msOpenedWith(deviceName(id), appNameOf(id, app, name));
           say(told);
           return told;
         },
@@ -1126,7 +1129,7 @@ class MainState extends ChangeNotifier {
   void _tidyAside(Object sid, String what) {
     final rs = remote[sid];
     if (rs == null || identical(rs, currentRemote)) return;
-    hint = '${rs.appName}：$what';
+    hint = uiMNow.msAppSays(rs.appName, what);
     notifyListeners();
   }
 
@@ -1196,7 +1199,7 @@ class MainState extends ChangeNotifier {
             return voiceBlocked;
           }
           final hint = sendVoice(state: this, session: rs, port: p, text: text, voice: voice);
-          if (hint == null && voice.ai != null) _tidyAside(s, '已用 AI 整理并发出');
+          if (hint == null && voice.ai != null) _tidyAside(s, uiMNow.msTidiedSent);
           if (hint == voiceWithAttachments) _tidyAside(s, voiceWithAttachments);
           return hint;
         },
@@ -1217,7 +1220,7 @@ class MainState extends ChangeNotifier {
             c.pendingHeard = VoiceHeard(heard: t.heard, fixed: text); // the fixed words, without the AI (D8)
           }
           c.open = true;
-          if (ai != null) _tidyAside(s, 'AI 整理好了，放在写作面板里');
+          if (ai != null) _tidyAside(s, uiMNow.msTidiedKept);
         },
         keep: (s, text) {
           final c = remote[s]?.composer;
@@ -1285,10 +1288,10 @@ class MainState extends ChangeNotifier {
         unawaited(rs.composer.keep(t, said: true));
         rs.composer.open = true;
         if (identical(r, currentRecord)) return;
-        hint = '刚才说的话放进了 ${r!.appName} 的输入框';
+        hint = uiMNow.msSaidKept(r!.appName);
       } else {
         unawaited(recorder.keepSaid(key, t));
-        hint = r == null ? '会话已经结束，刚才说的话下次打开它时在输入框里' : '刚才说的话放进了 ${r.appName} 的输入框';
+        hint = r == null ? uiMNow.msSaidKeptEnded : uiMNow.msSaidKept(r.appName);
       }
       notifyListeners();
     });
@@ -1516,7 +1519,7 @@ class MainState extends ChangeNotifier {
     final was = _hint;
     _hint = v;
     if (v.isEmpty || v == was) return;
-    if (was.isNotEmpty && v.startsWith('$was；') && hintHistory.firstOrNull?.text == was) {
+    if (was.isNotEmpty && v.startsWith(hintJoin(was, '')) && hintHistory.firstOrNull?.text == was) {
       hintHistory[0] = HintRecord(v, hintHistory[0].at);
       return;
     }
@@ -1563,7 +1566,7 @@ class MainState extends ChangeNotifier {
     _stateWasConnected = connected;
     if (sync.status == StateStatus.unreachable && sync.outage > _outageSeen) {
       _outageSeen = sync.outage;
-      _queue(HintRecord('中心服务连不上，先用本机的', _now()));
+      _queue(HintRecord(uiMNow.msCenterUnreachable, _now()));
     }
     _markPushedRows(sync);
     _checkCenterSize(sync.centerSize);
@@ -1612,7 +1615,7 @@ class MainState extends ChangeNotifier {
     final next = told.intersection(over).union(over);
     if (fresh.isNotEmpty) {
       final total = size.values.fold(0, (a, b) => a + b);
-      _queue(HintRecord('中心服务的数据有 ${bytesText(total)}，占得比较多，可以在「同步」里清理一下', _now()));
+      _queue(HintRecord(uiMNow.msCenterBig(bytesText(total)), _now()));
     }
     if (next.length != told.length || fresh.isNotEmpty) {
       try {
@@ -1717,7 +1720,7 @@ class MainState extends ChangeNotifier {
         if (row['src'] == 'app') {
           // A GUI client's state, inferred by some app from its screen.
           final title = _text(row['name']) ?? (session is String ? session : '');
-          return HintRecord('$title @ $name：${programWord(ps)}', when,
+          return HintRecord(uiMNow.msAtSays(title, name, programWord(ps)), when,
               device: known ? id : null,
               app: known && session is String ? session : null,
               title: title,
@@ -1728,14 +1731,14 @@ class MainState extends ChangeNotifier {
         final nm = _text(row['title']) ?? _text(row['name']);
         final host = row['host'];
         final title = termDisplayName(nm is String ? nm : '', host is String ? host : null);
-        return HintRecord('$title @ $name：${programWord(ps)}', when,
+        return HintRecord(uiMNow.msAtSays(title, name, programWord(ps)), when,
             device: known ? id : null,
             app: known && session is String ? session : null,
             title: title,
             lamp: programLamp(ps),
             eid: eid);
       case 'gap':
-        return HintRecord('$name 有一段状态没收到', when, eid: eid);
+        return HintRecord(uiMNow.msStateGap(name), when, eid: eid);
       default:
         return null;
     }
@@ -1744,7 +1747,7 @@ class MainState extends ChangeNotifier {
   /// Why a queued line about [termId] on [device] cannot be followed, in the word the list shows; null when it can.
   String? offlineWord(String device, String termId) {
     if (queuedDeviceOffline(device)) return deviceOfflineWord;
-    if (_records['$device/$termId']?.phase == Phase.disconnected) return '已断开';
+    if (_records['$device/$termId']?.phase == Phase.disconnected) return uiMNow.msDisconnected;
     return null;
   }
 
@@ -1793,7 +1796,7 @@ class MainState extends ChangeNotifier {
         if (first || was == now) continue;
         final title = termDisplayName(r.shown, r.host);
         if (_fromService) continue;
-        _queue(HintRecord('$title @ ${deviceName(device)}：${programWord(ps)}', _now(),
+        _queue(HintRecord(uiMNow.msAtSays(title, deviceName(device), programWord(ps)), _now(),
             device: device, app: r.id, title: title, lamp: programLamp(ps), term: true));
       }
       _psSeen.removeWhere((k, _) => k.startsWith('$device\n') && !live.contains(k));
@@ -1978,7 +1981,7 @@ class MainState extends ChangeNotifier {
   static const hostWakeWait = Duration(seconds: 30);
 
   /// Why a Host did not come up, when its component says nothing.
-  static const hostWakeNoTerm = '组件开了，但终端没出来';
+  static String get hostWakeNoTerm => uiMNow.msHostNoTerm;
 
   final _waking = <String>{};
 
@@ -1993,22 +1996,22 @@ class MainState extends ChangeNotifier {
       final name = hostPresenceOf(deviceId)?.name ?? 'Host';
       final src = hostComponentsOf(deviceId);
       if (src == null) {
-        say('$name没起来：连不上这台设备');
+        say(uiMNow.msHostNotUp(name, uiMNow.msCantReachDevice));
         return;
       }
       final bool stale;
       try {
         stale = (await switchComponent(src, 'host', on: true)).stale;
       } catch (e) {
-        if (!_disposed) say('$name没起来：${e is HubException ? e.message : e}');
+        if (!_disposed) say(uiMNow.msHostNotUp(name, '${e is HubException ? e.message : e}'));
         return;
       }
       if (_disposed) return;
       if (stale) {
-        say('$name没起来：组件刚被改过，请再试一次');
+        say(uiMNow.msHostNotUp(name, uiMNow.msComponentChanged));
         return;
       }
-      say('$name正在起来');
+      say(uiMNow.msHostStarting(name));
       if (await _hostUp(deviceId)) {
         // Folded meanwhile: it stays as the user left it.
         if (!deviceFolded(deviceId)) revealCard('host-slot-$deviceId', device: deviceId);
@@ -2016,7 +2019,7 @@ class MainState extends ChangeNotifier {
       }
       if (_disposed) return;
       final why = hostPresenceOf(deviceId)?.reason;
-      say('$name没起来：${why == null || why.isEmpty ? hostWakeNoTerm : why}');
+      say(uiMNow.msHostNotUp(name, why == null || why.isEmpty ? hostWakeNoTerm : why));
     } finally {
       _waking.remove(deviceId);
     }
@@ -2034,7 +2037,7 @@ class MainState extends ChangeNotifier {
       return await _hostAsk(deviceId, (m, dev) => m.diag(_body(body), device: dev), (h) => h.diag(deviceId, _body(body)))
           .timeout(diagWait(body['act']));
     } on TimeoutException {
-      return {'ok': false, 'error': '等了很久没有回音'};
+      return {'ok': false, 'error': uiMNow.msNoAnswerLong};
     } catch (e) {
       return {'ok': false, 'error': e is HubException ? e.message : (e is ServiceException ? e.message : '$e')};
     }
@@ -2063,17 +2066,17 @@ class MainState extends ChangeNotifier {
       final name = p?.name ?? 'Host';
       if (p?.kind == HostKind.off) {
         final src = hostComponentsOf(deviceId);
-        if (src == null) return const HostActResult(ok: false, error: '连不上这台设备');
+        if (src == null) return HostActResult(ok: false, error: uiMNow.msCantReachDevice);
         try {
           if ((await switchComponent(src, 'host', on: true)).stale) {
-            return const HostActResult(ok: false, error: '组件刚被改过，请再试一次');
+            return HostActResult(ok: false, error: uiMNow.msComponentChanged);
           }
         } catch (e) {
           return HostActResult(ok: false, error: hostActWhy(e is HubException ? e.message : '$e'));
         }
         if (_disposed) return null;
       }
-      say('$name正在起来');
+      say(uiMNow.msHostStarting(name));
       var r = await askHostAct('onboard', () => hostAct(deviceId, {'act': 'onboard'}));
       if (_disposed) return null;
       if (r.old) {
@@ -2099,7 +2102,7 @@ class MainState extends ChangeNotifier {
   Future<HostActResult?> restartHost(String deviceId, {bool reveal = true}) async {
     if (_waking.contains(deviceId) || !_acting.add(deviceId)) return null;
     try {
-      say('${hostPresenceOf(deviceId)?.name ?? 'Host'}正在重新上岗');
+      say(uiMNow.msHostRestarting(hostPresenceOf(deviceId)?.name ?? 'Host'));
       final r = await askHostAct('restart', () => hostAct(deviceId, {'act': 'restart'}));
       if (_disposed) return null;
       if (r.ok && reveal && !deviceFolded(deviceId)) revealCard('host-slot-$deviceId', device: deviceId);
@@ -2344,7 +2347,7 @@ class MainState extends ChangeNotifier {
   String loadDeviceName(String id) {
     if (id != localLoadId) return deviceName(id);
     final n = monitor?.status?.name ?? '';
-    return n.isEmpty ? '本机' : n;
+    return n.isEmpty ? uiMNow.msThisDevice : n;
   }
 
   // ---- 忽略 and the 提醒日志 (needs-ignore spec) ----
@@ -2394,7 +2397,7 @@ class MainState extends ChangeNotifier {
 
   void _quietSaved() {
     final e = needsQuiet.saveError;
-    if (e != null) hint = '忽略的提醒没有保存：${_fsReason(e)}';
+    if (e != null) hint = uiMNow.msIgnoreNotSaved(_fsReason(e));
     notifyListeners();
   }
 
@@ -2569,7 +2572,7 @@ class MainState extends ChangeNotifier {
     try {
       await monitor!.setTermHistory(on);
     } catch (e) {
-      if (!_disposed) hint = '「记录终端历史」没改成：${_termSettingsWord('$e')}';
+      if (!_disposed) hint = uiMNow.msTermHistoryNotChanged(_termSettingsWord('$e'));
     }
     if (tap == _termHistoryTaps) _termHistoryAsked = null;
     notifyListeners();
@@ -2577,8 +2580,8 @@ class MainState extends ChangeNotifier {
 
   /// Why the service did not take a setting of the text terminals.
   static String _termSettingsWord(String raw) => switch (raw) {
-        'could not save term.json' => '设置文件写不进去，看看磁盘是不是满了',
-        'term.json is invalid' => '终端的设置文件 term.json 坏了，改好再试',
+        'could not save term.json' => uiMNow.msTermSettingsDiskFull,
+        'term.json is invalid' => uiMNow.msTermSettingsBroken,
         _ => disconnectWord(raw),
       };
 
@@ -2623,7 +2626,7 @@ class MainState extends ChangeNotifier {
     if (ids == null) {
       final local = aiUsageOf(null);
       if (local != null) {
-        out.add((id: null, name: me == null ? '本机' : loadDeviceName(me), usage: local.usage, offline: false, tasks: _aiDayTasksOf(null)));
+        out.add((id: null, name: me == null ? uiMNow.msThisDevice : loadDeviceName(me), usage: local.usage, offline: false, tasks: _aiDayTasksOf(null)));
       }
     }
     for (final id in ids ?? [for (final h in hub?.hosts ?? const <HubHost>[]) if (h.id != me) h.id]) {
@@ -2836,7 +2839,7 @@ class MainState extends ChangeNotifier {
     NeedItem item(String id, String term, String title, String reason) {
       final sit = 'stop\n$id\n$term\n$reason';
       seen.add(sit);
-      return NeedItem(NeedKind.modelStop, term, '$title @ ${loadDeviceName(id)}：$reason', _termNeedSeq.putIfAbsent(sit, () => ++_seq),
+      return NeedItem(NeedKind.modelStop, term, uiMNow.msAtSays(title, loadDeviceName(id), reason), _termNeedSeq.putIfAbsent(sit, () => ++_seq),
           device: id, title: title, at: _firstSeen(sit), sit: sit);
     }
 
@@ -2897,21 +2900,21 @@ class MainState extends ChangeNotifier {
   /// own hub (a computer's too: never through its service), which that device takes from a key-trusted one only, with
   /// where it was approved from ([approveUi]). Null when it is done, else why not.
   Future<String?> approveHostCron(String deviceId, String job, String sig) async {
-    if (sig.isEmpty) return '这条任务不用批准';
+    if (sig.isEmpty) return uiMNow.msCronNoApproval;
     if (caps.hasService && deviceId == localLoadId) {
       try {
         approveLocalHostCron(data.localDir, job, sig);
       } catch (e) {
-        return '没批准成：$e';
+        return uiMNow.msCronApproveFailed('$e');
       }
     } else {
       final h = hub;
-      if (h == null || !hubUsable) return '没连上，等连上再批准';
+      if (h == null || !hubUsable) return uiMNow.msCronNotConnected;
       try {
         final r = await h.hostCron(deviceId, {'act': 'approve', 'job': job, 'rev': sig, 'ui': approveUi});
-        if (r['ok'] == false) return '没批准成：${r['error'] ?? '未知错误'}';
+        if (r['ok'] == false) return uiMNow.msCronApproveFailed('${r['error'] ?? uiMNow.msUnknownError}');
       } catch (e) {
-        return '没批准成：$e';
+        return uiMNow.msCronApproveFailed('$e');
       }
     }
     _cronApproved.add('$deviceId\n$job\n$sig');
@@ -2923,9 +2926,9 @@ class MainState extends ChangeNotifier {
   Future<String?> rejectHostCron(String deviceId, String job) async {
     try {
       final r = await hostCron(deviceId, {'act': 'reject', 'job': job});
-      if (r['ok'] == false) return '没停成：${r['error'] ?? '未知错误'}';
+      if (r['ok'] == false) return uiMNow.msCronStopFailed('${r['error'] ?? uiMNow.msUnknownError}');
     } catch (e) {
-      return '没停成：$e';
+      return uiMNow.msCronStopFailed('$e');
     }
     _cronApproved.add('$deviceId\n$job\n${hostCronSig(deviceId, job) ?? ''}');
     notifyListeners();
@@ -2958,7 +2961,7 @@ class MainState extends ChangeNotifier {
       }
       final key = 'hostsuggest\n$id';
       seen.add(key);
-      yield NeedItem(NeedKind.hostSuggest, key, '这台 ${deviceName(id)} 上有 $n 个终端在干活 · 让 Host 帮你盯着？',
+      yield NeedItem(NeedKind.hostSuggest, key, uiMNow.msHostSuggest(deviceName(id), n),
           _termNeedSeq.putIfAbsent(key, () => ++_seq),
           device: id, at: _firstSeen(key));
     }
@@ -3235,7 +3238,7 @@ class MainState extends ChangeNotifier {
   bool deviceFolded(String id) => prefs.foldedDevices.contains(id);
 
   /// What a page about a folded device says in place of what it would read from it.
-  static const foldedWords = '在总览里折叠了，没有连接';
+  static String get foldedWords => uiMNow.msFolded;
 
   /// The lamp of device [id]'s link for the lists of devices: a folded one is not connected, so it has none to show.
   Lamp lampOf(String id) => deviceFolded(id) ? Lamp.notOpened : probes[id]?.lamp ?? Lamp.connecting;
@@ -3934,7 +3937,7 @@ class MainState extends ChangeNotifier {
       }
     } catch (e) {
       rs.composer.handoff(false);
-      hint = '分离没成功：$e';
+      hint = uiMNow.msDetachFailed('$e');
       notifyListeners();
     } finally {
       _detaching.remove(rs.sid);
@@ -3983,8 +3986,8 @@ class MainState extends ChangeNotifier {
   bool get hubUsable => hub != null && hub!.alive;
 
   String? get hubProblem {
-    if (hub == null) return hubError ?? 'rapp-hub 不可用';
-    if (!hub!.alive) return 'rapp-hub 已退出 — 重启 rApp 以恢复';
+    if (hub == null) return hubError ?? uiMNow.msHubUnavailable;
+    if (!hub!.alive) return uiMNow.msHubExited;
     return null;
   }
 
@@ -4116,7 +4119,7 @@ class MainState extends ChangeNotifier {
         if (use is Map) {
           final name = use['name'] is String ? use['name'] as String : '';
           final who = use['id'] is String ? _deviceNameOr(use['id'] as String, name) : name;
-          inUse = who.isEmpty ? '另一台设备' : who;
+          inUse = who.isEmpty ? uiMNow.msAnotherDevice : who;
         }
         final st = r['state'] is String ? AppState.parse(r['state'] as String) : null;
         _peeked['$id/$app'] = (at: _now(), ps: inUse == null ? st?.ps : null, inUse: inUse);
@@ -4183,8 +4186,8 @@ class MainState extends ChangeNotifier {
         // Any record of it here (live, dropped, reconnecting): this app computes that one itself.
         if (_records.containsKey(key)) continue;
         final title = _text(row?['name']) ?? _text(n['name']) ?? session;
-        yield NeedItem(NeedKind.app, key, '$title @ ${deviceName(id)}：${termAskWord(ps)}（推断）', seq is num ? seq.toInt() : 0,
-            askKind: askKindOf(ps), device: id, title: title, at: since is num ? since.toInt() : 0, greyWord: deviceOffline(id) ? '设备离线' : null);
+        yield NeedItem(NeedKind.app, key, uiMNow.msAtSaysGuessed(title, deviceName(id), termAskWord(ps)), seq is num ? seq.toInt() : 0,
+            askKind: askKindOf(ps), device: id, title: title, at: since is num ? since.toInt() : 0, greyWord: deviceOffline(id) ? deviceOfflineWord : null);
         continue;
       }
       if (local.contains(id)) continue;
@@ -4205,9 +4208,9 @@ class MainState extends ChangeNotifier {
     final head = ps.msg;
     if (ps.app == 'rapp' && row?.card?.plain == true && head != null && head.isNotEmpty) return head;
     final what = ps.ask?.line;
-    if (ps.app == 'rapp' && by != null && what != null && what.isNotEmpty) return '$by 想在 $title 运行 $what · 要你允许';
+    if (ps.app == 'rapp' && by != null && what != null && what.isNotEmpty) return uiMNow.msNeedRappRun(by, title, what);
     final said = ps.msg == null || ps.msg!.isEmpty || ps.app == 'rapp' || ps.ask != null ? null : cleanAgentLine(ps.msg!);
-    return '$title @ ${deviceName(device)}：${termAskWord(ps, msg: said)}';
+    return uiMNow.msAtSays(title, deviceName(device), termAskWord(ps, msg: said));
   }
 
   /// What [_termNeedText] says the ask waits for: the kind when its words come from [termAskWord], else null.
@@ -4250,12 +4253,13 @@ class MainState extends ChangeNotifier {
       // Taken over by another device: nothing to tell; its card still offers 拿回来 when the person goes to it.
       for (final r in _records.values)
         if (r.phase == Phase.disconnected && !takenOver(r.reason))
-          NeedItem(NeedKind.session, r.key, '${r.appName} @ ${deviceName(r.id)} 已断开：${disconnectWord(r.reason)}', r.seq,
+          NeedItem(NeedKind.session, r.key, uiMNow.msNeedSessionDropped(r.appName, deviceName(r.id), disconnectWord(r.reason)), r.seq,
               sessionApp: r.appName, sessionWhy: disconnectWord(r.reason),
               reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}'), password: needsPassword(r.reason)),
       for (final h in hub?.hosts ?? const <HubHost>[])
         if (_seenOnline.contains(h.id) && _offlineSince.containsKey(h.id))
-          NeedItem(NeedKind.device, h.id, '${deviceName(h.id)} ${_wantsPassword(h.id) ? '需要密码' : '离线'}',
+          NeedItem(NeedKind.device, h.id,
+              _wantsPassword(h.id) ? uiMNow.msNeedDevicePassword(deviceName(h.id)) : uiMNow.msNeedDeviceOffline(deviceName(h.id)),
               _offlineSince[h.id]!, at: _firstSeen('dev\n${h.id}'), password: _wantsPassword(h.id)),
       // A device that dropped keeps its last list; its terminals cannot be opened, so they are not asks.
       for (final e in hub?.termLists.entries ?? const <MapEntry<String, TermList>>[])
@@ -4282,7 +4286,7 @@ class MainState extends ChangeNotifier {
             final key = 'app\n${r.key}';
             seen.add(key);
             return NeedItem(NeedKind.app, r.key,
-                '${r.appName} @ ${deviceName(r.id)}：${termAskWord(remote[r.sid]!.inferredPs!)}',
+                uiMNow.msAtSays(r.appName, deviceName(r.id), termAskWord(remote[r.sid]!.inferredPs!)),
                 _termNeedSeq.putIfAbsent(key, () => ++_seq), at: _firstSeen(key), askKind: askKindOf(remote[r.sid]!.inferredPs!));
           }(),
       // A load warning on an online device (device-load §8); a rise comes first again.
@@ -4344,11 +4348,11 @@ class MainState extends ChangeNotifier {
       if (!_seenUp(id)) canvasIndex.refreshSoon();
       _seenOnline.add(id);
       _offlineSince.remove(id);
-      probes[id] = DeviceProbe(Lamp.active, '在线', apps: apps ?? old?.apps);
+      probes[id] = DeviceProbe(Lamp.active, uiMNow.msOnline, apps: apps ?? old?.apps);
     } else {
       _offlineSince.putIfAbsent(id, () => ++_seq);
       _forgetHostConfig(id);
-      probes[id] = DeviceProbe(Lamp.offline, '离线', apps: apps ?? old?.apps, error: error ?? old?.error);
+      probes[id] = DeviceProbe(Lamp.offline, uiMNow.msOffline, apps: apps ?? old?.apps, error: error ?? old?.error);
     }
     _feedServices();
   }
@@ -4447,13 +4451,13 @@ class MainState extends ChangeNotifier {
   /// Labels [app] on [device]; both empty clears it. The device's refusal is thrown with its words.
   Future<void> setLabel(String device, String app, {required String title, required String note}) async {
     final h = hub;
-    if (h == null || !hubUsable) throw StateError('rapp-hub 没有在运行');
+    if (h == null || !hubUsable) throw StateError(hubGoneWords);
     await h.setLabel(device, app, title: title, note: note);
   }
 
   Future<void> resetLabel(String device, String app) async {
     final h = hub;
-    if (h == null || !hubUsable) throw StateError('rapp-hub 没有在运行');
+    if (h == null || !hubUsable) throw StateError(hubGoneWords);
     await h.resetLabel(device, app);
   }
 
@@ -4510,7 +4514,7 @@ class MainState extends ChangeNotifier {
           fg: standby == Standby.open ? termFg(id, app) : null,
           label: label,
           standby: standby,
-          openOn: peek?.inUse == null ? null : '在 ${peek!.inUse} 上用着',
+          openOn: peek?.inUse == null ? null : uiMNow.msInUseOn(peek!.inUse!),
         ));
       }
     }
@@ -4590,7 +4594,7 @@ class MainState extends ChangeNotifier {
             label: labelFor(id, app),
             standby: Standby.open,
             // A look that found it in use names the device streaming it, which a desk that only has it listed may not be.
-            openOn: peek?.inUse == null ? '在 ${where[key]!.join('、')} 上开着' : '在 ${peek!.inUse} 上用着',
+            openOn: peek?.inUse == null ? uiMNow.msOpenOn(where[key]!.join(uiMNow.msListSep)) : uiMNow.msInUseOn(peek!.inUse!),
           ),
     ];
   }
@@ -4631,7 +4635,7 @@ class MainState extends ChangeNotifier {
       if (app == termsEntry || isDesktopApp(app) || !h.hosts.any((x) => x.id == id) || !seen.add(m.key)) continue;
       final offline = deviceOffline(id);
       final known = appName(id, app);
-      var name = known == app && m.app.name.isNotEmpty ? m.app.name : known;
+      var name = known == app && (m.app.name.isNotEmpty || isPtyTerm(app)) ? memberName(m.app) : known;
       if (isTermApp(app)) {
         final list = h.termLists[id];
         if (list == null && !offline) continue;
@@ -4689,7 +4693,7 @@ class MainState extends ChangeNotifier {
   String _endedName(String device, AppRef app) {
     final t = labelFor(device, app.bundle)?.title;
     if (t != null && t.isNotEmpty) return t;
-    if (app.name.isNotEmpty && app.name != endedTermName) return app.name;
+    if (app.name.isNotEmpty && app.name != legacyEndedTermName) return app.name;
     return parseTermId(app.bundle)?.name ?? app.bundle;
   }
 
@@ -4787,7 +4791,7 @@ class MainState extends ChangeNotifier {
     }
     if (_disposed) return;
     _dropMembers(device, apps.toSet());
-    hint = apps.length == 1 ? '已清掉 1 个已结束的终端' : '已清掉 ${apps.length} 个已结束的终端';
+    hint = uiMNow.msClearedEnded(apps.length);
     notifyListeners();
   }
 
@@ -4929,12 +4933,12 @@ class MainState extends ChangeNotifier {
     final project = _projectFor(e.key, tagCurrentProject);
     try {
       final launcher = _launcherOf(e.id);
-      final term = await _waitTerm(e.id, into == null ? '正在新建终端…' : '正在重开终端…',
+      final term = await _waitTerm(e.id, into == null ? uiMNow.msNewingTerm : uiMNow.msReopeningTerm,
           () => hub!.openTerm(e.id, app: launcher, labelFrom: e.app));
       try {
         await hub?.terms(e.id);
       } catch (_) {}
-      hint = '原来的目录没有记下，已在家目录新开';
+      hint = uiMNow.msNoDirHome;
       final row = hub?.termLists[e.id]?.terms.where((r) => r.id == term).firstOrNull;
       final shown = row == null ? e.appName : termDisplayName(row.shown, row.host);
       if (project != null) addMember(project, AppRef(e.id, term, shown));
@@ -5080,6 +5084,8 @@ class MainState extends ChangeNotifier {
   /// What a favourite or project member is called: a text terminal's name as the list has it now, else the one
   /// stored with it, with its program in front when it is known and the name does not say it; an app's name.
   String labelOf(AppRef a) {
+    // The 终端 entry is saved by its Chinese data name ([termsEntryName]); people see it in the app's language.
+    if (a.bundle == termsEntry) return termsEntryLabel();
     if (!isTermApp(a.bundle)) return titleOf(a.device, a.bundle, a.name);
     final name = termName(a.device, a.bundle) ?? a.name;
     final fg = termFg(a.device, a.bundle);
@@ -5351,7 +5357,7 @@ class MainState extends ChangeNotifier {
         // Sent from a record ↑ brought back: the text being written comes back into the window.
         if (rs.composer.draft.isNotEmpty) port.nativeComposerDraft(rs.sid, rs.composer.draft);
         if (!_liveSid(rs.sid) || sendBlocked(rs.sid)) {
-          rs.composer.done(0, '连接已断开，内容尚未发送');
+          rs.composer.done(0, uiMNow.msSendLinkLost);
           return;
         }
         rs.prepareInput();
@@ -5639,7 +5645,7 @@ class MainState extends ChangeNotifier {
     final was = _appSeen[sid];
     _appSeen[sid] = now;
     if (was == null || was == now) return;
-    final row = HintRecord('${r.appName} @ ${deviceName(r.id)}：${programWord(ps)}', _now(),
+    final row = HintRecord(uiMNow.msAtSays(r.appName, deviceName(r.id), programWord(ps)), _now(),
         device: r.id, app: r.app, title: r.appName, lamp: programLamp(ps), inferred: true);
     _queue(row);
     // [_reportAppState] runs next and reports this state: the service's row for it stands in for this one.
@@ -5723,10 +5729,10 @@ class MainState extends ChangeNotifier {
     if (entry == null || sid == null) return;
     final n = entry.notice;
     portOf(sid)?.nativeHostNotice(sid, epoch: entry.epoch, text: n.text, actions: [
-      if (n.dismissable && n.coverId != null) {'id': 'dismiss', 'label': '关掉它'},
-      if (n.desktop) {'id': 'desktop', 'label': '在桌面会话里处理'},
-      if (n.bundle != null) {'id': 'open', 'label': '打开'},
-      {'id': 'close', 'label': '关闭提示'},
+      if (n.dismissable && n.coverId != null) {'id': 'dismiss', 'label': uiMNow.msNoticeCloseIt},
+      if (n.desktop) {'id': 'desktop', 'label': uiMNow.msNoticeInDesktop},
+      if (n.bundle != null) {'id': 'open', 'label': uiMNow.msOpen},
+      {'id': 'close', 'label': uiMNow.msNoticeDismiss},
     ]);
   }
 
@@ -5749,7 +5755,7 @@ class MainState extends ChangeNotifier {
         portOf(e.sid)?.dismissCover(e.sid, n.coverId!);
       case 'desktop':
         if (!n.desktop) return;
-        unawaited(openOrSwitch(r.id, 'desktop:', '桌面'));
+        unawaited(openOrSwitch(r.id, 'desktop:', uiMNow.msDesktop));
       case 'open':
         if (n.bundle == null) return;
         unawaited(openOrSwitch(r.id, n.bundle!, n.name!));
@@ -5775,7 +5781,7 @@ class MainState extends ChangeNotifier {
     final r = currentRecord;
     if (r == null) return;
     closeHostNotice();
-    unawaited(openOrSwitch(r.id, 'desktop:', '桌面'));
+    unawaited(openOrSwitch(r.id, 'desktop:', uiMNow.msDesktop));
   }
 
   /// 「关掉它」: A closes the cover (A itself refuses anything not safe to close).
@@ -5804,7 +5810,7 @@ class MainState extends ChangeNotifier {
       // auto entry. Its timeout must not overwrite the host's specific reason.
       if (_unlockBusy.containsKey(r.id)) _unlockRejected.add(r.id);
       if (currentRecord?.id == r.id) {
-        hint = '无法解锁：${by.substring(prefix.length)}';
+        hint = uiMNow.msUnlockFailed(by.substring(prefix.length));
         notifyListeners();
       }
     } else if (r.key == currentKey) {
@@ -5984,7 +5990,7 @@ class MainState extends ChangeNotifier {
     }
     final auto = retry && _planRetry(r);
     // A failed open that starts waiting still says why once; later automatic tries stay quiet.
-    if (hint && (!auto || (failedOpen && r.retry?.$1 == 0))) this.hint = hintText ?? '${r.appName} 已断开：${disconnectWord(r.reason)}';
+    if (hint && (!auto || (failedOpen && r.retry?.$1 == 0))) this.hint = hintText ?? uiMNow.msSessionDropped(r.appName, disconnectWord(r.reason));
   }
 
   /// Per-record timers of the automatic reconnect (the record's `retry` says the rest).
@@ -6165,7 +6171,7 @@ class MainState extends ChangeNotifier {
   void _finishEnding(SessionRecord r) {
     final batch = _batchEnded.contains(r.key); // 全部结束 already said so (K13)
     _endRecord(r);
-    if (!batch && !isDesktopScreen(r.app)) hint = '已结束 ${r.appName}';
+    if (!batch && !isDesktopScreen(r.app)) hint = uiMNow.msEndedApp(r.appName);
   }
 
   /// Takes [r] off the list and steps to the next session if it was current. Callers set the hint.
@@ -6456,7 +6462,7 @@ class MainState extends ChangeNotifier {
     final c = r.choice;
     try {
       final p = s.port, tk = s.token;
-      if (p == null || tk == null) throw 'rapp-hub 没有给出嵌入端口';
+      if (p == null || tk == null) throw uiMNow.msHubNoPort;
       await (term ? termPort! : port!).start(StartArgs(s.sid, p, tk, c.mode, c.fps, c.density));
     } catch (e) {
       if (r.sid != s.sid) return; // it was dropped while starting: that already settled the record
@@ -6510,7 +6516,7 @@ class MainState extends ChangeNotifier {
     // start carries no pin: with automatic saving off, the first set_stream says so.
     _sentFps[s.sid] = (c.mode, c.fps, c.density, false, false);
     if (_pinned || _wantsFocus(rs, r)) _applyFps();
-    if (!reconnect && !quiet) hint = '已打开 ${r.appName} @ ${deviceName(r.id)}';
+    if (!reconnect && !quiet) hint = uiMNow.msOpenedAppOn(r.appName, deviceName(r.id));
     if (isDesktopScreen(r.app)) {
       final main = _records['${r.id}/desktop:'];
       if (remote[main?.sid]?.screenLocked == true) port!.setBanner(s.sid, childLockText);
@@ -7089,7 +7095,7 @@ class MainState extends ChangeNotifier {
     try {
       appOpens.note(id, app, name, _now());
     } catch (e) {
-      hint = '偏好没有保存：${_fsReason(e)}';
+      hint = uiMNow.msPrefsNotSaved(_fsReason(e));
     }
   }
 
@@ -7120,9 +7126,9 @@ class MainState extends ChangeNotifier {
   /// before it started; else 「新建」 when it creates a new terminal (the running ones have their own cards on the
   /// overview); every other tile says 「打开」.
   String favoriteVerb(AppRef f) => switch (favoriteAction(f)) {
-        FavoriteAction.open => '打开',
-        FavoriteAction.create => '新建',
-        FavoriteAction.restore => '恢复',
+        FavoriteAction.open => uiMNow.msOpen,
+        FavoriteAction.create => uiMNow.msNew,
+        FavoriteAction.restore => uiMNow.msRestore,
       };
 
   /// What a tap on a 常用 tile does, as [favoriteVerb] says it: judge by this, not by the words (i18n spec §1.4 D4).
@@ -7136,11 +7142,9 @@ class MainState extends ChangeNotifier {
   /// The terminal app a new or restored text terminal of [id] opens in; throws when the device has none.
   String _launcherOf(String id) {
     final own = hub?.termLists[id]?.own;
-    if (own == null || own.launchers.isEmpty) throw StateError('这台设备没有可用的终端窗口');
+    if (own == null || own.launchers.isEmpty) throw StateError(uiMNow.msNoTermWindow);
     return prefs.termAppFor(id, own.launchers, ordered: own.ordered);
   }
-
-  static const _latestWhy = '接的是这个目录最近一次对话，可能不是原来那次';
 
   /// 恢复所选: reopens the saved terminals [keys] of [id] (always explicit keys), the first one current. One hint with
   /// the count; a failure is the hint and the list refreshes, so what was not restored stays listed.
@@ -7151,28 +7155,26 @@ class MainState extends ChangeNotifier {
     void stage(List<String> ids) {
       for (final (i, id) in ids.indexed) {
         final row = hub?.termLists[device]?.terms.where((r) => r.id == id).firstOrNull;
-        final shown = row == null ? endedTermName : termDisplayName(row.shown, row.host);
-        if (project != null) addMember(project, AppRef(device, id, shown));
+        final shown = row == null ? uiMNow.msEnded : termDisplayName(row.shown, row.host);
+        if (project != null) addMember(project, AppRef(device, id, row == null ? '' : shown));
         unawaited(_open(device, id, shown, select: i == 0, quiet: true, tagCurrentProject: false));
       }
     }
 
     try {
-      final r = await _waitTerm(device, '正在恢复终端…', () => hub!.restoreTerms(device, keys, app: _launcherOf(device)));
+      final r = await _waitTerm(device, uiMNow.msRestoringTerm, () => hub!.restoreTerms(device, keys, app: _launcherOf(device)));
       if (_disposed) return;
       stage(r.ids);
       final n = r.ids.length, m = r.latest.length;
       hint = m == 0
-          ? '已恢复 $n 个终端'
-          : n == 1
-              ? '已恢复 1 个终端；$_latestWhy'
-              : '已恢复 $n 个终端；其中 $m 个$_latestWhy';
+          ? uiMNow.msRestored(n)
+          : hintJoin(uiMNow.msRestored(n), n == 1 ? uiMNow.msLatestWhy : uiMNow.msSomeLatestWhy(m));
     } catch (e) {
       if (_disposed) return;
       hint = newTermWords(e);
       // A restore that stopped part way still says which of the terminals that did open got the latest conversation.
       if (e is RestoreStopped && e.latest.isNotEmpty) {
-        hint = e.ids.length == 1 ? '$hint；$_latestWhy' : '$hint；其中 ${e.latest.length} 个$_latestWhy';
+        hint = hintJoin(hint, e.ids.length == 1 ? uiMNow.msLatestWhy : uiMNow.msSomeLatestWhy(e.latest.length));
       }
       try {
         await hub?.terms(device);
@@ -7219,7 +7221,7 @@ class MainState extends ChangeNotifier {
       if (words == 'busy' && asking && !force) return ParkOutcome.busy;
       hint = switch (words) {
         'busy' => parkNoAnswerWords,
-        _ when ['unknown op', 'unsupported'].any(words.contains) => '这台设备的 rApp 太旧，不能收起终端',
+        _ when ['unknown op', 'unsupported'].any(words.contains) => uiMNow.msTooOldPark,
         _ => words,
       };
       return ParkOutcome.failed;
@@ -7230,7 +7232,7 @@ class MainState extends ChangeNotifier {
     if (_disposed) return ParkOutcome.done;
     final r = _records['$device/$app'];
     if (r != null) _termEnded(r);
-    hint = '已收起 $name';
+    hint = uiMNow.msParked(name);
     notifyListeners();
     return ParkOutcome.done;
   }
@@ -7250,7 +7252,7 @@ class MainState extends ChangeNotifier {
     notifyListeners();
     final project = currentProject;
     try {
-      final r = await _waitTerm(device, '正在接回终端…', () => h.resumeTerm(device, term, app: _launcherOf(device)),
+      final r = await _waitTerm(device, uiMNow.msResumingTerm, () => h.resumeTerm(device, term, app: _launcherOf(device)),
           words: _resumeWords);
       if (_disposed) return;
       final row = h.termLists[device]?.terms.where((x) => x.id == r.term).firstOrNull;
@@ -7258,7 +7260,7 @@ class MainState extends ChangeNotifier {
       if (project != null) addMember(project, AppRef(device, r.term, shown));
       unawaited(_open(device, r.term, shown, quiet: true, tagCurrentProject: false));
       final name = _inventoryTitle(device, r.term);
-      hint = r.convo == 'latest' ? '已接回 $name；$_latestWhy' : '已接回 $name';
+      hint = r.convo == 'latest' ? hintJoin(uiMNow.msResumed(name), uiMNow.msLatestWhy) : uiMNow.msResumed(name);
     } catch (e) {
       if (_disposed) return;
       hint = _resumeWords(e);
@@ -7277,13 +7279,13 @@ class MainState extends ChangeNotifier {
   static String _ptyTerm(String key) => key.startsWith('term:pty:') ? key : 'term:pty:$key';
 
   /// What 盘点 says when there is no hub to ask.
-  static const hubGoneWords = 'rapp-hub 没有在运行';
+  static String get hubGoneWords => uiMNow.msHubNotRunning;
 
   /// What the hint says when 接回 failed with [e].
   static String _resumeWords(Object e) => switch (e) {
-        HubException(:final message) when message == 'live' => '这个终端还开着',
+        HubException(:final message) when message == 'live' => uiMNow.msTermStillOpen,
         HubException(:final message) when ['unknown op', 'unsupported'].any(message.contains) =>
-          '这台设备的 rApp 太旧，不能接回终端',
+          uiMNow.msTooOldResume,
         _ => newTermWords(e),
       };
 
@@ -7361,18 +7363,18 @@ class MainState extends ChangeNotifier {
       case OpenPixels(:final bundle, :final name):
         return _open(id, bundle, name, select: select, quiet: quiet, tagCurrentProject: tagCurrentProject);
       case NoTerminal():
-        hint = '这台设备没有可用的终端窗口，请在设备上安装终端并登录桌面后重试';
+        hint = uiMNow.msNoTermWindowInstall;
         notifyListeners();
       case NewText(:final shell):
         // One at a time per device: a second tap while the host is still opening the first would open two.
         if (!_newingText.add(id)) {
-          hint = '正在新建终端，请稍候';
+          hint = uiMNow.msNewingTermWait;
           notifyListeners();
           return;
         }
         final ask = NewTermAsk(_now());
         try {
-          await _waitTerm(id, '正在新建终端…',
+          await _waitTerm(id, uiMNow.msNewingTerm,
               () => openText(id, shell: shell, from: newTermSource(id), tagCurrentProject: tagCurrentProject, ask: ask),
               ask: ask,
               retry: () => _openTerms(id, select: select, quiet: quiet, target: target, tagCurrentProject: tagCurrentProject));
@@ -7402,7 +7404,7 @@ class MainState extends ChangeNotifier {
   @visibleForTesting
   static String? consentApp(String message) {
     final app = consentAppId(message);
-    return app == 'Terminal' ? '终端' : app;
+    return app == 'Terminal' ? uiMNow.msTerminalApp : app;
   }
 
   /// The app a consent message names, as the device sends it (`Terminal`, `Ghostty`): judge by this, not by
@@ -7422,12 +7424,12 @@ class MainState extends ChangeNotifier {
   static String _dialogWhat(String message) {
     final m = RegExp(r'^a system dialog is up on that Mac \(([^)]*)\)(?:: (.*))?$', dotAll: true).firstMatch(message);
     final text = m?.group(2)?.trim() ?? '';
-    if (text.isNotEmpty) return '系统框「$text」';
+    if (text.isNotEmpty) return uiMNow.msDialogNamed(text);
     return switch (m?.group(1)) {
-      'universalAccessAuthWarn' => '辅助功能授权框',
-      'CoreServicesUIAgent' => '打开前的安全确认框',
-      'SecurityAgent' => '要输入密码的框',
-      _ => '一个系统提示框',
+      'universalAccessAuthWarn' => uiMNow.msDialogAccessibility,
+      'CoreServicesUIAgent' => uiMNow.msDialogOpenCheck,
+      'SecurityAgent' => uiMNow.msDialogPassword,
+      _ => uiMNow.msDialogSystem,
     };
   }
 
@@ -7472,14 +7474,14 @@ class MainState extends ChangeNotifier {
     final other = f.next.contains(TermNext.otherApp) ? _otherTermApp(device) : null;
     final diagId = local ? localLoadId : device;
     return [
-      if (f.next.contains(TermNext.retry)) WaitAction('重试', (_) => retry()),
+      if (f.next.contains(TermNext.retry)) WaitAction(uiMNow.msRetry, (_) => retry()),
       if (other != null)
-        WaitAction('换一个终端 app', (_) {
+        WaitAction(uiMNow.msTryOtherTermApp, (_) {
           setTermApp(local ? localTermsPref : device, other);
-          say('换成「${other == 'Terminal' ? '终端' : other}」再试');
+          say(uiMNow.msSwitchedTermApp(other == 'Terminal' ? uiMNow.msTerminalApp : other));
           retry();
         }),
-      if (f.next.contains(TermNext.diag) && diagId != null) WaitAction('看诊断', (c) => openDiag(c, this, diagId)),
+      if (f.next.contains(TermNext.diag) && diagId != null) WaitAction(uiMNow.msSeeDiag, (c) => openDiag(c, this, diagId)),
     ];
   }
 
@@ -7502,11 +7504,11 @@ class MainState extends ChangeNotifier {
     // The prompt comes up on whichever of its screens is active: one of them already on the stage stays there.
     final r = currentRecord;
     if (r != null && r.id == id && isDesktopApp(r.app)) {
-      hint = '$hint；不在这块屏上就换一块屏看看';
+      hint = hintJoin(hint, uiMNow.msOtherScreenTip);
       select(r.key);
       return;
     }
-    hint = desktopScreens(id).length > 1 ? '$hint；已切到它的桌面，不在这块屏上就换一块屏看看' : '$hint；已切到它的桌面';
+    hint = hintJoin(hint, desktopScreens(id).length > 1 ? uiMNow.msSwitchedDesktopTip : uiMNow.msSwitchedDesktop);
     unawaited(_open(id, 'desktop:', _desktopName(id), quiet: true));
   }
 
@@ -7516,13 +7518,13 @@ class MainState extends ChangeNotifier {
   /// What the hint says when a new terminal came up in Terminal because macOS refuses rApp control of [app]; [local]:
   /// on this Mac.
   static String insteadWords(String app, {bool local = false}) =>
-      '不能控制「$app」，这次开在「终端」里。要用 $app，到${local ? '' : '那台 Mac 的'}「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「$app」';
+      local ? uiMNow.msInsteadLocal(app) : uiMNow.msInsteadRemote(app);
 
   /// The app that was too slow to answer though nothing is left to allow (`<app> did not answer in time: …`), as the
   /// user sees it; null for any other message.
   static String? _slowApp(String message) {
     final app = RegExp(r'^(\S+) did not answer in time: ').firstMatch(message)?.group(1);
-    return app == 'Terminal' ? '终端' : app;
+    return app == 'Terminal' ? uiMNow.msTerminalApp : app;
   }
 
   /// What the hint says when opening a new text terminal failed with [e].
@@ -7538,80 +7540,79 @@ class MainState extends ChangeNotifier {
       ServiceException(:final message) => message,
       _ => null,
     };
-    final secs = waited == null || waited.inSeconds < 1 ? '' : '，等了 ${waited.inSeconds} 秒';
+    final secs = waited == null || waited.inSeconds < 1 ? '' : uiMNow.msWaitedSecs(waited.inSeconds);
     if (message == null) {
       return switch (e) {
         StateError(:final message) => TermFail(message, next: const {}),
         TimeoutException(:final duration) => TermFail(
             switch ((waited ?? duration)?.inSeconds ?? 0) {
-              0 => '新建终端还没开出来，不知道卡在哪',
-              final n => '新建终端等了 $n 秒还没开出来，不知道卡在哪',
+              0 => uiMNow.msNewTermStuck,
+              final n => uiMNow.msNewTermStuckSecs(n),
             },
             next: TermFail.diag),
         _ => TermFail('$e'),
       };
     }
-    final mac = local ? '这台 Mac' : '那台 Mac';
-    final device = local ? '这台设备' : '那台设备';
-    final settings = '到$mac 的「系统设置 › 隐私与安全性 › 自动化」里';
-    final app = consentApp(message) ?? _slowApp(message) ?? _notAskedApp(message);
+    final mac = local ? uiMNow.msThisMac : uiMNow.msThatMac;
+    final settings = uiMNow.msAutomationIn(mac);
+    final app = '${consentApp(message) ?? _slowApp(message) ?? _notAskedApp(message)}';
     // The device saw these on its screen: only they say what to answer there.
     if (isDialogUp(message)) {
       final what = _dialogWhat(message), allow = _isConsentDialog(message);
       return TermFail(
           local
-              ? '屏幕上弹出了$what，挡住了新建终端：${allow ? '点「允许」后' : '处理完'}再试一次'
-              : '被控 Mac 上弹出了$what，挡住了新建终端：请到那台 Mac 的桌面上${allow ? '点「允许」，点完' : '处理，处理完'}再新建',
+              ? (allow ? uiMNow.msDialogLocalAllow(what) : uiMNow.msDialogLocalHandle(what))
+              : (allow ? uiMNow.msDialogRemoteAllow(what) : uiMNow.msDialogRemoteHandle(what)),
           asks: true);
     }
     if (isOffScreen(message)) {
       return TermFail(
           local
-              ? '这台 Mac 的屏幕上现在不是这个账户，系统的授权框弹不出来：先登录这个账户，再新建'
-              : '被控 Mac 的屏幕上现在不是这个账户，系统的授权框弹不出来：先在那台 Mac 上登录这个账户，再新建',
+              ? uiMNow.msOffScreenLocal
+              : uiMNow.msOffScreenRemote,
           asks: true);
     }
     if (isConsentAsk(message)) {
       return TermFail(
           local
               ? localConsentWords(message)
-              : '被控 Mac 上弹出了授权框「“rApp”想要控制“$app”」：请在那台 Mac 上点「允许」${_twoPrompts(message)}，点完再新建',
+              : uiMNow.msConsentRemote(app, _twoPrompts(message)),
           asks: true);
     }
     if (_notAskedApp(message) != null) {
-      return TermFail('rApp 还没有控制「$app」的权限，$mac 屏幕上也没有弹出询问：$settings，打开 rApp 下面的「$app」',
+      return TermFail(uiMNow.msNotAsked(app, mac, settings),
           next: TermFail.otherApp);
     }
     if (_slowApp(message) != null) {
-      return TermFail('「$app」没有及时回应，窗口没开出来$secs；$mac 正忙：等一会再试', next: TermFail.otherApp);
+      return TermFail(uiMNow.msSlowApp(app, secs, mac), next: TermFail.otherApp);
     }
     // The tab script was cut off, no window came, and no prompt was on the screen; rApp lacks a permission there.
     if (message.contains('allow rApp to control ')) {
-      final also = message.contains('System Events') ? '和「System Events」' : '';
-      return TermFail('「$app」没有回应，窗口没开出来$secs；rApp 在$mac 上还缺控制它的权限：$settings，打开 rApp 下面的「$app」$also',
+      final also = message.contains('System Events') ? uiMNow.msAlsoSystemEvents : '';
+      return TermFail(uiMNow.msNoAnswerPerm(app, secs, mac, settings, also),
           next: TermFail.otherApp);
     }
     if (message.contains('rApp may not control ')) {
-      return TermFail('$mac 不允许 rApp 控制「$app」：$settings，打开 rApp 下面的「$app」', next: TermFail.otherApp);
+      return TermFail(uiMNow.msMayNotControl(mac, app, settings), next: TermFail.otherApp);
     }
     switch (message) {
       case 'the terminal window did not start in 10 s':
-        return TermFail('终端 app 收到了，但新终端 10 秒没启动起来', next: TermFail.otherApp);
+        return TermFail(uiMNow.msTermNoStart, next: TermFail.otherApp);
       case 'terminal launcher did not respond within 5 s':
-        return TermFail('打开终端的程序 5 秒没有回应，窗口没开出来', next: TermFail.otherApp);
+        return TermFail(uiMNow.msLauncherNoAnswer, next: TermFail.otherApp);
       case 'could not open the terminal window' || 'the program that opens the window failed':
-        return TermFail('终端 app 没开出窗口', next: TermFail.otherApp);
+        return TermFail(uiMNow.msTermNoWindow, next: TermFail.otherApp);
       case 'no graphical desktop session is available':
-        return TermFail('$device没有登录的桌面，开不了终端窗口：先登录桌面再新建');
+        return TermFail(local ? uiMNow.msNoDesktopLocal : uiMNow.msNoDesktopRemote);
       // Also why 全部清掉 did nothing: a terminal there gave no answer, or one was just starting.
       case 'text terminal busy':
-        return const TermFail('这台设备上有终端没有回应：等一会再试');
+        return TermFail(uiMNow.msTermBusy);
       // 全部清掉 broke off.
       case 'the records could not be changed':
-        return TermFail('没有成功，可能只清掉了一部分：再试一次');
+        return TermFail(uiMNow.msClearPartly);
     }
     if (_unreachable(message)) {
-      return TermFail(local ? '连不上这台 Mac 上的 rApp 服务$secs，没开终端' : '连不上那台设备$secs，没开终端', next: TermFail.diag);
+      return TermFail(local ? uiMNow.msServiceUnreachableLocal(secs) : uiMNow.msDeviceUnreachable(secs), next: TermFail.diag);
     }
     return TermFail(message);
   }
@@ -7625,7 +7626,7 @@ class MainState extends ChangeNotifier {
   /// "needs permission on that Mac, but no prompt is on the screen"), as the user sees it; null for any other message.
   static String? _notAskedApp(String message) {
     final app = RegExp(r'^(\S+) needs permission on that Mac, but no prompt is on the screen').firstMatch(message)?.group(1);
-    return app == 'Terminal' ? '终端' : app;
+    return app == 'Terminal' ? uiMNow.msTerminalApp : app;
   }
 
   /// The device (or this machine's service) could not be reached for it.
@@ -7640,18 +7641,20 @@ class MainState extends ChangeNotifier {
   // ---- this machine's text terminals (the 本机 column's 终端 card) ----
 
   /// The local consent prompt is on this screen: the words say what to click, not where.
-  static String localConsentWords(String message) =>
-      'macOS 弹出了授权框「“rApp”想要控制“${consentApp(message) ?? '终端”或“Ghostty'}”」：点「允许」${_twoPrompts(message)}，点完再试一次';
+  static String localConsentWords(String message) {
+    final app = consentApp(message), two = _twoPrompts(message);
+    return app == null ? uiMNow.msConsentLocalEither(two) : uiMNow.msConsentLocal(app, two);
+  }
 
   /// Terminal needs two prompts (Terminal and System Events), the other apps one.
-  static String _twoPrompts(String message) => consentAppId(message) == 'Terminal' ? '（可能连着两个）' : '';
+  static String _twoPrompts(String message) => consentAppId(message) == 'Terminal' ? uiMNow.msTwoPrompts : '';
 
   /// What the hint says when a 新建 or a front of this machine's terminal failed with [e]: a 新建's as [termFail] says it
   /// for this machine.
   static String localTermWords(Object e) => switch (e) {
-        ServiceException(:final message) when message == termFrontNotFound => '没找到这个终端的窗口',
+        ServiceException(:final message) when message == termFrontNotFound => uiMNow.msTermWindowNotFound,
         ServiceException(:final message) when message == termFrontDenied =>
-          '没有控制终端 app 的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」或「Ghostty」',
+          uiMNow.msNoTermControl,
         ServiceException(:final message) when message == termFrontConsent => localConsentWords(message),
         _ => termFail(e, local: true).text,
       };
@@ -7683,7 +7686,7 @@ class MainState extends ChangeNotifier {
     final m = monitor;
     if (m == null || _newingLocal) return;
     final own = m.localTerms?.own;
-    if (own == null || own.launchers.isEmpty) return say('这台设备没有可用的终端窗口');
+    if (own == null || own.launchers.isEmpty) return say(uiMNow.msNoTermWindow);
     final app = prefs.termAppFor(localTermsPref, own.launchers, ordered: own.ordered);
     _newingLocal = true;
     notifyListeners();
@@ -7695,8 +7698,8 @@ class MainState extends ChangeNotifier {
         if (ask.cancelled) unawaited(_endUnwanted(_thisMac, term));
         return term;
       });
-      await waits.run('正在新建终端…', () => _termWait(open, ask, local: true),
-          detail: '本机',
+      await waits.run(uiMNow.msNewingTerm, () => _termWait(open, ask, local: true),
+          detail: uiMNow.msThisDevice,
           words: (e) => termFail(e, local: true, waited: ask.waited(_now())).text,
           asks: consentError,
           next: (e) => _termNext(termFail(e, local: true, waited: ask.waited(_now())), _thisMac, newLocalTerm),
@@ -7772,8 +7775,8 @@ class MainState extends ChangeNotifier {
       await hub?.terms(id);
     } catch (_) {}
     final row = hub?.termLists[id]?.terms.where((r) => r.id == term).firstOrNull;
-    final shown = row == null ? endedTermName : termDisplayName(row.shown, row.host);
-    if (project != null) addMember(project, AppRef(id, term, shown));
+    final shown = row == null ? uiMNow.msEnded : termDisplayName(row.shown, row.host);
+    if (project != null) addMember(project, AppRef(id, term, row == null ? '' : shown));
     // D21: in a layout whose focus cell is empty the new terminal goes straight into it; anywhere else [_route]
     // peeks at it.
     if (into != null) {
@@ -7848,14 +7851,14 @@ class MainState extends ChangeNotifier {
     final ask = NewTermAsk(_now());
     final turn = _newTerms.then((_) async {
       if (_disposed || ask.cancelled) return;
-      if (!hubUsable) throw StateError('这台设备没有可用的终端窗口');
+      if (!hubUsable) throw StateError(uiMNow.msNoTermWindow);
       // Its own wait starts with its turn: the time said is this one's.
       ask.started = _now();
       await _termWait(openText(device, from: term, ask: ask), ask);
     });
     final shown = termRowOf('$device/$term')?.shown;
-    final done = _waitTerm(device, '正在新建终端…', () => turn,
-            detail: shown == null ? null : '在「$shown」旁边', ask: ask, retry: () => newTermFrom(device, term))
+    final done = _waitTerm(device, uiMNow.msNewingTerm, () => turn,
+            detail: shown == null ? null : uiMNow.msBeside(shown), ask: ask, retry: () => newTermFrom(device, term))
         .catchError((Object e) {
       if (_disposed || e is WaitCancelled) return;
       hint = termFail(e, waited: ask.waited(_now())).text;
@@ -7930,7 +7933,7 @@ class MainState extends ChangeNotifier {
       }
       // An old holder (`unsupported`, or a run that cannot be ended), or an old device (`unknown op`).
       final old = ['cannot be ended', 'unsupported', 'unknown op'].any(words.contains);
-      hint = old ? '这台设备的 rApp 太旧，不能结束终端' : words;
+      hint = old ? uiMNow.msTooOldEnd : words;
       notifyListeners();
       return;
     } finally {
@@ -7961,12 +7964,12 @@ class MainState extends ChangeNotifier {
   static String quitRunningQuestion(String name, TermPs ps) {
     final doing = programPart(ps).text;
     final msg = programMessage(ps);
-    return '$name 还在运行（${msg == null || msg.isEmpty ? doing : '$doing：$msg'}），退出会停掉它。';
+    return uiMNow.msQuitRunning(name, msg == null || msg.isEmpty ? doing : uiMNow.msDoingSaid(doing, msg));
   }
 
   /// The question of a stream (a desktop or an app): only the stream stops.
   static String quitStreamQuestion(String name, String device) =>
-      '退出只停掉这里的串流、关掉这张卡。$device 上的 $name 不会退出，没存的东西还在那边。';
+      uiMNow.msQuitStream(device, name);
 
   Future<TermRow?> _freshTermRow(String device, String term) async {
     var row = hub?.termLists[device]?.terms.where((t) => t.id == term).firstOrNull;
@@ -7998,7 +8001,7 @@ class MainState extends ChangeNotifier {
             final words = err is HubException ? err.message : '$err';
             if (words != noSuchTextTerminal) {
               final old = ['cannot be ended', 'unsupported', 'unknown op'].any(words.contains);
-              return _quitFailed(old ? '这台设备的 rApp 太旧，不能结束终端' : words);
+              return _quitFailed(old ? uiMNow.msTooOldEnd : words);
             }
           }
         }
@@ -8016,7 +8019,7 @@ class MainState extends ChangeNotifier {
       }
       await _dropCard(e.id, e.app);
       if (_disposed) return null;
-      hint = '已退出 ${e.title}';
+      hint = uiMNow.msQuitDone(e.title);
       notifyListeners();
       return null;
     } finally {
@@ -8028,7 +8031,7 @@ class MainState extends ChangeNotifier {
   /// then as [quitCard].
   Future<String?> quitLocalTerm(String localId, TermRow r) async {
     final m = monitor;
-    if (m == null) return _quitFailed('本机服务没有在运行');
+    if (m == null) return _quitFailed(uiMNow.msLocalServiceDown);
     if (!r.dead) {
       try {
         await m.termClose(r.id);
@@ -8047,7 +8050,7 @@ class MainState extends ChangeNotifier {
     }
     await _dropCard(localId, r.id);
     if (_disposed) return null;
-    hint = '已退出 ${termDisplayName(r.shown, r.host)}';
+    hint = uiMNow.msQuitDone(termDisplayName(r.shown, r.host));
     notifyListeners();
     return null;
   }
@@ -8076,7 +8079,7 @@ class MainState extends ChangeNotifier {
 
   String _quitFailed(String words) {
     if (!_disposed) {
-      hint = '没能退出：$words';
+      hint = uiMNow.msQuitFailed(words);
       notifyListeners();
     }
     return words;
@@ -8143,18 +8146,18 @@ class MainState extends ChangeNotifier {
   Future<void> setTermRisk(String device, String term, {required bool on}) async {
     final h = hub;
     if (h == null || !hubUsable) {
-      say('没连上设备，连上后再试');
+      say(uiMNow.msNotConnectedRetry);
       return;
     }
     String words;
     try {
       await h.riskTerm(device, term, off: !on);
-      words = on ? '已标为外部风险' : '已取消外部风险';
+      words = on ? uiMNow.msRiskOn : uiMNow.msRiskOff;
     } catch (err) {
       final why = err is HubException ? err.message : '$err';
       words = riskOldWords.any(why.contains)
-          ? '这台设备的 rApp 版本太旧，先升级再用外部风险'
-          : (on ? '没标上外部风险：$why' : '没取消外部风险：$why');
+          ? uiMNow.msRiskTooOld
+          : (on ? uiMNow.msRiskOnFailed(why) : uiMNow.msRiskOffFailed(why));
     }
     if (_disposed) return;
     say(words);
@@ -8167,7 +8170,7 @@ class MainState extends ChangeNotifier {
   bool termAdoptSupported(String device) => _termListOf(device)?.own?.adopt == true;
 
   /// What the first hand-over says too (adopt-term spec §2.4).
-  static const adoptCloseWords = '直接关窗会自己回来，要结束点退出';
+  static String get adoptCloseWords => uiMNow.msAdoptClose;
 
   /// Hands text terminal [term] on [device] to its Host ([on]) or takes it back, a person's tap (menu, 接管终端…, a drag),
   /// so it takes effect at once (adopt-term spec §2.2). Handed over: 「已交给 〈Host〉 · 撤销」 at the foot unless not
@@ -8176,7 +8179,7 @@ class MainState extends ChangeNotifier {
   Future<bool> setTermAdopt(String device, String term, {required bool on, bool toast = true}) async {
     final h = hub;
     if (h == null || !hubUsable) {
-      say('没连上设备，连上后再试');
+      say(uiMNow.msNotConnectedRetry);
       return false;
     }
     try {
@@ -8184,14 +8187,14 @@ class MainState extends ChangeNotifier {
       if (_disposed) return now == on;
       if (on && now) {
         final name = hostPresenceOf(device)?.name ?? 'Host';
-        if (toast) showToast('已交给 $name', () => unawaited(setTermAdopt(device, term, on: false)));
+        if (toast) showToast(uiMNow.msHandedTo(name), () => unawaited(setTermAdopt(device, term, on: false)));
         if (!prefs.adoptTold) {
           prefs.adoptTold = true;
           savePrefs();
           say(adoptCloseWords);
         }
       } else if (!on && !now) {
-        say('已从 Host 收回');
+        say(uiMNow.msTakenBack);
       }
       return now == on;
     } catch (err) {
@@ -8203,17 +8206,17 @@ class MainState extends ChangeNotifier {
 
   /// What a refused 交给 Host / 从 Host 收回 says: the device's own words for a person, or these.
   static String adoptFailWords(String why, {required bool on}) => switch (why) {
-        _ when riskOldWords.any(why.contains) => '这台要先升级',
-        'no host' => '这台的 Host 没在岗',
-        'adopt full' => 'Host 已经管着 8 个交过来的终端，先收回一个',
-        'crew' => '这个终端归 Host 管，从它自己里收不回',
-        'not found' || 'no such session' => '这个终端已经没了',
-        _ => on ? '没交给 Host：$why' : '没收回：$why',
+        _ when riskOldWords.any(why.contains) => uiMNow.msAdoptTooOld,
+        'no host' => uiMNow.msAdoptNoHost,
+        'adopt full' => uiMNow.msAdoptFull,
+        'crew' => uiMNow.msAdoptCrew,
+        'not found' || 'no such session' => uiMNow.msAdoptGone,
+        _ => on ? uiMNow.msAdoptFailed(why) : uiMNow.msTakeBackFailed(why),
       };
 
   Future<void> renameTerm(String device, String term, String name) async {
     final clean = cleanTermName(name);
-    if (clean == null) throw const FormatException('名字不能为空，不能有控制字符，最长 64 个字符');
+    if (clean == null) throw FormatException(uiMNow.msBadTermName);
     await hub!.renameTerm(device, term, clean);
   }
 
@@ -8241,7 +8244,7 @@ class MainState extends ChangeNotifier {
           _route(key);
           _showStage();
         }
-        hint = '已切到 $appName';
+        hint = uiMNow.msSwitchedTo(appName);
         notifyListeners();
         return;
       }
@@ -8270,7 +8273,7 @@ class MainState extends ChangeNotifier {
     try {
       await hub!.open(id, app);
       _pending.remove(key);
-      if (!quiet) hint = '已打开 $appName @ ${deviceName(id)}';
+      if (!quiet) hint = uiMNow.msOpenedAppOn(appName, deviceName(id));
       if (project != null) addMember(project, AppRef(id, app, appName));
       // Opened while current: the leave or the remembered position waited for this.
       if (currentKey == key) _followCurrentKey();
@@ -8362,7 +8365,7 @@ class MainState extends ChangeNotifier {
     final m = rs.windows.where((w) => rs.isMain(w.id)).firstOrNull;
     if (m != null && rs.currentWindow != m.id) rs.selectWindow(m.id);
     markingInput = rs.sid;
-    hint = '点一下 ${rs.appName} 主窗口里的输入框（点画面外取消）';
+    hint = uiMNow.msMarkInputTap(rs.appName);
     notifyListeners();
   }
 
@@ -8379,7 +8382,7 @@ class MainState extends ChangeNotifier {
     if (rs == null || markingInput != rs.sid) return;
     markingInput = null;
     profiles.setInputPoint(rs.appId, rs.appName, InputPoint.at(p, size));
-    hint = '已标记输入区：发送前会先点它';
+    hint = uiMNow.msInputMarked;
   }
 
   /// The writing panel of [rs] was dragged to [p] (null: back to the default); kept for its app.
@@ -8409,7 +8412,7 @@ class MainState extends ChangeNotifier {
     final rs = currentRemote;
     if (rs == null) return;
     profiles.setInputPoint(rs.appId, rs.appName, null);
-    hint = '已清除输入区标记';
+    hint = uiMNow.msInputMarkCleared;
     notifyListeners();
   }
 
@@ -8448,7 +8451,7 @@ class MainState extends ChangeNotifier {
     final w = rs == null ? null : _windowById(rs, window);
     if (rs == null || w == null) return;
     if (profiles.removeHideRule(rs.appId, w, isMain: rs.isMain(window))) {
-      hint = '不再隐藏这类窗口';
+      hint = uiMNow.msUnhideWindows;
       notifyListeners();
     }
   }
@@ -8458,7 +8461,7 @@ class MainState extends ChangeNotifier {
     final rs = currentRemote;
     if (rs == null || rs.appId.isEmpty) return;
     profiles.setRemoteIme(rs.appId, rs.appName, rs.remoteIme);
-    hint = '已记为 ${profiles.resolve(rs.appId).name ?? rs.appName} 的默认';
+    hint = uiMNow.msSavedDefaultFor(profiles.resolve(rs.appId).name ?? rs.appName);
     notifyListeners();
   }
 
@@ -8466,7 +8469,7 @@ class MainState extends ChangeNotifier {
     final rs = currentRemote;
     if (rs == null) return;
     profiles.rememberStream(rs.appId, rs.appName, rs.choice);
-    hint = '已记为 ${profiles.resolve(rs.appId).name ?? rs.appName} 的默认';
+    hint = uiMNow.msSavedDefaultFor(profiles.resolve(rs.appId).name ?? rs.appName);
     notifyListeners();
   }
 
@@ -8506,7 +8509,7 @@ class MainState extends ChangeNotifier {
         final rs = _stageRemote(r);
         // A terminal is never detached: it has no windows of its own to raise.
         if (rs != null && rs.detached && !isTermApp(r.app)) _raiseDetached(rs);
-        if (!quiet) hint = '已切到 $appName';
+        if (!quiet) hint = uiMNow.msSwitchedTo(appName);
         notifyListeners();
         if (r.app == 'desktop:' && !r.ending && r.phase == Phase.live) {
           await _refreshDesktop(r);
@@ -8557,7 +8560,7 @@ class MainState extends ChangeNotifier {
     } else {
       hub!.close(c.sid!);
     }
-    if (!quiet) hint = '正在结束 ${c.appName}';
+    if (!quiet) hint = uiMNow.msEndingApp(c.appName);
     notifyListeners();
     return true;
   }
@@ -8576,19 +8579,19 @@ class MainState extends ChangeNotifier {
         _rerouteEnd(r, false);
         r.ending = true;
         portOf(r.sid!)!.close(r.sid!);
-        said = '正在结束 ${r.appName}';
+        said = uiMNow.msEndingApp(r.appName);
       case Phase.disconnected:
         // Nothing is running on the link; its last picture goes with the record.
         final sid = r.sid;
         if (sid != null) portOf(sid)!.close(sid);
         _endRecord(r);
-        said = '已结束 ${r.appName}';
+        said = uiMNow.msEndedApp(r.appName);
       case Phase.connecting:
         // Connecting (first open or reconnect): the record and any old picture go now; the new
         // session is closed quietly when it opens, and a failed open is not news (R14).
         r.ending = true;
         _endRecord(r);
-        said = '已结束 ${r.appName}';
+        said = uiMNow.msEndedApp(r.appName);
     }
     if (!quiet) hint = said;
     notifyListeners();
@@ -8623,7 +8626,7 @@ class MainState extends ChangeNotifier {
       return;
     }
     if (failed) {
-      hint = '无法读取$secretStoreName；请手动输入系统密码';
+      hint = uiMNow.msSecretUnreadable(secretStoreName);
       notifyListeners();
     }
     if (r.key == currentKey) _unlockAsks.add(r.id);
@@ -8656,11 +8659,11 @@ class MainState extends ChangeNotifier {
     final r = _unlockTarget(device);
     final start = r == null ? null : _starts[r.sid];
     if (r == null || start == null) {
-      hint = '请先打开这台电脑上的 app 或桌面';
+      hint = uiMNow.msOpenAppFirst;
     } else if (remote[r.sid]?.screenLocked != true) {
-      hint = remote[r.sid]?.screenLocked == false ? 'A 没有锁屏，没有输入密码' : '正在确认远程电脑的锁屏状态';
+      hint = remote[r.sid]?.screenLocked == false ? uiMNow.msNotLocked : uiMNow.msCheckingLock;
     } else if (utf8.encode(password).length > 1024) {
-      hint = '密码过长（最多 1024 字节）';
+      hint = uiMNow.msPasswordTooLong;
     } else {
       _autoUnconfirmed.remove(device);
       _sendUnlock(r, start, _lockEpoch[r.sid]!, password);
@@ -8674,7 +8677,7 @@ class MainState extends ChangeNotifier {
         }
       } catch (_) {
         if (_disposed) return;
-        hint = remember ? '密码已发送，但未能保存到$secretStoreName' : '密码已发送，但未能从$secretStoreName删除原密码';
+        hint = remember ? uiMNow.msPasswordSentNotSaved(secretStoreName) : uiMNow.msPasswordSentNotRemoved(secretStoreName);
       }
     }
     notifyListeners();
@@ -8696,7 +8699,7 @@ class MainState extends ChangeNotifier {
       // even when the session it went through is gone.
       if (auto && _autoUnconfirmed.remove(device)) unawaited(_autoFailed(device, password));
       if (!live || rejected) return;
-      hint = '尚未确认解锁，请检查远端锁屏状态或系统密码';
+      hint = uiMNow.msUnlockUnconfirmed;
       notifyListeners();
     });
   }
@@ -8732,7 +8735,7 @@ class MainState extends ChangeNotifier {
   // ---- desktop screens ----
   String _desktopName(String device) {
     final n = _desktopDisplays[device]?.length ?? 0;
-    return n > 1 ? '桌面（$n 块屏）' : '桌面';
+    return n > 1 ? uiMNow.msDesktopScreens(n) : uiMNow.msDesktop;
   }
 
   List<RemoteDisplay> desktopScreens(String device) => List.unmodifiable(_desktopDisplays[device] ?? const []);
@@ -8765,7 +8768,7 @@ class MainState extends ChangeNotifier {
     if (i < 0) return;
     final d = screens[i];
     unawaited(_openEmbedded(device, d.main ? 'desktop:' : 'desktop:${d.id}',
-        d.main ? '桌面' : '桌面 · 屏幕 ${i + 1}', quiet: true));
+        d.main ? uiMNow.msDesktop : uiMNow.msDesktopScreenN(i + 1), quiet: true));
   }
 
   DeviceOs deviceOs(String id) {
@@ -8801,10 +8804,10 @@ class MainState extends ChangeNotifier {
     final r = currentRecord;
     // Terminals never report lock state, so every session that gets here can take the password.
     if (r == null || r.phase != Phase.live || r.ending) return null;
-    if (remote[r.sid]?.viewOnly == true) return const LockBanner(otherUserViewOnlyText, '');
+    if (remote[r.sid]?.viewOnly == true) return LockBanner(otherUserViewOnlyText, '');
     if (remote[r.sid]?.screenLocked != true) return null;
-    if (windowsUserMode(r.id)) return const LockBanner(userModeLockText, '');
-    return const LockBanner(desktopLockText, '输入系统密码');
+    if (windowsUserMode(r.id)) return LockBanner(userModeLockText, '');
+    return LockBanner(desktopLockText, uiMNow.msEnterSystemPassword);
   }
 
   void _endDesktopChildren(String device) {
@@ -8885,7 +8888,7 @@ class MainState extends ChangeNotifier {
   ScreenInfo? screenOf(String id) => followsScreen(id) ? hub?.screens[id] : null;
 
   /// The owner of [id]'s Mac as the screen last showed them; 「机主」 until it has.
-  String screenOwner(String id) => _screenOwners[id] ?? '机主';
+  String screenOwner(String id) => _screenOwners[id] ?? uiMNow.msDeviceOwner;
 
   /// [r] is the desktop of a device that follows its screen.
   bool _following(SessionRecord r) => r.app == 'desktop:' && followsScreen(r.id);
@@ -8938,12 +8941,12 @@ class MainState extends ChangeNotifier {
     final s = screenOf(r.id), label = s?.label;
     if (s == null || label == null) return null;
     // Without the system component the device shows the owner's own desktop anyway: there is no other view.
-    final action = s.own || !s.installed ? null : (r.own ? '看屏幕' : '看 ${screenOwner(r.id)} 的桌面');
+    final action = s.own || !s.installed ? null : (r.own ? uiMNow.msSeeScreen : uiMNow.msSeeDesktopOf(screenOwner(r.id)));
     final onAction = action == null ? null : () => unawaited(_reopen(r, own: !r.own));
     if (!s.installed && !s.own) {
-      return ScreenLine('屏幕上是$label，要装系统组件才能看到', command: 'sudo rapp screen install', action: action, onAction: onAction);
+      return ScreenLine(uiMNow.msScreenNeedsComponent(label), command: 'sudo rapp screen install', action: action, onAction: onAction);
     }
-    return ScreenLine('屏幕：$label', action: action, onAction: onAction);
+    return ScreenLine(uiMNow.msScreenIs(label), action: action, onAction: onAction);
   }
 
   /// 「进入」 of the login window's confirm: hands the Mac's screen to the login window. The picture follows with the
@@ -8954,7 +8957,7 @@ class MainState extends ChangeNotifier {
       await hub!.handOver(id);
     } catch (e) {
       if (_disposed) return;
-      hint = '$e'.contains('not installed') ? '要先装系统组件：sudo rapp screen install' : '进不了登录窗口：${disconnectWord('$e')}';
+      hint = '$e'.contains('not installed') ? uiMNow.msNeedScreenInstall : uiMNow.msLoginWindowFailed(disconnectWord('$e'));
       notifyListeners();
     }
   }
@@ -8985,11 +8988,11 @@ class MainState extends ChangeNotifier {
     final s = screenOf(r.id);
     final String why;
     if (!noRecording) {
-      why = '屏幕上的画面没拿到。${screenOwner(r.id)} 还在运行';
+      why = uiMNow.msNoPicture(screenOwner(r.id));
     } else if (s?.who == 'loginwindow') {
-      why = '登录窗口那边还没允许 rApp 录屏';
+      why = uiMNow.msLoginWindowNoRecord;
     } else {
-      why = '${s?.label ?? '另一个账户'} 那边还没允许 rApp 录屏，要在那个账户里允许一次';
+      why = uiMNow.msAccountNoRecord(s?.label ?? uiMNow.msAnotherAccount);
     }
     unawaited(_reopen(r, own: true, why: why));
   }
@@ -9127,7 +9130,7 @@ class MainState extends ChangeNotifier {
     final opened = _unfold(id);
     if (!hubUsable || probes[id]?.lamp == Lamp.connecting) return;
     final name = deviceName(id);
-    hint = '正在重连 $name…';
+    hint = uiMNow.msReconnecting(name);
     await probe(id, fresh: true);
     if (_disposed || deviceFolded(id)) return;
     final p = probes[id];
@@ -9138,7 +9141,7 @@ class MainState extends ChangeNotifier {
             if (r.id == id && r.phase == Phase.disconnected && r.reason == deviceFoldedReason) r,
         ]);
       }
-      hint = '没连上 $name：${disconnectWord(p?.error)}';
+      hint = uiMNow.msReconnectFailed(name, disconnectWord(p?.error));
       notifyListeners();
       return;
     }
@@ -9152,7 +9155,7 @@ class MainState extends ChangeNotifier {
     ];
     _retryNow(down);
     final path = pathLabels[p?.apps?.path];
-    hint = path == null ? '已重连 $name' : '已重连 $name · $path';
+    hint = path == null ? uiMNow.msReconnected(name) : uiMNow.msReconnectedVia(name, path);
     notifyListeners();
   }
 
@@ -9213,7 +9216,7 @@ class MainState extends ChangeNotifier {
       try {
         appOpens.forget(id);
       } on FileSystemException catch (e) {
-        hint = '偏好没有保存：${_fsReason(e)}';
+        hint = uiMNow.msPrefsNotSaved(_fsReason(e));
       }
     } catch (e) {
       hint = disconnectWord('$e');
@@ -9305,7 +9308,7 @@ class MainState extends ChangeNotifier {
         !list.off &&
         !list.terms.any((r) => !r.dead) &&
         savedTerms(device).isEmpty;
-    return home ? '开在这台电脑的主目录' : '在这台电脑上开一个终端';
+    return home ? uiMNow.msOpenAtHome : uiMNow.msOpenTermHere;
   }
 
   /// 看演示 on the 还没有设备 card (`main_mobile.dart` sets it); null where there is none.
@@ -9364,6 +9367,7 @@ class MainState extends ChangeNotifier {
   /// 设置 › 语言 (i18n spec §3): a language, kept from now on whatever the system says; null goes back to the system's.
   void setLanguage(AppLanguage? l) {
     prefs.language = l;
+    noteLanguage(l);
     _save();
   }
 
@@ -9577,8 +9581,8 @@ class MainState extends ChangeNotifier {
         if (!denied && _pasteAskTold) return;
         _pasteAskTold = true;
         hint = denied
-            ? '豆包的话没发出去：请在系统设置「隐私与安全性 → 从其他App粘贴」里允许 rApp'
-            : '不想每次都被问：在系统设置「隐私与安全性 → 从其他App粘贴」里允许 rApp';
+            ? uiMNow.msDoubaoPasteDenied
+            : uiMNow.msPasteAskTip;
         notifyListeners();
       }
       ..setEnabled(prefs.dictationDirect);
@@ -9705,7 +9709,7 @@ class MainState extends ChangeNotifier {
     try {
       e.save(data.localDir);
     } catch (x) {
-      hint = 'LLM 接入点没有保存：${_fsReason(x)}';
+      hint = uiMNow.msLlmNotSaved(_fsReason(x));
     }
     notifyListeners();
   }
@@ -9914,7 +9918,7 @@ class MainState extends ChangeNotifier {
       final dir = data.prefsDir();
       if (dir != null) prefs.save(dir); // no device id yet: keep defaults, write nothing (R22)
     } catch (e) {
-      hint = '偏好没有保存：${_fsReason(e)}';
+      hint = uiMNow.msPrefsNotSaved(_fsReason(e));
     }
   }
 
@@ -10343,7 +10347,7 @@ class MainState extends ChangeNotifier {
         name = termDisplayName(row.shown, row.host);
       }
       _cellsToOpen.remove(ref.key);
-      unawaited(waits.run('正在打开…', () => _open(id, app, name, select: false, quiet: true), detail: deviceName(id)));
+      unawaited(waits.run(uiMNow.msOpening, () => _open(id, app, name, select: false, quiet: true), detail: deviceName(id)));
     }
   }
 
@@ -10482,7 +10486,7 @@ class MainState extends ChangeNotifier {
     final ls = layoutsInOrder;
     final i = ls.indexWhere((l) => l.id == id);
     if (i < 0) return '';
-    final c = _layout.copy(id, '${layoutName(ls[i], i)} 副本')!;
+    final c = _layout.copy(id, uiMNow.msLayoutCopy(layoutName(ls[i], i)))!;
     if (currentProject case final project?) tagLayout(c, project, true);
     notifyListeners();
     return c;
@@ -10551,7 +10555,7 @@ class MainState extends ChangeNotifier {
     try {
       final labelled = _stoppedLabelled(ref.key);
       if (labelled != null) return await openStandby(labelled, into: into);
-      await _waitTerm(ref.device, '正在重开终端…', () => openText(ref.device, from: ref.bundle, into: into));
+      await _waitTerm(ref.device, uiMNow.msReopeningTerm, () => openText(ref.device, from: ref.bundle, into: into));
     } catch (e) {
       if (_disposed) return;
       hint = newTermWords(e);
@@ -10870,8 +10874,8 @@ class MainState extends ChangeNotifier {
     }
   }
 
-  static const freeZoneLabel = '自由区';
-  static const allLabel = '全部';
+  static String get freeZoneLabel => uiMNow.msFreeZone;
+  static String get allLabel => uiMNow.msAll;
   String? previousProject;
 
   /// The cue on coming back to a project; empty when none shows.
@@ -11163,11 +11167,16 @@ class MainState extends ChangeNotifier {
 
   Lamp memberLamp(Member m) => entryFor(m.key)?.lamp ?? Lamp.notOpened;
 
+  /// The session name a member opens with: a terminal saved after it was gone has no name of its own (or old data's
+  /// [legacyEndedTermName]).
+  String memberName(AppRef a) =>
+      isPtyTerm(a.bundle) && (a.name.isEmpty || a.name == legacyEndedTermName) ? uiMNow.msEnded : a.name;
+
   String memberStatus(Member m) {
     final e = entryFor(m.key);
-    if (e == null) return deviceOffline(m.app.device) ? '未打开，设备离线' : lampWord(Lamp.notOpened);
-    if (e.takenOver) return '没在本机打开，${e.reason ?? ''}';
-    if (e.lamp == Lamp.disconnected) return '已断开：${e.reason ?? ''}';
+    if (e == null) return deviceOffline(m.app.device) ? uiMNow.msNotOpenedOffline : lampWord(Lamp.notOpened);
+    if (e.takenOver) return uiMNow.msNotOpenedHere(e.reason ?? '');
+    if (e.lamp == Lamp.disconnected) return uiMNow.msDisconnectedWhy(e.reason ?? '');
     return lampWord(e.lamp);
   }
 
@@ -11186,7 +11195,7 @@ class MainState extends ChangeNotifier {
       // second 「全部打开」 right after sees them connecting. The 终端 entry opens what tapping it opens.
       unawaited(m.app.bundle == termsEntry
           ? _openTerms(m.app.device, select: false, quiet: true)
-          : _open(m.app.device, m.app.bundle, m.app.name, select: false, quiet: true));
+          : _open(m.app.device, m.app.bundle, memberName(m.app), select: false, quiet: true));
     }
     hint = openAllHint(p, plan, deviceName);
     if (first != null) {
@@ -11247,7 +11256,7 @@ class MainState extends ChangeNotifier {
     _projectsMaybeChanged();
     workspaceDoc.saved(workspace);
     final e = workspaceDoc.saveError;
-    if (e != null) hint = '项目和常用没有保存：${_fsReason(e)}';
+    if (e != null) hint = uiMNow.msWorkspaceNotSaved(_fsReason(e));
     notifyListeners();
   }
 
@@ -11616,11 +11625,11 @@ class MainState extends ChangeNotifier {
   /// Why [e] cannot be copied to this Mac now (the word on the grey button), or null if it can.
   String? copyBlockedWord(ClipEntry e) {
     if (e.copy != null) return null;
-    if (e.kind == ClipKind.unsupported) return '不支持';
+    if (e.kind == ClipKind.unsupported) return uiMNow.msUnsupported;
     final r = _records[e.key];
     final now = _startOf(r?.sid);
-    if (e.ended || r == null || (r.phase == Phase.disconnected && now == e.sid)) return '远端已断开，复制不到';
-    if (r.phase != Phase.live || now != e.sid) return '重连前的，复制不到';
+    if (e.ended || r == null || (r.phase == Phase.disconnected && now == e.sid)) return uiMNow.msRemoteGoneNoCopy;
+    if (r.phase != Phase.live || now != e.sid) return uiMNow.msBeforeReconnectNoCopy;
     return null;
   }
 
@@ -11643,7 +11652,7 @@ class MainState extends ChangeNotifier {
     if (copy != null) {
       final ok = await p.copyLocal(copy);
       if (_disposed || ok) return;
-      hint = '本机副本不在了';
+      hint = uiMNow.msLocalCopyGone;
       notifyListeners();
     } else if (canCopy(e)) {
       final sid = _hubSid(e.sid);
@@ -11710,7 +11719,7 @@ class MainState extends ChangeNotifier {
 
   /// The hint for a failed pin; the runner's English "unknown clip" never reaches the user.
   static String pinFailureHint(String? reason) =>
-      reason == 'unknown clip' ? '这条太旧了，远端已不保留' : '固定没成功：$reason';
+      reason == 'unknown clip' ? uiMNow.msClipTooOld : uiMNow.msPinFailed('$reason');
 
   void cancelTransfer(TransferRow t) {
     final sid = _hubSid(t.sid);
@@ -11723,7 +11732,7 @@ class MainState extends ChangeNotifier {
     if (p == null || path == null) return;
     final ok = await p.reveal(path);
     if (_disposed || ok) return;
-    hint = '文件不在了：${t.name}';
+    hint = uiMNow.msFileGone(t.name);
     notifyListeners();
   }
 
@@ -11741,7 +11750,7 @@ class MainState extends ChangeNotifier {
   Future<void> _fileAction(TransferRow t, Future<void> Function() run, String what) async {
     final path = t.path;
     if (path == null || path.isEmpty || !File(path).existsSync()) {
-      hint = '文件不在了：${t.name}';
+      hint = uiMNow.msFileGone(t.name);
       notifyListeners();
       return;
     }
@@ -11750,12 +11759,12 @@ class MainState extends ChangeNotifier {
     } on PlatformException catch (e) {
       if (_disposed) return;
       if (e.code == 'no_app') {
-        hint = '没有能打开它的应用';
+        hint = uiMNow.msNoAppToOpen;
         notifyListeners();
       } else {
         _log('$what failed: ${e.code} ${e.message}');
         if (what == 'openFile') {
-          hint = '没有打开';
+          hint = uiMNow.msNotOpened;
           notifyListeners();
         }
       }
@@ -11898,7 +11907,7 @@ String inputBlockedHint(String by) {
   if (by == otherUserBy) return otherUserViewOnlyText;
   if (by == 'elevated') return elevatedBlockedHint;
   if (by == 'sas') return sasBlockedHint;
-  return by.isEmpty ? '远端正在被另一台设备操作' : '远端正在被 $by 操作';
+  return by.isEmpty ? uiMNow.msRemoteInUse : uiMNow.msRemoteInUseBy(by);
 }
 
 /// One start of a hub session in this launch; equal only to itself.
@@ -11912,12 +11921,12 @@ class _Start {
 String endedHint(String appName, String? reason) {
   const prefix = 'rapp-client: ';
   final why = reason != null && reason.startsWith(prefix) ? reason.substring(prefix.length) : reason;
-  if (takenOver(why)) return '$appName：${disconnectWord(why)}';
-  if (why == null || why == 'stdin closed' || why == 'quit') return '已结束 $appName';
-  if (why.startsWith('host says: ') && why.endsWith(' quit')) return '$appName 已结束：远端关闭了 app';
-  if (why == 'connection closed') return '$appName 意外结束：连接断了';
-  if (why == 'GUI did not connect') return '$appName 意外结束：本机没有接上会话';
-  return '$appName 意外结束：$why';
+  if (takenOver(why)) return uiMNow.msAppSays(appName, disconnectWord(why));
+  if (why == null || why == 'stdin closed' || why == 'quit') return uiMNow.msEndedApp(appName);
+  if (why.startsWith('host says: ') && why.endsWith(' quit')) return uiMNow.msEndedRemoteQuit(appName);
+  if (why == 'connection closed') return uiMNow.msEndedLinkLost(appName);
+  if (why == 'GUI did not connect') return uiMNow.msEndedNoGui(appName);
+  return uiMNow.msEndedWhy(appName, why);
 }
 
 /// What a paste on a terminal stage did ([MainState.termPaste]).
@@ -11943,10 +11952,18 @@ class ScreenLine {
 }
 
 /// The hint after 复位窗口 went out.
-const termResetDone = '窗口已复位';
+String get termResetDone => uiMNow.msTermResetDone;
+
+/// [a], then [b] on the same hint line (「a；b」 in Chinese). [MainState.hint] knows a line that only appends to the shown
+/// one by this. A first part that already ends its sentence (English 「.」) takes only the space after the mark.
+String hintJoin(String a, String b) {
+  final sep = uiMNow.msHintSep, mark = sep.trim();
+  if (mark.isNotEmpty && a.endsWith(mark)) return '$a${sep.substring(sep.indexOf(mark) + mark.length)}$b';
+  return '$a$sep$b';
+}
 
 /// The hint when a 收起 found the terminal not answering (busy, its program's state unknown).
-const parkNoAnswerWords = '终端没有回应，稍后再试';
+String get parkNoAnswerWords => uiMNow.msParkNoAnswer;
 
 /// How a 收起 went: [busy] — its program works or asks, and nothing was done.
 enum ParkOutcome { done, busy, failed }

@@ -9,10 +9,11 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'android_channel.dart';
+import 'l10n/root/root_now.dart';
 import 'update.dart' show isNewerVersion;
 
 const androidManifestUrl = 'https://github.com/wizlijun/rapp/releases/latest/download/latest.json';
-const androidInstallNote = '系统可能要你勾选一项风险提示、输入锁屏密码。装完会回到桌面，请再打开 rApp。';
+String get androidInstallNote => rootNow.androidUpdateInstallNote;
 
 class AndroidRelease {
   const AndroidRelease({required this.version, required this.url, required this.sha256, required this.size});
@@ -74,30 +75,31 @@ enum AndroidUpdateAction { check, update, cancel, openSettings, install, retry }
 
 /// The one line under 版本与升级, the buttons beside it, and the small print that goes with 更新, 去设置 and 安装.
 ({String line, List<AndroidUpdateAction> actions, String? note}) androidUpdateView(AndroidUpdateStatus s) {
-  final cur = '当前 ${s.current}';
+  final w = rootNow;
+  final cur = w.androidUpdateCurrent(s.current);
   final y = s.latest?.version ?? '';
   final size = s.latest?.size ?? 0;
   final (String line, List<AndroidUpdateAction> actions) = switch (s.state) {
     AndroidUpdateState.idle => (cur, const [AndroidUpdateAction.check]),
-    AndroidUpdateState.upToDate => ('$cur · 已是最新', const [AndroidUpdateAction.check]),
-    AndroidUpdateState.checking => ('$cur · 正在检查', const <AndroidUpdateAction>[]),
+    AndroidUpdateState.upToDate => ('$cur · ${w.androidUpdateUpToDate}', const [AndroidUpdateAction.check]),
+    AndroidUpdateState.checking => ('$cur · ${w.androidUpdateChecking}', const <AndroidUpdateAction>[]),
     AndroidUpdateState.available => (
-      '$cur · 有新版本 $y（${(size / 1e6).toStringAsFixed(1)} MB）',
+      '$cur · ${w.androidUpdateAvailable(y, (size / 1e6).toStringAsFixed(1))}',
       const [AndroidUpdateAction.update],
     ),
     AndroidUpdateState.downloading => (
-      '正在下载 $y · ${size > 0 ? s.received * 100 ~/ size : 0}%',
+      w.androidUpdateDownloading(y, size > 0 ? s.received * 100 ~/ size : 0),
       const [AndroidUpdateAction.cancel],
     ),
-    AndroidUpdateState.needsPermission => ('需要允许 rApp 安装应用', const [AndroidUpdateAction.openSettings]),
-    AndroidUpdateState.ready => ('$y 已下载', const [AndroidUpdateAction.install]),
-    AndroidUpdateState.installing => ('正在安装 $y', const [AndroidUpdateAction.install]),
+    AndroidUpdateState.needsPermission => (w.androidUpdateNeedsPermission, const [AndroidUpdateAction.openSettings]),
+    AndroidUpdateState.ready => (w.androidUpdateReady(y), const [AndroidUpdateAction.install]),
+    AndroidUpdateState.installing => (w.androidUpdateInstalling(y), const [AndroidUpdateAction.install]),
     AndroidUpdateState.failed => (
       switch (s.failure) {
-        AndroidUpdateFailure.download => '下载失败',
-        AndroidUpdateFailure.hash => '校验不对',
-        AndroidUpdateFailure.rejected => '被系统拒绝',
-        AndroidUpdateFailure.check || null => '检查失败',
+        AndroidUpdateFailure.download => w.androidUpdateDownloadFailed,
+        AndroidUpdateFailure.hash => w.androidUpdateHashMismatch,
+        AndroidUpdateFailure.rejected => w.androidUpdateRejected,
+        AndroidUpdateFailure.check || null => w.androidUpdateCheckFailed,
       },
       const [AndroidUpdateAction.retry],
     ),

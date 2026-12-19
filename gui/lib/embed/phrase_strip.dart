@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/embed/embed_words.dart';
+import '../l10n/words.dart';
 import '../pages/cmds_page.dart';
 import '../pages/phrases_page.dart';
 import '../quick/quick_row.dart';
@@ -27,7 +29,7 @@ import 'strip_tools.dart';
 import '../ui/popup_motion.dart';
 
 /// What a command says in 命令▾ when no AI tool it knows is in front.
-const noToolHint = '这里没有认得的 AI 工具，发不了命令';
+String get noToolHint => embedNow.phraseStripNoTool;
 
 /// The strip's words for a refused use ([o] not sent or put); null when there is nothing to say (a command with no
 /// AI tool in front says nothing here: its menu row says [noToolHint]).
@@ -159,7 +161,7 @@ final go = use ?? (it) => useStripItem(state: state, session: session, port: por
                 ?top?.call(sheet),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-                  child: Text(title ?? (cmds ? '命令' : '常用语'),
+                  child: Text(title ?? (cmds ? sheet.embedWords.phraseStripCommands : sheet.embedWords.phraseStripPhrases),
                       style: TextStyle(color: t.text, fontSize: t.textSize + 2)),
                 ),
                 Flexible(
@@ -167,7 +169,7 @@ final go = use ?? (it) => useStripItem(state: state, session: session, port: por
                     ...rows,
                     ListTile(
                       key: const Key('menu-settings'),
-                      title: Text('设置…', style: TextStyle(color: t.text)),
+                      title: Text(sheet.embedWords.phraseStripSettings, style: TextStyle(color: t.text)),
                       onTap: () {
                         Navigator.of(sheet).pop();
                         if (cmds) {
@@ -281,7 +283,7 @@ class _PhraseStripState extends State<PhraseStrip> {
   }
 
   RappMenuItem<String> _starItem(String ref) => RappMenuItem(
-      value: 'star', key: const Key('phrase-menu-star'), label: widget.state.quick.stars.contains(ref) ? '取消星标' : '打星');
+      value: 'star', key: const Key('phrase-menu-star'), label: widget.state.quick.stars.contains(ref) ? context.embedWords.phraseStripUnstar : context.embedWords.phraseStripStar);
 
   /// The long-press menu of the [i]th item of the 常用语 doc.
   Future<void> _menu(int i, Offset at) async {
@@ -290,12 +292,12 @@ class _PhraseStripState extends State<PhraseStrip> {
     final item = all[i];
     final ref = refOf(item);
     final pick = await showRappMenu<String>(context, position: menuAt(context, at), items: [
-      if (item is Phrase) const RappMenuItem(value: 'put', key: Key('phrase-menu-put'), label: '放进输入框再改'),
-      const RappMenuItem(value: 'edit', key: Key('phrase-menu-edit'), label: '编辑'),
+      if (item is Phrase) RappMenuItem(value: 'put', key: const Key('phrase-menu-put'), label: context.embedWords.phraseStripPut),
+      RappMenuItem(value: 'edit', key: const Key('phrase-menu-edit'), label: context.embedWords.phraseStripEdit),
       _starItem(ref),
       if (widget.state.quick.stars.contains(ref))
-        const RappMenuItem(value: 'first', key: Key('phrase-menu-first'), label: '移到最前'),
-      const RappMenuItem(value: 'delete', key: Key('phrase-menu-delete'), label: '删除'),
+        RappMenuItem(value: 'first', key: const Key('phrase-menu-first'), label: context.embedWords.phraseStripMoveFirst),
+      RappMenuItem(value: 'delete', key: const Key('phrase-menu-delete'), label: context.embedWords.phraseStripDelete),
     ]);
     if (!mounted || pick == null) return;
     final l = List.of(widget.state.quick.phrases);
@@ -337,7 +339,8 @@ class _PhraseStripState extends State<PhraseStrip> {
         final blocked = phraseBlock(widget.state, widget.session) != null;
         final hint = _hint;
         final label13 = TextStyle(fontSize: 13, color: t.text);
-        // The narrowest a chip gets: three characters in its own font, so 「用量」 is as easy to hit as 「搜历史」.
+        // The narrowest a chip gets: three characters in its own font, so 「用量」 is as easy to hit as 「搜历史」. A sample
+        // to measure, the same in every language: not shown.
         final minLabel = (TextPainter(
           text: TextSpan(text: '常用语', style: DefaultTextStyle.of(context).style.merge(label13)),
           textDirection: TextDirection.ltr,
@@ -383,7 +386,7 @@ class _PhraseStripState extends State<PhraseStrip> {
             ),
           );
           if (grey && !paper) c = Opacity(opacity: .4, child: c);
-          return cmd ? Semantics(label: '命令：$label', button: true, excludeSemantics: true, child: c) : c;
+          return cmd ? Semantics(label: context.embedWords.phraseStripCommandSpoken(label), button: true, excludeSemantics: true, child: c) : c;
         }
 
         final tool = _tool;
@@ -436,8 +439,8 @@ class _PhraseStripState extends State<PhraseStrip> {
                       ),
                     ),
             ),
-            chip(const Key('quick-menu-cmds'), '命令▾', onTap: () => _sheet(_Kind.cmds)),
-            chip(const Key('quick-menu-phrases'), '常用语▾', onTap: () => _sheet(_Kind.phrases)),
+            chip(const Key('quick-menu-cmds'), context.embedWords.phraseStripCommandsMenu, onTap: () => _sheet(_Kind.cmds)),
+            chip(const Key('quick-menu-phrases'), context.embedWords.phraseStripPhrasesMenu, onTap: () => _sheet(_Kind.phrases)),
           ]),
         );
       },

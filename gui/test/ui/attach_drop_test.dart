@@ -333,7 +333,7 @@ void main() {
       final c = s.remote[1]!.composer;
       source
         ..givesCopies = true
-        ..broken = const PickedPartly([], attachTooBig);
+        ..broken = PickedPartly([], attachTooBig);
       await paste(tester, null);
       expect((find.text(attachTooBig).evaluate().length, c.open), (1, false));
       source.broken = PickedPartly([copyOf('a')], '有 2 个没能加上');

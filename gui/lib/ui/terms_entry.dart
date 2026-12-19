@@ -1,5 +1,7 @@
 // The device panel's 终端 entry: which apps it folds in, and what tapping it opens (spec §2.1, §2.2).
 import '../hub_client.dart';
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
 import '../terminal_apps.dart';
 import '../term/term_id.dart';
 
@@ -7,7 +9,12 @@ export '../terminal_apps.dart';
 
 /// The entry's app id. Not `term:`, which [isTermApp] would take for a session.
 const termsEntry = 'terms:';
+/// The entry's name as data (favourites, [AppRef]s, the device panel's rows): kept as it is in every language, since it
+/// is saved with a favourite and used in const values. What people see is [termsEntryLabel].
 const termsEntryName = '终端';
+
+/// The entry's name as shown, in the app's language ([w] when a widget has it).
+String termsEntryLabel([UiML10n? w]) => (w ?? uiMNow).termsEntryName;
 
 /// The device allows terminal sessions and the list came without an error.
 bool showsTermsEntry(TermList? list) => list != null && !list.off && list.error == null;

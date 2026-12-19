@@ -133,7 +133,7 @@ class SettingsPage extends StatelessWidget {
                     constraints: const BoxConstraints(minHeight: phoneTap),
                     alignment: Alignment.centerLeft,
                     child: Row(children: [
-                      Expanded(child: Text('组件', style: style?.copyWith(color: t.text))),
+                      Expanded(child: Text(context.phoneWords.settingsComponents, style: style?.copyWith(color: t.text))),
                       Icon(Icons.chevron_right, size: 18, color: t.muted),
                     ]),
                   ),
@@ -147,7 +147,7 @@ class SettingsPage extends StatelessWidget {
                     constraints: const BoxConstraints(minHeight: phoneTap),
                     alignment: Alignment.centerLeft,
                     child: Row(children: [
-                      Expanded(child: Text('项目经理', style: style?.copyWith(color: t.text))),
+                      Expanded(child: Text(context.phoneWords.pmTitle, style: style?.copyWith(color: t.text))),
                       Icon(Icons.chevron_right, size: 18, color: t.muted),
                     ]),
                   ),
@@ -159,14 +159,14 @@ class SettingsPage extends StatelessWidget {
                   constraints: const BoxConstraints(minHeight: phoneTap),
                   alignment: Alignment.centerLeft,
                   child: Row(children: [
-                    Expanded(child: Text('开源许可', style: style?.copyWith(color: t.text))),
+                    Expanded(child: Text(context.phoneWords.settingsLicenses, style: style?.copyWith(color: t.text))),
                     Icon(Icons.chevron_right, size: 18, color: t.muted),
                   ]),
                 ),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text('手机和展开后的 Pad 界面用同一个主题。',
+                child: Text(context.phoneWords.settingsThemeNote,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
               ),
             ],

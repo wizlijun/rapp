@@ -1,6 +1,7 @@
 // 资源诊断 (SF-261211-01, design 2026-12-13 §8): what a device answers `diag` — a run and its plans (`show`), the
 // record of what was done (`log`), the prompt (`prompt_get`/`prompt_set`) — read so that a missing or odd field
 // never throws, and a refusal in words a person reads.
+import 'l10n/root/root_now.dart';
 
 /// Where a run is: never diagnosed, the AI tool still writing, plans to read, or plans the service could not read.
 enum DiagState { none, waiting, ready, bad }
@@ -13,32 +14,32 @@ const diagPauseKind = 'pause_host_cron';
 const diagReuseFor = Duration(minutes: 30);
 
 /// The words for the refusals the panel knows (§8, §3); another one as the device said it.
-const diagNotSupportedText = '这台设备上还不能做资源诊断（现在只支持 macOS）';
-const diagNoToolText = '这台电脑上没找到 AI 工具（Claude Code、Codex、OpenCode、Antigravity）';
-const diagOldText = '这台设备的 rApp 版本太旧，升级后才能用资源诊断';
+String get diagNotSupportedText => rootNow.diagModelNotSupported;
+String get diagNoToolText => rootNow.diagModelNoTool;
+String get diagOldText => rootNow.diagModelOld;
 
 /// `not supported` (with a space) from another device: it does not take this one as holding the same key (as AI 用量's
 /// 任务明细 says it). Not the same as `not_supported`, the service's 「only macOS」.
-const diagNotTrustedText = '资源诊断只给拿着同一把钥匙的设备用';
+String get diagNotTrustedText => rootNow.diagModelNotTrusted;
 
 /// The terminal's name before the service says it (an older answer).
-const diagTermName = '资源诊断';
+String get diagTermName => rootNow.diagModelTermName;
 
 const _oldWords = {'old version', 'unknown op', 'unknown cmd'};
 
-const _words = {
-  'not_supported': diagNotSupportedText,
-  'not supported': diagNotTrustedText,
-  'no_tool': diagNoToolText,
-  'offline': '这台设备不在线',
-  'timed out': '这台设备不在线',
-  'service not running': '这台电脑的 rApp 服务没在运行',
-  'rapp-hub is not running': '没连上，等连上再试',
-  'not trusted': diagNotTrustedText,
-  'name taken': '这台设备上已经有一个同名的终端，过一会儿再试',
-  'unknown name': '找不到这台设备',
-  'unknown host': '找不到这台设备',
-};
+/// Keyed by what the device says (English, not translated).
+String? _word(String w) => switch (w) {
+      'not_supported' => diagNotSupportedText,
+      'not supported' => diagNotTrustedText,
+      'no_tool' => diagNoToolText,
+      'offline' || 'timed out' => rootNow.diagModelOffline,
+      'service not running' => rootNow.diagModelServiceNotRunning,
+      'rapp-hub is not running' => rootNow.diagModelHubNotRunning,
+      'not trusted' => diagNotTrustedText,
+      'name taken' => rootNow.diagModelNameTaken,
+      'unknown name' || 'unknown host' => rootNow.diagModelUnknownDevice,
+      _ => null,
+    };
 
 /// [why] (a device's `error`, or what a refusal threw) in the panel's words.
 String diagWhy(Object? why) {
@@ -46,9 +47,9 @@ String diagWhy(Object? why) {
   // A thrown refusal reads 「ServiceException: …」 or 「HubException: …」 when it is printed.
   final m = RegExp(r'^\w*Exception: (.*)$', dotAll: true).firstMatch(w);
   if (m != null) w = m.group(1)!.trim();
-  if (w.isEmpty) return '没办成';
+  if (w.isEmpty) return rootNow.diagModelNotDone;
   if (_oldWords.contains(w)) return diagOldText;
-  return _words[w] ?? w;
+  return _word(w) ?? w;
 }
 
 /// The AI tool's name as people know it: 「Claude Code」 for `claude`; one it does not know as the device said it.
@@ -60,7 +61,7 @@ String diagToolName(String? tool) {
     'codex' => 'Codex',
     'opencode' => 'OpenCode',
     'agy' => 'Antigravity',
-    '' => 'AI 工具',
+    '' => rootNow.diagModelAiTool,
     _ => base,
   };
 }
@@ -128,7 +129,7 @@ class DiagJob {
   final bool off;
 
   /// 「每小时备份（backup）」, or the id alone when there is no name.
-  String get word => name == null || name == id ? id : '$name（$id）';
+  String get word => name == null || name == id ? id : rootNow.diagModelJobWord(name!, id);
 
   @override
   bool operator ==(Object other) => other is DiagJob && other.id == id && other.name == name && other.off == off;
@@ -197,7 +198,7 @@ class DiagRun {
     this.at,
     this.tool,
     this.term,
-    this.name = diagTermName,
+    this._name,
     this.dir,
     this.state = DiagState.none,
     this.why,
@@ -206,7 +207,7 @@ class DiagRun {
   });
 
   factory DiagRun.fromJson(Map? m) {
-    if (m == null) return const DiagRun(ok: false, error: '没有回音');
+    if (m == null) return DiagRun(ok: false, error: rootNow.diagModelNoReply);
     final run = _str(m['run']);
     final plans = m['plans'];
     final ok = m['ok'] != false;
@@ -217,7 +218,7 @@ class DiagRun {
       at: diagTime(m['at']) ?? diagRunTime(run),
       tool: _opt(m['tool']),
       term: _opt(m['term']),
-      name: _opt(m['name']) ?? diagTermName,
+      name: _opt(m['name']),
       dir: _opt(m['dir']),
       state: switch (m['state']) {
         'waiting' => DiagState.waiting,
@@ -244,8 +245,9 @@ class DiagRun {
   final DateTime? at;
   final String? tool, term, dir;
 
-  /// The terminal's name: `资源诊断 <run>`.
-  final String name;
+  /// The terminal's name: `资源诊断 <run>`; before the service says it (an older answer), [diagTermName].
+  String get name => _name ?? diagTermName;
+  final String? _name;
   final DiagState state;
 
   /// Why the plans could not be read (`bad`).
@@ -271,7 +273,7 @@ class DiagRun {
       at: at,
       tool: tool ?? this.tool,
       term: term,
-      name: name ?? this.name,
+      name: name ?? _name,
       dir: dir,
       state: state,
       why: why,
@@ -289,9 +291,9 @@ class DiagBy {
 
   /// 「在 rApp 里点的」「从 iPad 点的」「在命令行确认的」.
   String get word => switch (via) {
-        'cli' => '在命令行确认的',
-        'remote' => '从 ${name ?? device ?? '别的设备'} 点的',
-        'app' => '在 rApp 里点的',
+        'cli' => rootNow.diagModelByCli,
+        'remote' => rootNow.diagModelByRemote(name ?? device ?? rootNow.diagModelAnotherDevice),
+        'app' => rootNow.diagModelByApp,
         _ => name ?? device ?? '',
       };
 }
@@ -344,22 +346,22 @@ class DiagRecord {
   /// 「停了：backup、daily」 and 「本来就停着：…」; the jobs it named when it did neither.
   String get what {
     final parts = [
-      if (paused.isNotEmpty) '停了：${paused.map((j) => j.word).join('、')}',
-      if (skipped.isNotEmpty) '本来就停着：${skipped.map((j) => j.word).join('、')}',
+      if (paused.isNotEmpty) rootNow.diagModelPaused(paused.map((j) => j.word).join(rootNow.diagModelListSep)),
+      if (skipped.isNotEmpty) rootNow.diagModelAlreadyOff(skipped.map((j) => j.word).join(rootNow.diagModelListSep)),
     ];
-    if (parts.isEmpty && jobs.isNotEmpty) parts.add('定时任务：${jobs.map((j) => j.word).join('、')}');
-    return parts.join('；');
+    if (parts.isEmpty && jobs.isNotEmpty) parts.add(rootNow.diagModelJobs(jobs.map((j) => j.word).join(rootNow.diagModelListSep)));
+    return parts.join(rootNow.diagModelPartSep);
   }
 
   /// Why it did not go through, in words; null when it did.
-  String? get why => ok ? null : diagWhy(error ?? '原因没写');
+  String? get why => ok ? null : diagWhy(error ?? rootNow.diagModelNoReason);
 }
 
 /// The prompt (`prompt_get`, `prompt_set`): what it says now, where it is, and whether that is rApp's default (A15).
 class DiagPrompt {
   const DiagPrompt({this.ok = true, this.error, this.text = '', this.path, this.isDefault = false});
   factory DiagPrompt.fromJson(Map? m) {
-    if (m == null) return const DiagPrompt(ok: false, error: '没有回音');
+    if (m == null) return DiagPrompt(ok: false, error: rootNow.diagModelNoReply);
     final ok = m['ok'] != false;
     return DiagPrompt(
       ok: ok,

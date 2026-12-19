@@ -92,16 +92,16 @@ public final class ClipHistory {
         case let .files(files):
             fetchFiles(id, files, transfers: transfers) { done($0.map { .files($0) }) }
         case .unsupported:
-            done(.failure(TransferFailure(reason: "不支持")))
+            done(.failure(TransferFailure(reason: L10n.clipUnsupported)))
         }
     }
 
     /// The name a clip download shows in the strip and the 进行中 list: never a UTI or an English word.
     static func transferName(_ info: ClipInfo) -> String {
         switch info {
-        case .image: return "图片"
-        case let .files(files): return files.first.map { $0.name.isEmpty ? "文件" : $0.name } ?? "文件"
-        default: return "数据"
+        case .image: return L10n.transferImage
+        case let .files(files): return files.first.map { $0.name.isEmpty ? L10n.transferFile : $0.name } ?? L10n.transferFile
+        default: return L10n.transferData
         }
     }
 

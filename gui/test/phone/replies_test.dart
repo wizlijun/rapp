@@ -368,13 +368,13 @@ void main() {
       push('blocked', 4);
       a.flushMicrotasks();
       final r = PhoneReplies(s2, send: (t, {seq, text, enter = false, keys = const []}) async => calls.add({'k': keys}));
-      s2.word = '设备离线';
+      s2.offline = true;
       r.keys(_id, _t, 4, ['1'], doneWord: '已允许');
       a.flushMicrotasks();
       expect(calls, isEmpty);
       expect(r.outcomeOf(_id)!.word, '连不上 A，没发');
       expect(r.outcomeOf(_id)!.word, '连不上 A，没发');
-      s2.word = null;
+      s2.offline = false;
       push('blocked', 4);
       a.flushMicrotasks();
       expect(r.outcomeOf(_id), isNull);
@@ -488,7 +488,7 @@ class _ViewDown extends MainState {
 /// A state whose device can be taken offline.
 class _Offline extends MainState {
   _Offline({super.hub, required super.data, required super.prefs, required super.port, required super.unlockStore, required super.termPort});
-  String? word;
+  bool offline = false;
   @override
-  String? offlineWord(String device, String termId) => word ?? super.offlineWord(device, termId);
+  bool queuedDeviceOffline(String device) => offline || super.queuedDeviceOffline(device);
 }

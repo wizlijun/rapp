@@ -87,6 +87,9 @@ class _AppProfilePageState extends State<AppProfilePage> {
     _builtin = id == null ? null : s.builtinFor(id);
     _defaultIds = [...(_builtin?.ids ?? (id == null ? const <String>[] : [id]))];
     _draft = _orig?.copy() ?? AppProfile(ids: [..._defaultIds]);
+    // A built-in's own name kept in the person's file (an older app saved it) is no name of theirs: drop it, so the
+    // box shows the name in the app's language and saving keeps following it.
+    if (_draft.name case final n? when _builtin?.isOwnName(n) ?? false) _draft.name = null;
     _base = resolveProfile(id ?? '', mine: const [], builtin: s.builtin);
     _name = TextEditingController(text: _draft.name ?? _base.name ?? '');
     _ids = TextEditingController(text: _draft.ids.join(', '));
@@ -383,7 +386,8 @@ class _AppProfilePageState extends State<AppProfilePage> {
             maxLength: 40,
             style: TextStyle(color: d.name == null ? t.muted : t.text),
             decoration: _deco(t, hint: widget.appName, counter: true).copyWith(labelText: w.appProfileName),
-            onChanged: (v) => _set(() => d.name = v.trim().isEmpty ? null : v),
+            // Typing a built-in's own name back (in any language) is no new name.
+            onChanged: (v) => _set(() => d.name = v.trim().isEmpty || (_builtin?.isOwnName(v.trim()) ?? false) ? null : v),
           ),
           const SizedBox(height: 12),
           TextField(

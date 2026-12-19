@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
+import '../l10n/language.dart';
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import 'paper_focus.dart';
 import 'system_font.dart';
 
@@ -177,7 +180,7 @@ class RappTokens extends ThemeExtension<RappTokens> {
   BoxDecoration floatBox({Color? border}) => _box(float, border);
 
   @override
-  RappTokens copyWith({Color? bg, Color? text, double? textSize}) => RappTokens(
+  RappTokens copyWith({Color? bg, Color? text, double? textSize, List<String>? fontFallback}) => RappTokens(
     bg: bg ?? this.bg,
     panel: panel,
     raise: raise,
@@ -195,7 +198,7 @@ class RappTokens extends ThemeExtension<RappTokens> {
     glow: glow,
     textGlow: textGlow,
     font: font,
-    fontFallback: fontFallback,
+    fontFallback: fontFallback ?? this.fontFallback,
     mono: mono,
     monoFallback: monoFallback,
     monoBody: monoBody,
@@ -224,6 +227,13 @@ const _fontFallback = [
   'Noto Sans SC',
   'Microsoft YaHei',
 ];
+
+/// [base] for text in [language]. Japanese puts the Japanese fonts first (i18n spec §2.1): the Chinese ones above also
+/// have kana and kanji, and Japanese words would come out in Chinese glyph shapes (言, 続 drawn the Chinese way).
+/// Hiragino Sans is macOS's and iOS's, Noto Sans JP Linux's and Android's, Yu Gothic UI Windows'.
+List<String> fontFallbackFor(AppLanguage language, List<String> base) => language == AppLanguage.ja
+    ? ['Hiragino Sans', 'Noto Sans JP', 'Yu Gothic UI', ...base]
+    : base;
 /// The top bar's height. The corners' scrims start below it, so a click on the other corner's
 /// button switches corners in one click instead of being eaten by the scrim.
 const topBarHeight = 56.0;
@@ -469,13 +479,14 @@ class BusyMark extends StatelessWidget {
   final Widget spinner;
   final TextStyle? style;
 
-  static const word = '加载中';
+  /// The word, in the app's language (the mark itself reads it from its context).
+  static String get word => uiMNow.tokensLoading;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).extension<RappTokens>();
     if (t == null || !t.eink) return spinner;
-    return Text(word, key: const Key('busy-word'), maxLines: 1, softWrap: false, style: (style ?? const TextStyle()).copyWith(color: t.muted));
+    return Text(context.uiMWords.tokensLoading, key: const Key('busy-word'), maxLines: 1, softWrap: false, style: (style ?? const TextStyle()).copyWith(color: t.muted));
   }
 }
 
@@ -572,10 +583,13 @@ class ControlMetrics extends InheritedWidget {
 
 /// [textSize]: the system's text size ([systemTextSize]), used by every text style.
 /// [platform]: sets the control height (see [controlHeightFor]); defaults to [defaultTargetPlatform].
-ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, TargetPlatform? platform}) {
+/// [language]: picks the font fallback ([fontFallbackFor]); defaults to [currentLanguage]. The app passes the language
+/// it shows, so the theme is built again when it changes.
+ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, TargetPlatform? platform, AppLanguage? language}) {
   final plat = platform ?? defaultTargetPlatform;
   final touch = touchPlatform(plat);
-  final t = tokensFor(theme).copyWith(textSize: textSize);
+  final base = tokensFor(theme);
+  final t = base.copyWith(textSize: textSize, fontFallback: fontFallbackFor(language ?? currentLanguage, base.fontFallback));
   final family = t.monoBody ? t.mono : t.font;
   final fallback = t.monoBody ? t.monoFallback : t.fontFallback;
   final ink = t.eink;

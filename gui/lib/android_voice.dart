@@ -1,12 +1,13 @@
 // Android's voice input: by default (`RAPP_SPEECH=xasr`, as on macOS and iOS) the X-ASR offline model once the user
 // has downloaded it, Android's system recognizer until then. `RAPP_SPEECH=system` builds the system recognizer only.
 import 'embed/voice_input.dart';
+import 'l10n/root/root_now.dart';
 
-const androidVoiceDenied = '需要麦克风权限';
-const androidVoiceUnavailable = '语音识别暂时不可用，请重试，或用输入法上的语音键';
-const androidVoiceLanguageHint = '识别语言跟随系统，系统语言里有中文就用中文。用的是系统自带的识别服务';
+String get androidVoiceDenied => rootNow.androidVoiceDenied;
+String get androidVoiceUnavailable => rootNow.androidVoiceUnavailable;
+String get androidVoiceLanguageHint => rootNow.androidVoiceLanguageHint;
 
-const androidXasrLanguageHint = '现在用系统识别；在设置的「语音识别」里下载离线模型后，改在本机识别中文和英文';
+String get androidXasrLanguageHint => rootNow.androidVoiceXasrLanguageHint;
 
 /// The default build (`RAPP_SPEECH=xasr`) carries the offline engine; `--dart-define=RAPP_SPEECH=system` keeps only the
 /// system recognizer.
