@@ -17,7 +17,7 @@ Recommended: an Omarchy tablet.
 | Omarchy / Arch · x86_64 | Install the matching `.pkg.tar.zst` with `sudo pacman -U ./rapp-omarchy-*.pkg.tar.zst`. Controls Mac apps and desktops; also serves text terminals and shared ports. |
 | Windows 11 / Server 2022 · x64 | Download and run `rapp-<version>-windows-x64-setup.exe`. Supports hosting and controlling apps, with two install modes: **System service (recommended)** (`带系统服务`) and **Current user only** (`只为我安装`). Unsigned: Windows warns on first run — choose “Run anyway”. Silent install switches: `/VERYSILENT /CURRENTUSER /MODE=user` or `/VERYSILENT /MODE=system /OWNER=<account>`. |
 | Android tablet · Android 14+ · arm64 | Download `rapp-<version>-android-arm64.apk` from the releases page and open it. The first time, the system takes you to 「安装未知应用」 (Install unknown apps; on Honor 「安装外部来源应用」). Turn it on for your browser or file manager, then go back to continue. Later, update in 「全局设置 › 版本与升级」 (Global settings › Version and upgrade); the first update needs the same switch turned on for rApp on that page. After installing, rApp returns to the home screen. Tap it again to open. |
-| iPhone / iPad · iOS / iPadOS 17+ | Join the [TestFlight public beta](https://testflight.apple.com/join/mfmv8HYv) (100 spots). Install Apple’s TestFlight app first, then open the link. |
+| iPhone / iPad · iOS / iPadOS 17+ | Join the [TestFlight public beta](https://testflight.apple.com/join/mfmv8HYv) (1000 spots). Install Apple’s TestFlight app first, then open the link. |
 
 Install rApp on your Mac (the remote computer) and on the controlling computer. Add the remote computer in rApp. Keep the remote computer awake.
 

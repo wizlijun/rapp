@@ -17,7 +17,7 @@ rApp 将远程 Mac 上的应用汇入一个工作台，让你在眼前这台电�
 | Omarchy / Arch · x86_64 | 下载 `.pkg.tar.zst`，运行 `sudo pacman -U ./rapp-omarchy-*.pkg.tar.zst`。可控制 Mac 应用和桌面，也可提供文本终端及端口共享。 |
 | Windows 11 / Server 2022 · x64 | 下载并运行 `rapp-<版本>-windows-x64-setup.exe`。支持被控端和控制端，提供「带系统服务（推荐）」与「只为我安装」两种方式。未签名：首次运行时 Windows 会提示，选“仍要运行”。静默安装：`/VERYSILENT /CURRENTUSER /MODE=user` 或 `/VERYSILENT /MODE=system /OWNER=<账户>`。 |
 | 安卓平板 · Android 14 及以上 · arm64 | 在发布页下载 `rapp-<版本>-android-arm64.apk`，点开安装。第一次装时，系统会带你去「安装未知应用」（荣耀上叫「安装外部来源应用」），给浏览器或文件管理器打开，再返回继续。以后在「全局设置 › 版本与升级」里更新；第一次更新也要在同一页给 rApp 打开。装完 rApp 会回到桌面，再点一下打开。 |
-| iPhone / iPad · iOS / iPadOS 17 及以上 | 加入 [TestFlight 公开测试](https://testflight.apple.com/join/mfmv8HYv)，限 100 人。先装苹果的 TestFlight，再点这个链接。 |
+| iPhone / iPad · iOS / iPadOS 17 及以上 | 加入 [TestFlight 公开测试](https://testflight.apple.com/join/mfmv8HYv)，限 1000 人。先装苹果的 TestFlight，再点这个链接。 |
 
 在被控 Mac 和控制端电脑上安装 rApp，在 rApp 中添加该设备。被控端要保持不睡眠。
 
