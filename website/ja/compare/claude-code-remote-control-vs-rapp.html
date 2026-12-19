@@ -24,7 +24,7 @@
       <article>
         <h1><span class="ph">Claude Code</span> <span class="ph">Remote Control と</span> <span class="ph">rApp の比較</span></h1>
 
-        <p class="lead">どちらも、コードは自分のマシンで動かしたまま、スマホからコーディングエージェントに返事ができます。Remote Control は Claude Code に組み込まれた機能です。rApp は、すべてのマシンの Claude Code、Codex、Antigravity、OpenCode、dsh-tui（プレリリース版）を 1 つの画面にまとめます。ここでは Happy、Moshi、SSH + tmux も並べて比べます。</p>
+        <p class="lead">どちらも、コードは自分のマシンで動かしたまま、スマホからコーディングエージェントに返事ができます。Remote Control は Claude Code に組み込まれた機能です。rApp は、すべてのマシンの Claude Code、Codex、Antigravity、OpenCode、dsh-&#8288;tui<span class="nw">（プレリリース版）</span>を 1 つの画面にまとめます。ここでは Happy、Moshi、SSH + tmux も並べて比べます。</p>
         <p class="asof">情報は 2026-12-19 時点のものです。表の各項目に出典へのリンクがあります。古くなっている点があれば <a href="https://github.com/wizlijun/rapp/issues">GitHub でお知らせください</a>。</p>
 
         <h2>どれが合うか</h2>
@@ -42,7 +42,7 @@
           <thead><tr><th scope="col">製品</th><th scope="col">対応エージェント</th><th scope="col">返事をする端末</th><th scope="col" class="wide">スマホで承認</th><th scope="col">接続のしくみ</th><th scope="col">料金</th><th scope="col">ソースコード</th></tr></thead>
           <tbody>
             <tr class="us"><th scope="row">rApp</th>
-              <td>Claude Code、Codex、Antigravity CLI（agy）、OpenCode、dsh-tui（プレリリース版）。rApp のターミナルで起動<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></td>
+              <td>Claude Code、Codex、Antigravity CLI（agy）、OpenCode、dsh-&#8288;tui<span class="nw">（プレリリース版）</span>。rApp のターミナルで起動<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></td>
               <td>iPhone・iPad（TestFlight ベータ版）、Android、または別のマシンの rApp <a class="src" href="https://testflight.apple.com/join/mfmv8HYv">出典 7</a> <a class="src" href="https://github.com/wizlijun/rapp#install">出典 8</a></td>
               <td>できます。全文が見えているコマンドは、ワンタップで許可・拒否できます。ファイルの編集や長いコマンドは、セッションを開いて答えます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></td>
               <td>同じネットワークなら直接つながります。外からは、自前の中継か公開中継を通ります。エンドツーエンド暗号化です。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 9</a> <a class="src" href="https://rapphub.com/privacy.html">出典 10</a></td>
@@ -120,7 +120,7 @@
 
         <h2>rApp でできること</h2>
         <ul>
-          <li>5 つのエージェントを 1 つの一覧で見られます：Claude Code、Codex、Antigravity CLI、OpenCode、dsh-tui（プレリリース版）。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></li>
+          <li>5 つのエージェントを 1 つの一覧で見られます：Claude Code、Codex、Antigravity CLI、OpenCode、dsh-&#8288;tui<span class="nw">（プレリリース版）</span>。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></li>
           <li>実行されるコマンドをそのまま読んでから、ワンタップで許可・拒否できます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">出典 26</a></li>
           <li>ターミナルだけでなく、Mac のアプリのウィンドウも操作できます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></li>
           <li>中継は自前で立てられます。同じ Wi-Fi なら中継はいりません。通信はエンドツーエンド暗号化です。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 9</a> <a class="src" href="https://rapphub.com/privacy.html">出典 10</a></li>

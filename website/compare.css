@@ -20,6 +20,7 @@
 [lang=ja] .doc td,[lang=ja] .doc th,[lang=ja] .doc li,[lang=ja] .doc p{line-break:strict}
 [lang=ja] .doc th,[lang=ja] .doc td{overflow-wrap:normal}
 .doc h1 .ph{display:inline-block}
+.nw{white-space:nowrap}
 /* Tables scroll sideways on phones; the first column stays put, so it shows that the rest moves. */
 .table-wrap{overflow-x:auto;margin:14px 0 18px;border:1px solid var(--line);border-radius:var(--radius);-webkit-overflow-scrolling:touch}
 .doc table{border-collapse:separate;border-spacing:0;width:100%;min-width:700px;font-size:12px}
