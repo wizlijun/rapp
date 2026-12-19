@@ -27,6 +27,16 @@ test('copy: the English headline is 12 words at most, and the static page says t
   assert.ok(html.includes('<title>' + COPY.en.title + '</title>'));
 });
 
+test('copy: “free” is always “free during the public beta”', () => {
+  const lines = [...Object.values(COPY.en), ...Object.values(TRIAL_COPY.en)].filter(v => typeof v === 'string' && /\bfree\b/i.test(v));
+  assert.ok(lines.length >= 3);
+  for (const line of lines) assert.match(line, /free during the public beta/i, line);
+  for (const [language, words] of [['ja', 'パブリックベータ期間中は無料'], ['zh', '公测期间免费']]) {
+    const all = [...Object.values(COPY[language]), ...Object.values(TRIAL_COPY[language])].join('\n');
+    assert.ok(all.includes(words), language);
+  }
+});
+
 test('copy: names no internal test device and promises no notifications or English screens', () => {
   for (const language of ['en', 'ja', 'zh']) {
     const all = Object.values(COPY[language]).filter(v => typeof v === 'string').join('\n');

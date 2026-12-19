@@ -4,7 +4,7 @@
 export const TRIAL_COPY = {
   en: {
     trialTitle: 'No server? Try our public relay.',
-    trialLead: 'Free trial, 100 spots. Leave your email. When we open your account, you get an activation link by email.',
+    trialLead: 'Free during the public beta, 100 spots. Leave your email. We open accounts in order and email you an activation link. The activation page is in Chinese for now.',
     trialSubmit: 'Request access',
     trialNote: 'End-to-end encrypted · First come, first served',
     trialBusy: 'Sending…',
@@ -14,7 +14,7 @@ export const TRIAL_COPY = {
   },
   ja: {
     trialTitle: 'サーバーがなくても、公開中継で試せます。',
-    trialLead: '無料トライアル、先着 100 名。メールアドレスを残してください。開通したら有効化リンクをメールでお送りします。',
+    trialLead: 'パブリックベータ期間中は無料、先着 100 名です。メールアドレスを残してください。順番に開通し、有効化リンクをメールでお送りします。有効化ページは今のところ中国語のみです。',
     trialSubmit: '申し込む',
     trialNote: 'エンドツーエンド暗号化 · 申し込み順に開通',
     trialBusy: '送信中…',
@@ -24,7 +24,7 @@ export const TRIAL_COPY = {
   },
   zh: {
     trialTitle: '没有服务器？先用公共中转。',
-    trialLead: '免费试用，限 100 个名额。留下邮箱，开通后激活链接会发到你的邮箱。',
+    trialLead: '公测期间免费，限 100 个名额。留下邮箱，按顺序开通，激活链接发到你的邮箱。',
     trialSubmit: '申请试用',
     trialNote: '端到端加密 · 按申请顺序开通',
     trialBusy: '提交中…',

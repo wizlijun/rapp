@@ -1,5 +1,6 @@
 import { mkdir, rm, copyFile, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { withPlausible } from './analytics.mjs';
 
 const destination = new URL('./dist/', import.meta.url);
 await rm(destination, { recursive: true, force: true });
@@ -34,9 +35,11 @@ await writeFile(appPath, app);
 const cssVersion = fingerprint(await readFile(new URL('style.css', destination)));
 const appVersion = fingerprint(app);
 const indexPath = new URL('index.html', destination);
-const html = (await readFile(indexPath, 'utf8'))
+// Plausible only when PLAUSIBLE_DOMAIN is set (off by default; see analytics.mjs).
+const plausibleDomain = process.env.PLAUSIBLE_DOMAIN ?? '';
+const html = withPlausible((await readFile(indexPath, 'utf8'))
   .replace('href="./style.css"', `href="./style.css?v=${cssVersion}"`)
-  .replace('src="./app.js"', `src="./app.js?v=${appVersion}"`);
+  .replace('src="./app.js"', `src="./app.js?v=${appVersion}"`), plausibleDomain);
 await writeFile(indexPath, html);
 const activateVersion = fingerprint(await readFile(new URL('activate.js', destination)));
 const pagePath = new URL('activate.html', destination);
@@ -100,4 +103,5 @@ const workerConfig = {
 };
 await writeFile(new URL('config.json', outputV1), JSON.stringify(rootConfig, null, 2) + '\n');
 await writeFile(new URL('worker.config.json', defaultWorker), JSON.stringify(workerConfig, null, 2) + '\n');
+console.log(`Visit counting (Plausible): ${plausibleDomain.trim() ? 'on for ' + plausibleDomain.trim() : 'off'}`);
 console.log(`Prepared ${files.length} public website files in website/dist/ and ${workerModules.length} Worker modules in website/.cloudflare/output/v1/`);
