@@ -330,3 +330,22 @@ every gui/lib file with Chinese strings is in a slice
 - 「全局设置」英日不直译：App settings / アプリの設定，避免和「设置」撞成同一个词。
 - 「需要你」日文用「要対応」。
 - 收起卡片：Hide / 折りたたむ。
+
+## 7. 下一期
+
+### 7.1 Host 12-19 定：这一期不做
+
+- **Linux GTK 客户端**（`rust/client-gtk` 约 69 行、`rust/client-core` 约 38 行）：原生 GTK 界面，不经过 Flutter，没有翻译的底座。真要翻，再定是不是在 client-gtk 里按 LANG 放一张小表（§2.3 不许服务里放翻译，但它是本地界面）。
+- **画布的错**（`rust/canvas/src/{schema,template,fs,derive,select}.rs` 约 52 条）：显示在 WebView 页面 `gui/pages/src/canvas/draw.ts`，不经过 Dart，也是给写画布的 Host 看的（`rapp canvas check`）。要翻就得改成结构化的 Problem，TS 页面也要有自己的文案。
+- **被控端线路上的几句**（host-core 的 `clip.rs:244`、`cli.rs:262/264`、`session.rs:733`、`clipboard.rs:24/25/72`，约 6 条：锁屏、被别人操作、剪贴板标签）：线路是固定字段的二进制协议，要翻就得 Swift rapp-host、host-linux、host-core 三端一起改协议。
+
+### 7.2 还没接上的（合并时记下的，期次待 Host 定）
+
+- **服务的 code 还没全部接到界面上**：S8 让服务带上了 code，但不少显示的地方在别片的文件里，还在原样显示服务给的中文。
+  - 涉及：HubException、应用锁和分享的 warn、确认卡片的标题和按钮、升级的 error_codes、诊断、资源提醒、中心服务状态等。
+  - 清单在 S8 报告的「要 Host 协调的别片文件」。
+  - 经过 `ServiceException` 的、和 `ComponentItem` 的字已经跟着语言走了。
+- **状态规则包的名字**：app 里不显示包名（「用的包」显示 id），所以 `state_rules.json` 没加 `names`。要显示包名的那天再加。注意这份 JSON 也被 Swift 和 host-core 的对照样本读。
+- **语音提示**（S7 报告第 4 条）：`embed/voice_input.dart` 只在 loadEngine 时读一次「被拒 / 不可用」的提示，换语言以后要等下一次 loadEngine 才变。
+- **Windows 安装向导的按钮**：中文向导的「下一步 / 取消」还是英文，因为 Inno 官方不带简体中文的 .isl。要中文就得放一份非官方的 `ChineseSimplified.isl`。
+- **日文全部待母语审**：ARB 带 `@@x-review`，xcstrings 标 `needs_review`。
