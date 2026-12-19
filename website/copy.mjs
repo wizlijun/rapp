@@ -1,4 +1,5 @@
 // Headlines mark with | where a line may break; each piece between is kept whole (app.js phrases()).
+// Elsewhere \u2060 (word joiner) keeps a word whole where the browser would break it, e.g. after the hyphen in dsh-tui.
 // The homepage's words in every language: the page's own lines, its picture's and its selling points. app.js adds
 // the trial block's (trial.js) and renders them; copy.test.mjs checks every data-i18n key in index.html is here.
 
@@ -33,7 +34,7 @@ const pageCopy = {
     headline1: '5つのエージェントを、|ひとつの画面で。', headline2: '承認は|スマホから|ワンタップ。',
     intro: 'Claude Code、Codex、Antigravity、OpenCode、dsh-tui。どのマシンで動いていても、いま何をしているかがひと目で分かります。コマンドの実行を求められたら、スマホでタップひとつで許可できます。',
     recommendation: 'パブリックベータ期間中は無料 · オープンソース · アカウント登録なし',
-    download: 'ダウンロード：', choose: 'ダウンロードを選択',
+    download: 'ダウンロード:', choose: 'ダウンロードを選択',
     downloadsTitle: 'ダウンロード', otherPlatforms: 'すべてのプラットフォーム ↓',
     thisDevice: 'このデバイス', switchToIntel: 'Intel Mac (x86_64) をお使いですか？', switchToApple: 'Apple シリコン Mac をお使いですか？',
     macos: 'macOS', macosPrimary: 'macOS (Apple シリコン)', apple: 'Apple シリコン · .pkg',
@@ -105,7 +106,7 @@ const landingCopy = {
     f5Title: 'Your devices, your network',
     f5Body: 'On the same Wi-Fi it works right away. Away from it you need a relay: run your own, or request a spot on ours. End-to-end encrypted either way.',
     demoTitle: 'See it in 60 seconds',
-    demoPlaceholder: 'Demo video coming soon: Claude Code, Antigravity, OpenCode and dsh-tui on one screen.',
+    demoPlaceholder: 'Demo video coming soon: Claude Code, Antigravity, OpenCode and dsh-\u2060tui on one screen.',
     downloadsLead: 'Install rApp on each computer that runs your agents, and on the phone or tablet you carry.',
     faqTitle: 'Questions',
     q1: 'Which agents and versions work?',
@@ -136,7 +137,7 @@ const landingCopy = {
     f5Title: '自分のデバイス、自分のネットワーク',
     f5Body: '同じ Wi-Fi なら、すぐに使えます。外からつなぐには中継サーバーが必要です。自前で立てるか、私たちの公開中継に申し込んでください。どちらもエンドツーエンド暗号化です。',
     demoTitle: '60 秒で分かる rApp',
-    demoPlaceholder: 'デモ動画は準備中です。Claude Code、Antigravity、OpenCode、dsh-tui をひとつの画面で動かします。',
+    demoPlaceholder: 'デモ動画は準備中です。Claude Code、Antigravity、OpenCode、dsh-\u2060tui をひとつの画面で動かします。',
     downloadsLead: 'エージェントを動かす各マシンと、手元のスマホやタブレットに rApp を入れてください。',
     faqTitle: 'よくある質問',
     q1: '対応しているエージェントとバージョンは？',
@@ -167,7 +168,7 @@ const landingCopy = {
     f5Title: '自己的设备，自己的网络',
     f5Body: '同一个 Wi-Fi 下装好就能用。不在一起时要有中转：自己搭一个，或者申请我们的。都是端到端加密。',
     demoTitle: '60 秒看懂',
-    demoPlaceholder: '演示视频还在做：Claude Code、Antigravity、OpenCode、dsh-tui 同在一个屏幕上。',
+    demoPlaceholder: '演示视频还在做：Claude Code、Antigravity、OpenCode、dsh-\u2060tui 同在一个屏幕上。',
     downloadsLead: '跑 Agent 的每台电脑装一个，手边的手机或平板也装一个。',
     faqTitle: '常见问题',
     q1: '支持哪些 Agent，要什么版本？',

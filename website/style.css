@@ -132,7 +132,7 @@ a.platform-card:hover{border-color:var(--on);background:var(--raise);color:var(-
 [lang=zh-Hans] .hero h1{font-size:clamp(34px,3.6vw,46px)}
 @media(max-width:1000px){[lang=zh-Hans] .hero h1{font-size:clamp(34px,5.6vw,48px)}}
 @media(max-width:640px){[lang=ja] .hero h1{font-size:28px}[lang=zh-Hans] .hero h1{font-size:34px}.hero h1{font-size:38px}}
-/* Phones: no small print under 12px. */
-@media(max-width:640px){
-.download-meta,.hero .download-meta,.recommendation,.compatibility,.relay-tag,.relay-info,.relay-note,.trial-lead,.trial-jump,.download-links,.download-links a,.download-links button,.section-link,.section-lead,.platform-arch,.platform-note,.platform-foot,.platform-badge,.feature p,.open-note,.product-illustration figcaption,footer,select,code,.trial-form input,#trial-submit{font-size:12px}
-}
+/* No small print under 12px, on phones and desktops alike (review 12-19). */
+.download-meta,.hero .download-meta,.recommendation,.compatibility,.relay-tag,.relay-info,.relay-note,.trial-lead,.trial-jump,.download-links,.download-links a,.download-links button,.section-link,.section-lead,.platform-arch,.platform-note,.platform-foot,.platform-badge,.feature p,.open-note,.product-illustration figcaption,footer,select,code,.trial-form input,#trial-submit,.platform-arrow,.trial-status{font-size:12px}
+/* Japanese small print breaks only at the spaces around ·, never inside a word such as リリース一覧 or アカウント登録なし. */
+[lang=ja] .download-meta,[lang=ja] .recommendation,[lang=ja] .platform-foot,[lang=ja] .platform-note,[lang=ja] .relay-note{word-break:keep-all;overflow-wrap:break-word}

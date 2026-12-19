@@ -17,9 +17,26 @@ Recommended: an Omarchy tablet.
 | Omarchy / Arch · x86_64 | Install the matching `.pkg.tar.zst` with `sudo pacman -U ./rapp-omarchy-*.pkg.tar.zst`. Controls Mac apps and desktops; also serves text terminals and shared ports. |
 | Windows 11 / Server 2022 · x64 | Download and run `rapp-<version>-windows-x64-setup.exe`. Supports hosting and controlling apps, with two install modes: **System service (recommended)** (`带系统服务`) and **Current user only** (`只为我安装`). Unsigned: Windows warns on first run — choose “Run anyway”. Silent install switches: `/VERYSILENT /CURRENTUSER /MODE=user` or `/VERYSILENT /MODE=system /OWNER=<account>`. |
 | Android tablet · Android 14+ · arm64 | Download `rapp-<version>-android-arm64.apk` from the releases page and open it. The first time, the system takes you to 「安装未知应用」 (Install unknown apps; on Honor 「安装外部来源应用」). Turn it on for your browser or file manager, then go back to continue. Later, update in 「全局设置 › 版本与升级」 (Global settings › Version and upgrade); the first update needs the same switch turned on for rApp on that page. After installing, rApp returns to the home screen. Tap it again to open. |
-| iPhone Duo · iOS / iPadOS | Works on iPhone Duo. The iOS and iPadOS app is coming soon. |
+| iPhone / iPad · iOS / iPadOS 17+ | Join the [TestFlight public beta](https://testflight.apple.com/join/mfmv8HYv) (100 spots). Install Apple’s TestFlight app first, then open the link. |
 
-Install rApp on your Mac (the remote computer) and on the controlling computer. On the remote computer, allow Screen Recording and Accessibility, and keep it awake. When the last remote app closes, the remote computer locks itself; the next time you open an app, the controlling computer asks for the remote computer's system password (or types the remembered one). Turn this off under This Mac (本机). The login window after a restart and sleep are still not supported. Add the remote computer in rApp, then open an app.
+Install rApp on your Mac (the remote computer) and on the controlling computer. Add the remote computer in rApp. Keep the remote computer awake.
+
+What each macOS permission on the remote computer is for:
+
+- Text terminals and approvals need no extra permission
+- Seeing and controlling Mac apps or the desktop needs Screen Recording and Accessibility
+- New terminals open as Terminal tabs with Accessibility; without it, each opens in its own window
+- If Terminal is already open, the first new terminal makes macOS ask once whether rApp may control Terminal. Click Allow on the Mac
+
+When the last remote app closes, the remote computer locks itself; the next time you open an app, the controlling computer asks for the remote computer's system password (or types the remembered one). Turn this off under This Mac (本机). The login window after a restart and sleep are still not supported.
+
+### Start your agents in an rApp terminal
+
+- Status and one-tap approvals work only for agents running in an rApp terminal
+- On your phone or tablet: tap the remote computer's 「终端」 (Terminals), then 「新建」 (New). Run `claude`, `codex`, `agy` or `opencode` in the new terminal
+- On the Mac, in a terminal you already use (Terminal, iTerm, Ghostty): run `/Applications/rapp.app/Contents/MacOS/rapp-term run -- claude`. It stays in that window, and rApp sees it too. `rapp-term` is not on your PATH, so type the full path
+- Sessions you started before, in iTerm, tmux or anywhere else, do not show up. Start them again in an rApp terminal; `claude --continue` picks up the conversation
+- Agents inside tmux report no status, even in an rApp terminal
 
 Type Chinese and other IME text on the controlling computer: the writing panel composes it locally and sends it whole, while the remote computer stays in English. For the smoothest input, use the [Fcitx5](https://github.com/fcitx/fcitx5) input method; on macOS its candidates appear right under the writing panel, in the panel's own font. See [writing panel design](docs/writing-panel.md) (Chinese).
 
@@ -37,7 +54,7 @@ Native support depends on the compositor and application: Hyprland's toplevel ex
 
 For direct connections, allow inbound **UDP 22028** (or the service's configured UDP port) from the intended peers. Do not open an entire `2202x` range: TCP 22029 is localhost-only IPC; TCP 28000–28999 are localhost-only port mappings carried over the existing rApp connection. Neither needs a LAN firewall exception. UDP 22026 belongs to a separately deployed relay, not a normal rApp device. The Linux Local page shows the actual UDP listener, offers a read-only check of recent UFW block logs, and provides a command restricted to one peer IP. A timeout or an empty log alone does not establish whether a firewall blocked the connection.
 
-Program status: in a text terminal started with `rapp-term run`, CLIs that report their state over OSC 7501 show it in the session list (working, waiting for approval, asking, error), and sessions waiting for you appear in 需要你. rApp only reads the reports and answers the CLI's probe; it types into the CLI only what you send or tap. This needs Claude Code ≥ 2.1.295, Codex ≥ 0.163.0, agy ≥ 1.4.0 or OpenCode ≥ 2.4.5 on the remote computer. OpenCode does not report what it asks, so rApp reads the command off its screen; the phone shows the same buttons as its screen. "Always allow" first shows which commands it will stop asking about, then you confirm. Open the session to allow file edits and commands that cannot be shown in full. Set `"programStatus": false` in `local/term.json` to turn it off for new sessions.
+Program status: in an rApp terminal (see [Start your agents in an rApp terminal](#start-your-agents-in-an-rapp-terminal)), CLIs that report their state over OSC 7501 show it in the session list (working, waiting for approval, asking, error), and sessions waiting for you appear in 需要你. rApp only reads the reports and answers the CLI's probe; it types into the CLI only what you send or tap. This needs Claude Code ≥ 2.1.295, Codex ≥ 0.163.0, agy ≥ 1.4.0 or OpenCode ≥ 2.4.5 on the remote computer. OpenCode does not report what it asks, so rApp reads the command off its screen; the phone shows the same buttons as its screen. "Always allow" first shows which commands it will stop asking about, then you confirm. Open the session to allow file edits and commands that cannot be shown in full. Set `"programStatus": false` in `local/term.json` to turn it off for new sessions.
 
 Multiple text terminals: press ⌘T (Ctrl+Shift+T on non-macOS) in a text terminal to open a new one in the same directory and shell; on the remote Mac it is a new Terminal tab titled `<dir> · <prog>`. ⌘W or 结束终端 in the session menu ends the terminal (with a confirm if a program is running) and its tab closes by itself; 关闭 only stops viewing and leaves the terminal running on the remote computer.
 
@@ -151,7 +168,7 @@ Linux 0.15.4 includes the macOS 0.15.3 single-row input history, with actions in
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+Windows releases are not code-signed yet. Free code signing by [SignPath.io](https://signpath.io/), with a certificate from [SignPath Foundation](https://signpath.org/), is planned and starts once SignPath Foundation approves the project. Until then, Windows SmartScreen warns on first run.
 
 - **Authors, reviewers, and approvers**: [@wizlijun](https://github.com/wizlijun)
 - **Privacy policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See the full [Privacy Policy](https://rapphub.com/privacy.html) and [Code signing policy](CODE_SIGNING.md).

@@ -17,9 +17,26 @@ rApp 将远程 Mac 上的应用汇入一个工作台，让你在眼前这台电�
 | Omarchy / Arch · x86_64 | 下载 `.pkg.tar.zst`，运行 `sudo pacman -U ./rapp-omarchy-*.pkg.tar.zst`。可控制 Mac 应用和桌面，也可提供文本终端及端口共享。 |
 | Windows 11 / Server 2022 · x64 | 下载并运行 `rapp-<版本>-windows-x64-setup.exe`。支持被控端和控制端，提供「带系统服务（推荐）」与「只为我安装」两种方式。未签名：首次运行时 Windows 会提示，选“仍要运行”。静默安装：`/VERYSILENT /CURRENTUSER /MODE=user` 或 `/VERYSILENT /MODE=system /OWNER=<账户>`。 |
 | 安卓平板 · Android 14 及以上 · arm64 | 在发布页下载 `rapp-<版本>-android-arm64.apk`，点开安装。第一次装时，系统会带你去「安装未知应用」（荣耀上叫「安装外部来源应用」），给浏览器或文件管理器打开，再返回继续。以后在「全局设置 › 版本与升级」里更新；第一次更新也要在同一页给 rApp 打开。装完 rApp 会回到桌面，再点一下打开。 |
-| iPhone Duo · iOS / iPadOS | 已适配 iPhone Duo；iOS、iPadOS 版即将推出。 |
+| iPhone / iPad · iOS / iPadOS 17 及以上 | 加入 [TestFlight 公开测试](https://testflight.apple.com/join/mfmv8HYv)，限 100 人。先装苹果的 TestFlight，再点这个链接。 |
 
-在被控 Mac 和控制端电脑上安装 rApp。为被控端授予屏幕录制、辅助功能权限，并保持不睡眠。远程 app 全部关闭后，被控 Mac 会自动锁屏，下次打开 app 时在控制端输入被控 Mac 的系统密码解锁（可在「本机」里关掉）；开机后的登录窗口和睡眠仍不支持。在 rApp 中添加该设备，即可打开应用。
+在被控 Mac 和控制端电脑上安装 rApp，在 rApp 中添加该设备。被控端要保持不睡眠。
+
+被控 Mac 上的 macOS 授权，各管什么：
+
+- 文本终端和确认框：不用额外授权
+- 看和操作 Mac 上的 app、整个桌面：要屏幕录制和辅助功能
+- 新终端开成「终端」的新标签页：要辅助功能；没有的话，每个新终端开一个新窗口
+- 「终端」已经开着时，第一次新建终端，macOS 会问一次能不能让 rApp 控制「终端」。在 Mac 上点「允许」
+
+远程 app 全部关闭后，被控 Mac 会自动锁屏，下次打开 app 时在控制端输入被控 Mac 的系统密码解锁（可在「本机」里关掉）；开机后的登录窗口和睡眠仍不支持。
+
+### 在 rApp 终端里开 Agent
+
+- 状态和手机上一点就批，只对 rApp 终端里的 Agent 有用
+- 在手机或平板上：点那台电脑的「终端」，再点「新建」。在新终端里运行 `claude`、`codex`、`agy` 或 `opencode`
+- 在 Mac 上、你平时用的终端里（「终端」、iTerm、Ghostty）：运行 `/Applications/rapp.app/Contents/MacOS/rapp-term run -- claude`。它还在这个窗口里，rApp 也看得到。`rapp-term` 不在 PATH 里，要写完整路径
+- 之前在 iTerm、tmux 或别处开着的会话，rApp 看不到。要在 rApp 终端里重开；`claude --continue` 能接着原来的对话
+- 在 tmux 里跑的 Agent 不报状态，在 rApp 终端里也一样
 
 中文等需要输入法的文字在控制端输入：输入板在本机组字后整段发送，被控端始终保持英文输入。想要最流畅的输入体验，推荐使用 [Fcitx5](https://github.com/fcitx/fcitx5) 输入法；在 macOS 上，候选词会直接显示在输入板下方，字体与正文一致。详见[输入板设计说明](docs/writing-panel.md)。
 
@@ -122,13 +139,13 @@ RAPP_ALLOW_ADHOC=1 ./scripts/package-macos.sh
 
 Linux 0.14.13 在应用画面和文字终端支持本地按住说话：长按右 Alt 或语音按钮，松开发送、Esc 取消、Tab 编辑。首次使用下载约 142MB 的校验模型，录音不保存、不上传；识别语言跟随系统，需要 PulseAudio 或 PipeWire PulseAudio 服务。详见 [Linux 语音行为与验证边界](docs/superpowers/specs/2026-11-18-rapp-linux-voice-design.md)。
 
-程序状态：用 `rapp-term run` 开的文本终端里，通过 OSC 7501 报告状态的 CLI，其状态（在干活、等确认、在提问、出错）显示在会话列表里，等你处理的会话进“需要你”。rApp 只读报告、答 CLI 的探测；只有你发的话、点的按钮才会输入到 CLI 里。被控端上需要 Claude Code ≥ 2.1.295、Codex ≥ 0.163.0、agy ≥ 1.4.0 或 OpenCode ≥ 2.4.5。OpenCode 不报告要你确认什么，rApp 从它的屏幕上读出命令；手机上的按钮和它屏幕上的一样；点「总是允许」，先看清以后不再问哪些命令，再确定。改文件和显示不全的命令，要打开会话再允许。在 `local/term.json` 里写 `"programStatus": false` 可对新开的会话关掉。
+程序状态：在 rApp 终端里（怎么开见[在 rApp 终端里开 Agent](#在-rapp-终端里开-agent)），通过 OSC 7501 报告状态的 CLI，其状态（在干活、等确认、在提问、出错）显示在会话列表里，等你处理的会话进“需要你”。rApp 只读报告、答 CLI 的探测；只有你发的话、点的按钮才会输入到 CLI 里。被控端上需要 Claude Code ≥ 2.1.295、Codex ≥ 0.163.0、agy ≥ 1.4.0 或 OpenCode ≥ 2.4.5。OpenCode 不报告要你确认什么，rApp 从它的屏幕上读出命令；手机上的按钮和它屏幕上的一样；点「总是允许」，先看清以后不再问哪些命令，再确定。改文件和显示不全的命令，要打开会话再允许。在 `local/term.json` 里写 `"programStatus": false` 可对新开的会话关掉。
 
 多个文字终端：在文字终端里按 ⌘T（非 macOS 为 Ctrl+Shift+T），在同一目录、同一个 shell 里新开一个终端，被控 Mac 上是 Terminal 的新标签页，标题为 `<目录> · <程序>`。⌘W 或会话菜单的「结束终端」会结束这个终端（有程序在跑时先确认），标签页随之自动关闭；「关闭」只是不再查看，终端继续在被控端运行。
 
 ## 代码签名政策（Code signing policy）
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+Windows 安装包目前没有代码签名。计划用 [SignPath.io](https://signpath.io/) 的免费签名、[SignPath Foundation](https://signpath.org/) 的证书，等 SignPath Foundation 批准后才开始。在那之前，首次运行时 Windows SmartScreen 会提示。
 
 - **提交者、审核人与签名审批人**：[@wizlijun](https://github.com/wizlijun)
 - **隐私政策**：除用户或安装/运维人员明确请求外，本程序不会向其他网络系统传输任何信息。详见[隐私政策](https://rapphub.com/privacy.html)与完整[代码签名政策](CODE_SIGNING.md)。
