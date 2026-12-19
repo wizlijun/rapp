@@ -14,7 +14,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/l10n/language.dart';
-import 'package:rapp/l10n/ui_m/ui_m_words.dart';
 import 'package:rapp/model_tier.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -210,7 +209,7 @@ void main() {
     debugPrint('fonts: ${_loaded.join('; ')}');
   });
   tearDown(() {
-    uiMLanguageForTest = null;
+    currentLanguageForTest = null;
     currentLanguageForTest = null;
   });
 
@@ -293,7 +292,7 @@ void main() {
 
   for (final l in [AppLanguage.en, AppLanguage.ja]) {
     testWidgets('side panel in ${l.name}', skip: dir == null, (tester) => on(() async {
-          uiMLanguageForTest = l;
+          currentLanguageForTest = l;
           currentLanguageForTest = l;
           final s = await withDevices(tester, l);
           await tester.runAsync(() async {
@@ -321,7 +320,7 @@ void main() {
         }));
 
     testWidgets('overview in ${l.name}', skip: dir == null, (tester) => on(() async {
-          uiMLanguageForTest = l;
+          currentLanguageForTest = l;
           currentLanguageForTest = l;
           final s = await withDevices(tester, l);
           s.overview = true;

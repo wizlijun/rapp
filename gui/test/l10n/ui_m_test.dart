@@ -20,7 +20,7 @@ Widget _app(Widget child, Locale locale) => MaterialApp(
     );
 
 void main() {
-  tearDown(() => uiMLanguageForTest = null);
+  tearDown(() => currentLanguageForTest = null);
 
   testWidgets('a widget speaks the app language: English, then Japanese', (t) async {
     final fold = OtherFold(count: 3, waiting: false, resetToken: 0, children: const [Text('x')]);
@@ -34,7 +34,7 @@ void main() {
 
   test('words outside a widget: Chinese under test unless one is picked', () {
     expect(uiMNow.msEnded, '已结束');
-    uiMLanguageForTest = AppLanguage.en;
+    currentLanguageForTest = AppLanguage.en;
     expect(uiMNow.msEnded, 'Ended');
     expect(desktopWindowTitle('Study', 'Mac-mini · 屏幕 2'), 'Study · Screen 2',
         reason: 'the device names its screens in Chinese; the app says them in its language');
