@@ -2,6 +2,7 @@
 // an update never asks for attention (design language §0, §1 rule 1).
 import 'package:flutter/material.dart';
 
+import '../l10n/service/service_words.dart';
 import '../service_client.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
@@ -109,7 +110,7 @@ class _UpdateSectionState extends State<UpdateSection> {
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text(failure.message, style: TextStyle(color: t.text)),
+            Text(serviceFailure(context, failure), style: TextStyle(color: t.text)),
             if (page != null && !view.actions.contains(UpdateAction.openPage))
               RappButton.secondary(label: _labels[UpdateAction.openPage]!, onPressed: () => widget.onOpenPage(page)),
           ]),

@@ -1,0 +1,18 @@
+{
+  "@@locale": "en",
+  "language": "Language",
+  "languageSystem": "Same as system",
+  "globalSettings": "App settings",
+  "settings": "Settings",
+  "cancel": "Cancel",
+  "close": "Close",
+  "copy": "Copy",
+  "copied": "Copied",
+  "hide": "Hide",
+  "failed": "Failed: {error}",
+  "needsYou": "Needs you",
+  "allowOnce": "Allow once",
+  "deny": "Deny",
+  "alwaysAllow": "Always allow",
+  "languageNow": "Language: {language}"
+}

@@ -12,6 +12,8 @@ import '../embed/voice_key_gate.dart';
 import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
 import '../files/from_list.dart' show FromSizeRow;
+import '../l10n/language.dart';
+import '../l10n/words.dart';
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
@@ -254,7 +256,7 @@ class _Footer extends StatelessWidget {
               child: Row(children: [
                 Icon(folded ? Icons.chevron_right : Icons.expand_more, color: t.muted, size: 18),
                 const SizedBox(width: 4),
-                Text('全局设置', style: small.copyWith(color: t.muted)),
+                Text(context.commonWords.globalSettings, style: small.copyWith(color: t.muted)),
               ]),
             ),
           ),
@@ -262,6 +264,21 @@ class _Footer extends StatelessWidget {
             const SizedBox(height: 4),
             box(const Key('theme-dropdown'), state.prefs.theme, [for (final th in themeOrder) (th, themeLabel(th))],
                 state.setTheme),
+            const SizedBox(height: 6),
+            // 语言 (i18n spec §3): 跟随系统 or one kept from now on.
+            RappDropdown<String>(
+              key: const Key('language-dropdown'),
+              expand: true,
+              current: languageChoiceOf(state.prefs.language),
+              textStyle: small,
+              label: Text(context.commonWords.languageNow(languageChoices(context.commonWords)
+                  .firstWhere((e) => e.$1 == languageChoiceOf(state.prefs.language))
+                  .$2)),
+              items: [
+                for (final (id, label) in languageChoices(context.commonWords)) RappMenuItem<String>(value: id, label: label),
+              ],
+              onSelected: (id) => state.setLanguage(languageOfChoice(id)),
+            ),
             const SizedBox(height: 6),
             box(const Key('first-dropdown'), state.prefs.first,
                 const [(FirstLayer.device, '设备在前'), (FirstLayer.project, '项目在前')], state.setFirst),

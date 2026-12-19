@@ -25,6 +25,7 @@ import 'embed/session_link.dart';
 import 'embed/linux_session_host.dart';
 import 'host_profile_model.dart';
 import 'hub_client.dart';
+import 'l10n/language.dart';
 import 'loopback_http.dart';
 import 'platform_caps.dart';
 import 'update.dart';
@@ -328,6 +329,9 @@ class _App extends StatelessWidget {
       return MaterialApp(
         title: 'rApp',
         debugShowCheckedModeBanner: false,
+        localeListResolutionCallback: resolveLocales,
+        supportedLocales: supportedLocales,
+        localizationsDelegates: l10nDelegates,
         theme: themeDataFor(RappTheme.matrix, textSize: textSize),
         themeMode: ThemeMode.dark,
         home: home,
@@ -339,6 +343,11 @@ class _App extends StatelessWidget {
         title: 'rApp',
         navigatorKey: navigatorKey,
         debugShowCheckedModeBanner: false,
+        // 设置 › 语言, or the system's (i18n spec §3).
+        locale: appLocale(st.prefs.language),
+        localeListResolutionCallback: resolveLocales,
+        supportedLocales: supportedLocales,
+        localizationsDelegates: l10nDelegates,
         theme: themeDataFor(st.prefs.theme, textSize: textSize),
         themeMode: ThemeMode.dark,
         // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.

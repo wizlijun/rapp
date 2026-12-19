@@ -29,6 +29,7 @@ import '../embed/voice_key_gate.dart';
 import '../embed/traffic_label.dart' show segments;
 import '../history/input_history.dart';
 import '../history/input_recorder.dart';
+import '../l10n/language.dart';
 import '../ai_usage_model.dart';
 import '../components_model.dart';
 import '../data_dir.dart' show writePrivate;
@@ -9309,6 +9310,12 @@ class MainState extends ChangeNotifier {
   // ---- prefs ----
   void setTheme(RappTheme t) {
     prefs.theme = t;
+    _save();
+  }
+
+  /// 设置 › 语言 (i18n spec §3): a language, kept from now on whatever the system says; null goes back to the system's.
+  void setLanguage(AppLanguage? l) {
+    prefs.language = l;
     _save();
   }
 

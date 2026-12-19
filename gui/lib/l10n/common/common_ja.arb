@@ -1,0 +1,19 @@
+{
+  "@@locale": "ja",
+  "@@x-review": "待母语审",
+  "language": "言語",
+  "languageSystem": "システムに合わせる",
+  "globalSettings": "アプリの設定",
+  "settings": "設定",
+  "cancel": "キャンセル",
+  "close": "閉じる",
+  "copy": "コピー",
+  "copied": "コピーしました",
+  "hide": "折りたたむ",
+  "failed": "失敗しました：{error}",
+  "needsYou": "要対応",
+  "allowOnce": "今回だけ許可",
+  "deny": "拒否",
+  "alwaysAllow": "常に許可",
+  "languageNow": "言語：{language}"
+}

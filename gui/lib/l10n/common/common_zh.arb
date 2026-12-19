@@ -1,0 +1,57 @@
+{
+  "@@locale": "zh",
+  "language": "语言",
+  "@language": {
+    "description": "设置里选语言的那一项"
+  },
+  "languageSystem": "跟随系统",
+  "@languageSystem": {
+    "description": "语言菜单里的一项：不选具体语言，照系统"
+  },
+  "globalSettings": "全局设置",
+  "@globalSettings": {
+    "description": "电脑侧栏下面那一组设置的标题"
+  },
+  "settings": "设置",
+  "cancel": "取消",
+  "close": "关闭",
+  "copy": "复制",
+  "copied": "已复制",
+  "hide": "收起",
+  "@hide": {
+    "description": "收起一张卡片（上手卡片右上角）"
+  },
+  "failed": "失败：{error}",
+  "@failed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "needsYou": "需要你",
+  "@needsYou": {
+    "description": "术语：等你答复的那一栏，见术语表"
+  },
+  "allowOnce": "允许这一次",
+  "@allowOnce": {
+    "description": "确认框按钮"
+  },
+  "deny": "拒绝",
+  "@deny": {
+    "description": "确认框按钮"
+  },
+  "alwaysAllow": "总是允许",
+  "@alwaysAllow": {
+    "description": "确认框按钮"
+  },
+  "languageNow": "语言：{language}",
+  "@languageNow": {
+    "description": "电脑「全局设置」里语言菜单收起时显示的字",
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  }
+}

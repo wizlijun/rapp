@@ -1,0 +1,16 @@
+{
+  "@@locale": "en",
+  "firstRunConnectable": "Let other devices connect to this computer",
+  "firstRunAddDevice": "Add your other device",
+  "firstRunFirstTerm": "Open your first terminal",
+  "firstRunDone": "All set: {devices, plural, =1{1 device} other{{devices} devices}} connected, {terms, plural, =1{1 terminal} other{{terms} terminals}} opened",
+  "firstRunAway": "Want to connect away from this Wi-Fi?",
+  "firstRunTermHow": "On your phone, tap this computer’s “Terminals”, then “New”",
+  "firstRunOpenSettings": "Open System Settings",
+  "firstRunGrantNote": "This turns into ✓ once you allow it",
+  "firstRunScan": "Scan this with rApp on your phone",
+  "firstRunScanNote": "It works like a password. Don’t let anyone photograph it.",
+  "firstRunShowQr": "Show QR code",
+  "firstRunCopy": "Copy connect string",
+  "firstRunPasteNote": "Is the other one a computer? Paste it in its “Add device”."
+}

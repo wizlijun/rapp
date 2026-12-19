@@ -29,8 +29,14 @@ const termFrontConsent = 'consent';
 const termFrontDenied = 'denied';
 
 class ServiceException implements Exception {
-  ServiceException(this.message, {this.page});
+  ServiceException(this.message, {this.page, this.code});
+
+  /// The service's own words (Chinese); shown when the app has none for [code].
   final String message;
+
+  /// What went wrong as a word that does not change with the language (`code` in the reply), for the app to say in
+  /// its language (i18n spec §2.3); null when the service gave none.
+  final String? code;
 
   /// Where to get the installer by hand, when an update command says so (K20).
   final String? page;
@@ -364,7 +370,8 @@ class ServiceConnection {
     if (m['ok'] == true || raw) {
       c.complete(m);
     } else {
-      c.completeError(ServiceException('${m['error'] ?? 'request failed'}', page: m['page']?.toString()));
+      c.completeError(ServiceException('${m['error'] ?? 'request failed'}',
+          page: m['page']?.toString(), code: m['code']?.toString()));
     }
   }
 

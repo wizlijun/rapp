@@ -1,0 +1,17 @@
+{
+  "@@locale": "ja",
+  "@@x-review": "待母语审",
+  "firstRunConnectable": "このコンピューターに接続できるようにする",
+  "firstRunAddDevice": "もう 1 台のデバイスを追加",
+  "firstRunFirstTerm": "最初のターミナルを開く",
+  "firstRunDone": "準備完了：{devices} 台のデバイスを接続、{terms} 個のターミナルを起動",
+  "firstRunAway": "Wi-Fi の外からも接続したいですか？",
+  "firstRunTermHow": "スマホでこのコンピューターの「ターミナル」をタップし、「新規」をタップ",
+  "firstRunOpenSettings": "システム設定を開く",
+  "firstRunGrantNote": "許可すると、ここが自動で ✓ になります",
+  "firstRunScan": "スマホの rApp でスキャン",
+  "firstRunScanNote": "パスワードと同じです。人に撮られないように。",
+  "firstRunShowQr": "QR コードを表示",
+  "firstRunCopy": "接続文字列をコピー",
+  "firstRunPasteNote": "もう 1 台がコンピューターなら、その「デバイスを追加」に貼り付け"
+}
