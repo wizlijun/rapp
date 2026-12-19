@@ -9,6 +9,8 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
+import '../l10n/embed/embed_words.dart';
+import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/corner_popover.dart';
 import '../ui/net_marker.dart' show netTooltip;
@@ -37,7 +39,7 @@ class StreamMenuAnchor extends StatefulWidget {
     required this.status,
     required this.disconnected,
     this.reconnecting = false,
-    this.reconnectWord = '重连',
+    this.reconnectWord,
     required this.onDisconnect,
     required this.onReconnect,
     required this.onEnd,
@@ -104,8 +106,8 @@ class StreamMenuAnchor extends StatefulWidget {
   /// A reconnect is under way: the same reduced menu, but 「重连」 gives way to the status.
   final bool reconnecting;
 
-  /// The reconnect item's word: 「拿回来」 for a taken-over session (R13), else 「重连」.
-  final String reconnectWord;
+  /// The reconnect item's word: 「拿回来」 for a taken-over session (R13); null for 「重连」.
+  final String? reconnectWord;
 
   /// 「断开」 and 「重连」; null greys them (no hub to ask).
   final VoidCallback? onDisconnect;
@@ -234,7 +236,7 @@ class _StreamMenuAnchorState extends State<StreamMenuAnchor> {
           if (!widget.session.remoteIme || widget.port is TermSessionPort) return traffic;
           final t = RappTokens.of(context);
           return Row(mainAxisSize: MainAxisSize.min, children: [
-            Text('远端输入法', key: const Key('remote-ime-tag'), style: TextStyle(color: t.accent, fontSize: 12)),
+            Text(context.embedWords.streamMenuRemoteIme, key: const Key('remote-ime-tag'), style: TextStyle(color: t.accent, fontSize: 12)),
             const SizedBox(width: 8),
             Flexible(child: traffic),
           ]);
@@ -260,14 +262,15 @@ class MenuCornerButton extends StatelessWidget {
     final radius = BorderRadius.circular(t.r);
     // Paper: open is a solid black block with a white icon.
     final color = t.eink && open ? t.pickInk : (remote ? t.accent : t.text);
+    final words = context.embedWords;
     return Semantics(
       button: true,
       selected: open,
-      label: remote ? '远程菜单（远端 app 的菜单）' : '本机菜单（会话、剪贴板、输入法）',
+      label: remote ? words.streamMenuRemoteLabel : words.streamMenuLocalLabel,
       excludeSemantics: true,
       onTap: onTap,
       child: Tooltip(
-        message: remote ? '远程菜单：远端 app 自己的菜单' : '本机菜单：会话、剪贴板、输入法',
+        message: remote ? words.streamMenuRemoteTip : words.streamMenuLocalTip,
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
@@ -301,10 +304,10 @@ class MenuCornerButton extends StatelessWidget {
 String? savingNote(int level, StreamChoice c) {
   if (level <= 0) return null;
   final parts = [
-    if (level >= 2 && c.mode != 'duogray') '双色·灰度',
+    if (level >= 2 && c.mode != 'duogray') embedNow.streamMenuDuoGrayShort,
     if (c.fps > 5) '5 fps',
   ];
-  return parts.isEmpty ? '（网络差，暂时省流量）' : '（网络差，暂时降到 ${parts.join(' · ')}）';
+  return parts.isEmpty ? embedNow.streamMenuSavingData : embedNow.streamMenuSavingDown(parts.join(' · '));
 }
 
 class StreamMenu extends StatefulWidget {
@@ -316,7 +319,7 @@ class StreamMenu extends StatefulWidget {
     required this.status,
     required this.disconnected,
     this.reconnecting = false,
-    this.reconnectWord = '重连',
+    this.reconnectWord,
     required this.onDisconnect,
     required this.onReconnect,
     required this.onClose,
@@ -369,7 +372,9 @@ class StreamMenu extends StatefulWidget {
   final String status;
   final bool disconnected;
   final bool reconnecting;
-  final String reconnectWord;
+
+  /// Null: 「重连」.
+  final String? reconnectWord;
   final VoidCallback? onDisconnect;
   final VoidCallback? onReconnect;
   final VoidCallback onClose;
@@ -419,12 +424,13 @@ class _StreamMenuState extends State<StreamMenu> {
 
   String _pathRow() {
     final detail = pathDetail(path: widget.path, wholeMs: _s.rttMs, net: widget.net);
-    return ['路径 ${_pathWord()}', widget.status, ?detail].join(' · ');
+    return [context.embedWords.streamMenuPath(_pathWord()), widget.status, ?detail].join(' · ');
   }
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final words = context.embedWords;
     return ListenableBuilder(
       listenable: _s,
       builder: (context, _) {
@@ -446,9 +452,9 @@ class _StreamMenuState extends State<StreamMenu> {
               if (parts.contains(MenuPart.stream)) ...[
                 ..._statusRows(reduced),
                 if (!reduced && term) ...[
-                  _head(t, '本机'),
+                  _head(t, words.streamMenuThisDevice),
                   _Item(
-                    '跟着我的窗口',
+                    words.streamMenuFollowWindow,
                     key: const Key('term-fit'),
                     checked: widget.termFit,
                     enabled: widget.onTermFit != null,
@@ -457,7 +463,7 @@ class _StreamMenuState extends State<StreamMenu> {
                 ] else if (!reduced)
                   ..._streamGroups(t, c)
                 else if (!all)
-                  const _Item('连接断开时不能调', enabled: false),
+                  _Item(words.streamMenuCantWhileDown, enabled: false),
               ],
               if (parts.contains(MenuPart.session)) ...[
                 ..._sessionGroup(t, window, reduced, term),
@@ -466,15 +472,15 @@ class _StreamMenuState extends State<StreamMenu> {
               if (parts.contains(MenuPart.remote) && !term) ...[
                 if (all) ...[
                   if (!reduced && _s.menu.isNotEmpty) ...[
-                    _head(t, '远程菜单'),
+                    _head(t, words.streamMenuRemote),
                     ..._entries(t, _s.menu, const [], 0),
                   ],
                 ] else if (reduced)
-                  const _Item('连接断开，远程菜单不可用', enabled: false)
+                  _Item(words.streamMenuRemoteDown, enabled: false)
                 else if (_s.menu.isEmpty)
-                  const _Item('远端 app 还没有菜单', enabled: false)
+                  _Item(words.streamMenuRemoteNone, enabled: false)
                 else ...[
-                  _head(t, '${_s.appName} 的菜单'),
+                  _head(t, words.streamMenuAppMenu(_s.appName)),
                   ..._entries(t, _s.menu, const [], 0),
                 ],
               ],
@@ -510,10 +516,11 @@ class _StreamMenuState extends State<StreamMenu> {
   List<Widget> _layoutGroup(RappTokens t) {
     final cells = widget.peekCells;
     if (cells == null) return const [];
+    final words = context.embedWords;
     return [
-      _head(t, '布局'),
+      _head(t, words.streamMenuLayout),
       _Item(
-        '放进格子',
+        words.streamMenuPlaceInCell,
         key: const Key('peek-place'),
         enabled: widget.onPlaceInCell != null,
         trailing: Icon(_placing ? Icons.expand_less : Icons.chevron_right, size: 18, color: t.muted),
@@ -522,7 +529,7 @@ class _StreamMenuState extends State<StreamMenu> {
       if (_placing)
         for (final (n, label) in cells)
           _Item(label, key: Key('peek-cell-$n'), indent: 24, onTap: () => _then(() => widget.onPlaceInCell!(n))),
-      _Item('回到布局',
+      _Item(words.streamMenuBackToLayout,
           key: const Key('peek-back'),
           enabled: widget.onBackToLayout != null,
           onTap: () => _then(widget.onBackToLayout!)),
@@ -530,12 +537,15 @@ class _StreamMenuState extends State<StreamMenu> {
   }
 
   /// 会话: the path and state, disconnect or reconnect, detach, top-left (not for a [term]), end.
-  List<Widget> _sessionGroup(RappTokens t, int? window, bool reduced, bool term) => [
-        _head(t, '会话'),
+  List<Widget> _sessionGroup(RappTokens t, int? window, bool reduced, bool term) {
+    final words = context.embedWords;
+    final common = context.commonWords;
+    return [
+        _head(t, words.streamMenuSession),
         _Item(_pathRow(), enabled: false),
         if (widget.forcedRelay != null && !widget.reconnecting)
           _Item(
-            widget.forcedRelay! ? '恢复自动选路' : '改走中继',
+            widget.forcedRelay! ? words.streamMenuAutoRoute : words.streamMenuViaRelay,
             enabled: widget.onToggleRoute != null,
             // Close first: the switch may reopen this very session.
             onTap: () {
@@ -544,38 +554,38 @@ class _StreamMenuState extends State<StreamMenu> {
             },
           ),
         if (widget.disconnected)
-          _Item(widget.reconnectWord, enabled: widget.onReconnect != null, onTap: () => _then(widget.onReconnect!))
+          _Item(widget.reconnectWord ?? words.streamMenuReconnect, enabled: widget.onReconnect != null, onTap: () => _then(widget.onReconnect!))
         else if (!widget.reconnecting) ...[
-          _Item('断开', enabled: widget.onDisconnect != null, onTap: () => _then(widget.onDisconnect!)),
+          _Item(words.streamMenuDisconnect, enabled: widget.onDisconnect != null, onTap: () => _then(widget.onDisconnect!)),
           if (!term) ...[
             _Item(
-              _s.detached ? '放回主窗口' : '分离成独立窗口',
+              _s.detached ? words.streamMenuAttach : words.streamMenuDetach,
               enabled: widget.onToggleDetach != null,
               onTap: () => _then(widget.onToggleDetach!),
               note: widget.onToggleDetach == null ? widget.detachNote : null,
             ),
             _Item(
-              '放左上角',
+              words.streamMenuTopLeft,
               enabled: window != null,
               onTap: () => _then(() => widget.port.moveTopLeft(_sid, window!)),
             ),
           ],
         ],
         if (!term && !widget.disconnected && !widget.reconnecting && widget.onLoginWindow != null) ...[
-          _Item('登录窗口', key: const Key('login-window'), onTap: () => setState(() => _confirmLogin = !_confirmLogin)),
+          _Item(words.streamMenuLoginWindow, key: const Key('login-window'), onTap: () => setState(() => _confirmLogin = !_confirmLogin)),
           if (_confirmLogin)
             Padding(
               key: const Key('login-window-confirm'),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Mac 的屏幕会退到登录窗口。${widget.loginOwner} 不会注销，程序继续运行。', style: TextStyle(color: t.muted)),
+                Text(words.streamMenuLoginConfirm(widget.loginOwner), style: TextStyle(color: t.muted)),
                 const SizedBox(height: 6),
                 Wrap(spacing: 8, children: [
                   RappButton.primary(
-                      key: const Key('login-window-go'), label: '进入', size: 36, onPressed: () => _then(widget.onLoginWindow!)),
+                      key: const Key('login-window-go'), label: words.streamMenuLoginGo, size: 36, onPressed: () => _then(widget.onLoginWindow!)),
                   RappButton.secondary(
                       key: const Key('login-window-cancel'),
-                      label: '取消',
+                      label: common.cancel,
                       size: 36,
                       onPressed: () => setState(() => _confirmLogin = false)),
                 ]),
@@ -588,14 +598,15 @@ class _StreamMenuState extends State<StreamMenu> {
             alignment: Alignment.centerLeft,
             // A text terminal's 「关闭」 only stops viewing it; 「结束终端」 ends it on its device.
             child: Wrap(spacing: 8, runSpacing: 4, children: [
-              ConfirmButton(label: term ? '关闭' : '结束会话', onConfirmed: () => _then(widget.onEnd)),
+              ConfirmButton(label: term ? common.close : words.streamMenuEndSession, onConfirmed: () => _then(widget.onEnd)),
               if (term && widget.onEndTerm != null)
                 RappButton.danger(
-                    key: const Key('end-term'), label: '结束终端', onPressed: () => _then(widget.onEndTerm!)),
+                    key: const Key('end-term'), label: words.streamMenuEndTerm, onPressed: () => _then(widget.onEndTerm!)),
             ]),
           ),
         ),
       ];
+  }
 
   /// The live session's own settings: the remote clipboard, its input method, the input box,
   /// app 配置….
@@ -603,9 +614,10 @@ class _StreamMenuState extends State<StreamMenu> {
     final src = _s.inputSource;
     final back = _s.lastInputMethod;
     final marked = _s.profile.input != null;
+    final words = context.embedWords;
     return [
-      _head(t, '远程剪贴板'),
-      if (widget.clips.isEmpty) const _Item('（空）', enabled: false),
+      _head(t, words.streamMenuClipboard),
+      if (widget.clips.isEmpty) _Item(words.streamMenuEmpty, enabled: false),
       for (final e in widget.clips.take(2))
         _Item(
           e.title,
@@ -615,19 +627,19 @@ class _StreamMenuState extends State<StreamMenu> {
               ? _InsertButton(onTap: () => _then(() => widget.port.clipPick(_sid, e.clip, true)))
               : null,
         ),
-      if (widget.clips.isNotEmpty) _Item('全部剪贴板', onTap: () => _then(widget.onAllClips)),
-      _head(t, '远端输入法'),
+      if (widget.clips.isNotEmpty) _Item(words.streamMenuAllClips, onTap: () => _then(widget.onAllClips)),
+      _head(t, words.streamMenuRemoteIme),
       // inline-ime §4.7: on, every key goes as it is and A's input method composes; off, Chinese typed here goes into
       // the bar on this device.
-      _Item('用远端输入法（按键原样发过去）',
+      _Item(words.streamMenuUseRemoteIme,
           key: const Key('remote-ime'),
           checked: _s.remoteIme,
           onTap: () => _then(() => _s.setRemoteIme(!_s.remoteIme))),
       if (src != null) ...[
-        _Item('现在：${src.ascii ? '英文（${src.name}）' : src.name}', enabled: false),
-        _Item('切到英文', enabled: !src.ascii, onTap: () => _then(() => _s.selectInput(''))),
+        _Item(words.streamMenuInputNow(src.ascii ? words.streamMenuInputEnglish(src.name) : src.name), enabled: false),
+        _Item(words.streamMenuToEnglish, enabled: !src.ascii, onTap: () => _then(() => _s.selectInput(''))),
         if (back != null)
-          _Item('切回 ${back.name}',
+          _Item(words.streamMenuBackTo(back.name),
               enabled: src.id != back.id,
               onTap: () => _then(() {
                     _s.setRemoteIme(true);
@@ -635,41 +647,50 @@ class _StreamMenuState extends State<StreamMenu> {
                   })),
       ],
       if (_s.appId.isNotEmpty && _s.remoteIme != _s.profile.remoteIme)
-        _Item('记为这个 app 的默认',
+        _Item(words.streamMenuRemember,
             key: const Key('remote-ime-remember'),
             enabled: widget.onRememberRemoteIme != null,
             onTap: () => _then(widget.onRememberRemoteIme!)),
-      _head(t, '输入区'),
-      _Item(marked ? '重新标记输入区（再点一下画面）' : '标记输入区（再点一下画面）',
+      _head(t, words.streamMenuInputArea),
+      _Item(marked ? words.streamMenuRemarkInput : words.streamMenuMarkInput,
           enabled: widget.onMarkInput != null, onTap: () => _then(widget.onMarkInput!)),
       if (marked)
-        _Item('清除输入区标记', enabled: widget.onClearInput != null, onTap: () => _then(widget.onClearInput!)),
+        _Item(words.streamMenuClearInput, enabled: widget.onClearInput != null, onTap: () => _then(widget.onClearInput!)),
       // Rules that may be out of date: said in the menu, never as a pop-up.
       if (_s.appState?.stale == true)
-        _Item(_s.appState!.health == 'switched' ? '状态规则自动换了变体' : '状态规则可能过期', enabled: false),
-      _Item('app 配置…', enabled: widget.onOpenProfile != null, onTap: () => _then(widget.onOpenProfile!)),
+        _Item(_s.appState!.health == 'switched' ? words.streamMenuRulesSwitched : words.streamMenuRulesStale, enabled: false),
+      _Item(words.streamMenuAppProfile, enabled: widget.onOpenProfile != null, onTap: () => _then(widget.onOpenProfile!)),
     ];
   }
 
   /// Presets, mode, density, rate. Not on a dead session (R21).
   List<Widget> _streamGroups(RappTokens t, StreamChoice c) {
     final note = savingNote(_s.saving, c);
+    final words = context.embedWords;
     return [
               if (note != null) _Item(note, enabled: false),
-              _head(t, '预设'),
-              _Item('最省流（双色·灰度 + 自适应 + 1 fps）', checked: c == presetLeast, onTap: () => _choose(presetLeast)),
-              _Item('智能（按网络和焦点自动调）', checked: c == presetSmart, onTap: () => _choose(presetSmart)),
-              _Item('最清晰（高彩 + 原画 + 15 fps）', checked: c == presetSharpest, onTap: () => _choose(presetSharpest)),
-              _head(t, '档位'),
-              for (final (label, mode) in const [('双色·灰度（文本优化）', 'duogray'), ('双色·彩色', 'duocolor'), ('高彩（图像优化）', 'color16')])
+              _head(t, words.streamMenuPresets),
+              _Item(words.streamMenuPresetLeast, checked: c == presetLeast, onTap: () => _choose(presetLeast)),
+              _Item(words.streamMenuPresetSmart, checked: c == presetSmart, onTap: () => _choose(presetSmart)),
+              _Item(words.streamMenuPresetSharpest, checked: c == presetSharpest, onTap: () => _choose(presetSharpest)),
+              _head(t, words.streamMenuMode),
+              for (final (label, mode) in [
+                (words.streamMenuModeDuoGray, 'duogray'),
+                (words.streamMenuModeDuoColor, 'duocolor'),
+                (words.streamMenuModeColor, 'color16'),
+              ])
                 _Item(label, checked: !c.smart && c.mode == mode, onTap: () => _choose(c.copyWith(mode: mode))),
-              _head(t, '密度'),
-              for (final (label, d) in const [('省流 1x', 'saver1x'), ('自适应', 'adaptive'), ('原画', 'original')])
+              _head(t, words.streamMenuDensity),
+              for (final (label, d) in [
+                (words.streamMenuDensitySaver, 'saver1x'),
+                (words.streamMenuDensityAdaptive, 'adaptive'),
+                (words.streamMenuDensityOriginal, 'original'),
+              ])
                 _Item(label, checked: !c.smart && c.density == d, onTap: () => _choose(c.copyWith(density: d))),
-              _head(t, '帧率'),
-              for (final (label, f) in const [('1 fps', 1), ('5 fps', 5), ('15 fps', 15), ('30 fps（看视频）', 30)])
+              _head(t, words.streamMenuFrameRate),
+              for (final (label, f) in [('1 fps', 1), ('5 fps', 5), ('15 fps', 15), (words.streamMenuFps30, 30)])
                 _Item(label, checked: !c.smart && c.fps == f, onTap: () => _choose(c.copyWith(fps: f))),
-              _Item('记为这个 app 的默认', enabled: widget.onRememberStream != null, onTap: () => _then(widget.onRememberStream!)),
+              _Item(words.streamMenuRemember, enabled: widget.onRememberStream != null, onTap: () => _then(widget.onRememberStream!)),
     ];
   }
 
@@ -742,7 +763,7 @@ class _InsertButton extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: Text('插入', style: TextStyle(color: t.text, decoration: TextDecoration.underline)),
+        child: Text(context.embedWords.streamMenuInsert, style: TextStyle(color: t.text, decoration: TextDecoration.underline)),
       ),
     );
   }
@@ -790,7 +811,7 @@ class _Item extends StatelessWidget {
       ),
     );
     if (!active) {
-      return Semantics(enabled: false, selected: checked, label: note == null ? label : '$label，$note', excludeSemantics: true, child: row);
+      return Semantics(enabled: false, selected: checked, label: note == null ? label : context.embedWords.streamMenuItemNote(label, note!), excludeSemantics: true, child: row);
     }
     // A trailing button sits beside the row's own tap target, not inside it.
     return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(RappTokens.of(context).r), child: row);

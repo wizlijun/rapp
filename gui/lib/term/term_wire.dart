@@ -1,6 +1,8 @@
 // Wire messages of the terminal worker (`rust/term/src/proto.rs`): one JSON object per line.
 import 'dart:convert';
 
+import '../l10n/embed/embed_words.dart';
+
 /// What a device answers a view of a text terminal it does not have (`serve.rs` `NO_TEXT_TERMINAL`): it went while
 /// the link was down.
 const noSuchTextTerminal = 'no such text terminal';
@@ -251,7 +253,7 @@ List<String> textMsgs(String pane, String data, {bool enter = false}) {
   return out;
 }
 
-/// Pane id -> tab text: the command, with ` · 已退出` for a dead pane.
+/// Pane id -> tab text: the command, with ` · 已退出` (in the app's language) for a dead pane.
 Map<String, String> tabLabels(List<TermPane> panes) => {
-      for (final p in panes) p.id: '${p.command}${p.dead ? ' · 已退出' : ''}',
+      for (final p in panes) p.id: p.dead ? embedNow.termWireExited(p.command) : p.command,
     };

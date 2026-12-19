@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -390,12 +391,12 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
                 onPointerUp: _lift,
                 onPointerCancel: _lift,
                 child: Tooltip(
-                  message: '按住说话',
+                  message: context.embedWords.voiceDesktopHoldToTalk,
                   triggerMode: TooltipTriggerMode.manual,
                   child: RappButton.secondary(
                     key: const Key('voice-hold'),
-                    label: '按住说话',
-                    semanticLabel: '语音',
+                    label: context.embedWords.voiceDesktopHoldToTalk,
+                    semanticLabel: context.embedWords.voiceButtonVoice,
                     icon: _hold.holding ? Icons.mic : Icons.mic_none,
                     onPicture: true,
                     seeThrough: true,
@@ -431,9 +432,9 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
     final targets = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _target(t, const Key('voice-edit'), _editBox, Icons.edit_outlined, '编辑', 'Tab', pick == VoicePick.edit),
+        _target(t, const Key('voice-edit'), _editBox, Icons.edit_outlined, context.embedWords.voiceOverlayEdit, 'Tab', pick == VoicePick.edit),
         const SizedBox(width: 8),
-        _target(t, const Key('voice-cancel'), _cancelBox, Icons.close, '取消', 'Esc', pick == VoicePick.cancel),
+        _target(t, const Key('voice-cancel'), _cancelBox, Icons.close, context.commonWords.cancel, 'Esc', pick == VoicePick.cancel),
       ],
     );
     final hint = DecoratedBox(

@@ -2,6 +2,7 @@
 // area is open), never in the writing box. Lit while the 快捷区 shows; each kind (terminal, app) keeps its own pref.
 import 'package:flutter/material.dart';
 
+import '../l10n/embed/embed_words.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import 'key_bar.dart';
@@ -9,7 +10,7 @@ import 'remote_session.dart';
 import 'stage_buttons.dart' show stageButtonSize;
 
 /// What the toggle does, said from where the 快捷区 is now.
-String quickToggleLabel({required bool shown}) => shown ? '收起快捷区' : '显示快捷区';
+String quickToggleLabel({required bool shown}) => shown ? embedNow.quickToggleHide : embedNow.quickToggleShow;
 
 /// Shows the 快捷区 of [session]'s kind if it is hidden, else hides it.
 void toggleQuick(MainState state, RemoteSession session) =>

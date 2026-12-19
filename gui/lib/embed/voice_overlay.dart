@@ -5,6 +5,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../l10n/embed/embed_words.dart';
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import 'voice_button.dart';
 import 'voice_input.dart';
@@ -21,13 +23,13 @@ const voiceBubbleTail = _tail;
 /// What the send bar (the Mac's hint) says for [p]. [below]: 取消 and 编辑 are under it, so it says which way they are
 /// (SF-261213-19); above, it says only 松手 发送, as before.
 String voiceHintLine(VoicePick p, {bool below = false}) => switch (p) {
-  VoicePick.send => below ? voiceHintBelow : '松手 发送',
-  VoicePick.cancel => '松手 取消',
-  VoicePick.edit => '松手 改一改再发',
+  VoicePick.send => below ? voiceHintBelow : embedNow.voiceOverlayReleaseSend,
+  VoicePick.cancel => embedNow.voiceOverlayReleaseCancel,
+  VoicePick.edit => embedNow.voiceOverlayReleaseEdit,
 };
 
 /// The send line when 取消 and 编辑 are under it.
-const voiceHintBelow = '松手 发送，往下拖到取消或编辑';
+String get voiceHintBelow => embedNow.voiceOverlayReleaseSendBelow;
 
 /// Over the whole stage. Shows while [hold] holds and through the release; otherwise it is an empty box
 /// that only lends its size and place to the hold (`hold.stageKey`).
@@ -304,7 +306,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
         children: [
           Icon(which == VoicePick.cancel ? Icons.close : Icons.edit_outlined, size: 18, color: ink),
           const SizedBox(width: 6),
-          Text(which == VoicePick.cancel ? '取消' : '编辑', style: TextStyle(fontSize: 15, color: ink)),
+          Text(which == VoicePick.cancel ? context.commonWords.cancel : context.embedWords.voiceOverlayEdit, style: TextStyle(fontSize: 15, color: ink)),
         ],
       ),
     );
