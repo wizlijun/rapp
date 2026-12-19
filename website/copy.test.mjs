@@ -69,3 +69,10 @@ test('copy: compare links go to pages that exist, and Japanese links go to /ja/'
     await access(new URL('.' + href + '.html', import.meta.url));
   }
 });
+
+test('page: the demo block stays hidden until the video exists', () => {
+  const section = /<section id="demo"[^>]*>/.exec(html);
+  assert.ok(section, 'demo section');
+  assert.match(section[0], /\shidden(\s|>)/, section[0]);
+  assert.doesNotMatch(html, /<video|youtube\.com\/embed/, 'no video yet');
+});
