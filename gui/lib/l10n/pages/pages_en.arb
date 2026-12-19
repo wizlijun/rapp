@@ -1,3 +1,1761 @@
 {
-  "@@locale": "en"
+  "@@locale": "en",
+  "appProfileModeDuogray": "Two-tone · gray",
+  "@appProfileModeDuogray": {
+    "description": "app 配置「画面 › 档位」的一项"
+  },
+  "appProfileModeDuocolor": "Two-tone · color",
+  "@appProfileModeDuocolor": {
+    "description": "档位的一项"
+  },
+  "appProfileModeColor16": "Full color",
+  "@appProfileModeColor16": {
+    "description": "档位的一项"
+  },
+  "appProfileDensitySaver1x": "Data saver 1x",
+  "@appProfileDensitySaver1x": {
+    "description": "「画面 › 密度」的一项"
+  },
+  "appProfileDensityAdaptive": "Adaptive",
+  "@appProfileDensityAdaptive": {
+    "description": "密度的一项"
+  },
+  "appProfileDensityOriginal": "Original",
+  "@appProfileDensityOriginal": {
+    "description": "密度的一项"
+  },
+  "appProfileKindAny": "Any kind",
+  "@appProfileKindAny": {
+    "description": "窗口规则：窗口种类菜单的一项"
+  },
+  "appProfileKindNormal": "Normal window",
+  "@appProfileKindNormal": {
+    "description": "窗口种类"
+  },
+  "appProfileKindDialog": "Dialog",
+  "@appProfileKindDialog": {
+    "description": "窗口种类"
+  },
+  "appProfileKindFloating": "Floating window",
+  "@appProfileKindFloating": {
+    "description": "窗口种类"
+  },
+  "appProfileKindSheet": "Sheet",
+  "@appProfileKindSheet": {
+    "description": "窗口种类：macOS 附着在窗口上的对话框"
+  },
+  "appProfileKindPopover": "Popover",
+  "@appProfileKindPopover": {
+    "description": "窗口种类"
+  },
+  "appProfileKindMenu": "Menu",
+  "@appProfileKindMenu": {
+    "description": "窗口种类"
+  },
+  "appProfileKindTooltip": "Tooltip",
+  "@appProfileKindTooltip": {
+    "description": "窗口种类"
+  },
+  "appProfileActionHide": "Hide",
+  "@appProfileActionHide": {
+    "description": "窗口规则的动作：不显示这种窗口"
+  },
+  "appProfileActionNoComposer": "No input area",
+  "@appProfileActionNoComposer": {
+    "description": "窗口规则的动作"
+  },
+  "appProfileNewTitle": "New app profile",
+  "@appProfileNewTitle": {
+    "description": "app 配置页的标题（新建时）"
+  },
+  "appProfileTitle": "App profile · {name}",
+  "@appProfileTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    },
+    "description": "app 配置页的标题；name 是 app 的名字"
+  },
+  "appProfileHealthOk": "OK",
+  "@appProfileHealthOk": {
+    "description": "状态规则的情况"
+  },
+  "appProfileHealthSwitched": "Switched to another variant",
+  "@appProfileHealthSwitched": {
+    "description": "状态规则的情况"
+  },
+  "appProfileHealthUnfit": "Doesn't match",
+  "@appProfileHealthUnfit": {
+    "description": "状态规则的情况"
+  },
+  "appProfileHealthInvalid": "Can't read the rules",
+  "@appProfileHealthInvalid": {
+    "description": "状态规则的情况"
+  },
+  "appProfileStateRules": "State rules",
+  "@appProfileStateRules": {
+    "description": "小标题：按画面认 app 状态的规则包"
+  },
+  "appProfileRulesAuto": "Auto",
+  "appProfileRulesOff": "Off",
+  "appProfileRulesPack": "Choose",
+  "@appProfileRulesPack": {
+    "description": "自己指定用哪一个规则包"
+  },
+  "appProfileRulesPackHint": "Pack name",
+  "appProfileRulesNoSession": "No session is open, so the pack in use isn't known",
+  "appProfileRulesNone": "Pack in use: none",
+  "appProfileRulesUsed": "Pack in use: {pack} · rev {rev} · {source}",
+  "@appProfileRulesUsed": {
+    "placeholders": {
+      "pack": {
+        "type": "String"
+      },
+      "rev": {
+        "type": "int"
+      },
+      "source": {
+        "type": "String"
+      }
+    },
+    "description": "source 是 appProfileLayerBuiltin 或 appProfileLayerMine"
+  },
+  "appProfileRulesUsedPatched": "Pack in use: {pack} · rev {rev} · {source} (patched)",
+  "@appProfileRulesUsedPatched": {
+    "placeholders": {
+      "pack": {
+        "type": "String"
+      },
+      "rev": {
+        "type": "int"
+      },
+      "source": {
+        "type": "String"
+      }
+    },
+    "description": "同 appProfileRulesUsed，这一包打了补丁"
+  },
+  "appProfileLayerBuiltin": "built-in",
+  "@appProfileLayerBuiltin": {
+    "description": "规则包来自 app 自带的"
+  },
+  "appProfileLayerMine": "mine",
+  "@appProfileLayerMine": {
+    "description": "规则包来自用户自己的那一层（「我的」）"
+  },
+  "appProfileRulesTally": "Checks: tested {tested} · seen {seen} · reported {reported} · untested {untested}",
+  "@appProfileRulesTally": {
+    "placeholders": {
+      "tested": {
+        "type": "int"
+      },
+      "seen": {
+        "type": "int"
+      },
+      "reported": {
+        "type": "int"
+      },
+      "untested": {
+        "type": "int"
+      }
+    },
+    "description": "规则包里各条信号验到哪一步的条数"
+  },
+  "appProfileRulesHealth": "Status: {health}",
+  "@appProfileRulesHealth": {
+    "placeholders": {
+      "health": {
+        "type": "String"
+      }
+    },
+    "description": "health 是 appProfileHealth* 之一"
+  },
+  "appProfileRulesStale": "The state rules may be out of date",
+  "appProfileAppVersion": "App version: {version}",
+  "@appProfileAppVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "appProfileRulesUnreadable": "{count, plural, =1{1 file in “mine” can't be read} other{{count} files in “mine” can't be read}}",
+  "@appProfileRulesUnreadable": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "appProfileRuleTitleHint": "Title (* matches anything); leave empty to ignore the title",
+  "@appProfileRuleTitleHint": {
+    "description": "窗口规则里标题框的提示"
+  },
+  "appProfileMoveUp": "Move up",
+  "appProfileMoveDown": "Move down",
+  "appProfileDelete": "Delete",
+  "@appProfileDelete": {
+    "description": "删除按钮；app 配置、窗口规则、命令和常用语的列表都用"
+  },
+  "appProfileRuleAllWindows": "This applies to every window of this app",
+  "appProfileRuleMayWait": "It may be waiting for you to respond",
+  "@appProfileRuleMayWait": {
+    "description": "隐藏对话框的规则下面的提醒"
+  },
+  "appProfileUntested": "Not tested",
+  "@appProfileUntested": {
+    "description": "这个 app 的配置还没在真机上试过"
+  },
+  "appProfileName": "Name",
+  "appProfileIds": "IDs (separated by commas)",
+  "@appProfileIds": {
+    "description": "app 的 bundle id 等标识"
+  },
+  "appProfileIdsMissing": "Enter at least one ID",
+  "appProfilePicture": "Picture",
+  "@appProfilePicture": {
+    "description": "小标题：远端画面怎么传"
+  },
+  "appProfileMode": "Mode",
+  "@appProfileMode": {
+    "description": "画面的档位（双色/高彩）；标签宽 56"
+  },
+  "appProfileDensity": "Density",
+  "@appProfileDensity": {
+    "description": "标签宽 56"
+  },
+  "appProfileFps": "FPS",
+  "@appProfileFps": {
+    "description": "帧率；标签宽 56"
+  },
+  "appProfileFocusPane": "In Smart mode, split by focus",
+  "appProfileAfterSend": "After sending",
+  "appProfilePasteOnly": "Paste only, no Enter",
+  "appProfilePasteEnter": "Paste, press Enter and close the input panel",
+  "appProfileComposer": "Input area",
+  "@appProfileComposer": {
+    "description": "小标题"
+  },
+  "appProfileShowComposer": "Show “Input”",
+  "@appProfileShowComposer": {
+    "description": "「输入」是会话里打开写作面板的按钮"
+  },
+  "appProfileRecordInput": "Keep what you send to this app",
+  "appProfileRecordInputNote": "When off, drafts stay on this device only",
+  "appProfileTypeToCompose": "Open the writing panel when you type a letter on the picture",
+  "appProfileTypeToComposeNote": "When off, letters go straight to this app. Good for Figma, games and password managers",
+  "appProfileChinese": "Typing Chinese on the picture",
+  "@appProfileChinese": {
+    "description": "小标题：本机用中文输入法时，在画面上按字母会怎样"
+  },
+  "appProfileChineseLiveNote": "Send on commit: each committed chunk goes out and skips the input history. Not ready in this version; works like the inline writing bar for now",
+  "appProfileChinesePanelNote": "With this device on a Chinese input method, a letter opens the writing panel and goes into pinyin",
+  "appProfileChineseBarNote": "With this device on a Chinese input method, a letter opens a writing bar at the cursor; Enter sends it",
+  "appProfileRemoteIme": "Use the remote computer's input method",
+  "appProfileRemoteImeNote": "Keys go over as they are and the remote computer's input method types; no writing bar",
+  "appProfilePhraseStrip": "Phrases bar",
+  "@appProfilePhraseStrip": {
+    "description": "按键区上方那一排常用语"
+  },
+  "appProfilePhraseStripNote": "A row of your phrases above the key bar; tap one to send it and press Enter",
+  "appProfileRime": "Use the built-in input method with a hardware keyboard",
+  "appProfileRimeNote": "When off, this app's input panel uses the system input method",
+  "appProfileInputPointNone": "Input box: not marked (use “Mark input area” in the session's “This device” menu)",
+  "appProfileInputPointBottom": "Input box: {x}% from the left, {dy} pt from the bottom; tapped before sending",
+  "@appProfileInputPointBottom": {
+    "placeholders": {
+      "x": {
+        "type": "int"
+      },
+      "dy": {
+        "type": "int"
+      }
+    },
+    "description": "x 是百分比，dy 是点数"
+  },
+  "appProfileInputPointTop": "Input box: {x}% from the left, {dy} pt from the top; tapped before sending",
+  "@appProfileInputPointTop": {
+    "placeholders": {
+      "x": {
+        "type": "int"
+      },
+      "dy": {
+        "type": "int"
+      }
+    }
+  },
+  "appProfileClear": "Clear",
+  "appProfileComposerAtDefault": "Writing panel: bottom center (default)",
+  "appProfileComposerAtBottom": "Writing panel: {x}% from the left, {dy} from the bottom",
+  "@appProfileComposerAtBottom": {
+    "placeholders": {
+      "x": {
+        "type": "int"
+      },
+      "dy": {
+        "type": "int"
+      }
+    }
+  },
+  "appProfileComposerAtTop": "Writing panel: {x}% from the left, {dy} from the top",
+  "@appProfileComposerAtTop": {
+    "placeholders": {
+      "x": {
+        "type": "int"
+      },
+      "dy": {
+        "type": "int"
+      }
+    }
+  },
+  "appProfileBackToDefault": "Back to default",
+  "appProfileWindowRules": "Window rules",
+  "@appProfileWindowRules": {
+    "description": "小标题"
+  },
+  "appProfileAddRule": "Add a rule",
+  "appProfileSave": "Save",
+  "@appProfileSave": {
+    "description": "保存按钮；app 配置、命令、常用语的编辑都用"
+  },
+  "appProfilesTitle": "App profiles",
+  "@appProfilesTitle": {
+    "description": "「本机」页里一组的标题"
+  },
+  "appProfilesNew": "New",
+  "appProfilesOpenFolder": "Open profiles folder",
+  "appProfilesDuplicate": "Same as {name}",
+  "@appProfilesDuplicate": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    },
+    "description": "两个配置用了同一个标识"
+  },
+  "appProfilesEdit": "Edit",
+  "appProfilesRestoreBuiltin": "Restore built-in",
+  "layoutTitle": "Keyboard layout",
+  "@layoutTitle": {
+    "description": "「全局设置 › 键盘布局」页的标题：按键区两行放哪些键"
+  },
+  "layoutRow": "Row {n}",
+  "@layoutRow": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "layoutRow2Blocked": "Row 2 can't take keys while row 1 has 10: ⋯ needs a place in row 1",
+  "layoutHintReplace": "Tap a key below to replace this one",
+  "layoutHintAdd": "Tap a key below to add it to the end of row {n}",
+  "@layoutHintAdd": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "layoutHintStart": "Tap a key first, or the ＋ at the end of a row",
+  "layoutDeleteCell": "Delete this key",
+  "layoutRules": "Up to 10 keys a row. While row 2 has keys, row 1 holds 9 and ⋯ goes at its end. Dragging only moves a key within its row; to move it to the other row, delete it and add it there.",
+  "layoutRestore": "Restore default layout",
+  "cmdsTitle": "Commands",
+  "@cmdsTitle": {
+    "description": "「全局设置 › 命令」页的标题；术语表「命令▾」"
+  },
+  "cmdsNewTitle": "New command",
+  "cmdsEditTitle": "Edit command",
+  "cmdsLabelHint": "Key label (what the bar shows)",
+  "cmdsPickKey": "Pick a key",
+  "cmdsTextHint": "What to send, like /clear; empty = none",
+  "@cmdsTextHint": {
+    "description": "/clear 是送进终端的命令，不译"
+  },
+  "cmdsModeText": "Text",
+  "@cmdsModeText": {
+    "description": "切换：这个工具送文字"
+  },
+  "cmdsModeKey": "Key",
+  "@cmdsModeKey": {
+    "description": "切换：这个工具送一个按键"
+  },
+  "cmdsResetRow": "Restore this one",
+  "cmdsAdd": "＋ New command",
+  "cmdsReset": "Restore defaults",
+  "cmdsNote": "Commands show up only in text terminals where Claude Code, Codex, OpenCode or a similar tool is recognized.",
+  "phrasesTitle": "Phrases",
+  "@phrasesTitle": {
+    "description": "「全局设置 › 常用语」页的标题；术语表「常用语▾」"
+  },
+  "phrasesNewTitle": "New phrase",
+  "phrasesEditTitle": "Edit phrase",
+  "phrasesTextHint": "What to send",
+  "phrasesAfterTap": "When tapped",
+  "phrasesSend": "Send and press Enter",
+  "phrasesPut": "Put in the input box",
+  "phrasesShowStrip": "Show the phrases bar",
+  "phrasesShowStripNote": "Above the key bar. Tap one to send it and press Enter; your draft stays as it is",
+  "phrasesAdd": "＋ New phrase",
+  "phrasesReset": "Restore defaults",
+  "phrasesNote": "A phrase always ends with Enter. If the remote computer is on a menu or a list, Enter picks the highlighted item, so look at the screen before you tap.",
+  "quickSyncLocal": "Only on this device (no center service)",
+  "@quickSyncLocal": {
+    "description": "快捷区设置页底下的灰字：设置存在哪"
+  },
+  "quickSyncSynced": "Synced with the center service",
+  "quickSyncSyncedOn": "Synced with the center service on {device}",
+  "@quickSyncSyncedOn": {
+    "description": "device 是设备名",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "quickSyncWaiting": "Can't reach the center service. Changes sync once it's back.",
+  "renameNameRule": "Names are 1–64 characters, on one line",
+  "@renameNameRule": {
+    "description": "改名框里名字不合格时的提示"
+  },
+  "renameFailed": "Didn't rename. Try again later.",
+  "renameUpgradeService": "Update this device's rApp service first",
+  "@renameUpgradeService": {
+    "description": "本机服务太旧，不支持这件事"
+  },
+  "renameNoCenter": "Not connected to the center service",
+  "@renameNoCenter": {
+    "description": "改名笔灰着的原因"
+  },
+  "renameOldCenter": "The center service is too old. Update it to rename.",
+  "@renameOldCenter": {
+    "description": "改名笔灰着的原因"
+  },
+  "renameReopen": "Takes effect after you reopen the app",
+  "renameAction": "Rename",
+  "@renameAction": {
+    "description": "改名笔的提示和改名框的标题"
+  },
+  "renameNewName": "New name",
+  "renameIdChanged": "Another device had the same device ID, so this one now has a new ID: {id}. Devices that added this one before need to add it again.",
+  "@renameIdChanged": {
+    "description": "本机卡片顶上的提示；id 是新设备号",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "renameGotIt": "Got it",
+  "@renameGotIt": {
+    "description": "关掉提示的按钮"
+  },
+  "dataCantOpenFolder": "Can't open the folder",
+  "dataNewLocation": "New location",
+  "@dataNewLocation": {
+    "description": "输入数据目录新位置的框的标题"
+  },
+  "dataPathHint": "Full path to the folder",
+  "dataOk": "OK",
+  "dataAdoptBody": "{to} already has rApp data. It will be used as is, and nothing is copied from {from}. The service restarts, so open sessions drop once.",
+  "@dataAdoptBody": {
+    "description": "改数据目录确认框：新位置已有数据",
+    "placeholders": {
+      "to": {
+        "type": "String"
+      },
+      "from": {
+        "type": "String"
+      }
+    }
+  },
+  "dataCopyBody": "Copies the data in {from} to {to} and leaves the original where it is. The service restarts, so open sessions drop once.",
+  "@dataCopyBody": {
+    "description": "改数据目录确认框：复制过去",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "dataMoveTitle": "Move the data folder?",
+  "dataMoveConfirm": "Move",
+  "@dataMoveConfirm": {
+    "description": "确认改数据目录的按钮"
+  },
+  "dataEnvSet": "Location set by the RAPP_HOME environment variable",
+  "dataChangeLocation": "Change location…",
+  "dataBackToDefault": "Back to default",
+  "dataTitle": "Data folder",
+  "@dataTitle": {
+    "description": "术语：数据目录"
+  },
+  "dataLocation": "Location",
+  "@dataLocation": {
+    "description": "数据目录卡片的一行"
+  },
+  "dataOpen": "Open data folder",
+  "iosLocalName": "Name",
+  "@iosLocalName": {
+    "description": "手机、平板本机卡片：本机的名字"
+  },
+  "iosLocalDataUsage": "Data used",
+  "iosLocalCounting": "Counting…",
+  "iosLocalVersion": "Version",
+  "iosLocalKeepAwake": "Keep screen on",
+  "iosLocalKeepAwakeNote": "The screen stays on while a session is open",
+  "iosLocalChangeAccess": "Change access",
+  "@iosLocalChangeAccess": {
+    "description": "按钮：改中继地址和 key"
+  },
+  "iosLocalSetUpAccess": "Set up access",
+  "@iosLocalSetUpAccess": {
+    "description": "按钮：设中继地址和 key"
+  },
+  "localTitle": "This device",
+  "@localTitle": {
+    "description": "术语：本机；本机卡片标题"
+  },
+  "localShow": "Show",
+  "@localShow": {
+    "description": "显示 key"
+  },
+  "localHide": "Hide",
+  "@localHide": {
+    "description": "藏起 key（不是收起卡片）"
+  },
+  "localNotSet": "Not set",
+  "localRelayAddress": "Relay address",
+  "@localRelayAddress": {
+    "description": "中继的地址"
+  },
+  "localSave": "Save",
+  "localMultiAccount": "Several accounts are logged in on this Mac at once. Anyone who knows the rApp device password can work a background account remotely, without its login password. Give each account its own device password.",
+  "localBadInstallerUrl": "Invalid installer link",
+  "localCantOpenBrowser": "Can't open the browser",
+  "localCheckFileVault": "FileVault is on: after a restart, the disk must be unlocked on this Mac first, so remote connections won't work",
+  "localCheckDaemon": "The background service isn't running: turn on rApp in System Settings → General → Login Items",
+  "localCheckData": "The data location can't be read at startup: this Mac can't be reached until someone logs in",
+  "localCheckAutoRestart": "Won't start up by itself after a power failure: turn it on in System Settings → Energy",
+  "localCopiedConnect": "Connect string copied. It works like a password: send it only to yourself.",
+  "localAutoLock": "Lock the screen when all remote apps close",
+  "localNoLockOn": "“Don't lock” is on, so the screen won't lock for now",
+  "@localNoLockOn": {
+    "description": "「不锁屏」是另一处开关的名字"
+  },
+  "localAutoLockNoteMac": "Once locked, B needs this Mac's login password to open the app.",
+  "localAutoLockNotePc": "Once locked, B needs this computer's login password to open the app.",
+  "localNoServiceBinary": "Can't find rapp-service",
+  "localDone": "Done: {action}",
+  "@localDone": {
+    "description": "action 是 start / stop / restart（代码里的名字）",
+    "placeholders": {
+      "action": {
+        "type": "String"
+      }
+    }
+  },
+  "localCopiedId": "ID copied",
+  "localCopiedPassword": "Password copied",
+  "localCopiedKey": "Key copied",
+  "localShowQr": "Show QR code",
+  "localCopyId": "Copy ID",
+  "localNoIdYet": "(none yet)",
+  "localLanAddresses": "{count, plural, =1{1 LAN address} other{{count} LAN addresses}}",
+  "@localLanAddresses": {
+    "description": "可展开的一行，前面有 ▸/▾",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localPassword": "Password",
+  "localHidePassword": "Hide password",
+  "localShowPassword": "Show password",
+  "localCopyPassword": "Copy password",
+  "localChangePassword": "Change password",
+  "localCopyConnect": "Copy connect string",
+  "localName": "Name",
+  "localNewPassword": "New password",
+  "localPasswordNote": "Once changed, every device connected to this computer is disconnected and needs the new password to connect again.",
+  "localSaved": "Saved",
+  "localPasswordSavedAnyway": "The new password is in effect, but the list of logged-in devices wasn't cleared",
+  "localRelayConnected": "Connected",
+  "localRelayConnecting": "Connecting",
+  "localRelayConnectingWhy": "Connecting: {reason}",
+  "@localRelayConnectingWhy": {
+    "description": "reason 是断开的原因",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "localRelayError": "Error: {reason}",
+  "@localRelayError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "localRelay": "Relay",
+  "@localRelay": {
+    "description": "术语：中继"
+  },
+  "localChangeRelay": "Change relay",
+  "localStatus": "Status",
+  "localKeyChanged": "Security change: the relay's key changed",
+  "localNewKeyBad": "Error: the new key is wrong",
+  "localKeyChangedNote": "This device is disconnected from the relay. Ask whoever runs the relay for the new key, then enter it.",
+  "localEnterNewKey": "Enter new key",
+  "localPaste": "Paste",
+  "localCopyKey": "Copy key",
+  "localStart": "Start",
+  "localStop": "Stop",
+  "localRestart": "Restart",
+  "localService": "Service",
+  "localServiceDown": "Not running ({reason})",
+  "@localServiceDown": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "localServiceUp": "Running",
+  "localPairedUnreadable": "Can't read the list of logged-in devices. For now, the key alone lets devices in.",
+  "localPermissions": "Permissions",
+  "localDesktop": "Desktop",
+  "localDesktopReady": "Other devices can connect",
+  "localNoDesktop": "No desktop to share found",
+  "localResident": "Runs as",
+  "@localResident": {
+    "description": "Windows：服务装成哪种（不是终端的「常驻」）"
+  },
+  "localResidentSystem": "With system service",
+  "localResidentUser": "Just for me",
+  "localDisplay": "Display",
+  "localDisplayOn": "Display connected",
+  "localNoDisplay": "No display found",
+  "localPermissionMarks": "Screen Recording {screen}   Accessibility {access}",
+  "@localPermissionMarks": {
+    "description": "screen、access 是 ✓ 或 ✗",
+    "placeholders": {
+      "screen": {
+        "type": "String"
+      },
+      "access": {
+        "type": "String"
+      }
+    }
+  },
+  "localSessions": "Sessions",
+  "localSessionsOpen": "{count, plural, =1{1 in use} other{{count} in use}}",
+  "@localSessionsOpen": {
+    "description": "被别的设备连着的会话数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localCapsUnknown": "Start or update the background service to see what this device can share.",
+  "localCapsDesktopTerminal": "This device can share its desktop, ports and text terminals. Sharing a single app isn't supported yet.",
+  "localCapsDesktop": "This device can share its desktop and ports. Sharing a single app isn't supported yet.",
+  "localCapsTerminal": "This device can share ports and text terminals. This service doesn't offer desktop sharing.",
+  "localCapsPorts": "This device can share ports. This service doesn't offer desktop sharing.",
+  "trustNote": "Kinds you open only apply to this device's Host; other terminals still ask you. 4 kinds always ask and can't be opened: changes you can't undo, spending money, acting in your name, and changing security settings themselves.",
+  "@trustNote": {
+    "description": "放行页顶上的说明"
+  },
+  "trustAppLabel": "Let Host use {app} on {device}",
+  "@trustAppLabel": {
+    "description": "放行给 Host 的一个 app；device 是设备名或设备号，app 是 app 名",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "trustThisDevice": "This device",
+  "@trustThisDevice": {
+    "description": "放行设备列表里自己这一台（术语表：本机）"
+  },
+  "trustTitle": "Auto-approve",
+  "@trustTitle": {
+    "description": "术语表：放行；设置里那一行和设备列表页的标题"
+  },
+  "trustNoDevices": "No devices yet",
+  "trustFailed": "Didn't work: {error}",
+  "@trustFailed": {
+    "description": "放行改动失败",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "trustRegretNoClose": "What already went through stays. This only resets the count for this kind of command.",
+  "@trustRegretNoClose": {
+    "description": "「这次不该放」确认框：没有要收回的"
+  },
+  "trustRegretReadOnly": "This turns off {kind}; those commands go back to asking you",
+  "@trustRegretReadOnly": {
+    "description": "「这次不该放」确认框；kind 是「只看不改的命令」那一类的名字",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "trustRegretReadOnlyMore": "This turns off {kind}; those commands go back to asking you. Also revokes {others}",
+  "@trustRegretReadOnlyMore": {
+    "description": "同上，另外还收回几类；others 是用分隔符连起来的类名",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      },
+      "others": {
+        "type": "String"
+      }
+    }
+  },
+  "trustRegretOthers": "Revoke {others} and reset the count?",
+  "@trustRegretOthers": {
+    "description": "「这次不该放」确认框",
+    "placeholders": {
+      "others": {
+        "type": "String"
+      }
+    }
+  },
+  "trustConfirm": "OK",
+  "@trustConfirm": {
+    "description": "确认框的确定按钮"
+  },
+  "trustOneCommand": "This command: {command}",
+  "@trustOneCommand": {
+    "description": "只放行一条命令",
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "trustPageTitle": "Auto-approve · {device}",
+  "@trustPageTitle": {
+    "description": "一台设备的放行页标题",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "trustLoading": "Loading…",
+  "trustTooOld": "This device's rApp is too old for auto-approve",
+  "trustCantRead": "Couldn't read: {error}",
+  "@trustCantRead": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "trustBuiltinHeading": "The 4 built-in kinds",
+  "trustOpenHeading": "Opened",
+  "@trustOpenHeading": {
+    "description": "小标题：已经放开的种类"
+  },
+  "trustNoOthers": "Nothing else",
+  "trustDefaultOpen": "Open by default in rApp",
+  "trustRevoke": "Revoke",
+  "@trustRevoke": {
+    "description": "按钮：收回一类放行"
+  },
+  "trustRecentHeading": "Recent",
+  "trustNoRecent": "Nothing in the last 7 days",
+  "trustProposalsHeading": "You could hand these to Host",
+  "trustProposalCount": "{count, plural, =1{You allowed this once and never denied it} other{You allowed this {count} times and never denied it}}",
+  "@trustProposalCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trustNotNeeded": "No thanks",
+  "trustHandToHost": "Hand to Host",
+  "trustWhen": "{month}/{day} {time}",
+  "@trustWhen": {
+    "description": "一条记录的时间；time 是 14:05 这样的时分",
+    "placeholders": {
+      "month": {
+        "type": "int"
+      },
+      "day": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "trustDecisionOpen": "Open, done without asking",
+  "trustDecisionAllowedOnce": "Allowed once",
+  "trustDecisionDenied": "Denied",
+  "trustDecisionVoid": "Void",
+  "trustDecisionExpired": "Expired",
+  "trustDecisionRefused": "Didn't let the terminal answer",
+  "trustDecisionAnswered": "A person answered the prompt",
+  "trustDecisionOpened": "Opened",
+  "trustDecisionClosed": "Revoked",
+  "trustWhoYou": "You",
+  "@trustWhoYou": {
+    "description": "记录里是谁：你自己"
+  },
+  "trustWhoTerminal": "A terminal",
+  "@trustWhoTerminal": {
+    "description": "记录里是谁：不知道名字的终端"
+  },
+  "trustAlwaysAsk": "Always asks",
+  "trustUnknownCommand": "Unrecognized command",
+  "trustListSeparator": ", ",
+  "@trustListSeparator": {
+    "description": "把几类的名字连起来的分隔符"
+  },
+  "trustYouSaid": "You said: {said}",
+  "@trustYouSaid": {
+    "placeholders": {
+      "said": {
+        "type": "String"
+      }
+    }
+  },
+  "trustRegretted": "Marked: shouldn't have allowed",
+  "trustRegret": "Shouldn't have allowed this",
+  "@trustRegret": {
+    "description": "按钮：标记这一次不该放"
+  },
+  "trustOpenThisKind": "Open this kind",
+  "trustOpenKind": "Open {kind}",
+  "@trustOpenKind": {
+    "description": "kind 是命令种类的名字（照原样）",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "trustOpenThisOne": "Open this one",
+  "syncBlockPrefs": "Settings",
+  "@syncBlockPrefs": {
+    "description": "中心服务里的一块数据"
+  },
+  "syncBlockInputs": "Input history",
+  "syncBlockPins": "Pinned text",
+  "syncBlockRules": "Status rules",
+  "syncBlockState": "State",
+  "syncBlockDevices": "Device names",
+  "syncBlockGather": "Project data",
+  "syncBlockWho": "Directory",
+  "@syncBlockWho": {
+    "description": "术语表：能力目录"
+  },
+  "syncSynced": "Synced",
+  "syncPending": "Changes not sent yet",
+  "syncPendingFor": "Changes not sent yet ({minutes} min)",
+  "@syncPendingFor": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "syncLocal": "Only on this device",
+  "syncOld": "Only on this device (center service too old)",
+  "syncWaiting": "Can't reach the center service; syncs once connected",
+  "syncQuickItems": "Phrases, commands, stars, keyboard layouts",
+  "syncTitle": "Sync",
+  "syncViaCenter": "Devices sync their data through the center service",
+  "syncUsingCenter": "Using the center service on {device}",
+  "@syncUsingCenter": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "syncOtherCenter": "{device} also runs a center service. Devices may connect to different ones, and settings won't match",
+  "@syncOtherCenter": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "syncTurnItOff": "Turn it off",
+  "syncCenterSize": "The center service holds {size}",
+  "@syncCenterSize": {
+    "description": "size 如 12.3 MB",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "syncCenterSizeOver": "The center service holds {size}. That's a lot; you could clean it up",
+  "@syncCenterSizeOver": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "syncCleanup": "Clean up…",
+  "syncRulesHistory": "Status rule history…",
+  "syncDropInputsConfirm": "Delete input history before {month}? It's deleted on every device and can't be recovered.",
+  "@syncDropInputsConfirm": {
+    "description": "month 如 2026-11",
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "syncDelete": "Delete",
+  "syncDropFailed": "Didn't delete. Try again later",
+  "syncDroppedEntries": "{count, plural, =1{Deleted 1 entry} other{Deleted {count} entries}}",
+  "@syncDroppedEntries": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "syncCleanupTitle": "Clean up center service data",
+  "syncBlockSize": "{name}: {size}",
+  "@syncBlockSize": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "syncInputsHint": "Pick a month to delete all input history before it.",
+  "syncLoading": "Loading…",
+  "syncNoInputs": "No input history on the center service",
+  "syncMonthLine": "{month}: {count, plural, =1{1 entry} other{{count} entries}}, {size}",
+  "@syncMonthLine": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "syncDropBeforeMonth": "Delete before {month}",
+  "@syncDropBeforeMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "syncPinsHint": "Unpin it in the clipboard and it's deleted on every device.",
+  "syncOldRules": "Old status rule versions",
+  "syncOpenRulesHistory": "Open status rule history…",
+  "syncVersionDeleted": "(This version is a deletion)",
+  "syncVersionUnreadable": "Can't read this version",
+  "syncRestored": "Restored this version",
+  "syncRestoreFailed": "Didn't restore",
+  "syncRestore": "Restore this version",
+  "syncDropVersionsConfirm": "Delete old versions before {when}? The one in use stays.",
+  "@syncDropVersionsConfirm": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "syncDropVersionsFailed": "Didn't delete",
+  "syncDroppedVersions": "{count, plural, =1{Deleted 1 old version} other{Deleted {count} old versions}}",
+  "@syncDroppedVersions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "syncRulesHistoryTitle": "Status rule history",
+  "syncHistoryNeedsCenter": "Connect to a center service that keeps history to see this",
+  "syncNoRules": "You have no status rules yet",
+  "syncAllRules": "All rules",
+  "syncVersionInUse": " (in use)",
+  "@syncVersionInUse": {
+    "description": "跟在版本时间后面的标记"
+  },
+  "syncVersionDeletedMark": " (deleted)",
+  "@syncVersionDeletedMark": {
+    "description": "跟在版本时间后面的标记"
+  },
+  "syncDropBeforeTooltip": "Delete old versions before this one",
+  "permRestart": "Restart",
+  "@permRestart": {
+    "description": "重启 rapp-service 的按钮名（脚注里引用）"
+  },
+  "permOpenSettings": "Open System Settings",
+  "permResetRecords": "Still ✗ after turning it on in Settings? Reset the records",
+  "permAccessibilityManual": "Remove the old Accessibility record in System Settings: select rApp, click “−”, then add it again.",
+  "permAutoCheck": "This turns ✓ by itself once allowed. If it doesn't, click “{button}”.",
+  "@permAutoCheck": {
+    "description": "button 是旁边那个重启按钮的名字",
+    "placeholders": {
+      "button": {
+        "type": "String"
+      }
+    }
+  },
+  "permGuideTitle": "Let another computer use the apps on this one",
+  "permServiceNotRunning": "Service isn't running",
+  "permRestartService": "Restart service",
+  "permLater": "Later",
+  "permDone": "Done",
+  "stateConnected": "Connected to {url}",
+  "@stateConnected": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "stateUnreachable": "Can't connect",
+  "stateNone": "No center service found",
+  "stateOff": "Off",
+  "@stateOff": {
+    "description": "状态：中心服务关了"
+  },
+  "stateConnecting": "Connecting…",
+  "stateShareLink": "Share link",
+  "@stateShareLink": {
+    "description": "术语表：分享外链"
+  },
+  "stateShareForever": "Never expires by default",
+  "stateShareDays": "{days, plural, =1{Expires in 1 day by default} other{Expires in {days} days by default}}",
+  "@stateShareDays": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "stateShareNotSet": "Not set up yet",
+  "stateTitle": "Center service",
+  "@stateTitle": {
+    "description": "术语表：中心服务"
+  },
+  "stateAuto": "Automatic",
+  "stateModeOff": "Off",
+  "@stateModeOff": {
+    "description": "选项：不找中心服务"
+  },
+  "stateManual": "Enter address",
+  "accessLogTitle": "Access log",
+  "accessLogRefresh": "Refresh",
+  "accessLogReadFailed": "Couldn't read: {error}",
+  "@accessLogReadFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLogLoading": "Loading…",
+  "accessLogEmpty": "(Nothing yet)",
+  "accessLogMore": "More",
+  "accessLogOpenFolder": "Open log folder",
+  "appLockTitle": "App lock",
+  "@appLockTitle": {
+    "description": "Settings section title"
+  },
+  "appLockAskFirst": "Ask for the password when rApp opens",
+  "@appLockAskFirst": {
+    "description": "Switch that turns the app lock on"
+  },
+  "appLockWhose": "{kind, select, device{Whose device is this} other{Whose computer is this}}",
+  "@appLockWhose": {
+    "description": "Label above the Mine / Not mine choice. kind: device (phone, tablet) or computer",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "appLockMine": "Mine",
+  "@appLockMine": {
+    "description": "Answer: this device is mine"
+  },
+  "appLockNotMine": "{kind, select, device{This isn't my device} other{This isn't my computer}}",
+  "@appLockNotMine": {
+    "description": "Answer: a public / borrowed device. kind: device or computer",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "appLockQuick": "{method, select, face{Unlock with face} other{Unlock with fingerprint}}",
+  "@appLockQuick": {
+    "description": "Switch / icon label. method: face or fingerprint",
+    "placeholders": {
+      "method": {
+        "type": "String"
+      }
+    }
+  },
+  "appLockPublicNote": "{kind, select, device{Others can't connect in. Erased once you're away over 1 minute.} other{Others can't connect in. Erased when you close the window.}}",
+  "@appLockPublicNote": {
+    "description": "What a device marked not mine does. kind: device or computer",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "appLockChangePin": "Change password",
+  "@appLockChangePin": {
+    "description": "Button"
+  },
+  "appLockWipeQuit": "Erase and quit",
+  "@appLockWipeQuit": {
+    "description": "Button: erase rApp data on this device and quit"
+  },
+  "appLockWipeAsk": "Erase and quit?",
+  "@appLockWipeAsk": {
+    "description": "Confirm dialog title"
+  },
+  "appLockWipeBody": "{kind, select, device{This deletes rApp's data on this device, then quits.} other{This deletes rApp's data on this computer, then quits.}}",
+  "@appLockWipeBody": {
+    "description": "Confirm dialog body. kind: device or computer",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "appLockWipeFailed": "Couldn't erase: {why}",
+  "@appLockWipeFailed": {
+    "description": "A wipe failed; why comes from the service",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "appLockNewPin": "New password (4 to 20 characters)",
+  "@appLockNewPin": {
+    "description": "Password prompt"
+  },
+  "appLockWrong": "Wrong password. Try again.",
+  "@appLockWrong": {
+    "description": "Under the password field"
+  },
+  "appLockWait": "Too many wrong tries. Try again in {seconds, plural, =1{1 second} other{{seconds} seconds}}.",
+  "@appLockWait": {
+    "description": "Wait after wrong passwords",
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "appLockEnterPin": "Enter password",
+  "@appLockEnterPin": {
+    "description": "Password prompt"
+  },
+  "appLockAgain": "Enter it again",
+  "@appLockAgain": {
+    "description": "Password prompt, second time"
+  },
+  "appLockMismatch": "They don't match. Enter it again.",
+  "@appLockMismatch": {
+    "description": "The two passwords differ"
+  },
+  "appLockNotSet": "Couldn't turn it on: {error}",
+  "@appLockNotSet": {
+    "description": "Turning the lock on failed; error from the service",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "appLockEnterCurrent": "Enter your current password",
+  "@appLockEnterCurrent": {
+    "description": "Password prompt"
+  },
+  "appLockChanged": "Password changed",
+  "@appLockChanged": {
+    "description": "Snack bar"
+  },
+  "appLockCurrentWrong": "Current password is wrong. Nothing changed.",
+  "@appLockCurrentWrong": {
+    "description": "Snack bar"
+  },
+  "lockFirstRunSetPin": "Set a password (4 to 20 characters)",
+  "@lockFirstRunSetPin": {
+    "description": "First-run password prompt"
+  },
+  "lockFirstRunPreparing": "This device is still getting ready. Try again in a few seconds.",
+  "@lockFirstRunPreparing": {
+    "description": "The service has no device ID yet"
+  },
+  "lockFirstRunMismatch": "They don't match. Set it again.",
+  "@lockFirstRunMismatch": {
+    "description": "The two passwords differ"
+  },
+  "lockFirstRunOk": "OK",
+  "@lockFirstRunOk": {
+    "description": "Answer button"
+  },
+  "lockFirstRunQuickAsk": "{method, select, face{Unlock with face from now on?} other{Unlock with fingerprint from now on?}}",
+  "@lockFirstRunQuickAsk": {
+    "description": "method: face or fingerprint",
+    "placeholders": {
+      "method": {
+        "type": "String"
+      }
+    }
+  },
+  "lockFirstRunNo": "No",
+  "@lockFirstRunNo": {
+    "description": "Answer: no face / fingerprint unlock"
+  },
+  "lockFirstRunWhose": "{kind, select, device{Whose device is this?} other{Whose computer is this?}}",
+  "@lockFirstRunWhose": {
+    "description": "First-run question. kind: device or computer",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "lockFirstRunLater": "Later",
+  "@lockFirstRunLater": {
+    "description": "Skip setting a lock"
+  },
+  "lockScreenHubStuck": "Can't reach rApp's background service. Quit and open it again.",
+  "@lockScreenHubStuck": {
+    "description": "Lock screen when the hub never answers"
+  },
+  "lockScreenUnlockReason": "Unlock rApp",
+  "@lockScreenUnlockReason": {
+    "description": "Reason shown in the system face / fingerprint prompt"
+  },
+  "lockScreenWiping": "Erasing…",
+  "@lockScreenWiping": {
+    "description": "Lock screen during a wipe"
+  },
+  "lockScreenWipeData": "Erase this device's data",
+  "@lockScreenWipeData": {
+    "description": "Link on the lock screen"
+  },
+  "lockScreenQuit": "Quit",
+  "@lockScreenQuit": {
+    "description": "Link on the lock screen"
+  },
+  "lockScreenBroken": "The lock's record can't be read",
+  "@lockScreenBroken": {
+    "description": "Lock screen"
+  },
+  "lockScreenWaitMinutes": "Too many wrong tries. You can try again in under {minutes, plural, =1{1 minute} other{{minutes} minutes}}.",
+  "@lockScreenWaitMinutes": {
+    "description": "E-ink screens: the wait in minutes",
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "lockScreenForgot": "Forgot password",
+  "@lockScreenForgot": {
+    "description": "Link on the lock screen"
+  },
+  "wipeForgotBody": "This deletes rApp's data on this device: the devices you added, access keys, saved passwords, and files sent and received. Your other files stay. It can't delete what's already been copied off. If you think something leaked, change the remote computer's password.",
+  "@wipeForgotBody": {
+    "description": "What Forgot password says before it wipes"
+  },
+  "wipeNoReason": "No reason was recorded",
+  "@wipeNoReason": {
+    "description": "The last wipe failed without a reason"
+  },
+  "wipeLastLeft": "The last erase didn't finish: {items}",
+  "@wipeLastLeft": {
+    "description": "At start, after a wipe that did not finish; items joined by wipeJoin",
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "wipeJoin": "; ",
+  "@wipeJoin": {
+    "description": "Separator between the items of wipeLastLeft"
+  },
+  "wipeNoCli": "Can't find the rapp command, so can't erase",
+  "@wipeNoCli": {
+    "description": "Wipe could not start"
+  },
+  "wipeYes": "Erase",
+  "@wipeYes": {
+    "description": "Confirm button of Forgot password"
+  },
+  "keypadDelete": "Delete",
+  "@keypadDelete": {
+    "description": "Screen reader label of the backspace key"
+  },
+  "keypadDone": "Done",
+  "@keypadDone": {
+    "description": "Screen reader label of the check key"
+  },
+  "idleNotice": "Locking in {secs, plural, =1{1 second} other{{secs} seconds}}. Move to keep it open.",
+  "@idleNotice": {
+    "description": "Idle lock countdown",
+    "placeholders": {
+      "secs": {
+        "type": "int"
+      }
+    }
+  },
+  "licensesTitle": "Open source licenses",
+  "@licensesTitle": {
+    "description": "Page title"
+  },
+  "licensesThanks": "rApp is built on these open source projects. Thanks to their authors.",
+  "@licensesThanks": {
+    "description": "Top of the page"
+  },
+  "licensesLine": "{use}. {license} license",
+  "@licensesLine": {
+    "description": "Under a project name: what it does here and its licence",
+    "placeholders": {
+      "use": {
+        "type": "String"
+      },
+      "license": {
+        "type": "String"
+      }
+    }
+  },
+  "licensesFullTexts": "Full license texts",
+  "@licensesFullTexts": {
+    "description": "Opens the licence texts"
+  },
+  "licensesNameSherpaOnnx": "sherpa-onnx (k2-fsa)",
+  "@licensesNameSherpaOnnx": {
+    "description": "Project name"
+  },
+  "licensesNameOnnxRuntime": "ONNX Runtime (Microsoft)",
+  "@licensesNameOnnxRuntime": {
+    "description": "Project name"
+  },
+  "licensesNameOrt": "ort (pyke)",
+  "@licensesNameOrt": {
+    "description": "Project name"
+  },
+  "licensesNameRimeIce": "rime-ice",
+  "@licensesNameRimeIce": {
+    "description": "Project name"
+  },
+  "licensesNameMarkdown": "markdown (Dart)",
+  "@licensesNameMarkdown": {
+    "description": "Project name"
+  },
+  "licensesNameConpty": "ConPTY (Microsoft)",
+  "@licensesNameConpty": {
+    "description": "Project name"
+  },
+  "licensesNameWebview2": "WebView2 SDK (Microsoft)",
+  "@licensesNameWebview2": {
+    "description": "Project name"
+  },
+  "licensesNameNet": "Tokio, Quinn, rustls",
+  "@licensesNameNet": {
+    "description": "Project names"
+  },
+  "licensesNerdLicense": "MIT (icons have their own licenses)",
+  "@licensesNerdLicense": {
+    "description": "Licence of Nerd Fonts"
+  },
+  "licensesUseXAsr": "Offline speech recognition models for Chinese and English. They aren't in the installer: they download from GitHub or ModelScope only after you tap Download",
+  "@licensesUseXAsr": {
+    "description": "What X-ASR does in rApp"
+  },
+  "licensesUseSherpaOnnx": "Provides the converted X-ASR models for download; the recognition decoding follows it",
+  "@licensesUseSherpaOnnx": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseOnnxRuntime": "Runs the speech models on this device",
+  "@licensesUseOnnxRuntime": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseOrt": "Rust bindings and prebuilt libraries for ONNX Runtime",
+  "@licensesUseOrt": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseVoicekey": "Android's recording and recognition interface, adapted from it",
+  "@licensesUseVoicekey": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseLibrime": "Engine of the built-in input method",
+  "@licensesUseLibrime": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseRimeIce": "Dictionary and schema of the built-in input method",
+  "@licensesUseRimeIce": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseMarkdown": "Parses fetched Markdown documents",
+  "@licensesUseMarkdown": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseGascity": "Detecting and scanning what terminal programs are doing, ported from it",
+  "@licensesUseGascity": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseZellij": "Parsing terminal programs' status reports, ported from it",
+  "@licensesUseZellij": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseConpty": "Runtime for Windows text terminals",
+  "@licensesUseConpty": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseWebview2": "Shows the project canvas on Windows",
+  "@licensesUseWebview2": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseWebkitgtk": "Shows the project canvas on Linux, using the system's own copy",
+  "@licensesUseWebkitgtk": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseJetbrainsMono": "Font for terminals and monospaced text",
+  "@licensesUseJetbrainsMono": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseNerdFonts": "Icons and Powerline symbols in terminals",
+  "@licensesUseNerdFonts": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseNet": "Network connections",
+  "@licensesUseNet": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseFlutter": "User interface",
+  "@licensesUseFlutter": {
+    "description": "What it does in rApp"
+  },
+  "firewallAllowTitle": "Allow UDP {port}",
+  "@firewallAllowTitle": {
+    "description": "Dialog title",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "firewallUfwHelp": "With UFW, run this command in a terminal on this device to allow only that device. With another firewall, add a matching inbound UDP rule.",
+  "@firewallUfwHelp": {
+    "description": "Firewall help"
+  },
+  "firewallPeerLabel": "IP of the device to allow",
+  "@firewallPeerLabel": {
+    "description": "Text field label"
+  },
+  "firewallPeerEmpty": "Enter the other device's IPv4 or IPv6 address to see the command.",
+  "@firewallPeerEmpty": {
+    "description": "Firewall help"
+  },
+  "firewallAfter": "After changing the rule, have the other device try connecting again. Old block records stay for a while; no block record doesn't mean the network is clear.",
+  "@firewallAfter": {
+    "description": "Firewall help"
+  },
+  "firewallCopyCommand": "Copy command",
+  "@firewallCopyCommand": {
+    "description": "Button"
+  },
+  "firewallCopied": "Allow command copied",
+  "@firewallCopied": {
+    "description": "Snack bar"
+  },
+  "firewallBlocked": "In the last 10 minutes UFW blocked UDP {port} requests from {peers}. Make sure these devices are allowed, then try connecting again.",
+  "@firewallBlocked": {
+    "description": "peers: IP addresses joined by firewallPeerJoin",
+    "placeholders": {
+      "peers": {
+        "type": "String"
+      },
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "firewallPeerJoin": ", ",
+  "@firewallPeerJoin": {
+    "description": "Separator between IP addresses in firewallBlocked"
+  },
+  "firewallUfwOn": "UFW is on. Make sure other devices may reach UDP {port} on this device; the service running doesn't mean the port is open.",
+  "@firewallUfwOn": {
+    "description": "Firewall status",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "firewallLan": "Direct LAN connections use UDP {port}. If other devices time out, check that this device's firewall allows this port.",
+  "@firewallLan": {
+    "description": "Firewall status",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "firewallNoRecord": "No recent UFW block records. That doesn't mean the port is open.",
+  "@firewallNoRecord": {
+    "description": "Firewall status"
+  },
+  "firewallUnchecked": "Block records not checked yet. With your permission, the system log can be checked.",
+  "@firewallUnchecked": {
+    "description": "Firewall status"
+  },
+  "firewallChecking": "Checking…",
+  "@firewallChecking": {
+    "description": "Button while checking"
+  },
+  "firewallCheck": "Check block records (asks permission)",
+  "@firewallCheck": {
+    "description": "Button"
+  },
+  "firewallHowTo": "How to allow",
+  "@firewallHowTo": {
+    "description": "Button: how to open the port"
+  },
+  "firewallCheckNote": "The check only reads recent UFW logs. It may ask for an admin password and never changes firewall rules.",
+  "@firewallCheckNote": {
+    "description": "Small print"
+  },
+  "linuxUpdateNoCheck": "Can't check for updates right now. You can open the releases page.",
+  "@linuxUpdateNoCheck": {
+    "description": "Error"
+  },
+  "linuxUpdateNoBrowser": "Can't open the browser",
+  "@linuxUpdateNoBrowser": {
+    "description": "Error"
+  },
+  "linuxUpdateCurrent": "Current {version} · Omarchy / Linux",
+  "@linuxUpdateCurrent": {
+    "description": "Installed version",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "linuxUpdateChecking": "Checking",
+  "@linuxUpdateChecking": {
+    "description": "Status"
+  },
+  "linuxUpdateNoAsset": "{version} has no Linux package yet",
+  "@linuxUpdateNoAsset": {
+    "description": "Status",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "linuxUpdateOlder": "The released Linux version {version} is older than this one. No need to downgrade.",
+  "@linuxUpdateOlder": {
+    "description": "Status",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "linuxUpdateLatest": "Already on the latest Linux release {version}",
+  "@linuxUpdateLatest": {
+    "description": "Status",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "linuxUpdateNewer": "Latest Linux release {version} · install the package with your system package manager",
+  "@linuxUpdateNewer": {
+    "description": "Status",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "linuxUpdatePage": "Releases page",
+  "@linuxUpdatePage": {
+    "description": "Button"
+  },
+  "linuxUpdatePackage": "Download Linux package",
+  "@linuxUpdatePackage": {
+    "description": "Button"
+  },
+  "linuxUpdatePortable": "Download portable Linux build",
+  "@linuxUpdatePortable": {
+    "description": "Button"
+  },
+  "updateTitle": "Updates",
+  "@updateTitle": {
+    "description": "Section title (glossary: 版本升级)"
+  },
+  "updateCheck": "Check for updates",
+  "@updateCheck": {
+    "description": "Button"
+  },
+  "updateApply": "Update now",
+  "@updateApply": {
+    "description": "Button"
+  },
+  "updateApplyAnyway": "Install anyway",
+  "@updateApplyAnyway": {
+    "description": "Button: accept a signature change"
+  },
+  "updateDismiss": "Skip this version",
+  "@updateDismiss": {
+    "description": "Button"
+  },
+  "updateOpenPage": "Open installer",
+  "@updateOpenPage": {
+    "description": "Button"
+  },
+  "updateReinstall": "Download installer",
+  "@updateReinstall": {
+    "description": "Button"
+  },
+  "updateAuto": "Update automatically",
+  "@updateAuto": {
+    "description": "Switch"
+  },
+  "updateRollback": "Go back to the previous version",
+  "@updateRollback": {
+    "description": "Button"
+  },
+  "androidUpdateUpdate": "Update",
+  "@androidUpdateUpdate": {
+    "description": "Button"
+  },
+  "androidUpdateOpenSettings": "Open settings",
+  "@androidUpdateOpenSettings": {
+    "description": "Button: the system setting that allows installing"
+  },
+  "androidUpdateInstall": "Install",
+  "@androidUpdateInstall": {
+    "description": "Button"
+  },
+  "androidUpdateRetry": "Retry",
+  "@androidUpdateRetry": {
+    "description": "Button"
+  },
+  "shareTitle": "Share link",
+  "@shareTitle": {
+    "description": "Dialog title (glossary)"
+  },
+  "shareBadBase": "Use an address that starts with https://",
+  "@shareBadBase": {
+    "description": "Field error"
+  },
+  "shareNoKey": "Enter the key",
+  "@shareNoKey": {
+    "description": "Field error"
+  },
+  "shareNotSaved": "Couldn't save: {error}",
+  "@shareNotSaved": {
+    "description": "Save failed",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "shareBase": "Service address",
+  "@shareBase": {
+    "description": "Field label"
+  },
+  "shareKey": "Key",
+  "@shareKey": {
+    "description": "Field label"
+  },
+  "shareExpiry": "Default expiry",
+  "@shareExpiry": {
+    "description": "Label above the expiry choices"
+  },
+  "shareSave": "Save",
+  "@shareSave": {
+    "description": "Button"
+  },
+  "rimeFolderHintAndroid": "Put a Rime folder in Android/data/com.rapphub.rapp/files/Rime to choose it",
+  "@rimeFolderHintAndroid": {
+    "description": "Android: where My folder comes from"
+  },
+  "rimeFolderHintIos": "Put a Rime folder in Files → rApp → Rime to choose it",
+  "@rimeFolderHintIos": {
+    "description": "iOS: where My folder comes from (the Files app)"
+  },
+  "rimeDeploying": "Deploying…",
+  "@rimeDeploying": {
+    "description": "Input method status"
+  },
+  "rimeReady": "Ready",
+  "@rimeReady": {
+    "description": "Input method status"
+  },
+  "rimeError": "Error: {message}",
+  "@rimeError": {
+    "description": "Input method status; message from the engine",
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "rimeBundled": "Built-in rime-ice",
+  "@rimeBundled": {
+    "description": "Dictionary choice"
+  },
+  "rimeMine": "My folder",
+  "@rimeMine": {
+    "description": "Dictionary choice"
+  },
+  "rimeRedeploy": "Redeploy",
+  "@rimeRedeploy": {
+    "description": "Button"
+  }
 }

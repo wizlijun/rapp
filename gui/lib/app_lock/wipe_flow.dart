@@ -8,16 +8,20 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
+import '../l10n/language.dart';
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/words.dart';
 import '../paths.dart';
 import '../ui/tokens.dart';
 import '../ui/unlock.dart';
 import 'app_lock.dart';
 import 'lock_keypad.dart';
 
-/// What 忘了密码 says before it wipes.
-const forgotWipeText =
-    '会删掉这台设备上的 rApp 数据：已加的设备、接入 key、记住的密码、收发的文件。你自己的其它文件不动。'
-    '删不掉已经被拷走的东西，怀疑泄露就去改被控端密码。';
+const _zh = Locale('zh');
+
+/// What 忘了密码 says before it wipes, in Chinese (what a test without the delegates sees); the screen says
+/// wipeForgotBody in the app's language.
+String get forgotWipeText => lookupPagesL10n(_zh).wipeForgotBody;
 
 /// A wipe that could not start; [message] is for the screen.
 class WipeError implements Exception {
@@ -61,8 +65,8 @@ Future<void> startWipe({
 
 /// How the last `rapp wipe` ended: the command runs on after the app quit and writes `wipe-result.json` into
 /// [markerDir]. What it could not do, or null when it finished or there is nothing (an unreadable one too). The file
-/// goes once read, so it is said once.
-List<String>? takeWipeResult(String markerDir) {
+/// goes once read, so it is said once. [words]: for the one line of its own (no reason written down); Chinese if none.
+List<String>? takeWipeResult(String markerDir, [PagesL10n? words]) {
   final f = File('$markerDir${Platform.pathSeparator}wipe-result.json');
   if (!f.existsSync()) return null;
   Object? v;
@@ -77,11 +81,14 @@ List<String>? takeWipeResult(String markerDir) {
   if (v is! Map || v['ok'] != false) return null;
   final failures = v['failures'];
   final left = failures is List ? [for (final x in failures) '$x'] : <String>[];
-  return left.isEmpty ? ['原因没有记下'] : left;
+  return left.isEmpty ? [(words ?? lookupPagesL10n(_zh)).wipeNoReason] : left;
 }
 
-/// What the app says at its start when the last wipe did not finish.
-String lastWipeText(List<String> left) => '上次没清完：${left.join('；')}';
+/// What the app says at its start when the last wipe did not finish; in [words], Chinese if none.
+String lastWipeText(List<String> left, [PagesL10n? words]) {
+  final w = words ?? lookupPagesL10n(_zh);
+  return w.wipeLastLeft(left.join(w.wipeJoin));
+}
 
 typedef StartDetached = Future<void> Function(String exe, List<String> args);
 
@@ -98,7 +105,8 @@ Future<void> Function() handOverWipe({
   required void Function(String) log,
   StartDetached start = _startDetached,
 }) => () async {
-  if (cli == null) throw const WipeError('找不到 rapp 命令，没法清除');
+  // Shown on the lock screen and in 设置 (「没清掉：…」); made outside a widget, so in the app's last language.
+  if (cli == null) throw WipeError(lookupPagesL10n(currentLanguage.locale).wipeNoCli);
   await stop();
   try {
     await start(cli, const ['wipe', '--yes']);
@@ -169,6 +177,7 @@ class WipeConfirm extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     return Focus(
       autofocus: true,
       onKeyEvent: (_, _) => KeyEventResult.handled,
@@ -181,7 +190,7 @@ class WipeConfirm extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  forgotWipeText,
+                  w.wipeForgotBody,
                   style: t.monoOf(
                     TextStyle(
                       fontSize: 18,
@@ -195,8 +204,8 @@ class WipeConfirm extends StatelessWidget {
                 Wrap(
                   alignment: WrapAlignment.center,
                   children: [
-                    LockLink('取消', onTap: onNo),
-                    LockLink('清除', onTap: onYes),
+                    LockLink(context.commonWords.cancel, onTap: onNo),
+                    LockLink(w.wipeYes, onTap: onYes),
                   ],
                 ),
               ],

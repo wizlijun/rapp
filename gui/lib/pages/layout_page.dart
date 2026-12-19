@@ -7,6 +7,7 @@ import '../embed/key_bar.dart';
 import '../embed/key_bar_keys.dart';
 import '../quick/key_layout.dart';
 import 'quick_sync_line.dart';
+import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -23,7 +24,7 @@ class LayoutPage extends StatelessWidget {
     final t = RappTokens.of(context);
     return Scaffold(
       backgroundColor: t.bg,
-      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text('键盘布局', style: TextStyle(color: t.text))),
+      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text(context.pagesWords.layoutTitle, style: TextStyle(color: t.text))),
       body: ListenableBuilder(
         listenable: state,
         builder: (context, _) => ListView(padding: const EdgeInsets.all(16), children: [
@@ -155,7 +156,7 @@ class _LayoutEditorState extends State<_LayoutEditor> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.only(bottom: 4),
-        child: Text('第 ${r + 1} 行', style: TextStyle(color: t.muted, fontSize: t.textSize - 2)),
+        child: Text(context.pagesWords.layoutRow(r + 1), style: TextStyle(color: t.muted, fontSize: t.textSize - 2)),
       ),
       SizedBox(
         height: keyBarKeyHeight,
@@ -199,7 +200,7 @@ class _LayoutEditorState extends State<_LayoutEditor> {
       if (r == 1 && rows[1].isEmpty && rows[0].length >= keyRowMax)
         Padding(
           padding: const EdgeInsets.only(top: 4),
-          child: Text('第 1 行满 10 格时，第 2 行加不了：⋯ 要占第 1 行一格',
+          child: Text(context.pagesWords.layoutRow2Blocked,
               key: const Key('layout-add-1-note'), style: TextStyle(color: t.muted, fontSize: t.textSize - 2)),
         ),
     ]);
@@ -221,7 +222,12 @@ class _LayoutEditorState extends State<_LayoutEditor> {
       for (final id in barKeys.keys)
         if (id != 'more') id,
     ];
-    final target = _sel != null ? '点下面的键换掉这一格' : _adding != null ? '点下面的键加到第 ${_adding! + 1} 行末尾' : '先点一格或行末的＋';
+    final w = context.pagesWords;
+    final target = _sel != null
+        ? w.layoutHintReplace
+        : _adding != null
+            ? w.layoutHintAdd(_adding! + 1)
+            : w.layoutHintStart;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _row(t, rows, 0),
       const SizedBox(height: 8),
@@ -229,7 +235,7 @@ class _LayoutEditorState extends State<_LayoutEditor> {
       const SizedBox(height: 8),
       Row(children: [
         Expanded(child: Text(target, key: const Key('layout-hint'), style: TextStyle(color: t.muted))),
-        if (_sel != null) RappButton.secondary(key: const Key('layout-delete'), label: '删除这一格', onPressed: _delete),
+        if (_sel != null) RappButton.secondary(key: const Key('layout-delete'), label: w.layoutDeleteCell, onPressed: _delete),
       ]),
       const SizedBox(height: 8),
       Wrap(spacing: 6, runSpacing: 6, children: [
@@ -237,14 +243,14 @@ class _LayoutEditorState extends State<_LayoutEditor> {
           SizedBox(width: 64, height: 38, child: KeyFace(key: Key('layout-pick-$id'), label: _faceOf(id), onTap: () => _pick(id))),
       ]),
       const SizedBox(height: 8),
-      Text('每行最多 10 格；第 2 行有键时，第 1 行最多 9 格，⋯ 自动排在第 1 行末尾。拖动只能在同一行里换位，换行请删掉再到另一行加。',
+      Text(w.layoutRules,
           style: TextStyle(color: t.muted)),
       const SizedBox(height: 8),
       Align(
         alignment: Alignment.centerLeft,
         child: RappButton.quiet(
             key: const Key('keys-restore-layout'),
-            label: '恢复默认布局',
+            label: w.layoutRestore,
             onPressed: () {
               _s.setKeyLayout(KeyLayout.fallback);
               setState(() {

@@ -2,19 +2,21 @@
 // an update never asks for attention (design language §0, §1 rule 1).
 import 'package:flutter/material.dart';
 
+import '../l10n/pages/pages_l10n.dart';
 import '../l10n/service/service_words.dart';
+import '../l10n/words.dart';
 import '../service_client.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import '../update.dart';
 
-const _labels = {
-  UpdateAction.check: '检查更新',
-  UpdateAction.apply: '立即升级',
-  UpdateAction.applyAnyway: '仍然安装',
-  UpdateAction.dismiss: '这一版先不装',
-  UpdateAction.openPage: '打开安装包',
-  UpdateAction.reinstall: '下载安装包',
+String _label(UpdateAction a, PagesL10n w) => switch (a) {
+  UpdateAction.check => w.updateCheck,
+  UpdateAction.apply => w.updateApply,
+  UpdateAction.applyAnyway => w.updateApplyAnyway,
+  UpdateAction.dismiss => w.updateDismiss,
+  UpdateAction.openPage => w.updateOpenPage,
+  UpdateAction.reinstall => w.updateReinstall,
 };
 
 class UpdateSection extends StatefulWidget {
@@ -89,17 +91,18 @@ class _UpdateSectionState extends State<UpdateSection> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     final view = updateView(u);
     final notes = u.notes ?? '';
     final failure = _failure;
     final page = failure?.page;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Text('版本与升级', style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+      Text(w.updateTitle, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
       const SizedBox(height: 4),
       Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Text(view.line, style: TextStyle(color: t.text)),
         for (final a in view.actions)
-          RappButton.secondary(key: Key('update-${a.name}'), label: _labels[a]!, onPressed: _action(a)),
+          RappButton.secondary(key: Key('update-${a.name}'), label: _label(a, w), onPressed: _action(a)),
       ]),
       if (u.state == 'ready' && notes.isNotEmpty)
         Padding(
@@ -112,7 +115,7 @@ class _UpdateSectionState extends State<UpdateSection> {
           child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(serviceFailure(context, failure), style: TextStyle(color: t.text)),
             if (page != null && !view.actions.contains(UpdateAction.openPage))
-              RappButton.secondary(label: _labels[UpdateAction.openPage]!, onPressed: () => widget.onOpenPage(page)),
+              RappButton.secondary(label: _label(UpdateAction.openPage, w), onPressed: () => widget.onOpenPage(page)),
           ]),
         ),
       if (u.state != 'off' && !u.byInstaller)
@@ -121,13 +124,13 @@ class _UpdateSectionState extends State<UpdateSection> {
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 320),
             child: RappSwitchRow(
-              label: '自动升级',
+              label: w.updateAuto,
               value: u.autoUpdate,
               onChanged: _busy ? null : (v) => _run(() => widget.onSetAuto(v)),
             ),
           ),
           if (u.canRollback)
-            ConfirmButton(label: '回到上一版', onConfirmed: _busy ? null : () => _run(widget.onRollback)),
+            ConfirmButton(label: w.updateRollback, onConfirmed: _busy ? null : () => _run(widget.onRollback)),
         ]),
     ]);
   }

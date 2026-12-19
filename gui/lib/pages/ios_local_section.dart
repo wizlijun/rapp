@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../data_dir.dart' show saveDeviceName, savedDeviceName;
 import '../hub_client.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../paths.dart';
 import '../ui/access_setup.dart';
@@ -109,13 +110,14 @@ class _IosLocalSectionState extends State<IosLocalSection> {
   String _name(HubAccess? a) => savedDeviceName(widget.data.localDir) ?? a?.name ?? '';
 
   Future<void> _rename(DeviceNames names, String id, String current) async {
+    final w = context.pagesWords;
     final name = await askDeviceName(context, current);
     if (name == null || name == current) return;
-    final said = await renameDevice(names, id, name, (n) async {
+    final said = await renameDevice(names, id, name, w: w, (n) async {
       try {
         saveDeviceName(widget.data.localDir, n);
       } catch (_) {
-        return renameFailedText;
+        return w.renameFailed;
       }
       // Kept in service.json: a hub that missed it takes it at its next start.
       try {
@@ -131,11 +133,12 @@ class _IosLocalSectionState extends State<IosLocalSection> {
   List<Widget> _nameRows(HubAccess? a) {
     final names = widget.names;
     final name = _name(a);
-    if (names == null) return [_row('本机名', Text(name))];
+    final w = context.pagesWords;
+    if (names == null) return [_row(w.iosLocalName, Text(name))];
     final id = names.selfId;
-    final blocked = renameBlocked(names, id);
+    final blocked = renameBlocked(names, id, w);
     return [
-      _row('本机名', Text(name), trailing: RenameEntry(blocked: blocked, onPressed: () => _rename(names, id!, name))),
+      _row(w.iosLocalName, Text(name), trailing: RenameEntry(blocked: blocked, onPressed: () => _rename(names, id!, name))),
       renameWhy(context, blocked),
     ];
   }
@@ -157,7 +160,8 @@ class _IosLocalSectionState extends State<IosLocalSection> {
       );
 
   Widget _keyRow(HubAccess? a) {
-    if (a == null || !a.hasKey) return _row('key', const Text('未设置', key: Key('ios-key-value')));
+    final w = context.pagesWords;
+    if (a == null || !a.hasKey) return _row('key', Text(w.localNotSet, key: const Key('ios-key-value')));
     final tail = widget.hub.keyTail;
     return _row(
       'key',
@@ -167,7 +171,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
           ? null
           : RappButton.quiet(
               key: const Key('ios-key-reveal'),
-              label: _showTail ? '隐藏' : '显示',
+              label: _showTail ? w.localHide : w.localShow,
               onPressed: () => setState(() => _showTail = !_showTail),
             ),
     );
@@ -177,13 +181,14 @@ class _IosLocalSectionState extends State<IosLocalSection> {
   Widget build(BuildContext context) {
     final a = widget.hub.lastAccess;
     final bytes = _bytes;
-    return SectionCard(title: '本机', children: [
+    final w = context.pagesWords;
+    return SectionCard(title: w.localTitle, children: [
       IdChangedNotice(localDir: widget.data.localDir, reopen: true),
-      _row('接入点', SelectableText(a?.relay ?? '未设置')),
+      _row(w.localRelayAddress, SelectableText(a?.relay ?? w.localNotSet)),
       _keyRow(a),
       ..._nameRows(a),
-      _row('数据用量', Text(bytes == null ? '计算中…' : sizeText(bytes))),
-      _row('版本', Text(_version ?? '')),
+      _row(w.iosLocalDataUsage, Text(bytes == null ? w.iosLocalCounting : sizeText(bytes))),
+      _row(w.iosLocalVersion, Text(_version ?? '')),
       // Bounded, so the switch stays near its label.
       Align(
         alignment: Alignment.centerLeft,
@@ -191,8 +196,8 @@ class _IosLocalSectionState extends State<IosLocalSection> {
           constraints: const BoxConstraints(maxWidth: 320),
           child: RappSwitchRow(
             switchKey: const Key('keep-awake-switch'),
-            label: '屏幕常亮',
-            note: '有会话时屏幕不自动熄灭',
+            label: w.iosLocalKeepAwake,
+            note: w.iosLocalKeepAwakeNote,
             value: widget.prefs.keepAwake,
             onChanged: _setKeepAwake,
           ),
@@ -203,7 +208,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
         alignment: Alignment.centerLeft,
         child: RappButton.secondary(
           key: const Key('edit-access'),
-          label: widget.hub.lastAccess?.hasKey == true ? '修改接入' : '设置接入',
+          label: widget.hub.lastAccess?.hasKey == true ? w.iosLocalChangeAccess : w.iosLocalSetUpAccess,
           onPressed: _editAccess,
         ),
       ),
