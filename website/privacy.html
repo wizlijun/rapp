@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-Hans" data-theme="avatar">
+<html lang="en" data-theme="avatar">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0c1418">
-  <title>rApp 隐私政策 · Privacy Policy</title>
+  <title>rApp Privacy Policy · 隐私政策 · プライバシーポリシー</title>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
@@ -13,81 +13,194 @@
       <a class="wordmark" href="./" aria-label="rApp home"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
     </header>
     <main class="activate privacy">
-      <h1>rApp 隐私政策</h1>
-      <p class="activate-note">生效日期：2026 年 12 月 11 日</p>
+      <nav class="activate-note" aria-label="Language"><a href="#en" hreflang="en">English</a> · <a href="#zh" lang="zh-Hans" hreflang="zh-Hans">中文</a> · <a href="#ja" lang="ja" hreflang="ja">日本語</a></nav>
 
-      <p class="intro">rApp 用来在你的手机、平板或电脑上，查看和操作你自己的电脑。我们尽量少碰你的数据：rApp 没有账号，不收集你的个人信息，也不含广告、统计或崩溃上报组件。</p>
+      <section id="en" lang="en">
+        <h1>rApp Privacy Policy</h1>
+        <p class="activate-note">Effective December 11, 2026</p>
 
-      <h2>你的画面和输入去了哪里</h2>
-      <ul>
-        <li>屏幕画面、键盘和鼠标操作、你发送的文字，只在你自己的设备之间传输。</li>
-        <li>设备之间直接连接；不在同一网络时，经过你自己或你的管理员配置的中继服务器，或者我们提供试用的公共中继。端到端加密。</li>
-        <li>新设备第一次连接一台电脑时，要输入那台电脑上设置的密码。</li>
-      </ul>
+        <p class="intro">rApp lets you view and control your own computers from your phone, tablet or another computer. We touch as little of your data as we can: rApp has no accounts, does not collect your personal information, and contains no advertising, analytics or crash-reporting SDKs.</p>
 
-      <h2>申请公共中继试用</h2>
-      <ul>
-        <li>在 rapphub.com 申请试用时，你填的邮箱和申请时间保存在 rapphub.com 上（由 Cloudflare 托管），只用来给你开通试用、发激活信。</li>
-        <li>只有我们的管理员能读取这份申请记录，它不会给任何第三方。</li>
-      </ul>
+        <h2>Where your screen and input go</h2>
+        <ul>
+          <li>Your screen, your keyboard and mouse input, and the text you send travel only between your own devices.</li>
+          <li>Devices connect directly. When they are not on the same network, they go through a relay server set up by you or your administrator, or the public trial relay we run. End-to-end encrypted.</li>
+          <li>The first time a new device connects to a computer, you enter the password set on that computer.</li>
+        </ul>
 
-      <h2>rApp 会请求的权限</h2>
-      <ul>
-        <li><strong>屏幕录制、辅助功能</strong>（被操作的电脑上）：把画面传给你的设备，并执行你发来的键盘和鼠标操作。</li>
-        <li><strong>本地网络</strong>（iPhone、iPad）：找到并连接同一网络里你的电脑。</li>
-        <li><strong>麦克风、语音识别</strong>：只在你按住语音按钮时录音，把说的话转成文字。</li>
-        <li><strong>自动化</strong>（Mac）：新建文本终端时，在「终端」里开一个新标签页。</li>
-      </ul>
-      <p>这些权限都可以随时在系统设置里关掉。关掉后，对应的功能就用不了，其他功能不受影响。</p>
+        <h2>Requesting the public relay trial</h2>
+        <ul>
+          <li>When you request the trial on rapphub.com, your email and the time you asked are stored on rapphub.com (hosted by Cloudflare) and used only to open your trial and send you the activation email.</li>
+          <li>Only our administrators can read these requests. They are never shared with third parties.</li>
+        </ul>
 
-      <h2>语音输入</h2>
-      <ul>
-        <li>在 Apple 设备上，语音转文字默认使用 Apple 的语音识别。设备支持时在本机完成；否则录音可能会发给 Apple 处理，适用 <a href="https://www.apple.com/legal/privacy/">Apple 的隐私政策</a>。</li>
-        <li>你也可以下载离线语音模型，之后在本机识别，录音不离开设备。在 Mac、iPhone、iPad 和安卓上，只有你在设置里点「下载」才会下载；其他平台在第一次使用时下载。rapphub.com 会按你所在的国家或地区（设备的时区在中国大陆时，app 会告诉它这一点），转到 GitHub、Hugging Face 或 ModelScope 下载；它们可能会按自己的政策记录访问日志（例如 IP 地址）。这只是下载模型文件，不会上传你的录音。</li>
-        <li>如果你在设置里填了自己的大模型服务地址，转出来的文字会发给你指定的服务做整理。这个服务由你选择，我们不提供，也收不到这些内容。</li>
-      </ul>
+        <h2>Permissions rApp asks for</h2>
+        <ul>
+          <li><strong>Screen Recording and Accessibility</strong> (on the computer being controlled): stream its screen to your devices and carry out your keyboard and mouse input.</li>
+          <li><strong>Local Network</strong> (iPhone, iPad): find and connect to your computers on the same network.</li>
+          <li><strong>Microphone and Speech Recognition</strong>: record only while you hold the voice button, to turn speech into text.</li>
+          <li><strong>Automation</strong> (Mac): open a new tab in Terminal when you start a text terminal.</li>
+        </ul>
+        <p>You can turn any of these off at any time in system settings. Only the feature that needs it stops working; everything else keeps working.</p>
 
-      <h2>会访问的其他网络服务</h2>
-      <ul>
-        <li><strong>检查更新</strong>：电脑版会定期访问 GitHub，读取最新版本的信息、下载更新包。GitHub 可能会按它的政策记录访问日志（例如 IP 地址）。</li>
-        <li><strong>网络检测</strong>：在 Apple 设备上，rApp 可能访问 Apple 提供的地址，判断当前网络能不能上网。</li>
-      </ul>
+        <h2>Voice input</h2>
+        <ul>
+          <li>On Apple devices, speech is transcribed by Apple's speech recognition by default, on device when supported; otherwise audio may be sent to Apple under <a href="https://www.apple.com/legal/privacy/">Apple's Privacy Policy</a>.</li>
+          <li>You can also download an offline speech model. After that, speech is transcribed on your device and your audio never leaves it. On Mac, iPhone, iPad and Android it is downloaded only when you tap Download in settings; on other platforms, on first use. rapphub.com redirects the download to GitHub, Hugging Face or ModelScope depending on your country or region (the app tells it when the device's time zone is mainland China's); they may log access (such as IP addresses) under their own policies. This only downloads the model files. Your recordings are never uploaded.</li>
+          <li>If you enter your own language-model service in settings, transcribed text is sent to that service to be tidied up. You choose that service; we do not provide it and never receive this text.</li>
+        </ul>
 
-      <h2>保存在你设备上的数据</h2>
-      <ul>
-        <li>设备列表、设置、输入历史、常用语和运行日志，保存在你自己的设备上，不会上传给我们。</li>
-        <li>用来解锁电脑的密码，保存在系统钥匙串里。</li>
-        <li>删除 rApp，就会删掉这些数据。</li>
-      </ul>
+        <h2>Other network services rApp contacts</h2>
+        <ul>
+          <li><strong>Update checks</strong>: the desktop app regularly checks GitHub for the latest version and downloads updates. GitHub may log access (such as IP addresses) under its own policy.</li>
+          <li><strong>Connectivity checks</strong>: on Apple devices, rApp may contact an Apple address to check whether the network can reach the internet.</li>
+        </ul>
 
-      <h2>儿童</h2>
-      <p>rApp 不面向儿童设计，也不会有意收集儿童的个人信息。</p>
+        <h2>Data stored on your devices</h2>
+        <ul>
+          <li>Device lists, settings, input history, saved phrases and logs stay on your own devices and are never uploaded to us.</li>
+          <li>Passwords used to unlock your computers are kept in the system keychain.</li>
+          <li>Deleting rApp removes this data.</li>
+        </ul>
 
-      <h2>政策变更</h2>
-      <p>这份政策如有修改，会更新在这个页面，并改写上面的生效日期。</p>
+        <h2>Children</h2>
+        <p>rApp is not directed to children and does not knowingly collect their personal information.</p>
 
-      <h2>联系我们</h2>
-      <p>开发者：Wuhan Fulin Technology Co., Ltd.<br>有问题或建议，欢迎发邮件到 <a href="mailto:support@rapphub.com">support@rapphub.com</a>，或在 <a href="https://github.com/wizlijun/rapp/issues">GitHub</a> 上告诉我们。</p>
+        <h2>Changes to this policy</h2>
+        <p>If we change this policy, we will post the change on this page and update the effective date above.</p>
+
+        <h2>Contact us</h2>
+        <p>Developer: Wuhan Fulin Technology Co., Ltd.<br>Questions or suggestions: email <a href="mailto:support@rapphub.com">support@rapphub.com</a>, or tell us on <a href="https://github.com/wizlijun/rapp/issues">GitHub</a>.</p>
+      </section>
 
       <hr>
 
-      <h1 lang="en">rApp Privacy Policy</h1>
-      <div lang="en">
-        <p class="activate-note">Effective December 11, 2026</p>
-        <p class="intro">rApp lets you view and control your own computers from your phone, tablet or another computer. rApp has no accounts. We do not collect your personal information, and the app contains no advertising, analytics or crash-reporting SDKs.</p>
+      <section id="zh" lang="zh-Hans">
+        <h1>rApp 隐私政策</h1>
+        <p class="activate-note">生效日期：2026 年 12 月 11 日</p>
+
+        <p class="intro">rApp 用来在你的手机、平板或电脑上，查看和操作你自己的电脑。我们尽量少碰你的数据：rApp 没有账号，不收集你的个人信息，也不含广告、统计或崩溃上报组件。</p>
+
+        <h2>你的画面和输入去了哪里</h2>
         <ul>
-          <li><strong>Your screen and input</strong> travel only between your own devices, either directly or through a relay server set up by you or your administrator, or the public trial relay we run. End-to-end encrypted.</li>
-          <li><strong>Public relay trial.</strong> When you request the trial on rapphub.com, your email and the time you asked are stored on rapphub.com (hosted by Cloudflare) and used only to open your trial and send you the activation email. Only our administrators can read this list, and it is never shared with third parties.</li>
-          <li><strong>Permissions.</strong> Screen Recording and Accessibility (on the computer being controlled) stream its screen to your devices and carry out your keyboard and mouse input. Local Network (iPhone, iPad) finds your computers on the same network. Microphone and Speech Recognition record only while you hold the voice button, to turn speech into text. Automation (Mac) opens a new tab in Terminal when you start a text terminal.</li>
-          <li><strong>Voice input.</strong> On Apple devices, speech is transcribed by Apple's speech recognition by default, on device when supported; otherwise audio may be sent to Apple under <a href="https://www.apple.com/legal/privacy/">Apple's Privacy Policy</a>. You can also download an offline speech model, after which speech is transcribed on your device. On Mac, iPhone, iPad and Android it is downloaded only when you tap Download in settings; on other platforms, on first use. rapphub.com redirects the download to GitHub, Hugging Face or ModelScope depending on your country or region (the app tells it when the device's time zone is mainland China's); they may log access (such as IP addresses) under their own policies. Your recordings are never uploaded for this. If you enter your own language-model service in settings, transcribed text is sent to that service, which you choose and we do not operate.</li>
-          <li><strong>Other network access.</strong> The desktop app checks GitHub for updates and downloads them; GitHub may log access (such as IP addresses) under its own policy. On Apple devices, rApp may contact an Apple address to check internet connectivity.</li>
-          <li><strong>Data on your device.</strong> Device lists, settings, input history, saved phrases and logs stay on your devices. Unlock passwords are kept in the system keychain. Deleting rApp removes this data.</li>
-          <li><strong>Children.</strong> rApp is not directed to children and does not knowingly collect their personal information.</li>
-          <li><strong>Changes</strong> are posted on this page with a new effective date.</li>
-          <li><strong>Contact:</strong> Wuhan Fulin Technology Co., Ltd., at <a href="mailto:support@rapphub.com">support@rapphub.com</a> or via <a href="https://github.com/wizlijun/rapp/issues">GitHub</a>.</li>
+          <li>屏幕画面、键盘和鼠标操作、你发送的文字，只在你自己的设备之间传输。</li>
+          <li>设备之间直接连接；不在同一网络时，经过你自己或你的管理员配置的中继服务器，或者我们提供试用的公共中继。端到端加密。</li>
+          <li>新设备第一次连接一台电脑时，要输入那台电脑上设置的密码。</li>
         </ul>
-      </div>
+
+        <h2>申请公共中继试用</h2>
+        <ul>
+          <li>在 rapphub.com 申请试用时，你填的邮箱和申请时间保存在 rapphub.com 上（由 Cloudflare 托管），只用来给你开通试用、发激活信。</li>
+          <li>只有我们的管理员能读取这份申请记录，它不会给任何第三方。</li>
+        </ul>
+
+        <h2>rApp 会请求的权限</h2>
+        <ul>
+          <li><strong>屏幕录制、辅助功能</strong>（被操作的电脑上）：把画面传给你的设备，并执行你发来的键盘和鼠标操作。</li>
+          <li><strong>本地网络</strong>（iPhone、iPad）：找到并连接同一网络里你的电脑。</li>
+          <li><strong>麦克风、语音识别</strong>：只在你按住语音按钮时录音，把说的话转成文字。</li>
+          <li><strong>自动化</strong>（Mac）：新建文本终端时，在「终端」里开一个新标签页。</li>
+        </ul>
+        <p>这些权限都可以随时在系统设置里关掉。关掉后，对应的功能就用不了，其他功能不受影响。</p>
+
+        <h2>语音输入</h2>
+        <ul>
+          <li>在 Apple 设备上，语音转文字默认使用 Apple 的语音识别。设备支持时在本机完成；否则录音可能会发给 Apple 处理，适用 <a href="https://www.apple.com/legal/privacy/">Apple 的隐私政策</a>。</li>
+          <li>你也可以下载离线语音模型，之后在本机识别，录音不离开设备。在 Mac、iPhone、iPad 和安卓上，只有你在设置里点「下载」才会下载；其他平台在第一次使用时下载。rapphub.com 会按你所在的国家或地区（设备的时区在中国大陆时，app 会告诉它这一点），转到 GitHub、Hugging Face 或 ModelScope 下载；它们可能会按自己的政策记录访问日志（例如 IP 地址）。这只是下载模型文件，不会上传你的录音。</li>
+          <li>如果你在设置里填了自己的大模型服务地址，转出来的文字会发给你指定的服务做整理。这个服务由你选择，我们不提供，也收不到这些内容。</li>
+        </ul>
+
+        <h2>会访问的其他网络服务</h2>
+        <ul>
+          <li><strong>检查更新</strong>：电脑版会定期访问 GitHub，读取最新版本的信息、下载更新包。GitHub 可能会按它的政策记录访问日志（例如 IP 地址）。</li>
+          <li><strong>网络检测</strong>：在 Apple 设备上，rApp 可能访问 Apple 提供的地址，判断当前网络能不能上网。</li>
+        </ul>
+
+        <h2>保存在你设备上的数据</h2>
+        <ul>
+          <li>设备列表、设置、输入历史、常用语和运行日志，保存在你自己的设备上，不会上传给我们。</li>
+          <li>用来解锁电脑的密码，保存在系统钥匙串里。</li>
+          <li>删除 rApp，就会删掉这些数据。</li>
+        </ul>
+
+        <h2>儿童</h2>
+        <p>rApp 不面向儿童设计，也不会有意收集儿童的个人信息。</p>
+
+        <h2>政策变更</h2>
+        <p>这份政策如有修改，会更新在这个页面，并改写上面的生效日期。</p>
+
+        <h2>联系我们</h2>
+        <p>开发者：Wuhan Fulin Technology Co., Ltd.<br>有问题或建议，欢迎发邮件到 <a href="mailto:support@rapphub.com">support@rapphub.com</a>，或在 <a href="https://github.com/wizlijun/rapp/issues">GitHub</a> 上告诉我们。</p>
+      </section>
+
+      <hr>
+
+      <section id="ja" lang="ja">
+        <h1>rApp プライバシーポリシー</h1>
+        <p class="activate-note">施行日：2026年12月11日</p>
+
+        <p class="intro">rApp は、スマートフォンやタブレット、別のパソコンから、ご自身のパソコンを見て操作するためのアプリです。私たちはお客様のデータにできるだけ触れないようにしています。rApp にはアカウントがなく、個人情報を収集しません。広告、アクセス解析、クラッシュレポートの SDK も含まれていません。</p>
+
+        <h2>画面と入力の行き先</h2>
+        <ul>
+          <li>画面の映像、キーボードとマウスの操作、送信したテキストは、ご自身のデバイスの間だけでやり取りされます。</li>
+          <li>デバイス同士は直接つながります。同じネットワークにないときは、ご自身または管理者が設定した中継サーバー、または私たちが試用向けに運営している公開中継サーバーを経由します。通信はエンドツーエンドで暗号化されます。</li>
+          <li>新しいデバイスが初めてパソコンに接続するときは、そのパソコンで設定したパスワードを入力します。</li>
+        </ul>
+
+        <h2>公開中継サーバーの試用申し込み</h2>
+        <ul>
+          <li>rapphub.com で試用を申し込むと、入力したメールアドレスと申し込み日時が rapphub.com（Cloudflare 上で運用）に保存されます。試用の開始とアクティベーションメールの送信にだけ使います。</li>
+          <li>この申し込み記録を読めるのは私たちの管理者だけです。第三者に提供することはありません。</li>
+        </ul>
+
+        <h2>rApp が求める権限</h2>
+        <ul>
+          <li><strong>画面収録とアクセシビリティ</strong>（操作される側のパソコン）：画面をお使いのデバイスに送り、送られてきたキーボードとマウスの操作を実行します。</li>
+          <li><strong>ローカルネットワーク</strong>（iPhone、iPad）：同じネットワークにあるパソコンを見つけて接続します。</li>
+          <li><strong>マイクと音声認識</strong>：音声ボタンを押している間だけ録音し、話した内容を文字にします。</li>
+          <li><strong>オートメーション</strong>（Mac）：テキスト端末を新しく開くとき、「ターミナル」に新しいタブを開きます。</li>
+        </ul>
+        <p>これらの権限は、システム設定でいつでもオフにできます。オフにすると、その権限を使う機能だけが使えなくなり、ほかの機能には影響しません。</p>
+
+        <h2>音声入力</h2>
+        <ul>
+          <li>Apple 製デバイスでは、音声の文字起こしに標準で Apple の音声認識を使います。デバイスが対応していれば端末上で処理します。対応していない場合は、録音が Apple に送られて処理されることがあり、<a href="https://www.apple.com/legal/privacy/">Apple のプライバシーポリシー</a>が適用されます。</li>
+          <li>オフライン音声モデルをダウンロードすることもできます。ダウンロード後は端末上で文字起こしを行い、録音はデバイスの外に出ません。Mac、iPhone、iPad、Android では、設定で「ダウンロード」をタップしたときだけダウンロードします。そのほかのプラットフォームでは、初めて使うときにダウンロードします。rapphub.com は国や地域に応じて、ダウンロード先を GitHub、Hugging Face、ModelScope のいずれかに振り分けます（デバイスのタイムゾーンが中国本土の場合は、アプリがその旨を rapphub.com に伝えます）。これらのサービスは、それぞれのポリシーに従ってアクセスログ（IP アドレスなど）を記録することがあります。ここで行うのはモデルファイルのダウンロードだけで、録音をアップロードすることはありません。</li>
+          <li>設定でご自身の大規模言語モデルのサービスを指定した場合、文字起こしした文章は、整えるためにそのサービスへ送られます。このサービスはお客様が選ぶもので、私たちは提供しておらず、その内容を受け取ることもありません。</li>
+        </ul>
+
+        <h2>rApp が接続するそのほかのネットワークサービス</h2>
+        <ul>
+          <li><strong>アップデートの確認</strong>：パソコン版は定期的に GitHub にアクセスし、最新バージョンの情報を読み取ってアップデートをダウンロードします。GitHub は自社のポリシーに従ってアクセスログ（IP アドレスなど）を記録することがあります。</li>
+          <li><strong>接続の確認</strong>：Apple 製デバイスでは、インターネットにつながるかどうかを確かめるため、rApp が Apple の提供するアドレスにアクセスすることがあります。</li>
+        </ul>
+
+        <h2>デバイスに保存されるデータ</h2>
+        <ul>
+          <li>デバイスの一覧、設定、入力履歴、定型文、動作ログは、ご自身のデバイスに保存されます。私たちにアップロードされることはありません。</li>
+          <li>パソコンのロック解除に使うパスワードは、システムのキーチェーンに保存されます。</li>
+          <li>rApp を削除すると、これらのデータも削除されます。</li>
+        </ul>
+
+        <h2>お子様について</h2>
+        <p>rApp はお子様向けに設計されたものではなく、お子様の個人情報を意図的に収集することはありません。</p>
+
+        <h2>ポリシーの変更</h2>
+        <p>このポリシーを変更した場合は、このページでお知らせし、上の施行日を更新します。</p>
+
+        <h2>お問い合わせ</h2>
+        <p>開発者：Wuhan Fulin Technology Co., Ltd.<br>ご質問やご意見は、<a href="mailto:support@rapphub.com">support@rapphub.com</a> までメールでお送りいただくか、<a href="https://github.com/wizlijun/rapp/issues">GitHub</a> でお知らせください。</p>
+      </section>
     </main>
   </div>
+  <script>
+    // ?lang=zh or ?lang=ja opens the page at that language (no CSP on /privacy; see _headers).
+    (function () {
+      var id = { zh: 'zh', 'zh-hans': 'zh', 'zh-cn': 'zh', ja: 'ja', en: 'en' }[(new URLSearchParams(location.search).get('lang') || '').toLowerCase()];
+      var target = id && !location.hash && document.getElementById(id);
+      if (target) target.scrollIntoView();
+    })();
+  </script>
 </body>
 </html>
