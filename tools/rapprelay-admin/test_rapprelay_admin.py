@@ -173,15 +173,15 @@ class Mails(unittest.TestCase):
         "If the link does not open, has expired, or says it was already used, contact the admin.\n"
     )
     ZH_ACTIVATION = (
-        "你好，\n\n管理员为你开通了 rapp。请在 24 小时内打开下面的链接，生成你的 key：\n\n"
+        "你好，\n\n管理员为你开通了 rApp。请在 24 小时内打开下面的链接，生成你的 key：\n\n"
         "{link}\n\n这个链接只能用一次。打开后点「生成我的 key」，页面会显示接入点和 key，\n"
-        "在你的每台设备上打开 rapp：设备 → 本机，填进去即可。\n\n"
+        "在你的每台设备上打开 rApp：设备 → 本机，填进去即可。\n\n"
         "如果链接打不开、已过期，或者提示已经用过，请联系管理员。\n"
     )
 
     def test_activation_mail(self):
         subject, text = cli.activation_mail(self.LINK, 24)
-        self.assertEqual(subject, "Your rApp relay access is ready · 开通你的 rapp")
+        self.assertEqual(subject, "Your rApp relay access is ready · 开通你的 rApp")
         self.assertEqual(
             text,
             self.EN_ACTIVATION.format(link=self.LINK) + "\n——— 中文 ———\n\n" + self.ZH_ACTIVATION.format(link=self.LINK),
@@ -190,7 +190,7 @@ class Mails(unittest.TestCase):
     def test_reset_mail(self):
         when = cli.datetime(2026, 12, 3, 10, 21, tzinfo=cli.timezone.utc)
         subject, text = cli.reset_mail(self.LINK, 24, when)
-        self.assertEqual(subject, "Your rApp key was reset · 你的 rapp key 已重置")
+        self.assertEqual(subject, "Your rApp key was reset · 你的 rApp key 已重置")
         self.assertEqual(
             text,
             "Hi,\n\nAn admin reset your rApp key. Your old key stopped working at 2026-12-03 10:21 UTC.\n"
@@ -200,7 +200,7 @@ class Mails(unittest.TestCase):
             + "\n\nThen on each device, tap 「输入新 key」 (Enter new key) and enter the new key.\n\n"
             "If you did not ask for this reset, contact the admin.\n"
             "\n——— 中文 ———\n\n"
-            "你好，\n\n管理员重置了你的 rapp key。之前的 key 已于 2026-12-03 10:21 UTC 失效，\n"
+            "你好，\n\n管理员重置了你的 rApp key。之前的 key 已于 2026-12-03 10:21 UTC 失效，\n"
             "你的设备会提示「中继换了 key」。\n\n请在 24 小时内打开下面的链接，生成新的 key：\n\n"
             + self.LINK
             + "\n\n然后在每台设备上点「输入新 key」，填入新 key。\n\n如果这次重置不是你要求的，请联系管理员。\n",
