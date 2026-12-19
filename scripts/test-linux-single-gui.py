@@ -23,6 +23,9 @@ parser.add_argument("--backend", choices=["wayland", "x11"], default="wayland")
 args = parser.parse_args()
 assert 0 <= args.stress_cycles <= 100
 binary = Path(args.binary).resolve()
+# The connection manager's title in each of the app's languages (gui/lib/l10n/root mainCmTitle): it follows the
+# session's language.
+CM = ("rApp connections", "rApp 连接管理", "rApp 接続管理")
 
 
 def hypr(query):
@@ -90,7 +93,8 @@ with tempfile.TemporaryDirectory(prefix="rapp-single-gui-") as tmp:
             return [w for w in hypr("clients") if w["pid"] == process.pid]
 
         def window(process, title):
-            find = lambda: next((w for w in windows(process) if w["title"] == title), None)
+            titles = (title,) if isinstance(title, str) else title
+            find = lambda: next((w for w in windows(process) if w["title"] in titles), None)
             until(find)
             # window_manager maps the shell before Dart has installed its close
             # listener and tray. Allow the first frame/startup callbacks to run.
@@ -152,7 +156,7 @@ with tempfile.TemporaryDirectory(prefix="rapp-single-gui-") as tmp:
             print("PASS launch focuses the main window from another workspace", flush=True)
 
             launch(["--cm"])
-            cm = window(primary, "rApp 连接管理")
+            cm = window(primary, CM)
             launch(["--cm"])
             assert len(windows(primary)) == 2, [(w["address"], w["title"]) for w in windows(primary)]
             launch()
@@ -161,7 +165,7 @@ with tempfile.TemporaryDirectory(prefix="rapp-single-gui-") as tmp:
             until(lambda: len(windows(primary)) == 1 and windows(primary)[0]["title"] == "rApp")
             assert primary.poll() is None
             launch(["--cm"])
-            cm = window(primary, "rApp 连接管理")
+            cm = window(primary, CM)
             assert len(windows(primary)) == 2, [(w["address"], w["title"]) for w in windows(primary)]
             assert hubs(primary) == original_hubs
             focus(cm["address"])
@@ -178,7 +182,7 @@ with tempfile.TemporaryDirectory(prefix="rapp-single-gui-") as tmp:
                 for cycle in range(args.stress_cycles):
                     launch(["--cm"])
                     until(lambda: len(windows(primary)) == 2)
-                    cm = next(w for w in windows(primary) if w["title"] == "rApp 连接管理")
+                    cm = next(w for w in windows(primary) if w["title"] in CM)
                     selector = json.dumps("address:" + main["address"])
                     for width, height in [(640, 480), (1000, 700), (800, 540)]:
                         dispatch(f"hl.dsp.window.resize({{x={width},y={height},relative=false,window={selector}}})")
@@ -207,7 +211,7 @@ with tempfile.TemporaryDirectory(prefix="rapp-single-gui-") as tmp:
             # Starting the connection manager first must not capture normal
             # launches or prevent the main window (and its hub) from opening.
             primary = start(["--cm"])
-            cm = window(primary, "rApp 连接管理")
+            cm = window(primary, CM)
             launch()
             window(primary, "rApp")
             close(cm["address"])
@@ -217,7 +221,7 @@ with tempfile.TemporaryDirectory(prefix="rapp-single-gui-") as tmp:
             primary.terminate()
             primary.wait(timeout=10)
             primary = start(["--cm"])
-            cm = window(primary, "rApp 连接管理")
+            cm = window(primary, CM)
             close(cm["address"])
             assert primary.wait(timeout=10) == 0
             print("PASS closing a standalone manager exits without a background engine", flush=True)
