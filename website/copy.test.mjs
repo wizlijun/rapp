@@ -63,10 +63,11 @@ test('copy: compare links go to pages that exist, and Japanese links go to /ja/'
   assert.ok(hrefKeys.length >= 4, 'three FAQ links and the footer link');
   for (const language of ['en', 'ja', 'zh']) for (const key of hrefKeys) {
     const href = COPY[language][key];
-    assert.match(href, /^\/[a-z0-9/-]+$/, language + '.' + key);
-    if (language === 'ja') assert.ok(href.startsWith('/ja/'), language + '.' + key);
-    else assert.ok(!href.startsWith('/ja/'), language + '.' + key);
-    await access(new URL('.' + href + '.html', import.meta.url));
+    assert.match(href, /^\/[a-z0-9/.-]+(\?lang=(ja|zh))?$/, language + '.' + key);
+    const path = href.split('?')[0];
+    if (language === 'ja') assert.ok(path.startsWith('/ja/') || href.endsWith('?lang=ja'), language + '.' + key);
+    else assert.ok(!path.startsWith('/ja/') && !href.includes('lang=ja'), language + '.' + key);
+    await access(new URL('.' + (path.endsWith('.html') ? path : path + '.html'), import.meta.url));
   }
 });
 
