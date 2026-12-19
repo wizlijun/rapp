@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 
 import 'ai_usage_model.dart';
 import 'hub_client.dart' show TermList, termListFromJson;
+import 'l10n/service/service_args.dart';
+import 'l10n/service/service_words.dart' show serviceWordNow;
 import 'labels.dart';
 import 'components_model.dart';
 import 'state/service_switch.dart';
@@ -29,14 +31,25 @@ const termFrontConsent = 'consent';
 const termFrontDenied = 'denied';
 
 class ServiceException implements Exception {
-  ServiceException(this.message, {this.page, this.code});
+  ServiceException(this.said, {this.page, this.code, this.args = const {}});
 
   /// The service's own words (Chinese); shown when the app has none for [code].
-  final String message;
+  final String said;
 
   /// What went wrong as a word that does not change with the language (`code` in the reply), for the app to say in
   /// its language (i18n spec §2.3); null when the service gave none.
   final String? code;
+
+  /// What fills in [code]'s blanks (`args` in the reply).
+  final Map<String, Object?> args;
+
+  /// A reply's failure: its `error`, `code`, `args` and `page`.
+  factory ServiceException.of(Map<Object?, Object?> r) => ServiceException('${r['error'] ?? 'request failed'}',
+      page: r['page']?.toString(), code: r['code'] is String ? r['code'] as String : null, args: argsOf(r['args']));
+
+  /// What went wrong in the language the app shows now: [code] said by the app, or [said] for a code it does not
+  /// know (an older or newer service).
+  String get message => serviceWordNow(code, args) ?? said;
 
   /// Where to get the installer by hand, when an update command says so (K20).
   final String? page;
@@ -371,7 +384,7 @@ class ServiceConnection {
       c.complete(m);
     } else {
       c.completeError(ServiceException('${m['error'] ?? 'request failed'}',
-          page: m['page']?.toString(), code: m['code']?.toString()));
+          page: m['page']?.toString(), code: m['code']?.toString(), args: argsOf(m['args'])));
     }
   }
 
@@ -750,7 +763,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     final c = await ownConnection();
     try {
       final r = await c.requestRaw({...body, 'cmd': 'host_act', 'device': ?device});
-      if (r['ok'] != true && r['act'] == null) throw ServiceException('${r['error'] ?? 'request failed'}');
+      if (r['ok'] != true && r['act'] == null) throw ServiceException.of(r);
       return r;
     } finally {
       c.close();
@@ -775,7 +788,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
 
   Future<Map<String, dynamic>> _hostAsk(String cmd, Map<String, dynamic> body, String? device) async {
     final r = await (await _remoteConnection()).requestRaw({...body, 'cmd': cmd, 'device': ?device});
-    if (r['ok'] != true && r['error'] != 'stale' && r['steps'] is! List) throw ServiceException('${r['error'] ?? 'request failed'}');
+    if (r['ok'] != true && r['error'] != 'stale' && r['steps'] is! List) throw ServiceException.of(r);
     return r;
   }
 
@@ -829,7 +842,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     final raw = r['component'];
     final item = ComponentItem.fromJson(raw);
     if (item == null || raw is! Map || (r['ok'] != true && r['error'] != 'stale')) {
-      throw ServiceException('${r['error'] ?? 'request failed'}');
+      throw ServiceException.of(r);
     }
     final list = components;
     if (list != null) {

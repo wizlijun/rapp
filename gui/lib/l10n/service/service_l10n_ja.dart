@@ -10,4 +10,7 @@ class ServiceL10nJa extends ServiceL10n {
 
   @override
   String get serviceBusy => '処理中です。少ししてからもう一度お試しください。';
+
+  @override
+  String get serviceJoin => '；';
 }

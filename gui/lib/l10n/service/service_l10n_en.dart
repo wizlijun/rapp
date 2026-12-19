@@ -10,4 +10,7 @@ class ServiceL10nEn extends ServiceL10n {
 
   @override
   String get serviceBusy => 'Busy right now. Try again in a moment.';
+
+  @override
+  String get serviceJoin => '; ';
 }

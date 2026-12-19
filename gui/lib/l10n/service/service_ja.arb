@@ -1,5 +1,6 @@
 {
   "@@locale": "ja",
   "@@x-review": "待母语审",
-  "serviceBusy": "処理中です。少ししてからもう一度お試しください。"
+  "serviceBusy": "処理中です。少ししてからもう一度お試しください。",
+  "serviceJoin": "；"
 }

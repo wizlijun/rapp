@@ -1,4 +1,5 @@
 {
   "@@locale": "zh",
-  "serviceBusy": "正在忙，请稍后再试"
+  "serviceBusy": "正在忙，请稍后再试",
+  "serviceJoin": "；"
 }

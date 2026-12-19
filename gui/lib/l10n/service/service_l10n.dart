@@ -102,6 +102,12 @@ abstract class ServiceL10n {
   /// In en, this message translates to:
   /// **'Busy right now. Try again in a moment.'**
   String get serviceBusy;
+
+  /// Joins the parts of one reason the service sent as several codes (reason_codes): 「；」 in Chinese.
+  ///
+  /// In en, this message translates to:
+  /// **'; '**
+  String get serviceJoin;
 }
 
 class _ServiceL10nDelegate extends LocalizationsDelegate<ServiceL10n> {

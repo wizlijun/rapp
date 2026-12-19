@@ -10,4 +10,7 @@ class ServiceL10nZh extends ServiceL10n {
 
   @override
   String get serviceBusy => '正在忙，请稍后再试';
+
+  @override
+  String get serviceJoin => '；';
 }

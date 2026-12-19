@@ -1813,13 +1813,7 @@ pub(crate) fn reason(checked: Check, why: Option<Why>) -> Option<Why> {
         Check::AllowAll(w) => Some(w),
         Check::Unknown(p) => why.or(Some(Why::from(format!("rApp 看不懂 {p} 的权限设置，没检查它会不会不问你就做")))),
         Check::Warn(w) => Some(match why {
-            Some(y) => Why {
-                say: format!("{}；{}", y.say, w.say),
-                fix: match (y.fix, w.fix) {
-                    (Some(a), Some(b)) => Some(format!("{a}；{b}")),
-                    (a, b) => a.or(b),
-                },
-            },
+            Some(y) => y.and(w),
             None => w,
         }),
         Check::Fine => why,
