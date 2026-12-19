@@ -49,3 +49,17 @@ test('every language has the same contact details and effective date', () => {
     assert.ok(body.includes(date), '#' + id + ' effective date');
   }
 });
+
+test('privacy: a revision note at the bottom, English first, says the content did not change', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const page = await readFile(new URL('./privacy.html', import.meta.url), 'utf8');
+  const foot = /<div class="revision"[\s\S]*?<\/div>/.exec(page);
+  assert.ok(foot, 'revision footer');
+  assert.ok(page.indexOf(foot[0]) > page.lastIndexOf('</section>'), 'after the last language section');
+  const notes = [...foot[0].matchAll(/<p [^>]*lang="([^"]+)"[^>]*>([^<]*)<\/p>/g)].map(m => [m[1], m[2]]);
+  assert.deepEqual(notes.map(n => n[0]), ['en', 'zh-Hans', 'ja']);
+  assert.match(notes[0][1], /did not change/);
+  assert.match(notes[1][1], /没有变/);
+  assert.match(notes[2][1], /変わっていません/);
+  for (const date of ['Effective December 11, 2026', '生效日期：2026 年 12 月 11 日', '施行日：2026年12月11日']) assert.ok(page.includes(date), date);
+});
