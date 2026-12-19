@@ -62,6 +62,9 @@ pub struct Update {
     pub progress: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// `error` as codes for the app (i18n spec §2.3): `[{code, args}]`; absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_codes: Option<Vec<rapp_update::said::Part>>,
     #[serde(default)]
     pub needs_confirm: bool,
 }
@@ -293,6 +296,7 @@ mod tests {
                 phase: Phase::Fetching,
                 progress: 42,
                 error: None,
+                error_codes: None,
                 needs_confirm: false,
             }),
             previous: Some("0.15.73".into()),
@@ -315,5 +319,17 @@ mod tests {
         assert_eq!(s.update, None);
         assert_eq!(s.previous, None);
         assert_eq!(s.update_url, None);
+    }
+
+    #[test]
+    fn a_failed_update_carries_its_codes() {
+        let u = crate::update::taken_back("0.16.1".into());
+        let val = serde_json::to_value(&u).unwrap();
+        assert_eq!(val["error"], "新版本没能启动，已回到上一版");
+        assert_eq!(val["error_codes"], serde_json::json!([{"code": "upd_take_over_failed", "args": {}}]));
+        assert_eq!(serde_json::from_value::<Update>(val).unwrap(), u);
+        // An older rapp-svc sends no codes; a newer service still reads it.
+        let old: Update = serde_json::from_str(r#"{"version":"0.16.1","phase":"failed","progress":0,"error":"x"}"#).unwrap();
+        assert_eq!(old.error_codes, None);
     }
 }

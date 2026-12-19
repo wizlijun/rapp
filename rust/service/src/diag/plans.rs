@@ -2,6 +2,7 @@
 //! functions on directories: the data root, the Host's directory and the service's approvals; the tests use temporary
 //! ones.
 
+use crate::host::settings::Said;
 use rapp_patrol::cron::{self, CronFile, Patch, Who};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -33,6 +34,32 @@ pub const NOT_OURS: &str = "rApp 不会做这一类";
 pub const ALL_STOPPED: &str = "这几条都已经停着了";
 pub const BAD_RUN: &str = "诊断编号不对";
 
+/// The words above with their codes (i18n spec §2.3).
+fn said(text: &'static str) -> Said {
+    let code = match text {
+        CHANGED => "diag_changed",
+        DONE => "diag_done",
+        NO_HOST => "diag_no_host",
+        ADVICE_ONLY => "diag_advice_only",
+        NOT_OURS => "diag_not_ours",
+        ALL_STOPPED => "diag_all_stopped",
+        BAD_RUN => "diag_bad_run",
+        _ => return Said::from(text),
+    };
+    Said::coded(code, json!({}), text)
+}
+
+/// 「Host 没有这条定时任务：a、b」.
+fn no_jobs(ids: &[&str]) -> Said {
+    let list = ids.join("、");
+    Said::coded("diag_no_jobs", json!({"jobs": list}), format!("Host 没有这条定时任务：{list}"))
+}
+
+/// 「没有这次诊断：<run>」.
+fn no_run(run: &str) -> Said {
+    Said::coded("diag_no_run", json!({"run": run}), format!("没有这次诊断：{run}"))
+}
+
 /// One plan as `show` gives it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Plan {
@@ -48,7 +75,8 @@ pub struct Plan {
     pub runnable: bool,
     /// Only for one that can run.
     pub sig: Option<String>,
-    pub note: Option<String>,
+    /// Sent as `note` with `note_code` / `note_args`.
+    pub note: Option<Said>,
     /// The jobs of a pause, as the Host has them now: `{id, name, when, on}`.
     pub detail: Vec<Value>,
 }
@@ -65,7 +93,7 @@ impl Plan {
             v["sig"] = json!(s);
         }
         if let Some(n) = &self.note {
-            v["note"] = json!(n);
+            n.put(&mut v, "note");
         }
         v
     }
@@ -93,12 +121,13 @@ pub fn jobs_of(host: Option<&Path>) -> Jobs {
 
 /// `plans.json` (its bytes) of run `run`, checked against the Host's jobs: the summary and the plans, or why it cannot be
 /// read.
-pub fn parse(run: &str, bytes: &[u8], jobs: &Jobs) -> Result<(String, Vec<Plan>), String> {
+pub fn parse(run: &str, bytes: &[u8], jobs: &Jobs) -> Result<(String, Vec<Plan>), Said> {
     if bytes.len() as u64 > PLANS_BYTES {
-        return Err("plans.json 太大了（超过 256 KB）".into());
+        return Err(too_big("plans.json", PLANS_BYTES));
     }
-    let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("plans.json 不是合法的 JSON：{e}"))?;
-    let list = v["plans"].as_array().ok_or("plans.json 里没有 plans 列表")?;
+    let bad = |e: serde_json::Error| Said::coded("diag_plans_bad_json", json!({"error": e.to_string()}), format!("plans.json 不是合法的 JSON：{e}"));
+    let v: Value = serde_json::from_slice(bytes).map_err(bad)?;
+    let list = v["plans"].as_array().ok_or_else(|| Said::coded("diag_plans_no_list", json!({}), "plans.json 里没有 plans 列表"))?;
     let mut plans = Vec::new();
     for p in list.iter().take(PLANS_MAX) {
         let title = clip(&p["title"], 80);
@@ -116,7 +145,7 @@ pub fn parse(run: &str, bytes: &[u8], jobs: &Jobs) -> Result<(String, Vec<Plan>)
                 plan.kind = ADVICE.into();
                 plan.steps = clip(&p["steps"], 600);
                 if k != Some(ADVICE) {
-                    plan.note = Some(NOT_OURS.into());
+                    plan.note = Some(said(NOT_OURS));
                 }
             }
         }
@@ -130,13 +159,13 @@ fn pause_plan(plan: &mut Plan, run: &str, given: &Value, jobs: &Jobs) {
     let ids: Vec<String> = given.as_array().into_iter().flatten().map(|j| j.as_str().unwrap_or("").to_string()).collect();
     plan.jobs = ids.iter().take(JOBS_MAX).cloned().collect();
     let why = if ids.is_empty() || ids.len() > JOBS_MAX || !given.is_array() {
-        Some(format!("要停的任务要写 1 到 {JOBS_MAX} 个 id"))
+        Some(Said::coded("diag_jobs_count", json!({"max": JOBS_MAX}), format!("要停的任务要写 1 到 {JOBS_MAX} 个 id")))
     } else if let Some(bad) = ids.iter().find(|i| !cron::valid_id(i)) {
-        Some(format!("任务 id 不对：{bad:?}"))
+        Some(Said::coded("diag_bad_job_id", json!({"id": format!("{bad:?}")}), format!("任务 id 不对：{bad:?}")))
     } else {
         match jobs {
-            None => Some(NO_HOST.to_string()),
-            Some(Err(e)) => Some(format!("读不了 Host 的定时任务：{e}")),
+            None => Some(said(NO_HOST)),
+            Some(Err(e)) => Some(Said::coded("diag_jobs_unreadable", json!({"error": e}), format!("读不了 Host 的定时任务：{e}"))),
             Some(Ok(file)) => {
                 let missing: Vec<&str> = ids.iter().filter(|i| file.find(i).is_none()).map(String::as_str).collect();
                 plan.detail = ids
@@ -146,12 +175,13 @@ fn pause_plan(plan: &mut Plan, run: &str, given: &Value, jobs: &Jobs) {
                     .collect();
                 let off: Vec<&str> = ids.iter().filter(|i| file.find(i).is_some_and(|j| !j.enabled)).map(String::as_str).collect();
                 if !missing.is_empty() {
-                    Some(format!("Host 没有这条定时任务：{}", missing.join("、")))
+                    Some(no_jobs(&missing))
                 } else if off.len() == ids.len() {
-                    Some(ALL_STOPPED.into())
+                    Some(said(ALL_STOPPED))
                 } else {
                     if !off.is_empty() {
-                        plan.note = Some(format!("已经停着的会跳过：{}", off.join("、")));
+                        let list = off.join("、");
+                        plan.note = Some(Said::coded("diag_skip_stopped", json!({"jobs": list}), format!("已经停着的会跳过：{list}")));
                     }
                     None
                 }
@@ -169,14 +199,16 @@ fn pause_plan(plan: &mut Plan, run: &str, given: &Value, jobs: &Jobs) {
 
 /// The bytes of `path` when it is a plain file (not a link, a pipe or a folder) of at most `max` bytes; None when there
 /// is nothing there. A named pipe put there must not hold up a reader (`apply` holds its lock while it reads).
-pub fn read_plain(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+pub fn read_plain(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Said> {
     use std::io::Read;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let unreadable = |e: std::io::Error| Said::coded("diag_file_unreadable", json!({"file": name, "error": e.to_string()}), format!("{name} 读不了：{e}"));
+    let not_plain = || Said::coded("diag_not_plain", json!({"file": name}), format!("{name} 不是普通文件"));
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("{name} 读不了：{e}")),
-        Ok(m) if !m.file_type().is_file() => return Err(format!("{name} 不是普通文件")),
-        Ok(m) if m.len() > max => return Err(format!("{name} 太大了（超过 {} KB）", max / 1024)),
+        Err(e) => return Err(unreadable(e)),
+        Ok(m) if !m.file_type().is_file() => return Err(not_plain()),
+        Ok(m) if m.len() > max => return Err(too_big(&name, max)),
         Ok(_) => {}
     }
     let mut open = std::fs::OpenOptions::new();
@@ -184,16 +216,21 @@ pub fn read_plain(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
     // Swapped for a pipe or a link since: not followed, not waited on.
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    let f = open.open(path).map_err(|e| format!("{name} 读不了：{e}"))?;
-    if !f.metadata().map_err(|e| format!("{name} 读不了：{e}"))?.is_file() {
-        return Err(format!("{name} 不是普通文件"));
+    let f = open.open(path).map_err(unreadable)?;
+    if !f.metadata().map_err(unreadable)?.is_file() {
+        return Err(not_plain());
     }
     let mut bytes = Vec::new();
-    f.take(max + 1).read_to_end(&mut bytes).map_err(|e| format!("{name} 读不了：{e}"))?;
+    f.take(max + 1).read_to_end(&mut bytes).map_err(unreadable)?;
     if bytes.len() as u64 > max {
-        return Err(format!("{name} 太大了（超过 {} KB）", max / 1024));
+        return Err(too_big(&name, max));
     }
     Ok(Some(bytes))
+}
+
+/// 「<name> 太大了（超过 N KB）」.
+fn too_big(name: &str, max: u64) -> Said {
+    Said::coded("diag_file_too_big", json!({"file": name, "kb": max / 1024}), format!("{name} 太大了（超过 {} KB）", max / 1024))
 }
 
 // ---- runs ----
@@ -218,11 +255,11 @@ pub fn runs(diag: &Path) -> Vec<String> {
 }
 
 /// What `show` answers for run `run` (the newest without one) in `root`'s `diag/`.
-pub fn show_at(root: &Path, host: Option<&Path>, run: Option<&str>) -> Result<Value, String> {
+pub fn show_at(root: &Path, host: Option<&Path>, run: Option<&str>) -> Result<Value, Said> {
     let diag = root.join(super::DIR);
     let run = match run.filter(|r| !r.is_empty()) {
-        Some(r) if !valid_run(r) => return Err(BAD_RUN.into()),
-        Some(r) if !diag.join(r).is_dir() => return Err(format!("没有这次诊断：{r}")),
+        Some(r) if !valid_run(r) => return Err(said(BAD_RUN)),
+        Some(r) if !diag.join(r).is_dir() => return Err(no_run(r)),
         Some(r) => r.to_string(),
         None => match runs(&diag).pop() {
             Some(r) => r,
@@ -236,7 +273,10 @@ pub fn show_at(root: &Path, host: Option<&Path>, run: Option<&str>) -> Result<Va
     let mut v = json!({"ok": true, "run": run, "at": meta["at"], "tool": meta["tool"], "term": meta["term"], "name": name, "dir": dir, "plans": []});
     match read_plans(&dir, &run, &jobs_of(host)) {
         Ok(None) => v["state"] = json!("waiting"),
-        Err(why) => (v["state"], v["why"]) = (json!("bad"), json!(why)),
+        Err(why) => {
+            v["state"] = json!("bad");
+            why.put(&mut v, "why");
+        }
         Ok(Some((summary, plans))) => {
             let done = done_of(root, &run);
             let list: Vec<Value> = plans
@@ -256,7 +296,7 @@ pub fn show_at(root: &Path, host: Option<&Path>, run: Option<&str>) -> Result<Va
 }
 
 /// The plans of the run in `dir`; none yet without a `plans.json`.
-fn read_plans(dir: &Path, run: &str, jobs: &Jobs) -> Result<Option<(String, Vec<Plan>)>, String> {
+fn read_plans(dir: &Path, run: &str, jobs: &Jobs) -> Result<Option<(String, Vec<Plan>)>, Said> {
     match read_plain(&dir.join(super::PLANS_FILE), PLANS_BYTES)? {
         None => Ok(None),
         Some(bytes) => parse(run, &bytes, jobs).map(Some),
@@ -336,13 +376,17 @@ pub fn apply_at(root: &Path, host: Option<&Path>, approved: Option<&Path>, ask: 
                 rec["warning"] = json!(w);
             }
         }
-        Err(e) => rec["error"] = json!(e),
+        // Kept with its code: `log` shows it again later, in the language of whoever looks then.
+        Err(e) => e.put(&mut rec, "error"),
     }
     let kept = append(root, &rec);
     let mut out = match rec["ok"] == true {
         true => json!({"ok": true, "record": rec}),
         false => json!({"ok": false, "error": rec["error"], "record": rec}),
     };
+    if rec.get("error_code").is_some() {
+        (out["code"], out["args"]) = (rec["error_code"].clone(), rec["error_args"].clone());
+    }
     let warnings: Vec<String> =
         rec["warning"].as_str().map(String::from).into_iter().chain(kept.err().map(|e| format!("执行记录没写进去：{e}"))).collect();
     if !warnings.is_empty() {
@@ -352,31 +396,33 @@ pub fn apply_at(root: &Path, host: Option<&Path>, approved: Option<&Path>, ask: 
 }
 
 /// The checks, then the pause: what was paused and what was off already.
-fn carry_out(root: &Path, host: Option<&Path>, approved: Option<&Path>, ask: &Ask, rec: &mut Value, now_ms: i64) -> Result<Paused, String> {
+fn carry_out(root: &Path, host: Option<&Path>, approved: Option<&Path>, ask: &Ask, rec: &mut Value, now_ms: i64) -> Result<Paused, Said> {
     if !valid_run(&ask.run) {
-        return Err(BAD_RUN.into());
+        return Err(said(BAD_RUN));
     }
     let dir = root.join(super::DIR).join(&ask.run);
     if !dir.is_dir() {
-        return Err(format!("没有这次诊断：{}", ask.run));
+        return Err(no_run(&ask.run));
     }
     let jobs = jobs_of(host);
-    let (_, plans) = read_plans(&dir, &ask.run, &jobs)?.ok_or("方案还没写好")?;
-    let plan = plans.iter().find(|p| p.n == ask.plan).ok_or_else(|| format!("没有第 {} 个方案", ask.plan))?;
+    let not_yet = || Said::coded("diag_plans_not_written", json!({}), "方案还没写好");
+    let (_, plans) = read_plans(&dir, &ask.run, &jobs)?.ok_or_else(not_yet)?;
+    let no_plan = || Said::coded("diag_no_plan", json!({"n": ask.plan}), format!("没有第 {} 个方案", ask.plan));
+    let plan = plans.iter().find(|p| p.n == ask.plan).ok_or_else(no_plan)?;
     (rec["title"], rec["kind"], rec["jobs"]) = (json!(plan.title), json!(plan.kind), json!(plan.jobs));
     if plan.kind != PAUSE {
-        return Err(ADVICE_ONLY.into());
+        return Err(said(ADVICE_ONLY));
     }
     if done_of(root, &ask.run).iter().any(|(n, _)| *n == plan.n) {
-        return Err(DONE.into());
+        return Err(said(DONE));
     }
     if !plan.runnable {
-        return Err(plan.note.clone().unwrap_or_else(|| "这个方案不能执行".into()));
+        return Err(plan.note.clone().unwrap_or_else(|| Said::coded("diag_cannot_run", json!({}), "这个方案不能执行")));
     }
     if plan.sig.as_deref() != Some(ask.sig.as_str()) {
-        return Err(CHANGED.into());
+        return Err(said(CHANGED));
     }
-    let host = host.filter(|d| d.is_dir()).ok_or(NO_HOST)?;
+    let host = host.filter(|d| d.is_dir()).ok_or_else(|| said(NO_HOST))?;
     pause(host, approved, &plan.jobs, now_ms)
 }
 
@@ -391,11 +437,14 @@ pub struct Paused {
 
 /// Every one of `ids` checked first, then those on switched off in one write of `cron.json`, as the owner's (cron spec §6:
 /// the Host may not switch them on again), each noted in `log/cron-edits.jsonl`. Those off already are left as they are.
-pub fn pause(host: &Path, approved: Option<&Path>, ids: &[String], now_ms: i64) -> Result<Paused, String> {
+pub fn pause(host: &Path, approved: Option<&Path>, ids: &[String], now_ms: i64) -> Result<Paused, Said> {
     let (mut paused, mut skipped) = (Vec::new(), Vec::new());
+    // The job gone since the plan was read: said with its code once out of `change`, which takes plain words.
+    let mut gone_id = None;
     let changed = cron::change(host, None, |f| {
         if let Some(gone) = ids.iter().find(|i| f.find(i).is_none()) {
-            return Err(format!("Host 没有这条定时任务：{gone}"));
+            gone_id = Some(gone.clone());
+            return Err(no_jobs(&[gone.as_str()]).say);
         }
         for id in ids {
             match f.find(id).is_some_and(|j| j.enabled) {
@@ -409,10 +458,14 @@ pub fn pause(host: &Path, approved: Option<&Path>, ids: &[String], now_ms: i64) 
         // As the owner's stop on the settings page: an approval of a command goes with it.
         crate::host::cron::settle(host, approved, f, now_ms)?;
         Ok(f.clone())
+    })
+    .map_err(|e| match &gone_id {
+        Some(gone) => no_jobs(&[gone.as_str()]),
+        None => Said::from(e),
     })?;
     let file = match changed {
         cron::Changed::Done { out, .. } => out,
-        cron::Changed::Stale { .. } => return Err("cron.json 刚被改过，再试一次".into()),
+        cron::Changed::Stale { .. } => return Err(Said::coded("diag_cron_changed", json!({}), "cron.json 刚被改过，再试一次")),
     };
     let mut warning = None;
     for id in &paused {

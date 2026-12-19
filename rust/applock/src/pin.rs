@@ -4,6 +4,11 @@ use argon2::{Algorithm, Argon2, Version};
 
 use crate::record::{Params, Record};
 
+/// The reminder for a short all-digit password (it is let through).
+pub const SHORT_PIN: &str = "这么短的密码容易被试出来";
+/// Code of [`SHORT_PIN`].
+pub const SHORT_PIN_CODE: &str = "lock_short_pin";
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum PinError {
     TooShort,
@@ -20,7 +25,7 @@ pub fn check_rules(pin: &str) -> Result<Option<&'static str>, PinError> {
         return Err(PinError::TooLong);
     }
     if n < 6 && pin.chars().all(|c| c.is_ascii_digit()) {
-        return Ok(Some("这么短的密码容易被试出来"));
+        return Ok(Some(SHORT_PIN));
     }
     Ok(None)
 }

@@ -3,5 +3,2214 @@
   "serviceBusy": "Busy right now. Try again in a moment.",
   "@serviceBusy": {
     "description": "rapp-service 回 code=busy（rust/service/src/update.rs 的 code_err(\"busy\", BUSY)）"
+  },
+  "serviceJoin": "; ",
+  "@serviceJoin": {
+    "description": "Joins the parts of one reason the service sent as several codes (reason_codes): 「；」 in Chinese."
+  },
+  "svcCompBadConfig": "The settings have an error. Running on the defaults for now.",
+  "@svcCompBadConfig": {
+    "description": "code comp_bad_config (rust/service/src/components/mod.rs BAD_CONFIG)"
+  },
+  "svcCompHostBadConfig": "The settings have an error. The Host does nothing until they are fixed.",
+  "@svcCompHostBadConfig": {
+    "description": "code comp_host_bad_config (rust/service/src/host/component.rs BAD_CONFIG)"
+  },
+  "svcCompNoRules": "The Host’s settings file is missing and could not be put back.",
+  "@svcCompNoRules": {
+    "description": "code comp_no_rules (host/component.rs NO_RULES_SAY)"
+  },
+  "svcCompFixNoRules": "Check that the Host folder is there and can be written to. Or run rapp host init in the Host folder.",
+  "@svcCompFixNoRules": {
+    "description": "code comp_fix_no_rules (host/component.rs NO_RULES_FIX)"
+  },
+  "svcCompPatrolFailed": "The patrol ran into an error. The Host has been told.",
+  "@svcCompPatrolFailed": {
+    "description": "code comp_patrol_failed (host/component.rs PATROL_FAILED)"
+  },
+  "svcCompPatrolSlow": "This patrol did not finish. The Host’s files are too slow to read.",
+  "@svcCompPatrolSlow": {
+    "description": "code comp_patrol_slow (host/component.rs PATROL_SLOW)"
+  },
+  "svcCompCronFailed": "The scheduled tasks file cron.json cannot be read or is wrong. Scheduled tasks are paused.",
+  "@svcCompCronFailed": {
+    "description": "code comp_cron_failed (host/component.rs CRON_FAILED)"
+  },
+  "svcCompUnknownPerms": "rApp cannot read the permission settings of {prog}, so it did not check whether it acts without asking you.",
+  "@svcCompUnknownPerms": {
+    "description": "code comp_unknown_perms (host/component.rs reason() for a program not in the table)",
+    "placeholders": {
+      "prog": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompAllowAll": "The program is set to do everything without asking you. Change that back, then start it.",
+  "@svcCompAllowAll": {
+    "description": "code comp_allow_all (host/check.rs ALLOW_ALL_SAY)"
+  },
+  "svcCompFixDropFlag": "Remove {flag} from the start command.",
+  "@svcCompFixDropFlag": {
+    "description": "code comp_fix_drop_flag (host/check.rs: a flag in the start command)",
+    "placeholders": {
+      "flag": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixClaudeBypass": "In {file}, do not set permissions.defaultMode to bypassPermissions.",
+  "@svcCompFixClaudeBypass": {
+    "description": "code comp_fix_claude_bypass (host/check.rs: Claude Code settings file)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixCodexFull": "In {file}, do not set sandbox_mode to danger-full-access.",
+  "@svcCompFixCodexFull": {
+    "description": "code comp_fix_codex_full (host/check.rs: Codex config.toml)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixDshFull": "In {file}, do not set defaultPreset to danger-full-access. Typing /permission workspace-write in dsh-tui also works.",
+  "@svcCompFixDshFull": {
+    "description": "code comp_fix_dsh_full (host/check.rs: dsh-tui settings)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixAgyUnreadable": "The file that --settings points to in the start command ({file}) cannot be read. Point it to one that can.",
+  "@svcCompFixAgyUnreadable": {
+    "description": "code comp_fix_agy_unreadable (host/check.rs: Antigravity --settings file that cannot be read)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixAgyAlways": "In {file}, do not set toolPermission to always-proceed.",
+  "@svcCompFixAgyAlways": {
+    "description": "code comp_fix_agy_always (host/check.rs: Antigravity settings file)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixAgyInline": "In the --settings of the start command, do not set toolPermission to always-proceed.",
+  "@svcCompFixAgyInline": {
+    "description": "code comp_fix_agy_inline (host/check.rs: Antigravity --settings given inline)"
+  },
+  "svcCompOsascript": "The Host can press keys to click “Allow” for you. Better turn this off.",
+  "@svcCompOsascript": {
+    "description": "code comp_osascript (host/check.rs OSASCRIPT_SAY)"
+  },
+  "svcCompFixOsascript": "Add Bash(osascript *) to permissions.deny in the Host’s .claude/settings.json.",
+  "@svcCompFixOsascript": {
+    "description": "code comp_fix_osascript (host/check.rs OSASCRIPT_FIX)"
+  },
+  "svcCompCodexDefault": "The Host’s codex cannot use the default model {model}.",
+  "@svcCompCodexDefault": {
+    "description": "code comp_codex_default (host/check.rs (rapp_term::ai_start::host_stop_words): codex cannot use its default model)",
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixCodexDefault": "Name a model in the start command in Host settings, for example: codex -m {example}",
+  "@svcCompFixCodexDefault": {
+    "description": "code comp_fix_codex_default (host/check.rs (rapp_term::ai_start::host_stop_words): name a model)",
+    "placeholders": {
+      "example": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompLoginAgain": "The Host’s {tool} needs to sign in again.",
+  "@svcCompLoginAgain": {
+    "description": "code comp_login_again (host/login.rs why(): the AI tool must sign in again)",
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompLoginPage": "The Host’s {tool} is stuck at its sign-in page.",
+  "@svcCompLoginPage": {
+    "description": "code comp_login_page (host/login.rs why(): the AI tool waits at its sign-in page)",
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixLoginPage": "Sign in from the Host’s terminal.",
+  "@svcCompFixLoginPage": {
+    "description": "code comp_fix_login_page (host/login.rs how(): sign in at the page)"
+  },
+  "svcCompFixLoginRun": "Run {cmd}.",
+  "@svcCompFixLoginRun": {
+    "description": "code comp_fix_login_run (host/login.rs how(): run the command)",
+    "placeholders": {
+      "cmd": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixLoginRunOr": "Run {cmd}, or type {or} in the Host’s terminal.",
+  "@svcCompFixLoginRunOr": {
+    "description": "code comp_fix_login_run_or (host/login.rs how(): run the command or type the other way)",
+    "placeholders": {
+      "cmd": {
+        "type": "String"
+      },
+      "or": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixLoginInside": "Run {prog} and type {cmd} in it.",
+  "@svcCompFixLoginInside": {
+    "description": "code comp_fix_login_inside (host/login.rs how(): a tool signed in inside only)",
+    "placeholders": {
+      "prog": {
+        "type": "String"
+      },
+      "cmd": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompNoDir": "The Host’s folder is missing.",
+  "@svcCompNoDir": {
+    "description": "code comp_no_dir (host/plan.rs NO_DIR)"
+  },
+  "svcCompNoDesktop": "No one is signed in to the desktop, so no terminal window can open.",
+  "@svcCompNoDesktop": {
+    "description": "code comp_no_desktop (host/plan.rs NO_DESKTOP)"
+  },
+  "svcCompAsking": "The system is asking whether the terminal may be controlled. Click “Allow” on this computer.",
+  "@svcCompAsking": {
+    "description": "code comp_asking (host/plan.rs ASKING)"
+  },
+  "svcCompNotOnScreen": "Another account is on this computer’s screen, so the system cannot ask for permission. Sign in to this account on this computer first.",
+  "@svcCompNotOnScreen": {
+    "description": "code comp_not_on_screen (host/plan.rs NOT_ON_SCREEN)"
+  },
+  "svcCompDialog": "A system prompt popped up on this computer. Take a look.",
+  "@svcCompDialog": {
+    "description": "code comp_dialog (host/plan.rs DIALOG)"
+  },
+  "svcCompDenied": "The system does not let rApp control the terminal. Turn it on in System Settings › Privacy & Security › Automation.",
+  "@svcCompDenied": {
+    "description": "code comp_denied (host/plan.rs DENIED)"
+  },
+  "svcCompUnclear": "A terminal is not answering, so it is unclear whether the Host is there. No new one is opened for now.",
+  "@svcCompUnclear": {
+    "description": "code comp_unclear (host/plan.rs UNCLEAR)"
+  },
+  "svcCompOtherProgram": "Another program is running in the terminal with this name.",
+  "@svcCompOtherProgram": {
+    "description": "code comp_other_program (host/plan.rs OTHER_PROGRAM)"
+  },
+  "svcCompSameName": "More than one terminal has this name.",
+  "@svcCompSameName": {
+    "description": "code comp_same_name (host/plan.rs SAME_NAME (also a host_act failure))"
+  },
+  "svcCompOtherHost": "More than one terminal has this name. The Host uses only the one marked Host and leaves the others alone.",
+  "@svcCompOtherHost": {
+    "description": "code comp_other_host (host/plan.rs OTHER_HOST)"
+  },
+  "svcCompLineNotEmpty": "The command line has text that was not run, or it is unclear whether it is empty. The Host was not started.",
+  "@svcCompLineNotEmpty": {
+    "description": "code comp_line_not_empty (host/plan.rs LINE_NOT_EMPTY)"
+  },
+  "svcCompOldTerminal": "This terminal was opened by an older version. Close it and a new one opens.",
+  "@svcCompOldTerminal": {
+    "description": "code comp_old_terminal (host/plan.rs OLD_TERMINAL)"
+  },
+  "svcCompStartsFailed": "The start command failed to run 3 times in a row. Trying again in 10 minutes.",
+  "@svcCompStartsFailed": {
+    "description": "code comp_starts_failed (host/plan.rs STARTS_FAILED)"
+  },
+  "svcCompNoStatus": "The Host’s status cannot be seen. Scheduled tasks hold their messages for now.",
+  "@svcCompNoStatus": {
+    "description": "code comp_no_status (host/plan.rs NO_STATUS)"
+  },
+  "svcCompUnsentInput": "The Host’s input box has text that was not sent. Messages from scheduled tasks are paused.",
+  "@svcCompUnsentInput": {
+    "description": "code comp_unsent_input (host/plan.rs UNSENT_INPUT)"
+  },
+  "svcCompTermOff": "Text terminals are not turned on.",
+  "@svcCompTermOff": {
+    "description": "code comp_term_off (host/plan.rs TERM_OFF)"
+  },
+  "svcCompOpenFailedMin": "The terminal window did not open. Trying again in {n, plural, =1{1 minute} other{{n} minutes}}.",
+  "@svcCompOpenFailedMin": {
+    "description": "code comp_open_failed_min (host/plan.rs open_failed(): wait in minutes)",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "svcCompOpenFailedSec": "The terminal window did not open. Trying again in {n, plural, =1{1 second} other{{n} seconds}}.",
+  "@svcCompOpenFailedSec": {
+    "description": "code comp_open_failed_sec (host/plan.rs open_failed(): wait in seconds)",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "svcCompCronIgnored": "{n, plural, =1{1 task in cron.json is written wrong and was skipped} other{{n} tasks in cron.json are written wrong and were skipped}}. Add them again with rapp host cron or in Host settings.",
+  "@svcCompCronIgnored": {
+    "description": "code comp_cron_ignored (host/cron.rs look(): jobs left out of cron.json)",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "svcHactNoAnswer": "The Host component did not answer.",
+  "@svcHactNoAnswer": {
+    "description": "code hact_no_answer (host/act.rs NO_ANSWER)"
+  },
+  "svcHactRunEnded": "The Host component just restarted, so restarting work did not finish. Try again.",
+  "@svcHactRunEnded": {
+    "description": "code hact_run_ended (host/act.rs RUN_ENDED)"
+  },
+  "svcHactUnknownAct": "Unknown action.",
+  "@svcHactUnknownAct": {
+    "description": "code hact_unknown_act (host/act.rs UNKNOWN_ACT)"
+  },
+  "svcHactNewConvo": "Could not pick up the old conversation, so a new one was started.",
+  "@svcHactNewConvo": {
+    "description": "code hact_new_convo (host/act.rs NEW_CONVO (note of a restart))"
+  },
+  "svcHactRoundBusy": "Another patrol is running. Try again in a moment.",
+  "@svcHactRoundBusy": {
+    "description": "code hact_round_busy (host/component.rs ROUND_BUSY)"
+  },
+  "svcHactNoTerm": "The terminal did not come up.",
+  "@svcHactNoTerm": {
+    "description": "code hact_no_term (host/component.rs NO_TERM)"
+  },
+  "svcHactNotBack": "The terminal did not come back.",
+  "@svcHactNotBack": {
+    "description": "code hact_not_back (host/component.rs NOT_BACK)"
+  },
+  "svcHactEndFailed": "Could not close the Host’s terminal. Try again.",
+  "@svcHactEndFailed": {
+    "description": "code hact_end_failed (host/component.rs END_FAILED)"
+  },
+  "svcCronChanged": "The command of this task just changed. Take another look.",
+  "@svcCronChanged": {
+    "description": "code cron_changed (host/cron.rs CHANGED)"
+  },
+  "svcCronNoRev": "An approval must include the command you saw (rev).",
+  "@svcCronNoRev": {
+    "description": "code cron_no_rev (host/cron.rs NO_REV)"
+  },
+  "svcCronNoId": "The task id is missing.",
+  "@svcCronNoId": {
+    "description": "code cron_no_id (host/cron.rs act_at_from(): no job id)"
+  },
+  "svcCronBadId": "An id must start with a lowercase letter and use only lowercase letters, digits, - and _, up to 40 characters: {id}",
+  "@svcCronBadId": {
+    "description": "code cron_bad_id (host/cron.rs act_at_from(): a job id against rapp_patrol::cron::ID_RULE)",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCronBadList": "The task list is not right: {err}",
+  "@svcCronBadList": {
+    "description": "code cron_bad_list (host/cron.rs act_at_from(): a task list that cannot be read)",
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCronNoDataDir": "This device has no data folder, so the approval cannot be saved.",
+  "@svcCronNoDataDir": {
+    "description": "code cron_no_data_dir (host/cron.rs act_at_from(): no data folder)"
+  },
+  "svcCronNoJob": "There is no task with id {id}.",
+  "@svcCronNoJob": {
+    "description": "code cron_no_job (host/cron.rs act_at_from(): no job with that id)",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCronJobStopped": "This task is stopped. Turn it on before approving it.",
+  "@svcCronJobStopped": {
+    "description": "code cron_job_stopped (host/cron.rs act_at_from(): approving a stopped job)"
+  },
+  "svcCronBusy": "cron.json just changed. Tap again.",
+  "@svcCronBusy": {
+    "description": "code cron_busy (host/cron.rs act_at_from(): cron.json changed meanwhile)"
+  },
+  "svcCronBadAct": "act must be list, put, approve, reject or run.",
+  "@svcCronBadAct": {
+    "description": "code cron_bad_act (host/cron.rs act_at_from(): unknown act)"
+  },
+  "svcNoticeRelogin": "{why} The Host cannot sign in by itself. Do this on the Host’s computer: {how}",
+  "@svcNoticeRelogin": {
+    "description": "code notice_relogin (host/login.rs ask_text() without a device name; why/how are filled in by the app from text_why_codes/text_fix_codes)",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      },
+      "how": {
+        "type": "String"
+      }
+    }
+  },
+  "svcNoticeReloginOn": "{device}: {why} The Host cannot sign in by itself. Do this on {device}: {how}",
+  "@svcNoticeReloginOn": {
+    "description": "code notice_relogin_on (host/login.rs ask_text() with the device name; why/how are filled in by the app from text_why_codes/text_fix_codes)",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      },
+      "how": {
+        "type": "String"
+      }
+    }
+  },
+  "svcNoticeShareAsk": "{name} must ask you before sharing notes. This setting was missing and has been put back ({rules}).",
+  "@svcNoticeShareAsk": {
+    "description": "code notice_share_ask (host/component.rs share_ask_text(): rules put back (rules: joined with 「、」))",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "rules": {
+        "type": "String"
+      }
+    }
+  },
+  "svcNoticeCronStopped": "Scheduled tasks of {name} stopped. Its input box may have text that was not sent. Take a look.",
+  "@svcNoticeCronStopped": {
+    "description": "code notice_cron_stopped (host/component.rs remind_text())",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcNoticeNotStarted": "{name} did not start: {why}",
+  "@svcNoticeNotStarted": {
+    "description": "code notice_not_started (host/component.rs told_allow_all(); why is filled in by the app from text_why_codes/text_fix_codes (svcCompWhyFix))",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompWhyFix": "{say} ({fix})",
+  "@svcCompWhyFix": {
+    "description": "app only (comp_words.dart compWhyOf): a reason and its way out, as act::say_why joins them",
+    "placeholders": {
+      "say": {
+        "type": "String"
+      },
+      "fix": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompNameLoad": "System resources",
+  "@svcCompNameLoad": {
+    "description": "code comp_name_load: the component's name (rust/service/src/components/mod.rs item() name_code/desc_code)"
+  },
+  "svcCompDescLoad": "CPU, memory, disk and temperature, with a warning when one nears its limit",
+  "@svcCompDescLoad": {
+    "description": "code comp_desc_load: the component's one sentence (rust/service/src/components/mod.rs item() name_code/desc_code)"
+  },
+  "svcCompNameAiUsage": "AI usage",
+  "@svcCompNameAiUsage": {
+    "description": "code comp_name_ai_usage: the component's name (rust/service/src/components/mod.rs item() name_code/desc_code)"
+  },
+  "svcCompDescAiUsage": "What is left of the AI subscriptions on this machine, with tokens, work hours and cost",
+  "@svcCompDescAiUsage": {
+    "description": "code comp_desc_ai_usage: the component's one sentence (rust/service/src/components/mod.rs item() name_code/desc_code)"
+  },
+  "svcCompNameHost": "Host",
+  "@svcCompNameHost": {
+    "description": "code comp_name_host: the component's name (rust/service/src/components/mod.rs item() name_code/desc_code)"
+  },
+  "svcCompDescHost": "Puts the Host of this computer back to work after startup and runs its scheduled tasks on time",
+  "@svcCompDescHost": {
+    "description": "code comp_desc_host: the component's one sentence (rust/service/src/components/mod.rs item() name_code/desc_code)"
+  },
+  "svcHsetSlow": "Reading the Host folder took too long. Try again in a moment.",
+  "@svcHsetSlow": {
+    "description": "code hset_slow (rust/service/src/host/serve.rs SLOW)"
+  },
+  "svcHsetWriteSlow": "Saving took too long to confirm. It may already be saved. Refresh to check.",
+  "@svcHsetWriteSlow": {
+    "description": "code hset_write_slow (rust/service/src/host/settings.rs WRITE_SLOW)"
+  },
+  "svcHsetKept": "A profile was already there. It was left as it is.",
+  "@svcHsetKept": {
+    "description": "code hset_kept (rust/service/src/host/settings.rs KEPT (host_init step note))"
+  },
+  "svcHsetFileBadJson": "{file} is not valid JSON: {error}",
+  "@svcHsetFileBadJson": {
+    "description": "code hset_file_bad_json (rust/service/src/host/settings.rs bad_json)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcHsetFileUnreadable": "Cannot read {file}: {error}",
+  "@svcHsetFileUnreadable": {
+    "description": "code hset_file_unreadable (rust/service/src/host/settings.rs unreadable)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcHsetAvatarNotBase64": "The avatar is not base64.",
+  "@svcHsetAvatarNotBase64": {
+    "description": "code hset_avatar_not_base64 (rust/service/src/host/settings.rs decode)"
+  },
+  "svcHsetSetNotObject": "The changes must be a JSON object.",
+  "@svcHsetSetNotObject": {
+    "description": "code hset_set_not_object (rust/service/src/host/settings.rs set_at)"
+  },
+  "svcHsetSoulAlone": "Save the soul matrix on its own.",
+  "@svcHsetSoulAlone": {
+    "description": "code hset_soul_alone (rust/service/src/host/settings.rs soul_at)"
+  },
+  "svcHsetLevelsNotObject": "levels must be an object.",
+  "@svcHsetLevelsNotObject": {
+    "description": "code hset_levels_not_object (rust/service/src/host/settings.rs soul_at)"
+  },
+  "svcHsetLevelRange": "{key} must be a whole number from 1 to 5.",
+  "@svcHsetLevelRange": {
+    "description": "code hset_level_range (rust/service/src/host/settings.rs soul_at)",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "svcHsetNoDir": "The Host folder does not exist yet.",
+  "@svcHsetNoDir": {
+    "description": "code hset_no_dir (rust/service/src/host/settings.rs no_host_dir)"
+  },
+  "svcHsetModelsAlone": "Save the model policy on its own.",
+  "@svcHsetModelsAlone": {
+    "description": "code hset_models_alone (rust/service/src/host/settings.rs models_at)"
+  },
+  "svcHsetRowsNotList": "rows must be a list.",
+  "@svcHsetRowsNotList": {
+    "description": "code hset_rows_not_list (rust/service/src/host/settings.rs models_at)"
+  },
+  "svcHsetUsesNotText": "uses must be text.",
+  "@svcHsetUsesNotText": {
+    "description": "code hset_uses_not_text (rust/service/src/host/settings.rs models_at)"
+  },
+  "svcHsetFlagNotBool": "{key} must be true or false.",
+  "@svcHsetFlagNotBool": {
+    "description": "code hset_flag_not_bool (rust/service/src/host/settings.rs models_at)",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "svcHsetScopeAlone": "Save the scope on its own.",
+  "@svcHsetScopeAlone": {
+    "description": "code hset_scope_alone (rust/service/src/host/settings.rs scope_at)"
+  },
+  "svcHsetScopeNotText": "The scope must be text.",
+  "@svcHsetScopeNotText": {
+    "description": "code hset_scope_not_text (rust/service/src/host/settings.rs scope_at)"
+  },
+  "svcHsetProgramRule": "A program name can use only letters, digits, ., _ and -, for example gemini.",
+  "@svcHsetProgramRule": {
+    "description": "code hset_program_rule (rust/service/src/host/settings.rs set_at (rapp_patrol PROGRAM_RULE))"
+  },
+  "svcHsetToolProgramRule": "The program name of the AI tool can use only letters, digits, ., _ and -, for example gemini.",
+  "@svcHsetToolProgramRule": {
+    "description": "code hset_tool_program_rule (rust/service/src/host/settings.rs check_init)"
+  },
+  "svcHsetDirNotFull": "Enter the full path of the folder.",
+  "@svcHsetDirNotFull": {
+    "description": "code hset_dir_not_full (rust/service/src/host/settings.rs check_init)"
+  },
+  "svcHsetNameRule": "Enter a name of up to {max} characters.",
+  "@svcHsetNameRule": {
+    "description": "code hset_name_rule (rust/service/src/host/settings.rs check_init)",
+    "placeholders": {
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "svcHsetSinceRequired": "Enter the join date.",
+  "@svcHsetSinceRequired": {
+    "description": "code hset_since_required (rust/service/src/host/settings.rs check_init)"
+  },
+  "svcHsetMkdirFailed": "Cannot create the folder: {error}",
+  "@svcHsetMkdirFailed": {
+    "description": "code hset_mkdir_failed (rust/service/src/host/settings.rs file_step)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcHsetFileChanged": "{file} was just changed. Start work again.",
+  "@svcHsetFileChanged": {
+    "description": "code hset_file_changed (rust/service/src/host/settings.rs write_profile)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "svcHsetNoComponent": "This device has no Host component.",
+  "@svcHsetNoComponent": {
+    "description": "code hset_no_component (rust/service/src/host/settings.rs component_step)"
+  },
+  "svcDiagNoData": "This device has no data folder.",
+  "@svcDiagNoData": {
+    "description": "code diag_no_data (rust/service/src/diag/mod.rs NO_DATA)"
+  },
+  "svcDiagBadAct": "act must be start, show, apply, log, prompt_get or prompt_set.",
+  "@svcDiagBadAct": {
+    "description": "code diag_bad_act (rust/service/src/diag/mod.rs ACTS)"
+  },
+  "svcDiagPromptTooLong": "The prompt is too long (at most {kb} KB).",
+  "@svcDiagPromptTooLong": {
+    "description": "code diag_prompt_too_long (rust/service/src/diag/mod.rs prompt_set)",
+    "placeholders": {
+      "kb": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagPromptNotWritten": "The prompt was not saved: {error}",
+  "@svcDiagPromptNotWritten": {
+    "description": "code diag_prompt_not_written (rust/service/src/diag/mod.rs prompt_set)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagNoFirstLine": "dsh-tui cannot start with a first message. Use another tool for the check (claude, codex, opencode, agy).",
+  "@svcDiagNoFirstLine": {
+    "description": "code diag_no_first_line (rust/service/src/diag/mod.rs NO_FIRST_LINE)"
+  },
+  "svcDiagBadTool": "Wrong tool name: {tool}. A program name can use only letters, digits, ., _ and -, for example gemini.",
+  "@svcDiagBadTool": {
+    "description": "code diag_bad_tool (rust/service/src/diag/mod.rs choose_tool)",
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagTooMany": "Could not create the folder for the check: too many checks this second.",
+  "@svcDiagTooMany": {
+    "description": "code diag_too_many (rust/service/src/diag/mod.rs dir_failed (TOO_MANY))"
+  },
+  "svcDiagDirFailed": "Could not create the folder for the check: {error}",
+  "@svcDiagDirFailed": {
+    "description": "code diag_dir_failed (rust/service/src/diag/mod.rs dir_failed)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagTermFailed": "The terminal did not open.",
+  "@svcDiagTermFailed": {
+    "description": "code diag_term_failed (rust/service/src/diag/mod.rs start)"
+  },
+  "svcDiagChanged": "The plans just changed. Take another look.",
+  "@svcDiagChanged": {
+    "description": "code diag_changed (rust/service/src/diag/plans.rs CHANGED)"
+  },
+  "svcDiagDone": "This plan was already carried out.",
+  "@svcDiagDone": {
+    "description": "code diag_done (rust/service/src/diag/plans.rs DONE)"
+  },
+  "svcDiagNoHost": "This computer has no Host, so there are no scheduled tasks to pause.",
+  "@svcDiagNoHost": {
+    "description": "code diag_no_host (rust/service/src/diag/plans.rs NO_HOST)"
+  },
+  "svcDiagAdviceOnly": "This is advice. rApp will not do it for you.",
+  "@svcDiagAdviceOnly": {
+    "description": "code diag_advice_only (rust/service/src/diag/plans.rs ADVICE_ONLY)"
+  },
+  "svcDiagNotOurs": "rApp does not carry out this kind of plan.",
+  "@svcDiagNotOurs": {
+    "description": "code diag_not_ours (rust/service/src/diag/plans.rs NOT_OURS)"
+  },
+  "svcDiagAllStopped": "These are all paused already.",
+  "@svcDiagAllStopped": {
+    "description": "code diag_all_stopped (rust/service/src/diag/plans.rs ALL_STOPPED)"
+  },
+  "svcDiagBadRun": "Wrong check number.",
+  "@svcDiagBadRun": {
+    "description": "code diag_bad_run (rust/service/src/diag/plans.rs BAD_RUN)"
+  },
+  "svcDiagNoJobs": "The Host has no such scheduled task: {jobs}",
+  "@svcDiagNoJobs": {
+    "description": "code diag_no_jobs (rust/service/src/diag/plans.rs no_jobs (ids joined with 、))",
+    "placeholders": {
+      "jobs": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagNoRun": "No such check: {run}",
+  "@svcDiagNoRun": {
+    "description": "code diag_no_run (rust/service/src/diag/plans.rs no_run)",
+    "placeholders": {
+      "run": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagPlansBadJson": "plans.json is not valid JSON: {error}",
+  "@svcDiagPlansBadJson": {
+    "description": "code diag_plans_bad_json (rust/service/src/diag/plans.rs parse)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagPlansNoList": "plans.json has no plans list.",
+  "@svcDiagPlansNoList": {
+    "description": "code diag_plans_no_list (rust/service/src/diag/plans.rs parse)"
+  },
+  "svcDiagJobsCount": "List 1 to {max} task ids to pause.",
+  "@svcDiagJobsCount": {
+    "description": "code diag_jobs_count (rust/service/src/diag/plans.rs pause_plan)",
+    "placeholders": {
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagBadJobId": "Wrong task id: {id}",
+  "@svcDiagBadJobId": {
+    "description": "code diag_bad_job_id (rust/service/src/diag/plans.rs pause_plan (id quoted))",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagJobsUnreadable": "Cannot read the scheduled tasks of the Host: {error}",
+  "@svcDiagJobsUnreadable": {
+    "description": "code diag_jobs_unreadable (rust/service/src/diag/plans.rs pause_plan)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagSkipStopped": "Already paused, so skipped: {jobs}",
+  "@svcDiagSkipStopped": {
+    "description": "code diag_skip_stopped (rust/service/src/diag/plans.rs pause_plan (ids joined with 、))",
+    "placeholders": {
+      "jobs": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagFileUnreadable": "Cannot read {file}: {error}",
+  "@svcDiagFileUnreadable": {
+    "description": "code diag_file_unreadable (rust/service/src/diag/plans.rs read_plain)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagNotPlain": "{file} is not a regular file.",
+  "@svcDiagNotPlain": {
+    "description": "code diag_not_plain (rust/service/src/diag/plans.rs read_plain)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagFileTooBig": "{file} is too large (over {kb} KB).",
+  "@svcDiagFileTooBig": {
+    "description": "code diag_file_too_big (rust/service/src/diag/plans.rs too_big)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      },
+      "kb": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagPlansNotWritten": "The plans are not written yet.",
+  "@svcDiagPlansNotWritten": {
+    "description": "code diag_plans_not_written (rust/service/src/diag/plans.rs carry_out)"
+  },
+  "svcDiagNoPlan": "There is no plan {n}.",
+  "@svcDiagNoPlan": {
+    "description": "code diag_no_plan (rust/service/src/diag/plans.rs carry_out)",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "svcDiagCannotRun": "This plan cannot be carried out.",
+  "@svcDiagCannotRun": {
+    "description": "code diag_cannot_run (rust/service/src/diag/plans.rs carry_out)"
+  },
+  "svcDiagCronChanged": "cron.json was just changed. Try again.",
+  "@svcDiagCronChanged": {
+    "description": "code diag_cron_changed (rust/service/src/diag/plans.rs pause)"
+  },
+  "svcLabelTitleOneLine": "The title must be one line.",
+  "@svcLabelTitleOneLine": {
+    "description": "code label_title_one_line (rust/service/src/labels.rs clean_title)"
+  },
+  "svcLabelTitleTooLong": "The title can be up to {max} characters.",
+  "@svcLabelTitleTooLong": {
+    "description": "code label_title_too_long (rust/service/src/labels.rs clean_title)",
+    "placeholders": {
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLabelNoteControl": "The note has characters that cannot be shown.",
+  "@svcLabelNoteControl": {
+    "description": "code label_note_control (rust/service/src/labels.rs clean_note)"
+  },
+  "svcLabelNoteTooLong": "The note can be up to {max} characters.",
+  "@svcLabelNoteTooLong": {
+    "description": "code label_note_too_long (rust/service/src/labels.rs clean_note)",
+    "placeholders": {
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLabelFull": "There are already {max} labels. Revert some first.",
+  "@svcLabelFull": {
+    "description": "code label_full (rust/service/src/labels.rs set)",
+    "placeholders": {
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLabelSaveFailed": "Could not save: {error}",
+  "@svcLabelSaveFailed": {
+    "description": "code label_save_failed (rust/service/src/labels.rs change)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcShareSensitive": "Sharing this port also hands over the network this machine can reach.",
+  "@svcShareSensitive": {
+    "description": "code share_sensitive (rust/service/src/sharing.rs SENSITIVE_WARN (warn_code))"
+  },
+  "svcAiNoLinkNeeded": "This CLI does not need linking.",
+  "@svcAiNoLinkNeeded": {
+    "description": "code ai_no_link_needed (rust/service/src/ai_usage/link.rs nothing_to_link)"
+  },
+  "svcAiSettingsUnwritable": "Cannot write the settings file: {error}",
+  "@svcAiSettingsUnwritable": {
+    "description": "code ai_settings_unwritable (rust/service/src/ai_usage/link.rs unwritable)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcAiSettingsNotObject": "The settings file is not a JSON object.",
+  "@svcAiSettingsNotObject": {
+    "description": "code ai_settings_not_object (rust/service/src/ai_usage/link.rs read_json)"
+  },
+  "svcAiSettingsBad": "The settings file has comments or a format error, so it cannot be linked automatically.",
+  "@svcAiSettingsBad": {
+    "description": "code ai_settings_bad (rust/service/src/ai_usage/link.rs read_json)"
+  },
+  "svcAiSettingsUnreadable": "Cannot read the settings file: {error}",
+  "@svcAiSettingsUnreadable": {
+    "description": "code ai_settings_unreadable (rust/service/src/ai_usage/link.rs read_json)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcAiMkdirFailed": "Cannot create the folder: {error}",
+  "@svcAiMkdirFailed": {
+    "description": "code ai_mkdir_failed (rust/service/src/ai_usage/link.rs write)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcAiSettingsReadOnly": "The settings file is read-only.",
+  "@svcAiSettingsReadOnly": {
+    "description": "code ai_settings_read_only (rust/service/src/ai_usage/link.rs check_writable)"
+  },
+  "svcAiSettingsUndeletable": "Cannot delete the settings file: {error}",
+  "@svcAiSettingsUndeletable": {
+    "description": "code ai_settings_undeletable (rust/service/src/ai_usage/link.rs unlink)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcAiWaitLogin": "Waiting for someone to log in.",
+  "@svcAiWaitLogin": {
+    "description": "code ai_wait_login (rust/service/src/ai_usage/mod.rs WAIT_LOGIN)"
+  },
+  "svcAiNoHome": "Cannot find the home folder.",
+  "@svcAiNoHome": {
+    "description": "code ai_no_home (rust/service/src/ai_usage/mod.rs NO_HOME)"
+  },
+  "svcAiNoLoginHome": "Cannot find the home folder of the user who is logged in.",
+  "@svcAiNoLoginHome": {
+    "description": "code ai_no_login_home (rust/service/src/ai_usage/mod.rs NO_LOGIN_HOME)"
+  },
+  "svcAiSystemNoUsage": "While the service runs as the system, this device cannot read the AI usage of the user yet.",
+  "@svcAiSystemNoUsage": {
+    "description": "code ai_system_no_usage (rust/service/src/ai_usage/mod.rs SYSTEM_NO_USAGE)"
+  },
+  "svcAiClaudeNoQuota": "Claude quota not linked",
+  "@svcAiClaudeNoQuota": {
+    "description": "code ai_claude_no_quota (rust/service/src/ai_usage/mod.rs missing_why)"
+  },
+  "svcAiAgyNoQuota": "agy quota not linked",
+  "@svcAiAgyNoQuota": {
+    "description": "code ai_agy_no_quota (rust/service/src/ai_usage/mod.rs missing_why)"
+  },
+  "svcCenterNotFound": "Cannot find {program}.",
+  "@svcCenterNotFound": {
+    "description": "code center_not_found (rust/service/src/companion.rs run_once)",
+    "placeholders": {
+      "program": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCenterNotStarted": "It did not start.",
+  "@svcCenterNotStarted": {
+    "description": "code center_not_started (rust/service/src/companion.rs not_started)"
+  },
+  "svcCenterPortTaken": "Port {port} is in use.",
+  "@svcCenterPortTaken": {
+    "description": "code center_port_taken (rust/service/src/companion.rs run_once)",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCenterPortsTaken": "Ports {from}–{to} are all in use.",
+  "@svcCenterPortsTaken": {
+    "description": "code center_ports_taken (rust/service/src/companion.rs after_taken (macOS))",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLoadCpuBusy": "CPU above 90% for a while",
+  "@svcLoadCpuBusy": {
+    "description": "code load_cpu_busy (rust/service/src/load/rules.rs evaluate)"
+  },
+  "svcLoadGpuBusy": "GPU above 90% for a while",
+  "@svcLoadGpuBusy": {
+    "description": "code load_gpu_busy (rust/service/src/load/rules.rs evaluate)"
+  },
+  "svcLoadMemLow": "Only {pct}% of memory left",
+  "@svcLoadMemLow": {
+    "description": "code load_mem_low (rust/service/src/load/rules.rs evaluate)",
+    "placeholders": {
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLoadMemPressure": "Memory pressure is high",
+  "@svcLoadMemPressure": {
+    "description": "code load_mem_pressure (rust/service/src/load/rules.rs evaluate)"
+  },
+  "svcLoadMemEta": "Memory runs out in about {min, plural, =1{1 minute} other{{min} minutes}}",
+  "@svcLoadMemEta": {
+    "description": "code load_mem_eta (rust/service/src/load/rules.rs evaluate)",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      }
+    }
+  },
+  "svcLoadOverheat": "Overheating. The system is slowing down",
+  "@svcLoadOverheat": {
+    "description": "code load_overheat (rust/service/src/load/rules.rs evaluate)"
+  },
+  "svcLoadHotFor": "Running hot for {min, plural, =1{1 minute} other{{min} minutes}}",
+  "@svcLoadHotFor": {
+    "description": "code load_hot_for (rust/service/src/load/rules.rs evaluate)",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      }
+    }
+  },
+  "svcLoadBatteryLow": "Battery at {pct}%, not plugged in",
+  "@svcLoadBatteryLow": {
+    "description": "code load_battery_low (rust/service/src/load/rules.rs evaluate)",
+    "placeholders": {
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLoadDiskEta": "Disk full in about {min, plural, =1{1 minute} other{{min} minutes}} ({mount}, {pct}% left)",
+  "@svcLoadDiskEta": {
+    "description": "code load_disk_eta (rust/service/src/load/rules.rs evaluate)",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "mount": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLoadDiskEtaIn": "Disk full in about {min, plural, =1{1 minute} other{{min} minutes}} ({mount}, {pct}% left, holds {path})",
+  "@svcLoadDiskEtaIn": {
+    "description": "code load_disk_eta_in (rust/service/src/load/rules.rs evaluate (names a folder))",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "mount": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "String"
+      },
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLoadDiskLow": "Only {gb} GB of disk left ({mount}, {pct}% left)",
+  "@svcLoadDiskLow": {
+    "description": "code load_disk_low (rust/service/src/load/rules.rs evaluate)",
+    "placeholders": {
+      "gb": {
+        "type": "String"
+      },
+      "mount": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLoadDiskLowIn": "Only {gb} GB of disk left ({mount}, {pct}% left, holds {path})",
+  "@svcLoadDiskLowIn": {
+    "description": "code load_disk_low_in (rust/service/src/load/rules.rs evaluate (names a folder))",
+    "placeholders": {
+      "gb": {
+        "type": "String"
+      },
+      "mount": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "String"
+      },
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "svcLoadInodeLow": "Only {pct}% of inodes left ({mount})",
+  "@svcLoadInodeLow": {
+    "description": "code load_inode_low (rust/service/src/load/rules.rs evaluate)",
+    "placeholders": {
+      "pct": {
+        "type": "String"
+      },
+      "mount": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdManifestNotJson": "The update list is not valid JSON.",
+  "@svcUpdManifestNotJson": {
+    "description": "code upd_manifest_not_json (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdManifestNoVersion": "The update list has no version number.",
+  "@svcUpdManifestNoVersion": {
+    "description": "code upd_manifest_no_version (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdManifestBadVersion": "The version number in the update list cannot be read.",
+  "@svcUpdManifestBadVersion": {
+    "description": "code upd_manifest_bad_version (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdManifestBadAsset": "A package entry in the update list is malformed.",
+  "@svcUpdManifestBadAsset": {
+    "description": "code upd_manifest_bad_asset (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdManifestNoUrl": "The update list has no download address.",
+  "@svcUpdManifestNoUrl": {
+    "description": "code upd_manifest_no_url (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdManifestNoSha": "The update list has no checksum.",
+  "@svcUpdManifestNoSha": {
+    "description": "code upd_manifest_no_sha (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdManifestNoSize": "The update list has no file size.",
+  "@svcUpdManifestNoSize": {
+    "description": "code upd_manifest_no_size (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdManifestNotHttps": "The download address is not https.",
+  "@svcUpdManifestNotHttps": {
+    "description": "code upd_manifest_not_https (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdManifestBadSha": "The checksum in the update list is malformed.",
+  "@svcUpdManifestBadSha": {
+    "description": "code upd_manifest_bad_sha (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdManifestZeroSize": "The file size in the update list is 0.",
+  "@svcUpdManifestZeroSize": {
+    "description": "code upd_manifest_zero_size (rust/update/src/lib.rs parse_manifest_for)"
+  },
+  "svcUpdHttp": "The update server answered HTTP {status}.",
+  "@svcUpdHttp": {
+    "description": "code upd_http (rust/update/src/fetch.rs curl_reason)",
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdCurlExit": "The download stopped (curl exit code {exit}).",
+  "@svcUpdCurlExit": {
+    "description": "code upd_curl_exit (rust/update/src/fetch.rs curl_reason)",
+    "placeholders": {
+      "exit": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdBadProxy": "The proxy address is not valid.",
+  "@svcUpdBadProxy": {
+    "description": "code upd_bad_proxy (rust/update/src/fetch.rs validate_proxy)"
+  },
+  "svcUpdNoCacheDir": "Cannot create the download folder.",
+  "@svcUpdNoCacheDir": {
+    "description": "code upd_no_cache_dir (rust/update/src/fetch.rs)"
+  },
+  "svcUpdNoCurl": "Cannot run curl.",
+  "@svcUpdNoCurl": {
+    "description": "code upd_no_curl (rust/update/src/fetch.rs)"
+  },
+  "svcUpdManifestUnreadable": "Cannot read the downloaded update list.",
+  "@svcUpdManifestUnreadable": {
+    "description": "code upd_manifest_unreadable (rust/update/src/fetch.rs fetch_manifest_for_with_proxy)"
+  },
+  "svcUpdNoLatestJson": "The latest release has no latest.json (404).",
+  "@svcUpdNoLatestJson": {
+    "description": "code upd_no_latest_json (rust/update/src/fetch.rs fetch_manifest_for_with_proxy)"
+  },
+  "svcUpdBadVersion": "The version number cannot be read.",
+  "@svcUpdBadVersion": {
+    "description": "code upd_bad_version (rust/update/src/fetch.rs download_with_proxy, apply.rs verify, svc-macos/src/update.rs check_once)"
+  },
+  "svcUpdNoFreeSpaceInfo": "Cannot tell how much disk space is free.",
+  "@svcUpdNoFreeSpaceInfo": {
+    "description": "code upd_no_free_space_info (rust/update/src/fetch.rs download_with_proxy)"
+  },
+  "svcUpdNoSpace": "Not enough free disk space.",
+  "@svcUpdNoSpace": {
+    "description": "code upd_no_space (rust/update/src/fetch.rs download_with_proxy)"
+  },
+  "svcUpdOldPart": "Cannot delete the old download.",
+  "@svcUpdOldPart": {
+    "description": "code upd_old_part (rust/update/src/fetch.rs download_with_proxy)"
+  },
+  "svcUpdWrongSize": "The download has the wrong size.",
+  "@svcUpdWrongSize": {
+    "description": "code upd_wrong_size (rust/update/src/fetch.rs download_with_proxy)"
+  },
+  "svcUpdDownloadUnreadable": "Cannot read the downloaded file.",
+  "@svcUpdDownloadUnreadable": {
+    "description": "code upd_download_unreadable (rust/update/src/fetch.rs download_with_proxy)"
+  },
+  "svcUpdWrongSha": "The download did not pass its checksum.",
+  "@svcUpdWrongSha": {
+    "description": "code upd_wrong_sha (rust/update/src/fetch.rs download_with_proxy)"
+  },
+  "svcUpdRenameFailed": "The download finished, but the file could not be renamed.",
+  "@svcUpdRenameFailed": {
+    "description": "code upd_rename_failed (rust/update/src/fetch.rs download_with_proxy)"
+  },
+  "svcUpdOldUnzipDir": "Cannot remove the old unpacked copy.",
+  "@svcUpdOldUnzipDir": {
+    "description": "code upd_old_unzip_dir (rust/update/src/apply.rs verify)"
+  },
+  "svcUpdNoDitto": "Cannot run ditto.",
+  "@svcUpdNoDitto": {
+    "description": "code upd_no_ditto (rust/update/src/apply.rs verify)"
+  },
+  "svcUpdUnzipFailed": "Unpacking failed (ditto exit code {exit}).",
+  "@svcUpdUnzipFailed": {
+    "description": "code upd_unzip_failed (rust/update/src/apply.rs verify)",
+    "placeholders": {
+      "exit": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdNoAppInZip": "The package has no rapp.app.",
+  "@svcUpdNoAppInZip": {
+    "description": "code upd_no_app_in_zip (rust/update/src/apply.rs verify)"
+  },
+  "svcUpdNewVersionUnreadable": "Cannot read the version number of the new version.",
+  "@svcUpdNewVersionUnreadable": {
+    "description": "code upd_new_version_unreadable (rust/update/src/apply.rs verify)"
+  },
+  "svcUpdZipVersion": "The package holds version {got}, not {want}.",
+  "@svcUpdZipVersion": {
+    "description": "code upd_zip_version (rust/update/src/apply.rs verify)",
+    "placeholders": {
+      "got": {
+        "type": "String"
+      },
+      "want": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdNoCodesign": "Cannot run codesign.",
+  "@svcUpdNoCodesign": {
+    "description": "code upd_no_codesign (rust/update/src/apply.rs verify_local)"
+  },
+  "svcUpdBadSignature": "The signature check failed.",
+  "@svcUpdBadSignature": {
+    "description": "code upd_bad_signature (rust/update/src/apply.rs verify_local)"
+  },
+  "svcUpdBadLocation": "rApp is not in a place it can be updated.",
+  "@svcUpdBadLocation": {
+    "description": "code upd_bad_location (rust/update/src/apply.rs install)"
+  },
+  "svcUpdStagingStuck": "Cannot remove the .rapp-new.app left from last time.",
+  "@svcUpdStagingStuck": {
+    "description": "code upd_staging_stuck (rust/update/src/apply.rs install)"
+  },
+  "svcUpdCannotMoveNew": "Cannot move the new version into place.",
+  "@svcUpdCannotMoveNew": {
+    "description": "code upd_cannot_move_new (rust/update/src/apply.rs install)"
+  },
+  "svcUpdLeftOldPrevious": "The older previous version is still in previous/.rapp-old.backup.",
+  "@svcUpdLeftOldPrevious": {
+    "description": "code upd_left_old_previous (rust/update/src/apply.rs install (joined part))"
+  },
+  "svcUpdLeftNew": "The version to install is still in .rapp-new.app.",
+  "@svcUpdLeftNew": {
+    "description": "code upd_left_new (rust/update/src/apply.rs install (joined part))"
+  },
+  "svcUpdPreviousStuck": "Cannot remove the old version in previous.",
+  "@svcUpdPreviousStuck": {
+    "description": "code upd_previous_stuck (rust/update/src/apply.rs install)"
+  },
+  "svcUpdCurrentPartial": "The current version was not moved completely. A whole copy is in previous.",
+  "@svcUpdCurrentPartial": {
+    "description": "code upd_current_partial (rust/update/src/apply.rs install)"
+  },
+  "svcUpdCannotMoveCurrent": "Cannot move the current version aside.",
+  "@svcUpdCannotMoveCurrent": {
+    "description": "code upd_cannot_move_current (rust/update/src/apply.rs install)"
+  },
+  "svcUpdSwapRestored": "Could not switch to the new version. The current one is back in place.",
+  "@svcUpdSwapRestored": {
+    "description": "code upd_swap_restored (rust/update/src/apply.rs install)"
+  },
+  "svcUpdSwapLeftPrevious": "Could not switch to the new version. The current one is in previous.",
+  "@svcUpdSwapLeftPrevious": {
+    "description": "code upd_swap_left_previous (rust/update/src/apply.rs install)"
+  },
+  "svcUpdSwapCopiedBack": "Could not switch to the new version. The current one was copied back from previous.",
+  "@svcUpdSwapCopiedBack": {
+    "description": "code upd_swap_copied_back (rust/update/src/apply.rs install)"
+  },
+  "svcUpdVersionInvalid": "The version number is not valid.",
+  "@svcUpdVersionInvalid": {
+    "description": "code upd_version_invalid (rust/update/src/headless.rs, winpkg.rs unpack; service update_dismiss)"
+  },
+  "svcUpdSameVersion": "This version is already running.",
+  "@svcUpdSameVersion": {
+    "description": "code upd_same_version (rust/update/src/headless.rs unpack)"
+  },
+  "svcUpdNoUnpackDir": "Cannot create the unpack folder: {error}",
+  "@svcUpdNoUnpackDir": {
+    "description": "code upd_no_unpack_dir (rust/update/src/headless.rs unpack)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdCannotUnpack": "Cannot unpack the download.",
+  "@svcUpdCannotUnpack": {
+    "description": "code upd_cannot_unpack (rust/update/src/headless.rs unpack)"
+  },
+  "svcUpdUnpackDirUnreadable": "Cannot read the unpack folder.",
+  "@svcUpdUnpackDirUnreadable": {
+    "description": "code upd_unpack_dir_unreadable (rust/update/src/headless.rs unpack)"
+  },
+  "svcUpdPackageWrongDir": "The package has the wrong folder inside.",
+  "@svcUpdPackageWrongDir": {
+    "description": "code upd_package_wrong_dir (rust/update/src/headless.rs unpack)"
+  },
+  "svcUpdPackageMissing": "The package is missing {name}.",
+  "@svcUpdPackageMissing": {
+    "description": "code upd_package_missing (rust/update/src/headless.rs unpack)",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdNewServiceFails": "The service of the new version does not start.",
+  "@svcUpdNewServiceFails": {
+    "description": "code upd_new_service_fails (rust/update/src/headless.rs unpack)"
+  },
+  "svcUpdNewServiceVersion": "The service of the new version reports the wrong version.",
+  "@svcUpdNewServiceVersion": {
+    "description": "code upd_new_service_version (rust/update/src/headless.rs unpack)"
+  },
+  "svcUpdCannotPlace": "Cannot put it into {path}: {error}",
+  "@svcUpdCannotPlace": {
+    "description": "code upd_cannot_place (rust/update/src/headless.rs unpack)",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdNotUnpacked": "Version {version} has not been unpacked.",
+  "@svcUpdNotUnpacked": {
+    "description": "code upd_not_unpacked (rust/update/src/headless.rs switch_to)",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdCannotPoint": "Cannot change {link}: {error}",
+  "@svcUpdCannotPoint": {
+    "description": "code upd_cannot_point (rust/update/src/headless.rs switch_to, roll_back)",
+    "placeholders": {
+      "link": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcNoPrevious": "There is no previous version.",
+  "@svcNoPrevious": {
+    "description": "code no_previous (rust/service/src/update.rs NO_PREVIOUS (update_rollback reply), headless.rs roll_back, svc-macos/src/update.rs NO_PREVIOUS)"
+  },
+  "svcUpdPreviousGone": "The files of the previous version are gone.",
+  "@svcUpdPreviousGone": {
+    "description": "code upd_previous_gone (rust/update/src/headless.rs roll_back)"
+  },
+  "svcUpdNoTempDir": "Cannot create a temporary folder.",
+  "@svcUpdNoTempDir": {
+    "description": "code upd_no_temp_dir (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdNoTar": "Cannot run tar.",
+  "@svcUpdNoTar": {
+    "description": "code upd_no_tar (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdUntarFailed": "Unpacking failed (exit code {exit}).",
+  "@svcUpdUntarFailed": {
+    "description": "code upd_untar_failed (rust/update/src/winpkg.rs unpack)",
+    "placeholders": {
+      "exit": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdPkgMissing": "The update package is missing {name}.",
+  "@svcUpdPkgMissing": {
+    "description": "code upd_pkg_missing (rust/update/src/winpkg.rs unpack)",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdPkgVersionMismatch": "The version number in the package does not match.",
+  "@svcUpdPkgVersionMismatch": {
+    "description": "code upd_pkg_version_mismatch (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdSumsBadLine": "FILES.sha256 is malformed.",
+  "@svcUpdSumsBadLine": {
+    "description": "code upd_sums_bad_line (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdSumsBadHash": "A checksum in FILES.sha256 is malformed.",
+  "@svcUpdSumsBadHash": {
+    "description": "code upd_sums_bad_hash (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdSumsBadPath": "FILES.sha256 lists a path that is not allowed.",
+  "@svcUpdSumsBadPath": {
+    "description": "code upd_sums_bad_path (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdSumsUnreadableFile": "Cannot read a file listed in FILES.sha256.",
+  "@svcUpdSumsUnreadableFile": {
+    "description": "code upd_sums_unreadable_file (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdPkgCheckFailed": "A file in the update package did not pass its checksum.",
+  "@svcUpdPkgCheckFailed": {
+    "description": "code upd_pkg_check_failed (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdSumsEmpty": "FILES.sha256 is empty.",
+  "@svcUpdSumsEmpty": {
+    "description": "code upd_sums_empty (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdSumsMissing": "FILES.sha256 does not cover {name}.",
+  "@svcUpdSumsMissing": {
+    "description": "code upd_sums_missing (rust/update/src/winpkg.rs unpack)",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdMarkFailed": "Cannot mark the unpacked version as complete.",
+  "@svcUpdMarkFailed": {
+    "description": "code upd_mark_failed (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdMoveVersionDir": "Cannot move the version folder.",
+  "@svcUpdMoveVersionDir": {
+    "description": "code upd_move_version_dir (rust/update/src/winpkg.rs unpack)"
+  },
+  "svcUpdNoPlatformPkg": "latest.json has no package for this platform.",
+  "@svcUpdNoPlatformPkg": {
+    "description": "code upd_no_platform_pkg (rust/service/src/update_linux.rs fetch_and_unpack)"
+  },
+  "svcUpdManifestChanged": "latest.json now lists another version. It will try again next time.",
+  "@svcUpdManifestChanged": {
+    "description": "code upd_manifest_changed (rust/service/src/update_linux.rs fetch_and_unpack)"
+  },
+  "svcManualInstall": "The new version is signed differently. Install it by hand from the release page.",
+  "@svcManualInstall": {
+    "description": "code manual_install (rust/service/src/update_mac.rs MANUAL_INSTALL_TEXT (daemon code manual_install))"
+  },
+  "svcUpdCmdFailed": "{what} failed.",
+  "@svcUpdCmdFailed": {
+    "description": "code upd_cmd_failed (rust/service/src/update_mac.rs SocketSwitcher::call, update_win.rs PipeSwitcher)",
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdNoPipe": "Cannot find the rapp-svc pipe.",
+  "@svcUpdNoPipe": {
+    "description": "code upd_no_pipe (rust/service/src/update_win.rs PipeSwitcher)"
+  },
+  "svcUpdLeftover": "The last update left files behind. Delete .rapp-new.app next to rapp.app, or .rapp-old.backup / .rapp-old.app in previous.",
+  "@svcUpdLeftover": {
+    "description": "code upd_leftover (rust/service/src/update.rs LEFTOVER (status error; update_apply/update_rollback reply error_code))"
+  },
+  "svcStillOpen": "rApp is still open.",
+  "@svcStillOpen": {
+    "description": "code still_open (rust/service/src/update.rs STILL_OPEN (status error_code too))"
+  },
+  "svcNotLaunchd": "The service was not started by the system. Install the pkg by hand from the release page.",
+  "@svcNotLaunchd": {
+    "description": "code not_launchd (rust/service/src/update.rs NOT_LAUNCHD)"
+  },
+  "svcNeedsAdmin": "This update needs an administrator password.",
+  "@svcNeedsAdmin": {
+    "description": "code needs_admin (rust/service/src/update.rs NEEDS_ADMIN)"
+  },
+  "svcUpdBadUrl": "The update address is not valid.",
+  "@svcUpdBadUrl": {
+    "description": "code upd_bad_url (rust/service/src/update.rs BAD_URL)"
+  },
+  "svcNothingToInstall": "There is no new version to install.",
+  "@svcNothingToInstall": {
+    "description": "code nothing_to_install (rust/service/src/update.rs NOTHING_TO_INSTALL)"
+  },
+  "svcUpdTakeOverFailed": "The new version did not start, so rApp went back to the previous version.",
+  "@svcUpdTakeOverFailed": {
+    "description": "code upd_take_over_failed (rust/service/src/update.rs TAKE_OVER_FAILED, svc-windows/src/update.rs TAKE_OVER_FAILED)"
+  },
+  "svcNotOwner": "The account that installed rApp does the updates.",
+  "@svcNotOwner": {
+    "description": "code not_owner (rust/service/src/update.rs BY_INSTALLER)"
+  },
+  "svcUpdUpgrading": "The remote computer is updating. Connect again in a moment.",
+  "@svcUpdUpgrading": {
+    "description": "code upd_upgrading (rust/service/src/update.rs UPGRADING (sent by peer.rs, peek.rs, term.rs: not coded yet))"
+  },
+  "svcUpdRestartVersion": "After the restart it is {now}, not {want}.",
+  "@svcUpdRestartVersion": {
+    "description": "code upd_restart_version (rust/service/src/update.rs on_start)",
+    "placeholders": {
+      "now": {
+        "type": "String"
+      },
+      "want": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdRestartUnknown": "After the restart the version is unknown, not {want}.",
+  "@svcUpdRestartUnknown": {
+    "description": "code upd_restart_unknown (rust/service/src/update.rs on_start)",
+    "placeholders": {
+      "want": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdTaskCrashed": "The {what} task stopped unexpectedly.",
+  "@svcUpdTaskCrashed": {
+    "description": "code upd_task_crashed (rust/service/src/update.rs task_crashed)",
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdNotAnswering": "{name} is not answering.",
+  "@svcUpdNotAnswering": {
+    "description": "code upd_not_answering (rust/service/src/update.rs pipeline)",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdDownloadFailed": "The download failed.",
+  "@svcUpdDownloadFailed": {
+    "description": "code upd_download_failed (rust/service/src/update.rs pipeline)"
+  },
+  "svcUpdDownloadTimeout": "The download timed out.",
+  "@svcUpdDownloadTimeout": {
+    "description": "code upd_download_timeout (rust/service/src/update.rs pipeline)"
+  },
+  "svcUpdNoPs": "Cannot read the list of running programs.",
+  "@svcUpdNoPs": {
+    "description": "code upd_no_ps (rust/service/src/update.rs procs_in_use)"
+  },
+  "svcUpdPreviousVersionUnreadable": "Cannot read the version number of the previous version.",
+  "@svcUpdPreviousVersionUnreadable": {
+    "description": "code upd_previous_version_unreadable (rust/service/src/update.rs put_in_place)"
+  },
+  "svcNeedsConfirm": "This needs your confirmation.",
+  "@svcNeedsConfirm": {
+    "description": "code needs_confirm (rust/service/src/update.rs apply)"
+  },
+  "svcUpdDaemonUnreachable": "Cannot reach rapp-daemon.",
+  "@svcUpdDaemonUnreachable": {
+    "description": "code upd_daemon_unreachable (rust/svc-macos/src/client.rs request)"
+  },
+  "svcUpdDaemonSend": "Cannot send the request to rapp-daemon.",
+  "@svcUpdDaemonSend": {
+    "description": "code upd_daemon_send (rust/svc-macos/src/client.rs request)"
+  },
+  "svcUpdDaemonSilent": "rapp-daemon did not answer.",
+  "@svcUpdDaemonSilent": {
+    "description": "code upd_daemon_silent (rust/svc-macos/src/client.rs request)"
+  },
+  "svcUpdDaemonPartial": "The answer from rapp-daemon was cut off.",
+  "@svcUpdDaemonPartial": {
+    "description": "code upd_daemon_partial (rust/svc-macos/src/client.rs request)"
+  },
+  "svcUpdDaemonGarbled": "The answer from rapp-daemon cannot be read.",
+  "@svcUpdDaemonGarbled": {
+    "description": "code upd_daemon_garbled (rust/svc-macos/src/client.rs request)"
+  },
+  "svcUpdNotDownloaded": "The new version has not finished downloading.",
+  "@svcUpdNotDownloaded": {
+    "description": "code upd_not_downloaded (rust/svc-macos/src/update.rs NOT_READY)"
+  },
+  "svcUpdCannotMakeDir": "Cannot create {path}: {error}",
+  "@svcUpdCannotMakeDir": {
+    "description": "code upd_cannot_make_dir (rust/svc-macos/src/update.rs secure_cache)",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdNoMacPkg": "The update server has no package for this Mac.",
+  "@svcUpdNoMacPkg": {
+    "description": "code upd_no_mac_pkg (rust/svc-macos/src/update.rs run_fetch_with_proxy)"
+  },
+  "svcUpdFeedVersion": "The update server now offers {got}, not {want}.",
+  "@svcUpdFeedVersion": {
+    "description": "code upd_feed_version (rust/svc-macos/src/update.rs fetch_verify_inner)",
+    "placeholders": {
+      "got": {
+        "type": "String"
+      },
+      "want": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdNewVersionMismatch": "The version number of the new version does not match.",
+  "@svcUpdNewVersionMismatch": {
+    "description": "code upd_new_version_mismatch (rust/svc-macos/src/update.rs apply_inner)"
+  },
+  "svcUpdNoPermissionApps": "No permission to replace rapp.app in /Applications.",
+  "@svcUpdNoPermissionApps": {
+    "description": "code upd_no_permission_apps (rust/svc-macos/src/update.rs install)"
+  },
+  "svcUpdDirNotDir": "{path} is not a folder (it may be a symbolic link), so it is not used.",
+  "@svcUpdDirNotDir": {
+    "description": "code upd_dir_not_dir (rust/svc-macos/src/secure.rs trusted_dir)",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdDirOwner": "{path} belongs to uid {uid}, so it is not used.",
+  "@svcUpdDirOwner": {
+    "description": "code upd_dir_owner (rust/svc-macos/src/secure.rs trusted_dir)",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "uid": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdDirWritable": "Other users can write to {path}, so it is not used.",
+  "@svcUpdDirWritable": {
+    "description": "code upd_dir_writable (rust/svc-macos/src/secure.rs trusted_dir)",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdSignatureMismatch": "The signature does not match.",
+  "@svcUpdSignatureMismatch": {
+    "description": "code upd_signature_mismatch (rust/svc-windows/src/update.rs SIGNATURE_MISMATCH)"
+  },
+  "svcUpdNoWindowsPkg": "The update list has no Windows version.",
+  "@svcUpdNoWindowsPkg": {
+    "description": "code upd_no_windows_pkg (rust/svc-windows/src/update.rs run_fetch_with_proxy)"
+  },
+  "svcGateSays": "{who} wants to {act}",
+  "@svcGateSays": {
+    "description": "code gate_says (rust/term/src/gate/words.rs headline(): who and act)",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "act": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateSaysIn": "{who} wants to {act} in {project}",
+  "@svcGateSaysIn": {
+    "description": "code gate_says_in (rust/term/src/gate/words.rs headline(): who, project and act)",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "project": {
+        "type": "String"
+      },
+      "act": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateSaysWhy": "{says}. {why}",
+  "@svcGateSaysWhy": {
+    "description": "code gate_says_why (rust/term/src/gate/words.rs headline(): the line and why it cannot be taken back)",
+    "placeholders": {
+      "says": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateWhoHost": "Host",
+  "@svcGateWhoHost": {
+    "description": "code gate_who_host (rust/term/src/gate/words.rs headline(): the Host asks)"
+  },
+  "svcGateHalfJoin": ". ",
+  "@svcGateHalfJoin": {
+    "description": "code gate_half_join (rust/term/src/gate/words.rs headline(): how the halves are joined)"
+  },
+  "svcGateObjsTwo": "{a} and {b}",
+  "@svcGateObjsTwo": {
+    "description": "code gate_objs_two (rust/term/src/gate/words.rs objects(): two objects)",
+    "placeholders": {
+      "a": {
+        "type": "String"
+      },
+      "b": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateObjsMany": "{a}, {b} and others, {n} in all",
+  "@svcGateObjsMany": {
+    "description": "code gate_objs_many (rust/term/src/gate/words.rs objects(): more than two)",
+    "placeholders": {
+      "a": {
+        "type": "String"
+      },
+      "b": {
+        "type": "String"
+      },
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActDelete": "delete {objs}",
+  "@svcGateActDelete": {
+    "description": "code gate_act_delete (rust/term/src/gate/words.rs WHAT rm/rmdir/unlink (objs: the objects, from args a, b, n))",
+    "placeholders": {
+      "objs": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActDeleteFiles": "delete files",
+  "@svcGateActDeleteFiles": {
+    "description": "code gate_act_delete_files (rust/term/src/gate/words.rs WHAT rm)"
+  },
+  "svcGateActDeleteFolders": "delete folders",
+  "@svcGateActDeleteFolders": {
+    "description": "code gate_act_delete_folders (rust/term/src/gate/words.rs WHAT rmdir)"
+  },
+  "svcGateActPushTo": "push changes to {to}",
+  "@svcGateActPushTo": {
+    "description": "code gate_act_push_to (rust/term/src/gate/words.rs WHAT git push)",
+    "placeholders": {
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActPush": "push changes",
+  "@svcGateActPush": {
+    "description": "code gate_act_push (rust/term/src/gate/words.rs WHAT git push)"
+  },
+  "svcGateActCommit": "commit changes",
+  "@svcGateActCommit": {
+    "description": "code gate_act_commit (rust/term/src/gate/words.rs WHAT git commit)"
+  },
+  "svcGateActClean": "remove untracked files",
+  "@svcGateActClean": {
+    "description": "code gate_act_clean (rust/term/src/gate/words.rs WHAT git clean)"
+  },
+  "svcGateActReset": "reset changes",
+  "@svcGateActReset": {
+    "description": "code gate_act_reset (rust/term/src/gate/words.rs WHAT git reset)"
+  },
+  "svcGateActInstall": "install dependencies",
+  "@svcGateActInstall": {
+    "description": "code gate_act_install (rust/term/src/gate/words.rs WHAT npm/pip/cargo install)"
+  },
+  "svcGateActPublish": "publish a package",
+  "@svcGateActPublish": {
+    "description": "code gate_act_publish (rust/term/src/gate/words.rs WHAT npm/cargo publish)"
+  },
+  "svcGateActMergePr": "merge a PR",
+  "@svcGateActMergePr": {
+    "description": "code gate_act_merge_pr (rust/term/src/gate/words.rs WHAT gh pr merge)"
+  },
+  "svcGateActRelease": "publish a release",
+  "@svcGateActRelease": {
+    "description": "code gate_act_release (rust/term/src/gate/words.rs WHAT gh release)"
+  },
+  "svcGateActMove": "move {from} to {to}",
+  "@svcGateActMove": {
+    "description": "code gate_act_move (rust/term/src/gate/words.rs WHAT mv)",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActCopy": "copy {from} to {to}",
+  "@svcGateActCopy": {
+    "description": "code gate_act_copy (rust/term/src/gate/words.rs WHAT cp)",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActMake": "create {objs}",
+  "@svcGateActMake": {
+    "description": "code gate_act_make (rust/term/src/gate/words.rs WHAT mkdir (objs from args a, b, n))",
+    "placeholders": {
+      "objs": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActChange": "change {objs}",
+  "@svcGateActChange": {
+    "description": "code gate_act_change (rust/term/src/gate/words.rs WHAT touch/tee/sed -i/mv/cp (objs from args a, b, n))",
+    "placeholders": {
+      "objs": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActChangeFiles": "change files",
+  "@svcGateActChangeFiles": {
+    "description": "code gate_act_change_files (rust/term/src/gate/words.rs WHAT mv/cp/mkdir/touch/tee/sed -i)"
+  },
+  "svcGateActOpen": "open {app}",
+  "@svcGateActOpen": {
+    "description": "code gate_act_open (rust/term/src/gate/words.rs WHAT claude/codex/opencode/agy/dsh-tui)",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActSendTo": "send a request to {host}",
+  "@svcGateActSendTo": {
+    "description": "code gate_act_send_to (rust/term/src/gate/words.rs what() curl)",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActSend": "send a request",
+  "@svcGateActSend": {
+    "description": "code gate_act_send (rust/term/src/gate/words.rs what() curl)"
+  },
+  "svcGateActVisit": "visit {host}",
+  "@svcGateActVisit": {
+    "description": "code gate_act_visit (rust/term/src/gate/words.rs what() curl)",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateActVisitAny": "visit a website",
+  "@svcGateActVisitAny": {
+    "description": "code gate_act_visit_any (rust/term/src/gate/words.rs what() curl)"
+  },
+  "svcGateActLook": "look at files and status",
+  "@svcGateActLook": {
+    "description": "code gate_act_look (rust/term/src/gate/words.rs LOOK)"
+  },
+  "svcGateActUnknown": "run a command rApp cannot read",
+  "@svcGateActUnknown": {
+    "description": "code gate_act_unknown (rust/term/src/gate/words.rs UNKNOWN)"
+  },
+  "svcGateActSeveral": "do several things",
+  "@svcGateActSeveral": {
+    "description": "code gate_act_several (rust/term/src/gate/words.rs SEVERAL)"
+  },
+  "svcGateActAsked": "do something that always needs your answer",
+  "@svcGateActAsked": {
+    "description": "code gate_act_asked (rust/term/src/gate/words.rs ASKED)"
+  },
+  "svcGateActRun": "run {kind}",
+  "@svcGateActRun": {
+    "description": "code gate_act_run (rust/term/src/gate/words.rs act_of(): a kind with no row)",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateHalfGone": "What is deleted cannot be recovered",
+  "@svcGateHalfGone": {
+    "description": "code gate_half_gone (rust/term/src/gate/words.rs GONE)"
+  },
+  "svcGateHalfMoney": "It costs money",
+  "@svcGateHalfMoney": {
+    "description": "code gate_half_money (rust/term/src/gate/words.rs never_half Money)"
+  },
+  "svcGateHalfPublish": "It goes out in your name",
+  "@svcGateHalfPublish": {
+    "description": "code gate_half_publish (rust/term/src/gate/words.rs never_half Publish)"
+  },
+  "svcGateHalfSecurity": "It changes security settings",
+  "@svcGateHalfSecurity": {
+    "description": "code gate_half_security (rust/term/src/gate/words.rs never_half Security)"
+  },
+  "svcGateHalfPush": "A push cannot be taken back",
+  "@svcGateHalfPush": {
+    "description": "code gate_half_push (rust/term/src/gate/words.rs danger() git push)"
+  },
+  "svcGateHalfPublishPkg": "Once published, it cannot be taken back",
+  "@svcGateHalfPublishPkg": {
+    "description": "code gate_half_publish_pkg (rust/term/src/gate/words.rs danger() npm/cargo publish)"
+  },
+  "svcGateHalfMerge": "Undoing a merge takes another change",
+  "@svcGateHalfMerge": {
+    "description": "code gate_half_merge (rust/term/src/gate/words.rs danger() gh pr merge)"
+  },
+  "svcGateHalfRelease": "Others can see a release right away",
+  "@svcGateHalfRelease": {
+    "description": "code gate_half_release (rust/term/src/gate/words.rs danger() gh release)"
+  },
+  "svcGateHalfRequest": "A sent request cannot be taken back",
+  "@svcGateHalfRequest": {
+    "description": "code gate_half_request (rust/term/src/gate/words.rs danger() curl)"
+  },
+  "svcGateHalfReadFirst": "Read the command before you answer",
+  "@svcGateHalfReadFirst": {
+    "description": "code gate_half_read_first (rust/term/src/gate/words.rs READ_FIRST)"
+  },
+  "svcGateHeadAppUse": "{who} wants to use an app elsewhere",
+  "@svcGateHeadAppUse": {
+    "description": "code gate_head_app_use (rust/term/src/serve/commands/gated.rs ask(): a card with no title)",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateHeadRiskOff": "Remove external risk: {name}",
+  "@svcGateHeadRiskOff": {
+    "description": "code gate_head_risk_off (rust/term/src/serve/commands/gated.rs risk_off_card())",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateHeadAdopt": "Hand to Host: {name}",
+  "@svcGateHeadAdopt": {
+    "description": "code gate_head_adopt (rust/term/src/serve/commands/gated.rs adopt_card())",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateAskSend": "{who} wants to send a message to {app} on {device} (conversation “{chat}”)",
+  "@svcGateAskSend": {
+    "description": "code gate_ask_send (rust/service/src/app_cmd.rs nod(): the ask card title)",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      },
+      "app": {
+        "type": "String"
+      },
+      "chat": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateAskSendHost": "Host wants to send a message to {app} on {device} (conversation “{chat}”)",
+  "@svcGateAskSendHost": {
+    "description": "code gate_ask_send_host (rust/service/src/app_cmd.rs nod(): the ask card title, the Host asks)",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "app": {
+        "type": "String"
+      },
+      "chat": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateAskSendSome": "A terminal wants to send a message to {app} on {device} (conversation “{chat}”)",
+  "@svcGateAskSendSome": {
+    "description": "code gate_ask_send_some (rust/service/src/app_cmd.rs nod() SOME_TERM: a terminal whose name could not be had)",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "app": {
+        "type": "String"
+      },
+      "chat": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateTextRiskOff": "{who} wants to remove the external risk mark from “{name}”",
+  "@svcGateTextRiskOff": {
+    "description": "code gate_text_risk_off (rust/term/src/serve/commands/gated.rs risk_off_card() ask.text)",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateTextRiskOffSome": "A program outside rApp terminals wants to remove the external risk mark from “{name}”",
+  "@svcGateTextRiskOffSome": {
+    "description": "code gate_text_risk_off_some (rust/term/src/serve/commands/gated.rs risk_off_card() ask.text, no rApp terminal asks)",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateTextAdoptHost": "Host wants to take over “{name}”",
+  "@svcGateTextAdoptHost": {
+    "description": "code gate_text_adopt_host (rust/term/src/serve/commands/gated.rs adopt_card() ask.text, the Host asks)",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateTextAdopt": "{who} wants to hand “{name}” to Host",
+  "@svcGateTextAdopt": {
+    "description": "code gate_text_adopt (rust/term/src/serve/commands/gated.rs adopt_card() ask.text)",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateTextAdoptSome": "A program outside rApp terminals wants to hand “{name}” to Host",
+  "@svcGateTextAdoptSome": {
+    "description": "code gate_text_adopt_some (rust/term/src/serve/commands/gated.rs adopt_card() ask.text, no rApp terminal asks)",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "svcGateByNoTerm": "A program outside rApp terminals",
+  "@svcGateByNoTerm": {
+    "description": "code gate_by_no_term (rust/term/src/serve/gate.rs NO_TERM (card.by))"
+  },
+  "svcGateByRestart": "Automatic reopen",
+  "@svcGateByRestart": {
+    "description": "code gate_by_restart (rust/term/src/serve/gate.rs RESTARTER (card.by))"
+  },
+  "svcGateNoteRestart": "A terminal kept open was reopened and wants to run its command again",
+  "@svcGateNoteRestart": {
+    "description": "code gate_note_restart (rust/term/src/serve/gate.rs RESTART_NOTE (card.note))"
+  },
+  "svcGateNoteRestartAdopted": "A terminal handed to Host was reopened and wants to run its command again",
+  "@svcGateNoteRestartAdopted": {
+    "description": "code gate_note_restart_adopted (rust/term/src/serve/gate.rs RESTART_NOTE_ADOPTED (card.note))"
+  },
+  "svcGateAllowUse": "Allow use",
+  "@svcGateAllowUse": {
+    "description": "code gate_allow_use (rust/term/src/serve/gate.rs ALLOW_USE (card.allow))"
+  },
+  "svcGateAllowSend": "Allow sending",
+  "@svcGateAllowSend": {
+    "description": "code gate_allow_send (rust/term/src/serve/gate.rs ALLOW_SEND (card.allow))"
+  },
+  "svcGateAllowOff": "Allow removal",
+  "@svcGateAllowOff": {
+    "description": "code gate_allow_off (rust/term/src/serve/risk.rs ALLOW_OFF (card.allow))"
+  },
+  "svcGateAllowOn": "Allow handing over",
+  "@svcGateAllowOn": {
+    "description": "code gate_allow_on (rust/term/src/serve/adopt.rs ALLOW_ON (card.allow))"
+  },
+  "svcGateNeverDelete": "Changes that cannot be undone",
+  "@svcGateNeverDelete": {
+    "description": "code gate_never_delete (rust/term/src/gate/never.rs Never::label Delete (card.never_label))"
+  },
+  "svcGateNeverMoney": "Spending money",
+  "@svcGateNeverMoney": {
+    "description": "code gate_never_money (rust/term/src/gate/never.rs Never::label Money)"
+  },
+  "svcGateNeverPublish": "Acting in your name",
+  "@svcGateNeverPublish": {
+    "description": "code gate_never_publish (rust/term/src/gate/never.rs Never::label Publish)"
+  },
+  "svcGateNeverSecurity": "Changing security settings",
+  "@svcGateNeverSecurity": {
+    "description": "code gate_never_security (rust/term/src/gate/never.rs Never::label Security)"
+  },
+  "svcAdoptHost": "This is Host itself",
+  "@svcAdoptHost": {
+    "description": "code adopt_host (rust/term/src/serve/commands/adopt.rs not_to_adopt() why host (msg))"
+  },
+  "svcAdoptCrew": "Host already looks after it",
+  "@svcAdoptCrew": {
+    "description": "code adopt_crew (rust/term/src/serve/commands/adopt.rs not_to_adopt() why crew)"
+  },
+  "svcAdoptRisk": "A terminal marked external risk cannot be handed to Host",
+  "@svcAdoptRisk": {
+    "description": "code adopt_risk (rust/term/src/serve/commands/adopt.rs not_to_adopt() why risk)"
+  },
+  "svcAdoptFar": "It was opened from another computer",
+  "@svcAdoptFar": {
+    "description": "code adopt_far (rust/term/src/serve/commands/adopt.rs not_to_adopt() why far)"
+  },
+  "svcAdoptOld": "This terminal is too old to come back after a restart",
+  "@svcAdoptOld": {
+    "description": "code adopt_old (rust/term/src/serve/commands/adopt.rs not_to_adopt() why old)"
+  },
+  "svcLockNoId": "This device has no device ID yet.",
+  "@svcLockNoId": {
+    "description": "code lock_no_id (rust/hub/src/lock.rs NO_ID)"
+  },
+  "svcLockStaysPublic": "This computer is set as not yours. Set a password first, then change that in Settings.",
+  "@svcLockStaysPublic": {
+    "description": "code lock_stays_public (rust/hub/src/lock.rs STAYS_PUBLIC)"
+  },
+  "svcLockAlreadySet": "The app lock is already set up.",
+  "@svcLockAlreadySet": {
+    "description": "code lock_already_set (rust/hub/src/lock.rs ALREADY_SET)"
+  },
+  "svcLockPinLength": "The password must be 4 to 20 characters.",
+  "@svcLockPinLength": {
+    "description": "code lock_pin_length (rust/applock/src/rules.rs PIN_LENGTH)"
+  },
+  "svcLockNeedsPin": "A password is needed.",
+  "@svcLockNeedsPin": {
+    "description": "code lock_needs_pin (rust/applock/src/rules.rs NEEDS_PIN)"
+  },
+  "svcLockShortPin": "A password this short is easy to guess.",
+  "@svcLockShortPin": {
+    "description": "code lock_short_pin (rust/applock/src/pin.rs SHORT_PIN (warn))"
+  },
+  "svcWipeNoMarker": "Could not note that the erase started. If it is interrupted, it cannot pick up again: {error}",
+  "@svcWipeNoMarker": {
+    "description": "code wipe_no_marker (rust/applock/src/wipe.rs no_marker)",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcWipeNotDeleted": "Could not delete {path}: {error}",
+  "@svcWipeNotDeleted": {
+    "description": "code wipe_not_deleted (rust/applock/src/wipe.rs not_deleted)",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcWipeMarkerUnreadable": "Cannot read the erase record {path}: {error}",
+  "@svcWipeMarkerUnreadable": {
+    "description": "code wipe_marker_unreadable (rust/applock/src/wipe.rs resume_said)",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "svcWipeMarkerBroken": "The erase record {path} is damaged, so the erase cannot go on.",
+  "@svcWipeMarkerBroken": {
+    "description": "code wipe_marker_broken (rust/applock/src/wipe.rs resume_said)",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "svcAiBothNoQuota": "Claude and agy quota not linked",
+  "@svcAiBothNoQuota": {
+    "description": "code ai_both_no_quota (rust/service/src/ai_usage/mod.rs missing_why): both at once"
   }
 }

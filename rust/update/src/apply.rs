@@ -2,8 +2,10 @@
 
 use crate::fetch::{Failure, Stage};
 use crate::runner::{Runner, CODESIGN, DITTO, LSREGISTER, PLUTIL};
+use crate::said;
 use crate::{canonical_version, parse_dr};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -48,6 +50,11 @@ fn s(p: &Path) -> String {
 
 fn fail(reason: impl Into<String>) -> Failure {
     Failure { stage: Stage::Verify, reason: reason.into() }
+}
+
+/// Fixed words with their code (no blanks).
+fn say(code: &str, zh: &str) -> String {
+    said::say(code, json!({}), zh)
 }
 
 fn remove_dir(p: &Path) -> io::Result<()> {
@@ -100,22 +107,26 @@ pub struct Verified {
 
 /// Unpacks `zip` into `<dir>/<x.y.z>/` and checks signature, version and designated requirement.
 pub fn verify(r: &dyn Runner, zip: &Path, dir: &Path, version: &str, current_dr: &str) -> Result<Verified, Failure> {
-    let v = canonical_version(version).ok_or_else(|| fail("版本号无法解析"))?;
+    let v = canonical_version(version).ok_or_else(|| fail(say("upd_bad_version", "版本号无法解析")))?;
     let dest = dir.join(&v);
-    remove_dir(&dest).map_err(|_| fail("清不掉旧的解压目录"))?;
-    let o = r.run(DITTO, &["-x".into(), "-k".into(), s(zip), s(&dest)]).map_err(|_| fail("无法运行 ditto"))?;
+    remove_dir(&dest).map_err(|_| fail(say("upd_old_unzip_dir", "清不掉旧的解压目录")))?;
+    let o = r.run(DITTO, &["-x".into(), "-k".into(), s(zip), s(&dest)]).map_err(|_| fail(say("upd_no_ditto", "无法运行 ditto")))?;
     if o.code != 0 {
-        return Err(fail(format!("解压失败（ditto 退出码 {}）", o.code)));
+        return Err(fail(said::say(
+            "upd_unzip_failed",
+            json!({"exit": o.code.to_string()}),
+            format!("解压失败（ditto 退出码 {}）", o.code),
+        )));
     }
     let app = dest.join("rapp.app");
     if !app.is_dir() {
-        return Err(fail("包里没有 rapp.app"));
+        return Err(fail(say("upd_no_app_in_zip", "包里没有 rapp.app")));
     }
     verify_local(r, &app)?;
-    let got = bundle_version(r, &app).ok_or_else(|| fail("读不到新版的版本号"))?;
+    let got = bundle_version(r, &app).ok_or_else(|| fail(say("upd_new_version_unreadable", "读不到新版的版本号")))?;
     if got != v {
         let got: String = got.chars().take(32).collect();
-        return Err(fail(format!("包里的版本是 {got}，不是 {v}")));
+        return Err(fail(said::say("upd_zip_version", json!({"got": &got, "want": &v}), format!("包里的版本是 {got}，不是 {v}"))));
     }
     let signature_changed = !same_signer(current_dr, designated(r, &app).as_deref().unwrap_or_default());
     Ok(Verified { app, signature_changed })
@@ -124,9 +135,9 @@ pub fn verify(r: &dyn Runner, zip: &Path, dir: &Path, version: &str, current_dr:
 /// Signature check only: used for going back to `previous/`, an app this machine already ran.
 pub fn verify_local(r: &dyn Runner, app: &Path) -> Result<(), Failure> {
     let args = ["--verify".into(), "--deep".into(), "--strict".into(), s(app)];
-    let o = r.run(CODESIGN, &args).map_err(|_| fail("无法运行 codesign"))?;
+    let o = r.run(CODESIGN, &args).map_err(|_| fail(say("upd_no_codesign", "无法运行 codesign")))?;
     if o.code != 0 {
-        return Err(fail("签名校验没通过"));
+        return Err(fail(say("upd_bad_signature", "签名校验没通过")));
     }
     Ok(())
 }
@@ -190,26 +201,29 @@ pub fn install(r: &dyn Runner, new_app: &Path, bundle: &Path, previous_dir: &Pat
             failed(m)
         }
     };
-    let staging = bundle.parent().ok_or_else(|| failed("安装位置不对"))?.join(".rapp-new.app");
+    let staging = bundle.parent().ok_or_else(|| failed(&say("upd_bad_location", "安装位置不对")))?.join(".rapp-new.app");
     let prev = previous_app(previous_dir);
     // The old previous waits here until the swap has succeeded.
     let aside = previous_dir.join(ASIDE);
 
     // ① stage the new app next to the bundle, on the same volume. move_dir cleans up after itself.
-    remove_dir(&staging).map_err(|e| admin_or(&e, "清不掉上次留下的 .rapp-new.app"))?;
-    move_dir(r, new_app, &staging).map_err(|e| admin_or(&e, "搬不动新版"))?;
+    remove_dir(&staging).map_err(|e| admin_or(&e, &say("upd_staging_stuck", "清不掉上次留下的 .rapp-new.app")))?;
+    move_dir(r, new_app, &staging).map_err(|e| admin_or(&e, &say("upd_cannot_move_new", "搬不动新版")))?;
 
     // Puts the old previous and the staged app back; `e` decides NeedsAdmin only when nothing is left over.
     let undo = |m: &str, e: Option<&io::Error>| {
         let mut left = Vec::new();
         if aside.exists() && (prev.exists() || std::fs::rename(&aside, &prev).is_err()) {
-            left.push("原来的上一版留在 previous/.rapp-old.backup");
+            left.push(say("upd_left_old_previous", "原来的上一版留在 previous/.rapp-old.backup"));
         }
         if move_dir(r, &staging, new_app).is_err() {
-            left.push("要装的那一版留在 .rapp-new.app");
+            left.push(say("upd_left_new", "要装的那一版留在 .rapp-new.app"));
         }
         match e {
-            _ if !left.is_empty() => InstallError::Failed(format!("{m}；{}", left.join("；"))),
+            _ if !left.is_empty() => {
+                let parts: Vec<&str> = std::iter::once(m).chain(left.iter().map(String::as_str)).collect();
+                InstallError::Failed(said::join(&parts, "；"))
+            }
             Some(e) => admin_or(e, m),
             None => failed(m),
         }
@@ -223,36 +237,36 @@ pub fn install(r: &dyn Runner, new_app: &Path, bundle: &Path, previous_dir: &Pat
         }
     });
     if cleared.is_err() {
-        return Err(undo("清不掉 previous 里的旧版", None));
+        return Err(undo(&say("upd_previous_stuck", "清不掉 previous 里的旧版"), None));
     }
 
     // ③ move the current app aside. If move_dir left a copy at `prev`, `bundle` may be incomplete.
     if let Err(e) = move_dir(r, bundle, &prev) {
         if prev.exists() {
-            return Err(undo("当前版没搬完整，完整的一份在 previous 里", None));
+            return Err(undo(&say("upd_current_partial", "当前版没搬完整，完整的一份在 previous 里"), None));
         }
-        return Err(undo("搬不动当前版", Some(&e)));
+        return Err(undo(&say("upd_cannot_move_current", "搬不动当前版"), Some(&e)));
     }
 
     // ④ the atomic swap; on failure put the current app back at `bundle` first. Whatever else
     // fails, `bundle` must not stay empty: the system service's launchd jobs point into it.
     if r.rename(&staging, bundle).is_err() {
         let m = if move_dir(r, &prev, bundle).is_ok() {
-            "换上新版失败，已还原"
+            say("upd_swap_restored", "换上新版失败，已还原")
         } else if std::fs::symlink_metadata(bundle).is_ok() {
             // move_dir could not clean up after itself; leave what is there alone.
-            "换上新版失败，当前版留在 previous 里"
+            say("upd_swap_left_previous", "换上新版失败，当前版留在 previous 里")
         } else if copy_back(r, &prev, bundle) {
-            "换上新版失败，已从 previous 复制还原"
+            say("upd_swap_copied_back", "换上新版失败，已从 previous 复制还原")
         } else if r.rename(&staging, bundle).is_ok() {
             // Nothing could put the current app back; the new one is a whole app too.
             let _ = remove_dir(&aside);
             unregister(r, &prev);
             return Ok(());
         } else {
-            "换上新版失败，当前版留在 previous 里"
+            say("upd_swap_left_previous", "换上新版失败，当前版留在 previous 里")
         };
-        return Err(undo(m, None));
+        return Err(undo(&m, None));
     }
     let _ = remove_dir(&aside);
     unregister(r, &prev);

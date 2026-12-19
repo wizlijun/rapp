@@ -12,14 +12,9 @@ use rapp_net::audit::{self, Line, Term};
 use rapp_net::trust::Trust;
 use std::path::Path;
 
-/// Who asks on the card of a kept terminal opened again, and what it adds (kept-restart spec §6).
+/// Who asks on the card of a kept terminal opened again, and what it adds (kept-restart spec §6): in `gate`, beside their codes.
 #[cfg(unix)]
-const RESTARTER: &str = "自动重开";
-#[cfg(unix)]
-const RESTART_NOTE: &str = "常驻终端重开了，要接着跑原来的命令";
-/// The same for a terminal handed to the Host (adopt-term spec §2.4).
-#[cfg(unix)]
-const RESTART_NOTE_ADOPTED: &str = "交给 Host 的终端重开了，要接着跑原来的命令";
+use crate::serve::gate::{RESTARTER, RESTART_NOTE, RESTART_NOTE_ADOPTED};
 
 /// What a terminal is like for a send (§4.4's table).
 #[derive(Debug, PartialEq)]
@@ -125,6 +120,19 @@ fn asked(v: Value) -> Value {
 
 /// What every key an `ask` may let through starts with.
 const APP_KEY: &str = "app:";
+/// The codes an ask's title may come as (`AskReq::title_code`): those of rapp-service's `app_cmd`.
+const ASK_TITLES: [&str; 3] = ["gate_ask_send", "gate_ask_send_host", "gate_ask_send_some"];
+/// The head of an ask card with no title, its code (`{who}`).
+const APP_USE: &str = "gate_head_app_use";
+/// The heads and texts of the cards that take off 外部风险 and hand a terminal to the Host, as codes (`{name}`, `{who}`;
+/// `_some` where no terminal of rApp's asks, `_host` where the Host does).
+const RISK_OFF_HEAD: &str = "gate_head_risk_off";
+const RISK_OFF_TEXT: &str = "gate_text_risk_off";
+const RISK_OFF_TEXT_SOME: &str = "gate_text_risk_off_some";
+const ADOPT_HEAD: &str = "gate_head_adopt";
+const ADOPT_TEXT: &str = "gate_text_adopt";
+const ADOPT_TEXT_SOME: &str = "gate_text_adopt_some";
+const ADOPT_TEXT_HOST: &str = "gate_text_adopt_host";
 
 /// What an `ask` asks (rapp app commands spec): `key` is what is let through, `allow` the allow button's words.
 #[derive(Deserialize, Debug)]
@@ -134,6 +142,12 @@ pub(crate) struct AskReq {
     pub grant: bool,
     #[serde(default)]
     pub title: String,
+    /// `title` as a code and its blanks, for the apps to say in their language (i18n spec §2.3): one of [ASK_TITLES]; any
+    /// other is left off the card.
+    #[serde(default)]
+    pub title_code: Option<String>,
+    #[serde(default)]
+    pub title_args: Option<Value>,
     #[serde(default)]
     pub allow: String,
     #[serde(default)]
@@ -207,7 +221,7 @@ pub(crate) fn answers_permission(st: &Status, seq: Option<u64>) -> bool {
 impl Worker {
     /// Who asks: the caller, whether it is on this device, its name, and whether it is this device's Host Agent terminal.
     async fn asker(&self, who: Option<Asker<'_>>) -> (Option<Caller>, bool, String, bool) {
-        let Some(Asker { caller, far }) = who else { return (None, false, "一个不在 rapp 终端里的程序".into(), false) };
+        let Some(Asker { caller, far }) = who else { return (None, false, gate::NO_TERM.into(), false) };
         if let Some(far) = far {
             return (Some(caller.clone()), false, far.name.clone(), false);
         }
@@ -389,12 +403,28 @@ impl Worker {
         }
         let verdict = if grant { Verdict::Kinds(vec![req.key.clone()]) } else { Verdict::Never(crate::gate::never::Never::Publish) };
         let title = crate::pty::window_card::plain(&req.title);
+        let head = match (title.is_empty(), req.title_code.as_deref(), &req.title_args) {
+            (true, ..) => {
+                let who = crate::pty::window_card::plain(&caller_name);
+                crate::gate::Headline {
+                    text: format!("{who} 要用别处的 app"),
+                    code: Some(gate::card_words(APP_USE, json!({ "who": who }))),
+                    ..Default::default()
+                }
+            }
+            (false, Some(c), args) if ASK_TITLES.contains(&c) && args.as_ref().is_none_or(Value::is_object) => crate::gate::Headline {
+                text: title,
+                code: Some(gate::card_words(c, args.clone().unwrap_or_else(|| json!({})))),
+                ..Default::default()
+            },
+            (false, ..) => crate::gate::Headline { text: title, ..Default::default() },
+        };
         let card = Card {
             seq: st.st().map_or(0, |s| s.seq) + 1,
             target: term_of(&st),
             caller,
             caller_here: here,
-            head: crate::gate::Headline { text: if title.is_empty() { format!("{} 要用别处的 app", crate::pty::window_card::plain(&caller_name)) } else { title }, unknown: false },
+            head,
             caller_name,
             caller_host: host,
             text: req.text.clone(),
@@ -448,13 +478,23 @@ impl Worker {
             return self.risk_off_result(&target, old.wid, hold, gone).await;
         }
         let name = crate::pty::window_card::plain(&st.name);
+        let who = crate::pty::window_card::plain(&caller_name);
+        let body = match caller {
+            None => gate::card_words(RISK_OFF_TEXT_SOME, json!({ "name": name })),
+            Some(_) => gate::card_words(RISK_OFF_TEXT, json!({ "who": who, "name": name })),
+        };
         let card = Card {
             seq: st.st().map_or(0, |s| s.seq) + 1,
             target: term_of(st),
             caller,
             caller_here: here,
-            head: crate::gate::Headline { text: format!("取消外部风险：{name}"), unknown: false },
-            text: format!("{} 要取消「{name}」的外部风险标", crate::pty::window_card::plain(&caller_name)),
+            head: crate::gate::Headline {
+                text: format!("取消外部风险：{name}"),
+                code: Some(gate::card_words(RISK_OFF_HEAD, json!({ "name": name }))),
+                body: Some(body),
+                ..Default::default()
+            },
+            text: format!("{who} 要取消「{name}」的外部风险标"),
             caller_name,
             caller_host: host,
             enter: false,
@@ -506,16 +546,27 @@ impl Worker {
             return self.adopt_card_result(&target, old.wid, hold, gone).await;
         }
         let name = crate::pty::window_card::plain(&st.name);
+        let who = crate::pty::window_card::plain(&caller_name);
         let text = match hosts {
             true => format!("Host 想要接管「{name}」"),
-            false => format!("{} 想把「{name}」交给 Host", crate::pty::window_card::plain(&caller_name)),
+            false => format!("{who} 想把「{name}」交给 Host"),
+        };
+        let body = match (hosts, &caller) {
+            (true, _) => gate::card_words(ADOPT_TEXT_HOST, json!({ "name": name })),
+            (false, None) => gate::card_words(ADOPT_TEXT_SOME, json!({ "name": name })),
+            (false, Some(_)) => gate::card_words(ADOPT_TEXT, json!({ "who": who, "name": name })),
         };
         let card = Card {
             seq: st.st().map_or(0, |s| s.seq) + 1,
             target: term_of(st),
             caller,
             caller_here: here,
-            head: crate::gate::Headline { text: format!("交给 Host：{name}"), unknown: false },
+            head: crate::gate::Headline {
+                text: format!("交给 Host：{name}"),
+                code: Some(gate::card_words(ADOPT_HEAD, json!({ "name": name }))),
+                body: Some(body),
+                ..Default::default()
+            },
             text,
             caller_name,
             caller_host: host,

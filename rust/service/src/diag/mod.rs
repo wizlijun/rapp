@@ -11,6 +11,7 @@ mod tests;
 pub use plans::{apply_at, log_at, show_at, Ask};
 
 use crate::forward::{admit, Caller};
+use crate::host::settings::{fail, Said};
 use crate::state::{Peer, State};
 use anyhow::Result;
 use chrono::{DateTime, Local};
@@ -31,6 +32,8 @@ pub const NOT_SUPPORTED: &str = "not_supported";
 pub const NO_TOOL: &str = "no_tool";
 /// The service has no data root (the testkit, prelogin).
 pub const NO_DATA: &str = "这台设备没有数据目录";
+/// [`NO_DATA`]'s code.
+pub const NO_DATA_CODE: &str = "diag_no_data";
 /// The start of the terminal's name: `资源诊断 <run>` (one still open from before must not take the name: `name taken`).
 pub const TERM_NAME: &str = "资源诊断";
 /// The first words of a Host's start command that only start another program: the AI tool is not one of them.
@@ -50,6 +53,8 @@ pub const PROMPT_MAX: usize = 32 * 1024;
 pub const START_WAIT: Duration = Duration::from_secs(110);
 pub const WAIT: Duration = Duration::from_secs(30);
 const ACTS: &str = "act 只能是 start、show、apply、log、prompt_get 或 prompt_set";
+/// [`ACTS`]'s code.
+const ACTS_CODE: &str = "diag_bad_act";
 
 /// The prompt until the user writes another (spec §4).
 pub const DEFAULT_PROMPT: &str = "\
@@ -96,11 +101,11 @@ pub fn prompt_get(root: &Path) -> Value {
 /// `prompt_set`: `text` written (empty: the default again); `{text, default}` as it is now.
 pub fn prompt_set(root: &Path, text: &str) -> Value {
     if text.len() > PROMPT_MAX {
-        return err("提示词太长了（最多 32 KB）");
+        return fail("diag_prompt_too_long", json!({"kb": PROMPT_MAX / 1024}), "提示词太长了（最多 32 KB）");
     }
     let text = if text.trim().is_empty() { DEFAULT_PROMPT } else { text };
     if let Err(e) = write_prompt(root, text) {
-        return err(&format!("提示词没写进去：{e}"));
+        return fail("diag_prompt_not_written", json!({"error": e}), &format!("提示词没写进去：{e}"));
     }
     json!({"ok": true, "default": text == DEFAULT_PROMPT, "text": text, "path": prompt_path(root)})
 }
@@ -114,12 +119,12 @@ fn write_prompt(root: &Path, text: &str) -> Result<(), String> {
 
 /// The AI tool to run (spec §3): the one asked for, else the first word of the Host's start command (not a [`WRAPPERS`]
 /// one), else the first of the table that `found` finds. Its program's name only: none of the Host's options (an analysis asks the person as usual).
-pub fn choose_tool(asked: Option<&str>, host_start: &[String], found: impl Fn(&str) -> bool) -> Result<String, String> {
+pub fn choose_tool(asked: Option<&str>, host_start: &[String], found: impl Fn(&str) -> bool) -> Result<String, Said> {
     if let Some(a) = asked.map(str::trim).filter(|a| !a.is_empty()) {
         return match tools::valid_program(a) {
-            true if no_first_line(a) => Err(NO_FIRST_LINE.into()),
+            true if no_first_line(a) => Err(Said::coded(NO_FIRST_LINE_CODE, json!({}), NO_FIRST_LINE)),
             true => Ok(a.to_string()),
-            false => Err(format!("工具名不对：{a:?}；{}", tools::PROGRAM_RULE)),
+            false => Err(Said::coded("diag_bad_tool", json!({"tool": format!("{a:?}")}), format!("工具名不对：{a:?}；{}", tools::PROGRAM_RULE))),
         };
     }
     let wrapper = |p: &str| WRAPPERS.iter().any(|w| p.eq_ignore_ascii_case(w));
@@ -136,6 +141,8 @@ fn no_first_line(program: &str) -> bool {
 
 /// Why dsh-tui, asked for by name, does not run an analysis.
 pub const NO_FIRST_LINE: &str = "dsh-tui 不能带第一句话启动，诊断请换一个工具（claude、codex、opencode、agy）";
+/// [`NO_FIRST_LINE`]'s code.
+pub const NO_FIRST_LINE_CODE: &str = "diag_no_first_line";
 /// The command line for `tool` with the one line it starts on (spec §3).
 pub fn argv_for(tool: &str, line: &str) -> Vec<String> {
     let mut v = vec![tool.to_string()];
@@ -233,6 +240,9 @@ pub fn section(dir: &Path, load: &Value, jobs: &Jobs) -> String {
     )
 }
 
+/// Why no run was made: a thousand this second.
+const TOO_MANY: &str = "这一秒的诊断太多了";
+
 /// A new run in `diag` named for `base` (`-2`… after it when that second has one already).
 fn new_run(diag: &Path, base: &str) -> Result<(String, PathBuf), String> {
     std::fs::create_dir_all(diag).map_err(|e| e.to_string())?;
@@ -245,7 +255,7 @@ fn new_run(diag: &Path, base: &str) -> Result<(String, PathBuf), String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err("这一秒的诊断太多了".into())
+    Err(TOO_MANY.into())
 }
 
 /// The run's folder with `TASK.md` (the prompt, the default one written first while there is none, then `section` for the
@@ -272,17 +282,26 @@ fn write_meta(dir: &Path, v: &Value) -> Result<(), String> {
 
 // ---- start ----
 
+/// 「诊断的文件夹没建成：…」: [`TOO_MANY`] has a code of its own, the rest are the system's words.
+fn dir_failed(why: &str) -> Value {
+    let say = format!("诊断的文件夹没建成：{why}");
+    match why == TOO_MANY {
+        true => fail("diag_too_many", json!({}), &say),
+        false => fail("diag_dir_failed", json!({"error": why}), &say),
+    }
+}
+
 /// `start` (spec §2): `{ok, run, term, name, tool, dir}`, `name` the terminal's. `macos`: whether this is a Mac (only there, first version).
 pub async fn start(state: &Arc<State>, asked: Option<&str>, macos: bool) -> Value {
     if !macos {
         return err(NOT_SUPPORTED);
     }
-    let Some(root) = state.own_name.data_root().map(Path::to_path_buf) else { return err(NO_DATA) };
+    let Some(root) = state.own_name.data_root().map(Path::to_path_buf) else { return fail(NO_DATA_CODE, json!({}), NO_DATA) };
     let home = rapp_net::config::user_home().unwrap_or_default();
     let host_start = crate::host::settings::host_start(state);
     let tool = match choose_tool(asked, &host_start, |p| crate::ai_usage::config::on_path(p, &home)) {
         Ok(t) => t,
-        Err(e) => return err(&e),
+        Err(e) => return e.err(),
     };
     let load = crate::load::serve::reply(state, false, false);
     let host = crate::host::settings::host_dir(state);
@@ -295,7 +314,7 @@ pub async fn start(state: &Arc<State>, asked: Option<&str>, macos: bool) -> Valu
     .unwrap_or_else(|e| Err(e.to_string()));
     let (run, dir) = match made {
         Ok(x) => x,
-        Err(e) => return err(&format!("诊断的文件夹没建成：{e}")),
+        Err(e) => return dir_failed(&e),
     };
     let argv = argv_for(&tool, &first_line(&dir.join(TASK_FILE)));
     // As a person's: no caller (spec §3).
@@ -305,7 +324,16 @@ pub async fn start(state: &Arc<State>, asked: Option<&str>, macos: bool) -> Valu
     if opened["ok"] != true {
         // No run that waits for plans nobody writes.
         let _ = std::fs::remove_dir_all(&dir);
-        let mut v = err(opened["error"].as_str().unwrap_or("终端没开成"));
+        let mut v = match opened["error"].as_str() {
+            Some(e) => {
+                let mut v = err(e);
+                if let Some(c) = opened["code"].as_str() {
+                    (v["code"], v["args"]) = (json!(c), opened["args"].clone());
+                }
+                v
+            }
+            None => fail("diag_term_failed", json!({}), "终端没开成"),
+        };
         v["tool"] = json!(tool);
         return v;
     }
@@ -328,12 +356,12 @@ pub async fn answer(state: &Arc<State>, op: Op, by: Value) -> Value {
     let host = crate::host::settings::host_dir(state);
     let approved = crate::host::cron::approved_path(state);
     let blocking = |f: Box<dyn FnOnce(&Path) -> Value + Send>| async move {
-        let Some(root) = root else { return err(NO_DATA) };
+        let Some(root) = root else { return fail(NO_DATA_CODE, json!({}), NO_DATA) };
         tokio::task::spawn_blocking(move || f(&root)).await.unwrap_or_else(|e| err(&e.to_string()))
     };
     let mut out = match act.as_str() {
         "start" => start(state, tool.as_deref(), cfg!(target_os = "macos")).await,
-        "show" => blocking(Box::new(move |root| show_at(root, host.as_deref(), run.as_deref()).unwrap_or_else(|e| err(&e)))).await,
+        "show" => blocking(Box::new(move |root| show_at(root, host.as_deref(), run.as_deref()).unwrap_or_else(|e| e.err()))).await,
         "apply" => {
             let ask = Ask { run: run.unwrap_or_default(), plan: plan.unwrap_or(0), sig: sig.unwrap_or_default() };
             let by = by.clone();
@@ -345,7 +373,7 @@ pub async fn answer(state: &Arc<State>, op: Op, by: Value) -> Value {
             let text = text.unwrap_or_default();
             blocking(Box::new(move |root| prompt_set(root, &text))).await
         }
-        _ => err(ACTS),
+        _ => fail(ACTS_CODE, json!({}), ACTS),
     };
     out["act"] = json!(act);
     // What changes something, and what opens a terminal; never what was written.

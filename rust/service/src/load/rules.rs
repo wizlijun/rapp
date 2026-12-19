@@ -1,6 +1,7 @@
 //! The 1 h ring and the warning rules (spec §5-§7). Every threshold lives here and nowhere else.
 
 use super::sample::*;
+use crate::components::Coded;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::cmp::Reverse;
@@ -26,14 +27,29 @@ pub struct Warning {
     pub item: String,
     pub level: Level,
     pub text: String,
+    /// `text` in the app's language (i18n spec §2.3): sent as `text_code` / `text_args`.
+    pub code: Option<Coded>,
     pub eta_min: Option<u64>,
+}
+
+/// The words of a warning and their code; none for an item at Normal (no words).
+type Text = (String, Option<Coded>);
+
+/// `text` with its code.
+fn coded(code: &str, args: Value, text: String) -> Text {
+    (text, Some(Coded::new(code, args)))
+}
+
+/// No words: the item is at Normal.
+fn quiet() -> Text {
+    (String::new(), None)
 }
 
 /// What the rules say about one item right now, before hysteresis.
 struct Raw {
     key: String,
     level: Level,
-    text: String,
+    text: Text,
     eta: Option<u64>,
 }
 
@@ -42,7 +58,7 @@ struct Held {
     key: String,
     level: Level,
     back_since: Option<u64>,
-    text: String,
+    text: Text,
     eta: Option<u64>,
 }
 
@@ -106,10 +122,26 @@ fn home_short(path: &str, home: Option<&str>) -> String {
     }
 }
 
-fn cover_hint(d: &Disk) -> String {
+/// The folder a disk warning names (a terminal's, else the first), `~` for the home.
+fn cover_path(d: &Disk) -> Option<String> {
     let home = d.paths.iter().find(|c| c.kind == CoverKind::Home).map(|c| c.path.as_str());
     let pick = d.paths.iter().find(|c| c.kind == CoverKind::Term).or_else(|| d.paths.first());
-    pick.map_or(String::new(), |c| format!("，含 {}", home_short(&c.path, home)))
+    pick.map(|c| home_short(&c.path, home))
+}
+
+fn cover_hint(d: &Disk) -> String {
+    cover_path(d).map_or(String::new(), |p| format!("，含 {p}"))
+}
+
+/// A disk's warning: `code` with `args` when it names no folder, `<code>_in` with the folder as `path` when it does.
+fn disk_text(d: &Disk, code: &str, mut args: Value, text: String) -> Text {
+    match cover_path(d) {
+        Some(p) => {
+            args["path"] = json!(p);
+            coded(&format!("{code}_in"), args, text)
+        }
+        None => coded(code, args, text),
+    }
 }
 
 fn free_frac(d: &Disk) -> Option<f64> {
@@ -150,7 +182,7 @@ impl History {
         for r in raws {
             let mut h = match old.iter().position(|h| h.key == r.key) {
                 Some(i) => old.swap_remove(i),
-                None => Held { key: r.key.clone(), level: Level::Normal, back_since: None, text: String::new(), eta: None },
+                None => Held { key: r.key.clone(), level: Level::Normal, back_since: None, text: quiet(), eta: None },
             };
             if r.level >= h.level {
                 h.back_since = None;
@@ -185,7 +217,7 @@ impl History {
             .held
             .iter()
             .filter(|h| h.level > Level::Normal)
-            .map(|h| Warning { item: h.key.clone(), level: h.level, text: h.text.clone(), eta_min: h.eta })
+            .map(|h| Warning { item: h.key.clone(), level: h.level, text: h.text.0.clone(), code: h.text.1.clone(), eta_min: h.eta })
             .collect();
         v.sort_by_key(|w| Reverse(w.level));
         v
@@ -216,16 +248,16 @@ impl History {
     fn evaluate(&self, now: u64) -> Vec<Raw> {
         let Some(s) = self.ring.back() else { return vec![] };
         let mut out = vec![];
-        let mut put = |key: &str, level, text: String, eta| out.push(Raw { key: key.into(), level, text, eta });
+        let mut put = |key: &str, level, text: Text, eta| out.push(Raw { key: key.into(), level, text, eta });
         type Get = fn(&Sample) -> Option<f32>;
-        let loads: [(&str, &str, Get); 2] = [
-            ("cpu", "CPU 持续 90% 以上", |s| s.cpu.as_ref().map(|c| c.pct)),
-            ("gpu", "GPU 持续 90% 以上", |s| s.gpu),
+        let loads: [(&str, &str, &str, Get); 2] = [
+            ("cpu", "CPU 持续 90% 以上", "load_cpu_busy", |s| s.cpu.as_ref().map(|c| c.pct)),
+            ("gpu", "GPU 持续 90% 以上", "load_gpu_busy", |s| s.gpu),
         ];
-        for (key, text, get) in loads {
+        for (key, text, code, get) in loads {
             if get(s).is_some() {
                 let busy = self.run_start(|x| get(x).is_some_and(|p| p >= 90.0)).is_some_and(|t| now.saturating_sub(t) >= SUSTAIN_S);
-                put(key, if busy { Level::Warn } else { Level::Normal }, text.into(), None);
+                put(key, if busy { Level::Warn } else { Level::Normal }, coded(code, json!({}), text.into()), None);
             }
         }
         if let Some(m) = s.mem.as_ref().filter(|m| m.total > 0) {
@@ -246,31 +278,35 @@ impl History {
             let by_trend = if eta.is_some() && !calm { Level::Warn } else { Level::Normal };
             let level = by_frac.max(by_press).max(by_trend);
             let (text, eta) = if level == Level::Normal {
-                (String::new(), None)
+                (quiet(), None)
             } else if by_frac >= by_press && by_frac >= by_trend {
-                (format!("内存只剩 {}%", pct_text(frac)), None)
+                let pct = pct_text(frac);
+                (coded("load_mem_low", json!({"pct": pct}), format!("内存只剩 {pct}%")), None)
             } else if by_press >= by_trend {
-                ("内存压力高".into(), None)
+                (coded("load_mem_pressure", json!({}), "内存压力高".into()), None)
             } else {
-                (format!("内存约 {} 分钟后用完", eta.unwrap_or(0)), eta)
+                let min = eta.unwrap_or(0);
+                (coded("load_mem_eta", json!({"min": min}), format!("内存约 {min} 分钟后用完")), eta)
             };
             put("mem", level, text, eta);
         }
         if let Some(h) = &s.heat {
             let hot = self.run_start(|x| x.heat.as_ref().is_some_and(|h| h.level >= HeatLevel::Hot));
             let (level, text) = match h.level {
-                HeatLevel::Serious | HeatLevel::Critical => (Level::Danger, "过热，系统正在降频".into()),
+                HeatLevel::Serious | HeatLevel::Critical => (Level::Danger, coded("load_overheat", json!({}), "过热，系统正在降频".into())),
                 HeatLevel::Hot if hot.is_some_and(|t| now.saturating_sub(t) >= SUSTAIN_S) => {
-                    (Level::Warn, format!("偏热已持续 {} 分钟", now.saturating_sub(hot.unwrap_or(now)) / 60))
+                    let min = now.saturating_sub(hot.unwrap_or(now)) / 60;
+                    (Level::Warn, coded("load_hot_for", json!({"min": min}), format!("偏热已持续 {min} 分钟")))
                 }
-                _ => (Level::Normal, String::new()),
+                _ => (Level::Normal, quiet()),
             };
             put("heat", level, text, None);
         }
         if let Some(b) = &s.battery {
             let low = !b.plugged;
             let level = lvl(low && b.pct <= 10.0, low && b.pct <= 20.0);
-            let text = if level > Level::Normal { format!("电池只剩 {}%，没接电源", b.pct.round() as i64) } else { String::new() };
+            let pct = b.pct.round() as i64;
+            let text = if level > Level::Normal { coded("load_battery_low", json!({"pct": pct}), format!("电池只剩 {pct}%，没接电源")) } else { quiet() };
             put("battery", level, text, None);
         }
         for d in s.disks.iter().filter(|d| !d.unreadable && d.total > 0) {
@@ -284,19 +320,27 @@ impl History {
                 _ => Level::Normal,
             };
             let level = stat.max(trend);
+            let pct = pct_text(frac);
             let (text, eta) = if level == Level::Normal {
-                (String::new(), None)
+                (quiet(), None)
             } else if trend >= stat {
                 let e = eta.unwrap_or(0);
-                (format!("磁盘约 {e} 分钟后写满（{}，剩 {}%{}）", d.mount, pct_text(frac), cover_hint(d)), eta)
+                let text = format!("磁盘约 {e} 分钟后写满（{}，剩 {pct}%{}）", d.mount, cover_hint(d));
+                (disk_text(d, "load_disk_eta", json!({"min": e, "mount": d.mount, "pct": pct}), text), eta)
             } else {
-                (format!("磁盘只剩 {:.1} GB（{}，剩 {}%{}）", avail / GB, d.mount, pct_text(frac), cover_hint(d)), None)
+                let gb = format!("{:.1}", avail / GB);
+                let text = format!("磁盘只剩 {gb} GB（{}，剩 {pct}%{}）", d.mount, cover_hint(d));
+                (disk_text(d, "load_disk_low", json!({"gb": gb, "mount": d.mount, "pct": pct}), text), None)
             };
             put(&format!("disk:{}", d.mount), level, text, eta);
             if let Some((ft, ff)) = d.files.filter(|f| f.0 > 0) {
                 let free = ff as f64 / ft as f64;
                 let level = lvl(free < 0.05, free < 0.10);
-                let text = if level > Level::Normal { format!("inode 只剩 {}%（{}）", pct_text(free), d.mount) } else { String::new() };
+                let pct = pct_text(free);
+                let text = match level > Level::Normal {
+                    true => coded("load_inode_low", json!({"pct": pct, "mount": d.mount}), format!("inode 只剩 {pct}%（{}）", d.mount)),
+                    false => quiet(),
+                };
                 put(&format!("inode:{}", d.mount), level, text, None);
             }
         }
@@ -409,6 +453,9 @@ impl History {
             .iter()
             .map(|w| {
                 let mut v = json!({"item": w.item, "level": to_json(w.level), "text": w.text});
+                if let Some(c) = &w.code {
+                    (v["text_code"], v["text_args"]) = (json!(c.code), c.args.clone());
+                }
                 if let Some(e) = w.eta_min {
                     v["eta_min"] = e.into();
                 }
@@ -501,6 +548,7 @@ mod tests {
         let w = &h.warnings()[0];
         assert_eq!((w.level, w.eta_min), (Level::Warn, Some(50)));
         assert_eq!(w.text, "磁盘约 50 分钟后写满（/，剩 1%）");
+        assert_eq!(w.code, Some(Coded::new("load_disk_eta", json!({"min": 50, "mount": "/", "pct": 1}))));
         let h = fill(2000 * GB, 1000 * GB, GB / 2);
         assert!(h.warnings().is_empty());
         assert!(h.snapshot(false)["disks"][0].get("eta_min").is_none());
@@ -575,6 +623,7 @@ mod tests {
         assert_eq!((b(19.0, false), b(9.0, false), b(5.0, true)), (Level::Warn, Level::Danger, Level::Normal));
         let h = one(Sample { battery: Some(Battery { pct: 19.0, plugged: false }), ..Default::default() });
         assert_eq!(h.warnings()[0].text, "电池只剩 19%，没接电源");
+        assert_eq!(h.warnings()[0].code, Some(Coded::new("load_battery_low", json!({"pct": 19}))));
     }
 
     fn pct_disk(pct: f64) -> Sample {
@@ -678,7 +727,8 @@ mod tests {
                  "paths": [{"kind": "data", "path": "/Volumes/nas/d"}]}
             ],
             "warnings": [{"item": "disk:/", "level": "warn",
-                          "text": "磁盘只剩 6.0 GB（/，剩 6%，含 ~/git/rapp）"}]
+                          "text": "磁盘只剩 6.0 GB（/，剩 6%，含 ~/git/rapp）",
+                          "text_code": "load_disk_low_in", "text_args": {"gb": "6.0", "mount": "/", "pct": 6, "path": "~/git/rapp"}}]
         });
         let mut h = History::new();
         h.push(s);

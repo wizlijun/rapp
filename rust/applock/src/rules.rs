@@ -95,8 +95,17 @@ fn tier(fails: u32) -> u64 {
     (WAIT_FIRST << shift).min(WAIT_MAX)
 }
 
+/// A password that is not 4 to 20 characters.
+const PIN_LENGTH: &str = "密码要 4 到 20 个字符";
+/// Code of [`PIN_LENGTH`].
+pub const PIN_LENGTH_CODE: &str = "lock_pin_length";
+/// Setting up a lock (not skipping it) without a password.
+const NEEDS_PIN: &str = "需要密码";
+/// Code of [`NEEDS_PIN`].
+pub const NEEDS_PIN_CODE: &str = "lock_needs_pin";
+
 fn rule_error() -> anyhow::Error {
-    anyhow::anyhow!("密码要 4 到 20 个字符")
+    crate::Said::new(PIN_LENGTH_CODE, PIN_LENGTH).into()
 }
 
 fn lock_after(owner: Owner) -> u64 {
@@ -246,7 +255,7 @@ impl Lock {
                 check_rules(pin).map_err(|_| rule_error())?;
                 self.new_record(owner, pin, false)
             }
-            (_, None) => anyhow::bail!("需要密码"),
+            (_, None) => return Err(crate::Said::new(NEEDS_PIN_CODE, NEEDS_PIN).into()),
         };
         save(&self.local, &rec)
     }

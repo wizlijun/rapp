@@ -3714,6 +3714,9 @@ async fn a_command_waits_for_a_person_and_runs_once_allowed() {
     let row = row_of(&w, &id).await;
     assert_eq!((&row["ps"]["app"], &row["ps"]["state"], &row["ps"]["ask"]["text"]), (&json!("rapp"), &json!("blocked"), &json!("touch made")), "{row}");
     assert_eq!((&row["card"]["kinds"], &row["card"]["by"]), (&json!(["touch"]), &json!("一个不在 rapp 终端里的程序")), "{row}");
+    // The service's words as codes beside them (i18n spec §2.3).
+    assert_eq!((&row["card"]["by_code"], &row["card"]["head"]["code"]), (&json!("gate_by_no_term"), &json!("gate_head")), "{row}");
+    assert_eq!(row["card"]["head"]["act"], json!({"code": "gate_act_change", "args": {"a": "made", "n": 1}}), "{row}");
     // Run again: the same card, no second one.
     assert_eq!(one(&w, send(None, &id, "touch made", 1)).await, json!({"error": "waiting", "term": id}));
     // Another send meanwhile: this terminal asks already.
@@ -3855,6 +3858,7 @@ async fn only_the_host_gets_what_is_open_and_never_is_never_open() {
     assert_eq!(one(&w, send(Some(&host), &id, "rm -rf /", 1)).await["error"], "waiting");
     let row = row_of(&w, &id).await;
     assert_eq!((&row["card"]["never"], &row["card"]["never_label"]), (&json!("delete"), &json!("追不回的删改")), "{row}");
+    assert_eq!(row["card"]["never_label_code"], "gate_never_delete", "{row}");
     w.ask(person(&id, &row["ps"]["seq"], "Rapp-Deny", None)).await;
     let last = audit_lines(root.path()).pop().unwrap();
     assert_eq!((&last["decision"], &last["host"]), (&json!("denied"), &json!(true)), "the Host's card: {last}");
@@ -4908,6 +4912,7 @@ const APP_KEY: &str = "app:dev2/claude-desktop";
 fn ask_req(who: Option<&str>, grant: bool, text: &str, hold: u64) -> Value {
     json!({"op": "ask", "here": DEV, "caller": who.map(caller), "key": APP_KEY, "grant": grant,
         "title": "Host 要往 Mac 的 Claude（对话「周报」）发一句话", "allow": if grant { "允许使用" } else { "允许发送" },
+        "title_code": "gate_ask_send_host", "title_args": {"device": "Mac", "app": "Claude", "chat": "周报"},
         "text": text, "hold": hold})
 }
 
@@ -5020,6 +5025,7 @@ async fn not_the_host_is_asked_though_the_key_is_open() {
     let card = row_of(&w, &other).await["card"].clone();
     // As if no grant was asked: its button says 「允许发送」, and it is always asked.
     assert_eq!((&card["by"], &card["allow"], &card["never"]), (&json!("other"), &json!("允许发送"), &json!("publish")), "{card}");
+    assert_eq!((&card["allow_code"], &card["never_label_code"], &card.get("by_code")), (&json!("gate_allow_send"), &json!("gate_never_publish"), &None), "{card}");
     w.stop().await;
 }
 
@@ -5034,6 +5040,8 @@ async fn an_allowed_grant_card_opens_the_key() {
     let row = row_of(&w, &host).await;
     assert_eq!((&row["card"]["allow"], &row["ps"]["ask"]["buttons"]), (&json!("允许使用"), &json!(["允许使用", "拒绝"])), "{row}");
     assert_eq!(row["ps"]["msg"], "Host 要往 Mac 的 Claude（对话「周报」）发一句话", "{row}");
+    let head = json!({"code": "gate_ask_send_host", "args": {"device": "Mac", "app": "Claude", "chat": "周报"}});
+    assert_eq!((&row["card"]["head"], &row["card"]["allow_code"]), (&head, &json!("gate_allow_use")), "{row}");
     assert!(trusted(root.path()).is_empty());
     let r = w.ask(json!({"op": "reply", "term": host, "seq": row["ps"]["seq"], "keys": ["Rapp-Allow-Once"], "by": "dev9"})).await;
     assert_eq!(r, [json!({"ok": true})]);
@@ -5478,6 +5486,8 @@ async fn risk_off_waits_for_a_person_on_a_card() {
     assert_eq!(row["risk"], true, "{row}");
     assert_eq!((&row["ps"]["app"], &row["ps"]["state"], &row["ps"]["msg"]), (&json!("rapp"), &json!("blocked"), &json!("取消外部风险：bot")), "{row}");
     assert_eq!((&row["card"]["allow"], &row["card"]["by"], &row["card"]["never"]), (&json!("允许取消"), &json!("host"), &json!("security")), "{row}");
+    assert_eq!((&row["card"]["head"], &row["card"]["allow_code"]), (&json!({"code": "gate_head_risk_off", "args": {"name": "bot"}}), &json!("gate_allow_off")), "{row}");
+    assert_eq!((&row["card"]["text_code"], &row["card"]["text_args"]), (&json!("gate_text_risk_off"), &json!({"who": "host", "name": "bot"})), "{row}");
     assert_eq!(row["ps"]["ask"]["buttons"], json!(["允许取消", "拒绝"]), "{row}");
     // Asked again: the same card.
     assert_eq!(one(&w, off.clone()).await, json!({"error": "waiting", "term": bot}));
@@ -5946,6 +5956,8 @@ async fn a_command_that_needed_a_person_waits_for_one_again() {
     };
     eprintln!("kept-restart: card on the terminal opened again: ps {} card {}", row["ps"], row["card"]);
     assert_eq!((&row["ps"]["app"], &row["ps"]["ask"]["text"], &row["card"]["by"]), (&json!("rapp"), &json!("llmd serve"), &json!("自动重开")), "{row}");
+    assert_eq!(row["card"]["by_code"], "gate_by_restart", "{row}");
+    assert!(row["card"]["note_code"].as_str().is_some_and(|c| c.starts_with("gate_note_restart")), "{row}");
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(!log.exists(), "it ran without a person");
     assert_eq!(w.ask(person(&kept, &row["ps"]["seq"], "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
@@ -6121,6 +6133,7 @@ async fn what_may_not_be_handed_over() {
         eprintln!("adopt: refused {term}: {v}");
         assert_eq!(why(&v), ("cannot adopt".to_string(), want.to_string()), "{v}");
         assert_eq!(v["msg"], msg);
+        assert_eq!(v["msg_code"], format!("adopt_{want}"), "{v}");
     }
     // One a terminal of this device opened may: it is the owner's still.
     assert_eq!(one(&w, adopt_req(&okid, false, true, None)).await["adopted"], true);
@@ -6162,6 +6175,8 @@ async fn from_a_terminal_a_person_says_on_a_card() {
     let row = row_of(&w, &mine).await;
     eprintln!("adopt: the card {}", row["card"]);
     assert_eq!((&row["card"]["allow"], &row["ps"]["ask"]["text"]), (&json!("允许交"), &json!("boss 想把「mine」交给 Host")), "{row}");
+    assert_eq!((&row["card"]["head"], &row["card"]["allow_code"]), (&json!({"code": "gate_head_adopt", "args": {"name": "mine"}}), &json!("gate_allow_on")), "{row}");
+    assert_eq!((&row["card"]["text_code"], &row["card"]["text_args"]), (&json!("gate_text_adopt"), &json!({"who": "boss", "name": "mine"})), "{row}");
     // The Host answering it: only a person.
     let seq = row["ps"]["seq"].as_u64().unwrap();
     let by_host = one(&w, say(Some(&host), &mine, "1", Some(seq))).await;
@@ -6188,6 +6203,7 @@ async fn from_a_terminal_a_person_says_on_a_card() {
     let row = row_of(&w, &theirs).await;
     eprintln!("adopt: the Host's card {}", row["ps"]["ask"]["text"]);
     assert_eq!(row["ps"]["ask"]["text"], "Host 想要接管「theirs」", "{row}");
+    assert_eq!((&row["card"]["text_code"], &row["card"]["text_args"]), (&json!("gate_text_adopt_host"), &json!({"name": "theirs"})), "{row}");
     assert!(!adopted_ids(&w).await.contains(&theirs));
     w.stop().await;
 }

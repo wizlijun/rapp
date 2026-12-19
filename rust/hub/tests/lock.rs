@@ -116,6 +116,10 @@ async fn status_setup_and_check() {
         (ev["event"].as_str(), ev["error"].as_str()),
         (Some("error"), Some("too short"))
     );
+    assert!(
+        ev.get("code").is_none(),
+        "the GUI matches these words: no code: {ev}"
+    );
     let ev = h
         .ask(json!({"cmd":"lock_setup","owner":"mine","pin":"x".repeat(21)}))
         .await;
@@ -179,6 +183,11 @@ async fn a_wiped_public_device_stays_public_until_the_password_says_otherwise() 
             .await;
         assert_eq!(
             ev["error"], "这台是公共电脑，先设密码，再在设置里改",
+            "{owner}"
+        );
+        assert_eq!(
+            (&ev["code"], &ev["args"]),
+            (&json!("lock_stays_public"), &json!({})),
             "{owner}"
         );
         assert!(public(&d.cfg), "{owner}: the mark stays");
@@ -368,6 +377,7 @@ async fn setup_needs_a_device_id() {
         .ask(json!({"cmd":"lock_setup","owner":"mine","pin":"hunter22"}))
         .await;
     assert_eq!(ev["error"], "这台还没有设备 ID");
+    assert_eq!(ev["code"], "lock_no_id");
     // Nothing locked: nothing to check against, so open.
     assert_eq!(
         h.ask(json!({"cmd":"lock_check","pin":"whatever"})).await["result"],
@@ -417,6 +427,7 @@ async fn a_phone_hub_wipes_itself() {
         (Some("wipe"), Some(true))
     );
     assert_eq!(w["failed"], json!([]));
+    assert_eq!(w["failed_codes"], json!([]));
     assert!(!d.root.join("shared").exists());
     assert!(!d.root.join("local").exists());
     assert!(
@@ -672,4 +683,54 @@ async fn made_public_from_the_command_line_while_the_app_runs_the_hub_takes_the_
     );
     // The stale mark stays as it is until the wipe.
     assert!(!rapp_applock::wipe::mark_is_ours(&d.cfg));
+}
+
+/// The app's words come with codes it says in its language (i18n spec §2.3); the Chinese stays as it was.
+#[tokio::test]
+async fn words_for_the_app_carry_codes() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    let ev = h
+        .ask(json!({"cmd":"lock_setup","owner":"mine","pin":"1234"}))
+        .await;
+    assert_eq!(
+        (&ev["warn"], &ev["warn_code"], &ev["warn_args"]),
+        (
+            &json!("这么短的密码容易被试出来"),
+            &json!("lock_short_pin"),
+            &json!({})
+        )
+    );
+    let ev = h
+        .ask(json!({"cmd":"lock_setup","owner":"mine","pin":"hunter22"}))
+        .await;
+    assert_eq!(
+        (&ev["event"], &ev["error"], &ev["code"], &ev["args"]),
+        (
+            &json!("error"),
+            &json!("锁已经设过了"),
+            &json!("lock_already_set"),
+            &json!({})
+        )
+    );
+    let (done, _) = h
+        .done(json!({"cmd":"lock_change","old":"1234","new":"hunter22"}))
+        .await;
+    assert_eq!(
+        (&done["warn"], &done["warn_code"]),
+        (&Value::Null, &Value::Null)
+    );
+    let (done, _) = h
+        .done(json!({"cmd":"lock_change","old":"hunter22","new":"56789"}))
+        .await;
+    assert_eq!(
+        (&done["warn"], &done["warn_code"]),
+        (&json!("这么短的密码容易被试出来"), &json!("lock_short_pin"))
+    );
+    // An error not of the lock's own words has no code.
+    let ev = h.ask(json!({"cmd":"wipe"})).await;
+    assert_eq!(
+        (ev["error"].as_str(), ev.get("code")),
+        (Some("wipe goes through rapp wipe"), None)
+    );
 }

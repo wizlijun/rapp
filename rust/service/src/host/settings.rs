@@ -5,6 +5,7 @@
 
 use super::component::{off_thread_for, term_rows};
 use super::serve::{READ_WAIT, SLOW};
+use crate::components::Coded;
 use crate::forward::{admit, Caller};
 use crate::sharing::By;
 use crate::state::{Peer, State};
@@ -29,6 +30,105 @@ use tokio::io::AsyncWriteExt;
 const ID: &str = "host";
 /// A write not done in time: it goes on behind, so it may well be done (the app reads again, `hostWriteSlow`).
 pub(crate) const WRITE_SLOW: &str = "写得太慢，没等到结果：可能已经写进去了，刷新看看";
+/// [`WRITE_SLOW`]'s code: the app checks it to read again.
+pub(crate) const WRITE_SLOW_CODE: &str = "hset_write_slow";
+
+/// Words for the app (i18n spec §2.3): the Chinese `say`, and the code that says it in the app's language when there
+/// is one (words from elsewhere, `rapp_patrol`'s, have none yet). It reads as its words (`Deref`, `Display`, equal
+/// to the same words), as `Why` does: the code only says them again. Used by the other service replies too (diag,
+/// labels, AI usage, the center service).
+#[derive(Debug, Clone)]
+pub struct Said {
+    pub say: String,
+    pub code: Option<Coded>,
+}
+
+impl Said {
+    pub fn coded(code: &str, args: Value, say: impl Into<String>) -> Said {
+        Said { say: say.into(), code: Some(Coded::new(code, args)) }
+    }
+
+    /// `{"ok":false,"error":say,"code":…,"args":{…}}` (no `code` without one).
+    pub fn err(&self) -> Value {
+        let mut v = err(&self.say);
+        if let Some(c) = &self.code {
+            (v["code"], v["args"]) = (json!(c.code), c.args.clone());
+        }
+        v
+    }
+
+    /// `field` = the words into `v`, `<field>_code` / `<field>_args` beside them.
+    pub fn put(&self, v: &mut Value, field: &str) {
+        v[field] = json!(self.say);
+        if let Some(c) = &self.code {
+            v[format!("{field}_code")] = json!(c.code);
+            v[format!("{field}_args")] = c.args.clone();
+        }
+    }
+}
+
+impl PartialEq for Said {
+    fn eq(&self, o: &Said) -> bool {
+        self.say == o.say
+    }
+}
+
+impl PartialEq<&str> for Said {
+    fn eq(&self, o: &&str) -> bool {
+        self.say == *o
+    }
+}
+
+impl PartialEq<String> for Said {
+    fn eq(&self, o: &String) -> bool {
+        self.say == *o
+    }
+}
+
+impl std::ops::Deref for Said {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.say
+    }
+}
+
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.say)
+    }
+}
+
+impl From<String> for Said {
+    fn from(say: String) -> Said {
+        Said { say, code: None }
+    }
+}
+
+impl From<&str> for Said {
+    fn from(say: &str) -> Said {
+        Said { say: say.into(), code: None }
+    }
+}
+
+/// The failure reply of coded words.
+pub(crate) fn fail(code: &str, args: Value, say: &str) -> Value {
+    Said::coded(code, args, say).err()
+}
+
+/// `{FILE} 读不了：{e}`.
+fn unreadable(e: impl std::fmt::Display) -> Said {
+    Said::coded("hset_file_unreadable", json!({"file": FILE, "error": e.to_string()}), format!("{FILE} 读不了：{e}"))
+}
+
+/// `{FILE} 不是合法的 JSON：{e}`.
+fn bad_json(e: impl std::fmt::Display) -> Said {
+    Said::coded("hset_file_bad_json", json!({"file": FILE, "error": e.to_string()}), format!("{FILE} 不是合法的 JSON：{e}"))
+}
+
+/// 「Host 目录还不在」.
+fn no_host_dir() -> Value {
+    fail("hset_no_dir", json!({}), "Host 目录还不在")
+}
 
 /// rApp's `local/` of this service (its device key, trust, audit, IPC token): what the Host is kept off.
 fn data_local() -> PathBuf {
@@ -38,7 +138,7 @@ fn data_local() -> PathBuf {
 /// `out` of a `host_set`: one that ran out of time says it may have been written.
 fn slow_write(out: Value) -> Value {
     if out["error"] == SLOW {
-        err(WRITE_SLOW)
+        fail(WRITE_SLOW_CODE, json!({}), WRITE_SLOW)
     } else {
         out
     }
@@ -47,6 +147,8 @@ fn slow_write(out: Value) -> Value {
 pub const NO_DIR: &str = "no host dir";
 /// The note of the `config` step when the profile was there already.
 pub const KEPT: &str = "已有档案，没改";
+/// [`KEPT`]'s code.
+pub const KEPT_CODE: &str = "hset_kept";
 /// The steps of `host_init` on files, in their order; `component` comes last.
 const FILE_STEPS: [&str; 4] = ["dir", "config", "docs", "skills"];
 
@@ -79,12 +181,12 @@ pub(crate) fn host_dir(state: &State) -> Option<PathBuf> {
 }
 
 /// `f` off the async threads, or `SLOW` after `READ_WAIT`.
-async fn within<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    off_thread_for(READ_WAIT, f).await.unwrap_or_else(|| Err(SLOW.into()))
+async fn within<T: Send + 'static>(f: impl FnOnce() -> Result<T, Said> + Send + 'static) -> Result<T, Said> {
+    off_thread_for(READ_WAIT, f).await.unwrap_or_else(|| Err(Said::coded(super::serve::SLOW_CODE, json!({}), SLOW)))
 }
 
-fn reply(r: Result<Value, String>) -> Value {
-    r.unwrap_or_else(|e| err(&e))
+fn reply(r: Result<Value, Said>) -> Value {
+    r.unwrap_or_else(|e| e.err())
 }
 
 // ---- host_get ----
@@ -111,7 +213,7 @@ pub async fn get(state: &State) -> Value {
 /// `rapp-host.json` of `dir` as it is and its revision (both null when there is none); the table of AI tools, each
 /// with whether it is found for `home`; and the programs found (`harnesses`): the table's, then the one `start`
 /// runs when the table does not have it.
-fn get_at(dir: &Path, home: &Path, start: &[String]) -> Result<Value, String> {
+fn get_at(dir: &Path, home: &Path, start: &[String]) -> Result<Value, Said> {
     let on_path = |p: &str| crate::ai_usage::config::on_path(p, home);
     let table: Vec<Value> = TOOLS
         .iter()
@@ -124,11 +226,11 @@ fn get_at(dir: &Path, home: &Path, start: &[String]) -> Result<Value, String> {
     }
     let (config, rev) = match std::fs::read(dir.join(FILE)) {
         Ok(b) => {
-            let v: Value = serde_json::from_slice(&b).map_err(|e| format!("{FILE} 不是合法的 JSON：{e}"))?;
+            let v: Value = serde_json::from_slice(&b).map_err(bad_json)?;
             (v, json!(tag(&b)))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Value::Null, Value::Null),
-        Err(e) => return Err(format!("{FILE} 读不了：{e}")),
+        Err(e) => return Err(unreadable(e)),
     };
     let last = round::last_round(dir).filter(|r| r.epoch > 0).map(|r| json!({"at": r.at, "epoch": r.epoch}));
     let (ask_file, ask_open) = match config.is_null() {
@@ -221,15 +323,16 @@ impl SetReq {
     }
 }
 
-fn decode(avatar: Option<&str>) -> Result<Option<Vec<u8>>, String> {
-    avatar.map(|a| data_encoding::BASE64.decode(a.as_bytes()).map_err(|_| "头像不是 base64".to_string())).transpose()
+fn decode(avatar: Option<&str>) -> Result<Option<Vec<u8>>, Said> {
+    let bad = || Said::coded("hset_avatar_not_base64", json!({}), "头像不是 base64");
+    avatar.map(|a| data_encoding::BASE64.decode(a.as_bytes()).map_err(|_| bad())).transpose()
 }
 
 async fn set(state: &State, op: Op, by: Value) -> Value {
     let Op::HostSet { rev, set, call, avatar, install, soul, models, scope } = op else { return err("unknown op") };
     let r = match decode(avatar.as_deref()) {
         Ok(avatar) => SetReq { rev, set, call, avatar, install, soul, models, scope },
-        Err(e) => return err(&e),
+        Err(e) => return e.err(),
     };
     let mut fields = by;
     fields["keys"] = json!(r.keys());
@@ -254,7 +357,7 @@ async fn set(state: &State, op: Op, by: Value) -> Value {
 fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
     let harness = match r.install.as_deref().map(|h| Harness::parse(h).ok_or(PROGRAM_RULE)).transpose() {
         Ok(h) => h,
-        Err(e) => return err(e),
+        Err(e) => return fail("hset_program_rule", json!({}), e),
     };
     let mut set = r.set;
     if (set.is_some() || r.avatar.is_some()) && r.rev.is_none() {
@@ -268,12 +371,12 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
         };
         let s = set.get_or_insert_with(|| json!({}));
         if !s.is_object() {
-            return err("要改的内容得是一个对象");
+            return fail("hset_set_not_object", json!({}), "要改的内容得是一个对象");
         }
         if !s["profile"].is_object() {
             s["profile"] = match profile_now(dir) {
                 Ok(p) => p,
-                Err(e) => return err(&e),
+                Err(e) => return e.err(),
             };
         }
         s["profile"]["avatar"] = json!(name);
@@ -313,20 +416,20 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
 /// `host_set` with `soul` in `dir` (soul matrix spec §5): SOUL.md only, at its own revision; `now` is local time.
 fn soul_at(dir: &Path, r: SetReq, now: NaiveDateTime) -> Value {
     if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.models.is_some() || r.scope.is_some() {
-        return err("灵魂矩阵要单独写");
+        return fail("hset_soul_alone", json!({}), "灵魂矩阵要单独写");
     }
     let Some(s) = r.soul else { return err("unknown op") };
     let Some(rev) = s["rev"].as_str() else { return err("rev required") };
-    let Some(given) = s["levels"].as_object() else { return err("levels 要是一个对象") };
+    let Some(given) = s["levels"].as_object() else { return fail("hset_levels_not_object", json!({}), "levels 要是一个对象") };
     let mut levels = soul::Levels::new();
     for (k, n) in given {
         match n.as_u64().and_then(|n| u8::try_from(n).ok()) {
             Some(n) => levels.insert(k.clone(), n),
-            None => return err(&format!("{k} 的档位要是 1 到 5 的整数")),
+            None => return fail("hset_level_range", json!({"key": k}), &format!("{k} 的档位要是 1 到 5 的整数")),
         };
     }
     if !dir.is_dir() {
-        return err("Host 目录还不在");
+        return no_host_dir();
     }
     match soul::set(dir, rev, &levels, now) {
         Ok(soul::Write::Done(s)) => json!({"ok": true, "soul": soul::json(&s)}),
@@ -339,7 +442,7 @@ fn soul_at(dir: &Path, r: SetReq, now: NaiveDateTime) -> Value {
 /// their part of the file; `confirm` then records the rows in it as the owner's.
 fn models_at(dir: &Path, r: SetReq) -> Value {
     if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.soul.is_some() || r.scope.is_some() {
-        return err("模型策略要单独写");
+        return fail("hset_models_alone", json!({}), "模型策略要单独写");
     }
     let Some(m) = r.models else { return err("unknown op") };
     let Some(rev) = m["rev"].as_str() else { return err("rev required") };
@@ -349,24 +452,24 @@ fn models_at(dir: &Path, r: SetReq) -> Value {
             Ok(rows) => Some(rows),
             Err(e) => return err(&e),
         },
-        Some(_) => return err("rows 要是一个列表"),
+        Some(_) => return fail("hset_rows_not_list", json!({}), "rows 要是一个列表"),
     };
     let uses = match m.get("uses") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.clone()),
-        Some(_) => return err("uses 要是文字"),
+        Some(_) => return fail("hset_uses_not_text", json!({}), "uses 要是文字"),
     };
     let flag = |k: &str| match m.get(k) {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(b)) => Ok(*b),
-        Some(_) => Err(format!("{k} 要是 true 或 false")),
+        Some(_) => Err(Said::coded("hset_flag_not_bool", json!({"key": k}), format!("{k} 要是 true 或 false"))),
     };
     let (confirm, drop_unreadable) = match (flag("confirm"), flag("drop_unreadable")) {
         (Ok(c), Ok(d)) => (c, d),
-        (Err(e), _) | (_, Err(e)) => return err(&e),
+        (Err(e), _) | (_, Err(e)) => return e.err(),
     };
     if !dir.is_dir() {
-        return err("Host 目录还不在");
+        return no_host_dir();
     }
     match models::set(dir, rev, &models::Change { rows, uses, confirm, drop_unreadable }) {
         Ok(models::Write::Done(v)) => json!({"ok": true, "models": models::json(&v)}),
@@ -384,13 +487,13 @@ fn scope_json(s: &scope::Scope) -> Value {
 /// revision; every other byte stays.
 fn scope_at(dir: &Path, r: SetReq) -> Value {
     if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.soul.is_some() || r.models.is_some() {
-        return err("范围要单独写");
+        return fail("hset_scope_alone", json!({}), "范围要单独写");
     }
     let Some(s) = r.scope else { return err("unknown op") };
     let Some(rev) = s["rev"].as_str() else { return err("rev required") };
-    let Some(text) = s["text"].as_str() else { return err("范围要是文字") };
+    let Some(text) = s["text"].as_str() else { return fail("hset_scope_not_text", json!({}), "范围要是文字") };
     if !dir.is_dir() {
-        return err("Host 目录还不在");
+        return no_host_dir();
     }
     match scope::set(dir, rev, text) {
         Ok(scope::Write::Done(s)) => json!({"ok": true, "scope": scope_json(&s)}),
@@ -415,9 +518,9 @@ fn sync_scope(state: &Arc<State>) {
 }
 
 /// The `profile` of `rapp-host.json` as it is; none is an empty one.
-fn profile_now(dir: &Path) -> Result<Value, String> {
-    let b = std::fs::read(dir.join(FILE)).map_err(|e| format!("{FILE} 读不了：{e}"))?;
-    let v: Value = serde_json::from_slice(&b).map_err(|e| format!("{FILE} 不是合法的 JSON：{e}"))?;
+fn profile_now(dir: &Path) -> Result<Value, Said> {
+    let b = std::fs::read(dir.join(FILE)).map_err(unreadable)?;
+    let v: Value = serde_json::from_slice(&b).map_err(bad_json)?;
     Ok(match &v["profile"] {
         p @ Value::Object(_) => p.clone(),
         _ => json!({}),
@@ -440,15 +543,15 @@ struct InitReq {
 }
 
 /// Checks what `host_init` was given, before anything is written: why not is the `dir` step's.
-fn check_init(op: Op, today: NaiveDate) -> Result<InitReq, String> {
+fn check_init(op: Op, today: NaiveDate) -> Result<InitReq, Said> {
     let Op::HostInit { dir, harness, name, since, call, avatar, note } = op else { return Err("unknown op".into()) };
-    let h = Harness::parse(&harness).ok_or(format!("AI 工具的{PROGRAM_RULE}"))?;
+    let h = Harness::parse(&harness).ok_or_else(|| Said::coded("hset_tool_program_rule", json!({}), format!("AI 工具的{PROGRAM_RULE}")))?;
     let path = PathBuf::from(&dir);
     if !path.is_absolute() || dir.chars().any(char::is_control) {
-        return Err("目录要写完整的路径".into());
+        return Err(Said::coded("hset_dir_not_full", json!({}), "目录要写完整的路径"));
     }
     if name.trim().is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
-        return Err(format!("名字要写，最多 {NAME_MAX} 个字"));
+        return Err(Said::coded("hset_name_rule", json!({"max": NAME_MAX}), format!("名字要写，最多 {NAME_MAX} 个字")));
     }
     let mut profile = json!({"name": name, "since": since});
     if let Some(c) = call.filter(|c| !c.is_empty()) {
@@ -459,14 +562,15 @@ fn check_init(op: Op, today: NaiveDate) -> Result<InitReq, String> {
         profile["versions"] = json!([{"since": since, "note": n}]);
     }
     let p = Profile::parse(&profile, today)?;
-    let since = p.since.ok_or("入职日要写")?;
+    let since = p.since.ok_or_else(|| Said::coded("hset_since_required", json!({}), "入职日要写"))?;
     Ok(InitReq { dir: path, harness: h, program: harness, name, since, profile, avatar: decode(avatar.as_deref())? })
 }
 
 /// One step of `host_init` on files; a note when it did not do what it does.
-fn file_step(step: &str, r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<Option<String>, String> {
+fn file_step(step: &str, r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<Option<Said>, Said> {
+    let mkdir_failed = |e: std::io::Error| Said::coded("hset_mkdir_failed", json!({"error": e.to_string()}), format!("建不了目录：{e}"));
     match step {
-        "dir" => std::fs::create_dir_all(&r.dir).map(|_| None).map_err(|e| format!("建不了目录：{e}")),
+        "dir" => std::fs::create_dir_all(&r.dir).map(|_| None).map_err(mkdir_failed),
         "config" => config_step(r, rows, today),
         "docs" => {
             let mut written = scaffold::scaffold(&r.dir)?;
@@ -475,14 +579,16 @@ fn file_step(step: &str, r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<
             round::refresh_rules(&r.dir, &written)?;
             Ok(None)
         }
-        "skills" => install::install(&r.dir, &r.harness, Some(&data_local())).map(|i| (!i.warnings.is_empty()).then(|| i.warnings.join("；"))),
+        "skills" => install::install(&r.dir, &r.harness, Some(&data_local()))
+            .map(|i| (!i.warnings.is_empty()).then(|| Said::from(i.warnings.join("；"))))
+            .map_err(Said::from),
         _ => Err("unknown step".into()),
     }
 }
 
 /// `rapp-host.json`: written with the profile where there is none, given the profile where it has none, else left as it
 /// is. Then the Host's first line, to the owner as the profile calls them.
-fn config_step(r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<Option<String>, String> {
+fn config_step(r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<Option<Said>, Said> {
     let mut note = None;
     match std::fs::read(r.dir.join(FILE)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -493,11 +599,11 @@ fn config_step(r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<Option<Str
                 round::refresh_rules(&r.dir, &[r.dir.join(FILE)])?;
             }
         }
-        Err(e) => return Err(format!("{FILE} 读不了：{e}")),
+        Err(e) => return Err(unreadable(e)),
         Ok(b) => {
-            let v: Value = serde_json::from_slice(&b).map_err(|e| format!("{FILE} 不是合法的 JSON：{e}"))?;
+            let v: Value = serde_json::from_slice(&b).map_err(bad_json)?;
             if v.get("profile").is_some_and(|p| !p.is_null()) {
-                note = Some(KEPT.to_string());
+                note = Some(Said::coded(KEPT_CODE, json!({}), KEPT));
             } else {
                 write_profile(r, today)?;
             }
@@ -509,22 +615,23 @@ fn config_step(r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<Option<Str
 }
 
 /// The profile of `r` into `rapp-host.json`, its avatar written beside it.
-fn write_profile(r: &InitReq, today: NaiveDate) -> Result<(), String> {
+fn write_profile(r: &InitReq, today: NaiveDate) -> Result<(), Said> {
     let mut p = r.profile.clone();
     if let Some(bytes) = &r.avatar {
         p["avatar"] = json!(edit::save_avatar(&r.dir, bytes)?);
     }
     match edit::set(&r.dir, &edit::rev(&r.dir)?, &json!({"profile": p}), today)? {
         Set::Done { .. } => Ok(()),
-        Set::Stale { .. } => Err(format!("{FILE} 刚被改过，再上岗一次")),
+        Set::Stale { .. } => Err(Said::coded("hset_file_changed", json!({"file": FILE}), format!("{FILE} 刚被改过，再上岗一次"))),
     }
 }
 
-fn step_json(step: &str, r: &Result<Option<String>, String>) -> Value {
+/// One step as `host_init` answers it: `note` / `why` with their codes (`note_code`, `why_code` and their args).
+fn step_json(step: &str, r: &Result<Option<Said>, Said>) -> Value {
     let mut v = json!({"step": step, "ok": r.is_ok()});
     match r {
-        Ok(Some(note)) => v["note"] = json!(note),
-        Err(why) => v["why"] = json!(why),
+        Ok(Some(note)) => note.put(&mut v, "note"),
+        Err(why) => why.put(&mut v, "why"),
         Ok(None) => {}
     }
     v
@@ -584,10 +691,10 @@ fn default_start(program: &str) -> Vec<String> {
 
 /// The Host component on, set to the Host's directory, its harness and the patrol; its line to send now and again kept.
 /// The terminal is called as the Host when that name can be a terminal's, else as before.
-async fn component_step(state: &Arc<State>, r: &InitReq, by: Value) -> Result<Option<String>, String> {
+async fn component_step(state: &Arc<State>, r: &InitReq, by: Value) -> Result<Option<Said>, Said> {
     let list = state.components.list_json();
     let Some(item) = list.as_array().into_iter().flatten().find(|c| c["id"] == ID) else {
-        return Err("这台设备没有 Host 组件".into());
+        return Err(Said::coded("hset_no_component", json!({}), "这台设备没有 Host 组件"));
     };
     let now = &item["config"];
     let mut config = json!({"dir": r.dir, "start": default_start(&r.program), "patrol": true});
@@ -602,7 +709,10 @@ async fn component_step(state: &Arc<State>, r: &InitReq, by: Value) -> Result<Op
     let out = state.components.set(state, ID, Some(true), Some(config), item["rev"].as_u64(), by).await;
     match out["ok"] == true {
         true => Ok(None),
-        false => Err(out["error"].as_str().unwrap_or("failed").to_string()),
+        false => Err(Said {
+            say: out["error"].as_str().unwrap_or("failed").to_string(),
+            code: out["code"].as_str().map(|c| Coded::new(c, out["args"].clone())),
+        }),
     }
 }
 
@@ -685,7 +795,7 @@ mod tests {
     #[test]
     fn a_slow_write_says_it_may_be_written() {
         let out = super::slow_write(err(SLOW));
-        assert_eq!(out["error"], WRITE_SLOW);
+        assert_eq!(out, json!({"ok": false, "error": WRITE_SLOW, "code": "hset_write_slow", "args": {}}));
         assert!(WRITE_SLOW.contains("可能已经写进去了"));
         assert_eq!(super::slow_write(err("别的")), err("别的"));
         let dart = include_str!("../../../../gui/lib/host_settings_model.dart");
@@ -1091,7 +1201,7 @@ mod tests {
         assert_eq!(out["ok"], true, "{out}");
         assert!(out["warnings"][0].as_str().is_some_and(|w| w.contains("读不懂")), "{out}");
         let steps = InitReq { dir: t.path().to_path_buf(), harness: Harness::parse("claude").unwrap(), program: "claude".into(), name: "H".into(), since: today(), profile: json!({}), avatar: None };
-        assert!(file_step("skills", &steps, &[], today()).unwrap().is_some_and(|n| n.contains("读不懂")));
+        assert!(file_step("skills", &steps, &[], today()).unwrap().is_some_and(|n| n.say.contains("读不懂") && n.code.is_none()));
     }
 
     #[test]
@@ -1129,6 +1239,7 @@ mod tests {
         assert_eq!(steps.len(), 4, "{steps:?}");
         assert!(steps.iter().all(|s| s["ok"] == true), "{steps:?}");
         assert_eq!(steps[1]["note"], KEPT);
+        assert_eq!((&steps[1]["note_code"], &steps[1]["note_args"]), (&json!("hset_kept"), &json!({})), "{steps:?}");
         assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), text);
         assert_eq!(std::fs::read_to_string(t.path().join("CORE.md")).unwrap(), "我的");
         // The Host greets whom its own profile names: nobody, so 东家.
@@ -1212,9 +1323,11 @@ mod tests {
         assert_eq!(steps.len(), 1);
         assert_eq!((&steps[0]["step"], &steps[0]["ok"]), (&json!("dir"), &json!(false)));
         assert!(steps[0]["why"].as_str().unwrap().contains("程序名"), "{steps:?}");
+        assert_eq!((&steps[0]["why_code"], &steps[0]["why_args"]), (&json!("hset_tool_program_rule"), &json!({})), "{steps:?}");
         assert!(!dir.exists());
         // Neither a relative directory nor a date to come.
-        assert_eq!(init_files(init_op(Path::new("rel"), "claude", None))[0]["ok"], false);
+        let rel = init_files(init_op(Path::new("rel"), "claude", None));
+        assert_eq!((&rel[0]["ok"], &rel[0]["why"], &rel[0]["why_code"]), (&json!(false), &json!("目录要写完整的路径"), &json!("hset_dir_not_full")));
         let later = Op::HostInit {
             dir: dir.to_string_lossy().into(),
             harness: "codex".into(),
@@ -1225,6 +1338,25 @@ mod tests {
             note: None,
         };
         assert_eq!(init_files(later)[0]["ok"], false);
+    }
+
+    /// i18n spec §2.3: a failure of `host_set` says its code (and blanks) beside the Chinese.
+    #[test]
+    fn set_failures_carry_codes() {
+        let t = host(FIXTURE);
+        let soul = soul_at(t.path(), SetReq { soul: Some(json!({"rev": "r", "levels": {"warm": "x"}})), ..req(None, None) }, noon());
+        assert_eq!(soul, json!({"ok": false, "error": "warm 的档位要是 1 到 5 的整数", "code": "hset_level_range", "args": {"key": "warm"}}));
+        let flag = models_at(t.path(), SetReq { models: Some(json!({"rev": "r", "confirm": "yes"})), ..req(None, None) });
+        assert_eq!(flag, json!({"ok": false, "error": "confirm 要是 true 或 false", "code": "hset_flag_not_bool", "args": {"key": "confirm"}}));
+        let gone = scope_at(&t.path().join("none"), SetReq { scope: Some(json!({"rev": "r", "text": "x"})), ..req(None, None) });
+        assert_eq!(gone, json!({"ok": false, "error": "Host 目录还不在", "code": "hset_no_dir", "args": {}}));
+        let broken = host("{broken");
+        let e = get_at(broken.path(), broken.path(), &[]).unwrap_err();
+        assert!(e.say.starts_with("rapp-host.json 不是合法的 JSON："), "{e:?}");
+        let c = e.code.unwrap();
+        assert_eq!((c.code.as_str(), &c.args["file"]), ("hset_file_bad_json", &json!("rapp-host.json")));
+        assert_eq!(e.say, format!("rapp-host.json 不是合法的 JSON：{}", c.args["error"].as_str().unwrap()));
+        assert_eq!(decode(Some("!!")).unwrap_err().err()["code"], "hset_avatar_not_base64");
     }
 
     #[test]

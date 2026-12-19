@@ -25,6 +25,8 @@ pub const RISK_CARD_MSG: &str = "外部风险卡片不能做这件事";
 /// its allow button says.
 pub const OFF_KEY: &str = "risk:off";
 pub const ALLOW_OFF: &str = "允许取消";
+/// Its code (`card.allow_code`, i18n spec §2.3).
+pub const ALLOW_OFF_CODE: &str = "gate_allow_off";
 
 fn path(term_dir: &Path) -> PathBuf {
     term_dir.join("risk.json")

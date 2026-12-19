@@ -524,6 +524,7 @@ async fn it_is_off_by_default_and_takes_no_bad_settings() {
     let c = a.item().await;
     let want = json!({
         "id": "host", "name": "Host", "desc": "开机后让这台电脑的 Host 回到岗位，到点做它的定时任务",
+        "name_code": "comp_name_host", "desc_code": "comp_desc_host",
         "on": false, "default": false, "status": "off", "supported": true, "config_version": 2, "rev": 0,
     });
     assert_eq!(c, want);

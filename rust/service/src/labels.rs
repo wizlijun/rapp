@@ -3,6 +3,7 @@
 //! or a terminal id). Asked for by B with `watch_labels` / `set_label` / `reset_label`, and by the local GUI over IPC
 //! (`labels` / `set_label` / `reset_label`). Nothing of a label is ever logged.
 
+use crate::host::settings::Said;
 use crate::peer::log_request;
 use crate::state::{Peer, State};
 use anyhow::Result;
@@ -60,31 +61,31 @@ pub struct Labels {
 }
 
 /// A title as it is kept: one line, trimmed, at most `TITLE_MAX` characters; empty is allowed (the default title).
-pub fn clean_title(s: &str) -> Result<String, String> {
+pub fn clean_title(s: &str) -> Result<String, Said> {
     let t = s.trim();
     if t.chars().any(char::is_control) {
-        return Err("标题只能是一行".into());
+        return Err(Said::coded("label_title_one_line", json!({}), "标题只能是一行"));
     }
     if t.chars().count() > TITLE_MAX {
-        return Err(format!("标题最多 {TITLE_MAX} 个字"));
+        return Err(Said::coded("label_title_too_long", json!({"max": TITLE_MAX}), format!("标题最多 {TITLE_MAX} 个字")));
     }
     Ok(t.to_string())
 }
 
 /// A note as it is kept: line breaks and tabs become spaces, trimmed, at most `NOTE_MAX` characters.
-pub fn clean_note(s: &str) -> Result<String, String> {
+pub fn clean_note(s: &str) -> Result<String, Said> {
     let folded: String = s.chars().map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c }).collect();
     let t = folded.trim();
     if t.chars().any(char::is_control) {
-        return Err("备注里有不能显示的字符".into());
+        return Err(Said::coded("label_note_control", json!({}), "备注里有不能显示的字符"));
     }
     if t.chars().count() > NOTE_MAX {
-        return Err(format!("备注最多 {NOTE_MAX} 个字"));
+        return Err(Said::coded("label_note_too_long", json!({"max": NOTE_MAX}), format!("备注最多 {NOTE_MAX} 个字")));
     }
     Ok(t.to_string())
 }
 
-fn check_app(app: &str) -> Result<(), String> {
+fn check_app(app: &str) -> Result<(), Said> {
     if app.is_empty() || app.len() > APP_MAX || app.chars().any(char::is_control) {
         return Err("bad app".into());
     }
@@ -135,8 +136,8 @@ impl Labels {
         self.rev.subscribe()
     }
 
-    /// Labels `app`; both empty (after cleaning) clears it. The table's new `rev`, or why not (in Chinese).
-    pub fn set(&self, app: &str, title: &str, note: &str) -> Result<u64, String> {
+    /// Labels `app`; both empty (after cleaning) clears it. The table's new `rev`, or why not (in Chinese, with its code).
+    pub fn set(&self, app: &str, title: &str, note: &str) -> Result<u64, Said> {
         check_app(app)?;
         let (title, note) = (clean_title(title)?, clean_note(note)?);
         if title.is_empty() && note.is_empty() {
@@ -144,7 +145,7 @@ impl Labels {
         }
         self.change(|labels| {
             if !labels.contains_key(app) && labels.len() >= LABELS_MAX {
-                return Err(format!("标注已满 {LABELS_MAX} 条，先还原一些"));
+                return Err(Said::coded("label_full", json!({"max": LABELS_MAX}), format!("标注已满 {LABELS_MAX} 条，先还原一些")));
             }
             let same = labels.get(app).is_some_and(|l| l.title == title && l.note == note);
             if !same {
@@ -155,13 +156,13 @@ impl Labels {
     }
 
     /// Clears `app`'s label; none is not an error (the `rev` stays).
-    pub fn reset(&self, app: &str) -> Result<u64, String> {
+    pub fn reset(&self, app: &str) -> Result<u64, Said> {
         check_app(app)?;
         self.change(|labels| Ok(labels.remove(app).is_some()))
     }
 
     /// Moves `from`'s label to `to` (a terminal opened again in its place); none is not an error.
-    pub fn rename(&self, from: &str, to: &str) -> Result<u64, String> {
+    pub fn rename(&self, from: &str, to: &str) -> Result<u64, Said> {
         check_app(to)?;
         self.change(|labels| match labels.remove(from) {
             Some(l) => {
@@ -174,7 +175,8 @@ impl Labels {
 
     /// Applies `f` (true: it changed something) and, if it did, saves the table with the next `rev` and tells the
     /// watchers. Nothing changes when the save fails.
-    fn change(&self, f: impl FnOnce(&mut BTreeMap<String, Label>) -> Result<bool, String>) -> Result<u64, String> {
+    fn change(&self, f: impl FnOnce(&mut BTreeMap<String, Label>) -> Result<bool, Said>) -> Result<u64, Said> {
+        let failed = |e: String| Said::coded("label_save_failed", json!({"error": e}), format!("保存失败：{e}"));
         let mut guard = self.table.lock().unwrap();
         let mut next = guard.0.clone();
         if !f(&mut next.labels)? {
@@ -184,11 +186,11 @@ impl Labels {
         if let Some(path) = &self.path {
             if guard.1 {
                 match std::fs::rename(path, path.with_file_name(BAD)) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("保存失败：{e}")),
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed(e.to_string())),
                     _ => guard.1 = false,
                 }
             }
-            write_json(path, &next).map_err(|e| format!("保存失败：{e:#}"))?;
+            write_json(path, &next).map_err(|e| failed(format!("{e:#}")))?;
         }
         let rev = next.rev;
         guard.0 = next;
@@ -209,13 +211,13 @@ pub fn ipc(state: &State, cmd: &Value) -> Value {
     reply(state, r)
 }
 
-fn reply(state: &State, r: Result<u64, String>) -> Value {
+fn reply(state: &State, r: Result<u64, Said>) -> Value {
     match r {
         Ok(rev) => {
             state.notify();
             ok(json!({"rev": rev}))
         }
-        Err(e) => err(&e),
+        Err(e) => e.err(),
     }
 }
 
@@ -348,6 +350,17 @@ mod tests {
         assert_eq!(l.set("a", &"后".repeat(65), "").unwrap_err(), "标题最多 64 个字");
         assert_eq!(l.set("a", "两\n行", "").unwrap_err(), "标题只能是一行");
         assert_eq!(get(&l, "a")["title"], "后".repeat(64));
+    }
+
+    /// i18n spec §2.3: a refusal says its code (and blanks) beside the Chinese.
+    #[test]
+    fn a_refusal_carries_its_code() {
+        let d = tempfile::tempdir().unwrap();
+        let l = labels(&d);
+        let long = l.set("a", &"后".repeat(65), "").unwrap_err().err();
+        assert_eq!(long, json!({"ok": false, "error": "标题最多 64 个字", "code": "label_title_too_long", "args": {"max": 64}}));
+        let note = l.set("a", "", "\u{7}").unwrap_err().err();
+        assert_eq!((&note["error"], &note["code"]), (&json!("备注里有不能显示的字符"), &json!("label_note_control")));
     }
 
     #[test]

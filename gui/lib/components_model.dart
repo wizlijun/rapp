@@ -1,26 +1,61 @@
 // Service components (components spec 2026-12-01 §5, §8): one item of a device's list, as both this machine's service
 // and the hub hand it over, and the words the screens use for its status.
+import 'l10n/language.dart';
+import 'l10n/service/service_l10n.dart';
+import 'l10n/service/service_words.dart';
 import 'l10n/root/root_l10n.dart';
 import 'l10n/root/root_now.dart';
 
-/// One component of a device: `{id, name, desc, on, default, status, reason?, supported, config_version, rev, config?}`.
+/// One component of a device: `{id, name, desc, on, default, status, reason?, reason_codes?, fix?, fix_codes?, supported,
+/// config_version, rev, config?}`. Its words come out in the app's language when it knows them (i18n spec §2.3): the
+/// name and sentence by its id, the reason and fix by their codes; else as the service said them.
 class ComponentItem {
   const ComponentItem({
     required this.id,
-    required this.name,
-    this.desc = '',
+    required String name,
+    String desc = '',
     this.on = false,
     this.isDefault = false,
     this.status = 'off',
-    this.reason,
-    this.fix,
+    String? reason,
+    String? fix,
+    this.nameCode,
+    this.descCode,
+    this.reasonCodes,
+    this.fixCodes,
     this.supported = true,
     this.configVersion = 0,
     this.rev = 0,
     this.config,
-  });
+  }) : // The words as the service said them; the getters say them in the app's language (named parameters cannot be
+       // private, so these cannot be initializing formals).
+       // ignore: prefer_initializing_formals
+       _name = name,
+       // ignore: prefer_initializing_formals
+       _desc = desc,
+       // ignore: prefer_initializing_formals
+       _reason = reason,
+       // ignore: prefer_initializing_formals
+       _fix = fix;
 
-  final String id, name, desc;
+  final String id;
+  final String _name, _desc;
+  final String? _reason, _fix;
+
+  /// `name_code` / `desc_code` as sent: they say exactly the service's name and sentence; null from an older service.
+  final String? nameCode, descCode;
+
+  /// `reason_codes` / `fix_codes` as sent (`[{code, args}]`); null when there are none.
+  final Object? reasonCodes, fixCodes;
+
+  static ServiceL10n get _words => lookupServiceL10n(currentLanguage.locale);
+
+  /// Shown: 「系统资源」.
+  String get name => serviceWord(_words, nameCode, const {}) ?? _name;
+
+  /// One sentence, beside its switch; empty when the service gave none.
+  String get desc => _desc.isEmpty ? _desc : serviceWord(_words, descCode, const {}) ?? _desc;
+
   final bool on;
 
   /// Whether it is on when nobody switched it (`default`).
@@ -30,10 +65,10 @@ class ComponentItem {
   final String status;
 
   /// Why it is `degraded` or in `error`; null when it says nothing.
-  final String? reason;
+  String? get reason => _reason == null ? null : serviceWordsNow(reasonCodes) ?? _reason;
 
   /// What to do about it, for 「怎么改 ▾」; null when there is nothing to say.
-  final String? fix;
+  String? get fix => _fix == null ? null : serviceWordsNow(fixCodes) ?? _fix;
   final bool supported;
 
   /// Above 0: it has settings of its own (「设置 ›」).
@@ -63,6 +98,10 @@ class ComponentItem {
       status: status is String ? status : (v['on'] == true ? 'running' : 'off'),
       reason: reason is String && reason.isNotEmpty ? reason : null,
       fix: fix is String && fix.isNotEmpty ? fix : null,
+      nameCode: v['name_code'] is String ? v['name_code'] as String : null,
+      descCode: v['desc_code'] is String ? v['desc_code'] as String : null,
+      reasonCodes: v['reason_codes'] is List ? v['reason_codes'] : null,
+      fixCodes: v['fix_codes'] is List ? v['fix_codes'] : null,
       supported: v['supported'] != false,
       configVersion: cv is num ? cv.toInt() : 0,
       rev: rev is num ? rev.toInt() : 0,

@@ -43,8 +43,9 @@ pub struct AdoptReq {
     pub ask: bool,
 }
 
+/// The answer of [CANNOT]: `why` in a word, `msg` in words for a person and as their code (`adopt_<why>`, i18n spec §2.3).
 fn cannot(id: &str, why: &str, msg: &str) -> Value {
-    json!({ "error": CANNOT, "why": why, "msg": msg, "term": id })
+    json!({ "error": CANNOT, "why": why, "msg": msg, "msg_code": format!("adopt_{why}"), "term": id })
 }
 
 impl Worker {

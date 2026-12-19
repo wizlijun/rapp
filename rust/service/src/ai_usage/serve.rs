@@ -118,7 +118,7 @@ pub async fn set_link(state: &State, provider: &str, on: bool, by: Value) -> Val
     let Some(p) = Provider::of(provider).filter(|p| p.linkable()) else { return err("this provider has nothing to link") };
     let (home, owner) = match super::user_home(state, &s.opts) {
         Ok(h) => h,
-        Err(why) => return err(why),
+        Err(why) => return super::home_err(why),
     };
     let keep = super::dir(state);
     let relay = super::relay_command(&s.opts, p);
@@ -130,14 +130,14 @@ pub async fn set_link(state: &State, provider: &str, on: bool, by: Value) -> Val
         }
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()));
+    .unwrap_or_else(|e| Err(e.to_string().into()));
     let mut fields = if by.is_object() { by } else { json!({}) };
     fields["provider"] = json!(provider);
     fields["on"] = json!(on);
     if let Err(e) = done {
-        fields["err"] = json!(e);
+        fields["err"] = json!(e.say);
         state.log.event(rapp_net::log::Lvl::Warn, "ai_usage_link_failed", fields);
-        return err(&e);
+        return e.err();
     }
     state.log.event(rapp_net::log::Lvl::Info, "ai_usage_link", fields);
     let r = refresh(state).await;
