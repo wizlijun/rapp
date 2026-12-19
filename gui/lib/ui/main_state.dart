@@ -5084,6 +5084,8 @@ class MainState extends ChangeNotifier {
   /// What a favourite or project member is called: a text terminal's name as the list has it now, else the one
   /// stored with it, with its program in front when it is known and the name does not say it; an app's name.
   String labelOf(AppRef a) {
+    // The 终端 entry is saved by its Chinese data name ([termsEntryName]); people see it in the app's language.
+    if (a.bundle == termsEntry) return termsEntryLabel();
     if (!isTermApp(a.bundle)) return titleOf(a.device, a.bundle, a.name);
     final name = termName(a.device, a.bundle) ?? a.name;
     final fg = termFg(a.device, a.bundle);
