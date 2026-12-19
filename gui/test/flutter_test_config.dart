@@ -1,6 +1,7 @@
-// Old tests look for the Chinese words (i18n spec §2.1). A widget without the delegates falls back
-// to Chinese by itself; words made outside a widget follow [currentLanguage], which under flutter test is the test
-// machine's English. Start every test in Chinese; a test that wants English pumps l10nDelegates.
+// Every test starts in Chinese (i18n spec §2.1): words made outside a widget (lookupXxxL10n(currentLanguage.locale))
+// then match what `context.xxxWords` gives without the delegates, so the old tests that look for Chinese keep passing.
+// Without this, currentLanguage follows the test runner's system language (en_US). A test of another language sets
+// `currentLanguageForTest` itself or pumps the app with `l10nDelegates`.
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
