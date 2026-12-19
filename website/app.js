@@ -45,12 +45,28 @@ function primaryNameOf(t, name) {
   return t[name];
 }
 
+// A headline: the pieces between | never break inside; a line may break only between them (a space in English,
+// nothing in Japanese and Chinese). Built from text nodes, never markup.
+function phrases(el, text) {
+  el.replaceChildren();
+  text.split(/(\s*\|\s*)/).forEach((part, i) => {
+    if (i % 2) el.append(/\s/.test(part) ? ' ' : document.createElement('wbr'));
+    else if (part) {
+      const span = document.createElement('span');
+      span.className = 'phrase';
+      span.textContent = part;
+      el.append(span);
+    }
+  });
+}
+
 function render() {
   const t = copy[language];
   document.documentElement.lang = language === 'zh' ? 'zh-Hans' : language;
   document.title = t.title;
   document.querySelector('meta[name=description]').content = t.intro;
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t[el.dataset.i18n]; });
+  document.querySelectorAll('[data-i18n-phrases]').forEach(el => phrases(el, t[el.dataset.i18nPhrases]));
   document.querySelectorAll('[data-language]').forEach(el => {
     if (el.dataset.language === language) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');

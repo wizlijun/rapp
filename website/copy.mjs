@@ -1,10 +1,11 @@
+// Headlines mark with | where a line may break; each piece between is kept whole (app.js phrases()).
 // The homepage's words in every language: the page's own lines, its picture's and its selling points. app.js adds
 // the trial block's (trial.js) and renders them; copy.test.mjs checks every data-i18n key in index.html is here.
 
 const pageCopy = {
   en: {
     title: 'rApp — Five agents. One screen. Approve from your phone.',
-    headline1: 'Five agents. One screen.', headline2: 'Approve from your phone.',
+    headline1: 'Five agents. | One screen.', headline2: 'Approve from | your phone.',
     intro: 'Claude Code, Codex, Antigravity, OpenCode and dsh-tui, on all your computers. See what each one is doing. When one asks to run a command, allow it with one tap on your phone.',
     recommendation: 'Free during the public beta · Open source · No account',
     download: 'Download for', choose: 'Choose your download',
@@ -29,7 +30,7 @@ const pageCopy = {
   },
   ja: {
     title: 'rApp — 5つのエージェントを、ひとつの画面で。承認はスマホからワンタップ。',
-    headline1: '5つのエージェントを、ひとつの画面で。', headline2: '承認はスマホからワンタップ。',
+    headline1: '5つのエージェントを、|ひとつの画面で。', headline2: '承認は|スマホから|ワンタップ。',
     intro: 'Claude Code、Codex、Antigravity、OpenCode、dsh-tui。どのマシンで動いていても、いま何をしているかがひと目で分かります。コマンドの実行を求められたら、スマホでタップひとつで許可できます。',
     recommendation: 'パブリックベータ期間中は無料 · オープンソース · アカウント登録なし',
     download: 'ダウンロード：', choose: 'ダウンロードを選択',
@@ -54,7 +55,7 @@ const pageCopy = {
   },
   zh: {
     title: 'rApp — 5 家 Agent，一个屏幕。手机上点一下就批。',
-    headline1: '5 家 Agent，一个屏幕。', headline2: '手机上点一下就批。',
+    headline1: '5 家 Agent，|一个屏幕。', headline2: '手机上|点一下|就批。',
     intro: 'Claude Code、Codex、Antigravity、OpenCode、dsh-tui，不管在哪台电脑上跑，都能看到它在干什么。它要跑命令时，在手机上点一下就允许。',
     recommendation: '公测期间免费 · 开源 · 没有账号',
     download: '下载', choose: '选择下载版本',

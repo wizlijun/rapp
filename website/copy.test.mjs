@@ -5,7 +5,9 @@ import { COPY } from './copy.mjs';
 import { TRIAL_COPY } from './trial.js';
 
 const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
-const keys = [...html.matchAll(/data-i18n="([A-Za-z0-9_]+)"/g)].map(m => m[1]);
+const keys = [...html.matchAll(/data-i18n(?:-phrases)?="([A-Za-z0-9_]+)"/g)].map(m => m[1]);
+const plain = s => s.replace(/\s*\|\s*/g, m => (/\s/.test(m) ? ' ' : ''));
+const text = s => s.replace(/<[^>]+>/g, '');
 
 test('copy: every line on the page is there in every language', () => {
   assert.ok(keys.length > 30);
@@ -21,9 +23,10 @@ test('copy: the three languages have the same keys', () => {
 });
 
 test('copy: the English headline is 12 words at most, and the static page says the same', () => {
-  const headline = COPY.en.headline1 + ' ' + COPY.en.headline2;
+  const headline = plain(COPY.en.headline1) + ' ' + plain(COPY.en.headline2);
   assert.ok(headline.split(/\s+/).length <= 12, headline);
-  assert.ok(html.includes(COPY.en.headline1) && html.includes(COPY.en.headline2));
+  const h1 = text(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html)[1]);
+  assert.ok(h1.includes(plain(COPY.en.headline1)) && h1.includes(plain(COPY.en.headline2)), h1);
   assert.ok(html.includes('<title>' + COPY.en.title + '</title>'));
 });
 
@@ -43,4 +46,13 @@ test('copy: names no internal test device and promises no notifications or Engli
     assert.doesNotMatch(all, /iPhone Duo|Omarchy tablet|One Pad/, language);
   }
   assert.doesNotMatch(Object.values(COPY.en).join('\n'), /push notification|notifies you/i);
+});
+
+test('copy: every headline breaks only between whole pieces, and the static one has the same pieces', () => {
+  for (const language of ['en', 'ja', 'zh']) for (const key of ['headline1', 'headline2']) {
+    const pieces = COPY[language][key].split(/\s*\|\s*/);
+    assert.ok(pieces.length >= 2 && pieces.every(p => p.length > 0), language + '.' + key);
+  }
+  const statics = [...html.matchAll(/<span class="phrase">([^<]*)<\/span>/g)].map(m => m[1]);
+  assert.deepEqual(statics, [...COPY.en.headline1.split(/\s*\|\s*/), ...COPY.en.headline2.split(/\s*\|\s*/)]);
 });
