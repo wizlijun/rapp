@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../embed/phrases.dart';
 import '../quick/quick_prefs.dart';
+import '../l10n/words.dart';
 import 'quick_sync_line.dart';
 import 'strip_kind_list.dart';
 import '../ui/controls.dart';
@@ -46,10 +47,11 @@ class _PhraseEditorState extends State<_PhraseEditor> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(widget.start == null ? '新增常用语' : '编辑常用语', style: TextStyle(color: t.text, fontSize: t.textSize + 2)),
+        Text(widget.start == null ? w.phrasesNewTitle : w.phrasesEditTitle, style: TextStyle(color: t.text, fontSize: t.textSize + 2)),
         const SizedBox(height: 12),
         TextField(
           key: const Key('phrase-text'),
@@ -58,22 +60,22 @@ class _PhraseEditorState extends State<_PhraseEditor> {
           minLines: 1,
           maxLines: 4,
           style: TextStyle(color: t.text),
-          decoration: const InputDecoration(hintText: '要发的话'),
+          decoration: InputDecoration(hintText: w.phrasesTextHint),
           onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 12),
-        Text('点了之后', style: TextStyle(color: t.muted)),
+        Text(w.phrasesAfterTap, style: TextStyle(color: t.muted)),
         RappChoice(
-            key: const Key('phrase-send'), label: '发送并回车', selected: !_put, onTap: () => setState(() => _put = false)),
+            key: const Key('phrase-send'), label: w.phrasesSend, selected: !_put, onTap: () => setState(() => _put = false)),
         RappChoice(
-            key: const Key('phrase-put'), label: '放进输入框', selected: _put, onTap: () => setState(() => _put = true)),
+            key: const Key('phrase-put'), label: w.phrasesPut, selected: _put, onTap: () => setState(() => _put = true)),
         const SizedBox(height: 12),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          RappButton.quiet(label: '取消', onPressed: () => Navigator.of(context).pop()),
+          RappButton.quiet(label: context.commonWords.cancel, onPressed: () => Navigator.of(context).pop()),
           const SizedBox(width: 8),
           RappButton.primary(
             key: const Key('phrase-save'),
-            label: '保存',
+            label: w.appProfileSave,
             onPressed: _ok ? () => Navigator.of(context).pop(Phrase(_text.text.trim(), put: _put, id: widget.start?.id)) : null,
           ),
         ]),
@@ -101,16 +103,17 @@ class PhrasesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     return Scaffold(
       backgroundColor: t.bg,
-      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text('常用语', style: TextStyle(color: t.text))),
+      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text(w.phrasesTitle, style: TextStyle(color: t.text))),
       body: ListenableBuilder(
         listenable: state,
         builder: (context, _) => ListView(padding: const EdgeInsets.all(16), children: [
           RappSwitchRow(
             switchKey: const Key('phrase-strip-switch'),
-            label: '显示常用语条',
-            note: '在按键区上方；点一下就发出并回车，不动正在写的草稿',
+            label: w.phrasesShowStrip,
+            note: w.phrasesShowStripNote,
             value: state.prefs.phraseStrip,
             onChanged: state.setPhraseStrip,
           ),
@@ -120,20 +123,20 @@ class PhrasesPage extends StatelessWidget {
             rowKey: 'phrase-row-',
             starKey: 'phrases-star-',
             title: (p, t) => Text(p.text, style: TextStyle(color: t.text), maxLines: 2, overflow: TextOverflow.ellipsis),
-            subtitle: (p, t) => p.put ? Text('放进输入框', style: TextStyle(color: t.muted)) : null,
+            subtitle: (p, t) => p.put ? Text(w.phrasesPut, style: TextStyle(color: t.muted)) : null,
             onEdit: (i) => _edit(context, i),
           ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            RappButton.secondary(key: const Key('phrase-add'), label: '＋ 新增常用语', onPressed: () => _edit(context, null)),
+            RappButton.secondary(key: const Key('phrase-add'), label: w.phrasesAdd, onPressed: () => _edit(context, null)),
             // The default phrases only; the commands stay as they are (命令 has its own 恢复默认).
             RappButton.quiet(
                 key: const Key('phrase-reset'),
-                label: '恢复默认',
+                label: w.phrasesReset,
                 onPressed: () => setItemsOf<Phrase>(state, defaultQuickPhrases.whereType<Phrase>().toList())),
           ]),
           const SizedBox(height: 16),
-          Text('常用语发出后总会按一次回车。远端停在菜单或选择框上时，回车会选中当前高亮的那一项，点之前看一眼画面。',
+          Text(w.phrasesNote,
               style: TextStyle(color: t.muted)),
           QuickSyncLine(state: state),
         ]),

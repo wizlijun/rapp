@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../access_log.dart';
+import '../l10n/words.dart';
 import 'section_card.dart';
 import '../ui/alert_marks.dart';
 import '../ui/controls.dart';
@@ -73,25 +74,26 @@ class _AccessLogSectionState extends State<AccessLogSection> {
     final dir = widget.logDir;
     final warn = Theme.of(context).colorScheme.error;
     final rows = _rows;
+    final w = context.pagesWords;
     return SectionCard(
-      title: '访问记录',
-      action: IconButton(tooltip: '刷新', icon: Icon(Icons.refresh, size: 20, color: RappTokens.of(context).text), onPressed: _load),
+      title: w.accessLogTitle,
+      action: IconButton(tooltip: w.accessLogRefresh, icon: Icon(Icons.refresh, size: 20, color: RappTokens.of(context).text), onPressed: _load),
       children: [
         if (_error != null)
-          alertText(context, '读取失败：$_error', kind: AlertKind.fault, key: const Key('access-log-error'))
+          alertText(context, w.accessLogReadFailed('$_error'), kind: AlertKind.fault, key: const Key('access-log-error'))
         else if (rows == null)
-          const Text('读取中…')
+          Text(w.accessLogLoading)
         else if (rows.isEmpty)
-          const Text('（还没有记录）')
+          Text(w.accessLogEmpty)
         else
           for (final r in widget.limit == null ? rows : rows.take(widget.limit!)) _row(r, warn),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
           if (widget.onMore != null)
-            RappButton.secondary(key: const Key('access-log-more'), label: '更多', onPressed: widget.onMore),
+            RappButton.secondary(key: const Key('access-log-more'), label: w.accessLogMore, onPressed: widget.onMore),
           if (widget.openFolder case final open?)
             RappButton.secondary(
-              label: '打开日志文件夹',
+              label: w.accessLogOpenFolder,
               onPressed: dir == null ? null : () => open(dir),
             ),
         ]),

@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../host_presence.dart' show HostKind;
 import '../hub_client.dart' show HubException, TermRow;
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import '../term/term_id.dart' show termDisplayName;
 import 'adopt_menu.dart' show hostAdoptAction;
 import 'card_detail.dart' show CardDetail;
@@ -23,26 +26,28 @@ import 'who_page.dart' show openWhoPage;
 /// ([openWhoPage]), 「下岗…」
 /// ([retireHost], which asks first and says what went wrong itself) the red one, last; [detail] and [labels] as on every card.
 /// [risk]: 「取消外部风险」 while the Host's terminal is marked so (external-risk spec §3.3).
+/// [words]: the labels' language (`context.uiAWords`); without it the app's language ([currentLanguage]).
 CardMenu hostCardMenu(MainState state, String deviceId,
-        {required CardDetail detail, LabelEdit? labels, VoidCallback? onReset, CardMenuAction? risk}) =>
-    CardMenu(
+        {required CardDetail detail, LabelEdit? labels, VoidCallback? onReset, CardMenuAction? risk, UiAL10n? words}) {
+  final w = words ?? _fallbackWords();
+  return CardMenu(
       detail: detail,
       primary: CardMenuAction(
         key: const Key('host-menu-settings'),
-        label: '设置…',
+        label: w.hostCardMenuSettings,
         onPick: (c, _) => openHostSettings(c, deviceId),
       ),
       actions: [
         if (state.hostPresenceOf(deviceId)?.kind case final k? when k != HostKind.on && k != HostKind.none)
           CardMenuAction(
             key: const Key('host-menu-onboard'),
-            label: '立即上岗',
+            label: w.hostCardMenuOnboard,
             onPick: (c, _) => onboardHostFromMenu(c, state, deviceId),
           )
         else
           CardMenuAction(
             key: const Key('host-menu-restart'),
-            label: '重新上岗…',
+            label: w.hostCardMenuRestart,
             onPick: (c, _) => restartHostFromMenu(c, state, deviceId),
           ),
         // The terminals handed to it, to tick (adopt-term spec §2.2.2): on the phone the one way to hand one over.
@@ -50,7 +55,7 @@ CardMenu hostCardMenu(MainState state, String deviceId,
         // The directory of what each Host takes on (who-directory spec §7.6).
         CardMenuAction(
           key: const Key('host-menu-who'),
-          label: '能力目录',
+          label: w.hostCardMenuWho,
           onPick: (c, _) => openWhoPage(c, state.whoDir, nameOf: state.deviceName),
         ),
         if (onReset != null) termResetAction(onReset),
@@ -61,17 +66,21 @@ CardMenu hostCardMenu(MainState state, String deviceId,
       destructive: [
         CardMenuAction(
           key: const Key('host-menu-retire'),
-          label: '下岗…',
+          label: w.hostCardMenuRetire,
           onPick: (c, _) => retireHost(c, state, deviceId),
         ),
         // The one every card has, in the same place (SF-261215-01): as 下岗, and its terminal leaves 恢复终端.
         CardMenuAction(
           key: const Key('menu-quit'),
-          label: '退出',
+          label: w.hostCardMenuQuit,
           onPick: (c, _) => retireHost(c, state, deviceId, quit: true),
         ),
       ],
     );
+}
+
+/// The words without a context: the app's language ([currentLanguage]).
+UiAL10n _fallbackWords() => lookupUiAL10n(currentLanguage.locale);
 
 /// The label rows of the Host's terminal [row] on device [deviceId], where the device's table has come (an older
 /// device: none).
@@ -87,12 +96,11 @@ LabelEdit? hostLabels(MainState state, String deviceId, TermRow row) {
   );
 }
 
-/// 「退出」's question on the Host's card: it always asks, whatever the Host is doing.
-String hostQuitQuestion(String name) =>
-    'Host「$name」退出后不再巡检，要重新上岗才回来。它的终端会关掉，正在做的会停下，恢复终端里也不再有它。目录和档案留着。';
+/// 「退出」's question on the Host's card: it always asks, whatever the Host is doing. In [w]'s language, else the app's.
+String hostQuitQuestion(String name, [UiAL10n? w]) => (w ?? _fallbackWords()).hostCardMenuQuitQuestion(name);
 
-String hostRetireQuestion(String name) =>
-    '让$name下岗？它的终端会关掉，正在做的会停下。目录、档案、它开的终端都留着，以后在设备菜单里点『唤醒』就回来。';
+/// 「下岗…」's question. In [w]'s language, else the app's.
+String hostRetireQuestion(String name, [UiAL10n? w]) => (w ?? _fallbackWords()).hostCardMenuRetireQuestion(name);
 
 final _retiring = <String>{};
 
@@ -109,11 +117,12 @@ Future<void> retireHost(
   bool quit = false,
 }) async {
   if (_retiring.contains(deviceId)) return;
+  final w = context.uiAWords;
   final presence = state.hostPresenceOf(deviceId);
   if (presence == null) return;
   final src = source ?? state.hostComponentsOf(deviceId);
   if (src == null) {
-    state.say('没能下岗：连不上这台设备');
+    state.say(w.hostCardMenuRetireUnreachable);
     return;
   }
   _retiring.add(deviceId);
@@ -129,11 +138,11 @@ Future<void> retireHost(
     final termId = state.hostRowOf(deviceId)?.id ?? presence.termId;
     try {
       if ((await switchComponent(src, 'host', on: false)).stale) {
-        state.say('没能下岗：组件刚被改过，请再试一次');
+        state.say(w.hostCardMenuRetireStale);
         return;
       }
     } catch (e) {
-      state.say('没能下岗：${_why(e)}');
+      state.say(w.hostCardMenuRetireFailed(_why(e)));
       return;
     }
     if (termId == null) return;
@@ -143,7 +152,7 @@ Future<void> retireHost(
       if (endOnDevice != null) {
         await endOnDevice(deviceId, termId);
       } else if (hub == null) {
-        throw '没连上设备';
+        throw w.hostCardMenuNoHub;
       } else {
         await hub.endTerm(deviceId, termId);
       }
@@ -151,7 +160,7 @@ Future<void> retireHost(
       await state.endTerm('$deviceId/$termId');
       if (quit) await state.forgetQuitHost(deviceId, termId);
     } catch (e) {
-      state.say('Host 已下岗，但它的终端没关掉：${_why(e)}');
+      state.say(w.hostCardMenuTermStayed(_why(e)));
     }
   } finally {
     _retiring.remove(deviceId);
@@ -188,20 +197,23 @@ class _RetireDialogState extends State<_RetireDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        content: Text(widget.quit ? hostQuitQuestion(widget.name) : hostRetireQuestion(widget.name)),
+  Widget build(BuildContext context) {
+    final w = context.uiAWords;
+    return AlertDialog(
+        content: Text(widget.quit ? hostQuitQuestion(widget.name, w) : hostRetireQuestion(widget.name, w)),
         actions: [
           RappButton.quiet(
             key: const Key('host-retire-cancel'),
-            label: '取消',
+            label: context.commonWords.cancel,
             focusNode: _cancel,
             onPressed: () => Navigator.pop(context, false),
           ),
           RappButton.danger(
             key: const Key('host-retire-ok'),
-            label: widget.quit ? '退出' : '下岗',
+            label: widget.quit ? w.hostCardMenuQuitOk : w.hostCardMenuRetireOk,
             onPressed: () => Navigator.pop(context, true),
           ),
         ],
       );
+  }
 }

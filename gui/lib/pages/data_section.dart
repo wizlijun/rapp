@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../data_relocate.dart';
+import '../l10n/language.dart';
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../paths.dart';
 import '../platform_caps.dart';
@@ -17,7 +20,7 @@ import '../ui/say_bar.dart';
 /// Opens [path] in the platform file manager (iOS / Android: the share sheet).
 Future<void> openFolderDefault(String path) async {
   if (caps.systemOpen) return mobileChannel.share(path);
-  if (!await openWithSystem(path, OpenKind.folder)) throw const FileSystemException('无法打开文件夹');
+  if (!await openWithSystem(path, OpenKind.folder)) throw FileSystemException(lookupPagesL10n(currentLanguage.locale).dataCantOpenFolder);
 }
 
 class DataSection extends StatefulWidget {
@@ -46,7 +49,7 @@ class _DataSectionState extends State<DataSection> {
     try {
       await widget.openFolder(widget.data.root);
     } catch (e) {
-      if (mounted) sayBar(ScaffoldMessenger.of(context), '失败：$e');
+      if (mounted) sayBar(ScaffoldMessenger.of(context), context.commonWords.failed('$e'));
     }
   }
 
@@ -56,15 +59,16 @@ class _DataSectionState extends State<DataSection> {
 
   Future<String?> _askPath() async {
     final c = TextEditingController();
+    final w = context.pagesWords;
     final r = await showDialog<String>(
       context: context,
       animationStyle: popupMotion(context),
       builder: (ctx) => AlertDialog(
-        title: const Text('新位置'),
-        content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: '文件夹的完整路径')),
+        title: Text(w.dataNewLocation),
+        content: TextField(controller: c, autofocus: true, decoration: InputDecoration(hintText: w.dataPathHint)),
         actions: [
-          RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(ctx)),
-          RappButton.primary(label: '好', onPressed: () => Navigator.pop(ctx, c.text.trim())),
+          RappButton.quiet(label: context.commonWords.cancel, onPressed: () => Navigator.pop(ctx)),
+          RappButton.primary(label: w.dataOk, onPressed: () => Navigator.pop(ctx, c.text.trim())),
         ],
       ),
     );
@@ -78,19 +82,17 @@ class _DataSectionState extends State<DataSection> {
     final from = widget.data.root;
     final plan = planRelocation(from, to);
     if (plan.error != null) return _say(plan.error!);
-    final tail = '会重启服务，正在连着的会话会断一次。';
-    final body = plan.kind == RelocateKind.adopt
-        ? '$to 里已经有 rApp 的数据，会直接用它，$from 里的不复制过去。$tail'
-        : '会把 $from 里的数据复制到 $to，原来的留着不动。$tail';
+    final w = context.pagesWords;
+    final body = plan.kind == RelocateKind.adopt ? w.dataAdoptBody(to, from) : w.dataCopyBody(from, to);
     final ok = await showDialog<bool>(
       context: context,
       animationStyle: popupMotion(context),
       builder: (ctx) => AlertDialog(
-        title: const Text('改数据目录的位置？'),
+        title: Text(w.dataMoveTitle),
         content: Text(body),
         actions: [
-          RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(ctx, false)),
-          RappButton.primary(label: '改', onPressed: () => Navigator.pop(ctx, true)),
+          RappButton.quiet(label: context.commonWords.cancel, onPressed: () => Navigator.pop(ctx, false)),
+          RappButton.primary(label: w.dataMoveConfirm, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );
@@ -101,12 +103,13 @@ class _DataSectionState extends State<DataSection> {
   List<Widget> _moveButtons() {
     final r = widget.relocate;
     if (r == null) return const [];
-    if ((r.env['RAPP_HOME'] ?? '').isNotEmpty) return const [Text('位置由环境变量 RAPP_HOME 决定')];
+    final w = context.pagesWords;
+    if ((r.env['RAPP_HOME'] ?? '').isNotEmpty) return [Text(w.dataEnvSet)];
     if (!PlatformCaps.forOs(r.os).relocateData) return const [];
     return [
-      RappButton.secondary(label: '更改位置…', onPressed: () => _move(toDefault: false)),
+      RappButton.secondary(label: w.dataChangeLocation, onPressed: () => _move(toDefault: false)),
       if (widget.data.root != defaultDataRoot(r.env, r.os))
-        RappButton.secondary(label: '改回默认', onPressed: () => _move(toDefault: true)),
+        RappButton.secondary(label: w.dataBackToDefault, onPressed: () => _move(toDefault: true)),
     ];
   }
 
@@ -119,14 +122,14 @@ class _DataSectionState extends State<DataSection> {
       );
 
   @override
-  Widget build(BuildContext context) => SectionCard(title: '数据目录', children: [
-        _row('位置', widget.data.root),
+  Widget build(BuildContext context) => SectionCard(title: context.pagesWords.dataTitle, children: [
+        _row(context.pagesWords.dataLocation, widget.data.root),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
-          children: [if (caps.opensFolders && caps.sharesDataRoot) RappButton.secondary(label: '打开数据目录', onPressed: _open),
+          children: [if (caps.opensFolders && caps.sharesDataRoot) RappButton.secondary(label: context.pagesWords.dataOpen, onPressed: _open),
             ..._moveButtons()],
         ),
       ]);

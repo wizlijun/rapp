@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import '../load_model.dart';
 import 'controls.dart';
 import 'tokens.dart';
@@ -84,9 +86,10 @@ class _LoadRowState extends State<LoadRow> {
     final small = Theme.of(context).textTheme.bodySmall;
     final colour = loadColour(t, load.level);
     final word = tightestWord(load);
+    final w = context.uiAWords;
     return Semantics(
       button: true,
-      label: '余力 ${load.headroom ?? '—'}，$word',
+      label: w.loadRowSemantics('${load.headroom ?? '—'}', word),
       excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,
@@ -98,7 +101,7 @@ class _LoadRowState extends State<LoadRow> {
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: controlHeightOf(context)),
               child: Row(children: [
-                Text('余力', style: small?.copyWith(color: t.muted)),
+                Text(w.loadRowHeadroom, style: small?.copyWith(color: t.muted)),
                 const SizedBox(width: 6),
                 _Bar(key: Key('load-bar-${widget.id}'), headroom: load.headroom, on: colour, off: t.line),
                 const SizedBox(width: 6),
@@ -135,7 +138,7 @@ Future<void> showLoadDetail(
   return showGeneralDialog<void>(
     context: anchor,
     barrierDismissible: true,
-    barrierLabel: '关闭',
+    barrierLabel: anchor.commonWords.close,
     barrierColor: Colors.transparent,
     transitionDuration: Duration.zero,
     pageBuilder: (context, _, _) {
@@ -261,7 +264,7 @@ String _scaled(num b, int step) {
 
 String _pct(double f) => '${(f * 100).clamp(0, 100).round()}%';
 
-String _eta(int min) => min >= 120 ? '约 ${(min / 60).round()} 小时后写满' : '约 $min 分钟后写满';
+String _eta(UiAL10n w, int min) => min >= 120 ? w.loadRowFullInHours((min / 60).round()) : w.loadRowFullInMinutes(min);
 
 Map? _map(Object? v) => v is Map ? v : null;
 num? _num(Object? v) => v is num ? v : null;
@@ -292,9 +295,10 @@ class _LoadDetailState extends State<LoadDetail> {
   }
 
   Future<void> _fetchTop(LoadNow ask) async {
+    final w = context.uiAWords;
     List<String> lines;
     try {
-      lines = _topLines((await ask(top: true))['top']);
+      lines = _topLines(w, (await ask(top: true))['top']);
     } catch (_) {
       lines = const [];
     }
@@ -306,10 +310,10 @@ class _LoadDetailState extends State<LoadDetail> {
   }
 
   /// `{cpu: [{name, pct, term?}], mem: [{name, rss|pct, term?}]}`; anything else reads as nothing.
-  static List<String> _topLines(Object? top) {
+  static List<String> _topLines(UiAL10n w, Object? top) {
     if (top is! Map) return const [];
     return [
-      for (final (key, label) in const [('cpu', 'CPU'), ('mem', '内存')])
+      for (final (key, label) in [('cpu', 'CPU'), ('mem', w.loadRowMemory)])
         if (top[key] is List)
           for (final p in top[key] as List)
             if (p is Map && p['name'] != null)
@@ -318,7 +322,7 @@ class _LoadDetailState extends State<LoadDetail> {
                 '${p['name']}',
                 if (_num(p['pct']) != null) '${_num(p['pct'])!.round()}%',
                 if (_num(p['rss']) != null) memBytes(_num(p['rss'])!),
-                if (p['term'] != null) '（终端 ${p['term']}）',
+                if (p['term'] != null) w.loadRowInTerm('${p['term']}'),
               ].join(' '),
     ];
   }
@@ -326,6 +330,7 @@ class _LoadDetailState extends State<LoadDetail> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.text);
     final load = widget.load;
     final items = load.items;
@@ -336,21 +341,20 @@ class _LoadDetailState extends State<LoadDetail> {
 
     final cpu = _map(items['cpu']), gpu = _map(items['gpu']), mem = _map(items['mem']);
     final heat = _map(items['heat']), battery = _map(items['battery']);
-    final cpuWord = _num(cpu?['pct']) == null
-        ? null
-        : [
-            '${_num(cpu!['pct'])!.round()}%',
-            if (_num(cpu['cores']) != null || _num(cpu['load1']) != null)
-              '（${[
-                if (_num(cpu['cores']) != null) '${cpu['cores']} 核',
-                if (_num(cpu['load1']) != null) '负载 ${_num(cpu['load1'])!.toStringAsFixed(1)}',
-              ].join('，')}）',
-          ].join(' ');
+    final cpuCores = _num(cpu?['cores']) == null ? null : '${cpu!['cores']}';
+    final cpuLoad = _num(cpu?['load1'])?.toStringAsFixed(1);
+    final cpuMore = switch ((cpuCores, cpuLoad)) {
+      (final c?, final l?) => w.loadRowCoresLoad(c, l),
+      (final c?, null) => w.loadRowCores(c),
+      (null, final l?) => w.loadRowLoad(l),
+      _ => null,
+    };
+    final cpuWord = _num(cpu?['pct']) == null ? null : ['${_num(cpu!['pct'])!.round()}%', ?cpuMore].join(' ');
     final gpuWord = _num(gpu?['pct']) == null ? null : '${_num(gpu!['pct'])!.round()}%';
     final memWord = _num(mem?['avail']) == null || _num(mem?['total']) == null
         ? null
         : [
-            '剩 ${memBytes(_num(mem!['avail'])!)} / ${memBytes(_num(mem['total'])!)}',
+            w.loadRowMemFree(memBytes(_num(mem!['avail'])!), memBytes(_num(mem['total'])!)),
             if (_num(mem['swap_used']) != null && _num(mem['swap_used'])! > 0) 'swap ${memBytes(_num(mem['swap_used'])!)}',
           ].join(' · ');
     final heatWord_ = heatWord(heat?['level']);
@@ -361,7 +365,7 @@ class _LoadDetailState extends State<LoadDetail> {
         ? null
         : [
             if (_num(battery['pct']) != null) '${_num(battery['pct'])!.round()}%',
-            if (battery['plugged'] == true) '接着电源',
+            if (battery['plugged'] == true) w.loadRowPluggedIn,
           ].join(' · ');
 
     Widget row(String label, String? value, String item, {List<double?>? hist, double max = 1}) => Padding(
@@ -403,14 +407,14 @@ class _LoadDetailState extends State<LoadDetail> {
           case 'term' when p['path'] is String:
             terms.update(short(p['path'] as String), (n) => n + 1, ifAbsent: () => 1);
           case 'data':
-            others.add('数据目录');
+            others.add(w.loadRowDataFolder);
           case 'cache':
-            others.add('升级缓存');
+            others.add(w.loadRowUpdateCache);
           case 'home':
-            others.add('主目录');
+            others.add(w.loadRowHomeFolder);
         }
       }
-      return [for (final MapEntry(:key, :value) in terms.entries) '$key（终端 $value 个）', ...others].join('、');
+      return [for (final MapEntry(:key, :value) in terms.entries) w.loadRowTermPath(key, value), ...others].join(w.loadRowListSep);
     }
 
     Widget disk(Map d, bool first) {
@@ -425,17 +429,19 @@ class _LoadDetailState extends State<LoadDetail> {
       final inode = _num(d['inode_free_pct']);
       final eta = _num(d['eta_min']);
       final free = d['unreadable'] == true || _num(d['avail']) == null
-          ? '读不到'
+          ? w.loadRowUnreadable
           : [
-              '剩 ${_bytes(_num(d['avail'])!)}${share == null ? '' : ' (${_pct(share)})'}',
-              if (eta != null) _eta(eta.round()),
-              if (inode != null && load.levelOf('inode:$mount') != LoadLevel.normal) 'inode 剩 ${inode.round()}%',
+              share == null
+                  ? w.loadRowDiskFree(_bytes(_num(d['avail'])!))
+                  : w.loadRowDiskFreeShare(_bytes(_num(d['avail'])!), _pct(share)),
+              if (eta != null) _eta(w, eta.round()),
+              if (inode != null && load.levelOf('inode:$mount') != LoadLevel.normal) w.loadRowInodeFree(inode.round()),
             ].join(' · ');
       final cover = covers(d);
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 40, child: first ? Text('磁盘', style: small?.copyWith(color: t.muted)) : null),
+          SizedBox(width: 40, child: first ? Text(w.loadRowDisk, style: small?.copyWith(color: t.muted)) : null),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
@@ -449,7 +455,7 @@ class _LoadDetailState extends State<LoadDetail> {
                       style: small?.copyWith(color: d['unreadable'] == true ? t.muted : colour)),
                 ),
               ]),
-              if (cover.isNotEmpty) Text('覆盖：$cover', style: small?.copyWith(color: t.muted)),
+              if (cover.isNotEmpty) Text(w.loadRowCovers(cover), style: small?.copyWith(color: t.muted)),
             ]),
           ),
           const SizedBox(width: 8),
@@ -474,10 +480,10 @@ class _LoadDetailState extends State<LoadDetail> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
             row('CPU', cpuWord, 'cpu', hist: [for (final p in h) p.cpu], max: 100),
             row('GPU', gpuWord, 'gpu', hist: [for (final p in h) p.gpu], max: 100),
-            row('内存', memWord, 'mem', hist: [for (final p in h) p.mem]),
-            row('热度', heatText, 'heat', hist: [for (final p in h) p.heat?.toDouble()], max: 3),
-            row('电池', batteryText, 'battery'),
-            if (load.disks.isEmpty) row('磁盘', null, 'disk'),
+            row(w.loadRowMemory, memWord, 'mem', hist: [for (final p in h) p.mem]),
+            row(w.loadRowHeat, heatText, 'heat', hist: [for (final p in h) p.heat?.toDouble()], max: 3),
+            row(w.loadRowBattery, batteryText, 'battery'),
+            if (load.disks.isEmpty) row(w.loadRowDisk, null, 'disk'),
             for (final (i, d) in load.disks.indexed) disk(d, i == 0),
             // Only a device that says it can list its processes offers it (none does yet).
             if (load.canTop) ...[
@@ -486,20 +492,20 @@ class _LoadDetailState extends State<LoadDetail> {
                 alignment: Alignment.centerLeft,
                 child: TextButton(
                   onPressed: widget.loadNow == null || _asking ? null : _askTop,
-                  child: const Text('看占用最多的进程'),
+                  child: Text(w.loadRowTopProcesses),
                 ),
               ),
             ],
             if (top != null)
               if (top.isEmpty)
-                Text('读不到', style: small?.copyWith(color: t.muted))
+                Text(w.loadRowUnreadable, style: small?.copyWith(color: t.muted))
               else
                 for (final l in top) Text(l, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
             if (widget.onDiagnose case final go?) ...[
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
-                child: RappButton.secondary(key: const Key('load-diagnose'), label: '找原因', onPressed: go),
+                child: RappButton.secondary(key: const Key('load-diagnose'), label: w.loadRowFindCause, onPressed: go),
               ),
             ],
           ]),

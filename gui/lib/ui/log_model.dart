@@ -4,6 +4,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../hub_client.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
 import '../log_view.dart';
 
 typedef LogFetch = Future<LogPage> Function(String? id, LogQuery q);
@@ -112,7 +114,7 @@ class LogModel extends ChangeNotifier {
 
   String _words(Object e) {
     final msg = e is HubException ? e.message : '$e';
-    return msg.contains('unknown op') ? '对方版本太旧，看不到它的日志' : msg;
+    return msg.contains('unknown op') ? lookupUiAL10n(currentLanguage.locale).logModelPeerTooOld : msg;
   }
 
   bool _stale(int gen, String? device) => _disposed || gen != _gen || device != _device;

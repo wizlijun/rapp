@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/words.dart';
 import '../ui/native_cover.dart';
 import '../ui/tokens.dart';
 import 'app_lock.dart';
@@ -15,8 +17,9 @@ import 'pin_input.dart';
 import 'wipe_flow.dart';
 
 /// What the lock screen says when the hub never answers: no status after [noStatusAfter], or a check out longer than
-/// [slowCheckAfter]. Nothing opens then; only 退出.
-const hubStuckText = '连不上 rApp 的后台，退出再开试试';
+/// [slowCheckAfter]. Nothing opens then; only 退出. The screen says it in the app's language; this is the Chinese, what
+/// a test without the delegates sees.
+String get hubStuckText => lookupPagesL10n(const Locale('zh')).lockScreenHubStuck;
 const noStatusAfter = Duration(seconds: 5);
 const slowCheckAfter = Duration(seconds: 10);
 
@@ -281,8 +284,9 @@ class _LockScreenState extends State<LockScreen> {
   Future<void> _quick() async {
     if (_quickBusy || !_quickOk) return;
     _quickBusy = true;
+    final reason = context.pagesWords.lockScreenUnlockReason;
     try {
-      if (!await _lock.auth.confirm('解锁 rApp')) return;
+      if (!await _lock.auth.confirm(reason)) return;
       if (mounted) {
         _watchCheck();
         try {
@@ -369,7 +373,7 @@ class _LockScreenState extends State<LockScreen> {
       _checkDone();
     }
     if (mounted) {
-      setState(() => _note = r.result == 'wrong' ? '密码不对，再试一次' : null);
+      setState(() => _note = r.result == 'wrong' ? context.pagesWords.appLockWrong : null);
     }
     return r.result == 'wrong' || r.result == 'waiting';
   }
@@ -377,20 +381,21 @@ class _LockScreenState extends State<LockScreen> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     final s = _lock.status;
     final Widget body;
     final failed = _lock.wipeError;
     if (failed != null || _lock.wipe != null) {
       // A wipe due or failed: no password any more, only the way out.
       body = _WayOut(
-        failed == null ? '正在清除…' : '没清掉：$failed',
-        action: '清除本机数据',
+        failed == null ? w.lockScreenWiping : w.appLockWipeFailed(failed),
+        action: w.lockScreenWipeData,
         onTap: widget.onWipe,
       );
     } else if (_stuck) {
       body = _WayOut(
-        hubStuckText,
-        action: '退出',
+        w.lockScreenHubStuck,
+        action: w.lockScreenQuit,
         onTap: widget.onQuit ?? () => exit(0),
       );
     } else if (s == null) {
@@ -398,7 +403,7 @@ class _LockScreenState extends State<LockScreen> {
     } else if (_lock.firstRun) {
       body = FirstRun(lock: _lock);
     } else if (s.state == 'broken') {
-      body = _WayOut('锁的记录读不出来了', action: '清除本机数据', onTap: widget.onWipe);
+      body = _WayOut(w.lockScreenBroken, action: w.lockScreenWipeData, onTap: widget.onWipe);
     } else if (_forgot) {
       body = WipeConfirm(
         onYes: widget.onForgot,
@@ -411,20 +416,20 @@ class _LockScreenState extends State<LockScreen> {
         key: const ValueKey('pin'),
         touch: _lock.touch,
         enabled: left == 0 && _lock.wipe == null,
-        prompt: '输入密码',
+        prompt: w.appLockEnterPin,
         note: left > 0
-            ? (t.eink ? '输错太多次，不到 ${_minutes(left)} 分钟就能再试' : '输错太多次，$left 秒后再试')
+            ? (t.eink ? w.lockScreenWaitMinutes(_minutes(left)) : w.appLockWait(left))
             : _note,
         // Paper: no bar shrinking every second.
         drain: left > 0 && _lock.waitTotal > 0 && !t.eink ? left / _lock.waitTotal : null,
         links: [
           LockLink(
-            '忘了密码',
+            w.lockScreenForgot,
             onTap: widget.onForgot == null
                 ? null
                 : () => setState(() => _forgot = true),
           ),
-          if (public) LockLink('清除并退出', onTap: widget.onWipe),
+          if (public) LockLink(w.appLockWipeQuit, onTap: widget.onWipe),
           if (_quickOk) _QuickIcon(face: _face, onTap: _quick),
         ],
         onSubmit: _submit,
@@ -466,7 +471,7 @@ class _QuickIcon extends StatelessWidget {
             face ? Icons.face : Icons.fingerprint,
             size: 22,
             color: t.muted,
-            semanticLabel: face ? '用面容解锁' : '用指纹解锁',
+            semanticLabel: context.pagesWords.appLockQuick(face ? 'face' : 'fingerprint'),
           ),
         ),
       ),

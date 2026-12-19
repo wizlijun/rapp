@@ -3,6 +3,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import '../user_input.dart';
 import 'app_lock.dart';
@@ -29,8 +31,9 @@ VoidCallback watchInput(AppLock lock) {
   };
 }
 
-/// The words of the notice; [secs] counts down.
-String idleNoticeText(int secs) => '$secs 秒后锁上，动一下就不锁';
+/// The words of the notice; [secs] counts down. In [words]; Chinese if none (no delegates).
+String idleNoticeText(int secs, [PagesL10n? words]) =>
+    (words ?? lookupPagesL10n(const Locale('zh'))).idleNotice(secs);
 
 /// Over the app while [AppLock.idleNotice] counts down: the screen dims and a box in the middle says when it locks.
 /// Only to look at: taps, keys and focus go to the app as before.
@@ -45,6 +48,7 @@ class IdleNotice extends StatelessWidget {
     builder: (context, secs, _) {
       if (secs == null) return const SizedBox.shrink();
       final t = RappTokens.of(context);
+      final w = context.pagesWords;
       return IgnorePointer(
         key: const ValueKey('idle-notice'),
         child: ColoredBox(
@@ -54,7 +58,7 @@ class IdleNotice extends StatelessWidget {
             child: Semantics(
               container: true,
               liveRegion: true,
-              label: idleNoticeText(idleWarnLead.inSeconds),
+              label: idleNoticeText(idleWarnLead.inSeconds, w),
               child: ExcludeSemantics(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
@@ -65,7 +69,7 @@ class IdleNotice extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 18),
                     child: Text(
-                      idleNoticeText(secs),
+                      idleNoticeText(secs, w),
                       textAlign: TextAlign.center,
                       style: TextStyle(color: t.text, fontSize: 18, decoration: TextDecoration.none),
                     ),

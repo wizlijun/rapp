@@ -7,6 +7,9 @@ import 'package:flutter/material.dart';
 
 import '../ai_usage_model.dart';
 import '../components_model.dart';
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import 'ai_usage_source.dart';
 import 'components_page.dart';
 import 'controls.dart';
@@ -27,11 +30,11 @@ Future<void> openAiUsageSettings(BuildContext context, ComponentsSource s) async
 Widget aiUsageSettingsBuilder(BuildContext context, ComponentsSource source, ComponentItem item) =>
     AiUsageSettingsPage(components: source, usage: aiUsageSourceFor(source), item: item);
 
-/// What the confirmation before 接入 says (spec §3: nothing changes in a CLI's settings unseen).
-String aiLinkText(String provider) {
+/// What the confirmation before 接入 says (spec §3: nothing changes in a CLI's settings unseen), in [words]
+/// (`context.uiAWords`; none: Chinese, as without the delegates).
+String aiLinkText(String provider, [UiAL10n? words]) {
   final name = aiLinkable[provider] ?? aiProviderName(provider);
-  return '接入后，rApp 会改 $name 的状态栏设置，让它把额度交给 rApp 读。原来的状态栏照常显示。'
-      '想改回去，点「还原」，设置会回到原样。';
+  return (words ?? lookupUiAL10n(currentLanguage.locale)).aiUsageSettingsLinkText(name);
 }
 
 class AiUsageSettingsPage extends StatefulWidget {
@@ -144,7 +147,7 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
       }
       final amount = num.tryParse(text);
       if (amount == null || amount < 0) {
-        setState(() => _note = '月费要填数字');
+        setState(() => _note = context.uiAWords.aiUsageSettingsFeeNotNumber);
         return null;
       }
       final was = s['monthly_fee'];
@@ -161,12 +164,13 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
       _busy = true;
       _note = null;
     });
+    final w = context.uiAWords;
     String note;
     try {
       final r = await widget.components.set('ai_usage', config: config, rev: _rev);
       if (!mounted) return;
       _reset(r.item.config == null ? _item : r.item);
-      note = r.stale ? '别的设备刚改过，已换成最新的设置，请再改一次' : '已保存';
+      note = r.stale ? w.aiUsageSettingsStale : w.aiUsageSettingsSaved;
     } catch (e) {
       note = componentRefusalWord(e);
     }
@@ -182,11 +186,12 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
       _busy = true;
       _note = null;
     });
+    final w = context.uiAWords;
     String note;
     try {
       note = await f();
     } catch (e) {
-      note = '没做成：$e';
+      note = w.aiUsageSettingsFailed('$e');
     }
     if (!mounted) return;
     setState(() {
@@ -203,7 +208,7 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
           title: Text(title),
           content: SizedBox(width: 380, child: Text(text)),
           actions: [
-            RappButton.secondary(key: const Key('ai-confirm-cancel'), label: '取消', onPressed: () => Navigator.pop(ctx, false)),
+            RappButton.secondary(key: const Key('ai-confirm-cancel'), label: ctx.commonWords.cancel, onPressed: () => Navigator.pop(ctx, false)),
             RappButton.primary(key: okKey ?? const Key('ai-confirm-ok'), label: ok, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
@@ -213,23 +218,27 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
   Future<void> _link(String provider, bool on) async {
     final usage = widget.usage;
     if (usage == null) return;
+    final w = context.uiAWords;
     final name = aiProviderName(provider);
-    if (on && !await _confirm('接入 $name 额度', aiLinkText(provider), '接入')) return;
+    if (on && !await _confirm(w.aiUsageSettingsLinkTitle(name), aiLinkText(provider, w), w.aiUsageSettingsLink)) return;
     await _run(() async {
       final linked = await usage.link(provider, on);
       _linked[provider] = linked;
       _linkedFor = _usage;
-      return on ? (linked ? '已接入 $name 额度' : '没接入成功') : (linked ? '没还原成功' : '已还原 $name 的状态栏设置');
+      return on
+          ? (linked ? w.aiUsageSettingsLinked(name) : w.aiUsageSettingsLinkFailed)
+          : (linked ? w.aiUsageSettingsRestoreFailed : w.aiUsageSettingsRestored(name));
     });
   }
 
   Future<void> _clear() async {
     final usage = widget.usage;
     if (usage == null) return;
-    if (!await _confirm('清除统计数据', '这台设备的任务明细和每天汇总都会删掉，不能恢复。额度和设置不受影响。', '清除')) return;
+    final w = context.uiAWords;
+    if (!await _confirm(w.aiUsageSettingsClearStats, w.aiUsageSettingsClearText, w.aiUsageSettingsClear)) return;
     await _run(() async {
       await usage.clear();
-      return '统计数据已清除';
+      return w.aiUsageSettingsCleared;
     });
   }
 
@@ -241,6 +250,7 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     final listen = Listenable.merge([widget.components, ?widget.usage]);
     return ListenableBuilder(
       listenable: listen,
@@ -254,7 +264,7 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
           appBar: AppBar(
             backgroundColor: t.bg,
             foregroundColor: t.text,
-            title: Text('${widget.components.deviceName} · AI 用量', style: TextStyle(color: t.text)),
+            title: Text(w.aiUsageSettingsTitle(widget.components.deviceName), style: TextStyle(color: t.text)),
           ),
           body: ListView(key: const Key('ai-settings'), padding: const EdgeInsets.all(16), children: [
             if (offline)
@@ -262,14 +272,14 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(componentsOfflineText, key: const Key('ai-settings-offline'), style: TextStyle(color: t.muted)),
               ),
-            if (providers.isEmpty) Text('还没探测到 AI 命令行工具', style: TextStyle(color: t.muted)),
+            if (providers.isEmpty) Text(w.aiUsageSettingsNoTools, style: TextStyle(color: t.muted)),
             for (final (i, p) in providers.indexed) ...[
               if (i > 0) Divider(color: t.line, height: t.stroke),
               _row(context, t, small, p, enabled: can),
             ],
             const SizedBox(height: 12),
             Row(children: [
-              Text('显示币种', style: TextStyle(color: t.text)),
+              Text(w.aiUsageSettingsCurrency, style: TextStyle(color: t.text)),
               const SizedBox(width: 12),
               RappDropdown<String>(
                 key: const Key('ai-currency'),
@@ -282,19 +292,19 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
             ]),
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              RappButton.primary(key: const Key('ai-save'), label: '保存', onPressed: can && _dirty ? _save : null),
+              RappButton.primary(key: const Key('ai-save'), label: w.aiUsageSettingsSave, onPressed: can && _dirty ? _save : null),
               RappButton.secondary(
                 key: const Key('ai-refresh-now'),
-                label: '立即刷新',
+                label: w.aiUsageSettingsRefreshNow,
                 onPressed: can && widget.usage != null
                     ? () => _run(() async {
                           await widget.usage!.refresh();
-                          return '已刷新';
+                          return w.aiUsageSettingsRefreshed;
                         })
                     : null,
               ),
               RappButton.secondary(
-                  key: const Key('ai-clear'), label: '清除统计数据', onPressed: can && widget.usage != null ? _clear : null),
+                  key: const Key('ai-clear'), label: w.aiUsageSettingsClearStats, onPressed: can && widget.usage != null ? _clear : null),
             ]),
             if (_note != null)
               Padding(
@@ -315,19 +325,20 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
     final on = entry['on'] == true && supported;
     final name = d != null && d.name.isNotEmpty ? d.name : aiProviderName(p);
     final now = (widget.now ?? DateTime.now)();
+    final w = context.uiAWords;
     final status = d == null
-        ? (supported ? '' : '暂不支持统计')
+        ? (supported ? '' : w.aiUsageSettingsUnsupported)
         : !d.found
-            ? '没找到'
+            ? w.aiUsageSettingsNotFound
             : !supported
-                ? '找到了 · 暂不支持统计'
+                ? w.aiUsageSettingsFoundUnsupported
                 : d.lastUsed != null
-                    ? '找到了 · 最近使用 ${aiAgoWord(d.lastUsed!, now)}'
-                    : '找到了';
+                    ? w.aiUsageSettingsFoundUsed(aiAgoWord(d.lastUsed!, now))
+                    : w.aiUsageSettingsFound;
     final plan = '${entry['plan'] ?? 'auto'}';
     final auto = _usage?.sub(p);
-    final autoName = auto == null || auto.planSource != 'auto' ? '未知' : aiPlanName(auto.plan);
-    String planLabel(String v) => v == 'auto' ? '自动：$autoName' : aiPlanName(v);
+    final autoName = auto == null || auto.planSource != 'auto' ? w.aiUsageSettingsUnknown : aiPlanName(auto.plan);
+    String planLabel(String v) => v == 'auto' ? w.aiUsageSettingsAuto(autoName) : aiPlanName(v);
     final plans = ['auto', ...?aiPlans[p], 'api', 'none'];
     final linked = _linkOf(p);
     final muted = small?.copyWith(color: t.muted);
@@ -357,7 +368,7 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
             padding: const EdgeInsets.only(left: 48),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               field(
-                '订阅',
+                w.aiUsageSettingsPlan,
                 Align(
                   alignment: Alignment.centerLeft,
                   child: RappDropdown<String>(
@@ -372,7 +383,7 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
               ),
               if (plan != 'api' && plan != 'none')
                 field(
-                  '月费',
+                  w.aiUsageSettingsFee,
                   Row(children: [
                     SizedBox(
                       width: 120,
@@ -393,28 +404,28 @@ class _AiUsageSettingsPageState extends State<AiUsageSettingsPage> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text('（可选）', style: muted),
+                    Text(w.aiUsageSettingsOptional, style: muted),
                   ]),
                 ),
               if (aiLinkable.containsKey(p))
                 field(
-                  '额度',
+                  w.aiUsageSettingsQuota,
                   Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    Text(linked == true ? '已接入' : '未接入', key: Key('ai-link-state-$p'), style: small?.copyWith(color: t.text)),
+                    Text(linked == true ? w.aiUsageSettingsLinkedState : w.aiUsageSettingsUnlinkedState, key: Key('ai-link-state-$p'), style: small?.copyWith(color: t.text)),
                     if (linked == true)
                       RappButton.quiet(
-                          key: Key('ai-unlink-$p'), label: '还原', onPressed: enabled && widget.usage != null ? () => _link(p, false) : null)
+                          key: Key('ai-unlink-$p'), label: w.aiUsageSettingsRestore, onPressed: enabled && widget.usage != null ? () => _link(p, false) : null)
                     else
                       RappButton.secondary(
-                          key: Key('ai-link-$p'), label: '接入', onPressed: enabled && widget.usage != null ? () => _link(p, true) : null),
+                          key: Key('ai-link-$p'), label: w.aiUsageSettingsLink, onPressed: enabled && widget.usage != null ? () => _link(p, true) : null),
                   ]),
                 )
               else if (caps.contains('quota'))
-                field('额度', Text('自动读取', style: small?.copyWith(color: t.text))),
+                field(w.aiUsageSettingsQuota, Text(w.aiUsageSettingsAutoRead, style: small?.copyWith(color: t.text))),
               if (d != null && !caps.contains('usage'))
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text('token 暂时读不到，只统计工时', key: Key('ai-no-tokens-$p'), style: muted),
+                  child: Text(w.aiUsageSettingsNoTokens, key: Key('ai-no-tokens-$p'), style: muted),
                 ),
             ]),
           ),

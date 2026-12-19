@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show TermBy, TermRow;
+import '../l10n/words.dart';
 import '../model_tier.dart' show ModelPolicy;
 import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
@@ -120,11 +121,11 @@ class LocalTerms extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.only(bottom: 6),
         child: Row(children: [
-          Expanded(child: Text('终端', style: small?.copyWith(color: t.muted, letterSpacing: t.labelSpacing * t.textSize))),
-          RappButton.secondary(key: const Key('local-terms-new'), label: '新建', size: 32, onPressed: onNew),
+          Expanded(child: Text(context.uiAWords.localTermsTitle, style: small?.copyWith(color: t.muted, letterSpacing: t.labelSpacing * t.textSize))),
+          RappButton.secondary(key: const Key('local-terms-new'), label: context.uiAWords.localTermsNew, size: 32, onPressed: onNew),
         ]),
       ),
-      if (rows.isEmpty && folded.isEmpty && others.isEmpty) Text('用 rapp 开的终端，其他设备也能打开', softWrap: true, style: muted),
+      if (rows.isEmpty && folded.isEmpty && others.isEmpty) Text(context.uiAWords.localTermsEmpty, softWrap: true, style: muted),
       for (final (i, w) in _cards(context, rows).indexed) ...[
         if (i > 0) const SizedBox(height: 8),
         w,
@@ -134,8 +135,8 @@ class LocalTerms extends StatelessWidget {
           padding: const EdgeInsets.only(top: 4),
           child: FoldMore(
             foldKey: '$foldKey-more',
-            label: '还有 ${folded.length} 个',
-            closeLabel: '收起',
+            label: context.uiAWords.localTermsMore(folded.length),
+            closeLabel: context.commonWords.hide,
             open: moreOpen,
             onToggle: () => onMore?.call(!moreOpen),
             children: [
@@ -148,7 +149,7 @@ class LocalTerms extends StatelessWidget {
           padding: const EdgeInsets.only(top: 8),
           child: FoldMore(
             foldKey: '$foldKey-other',
-            label: '其他 ${others.length}',
+            label: context.uiAWords.localTermsOthers(others.length),
             open: otherOpen,
             onToggle: () => onOther?.call(!otherOpen),
             dim: true,
@@ -232,6 +233,7 @@ Widget termRowCard(
   CardMenuAction? adopt,
 }) {
   final t = RappTokens.of(context);
+  final w = context.uiAWords;
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
   final ps = r.ps;
   final lamp = MainState.localTermLamp(r);
@@ -239,15 +241,15 @@ Widget termRowCard(
     title: termDisplayName(r.shown, r.host),
     kind: CardKind.cli,
     program: r.fg ?? ps?.app,
-    status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(lamp) : programPart(ps)),
+    status: r.dead ? CardPart(w.localTermsExited) : (ps == null ? lampPart(lamp) : programPart(ps)),
     where: termDisplayName(r.name, r.host),
-    others: [if (r.attached > 0) '${r.attached} 个在看', ?restartedWord(r.restarted, now ?? DateTime.now())],
+    others: [if (r.attached > 0) w.localTermsWatching(r.attached), ?restartedWord(r.restarted, now ?? DateTime.now())],
     message: programMessage(ps),
   );
   // The AI CLI in front and the model it is on (model-tier spec §4), in [policy]'s tiers.
   final model = r.dead ? null : modelMarkOf(r.ai, policy: policy);
   final detail = CardDetail(lines: lines, facts: [
-    if (model != null) CardFact('模型', model.spoken),
+    if (model != null) CardFact(w.localTermsModel, model.spoken),
     if (by != null) CardFact(null, by),
   ]);
   final card = SessionCard(

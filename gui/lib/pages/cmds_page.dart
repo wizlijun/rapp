@@ -6,6 +6,7 @@ import '../embed/key_bar_keys.dart';
 import '../embed/strip_cmds.dart';
 import '../embed/strip_tools.dart';
 import '../quick/quick_prefs.dart';
+import '../l10n/words.dart';
 import 'quick_sync_line.dart';
 import 'strip_kind_list.dart';
 import '../ui/controls.dart';
@@ -103,18 +104,19 @@ class _CmdEditorState extends State<_CmdEditor> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     final b = widget.start == null ? null : builtinCmds[widget.start!.id];
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(widget.start == null ? '新增命令' : '编辑命令', style: TextStyle(color: t.text, fontSize: t.textSize + 2)),
+          Text(widget.start == null ? w.cmdsNewTitle : w.cmdsEditTitle, style: TextStyle(color: t.text, fontSize: t.textSize + 2)),
           const SizedBox(height: 12),
           TextField(
             key: const Key('phrase-cmd-label'),
             controller: _label,
             style: TextStyle(color: t.text),
-            decoration: const InputDecoration(hintText: '键面（条上显示的字）'),
+            decoration: InputDecoration(hintText: w.cmdsLabelHint),
             onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 8),
@@ -123,18 +125,18 @@ class _CmdEditorState extends State<_CmdEditor> {
               SizedBox(width: 96, child: Text(tool.name, style: TextStyle(color: t.muted))),
               Expanded(
                 child: _asKey.contains(tool.id)
-                    ? Text(_key[tool.id] == null ? '选一个键' : barKeys[_key[tool.id]]!.label,
+                    ? Text(_key[tool.id] == null ? w.cmdsPickKey : barKeys[_key[tool.id]]!.label,
                         key: Key('phrase-cmd-keyshown-${tool.id}'), style: TextStyle(color: t.text))
                     : TextField(
                         key: Key('phrase-cmd-tool-${tool.id}'),
                         controller: _text[tool.id],
                         style: TextStyle(color: t.text),
-                        decoration: const InputDecoration(hintText: '写法，如 /clear；留空＝没有'),
+                        decoration: InputDecoration(hintText: w.cmdsTextHint),
                       ),
               ),
               RappButton.quiet(
                 key: Key('phrase-cmd-mode-${tool.id}'),
-                label: _asKey.contains(tool.id) ? '文字' : '按键',
+                label: _asKey.contains(tool.id) ? w.cmdsModeText : w.cmdsModeKey,
                 onPressed: () => setState(() {
                   if (_asKey.contains(tool.id)) {
                     _asKey.remove(tool.id);
@@ -160,18 +162,18 @@ class _CmdEditorState extends State<_CmdEditor> {
                 alignment: Alignment.centerRight,
                 child: RappButton.quiet(
                   key: Key('phrase-cmd-row-reset-${tool.id}'),
-                  label: '恢复这一项',
+                  label: w.cmdsResetRow,
                   onPressed: () => setState(() => _load(tool, b.per[tool.id])),
                 ),
               ),
           ],
           const SizedBox(height: 12),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            RappButton.quiet(label: '取消', onPressed: () => Navigator.of(context).pop()),
+            RappButton.quiet(label: context.commonWords.cancel, onPressed: () => Navigator.of(context).pop()),
             const SizedBox(width: 8),
             RappButton.primary(
               key: const Key('phrase-cmd-save'),
-              label: '保存',
+              label: w.appProfileSave,
               onPressed: _ok ? () => Navigator.of(context).pop(_build()) : null,
             ),
           ]),
@@ -206,9 +208,10 @@ class CmdsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     return Scaffold(
       backgroundColor: t.bg,
-      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text('命令', style: TextStyle(color: t.text))),
+      appBar: AppBar(backgroundColor: t.bg, foregroundColor: t.text, title: Text(w.cmdsTitle, style: TextStyle(color: t.text))),
       body: ListenableBuilder(
         listenable: state,
         builder: (context, _) => ListView(padding: const EdgeInsets.all(16), children: [
@@ -223,15 +226,15 @@ class CmdsPage extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            RappButton.secondary(key: const Key('cmd-add'), label: '＋ 新增命令', onPressed: () => _edit(context, null)),
+            RappButton.secondary(key: const Key('cmd-add'), label: w.cmdsAdd, onPressed: () => _edit(context, null)),
             // The built-in commands as shipped; the phrases stay as they are.
             RappButton.quiet(
                 key: const Key('cmd-reset'),
-                label: '恢复默认',
+                label: w.cmdsReset,
                 onPressed: () => setItemsOf<StripCmd>(state, defaultQuickPhrases.whereType<StripCmd>().toList())),
           ]),
           const SizedBox(height: 16),
-          Text('命令只在文字终端里认出 Claude Code、Codex、OpenCode 等工具时出现。', style: TextStyle(color: t.muted)),
+          Text(w.cmdsNote, style: TextStyle(color: t.muted)),
           QuickSyncLine(state: state),
         ]),
       ),

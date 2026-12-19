@@ -7,6 +7,9 @@ import 'package:flutter/material.dart';
 
 import '../host_presence.dart' show HostKind;
 import '../hub_client.dart' show TermRow;
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import '../term/term_id.dart' show termDisplayName;
 import 'card_menu.dart' show CardMenuAction;
 import 'controls.dart';
@@ -21,12 +24,15 @@ const adoptMenuKey = Key('menu-adopt');
 /// The Host card's 「接管终端…」 row.
 const hostAdoptMenuKey = Key('host-menu-adopt');
 
+/// Words made outside a widget, in the app's language.
+UiAL10n get _words => lookupUiAL10n(currentLanguage.locale);
+
 /// The reasons, as the device says them too (§2.2.3, §2.2.4).
-const adoptOldWord = '这台要先升级';
-const adoptNoHostWord = '这台的 Host 没在岗';
-const adoptCrewWord = '本来就归 Host 管';
-const adoptRiskWord = '外部风险卡片不能交给 Host';
-const adoptFarWord = '是别的电脑开的';
+String get adoptOldWord => _words.adoptMenuOld;
+String get adoptNoHostWord => _words.adoptMenuNoHost;
+String get adoptCrewWord => _words.adoptMenuCrew;
+String get adoptRiskWord => _words.adoptMenuRisk;
+String get adoptFarWord => _words.adoptMenuFar;
 
 /// Whether [device]'s Host is at work (its card shows, `HostKind.on`).
 bool hostOnAt(MainState state, String device) => state.hostPresenceOf(device)?.kind == HostKind.on;
@@ -69,7 +75,7 @@ CardMenuAction? adoptAction(MainState state, String device, TermRow? row) {
   if (row.adopted) {
     return CardMenuAction(
       key: adoptMenuKey,
-      label: '从 Host 收回',
+      label: _words.adoptMenuTakeBack,
       enabled: reach,
       onPick: (_, _) async => unawaited(state.setTermAdopt(device, term, on: false)),
     );
@@ -77,7 +83,7 @@ CardMenuAction? adoptAction(MainState state, String device, TermRow? row) {
   final why = adoptWhyNot(state, device, row);
   return CardMenuAction(
     key: adoptMenuKey,
-    label: '交给 Host',
+    label: _words.adoptMenuHandOver,
     enabled: reach && why == null,
     note: why,
     onPick: (_, _) async => unawaited(state.setTermAdopt(device, term, on: true)),
@@ -90,7 +96,7 @@ CardMenuAction hostAdoptAction(MainState state, String device) {
   final why = !state.termAdoptSupported(device) ? adoptOldWord : (!hostOnAt(state, device) ? adoptNoHostWord : null);
   return CardMenuAction(
     key: hostAdoptMenuKey,
-    label: '接管终端…',
+    label: _words.adoptMenuTakeOver,
     enabled: why == null && state.hubUsable && !state.deviceOffline(device),
     note: why,
     onPick: (c, _) async {
@@ -129,6 +135,7 @@ class _AdoptPickerState extends State<AdoptPicker> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     final theme = Theme.of(context);
     return ListenableBuilder(
       listenable: widget.state,
@@ -139,11 +146,11 @@ class _AdoptPickerState extends State<AdoptPicker> {
         final reach = s.hubUsable && !s.deviceOffline(widget.device);
         return AlertDialog(
           key: const Key('adopt-picker'),
-          title: Text('交给 $name 的终端'),
+          title: Text(w.adoptMenuPickerTitle(name)),
           content: SizedBox(
             width: 360,
             child: rows.isEmpty
-                ? Text('这台没有开着的终端', style: theme.textTheme.bodyMedium?.copyWith(color: t.muted))
+                ? Text(w.adoptMenuNoTerms, style: theme.textTheme.bodyMedium?.copyWith(color: t.muted))
                 : SingleChildScrollView(
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       for (final r in rows)
@@ -169,7 +176,7 @@ class _AdoptPickerState extends State<AdoptPicker> {
           actions: [
             RappButton.quiet(
               key: const Key('adopt-picker-done'),
-              label: '完成',
+              label: w.adoptMenuDone,
               onPressed: () => Navigator.pop(context),
             ),
           ],

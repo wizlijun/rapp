@@ -4,6 +4,8 @@
 // rApp said, and what programs on the devices reported. A line about a session goes to it on a tap.
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import 'corner_popover.dart';
 import 'lamp.dart';
 import 'main_state.dart';
@@ -50,7 +52,7 @@ class HintAnchor extends StatelessWidget {
           child: Semantics(
             button: true,
             selected: open,
-            label: text.isEmpty ? '提示和状态' : '$text，提示和状态',
+            label: text.isEmpty ? context.uiAWords.hintHistoryLabel : context.uiAWords.hintHistoryLabelWith(text),
             excludeSemantics: true,
             onTap: () => state.toggleCorner(Corner.hints),
             child: Material(
@@ -117,12 +119,12 @@ class HintHistoryList extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [for (var i = 0; i < records.length; i++) _row(t, records[i], i)],
+        children: [for (var i = 0; i < records.length; i++) _row(t, context.uiAWords, records[i], i)],
       ),
     );
   }
 
-  Widget _row(RappTokens t, HintRecord r, int i) {
+  Widget _row(RappTokens t, UiAL10n w, HintRecord r, int i) {
     final word = r.goes ? state.offlineWord(r.device!, r.app!) : null;
     final fresh = state.queuedFresh(r);
     final line = Padding(
@@ -150,7 +152,7 @@ class HintHistoryList extends StatelessWidget {
           ),
           if (r.inferred) ...[
             const SizedBox(width: 8),
-            Text('推断', style: TextStyle(color: t.muted)),
+            Text(w.hintHistoryInferred, style: TextStyle(color: t.muted)),
           ],
         ],
       ),
@@ -158,7 +160,12 @@ class HintHistoryList extends StatelessWidget {
     if (!r.goes || word != null) return line;
     return Semantics(
       button: true,
-      label: '${clock(r.at)} ${r.text}${r.inferred ? '，推断' : ''}${fresh ? '，新' : ''}',
+      label: switch ((r.inferred, fresh)) {
+        (false, false) => '${clock(r.at)} ${r.text}',
+        (true, false) => w.hintHistoryRowInferred(clock(r.at), r.text),
+        (false, true) => w.hintHistoryRowFresh(clock(r.at), r.text),
+        (true, true) => w.hintHistoryRowInferredFresh(clock(r.at), r.text),
+      },
       excludeSemantics: true,
       onTap: () => state.goToQueued(r),
       child: Material(

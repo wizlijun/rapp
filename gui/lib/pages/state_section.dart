@@ -1,6 +1,7 @@
 // 设置里的“中心服务”：这台设备怎么找中心服务（rapp-center）（自动 / 关 / 手填地址），以及现在连得怎么样。
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../state/share_link_doc.dart';
 import '../state/state_config.dart';
 import '../state/state_sync.dart' hide Row;
@@ -46,13 +47,16 @@ class _StateSectionState extends State<StateSection> {
     _submit(v);
   }
 
-  String _status() => switch (_sync.status) {
-    StateStatus.connected => '已连上 ${_sync.url ?? ''}',
-    StateStatus.unreachable => '连不上',
-    StateStatus.none => '没找到中心服务',
-    StateStatus.off => '已关',
-    StateStatus.connecting => '连接中…',
-  };
+  String _status() {
+    final w = context.pagesWords;
+    return switch (_sync.status) {
+      StateStatus.connected => w.stateConnected('${_sync.url ?? ''}'),
+      StateStatus.unreachable => w.stateUnreachable,
+      StateStatus.none => w.stateNone,
+      StateStatus.off => w.stateOff,
+      StateStatus.connecting => w.stateConnecting,
+    };
+  }
 
   void _pick(StateMode m) {
     setState(() {
@@ -91,16 +95,20 @@ class _StateSectionState extends State<StateSection> {
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('分享外链'),
+            Text(context.pagesWords.stateShareLink),
             Text(
-              doc.ready ? doc.expiry == ShareExpiry.never ? '默认永久' : '默认 ${doc.expiry.days} 天' : '还没填',
+              doc.ready
+                  ? doc.expiry == ShareExpiry.never
+                      ? context.pagesWords.stateShareForever
+                      : context.pagesWords.stateShareDays(doc.expiry.days)
+                  : context.pagesWords.stateShareNotSet,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: RappTokens.of(context).muted),
             ),
           ]),
         ),
         RappButton.secondary(
           key: const Key('share-link-edit'),
-          label: '设置',
+          label: context.commonWords.settings,
           onPressed: () => showShareLinkDialog(context, doc),
         ),
       ]),
@@ -112,10 +120,11 @@ class _StateSectionState extends State<StateSection> {
     listenable: _sync,
     builder: (context, _) {
       final mode = _manual ? StateMode.manual : _sync.config.mode;
-      return SectionCard(title: '中心服务', children: [
-        _choice('自动', StateMode.auto, mode),
-        _choice('关', StateMode.off, mode),
-        _choice('手填地址', StateMode.manual, mode),
+      final w = context.pagesWords;
+      return SectionCard(title: w.stateTitle, children: [
+        _choice(w.stateAuto, StateMode.auto, mode),
+        _choice(w.stateModeOff, StateMode.off, mode),
+        _choice(w.stateManual, StateMode.manual, mode),
         if (mode == StateMode.manual)
           TextField(
             controller: _url,

@@ -5,6 +5,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show PortMap;
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/words.dart';
 import '../quick/quick_sync.dart';
 import '../state/center_part.dart';
 import '../state/rules_sync.dart';
@@ -48,14 +50,25 @@ List<String> sinkIds(Map<String, Object?> reply) => [
 /// The devices whose center service this device has a share of (mobile: the hub's maps).
 List<String> centerIdsOf(List<PortMap> maps) => {for (final p in maps) if (p.kind == 'state') p.id}.toList()..sort();
 
-const _blockNames = {'prefs': '设置', 'inputs': '输入历史', 'pins': '钉住的文字', 'rules': '状态规则', 'state': '状态', 'devices': '设备名', 'gather': '项目数据', 'who': '能力目录'};
+/// A builtin's name (its id in the center service) in words; null for one not known here.
+String? _blockName(String id, PagesL10n w) => switch (id) {
+      'prefs' => w.syncBlockPrefs,
+      'inputs' => w.syncBlockInputs,
+      'pins' => w.syncBlockPins,
+      'rules' => w.syncBlockRules,
+      'state' => w.syncBlockState,
+      'devices' => w.syncBlockDevices,
+      'gather' => w.syncBlockGather,
+      'who' => w.syncBlockWho,
+      _ => null,
+    };
 
-String _stateText(SyncState s, DateTime? since) => switch (s) {
-      SyncState.synced => '已同步',
-      SyncState.pending => since == null ? '有改动还没交上去' : '有改动还没交上去（${DateTime.now().difference(since).inMinutes} 分钟）',
-      SyncState.local => '只存在本机',
-      SyncState.old => '只存在本机（中心服务太旧）',
-      SyncState.waiting => '连不上中心服务，连上后同步',
+String _stateText(SyncState s, DateTime? since, PagesL10n w) => switch (s) {
+      SyncState.synced => w.syncSynced,
+      SyncState.pending => since == null ? w.syncPending : w.syncPendingFor(DateTime.now().difference(since).inMinutes),
+      SyncState.local => w.syncLocal,
+      SyncState.old => w.syncOld,
+      SyncState.waiting => w.syncWaiting,
     };
 
 class SyncSection extends StatefulWidget {
@@ -110,12 +123,12 @@ class _SyncSectionState extends State<SyncSection> {
     } catch (_) {}
   }
 
-  List<SyncItem> _items() {
+  List<SyncItem> _items(PagesL10n w) {
     final q = _s.quickSync;
     return [
       if (q != null)
         SyncItem(
-          '常用语、命令、星标、键盘布局',
+          w.syncQuickItems,
           switch (q.status) {
             QuickSyncStatus.synced => SyncState.synced,
             QuickSyncStatus.local => SyncState.local,
@@ -136,20 +149,21 @@ class _SyncSectionState extends State<SyncSection> {
       listenable: Listenable.merge([_s, ?sync, ?_s.quickSync, _s.docSync, _s.rulesSync, _s.inputsSync, _s.pinsSync]),
       builder: (context, _) {
         final small = Theme.of(context).textTheme.bodySmall;
+        final w = context.pagesWords;
         final host = _s.quickSync?.hostId;
         final size = sync?.centerSize ?? const <String, int>{};
         final total = size.values.fold(0, (a, b) => a + b);
         final over = sizeOver(size);
         final others = host == null ? const <String>[] : [for (final c in _centers) if (c != host) c];
-        return SectionCard(title: '同步', children: [
-          Text(host == null ? '设备之间的数据经中心服务同步' : '正在用 ${_s.deviceName(host)} 上的中心服务', style: small),
+        return SectionCard(title: w.syncTitle, children: [
+          Text(host == null ? w.syncViaCenter : w.syncUsingCenter(_s.deviceName(host)), style: small),
           const SizedBox(height: 8),
-          for (final it in _items())
+          for (final it in _items(w))
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
               child: Row(children: [
                 Expanded(child: Text(it.label)),
-                Text(_stateText(it.state, it.since), style: small),
+                Text(_stateText(it.state, it.since, w), style: small),
               ]),
             ),
           if (others.isNotEmpty) ...[
@@ -157,11 +171,11 @@ class _SyncSectionState extends State<SyncSection> {
             for (final id in others)
               Row(children: [
                 Expanded(
-                  child: alertText(context, '${_s.deviceName(id)} 上也开着中心服务，各设备可能连到不同的那个，设置会对不上',
+                  child: alertText(context, w.syncOtherCenter(_s.deviceName(id)),
                       key: Key('sync-other-center-$id'), style: small, plain: Theme.of(context).colorScheme.error),
                 ),
                 if (widget.turnOff != null)
-                  _button(context, '关掉它', () async {
+                  _button(context, w.syncTurnItOff, () async {
                     try {
                       await widget.turnOff!(id);
                     } catch (_) {}
@@ -172,16 +186,16 @@ class _SyncSectionState extends State<SyncSection> {
           if (size.isNotEmpty) ...[
             const SizedBox(height: 8),
             if (over.isEmpty)
-              Text('中心服务的数据有 ${bytesText(total)}', style: small)
+              Text(w.syncCenterSize(bytesText(total)), style: small)
             else
-              alertText(context, '中心服务的数据有 ${bytesText(total)}，占得比较多，可以清理一下',
+              alertText(context, w.syncCenterSizeOver(bytesText(total)),
                   key: const Key('sync-size-over'), style: small, plain: Theme.of(context).colorScheme.error),
           ],
           const SizedBox(height: 4),
           Wrap(spacing: 8, children: [
-            _button(context, '清理…',
+            _button(context, w.syncCleanup,
                 sync == null ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CleanupPage(state: _s)))),
-            _button(context, '状态规则的历史版本…',
+            _button(context, w.syncRulesHistory,
                 () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RulesHistoryPage(state: _s)))),
           ]),
         ]);
@@ -203,7 +217,7 @@ Future<bool> _confirm(BuildContext context, String text, String action) async =>
       builder: (c) => AlertDialog(
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(c.commonWords.cancel)),
           TextButton(onPressed: () => Navigator.pop(c, true), child: Text(action)),
         ],
       ),
@@ -235,10 +249,11 @@ class _CleanupPageState extends State<CleanupPage> {
   }
 
   Future<void> _drop(String month) async {
-    if (!await _confirm(context, '删掉 $month 以前的输入历史？所有设备上都会删掉，删了找不回来。', '删掉')) return;
+    final w = context.pagesWords;
+    if (!await _confirm(context, w.syncDropInputsConfirm(month), w.syncDelete)) return;
     final n = await widget.state.inputsSync.drop(month);
     if (!mounted) return;
-    setState(() => _done = n == null ? '没删成，稍后再试' : '删掉了 $n 条');
+    setState(() => _done = n == null ? w.syncDropFailed : w.syncDroppedEntries(n));
     unawaited(_load());
   }
 
@@ -247,32 +262,33 @@ class _CleanupPageState extends State<CleanupPage> {
     final size = widget.state.stateSync?.centerSize ?? const <String, int>{};
     final small = Theme.of(context).textTheme.bodySmall;
     final months = _months;
+    final w = context.pagesWords;
     return Scaffold(
-      appBar: AppBar(title: const Text('清理中心服务的数据')),
+      appBar: AppBar(title: Text(w.syncCleanupTitle)),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        for (final e in size.entries) Text('${_blockNames[e.key] ?? e.key}：${bytesText(e.value)}'),
+        for (final e in size.entries) Text(w.syncBlockSize(_blockName(e.key, w) ?? e.key, bytesText(e.value))),
         const SizedBox(height: 16),
-        Text('输入历史', style: Theme.of(context).textTheme.titleMedium),
-        Text('选一个月份，删掉它以前的全部输入历史。', style: small),
-        if (months == null) const Padding(padding: EdgeInsets.all(8), child: Text('读取中…')),
-        if (months != null && months.isEmpty) Text('中心服务上没有输入历史', style: small),
+        Text(w.syncBlockInputs, style: Theme.of(context).textTheme.titleMedium),
+        Text(w.syncInputsHint, style: small),
+        if (months == null) Padding(padding: const EdgeInsets.all(8), child: Text(w.syncLoading)),
+        if (months != null && months.isEmpty) Text(w.syncNoInputs, style: small),
         if (months != null)
           for (final m in months)
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text('${m.month}：${m.count} 条，${bytesText(m.bytes)}'),
-              trailing: TextButton(onPressed: () => _drop(m.month), child: Text('删掉 ${m.month} 以前的')),
+              title: Text(w.syncMonthLine(m.month, m.count, bytesText(m.bytes))),
+              trailing: TextButton(onPressed: () => _drop(m.month), child: Text(w.syncDropBeforeMonth(m.month))),
             ),
         if (_done != null) Text(_done!, style: small),
         const SizedBox(height: 16),
-        Text('钉住的文字', style: Theme.of(context).textTheme.titleMedium),
-        Text('在剪贴板里取消固定，所有设备上都会删掉。', style: small),
+        Text(w.syncBlockPins, style: Theme.of(context).textTheme.titleMedium),
+        Text(w.syncPinsHint, style: small),
         const SizedBox(height: 16),
-        Text('状态规则的旧版本', style: Theme.of(context).textTheme.titleMedium),
+        Text(w.syncOldRules, style: Theme.of(context).textTheme.titleMedium),
         TextButton(
           onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RulesHistoryPage(state: widget.state))),
-          child: const Text('打开状态规则的历史版本…'),
+          child: Text(w.syncOpenRulesHistory),
         ),
       ]),
     );
@@ -308,25 +324,26 @@ class _RulesHistoryPageState extends State<RulesHistoryPage> {
   Future<void> _view(String name, RuleVersion v) async {
     final text = await _rules.version(name, v);
     if (!mounted) return;
+    final w = context.pagesWords;
     await showDialog<void>(
       context: context,
       animationStyle: popupMotion(context),
       builder: (c) => AlertDialog(
         title: Text('$name · ${_when(v.at)}'),
-        content: SingleChildScrollView(child: SelectableText(text ?? (v.deleted ? '（这一版是删除）' : '读不到这一版'))),
+        content: SingleChildScrollView(child: SelectableText(text ?? (v.deleted ? w.syncVersionDeleted : w.syncVersionUnreadable))),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('关')),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(c.commonWords.close)),
           if (text != null)
             TextButton(
               onPressed: () async {
                 Navigator.pop(c);
                 final ok = await _rules.restore(name, text);
                 if (mounted) {
-                  sayBar(ScaffoldMessenger.of(context), ok ? '已恢复这一版' : '没恢复成');
+                  sayBar(ScaffoldMessenger.of(context), ok ? w.syncRestored : w.syncRestoreFailed);
                   unawaited(_show(name));
                 }
               },
-              child: const Text('恢复这一版'),
+              child: Text(w.syncRestore),
             ),
         ],
       ),
@@ -334,10 +351,11 @@ class _RulesHistoryPageState extends State<RulesHistoryPage> {
   }
 
   Future<void> _dropBefore(String name, RuleVersion v) async {
-    if (!await _confirm(context, '删掉 ${_when(v.at)} 以前的旧版本？当前在用的那一版不会删。', '删掉')) return;
+    final w = context.pagesWords;
+    if (!await _confirm(context, w.syncDropVersionsConfirm(_when(v.at)), w.syncDelete)) return;
     final n = await _rules.dropBefore(name, v.at);
     if (!mounted) return;
-    sayBar(ScaffoldMessenger.of(context), n == null ? '没删成' : '删掉了 $n 个旧版本');
+    sayBar(ScaffoldMessenger.of(context), n == null ? w.syncDropVersionsFailed : w.syncDroppedVersions(n));
     unawaited(_show(name));
   }
 
@@ -345,28 +363,29 @@ class _RulesHistoryPageState extends State<RulesHistoryPage> {
   Widget build(BuildContext context) {
     final small = Theme.of(context).textTheme.bodySmall;
     final open = _open, versions = _versions;
+    final w = context.pagesWords;
     return Scaffold(
-      appBar: AppBar(title: Text(open ?? '状态规则的历史版本')),
+      appBar: AppBar(title: Text(open ?? w.syncRulesHistoryTitle)),
       body: !_rules.available
-          ? const Center(child: Text('连上支持历史版本的中心服务后才能看'))
+          ? Center(child: Text(w.syncHistoryNeedsCenter))
           : open == null
               ? ListView(children: [
-                  if (_packs().isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('还没有我的状态规则')),
+                  if (_packs().isEmpty) Padding(padding: const EdgeInsets.all(16), child: Text(w.syncNoRules)),
                   for (final p in _packs()) ListTile(title: Text(p), onTap: () => _show(p)),
                 ])
               : versions == null
                   ? const Center(child: BusyMark(spinner: CircularProgressIndicator()))
                   : ListView(children: [
-                      ListTile(leading: const Icon(Icons.arrow_back), title: const Text('全部规则'), onTap: () => setState(() => _open = null)),
+                      ListTile(leading: const Icon(Icons.arrow_back), title: Text(w.syncAllRules), onTap: () => setState(() => _open = null)),
                       for (final (i, v) in versions.indexed)
                         ListTile(
-                          title: Text('${_when(v.at)}${i == 0 ? '（在用）' : ''}${v.deleted ? '（删除）' : ''}'),
+                          title: Text('${_when(v.at)}${i == 0 ? w.syncVersionInUse : ''}${v.deleted ? w.syncVersionDeletedMark : ''}'),
                           subtitle: Text(widget.state.deviceName(v.device), style: small),
                           onTap: () => _view(open, v),
                           trailing: i == 0
                               ? null
                               : IconButton(
-                                  tooltip: '删掉这一版以前的旧版本',
+                                  tooltip: w.syncDropBeforeTooltip,
                                   icon: const Icon(Icons.delete_sweep_outlined),
                                   onPressed: () => _dropBefore(open, v),
                                 ),

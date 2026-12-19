@@ -4,6 +4,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import '../labels.dart';
 import '../service_client.dart';
 import '../term/term_id.dart';
@@ -18,10 +21,12 @@ import 'say_bar.dart';
 
 /// The card's first line with no label: a text terminal by its name, as it is titled everywhere else; the desktop
 /// as 桌面; an app by the last part of its id (`com.apple.Safari` reads Safari), never the whole id.
+UiAL10n get _w => lookupUiAL10n(currentLanguage.locale);
+
 String inboundTitle(String app) {
   final t = parseTermId(app);
   if (t != null) return termDisplayName(t.name, t.host);
-  if (app == 'desktop:' || app.startsWith('desktop:')) return '桌面';
+  if (app == 'desktop:' || app.startsWith('desktop:')) return _w.inboundDesktop;
   final dot = app.lastIndexOf('.');
   return dot >= 0 && dot < app.length - 1 ? app.substring(dot + 1) : app;
 }
@@ -51,9 +56,9 @@ String inboundWho(ServiceSession s, String? Function(String id) known) {
 String inboundAge(Object? since, DateTime now, {bool minutes = false}) {
   final secs = since is num ? now.millisecondsSinceEpoch ~/ 1000 - since.toInt() : 0;
   final d = secs < 0 ? 0 : secs;
-  if (d < 60) return minutes ? '不到 1 分钟' : '$d 秒';
-  if (d < 3600) return '${d ~/ 60} 分钟';
-  return '${d ~/ 3600} 小时';
+  if (d < 60) return minutes ? _w.inboundUnderMinute : _w.inboundSeconds(d);
+  if (d < 3600) return _w.inboundMinutes(d ~/ 60);
+  return _w.inboundHours(d ~/ 3600);
 }
 
 /// The card's second line.
@@ -62,7 +67,7 @@ String inboundSubtitle(ServiceSession s, String? Function(String id) known, Date
 
 /// Who is in, for how long, and 传文件 when it carries files: the end of the card's second line.
 List<String> inboundOthers(ServiceSession s, String? Function(String id) known, DateTime now, {bool minutes = false}) =>
-    [inboundWho(s, known), inboundAge(s.since, now, minutes: minutes), if (s.side) '传文件'];
+    [inboundWho(s, known), inboundAge(s.since, now, minutes: minutes), if (s.side) _w.inboundFiles];
 
 /// This machine's labels, and how to change them (over the local service): the 本机 column's cards show them and
 /// their menu changes them (spec §7.4).
@@ -149,7 +154,7 @@ class _InboundGroupState extends State<InboundGroup> {
     try {
       await widget.onKick(sid);
     } catch (e) {
-      if (mounted) sayBar(ScaffoldMessenger.maybeOf(context), '断开失败：$e');
+      if (mounted) sayBar(ScaffoldMessenger.maybeOf(context), context.uiAWords.inboundKickFailed('$e'));
     }
   }
 
@@ -182,19 +187,21 @@ class _InboundGroupState extends State<InboundGroup> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (sessions.isNotEmpty) _heading(context, '正在被接入 · ${sessions.length}', const Key('inbound-title')),
+        if (sessions.isNotEmpty) _heading(context, context.uiAWords.inboundHeading(sessions.length), const Key('inbound-title')),
         for (final (i, s) in sessions.indexed) ...[
           if (i > 0) const SizedBox(height: 8),
           _InboundCard(
             session: s,
             title: inboundTitle(s.app),
             others: inboundOthers(s, widget.known, now, minutes: t.eink),
-            spoken: '${inboundWho(s, widget.known)}${s.side ? '，传文件' : ''}',
+            spoken: s.side
+                ? context.uiAWords.inboundSpokenWithFiles(inboundWho(s, widget.known))
+                : inboundWho(s, widget.known),
             onKick: () => _kick(s.sid),
             labels: labels,
           ),
         ],
-        if (idle.isNotEmpty) _heading(context, '有标注的会话 · ${idle.length}', const Key('local-labels-title')),
+        if (idle.isNotEmpty) _heading(context, context.uiAWords.inboundLabeledHeading(idle.length), const Key('local-labels-title')),
         for (final (i, app) in idle.indexed) ...[
           if (i > 0) const SizedBox(height: 8),
           KeyedSubtree(
@@ -205,7 +212,7 @@ class _InboundGroupState extends State<InboundGroup> {
               title: _titled(labels!, app),
               note: labels.table.labels[app]?.note ?? '',
               second: CardSecondLine(inboundLines(app, _titled(labels, app)), style: small),
-              spoken: '有标注，${inboundLines(app, _titled(labels, app)).spoken}',
+              spoken: context.uiAWords.inboundSpokenLabeled(inboundLines(app, _titled(labels, app)).spoken),
               dashed: true,
               // Its menu (card-menu spec §4): 改标题和备注… first, 还原, 详情….
               menu: CardMenu(
@@ -272,15 +279,15 @@ class _InboundCard extends StatelessWidget {
         titleColor: t.text,
         note: labels?.table.labels[session.app]?.note ?? '',
         second: CardSecondLine(inboundLines(session.app, shown, others: others), style: small),
-        spoken: '正在被接入，$shown，${cardKindWord(inboundKind(session.app))}，$spoken',
+        spoken: context.uiAWords.inboundSpokenCard(shown, cardKindWord(inboundKind(session.app)), spoken),
         dashed: true,
         border: t.muted,
-        trailing: RappButton.quiet(key: Key('inbound-kick-${session.sid}'), label: '断开', onPressed: onKick),
+        trailing: RappButton.quiet(key: Key('inbound-kick-${session.sid}'), label: context.uiAWords.inboundKick, onPressed: onKick),
         menu: CardMenu(
           detail: detail,
           primary: edit != null ? labelEditAction(edit) : detailAction(detail),
           labels: edit,
-          destructive: [CardMenuAction(key: const Key('menu-kick'), label: '断开', onPick: (_, _) async => onKick())],
+          destructive: [CardMenuAction(key: const Key('menu-kick'), label: context.uiAWords.inboundKick, onPick: (_, _) async => onKick())],
         ),
       ),
     );
