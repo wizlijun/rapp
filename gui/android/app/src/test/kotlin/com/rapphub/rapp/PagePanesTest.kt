@@ -76,7 +76,7 @@ class PagePanesTest {
 
     /** The page that cannot be loaded is said, but not a load that was stopped. */
     @Test fun aPageThatCannotBeLoadedIsSaid() {
-        for (code in listOf(-2, -6, -8, -11)) assertEquals("$code", "打不开这个网页", loadFailedWords(code)) // host, connect, timeout, ssl
+        for (code in listOf(-2, -6, -8, -11)) assertEquals("$code", R.string.web_load_failed, loadFailedWords(code)) // host, connect, timeout, ssl
         assertNull(loadFailedWords(-1))
     }
 

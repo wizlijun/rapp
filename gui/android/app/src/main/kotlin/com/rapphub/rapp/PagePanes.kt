@@ -96,10 +96,11 @@ private fun hostOf(url: String?): String? = try {
 }
 
 /**
- * What the person is told when the page itself could not be loaded (WebViewClient's error [code]); null: nothing.
- * ERROR_UNKNOWN is what a load that was stopped comes as (a download this page refused, which says so itself).
+ * What the person is told when the page itself could not be loaded (WebViewClient's error [code]), as a string
+ * resource; null: nothing. ERROR_UNKNOWN is what a load that was stopped comes as (a download this page refused, which
+ * says so itself).
  */
-internal fun loadFailedWords(code: Int): String? = if (code == WebViewClient.ERROR_UNKNOWN) null else "打不开这个网页"
+internal fun loadFailedWords(code: Int): Int? = if (code == WebViewClient.ERROR_UNKNOWN) null else R.string.web_load_failed
 
 /** The web pages' store, for 全局设置's 清除网页数据. On the main thread only. */
 internal object WebData {
@@ -358,11 +359,13 @@ internal class WebPane(
         web.webViewClient = Client()
         web.webChromeClient = WebChrome()
         // Nothing is saved: the person is told to open it in the browser.
-        web.setDownloadListener { _, _, _, _, _ -> tell("这里不能下载，点「在浏览器打开」") }
+        web.setDownloadListener { _, _, _, _, _ -> tell("no_download", R.string.web_no_download) }
         web.loadUrl(url)
     }
 
-    private fun tell(text: String) = told("webTell", mapOf("text" to text))
+    /** `webTell`: [code] stays the same in every language; text is in the app's language (AppLanguage). */
+    private fun tell(code: String, id: Int) =
+        told("webTell", mapOf("code" to code, "text" to AppLanguage.string(web.context, id)))
 
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -400,7 +403,7 @@ internal class WebPane(
             handler.cancel()
             if (said || !certIsThePages(error.url, loading, arriving)) return
             said = true
-            tell("这个网站的证书有问题，没有打开")
+            tell("bad_cert", R.string.web_bad_cert)
         }
 
         /** The page itself could not be loaded (offline, no such site, refused): said; a part's failure is only left out. */
@@ -408,7 +411,7 @@ internal class WebPane(
             if (!request.isForMainFrame || said) return
             val words = loadFailedWords(error.errorCode) ?: return
             said = true
-            tell(words)
+            tell("load_failed", words)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = life.history(view, url)
