@@ -2212,5 +2212,40 @@
   "svcAiBothNoQuota": "Claude and agy quota not linked",
   "@svcAiBothNoQuota": {
     "description": "code ai_both_no_quota (rust/service/src/ai_usage/mod.rs missing_why): both at once"
+  },
+  "svcMazeAwakeLoad": "Headroom is only {n}",
+  "@svcMazeAwakeLoad": {
+    "description": "code maze_awake_load (rust/service/src/host/maze/decide.rs awake_why)：接在「现在醒着：」后面",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "svcMazeAwakeSub": "Only {pct}% of the plan is left",
+  "@svcMazeAwakeSub": {
+    "description": "code maze_awake_sub (awake_why)",
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "svcMazeAwakeQuota": "Today’s quota is used up",
+  "@svcMazeAwakeQuota": {
+    "description": "code maze_awake_quota (awake_why)"
+  },
+  "svcMazeAwakeTerms": "{n, plural, =1{1 terminal is working} other{{n} terminals are working}}",
+  "@svcMazeAwakeTerms": {
+    "description": "code maze_awake_terms (awake_why)",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "svcMazeAwakeCenter": "Can’t reach the center service",
+  "@svcMazeAwakeCenter": {
+    "description": "code maze_awake_center (rust/service/src/host/settings.rs host_get maze)"
   }
 }

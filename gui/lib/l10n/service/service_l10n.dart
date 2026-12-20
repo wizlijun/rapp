@@ -2286,6 +2286,36 @@ abstract class ServiceL10n {
   /// In en, this message translates to:
   /// **'Claude and agy quota not linked'**
   String get svcAiBothNoQuota;
+
+  /// code maze_awake_load (rust/service/src/host/maze/decide.rs awake_why)：接在「现在醒着：」后面
+  ///
+  /// In en, this message translates to:
+  /// **'Headroom is only {n}'**
+  String svcMazeAwakeLoad(int n);
+
+  /// code maze_awake_sub (awake_why)
+  ///
+  /// In en, this message translates to:
+  /// **'Only {pct}% of the plan is left'**
+  String svcMazeAwakeSub(int pct);
+
+  /// code maze_awake_quota (awake_why)
+  ///
+  /// In en, this message translates to:
+  /// **'Today’s quota is used up'**
+  String get svcMazeAwakeQuota;
+
+  /// code maze_awake_terms (awake_why)
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 terminal is working} other{{n} terminals are working}}'**
+  String svcMazeAwakeTerms(int n);
+
+  /// code maze_awake_center (rust/service/src/host/settings.rs host_get maze)
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t reach the center service'**
+  String get svcMazeAwakeCenter;
 }
 
 class _ServiceL10nDelegate extends LocalizationsDelegate<ServiceL10n> {

@@ -1342,4 +1342,25 @@ class ServiceL10nZh extends ServiceL10n {
 
   @override
   String get svcAiBothNoQuota => 'Claude 未接入额度，agy 未接入额度';
+
+  @override
+  String svcMazeAwakeLoad(int n) {
+    return '电脑余力只有 $n';
+  }
+
+  @override
+  String svcMazeAwakeSub(int pct) {
+    return '订阅只剩 $pct%';
+  }
+
+  @override
+  String get svcMazeAwakeQuota => '今天的额度用完了';
+
+  @override
+  String svcMazeAwakeTerms(int n) {
+    return '$n 个终端在干活';
+  }
+
+  @override
+  String get svcMazeAwakeCenter => '读不到中心服务';
 }

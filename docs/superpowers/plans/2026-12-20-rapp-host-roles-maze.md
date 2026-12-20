@@ -792,7 +792,7 @@ Run: 同 Step 2。Expected: PASS。
 
 **Interfaces:**
 - Consumes: Task 11 的键、Task 12 的模型、Task 9 的 `host_get.maze`。
-- Produces：`HostRolesBlock({required String deviceId, required ProjectPms pms, required Map<String,String> projectNames, required String Function(String id) hostLabel, bool editable})`；`HostMazeBlock({required HostSettingsDraft d, Map? maze /* host_get.maze */, required bool hasRole, bool editable})`。
+- Produces：`HostRolesBlock({required String deviceId, required ProjectPms pms, required Map<String,String> projectNames, required PmDevice Function(String id) info, bool editable})`（组 C 12-20 改：`hostLabel` 换成和 `ProjectPmLine` 同一个 `info`，「现在是 <Host> · <设备>」要两样分开）；`HostSettingsLink` 加 `HostRoles? get roles`（null：不显示职责、迷宫和标签）；`host_roles.dart` 是 `host_settings_page.dart` 的 `part`，才能用那几个私有控件；`HostMazeBlock({required HostSettingsDraft d, Map? maze /* host_get.maze */, required bool hasRole, bool editable})`。
 
 - [ ] **Step 1: 写失败的测试**
 

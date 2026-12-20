@@ -1342,4 +1342,25 @@ class ServiceL10nJa extends ServiceL10n {
 
   @override
   String get svcAiBothNoQuota => 'Claude と agy の利用枠は未接続';
+
+  @override
+  String svcMazeAwakeLoad(int n) {
+    return 'コンピューターの余力が $n しかありません';
+  }
+
+  @override
+  String svcMazeAwakeSub(int pct) {
+    return 'サブスクの残りが $pct% だけです';
+  }
+
+  @override
+  String get svcMazeAwakeQuota => '今日の枠を使い切りました';
+
+  @override
+  String svcMazeAwakeTerms(int n) {
+    return '$n 個のターミナルが作業中です';
+  }
+
+  @override
+  String get svcMazeAwakeCenter => 'センターサービスを読めません';
 }

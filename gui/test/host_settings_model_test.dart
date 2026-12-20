@@ -551,4 +551,77 @@ void main() {
       expect(why, '范围没写成：设备不在');
     });
   });
+
+  group('迷宫 (host roles and maze spec §11)', () {
+    const nap = {'on': true, 'idle_minutes': 20, 'max_minutes': 15};
+    const dream = {'start': '22:00', 'end': '10:00', 'adapt': true};
+
+    test('maze defaults when the file has none', () {
+      final d = draft();
+      expect(mazeStops.values, [0, 5, 10, 20, 30]);
+      expect(d.mazeShareIndex, 4);
+      expect(d.napOn, isTrue);
+      expect(d.dream, (start: '22:00', end: '10:00', adapt: true));
+      expect(d.changes, 0);
+      expect(d.pending().hostSet, isNull);
+    });
+
+    test('the file says the maze', () {
+      final d = draft(host: {
+        'maze': {'share': 10, 'nap': {'on': false}, 'dream': {'start': '23:30', 'end': '07:00', 'adapt': false}},
+      });
+      expect(d.mazeShareIndex, 2);
+      expect(d.napOn, isFalse);
+      expect(d.dream, (start: '23:30', end: '07:00', adapt: false));
+    });
+
+    test('changing share writes the whole maze block', () {
+      final d = draft();
+      d.mazeShareIndex = 2;
+      expect(d.changes, 1);
+      expect(d.pending().hostSet!['set'], {'maze': {'share': 10, 'nap': nap, 'dream': dream}});
+      expect(d.pending().hostSet!['rev'], 'r1');
+      // Back on the stop it was: no change.
+      d.mazeShareIndex = 4;
+      expect(d.changes, 0);
+      expect(d.pending().hostSet, isNull);
+    });
+
+    test('nap and dream go in the same block, the rest from the file', () {
+      final d = draft(host: {'maze': {'share': 20, 'nap': {'idle_minutes': 30}}});
+      d.napOn = false;
+      d.dream = (start: '23:00', end: '08:00', adapt: false);
+      expect(d.changes, 2, reason: 'the nap switch, and the dream window once');
+      expect(d.pending().hostSet!['set'], {
+        'maze': {
+          'share': 20,
+          'nap': {'on': false, 'idle_minutes': 30, 'max_minutes': 15},
+          'dream': {'start': '23:00', 'end': '08:00', 'adapt': false},
+        },
+      });
+    });
+
+    test('one dream window change is one change', () {
+      final d = draft();
+      d.dream = (start: '23:00', end: '08:00', adapt: false);
+      expect(d.changes, 1);
+      d.dream = (start: '22:00', end: '10:00', adapt: true);
+      expect(d.changes, 0);
+    });
+
+    test('revert drops maze edits', () {
+      final d = draft();
+      d.mazeShareIndex = 0;
+      d.napOn = false;
+      d.revert();
+      expect(d.changes, 0);
+      expect(d.mazeShareIndex, 4);
+      expect(d.napOn, isTrue);
+      expect(d.pending().hostSet, isNull);
+    });
+
+    test('the quota stops say off and the share of the daily budget', () {
+      expect(mazeStops.words, ['关', '日预算 5%', '日预算 10%', '日预算 20%', '日预算 30%']);
+    });
+  });
 }

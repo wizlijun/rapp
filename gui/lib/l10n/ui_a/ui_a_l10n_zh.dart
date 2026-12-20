@@ -2643,4 +2643,152 @@ class UiAL10nZh extends UiAL10n {
 
   @override
   String get hostSettingsSetUp => '设置 Host';
+
+  @override
+  String get hostRolesHead => '职责';
+
+  @override
+  String get hostRolePm => '项目经理';
+
+  @override
+  String get hostRolePmNone => '没有管的项目';
+
+  @override
+  String get hostRolePmPick => '管这些项目';
+
+  @override
+  String get hostRoleGardener => '畅想家';
+
+  @override
+  String hostRoleGardenerNow(String host, String device) {
+    return '现在是 $host · $device，打开就换成这一台';
+  }
+
+  @override
+  String get hostRolesPlainNote => '都不担任就是普通 Host，不进迷宫';
+
+  @override
+  String hostRoleSwitchConfirm(String host, String device) {
+    return '换成这一台当畅想家？$host · $device 就不再是了。';
+  }
+
+  @override
+  String hostRolePmOffConfirm(int n) {
+    return '不再当项目经理？它管的 $n 个项目都会去掉。';
+  }
+
+  @override
+  String get hostMazeHead => '迷宫';
+
+  @override
+  String get hostMazeQuota => '额度';
+
+  @override
+  String hostMazeQuotaStop(int pct) {
+    return '日预算 $pct%';
+  }
+
+  @override
+  String get hostMazeQuotaOff => '关';
+
+  @override
+  String get hostMazeNap => '小睡';
+
+  @override
+  String hostMazeNapDesc(int n) {
+    return '空闲 $n 分钟后';
+  }
+
+  @override
+  String hostMazeDream(String start, String end) {
+    return '梦境时段 $start–$end';
+  }
+
+  @override
+  String get hostMazeDreamAuto => '自动';
+
+  @override
+  String get hostMazeDreamTitle => '梦境时段';
+
+  @override
+  String get hostMazeDreamStart => '开始';
+
+  @override
+  String get hostMazeDreamEnd => '结束';
+
+  @override
+  String get hostMazeDreamAdapt => '跟着你的作息自动调';
+
+  @override
+  String hostMazeAwake(String why) {
+    return '现在醒着：$why';
+  }
+
+  @override
+  String get hostMazeCanEnter => '现在可以进迷宫';
+
+  @override
+  String get hostMazeInNap => '正在小睡';
+
+  @override
+  String get hostMazeInDream => '正在梦境里';
+
+  @override
+  String get hostMazeLocked => '担任项目经理或畅想家后才能进迷宫';
+
+  @override
+  String get hostMazeStayAwake => '这些时候不睡';
+
+  @override
+  String hostMazeDetailsBudget(String maze, String daily, int pct) {
+    return '今晚约 $maze token（上周日均 $daily × $pct%）';
+  }
+
+  @override
+  String hostMazeDetailsSleep(String asleep, String wake) {
+    return '近 14 天你大约 $asleep 睡、$wake 起';
+  }
+
+  @override
+  String get hostMazeDetailsNoSleep => '还没攒够 7 天的作息';
+
+  @override
+  String hostMazeDetailsChecks(String headroom, String sub, int terms) {
+    return '余力 $headroom · 订阅余量 $sub · 在干活的终端 $terms';
+  }
+
+  @override
+  String get hostTagPm => '项目经理';
+
+  @override
+  String get hostTagGardener => '畅想家';
+
+  @override
+  String get hostRolePmNoProjects => '还没有项目';
+
+  @override
+  String hostRolePmMoveConfirm(String list) {
+    return '这些项目会换成这台管：$list';
+  }
+
+  @override
+  String hostRolePmMoveItem(String project, String host, String device) {
+    return '$project（$host · $device）';
+  }
+
+  @override
+  String hostMazeDetailsLeft(String left, String used) {
+    return '今天的额度还剩约 $left token（已用 $used）';
+  }
+
+  @override
+  String get hostMazeDetailsLeftYes => '今天的额度还有';
+
+  @override
+  String get hostMazeDetailsLeftNo => '今天的额度用完了';
+
+  @override
+  String hostMazeDetailsBudgetShare(String maze, String daily, int pct) {
+    return '这一份额度约 $maze token（上周日均 $daily × $pct%）';
+  }
 }

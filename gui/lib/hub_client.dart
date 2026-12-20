@@ -1276,6 +1276,29 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return (data: m['data'], refused: refused is String ? refused : null);
   }
 
+  /// 畅想家 (host roles and maze spec §4): the device id `ctx_pm_read` says is in `free.gardener`; null when there is
+  /// none, or the hub is older than the gardener.
+  Future<String?> ctxGardenerRead(Object? data) async {
+    final m = await _request({'cmd': 'ctx_pm_read', 'data': data}, 'ctx_pm_read');
+    final g = m['gardener'];
+    return g is String ? g : null;
+  }
+
+  /// [data] with 畅想家 set to [device] (null: removed), checked as `rapp ctx pm free` checks it. The document to write
+  /// back, or why not (`bad_id`, `not_same_key`).
+  Future<({Object? data, String? refused})> ctxGardenerChange(Object? data,
+      {required String? device, String? own, required Iterable<String> known}) async {
+    final m = await _request({
+      'cmd': 'ctx_gardener_change',
+      'data': data,
+      'device': device,
+      'own': ?own,
+      'known': [...known],
+    }, 'ctx_gardener_change');
+    final refused = m['refused'];
+    return (data: m['data'], refused: refused is String ? refused : null);
+  }
+
   /// A canvas command, answered by the event of its own name; the reply without `event` and `req`.
   Future<Map<String, dynamic>> _canvas(Map<String, dynamic> cmd) async {
     final m = await _request(cmd, cmd['cmd'] as String);
