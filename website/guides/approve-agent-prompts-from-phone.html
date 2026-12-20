@@ -38,8 +38,8 @@
         <ol>
           <li>Install rApp on the computer and on the phone (<a href="/#downloads">downloads</a>).</li>
           <li>On the same Wi-Fi, scan the QR code that rApp shows on the computer.</li>
-          <li>Start the agent in an rApp terminal. On the phone, tap the computer’s 「终端」 (Terminals), then 「新建」 (New), and run <code>codex</code>, <code>opencode</code> or <code>agy</code>. On a Mac you can also run <code>/Applications/rapp.app/Contents/MacOS/rapp-term run -- codex</code> in a terminal you already use. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source</a></li>
-          <li>When the agent asks, its card appears in 「需要你」 (“needs you”) on the phone, with the command. Tap to allow or refuse it. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></li>
+          <li>Start the agent in an rApp terminal. On the phone, tap the computer’s Terminals, then New, and run <code>codex</code>, <code>opencode</code> or <code>agy</code>. On a Mac you can also run <code>/Applications/rapp.app/Contents/MacOS/rapp-term run -- codex</code> in a terminal you already use. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source</a></li>
+          <li>When the agent asks, its card appears under Needs you on the phone, with the command. Tap to allow or refuse it. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></li>
         </ol>
 
         <h2>What can I answer from the phone?</h2>
@@ -81,11 +81,11 @@
         <p>No. On the same Wi-Fi, rApp connects directly. Away from it, you need a relay: run your own on a Linux server with one command (<a href="/guides/reach-agents-away-from-wifi">how</a>). Then enter the relay’s key on every device. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 8</a> <a class="src" href="https://rapphub.com/#faq">source 4</a></p>
 
         <h2>Will my phone tell me when an agent asks?</h2>
-        <p>Not yet. Open rApp: 「需要你」 lists everything that is waiting, from every computer. <a class="src" href="https://rapphub.com/#faq">source 4</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></p>
+        <p>Not yet. Open rApp: Needs you lists everything that is waiting, from every computer. <a class="src" href="https://rapphub.com/#faq">source 4</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></p>
 
         <h2>What are the limits today?</h2>
         <ul>
-          <li>The app’s own screens are in Chinese for now. Your agents’ terminals look exactly as they do on the computer. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
+          <li>The app’s screens are in English, Chinese and Japanese (Beta) from version 0.15.248 on macOS and Android, and from TestFlight build 0.15.248 on iPhone and iPad. The rapp command line, and the older Windows and Linux desktop versions, are still in Chinese. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
           <li>Agents inside tmux report no status, even in an rApp terminal. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source</a></li>
           <li>Agents already running in iTerm or tmux do not show up. Start them again in an rApp terminal. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
           <li>We have checked this with agents on Mac and Linux computers only. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
@@ -98,7 +98,7 @@
           <tbody>
             <tr class="us"><th scope="row">rApp</th>
               <td>Yes <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td><td>Yes <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td><td>Yes (agy) <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td>
-              <td>One tap on the card in 「需要你」 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td></tr>
+              <td>One tap on the card under Needs you <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td></tr>
             <tr><th scope="row">Claude Code Remote Control</th>
               <td colspan="3">Claude Code only <a class="src" href="https://code.claude.com/docs/en/remote-control">source 9</a></td>
               <td>In the Claude app or claude.ai/code <a class="src" href="https://code.claude.com/docs/en/remote-control#limitations">source 10</a></td></tr>

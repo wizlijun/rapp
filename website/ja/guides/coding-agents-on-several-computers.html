@@ -31,7 +31,7 @@
         <ul>
           <li>マシンは 1 台ずつ、一度だけ追加します。同じ Wi-Fi で、そのマシンの rApp に表示される QR コードを読み取ります。</li>
           <li>すべてのエージェントのターミナルが、状態付きで並びます：作業中、承認待ち、質問中、エラー。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></li>
-          <li>どのマシンのものでも、あなたを待っているものは「需要你」（あなた待ち）にまとまります。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></li>
+          <li>どのマシンのものでも、あなたを待っているものは「要対応」にまとまります。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></li>
           <li>カードには、どのマシンのものかが出ます。タップするとそのセッションが開きます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></li>
           <li>コマンドの許可・拒否はカードの上でできます。<a href="/ja/guides/approve-agent-prompts-from-phone">承認のしかた</a></li>
         </ul>
@@ -44,7 +44,7 @@
         </ul>
 
         <h2>マシンは同じネットワークにないといけませんか？</h2>
-        <p>いいえ。同じネットワークなら直接つながります。会社やクラウドなど離れた場所のマシンには、中継が必要です。</p>
+        <p>いいえ。同じネットワークなら直接つながります。会社や自宅など離れた場所のマシンには、中継が必要です。</p>
         <ul>
           <li>Linux サーバーで Docker のコマンドを 1 行実行して自前の中継を立て、すべてのデバイスにそのキーを入力します。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 6</a></li>
           <li>キーを入力すると、デバイス同士は自動で信頼し合います。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/website/activate.html">出典 7</a></li>
@@ -62,7 +62,7 @@
         <h2>今の制限は？</h2>
         <ul>
           <li>プッシュ通知はまだありません。rApp を開いて、返事待ちのものを確認してください。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
-          <li>アプリの画面は、今のところ中国語だけです。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
+          <li>アプリの画面は、macOS と Android では 0.15.248 から、iPhone・iPad では TestFlight の 0.15.248 ビルドから、English・中文・日本語 (Beta) で表示できます。rapp コマンドラインと、以前のバージョンの Windows 版・Linux デスクトップ版は、まだ中国語です。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
           <li>tmux の中で動かしたエージェントは、rApp のターミナル内でも状態を報告しません。 <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">出典</a></li>
           <li>エージェントは rApp のターミナルで起動する必要があります。iTerm や tmux ですでに動いているセッションは表示されません。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
           <li>iPhone・iPad 版は TestFlight ベータ版だけです。<a class="src" href="https://testflight.apple.com/join/mfmv8HYv">出典 10</a></li>
@@ -74,7 +74,7 @@
           <thead><tr><th scope="col">製品</th><th scope="col">複数のマシン</th><th scope="col">対応エージェント</th><th scope="col">外からの接続</th></tr></thead>
           <tbody>
             <tr class="us"><th scope="row">rApp</th>
-              <td>すべてのマシンが 1 つの一覧に。返事待ちは「需要你」にまとまります <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></td>
+              <td>すべてのマシンが 1 つの一覧に。返事待ちは「要対応」にまとまります <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></td>
               <td>Claude Code、Codex、agy、OpenCode、dsh-&#8288;tui<span class="nw">（プレリリース版）</span> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></td>
               <td>自分で動かす中継。エンドツーエンド暗号化 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 6</a> <a class="src" href="https://rapphub.com/privacy.html">出典 8</a></td></tr>
             <tr><th scope="row">Claude Code Remote Control</th>

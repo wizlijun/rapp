@@ -31,7 +31,7 @@
         <ul>
           <li>Add each computer once. On the same Wi-Fi, scan the QR code that rApp shows on it.</li>
           <li>See every agent terminal with its state: working, waiting for approval, asking, or error. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></li>
-          <li>Find everything that waits for you, from any computer, in 「需要你」 (“needs you”). <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">source 2</a></li>
+          <li>Find everything that waits for you, from any computer, under Needs you. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">source 2</a></li>
           <li>Each card says which computer it is on. Tap it to open that session. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">source 2</a></li>
           <li>Allow or refuse a command right on the card. <a href="/guides/approve-agent-prompts-from-phone">How approving works</a></li>
         </ul>
@@ -44,7 +44,7 @@
         </ul>
 
         <h2>Do the computers have to be on the same network?</h2>
-        <p>No. On the same network, rApp connects directly. For computers elsewhere (at the office, in the cloud), you need a relay:</p>
+        <p>No. On the same network, rApp connects directly. For computers elsewhere (at the office, at home), you need a relay:</p>
         <ul>
           <li>Run your own on a Linux server with one Docker command, then enter its key on every device. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 6</a></li>
           <li>With the key entered, your devices trust each other automatically. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/website/activate.html">source 7</a></li>
@@ -62,7 +62,7 @@
         <h2>What are the limits today?</h2>
         <ul>
           <li>No push notifications yet. Open rApp to see what is waiting. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
-          <li>The app’s own screens are in Chinese for now. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
+          <li>The app’s screens are in English, Chinese and Japanese (Beta) from version 0.15.248 on macOS and Android, and from TestFlight build 0.15.248 on iPhone and iPad. The rapp command line, and the older Windows and Linux desktop versions, are still in Chinese. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
           <li>Agents inside tmux report no status, even in an rApp terminal. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source</a></li>
           <li>Agents must run in an rApp terminal. Sessions already open in iTerm or tmux do not show up. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
           <li>iPhone and iPad: TestFlight beta only. <a class="src" href="https://testflight.apple.com/join/mfmv8HYv">source 10</a></li>
@@ -74,7 +74,7 @@
           <thead><tr><th scope="col">Product</th><th scope="col">Several computers</th><th scope="col">Agents</th><th scope="col">Across networks</th></tr></thead>
           <tbody>
             <tr class="us"><th scope="row">rApp</th>
-              <td>All computers in one list; everything waiting in 「需要你」 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">source 2</a></td>
+              <td>All computers in one list; everything waiting under Needs you <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">source 2</a></td>
               <td>Claude Code, Codex, agy, OpenCode, dsh-&#8288;tui <span class="nw">(pre-release)</span> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td>
               <td>A relay you run yourself, end-to-end encrypted <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 6</a> <a class="src" href="https://rapphub.com/privacy.html">source 8</a></td></tr>
             <tr><th scope="row">Claude Code Remote Control</th>

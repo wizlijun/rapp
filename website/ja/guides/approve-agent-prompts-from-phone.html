@@ -38,8 +38,8 @@
         <ol>
           <li>マシンとスマホの両方に rApp を入れます（<a href="/?lang=ja#downloads">ダウンロード</a>）。</li>
           <li>同じ Wi-Fi で、マシンの rApp に表示される QR コードをスマホで読み取ります。</li>
-          <li>エージェントを rApp のターミナルで起動します。スマホでマシンの「终端」（ターミナル）、「新建」（新規）の順にタップし、<code>codex</code>、<code>opencode</code>、<code>agy</code> のいずれかを実行します。Mac では、いつも使っているターミナルで <code>/Applications/rapp.app/Contents/MacOS/rapp-term run -- codex</code> を実行しても構いません。 <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">出典</a></li>
-          <li>エージェントが確認を求めると、スマホの「需要你」（あなた待ち）にコマンド付きのカードが出ます。タップして許可か拒否を選びます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></li>
+          <li>エージェントを rApp のターミナルで起動します。スマホでマシンの「ターミナル」、「新規」の順にタップし、<code>codex</code>、<code>opencode</code>、<code>agy</code> のいずれかを実行します。Mac では、いつも使っているターミナルで <code>/Applications/rapp.app/Contents/MacOS/rapp-term run -- codex</code> を実行しても構いません。 <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">出典</a></li>
+          <li>エージェントが確認を求めると、スマホの「要対応」にコマンド付きのカードが出ます。タップして許可か拒否を選びます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></li>
         </ol>
 
         <h2>スマホから何に答えられますか？</h2>
@@ -81,11 +81,11 @@
         <p>いいえ。同じ Wi-Fi なら直接つながります。外からつなぐには中継が必要です。Linux サーバーにコマンド 1 行で自前の中継を立ててください（<a href="/ja/guides/reach-agents-away-from-wifi">立て方</a>）。そのあと、すべてのデバイスに中継のキーを入力します。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 8</a> <a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></p>
 
         <h2>エージェントが確認を求めたら、スマホに通知が来ますか？</h2>
-        <p>まだ来ません。rApp を開くと、「需要你」にすべてのマシンの返事待ちが並んでいます。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></p>
+        <p>まだ来ません。rApp を開くと、「要対応」にすべてのマシンの返事待ちが並んでいます。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></p>
 
         <h2>今の制限は？</h2>
         <ul>
-          <li>アプリの画面は、今のところ中国語だけです。エージェントのターミナルは、マシンでの表示そのままです。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
+          <li>アプリの画面は、macOS と Android では 0.15.248 から、iPhone・iPad では TestFlight の 0.15.248 ビルドから、English・中文・日本語 (Beta) で表示できます。rapp コマンドラインと、以前のバージョンの Windows 版・Linux デスクトップ版は、まだ中国語です。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
           <li>tmux の中で動かしたエージェントは、rApp のターミナル内でも状態を報告しません。 <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">出典</a></li>
           <li>iTerm や tmux ですでに動いているエージェントは表示されません。rApp のターミナルで起動し直してください。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
           <li>動作を確認しているのは、Mac と Linux のマシンで動かしたエージェントだけです。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
@@ -98,7 +98,7 @@
           <tbody>
             <tr class="us"><th scope="row">rApp</th>
               <td>対応 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></td><td>対応 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></td><td>対応（agy）<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></td>
-              <td>「需要你」のカードをワンタップ <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></td></tr>
+              <td>「要対応」のカードをワンタップ <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></td></tr>
             <tr><th scope="row">Claude Code Remote Control</th>
               <td colspan="3">Claude Code のみ <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 9</a></td>
               <td>Claude アプリか claude.ai/code で答えます <a class="src" href="https://code.claude.com/docs/en/remote-control#limitations">出典 10</a></td></tr>

@@ -82,14 +82,15 @@ const pageCopy = {
 };
 
 const sceneCopy = {
-  en: { sceneTitle: 'Every agent on one screen', sceneDescription: 'OpenCode runs on a Linux machine in the cloud and Claude Code on a Mac at work. Both show up in one rApp window. A note labeled Context sits beside the sessions. OpenCode asks to run npm test, with a tick to allow it and a cross to refuse.', sceneCloud: 'LINUX IN THE CLOUD', sceneMac2: 'MAC AT WORK', sceneHere: 'YOUR PHONE OR TABLET', sceneCloudTab: 'cloud', sceneWork: 'work', sceneInput: 'Run npm test?   ✓   ✕', sceneCaption: 'Every agent on one screen. Answer from here.' },
-  ja: { sceneTitle: 'すべてのエージェントを、ひとつの画面で', sceneDescription: 'クラウドの Linux で動く OpenCode と、職場の Mac で動く Claude Code が、ひとつの rApp 画面に並んでいます。セッションの横には Context と書かれたメモがあります。OpenCode が npm test の実行を求めていて、許可のチェックと拒否のバツが並んでいます。', sceneCloud: 'クラウド LINUX', sceneMac2: '職場の MAC', sceneHere: '手元のスマホ・タブレット', sceneCloudTab: 'クラウド', sceneWork: '職場', sceneInput: 'npm test を実行しますか？   ✓   ✕', sceneCaption: 'すべてのエージェントを、ひとつの画面で。返事もここから。' },
-  zh: { sceneTitle: '所有 Agent，一个屏幕', sceneDescription: 'OpenCode 在云端 Linux 上跑，Claude Code 在办公室的 Mac 上跑，都显示在同一个 rApp 窗口里。会话旁有一张写着 Context 的便签。OpenCode 要跑 npm test，下面一个勾表示允许，一个叉表示拒绝。', sceneCloud: '云端 LINUX', sceneMac2: '办公室的 MAC', sceneHere: '你手边的手机或平板', sceneCloudTab: '云端', sceneWork: '办公室', sceneInput: '要跑 npm test 吗？   ✓   ✕', sceneCaption: '所有 Agent，一个屏幕。在这里回话。' },
+  en: { sceneTitle: 'Every agent on one screen', sceneDescription: 'OpenCode runs on a Linux desktop and Claude Code on a Mac at work. Both show up in one rApp window. A note labeled Context sits beside the sessions. OpenCode asks to run npm test, with a tick to allow it and a cross to refuse.', sceneCloud: 'LINUX DESKTOP', sceneMac2: 'MAC AT WORK', sceneHere: 'YOUR PHONE OR TABLET', sceneCloudTab: 'desktop', sceneWork: 'work', sceneInput: 'Run npm test?   ✓   ✕', sceneCaption: 'Every agent on one screen. Answer from here.' },
+  ja: { sceneTitle: 'すべてのエージェントを、ひとつの画面で', sceneDescription: 'Linux デスクトップで動く OpenCode と、職場の Mac で動く Claude Code が、ひとつの rApp 画面に並んでいます。セッションの横には Context と書かれたメモがあります。OpenCode が npm test の実行を求めていて、許可のチェックと拒否のバツが並んでいます。', sceneCloud: 'LINUX デスクトップ', sceneMac2: '職場の MAC', sceneHere: '手元のスマホ・タブレット', sceneCloudTab: 'デスクトップ', sceneWork: '職場', sceneInput: 'npm test を実行しますか？   ✓   ✕', sceneCaption: 'すべてのエージェントを、ひとつの画面で。返事もここから。' },
+  zh: { sceneTitle: '所有 Agent，一个屏幕', sceneDescription: 'OpenCode 在 Linux 台式机上跑，Claude Code 在办公室的 Mac 上跑，都显示在同一个 rApp 窗口里。会话旁有一张写着 Context 的便签。OpenCode 要跑 npm test，下面一个勾表示允许，一个叉表示拒绝。', sceneCloud: 'Linux 台式机', sceneMac2: '办公室的 MAC', sceneHere: '你手边的手机或平板', sceneCloudTab: '台式机', sceneWork: '办公室', sceneInput: '要跑 npm test 吗？   ✓   ✕', sceneCaption: '所有 Agent，一个屏幕。在这里回话。' },
 };
 
 // The landing page's selling points, demo slot and questions (GTM 2026-12-19). Every line must match what ships:
 // agent versions are README's Program status; dsh-tui was measured with 0.3.0-rc.3 (gui/lib/phone/reply_model.dart).
-// The app's own screens are Chinese only, the phone has no notifications and the public relay opens by hand:
+// The app's screens have English, 中文 and 日本語 (Beta) from 0.15.248 (the CLI and the older Windows and Linux desktop
+// versions are still Chinese), the phone has no notifications and the public relay opens by hand:
 // nothing here may say otherwise.
 const landingCopy = {
   en: {
@@ -113,7 +114,7 @@ const landingCopy = {
     q1: 'Which agents and versions work?',
     a1: 'Claude Code 2.1.295 or later, Codex 0.163.0+, Antigravity CLI (agy) 1.4.0+ and OpenCode 2.4.5+. dsh-tui is a pre-release; rApp was tested with 0.3.0-rc.3. Run the agents on a Mac or a Linux computer.',
     q2: 'Do I start my agents differently?',
-    a2: 'Yes. rApp sees only agents that run in an rApp terminal. On your phone, tap the computer’s 「终端」 (Terminals), then 「新建」 (New). On the Mac, you can also run /Applications/rapp.app/Contents/MacOS/rapp-term run -- claude in your own terminal. Sessions already running in iTerm or tmux do not show up: start them again in an rApp terminal (claude --continue picks up the conversation).',
+    a2: 'Yes. rApp sees only agents that run in an rApp terminal. On your phone, tap the computer’s Terminals, then New. On the Mac, you can also run /Applications/rapp.app/Contents/MacOS/rapp-term run -- claude in your own terminal. Sessions already running in iTerm or tmux do not show up: start them again in an rApp terminal (claude --continue picks up the conversation).',
     q3: 'Do I need a server or an account?',
     a3: 'No account. On the same Wi-Fi, scan the code your computer shows. Across networks you need a relay: set up your own on a Linux server with one command.',
     q4: 'Does my phone notify me?',
@@ -121,7 +122,7 @@ const landingCopy = {
     q5: 'Can rApp see my code?',
     a5: 'Your screen, terminals and input travel only between your own devices, end-to-end encrypted. rApp has no accounts and no analytics.',
     q6: 'Is the app in English?',
-    a6: 'Not yet. The app’s own screens are in Chinese for now. Your agents’ terminals show up exactly as they are.',
+    a6: 'Yes, from version 0.15.248 on macOS and Android: English, 中文 and 日本語 (Beta). rApp follows your system’s language; change it in its Language menu. On iPhone and iPad, it comes with TestFlight build 0.15.248 or later. Still in Chinese: the rapp command line, and the Windows and Linux desktop versions, which are older. Your agents’ terminals show up exactly as they are.',
     openNote: 'Free during the public beta. The app has no accounts and no analytics. Source code on GitHub under GPL-3.0.',
   },
   ja: {
@@ -145,7 +146,7 @@ const landingCopy = {
     q1: '対応しているエージェントとバージョンは？',
     a1: 'Claude Code 2.1.295 以降、Codex 0.163.0 以降、Antigravity CLI（agy）1.4.0 以降、OpenCode 2.4.5 以降です。dsh-tui はプレリリース版です。0.3.0-rc.3 で動作を確認しています。エージェントは Mac か Linux のマシンで動かしてください。',
     q2: 'エージェントの起動方法は変わりますか？',
-    a2: 'はい。rApp が見られるのは、rApp のターミナルで動いているエージェントだけです。スマホでそのマシンの「终端」（ターミナル）を開き、「新建」（新規）をタップしてください。Mac では、いつものターミナルで /Applications/rapp.app/Contents/MacOS/rapp-term run -- claude を実行しても使えます。iTerm や tmux ですでに動いているセッションは表示されません。rApp のターミナルで起動し直してください（claude --continue で会話の続きから始められます）。',
+    a2: 'はい。rApp が見られるのは、rApp のターミナルで動いているエージェントだけです。スマホでそのマシンの「ターミナル」を開き、「新規」をタップしてください。Mac では、いつものターミナルで /Applications/rapp.app/Contents/MacOS/rapp-term run -- claude を実行しても使えます。iTerm や tmux ですでに動いているセッションは表示されません。rApp のターミナルで起動し直してください（claude --continue で会話の続きから始められます）。',
     q3: 'サーバーやアカウントは必要ですか？',
     a3: 'アカウントは不要です。同じ Wi-Fi なら、マシンに表示されるコードをスマホで読み取るだけです。外からつなぐには中継サーバーが必要です。Linux サーバーにコマンド 1 行で自前の中継を立ててください。',
     q4: 'スマホに通知は来ますか？',
@@ -153,7 +154,7 @@ const landingCopy = {
     q5: 'コードが外に出ることはありますか？',
     a5: '画面、ターミナル、入力は、あなた自身のデバイスの間だけを、エンドツーエンド暗号化で行き来します。rApp にはアカウントも解析ツールもありません。',
     q6: 'アプリは日本語で使えますか？',
-    a6: 'まだです。今のところ、アプリの画面は中国語だけです。エージェントのターミナルは、そのままの表示で映ります。',
+    a6: 'はい。macOS と Android では 0.15.248 から、English・中文・日本語 (Beta) で表示できます。システムの言語に合わせて表示され、「言語」メニューで切り替えられます。iPhone・iPad では TestFlight の 0.15.248 以降のビルドから対応します。rapp コマンドラインと、Windows 版・Linux デスクトップ版（どちらも以前のバージョン）は、まだ中国語です。エージェントのターミナルは、そのままの表示で映ります。',
     openNote: 'パブリックベータ期間中は無料です。アプリにはアカウントも解析ツールもありません。ソースコードは GitHub で GPL-3.0 として公開しています。',
   },
   zh: {
@@ -185,7 +186,7 @@ const landingCopy = {
     q5: 'rApp 看得到我的代码吗？',
     a5: '画面、终端和输入只在你自己的设备之间走，端到端加密。rApp 没有账号，也没有统计。',
     q6: '界面有英文吗？',
-    a6: '还没有。app 的界面现在只有中文。Agent 的终端照原样显示。',
+    a6: '有。macOS 和 Android 从 0.15.248 起，界面有 English、中文、日本語 (Beta)，默认跟系统语言，可以在「语言」菜单里换。iPhone、iPad 从 TestFlight 的 0.15.248 起有。rapp 命令行，以及 Windows 版和 Linux 桌面版（都还是以前的版本）还是中文。Agent 的终端照原样显示。',
     openNote: '公测期间免费。app 没有账号，也没有统计。源码在 GitHub，GPL-3.0。',
   },
 };

@@ -39,14 +39,14 @@
         <figure class="product-illustration">
           <svg class="product-scene" viewBox="44 0 452 418" role="img" aria-labelledby="scene-title scene-description">
             <title id="scene-title" data-i18n="sceneTitle">Every agent on one screen</title>
-            <desc id="scene-description" data-i18n="sceneDescription">OpenCode runs on a Linux machine in the cloud and Claude Code on a Mac at work. Both show up in one rApp window. A note labeled Context sits beside the sessions. OpenCode asks to run npm test, with a tick to allow it and a cross to refuse.</desc>
+            <desc id="scene-description" data-i18n="sceneDescription">OpenCode runs on a Linux desktop and Claude Code on a Mac at work. Both show up in one rApp window. A note labeled Context sits beside the sessions. OpenCode asks to run npm test, with a tick to allow it and a cross to refuse.</desc>
             <defs>
               <pattern id="scene-dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".65" fill="currentColor" opacity=".12"/></pattern>
             </defs>
             <rect class="scene-background" x="44" y="0" width="452" height="418" fill="url(#scene-dots)"/>
 
             <g class="scene-source" transform="translate(20 0)">
-              <text class="scene-label" x="24" y="20" data-i18n="sceneCloud">LINUX IN THE CLOUD</text>
+              <text class="scene-label" x="24" y="20" data-i18n="sceneCloud">LINUX DESKTOP</text>
               <rect class="scene-frame" x="24" y="35" width="198" height="104" rx="3"/>
               <path class="scene-rule" d="M24 60h198M123 139v10m-20 0h40"/>
               <text class="scene-app-name" x="37" y="52">&gt;_ OpenCode</text>
@@ -78,7 +78,7 @@
               <text class="scene-pad-name" x="97" y="250">rApp</text>
               <text class="scene-label" x="480" y="249" text-anchor="end" data-i18n="sceneHere">YOUR PHONE OR TABLET</text>
               <rect class="scene-tab-active" x="58" y="272" width="151" height="25" rx="1"/>
-              <text class="scene-tab-text" x="70" y="288">OpenCode <tspan class="scene-device-label">/ <tspan data-i18n="sceneCloudTab">cloud</tspan></tspan></text>
+              <text class="scene-tab-text" x="70" y="288">OpenCode <tspan class="scene-device-label">/ <tspan data-i18n="sceneCloudTab">desktop</tspan></tspan></text>
               <rect class="scene-tab" x="215" y="272" width="146" height="25" rx="1"/>
               <text class="scene-tab-text" x="227" y="288">Claude <tspan class="scene-device-label">/ <tspan data-i18n="sceneWork">work</tspan></tspan></text>
               <text class="scene-code" x="70" y="320">$ opencode</text>
@@ -134,11 +134,11 @@
       <section id="faq" class="faq" aria-labelledby="faq-title">
         <h2 id="faq-title" data-i18n="faqTitle">Questions</h2>
         <details><summary data-i18n="q1">Which agents and versions work?</summary><p data-i18n="a1">Claude Code 2.1.295 or later, Codex 0.163.0+, Antigravity CLI (agy) 1.4.0+ and OpenCode 2.4.5+. dsh-tui is a pre-release; rApp was tested with 0.3.0-rc.3. Run the agents on a Mac or a Linux computer.</p></details>
-        <details><summary data-i18n="q2">Do I start my agents differently?</summary><p data-i18n="a2">Yes. rApp sees only agents that run in an rApp terminal. On your phone, tap the computer’s 「终端」 (Terminals), then 「新建」 (New). On the Mac, you can also run /Applications/rapp.app/Contents/MacOS/rapp-term run -- claude in your own terminal. Sessions already running in iTerm or tmux do not show up: start them again in an rApp terminal (claude --continue picks up the conversation).</p></details>
+        <details><summary data-i18n="q2">Do I start my agents differently?</summary><p data-i18n="a2">Yes. rApp sees only agents that run in an rApp terminal. On your phone, tap the computer’s Terminals, then New. On the Mac, you can also run /Applications/rapp.app/Contents/MacOS/rapp-term run -- claude in your own terminal. Sessions already running in iTerm or tmux do not show up: start them again in an rApp terminal (claude --continue picks up the conversation).</p></details>
         <details><summary data-i18n="q3">Do I need a server or an account?</summary><p data-i18n="a3">No account. On the same Wi-Fi, scan the code your computer shows. Across networks you need a relay: set up your own on a Linux server with one command.</p></details>
         <details><summary data-i18n="q4">Does my phone notify me?</summary><p data-i18n="a4">Not yet. Open rApp to see what is waiting for you.</p></details>
         <details><summary data-i18n="q5">Can rApp see my code?</summary><p data-i18n="a5">Your screen, terminals and input travel only between your own devices, end-to-end encrypted. rApp has no accounts and no analytics.</p></details>
-        <details><summary data-i18n="q6">Is the app in English?</summary><p data-i18n="a6">Not yet. The app’s own screens are in Chinese for now. Your agents’ terminals show up exactly as they are.</p></details>
+        <details><summary data-i18n="q6">Is the app in English?</summary><p data-i18n="a6">Yes, from version 0.15.248 on macOS and Android: English, 中文 and 日本語 (Beta). rApp follows your system’s language; change it in its Language menu. On iPhone and iPad, it comes with TestFlight build 0.15.248 or later. Still in Chinese: the rapp command line, and the Windows and Linux desktop versions, which are older. Your agents’ terminals show up exactly as they are.</p></details>
         <p class="faq-more"><span data-i18n="faqMore">More answers: </span><a href="/compare/claude-code-remote-control-vs-rapp" data-i18n="cmpRc" data-i18n-href="cmpRcHref">Claude Code Remote Control vs rApp</a>&nbsp;· <a href="/guides/approve-agent-prompts-from-phone" data-i18n="cmpApprove" data-i18n-href="cmpApproveHref">Approve Codex, OpenCode and agy prompts from your phone</a>&nbsp;· <a href="/guides/coding-agents-on-several-computers" data-i18n="cmpSeveral" data-i18n-href="cmpSeveralHref">Coding agents on several computers</a></p>
         <p class="open-note" data-i18n="openNote">Free during the public beta. The app has no accounts and no analytics. Source code on GitHub under GPL-3.0.</p>
       </section>
