@@ -78,7 +78,6 @@ pub fn budget(state: &State) -> Value {
     let dir = crate::host::settings::host_dir(state);
     let share = dir.as_deref().and_then(|d| rapp_patrol::config::Config::load(d).ok()).map_or(super::budget::DEFAULT_SHARE, |c| c.maze.share);
     let now = super::time::now();
-    let today = super::time::day(now);
     let local = chrono::Local.timestamp_opt(now, 0).single().map(|d| d.naive_local()).unwrap_or_default();
     let (from, until) = super::budget::quota_window(local);
     let unix = |t: chrono::NaiveDateTime| chrono::Local.from_local_datetime(&t).earliest().map_or(0, |d| d.timestamp());
@@ -86,7 +85,8 @@ pub fn budget(state: &State) -> Value {
     let spans = dir.map(|d| crate::host::maze::run::Maze::load(&d).file.spans_at(unix(from).max(0) as u64, now.max(0) as u64)).unwrap_or_default();
     let guard = s.store.lock().unwrap();
     let Some(store) = guard.as_ref() else { return err("no data") };
-    let b = super::budget::budget_of(&store.daily, &today, share);
+    // The share's day, not the calendar's: midnight brings no new budget (host roles and maze, review 5).
+    let b = super::budget::budget_of(&store.daily, &crate::host::maze::run::share_day(local).format("%Y-%m-%d").to_string(), share);
     let used = crate::host::maze::inputs::maze_used(&store.tasks, &spans);
     drop(guard);
     json!({"ok": true, "week": b.week, "daily": b.daily, "share": b.share, "maze": b.maze, "used": used, "window": {"from": unix(from), "until": unix(until)}})

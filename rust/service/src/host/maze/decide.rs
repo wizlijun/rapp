@@ -28,6 +28,9 @@ pub struct MazeState {
     pub woke_on: Option<NaiveDate>,
     #[serde(default)]
     pub idle_since: Option<u64>,
+    /// The maze was entered since the last maze notes: the next getting up sends notes (review 2).
+    #[serde(default)]
+    pub had_maze: bool,
 }
 
 pub struct Roles {
@@ -50,6 +53,8 @@ pub struct Inputs<'a> {
     pub host_busy: bool,
     pub awake: &'a Awake,
     pub owner_last: Option<u64>,
+    /// Whether `owner-seen` could be read: when not, `owner_last` says nothing and nothing goes by it (review 1).
+    pub owner_read: bool,
     pub quota: u64,
     pub used: u64,
 }
@@ -135,6 +140,9 @@ pub fn decide(s: &MazeState, i: &Inputs) -> (MazeState, Step) {
         if reason == Reason::OwnerUp {
             n.woke_on = Some(wake_day);
         }
+        if notes {
+            n.had_maze = false;
+        }
         (n, Step::Up { reason, notes })
     };
     let stop = |n: MazeState, reason: Reason| match inside {
@@ -151,12 +159,17 @@ pub fn decide(s: &MazeState, i: &Inputs) -> (MazeState, Step) {
     if i.host_busy {
         return stop(n, Reason::NewWork);
     }
-    // The owner is up and the notes of this day are not out yet (standing by: the dream had ended already, by the
-    // quota or a stay-awake check).
+    // The owner is up and this day is not marked yet (standing by: the dream had ended already, by the quota or a
+    // stay-awake check, or there was none). Notes only when there was some maze since the last ones.
     let notes_due = n.woke_on != Some(wake_day);
-    if !inside && notes_due && i.local >= cut && i.owner_last.is_some_and(|o| o as i64 >= unix_of(i, cut)) {
-        return up(n, Reason::OwnerUp, true);
+    let owner = i.owner_last.filter(|_| i.owner_read);
+    if !inside && notes_due && i.local >= cut && owner.is_some_and(|o| o as i64 >= unix_of(i, cut)) {
+        if n.had_maze {
+            return up(n, Reason::OwnerUp, true);
+        }
+        n.woke_on = Some(wake_day);
     }
+    let notes_due = n.woke_on != Some(wake_day);
     if !i.awake.quota_left || i.used >= i.quota {
         return stop(n, Reason::QuotaSpent);
     }
@@ -166,7 +179,7 @@ pub fn decide(s: &MazeState, i: &Inputs) -> (MazeState, Step) {
     let window = in_window(i.local.time(), i.rules.dream.start, i.rules.dream.end);
     match s.phase {
         Phase::In { kind: Kind::Dream, since } => {
-            if i.owner_last.is_some_and(|o| o > since) {
+            if owner.is_some_and(|o| o > since) {
                 return match i.local < cut {
                     true => up(n, Reason::OwnerGlance, false),
                     false => up(n, Reason::OwnerUp, notes_due),
@@ -183,15 +196,17 @@ pub fn decide(s: &MazeState, i: &Inputs) -> (MazeState, Step) {
         },
         Phase::Standby => {
             let tokens = i.quota - i.used;
-            let asleep = i.owner_last.is_none_or(|o| i.now.saturating_sub(o) >= ASLEEP_AFTER);
+            let asleep = i.owner_read && i.owner_last.is_none_or(|o| i.now.saturating_sub(o) >= ASLEEP_AFTER);
             if window && notes_due && asleep {
                 let minutes = (end - i.local).num_minutes().max(1) as u32;
                 n.phase = Phase::In { kind: Kind::Dream, since: i.now };
+                n.had_maze = true;
                 return (n, Step::Start { kind: Kind::Dream, minutes, tokens });
             }
             let idle = u64::from(i.rules.nap.idle_minutes) * 60;
             if i.rules.nap.on && n.idle_since.is_some_and(|t| i.now.saturating_sub(t) >= idle) {
                 n.phase = Phase::In { kind: Kind::Nap, since: i.now };
+                n.had_maze = true;
                 return (n, Step::Start { kind: Kind::Nap, minutes: i.rules.nap.max_minutes, tokens });
             }
             (n, Step::Stay)
@@ -291,6 +306,7 @@ mod tests {
         awake: Awake,
         quota: u64,
         used: u64,
+        owner_read: bool,
     }
 
     fn at(local: &str, owner: Option<u64>) -> At {
@@ -303,6 +319,7 @@ mod tests {
             awake: ok_awake(),
             quota: 7_440_000,
             used: 0,
+            owner_read: true,
         }
     }
 
@@ -315,6 +332,7 @@ mod tests {
             host_busy: a.busy,
             awake: &a.awake,
             owner_last: a.owner,
+            owner_read: a.owner_read,
             quota: a.quota,
             used: a.used,
         };
@@ -507,6 +525,7 @@ mod tests {
             phase: Phase::In { kind: Kind::Dream, since: ts("2026-12-21 07:00") },
             woke_on: NaiveDate::from_ymd_opt(2026, 12, 21),
             idle_since: None,
+            had_maze: true,
         };
         assert_eq!(run(&woke, &at("2026-12-21 10:00", None)).1, up(Reason::OwnerUp, false));
         // Standing by, the owner up again later that day: no second notes.
@@ -592,6 +611,44 @@ mod tests {
         assert!(matches!(go(code), Step::Up { reason: Reason::Busy(_), notes: false }));
     }
 
+    /// Review 1: `owner-seen` not read is no sign of the owner either way.
+    #[test]
+    fn owner_unreadable_neither_starts_nor_wakes() {
+        let mut a = at("2026-12-21 00:10", None);
+        a.owner_read = false;
+        a.rules.nap.on = false;
+        assert_eq!(run(&MazeState::default(), &a).1, Step::Stay, "no dream on a guess");
+        for local in ["2026-12-21 03:30", "2026-12-21 08:40"] {
+            let mut a = at(local, None);
+            a.owner_read = false;
+            let (s, step) = run(&dreaming("2026-12-21 00:10"), &a);
+            assert_eq!(step, Step::Stay, "{local}: no glance, no getting up");
+            assert_eq!(s.woke_on, None);
+        }
+        let mut a = at("2026-12-21 08:40", Some(ts("2026-12-21 08:40")));
+        a.owner_read = false;
+        let standby = MazeState { had_maze: true, ..MazeState::default() };
+        assert_eq!(run(&standby, &a).1, Step::Stay, "no notes on a guess");
+    }
+
+    /// Review 2: a night without any maze sends no notes, but the owner up still ends that night's dreams.
+    #[test]
+    fn no_maze_no_morning_notes() {
+        let mut a = at("2026-12-21 08:40", Some(ts("2026-12-21 08:40")));
+        a.rules.nap.on = false;
+        let (s, step) = run(&MazeState::default(), &a);
+        assert_eq!(step, Step::Stay);
+        assert_eq!(s.woke_on, NaiveDate::from_ymd_opt(2026, 12, 21));
+        let mut later = at("2026-12-21 09:30", Some(ts("2026-12-21 08:40")));
+        later.rules.nap.on = false;
+        assert_eq!(run(&s, &later).1, Step::Stay, "no dream after the owner got up");
+        // A nap the day before counts: its notes go out.
+        let napped = MazeState { had_maze: true, ..MazeState::default() };
+        let (s, step) = run(&napped, &a);
+        assert_eq!(step, up(Reason::OwnerUp, true));
+        assert!(!s.had_maze, "sent");
+    }
+
     #[test]
     fn windows_cross_midnight_or_not() {
         let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
@@ -610,6 +667,7 @@ mod tests {
             phase: Phase::In { kind: Kind::Dream, since: 5 },
             woke_on: NaiveDate::from_ymd_opt(2026, 12, 21),
             idle_since: Some(3),
+            had_maze: true,
         };
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["woke_on"], "2026-12-21");

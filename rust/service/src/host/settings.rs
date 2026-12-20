@@ -222,7 +222,7 @@ pub async fn get(state: &Arc<State>) -> Value {
 }
 
 /// The most `host_get` waits for the maze's view.
-const MAZE_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+const MAZE_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// `rapp-host.json` of `dir` as it is and its revision (both null when there is none); the table of AI tools, each
 /// with whether it is found for `home`; and the programs found (`harnesses`): the table's, then the one `start`

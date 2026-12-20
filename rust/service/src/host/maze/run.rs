@@ -54,6 +54,9 @@ pub struct MazeFile {
     /// The Monday the dream window was last adapted (Task 9).
     #[serde(default)]
     pub adapted_on: Option<String>,
+    /// Lines to the Host not sent yet (somebody types, say), oldest first: kept over a restart (review 4).
+    #[serde(default)]
+    pub unsent: Vec<String>,
 }
 
 impl MazeFile {
@@ -79,6 +82,7 @@ impl Default for MazeFile {
             esc_ok: false,
             days: BTreeMap::new(),
             adapted_on: None,
+            unsent: vec![],
         }
     }
 }
@@ -150,6 +154,27 @@ impl Maze {
         matches!(self.file.state.phase, Phase::In { .. })
     }
 
+    /// `text`, the first line not sent yet, went at `now`: an up line starts the 2 minutes to wrap up.
+    pub fn line_sent(&mut self, text: &str, now: u64) {
+        if let Some(i) = self.file.unsent.iter().position(|l| l == text) {
+            self.file.unsent.remove(i);
+        }
+        if text.starts_with("上线：") {
+            self.file.up_at = Some(now);
+        }
+    }
+
+    /// Ends a maze under way without a word (the patrol was switched off, review 6): its stretch counts, lines not
+    /// sent are dropped. Whether there was one.
+    pub fn reset(&mut self, now: u64) -> bool {
+        let Phase::In { since, .. } = self.file.state.phase else { return false };
+        self.file.spans.push((since.max(self.file.window_from), now));
+        self.file.state.phase = Phase::Standby;
+        self.file.unsent.clear();
+        self.file.up_at = None;
+        true
+    }
+
     /// Notes the owner's activity at local time `t` in `days`. Whether that changed it.
     pub fn note_owner(&mut self, t: NaiveDateTime) -> bool {
         let day = match t.hour() < NIGHT_HOUR {
@@ -186,16 +211,26 @@ impl Maze {
             Step::Start { kind, minutes, tokens } => {
                 let Some(roles) = i.roles else { return out };
                 let log = json!({"kind": phase_word(&Phase::In { kind, since: 0 }), "minutes": minutes});
-                out.push(Out::Line { key: "maze", text: start_line(kind, minutes, tokens, roles), log });
+                let text = start_line(kind, minutes, tokens, roles);
+                self.file.unsent.push(text.clone());
+                out.push(Out::Line { key: "maze", text, log });
             }
             Step::Up { reason, notes } => {
                 if let Phase::In { since, .. } = was {
                     self.file.spans.push((since.max(self.file.window_from), i.now));
                 }
-                self.file.up_at = Some(i.now);
-                self.file.esc_ok = reason != Reason::NewWork;
+                // The 2 minutes run from when the line goes (`line_sent`); the notes are never cut short.
+                self.file.up_at = None;
+                self.file.esc_ok = reason != Reason::NewWork && !notes;
                 let log = json!({"reason": reason_code(&reason), "notes": notes});
-                out.push(Out::Line { key: "maze-up", text: up_line(&reason, notes), log });
+                let text = up_line(&reason, notes);
+                // A start that never went in: nothing to come back from.
+                let before = self.file.unsent.len();
+                self.file.unsent.retain(|l| !l.starts_with("迷宫："));
+                if self.file.unsent.len() == before {
+                    self.file.unsent.push(text.clone());
+                }
+                out.push(Out::Line { key: "maze-up", text, log });
             }
         }
         let mut saved = changed || !out.is_empty();
@@ -302,7 +337,7 @@ pub struct Gathered {
     /// None: the center service could not be read (or this device has no id).
     pub roles: Option<Roles>,
     pub awake: Awake,
-    /// The owner's last sign; "just now" when `owner-seen` could not be read (then `owner_read` is false).
+    /// The owner's last sign; none when `owner-seen` could not be read (then `owner_read` is false).
     pub owner_last: Option<u64>,
     pub owner_read: bool,
     pub budget: Budget,
@@ -313,46 +348,47 @@ pub struct Gathered {
 
 /// Gathers what the maze decides on at `now`; `spans` are this share's stretches in the maze, `program` the Host's.
 /// Without AI usage the budget is 0, and the maze never begins: what it uses could not be counted.
-pub(crate) async fn gather(state: &Arc<State>, rules: &MazeRules, spans: &[(u64, u64)], program: &str, now: u64) -> Gathered {
+pub(crate) async fn gather(state: &Arc<State>, rules: &MazeRules, spans: &[(u64, u64)], program: &str, now: u64, day: NaiveDate) -> Gathered {
     let device = crate::sink::own_id(state);
-    let (roles, center) = match &device {
-        None => (None, false),
-        Some(dev) => match doc(state, "context").await {
-            Ok((_, ctx)) => {
-                let mine = rapp_ctx::pm::pms_from(&ctx).values().any(|d| d == dev);
-                let names = match mine {
-                    true => doc(state, "projects").await.map(|(_, d)| project_names(&d)).unwrap_or_default(),
-                    false => BTreeMap::new(),
-                };
-                (Some(roles_from(&ctx, &names, dev)), true)
-            }
-            Err(_) => (None, false),
-        },
+    // Side by side: a slow center service costs one wait, not three (review 7).
+    let told = async {
+        match crate::term::usable(state) {
+            true => term_looks(&crate::term::local(state, &json!({"op": "told"}), TOLD_WAIT).await),
+            false => vec![],
+        }
     };
-    // Not readable: as if the owner were around just now (no dream on a guess).
-    let (owner_last, owner_read) = match doc(state, super::seen::DOC).await {
+    let (context, seen, looks) = tokio::join!(doc(state, "context"), doc(state, super::seen::DOC), told);
+    let (roles, center) = match (&device, context) {
+        (Some(dev), Ok((_, ctx))) => {
+            let mine = rapp_ctx::pm::pms_from(&ctx).values().any(|d| d == dev);
+            let names = match mine {
+                true => doc(state, "projects").await.map(|(_, d)| project_names(&d)).unwrap_or_default(),
+                false => BTreeMap::new(),
+            };
+            (Some(roles_from(&ctx, &names, dev)), true)
+        }
+        _ => (None, false),
+    };
+    // Not readable: no sign of the owner either way (review 1).
+    let (owner_last, owner_read) = match seen {
         Ok((_, d)) => (super::seen::last_seen(&d), true),
-        Err(_) => (Some(now), false),
-    };
-    let looks = match crate::term::usable(state) {
-        true => term_looks(&crate::term::local(state, &json!({"op": "told"}), TOLD_WAIT).await),
-        false => vec![],
+        Err(_) => (None, false),
     };
     let busy_terms = super::inputs::busy_terms(&looks, now);
     let headroom = state.load.as_ref().and_then(|l| l.hist.lock().unwrap_or_else(|e| e.into_inner()).headroom().map(|(h, _)| h));
-    let today = crate::ai_usage::time::day(now as i64);
+    let day = day.format("%Y-%m-%d").to_string();
     let (sub_left, budget, used) = match state.ai_usage.as_deref() {
         Some(ai) => {
             let snap = ai.snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let sub = super::inputs::sub_left(&snap, &super::inputs::providers_of(program));
             let guard = ai.store.lock().unwrap_or_else(|e| e.into_inner());
             let (b, used) = match guard.as_ref() {
-                Some(st) => (budget_of(&st.daily, &today, rules.share), super::inputs::maze_used(&st.tasks, spans)),
-                None => (budget_of(&BTreeMap::new(), &today, rules.share), 0),
+                Some(st) => (budget_of(&st.daily, &day, rules.share), super::inputs::maze_used(&st.tasks, spans)),
+                None => (budget_of(&BTreeMap::new(), &day, rules.share), 0),
             };
             (sub, b, used)
         }
-        None => (None, budget_of(&BTreeMap::new(), &today, rules.share), 0),
+        None => (None, budget_of(&BTreeMap::new(), &day, rules.share), 0),
     };
     let awake = Awake { headroom, sub_left, quota_left: used < budget.maze, busy_terms };
     Gathered { roles, awake, owner_last, owner_read, budget, used, center }
@@ -384,6 +420,19 @@ pub fn view(file: &MazeFile, g: &Gathered, today: NaiveDate) -> Value {
     })
 }
 
+/// The day whose budget a share uses: the day it began (noon), so that midnight does not bring a new budget (review 5).
+pub fn share_day(local: NaiveDateTime) -> NaiveDate {
+    crate::ai_usage::budget::quota_window(local).0.date()
+}
+
+/// How long the component's view stands for `host_get` (seconds).
+const VIEW_FRESH: u64 = 180;
+
+/// The component's last view, while fresh (review 8).
+pub fn fresh_view(cached: Option<&(u64, Value)>, now: u64) -> Option<Value> {
+    cached.filter(|(at, _)| now.saturating_sub(*at) <= VIEW_FRESH).map(|(_, v)| v.clone())
+}
+
 /// The share now: its start (unix seconds) and the local time, for `now`.
 pub fn share_now(now: u64) -> (u64, NaiveDateTime) {
     use chrono::TimeZone;
@@ -395,10 +444,13 @@ pub fn share_now(now: u64) -> (u64, NaiveDateTime) {
 /// `view` of the Host in `dir` now, whether or not the component runs; `program` is the Host's.
 pub(crate) async fn view_now(state: &Arc<State>, dir: &Path, program: &str) -> Value {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Some(v) = fresh_view(state.maze_view.lock().unwrap_or_else(|e| e.into_inner()).as_ref(), now) {
+        return v;
+    }
     let file = Maze::load(dir).file;
     let rules = rapp_patrol::config::Config::load(dir).map(|c| c.maze).unwrap_or_default();
     let (from, local) = share_now(now);
-    let g = gather(state, &rules, &file.spans_at(from, now), program, now).await;
+    let g = gather(state, &rules, &file.spans_at(from, now), program, now, share_day(local)).await;
     view(&file, &g, local.date())
 }
 
@@ -441,6 +493,7 @@ mod tests {
             host_busy: false,
             awake: &w.awake,
             owner_last: owner.map(ts),
+            owner_read: true,
             quota: 7_440_000,
             used: 0,
         }
@@ -485,41 +538,43 @@ mod tests {
     fn up_pushes_the_up_line_then_esc_after_two_minutes() {
         let d = tempfile::tempdir().unwrap();
         let w = world();
+        let glance = "上线：东家醒了一下，2 分钟内收尾";
+        // Up in the night (no notes); the line goes at 02:00.
         let up = |m: &mut Maze| {
             dreaming(m, "2026-12-21 00:10");
-            m.tick(&at(&w, "2026-12-21 08:40", Some("2026-12-21 08:40")), None)
+            let out = m.tick(&at(&w, "2026-12-21 02:00", Some("2026-12-21 01:59")), None);
+            m.line_sent(glance, ts("2026-12-21 02:00"));
+            out
         };
         let mut m = Maze::load(d.path());
         let out = up(&mut m);
-        assert_eq!(
-            out[0],
-            Out::Line { key: "maze-up", text: "上线：东家起床了，2 分钟内收尾，然后发迷宫笔记".into(), log: json!({"reason": "owner_up", "notes": true}) }
-        );
-        assert_eq!(m.file.spans, [(ts("2026-12-21 00:10"), ts("2026-12-21 08:40"))]);
-        assert_eq!(m.file.up_at, Some(ts("2026-12-21 08:40")));
+        assert_eq!(out[0], Out::Line { key: "maze-up", text: glance.into(), log: json!({"reason": "owner_glance", "notes": false}) });
+        assert_eq!(m.file.spans, [(ts("2026-12-21 00:10"), ts("2026-12-21 02:00"))]);
+        assert_eq!(m.file.up_at, Some(ts("2026-12-21 02:00")));
         let busy = host(Some("2026-12-21 00:10"), true);
-        assert!(escs(&m.tick(&at(&w, "2026-12-21 08:41", Some("2026-12-21 08:40")), Some(&busy))).is_empty(), "not within 2 minutes");
-        assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 08:42", Some("2026-12-21 08:40")), Some(&busy))), [&Out::Esc("term:pty:h".into())]);
-        assert!(escs(&m.tick(&at(&w, "2026-12-21 08:43", Some("2026-12-21 08:40")), Some(&busy))).is_empty(), "only once");
+        assert!(escs(&m.tick(&at(&w, "2026-12-21 02:01", Some("2026-12-21 01:59")), Some(&busy))).is_empty(), "not within 2 minutes");
+        assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 02:02", Some("2026-12-21 01:59")), Some(&busy))), [&Out::Esc("term:pty:h".into())]);
+        assert!(escs(&m.tick(&at(&w, "2026-12-21 02:03", Some("2026-12-21 01:59")), Some(&busy))).is_empty(), "only once");
         // Stopped in time: nothing.
         let mut m = Maze::load(d.path());
         up(&mut m);
-        assert!(escs(&m.tick(&at(&w, "2026-12-21 08:42", Some("2026-12-21 08:40")), Some(&host(None, true)))).is_empty());
+        assert!(escs(&m.tick(&at(&w, "2026-12-21 02:02", Some("2026-12-21 01:59")), Some(&host(None, true)))).is_empty());
         assert_eq!(m.file.up_at, None);
-        // At work again since the line (the maze notes, say): not the maze.
+        // At work again since the line: not the maze.
         let mut m = Maze::load(d.path());
         up(&mut m);
-        assert!(escs(&m.tick(&at(&w, "2026-12-21 08:42", Some("2026-12-21 08:40")), Some(&host(Some("2026-12-21 08:41"), true)))).is_empty());
+        assert!(escs(&m.tick(&at(&w, "2026-12-21 02:02", Some("2026-12-21 01:59")), Some(&host(Some("2026-12-21 02:01"), true)))).is_empty());
         // Another program: no keys, only the log.
         let mut m = Maze::load(d.path());
         up(&mut m);
-        assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 08:42", Some("2026-12-21 08:40")), Some(&host(Some("2026-12-21 00:10"), false)))), [&Out::Late]);
+        assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 02:02", Some("2026-12-21 01:59")), Some(&host(Some("2026-12-21 00:10"), false)))), [&Out::Late]);
         // New work woke it: the Host is at that work, no Esc.
         let mut m = Maze::load(d.path());
         dreaming(&mut m, "2026-12-21 00:10");
         let mut i = at(&w, "2026-12-21 01:00", Some("2026-12-20 23:40"));
         i.host_busy = true;
         assert!(matches!(&m.tick(&i, None)[0], Out::Line { key: "maze-up", .. }));
+        m.line_sent("上线：有新活，2 分钟内收尾", ts("2026-12-21 01:00"));
         assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 01:02", Some("2026-12-20 23:40")), Some(&host(Some("2026-12-21 00:10"), true)))), [&Out::Late]);
     }
 
@@ -642,5 +697,77 @@ mod tests {
         assert_eq!(f.spans_at(150, 200), []);
         f.state.phase = Phase::In { kind: Kind::Dream, since: 130 };
         assert_eq!(f.spans_at(150, 200), [(150, 200)]);
+    }
+
+    /// Review 3: the notes are not cut short by an Esc.
+    #[test]
+    fn an_up_with_notes_gets_no_esc() {
+        let d = tempfile::tempdir().unwrap();
+        let w = world();
+        let mut m = Maze::load(d.path());
+        dreaming(&mut m, "2026-12-21 00:10");
+        m.tick(&at(&w, "2026-12-21 08:40", Some("2026-12-21 08:40")), None);
+        m.line_sent("上线：东家起床了，2 分钟内收尾，然后发迷宫笔记", ts("2026-12-21 08:40"));
+        let busy = host(Some("2026-12-21 00:10"), true);
+        assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 08:43", Some("2026-12-21 08:40")), Some(&busy))), [&Out::Late]);
+    }
+
+    /// Review 4: the 2 minutes run from when the line went, and lines not sent yet survive a restart.
+    #[test]
+    fn the_wrap_up_runs_from_the_line_sent() {
+        let d = tempfile::tempdir().unwrap();
+        let w = world();
+        let mut m = Maze::load(d.path());
+        dreaming(&mut m, "2026-12-21 00:10");
+        m.tick(&at(&w, "2026-12-21 02:00", Some("2026-12-21 01:59")), None);
+        assert_eq!(m.file.unsent, ["上线：东家醒了一下，2 分钟内收尾".to_string()]);
+        assert_eq!(m.file.up_at, None, "not sent yet");
+        save_file(d.path(), &m.file).unwrap();
+        let mut m = Maze::load(d.path());
+        assert_eq!(m.file.unsent.len(), 1, "kept over a restart");
+        let busy = host(Some("2026-12-21 00:10"), true);
+        assert!(escs(&m.tick(&at(&w, "2026-12-21 02:05", Some("2026-12-21 01:59")), Some(&busy))).is_empty(), "never told: no Esc");
+        m.line_sent("上线：东家醒了一下，2 分钟内收尾", ts("2026-12-21 02:06"));
+        assert!(m.file.unsent.is_empty());
+        assert_eq!(m.file.up_at, Some(ts("2026-12-21 02:06")));
+        assert!(escs(&m.tick(&at(&w, "2026-12-21 02:07", Some("2026-12-21 01:59")), Some(&busy))).is_empty());
+        assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 02:08", Some("2026-12-21 01:59")), Some(&busy))), [&Out::Esc("term:pty:h".into())]);
+        // A start line that never went: its up line is not sent either.
+        let mut m = Maze::load(tempfile::tempdir().unwrap().path());
+        m.tick(&at(&w, "2026-12-21 00:10", Some("2026-12-20 23:40")), None);
+        assert_eq!(m.file.unsent.len(), 1);
+        m.tick(&at(&w, "2026-12-21 00:20", Some("2026-12-21 00:19")), None);
+        assert!(m.file.unsent.is_empty());
+    }
+
+    /// Review 5: one share is one budget, also after midnight.
+    #[test]
+    fn the_share_keeps_its_day_past_midnight() {
+        assert_eq!(share_day(dt("2026-12-20 23:30")), NaiveDate::from_ymd_opt(2026, 12, 20).unwrap());
+        assert_eq!(share_day(dt("2026-12-21 00:30")), NaiveDate::from_ymd_opt(2026, 12, 20).unwrap());
+        assert_eq!(share_day(dt("2026-12-21 12:00")), NaiveDate::from_ymd_opt(2026, 12, 21).unwrap());
+    }
+
+    /// Review 6: the patrol off ends a maze under way.
+    #[test]
+    fn reset_ends_the_maze() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = Maze::load(d.path());
+        assert!(!m.reset(ts("2026-12-21 01:00")), "nothing under way");
+        dreaming(&mut m, "2026-12-21 00:10");
+        m.file.unsent = vec!["迷宫：梦境，最多 590 分钟，最多 7.4M token；角色：畅想家".into()];
+        assert!(m.reset(ts("2026-12-21 01:00")));
+        assert_eq!(m.file.state.phase, Phase::Standby);
+        assert_eq!(m.file.spans, [(ts("2026-12-21 00:10"), ts("2026-12-21 01:00"))]);
+        assert!(m.file.unsent.is_empty());
+    }
+
+    /// Review 8: host_get takes the component's view while it is fresh.
+    #[test]
+    fn a_fresh_view_is_used_a_stale_one_not() {
+        let v = json!({"phase": "dream"});
+        assert_eq!(fresh_view(Some(&(1_000, v.clone())), 1_000 + 179), Some(v.clone()));
+        assert_eq!(fresh_view(Some(&(1_000, v)), 1_000 + 181), None);
+        assert_eq!(fresh_view(None, 1_000), None);
     }
 }

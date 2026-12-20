@@ -35,7 +35,15 @@ Map<String, dynamic> mergeSeen(Object? data, String who, int atMs, int nowMs) {
 }
 
 class OwnerSeenReporter {
-  OwnerSeenReporter({required this.link, required this.who, DateTime Function()? clock}) : clock = clock ?? DateTime.now;
+  OwnerSeenReporter({required this.link, required this.who, bool Function()? present, DateTime Function()? clock})
+      : present = present ?? _always,
+        clock = clock ?? DateTime.now;
+
+  static bool _always() => true;
+
+  /// Whether somebody is at this device now (the app in front, not locked, the computer not away); nothing is
+  /// written while not.
+  final bool Function() present;
 
   /// The center service now; null when there is none.
   final StateLink? Function() link;
@@ -46,7 +54,7 @@ class OwnerSeenReporter {
 
   /// The owner is around: written at most once in [ownerSeenEvery].
   void touch() {
-    if (_disposed) return;
+    if (_disposed || !present()) return;
     final now = clock();
     final last = _last;
     if (last != null && now.difference(last) < ownerSeenEvery) return;

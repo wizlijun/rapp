@@ -11553,6 +11553,8 @@ class MainState extends ChangeNotifier {
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       ownerSeen = OwnerSeenReporter(
         link: () => stateSync?.link,
+        // The Mac's screen locked or asleep is nobody there, whatever is in front (review 9).
+        present: () => !_disposed && _appInFront && !_appLocked && !systemAway(),
         // A computer by its device id; a phone, which has none, by its app's fingerprint.
         who: () {
           final id = data.deviceId();

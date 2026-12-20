@@ -88,6 +88,19 @@ void main() {
     expect(link.puts, 1);
   });
 
+  test('not present: nothing written', () async {
+    final link = _Link();
+    var here = false;
+    final r = OwnerSeenReporter(link: () => link, who: () => '250068177', present: () => here, clock: () => DateTime.fromMillisecondsSinceEpoch(1766000000000));
+    r.touch();
+    await r.settled();
+    expect(link.puts, 0);
+    here = true;
+    r.touch();
+    await r.settled();
+    expect(link.puts, 1);
+  });
+
   test('a stale write merges into what the service has', () async {
     final link = _Link()
       ..at = 5
