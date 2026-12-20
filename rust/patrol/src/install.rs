@@ -6,17 +6,18 @@ use crate::tools::{self, Skills};
 use std::path::{Path, PathBuf};
 
 /// The skills, as the repository has them: front matter (`name`, `description`), then the text.
-pub const SKILLS: [&str; 3] = [
+pub const SKILLS: [&str; 4] = [
     include_str!("../../../integrations/host/rapp-host-patrol.md"),
     include_str!("../../../integrations/host/rapp-host-dispatch.md"),
     include_str!("../../../integrations/host/rapp-host-who.md"),
+    include_str!("../../../integrations/host/rapp-host-maze.md"),
 ];
 
 /// Every text of the skills rApp has shipped, by `digest`: every version of the skill files in the repository's history,
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 56] = [
+const SHIPPED: [&str; 58] = [
     "f842238ac1d89c9d",
     "58766ab5eb512982",
     "681597e70d2c37d1",
@@ -86,6 +87,10 @@ const SHIPPED: [&str; 56] = [
     // The dispatch and patrol skills with terminals handed to the Host (adopt-term spec §2.3).
     "fc1dd63ba0b78b4f",
     "8ba6e462ab1f506e",
+    // The patrol skill pointing to rapp-host-maze and keeping `maze` off-limits (host roles and maze spec §10).
+    "11e6c5bf5357c286",
+    // The maze skill (host roles and maze spec §10).
+    "3bda3ba1f1af0e20",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -522,12 +527,23 @@ mod tests {
         assert!(dispatch.contains("rapp-host-who"), "dispatch points to the directory first");
     }
 
+    /// Host roles and the maze spec §10: the maze skill says what to read, where to write, how to come back online.
+    #[test]
+    fn maze_skill_says_the_rules() {
+        let m = SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == "rapp-host-maze").expect("rapp-host-maze in SKILLS");
+        for must in ["迷宫：", "上线：", "lab/ideas.md", "rapp host emit maze-notes", "2 分钟", "只读", "不派活", "材料", "昨天没有成形的"] {
+            assert!(m.body.contains(must), "{must}");
+        }
+        let patrol = skill(SKILLS[0]).unwrap().body;
+        assert!(patrol.contains("rapp-host-maze") && patrol.contains("里的 `maze`"), "patrol skill points to it and keeps maze off-limits");
+    }
+
     #[test]
     fn install_claude_and_codex_block_replaced() {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
         let w = install(d, &Harness::parse("claude").unwrap(), None).unwrap().wrote;
-        assert_eq!(w.len(), 3);
+        assert_eq!(w.len(), 4);
         assert_eq!(std::fs::read_to_string(d.join(".claude/skills/rapp-host-patrol/SKILL.md")).unwrap(), SKILLS[0]);
         std::fs::write(d.join("AGENTS.md"), "# 我的说明\n\n别动这句。").unwrap();
         install(d, &Harness::parse("codex").unwrap(), None).unwrap();
@@ -555,7 +571,8 @@ mod tests {
             [
                 d.join(".agents/skills/rapp-host-patrol/SKILL.md"),
                 d.join(".agents/skills/rapp-host-dispatch/SKILL.md"),
-                d.join(".agents/skills/rapp-host-who/SKILL.md")
+                d.join(".agents/skills/rapp-host-who/SKILL.md"),
+                d.join(".agents/skills/rapp-host-maze/SKILL.md")
             ]
         );
         assert_eq!(std::fs::read_to_string(&w[1]).unwrap(), SKILLS[1]);
@@ -605,7 +622,8 @@ mod tests {
             [
                 d.join(".agents/skills/rapp-host-patrol/SKILL.md"),
                 d.join(".agents/skills/rapp-host-dispatch/SKILL.md"),
-                d.join(".agents/skills/rapp-host-who/SKILL.md")
+                d.join(".agents/skills/rapp-host-who/SKILL.md"),
+                d.join(".agents/skills/rapp-host-maze/SKILL.md")
             ]
         );
         assert!(!d.join(".agents/skills/rapp-host-patrol").exists());
@@ -613,7 +631,14 @@ mod tests {
         // One the user changed into their own is not install's any more.
         std::fs::write(d.join(".claude/skills/rapp-host-patrol/SKILL.md"), "我自己的").unwrap();
         let got = install(d, &h("codex"), None).unwrap();
-        assert_eq!(got.removed, [d.join(".claude/skills/rapp-host-dispatch/SKILL.md"), d.join(".claude/skills/rapp-host-who/SKILL.md")]);
+        assert_eq!(
+            got.removed,
+            [
+                d.join(".claude/skills/rapp-host-dispatch/SKILL.md"),
+                d.join(".claude/skills/rapp-host-who/SKILL.md"),
+                d.join(".claude/skills/rapp-host-maze/SKILL.md")
+            ]
+        );
         assert_eq!(std::fs::read_to_string(d.join(".claude/skills/rapp-host-patrol/SKILL.md")).unwrap(), "我自己的");
         // An AGENTS.md that held only the skills goes with them.
         let t = tempfile::tempdir().unwrap();
@@ -813,7 +838,8 @@ mod tests {
         std::fs::write(&dispatch, SKILLS[1].replace('\n', "\r\n")).unwrap();
         let got = install(d, &h("codex"), None).unwrap();
         let who = d.join(".claude/skills/rapp-host-who/SKILL.md");
-        assert_eq!(got.removed, [dispatch, who], "the changed one stays, the CRLF one and the untouched one go");
+        let maze = d.join(".claude/skills/rapp-host-maze/SKILL.md");
+        assert_eq!(got.removed, [dispatch, who, maze], "the changed one stays, the CRLF one and the untouched one go");
         assert!(patrol.is_file());
         // What an older rApp wrote, with nothing recorded: one of the texts it shipped.
         let t = tempfile::tempdir().unwrap();
