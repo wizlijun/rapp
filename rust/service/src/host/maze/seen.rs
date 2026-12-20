@@ -53,10 +53,11 @@ pub fn typed_by_owner(rows: &[patrol_terms::Row], inputs: &BTreeMap<String, u64>
         .any(|r| inputs.get(&r.id).is_some_and(|&t| t > since))
 }
 
-/// The `input` of each terminal in rapp-term's `told` answer.
+/// When somebody last typed into each terminal (`typed` in rapp-term's `told` answer): a program's reply or say is
+/// not the owner (Host 12-20).
 pub fn inputs_from_ls(v: &Value) -> BTreeMap<String, u64> {
     let terms = v["terms"].as_array().into_iter().flatten();
-    terms.filter_map(|t| Some((t["id"].as_str()?.to_string(), t["input"].as_u64().filter(|&n| n > 0)?))).collect()
+    terms.filter_map(|t| Some((t["id"].as_str()?.to_string(), t["typed"].as_u64().filter(|&n| n > 0)?))).collect()
 }
 
 /// Every minute: the owner typed here since the last look → this device's entry is now. Nothing without a center
@@ -125,10 +126,12 @@ mod tests {
     #[test]
     fn reports_only_owner_typing() {
         let v = json!({"terms": [
-            {"id": "term:pty:h", "name": "host", "host_agent": true, "input": 1_010},
-            {"id": "term:pty:c", "name": "crew", "by": {"dev": "250068177", "term": "term:pty:h", "name": "host"}, "input": 1_010},
-            {"id": "term:pty:o", "name": "mine", "input": 1_005},
+            {"id": "term:pty:h", "name": "host", "host_agent": true, "typed": 1_010},
+            {"id": "term:pty:c", "name": "crew", "by": {"dev": "250068177", "term": "term:pty:h", "name": "host"}, "typed": 1_010},
+            {"id": "term:pty:o", "name": "mine", "typed": 1_005, "input": 1_005},
             {"id": "term:pty:q", "name": "quiet"},
+            // Host 12-20: only what programs sent (rapp term send, host send): not the owner typing.
+            {"id": "term:pty:r", "name": "sent", "input": 1_020},
         ]});
         let rows = patrol_terms::rows_from_ls(&v);
         let inputs = inputs_from_ls(&v);

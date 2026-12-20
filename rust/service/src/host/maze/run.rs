@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::decide::{decide, start_line, up_line, Awake, Inputs, MazeState, Phase, Reason, Roles, Step};
-use super::{MazeRules, WRAP_UP};
+use super::{MazeRules, WRAP_UP, WRAP_UP_NOTES};
 use crate::ai_usage::budget::{budget_of, Budget};
 use crate::state::State;
 
@@ -47,6 +47,9 @@ pub struct MazeFile {
     /// Whether an Esc may follow `up_at`: not when new work woke it (the Host is at that work then).
     #[serde(default)]
     pub esc_ok: bool,
+    /// How long after `up_at` the Esc waits (seconds): 10 minutes with the maze notes, 2 without; 0 is 2.
+    #[serde(default)]
+    pub wrap: u64,
     /// Day → the owner's first and last activity that day ("HH:MM"); after midnight and before 05:00 counts for the day
     /// before.
     #[serde(default)]
@@ -80,6 +83,7 @@ impl Default for MazeFile {
             window_from: 0,
             up_at: None,
             esc_ok: false,
+            wrap: 0,
             days: BTreeMap::new(),
             adapted_on: None,
             unsent: vec![],
@@ -219,9 +223,10 @@ impl Maze {
                 if let Phase::In { since, .. } = was {
                     self.file.spans.push((since.max(self.file.window_from), i.now));
                 }
-                // The 2 minutes run from when the line goes (`line_sent`); the notes are never cut short.
+                // The wait runs from when the line goes (`line_sent`): 10 minutes with the notes, 2 without.
                 self.file.up_at = None;
-                self.file.esc_ok = reason != Reason::NewWork && !notes;
+                self.file.esc_ok = reason != Reason::NewWork;
+                self.file.wrap = if notes { WRAP_UP_NOTES } else { WRAP_UP };
                 let log = json!({"reason": reason_code(&reason), "notes": notes});
                 let text = up_line(&reason, notes);
                 // A start that never went in: nothing to come back from.
@@ -234,7 +239,8 @@ impl Maze {
             }
         }
         let mut saved = changed || !out.is_empty();
-        if let Some(t) = self.file.up_at.filter(|t| i.now >= t + WRAP_UP) {
+        let wrap = if self.file.wrap == 0 { WRAP_UP } else { self.file.wrap };
+        if let Some(t) = self.file.up_at.filter(|t| i.now >= t + wrap) {
             // Still at the work it was at when told (it began before the line): the maze.
             if let Some(h) = host.filter(|h| h.working_since.is_some_and(|s| s <= t)) {
                 out.push(match h.claude && self.file.esc_ok {
@@ -291,6 +297,7 @@ pub fn reason_code(r: &Reason) -> &'static str {
         Reason::OwnerGlance => "owner_glance",
         Reason::Busy(_) => "busy",
         Reason::QuotaSpent => "quota_spent",
+        Reason::QuotaOff => "quota_off",
         Reason::NoCenter => "no_center",
         Reason::NapOver => "nap_over",
         Reason::NoRole => "no_role",
@@ -306,7 +313,8 @@ pub fn term_looks(v: &Value) -> Vec<super::inputs::TermLook> {
             keep: t["keep"] == true,
             state: t["st"]["state"].as_str().or_else(|| t["ps"]["state"].as_str()).unwrap_or("-").to_string(),
             app: t["ps"]["app"].as_str().map(String::from),
-            input: t["input"].as_u64().filter(|&n| n > 0),
+            // Somebody typing, not a program's reply or say (Host 12-20).
+            input: t["typed"].as_u64().filter(|&n| n > 0),
         })
         .collect()
 }
@@ -390,7 +398,7 @@ pub(crate) async fn gather(state: &Arc<State>, rules: &MazeRules, spans: &[(u64,
         }
         None => (None, budget_of(&BTreeMap::new(), &day, rules.share), 0),
     };
-    let awake = Awake { headroom, sub_left, quota_left: used < budget.maze, busy_terms };
+    let awake = Awake { headroom, sub_left, quota_left: used < budget.maze, busy_terms, no_budget: budget.daily == 0 };
     Gathered { roles, awake, owner_last, owner_read, budget, used, center }
 }
 
@@ -480,7 +488,7 @@ mod tests {
         World {
             roles: Roles { pm: vec![], gardener: true },
             rules: MazeRules::default(),
-            awake: Awake { headroom: Some(80), sub_left: None, quota_left: true, busy_terms: 0 },
+            awake: Awake { headroom: Some(80), sub_left: None, quota_left: true, busy_terms: 0, no_budget: false },
         }
     }
 
@@ -646,13 +654,16 @@ mod tests {
     fn term_looks_read_the_told_rows() {
         let v = json!({"terms": [
             {"id": "h", "host_agent": true, "st": {"state": "working"}, "ps": {"app": "claude-code"}},
-            {"id": "k", "keep": true, "ps": {"state": "working"}, "input": 9},
-            {"id": "s", "input": 0},
+            {"id": "k", "keep": true, "ps": {"state": "working"}, "typed": 9},
+            {"id": "s", "typed": 0},
+            {"id": "r", "input": 9},
         ]});
         let l = term_looks(&v);
         assert_eq!((l[0].host_agent, l[0].state.as_str(), l[0].app.as_deref()), (true, "working", Some("claude-code")));
         assert_eq!((l[1].keep, l[1].state.as_str(), l[1].input), (true, "working", Some(9)));
         assert_eq!((l[2].state.as_str(), l[2].input), ("-", None));
+        // Host 12-20: what programs sent (reply, say) is not somebody typing.
+        assert_eq!(l[3].input, None);
     }
 
     #[test]
@@ -666,7 +677,7 @@ mod tests {
         }
         let g = Gathered {
             roles: Some(Roles { pm: vec![], gardener: true }),
-            awake: Awake { headroom: Some(72), sub_left: Some(41.0), quota_left: true, busy_terms: 3 },
+            awake: Awake { headroom: Some(72), sub_left: Some(41.0), quota_left: true, busy_terms: 3, no_budget: false },
             owner_last: None,
             owner_read: true,
             budget: Budget { week: 7 * 24_800_000, daily: 24_800_000, share: 30, maze: 7_440_000 },
@@ -699,9 +710,9 @@ mod tests {
         assert_eq!(f.spans_at(150, 200), [(150, 200)]);
     }
 
-    /// Review 3: the notes are not cut short by an Esc.
+    /// Host 12-20: an up with notes has 10 minutes before the Esc, not 2.
     #[test]
-    fn an_up_with_notes_gets_no_esc() {
+    fn an_up_with_notes_waits_ten_minutes() {
         let d = tempfile::tempdir().unwrap();
         let w = world();
         let mut m = Maze::load(d.path());
@@ -709,7 +720,15 @@ mod tests {
         m.tick(&at(&w, "2026-12-21 08:40", Some("2026-12-21 08:40")), None);
         m.line_sent("上线：东家起床了，2 分钟内收尾，然后发迷宫笔记", ts("2026-12-21 08:40"));
         let busy = host(Some("2026-12-21 00:10"), true);
-        assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 08:43", Some("2026-12-21 08:40")), Some(&busy))), [&Out::Late]);
+        assert!(escs(&m.tick(&at(&w, "2026-12-21 08:43", Some("2026-12-21 08:40")), Some(&busy))).is_empty(), "not after 2 minutes");
+        assert!(escs(&m.tick(&at(&w, "2026-12-21 08:49", Some("2026-12-21 08:40")), Some(&busy))).is_empty(), "not after 9");
+        assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 08:50", Some("2026-12-21 08:40")), Some(&busy))), [&Out::Esc("term:pty:h".into())]);
+        // Another program still gets no keys.
+        let mut m = Maze::load(d.path());
+        dreaming(&mut m, "2026-12-21 00:10");
+        m.tick(&at(&w, "2026-12-21 08:40", Some("2026-12-21 08:40")), None);
+        m.line_sent("上线：东家起床了，2 分钟内收尾，然后发迷宫笔记", ts("2026-12-21 08:40"));
+        assert_eq!(escs(&m.tick(&at(&w, "2026-12-21 08:50", Some("2026-12-21 08:40")), Some(&host(Some("2026-12-21 00:10"), false)))), [&Out::Late]);
     }
 
     /// Review 4: the 2 minutes run from when the line went, and lines not sent yet survive a restart.

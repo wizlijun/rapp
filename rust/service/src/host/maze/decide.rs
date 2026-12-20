@@ -43,6 +43,8 @@ pub struct Awake {
     pub sub_left: Option<f64>,
     pub quota_left: bool,
     pub busy_terms: u32,
+    /// No AI usage to make a budget of yet (no data, or the AI-usage component off): the maze does not begin.
+    pub no_budget: bool,
 }
 
 pub struct Inputs<'a> {
@@ -66,6 +68,8 @@ pub enum Reason {
     OwnerGlance,
     Busy(Why),
     QuotaSpent,
+    /// The quota was set to off (share 0).
+    QuotaOff,
     NoCenter,
     NapOver,
     NoRole,
@@ -79,14 +83,22 @@ pub enum Step {
 }
 
 /// The first of the three stay-awake checks (spec §7) that fails, coded for the app; None when all three hold.
-/// No load reading yet (\`headroom\` None) does not block, as no subscription reading does not (§7.2).
+/// No load reading (`headroom` None) is no headroom (Host 12-20: when in doubt, stay awake); no subscription reading
+/// leaves today's quota to say (§7.2).
 pub fn awake_why(a: &Awake) -> Option<Why> {
-    if let Some(n) = a.headroom.filter(|&n| n < HEADROOM_MIN) {
-        return Some(Why::coded("maze_awake_load", json!({"n": n}), format!("电脑余力 {n}，不到 {HEADROOM_MIN}")));
+    match a.headroom {
+        None => return Some(Why::coded("maze_awake_load_unknown", json!({}), "读不到电脑负载")),
+        Some(n) if n < HEADROOM_MIN => {
+            return Some(Why::coded("maze_awake_load", json!({"n": n}), format!("电脑余力 {n}，不到 {HEADROOM_MIN}")));
+        }
+        Some(_) => {}
     }
     if let Some(left) = a.sub_left.filter(|&l| l < SUB_LEFT_MIN) {
         let pct = left.round() as i64;
         return Some(Why::coded("maze_awake_sub", json!({"pct": pct}), format!("AI 订阅只剩 {pct}%")));
+    }
+    if a.no_budget {
+        return Some(Why::coded("maze_awake_no_budget", json!({}), "还没有 AI 用量数据，迷宫不开始"));
     }
     if !a.quota_left {
         return Some(Why::coded("maze_awake_quota", json!({}), "今天的迷宫额度用完了"));
@@ -98,7 +110,7 @@ pub fn awake_why(a: &Awake) -> Option<Why> {
     None
 }
 
-/// Whether \`local\` is inside the window \`start\`..\`end\` (end not included); a window may run past midnight.
+/// Whether `local` is inside the window `start`..`end` (end not included); a window may run past midnight.
 pub fn in_window(local: NaiveTime, start: NaiveTime, end: NaiveTime) -> bool {
     match start < end {
         true => start <= local && local < end,
@@ -106,8 +118,8 @@ pub fn in_window(local: NaiveTime, start: NaiveTime, end: NaiveTime) -> bool {
     }
 }
 
-/// The end of the night \`local\` belongs to: inside the window the end coming up, outside it the last one. Its date is
-/// the day the owner gets up (\`woke_on\`).
+/// The end of the night `local` belongs to: inside the window the end coming up, outside it the last one. Its date is
+/// the day the owner gets up (`woke_on`).
 fn night_end(local: NaiveDateTime, r: &MazeRules) -> NaiveDateTime {
     let (t, d, end) = (local.time(), local.date(), r.dream.end);
     let day = match (in_window(t, r.dream.start, end), t < end) {
@@ -118,7 +130,7 @@ fn night_end(local: NaiveDateTime, r: &MazeRules) -> NaiveDateTime {
     day.and_time(end)
 }
 
-/// The unix second of a local time near \`i.local\`.
+/// The unix second of a local time near `i.local`.
 fn unix_of(i: &Inputs, t: NaiveDateTime) -> i64 {
     i.now as i64 + (t - i.local).num_seconds()
 }
@@ -151,7 +163,7 @@ pub fn decide(s: &MazeState, i: &Inputs) -> (MazeState, Step) {
     };
 
     match i.roles {
-        _ if i.rules.share == 0 => return stop(n, Reason::NoRole),
+        _ if i.rules.share == 0 => return stop(n, Reason::QuotaOff),
         None => return stop(n, Reason::NoCenter),
         Some(r) if r.pm.is_empty() && !r.gardener => return stop(n, Reason::NoRole),
         Some(_) => {}
@@ -170,7 +182,7 @@ pub fn decide(s: &MazeState, i: &Inputs) -> (MazeState, Step) {
         n.woke_on = Some(wake_day);
     }
     let notes_due = n.woke_on != Some(wake_day);
-    if !i.awake.quota_left || i.used >= i.quota {
+    if i.awake.no_budget || !i.awake.quota_left || i.used >= i.quota {
         return stop(n, Reason::QuotaSpent);
     }
     if let Some(why) = awake_why(i.awake) {
@@ -223,7 +235,7 @@ fn token_words(n: u64) -> String {
     }
 }
 
-/// The line that sends the Host into the maze (spec §10); the skill \`rapp-host-maze\` reads it.
+/// The line that sends the Host into the maze (spec §10); the skill `rapp-host-maze` reads it.
 pub fn start_line(kind: Kind, minutes: u32, tokens: u64, roles: &Roles) -> String {
     let kind = match kind {
         Kind::Nap => "小睡",
@@ -247,6 +259,7 @@ pub fn up_line(reason: &Reason, notes: bool) -> String {
         Reason::OwnerGlance => "东家醒了一下",
         Reason::Busy(w) => w.say.as_str(),
         Reason::QuotaSpent => "今天的额度用完了",
+        Reason::QuotaOff => "额度关了",
         Reason::NoCenter => "读不到中心服务",
         Reason::NapOver => "小睡到点了",
         Reason::NoRole => "不再担任角色",
@@ -255,7 +268,7 @@ pub fn up_line(reason: &Reason, notes: bool) -> String {
     format!("上线：{why}，2 分钟内收尾{then}")
 }
 
-/// \`Option<NaiveDate>\` as "YYYY-MM-DD" (chrono's serde feature is off in this workspace).
+/// `Option<NaiveDate>` as "YYYY-MM-DD" (chrono's serde feature is off in this workspace).
 mod ymd {
     use chrono::NaiveDate;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -294,7 +307,7 @@ mod tests {
     }
 
     fn ok_awake() -> Awake {
-        Awake { headroom: Some(80), sub_left: Some(60.0), quota_left: true, busy_terms: 0 }
+        Awake { headroom: Some(80), sub_left: Some(60.0), quota_left: true, busy_terms: 0, no_budget: false }
     }
 
     struct At {
@@ -371,7 +384,9 @@ mod tests {
         let mut a = at("2026-12-21 00:10", Some(ts("2026-12-20 20:00")));
         a.rules.share = 0;
         assert_eq!(run(&idle_since("2026-12-20 23:00"), &a).1, Step::Stay);
-        assert_eq!(run(&napping("2026-12-21 00:05"), &a).1, up(Reason::NoRole, false));
+        // Host 12-20: its own words, not 不再担任角色.
+        assert_eq!(run(&napping("2026-12-21 00:05"), &a).1, up(Reason::QuotaOff, false));
+        assert_eq!(up_line(&Reason::QuotaOff, false), "上线：额度关了，2 分钟内收尾");
     }
 
     #[test]
@@ -386,8 +401,12 @@ mod tests {
 
     #[test]
     fn each_awake_check_blocks_and_wakes() {
-        let cases: [(Awake, &str); 4] = [
+        let cases: [(Awake, &str); 6] = [
             (Awake { headroom: Some(39), ..ok_awake() }, "maze_awake_load"),
+            // Host 12-20: no load reading is no headroom.
+            (Awake { headroom: None, ..ok_awake() }, "maze_awake_load_unknown"),
+            // Host 12-20: no AI usage yet says so, not 额度用完了.
+            (Awake { no_budget: true, quota_left: false, ..ok_awake() }, "maze_awake_no_budget"),
             (Awake { sub_left: Some(19.0), ..ok_awake() }, "maze_awake_sub"),
             (Awake { quota_left: false, ..ok_awake() }, "maze_awake_quota"),
             (Awake { busy_terms: 1, ..ok_awake() }, "maze_awake_terms"),
@@ -400,14 +419,17 @@ mod tests {
             let (s, step) = run(&dreaming("2026-12-21 00:00"), &a);
             assert_eq!(s.phase, Phase::Standby, "{code}");
             match (code, step) {
-                ("maze_awake_quota", Step::Up { reason: Reason::QuotaSpent, notes: false }) => {}
-                (_, Step::Up { reason: Reason::Busy(w), notes: false }) if code != "maze_awake_quota" => {
+                ("maze_awake_quota" | "maze_awake_no_budget", Step::Up { reason: Reason::QuotaSpent, notes: false }) => {}
+                (_, Step::Up { reason: Reason::Busy(w), notes: false }) if code != "maze_awake_quota" && code != "maze_awake_no_budget" => {
                     assert_eq!(w.say_codes[0].code, code)
                 }
                 (_, other) => panic!("{code}: {other:?}"),
             }
         }
         assert_eq!(awake_why(&ok_awake()), None);
+        assert_eq!(awake_why(&Awake { headroom: None, ..ok_awake() }).unwrap().say, "读不到电脑负载");
+        let none = Awake { no_budget: true, quota_left: false, ..ok_awake() };
+        assert_eq!(awake_why(&none).unwrap().say, "还没有 AI 用量数据，迷宫不开始");
         // No subscription to read: only today's quota counts.
         assert_eq!(awake_why(&Awake { sub_left: None, ..ok_awake() }), None);
         let w = awake_why(&Awake { busy_terms: 3, ..ok_awake() }).unwrap();

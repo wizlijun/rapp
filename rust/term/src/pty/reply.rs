@@ -358,6 +358,7 @@ pub(super) mod tests {
             shell: Mutex::default(),
             resumes: Mutex::default(),
             input_at: AtomicU64::new(0),
+            typed_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
             working_ms: AtomicU64::new(0),
@@ -415,6 +416,8 @@ pub(super) mod tests {
         assert_eq!(apply(&sh, &r), Ok(()));
         assert_eq!(rx.try_recv().unwrap(), b"yes\r\x1b");
         assert_ne!(sh.input_at.load(Ordering::Relaxed), 0);
+        // What a program sent is input, but nobody typed it (the maze tells the owner by `typed_at`).
+        assert_eq!(sh.typed_at.load(Ordering::Relaxed), 0);
     }
 
     #[test]

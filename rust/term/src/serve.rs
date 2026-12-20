@@ -2419,7 +2419,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             projects: Vec::new(),
             restarted: 0,
             restart_ran: None,
-            input: s.input,
+            typed: s.typed,
         })
         .collect()
 }
@@ -2758,6 +2758,7 @@ mod tests {
             tty: None,
             term_program: None,
             input: 0,
+            typed: 0,
             reply: false,
             prompt: None,
             by: None,
@@ -2980,7 +2981,7 @@ mod tests {
             projects: Vec::new(),
             restarted: 0,
             restart_ran: None,
-            input: 0,
+            typed: 0,
         };
         let hosts =
             vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None, stopped: Vec::new(), adopt: false }];

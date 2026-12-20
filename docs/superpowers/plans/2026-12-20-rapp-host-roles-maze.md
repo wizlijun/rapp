@@ -348,7 +348,7 @@ pub enum Phase { Standby, In { kind: Kind, since: u64 } }
 pub struct MazeState { pub phase: Phase /* Default = Standby */, pub woke_on: Option<NaiveDate>, pub idle_since: Option<u64>, pub had_maze: bool /* 上次笔记后进过迷宫；组 B 终审加 */ }
 
 pub struct Roles { pub pm: Vec<String> /* 项目名 */, pub gardener: bool }
-pub struct Awake { pub headroom: Option<u8>, pub sub_left: Option<f64>, pub quota_left: bool, pub busy_terms: u32 }
+pub struct Awake { pub headroom: Option<u8> /* None = 读不到负载，挡住（Host 12-20）*/, pub sub_left: Option<f64>, pub quota_left: bool, pub busy_terms: u32, pub no_budget: bool /* 日预算 0：还没有 AI 用量数据（Host 12-20）*/ }
 pub struct Inputs<'a> {
     pub now: u64, pub local: NaiveDateTime,
     pub roles: Option<&'a Roles>,       // None：读不到中心服务
@@ -360,7 +360,7 @@ pub struct Inputs<'a> {
     pub quota: u64, pub used: u64,      // 这一份和已用（中午到中午）
 }
 #[derive(Debug, Clone, PartialEq)]
-pub enum Reason { NewWork, OwnerUp, OwnerGlance, Busy(Why), QuotaSpent, NoCenter, NapOver, NoRole }
+pub enum Reason { NewWork, OwnerUp, OwnerGlance, Busy(Why), QuotaSpent, QuotaOff /* 额度设成关：「额度关了」（Host 12-20）*/, NoCenter, NapOver, NoRole }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step { Stay, Start { kind: Kind, minutes: u32, tokens: u64 }, Up { reason: Reason, notes: bool } }
 

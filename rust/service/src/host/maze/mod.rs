@@ -19,6 +19,8 @@ pub const ASLEEP_AFTER: u64 = 30 * 60;
 pub const WAKE_BEFORE_END_HOURS: i64 = 5;
 /// After the up line the Host has this long to wrap up before it gets an Esc (seconds).
 pub const WRAP_UP: u64 = 120;
+/// The same after an up line with the maze notes: writing them takes longer (Host 12-20).
+pub const WRAP_UP_NOTES: u64 = 600;
 
 /// The maze rules from `rapp-host.json` (plan Task 3).
 pub use rapp_patrol::config::MazeRules;

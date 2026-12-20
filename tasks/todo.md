@@ -5371,3 +5371,14 @@ widget 测试只证明手势分支走对；下面这些要真机。触屏一条�
 - [ ] 注意：环境里有 `DEEPSEEK_API_KEY` 时，dsh 启动会拿它去请求 `api.deepseek.com/models`。第三方中转的 key 用别的变量名（pi-ai 线路的 `apiKeyEnv` 指过去），别让它发到官方。
 - [ ] 真机（装了合并后的版本）：在 rApp 里开 dsh-tui（东家点允许），让它申请提权：卡片和手机出「允许一次 / 拒绝」，点了送 `a` / `r`；开它的程序用 `rapp term send <编号> a --no-enter --answer <号>` 被拒（only person）；卡片模型显示 V4F·H；`/model` 换成 pro 后卡片跟着变；结束 rApp 再恢复终端，预填 `dsh-tui --resume session-…`。
 - [ ] Windows 门禁没跑（Host 同意先合）：改了 rust/term、rust/service、rust/patrol 的共用代码，已列入 `tasks/windows-handoff-2026-12-18.md`。
+
+## Host 迷宫（组 B，feat/maze-s3）
+
+Task 5–9 在 `feat/maze-s3` 上做完，Host 负责 Windows 门禁和合并。规格 `docs/superpowers/specs/2026-12-20-rapp-host-roles-maze-design.md`，计划 `docs/superpowers/plans/2026-12-20-rapp-host-roles-maze.md`，报告 `/Users/bruce/rapp/agent/250068177/crew/maze-b-report.md`。终审留下的小问题，Host 12-20 定为先不修：
+
+- [ ] 按 Esc 前没看 Host 输入框里有没有打了一半的字。
+- [ ] 梦境时东家直接在 Host 终端里打字，既不算东家动静，也不算新活。
+- [ ] 每台设备每分钟要两次 `told`（东家动静的上报一次，迷宫判断一次），可以合成一次。
+- [ ] `ai_usage_budget` 算这一份从什么时候开始，和组件的算法不一样；跨夏令时的那一份，`used` 可能显示 0。
+- [ ] 组件停着的时候，东家第一次有动静会记晚；一次巡检只记最新的那次动静。
+- [ ] 组件在按 Esc 的那一刻被停掉，会丢掉还没存下的那一分钟状态（没有害处）。
