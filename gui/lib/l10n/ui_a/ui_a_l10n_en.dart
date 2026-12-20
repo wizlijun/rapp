@@ -2936,4 +2936,33 @@ class UiAL10nEn extends UiAL10n {
 
   @override
   String get hostTagGardener => 'Gardener';
+
+  @override
+  String get hostRolePmNoProjects => 'No projects yet';
+
+  @override
+  String hostRolePmMoveConfirm(String list) {
+    return 'These projects will move to this Host: $list';
+  }
+
+  @override
+  String hostRolePmMoveItem(String project, String host, String device) {
+    return '$project ($host · $device)';
+  }
+
+  @override
+  String hostMazeDetailsLeft(String left, String used) {
+    return 'About $left tokens of today’s quota left ($used used)';
+  }
+
+  @override
+  String get hostMazeDetailsLeftYes => 'Some of today’s quota is left';
+
+  @override
+  String get hostMazeDetailsLeftNo => 'Today’s quota is used up';
+
+  @override
+  String hostMazeDetailsBudgetShare(String maze, String daily, int pct) {
+    return 'About $maze tokens in this quota (last week’s daily average $daily × $pct%)';
+  }
 }

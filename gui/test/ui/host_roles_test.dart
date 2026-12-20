@@ -10,7 +10,7 @@ import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/step_slider.dart';
 import 'package:rapp/ui/tokens.dart';
 
-import 'host_settings_page_test.dart' show FakeLink, hostConfig, show, tab;
+import 'host_settings_page_test.dart' show FakeLink, hostConfig, show, tab, writeButton;
 import 'project_pm_test.dart' show FakeCenter, FakeLogic;
 
 const me = '250068177';
@@ -244,6 +244,109 @@ void main() {
     expect(find.text('Gardener'), findsOneWidget);
   });
 
+
+  group('第二轮 (Host 验收 12-20)', () {
+    testWidgets('no gardener: turning it on asks nothing', (tester) async {
+      final m = await roles(tester);
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('host-report-role-gardener')));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('quit-dialog')), findsNothing);
+      expect(m.gardener, me);
+    });
+
+    testWidgets('projects the picker does not show keep their manager; only changes are written', (tester) async {
+      center.data = {
+        'v': 1,
+        'projects': {
+          'p1': {'pm': '537063009'},
+          'p2': <String, Object?>{},
+          'p9': {'pm': me},
+        },
+      };
+      final m = await roles(tester);
+      await tapRun(tester, find.byKey(const Key('host-row-role-pm-projects')));
+      expect(find.byKey(const Key('role-pm-pick-p9')), findsNothing, reason: 'p9 has no name: a deleted project');
+      await tapRun(tester, find.byKey(const Key('role-pm-pick-p2')));
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('role-pm-pick-ok')));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+      expect(m.pmOf('p9'), me);
+      expect(m.pmOf('p2'), me);
+      expect(center.writes, hasLength(1), reason: 'only p2 changed');
+    });
+
+    testWidgets('taking another Host\'s project asks first, naming whose', (tester) async {
+      final m = await roles(tester);
+      Future<void> pickP1() async {
+        await tapRun(tester, find.byKey(const Key('host-report-role-pm')));
+        await tapRun(tester, find.byKey(const Key('role-pm-pick-p1')));
+        await tapRun(tester, find.byKey(const Key('role-pm-pick-ok')));
+      }
+
+      await pickP1();
+      expect(find.text('这些项目会换成这台管：rapp（Taichi Mori · MacBook）'), findsOneWidget);
+      await tapRun(tester, find.byKey(const Key('quit-cancel')));
+      expect(center.writes, isEmpty);
+      expect(m.pmOf('p1'), '537063009');
+      expect(switchOf(tester, 'role-pm').value, isFalse);
+      await pickP1();
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('quit-ok')));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+      expect(m.pmOf('p1'), me);
+    });
+
+    testWidgets('no projects at all: no empty picker, it says so, the switch stays off', (tester) async {
+      center.data = {'v': 1, 'projects': <String, Object?>{}};
+      final m = pms();
+      await tester.runAsync(m.refresh);
+      await pump(tester, HostRolesBlock(deviceId: me, pms: m, projectNames: const {}, info: info));
+      expect(find.text('还没有项目'), findsOneWidget);
+      await tapRun(tester, find.byKey(const Key('host-report-role-pm')));
+      expect(find.byKey(const Key('role-pm-pick-ok')), findsNothing);
+      expect(switchOf(tester, 'role-pm').value, isFalse);
+      expect(center.writes, isEmpty);
+    });
+
+    testWidgets('details: what is left of today\'s quota, when the service says', (tester) async {
+      await pump(tester, HostMazeBlock(d: draft(), maze: mazeOk, hasRole: true));
+      await tapRun(tester, find.byKey(const Key('maze-status')));
+      expect(find.text('今天的额度还剩约 6.2M token（已用 1.2M）'), findsOneWidget);
+      await pump(tester, HostMazeBlock(key: const ValueKey('no-left'), d: draft(), maze: {
+        ...mazeOk,
+        'checks': {'headroom': 72, 'sub_left': 41.0, 'busy_terms': 3},
+        'budget': {'daily': 24800000, 'share': 30, 'maze': 7440000},
+      }, hasRole: true));
+      await tapRun(tester, find.byKey(const Key('maze-status')));
+      expect(find.textContaining('今天的额度'), findsNothing, reason: 'neither quota_left nor used: no line');
+      await pump(tester, HostMazeBlock(key: const ValueKey('used-up'), d: draft(), maze: {
+        ...mazeOk,
+        'checks': {'headroom': 72, 'sub_left': 41.0, 'quota_left': false, 'busy_terms': 3},
+        'budget': {'daily': 24800000, 'share': 30, 'maze': 7440000},
+      }, hasRole: true));
+      await tapRun(tester, find.byKey(const Key('maze-status')));
+      expect(find.text('今天的额度用完了'), findsOneWidget);
+    });
+
+    testWidgets('a daytime nap: 「这一份额度约」, not 「今晚约」', (tester) async {
+      await pump(tester, HostMazeBlock(d: draft(), maze: {...mazeOk, 'phase': 'nap'}, hasRole: true));
+      await tapRun(tester, find.byKey(const Key('maze-status')));
+      expect(find.text('这一份额度约 7.4M token（上周日均 24.8M × 30%）'), findsOneWidget);
+      expect(find.textContaining('今晚约'), findsNothing);
+      // A new block (its own key): the one before kept its details open.
+      await pump(tester, HostMazeBlock(key: const ValueKey('dream'), d: draft(), maze: {...mazeOk, 'phase': 'dream'}, hasRole: true));
+      await tapRun(tester, find.byKey(const Key('maze-status')));
+      expect(find.text('今晚约 7.4M token（上周日均 24.8M × 30%）'), findsOneWidget);
+    });
+  });
+
   group('the page', () {
     FakeLink linkWith(ProjectPms m) => FakeLink()
       ..roles = HostRoles(pms: m, projectNames: () => names, info: info)
@@ -318,6 +421,23 @@ void main() {
       await tester.tap(tab('岗位'));
       await tester.pumpAndSettle();
       expect(tester.widget<Text>(find.byKey(const Key('maze-locked'))).data, pmBlockWords(PmBlock.unreachable));
+    });
+
+    testWidgets('roles are written at once, not counted in 写入', (tester) async {
+      center.keyDevices = {...center.keyDevices, 'dev1'};
+      final m = pms();
+      await tester.runAsync(m.refresh);
+      await show(tester, linkWith(m));
+      await tester.tap(tab('岗位'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('host-report-role-gardener')));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+      expect(m.gardener, 'dev1');
+      expect((center.data as Map)['free'], {'gardener': 'dev1'});
+      expect(writeButton(tester).onPressed, isNull, reason: 'nothing waits for 写入');
     });
 
     testWidgets('no roles from the app: no tags, no roles row', (tester) async {

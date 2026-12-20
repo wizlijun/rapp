@@ -2762,4 +2762,33 @@ class UiAL10nJa extends UiAL10n {
 
   @override
   String get hostTagGardener => 'ガーデナー';
+
+  @override
+  String get hostRolePmNoProjects => 'まだプロジェクトがありません';
+
+  @override
+  String hostRolePmMoveConfirm(String list) {
+    return 'これらのプロジェクトはこのホストの担当に移ります：$list';
+  }
+
+  @override
+  String hostRolePmMoveItem(String project, String host, String device) {
+    return '$project（$host · $device）';
+  }
+
+  @override
+  String hostMazeDetailsLeft(String left, String used) {
+    return '今日の枠の残りは約 $left トークン（使用済み $used）';
+  }
+
+  @override
+  String get hostMazeDetailsLeftYes => '今日の枠はまだあります';
+
+  @override
+  String get hostMazeDetailsLeftNo => '今日の枠を使い切りました';
+
+  @override
+  String hostMazeDetailsBudgetShare(String maze, String daily, int pct) {
+    return 'この枠は約 $maze トークン（先週の 1 日平均 $daily × $pct%）';
+  }
 }

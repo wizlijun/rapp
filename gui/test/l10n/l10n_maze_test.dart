@@ -50,6 +50,18 @@ void main() {
     expect(ui('en').hostMazeQuota, 'Quota');
     expect(ui('en').hostMazeNapDesc(1), 'After 1 idle minute');
     expect(ui('en').hostMazeNapDesc(20), 'After 20 idle minutes');
+    expect(ui('zh').hostRolePmNoProjects, '还没有项目');
+    expect(ui('en').hostRolePmNoProjects, 'No projects yet');
+    expect(ui('zh').hostRolePmMoveConfirm('rapp（Taichi Mori · MacBook）'), '这些项目会换成这台管：rapp（Taichi Mori · MacBook）');
+    expect(ui('zh').hostMazeDetailsLeft('6.2M', '1.2M'), '今天的额度还剩约 6.2M token（已用 1.2M）');
+    expect(ui('zh').hostMazeDetailsLeftYes, '今天的额度还有');
+    expect(ui('zh').hostMazeDetailsLeftNo, '今天的额度用完了');
+    expect(ui('zh').hostMazeDetailsBudgetShare('7.4M', '24.8M', 30), '这一份额度约 7.4M token（上周日均 24.8M × 30%）');
+    for (final l in ['en', 'ja']) {
+      for (final s in [ui(l).hostRolePmMoveConfirm('x'), ui(l).hostMazeDetailsLeft('1', '2'), ui(l).hostMazeDetailsLeftYes, ui(l).hostMazeDetailsLeftNo, ui(l).hostMazeDetailsBudgetShare('1', '2', 3)]) {
+        expect(s.trim(), isNotEmpty, reason: l);
+      }
+    }
     expect(ui('ja').hostRolesHead, '役割');
     expect(ui('ja').hostMazeHead, '迷宮');
   });

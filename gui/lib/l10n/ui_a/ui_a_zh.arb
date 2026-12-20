@@ -800,5 +800,12 @@
   "hostMazeDetailsNoSleep": "还没攒够 7 天的作息",
   "hostMazeDetailsChecks": "余力 {headroom} · 订阅余量 {sub} · 在干活的终端 {terms}",
   "hostTagPm": "项目经理",
-  "hostTagGardener": "畅想家"
+  "hostTagGardener": "畅想家",
+  "hostRolePmNoProjects": "还没有项目",
+  "hostRolePmMoveConfirm": "这些项目会换成这台管：{list}",
+  "hostRolePmMoveItem": "{project}（{host} · {device}）",
+  "hostMazeDetailsLeft": "今天的额度还剩约 {left} token（已用 {used}）",
+  "hostMazeDetailsLeftYes": "今天的额度还有",
+  "hostMazeDetailsLeftNo": "今天的额度用完了",
+  "hostMazeDetailsBudgetShare": "这一份额度约 {maze} token（上周日均 {daily} × {pct}%）"
 }

@@ -801,5 +801,12 @@
   "hostMazeDetailsNoSleep": "生活リズムを知るにはまだ日数が足りません",
   "hostMazeDetailsChecks": "余力 {headroom} · サブスク残り {sub} · 作業中のターミナル {terms}",
   "hostTagPm": "プロジェクトマネージャー",
-  "hostTagGardener": "ガーデナー"
+  "hostTagGardener": "ガーデナー",
+  "hostRolePmNoProjects": "まだプロジェクトがありません",
+  "hostRolePmMoveConfirm": "これらのプロジェクトはこのホストの担当に移ります：{list}",
+  "hostRolePmMoveItem": "{project}（{host} · {device}）",
+  "hostMazeDetailsLeft": "今日の枠の残りは約 {left} トークン（使用済み {used}）",
+  "hostMazeDetailsLeftYes": "今日の枠はまだあります",
+  "hostMazeDetailsLeftNo": "今日の枠を使い切りました",
+  "hostMazeDetailsBudgetShare": "この枠は約 {maze} トークン（先週の 1 日平均 {daily} × {pct}%）"
 }

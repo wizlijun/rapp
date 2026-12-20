@@ -2808,5 +2808,68 @@
   "hostTagGardener": "Gardener",
   "@hostTagGardener": {
     "description": "身份带上的标签：这台 Host 是畅想家"
+  },
+  "hostRolePmNoProjects": "No projects yet",
+  "@hostRolePmNoProjects": {
+    "description": "项目经理那一行：一个项目都还没有，打开开关也选不了"
+  },
+  "hostRolePmMoveConfirm": "These projects will move to this Host: {list}",
+  "@hostRolePmMoveConfirm": {
+    "description": "勾了别的 Host 管的项目，写入前确认；list 是 hostRolePmMoveItem 用顿号连起来",
+    "placeholders": {
+      "list": {
+        "type": "String"
+      }
+    }
+  },
+  "hostRolePmMoveItem": "{project} ({host} · {device})",
+  "@hostRolePmMoveItem": {
+    "description": "确认框里的一项：项目和原来管它的 Host、设备",
+    "placeholders": {
+      "project": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "hostMazeDetailsLeft": "About {left} tokens of today’s quota left ({used} used)",
+  "@hostMazeDetailsLeft": {
+    "description": "状态行点开后：这一份额度还剩多少",
+    "placeholders": {
+      "left": {
+        "type": "String"
+      },
+      "used": {
+        "type": "String"
+      }
+    }
+  },
+  "hostMazeDetailsLeftYes": "Some of today’s quota is left",
+  "@hostMazeDetailsLeftYes": {
+    "description": "状态行点开后：服务只说了还有没有，没说数"
+  },
+  "hostMazeDetailsLeftNo": "Today’s quota is used up",
+  "@hostMazeDetailsLeftNo": {
+    "description": "状态行点开后：今天的额度用完了"
+  },
+  "hostMazeDetailsBudgetShare": "About {maze} tokens in this quota (last week’s daily average {daily} × {pct}%)",
+  "@hostMazeDetailsBudgetShare": {
+    "description": "白天小睡时，状态行点开后：这一份额度有多少（不说「今晚」）",
+    "placeholders": {
+      "maze": {
+        "type": "String"
+      },
+      "daily": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "int"
+      }
+    }
   }
 }

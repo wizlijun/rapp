@@ -4902,6 +4902,48 @@ abstract class UiAL10n {
   /// In en, this message translates to:
   /// **'Gardener'**
   String get hostTagGardener;
+
+  /// 项目经理那一行：一个项目都还没有，打开开关也选不了
+  ///
+  /// In en, this message translates to:
+  /// **'No projects yet'**
+  String get hostRolePmNoProjects;
+
+  /// 勾了别的 Host 管的项目，写入前确认；list 是 hostRolePmMoveItem 用顿号连起来
+  ///
+  /// In en, this message translates to:
+  /// **'These projects will move to this Host: {list}'**
+  String hostRolePmMoveConfirm(String list);
+
+  /// 确认框里的一项：项目和原来管它的 Host、设备
+  ///
+  /// In en, this message translates to:
+  /// **'{project} ({host} · {device})'**
+  String hostRolePmMoveItem(String project, String host, String device);
+
+  /// 状态行点开后：这一份额度还剩多少
+  ///
+  /// In en, this message translates to:
+  /// **'About {left} tokens of today’s quota left ({used} used)'**
+  String hostMazeDetailsLeft(String left, String used);
+
+  /// 状态行点开后：服务只说了还有没有，没说数
+  ///
+  /// In en, this message translates to:
+  /// **'Some of today’s quota is left'**
+  String get hostMazeDetailsLeftYes;
+
+  /// 状态行点开后：今天的额度用完了
+  ///
+  /// In en, this message translates to:
+  /// **'Today’s quota is used up'**
+  String get hostMazeDetailsLeftNo;
+
+  /// 白天小睡时，状态行点开后：这一份额度有多少（不说「今晚」）
+  ///
+  /// In en, this message translates to:
+  /// **'About {maze} tokens in this quota (last week’s daily average {daily} × {pct}%)'**
+  String hostMazeDetailsBudgetShare(String maze, String daily, int pct);
 }
 
 class _UiAL10nDelegate extends LocalizationsDelegate<UiAL10n> {

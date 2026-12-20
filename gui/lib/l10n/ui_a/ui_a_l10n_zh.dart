@@ -2762,4 +2762,33 @@ class UiAL10nZh extends UiAL10n {
 
   @override
   String get hostTagGardener => '畅想家';
+
+  @override
+  String get hostRolePmNoProjects => '还没有项目';
+
+  @override
+  String hostRolePmMoveConfirm(String list) {
+    return '这些项目会换成这台管：$list';
+  }
+
+  @override
+  String hostRolePmMoveItem(String project, String host, String device) {
+    return '$project（$host · $device）';
+  }
+
+  @override
+  String hostMazeDetailsLeft(String left, String used) {
+    return '今天的额度还剩约 $left token（已用 $used）';
+  }
+
+  @override
+  String get hostMazeDetailsLeftYes => '今天的额度还有';
+
+  @override
+  String get hostMazeDetailsLeftNo => '今天的额度用完了';
+
+  @override
+  String hostMazeDetailsBudgetShare(String maze, String daily, int pct) {
+    return '这一份额度约 $maze token（上周日均 $daily × $pct%）';
+  }
 }

@@ -96,6 +96,11 @@ class _HostRolesBlockState extends State<HostRolesBlock> {
   Future<void> _pm(bool on) async {
     final w = context.uiAWords;
     final mine = widget.pms.projectsOf(widget.deviceId);
+    // No project to pick: no empty picker, and the switch stays off.
+    if (on && widget.projectNames.isEmpty) {
+      sayBar(ScaffoldMessenger.maybeOf(context), w.hostRolePmNoProjects);
+      return;
+    }
     if (!on) {
       if (mine.isEmpty) return;
       if (!await confirmQuit(context, w.hostRolePmOffConfirm(mine.length), ok: w.hostSettingsOk) || !mounted) return;
@@ -108,17 +113,32 @@ class _HostRolesBlockState extends State<HostRolesBlock> {
     await _editProjects();
   }
 
-  /// Picks the projects: the new ones get this device, the ones taken off lose it. None picked: nothing changes.
+  /// Picks the projects: the new ones get this device, the ones taken off lose it; only those are written. A project
+  /// the picker does not show (deleted) keeps the manager it has. One another Host manages moves here after a question
+  /// that names whose it was.
   Future<void> _editProjects() async {
+    final w = context.uiAWords;
     final mine = widget.pms.projectsOf(widget.deviceId);
+    final shown = widget.projectNames.keys.toSet();
     final picked = await _pick(mine);
     if (picked == null || !mounted) return;
-    if (picked.isEmpty && mine.isEmpty) return;
+    final want = {...picked.intersection(shown), ...mine.difference(shown)};
+    final add = want.difference(mine), drop = mine.difference(want);
+    if (add.isEmpty && drop.isEmpty) return;
+    final taken = [
+      for (final p in add)
+        if (widget.pms.pmOf(p) case final o? when o != widget.deviceId)
+          w.hostRolePmMoveItem(widget.projectNames[p] ?? p, _who(o), widget.info(o).name),
+    ];
+    if (taken.isNotEmpty) {
+      final question = w.hostRolePmMoveConfirm(taken.join(rootNow.hostSettingsListComma));
+      if (!await confirmQuit(context, question, ok: w.hostSettingsOk) || !mounted) return;
+    }
     await _run(() async {
-      for (final p in picked.difference(mine)) {
+      for (final p in add) {
         await widget.pms.set(p, widget.deviceId);
       }
-      for (final p in mine.difference(picked)) {
+      for (final p in drop) {
         await widget.pms.set(p, null);
       }
     });
@@ -152,7 +172,13 @@ class _HostRolesBlockState extends State<HostRolesBlock> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Head(w.hostRolesHead, 'ROLES'),
-        _SwitchRow('role-pm', w.hostRolePm, names.isEmpty ? w.hostRolePmNone : '', mine.isNotEmpty, ok ? _pm : null),
+        _SwitchRow(
+          'role-pm',
+          w.hostRolePm,
+          names.isNotEmpty ? '' : (widget.projectNames.isEmpty ? w.hostRolePmNoProjects : w.hostRolePmNone),
+          mine.isNotEmpty,
+          ok ? _pm : null,
+        ),
         if (mine.isNotEmpty)
           _ListRow(
             id: 'role-pm-projects',
@@ -289,7 +315,16 @@ class _HostMazeBlockState extends State<HostMazeBlock> {
     }
     if (maze['budget'] case final Map b when b['maze'] is num && b['daily'] is num) {
       final share = b['share'];
-      out.add(w.hostMazeDetailsBudget(mazeTokens(b['maze'] as num), mazeTokens(b['daily'] as num), share is num ? share.toInt() : 0));
+      final (maze_, daily, pct) = (mazeTokens(b['maze'] as num), mazeTokens(b['daily'] as num), share is num ? share.toInt() : 0);
+      // A daytime nap is not 「今晚」.
+      out.add(maze['phase'] == 'nap' ? w.hostMazeDetailsBudgetShare(maze_, daily, pct) : w.hostMazeDetailsBudget(maze_, daily, pct));
+    }
+    // What is left of today's quota: the numbers when the service gives them, else only whether there is some.
+    if (maze['budget'] case final Map b when b['maze'] is num && b['used'] is num) {
+      final used = b['used'] as num;
+      out.add(w.hostMazeDetailsLeft(mazeTokens(math.max(0, (b['maze'] as num) - used)), mazeTokens(used)));
+    } else if (maze['checks'] case final Map c when c['quota_left'] is bool) {
+      out.add(c['quota_left'] == true ? w.hostMazeDetailsLeftYes : w.hostMazeDetailsLeftNo);
     }
     if (maze['sleep'] case final Map s when s['asleep'] is String && s['wake'] is String) {
       out.add(w.hostMazeDetailsSleep(s['asleep'] as String, s['wake'] as String));
