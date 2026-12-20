@@ -11,7 +11,7 @@ use serde_json::{value::RawValue, Value};
 use std::path::Path;
 
 /// The keys the settings page may send.
-pub const KEYS: [&str; 5] = ["every_minutes", "report", "blocked_rounds", "watch", "profile"];
+pub const KEYS: [&str; 6] = ["every_minutes", "report", "blocked_rounds", "watch", "profile", "maze"];
 
 type Raw = IndexMap<String, Box<RawValue>>;
 
@@ -194,6 +194,24 @@ mod tests {
         let r = rev(t.path()).unwrap();
         assert!(set(t.path(), &r, &json!({"every_minutes": 0}), TODAY()).is_err());
         assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), FIXTURE);
+    }
+
+    #[test]
+    fn set_takes_maze() {
+        let t = host(FIXTURE);
+        let r = rev(t.path()).unwrap();
+        let out = set(t.path(), &r, &json!({"maze": {"share": 10}}), TODAY()).unwrap();
+        assert!(matches!(out, Set::Done { .. }));
+        let text = std::fs::read_to_string(t.path().join(FILE)).unwrap();
+        assert_eq!(files_line(&text), files_line(FIXTURE));
+        // maze goes last, so the line before it only gains a comma.
+        assert!(text.contains("  \"max_events\": 50,\n  \"maze\": {"), "{text}");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["maze"]["share"], 10);
+        let r = rev(t.path()).unwrap();
+        assert!(set(t.path(), &r, &json!({"maze": {"share": 15}}), TODAY()).is_err());
+        assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), text);
+        assert_eq!(KEYS, ["every_minutes", "report", "blocked_rounds", "watch", "profile", "maze"]);
     }
 
     #[test]

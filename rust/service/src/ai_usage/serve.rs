@@ -67,6 +67,28 @@ pub fn daily(state: &State, days: u64) -> Value {
     json!({"ok": true, "days": rows, "currency": snap["currency"], "per_usd": snap["per_usd"], "priced_at": super::price::PRICED_AT})
 }
 
+/// `ai_usage_budget` (`rapp tokens budget`): the daily budget, the maze's share of it (`maze.share` of the Host's
+/// `rapp-host.json`, the default when it cannot be read) and the noon-to-noon window it covers now.
+pub fn budget(state: &State) -> Value {
+    use chrono::TimeZone;
+    let s = match shared(state) {
+        Ok(s) => s,
+        Err(e) => return e,
+    };
+    let share = crate::host::settings::host_dir(state)
+        .and_then(|d| rapp_patrol::config::Config::load(&d).ok())
+        .map_or(super::budget::DEFAULT_SHARE, |c| c.maze.share);
+    let now = super::time::now();
+    let local = chrono::Local.timestamp_opt(now, 0).single().map(|d| d.naive_local()).unwrap_or_default();
+    let guard = s.store.lock().unwrap();
+    let Some(store) = guard.as_ref() else { return err("no data") };
+    let b = super::budget::budget_for(&store.daily, local, share);
+    drop(guard);
+    let (from, until) = super::budget::quota_window(local);
+    let unix = |t: chrono::NaiveDateTime| chrono::Local.from_local_datetime(&t).earliest().map_or(0, |d| d.timestamp());
+    json!({"ok": true, "week": b.week, "daily": b.daily, "share": b.share, "maze": b.maze, "window": {"from": unix(from), "until": unix(until)}})
+}
+
 /// `ai_usage_tasks {since, until?}`: the tasks active in that time, newest first (at most 500).
 pub fn tasks(state: &State, since: i64, until: Option<i64>) -> Value {
     let s = match shared(state) {
@@ -263,6 +285,7 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
     match cmd["cmd"].as_str().unwrap_or("") {
         "ai_usage" => reply(state),
         "ai_usage_daily" => daily(state, cmd["days"].as_u64().unwrap_or(30)),
+        "ai_usage_budget" => budget(state),
         "ai_usage_tasks" => tasks(state, cmd["since"].as_i64().unwrap_or(0), cmd["until"].as_i64()),
         "ai_usage_refresh" => refresh(state).await,
         "ai_usage_link" => match (cmd["provider"].as_str(), cmd["on"].as_bool()) {
