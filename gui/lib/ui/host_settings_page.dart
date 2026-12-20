@@ -29,7 +29,7 @@ import '../term/attach_source.dart';
 import 'card_quit.dart' show confirmQuit;
 import 'command_fold.dart';
 import 'components_page.dart';
-import 'controls.dart' show RappButton;
+import 'controls.dart' show RappButton, RappDropdown, RappMenuItem;
 import 'host_act_dialogs.dart' show confirmHostRestart;
 import 'host_avatar.dart';
 import 'host_cron_dialog.dart';

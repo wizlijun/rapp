@@ -2720,6 +2720,40 @@ class UiAL10nZh extends UiAL10n {
   String get hostMazeDreamAdapt => '跟着你的作息自动调';
 
   @override
+  String get hostMazeDreamHour => '时';
+
+  @override
+  String get hostMazeDreamMinute => '分';
+
+  @override
+  String hostMazeDreamLenH(int h) {
+    return '$h 小时';
+  }
+
+  @override
+  String hostMazeDreamLenHM(int h, int m) {
+    return '$h 小时 $m 分';
+  }
+
+  @override
+  String hostMazeDreamLenM(int m) {
+    return '$m 分钟';
+  }
+
+  @override
+  String hostMazeDreamSpan(String length) {
+    return '共 $length';
+  }
+
+  @override
+  String hostMazeDreamOvernight(String length) {
+    return '跨夜，共 $length';
+  }
+
+  @override
+  String get hostMazeDreamSame => '开始和结束不能一样';
+
+  @override
   String hostMazeAwake(String why) {
     return '现在醒着：$why';
   }

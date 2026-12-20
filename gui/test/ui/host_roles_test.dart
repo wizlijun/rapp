@@ -182,6 +182,24 @@ void main() {
     expect(d.pending().hostSet!['set']['maze']['share'], 0);
   });
 
+  /// Picks [value] (two digits) in the dream dialog's menu [key] (maze-dream-start-h, …-m, maze-dream-end-h, …-m).
+  Future<void> choose(WidgetTester tester, String key, String value) async {
+    await tester.tap(find.byKey(Key(key)));
+    await tester.pumpAndSettle();
+    final item = find.byKey(Key('$key-$value'));
+    await tester.ensureVisible(item);
+    await tester.pumpAndSettle();
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+  }
+
+  String shown(WidgetTester tester, String key) =>
+      tester.widget<Text>(find.descendant(of: find.byKey(Key(key)), matching: find.byType(Text))).data!;
+
+  TextButton okButton(WidgetTester tester) => tester.widget<TextButton>(find.byKey(const Key('maze-dream-ok')));
+
+  String lengthLine(WidgetTester tester) => tester.widget<Text>(find.byKey(const Key('maze-dream-length'))).data!;
+
   testWidgets('nap and the dream window go in the draft', (tester) async {
     final d = draft();
     await pump(tester, ListenableBuilder(listenable: d, builder: (_, _) => HostMazeBlock(d: d, maze: mazeOk, hasRole: true)));
@@ -190,8 +208,11 @@ void main() {
     await tapRun(tester, find.byKey(const Key('host-report-maze-nap')));
     expect(d.napOn, isFalse);
     await tapRun(tester, find.byKey(const Key('host-row-maze-dream')));
-    await tester.enterText(find.byKey(const Key('maze-dream-start')), '23:30');
-    await tester.enterText(find.byKey(const Key('maze-dream-end')), '07:00');
+    // No typing: an hour and a minute menu for each end.
+    expect(find.byType(TextField), findsNothing);
+    await choose(tester, 'maze-dream-start-h', '23');
+    await choose(tester, 'maze-dream-start-m', '30');
+    await choose(tester, 'maze-dream-end-h', '07');
     await tester.tap(find.byKey(const Key('maze-dream-adapt')));
     await tester.pump();
     await tapRun(tester, find.byKey(const Key('maze-dream-ok')));
@@ -200,16 +221,94 @@ void main() {
     expect(d.changes, 2, reason: 'the nap switch, and the dream window once');
   });
 
-  testWidgets('a dream window that is no time is not taken', (tester) async {
+  testWidgets('picking 9 o\'clock gives "09:00": two digits', (tester) async {
     final d = draft();
     await pump(tester, HostMazeBlock(d: d, maze: mazeOk, hasRole: true));
     await tapRun(tester, find.byKey(const Key('host-row-maze-dream')));
-    await tester.enterText(find.byKey(const Key('maze-dream-start')), '25:00');
-    await tester.pump();
-    expect(tester.widget<TextButton>(find.byKey(const Key('maze-dream-ok'))).onPressed, isNull);
-    await tester.enterText(find.byKey(const Key('maze-dream-start')), '10:00');
-    await tester.pump();
-    expect(tester.widget<TextButton>(find.byKey(const Key('maze-dream-ok'))).onPressed, isNull, reason: 'start and end the same');
+    // The hours read 00–23, the minutes the quarter hours.
+    await tester.tap(find.byKey(const Key('maze-dream-start-h')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('maze-dream-start-h-00')), findsOneWidget);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('maze-dream-start-m')));
+    await tester.pumpAndSettle();
+    for (final m in ['00', '15', '30', '45']) {
+      expect(find.byKey(Key('maze-dream-start-m-$m')), findsOneWidget);
+    }
+    expect(find.byKey(const Key('maze-dream-start-m-10')), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+    await choose(tester, 'maze-dream-start-h', '09');
+    expect(shown(tester, 'maze-dream-start-h'), '09');
+    expect(lengthLine(tester), '共 1 小时');
+    await tapRun(tester, find.byKey(const Key('maze-dream-ok')));
+    expect(d.dream, (start: '09:00', end: '10:00', adapt: true));
+  });
+
+  testWidgets('a minute off the quarter hours is shown as it is and kept', (tester) async {
+    final d = draft()..dream = (start: '02:59', end: '07:00', adapt: false);
+    await pump(tester, HostMazeBlock(d: d, maze: mazeOk, hasRole: true));
+    await tapRun(tester, find.byKey(const Key('host-row-maze-dream')));
+    expect(shown(tester, 'maze-dream-start-h'), '02');
+    expect(shown(tester, 'maze-dream-start-m'), '59');
+    expect(lengthLine(tester), '共 4 小时 1 分');
+    // It is in its menu with the quarter hours; the end's menu has only those.
+    await tester.tap(find.byKey(const Key('maze-dream-start-m')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('maze-dream-start-m-59')), findsOneWidget);
+    expect(find.byKey(const Key('maze-dream-start-m-45')), findsOneWidget);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('maze-dream-end-m')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('maze-dream-end-m-59')), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+    // 确定 with nothing changed: still 02:59.
+    await tapRun(tester, find.byKey(const Key('maze-dream-ok')));
+    expect(d.dream, (start: '02:59', end: '07:00', adapt: false));
+  });
+
+  testWidgets('start and end the same: 确定 is grey and the line says why', (tester) async {
+    final d = draft();
+    await pump(tester, HostMazeBlock(d: d, maze: mazeOk, hasRole: true));
+    await tapRun(tester, find.byKey(const Key('host-row-maze-dream')));
+    expect(okButton(tester).onPressed, isNotNull);
+    await choose(tester, 'maze-dream-start-h', '10');
+    expect(okButton(tester).onPressed, isNull);
+    expect(lengthLine(tester), '开始和结束不能一样');
+    await choose(tester, 'maze-dream-start-m', '15');
+    expect(okButton(tester).onPressed, isNotNull);
+    expect(lengthLine(tester), '跨夜，共 23 小时 45 分');
+  });
+
+  testWidgets('how long the window is: overnight, and within a day', (tester) async {
+    final d = draft();
+    await pump(tester, HostMazeBlock(d: d, maze: mazeOk, hasRole: true));
+    await tapRun(tester, find.byKey(const Key('host-row-maze-dream')));
+    expect(lengthLine(tester), '跨夜，共 12 小时');
+    await choose(tester, 'maze-dream-start-h', '09');
+    await choose(tester, 'maze-dream-end-h', '13');
+    await choose(tester, 'maze-dream-end-m', '15');
+    expect(lengthLine(tester), '共 4 小时 15 分');
+    await choose(tester, 'maze-dream-start-m', '30');
+    await choose(tester, 'maze-dream-end-h', '09');
+    await choose(tester, 'maze-dream-end-m', '45');
+    expect(lengthLine(tester), '共 15 分钟');
+  });
+
+  testWidgets('the dream dialog in English and Japanese', (tester) async {
+    for (final (locale, line, hour) in [
+      (const Locale('en'), 'Overnight, 12 hours in all', 'Hour'),
+      (const Locale('ja'), '日をまたいで合計 12 時間', '時'),
+    ]) {
+      await pump(tester, HostMazeBlock(key: ValueKey(locale), d: draft(), maze: mazeOk, hasRole: true), locale: locale);
+      await tapRun(tester, find.byKey(const Key('host-row-maze-dream')));
+      expect(lengthLine(tester), line);
+      expect(find.text(hour), findsNWidgets(2));
+      await tapRun(tester, find.byKey(const Key('maze-dream-cancel')));
+    }
   });
 
   testWidgets('status line shows awake reason or can-enter', (tester) async {

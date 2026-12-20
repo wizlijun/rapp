@@ -4831,6 +4831,54 @@ abstract class UiAL10n {
   /// **'Follow your sleep times'**
   String get hostMazeDreamAdapt;
 
+  /// 梦境时段对话框：「时」下拉框上面的小字
+  ///
+  /// In en, this message translates to:
+  /// **'Hour'**
+  String get hostMazeDreamHour;
+
+  /// 梦境时段对话框：「分」下拉框上面的小字
+  ///
+  /// In en, this message translates to:
+  /// **'Minute'**
+  String get hostMazeDreamMinute;
+
+  /// 梦境时段多长：整小时
+  ///
+  /// In en, this message translates to:
+  /// **'{h, plural, =1{1 hour} other{{h} hours}}'**
+  String hostMazeDreamLenH(int h);
+
+  /// 梦境时段多长：小时加分钟
+  ///
+  /// In en, this message translates to:
+  /// **'{h} h {m} min'**
+  String hostMazeDreamLenHM(int h, int m);
+
+  /// 梦境时段多长：不到一小时
+  ///
+  /// In en, this message translates to:
+  /// **'{m} min'**
+  String hostMazeDreamLenM(int m);
+
+  /// 梦境时段对话框下面那行小字：不跨零点
+  ///
+  /// In en, this message translates to:
+  /// **'{length} in all'**
+  String hostMazeDreamSpan(String length);
+
+  /// 梦境时段对话框下面那行小字：跨零点
+  ///
+  /// In en, this message translates to:
+  /// **'Overnight, {length} in all'**
+  String hostMazeDreamOvernight(String length);
+
+  /// 开始和结束一样时那行小字，确定变灰
+  ///
+  /// In en, this message translates to:
+  /// **'Start and end can\'t be the same'**
+  String get hostMazeDreamSame;
+
   /// 迷宫块的状态行：为什么现在不能进迷宫
   ///
   /// In en, this message translates to:

@@ -433,9 +433,19 @@ class _HostMazeBlockState extends State<HostMazeBlock> {
   }
 }
 
-final _hhmm = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
+/// HH:MM as minutes after midnight; null when it is not one.
+int? _clockMinutes(String s) {
+  final m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(s.trim());
+  if (m == null) return null;
+  final h = int.parse(m[1]!), min = int.parse(m[2]!);
+  return h < 24 && min < 60 ? h * 60 + min : null;
+}
 
-/// The dream window: two times (HH:MM) and 「跟着你的作息自动调」; null when cancelled.
+String _two(int n) => n.toString().padLeft(2, '0');
+
+/// The dream window: a start and an end, each an hour (00–23) and a minute (00/15/30/45) picked from a menu, and
+/// 「跟着你的作息自动调」; null when cancelled. A minute off the quarter hours (the weekly adjustment writes 01:10) stays
+/// in its menu as it was. What it gives back is still "HH:MM", two digits each.
 class _DreamDialog extends StatefulWidget {
   const _DreamDialog(this.was);
   final ({String start, String end, bool adapt}) was;
@@ -445,46 +455,92 @@ class _DreamDialog extends StatefulWidget {
 }
 
 class _DreamDialogState extends State<_DreamDialog> {
-  late final _start = TextEditingController(text: widget.was.start);
-  late final _end = TextEditingController(text: widget.was.end);
+  static final _hours = List<int>.generate(24, (h) => h);
+
+  // The defaults the model has (22:00–10:00) where what was there is no time.
+  late final int _was0 = _clockMinutes(widget.was.start) ?? 22 * 60;
+  late final int _was1 = _clockMinutes(widget.was.end) ?? 10 * 60;
+  late int _sh = _was0 ~/ 60, _sm = _was0 % 60, _eh = _was1 ~/ 60, _em = _was1 % 60;
+  late final _startMinutes = _minutes(_was0 % 60);
+  late final _endMinutes = _minutes(_was1 % 60);
   late bool _adapt = widget.was.adapt;
 
-  @override
-  void dispose() {
-    _start.dispose();
-    _end.dispose();
-    super.dispose();
-  }
+  /// The quarter hours, and [keep] among them when it is not one.
+  static List<int> _minutes(int keep) => ({0, 15, 30, 45, keep}.toList()..sort());
 
-  bool get _ok {
-    final s = _start.text.trim(), e = _end.text.trim();
-    return _hhmm.hasMatch(s) && _hhmm.hasMatch(e) && s != e;
+  int get _start => _sh * 60 + _sm;
+  int get _end => _eh * 60 + _em;
+  bool get _same => _start == _end;
+
+  /// 「共 4 小时 1 分」, 「跨夜，共 12 小时」 (it goes past midnight), or why it cannot be taken.
+  String _length(UiAL10n w) {
+    if (_same) return w.hostMazeDreamSame;
+    final n = (_end - _start) % (24 * 60);
+    final h = n ~/ 60, m = n % 60;
+    final length = m == 0 ? w.hostMazeDreamLenH(h) : (h == 0 ? w.hostMazeDreamLenM(m) : w.hostMazeDreamLenHM(h, m));
+    return _end < _start ? w.hostMazeDreamOvernight(length) : w.hostMazeDreamSpan(length);
   }
 
   @override
   Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
     final w = context.uiAWords;
-    Widget field(String key, String label, TextEditingController c) => TextField(
-      key: Key(key),
-      controller: c,
-      keyboardType: TextInputType.datetime,
-      decoration: InputDecoration(labelText: label, hintText: 'HH:MM'),
-      onChanged: (_) => setState(() {}),
+    final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
+    Widget pick(String key, String what, String label, int value, List<int> values, ValueChanged<int> onSelected) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: small),
+        const SizedBox(height: 4),
+        RappDropdown<int>(
+          key: Key(key),
+          label: Text(_two(value)),
+          current: value,
+          items: [for (final v in values) RappMenuItem<int>(value: v, label: _two(v), key: Key('$key-${_two(v)}'))],
+          onSelected: (v) => setState(() => onSelected(v)),
+          expand: true,
+          semanticLabel: '$what $label ${_two(value)}',
+        ),
+      ],
     );
+    Widget time(String id, String title, int h, int m, List<int> minutes, ValueChanged<int> onHour, ValueChanged<int> onMinute) =>
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(title),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(child: pick('$id-h', title, w.hostMazeDreamHour, h, _hours, onHour)),
+                const SizedBox(width: 8),
+                Expanded(child: pick('$id-m', title, w.hostMazeDreamMinute, m, minutes, onMinute)),
+              ],
+            ),
+          ],
+        );
     return AlertDialog(
       title: Text(w.hostMazeDreamTitle),
       content: SizedBox(
         width: 320,
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: field('maze-dream-start', w.hostMazeDreamStart, _start)),
+                Expanded(
+                  child: time('maze-dream-start', w.hostMazeDreamStart, _sh, _sm, _startMinutes, (v) => _sh = v, (v) => _sm = v),
+                ),
                 const SizedBox(width: 16),
-                Expanded(child: field('maze-dream-end', w.hostMazeDreamEnd, _end)),
+                Expanded(
+                  child: time('maze-dream-end', w.hostMazeDreamEnd, _eh, _em, _endMinutes, (v) => _eh = v, (v) => _em = v),
+                ),
               ],
             ),
+            const SizedBox(height: 8),
+            Text(_length(w), key: const Key('maze-dream-length'), style: small?.copyWith(color: _same ? t.warn : t.muted)),
             const SizedBox(height: 8),
             SwitchListTile(
               key: const Key('maze-dream-adapt'),
@@ -500,7 +556,9 @@ class _DreamDialogState extends State<_DreamDialog> {
         TextButton(key: const Key('maze-dream-cancel'), onPressed: () => Navigator.pop(context), child: Text(context.commonWords.cancel)),
         TextButton(
           key: const Key('maze-dream-ok'),
-          onPressed: _ok ? () => Navigator.pop(context, (start: _start.text.trim(), end: _end.text.trim(), adapt: _adapt)) : null,
+          onPressed: _same
+              ? null
+              : () => Navigator.pop(context, (start: '${_two(_sh)}:${_two(_sm)}', end: '${_two(_eh)}:${_two(_em)}', adapt: _adapt)),
           child: Text(w.hostSettingsOk),
         ),
       ],

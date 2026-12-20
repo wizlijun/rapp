@@ -2720,6 +2720,40 @@ class UiAL10nJa extends UiAL10n {
   String get hostMazeDreamAdapt => 'あなたの生活リズムに合わせて自動調整';
 
   @override
+  String get hostMazeDreamHour => '時';
+
+  @override
+  String get hostMazeDreamMinute => '分';
+
+  @override
+  String hostMazeDreamLenH(int h) {
+    return '$h 時間';
+  }
+
+  @override
+  String hostMazeDreamLenHM(int h, int m) {
+    return '$h 時間 $m 分';
+  }
+
+  @override
+  String hostMazeDreamLenM(int m) {
+    return '$m 分';
+  }
+
+  @override
+  String hostMazeDreamSpan(String length) {
+    return '合計 $length';
+  }
+
+  @override
+  String hostMazeDreamOvernight(String length) {
+    return '日をまたいで合計 $length';
+  }
+
+  @override
+  String get hostMazeDreamSame => '開始と終了を同じにはできません';
+
+  @override
   String hostMazeAwake(String why) {
     return '今は起きています：$why';
   }
