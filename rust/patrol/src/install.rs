@@ -17,7 +17,7 @@ pub const SKILLS: [&str; 4] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 58] = [
+const SHIPPED: [&str; 59] = [
     "f842238ac1d89c9d",
     "58766ab5eb512982",
     "681597e70d2c37d1",
@@ -91,6 +91,8 @@ const SHIPPED: [&str; 58] = [
     "11e6c5bf5357c286",
     // The maze skill (host roles and maze spec §10).
     "3bda3ba1f1af0e20",
+    // The same, writing 「迷宫笔记已发」 only once the notes went (final review).
+    "4d987d6003946e59",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -531,7 +533,7 @@ mod tests {
     #[test]
     fn maze_skill_says_the_rules() {
         let m = SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == "rapp-host-maze").expect("rapp-host-maze in SKILLS");
-        for must in ["迷宫：", "上线：", "lab/ideas.md", "rapp host emit maze-notes", "2 分钟", "只读", "不派活", "材料", "昨天没有成形的"] {
+        for must in ["迷宫：", "上线：", "lab/ideas.md", "rapp host emit maze-notes", "2 分钟", "只读", "不派活", "材料", "昨天没有成形的", "发成功了再加"] {
             assert!(m.body.contains(must), "{must}");
         }
         let patrol = skill(SKILLS[0]).unwrap().body;

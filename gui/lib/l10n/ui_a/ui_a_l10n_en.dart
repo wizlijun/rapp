@@ -2816,7 +2816,7 @@ class UiAL10nEn extends UiAL10n {
   String get hostRolePmNone => 'Manages no projects';
 
   @override
-  String get hostRolePmPick => 'Projects it manages';
+  String get hostRolePmPick => 'Projects';
 
   @override
   String get hostRoleGardener => 'Gardener';

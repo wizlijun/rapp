@@ -85,6 +85,9 @@ void main() {
     expect(tester.widget<StepSlider>(find.byType(StepSlider)).onChanged, isNull);
     expect(switchOf(tester, 'maze-nap').onChanged, isNull);
     expect(find.byKey(const Key('maze-status')), findsNothing, reason: 'a plain Host has no status line');
+    // The whole block greyed: a switch with no onChanged still looks on in some themes.
+    final o = tester.widget<Opacity>(find.ancestor(of: find.byType(StepSlider), matching: find.byKey(const Key('maze-controls'))));
+    expect(o.opacity, lessThan(1));
   });
 
   testWidgets('pm switch opens the project picker; none picked stays off', (tester) async {
@@ -194,7 +197,7 @@ void main() {
     await tapRun(tester, find.byKey(const Key('maze-dream-ok')));
     expect(d.dream, (start: '23:30', end: '07:00', adapt: false));
     expect(find.text('梦境时段 23:30–07:00'), findsOneWidget);
-    expect(d.changes, 4);
+    expect(d.changes, 2, reason: 'the nap switch, and the dream window once');
   });
 
   testWidgets('a dream window that is no time is not taken', (tester) async {
@@ -288,6 +291,33 @@ void main() {
       expect(find.byKey(const Key('host-tag-gardener')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('host-tag-pm')), matching: find.text('项目经理')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('host-tag-gardener')), matching: find.text('畅想家')), findsOneWidget);
+    });
+
+    testWidgets('an older service says nothing of the maze: greyed, and why', (tester) async {
+      center.data = {
+        'v': 1,
+        'projects': {
+          'p1': {'pm': 'dev1'},
+        },
+      };
+      final m = pms();
+      await tester.runAsync(m.refresh);
+      final link = linkWith(m)..extra = {};
+      await show(tester, link);
+      await tester.tap(tab('岗位'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<StepSlider>(find.descendant(of: find.byKey(const Key('host-maze')), matching: find.byType(StepSlider))).onChanged, isNull);
+      expect(tester.widget<Text>(find.byKey(const Key('maze-locked'))).data, hostOldText);
+    });
+
+    testWidgets('the center service unreachable: the maze says so, not that there is no role', (tester) async {
+      center.down = true;
+      final m = pms();
+      await tester.runAsync(m.refresh);
+      await show(tester, linkWith(m));
+      await tester.tap(tab('岗位'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('maze-locked'))).data, pmBlockWords(PmBlock.unreachable));
     });
 
     testWidgets('no roles from the app: no tags, no roles row', (tester) async {

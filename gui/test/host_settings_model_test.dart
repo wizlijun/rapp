@@ -591,7 +591,7 @@ void main() {
       final d = draft(host: {'maze': {'share': 20, 'nap': {'idle_minutes': 30}}});
       d.napOn = false;
       d.dream = (start: '23:00', end: '08:00', adapt: false);
-      expect(d.changes, 4);
+      expect(d.changes, 2, reason: 'the nap switch, and the dream window once');
       expect(d.pending().hostSet!['set'], {
         'maze': {
           'share': 20,
@@ -599,6 +599,14 @@ void main() {
           'dream': {'start': '23:00', 'end': '08:00', 'adapt': false},
         },
       });
+    });
+
+    test('one dream window change is one change', () {
+      final d = draft();
+      d.dream = (start: '23:00', end: '08:00', adapt: false);
+      expect(d.changes, 1);
+      d.dream = (start: '22:00', end: '10:00', adapt: true);
+      expect(d.changes, 0);
     });
 
     test('revert drops maze edits', () {

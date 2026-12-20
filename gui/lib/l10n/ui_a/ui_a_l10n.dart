@@ -4726,7 +4726,7 @@ abstract class UiAL10n {
   /// 选项目的对话框标题
   ///
   /// In en, this message translates to:
-  /// **'Projects it manages'**
+  /// **'Projects'**
   String get hostRolePmPick;
 
   /// 「职责」块里畅想家那一行的名字：照看自由区和没归项目的想法

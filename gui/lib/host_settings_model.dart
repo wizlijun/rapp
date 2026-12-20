@@ -561,7 +561,12 @@ class HostSettingsDraft extends ChangeNotifier {
   }
 
   /// How many fields differ from the base: 「改了 N 处」.
-  int get changes => _edits.length + (_avatar == null ? 0 : 1) + cronChanges;
+  int get changes =>
+      _edits.keys.where((k) => !k.startsWith('h.maze.dream.')).length +
+      // The dream window is one change, made in one dialog, whichever of its three fields it changed.
+      (_edits.keys.any((k) => k.startsWith('h.maze.dream.')) ? 1 : 0) +
+      (_avatar == null ? 0 : 1) +
+      cronChanges;
 
   void revert() {
     if (changes == 0) return;

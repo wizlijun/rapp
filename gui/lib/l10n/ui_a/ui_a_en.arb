@@ -2615,7 +2615,7 @@
   "@hostRolePmNone": {
     "description": "项目经理那一行：这台 Host 一个项目都不管时"
   },
-  "hostRolePmPick": "Projects it manages",
+  "hostRolePmPick": "Projects",
   "@hostRolePmPick": {
     "description": "选项目的对话框标题"
   },

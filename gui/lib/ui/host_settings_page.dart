@@ -937,7 +937,20 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     if (roles == null) return null;
     final left = HostRolesBlock(deviceId: _id, pms: roles.pms, projectNames: roles.projectNames(), info: roles.info);
     final maze = _got?['maze'];
-    final right = HostMazeBlock(d: d, maze: maze is Map ? maze : null, hasRole: hostHasRole(roles.pms, _id), editable: _hostEditable);
+    final pms = roles.pms;
+    final right = HostMazeBlock(
+      d: d,
+      maze: maze is Map ? maze : null,
+      hasRole: hostHasRole(pms, _id),
+      editable: _hostEditable,
+      why: switch (pms.blocked) {
+        // Not known whether it has a role: say why, not that it has none (spec §6).
+        final b? when !pms.loaded => pmBlockWords(b),
+        // A service from before the maze would refuse the block (rapp-patrol `edit::KEYS`), and the rest of the 写入 with it.
+        _ when _got != null && maze == null => hostOldText,
+        _ => null,
+      },
+    );
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: wide

@@ -87,10 +87,11 @@ class _HostRolesBlockState extends State<HostRolesBlock> {
 
   /// The projects to manage, those it has ticked; null when cancelled.
   Future<Set<String>?> _pick(Set<String> mine) => showDialog<Set<String>>(
-        context: context,
-        animationStyle: popupMotion(context),
-        builder: (_) => _PmProjectsDialog(names: widget.projectNames, picked: mine, pmOf: widget.pms.pmOf, info: widget.info, self: widget.deviceId),
-      );
+    context: context,
+    animationStyle: popupMotion(context),
+    builder: (_) =>
+        _PmProjectsDialog(names: widget.projectNames, picked: mine, pmOf: widget.pms.pmOf, info: widget.info, self: widget.deviceId),
+  );
 
   Future<void> _pm(bool on) async {
     final w = context.uiAWords;
@@ -146,20 +147,29 @@ class _HostRolesBlockState extends State<HostRolesBlock> {
     final g = m.gardener;
     final elsewhere = g != null && g != widget.deviceId;
     final muted = _base(context).copyWith(color: t.muted);
-    return Column(key: const Key('host-roles'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _Head(w.hostRolesHead, 'ROLES'),
-      _SwitchRow('role-pm', w.hostRolePm, names.isEmpty ? w.hostRolePmNone : '', mine.isNotEmpty,
-          ok ? _pm : null),
-      if (mine.isNotEmpty)
-        _ListRow(id: 'role-pm-projects', label: w.hostRolePmPick, value: names.join(rootNow.hostSettingsListComma), onTap: ok ? _editProjects : null),
-      _SwitchRow('role-gardener', w.hostRoleGardener, '', g == widget.deviceId,
-          ok ? _gardener : null),
-      if (elsewhere)
-        Text(w.hostRoleGardenerNow(_who(g), widget.info(g).name), key: const Key('role-gardener-now'), style: muted),
-      const SizedBox(height: 8),
-      Text(blocked != null ? pmBlockWords(blocked) : w.hostRolesPlainNote,
-          key: const Key('host-roles-note'), style: muted.copyWith(color: blocked != null ? t.warn : t.muted)),
-    ]);
+    return Column(
+      key: const Key('host-roles'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Head(w.hostRolesHead, 'ROLES'),
+        _SwitchRow('role-pm', w.hostRolePm, names.isEmpty ? w.hostRolePmNone : '', mine.isNotEmpty, ok ? _pm : null),
+        if (mine.isNotEmpty)
+          _ListRow(
+            id: 'role-pm-projects',
+            label: w.hostRolePmPick,
+            value: names.join(rootNow.hostSettingsListComma),
+            onTap: ok ? _editProjects : null,
+          ),
+        _SwitchRow('role-gardener', w.hostRoleGardener, '', g == widget.deviceId, ok ? _gardener : null),
+        if (elsewhere) Text(w.hostRoleGardenerNow(_who(g), widget.info(g).name), key: const Key('role-gardener-now'), style: muted),
+        const SizedBox(height: 8),
+        Text(
+          blocked != null ? pmBlockWords(blocked) : w.hostRolesPlainNote,
+          key: const Key('host-roles-note'),
+          style: muted.copyWith(color: blocked != null ? t.warn : t.muted),
+        ),
+      ],
+    );
   }
 }
 
@@ -187,19 +197,22 @@ class _PmProjectsDialogState extends State<_PmProjectsDialog> {
       title: Text(w.hostRolePmPick),
       content: SizedBox(
         width: 360,
-        child: ListView(shrinkWrap: true, children: [
-          for (final p in ids)
-            CheckboxListTile(
-              key: Key('role-pm-pick-$p'),
-              value: _picked.contains(p),
-              title: Text(widget.names[p]!),
-              subtitle: switch (widget.pmOf(p)) {
-                final o? when o != widget.self => Text(widget.info(o).host ?? widget.info(o).name),
-                _ => null,
-              },
-              onChanged: (v) => setState(() => v == true ? _picked.add(p) : _picked.remove(p)),
-            ),
-        ]),
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final p in ids)
+              CheckboxListTile(
+                key: Key('role-pm-pick-$p'),
+                value: _picked.contains(p),
+                title: Text(widget.names[p]!),
+                subtitle: switch (widget.pmOf(p)) {
+                  final o? when o != widget.self => Text(widget.info(o).host ?? widget.info(o).name),
+                  _ => null,
+                },
+                onChanged: (v) => setState(() => v == true ? _picked.add(p) : _picked.remove(p)),
+              ),
+          ],
+        ),
       ),
       actions: [
         TextButton(key: const Key('role-pm-pick-cancel'), onPressed: () => Navigator.pop(context), child: Text(context.commonWords.cancel)),
@@ -225,11 +238,15 @@ String mazeTokens(num n) {
 /// 「迷宫」: the quota (five stops, off first), the nap switch, the dream window; a plain Host's greyed, with why. [maze]:
 /// what `host_get` said of it (an older service says nothing: no status line).
 class HostMazeBlock extends StatefulWidget {
-  const HostMazeBlock({super.key, required this.d, this.maze, required this.hasRole, this.editable = true});
+  const HostMazeBlock({super.key, required this.d, this.maze, required this.hasRole, this.editable = true, this.why});
   final HostSettingsDraft d;
   final Map? maze;
   final bool hasRole;
   final bool editable;
+
+  /// Why the block cannot be changed now (an older service, the center service not read); null: a plain Host's
+  /// 「担任项目经理或畅想家后才能进迷宫」 when it has no role.
+  final String? why;
 
   @override
   State<HostMazeBlock> createState() => _HostMazeBlockState();
@@ -262,7 +279,13 @@ class _HostMazeBlockState extends State<HostMazeBlock> {
       final head = c['headroom'];
       final sub = c['sub_left'];
       final terms = c['busy_terms'];
-      out.add(w.hostMazeDetailsChecks(head is num ? '${head.round()}' : '—', sub is num ? '${sub.round()}%' : '—', terms is num ? terms.toInt() : 0));
+      out.add(
+        w.hostMazeDetailsChecks(
+          head is num ? '${head.round()}' : '—',
+          sub is num ? '${sub.round()}%' : '—',
+          terms is num ? terms.toInt() : 0,
+        ),
+      );
     }
     if (maze['budget'] case final Map b when b['maze'] is num && b['daily'] is num) {
       final share = b['share'];
@@ -291,63 +314,87 @@ class _HostMazeBlockState extends State<HostMazeBlock> {
     final t = RappTokens.of(context);
     final w = context.uiAWords;
     final d = widget.d;
-    final ok = widget.editable && widget.hasRole;
+    final ok = widget.editable && widget.hasRole && widget.why == null;
+    final note = widget.why ?? (widget.hasRole ? null : w.hostMazeLocked);
     final i = d.mazeShareIndex;
     final dream = d.dream;
     final muted = _base(context).copyWith(color: t.muted);
     final maze = widget.maze;
     final status = maze == null || !widget.hasRole ? null : _status(context, maze);
-    return Column(key: const Key('host-maze'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _Head(w.hostMazeHead, 'THE MAZE'),
-      StepSlider(
-        label: w.hostMazeQuota,
-        en: 'QUOTA',
-        index: i,
-        // The page's language (mazeStops.words is the app's, for words made outside a widget).
-        word: mazeStops.values[i] == 0 ? w.hostMazeQuotaOff : w.hostMazeQuotaStop(mazeStops.values[i]),
-        onChanged: ok ? (v) => d.mazeShareIndex = v : null,
-      ),
-      _SwitchRow('maze-nap', w.hostMazeNap, w.hostMazeNapDesc(d.napIdleMinutes), d.napOn, ok ? (v) => d.napOn = v : null),
-      InkWell(
-        key: const Key('host-row-maze-dream'),
-        onTap: ok ? _editDream : null,
-        borderRadius: BorderRadius.circular(t.r),
-        child: SizedBox(
-          height: 52,
-          child: Row(children: [
-            Expanded(
-              child: Text(
-                [w.hostMazeDream(dream.start, dream.end), if (dream.adapt) w.hostMazeDreamAuto].join(' · '),
-                key: const Key('host-row-maze-dream-value'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _base(context).copyWith(color: ok ? t.text : t.muted),
+    return Column(
+      key: const Key('host-maze'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Head(w.hostMazeHead, 'THE MAZE'),
+        Opacity(
+          key: const Key('maze-controls'),
+          opacity: ok ? 1 : 0.45,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StepSlider(
+                label: w.hostMazeQuota,
+                en: 'QUOTA',
+                index: i,
+                // The page's language (mazeStops.words is the app's, for words made outside a widget).
+                word: mazeStops.values[i] == 0 ? w.hostMazeQuotaOff : w.hostMazeQuotaStop(mazeStops.values[i]),
+                // 「30% of daily budget」 whole.
+                wordWidth: 170,
+                onChanged: ok ? (v) => d.mazeShareIndex = v : null,
               ),
-            ),
-            if (ok) Icon(Icons.chevron_right, color: t.muted, size: 20),
-          ]),
-        ),
-      ),
-      if (!widget.hasRole) Text(w.hostMazeLocked, key: const Key('maze-locked'), style: muted),
-      if (status != null)
-        InkWell(
-          key: const Key('maze-status'),
-          onTap: () => setState(() => _open = !_open),
-          borderRadius: BorderRadius.circular(t.r),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(children: [
-              Expanded(child: Text(status, style: muted)),
-              Icon(_open ? Icons.expand_less : Icons.expand_more, color: t.muted, size: 20),
-            ]),
+              _SwitchRow('maze-nap', w.hostMazeNap, w.hostMazeNapDesc(d.napIdleMinutes), d.napOn, ok ? (v) => d.napOn = v : null),
+              InkWell(
+                key: const Key('host-row-maze-dream'),
+                onTap: ok ? _editDream : null,
+                borderRadius: BorderRadius.circular(t.r),
+                child: SizedBox(
+                  height: 52,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          [w.hostMazeDream(dream.start, dream.end), if (dream.adapt) w.hostMazeDreamAuto].join(' · '),
+                          key: const Key('host-row-maze-dream-value'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _base(context).copyWith(color: ok ? t.text : t.muted),
+                        ),
+                      ),
+                      if (ok) Icon(Icons.chevron_right, color: t.muted, size: 20),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-      if (status != null && _open) ...[
-        Text(w.hostMazeStayAwake, style: _tag(context)),
-        const SizedBox(height: 4),
-        for (final line in _details(context, maze!)) Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(line, style: muted)),
+        if (note != null) Text(note, key: const Key('maze-locked'), style: muted),
+        if (status != null)
+          InkWell(
+            key: const Key('maze-status'),
+            onTap: () => setState(() => _open = !_open),
+            borderRadius: BorderRadius.circular(t.r),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(child: Text(status, style: muted)),
+                  Icon(_open ? Icons.expand_less : Icons.expand_more, color: t.muted, size: 20),
+                ],
+              ),
+            ),
+          ),
+        if (status != null && _open) ...[
+          Text(w.hostMazeStayAwake, style: _tag(context)),
+          const SizedBox(height: 4),
+          for (final line in _details(context, maze!))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(line, style: muted),
+            ),
+        ],
       ],
-    ]);
+    );
   }
 }
 
@@ -383,31 +430,36 @@ class _DreamDialogState extends State<_DreamDialog> {
   Widget build(BuildContext context) {
     final w = context.uiAWords;
     Widget field(String key, String label, TextEditingController c) => TextField(
-          key: Key(key),
-          controller: c,
-          keyboardType: TextInputType.datetime,
-          decoration: InputDecoration(labelText: label, hintText: 'HH:MM'),
-          onChanged: (_) => setState(() {}),
-        );
+      key: Key(key),
+      controller: c,
+      keyboardType: TextInputType.datetime,
+      decoration: InputDecoration(labelText: label, hintText: 'HH:MM'),
+      onChanged: (_) => setState(() {}),
+    );
     return AlertDialog(
       title: Text(w.hostMazeDreamTitle),
       content: SizedBox(
         width: 320,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Row(children: [
-            Expanded(child: field('maze-dream-start', w.hostMazeDreamStart, _start)),
-            const SizedBox(width: 16),
-            Expanded(child: field('maze-dream-end', w.hostMazeDreamEnd, _end)),
-          ]),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            key: const Key('maze-dream-adapt'),
-            contentPadding: EdgeInsets.zero,
-            title: Text(w.hostMazeDreamAdapt),
-            value: _adapt,
-            onChanged: (v) => setState(() => _adapt = v),
-          ),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(child: field('maze-dream-start', w.hostMazeDreamStart, _start)),
+                const SizedBox(width: 16),
+                Expanded(child: field('maze-dream-end', w.hostMazeDreamEnd, _end)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              key: const Key('maze-dream-adapt'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(w.hostMazeDreamAdapt),
+              value: _adapt,
+              onChanged: (v) => setState(() => _adapt = v),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(key: const Key('maze-dream-cancel'), onPressed: () => Navigator.pop(context), child: Text(context.commonWords.cancel)),
