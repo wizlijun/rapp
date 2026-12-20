@@ -1,6 +1,7 @@
 // 「结束终端？」: asked before ending a text terminal whose program in front is not its shell (spec §4.4).
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/popup_motion.dart';
@@ -40,21 +41,24 @@ class _EndTermDialogState extends State<EndTermDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('结束终端？'),
-        content: Text('里面还在跑${widget.fg == null ? '程序' : ' ${widget.fg}'}，结束后它也会被关掉。'),
-        actions: [
-          RappButton.quiet(
-            key: const Key('end-term-cancel'),
-            label: '取消',
-            focusNode: _cancel,
-            onPressed: () => Navigator.pop(context, false),
-          ),
-          RappButton.danger(
-            key: const Key('end-term-ok'),
-            label: '结束',
-            onPressed: () => Navigator.pop(context, true),
-          ),
-        ],
-      );
+  Widget build(BuildContext context) {
+    final w = context.embedWords, fg = widget.fg;
+    return AlertDialog(
+      title: Text(w.endTermDialogTitle),
+      content: Text(fg == null ? w.endTermDialogRunning : w.endTermDialogRunningNamed(fg)),
+      actions: [
+        RappButton.quiet(
+          key: const Key('end-term-cancel'),
+          label: context.commonWords.cancel,
+          focusNode: _cancel,
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        RappButton.danger(
+          key: const Key('end-term-ok'),
+          label: w.endTermDialogEnd,
+          onPressed: () => Navigator.pop(context, true),
+        ),
+      ],
+    );
+  }
 }

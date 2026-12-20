@@ -8,12 +8,14 @@ use crate::daemon_link::request;
 use crate::{SvcUpdate, Switcher};
 use rapp_svc_macos::proto::{Request, Response};
 use rapp_svc_macos::update::MANUAL_INSTALL;
-use serde_json::Value;
+use rapp_update::said;
+use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
 
 /// What the update screen says when the new version is signed by someone else.
 pub const MANUAL_INSTALL_TEXT: &str = "新版本的签名和现在的不一样，请从 release 页面手动安装";
+// Its code for the app is `manual_install`, the daemon's own code (`MANUAL_INSTALL`).
 const STATUS_WAIT: Duration = Duration::from_secs(3);
 const FETCH_WAIT: Duration = Duration::from_secs(10);
 /// apply / rollback answer after the swap (signature check of the whole bundle included).
@@ -37,7 +39,8 @@ impl SocketSwitcher {
         if resp.ok {
             Ok(())
         } else {
-            Err(error_text(&resp).unwrap_or_else(|| format!("{what} 失败")))
+            Err(error_text(&resp)
+                .unwrap_or_else(|| said::say("upd_cmd_failed", json!({"what": what}), format!("{what} 失败"))))
         }
     }
 }
@@ -52,11 +55,23 @@ fn manual_install(code: Option<&Value>) -> bool {
     code.and_then(Value::as_str) == Some(MANUAL_INSTALL)
 }
 
+/// The words for a manual install, with their code.
+fn manual_install_text() -> String {
+    said::say(MANUAL_INSTALL, json!({}), MANUAL_INSTALL_TEXT)
+}
+
+/// The daemon's words, remembered with the codes it sent beside them (`error_codes`).
+fn heard(error: Option<&str>, codes: Option<&Value>) -> Option<String> {
+    let e = error?;
+    said::note(e, said::from_json(codes));
+    Some(e.to_string())
+}
+
 fn error_text(resp: &Response) -> Option<String> {
     if manual_install(resp.extra.get("code")) {
-        return Some(MANUAL_INSTALL_TEXT.into());
+        return Some(manual_install_text());
     }
-    resp.error.clone()
+    heard(resp.error.as_deref(), resp.extra.get("error_codes"))
 }
 
 /// The daemon's phases, as the `'static` names the updater matches on.
@@ -79,9 +94,9 @@ fn parse_update(u: &Value) -> Option<(String, &'static str, u8, Option<String>, 
         .unwrap_or(0)
         .min(100) as u8;
     let error = if manual_install(u.get("code")) {
-        Some(MANUAL_INSTALL_TEXT.to_string())
+        Some(manual_install_text())
     } else {
-        u.get("error").and_then(Value::as_str).map(String::from)
+        heard(u.get("error").and_then(Value::as_str), u.get("error_codes"))
     };
     // A different signer is refused outright, never offered for confirmation.
     Some((version, ph, progress, error, false))
@@ -205,7 +220,7 @@ mod tests {
                 ),
                 (
                     r#"{"cmd":"rollback"}"#,
-                    r#"{"ok":false,"error":"没有上一版"}"#.into(),
+                    r#"{"ok":false,"error":"测试：daemon 说的话","error_codes":[{"code":"upd_test_daemon","args":{"x":"1"}}]}"#.into(),
                 ),
             ],
         );
@@ -242,7 +257,13 @@ mod tests {
             sw.apply("9.9.9", true),
             Err(MANUAL_INSTALL_TEXT.to_string())
         );
-        assert_eq!(sw.rollback(), Err("没有上一版".to_string()));
+        assert_eq!(sw.rollback(), Err("测试：daemon 说的话".to_string()));
+        // The daemon's codes are remembered beside its words, for the status's `error_codes`.
+        assert_eq!(
+            said::codes_json("测试：daemon 说的话"),
+            Some(json!([{"code": "upd_test_daemon", "args": {"x": "1"}}]))
+        );
+        assert_eq!(said::codes_json(MANUAL_INSTALL_TEXT), Some(json!([{"code": "manual_install", "args": {}}])));
         t.join().unwrap();
         // No daemon: no status, and an error rather than a hang.
         let gone = SocketSwitcher::at(d.path().join("none.sock"));

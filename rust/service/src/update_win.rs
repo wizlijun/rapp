@@ -112,6 +112,8 @@ mod win_impl {
     use rapp_svc_windows::client;
     use rapp_svc_windows::layout::pipe_name;
     use rapp_svc_windows::proto::{Mode, Request};
+    use rapp_update::said;
+    use serde_json::json;
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -125,6 +127,16 @@ mod win_impl {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
     use crate::{SvcUpdate, Switcher};
+
+    /// 「无法确定 rapp-svc 管道」, with its code.
+    fn no_pipe() -> String {
+        said::say("upd_no_pipe", json!({}), "无法确定 rapp-svc 管道")
+    }
+
+    /// 「<what> 失败」: rapp-svc refused without words of its own.
+    fn cmd_failed(what: &str) -> String {
+        said::say("upd_cmd_failed", json!({"what": what}), format!("{what} 失败"))
+    }
 
     /// `Switcher` talking to `rapp-svc` over its local named pipe (system or user mode).
     pub struct PipeSwitcher {
@@ -158,6 +170,10 @@ mod win_impl {
             }
             let st = resp.status?;
             let update = st.update.map(|u| {
+                // rapp-svc's words come with their codes; remember them for the status's `error_codes`.
+                if let Some(e) = u.error.as_deref() {
+                    said::note(e, u.error_codes.clone());
+                }
                 (
                     u.version,
                     u.phase.as_str(),
@@ -179,7 +195,7 @@ mod win_impl {
         }
 
         fn fetch_with_proxy(&self, version: &str, proxy: Option<&str>) -> Result<(), String> {
-            let pipe = self.pipe().ok_or_else(|| "无法确定 rapp-svc 管道".to_string())?;
+            let pipe = self.pipe().ok_or_else(no_pipe)?;
             let resp = client::request(
                 &pipe,
                 &Request::FetchUpdate {
@@ -192,12 +208,12 @@ mod win_impl {
             if resp.ok {
                 Ok(())
             } else {
-                Err(resp.error.unwrap_or_else(|| "fetch-update 失败".into()))
+                Err(resp.error.unwrap_or_else(|| cmd_failed("fetch-update")))
             }
         }
 
         fn apply(&self, version: &str, confirm: bool) -> Result<(), String> {
-            let pipe = self.pipe().ok_or_else(|| "无法确定 rapp-svc 管道".to_string())?;
+            let pipe = self.pipe().ok_or_else(no_pipe)?;
             let resp = client::request(
                 &pipe,
                 &Request::ApplyUpdate {
@@ -210,18 +226,18 @@ mod win_impl {
             if resp.ok {
                 Ok(())
             } else {
-                Err(resp.error.unwrap_or_else(|| "apply-update 失败".into()))
+                Err(resp.error.unwrap_or_else(|| cmd_failed("apply-update")))
             }
         }
 
         fn rollback(&self) -> Result<(), String> {
-            let pipe = self.pipe().ok_or_else(|| "无法确定 rapp-svc 管道".to_string())?;
+            let pipe = self.pipe().ok_or_else(no_pipe)?;
             let resp = client::request(&pipe, &Request::Rollback, Duration::from_secs(10))
                 .map_err(|e| e.to_string())?;
             if resp.ok {
                 Ok(())
             } else {
-                Err(resp.error.unwrap_or_else(|| "rollback 失败".into()))
+                Err(resp.error.unwrap_or_else(|| cmd_failed("rollback")))
             }
         }
     }

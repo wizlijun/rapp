@@ -262,10 +262,25 @@ async fn bad_saved_settings_run_on_the_defaults() {
 }
 
 #[tokio::test]
+async fn item_carries_codes() {
+    let d = tempfile::tempdir().unwrap();
+    let (c, _env) = registry(d.path(), Kind::Good);
+    let why = Why::coded("a", json!({"n": 1}), "甲").fixed("a_fix", json!({}), "改");
+    c.reg.set_status("fake", None, Status::Degraded, Some(why.and(Why::coded("b", json!({}), "乙"))));
+    let it = item(&c, "fake");
+    assert_eq!((&it["reason"], &it["fix"]), (&json!("甲；乙"), &json!("改")));
+    assert_eq!(it["reason_codes"], json!([{"code": "a", "args": {"n": 1}}, {"code": "b", "args": {}}]));
+    assert_eq!(it["fix_codes"], json!([{"code": "a_fix", "args": {}}]));
+    // Half of it has no code: the app shows the words as they are.
+    c.reg.set_status("fake", None, Status::Degraded, Some(Why::coded("a", json!({}), "甲").and("乙".into())));
+    assert!(item(&c, "fake").get("reason_codes").is_none());
+}
+
+#[tokio::test]
 async fn item_carries_fix() {
     let d = tempfile::tempdir().unwrap();
     let (c, _env) = registry(d.path(), Kind::Good);
-    c.reg.set_status("fake", None, Status::Degraded, Some(Why { say: "s".into(), fix: Some("f".into()) }));
+    c.reg.set_status("fake", None, Status::Degraded, Some(Why::with_fix("s", "f")));
     let it = item(&c, "fake");
     assert_eq!((it["reason"].as_str(), it["fix"].as_str()), (Some("s"), Some("f")));
     c.reg.set_status("fake", None, Status::Degraded, Some("s".into()));

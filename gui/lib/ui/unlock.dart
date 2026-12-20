@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/words.dart';
 import '../platform_caps.dart';
 import 'controls.dart';
 import 'secure_text_field.dart';
@@ -47,7 +48,7 @@ class UnlockStore {
     if (password is! String ||
         auto is! bool ||
         utf8.encode(password).length > 1024) {
-      throw FormatException('$secretStoreName中的密码记录无效');
+      throw FormatException('bad password record in $secretStoreName');
     }
     return UnlockCredential(password, auto: auto);
   }
@@ -57,9 +58,9 @@ class UnlockStore {
     String password, {
     required bool auto,
   }) async {
-    if (!supported) throw UnsupportedError('此平台暂不支持记住密码');
+    if (!supported) throw UnsupportedError('remembering the password is not supported on this platform');
     if (utf8.encode(password).length > 1024) {
-      throw const FormatException('密码过长');
+      throw const FormatException('password too long');
     }
     if (memory) {
       _mem[device] = UnlockCredential(password, auto: auto);
@@ -170,7 +171,7 @@ class _UnlockDialogState extends State<UnlockDialog> {
       }
     } catch (_) {
       if (!mounted) return;
-      _error = '无法读取$secretStoreName；可以手动输入密码';
+      _error = context.uiMWords.unlockReadFailed(secretStoreName);
     }
     if (!mounted) return;
     setState(() => _loading = false);
@@ -198,7 +199,7 @@ class _UnlockDialogState extends State<UnlockDialog> {
       _error = null;
     } catch (_) {
       if (!mounted) return;
-      _error = '未能从$secretStoreName删除密码，请重试';
+      _error = context.uiMWords.unlockForgetFailed(secretStoreName);
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -206,7 +207,7 @@ class _UnlockDialogState extends State<UnlockDialog> {
   void _submit() {
     if (_loading) return;
     if (utf8.encode(_password.text).length > 1024) {
-      setState(() => _error = '密码过长（最多 1024 字节）');
+      setState(() => _error = context.uiMWords.unlockTooLong);
       return;
     }
     Navigator.of(context).pop(
@@ -227,70 +228,73 @@ class _UnlockDialogState extends State<UnlockDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('输入系统密码'),
-    // Short windows with the keyboard up: the content scrolls rather than overflowing.
-    scrollable: true,
-    insetPadding: shortWindowDialogInset(context),
-    actionsPadding: shortWindowDialogActions(context),
-    content: SizedBox(
-      width: 360,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('输入远程电脑 ${widget.name ?? widget.device} 的系统密码'),
-          const SizedBox(height: 12),
-          SecureTextField(
-            controller: _password,
-            focusNode: _focus,
-            autofocus: true,
-            enabled: !_loading,
-            // Any edit makes the text the user's own; a click on the untouched one selects it again.
-            onChanged: (_) => _savedText = false,
-            onTap: _selectSaved,
-            decoration: InputDecoration(
-              labelText: widget.windows ? '密码或 PIN' : '系统密码',
-              errorText: _error,
-            ),
-            onSubmitted: (_) => _submit(),
-          ),
-          if (widget.store.supported) ...[
-            RappCheckRow(
-              label: widget.store.memory ? '本次运行期间记住密码' : '记住密码',
-              value: _remember,
-              onChanged: _loading
-                  ? null
-                  : (v) => setState(() {
-                      _remember = v;
-                      if (!_remember) _auto = false;
-                    }),
-            ),
-            RappCheckRow(
-              label: '连上时自动输入',
-              value: _auto,
-              onChanged: _loading || !_remember
-                  ? null
-                  : (v) => setState(() => _auto = v),
-            ),
-            if (_stored)
-              RappButton.quiet(
-                label: '忘记密码',
-                onPressed: _loading ? null : _forget,
+  Widget build(BuildContext context) {
+    final w = context.uiMWords;
+    return AlertDialog(
+      title: Text(w.unlockTitle),
+      // Short windows with the keyboard up: the content scrolls rather than overflowing.
+      scrollable: true,
+      insetPadding: shortWindowDialogInset(context),
+      actionsPadding: shortWindowDialogActions(context),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(w.unlockPrompt(widget.name ?? widget.device)),
+            const SizedBox(height: 12),
+            SecureTextField(
+              controller: _password,
+              focusNode: _focus,
+              autofocus: true,
+              enabled: !_loading,
+              // Any edit makes the text the user's own; a click on the untouched one selects it again.
+              onChanged: (_) => _savedText = false,
+              onTap: _selectSaved,
+              decoration: InputDecoration(
+                labelText: widget.windows ? w.unlockPasswordOrPin : w.unlockSystemPassword,
+                errorText: _error,
               ),
+              onSubmitted: (_) => _submit(),
+            ),
+            if (widget.store.supported) ...[
+              RappCheckRow(
+                label: widget.store.memory ? w.unlockRememberThisRun : w.unlockRemember,
+                value: _remember,
+                onChanged: _loading
+                    ? null
+                    : (v) => setState(() {
+                        _remember = v;
+                        if (!_remember) _auto = false;
+                      }),
+              ),
+              RappCheckRow(
+                label: w.unlockAutoEnter,
+                value: _auto,
+                onChanged: _loading || !_remember
+                    ? null
+                    : (v) => setState(() => _auto = v),
+              ),
+              if (_stored)
+                RappButton.quiet(
+                  label: w.unlockForget,
+                  onPressed: _loading ? null : _forget,
+                ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
-    actions: [
-      RappButton.quiet(
-        label: '取消',
-        onPressed: () => Navigator.of(context).pop(),
-      ),
-      RappButton.primary(
-        label: '输入系统密码',
-        onPressed: _loading ? null : _submit,
-      ),
-    ],
-  );
+      actions: [
+        RappButton.quiet(
+          label: context.commonWords.cancel,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        RappButton.primary(
+          label: w.unlockTitle,
+          onPressed: _loading ? null : _submit,
+        ),
+      ],
+    );
+  }
 }

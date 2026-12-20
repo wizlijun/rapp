@@ -6,6 +6,8 @@ import '../app_lock/app_lock.dart';
 import '../app_lock/lock_keypad.dart';
 import '../app_lock/pin_input.dart';
 import '../hub_client.dart';
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import 'section_card.dart';
@@ -34,9 +36,6 @@ class AppLockScope extends InheritedWidget {
       old.lock != lock || old.wipe != wipe;
 }
 
-const _newPrompt = '新密码（4 到 20 个字符）';
-const _wrong = '密码不对，再试一次';
-
 class AppLockSection extends StatefulWidget {
   const AppLockSection({super.key});
 
@@ -48,6 +47,8 @@ class _AppLockSectionState extends State<AppLockSection> {
   AppLock get _lock => AppLockScope.maybeOf(context)!.lock;
   bool _avail = false,
       _face = false; // the system has a face or fingerprint to ask
+  // The last [_done] was turned down as a wrong password (not a wait, not the hub's own words).
+  bool _wrong = false;
 
   @override
   void initState() {
@@ -71,7 +72,7 @@ class _AppLockSectionState extends State<AppLockSection> {
 
   /// Turning it on or off asks the password; face or fingerprint never stands in for it.
   Future<void> _quick(bool on) =>
-      _ask('输入密码', (p) => _done(() => _lock.setQuick(on, p)));
+      _ask(context.pagesWords.appLockEnterPin, (p) => _done(() => _lock.setQuick(on, p)));
 
   void _say(String text) {
     if (mounted) {
@@ -86,72 +87,79 @@ class _AppLockSectionState extends State<AppLockSection> {
   ) => askPin(context, touch: _lock.touch, prompt: prompt, check: check);
 
   /// A wrong password (it counts, as on the lock screen), or one typed during a wait.
-  String _no() {
+  String _no(PagesL10n w) {
     final left = _lock.waitLeft;
-    return left > 0 ? '输错太多次，$left 秒后再试' : _wrong;
+    _wrong = left <= 0;
+    return left > 0 ? w.appLockWait(left) : w.appLockWrong;
   }
 
   Future<String?> _done(Future<LockDone> Function() send) async {
+    final w = context.pagesWords;
+    _wrong = false;
     try {
       final d = await send();
       if (d.ok && d.warn != null) _say(d.warn!);
-      return d.ok ? null : _no();
+      return d.ok ? null : _no(w);
     } on HubException catch (e) {
-      return e.message;
+      return e.shown;
     }
   }
 
   /// A new password, typed twice; null when cancelled.
   Future<String?> _newPin() async {
+    final w = context.pagesWords;
     final first = await _ask(
-      _newPrompt,
+      w.appLockNewPin,
       (p) async =>
-          p.runes.length < 4 || p.runes.length > 20 ? _newPrompt : null,
+          p.runes.length < 4 || p.runes.length > 20 ? w.appLockNewPin : null,
     );
     if (first == null) return null;
-    return _ask('再输一遍', (p) async => p == first ? null : '两次不一样，再输一遍');
+    return _ask(w.appLockAgain, (p) async => p == first ? null : w.appLockMismatch);
   }
 
   Future<void> _turnOn() async {
+    final w = context.pagesWords;
     final pin = await _newPin();
     if (pin == null) return;
     try {
       final s = await _lock.turnOn(pin);
       if (s.warn != null) _say(s.warn!);
     } on HubException catch (e) {
-      _say('没设上：${e.message}');
+      _say(w.appLockNotSet(e.shown));
     }
   }
 
-  Future<void> _turnOff() => _ask('输入密码', (p) => _done(() => _lock.turnOff(p)));
+  Future<void> _turnOff() => _ask(context.pagesWords.appLockEnterPin, (p) => _done(() => _lock.turnOff(p)));
 
   Future<void> _owner(String owner) =>
-      _ask('输入密码', (p) => _done(() => _lock.setOwner(owner, p)));
+      _ask(context.pagesWords.appLockEnterPin, (p) => _done(() => _lock.setOwner(owner, p)));
 
   Future<void> _change() async {
-    final old = await _ask('输入现在的密码', (_) async => null);
+    final w = context.pagesWords;
+    final old = await _ask(w.appLockEnterCurrent, (_) async => null);
     if (old == null) return;
     final pin = await _newPin();
     if (pin == null) return;
     final note = await _done(() => _lock.change(old, pin));
-    _say(note == null ? '密码改好了' : (note == _wrong ? '现在的密码不对，没改' : note));
+    _say(note == null ? w.appLockChanged : (_wrong ? w.appLockCurrentWrong : note));
   }
 
   Future<void> _wipe() async {
-    final pc = _lock.touch ? '设备' : '电脑';
+    final w = context.pagesWords;
+    final kind = _lock.touch ? 'device' : 'computer';
     final yes = await showDialog<bool>(
       context: context,
       animationStyle: popupMotion(context),
       builder: (c) => AlertDialog(
-        title: const Text('清除并退出？'),
-        content: Text('会删掉这台$pc上的 rApp 数据，然后退出。'),
+        title: Text(w.appLockWipeAsk),
+        content: Text(w.appLockWipeBody(kind)),
         actions: [
           RappButton.quiet(
-            label: '取消',
+            label: context.commonWords.cancel,
             onPressed: () => Navigator.pop(c, false),
           ),
           RappButton.danger(
-            label: '清除并退出',
+            label: w.appLockWipeQuit,
             onPressed: () => Navigator.pop(c, true),
           ),
         ],
@@ -169,29 +177,30 @@ class _AppLockSectionState extends State<AppLockSection> {
       builder: (context, _) {
         final lock = scope.lock;
         final known = lock.status != null && lock.status!.state != 'broken';
-        final pc = lock.touch ? '设备' : '电脑';
+        final w = context.pagesWords;
+        final kind = lock.touch ? 'device' : 'computer';
         final public = lock.public;
         return SectionCard(
-          title: '应用锁',
+          title: w.appLockTitle,
           children: [
             RappSwitchRow(
-              label: '打开 rApp 先输密码',
+              label: w.appLockAskFirst,
               value: lock.on,
               onChanged: known ? (on) => on ? _turnOn() : _turnOff() : null,
             ),
             if (lock.on) ...[
               const SizedBox(height: 8),
-              Text('这是谁的$pc'),
+              Text(w.appLockWhose(kind)),
               Wrap(
                 spacing: 16,
                 children: [
                   RappChoice(
-                    label: '我自己的',
+                    label: w.appLockMine,
                     selected: !public,
                     onTap: public ? () => _owner('mine') : null,
                   ),
                   RappChoice(
-                    label: '这不是我的$pc',
+                    label: w.appLockNotMine(kind),
                     selected: public,
                     onTap: public ? null : () => _owner('public'),
                   ),
@@ -199,27 +208,27 @@ class _AppLockSectionState extends State<AppLockSection> {
               ),
               if (_avail && !public)
                 RappSwitchRow(
-                  label: '用${_face ? '面容' : '指纹'}解锁',
+                  label: w.appLockQuick(_face ? 'face' : 'fingerprint'),
                   value: lock.status?.quick ?? false,
                   onChanged: _quick,
                 ),
             ],
             // A public mark with the lock off (set from the command line) still quits by wiping: so the button stays.
             if (public)
-              Text(lock.touch ? '别人连不进来；离开超过 1 分钟就清除。' : '别人连不进来；关掉窗口就清除。'),
+              Text(w.appLockPublicNote(kind)),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
                 if (lock.on)
-                  RappButton.secondary(label: '改密码', onPressed: _change),
-                if (public) RappButton.danger(label: '清除并退出', onPressed: _wipe),
+                  RappButton.secondary(label: w.appLockChangePin, onPressed: _change),
+                if (public) RappButton.danger(label: w.appLockWipeQuit, onPressed: _wipe),
               ],
             ),
             if (lock.wipeError case final why?)
               Text(
-                '没清掉：$why',
+                w.appLockWipeFailed(why),
                 style: TextStyle(color: RappTokens.of(context).danger),
               ),
           ],
@@ -281,7 +290,7 @@ class _PinPageState extends State<_PinPage> {
         prompt: widget.prompt,
         note: _note,
         keepPrompt: true,
-        links: [LockLink('取消', onTap: () => Navigator.of(context).pop())],
+        links: [LockLink(context.commonWords.cancel, onTap: () => Navigator.of(context).pop())],
         onSubmit: _submit,
       ),
     ),

@@ -19,6 +19,8 @@ pub const MAX_ADOPTED: usize = 8;
 /// what its allow button says (§2.3).
 pub const ON_KEY: &str = "adopt:on";
 pub const ALLOW_ON: &str = "允许交";
+/// Its code (`card.allow_code`, i18n spec §2.3).
+pub const ALLOW_ON_CODE: &str = "gate_allow_on";
 
 /// One terminal handed to the Host.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]

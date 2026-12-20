@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import '../l10n/root/root_now.dart';
 import 'center_part.dart';
 import 'state_link.dart';
 import 'sync_log.dart';
@@ -43,7 +44,7 @@ class PinsSync extends CenterPart {
   @override
   List<SyncItem> get items => [
         SyncItem(
-          '钉住的文字',
+          rootNow.pinsSyncLabel,
           !_attached
               ? (_reachable ? SyncState.local : SyncState.waiting)
               : !_supported

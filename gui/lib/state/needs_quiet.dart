@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../l10n/root/root_now.dart';
 import 'doc_sync.dart';
 import 'keyed_doc.dart';
 
@@ -37,7 +38,7 @@ class NeedsQuietDoc extends SyncedDoc {
   @override
   String get name => 'needs-quiet';
   @override
-  String get label => '忽略的提醒';
+  String get label => rootNow.needsQuietLabel;
   @override
   int get at => _at;
   @override

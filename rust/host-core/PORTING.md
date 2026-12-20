@@ -156,7 +156,8 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `AppActions/Turns.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
 | `AppActions/UITree.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
 | `AppActions/AppRequest.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec; 第二期 plan 2026-12-13-rapp-app-keys): one `rapp-host app` request (ls / send / wait / read / clear / key / peek), its exit code and reply fields (plan §回话约定, §执行层的请求和回话): checks before acting (keys parsed, enter needs the owner's words), restores a minimized window only when nobody is around and puts it back, watches for the reply until done or time is up; send / clear / key / peek replies say what the box held at the end | - |
-| `Clipboard.swift` | ported → `clipboard` | `rules_clip::clip_rules_match_swift` |
+| `Clipboard.swift` | ported → `clipboard`. Its words come from `L10n.swift` since i18n S7; host-core keeps the Chinese, which is what Swift says when nothing sets `L10n.language` (the host never does) | `rules_clip::clip_rules_match_swift` |
+| `L10n.swift` | not ported: the words of RappCore / RappSession for the person at a Mac or iPhone, in the app's language (i18n spec §2.2). Unset (`rapp-host`, the tests) it is Chinese, the words host-core has; translating the host's own words is for later (i18n spec §7.1) | - |
 | `Console.swift` | macOS only (several accounts on one Mac, multi-account spec §4; a Windows host has `SessionDisconnected`) | - |
 | `HoldGate.swift` | macOS only (input for the screen's owner, held 3 s after a possible login, and `DownTracker`: every key, button or modifier down gets its up on that screen only; follow-the-screen spec §5) | - |
 | `ScreenOwner.swift` | macOS only (who is on the screen, from IOConsoleUsers; follow-the-screen spec §5) | - |
@@ -245,7 +246,8 @@ f625fae8e77ad18354f0fb3f16a998a994661f227b56649bc1cdf014b63be2b7  Sources/RappCo
 fbd01c7adac491c760fece282733bc9210be760552f990df91ef367f8cfe0374  Sources/RappCore/AppActions/UITree.swift
 2918330b434cb669ac3fe20f90f8622518f9ef2c292eb744bfb129833a2a4c2f  Sources/RappCore/AppActions/AppRequest.swift
 08cad39176d52a54ebe5ca14856eb728a93f3723b3c53b09b726b284d8ec9c03  Sources/rapp-host/AppMac.swift
-91e1f7a31ac193b868626d2a1a3a7f9ae8650951c1b3922d44043ce65dc3cf2d  Sources/RappCore/Clipboard.swift
+530a212d5dde5f315d24d586b2d168901f46509ae0cff9fd3f1eccfa83aff091  Sources/RappCore/Clipboard.swift
+d2018e7982aac214030a29437273e024d2e557e25bf8bdfba09cab9cdb21693f  Sources/RappCore/L10n.swift
 eace8dd21e12fed32b17e9802d4b9135b21675813948efd2ea68caf180525e77  Sources/RappCore/Console.swift
 dadb12db5264f249d58ee765d8b09a838cdfb33492e2f829c8ec1a86244ba838  Sources/RappCore/DataPaths.swift
 cb57dd5065c384680d8b5f86bb7a59548df3a954415d9e9c2be2e06847517e8c  Sources/RappCore/Deflate.swift

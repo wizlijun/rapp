@@ -4,6 +4,8 @@
 // The same rules: Sources/RappSession/ClipSync.swift, rust/client-core/src/clip_sync.rs.
 import 'dart:convert';
 
+import '../l10n/embed/embed_words.dart';
+
 /// The most text carried either way, in UTF-8 bytes (the host sends no more).
 const clipTextLimit = 1 << 20;
 
@@ -114,19 +116,19 @@ class PasteRefuse extends PastePlan {
   String toString() => 'PasteRefuse($why)';
 }
 
-const pasteSecretWhy = '本机复制的是密码，没有粘到远程';
-const pasteTooLongWhy = '本机复制的文字超过 1 MB，没有粘到远程';
-const pasteNotTextWhy = '本机复制的不是文字，现在只能把文字粘到远程';
-const copyTooLongWhy = '远程复制的文字超过 1 MB，没有拿到本机';
+String get pasteSecretWhy => embedNow.clipSyncPasteSecret;
+String get pasteTooLongWhy => embedNow.clipSyncPasteTooLong;
+String get pasteNotTextWhy => embedNow.clipSyncPasteNotText;
+String get copyTooLongWhy => embedNow.clipSyncCopyTooLong;
 
 /// The host's word on a failed paste, for a person (`pasteErrorMessage` in Swift).
-String pasteFailedWhy(String error) => '粘贴没成功：${switch (error) {
-      'target not frontmost' => '远端的目标窗口不在最前',
-      'screen locked' => '远端已锁屏，需要在远端解锁',
-      'not uploaded' => 'A 还没收齐这一项',
-      'not supported' => 'A 不支持粘贴',
+String pasteFailedWhy(String error) => embedNow.clipSyncPasteFailed(switch (error) {
+      'target not frontmost' => embedNow.clipSyncTargetNotFrontmost,
+      'screen locked' => embedNow.clipSyncScreenLocked,
+      'not uploaded' => embedNow.clipSyncNotUploaded,
+      'not supported' => embedNow.clipSyncNotSupported,
       _ => error,
-    }}';
+    });
 
 /// What the remote's clipboard holds that a person put there: the last copy made there, or this device's text
 /// pasted there. [stamp]: this device's clipboard stamp right after; while it is the same, nothing was copied here
@@ -227,14 +229,14 @@ class ClipSync {
   /// After [PasteRead]: this device's clipboard holds [text] (null without any), [other] content that is not text, and
   /// is [concealed] (a password manager's).
   PastePlan withLocal({String? text, bool other = false, bool concealed = false}) {
-    if (concealed) return const PasteRefuse(pasteSecretWhy);
+    if (concealed) return PasteRefuse(pasteSecretWhy);
     if (text != null && text.isNotEmpty) {
-      if (utf8.encode(text).length > clipTextLimit) return const PasteRefuse(pasteTooLongWhy);
+      if (utf8.encode(text).length > clipTextLimit) return PasteRefuse(pasteTooLongWhy);
       final h = _held;
       if (h != null && !h.waiting && !h.stale && h.text == text) return const PasteKey();
       return PastePush(text);
     }
-    if (other) return const PasteRefuse(pasteNotTextWhy);
+    if (other) return PasteRefuse(pasteNotTextWhy);
     return const PasteKey();
   }
 

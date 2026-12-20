@@ -341,7 +341,12 @@ fn unix_of(s: &str) -> Option<u64> {
 
 /// The name of codex's default, like `GPT-6.2 Sol`.
 fn codex_default_name() -> String {
-    model_tiers::table().and_then(|t| t.default_of("codex")).map_or_else(|| "默认模型".into(), |(_, m, _)| m.name.clone())
+    codex_default_model().unwrap_or_else(|| "默认模型".into())
+}
+
+/// The name of codex's default as the model table has it (`GPT-6.2 Sol`); none without one.
+pub fn codex_default_model() -> Option<String> {
+    model_tiers::table().and_then(|t| t.default_of("codex")).map(|(_, m, _)| m.name.clone())
 }
 
 /// What a terminal says when codex is not started for its default (`example`: a model to name instead).

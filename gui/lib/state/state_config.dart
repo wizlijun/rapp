@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../data_dir.dart' show writePrivate;
+import '../l10n/root/root_now.dart';
 
 enum StateMode { auto, off, manual }
 
@@ -42,6 +43,6 @@ class StateConfig {
   static String? checkUrl(String s) {
     final u = Uri.tryParse(s.trim());
     final ok = u != null && (u.scheme == 'http' || u.scheme == 'https') && u.host.isNotEmpty;
-    return ok ? null : '地址要以 http:// 或 https:// 开头';
+    return ok ? null : rootNow.stateConfigBadUrl;
   }
 }

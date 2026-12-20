@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::said::{self, Said};
 
 const WIPING: &str = "wiping.json";
 const PUBLIC: &str = "public";
@@ -88,9 +91,49 @@ const RESULT: &str = "wipe-result.json";
 /// How the last `rapp wipe` ended, for the app to say at its next start (the command runs on after the app quit,
 /// so nobody sees its output). `failures` empty: done.
 pub fn write_result(marker_dir: &Path, failures: &[String]) -> Result<()> {
+    write_body(
+        marker_dir,
+        json!({"ok": failures.is_empty(), "failures": failures}),
+    )
+}
+
+/// Code of 「没能写下清除记录，被中断后无法接着清：{error}」: the wipe could not write down that it started.
+pub const NO_MARKER_CODE: &str = "wipe_no_marker";
+/// Code of 「{path} 没能删掉：{error}」: one thing the wipe could not delete.
+pub const NOT_DELETED_CODE: &str = "wipe_not_deleted";
+/// Code of 「读不了清除记录 {path}：{error}」: an unfinished wipe's record could not be read.
+pub const MARKER_UNREADABLE_CODE: &str = "wipe_marker_unreadable";
+/// Code of 「清除记录 {path} 损坏，没法接着清」: an unfinished wipe's record is broken.
+pub const MARKER_BROKEN_CODE: &str = "wipe_marker_broken";
+
+fn no_marker(e: &dyn std::fmt::Display) -> Said {
+    Said::with(
+        NO_MARKER_CODE,
+        json!({"error": e.to_string()}),
+        format!("没能写下清除记录，被中断后无法接着清：{e}"),
+    )
+}
+
+fn not_deleted(path: &Path, e: &std::io::Error) -> Said {
+    Said::with(
+        NOT_DELETED_CODE,
+        json!({"path": path.display().to_string(), "error": e.to_string()}),
+        format!("{} 没能删掉：{e}", path.display()),
+    )
+}
+
+/// How the last `rapp wipe` ended, as [`write_result`], with each failure's code in `failure_codes` (the same order)
+/// for the app to say in its language.
+pub fn write_said(marker_dir: &Path, failures: &[Said]) -> Result<()> {
+    write_body(
+        marker_dir,
+        json!({"ok": failures.is_empty(), "failures": said::texts(failures), "failure_codes": said::codes(failures)}),
+    )
+}
+
+fn write_body(marker_dir: &Path, body: serde_json::Value) -> Result<()> {
     std::fs::create_dir_all(marker_dir)
         .with_context(|| format!("create {}", marker_dir.display()))?;
-    let body = serde_json::json!({"ok": failures.is_empty(), "failures": failures});
     let path = marker_dir.join(RESULT);
     std::fs::write(&path, body.to_string()).with_context(|| format!("write {}", path.display()))
 }
@@ -98,9 +141,14 @@ pub fn write_result(marker_dir: &Path, failures: &[String]) -> Result<()> {
 /// 写标记 → 删 → 删标记。返回没删掉的（人话）；有没删掉的就留着标记，下次接着清。
 /// 返回值非空表示清除没做完：调用方不能带着旧身份往下走。
 pub fn run(p: &Places) -> Vec<String> {
+    said::texts(&run_said(p))
+}
+
+/// [`run`], each leftover with its code.
+pub fn run_said(p: &Places) -> Vec<Said> {
     let mut left = Vec::new();
     if let Err(e) = write_marker(p) {
-        left.push(format!("没能写下清除记录，被中断后无法接着清：{e}"));
+        left.push(no_marker(&e));
     }
     left.extend(delete_all(p));
     if left.is_empty() {
@@ -110,7 +158,7 @@ pub fn run(p: &Places) -> Vec<String> {
     left
 }
 
-fn delete_all(p: &Places) -> Vec<String> {
+fn delete_all(p: &Places) -> Vec<Said> {
     let mut left = Vec::new();
     for path in plan(p) {
         let r = match std::fs::symlink_metadata(&path) {
@@ -121,7 +169,7 @@ fn delete_all(p: &Places) -> Vec<String> {
         match r {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => left.push(format!("{} 没能删掉：{e}", path.display())),
+            Err(e) => left.push(not_deleted(&path, &e)),
         }
     }
     left
@@ -130,16 +178,28 @@ fn delete_all(p: &Places) -> Vec<String> {
 /// 有「正在清除」标记就按标记里的 `Places` 接着清，返回没删掉的；没有标记返回 `None`，什么都不碰。
 /// `Some(非空)` 表示清除没做完：调用方不能带着旧身份（旧的 service.json、设备 ID）往下走。
 pub fn resume_if_marked(marker_dir: &Path) -> Option<Vec<String>> {
+    resume_said(marker_dir).map(|l| said::texts(&l))
+}
+
+/// [`resume_if_marked`], each leftover with its code.
+pub fn resume_said(marker_dir: &Path) -> Option<Vec<Said>> {
     let path = marker(marker_dir);
     let bytes = match std::fs::read(&path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => return Some(vec![format!("读不了清除记录 {}：{e}", path.display())]),
+        Err(e) => {
+            return Some(vec![Said::with(
+                MARKER_UNREADABLE_CODE,
+                json!({"path": path.display().to_string(), "error": e.to_string()}),
+                format!("读不了清除记录 {}：{e}", path.display()),
+            )])
+        }
     };
     let Ok(p) = serde_json::from_slice::<Places>(&bytes) else {
-        return Some(vec![format!(
-            "清除记录 {} 损坏，没法接着清",
-            path.display()
+        return Some(vec![Said::with(
+            MARKER_BROKEN_CODE,
+            json!({"path": path.display().to_string()}),
+            format!("清除记录 {} 损坏，没法接着清", path.display()),
         )]);
     };
     let mut left = delete_all(&p);
@@ -147,7 +207,7 @@ pub fn resume_if_marked(marker_dir: &Path) -> Option<Vec<String>> {
         let _ = std::fs::remove_file(marker_dir.join(IN_USE));
         if let Err(e) = std::fs::remove_file(&path) {
             if e.kind() != std::io::ErrorKind::NotFound {
-                left.push(format!("{} 没能删掉：{e}", path.display()));
+                left.push(not_deleted(&path, &e));
             }
         }
     }
@@ -368,6 +428,34 @@ mod tests {
         assert_eq!(left.len(), 1);
         assert!(p.marker_dir.join(WIPING).exists());
         assert!(p.data_root.join("local").is_dir());
+        // The same words, with the code the app says them by.
+        let said = resume_said(&p.marker_dir).unwrap();
+        let path = p.marker_dir.join(WIPING).display().to_string();
+        assert_eq!(said::texts(&said), left);
+        assert_eq!(left[0], format!("清除记录 {path} 损坏，没法接着清"));
+        assert_eq!(
+            said::codes(&said),
+            json!([{"code": "wipe_marker_broken", "args": {"path": path}}])
+        );
+    }
+
+    #[test]
+    fn the_result_can_carry_codes() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("cfg");
+        let e = std::io::Error::other("busy");
+        write_said(&dir, &[not_deleted(Path::new("/a"), &e)]).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(RESULT)).unwrap()).unwrap();
+        assert_eq!(
+            v,
+            json!({"ok": false, "failures": ["/a 没能删掉：busy"],
+                "failure_codes": [{"code": "wipe_not_deleted", "args": {"path": "/a", "error": "busy"}}]})
+        );
+        assert_eq!(
+            no_marker(&e).text,
+            "没能写下清除记录，被中断后无法接着清：busy"
+        );
     }
 
     #[cfg(unix)]

@@ -4,7 +4,7 @@
 //! ended and opened again, taking up its conversation). The component does the work (`component.rs`); this takes the
 //! request to it and waits. `rapp host send` (`send.rs`) gives it its line the same way.
 
-use crate::components::{off_reply, Why};
+use crate::components::{off_reply, Coded, Why};
 use crate::state::State;
 use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
@@ -27,11 +27,19 @@ const MARGIN: Duration = Duration::from_secs(2);
 
 /// Why it did not take effect, when nothing better is known.
 pub(crate) const NO_ANSWER: &str = "Host 组件没有回应";
+/// [`NO_ANSWER`]'s code.
+const NO_ANSWER_CODE: &str = "hact_no_answer";
 /// The run that took a `restart` ended before it was done (new settings, say): it is not done twice.
 const RUN_ENDED: &str = "Host 组件刚重新启动，重新上岗没做完，再试一次";
+/// [`RUN_ENDED`]'s code.
+const RUN_ENDED_CODE: &str = "hact_run_ended";
 const UNKNOWN_ACT: &str = "不认识的操作";
+/// [`UNKNOWN_ACT`]'s code.
+const UNKNOWN_ACT_CODE: &str = "hact_unknown_act";
 /// 重新上岗 that could not take up the conversation (spec §4).
 pub(crate) const NEW_CONVO: &str = "没能接上原来的对话，开了新的";
+/// [`NEW_CONVO`]'s code.
+const NEW_CONVO_CODE: &str = "hact_new_convo";
 
 /// What the app asked.
 #[derive(Clone, Debug)]
@@ -140,15 +148,57 @@ pub(crate) fn failed(act: &str, why: &str) -> Value {
     json!({"ok": false, "act": act, "error": why})
 }
 
+/// [`failed`] with the words' code (i18n spec §2.3): `code` and `args` beside `error`.
+pub(crate) fn failed_coded(act: &str, code: &str, why: &str) -> Value {
+    failed_why(act, &Why::coded(code, json!({}), why))
+}
+
+/// [`failed`] for `why` ([`say_why`]), with its codes when the app can say all of it: `error_codes` (the reason's
+/// parts) and `fix_codes` (its way out, said in brackets after it); `code` and `args` too when it is one coded word
+/// with no way out.
+pub(crate) fn failed_why(act: &str, why: &Why) -> Value {
+    let mut v = failed(act, &say_why(why));
+    let fix_ok = why.fix.is_none() || !why.fix_codes.is_empty();
+    if why.say_codes.is_empty() || !fix_ok {
+        return v;
+    }
+    v["error_codes"] = Coded::list(&why.say_codes);
+    if why.fix.is_some() {
+        v["fix_codes"] = Coded::list(&why.fix_codes);
+    } else if let [one] = &why.say_codes[..] {
+        (v["code"], v["args"]) = (json!(one.code), one.args.clone());
+    }
+    v
+}
+
+/// [`failed_why`] for `why`, or [`failed_coded`] for `code` and `or` when there is none.
+pub(crate) fn failed_or(act: &str, why: &Option<Why>, code: &str, or: &str) -> Value {
+    match why {
+        Some(w) => failed_why(act, w),
+        None => failed_coded(act, code, or),
+    }
+}
+
 /// The component as it is listed.
 fn item(state: &State) -> Value {
     let list = state.components.list_json();
     list.as_array().into_iter().flatten().find(|c| c["id"] == ID).cloned().unwrap_or(Value::Null)
 }
 
-/// Why the component is not at work, as it says it; `NO_ANSWER` when it says nothing.
-fn its_why(state: &State) -> String {
-    item(state)["reason"].as_str().filter(|r| !r.is_empty()).unwrap_or(NO_ANSWER).to_string()
+/// Why the component is not at work, as it says it (its reason, with the reason's codes); `NO_ANSWER` when it says
+/// nothing.
+fn its_why(state: &State) -> Why {
+    let it = item(state);
+    match it["reason"].as_str().filter(|r| !r.is_empty()) {
+        Some(r) => Why { say: r.into(), say_codes: codes_of(&it["reason_codes"]), ..Why::default() },
+        None => Why::coded(NO_ANSWER_CODE, json!({}), NO_ANSWER),
+    }
+}
+
+/// A list of `{"code","args"}` as sent ([`Coded::list`]); empty when one of them is not.
+fn codes_of(v: &Value) -> Vec<Coded> {
+    let all: Option<Vec<Coded>> = v.as_array().into_iter().flatten().map(|c| Some(Coded::new(c["code"].as_str()?, c["args"].clone()))).collect();
+    all.unwrap_or_default()
 }
 
 /// The answer to `host_act` for whoever `by` says (log fields): the component's, with `act`.
@@ -169,7 +219,7 @@ async fn act_now(state: &State, act: &str, parts: Vec<String>) -> Value {
         "apply" => Do::Apply(parts),
         "onboard" => Do::Onboard,
         "restart" => Do::Restart,
-        _ => return failed(act, UNKNOWN_ACT),
+        _ => return failed_coded(act, UNKNOWN_ACT_CODE, UNKNOWN_ACT),
     };
     let until = Instant::now() + if matches!(what, Do::Restart) { RESTART_WAIT } else { ACT_WAIT };
     loop {
@@ -177,8 +227,8 @@ async fn act_now(state: &State, act: &str, parts: Vec<String>) -> Value {
             return off_reply(ID);
         }
         // Its saved settings are bad: no run takes orders until they are put right.
-        if item(state)["reason"] == super::component::BAD_CONFIG {
-            return failed(act, super::component::BAD_CONFIG);
+        if item(state)["reason_codes"] == Coded::list(&[Coded::new(super::component::BAD_CONFIG_CODE, json!({}))]) {
+            return failed_coded(act, super::component::BAD_CONFIG_CODE, super::component::BAD_CONFIG);
         }
         if let Some(tx) = state.host_ctl.sender() {
             let (reply, answer) = oneshot::channel();
@@ -190,14 +240,14 @@ async fn act_now(state: &State, act: &str, parts: Vec<String>) -> Value {
                         return v;
                     }
                     // Its run ended (switched off, new settings): the next one is asked, but never twice to restart.
-                    Ok(Err(_)) if matches!(what, Do::Restart) => return failed(act, RUN_ENDED),
+                    Ok(Err(_)) if matches!(what, Do::Restart) => return failed_coded(act, RUN_ENDED_CODE, RUN_ENDED),
                     Ok(Err(_)) => {}
-                    Err(_) => return failed(act, &its_why(state)),
+                    Err(_) => return failed_why(act, &its_why(state)),
                 }
             }
         }
         if Instant::now() >= until {
-            return failed(act, &its_why(state));
+            return failed_why(act, &its_why(state));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -207,7 +257,7 @@ async fn act_now(state: &State, act: &str, parts: Vec<String>) -> Value {
 pub(crate) fn back(term: &str, resumed: bool) -> Value {
     let mut v = json!({"ok": true, "term": term, "resumed": resumed});
     if !resumed {
-        v["note"] = json!(NEW_CONVO);
+        (v["note"], v["note_code"], v["note_args"]) = (json!(NEW_CONVO), json!(NEW_CONVO_CODE), json!({}));
     }
     v
 }
@@ -218,11 +268,6 @@ pub(crate) fn say_why(why: &Why) -> String {
         Some(f) => format!("{}（{}）", why.say, f),
         None => why.say.clone(),
     }
-}
-
-/// What of `why` is said.
-pub(crate) fn say(why: &Option<Why>, or: &str) -> String {
-    why.as_ref().map_or_else(|| or.to_string(), say_why)
 }
 
 #[cfg(test)]
@@ -269,8 +314,28 @@ mod tests {
         assert_eq!(failed("apply", "x"), json!({"ok": false, "act": "apply", "error": "x"}));
         assert_eq!(back("term:pty:1", true), json!({"ok": true, "term": "term:pty:1", "resumed": true}));
         assert_eq!(back("t", false)["note"], NEW_CONVO);
-        assert_eq!(say(&None, "or"), "or");
-        assert_eq!(say(&Some(Why::from("w")), "or"), "w");
-        assert_eq!(say(&Some(Why::with_fix("w", "f")), "or"), "w（f）");
+        assert_eq!((&back("t", false)["note_code"], &back("t", false)["note_args"]), (&json!("hact_new_convo"), &json!({})));
+        assert_eq!(say_why(&Why::from("w")), "w");
+        assert_eq!(say_why(&Why::with_fix("w", "f")), "w（f）");
+    }
+
+    /// A failure says its words' codes beside them (i18n spec §2.3); words the app cannot say all of go without.
+    #[test]
+    fn the_answers_have_codes() {
+        assert_eq!(
+            failed_coded("restart", RUN_ENDED_CODE, RUN_ENDED),
+            json!({"ok": false, "act": "restart", "error": RUN_ENDED, "code": "hact_run_ended", "args": {}, "error_codes": [{"code": "hact_run_ended", "args": {}}]})
+        );
+        let w = Why::coded("comp_x", json!({"n": 1}), "w").fixed("comp_fix_x", json!({}), "f");
+        assert_eq!(
+            failed_why("apply", &w),
+            json!({"ok": false, "act": "apply", "error": "w（f）", "error_codes": [{"code": "comp_x", "args": {"n": 1}}], "fix_codes": [{"code": "comp_fix_x", "args": {}}]})
+        );
+        let half = Why { fix: Some("f".into()), fix_codes: vec![], ..Why::coded("comp_x", json!({}), "w") };
+        assert_eq!(failed_why("apply", &half), failed("apply", "w（f）"), "the way out has no code");
+        assert_eq!(failed_why("apply", &Why::from("w")), failed("apply", "w"));
+        assert_eq!(failed_or("onboard", &None, "hact_no_term", "终端没出来")["code"], "hact_no_term");
+        assert_eq!(codes_of(&json!([{"code": "a", "args": {"x": "1"}}])), vec![Coded::new("a", json!({"x": "1"}))]);
+        assert_eq!(codes_of(&json!([{"args": {}}])), vec![]);
     }
 }

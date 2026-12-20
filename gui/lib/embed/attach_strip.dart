@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import 'composer_float.dart' show composerNoDrag;
@@ -150,7 +151,7 @@ class AttachStrip extends StatelessWidget {
           // A node of its own: else the name above and this would be read as one button.
           Semantics(
             container: true,
-            child: RappButton.quiet(label: '去掉 $name', icon: Icons.close, onPressed: () => _remove(context, b)),
+            child: RappButton.quiet(label: context.embedWords.attachStripRemove(name), icon: Icons.close, onPressed: () => _remove(context, b)),
           ),
         ],
       ),

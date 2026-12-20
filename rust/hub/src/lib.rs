@@ -457,7 +457,7 @@ impl Hub {
         match self.dispatch(&v, &req, stop).await {
             Ok(Some(ev)) => self.emit(ev, &req).await,
             Ok(None) => {}
-            Err(e) => self.emit(json!({"event":"error","error":format!("{e:#}")}), &req).await,
+            Err(e) => self.emit(error_event(&e), &req).await,
         }
     }
 
@@ -726,6 +726,18 @@ impl Hub {
 }
 
 /// The `port` of `lease`/`unlease`: 1-65535.
+/// The `error` event: the error's words, plus the `code` and `args` the app says them by in its language when the
+/// error is a [`rapp_applock::Said`] and nothing was added to its words (i18n spec §2.3).
+fn error_event(e: &anyhow::Error) -> Value {
+    let error = format!("{e:#}");
+    let mut ev = json!({"event":"error","error":error});
+    if let Some(s) = e.downcast_ref::<rapp_applock::Said>().filter(|s| s.text == error) {
+        ev["code"] = json!(s.code);
+        ev["args"] = s.args.clone();
+    }
+    ev
+}
+
 fn map_port(v: &Value) -> Result<u16> {
     v.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).filter(|&p| p != 0).context("bad port")
 }

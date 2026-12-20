@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 
 /// The on-screen number pad of the lock screen (phones and tablets only): 1–9, then ⌫ 0 ✓, and 「ABC」 under it for
@@ -24,6 +25,7 @@ class LockKeypad extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final words = context.pagesWords;
     final (w, h, gap) = phone ? (106.0, 76.0, 12.0) : (100.0, 86.0, 10.0);
     Widget row(List<Widget> keys) => Row(
       mainAxisSize: MainAxisSize.min,
@@ -49,7 +51,7 @@ class LockKeypad extends StatelessWidget {
           fn: true,
           onTap: onDelete,
           off: off,
-          label: '删一位',
+          label: words.keypadDelete,
           child: const Icon(Icons.backspace_outlined, size: 30),
         ),
         digit('0'),
@@ -57,7 +59,7 @@ class LockKeypad extends StatelessWidget {
           fn: true,
           onTap: onDone,
           off: off,
-          label: '确定',
+          label: words.keypadDone,
           child: Text('✓', style: TextStyle(color: off ? t.muted : t.on, fontSize: 36)),
         ),
       ]),

@@ -60,6 +60,7 @@ class RappApplication : Application() {
         val engine = FlutterEngine(this)
         // Before Dart runs: its first call is `paths`.
         host = AndroidHost(this, engine.dartExecutor.binaryMessenger)
+        AppLanguage.register(engine.dartExecutor.binaryMessenger)
         engine.platformViewsController.registry.apply {
             registerViewFactory("rapp/reader", ReaderFactory(host::reader))
             registerViewFactory("rapp/copy", ReaderFactory(host::copy))

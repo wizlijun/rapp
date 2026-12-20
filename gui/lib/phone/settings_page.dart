@@ -4,6 +4,8 @@ library;
 import 'package:flutter/material.dart';
 
 import '../files/from_list.dart' show FromSizeRow;
+import '../l10n/language.dart';
+import '../l10n/words.dart';
 import '../pages/android_update_section.dart';
 import '../pages/app_lock_section.dart';
 import '../pages/ios_local_section.dart';
@@ -32,7 +34,7 @@ class SettingsPage extends StatelessWidget {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
     return PhonePage(
-      title: '设置',
+      title: context.commonWords.settings,
       onBack: nav.home,
       child: ListenableBuilder(
         listenable: state,
@@ -61,7 +63,32 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ),
                 ),
-              const SizedBox(height: 12),
+              // 语言 (i18n spec §3): 跟随系统 or one kept from now on.
+              Padding(
+                padding: const EdgeInsets.only(top: 12, bottom: 4),
+                child: Text(context.commonWords.language, style: style?.copyWith(color: t.muted)),
+              ),
+              for (final (id, label) in languageChoices(context.commonWords))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12), // Q2
+                  child: InkWell(
+                    key: Key('language-$id'),
+                    onTap: () => state.setLanguage(languageOfChoice(id)),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: phoneTap),
+                      alignment: Alignment.centerLeft,
+                      child: Row(children: [
+                        Expanded(
+                          child: Text(label,
+                              style: style?.copyWith(
+                                  color: id == languageChoiceOf(state.prefs.language) ? t.text : t.muted,
+                                  fontWeight: id == languageChoiceOf(state.prefs.language) ? FontWeight.w600 : null)),
+                        ),
+                        if (id == languageChoiceOf(state.prefs.language)) Icon(Icons.check, size: 18, color: t.text),
+                      ]),
+                    ),
+                  ),
+                ),
               // Q1/Q2: the shared sections' controls are 56 high and 12 apart here (the Pad keeps 48 and 8).
               ControlMetrics(
                 minHeight: phoneTap,
@@ -106,7 +133,7 @@ class SettingsPage extends StatelessWidget {
                     constraints: const BoxConstraints(minHeight: phoneTap),
                     alignment: Alignment.centerLeft,
                     child: Row(children: [
-                      Expanded(child: Text('组件', style: style?.copyWith(color: t.text))),
+                      Expanded(child: Text(context.phoneWords.settingsComponents, style: style?.copyWith(color: t.text))),
                       Icon(Icons.chevron_right, size: 18, color: t.muted),
                     ]),
                   ),
@@ -120,7 +147,7 @@ class SettingsPage extends StatelessWidget {
                     constraints: const BoxConstraints(minHeight: phoneTap),
                     alignment: Alignment.centerLeft,
                     child: Row(children: [
-                      Expanded(child: Text('项目经理', style: style?.copyWith(color: t.text))),
+                      Expanded(child: Text(context.phoneWords.pmTitle, style: style?.copyWith(color: t.text))),
                       Icon(Icons.chevron_right, size: 18, color: t.muted),
                     ]),
                   ),
@@ -132,14 +159,14 @@ class SettingsPage extends StatelessWidget {
                   constraints: const BoxConstraints(minHeight: phoneTap),
                   alignment: Alignment.centerLeft,
                   child: Row(children: [
-                    Expanded(child: Text('开源许可', style: style?.copyWith(color: t.text))),
+                    Expanded(child: Text(context.phoneWords.settingsLicenses, style: style?.copyWith(color: t.text))),
                     Icon(Icons.chevron_right, size: 18, color: t.muted),
                   ]),
                 ),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text('手机和展开后的 Pad 界面用同一个主题。',
+                child: Text(context.phoneWords.settingsThemeNote,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
               ),
             ],

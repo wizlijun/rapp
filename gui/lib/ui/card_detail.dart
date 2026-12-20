@@ -2,6 +2,9 @@
 // the second line named and whole, the program's own message, the note. One button, 「关闭」.
 import 'package:flutter/material.dart';
 
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import 'card_lines.dart';
 import 'controls.dart' show RappButton;
 import 'tokens.dart';
@@ -16,7 +19,7 @@ class CardDetail {
   final List<CardFact> facts;
   final String note;
 
-  List<CardFact> get allFacts => [...lines.facts, ...facts, if (note.trim().isNotEmpty) CardFact('备注', note.trim())];
+  List<CardFact> get allFacts => [...lines.facts, ...facts, if (note.trim().isNotEmpty) CardFact(_words.cardDetailNote, note.trim())];
 
   /// The words of every row, for a test or a screen reader.
   String get spoken => [
@@ -24,8 +27,11 @@ class CardDetail {
         ?lines.kind == null ? null : cardKindWord(lines.kind!),
         for (final f in allFacts) f.label == null ? f.value : '${f.label} ${f.value}',
         ?lines.message,
-      ].join('，');
+      ].join(_words.cardDetailSpokenJoin);
 }
+
+/// Words made outside a widget, in the app's language.
+UiAL10n get _words => lookupUiAL10n(currentLanguage.locale);
 
 /// Wider than this, the detail is a dialog; narrower (a phone), a sheet from the bottom.
 const cardDetailSheetBelow = 600.0;
@@ -37,7 +43,7 @@ Future<void> showCardDetail(BuildContext context, CardDetail detail, {required O
         alignment: Alignment.centerRight,
         child: RappButton.secondary(
           key: const Key('card-detail-close'),
-          label: '关闭',
+          label: context.commonWords.close,
           onPressed: () => Navigator.pop(c),
         ),
       );
@@ -105,7 +111,7 @@ class CardDetailView extends StatelessWidget {
                 Row(children: [
                   CardKindIcon(kind, size: 16, color: t.muted),
                   const SizedBox(width: 6),
-                  Text(cardKindWord(kind), style: muted),
+                  Text(cardKindWord(kind, context.uiAWords), style: muted),
                 ]),
               const SizedBox(height: 6),
               Text(

@@ -1,6 +1,7 @@
 // 「输入 X 的密码」: the one dialog every 「输入密码」 button opens (device-password spec §5.6).
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import 'controls.dart';
 import 'lifecycle.dart' show SessionRecord, disconnectWord, needsPassword;
 import 'main_state.dart';
@@ -77,14 +78,15 @@ class _PasswordDialogState extends State<_PasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final w = context.uiMWords;
     return AlertDialog(
-      title: Text('输入 ${widget.device} 的密码'),
+      title: Text(w.passwordTitle(widget.device)),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         SecureTextField(
           key: const Key('device-password'),
           controller: _pw,
           autofocus: true,
-          decoration: const InputDecoration(labelText: '密码'),
+          decoration: InputDecoration(labelText: w.passwordLabel),
           onChanged: (_) => setState(() {}),
           onSubmitted: (_) => _submit(),
         ),
@@ -95,8 +97,8 @@ class _PasswordDialogState extends State<_PasswordDialog> {
           ),
       ]),
       actions: [
-        RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(context)),
-        RappButton.primary(label: '确定', onPressed: _pw.text.isEmpty || _busy ? null : _submit),
+        RappButton.quiet(label: context.commonWords.cancel, onPressed: () => Navigator.pop(context)),
+        RappButton.primary(label: w.passwordOk, onPressed: _pw.text.isEmpty || _busy ? null : _submit),
       ],
     );
   }

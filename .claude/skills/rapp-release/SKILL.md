@@ -90,7 +90,7 @@ git rev-list --count origin/main..main                    # 本机有没推的
      3/3 过就算偶发，写进 `relmsg.txt`。常见的偶发：testkit 的 host_component、term_cmds the_ninth、rapp-term pty、hub-ffi（一个超时，另两个锁中毒连带）、res::link 分享测试、flutter local_section_test。
    - 真失败（编译错、clippy、重跑还挂）：**停下，告诉东家是哪个提交、哪一行、建议怎么修，等东家定**。东家同意了才改（在分支上改，照 CLAUDE.md 合进 main，再重跑门禁）。
 3. **定版本号**：`git fetch origin --tags`，取 `max(origin 上 v0.15.* 的最大号, pubspec 版本号) + 1`；build 号 = pubspec 的 `+N` 再加 1。**Windows 机器也发版、会占号**：如果要发的号已经在 origin 上，就在 `.worktrees/release` 里 detach 到过了门禁的 sha、`git merge origin/main`，确认多出来的只有版本号/文档/Windows/Linux，再用下一个号发这个合并后的 sha。
-4. **写说明**：`notes.txt` 照 CLAUDE.md「写给用户看的文字」。**英文优先**（峻哥 12-19 定，长期有效）：首页、changelog、发版说明一律先写英文，中文附在后面。界面上的词照用户屏幕上看到的写；界面还只有中文时，写中文原词加英文注，比如「全局设置」(Global settings)。英文、中文各是一句话标题 + 不超过 5 条要点，用界面上的词，不写实现；两段最后一行都固定写互通的版本（英文「Works with 0.15.35 and later」，中文「和 0.15.35 以后的版本互通」）。写之前看提交确认范围。`relmsg.txt`：`release: x.y.z` + 门禁结果（偶发写清楚）+ `Co-Authored-By: Antigravity <noreply@google.com>`。
+4. **写说明**：`notes.txt` 照 CLAUDE.md「写给用户看的文字」：**一律英文优先（东家 2026-12-19 定，长期有效）：先写英文，中文附在后面**（GitHub Release、TestFlight What to Test、官网版本说明、changelog 均如此）；各一句话标题 + 不超过 5 条要点，用界面上的词，不写实现；界面上的词照用户屏幕上看到的写，界面还只有中文时，写中文原词加英文注，比如「全局设置」(Global settings)；末尾固定互通说明（`Compatible with 0.15.35 and later` / `和 0.15.35 以后的版本互通`）。写之前看提交确认范围。`relmsg.txt`：`release: x.y.z` + 门禁结果（偶发写清楚）+ `Co-Authored-By: Antigravity <noreply@google.com>`。
 
    `notes.txt` 的样子（英文在前，空一行，再中文）：
 
@@ -98,7 +98,7 @@ git rev-list --count origin/main..main                    # 本机有没推的
    One Host terminal per device, and agy is recognized as a Host too
    - A new terminal with the same name no longer takes the Host mark; the old Host has to quit first
    - When agy is the Host, it is seen as online even when its program shows as antigravity
-   - Works with 0.15.35 and later
+   - Compatible with 0.15.35 and later
 
    一台设备只认一个 Host 终端，agy 当 Host 也能认出来
    - 同名新终端不会抢走 Host 标记，旧 Host 退出后才会认下仍在跑的那个

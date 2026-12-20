@@ -2,6 +2,7 @@
 //! for updates and status, `rapp owner`).
 
 use crate::proto::{decode_line, encode_line, Request, Response};
+use rapp_update::said;
 use std::path::Path;
 use std::time::Duration;
 
@@ -13,20 +14,25 @@ const MAX_REPLY: u64 = 64 * 1024;
 pub fn request(sock: &Path, req: &Request, timeout: Duration) -> Result<Response, String> {
     use std::io::{BufRead, Read, Write};
     let mut s = std::os::unix::net::UnixStream::connect(sock)
-        .map_err(|_| "连不上 rapp-daemon".to_string())?;
+        .map_err(|_| say("upd_daemon_unreachable", "连不上 rapp-daemon"))?;
     let _ = s.set_read_timeout(Some(timeout));
     let _ = s.set_write_timeout(Some(timeout));
     s.write_all(encode_line(req).as_bytes())
-        .map_err(|_| "发不出请求给 rapp-daemon".to_string())?;
+        .map_err(|_| say("upd_daemon_send", "发不出请求给 rapp-daemon"))?;
     let mut line = Vec::new();
     std::io::BufReader::new(s.take(MAX_REPLY + 1))
         .read_until(b'\n', &mut line)
-        .map_err(|_| "rapp-daemon 没有回应".to_string())?;
+        .map_err(|_| say("upd_daemon_silent", "rapp-daemon 没有回应"))?;
     if line.last() != Some(&b'\n') {
-        return Err("rapp-daemon 的回应不完整".into());
+        return Err(say("upd_daemon_partial", "rapp-daemon 的回应不完整"));
     }
     decode_line::<Response>(&String::from_utf8_lossy(&line))
-        .map_err(|_| "rapp-daemon 的回应看不懂".to_string())
+        .map_err(|_| say("upd_daemon_garbled", "rapp-daemon 的回应看不懂"))
+}
+
+/// Fixed words with their code (i18n spec §2.3): the owner's service sends the code on to the app.
+fn say(code: &str, zh: &str) -> String {
+    said::say(code, serde_json::json!({}), zh)
 }
 
 #[cfg(test)]

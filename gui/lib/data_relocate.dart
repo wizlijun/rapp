@@ -2,6 +2,7 @@
 import 'dart:io';
 
 import 'data_dir.dart';
+import 'l10n/root/root_now.dart';
 import 'paths.dart';
 import 'ui/main_state.dart';
 
@@ -19,10 +20,10 @@ String _norm(String p) {
 /// R15: what moving [from] to [to] would do; reads the disk but changes nothing.
 ({RelocateKind? kind, String? error}) planRelocation(String from, String to) {
   final f = _norm(from), t = _norm(to);
-  if (f == t) return (kind: null, error: '已经是这个位置');
+  if (f == t) return (kind: null, error: rootNow.dataRelocateSamePlace);
   final sep = Platform.pathSeparator;
   bool inside(String a, String b) => a.startsWith(b.endsWith(sep) ? b : '$b$sep');
-  if (inside(t, f) || inside(f, t)) return (kind: null, error: '新位置不能在当前数据目录里面，也不能包着它');
+  if (inside(t, f) || inside(f, t)) return (kind: null, error: rootNow.dataRelocateNested);
   if (isRappDataDir(t)) return (kind: RelocateKind.adopt, error: null);
   final type = FileSystemEntity.typeSync(t);
   if (type == FileSystemEntityType.notFound) return (kind: RelocateKind.copy, error: null);
@@ -31,7 +32,7 @@ String _norm(String p) {
       if (Directory(t).listSync().isEmpty) return (kind: RelocateKind.copy, error: null);
     } catch (_) {}
   }
-  return (kind: null, error: '这个文件夹里已经有别的东西，选一个空文件夹');
+  return (kind: null, error: rootNow.dataRelocateNotEmpty);
 }
 
 /// Recursively copies [from] into [to] without calling external `cp`.
@@ -83,7 +84,7 @@ Future<String?> applyRelocation({
         final r = await (run ?? Process.run)('cp', ['-Rp', '$from/.', to]);
         if (r.exitCode != 0) {
           final line = r.stderr.toString().split('\n').first.trim();
-          return '复制没成功：$line';
+          return rootNow.dataRelocateCopyFailed(line);
         }
       }
     } else {
@@ -98,7 +99,7 @@ Future<String?> applyRelocation({
     }
     return null;
   } on FileSystemException catch (e) {
-    return '没改成：${e.osError?.message ?? e.message}';
+    return rootNow.dataRelocateChangeFailed(e.osError?.message ?? e.message);
   }
 }
 
@@ -141,6 +142,8 @@ class DataRelocator {
       stderr.writeln('rapp: hub set_home: $e');
     }
     state.relocate(next);
-    return restartErr == null ? '数据目录已改到 $target，服务已重启' : '数据目录已改到 $target，服务没重启成功：$restartErr';
+    return restartErr == null
+        ? rootNow.dataRelocateDone(target)
+        : rootNow.dataRelocateDoneNoRestart(target, restartErr);
   }
 }

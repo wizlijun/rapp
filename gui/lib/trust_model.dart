@@ -7,14 +7,15 @@ import 'dart:io';
 
 import 'data_dir.dart' show writePrivate;
 import 'hub_client.dart';
+import 'l10n/root/root_now.dart';
 
-/// The 4 classes opened as one, with what the page calls them.
-const trustBuiltin = [
-  ('read-only', '只看不改的命令'),
-  ('read-file', '读文件'),
-  ('write-in-dir', '在任务目录里写'),
-  ('trust-dir', '信任任务目录'),
-];
+/// The 4 classes opened as one, with what the page calls them (in the language the app shows now).
+List<(String, String)> get trustBuiltin => [
+      ('read-only', rootNow.trustReadOnly),
+      ('read-file', rootNow.trustReadFile),
+      ('write-in-dir', rootNow.trustWriteInDir),
+      ('trust-dir', rootNow.trustTrustDir),
+    ];
 
 /// The `device` of what rApp opened by default (rapp-net `trust::DEFAULT_DEVICE`).
 const trustDefaultDevice = 'rapp';
@@ -251,10 +252,10 @@ class LocalTrustSource implements TrustSource {
     if (!f.existsSync()) return (const [], null);
     try {
       final v = jsonDecode(f.readAsStringSync());
-      if (v is! Map || (v['open'] != null && v['open'] is! List)) return (const [], '放行记录的格式不对，当作什么都没放开');
+      if (v is! Map || (v['open'] != null && v['open'] is! List)) return (const [], rootNow.trustBadFormat);
       return ([for (final o in (v['open'] as List? ?? const [])) ?TrustOpen.parse(o)], null);
     } catch (_) {
-      return (const [], '放行记录读不了，当作什么都没放开');
+      return (const [], rootNow.trustUnreadable);
     }
   }
 
@@ -298,7 +299,7 @@ class LocalTrustSource implements TrustSource {
 
   @override
   Future<TrustView> set(String kind, {required bool open, String? text}) async {
-    if (open && !mayOpen(kind, _lines(30), text: text)) throw StateError('这一类还没在记录里出现过，不能放开');
+    if (open && !mayOpen(kind, _lines(30), text: text)) throw StateError(rootNow.trustNotSeen);
     _set(kind, open: open, text: text);
     return load();
   }

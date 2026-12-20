@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
+import '../l10n/words.dart';
 import '../pages/app_profile_page.dart';
 import '../permissions.dart';
 import '../shares.dart';
@@ -177,15 +178,17 @@ class _DevicesTabState extends State<DevicesTab> {
   String _label(String id) {
     final p = state.probes[id];
     final name = state.deviceName(id);
-    if (state.relayCut.contains(id)) return '$name，$relayCutWord';
-    return p == null ? name : '$name，${p.word}';
+    final w = context.uiAWords;
+    if (state.relayCut.contains(id)) return w.devicesTabNameState(name, relayCutWord);
+    return p == null ? name : w.devicesTabNameState(name, p.word);
   }
 
   /// 本机 first and on its own, then one picker for every other device (any number of them stays reachable, where
   /// a row of chips ran off the panel's side), then the ＋ that opens the add form right under this row.
   Widget _topRow(BuildContext context, List<HubHost> hosts, String? sel) {
     final t = RappTokens.of(context);
-    final label = sel == null ? (hosts.isEmpty ? '还没有其他设备' : '其他设备') : _label(sel);
+    final w = context.uiAWords;
+    final label = sel == null ? (hosts.isEmpty ? w.devicesTabNoOthers : w.devicesTabOthers) : _label(sel);
     // Paper draws a picked box as a solid black block: what is in it goes white (the lamp keeps its shape).
     final block = t.eink && sel != null;
     final picker = RappDropdown<String>(
@@ -194,7 +197,7 @@ class _DevicesTabState extends State<DevicesTab> {
         menuConstraints: (w) => BoxConstraints(minWidth: w, maxWidth: w),
         enabled: hosts.isNotEmpty,
         arrow: hosts.isNotEmpty,
-        semanticLabel: '其他设备：$label',
+        semanticLabel: w.devicesTabOthersSemantics(label),
         selected: sel != null,
         dim: sel == null,
         current: sel,
@@ -208,7 +211,7 @@ class _DevicesTabState extends State<DevicesTab> {
           Expanded(child: Text(label, key: const Key('device-picker-label'))),
           if (hosts.isNotEmpty) ...[
             const SizedBox(width: 6),
-            Text('${hosts.length} 台', style: TextStyle(color: block ? t.pickInk : t.muted, fontWeight: FontWeight.normal)),
+            Text(w.devicesTabCount(hosts.length), style: TextStyle(color: block ? t.pickInk : t.muted, fontWeight: FontWeight.normal)),
           ],
         ]),
         items: [
@@ -228,12 +231,12 @@ class _DevicesTabState extends State<DevicesTab> {
         container: true,
         button: true,
         selected: sel == null,
-        label: widget.localBadge ? '本机，有新版本' : '本机',
+        label: widget.localBadge ? w.devicesTabHereUpdate : w.devicesTabHere,
         excludeSemantics: true,
         onTap: () => _select(null),
         child: TabChip(
           key: const Key('device-local'),
-          label: '本机',
+          label: w.devicesTabHere,
           selected: sel == null,
           leading: widget.localBadge ? const _UpdateDot() : null,
           onTap: () => _select(null),
@@ -246,15 +249,15 @@ class _DevicesTabState extends State<DevicesTab> {
         _adding
             ? RappButton.secondary(
                 key: const Key('add-device-toggle'),
-                label: '收起添加设备',
-                semanticLabel: '收起添加设备',
+                label: w.devicesTabHideAdd,
+                semanticLabel: w.devicesTabHideAdd,
                 icon: Icons.close,
                 onPressed: () => setState(() => _adding = false),
               )
             : RappButton.primary(
                 key: const Key('add-device-toggle'),
-                label: '添加设备',
-                semanticLabel: '添加设备',
+                label: w.devicesTabAdd,
+                semanticLabel: w.devicesTabAdd,
                 icon: Icons.add,
                 onPressed: () => setState(() => _adding = true),
               ),
@@ -292,7 +295,7 @@ class _DevicesTabState extends State<DevicesTab> {
           alignment: Alignment.centerLeft,
           child: RappButton.secondary(
               key: Key('folded-reconnect-$id'),
-              label: '重连',
+              label: context.uiAWords.devicesTabReconnect,
               onPressed: state.hubUsable ? () => state.reconnectDevice(id) : null),
         ),
       ];
@@ -326,12 +329,12 @@ class _DevicesTabState extends State<DevicesTab> {
             ]),
           // 网络弱: a session of it through the relay is slow on the relay-to-host part.
           if (pathWord.isNotEmpty)
-            Text(state.peerWeak(id) ? '$pathWord · 网络弱' : pathWord, style: TextStyle(color: t.muted)),
+            Text(state.peerWeak(id) ? context.uiAWords.devicesTabPathWeak(pathWord) : pathWord, style: TextStyle(color: t.muted)),
           // Only with a relay set: without one there is nothing to force onto.
           if (state.relaySet)
             RappButton.secondary(
               key: const Key('route-toggle'),
-              label: forced ? '恢复自动' : '强制走中继',
+              label: forced ? context.uiAWords.devicesTabRouteAuto : context.uiAWords.devicesTabForceRelay,
               onPressed: state.hubUsable ? () => state.setRoute(id, !forced) : null,
             ),
           // Keyed per device: an armed confirm never carries over to another device.
@@ -339,7 +342,7 @@ class _DevicesTabState extends State<DevicesTab> {
             key: ValueKey('remove:$id'),
             child: ConfirmButton(
               key: const Key('remove-device'),
-              label: '删除设备',
+              label: context.uiAWords.devicesTabRemove,
               onConfirmed: state.hubUsable ? () => state.removeDevice(id) : null,
             ),
           ),
@@ -357,7 +360,7 @@ class _DevicesTabState extends State<DevicesTab> {
             alignment: Alignment.centerLeft,
             child: RappButton.secondary(
               key: const Key('enter-password'),
-              label: '输入密码',
+              label: context.uiAWords.devicesTabEnterPassword,
               onPressed: state.hubUsable
                   ? () => askDevicePassword(context, device: name, login: (pw) => state.loginDevice(id, pw))
                   : null,
@@ -383,13 +386,17 @@ class _DevicesTabState extends State<DevicesTab> {
       if (apps != null && apps.apps.isEmpty && !groups.any((g) => g.idle.isNotEmpty))
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Text(apps.capabilities?['graphical'] == false ? '这台设备支持文本终端和端口分享，暂不提供应用画面' : '对方没有可共享的窗口', style: TextStyle(color: t.muted)),
+          child: Text(
+              apps.capabilities?['graphical'] == false
+                  ? context.uiAWords.devicesTabNoAppScreens
+                  : context.uiAWords.devicesTabNoWindows,
+              style: TextStyle(color: t.muted)),
         ),
       // 终端 first, 桌面 second (user, 2026-11-30), the rest in their order.
       ..._termsEntry(context, id, terms, apps?.apps ?? const [], graphical: applications),
       // 桌面 under its title, and one level in under it the apps ranked as in 打开应用 (plan
       // 2026-12-04-rapp-pick-apps): ★ 常用 → 经常打开 → 正在运行 → 最近打开过 → 其他应用. All of them open streamed.
-      if (groups.any((g) => g.title == groupDesk))
+      if (groups.any((g) => g.kind == AppGroupKind.desk))
         Padding(
           key: const Key('apps-group-desk'),
           padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
@@ -438,8 +445,9 @@ class _DevicesTabState extends State<DevicesTab> {
   /// The 终端 row and, below it and always expanded, its sessions, terminal apps and 打开方式.
   List<Widget> _termsEntry(BuildContext context, String id, TermList? list, List<HubApp> apps, {required bool graphical}) {
     final t = RappTokens.of(context);
+    final w = context.uiAWords;
     if (list != null && !list.off && list.error != null) {
-      return [Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('终端：${list.error}', style: TextStyle(color: t.accent)))];
+      return [Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(w.devicesTabTermsError('${list.error}'), style: TextStyle(color: t.accent)))];
     }
     if (!showsTermsEntry(list)) return const [];
     final launchers = list!.own?.launchers ?? const <String>[];
@@ -448,7 +456,7 @@ class _DevicesTabState extends State<DevicesTab> {
     final shells = list.hosts.where((h) => h.host == null).firstOrNull?.shells;
     // (key, label, path); an old device lists none and gets one 默认 shell that sends no shell.
     final shellButtons = shells == null
-        ? const [('default', '默认 shell', null as String?)]
+        ? [('default', w.devicesTabDefaultShell, null as String?)]
         : [
             for (final x in [...shells.where((x) => x.isDefault), ...shells.where((x) => !x.isDefault)])
               (x.name, x.name, x.path as String?),
@@ -459,7 +467,7 @@ class _DevicesTabState extends State<DevicesTab> {
         child: _AppRow(
           id: id,
           app: termsEntry,
-          name: termsEntryName,
+          name: termsEntryLabel(context.uiMWords),
           session: null,
           enabled: state.hubUsable,
           favorite: state.isFavorite(id, termsEntry),
@@ -467,7 +475,7 @@ class _DevicesTabState extends State<DevicesTab> {
           // As the overview's 终端 card: 新建 (or 打开 in pixels), 恢复 the list when only saved ones are left; a running
           // terminal opens from its own row below.
           verb: state.favoriteVerb(termsRef),
-          onOpen: () => state.favoriteVerb(termsRef) == '恢复'
+          onOpen: () => state.favoriteAction(termsRef) == FavoriteAction.restore
               ? showTermRestore(context, state, id)
               : state.openFavorite(termsRef),
         ),
@@ -480,7 +488,7 @@ class _DevicesTabState extends State<DevicesTab> {
             if (list.terms.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text('这台设备上现在没有终端会话。', style: TextStyle(color: t.muted)),
+                child: Text(w.devicesTabNoTerms, style: TextStyle(color: t.muted)),
               ),
             for (final (item: r, :depth, :by) in nestItems(state, list.terms, device: (_) => id, term: (r) => r.id))
               Padding(
@@ -505,10 +513,10 @@ class _DevicesTabState extends State<DevicesTab> {
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text('上次没关的 ${state.savedTerms(id).length} 个终端', key: const Key('saved-terms-label'), style: TextStyle(color: t.text)),
+                    Text(w.devicesTabSavedTerms(state.savedTerms(id).length), key: const Key('saved-terms-label'), style: TextStyle(color: t.text)),
                     RappButton.secondary(
                       key: const Key('saved-terms-restore'),
-                      label: '恢复…',
+                      label: w.devicesTabRestore,
                       onPressed: state.hubUsable ? () => showTermRestore(context, state, id) : null,
                     ),
                   ],
@@ -537,7 +545,7 @@ class _DevicesTabState extends State<DevicesTab> {
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text('新开', style: TextStyle(color: t.text)),
+                    Text(w.devicesTabOpenNew, style: TextStyle(color: t.text)),
                     for (final (key, label, path) in shellButtons)
                       RappButton.secondary(
                         key: Key('new-shell-$key'),
@@ -556,18 +564,18 @@ class _DevicesTabState extends State<DevicesTab> {
             ],
             Row(
               children: [
-                Text('打开方式', style: TextStyle(color: t.text)),
+                Text(w.devicesTabOpenAs, style: TextStyle(color: t.text)),
                 const SizedBox(width: 12),
                 RappChoice(
                     key: const Key('term-open-text'),
-                    label: '文本',
+                    label: w.devicesTabText,
                     selected: mode == 'text',
                     onTap: () => state.setTermOpen(id, 'text')),
                 if (graphical) ...[
                   const SizedBox(width: 12),
                   RappChoice(
                       key: const Key('term-open-pixels'),
-                      label: '画面',
+                      label: w.devicesTabPixels,
                       selected: mode == 'pixels',
                       onTap: () => state.setTermOpen(id, 'pixels')),
                 ],
@@ -601,7 +609,7 @@ class _DevicesTabState extends State<DevicesTab> {
       _shellErrors.remove(id);
     });
     try {
-      await state.waits.run('正在打开终端…', () => state.openText(id, shell: path, from: state.newTermSource(id)),
+      await state.waits.run(context.uiAWords.devicesTabOpening, () => state.openText(id, shell: path, from: state.newTermSource(id)),
           detail: state.deviceName(id), words: MainState.newTermWords, asks: MainState.consentError);
     } catch (e) {
       if (mounted) setState(() => _shellErrors[id] = e is HubException ? e.message : '$e');
@@ -664,7 +672,8 @@ class _AppRow extends StatelessWidget {
     final word = lampWord(lamp);
     final connecting = lamp == Lamp.connecting;
     final verb = this.verb ?? openVerb(session?.lamp, takenOver: session?.takenOver ?? false);
-    final favLabel = favorite ? '取消常用' : '设为常用';
+    final w = context.uiAWords;
+    final favLabel = favorite ? w.devicesTabUnfavorite : w.devicesTabFavorite;
     final backdrop = rowBackdrop(lamp, t);
     final dashed = lamp == Lamp.notOpened;
     final border = rowBorder(lamp, t);
@@ -710,7 +719,7 @@ class _AppRow extends StatelessWidget {
                         IconButton(
                           key: Key('profile-$app'),
                           icon: Icon(Icons.more_horiz, size: 20, color: t.text),
-                          tooltip: 'app 配置',
+                          tooltip: w.devicesTabAppProfile,
                           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                           onPressed: onProfile,
                         ),
@@ -726,7 +735,7 @@ class _AppRow extends StatelessWidget {
                       RappButton.secondary(
                         key: Key('open-$app'),
                         label: verb,
-                        semanticLabel: '$verb $name，$word',
+                        semanticLabel: w.devicesTabOpenSemantics(verb, name, word),
                         onPressed: (enabled && !connecting) ? onOpen : null,
                       ),
                     ],
@@ -795,7 +804,7 @@ class _TermRow extends StatelessWidget {
                         : InlineEdit(
                             key: Key('term-name-${row.id}'),
                             text: row.shown,
-                            semanticLabel: '改名 $name',
+                            semanticLabel: context.uiAWords.devicesTabRenameSemantics(name),
                             style: TextStyle(color: t.text, fontWeight: FontWeight.w600),
                             onCommit: onRename!,
                           ),
@@ -822,7 +831,7 @@ class _TermRow extends StatelessWidget {
           RappButton.secondary(
             key: Key('open-${row.id}'),
             label: verb,
-            semanticLabel: '$verb $name，$status',
+            semanticLabel: context.uiAWords.devicesTabOpenSemantics(verb, name, status),
             onPressed: enabled ? onOpen : null,
           ),
         ],
@@ -858,15 +867,15 @@ class _PixelsRow extends StatelessWidget {
               children: [
                 Text(app.name,
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
-                Text('只能用画面看', style: TextStyle(color: t.muted)),
+                Text(context.uiAWords.devicesTabPixelsOnly, style: TextStyle(color: t.muted)),
               ],
             ),
           ),
           const SizedBox(width: 8),
           RappButton.secondary(
             key: Key('pixels-${app.app}'),
-            label: '画面',
-            semanticLabel: '画面 ${app.name}，${lampWord(lamp)}',
+            label: context.uiAWords.devicesTabPixels,
+            semanticLabel: context.uiAWords.devicesTabPixelsSemantics(app.name, lampWord(lamp)),
             onPressed: enabled && lamp != Lamp.connecting ? onOpen : null,
           ),
         ],

@@ -8,6 +8,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../files/came.dart';
+import '../l10n/phone/phone_now.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../phone/widgets.dart' show phoneTap;
 import '../ui/controls.dart';
@@ -42,16 +44,19 @@ Future<bool> askForOriginal(BuildContext context, String name, int size, {requir
       builder: (c) => ControlMetrics(
         minHeight: phoneTap,
         child: AlertDialog(
-          title: Text('$name 有 ${memBytes(size)}'),
+          title: Text(context.phoneWords.viewOriginalSize(name, memBytes(size))),
           actionsOverflowDirection: VerticalDirection.up,
           actions: [
-            RappButton.quiet(key: Key('$key-cancel'), label: '取消', onPressed: () => Navigator.pop(c, false)),
-            RappButton.primary(key: Key('$key-ok'), label: '仍然下载', onPressed: () => Navigator.pop(c, true)),
+            RappButton.quiet(key: Key('$key-cancel'), label: context.commonWords.cancel, onPressed: () => Navigator.pop(c, false)),
+            RappButton.primary(key: Key('$key-ok'), label: context.phoneWords.viewDownloadAnyway, onPressed: () => Navigator.pop(c, true)),
           ],
         ),
       ),
     ) ??
     false;
+
+/// Why a viewer has nothing to see.
+enum _Failure { gone, notOpened }
 
 /// The copy [path]. [card]: it is one, and keeps its lines.
 Future<List<MdBlock>> _read(String path, ViewKind kind, {required bool card}) async {
@@ -81,12 +86,11 @@ class _ViewerPageState extends State<ViewerPage> {
   var _outline = const <(int, MdHeading)>[];
 
   /// Why there is nothing to see.
-  String? _failure;
-
-  static const _gone = '文件已经不在了';
+  _Failure? _failure;
 
   /// Its card and outline, as on the reader.
-  late final _companions = DocCompanions(() => _file, markdown: _kind == ViewKind.markdown, tell: _tell)
+  late final _companions = DocCompanions(() => _file,
+      markdown: _kind == ViewKind.markdown, tell: _tell, words: () => mounted ? context.phoneWords : phoneWordsNow)
     ..addListener(() => setState(() {}));
 
   /// What is shown: the preview, until the file itself is here.
@@ -101,7 +105,7 @@ class _ViewerPageState extends State<ViewerPage> {
     super.initState();
     _kind = shownKindOf(_file.path);
     if (!FileSystemEntity.isFileSync(_file.path)) {
-      _failure = _gone;
+      _failure = _Failure.gone;
     } else if (_kind != ViewKind.save) {
       unawaited(_open());
     }
@@ -128,7 +132,7 @@ class _ViewerPageState extends State<ViewerPage> {
     if (!mounted) return;
     setState(() {
       _blocks = blocks;
-      if (blocks == null) _failure = FileSystemEntity.isFileSync(_file.path) ? '没有打开' : _gone;
+      if (blocks == null) _failure = FileSystemEntity.isFileSync(_file.path) ? _Failure.notOpened : _Failure.gone;
       _outline = [
         for (final (i, b) in (blocks ?? const <MdBlock>[]).indexed)
           if (b is MdHeading && b.title.isNotEmpty) (i, b),
@@ -157,7 +161,7 @@ class _ViewerPageState extends State<ViewerPage> {
         if (mounted) setState(() => _file = f);
       });
     } catch (_) {
-      _tell('没有打开');
+      if (mounted) _tell(context.phoneWords.viewNotOpened);
     }
   }
 
@@ -186,15 +190,16 @@ class _ViewerPageState extends State<ViewerPage> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [Text(words, style: style), ?action],
         );
-    final orig = p.orig, what = orig == null ? '预览图' : '预览图 · 原图 ${memBytes(orig)}';
+    final w = context.phoneWords;
+    final orig = p.orig, what = orig == null ? w.viewPreviewPicture : w.viewPreviewPictureOrig(memBytes(orig));
     if (_waiting) {
       // Nothing is said while the person is asked about its size.
       return ValueListenableBuilder(
         valueListenable: p.original.note,
-        builder: (_, note, _) => note == null ? line(what, null) : line(note, button('original-stop', '取消', p.original.stop)),
+        builder: (_, note, _) => note == null ? line(what, null) : line(note, button('original-stop', context.commonWords.cancel, p.original.stop)),
       );
     }
-    return line(what, p.opens ? button('there', '在远端打开', () => _openThere(p)) : null);
+    return line(what, p.opens ? button('there', w.viewOpenThere, () => _openThere(p)) : null);
   }
 
   void _tell(String text) {
@@ -207,7 +212,7 @@ class _ViewerPageState extends State<ViewerPage> {
     try {
       await mobileChannel.share(_file.path);
     } catch (_) {
-      _tell('没有分享出去');
+      if (mounted) _tell(context.phoneWords.viewNotShared);
     }
   }
 
@@ -229,12 +234,13 @@ class _ViewerPageState extends State<ViewerPage> {
     }
     final heading = ref.startsWith('#') ? _headingAt(ref) : null;
     if (heading != null) return _at.jumpTo(heading);
+    final w = mounted ? context.phoneWords : phoneWordsNow;
     final to = copyAt(_dir, ref);
-    if (to == null) return _tell(leadsOut(_dir, ref) ? '这里打不开这个链接' : '这个文件没有取来');
+    if (to == null) return _tell(leadsOut(_dir, ref) ? w.viewLinkLeadsOut : w.viewLinkNotFetched);
     final sep = _file.source.contains('/') ? '/' : r'\';
     final source = _file.source.substring(0, _file.source.length - nameOf(_file.source).length) + to.below.join(sep);
     // It need not be from the same time as this one.
-    final stale = _file.staleLine == null ? null : gotWords(cameAt(to.path));
+    final stale = _file.staleLine == null ? null : gotWords(cameAt(to.path), words: w);
     try {
       final next = ViewFile(
           path: to.path,
@@ -247,7 +253,7 @@ class _ViewerPageState extends State<ViewerPage> {
         if (mounted) await openView(context, f);
       });
     } catch (_) {
-      _tell('没有打开');
+      _tell(w.viewNotOpened);
     }
   }
 
@@ -278,6 +284,7 @@ class _ViewerPageState extends State<ViewerPage> {
     final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text);
     final blocks = _blocks, stale = _file.staleLine, failure = _failure, preview = _file.preview;
     final c = _companions, toc = c.toc, card = c.card, said = c.said;
+    final w = context.phoneWords;
     return Scaffold(
       backgroundColor: t.bg,
       body: KeepKeys(
@@ -308,13 +315,17 @@ class _ViewerPageState extends State<ViewerPage> {
               ),
             Expanded(
               child: failure != null
-                  ? Center(child: Text(failure, style: style))
+                  ? Center(
+                      child: Text(switch (failure) {
+                      _Failure.gone => w.viewGone,
+                      _Failure.notOpened => w.viewNotOpened,
+                    }, style: style))
                   : _kind == ViewKind.save
                       ? _SavePage(_shareFile)
                       : _kind == ViewKind.image
                           ? _PicturePage(_file.path)
                           : blocks == null
-                              ? Center(child: Text('正在打开…', style: style?.copyWith(color: t.muted)))
+                              ? Center(child: Text(w.viewOpening, style: style?.copyWith(color: t.muted)))
                               : MdView(blocks: blocks, dir: _dir, controller: _at, onLink: _follow),
             ),
           ]),
@@ -334,17 +345,18 @@ class _SavePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text);
+    final w = context.phoneWords;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('这个格式打不开', style: style),
+          Text(w.viewCantOpenFormat, style: style),
           const SizedBox(height: 4),
-          Text('另存为文件，再用别的应用打开。', textAlign: TextAlign.center, style: style?.copyWith(color: t.muted)),
+          Text(w.viewSaveHint, textAlign: TextAlign.center, style: style?.copyWith(color: t.muted)),
           const SizedBox(height: 16),
           ControlMetrics(
               minHeight: phoneTap,
-              child: RappButton.primary(key: const Key('viewer-save'), label: '另存为文件', onPressed: save)),
+              child: RappButton.primary(key: const Key('viewer-save'), label: w.viewSaveAs, onPressed: save)),
         ]),
       ),
     );
@@ -368,7 +380,7 @@ class _PicturePage extends StatelessWidget {
         child: Image(
           image: copyPicture(path, width),
           fit: BoxFit.scaleDown,
-          errorBuilder: (_, _, _) => Center(child: Text('这张图打不开', style: style)),
+          errorBuilder: (_, _, _) => Center(child: Text(context.phoneWords.viewBadPicture, style: style)),
         ),
       ),
     );
@@ -427,7 +439,7 @@ class _CompanionSheet extends StatelessWidget {
         constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const SizedBox(height: 16),
-          if (old) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('文档后来改过', style: style)),
+          if (old) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text(context.phoneWords.viewDocChanged, style: style)),
           Flexible(child: MdView(blocks: blocks, dir: dir, onLink: (ref) => Navigator.pop(context, ref))),
         ]),
       ),

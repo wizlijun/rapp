@@ -7,6 +7,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'ai_usage_model.dart';
 import 'components_model.dart';
+import 'l10n/language.dart';
+import 'l10n/root/root_now.dart';
+import 'l10n/service/gate_words.dart';
+import 'l10n/service/service_args.dart';
+import 'l10n/service/service_l10n.dart';
+import 'l10n/service/service_words.dart';
 import 'labels.dart';
 import 'load_model.dart';
 import 'log_view.dart';
@@ -70,8 +76,21 @@ class ProcessHubTransport implements HubTransport {
 }
 
 class HubException implements Exception {
-  HubException(this.message, {this.state, this.name});
+  HubException(this.message, {this.state, this.name, this.code, this.args});
+
+  /// The hub's words (Chinese, or an English code word such as `busy` some callers compare); [shown] is for people.
   final String message;
+
+  /// The code and blanks [message] is said by in the app's language (i18n spec §2.3): an app lock's refusal, a
+  /// refused 交给 Host; null from the other errors or an older hub.
+  final String? code;
+  final Object? args;
+
+  /// [code] in the app's language; null when there is none or this app does not know it.
+  String? get coded => serviceWordNow(code, argsOf(args));
+
+  /// What to show: [coded], else [message].
+  String get shown => coded ?? message;
 
   /// With `too big` from 分享外链: the file that is too big, when the device said.
   final String? name;
@@ -178,7 +197,8 @@ class ScreenInfo {
   String get key => '$who/${name ?? ''}/$own';
 
   /// 「登录窗口」 or the account's name; null while unclear.
-  String? get label => who == 'loginwindow' ? '登录窗口' : (who == 'user' ? (name ?? '另一个账户') : null);
+  String? get label =>
+      who == 'loginwindow' ? rootNow.hubClientLoginWindow : (who == 'user' ? (name ?? rootNow.hubClientOtherAccount) : null);
 
   static ScreenInfo? parse(Object? v) {
     if (v is! Map || v['who'] is! String) return null;
@@ -255,7 +275,14 @@ class TermCard {
       this.host = false,
       this.plain = false,
       this.unknown = false,
-      this.allow});
+      this.allow,
+      this.head,
+      this.textCode,
+      this.textArgs,
+      this.byCode,
+      this.noteCode,
+      this.allowCode,
+      this.neverLabelCode});
 
   /// The terminal that asks, by name.
   final String by;
@@ -280,6 +307,32 @@ class TermCard {
   /// What the allow button says (「允许使用」, 「允许发送」: a card of `ask`); null for 「允许这一次」, as on an old serve.
   final String? allow;
 
+  /// The service's words on this card as codes (i18n spec §2.3), for saying them in the app's language; null from a
+  /// serve before them. [head]: `ps.msg` (`{code, args}` or the parts of a `gate_head`); [textCode] / [textArgs]:
+  /// `ps.ask.text` where the service wrote it; the others: [by], [note], [allow], [neverLabel].
+  final Object? head, textArgs;
+  final String? textCode, byCode, noteCode, allowCode, neverLabelCode;
+
+  static ServiceL10n get _words => lookupServiceL10n(currentLanguage.locale);
+
+  /// [by] as shown: the service's own names in the app's language; a terminal's name as it is.
+  String get byWord => gateCardWord(_words, byCode) ?? by;
+
+  /// [note] as shown.
+  String? get noteWord => note == null ? null : gateCardWord(_words, noteCode) ?? note;
+
+  /// [allow] as shown on the button; [allow] itself is what goes back.
+  String? get allowWord => allow == null ? null : gateCardWord(_words, allowCode) ?? allow;
+
+  /// [neverLabel] as shown.
+  String? get neverLabelWord => neverLabel == null ? null : gateCardWord(_words, neverLabelCode) ?? neverLabel;
+
+  /// The question's headline as shown: [head] in the app's language, else [msg] (`ps.msg`, the service's Chinese).
+  String? headline(String? msg) => gateHeadline(_words, head) ?? msg;
+
+  /// `ps.ask.text` as shown: in the app's language where the service wrote it, else [text] as it is (a command).
+  String? askText(String? text) => text == null ? null : gateCardWord(_words, textCode, textArgs) ?? text;
+
   static TermCard? parse(Object? v) {
     if (v is! Map || v['by'] is! String) return null;
     String? s(Object? x) => x is String && x.isNotEmpty ? x : null;
@@ -292,7 +345,14 @@ class TermCard {
         host: v['host'] == true,
         plain: v['plain'] == true,
         unknown: v['unknown'] == true,
-        allow: s(v['allow']));
+        allow: s(v['allow']),
+        head: v['head'] is Map ? v['head'] : null,
+        textCode: s(v['text_code']),
+        textArgs: v['text_args'],
+        byCode: s(v['by_code']),
+        noteCode: s(v['note_code']),
+        allowCode: s(v['allow_code']),
+        neverLabelCode: s(v['never_label_code']));
   }
 }
 
@@ -790,8 +850,12 @@ class LockStatus {
     this.quick = false,
     this.public = false,
     this.wipeNeeded = false,
-    this.warn,
-  });
+    String? warn,
+    this.warnCode,
+    this.warnArgs,
+  }) : // A named parameter cannot be private: [warn] is the getter that says it in the app's language.
+       // ignore: prefer_initializing_formals
+       _warn = warn;
 
   factory LockStatus.fromJson(Map<String, dynamic> m) => LockStatus(
         state: '${m['state'] ?? 'none'}',
@@ -804,6 +868,8 @@ class LockStatus {
         public: m['public'] == true,
         wipeNeeded: m['wipe_needed'] == true,
         warn: m['warn'] is String ? m['warn'] as String : null,
+        warnCode: m['warn_code'] is String ? m['warn_code'] as String : null,
+        warnArgs: m['warn_args'],
       );
 
   final String state;
@@ -826,19 +892,30 @@ class LockStatus {
   /// A public device whose last run ended without its wipe (killed, crashed): wipe before anything else.
   final bool wipeNeeded;
 
-  /// A reminder about the password just set (「这么短的密码容易被试出来」); null if none.
-  final String? warn;
+  /// A reminder about the password just set (「这么短的密码容易被试出来」), in the app's language when it came with its
+  /// code; null if none.
+  String? get warn => _warn == null ? null : serviceWordNow(warnCode, argsOf(warnArgs)) ?? _warn;
+  final String? _warn;
+
+  /// [warn]'s `warn_code` and `warn_args` (i18n spec §2.3); null from an older hub.
+  final String? warnCode;
+  final Object? warnArgs;
 }
 
 /// The answer of a lock change (`lock_done`): [ok] false is a wrong password (counted, as on the lock screen) or a
 /// wait; [wipe] the fifth wrong one on a public device. [status] is the lock after it.
 class LockDone {
-  const LockDone(this.ok, this.status, {this.warn, this.wipe = false});
+  const LockDone(this.ok, this.status, {String? warn, this.warnCode, this.warnArgs, this.wipe = false})
+      : // As [LockStatus]: [warn] is the getter.
+        // ignore: prefer_initializing_formals
+        _warn = warn;
 
   factory LockDone.fromJson(Map<String, dynamic> m) => LockDone(
         m['ok'] == true,
         LockStatus.fromJson(m['status'] is Map ? Map<String, dynamic>.from(m['status'] as Map) : const {}),
         warn: m['warn'] is String ? m['warn'] as String : null,
+        warnCode: m['warn_code'] is String ? m['warn_code'] as String : null,
+        warnArgs: m['warn_args'],
         wipe: m['wipe'] == true,
       );
 
@@ -847,7 +924,12 @@ class LockDone {
   /// The wipe is due (the wipe flow takes it from here).
   final bool wipe;
   final LockStatus status;
-  final String? warn;
+
+  /// As [LockStatus.warn].
+  String? get warn => _warn == null ? null : serviceWordNow(warnCode, argsOf(warnArgs)) ?? _warn;
+  final String? _warn;
+  final String? warnCode;
+  final Object? warnArgs;
 }
 
 /// What a password (or a face / fingerprint) came to (`lock_checked`): [result] is open | wrong | waiting | wipe | broken |
@@ -1238,8 +1320,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   TrustView _trustOf(Map<String, dynamic> m) {
     if (m['unsupported'] == true) return const TrustView(unsupported: true);
     final page = m['page'];
-    if (page is! Map) return const TrustView(failed: '没有回应');
-    if (page['ok'] != true) return TrustView(failed: '${page['error'] ?? '没有成功'}');
+    if (page is! Map) return TrustView(failed: rootNow.hubClientNoAnswer);
+    if (page['ok'] != true) return TrustView(failed: '${page['error'] ?? rootNow.hubClientNotDone}');
     return TrustView.parse(page.cast<String, Object?>());
   }
 
@@ -1811,7 +1893,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
       if (event == 'error') {
         p.completer.completeError(
             HubException('${m['error'] ?? 'unknown error'}',
-                state: m['state'] is String ? m['state'] as String : null, name: m['name'] is String ? m['name'] as String : null));
+                state: m['state'] is String ? m['state'] as String : null,
+                name: m['name'] is String ? m['name'] as String : null,
+                code: m['code'] is String ? m['code'] as String : null,
+                args: m['args']));
       } else {
         p.completer.complete(m);
       }

@@ -23,6 +23,7 @@ import '../embed/remote_session.dart';
 import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
+import '../l10n/words.dart';
 import '../layout/layout_keys.dart';
 import '../phone/widgets.dart' show phoneTap;
 import '../platform_caps.dart';
@@ -1184,7 +1185,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       _copyHeld = true;
       setState(() {
         _setSel(null);
-        _showNote('已复制');
+        _showNote(context.commonWords.copied);
         _ver++;
       });
       return KeyEventResult.handled;
@@ -1537,7 +1538,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                 child: _Pill(
                   key: const Key('term-copy'),
                   tokens: t,
-                  text: _copied ? '已复制' : '选中了 $_count 个字 · 复制到本机',
+                  text: _copied ? context.commonWords.copied : context.embedWords.termStageSelected(_count),
                   onTap: _copy,
                 ),
               ),
@@ -1559,10 +1560,10 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                         key: const Key('term-latest'),
                         tokens: t,
                         text: m.atEarliest
-                            ? '已到最早 · 回到最新'
+                            ? context.embedWords.termStageAtEarliest
                             : m.newOutput
-                                ? '有新输出 · 回到最新'
-                                : '正在看历史 · 回到最新',
+                                ? context.embedWords.termStageNewOutput
+                                : context.embedWords.termStageHistory,
                         onTap: _toBottom,
                       ),
                     ),
@@ -1577,7 +1578,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                     // Above the middle: the writing panel mostly has the lower half.
                     child: Align(
                       alignment: const Alignment(0, -.5),
-                      child: _Pill(key: const Key('term-drop'), tokens: t, text: '松手加为附件'),
+                      child: _Pill(key: const Key('term-drop'), tokens: t, text: context.embedWords.termStageDrop),
                     ),
                   ),
                 ),

@@ -2,6 +2,7 @@
 // delete and restore, plus a way to make a new one and to open the folder holding apps.json.
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../ui/app_profile_store.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
@@ -19,12 +20,13 @@ class AppProfilesSection extends StatelessWidget {
       listenable: store,
       builder: (context, _) {
         final t = RappTokens.of(context);
+        final w = context.pagesWords;
         final problem = store.problem;
         return SectionCard(
-          title: 'app 配置',
+          title: w.appProfilesTitle,
           action: Wrap(spacing: 8, children: [
-            RappButton.quiet(label: '新建', onPressed: () => openAppProfilePage(context, store)),
-            if (openFolder case final open?) RappButton.quiet(label: '打开配置文件夹', onPressed: () => open(store.dir)),
+            RappButton.quiet(label: w.appProfilesNew, onPressed: () => openAppProfilePage(context, store)),
+            if (openFolder case final open?) RappButton.quiet(label: w.appProfilesOpenFolder, onPressed: () => open(store.dir)),
           ]),
           children: [
             if (problem != null)
@@ -40,6 +42,7 @@ class AppProfilesSection extends StatelessWidget {
   }
 
   Widget _row(BuildContext context, RappTokens t, ProfileRow row) {
+    final w = context.pagesWords;
     final mono = TextStyle(fontFamily: t.mono, fontFamilyFallback: t.monoFallback, color: t.muted);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -50,20 +53,20 @@ class AppProfilesSection extends StatelessWidget {
             Text(row.ids.join(', '), style: mono),
             Wrap(spacing: 8, children: [
               Text(sourceLabel(row.source), style: TextStyle(color: t.muted)),
-              if (!row.tested) Text('未实测', style: TextStyle(color: t.muted)),
+              if (!row.tested) Text(w.appProfileUntested, style: TextStyle(color: t.muted)),
               if (row.duplicateOf != null)
-                Text('和 ${row.duplicateOf} 重复', style: TextStyle(color: t.accent)),
+                Text(w.appProfilesDuplicate(row.duplicateOf!), style: TextStyle(color: t.accent)),
             ]),
           ]),
         ),
         RappButton.quiet(
-          label: '改',
+          label: w.appProfilesEdit,
           onPressed: () => openAppProfilePage(context, store, appId: row.ids.first, appName: row.name),
         ),
         if (row.source == ProfileSource.mine)
-          ConfirmButton(label: '删除', onConfirmed: () => store.remove(row.mine!)),
+          ConfirmButton(label: w.appProfileDelete, onConfirmed: () => store.remove(row.mine!)),
         if (row.source == ProfileSource.changed)
-          ConfirmButton(label: '恢复内置', onConfirmed: () => store.restoreBuiltin(row.builtin!)),
+          ConfirmButton(label: w.appProfilesRestoreBuiltin, onConfirmed: () => store.restoreBuiltin(row.builtin!)),
       ]),
     );
   }

@@ -3,16 +3,19 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import 'controls.dart';
 import 'main_state.dart';
 import 'popup_motion.dart';
 
 /// 「刚才」 under a minute, then 「N 分钟前」, 「N 小时前」, 「N 天前」.
 String agoWords(Duration d) {
-  if (d.inMinutes < 1) return '刚才';
-  if (d.inHours < 1) return '${d.inMinutes} 分钟前';
-  if (d.inDays < 1) return '${d.inHours} 小时前';
-  return '${d.inDays} 天前';
+  final w = uiMNow;
+  if (d.inMinutes < 1) return w.termRestoreJustNow;
+  if (d.inHours < 1) return w.termRestoreMinutesAgo(d.inMinutes);
+  if (d.inDays < 1) return w.termRestoreHoursAgo(d.inHours);
+  return w.termRestoreDaysAgo(d.inDays);
 }
 
 /// What the dialog was closed with.
@@ -76,8 +79,10 @@ class _TermRestoreDialogState extends State<TermRestoreDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text('恢复上次的终端 · ${widget.deviceName}'),
+  Widget build(BuildContext context) {
+    final w = context.uiMWords;
+    return AlertDialog(
+        title: Text(w.termRestoreTitle(widget.deviceName)),
         content: SizedBox(
           width: 400,
           child: SingleChildScrollView(
@@ -95,18 +100,19 @@ class _TermRestoreDialogState extends State<TermRestoreDialog> {
         actions: [
           RappButton.secondary(
             key: const Key('restore-forget'),
-            label: '全部清掉',
+            label: w.termRestoreForgetAll,
             onPressed: () => Navigator.pop(context, ForgetKeys([for (final s in widget.saved) s.key])),
           ),
-          RappButton.secondary(key: const Key('restore-new'), label: '新建', onPressed: () => Navigator.pop(context, const NewTerm())),
-          RappButton.secondary(key: const Key('restore-cancel'), label: '取消', onPressed: () => Navigator.pop(context)),
+          RappButton.secondary(key: const Key('restore-new'), label: w.termRestoreNew, onPressed: () => Navigator.pop(context, const NewTerm())),
+          RappButton.secondary(key: const Key('restore-cancel'), label: context.commonWords.cancel, onPressed: () => Navigator.pop(context)),
           RappButton.primary(
             key: const Key('restore-ok'),
-            label: '恢复所选',
+            label: w.termRestorePicked,
             onPressed: _ticked.isEmpty
                 ? null
                 : () => Navigator.pop(context, RestoreKeys([for (final s in widget.saved) if (_ticked.contains(s.key)) s.key])),
           ),
         ],
       );
+  }
 }

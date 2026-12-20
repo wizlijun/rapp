@@ -464,7 +464,7 @@ fn screen_only_rolls_back() {
 fn rollback_swaps_back() {
     let h = H::start(Setup::default());
     let (v, _) = h.ask(json!({"cmd":"rollback"}));
-    assert_eq!(v, json!({"ok":false,"error":"没有上一版"}));
+    assert_eq!(v, json!({"ok":false,"error":"没有上一版","error_codes":[{"code":"no_previous","args":{}}]}));
     let prev = h.support.join("previous/rapp.backup/Contents");
     std::fs::create_dir_all(&prev).unwrap();
     std::fs::write(prev.join("marker-prev"), "").unwrap();

@@ -1,5 +1,10 @@
+import 'dart:ui' show Locale;
+
 import '../embed/strip_tools.dart';
 import '../hub_client.dart' show TermAsk, TermPs, TermRow;
+import '../l10n/common/common_l10n.dart';
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
 import '../ui/main_state.dart' show DeviceProbe;
 import '../ui/rapp_card.dart';
 import 'home_model.dart';
@@ -119,8 +124,8 @@ class CardReply {
 }
 
 /// Decides the reply buttons of [item]. Only a waiting or done terminal card with a row on a device that can answer
-/// without a view gets any; everything else is go-look only.
-CardReply replyOf(HomeItem item, {required TermRow? row, required bool deviceReply}) {
+/// without a view gets any; everything else is go-look only. [words]: null for the language the app shows now.
+CardReply replyOf(HomeItem item, {required TermRow? row, required bool deviceReply, PhoneL10n? words}) {
   if (item.kind != HomeKind.waiting && item.kind != HomeKind.done) return const CardReply.none();
   final parts = item.id.split('\n');
   if (parts.length != 3 || parts[0] != 'term' || row == null) return const CardReply.none();
@@ -129,49 +134,50 @@ CardReply replyOf(HomeItem item, {required TermRow? row, required bool deviceRep
     if (!row.reply || !deviceReply) return const CardReply.none();
     return CardReply(ReplyKind.done, target: target, seq: row.ps?.seq, voice: true);
   }
-  return replyOfRow(target, row, deviceReply: deviceReply, points: item.points);
+  return replyOfRow(target, row, deviceReply: deviceReply, points: item.points, words: words);
 }
 
 /// The buttons of the question [row] of [target] waits on, for anywhere it is answered (the phone's card, the desktop's
 /// 「需要你」 row): none unless the device can answer without a view. [points]: a plan's review points, without which a
-/// plan gets none.
-CardReply replyOfRow(ReplyTarget target, TermRow row, {required bool deviceReply, List<String>? points}) {
+/// plan gets none. [words]: null for the language the app shows now.
+CardReply replyOfRow(ReplyTarget target, TermRow row, {required bool deviceReply, List<String>? points, PhoneL10n? words}) {
   if (!row.reply || !deviceReply) return const CardReply.none();
+  final w = words ?? phoneWordsNow;
   final seq = row.ps?.seq;
-  if (row.ps?.app == 'rapp') return _rapp(target, seq, row);
-  return _ofTool(points, row, target, seq).withNotes(noteLines(row.notes));
+  if (row.ps?.app == 'rapp') return _rapp(target, seq, row, w);
+  return _ofTool(points, row, target, seq, w).withNotes(noteLines(row.notes));
 }
 
 /// A card of rapp (exec-permission spec §4.7): what a terminal asks to run, allowed once or not, by a person only.
-CardReply _rapp(ReplyTarget target, int? seq, TermRow row) {
+CardReply _rapp(ReplyTarget target, int? seq, TermRow row, PhoneL10n w) {
   final c = row.card;
   return CardReply(ReplyKind.approve,
       target: target,
       seq: seq,
       allow: rappAllowKeys,
       deny: rappDenyKeys,
-      plain: row.ps?.msg,
-      quote: c?.plain == true && row.ps?.ask != null ? null : row.ps?.ask?.text,
+      plain: c?.headline(row.ps?.msg) ?? row.ps?.msg,
+      quote: c?.plain == true && row.ps?.ask != null ? null : (c?.askText(row.ps?.ask?.text) ?? row.ps?.ask?.text),
       quoteAll: true,
       fold: c?.plain == true && row.ps?.ask != null
           ? (command: row.ps?.ask?.text ?? '', open: rappFoldOpen(c!), more: rappFoldMore(c))
           : null,
-      risk: c?.neverLabel == null ? null : (word: '永远要问', why: c!.neverLabel!),
+      risk: c?.neverLabelWord == null ? null : (word: w.replyAlwaysAsk, why: c!.neverLabelWord!),
       note: rappCardLines(row).join('\n'),
       denySays: true,
-      allowWord: c?.allow);
+      allowWord: c?.allowWord);
 }
 
-CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? seq) {
+CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? seq, PhoneL10n w) {
   final tool = toolOf(row);
-  if (tool?.id == 'opencode') return _opencode(target, row.ps!);
-  if (tool?.id == 'codex' && row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command') return _codex(target, seq, row.ps!.ask!);
+  if (tool?.id == 'opencode') return _opencode(target, row.ps!, w);
+  if (tool?.id == 'codex' && row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command') return _codex(target, seq, row.ps!.ask!, w);
   if (tool?.id == 'dsh') {
-    return row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command' ? _dsh(target, seq, row.ps!.ask!) : const CardReply.none();
+    return row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command' ? _dsh(target, seq, row.ps!.ask!, w) : const CardReply.none();
   }
   final keys = toolKeysOf(tool);
   if (tool == null || keys == null) return const CardReply.none();
-  if (tool.id == 'claude-code' && row.ps?.kind == 'permission' && row.ps?.msg == trustFolderMsg) return _trustFolder(target, seq);
+  if (tool.id == 'claude-code' && row.ps?.kind == 'permission' && row.ps?.msg == trustFolderMsg) return _trustFolder(target, seq, w);
   final ask = parseAsk(tool, row.ps?.kind, row.ps?.msg ?? '');
   switch (ask) {
     case AskApprove a:
@@ -183,8 +189,8 @@ CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? se
           seq: seq,
           allow: allow,
           deny: deny.isEmpty ? null : deny,
-          plain: plainWords(a.target) ?? plainWordsForTool(a.tool),
-          risk: _risk(a.target),
+          plain: plainWords(a.target, words: w) ?? plainWordsForTool(a.tool, words: w),
+          risk: _risk(a.target, w),
           quote: a.target);
     case AskOptions o:
       if (!keys.options) return const CardReply.none();
@@ -201,102 +207,104 @@ CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? se
 
 /// Codex's request to run a command, read off its screen by the device (measured with 0.172.0): `y` runs it once, Esc
 /// refuses and ends Codex's turn. A command that may go on gets no 「允许」.
-CardReply _codex(ReplyTarget target, int? seq, TermAsk ask) => CardReply(ReplyKind.approve,
+CardReply _codex(ReplyTarget target, int? seq, TermAsk ask, PhoneL10n w) => CardReply(ReplyKind.approve,
     target: target,
     seq: seq,
     allow: ask.whole ? const ['y'] : null,
     deny: const ['Esc'],
-    plain: ask.text.contains('\n') ? null : plainWords(ask.text) ?? plainWordsForTool('Bash'),
-    risk: _risk(ask.text),
+    plain: ask.text.contains('\n') ? null : plainWords(ask.text, words: w) ?? plainWordsForTool('Bash', words: w),
+    risk: _risk(ask.text, w),
     quote: ask.text,
     quoteAll: true,
-    note: ask.whole ? null : '命令可能没显示全，进去看过再答');
+    note: ask.whole ? null : w.replyMaybeCut);
 
 /// dsh-tui's request, read off its screen by the device (measured with 0.3.0-rc.3): `a` allows it once, `r` refuses it.
 /// The box has no 「总是允许」. A command that may go on, or another tool's request, gets no 「允许」. Its questions move
 /// with the arrows, not digits: they are answered in the session.
-CardReply _dsh(ReplyTarget target, int? seq, TermAsk ask) => CardReply(ReplyKind.approve,
+CardReply _dsh(ReplyTarget target, int? seq, TermAsk ask, PhoneL10n w) => CardReply(ReplyKind.approve,
     target: target,
     seq: seq,
     allow: ask.whole ? const ['a'] : null,
     deny: const ['r'],
-    plain: ask.text.contains('\n') ? null : plainWords(ask.text) ?? plainWordsForTool('Bash'),
-    risk: _risk(ask.text),
+    plain: ask.text.contains('\n') ? null : plainWords(ask.text, words: w) ?? plainWordsForTool('Bash', words: w),
+    risk: _risk(ask.text, w),
     quote: ask.text,
     quoteAll: true,
-    note: ask.whole ? null : '命令可能没显示全，进去看过再答');
+    note: ask.whole ? null : w.replyMaybeCut);
 
 /// What Claude Code reports while it asks 「信任这个目录吗」 at its start (measured with 2.1.340).
 const trustFolderMsg = 'trust this folder';
 
 /// 「信任这个目录吗」: the box opens on 「No, exit」, so 允许 moves down to 「Yes, I trust this folder」 and presses Enter;
 /// 拒绝 is Esc, and Claude Code quits.
-CardReply _trustFolder(ReplyTarget target, int? seq) => CardReply(ReplyKind.approve,
+CardReply _trustFolder(ReplyTarget target, int? seq, PhoneL10n w) => CardReply(ReplyKind.approve,
     target: target,
     seq: seq,
     allow: const ['Down', 'Enter'],
     deny: const ['Esc'],
-    plain: '信任这个目录吗？信任后 Claude Code 能读、改、运行这里的文件',
-    note: '拒绝的话 Claude Code 会退出',
+    plain: w.replyTrustFolder,
+    note: w.replyTrustDenyNote,
     lasting: true);
 
 /// Not a key: the device looks at the screen again and presses Enter only when that allows, once, what the card shows.
 const _allowOnce = ['Opencode-Allow-Once'];
 /// Esc, and the Enter a subagent's request needs after it.
 const _reject = ['Opencode-Reject'];
-const _denyNote = '拒绝的话，这个会话里其他在等的请求也会一起拒绝';
-const _cutNote = '命令在这里显示不全。要允许，进去看完再按。';
-const _scopeNote = '命令或以后不再问的范围在这里显示不全。要总是允许，进去看完再按。';
-const _editNote = '它可能一次改好几个文件，这里只看得到一个。要允许，进去看完再按。';
 
 /// With the button's own label behind it: the device moves the focus there, looks again, and only then presses Enter.
 const _press = 'Opencode-Press:';
 const _always = 'Always allow';
 
-/// A button of the box. One that is not known here has its own words. 「总是允许」 only shows what it would allow.
-ReplyButton _button(String label, {required bool risky}) => switch (label) {
-      'Reject' => const ReplyButton('拒绝', _reject, '已拒绝'),
-      _always => const ReplyButton('总是允许', ['$_press$_always'], '在看范围'),
+/// The shared words (拒绝, 总是允许) in the language of [w].
+CommonL10n _common(PhoneL10n w) => lookupCommonL10n(Locale(w.localeName));
+
+/// A button of the box. One that is not known here has its own words (the label read off the remote screen, as it
+/// is). 「总是允许」 only shows what it would allow.
+ReplyButton _button(String label, PhoneL10n w, {required bool risky}) => switch (label) {
+      'Reject' => ReplyButton(_common(w).deny, _reject, w.replyDenied),
+      _always => ReplyButton(_common(w).alwaysAllow, const ['$_press$_always'], w.replyCheckingScope),
       // The key rapp sends for its own allow-once, so that the audit counts it as one (exec-permission p2 spec §5.0).
-      'Allow once' => ReplyButton('允许一次', _allowOnce, '已允许', primary: true, risky: risky),
-      _ => ReplyButton(label, ['$_press$label'], '已按 $label', risky: risky),
+      'Allow once' => ReplyButton(w.replyAllowOnce, _allowOnce, w.replyAllowed, primary: true, risky: risky),
+      _ => ReplyButton(label, ['$_press$label'], w.replyPressed(label), risky: risky),
     };
 
 /// OpenCode's buttons come from what the device read off its screen, never from its message.
-CardReply _opencode(ReplyTarget target, TermPs ps) {
+CardReply _opencode(ReplyTarget target, TermPs ps, PhoneL10n w) {
   final ask = ps.ask;
   if (ps.state != 'blocked' || ask == null) return const CardReply.none();
   switch (ask.kind) {
     case 'command' || 'edit':
       final command = ask.kind == 'command';
       final sure = command && ask.whole;
-      final risk = command ? _unwrapped(ask.text).map(_risk).nonNulls.firstOrNull : null;
+      final risk = command ? _unwrapped(ask.text).map((c) => _risk(c, w)).nonNulls.firstOrNull : null;
       return CardReply(ReplyKind.approve,
           target: target,
           seq: ps.seq,
-          buttons: sure ? [for (final b in ask.buttons.reversed) _button(b, risky: risk != null)] : const [],
+          buttons: sure ? [for (final b in ask.buttons.reversed) _button(b, w, risky: risk != null)] : const [],
           allow: sure ? _allowOnce : null,
           deny: _reject,
-          plain: command ? (ask.text.contains('\n') ? null : plainWords(ask.text)) : plainWordsForTool('Edit'),
+          plain: command ? (ask.text.contains('\n') ? null : plainWords(ask.text, words: w)) : plainWordsForTool('Edit', words: w),
           risk: risk,
           quote: ask.text,
           quoteAll: true,
-          note: sure ? _denyNote : '${command ? _cutNote : _editNote}\n$_denyNote');
+          note: sure ? w.replyDenyAllNote : '${command ? w.replyCutNote : w.replyEditNote}\n${w.replyDenyAllNote}');
     case 'scope':
       final of = ask.of;
-      final risk = !ask.whole ? null : [...ask.text.split('\n'), if (of != null) ..._unwrapped(of)].map(_risk).nonNulls.firstOrNull;
+      final risk =
+          !ask.whole ? null : [...ask.text.split('\n'), if (of != null) ..._unwrapped(of)].map((c) => _risk(c, w)).nonNulls.firstOrNull;
       return CardReply(ReplyKind.approve,
           target: target,
           seq: ps.seq,
           buttons: [
-            const ReplyButton('返回', ['Opencode-Back'], '已返回'),
-            if (ask.whole) ReplyButton('确定总是允许', const ['$_press$_always'], '已允许', primary: true, risky: risk != null, settles: true),
+            ReplyButton(w.replyBack, const ['Opencode-Back'], w.replyWentBack),
+            if (ask.whole)
+              ReplyButton(w.replyConfirmAlways, const ['$_press$_always'], w.replyAllowed, primary: true, risky: risk != null, settles: true),
           ],
-          plain: ask.whole ? '以后这个项目里都不再问：' : null,
+          plain: ask.whole ? w.replyNeverAskInProject : null,
           risk: risk,
           quote: ask.whole ? ask.text : null,
           quoteAll: true,
-          note: !ask.whole ? _scopeNote : (of == null ? null : '确定后，这一条马上执行：$of'));
+          note: !ask.whole ? w.replyScopeNote : (of == null ? null : w.replyRunsNow(of)));
     case 'question' when ask.options.length > 1:
       return CardReply(ReplyKind.options, target: target, seq: ps.seq, options: ask.options);
     default:
@@ -318,7 +326,7 @@ Iterable<String> _unwrapped(String text) {
 }
 
 /// The card's warning: the label is always 撤不回, the reason comes from the table.
-({String word, String why})? _risk(String command) {
-  final r = riskOf(command);
-  return r == null ? null : (word: '撤不回', why: r.why);
+({String word, String why})? _risk(String command, PhoneL10n w) {
+  final r = riskOf(command, words: w);
+  return r == null ? null : (word: w.replyCantUndo, why: r.why);
 }

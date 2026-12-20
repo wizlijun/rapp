@@ -1,18 +1,108 @@
 // The soul matrix's table (spec 2026-12-10-rapp-host-soul-matrix-design §3, §8): 4 groups of 3 traits, 5 levels
 // each. The sentences are the service's (`rapp_patrol::soul`, whose test checks this copy); the short words are what
 // the slider says on the right.
+//
+// The table stays in Chinese: [SoulGroup.name], [SoulTrait.name] and [SoulTrait.lines] are what the service writes into
+// SOUL.md for the Host to read (i18n spec §2.4), and `the_apps_table_matches` reads this file's quoted strings in
+// order. What the screen shows goes through [SoulTrait.label], [SoulTrait.word] and [SoulGroup.label], in the app's
+// language. Keep quoted strings and new constructor calls out of the code below the table: that test splits the file on
+// the constructor names and counts quotes.
+import 'l10n/root/root_l10n.dart';
+import 'l10n/root/root_now.dart';
 
 /// One trait: its key in SOUL.md, its names, the short word and the sentence of each level (index 0 is level 1).
 class SoulTrait {
   const SoulTrait(this.key, this.name, this.en, this.short, this.lines);
   final String key, name, en;
   final List<String> short, lines;
+
+  /// Its name on screen, in the app's language ([name] is the one in SOUL.md).
+  String get label => labelIn(rootNow);
+  String labelIn(RootL10n w) => _words(w)[0];
+
+  /// The short word of [level] (1–5) on screen, in the app's language ([short] is the Chinese).
+  String word(int level, [RootL10n? w]) => _words(w ?? rootNow)[level];
+
+  /// The name, then the five short words.
+  List<String> _words(RootL10n w) => switch (key) {
+        'autonomy' => [
+            w.hostSoulAutonomy,
+            w.hostSoulAutonomy1, w.hostSoulAutonomy2, w.hostSoulAutonomy3,
+            w.hostSoulAutonomy4, w.hostSoulAutonomy5,
+          ],
+        'judgment' => [
+            w.hostSoulJudgment,
+            w.hostSoulJudgment1, w.hostSoulJudgment2, w.hostSoulJudgment3,
+            w.hostSoulJudgment4, w.hostSoulJudgment5,
+          ],
+        'ownership' => [
+            w.hostSoulOwnership,
+            w.hostSoulOwnership1, w.hostSoulOwnership2, w.hostSoulOwnership3,
+            w.hostSoulOwnership4, w.hostSoulOwnership5,
+          ],
+        'delegation' => [
+            w.hostSoulDelegation,
+            w.hostSoulDelegation1, w.hostSoulDelegation2, w.hostSoulDelegation3,
+            w.hostSoulDelegation4, w.hostSoulDelegation5,
+          ],
+        'spending' => [
+            w.hostSoulSpending,
+            w.hostSoulSpending1, w.hostSoulSpending2, w.hostSoulSpending3,
+            w.hostSoulSpending4, w.hostSoulSpending5,
+          ],
+        'parallel' => [
+            w.hostSoulParallel,
+            w.hostSoulParallel1, w.hostSoulParallel2, w.hostSoulParallel3,
+            w.hostSoulParallel4, w.hostSoulParallel5,
+          ],
+        'boldness' => [
+            w.hostSoulBoldness,
+            w.hostSoulBoldness1, w.hostSoulBoldness2, w.hostSoulBoldness3,
+            w.hostSoulBoldness4, w.hostSoulBoldness5,
+          ],
+        'depth' => [
+            w.hostSoulDepth,
+            w.hostSoulDepth1, w.hostSoulDepth2, w.hostSoulDepth3,
+            w.hostSoulDepth4, w.hostSoulDepth5,
+          ],
+        'novelty' => [
+            w.hostSoulNovelty,
+            w.hostSoulNovelty1, w.hostSoulNovelty2, w.hostSoulNovelty3,
+            w.hostSoulNovelty4, w.hostSoulNovelty5,
+          ],
+        'brevity' => [
+            w.hostSoulBrevity,
+            w.hostSoulBrevity1, w.hostSoulBrevity2, w.hostSoulBrevity3,
+            w.hostSoulBrevity4, w.hostSoulBrevity5,
+          ],
+        'candor' => [
+            w.hostSoulCandor,
+            w.hostSoulCandor1, w.hostSoulCandor2, w.hostSoulCandor3,
+            w.hostSoulCandor4, w.hostSoulCandor5,
+          ],
+        'humor' => [
+            w.hostSoulHumor,
+            w.hostSoulHumor1, w.hostSoulHumor2, w.hostSoulHumor3,
+            w.hostSoulHumor4, w.hostSoulHumor5,
+          ],
+        _ => [name, ...short],
+      };
 }
 
 class SoulGroup {
   const SoulGroup(this.name, this.en, this.traits);
   final String name, en;
   final List<SoulTrait> traits;
+
+  /// Its name on screen, in the app's language ([name] is the one in SOUL.md, and the widgets' keys).
+  String get label => labelIn(rootNow);
+  String labelIn(RootL10n w) => switch (en) {
+        'RESPONSIBILITY' => w.hostSoulGroupResponsibility,
+        'RESOURCES' => w.hostSoulGroupResources,
+        'METHOD' => w.hostSoulGroupMethod,
+        'EXPRESSION' => w.hostSoulGroupExpression,
+        _ => name,
+      };
 }
 
 const soulGroups = [

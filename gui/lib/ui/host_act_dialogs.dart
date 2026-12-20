@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../host_settings_model.dart';
+import '../l10n/words.dart';
 import 'controls.dart';
 import 'main_state.dart';
 import 'popup_motion.dart';
@@ -19,8 +20,8 @@ Future<bool> askHostRetry(BuildContext context, String why) async =>
       builder: (c) => AlertDialog(
         content: Text(why, key: const Key('host-act-problem')),
         actions: [
-          RappButton.quiet(key: const Key('host-act-close'), label: '好', onPressed: () => Navigator.pop(c, false)),
-          RappButton.primary(key: const Key('host-act-retry'), label: '重试', onPressed: () => Navigator.pop(c, true)),
+          RappButton.quiet(key: const Key('host-act-close'), label: c.uiAWords.hostActOk, onPressed: () => Navigator.pop(c, false)),
+          RappButton.primary(key: const Key('host-act-retry'), label: c.uiAWords.hostActRetry, onPressed: () => Navigator.pop(c, true)),
         ],
       ),
     ) ==
@@ -29,6 +30,7 @@ Future<bool> askHostRetry(BuildContext context, String why) async =>
 /// 「立即上岗」 from a menu ([MainState.onboardHost]): says it is up, or why not with 「重试」.
 Future<void> onboardHostFromMenu(BuildContext context, MainState state, String deviceId) async {
   final name = state.hostPresenceOf(deviceId)?.name ?? 'Host';
+  final w = context.uiAWords;
   final nav = Navigator.of(context);
   while (true) {
     final r = await state.onboardHost(deviceId);
@@ -37,7 +39,7 @@ Future<void> onboardHostFromMenu(BuildContext context, MainState state, String d
       state.say(hostOnboardedText(name));
       return;
     }
-    if (!nav.mounted || !await askHostRetry(nav.context, hostNotAppliedText(r.error ?? '没生效'))) return;
+    if (!nav.mounted || !await askHostRetry(nav.context, hostNotAppliedText(r.error ?? w.hostActNoEffect))) return;
   }
 }
 
@@ -46,6 +48,7 @@ Future<void> onboardHostFromMenu(BuildContext context, MainState state, String d
 Future<void> restartHostFromMenu(BuildContext context, MainState state, String deviceId) async {
   final p = state.hostPresenceOf(deviceId);
   if (p == null) return;
+  final w = context.uiAWords;
   final nav = Navigator.of(context);
   while (true) {
     if (!nav.mounted || !await confirmHostRestart(nav.context, p.name, state.hostBusy(deviceId))) return;
@@ -55,7 +58,7 @@ Future<void> restartHostFromMenu(BuildContext context, MainState state, String d
       state.say(hostRestartedText(p.name, r));
       return;
     }
-    if (!nav.mounted || !await askHostRetry(nav.context, hostNotAppliedText(r.error ?? '没生效'))) return;
+    if (!nav.mounted || !await askHostRetry(nav.context, hostNotAppliedText(r.error ?? w.hostActNoEffect))) return;
   }
 }
 
@@ -91,13 +94,13 @@ class _RestartDialogState extends State<_RestartDialog> {
         actions: [
           RappButton.quiet(
             key: const Key('host-restart-cancel'),
-            label: '取消',
+            label: context.commonWords.cancel,
             focusNode: _cancel,
             onPressed: () => Navigator.pop(context, false),
           ),
           RappButton.primary(
             key: const Key('host-restart-ok'),
-            label: '重新上岗',
+            label: context.uiAWords.hostActRestartOk,
             onPressed: () => Navigator.pop(context, true),
           ),
         ],

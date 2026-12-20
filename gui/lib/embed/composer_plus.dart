@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 
 import '../history/history_list.dart';
 import '../keyboard_attached.dart';
+import '../l10n/embed/embed_words.dart';
+import '../l10n/words.dart';
 import '../history/input_history.dart';
 import '../pages/phrases_page.dart';
 import '../term/attach_source.dart';
@@ -35,13 +37,13 @@ void putIntoComposer(RemoteSession s, String text) {
 
 /// What a place to take attachments from is called on a phone or a tablet.
 String attachKindWord(AttachKind kind) => switch (kind) {
-      AttachKind.photos => '照片',
-      AttachKind.camera => '拍照',
-      AttachKind.files => '文件',
+      AttachKind.photos => embedNow.composerPlusPhotos,
+      AttachKind.camera => embedNow.composerPlusCamera,
+      AttachKind.files => embedNow.composerPlusFiles,
     };
 
 /// Beside each of them when the device is known to take none ([MainState.tooOldForFiles]).
-const attachTooOld = '对方版本太旧';
+String get attachTooOld => embedNow.composerPlusTooOld;
 
 class ComposerPlus extends StatefulWidget {
   const ComposerPlus(
@@ -228,7 +230,7 @@ class _ComposerPlusState extends State<ComposerPlus> {
     listenable: widget.state,
     builder: (context, _) {
       final kinds = (widget.port as TermSessionPort).attachKinds(widget.session.sid);
-      if (kinds.isEmpty) return _row(t, '附件…', termNoAttach, null);
+      if (kinds.isEmpty) return _row(t, context.embedWords.composerPlusAttach, termNoAttach, null);
       final touch = touchPlatform(defaultTargetPlatform);
       final old = widget.state.tooOldForFiles(widget.session);
       return Column(
@@ -239,8 +241,8 @@ class _ComposerPlusState extends State<ComposerPlus> {
             if (i > 0) gap,
             _row(
                 t,
-                kind == AttachKind.files && !touch ? '附件…' : attachKindWord(kind),
-                old ? attachTooOld : (touch ? null : '也可以直接粘贴'),
+                kind == AttachKind.files && !touch ? context.embedWords.composerPlusAttach : attachKindWord(kind),
+                old ? attachTooOld : (touch ? null : context.embedWords.composerPlusOrPaste),
                 old
                     ? null
                     : () {
@@ -260,8 +262,8 @@ class _ComposerPlusState extends State<ComposerPlus> {
       final on = widget.session.profile.afterSend == AfterSend.pressReturn;
       return RappSwitchRow(
         key: const Key('composer-plus-return'),
-        label: '直接回车且隐藏',
-        note: '贴完按回车再收起',
+        label: context.embedWords.composerPlusReturnHide,
+        note: context.embedWords.composerPlusReturnHideNote,
         value: on,
         onChanged: widget.onReturnAfter,
       );
@@ -276,7 +278,7 @@ class _ComposerPlusState extends State<ComposerPlus> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
             children: [
-              Text('大小', style: TextStyle(color: t.text)),
+              Text(context.embedWords.composerPlusSize, style: TextStyle(color: t.text)),
               Expanded(
                 child: SliderTheme(
                   data: SliderTheme.of(context).copyWith(
@@ -317,20 +319,20 @@ class _ComposerPlusState extends State<ComposerPlus> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text('快捷区', key: const Key('composer-plus-quick'), style: TextStyle(color: t.muted)),
+            child: Text(context.embedWords.composerPlusQuick, key: const Key('composer-plus-quick'), style: TextStyle(color: t.muted)),
           ),
           RappSwitchRow(
               key: const Key('quick-auto-hide'),
-              label: '打字后自动收起',
+              label: context.embedWords.composerPlusAutoHide,
               value: st.quickAutoHide,
               onChanged: st.setQuickAutoHide),
           RappSwitchRow(
               key: const Key('quick-phrase-strip'),
-              label: '显示常用语条',
+              label: context.embedWords.composerPlusShowStrip,
               value: st.prefs.phraseStrip,
               onChanged: st.setPhraseStrip),
           RappSwitchRow(
-              key: const Key('quick-more'), label: '更多按键', value: st.prefs.keyBarMore, onChanged: st.setKeyBarMore),
+              key: const Key('quick-more'), label: context.embedWords.keyBarKeysMore, value: st.prefs.keyBarMore, onChanged: st.setKeyBarMore),
           InkWell(
             key: const Key('quick-edit-phrases'),
             onTap: () {
@@ -342,7 +344,7 @@ class _ComposerPlusState extends State<ComposerPlus> {
               height: 48,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Align(alignment: Alignment.centerLeft, child: Text('编辑常用语…', style: TextStyle(color: t.text))),
+                child: Align(alignment: Alignment.centerLeft, child: Text(context.embedWords.composerPlusEditPhrases, style: TextStyle(color: t.text))),
               ),
             ),
           ),
@@ -384,13 +386,13 @@ class _ComposerPlusState extends State<ComposerPlus> {
                     if (term)
                       _termAttach(t, rowGap)
                     else
-                      _row(t, '附件…', '也可以直接粘贴', () {
+                      _row(t, context.embedWords.composerPlusAttach, context.embedWords.composerPlusOrPaste, () {
                         _close();
                         widget.onAttach();
                       }),
                     rowGap,
-                    if (!term) ...[_row(t, '在远端复制', mac ? '⌘C' : 'Ctrl+C', widget.blocked ? null : _copy), rowGap],
-                    if (widget.history != null) ...[_row(t, '输入历史', null, _openHistory), rowGap],
+                    if (!term) ...[_row(t, context.embedWords.composerPlusCopyRemote, mac ? '⌘C' : 'Ctrl+C', widget.blocked ? null : _copy), rowGap],
+                    if (widget.history != null) ...[_row(t, context.embedWords.composerPlusHistory, null, _openHistory), rowGap],
                     if (widget.onReturnAfter != null) ...[_returnAfter(t), rowGap],
                     if (widget.zoom != null && widget.onZoom != null) ...[_zoomRow(t), rowGap],
                     _quickGroup(t),
@@ -413,7 +415,7 @@ class _ComposerPlusState extends State<ComposerPlus> {
                               const Spacer(),
                               Text('Esc', style: TextStyle(color: t.muted)),
                               const SizedBox(width: 8),
-                              Text('收起', style: TextStyle(color: t.text)),
+                              Text(context.commonWords.hide, style: TextStyle(color: t.text)),
                             ],
                           ),
                         ),
@@ -455,7 +457,7 @@ class _ComposerPlusState extends State<ComposerPlus> {
           child: RappButton.secondary(
             key: const Key('composer-plus'),
             label: '＋',
-            semanticLabel: '更多',
+            semanticLabel: context.embedWords.composerPlusMore,
             icon: Icons.add,
             size: 40 * widget.scale,
             onPressed: _toggle,

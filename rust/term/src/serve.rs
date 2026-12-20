@@ -3504,9 +3504,11 @@ mod tests {
     /// SF-261217-04: which projects a terminal's directory is in.
     #[test]
     fn projects_at_takes_the_deepest_directory_that_holds_it() {
-        let d = |id: &str, p: &str| (id.to_string(), PathBuf::from(p));
+        // A path from the root is absolute on Windows only with a drive: "/a" there becomes "C:/a".
+        let abs = |p: &str| if cfg!(windows) && p.starts_with('/') { format!("C:{p}") } else { p.to_string() };
+        let d = |id: &str, p: &str| (id.to_string(), PathBuf::from(abs(p)));
         let dirs = [d("rapp", "/Users/b/git/rapp"), d("sub", "/Users/b/git/rapp/website"), d("twin", "/Users/b/git/rapp"), d("x", "/Users/b/git/rapp2")];
-        let at = |c: &str| projects_at(std::path::Path::new(c), &dirs);
+        let at = |c: &str| projects_at(std::path::Path::new(&abs(c)), &dirs);
         assert_eq!(at("/Users/b/git/rapp"), ["rapp", "twin"], "the repo itself, both projects that share it");
         assert_eq!(at("/Users/b/git/rapp/.worktrees/sf/rust"), ["rapp", "twin"], "below it, a worktree too");
         assert_eq!(at("/Users/b/git/rapp/website/src"), ["sub"], "the deeper one only");
@@ -3514,8 +3516,8 @@ mod tests {
         assert!(at("/Users/b/git").is_empty(), "above it");
         assert!(at("/tmp").is_empty(), "elsewhere");
         assert!(at("git/rapp").is_empty(), "relative");
-        assert!(projects_at(std::path::Path::new("/a/b"), &[d("r", "a")]).is_empty(), "a relative record");
-        assert_eq!(projects_at(std::path::Path::new("/a/b"), &[d("r", "/a"), d("r", "/a/")]), ["r"], "each once");
+        assert!(projects_at(std::path::Path::new(&abs("/a/b")), &[d("r", "a")]).is_empty(), "a relative record");
+        assert_eq!(projects_at(std::path::Path::new(&abs("/a/b")), &[d("r", "/a"), d("r", "/a/")]), ["r"], "each once");
     }
 
     #[test]

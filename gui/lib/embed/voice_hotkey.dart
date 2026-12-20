@@ -1,5 +1,6 @@
 // How a voice hotkey reads in the settings row, and the recorder that turns the keys a user
 // presses into a new one. Acceptance rules live in voice_key_gate.dart (`acceptsCombo`).
+import '../l10n/embed/embed_words.dart';
 import 'voice_key_gate.dart';
 
 const int _shift = 1 << 17;
@@ -7,16 +8,25 @@ const int _control = 1 << 18;
 const int _option = 1 << 19;
 const int _command = 1 << 20;
 
-const _modifierNames = {
-  61: '右 ⌥',
-  58: '左 ⌥',
-  62: '右 ⌃',
-  59: '左 ⌃',
-  60: '右 ⇧',
-  56: '左 ⇧',
-  54: '右 ⌘',
-  55: '左 ⌘',
-  63: 'Fn',
+/// Each modifier key: which side (true: right, false: left, null: none) and its symbol.
+const _modifierKeys = <int, (bool?, String)>{
+  61: (true, '⌥'),
+  58: (false, '⌥'),
+  62: (true, '⌃'),
+  59: (false, '⌃'),
+  60: (true, '⇧'),
+  56: (false, '⇧'),
+  54: (true, '⌘'),
+  55: (false, '⌘'),
+  63: (null, 'Fn'),
+};
+
+/// 「右 ⌥」 / 「Right ⌥」, 「Fn」: a modifier's name in the app's language.
+String? _modifierName(int keyCode) => switch (_modifierKeys[keyCode]) {
+  null => null,
+  (null, final k) => k,
+  (true, final k) => embedNow.voiceHotkeyRight(k),
+  (false, final k) => embedNow.voiceHotkeyLeft(k),
 };
 
 /// ANSI macOS virtual key codes to key names.
@@ -38,7 +48,7 @@ const _pcKeyNames = {36: 'Enter', 76: 'Enter', 51: 'Backspace', 117: 'Delete'};
 /// A key with modifiers as the platform writes it: 「⌃⌥↩」 on macOS, 「Ctrl+Alt+Enter」 on Windows and Linux.
 String comboName(int keyCode, int modifiers, {bool linux = false, bool windows = false}) {
   final m = modifiers;
-  final key = (linux || windows ? _pcKeyNames[keyCode] : null) ?? _keyNames[keyCode] ?? '键 $keyCode';
+  final key = (linux || windows ? _pcKeyNames[keyCode] : null) ?? _keyNames[keyCode] ?? embedNow.voiceHotkeyKeyCode(keyCode);
   if (linux || windows) {
     return [
       if (m & _control != 0) 'Ctrl',
@@ -54,10 +64,10 @@ String comboName(int keyCode, int modifiers, {bool linux = false, bool windows =
 
 /// 「长按 右 ⌥」, 「按住 ⌃⌥Space」 or 「关」.
 String voiceHotkeyLabel(VoiceHotkey h, {bool linux = false, bool windows = false}) {
-  if (h.isOff) return '关';
+  if (h.isOff) return embedNow.voiceHotkeyOff;
   final metaName = windows ? 'Win' : 'Super';
   if (h.isModifier) {
-    var name = _modifierNames[h.keyCode] ?? '键 ${h.keyCode}';
+    var name = _modifierName(h.keyCode) ?? embedNow.voiceHotkeyKeyCode(h.keyCode);
     if (linux || windows) {
       name = name
           .replaceAll('⌥', 'Alt')
@@ -65,9 +75,9 @@ String voiceHotkeyLabel(VoiceHotkey h, {bool linux = false, bool windows = false
           .replaceAll('⇧', 'Shift')
           .replaceAll('⌘', metaName);
     }
-    return '长按 $name';
+    return embedNow.voiceHotkeyLongPress(name);
   }
-  return '按住 ${comboName(h.keyCode, h.modifiers, linux: linux, windows: windows)}';
+  return embedNow.voiceHotkeyHold(comboName(h.keyCode, h.modifiers, linux: linux, windows: windows));
 }
 
 sealed class RecordOutcome {

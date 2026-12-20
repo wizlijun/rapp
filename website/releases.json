@@ -1,11 +1,71 @@
 [
   {
+    "tag_name": "v0.15.248",
+    "name": "rApp 0.15.248",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-19T16:50:36Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.248",
+    "body": "English, Chinese, and Japanese (Beta) interface across all platforms\n- Switch between English, Chinese, and Japanese (Beta) in the language menu, with English as the default\n- Full localization across macOS, iOS, Android, Linux, Windows installer, and the headless Linux package\n- Status messages, prompts, and built-in app preset names now follow your chosen language (custom names stay as written)\n- Compatible with 0.15.35 and later\n\n全端支持多语言：English、中文、日本語 (Beta)\n- 可在语言菜单切换 English、中文、日本語 (Beta)，默认英文优先\n- 覆盖 macOS、iOS、Android、Linux、Windows 安装包及无界面 Linux 包的全部界面文字\n- 服务提示、错误信息和内置应用配置名会随所选语言切换（自定义名称保持原样）\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "English, Chinese, and Japanese (Beta) interface across all platforms\n- Switch between English, Chinese, and Japanese (Beta) in the language menu, with English as the default\n- Full localization across macOS, iOS, Android, Linux, Windows installer, and the headless Linux package\n- Status messages, prompts, and built-in app preset names now follow your chosen language (custom names stay as written)\n- Compatible with 0.15.35 and later",
+      "zh": "全端支持多语言：English、中文、日本語 (Beta)\n- 可在语言菜单切换 English、中文、日本語 (Beta)，默认英文优先\n- 覆盖 macOS、iOS、Android、Linux、Windows 安装包及无界面 Linux 包的全部界面文字\n- 服务提示、错误信息和内置应用配置名会随所选语言切换（自定义名称保持原样）\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1937,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.248/latest.json"
+      },
+      {
+        "name": "rapp-0.15.248-android-arm64.apk",
+        "size": 86875413,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.248/rapp-0.15.248-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.248-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.248/rapp-0.15.248-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.248-linux-arm64-headless.tar.gz",
+        "size": 14979752,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.248/rapp-0.15.248-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.248-macos-arm64.pkg",
+        "size": 52581428,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.248/rapp-0.15.248-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.248-macos-arm64.zip",
+        "size": 52634964,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.248/rapp-0.15.248-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.248-macos-x86_64.pkg",
+        "size": 48038728,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.248/rapp-0.15.248-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.248-macos-x86_64.zip",
+        "size": 48092422,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.248/rapp-0.15.248-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.247",
     "name": "rApp 0.15.247",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-12-18T16:36:42Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.247",
+    "body": "修复一台设备多个同名 Host 终端和 agy 识别问题\n- 一台设备只认一个 Host 终端：同名新终端不会抢走 Host 标记，旧 Host 退出后才会认下仍在跑的那个\n- 使用 agy 当 Host 时，前台程序显示为 antigravity 也能正确认出 Host 在线，不再误报离线\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "修复一台设备多个同名 Host 终端和 agy 识别问题\n- 一台设备只认一个 Host 终端：同名新终端不会抢走 Host 标记，旧 Host 退出后才会认下仍在跑的那个\n- 使用 agy 当 Host 时，前台程序显示为 antigravity 也能正确认出 Host 在线，不再误报离线\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -56,6 +116,11 @@
     "prerelease": false,
     "published_at": "2026-12-18T13:14:45Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.246",
+    "body": "接入 DeepSeek Harness（dsh-tui）\n- rApp 现在认得 DeepSeek Harness（dsh-tui），确认框只有你本人能答，不能被脚本代点\n- 手机端可以直接回答 dsh-tui 的确认框和提问\n- 支持 dsh-tui 的会话接回、模型档位和命令条，Host 也已认得这个工具\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "接入 DeepSeek Harness（dsh-tui）\n- rApp 现在认得 DeepSeek Harness（dsh-tui），确认框只有你本人能答，不能被脚本代点\n- 手机端可以直接回答 dsh-tui 的确认框和提问\n- 支持 dsh-tui 的会话接回、模型档位和命令条，Host 也已认得这个工具\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -106,6 +171,11 @@
     "prerelease": false,
     "published_at": "2026-12-18T11:46:35Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.245",
+    "body": "拖卡片即可交给 Host 接管，修正 agy 计量\n- 接管的终端卡片会挂在 Host 名下并标出「接管」，可从菜单交给 Host 或收回，也可从 Host 卡片点「接管终端…」\n- 支持把终端卡片直接拖到 Host 卡片上交接，拖回「终端」区域即可收回\n- 修正 agy 的用量、工时、子代理和费用统计，更准确\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "拖卡片即可交给 Host 接管，修正 agy 计量\n- 接管的终端卡片会挂在 Host 名下并标出「接管」，可从菜单交给 Host 或收回，也可从 Host 卡片点「接管终端…」\n- 支持把终端卡片直接拖到 Host 卡片上交接，拖回「终端」区域即可收回\n- 修正 agy 的用量、工时、子代理和费用统计，更准确\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -171,6 +241,11 @@
     "prerelease": false,
     "published_at": "2026-12-18T10:01:04Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.244",
+    "body": "终端可以交给 Host 接管，重启后自动回来\n- 正在跑的文本终端可以交给 Host 接管，也可以随时收回\n- 交给 Host 接管的终端在服务重启后会自动恢复，并在 Host 状态和终端列表里标明\n- Host 巡检会自动盯住接管的终端，做完、出错或等确认时会及时提醒\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "终端可以交给 Host 接管，重启后自动回来\n- 正在跑的文本终端可以交给 Host 接管，也可以随时收回\n- 交给 Host 接管的终端在服务重启后会自动恢复，并在 Host 状态和终端列表里标明\n- Host 巡检会自动盯住接管的终端，做完、出错或等确认时会及时提醒\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -251,6 +326,11 @@
     "prerelease": false,
     "published_at": "2026-12-18T08:01:11Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.243",
+    "body": "新增无界面 Linux ARM64 被控端，命令行补齐密码和中继设置\n- 新增无界面 Linux ARM64 安装包（适合 Jetson 等无桌面设备），用 tmux 托管终端并支持在线升级和启动失败自动回滚\n- 命令行新增设置被控端密码、配置或关闭中继、保存升级代理的命令\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "新增无界面 Linux ARM64 被控端，命令行补齐密码和中继设置\n- 新增无界面 Linux ARM64 安装包（适合 Jetson 等无桌面设备），用 tmux 托管终端并支持在线升级和启动失败自动回滚\n- 命令行新增设置被控端密码、配置或关闭中继、保存升级代理的命令\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -316,6 +396,11 @@
     "prerelease": false,
     "published_at": "2026-12-18T04:57:45Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.242",
+    "body": "公共服务连不上时会在界面提醒原因\n- 中继、中心服务或分享外链连不上超过 30 秒时，总览、iPad 和手机首页会显示提醒条和原因\n- 手机「我的设备」里也会标出因中继连不上而受影响的设备\n- 本机服务出去的中继路断开时会自动换端口重连，端口列表不再误写成「离线」\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "公共服务连不上时会在界面提醒原因\n- 中继、中心服务或分享外链连不上超过 30 秒时，总览、iPad 和手机首页会显示提醒条和原因\n- 手机「我的设备」里也会标出因中继连不上而受影响的设备\n- 本机服务出去的中继路断开时会自动换端口重连，端口列表不再误写成「离线」\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -386,6 +471,11 @@
     "prerelease": false,
     "published_at": "2026-12-18T02:14:50Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.241",
+    "body": "电脑上手卡片顺序调整\n- 电脑上的第一次上手卡片顺序改为：先加上另一台设备，再开第一个终端，最后授权让这台电脑可以被连\n- 卡片一出来第一步就会直接显示二维码，三步都完成后收成「上手完成」\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "电脑上手卡片顺序调整\n- 电脑上的第一次上手卡片顺序改为：先加上另一台设备，再开第一个终端，最后授权让这台电脑可以被连\n- 卡片一出来第一步就会直接显示二维码，三步都完成后收成「上手完成」\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -441,6 +531,11 @@
     "prerelease": false,
     "published_at": "2026-12-17T20:16:37Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.240",
+    "body": "第一次上手引导、常驻终端自动重开与画布外观\n- 新增第一次上手卡片：手机和平板以扫码加设备为主，电脑引导授权、扫码和开第一个终端\n- 常驻终端被带走后会自动重开；画布外观新增「跟随 rApp / 浅色 / 深色」可选\n- 项目经理可在界面查看和设置；Host 开的终端按所在仓库自动归项目（终端和看卡片两台都需升新版）\n- 有人正在 Host 终端里打字时，发来的消息会先排队，停手后再送\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "第一次上手引导、常驻终端自动重开与画布外观\n- 新增第一次上手卡片：手机和平板以扫码加设备为主，电脑引导授权、扫码和开第一个终端\n- 常驻终端被带走后会自动重开；画布外观新增「跟随 rApp / 浅色 / 深色」可选\n- 项目经理可在界面查看和设置；Host 开的终端按所在仓库自动归项目（终端和看卡片两台都需升新版）\n- 有人正在 Host 终端里打字时，发来的消息会先排队，停手后再送\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -496,6 +591,11 @@
     "prerelease": false,
     "published_at": "2026-12-17T17:54:59Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.239",
+    "body": "项目经理，以及从连接窗口打开主界面\n- 每个项目可以指派一个负责的 Host 当项目经理，记在中心服务\n- 项目列表里显示项目经理，发消息给 Host 时可以指定项目\n- Mac 上连接窗口收到「打开 rApp」时，会启动主界面，或把正在运行的主界面叫出来\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "项目经理，以及从连接窗口打开主界面\n- 每个项目可以指派一个负责的 Host 当项目经理，记在中心服务\n- 项目列表里显示项目经理，发消息给 Host 时可以指定项目\n- Mac 上连接窗口收到「打开 rApp」时，会启动主界面，或把正在运行的主界面叫出来\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -551,6 +651,11 @@
     "prerelease": false,
     "published_at": "2026-12-16T23:34:47Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.238",
+    "body": "AI 命令行没登录时不再卡死\n- 小弟里的 AI 命令行没登录或查不出登录状态时，不再硬塞默认模型，照原样启动并给出提示\n- 小弟没登录时会进「需要你」，叫醒 Host\n- 认得 agy 首次登录页\n- 终端名带特殊换行符的设备，不再被当成不在线\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "AI 命令行没登录时不再卡死\n- 小弟里的 AI 命令行没登录或查不出登录状态时，不再硬塞默认模型，照原样启动并给出提示\n- 小弟没登录时会进「需要你」，叫醒 Host\n- 认得 agy 首次登录页\n- 终端名带特殊换行符的设备，不再被当成不在线\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -606,6 +711,11 @@
     "prerelease": false,
     "published_at": "2026-12-16T05:53:24Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.237",
+    "body": "rApp 可以操作自己了，Host 之间通讯放开\n- 解锁「rApp 不能操作自己」的限制，批准按钮的点击不再被拦\n- 同一把钥匙下的非公共设备之间，Host 可以互相通讯\n- 「在干活」画布只放 rApp 的会话，跨设备显示，卡片上写设备和派活的 Host\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "rApp 可以操作自己了，Host 之间通讯放开\n- 解锁「rApp 不能操作自己」的限制，批准按钮的点击不再被拦\n- 同一把钥匙下的非公共设备之间，Host 可以互相通讯\n- 「在干活」画布只放 rApp 的会话，跨设备显示，卡片上写设备和派活的 Host\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -661,6 +771,11 @@
     "prerelease": false,
     "published_at": "2026-12-16T04:42:56Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.236",
+    "body": "新画布：在干活、昨天今天接下来\n- 新增「在干活」画布，只放正在干活的会话，按大模块分泳道\n- 新增「昨天 / 今天 / 接下来」三栏画布，每张卡写出处\n- 画布的容器、卡片、便签改成半透明，跟着主题色走\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "新画布：在干活、昨天今天接下来\n- 新增「在干活」画布，只放正在干活的会话，按大模块分泳道\n- 新增「昨天 / 今天 / 接下来」三栏画布，每张卡写出处\n- 画布的容器、卡片、便签改成半透明，跟着主题色走\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -716,6 +831,11 @@
     "prerelease": false,
     "published_at": "2026-12-15T14:39:02Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.235",
+    "body": "设置页保留档案，更新支持走代理\n- 所有端的设置页里都保留「档案」标签\n- 去掉了重复弹出的身份窗口和单独的档案页\n- 命令行更新新增 --proxy，支持 http、https、socks5、socks5h 代理\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "设置页保留档案，更新支持走代理\n- 所有端的设置页里都保留「档案」标签\n- 去掉了重复弹出的身份窗口和单独的档案页\n- 命令行更新新增 --proxy，支持 http、https、socks5、socks5h 代理\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -771,6 +891,11 @@
     "prerelease": false,
     "published_at": "2026-12-14T16:59:59Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.234",
+    "body": "卡片更干净，每张都能直接退出\n- 已经结束的终端不再占一张卡片\n- 所有卡片的菜单里都有「退出」\n- 钉住的卡片不再多出一张重复的占位卡\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "卡片更干净，每张都能直接退出\n- 已经结束的终端不再占一张卡片\n- 所有卡片的菜单里都有「退出」\n- 钉住的卡片不再多出一张重复的占位卡\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -826,6 +951,11 @@
     "prerelease": false,
     "published_at": "2026-12-14T15:59:09Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.233",
+    "body": "终端历史里的路径能点开了\n- 终端历史里带下划线的文件路径，现在点了就能打开\n- 被控端升级到这一版才生效\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "终端历史里的路径能点开了\n- 终端历史里带下划线的文件路径，现在点了就能打开\n- 被控端升级到这一版才生效\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -881,6 +1011,11 @@
     "prerelease": false,
     "published_at": "2026-12-14T09:32:52Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.231",
+    "body": "项目里直接打开画布\n- 项目视图的「项目」块上多了「画布」入口，点一下就打开这个项目的画布\n- 项目还没有画布时，给你 3 个示例，照着就能起一张\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "项目里直接打开画布\n- 项目视图的「项目」块上多了「画布」入口，点一下就打开这个项目的画布\n- 项目还没有画布时，给你 3 个示例，照着就能起一张\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -936,6 +1071,11 @@
     "prerelease": false,
     "published_at": "2026-12-14T08:44:22Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.230",
+    "body": "分享出去的文档更好读了\n- 分享外链打开的页面，开头的文档信息默认折叠起来，正文直接露出来\n- 文档里的 mermaid 流程图会画成图，不再是一段代码\n- 暗色模式下，图里的灰字调亮了，看得清\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "分享出去的文档更好读了\n- 分享外链打开的页面，开头的文档信息默认折叠起来，正文直接露出来\n- 文档里的 mermaid 流程图会画成图，不再是一段代码\n- 暗色模式下，图里的灰字调亮了，看得清\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -991,6 +1131,11 @@
     "prerelease": false,
     "published_at": "2026-12-14T07:00:10Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.229",
+    "body": "开着「用远端输入法」时，打字直接进远端\n- 打开「用远端输入法」后，在远程画面上打字母，直接交给远端的输入法，不再弹出写作版\n- 分出去的窗口也照这个开关来\n- Windows 被控端切换输入法更稳\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "开着「用远端输入法」时，打字直接进远端\n- 打开「用远端输入法」后，在远程画面上打字母，直接交给远端的输入法，不再弹出写作版\n- 分出去的窗口也照这个开关来\n- Windows 被控端切换输入法更稳\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -1046,6 +1191,11 @@
     "prerelease": false,
     "published_at": "2026-12-14T04:37:02Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.227",
+    "body": "项目画布可以从全景和手机首页直接打开\n- 全景和手机首页多了画布入口，点一下就进项目画布\n- 中心服务连不上时，画布会去问上次给它内容的那台设备\n- 空画布给出的 rapp ctx here 命令可以直接粘贴运行，名字带空格也不会出错\n- 全景里的画布块和第一排其他块字号统一\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "项目画布可以从全景和手机首页直接打开\n- 全景和手机首页多了画布入口，点一下就进项目画布\n- 中心服务连不上时，画布会去问上次给它内容的那台设备\n- 空画布给出的 rapp ctx here 命令可以直接粘贴运行，名字带空格也不会出错\n- 全景里的画布块和第一排其他块字号统一\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -1101,6 +1251,11 @@
     "prerelease": false,
     "published_at": "2026-12-14T03:50:21Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.226",
+    "body": "⌘T 新建终端能取消，出错时说得准\n- ⌘T 新建终端时可以点「取消」，等待时间也缩短了；失败时只说查实的原因，没有授权框就不会叫你点允许\n- 带按钮的提示条右边有 ×，10 秒后自己收起\n- 总览顶部各块字号、排版统一；「今日算力」写成「12.4/6.2h」\n- Host 设置的模型表里，点格子就能换模型；用 opencode 或 agy 时，按它们自己的模型列表选\n- 新版本发布后，开着巡检的设备会叫醒 Host 升级\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "⌘T 新建终端能取消，出错时说得准\n- ⌘T 新建终端时可以点「取消」，等待时间也缩短了；失败时只说查实的原因，没有授权框就不会叫你点允许\n- 带按钮的提示条右边有 ×，10 秒后自己收起\n- 总览顶部各块字号、排版统一；「今日算力」写成「12.4/6.2h」\n- Host 设置的模型表里，点格子就能换模型；用 opencode 或 agy 时，按它们自己的模型列表选\n- 新版本发布后，开着巡检的设备会叫醒 Host 升级\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -1171,6 +1326,11 @@
     "prerelease": false,
     "published_at": "2026-12-14T01:37:10Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.225",
+    "body": "在电脑上也能批准 Host 的定时任务\n- 电脑上也能批准别的设备上 Host 的定时命令；电脑的「放行」页可以选别的设备\n- 远程终端里的相对路径，现在能点开、能下载了\n- 总览底部点项目、点自由区的卡片，直接进它的全景\n- 新开关「汇报位置」：打开后，你点卡片时顺带记下所在位置，交给中心服务；30 分钟最多记一次\n- 项目画布有了第一版画布页\n- 安全：rApp 不再操作自己的界面；「批准」这类按钮只认真的点击\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "在电脑上也能批准 Host 的定时任务\n- 电脑上也能批准别的设备上 Host 的定时命令；电脑的「放行」页可以选别的设备\n- 远程终端里的相对路径，现在能点开、能下载了\n- 总览底部点项目、点自由区的卡片，直接进它的全景\n- 新开关「汇报位置」：打开后，你点卡片时顺带记下所在位置，交给中心服务；30 分钟最多记一次\n- 项目画布有了第一版画布页\n- 安全：rApp 不再操作自己的界面；「批准」这类按钮只认真的点击\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -1226,6 +1386,11 @@
     "prerelease": false,
     "published_at": "2026-12-14T00:48:31Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.224",
+    "body": "给 Host 送一句话，今日算力看得更清楚\n- 新命令 rapp host send：给 Host 送一句话，收不下会直接告诉你，别的设备上的 Host 也能送\n- 「今日算力」同时显示「工时 / 忙碌」两个数，工时在前；离线的卡片也看得全\n- 常驻的终端不算进同时 8 个的上限，另外最多 4 个；卡片标题后标「常驻」\n- 就地写作条先关掉：用中文输入法打字不再弹写作条，和 0.15.222 之前一样\n- 新命令 rapp gather，为项目画布收集内容（画布界面还没上）\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "给 Host 送一句话，今日算力看得更清楚\n- 新命令 rapp host send：给 Host 送一句话，收不下会直接告诉你，别的设备上的 Host 也能送\n- 「今日算力」同时显示「工时 / 忙碌」两个数，工时在前；离线的卡片也看得全\n- 常驻的终端不算进同时 8 个的上限，另外最多 4 个；卡片标题后标「常驻」\n- 就地写作条先关掉：用中文输入法打字不再弹写作条，和 0.15.222 之前一样\n- 新命令 rapp gather，为项目画布收集内容（画布界面还没上）\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -1281,6 +1446,11 @@
     "prerelease": false,
     "published_at": "2026-12-13T14:38:59Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.223",
+    "body": "手机上打字更快：先系统键盘，再输入板\n- 手机上点键盘按钮，先只弹出系统键盘，打的字直接送到远端\n- 5 秒内再点一下，出来输入板；过了 5 秒再点，全部收起\n- 输入板开着时点「收起」和以前一样；iPad 和电脑不变\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "手机上打字更快：先系统键盘，再输入板\n- 手机上点键盘按钮，先只弹出系统键盘，打的字直接送到远端\n- 5 秒内再点一下，出来输入板；过了 5 秒再点，全部收起\n- 输入板开着时点「收起」和以前一样；iPad 和电脑不变\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -1351,6 +1521,11 @@
     "prerelease": false,
     "published_at": "2026-12-13T12:21:39Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.222",
+    "body": "在终端和 Mac 画面上直接打中文\n- 本机用中文输入法时，在终端或 Mac 的远程画面上一打字，就在光标处出现一条写作条，直接写中文\n- 写作条就是写作版的单行样子：回车发送，Esc 或点画面收起，草稿留着\n- 不想用写作条，可以在 app 配置的「在画面上打中文」里换成「打开写作版」\n- 总览里拖设备名就能调整设备的顺序，只改这台电脑上的显示\n- Host 在岗但缺设置文件时，会自动补上默认设置\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "在终端和 Mac 画面上直接打中文\n- 本机用中文输入法时，在终端或 Mac 的远程画面上一打字，就在光标处出现一条写作条，直接写中文\n- 写作条就是写作版的单行样子：回车发送，Esc 或点画面收起，草稿留着\n- 不想用写作条，可以在 app 配置的「在画面上打中文」里换成「打开写作版」\n- 总览里拖设备名就能调整设备的顺序，只改这台电脑上的显示\n- Host 在岗但缺设置文件时，会自动补上默认设置\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -1391,6 +1566,11 @@
     "prerelease": false,
     "published_at": "2026-12-13T11:32:49Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.221",
+    "body": "回到 rApp 时自动重连，不打扰你\n- rApp 回到前台、窗口恢复或解开应用锁时，会安静地重连各台设备，不弹提示\n- 重连时灯先显示「连接中」，15 秒还没连上才显示离线并写明原因\n- 折叠的设备不去碰，已经连着的不动；因为断网关掉的会话会重新打开\n- Host 用 rapp app 时还能清空输入框、按几个键，回车前先读一遍框里的字请你确认\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "回到 rApp 时自动重连，不打扰你\n- rApp 回到前台、窗口恢复或解开应用锁时，会安静地重连各台设备，不弹提示\n- 重连时灯先显示「连接中」，15 秒还没连上才显示离线并写明原因\n- 折叠的设备不去碰，已经连着的不动；因为断网关掉的会话会重新打开\n- Host 用 rapp app 时还能清空输入框、按几个键，回车前先读一遍框里的字请你确认\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",
@@ -1431,6 +1611,11 @@
     "prerelease": false,
     "published_at": "2026-12-13T10:32:05Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.220",
+    "body": "「今日算力」的数准了\n- 离线的设备按它今天最后一次报的数算；超过 30 分钟没更新的不算进去\n- 别的时区的设备按这里的「今天」重算；同一个会话只算一次\n- 菜单顶上可以手动刷新，看得到最后更新时间；没算进去的那一行会变淡\n- 菜单从块的左下角往右下展开，放不下时往左\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "",
+      "zh": "「今日算力」的数准了\n- 离线的设备按它今天最后一次报的数算；超过 30 分钟没更新的不算进去\n- 别的时区的设备按这里的「今天」重算；同一个会话只算一次\n- 菜单顶上可以手动刷新，看得到最后更新时间；没算进去的那一行会变淡\n- 菜单从块的左下角往右下展开，放不下时往左\n- 和 0.15.35 以后的版本互通"
+    },
     "assets": [
       {
         "name": "latest.json",

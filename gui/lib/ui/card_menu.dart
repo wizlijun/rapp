@@ -15,6 +15,9 @@ import 'package:flutter/rendering.dart'
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import 'card_detail.dart';
 import 'card_lines.dart' show CardKindIcon;
 import 'project_tags.dart' show ProjectSection, ProjectTarget, withProjectHold;
@@ -93,10 +96,13 @@ class CardMenu {
 
 final _labelKeys = {const Key('label-edit'), const Key('label-reset')};
 
+/// Words made outside a widget, in the app's language.
+UiAL10n get _words => lookupUiAL10n(currentLanguage.locale);
+
 /// 「改标题和备注…」: the label dialog. Grey while the device is off line.
 CardMenuAction labelEditAction(LabelEdit e) => CardMenuAction(
       key: const Key('label-edit'),
-      label: '改标题和备注…',
+      label: _words.cardMenuEditLabel,
       enabled: !e.offline,
       onPick: (c, _) => showDialog<void>(context: c, animationStyle: popupMotion(c), builder: (_) => LabelDialog(edit: e)),
     );
@@ -108,7 +114,7 @@ List<CardMenuAction> labelActions(LabelEdit? e) => [
       if (e != null && e.label != null)
         CardMenuAction(
           key: const Key('label-reset'),
-          label: '还原',
+          label: _words.cardMenuReset,
           enabled: !e.offline,
           onPick: (_, _) => resetLabel(e),
         ),
@@ -118,16 +124,16 @@ List<CardMenuAction> labelActions(LabelEdit? e) => [
 Future<void> resetLabel(LabelEdit e) async {
   try {
     await e.reset();
-    e.say('已还原，标题回到 ${e.defaultTitle}');
+    e.say(_words.cardMenuResetDone(e.defaultTitle));
   } catch (err) {
-    e.say('还原失败：$err');
+    e.say(_words.cardMenuResetFailed('$err'));
   }
 }
 
 /// 「详情…」: the card in full ([showCardDetail]).
 CardMenuAction detailAction(CardDetail d) => CardMenuAction(
       key: const Key('menu-detail'),
-      label: '详情…',
+      label: _words.cardMenuDetail,
       onPick: (c, at) => showCardDetail(c, d, at: at),
     );
 
@@ -135,7 +141,7 @@ CardMenuAction detailAction(CardDetail d) => CardMenuAction(
 /// the size it is looked at.
 CardMenuAction termResetAction(VoidCallback onReset) => CardMenuAction(
       key: const Key('menu-term-reset'),
-      label: '复位窗口',
+      label: _words.cardMenuResetWindow,
       onPick: (_, _) async => onReset(),
     );
 
@@ -390,7 +396,7 @@ class _CardMenuBodyState extends State<_CardMenuBody> {
             if (identical(a, lastLabel))
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                child: Text('设备离线，连上后再改', style: theme.textTheme.bodySmall?.copyWith(color: t.muted)),
+                child: Text(context.uiAWords.cardMenuOfflineNote, style: theme.textTheme.bodySmall?.copyWith(color: t.muted)),
               ),
           ],
         ];
@@ -824,7 +830,7 @@ class _CardGesturesState extends State<CardGestures> {
       label: label,
       onTap: onTap,
       onLongPress: m == null ? null : () => open(middle(context)),
-      customSemanticsActions: m == null ? null : {const CustomSemanticsAction(label: '菜单'): () => open(middle(context))},
+      customSemanticsActions: m == null ? null : {CustomSemanticsAction(label: context.uiAWords.cardMenuMenu): () => open(middle(context))},
       child: _MoreScope(anchor: _anchor, child: body),
     );
     if (m == null) return card;

@@ -2,7 +2,7 @@ name: rapp
 description: "rapp desktop GUI: client manager, and the connection manager with --cm."
 publish_to: 'none'
 
-version: 0.15.247+303
+version: 0.15.248+304
 
 environment:
   sdk: ^3.12.1
@@ -14,6 +14,9 @@ dependencies:
   ffi: ^2.2.0
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
   local_auth: ^3.0.3
   markdown: ^7.3.0
   qr: ^4.0.0
@@ -31,6 +34,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # Each slice's ARB files under lib/l10n/<slice>/ make one localizations class (scripts/gen-l10n.sh).
+  generate: true
   assets:
     - assets/tray_icon.png
     - assets/tray_icon.ico

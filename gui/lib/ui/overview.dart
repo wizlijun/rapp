@@ -10,6 +10,9 @@ import '../canvas/canvas_entry.dart' show canvasEntryWords, openProjectCanvas;
 import '../canvas/canvas_index.dart' show canvasName;
 import '../embed/traffic_label.dart';
 import '../layout/layout_area.dart' show SlopDraggable;
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import '../host_presence.dart';
 import '../host_profile_model.dart' show HostProfilesScope;
 import '../hub_client.dart' show TermRow;
@@ -275,7 +278,7 @@ class Overview extends StatelessWidget {
                     state: state,
                     entries: inScoped,
                     scopeName: scope.projectId == null
-                        ? '自由区'
+                        ? context.uiMWords.overviewFreeZone
                         : state.projects.where((p) => p.id == scope.projectId).firstOrNull?.name ?? '',
                     cols: scopeCols)
                 : _MetricsRow(state: state, entries: entries),
@@ -399,7 +402,7 @@ class Overview extends StatelessWidget {
                   key: const ValueKey('ov-other-fold-widget'),
                   foldKey: 'ov-other-fold',
                   count: otherCount,
-                  label: '其他 $otherCount 个项目',
+                  label: context.uiMWords.overviewOtherProjects(otherCount),
                   waiting: (includeFreeZone && state.freeZoneWaiting) || outProjects.any((p) => state.projectWaiting(p.id)),
                   resetToken: state.scopeEpoch,
                   children: [
@@ -451,16 +454,16 @@ class _MetricsRow extends StatelessWidget {
   final List<DeviceColumn>? cols;
 
   /// The 画布 block of [project]: what its canvas is like; a tap opens it.
-  _MetricCell _canvasCell(RappTokens t, String project) {
+  _MetricCell _canvasCell(RappTokens t, UiML10n w, String project) {
     final open = state.canvas;
     final away = open != null && open.project == project && state.canvasDetached
-        ? (open.file == null ? '画布' : canvasName(open.file!))
+        ? (open.file == null ? w.overviewCanvas : canvasName(open.file!))
         : null;
     final words = canvasEntryWords(state.canvasIndex.of(project), now: state.now(), away: away);
     return _MetricCell(
       cellKey: 'count-canvas',
       mark: Icon(Icons.dashboard_outlined, size: 14, color: t.muted),
-      title: '画布',
+      title: w.overviewCanvas,
       value: words.value,
       sub: words.sub,
       name: true,
@@ -496,15 +499,16 @@ class _MetricsRow extends StatelessWidget {
         n != 0 || filter == f ? (_) => state.toggleWallFilter(f) : null;
     // 本机 is always up; the lamp goes out when no device of the scope (in 全部: no added one) is.
     final allOff = scope == null ? devices > 1 && online <= 1 : online == 0;
+    final w = context.uiMWords;
     final cells = <_MetricCell>[
       if (scopeName case final name?)
         _MetricCell(
           cellKey: 'count-project',
           mark: Icon(Icons.folder_outlined, size: 14, color: t.muted),
-          title: '项目',
+          title: w.overviewProject,
           value: name,
           name: true,
-          sub: '${entries.length} 个会话',
+          sub: w.overviewSessions(entries.length),
           // 项目经理 on the block itself (ctx-project-pm): who runs this project, or 「设项目经理」; a tap picks one.
           // The 画布 block beside it opens the canvas.
           action: switch (state.currentProject) {
@@ -523,14 +527,14 @@ class _MetricsRow extends StatelessWidget {
         ),
       // The project's canvas, beside it (canvas plan C14): a project's scope only, where there is a canvas page.
       if (state.currentProject case final project? when scopeName != null && caps.canvas != CanvasHost.none)
-        _canvasCell(t, project),
+        _canvasCell(t, w, project),
       _MetricCell(
         cellKey: 'count-waiting',
         mark: StatusLamp(c.waiting == 0 && c.disconnected != 0 ? Lamp.disconnected : Lamp.waiting, size: 14),
-        title: '等你',
+        title: w.overviewWaiting,
         value: '${c.waiting}',
         muted: c.waiting == 0,
-        sub: c.disconnected == 0 ? '' : '已断开 ${c.disconnected}',
+        sub: c.disconnected == 0 ? '' : w.overviewDisconnected(c.disconnected),
         alert: c.waiting != 0 ? Lamp.waiting : (c.disconnected != 0 ? Lamp.disconnected : null),
         onTap: filterTap(WallFilter.waiting, needs),
         selected: filter == WallFilter.waiting,
@@ -538,27 +542,27 @@ class _MetricsRow extends StatelessWidget {
       _MetricCell(
         cellKey: 'count-busy',
         mark: StatusLamp(c.active == 0 ? Lamp.idle : Lamp.active, size: 14),
-        title: '在忙/空闲',
+        title: w.overviewBusyIdle,
         value: '${c.active}/${c.idle}',
         muted: c.active == 0 && c.idle == 0,
-        sub: c.connecting == 0 ? '' : '连接中 ${c.connecting}',
+        sub: c.connecting == 0 ? '' : w.overviewConnecting(c.connecting),
         onTap: filterTap(WallFilter.busy, c.active),
         selected: filter == WallFilter.busy,
       ),
       _MetricCell(
         cellKey: 'count-devices',
         mark: StatusLamp(allOff ? Lamp.offline : Lamp.active, size: 14),
-        title: '设备 忙/在线',
+        title: w.overviewDevicesBusyOnline,
         value: '${busyDevices(entries).clamp(0, online)}/$online',
         muted: allOff,
-        sub: load == null ? '共 $devices 台' : '余力 ${load.headroom} · ${tightestWord(load)}',
+        sub: load == null ? w.overviewDeviceTotal(devices) : '${w.overviewHeadroom('${load.headroom}')} · ${tightestWord(load)}',
         subColour: load == null ? null : loadColour(t, load.level),
         onTap: (_) => state.showPanel(PanelTab.devices),
       ),
       _MetricCell(
         cellKey: 'count-compute',
         mark: Icon(Icons.bolt, size: 14, color: t.muted),
-        title: '今日算力',
+        title: w.overviewComputeToday,
         value: compute.value,
         muted: compute.value == '—',
         widest: computeWidest,
@@ -577,7 +581,7 @@ class _MetricsRow extends StatelessWidget {
       _MetricCell(
         cellKey: 'count-traffic',
         mark: LevelBars(traffic ?? 0),
-        title: '流量',
+        title: w.overviewTraffic,
         value: traffic == null ? '—' : formatRate(traffic),
         widest: _widestRate,
         muted: traffic == null,
@@ -636,25 +640,26 @@ class _FilterLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final word = wallFilterWord(filter);
+    final w = context.uiMWords;
+    final word = wallFilterWord(filter, w);
     return Padding(
       padding: const EdgeInsets.fromLTRB(_gap, 0, _gap, _gap),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Flexible(
-            child: Text('只看$word · $count 个会话',
+            child: Text(w.overviewFilterLine(word, count),
                 key: const Key('wall-filter-line'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: t.text)),
           ),
           const SizedBox(width: 8),
-          RappButton.quiet(key: const Key('wall-filter-clear'), label: '✕ 清除', onPressed: state.clearWallFilter),
+          RappButton.quiet(key: const Key('wall-filter-clear'), label: w.overviewClearFilter, onPressed: state.clearWallFilter),
         ]),
         if (count == 0)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text('现在没有$word的会话', key: const Key('wall-filter-empty'), style: TextStyle(color: t.muted)),
+            child: Text(w.overviewFilterEmpty(word), key: const Key('wall-filter-empty'), style: TextStyle(color: t.muted)),
           ),
       ]),
     );
@@ -1101,10 +1106,10 @@ BadgeAlert? badgeAlert(DeviceLoad? load, ({AiUsage usage, bool offline})? usage)
   final words = [
     if (loadLevel != LoadLevel.normal)
       load!.warnings.where((w) => w.level == loadLevel).map((w) => w.text).where((t) => t.isNotEmpty).firstOrNull ??
-          '余力 ${load.headroom ?? '—'}',
+          uiMNow.overviewHeadroom('${load.headroom ?? '—'}'),
     if (aiLevel != AiLevel.ok) quota!.text,
   ];
-  return (danger: loadLevel == LoadLevel.danger || aiLevel == AiLevel.danger, text: words.join('；'));
+  return (danger: loadLevel == LoadLevel.danger || aiLevel == AiLevel.danger, text: words.join(uiMNow.overviewAlertSeparator));
 }
 
 /// A folded column, as a badge: the system mark as its photo, the name's initials, and the lamp (a warning sign in
@@ -1124,8 +1129,9 @@ class _FoldedColumn extends StatelessWidget {
     final t = RappTokens.of(context);
     final key = col.id ?? 'local';
     // 本机's badge says 本机: that is what tells this computer from the rest.
-    final name = col.id == null ? '本机' : col.name;
-    final short = col.id == null ? '本机' : badgeName(name);
+    final w = context.uiMWords;
+    final name = col.id == null ? w.ovModelThisDevice : col.name;
+    final short = col.id == null ? w.overviewThisDeviceBadge : badgeName(name);
     final warn = col.offline ? null : alert;
     final state = warn?.text ?? col.word;
     final face = col.offline ? t.muted : t.text;
@@ -1140,7 +1146,7 @@ class _FoldedColumn extends StatelessWidget {
           message: '$name · $state',
           excludeFromSemantics: true,
           child: CardGestures(
-            label: '展开 $name，$state',
+            label: w.overviewExpandLabel(name, state),
             onTap: onOpen,
             tapKey: Key('column-$key-folded'),
             menu: menu,
@@ -1257,7 +1263,7 @@ class _Column extends StatelessWidget {
         label: state.labelOf(f),
         verb: state.favoriteVerb(f),
         onTap: state.hubUsable && !col.offline
-            ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
+            ? () => state.favoriteAction(f) == FavoriteAction.restore ? showTermRestore(context, state, f.device) : state.openFavorite(f)
             : null,
         middle: noLock(f.bundle),
       );
@@ -1389,7 +1395,7 @@ class _Column extends StatelessWidget {
           label: state.labelOf(f),
           verb: state.favoriteVerb(f),
           onTap: state.hubUsable && !col.offline
-              ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
+              ? () => state.favoriteAction(f) == FavoriteAction.restore ? showTermRestore(context, state, f.device) : state.openFavorite(f)
               : null,
           middle: noLock(f.bundle),
         );
@@ -1444,8 +1450,8 @@ class _Column extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4),
             child: FoldMore(
               foldKey: 'column-$more-more',
-              label: '还有 ${plan.folded.length} 个',
-              closeLabel: '收起',
+              label: context.uiMWords.overviewMoreCount(plan.folded.length),
+              closeLabel: context.commonWords.hide,
               indent: under ? termIndent : 0,
               open: state.columnMoreOpen(more),
               onToggle: () => state.openColumnMore(more, !state.columnMoreOpen(more)),
@@ -1561,7 +1567,7 @@ class _Column extends StatelessWidget {
           // A touch-sized target.
           if (onFold != null) Semantics(
             button: true,
-            label: '折叠 ${col.name}',
+            label: context.uiMWords.overviewFoldName(col.name),
             excludeSemantics: true,
             onTap: onFold,
             child: InkWell(
@@ -1671,7 +1677,7 @@ class _Column extends StatelessWidget {
             if (i > 0) const SizedBox(height: 14),
             g,
           ],
-          if (groups.isEmpty && !localBusy) Text('没有打开的 app', style: TextStyle(color: t.muted)),
+          if (groups.isEmpty && !localBusy) Text(context.uiMWords.overviewNoApps, style: TextStyle(color: t.muted)),
           // Who is in on this machine: not tasks, so they follow the sessions and open nothing.
           if (inbound)
             InboundGroup(
@@ -1694,7 +1700,7 @@ class _Column extends StatelessWidget {
               padding: const EdgeInsets.only(top: 8),
               child: FoldMore(
                 foldKey: 'column-$colKey-other',
-                label: '其他 ${outside.length}',
+                label: context.uiMWords.otherFoldCount(outside.length),
                 open: state.columnOtherOpen(colKey),
                 onToggle: () => state.openColumnOther(colKey, !state.columnOtherOpen(colKey)),
                 waiting: outside.any((e) => e.lamp == Lamp.waiting),
@@ -1754,6 +1760,7 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
     {ServiceMonitor? monitor, bool filtered = false, VoidCallback? onFold, VoidCallback? onOpen}) {
   final id = col.id;
   final k = id ?? 'local';
+  final w = context.uiMWords;
   final m = monitor;
   final localName = id == null ? m?.status?.name ?? '' : '';
   // A device the user folded (SF-261212-11) is not connected: what needs it waits until it is open, and 「展开」 is its
@@ -1769,43 +1776,43 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
     if (id != null && !leftAlone)
       CardMenuAction(
         key: Key('column-menu-reconnect-$k'),
-        label: '重连',
+        label: w.overviewReconnect,
         enabled: state.hubUsable && state.probes[id]?.lamp != Lamp.connecting,
         onPick: (_, _) => state.reconnectDevice(id),
       ),
     if (m != null && localName.isNotEmpty)
       CardMenuAction(
         key: const Key('column-menu-rename-local'),
-        label: '改名…',
+        label: w.overviewRename,
         onPick: (c, _) => askDeviceName(c,
             current: m.status?.name ?? localName, save: (n) => _saveLocalName(state, m, n)),
       ),
     if (components != null)
       CardMenuAction(
         key: Key('column-menu-components-$k'),
-        label: '组件…',
+        label: w.overviewComponents,
         onPick: (c, _) => openComponentsPage(c, components),
       ),
     if (termApps)
       CardMenuAction(
         key: Key('column-menu-term-apps-$k'),
-        label: '终端 app…',
+        label: w.overviewTermApps,
         onPick: (c, _) => Navigator.of(c).push(MaterialPageRoute<void>(builder: (_) => TermAppsPage(state: state))),
       ),
     if (fold != null)
       CardMenuAction(
         key: Key('column-menu-fold-$k'),
-        label: onFold != null ? '折叠' : '展开',
+        label: onFold != null ? w.overviewFold : w.overviewExpand,
         onPick: (_, _) async => fold(),
       ),
   ];
-  final primary = host == null ? null : _hostAction(state, hostId!, k, host);
+  final primary = host == null ? null : _hostAction(state, w, hostId!, k, host);
   final projects = tagId == null ? null : ProjectTarget.device(state, tagId);
   if (primary == null && actions.isEmpty && projects == null) return null;
   return CardMenu(
     detail: CardDetail(
       lines: cardLines(
-        title: id == null ? (localName.isEmpty ? '本机' : localName) : col.name,
+        title: id == null ? (localName.isEmpty ? w.ovModelThisDevice : localName) : col.name,
         kind: null,
         others: [osWord(col.os), col.word, col.path],
       ),
@@ -1820,7 +1827,7 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
 /// The Host's one row in device [id]'s menu by how it is now (host-card spec §3, SF-261213-22): only `on` has a card
 /// on the wall, and the row goes there; without a card it is the one thing to do then (set it up, wake it, put it to
 /// work now, open its settings).
-CardMenuAction _hostAction(MainState state, String id, String keyName, HostPresence p) {
+CardMenuAction _hostAction(MainState state, UiML10n w, String id, String keyName, HostPresence p) {
   // Asked for when the row shows, not every time the column does: the profiles are looked up from the row's own
   // context, so the wall does not rebuild with them.
   Widget avatar({bool lamp = false}) => Builder(builder: (c) {
@@ -1836,9 +1843,9 @@ CardMenuAction _hostAction(MainState state, String id, String keyName, HostPrese
       });
   final (label, lead) = switch (p.kind) {
     HostKind.none => ('$hostSetUpWord…', null),
-    HostKind.off => ('唤醒 ${p.name}', avatar()),
-    HostKind.starting => ('${p.name}正在起来 · 立即上岗', null),
-    HostKind.failed => ('${p.name}没起来 · 打开设置', null),
+    HostKind.off => (w.overviewWakeHost(p.name), avatar()),
+    HostKind.starting => (w.overviewHostStarting(p.name), null),
+    HostKind.failed => (w.overviewHostFailed(p.name), null),
     HostKind.on => ('Host · ${p.name}', avatar(lamp: true)),
   };
   return CardMenuAction(
@@ -1883,7 +1890,7 @@ class _ColumnMore extends StatelessWidget {
 
       return Semantics(
         button: true,
-        label: '$name 的菜单',
+        label: context.uiMWords.overviewColumnMenu(name),
         excludeSemantics: true,
         onTap: open,
         child: InkWell(
@@ -1915,7 +1922,7 @@ class _OpenAppsLink extends StatelessWidget {
       return Semantics(
         button: true,
         enabled: enabled,
-        label: '打开应用，$name',
+        label: context.uiMWords.overviewOpenAppsLabel(name),
         excludeSemantics: true,
         onTap: onTap,
         child: InkWell(
@@ -1927,7 +1934,7 @@ class _OpenAppsLink extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.only(left: 8),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Text('打开应用', style: style),
+                Text(context.uiMWords.overviewOpenApps, style: style),
                 Icon(Icons.arrow_drop_down, size: 18, color: color),
               ]),
             ),

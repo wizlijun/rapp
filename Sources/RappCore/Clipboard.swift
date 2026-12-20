@@ -135,10 +135,10 @@ public func composerPrefixMatches(_ a: [ComposerPiece], _ b: [ComposerPiece], le
 /// A's `pasted` error as shown to the user; unknown ones as they are.
 public func pasteErrorMessage(_ error: String) -> String {
     switch error {
-    case "target not frontmost": return "远端的目标窗口不在最前"
-    case "screen locked": return "远端已锁屏，需要在远端解锁"
-    case "not uploaded": return "A 还没收齐这一项"
-    case "not supported": return "A 不支持粘贴"
+    case "target not frontmost": return L10n.pasteTargetNotFrontmost
+    case "screen locked": return L10n.pasteScreenLocked
+    case "not uploaded": return L10n.pasteNotUploaded
+    case "not supported": return L10n.pasteNotSupported
     default: return error
     }
 }
@@ -196,14 +196,14 @@ public func historyTitle(_ info: ClipInfo) -> String {
             flat.append(u == "\n" || u == "\r" || u == "\t" ? " " : u)
         }
         let flatStr = String(flat)
-        return "文字 · " + String(flatStr.prefix(30)) + (flatStr.count > 30 ? "…" : "")
+        return L10n.clipRowText(String(flatStr.prefix(30)) + (flatStr.count > 30 ? "…" : ""))
     case .image(let w, let h, let bytes):
-        return "图片 \(w)×\(h) · \(formatSize(bytes))"
+        return L10n.clipRowImage(width: Int(w), height: Int(h), size: formatSize(bytes))
     case .files(let files):
-        if files.count == 1 { return "文件 \(files[0].name) · \(formatSize(files[0].bytes))" }
-        return "\(files.count) 个文件 · \(formatSize(files.reduce(0) { $0 + $1.bytes }))"
+        if files.count == 1 { return L10n.clipRowFile(files[0].name, size: formatSize(files[0].bytes)) }
+        return L10n.clipRowFiles(files.count, size: formatSize(files.reduce(0) { $0 + $1.bytes }))
     case .data(let uti, let bytes):
-        return "数据 \(uti) · \(formatSize(bytes))"
+        return L10n.clipRowData(uti, size: formatSize(bytes))
     case .unsupported(let label):
         return label
     }
@@ -216,10 +216,10 @@ public enum Chip: Equatable {
 
 public func chipLabel(_ chip: Chip) -> String {
     switch chip {
-    case .text(let n, let lines): return "[贴入文字 #\(n) +\(lines) 行]"
-    case .image(let n, let w, let h): return "[图片 #\(n) \(w)×\(h)]"
-    case .data(let n, let uti, let bytes): return "[数据 #\(n) \(uti) \(formatSize(bytes))]"
-    case .file(let name, let bytes): return "[文件 \(name) \(formatSize(bytes))]"
+    case .text(let n, let lines): return L10n.chipText(n, lines: lines)
+    case .image(let n, let w, let h): return L10n.chipImage(n, width: w, height: h)
+    case .data(let n, let uti, let bytes): return L10n.chipData(n, uti: uti, size: formatSize(bytes))
+    case .file(let name, let bytes): return L10n.chipFile(name, size: formatSize(bytes))
     }
 }
 

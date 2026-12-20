@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/words.dart';
 import '../llm_api.dart';
 import '../state/service_switch.dart';
 import '../state/state_sync.dart' show StateStatus, StateSync;
@@ -135,22 +136,22 @@ class _LocalServicesState extends State<LocalServices> {
 
   (Lamp, String) _center(StateSync s) => switch (s.status) {
     StateStatus.connected => (Lamp.active, _where(s.url)),
-    StateStatus.connecting => (Lamp.connecting, '连接中…'),
-    StateStatus.none => (Lamp.offline, '没找到'),
-    StateStatus.off => (Lamp.offline, '已关'),
-    StateStatus.unreachable => (Lamp.disconnected, '连不上'),
+    StateStatus.connecting => (Lamp.connecting, context.uiAWords.localServicesConnecting),
+    StateStatus.none => (Lamp.offline, context.uiAWords.localServicesNotFound),
+    StateStatus.off => (Lamp.offline, context.uiAWords.localServicesOff),
+    StateStatus.unreachable => (Lamp.disconnected, context.uiAWords.localServicesUnreachable),
   };
 
   String _where(Uri? url) {
     if (url == null) return '';
     final h = _host;
     if (h == null) return '${url.host}:${url.port}';
-    return '${h == widget.localId ? '本机' : widget.nameOf(h)} · :${url.port}';
+    return '${h == widget.localId ? context.uiAWords.localServicesHere : widget.nameOf(h)} · :${url.port}';
   }
 
   (Lamp, String) _llm() {
     final e = widget.llm;
-    if (!e.configured) return (Lamp.offline, '没设置');
+    if (!e.configured) return (Lamp.offline, context.uiAWords.localServicesNotSet);
     final base = e.base!;
     final where = Uri.tryParse(base)?.authority ?? base;
     return switch (_probe) {
@@ -182,9 +183,9 @@ class _LocalServicesState extends State<LocalServices> {
     return Column(key: const Key('local-services'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.only(top: 14, bottom: 2),
-        child: Text('连上的服务', style: small?.copyWith(color: t.muted, letterSpacing: t.labelSpacing * t.textSize)),
+        child: Text(context.uiAWords.localServicesTitle, style: small?.copyWith(color: t.muted, letterSpacing: t.labelSpacing * t.textSize)),
       ),
-      if (s != null) row('center', '中心服务', _center(s)),
+      if (s != null) row('center', context.uiAWords.localServicesCenter, _center(s)),
       if (s != null && widget.onWho != null)
         InkWell(
           key: const Key('local-service-who'),
@@ -198,12 +199,12 @@ class _LocalServicesState extends State<LocalServices> {
               heightFactor: 1,
               child: Padding(
                 padding: const EdgeInsets.only(top: 4, bottom: 2),
-                child: Text('能力目录 ›', style: small?.copyWith(color: t.muted)),
+                child: Text(context.uiAWords.localServicesDirectory, style: small?.copyWith(color: t.muted)),
               ),
             ),
           ),
         ),
-      row('llm', 'LLM 网关', _llm()),
+      row('llm', context.uiAWords.localServicesLlm, _llm()),
     ]);
   }
 }

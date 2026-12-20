@@ -12,6 +12,7 @@ import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'widgets.dart';
 import '../ui/popup_motion.dart';
+import '../l10n/words.dart';
 
 /// Lists what programs of session [term] on [device] handed over, newest first; a tap on one opens it. [enter] goes into
 /// the session with this key, which is being opened for a file that the device opened itself; the sheet is gone then.
@@ -87,7 +88,7 @@ class _FilesSheetState extends State<_FilesSheet> {
           key: Key('file-${f.addr}'),
           name: f.path.split(RegExp(r'[/\\]')).last,
           detail: [
-            if (f.dir) '文件夹' else if (f.size != null) memBytes(f.size!),
+            if (f.dir) context.phoneWords.filesSheetFolder else if (f.size != null) memBytes(f.size!),
             if (f.at != null) phoneWhen(f.at! ~/ 1000, now),
           ].join('  '),
           phone: true,
@@ -122,9 +123,9 @@ class _FilesSheetState extends State<_FilesSheet> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text('没有取到清单', style: style?.copyWith(color: t.text)),
+                      Text(context.phoneWords.filesSheetLoadFailed, style: style?.copyWith(color: t.text)),
                       const SizedBox(height: 12),
-                      PhoneButton(label: '再试一次', onPressed: _load),
+                      PhoneButton(label: context.phoneWords.filesSheetRetry, onPressed: _load),
                     ],
                   ),
                 )
@@ -136,7 +137,7 @@ class _FilesSheetState extends State<_FilesSheet> {
                           constraints: const BoxConstraints(minHeight: phoneTap),
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           alignment: Alignment.centerLeft,
-                          child: Text('清单里没有文件了', style: style?.copyWith(color: t.muted)),
+                          child: Text(context.phoneWords.filesSheetEmpty, style: style?.copyWith(color: t.muted)),
                         ),
                       Flexible(child: ListView(shrinkWrap: true, children: [for (final f in files) row(f)])),
                       if (opener != null) note(opener),

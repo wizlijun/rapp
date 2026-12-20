@@ -6,11 +6,13 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show listEquals;
 
+import '../l10n/embed/embed_words.dart';
+
 /// The most one attachment may be, in bytes.
 const maxAttach = 256 * 1024 * 1024;
 
-const attachTooBig = '太大了，最多 256 MB';
-const attachDenied = '这个位置的文件不能送';
+String get attachTooBig => embedNow.attachStoreTooBig;
+String get attachDenied => embedNow.attachStoreDenied;
 
 final _plainPosix = RegExp(r'^(?:[A-Za-z0-9_@%+=:,./-]|[^\x00-\x7f\s])+$');
 final _plainWindows = RegExp(r'^(?:[A-Za-z0-9_.:\\/~+-]|[^\x00-\x7f\s])+$');
@@ -129,10 +131,13 @@ class AttachStore {
       } on _Refused catch (r) {
         refusals.add(r.why);
       } on FileSystemException {
-        refusals.add('没能加上：$name');
+        refusals.add(embedNow.attachStoreNotAdded(name));
       }
     }
-    return (added: _disposed ? <Attachment>[] : added, refusal: refusals.isEmpty ? null : refusals.join('；'));
+    return (
+      added: _disposed ? <Attachment>[] : added,
+      refusal: refusals.isEmpty ? null : refusals.join(embedNow.attachStoreSep),
+    );
   }
 
   Future<Attachment> _addFile(String path, String name) async {
@@ -140,15 +145,15 @@ class AttachStore {
       case FileSystemEntityType.file:
         break;
       case FileSystemEntityType.notFound:
-        throw _Refused('文件已经不在了：$name');
+        throw _Refused(embedNow.attachStoreGone(name));
       case FileSystemEntityType.directory:
-        throw _Refused('不支持文件夹：$name');
+        throw _Refused(embedNow.attachStoreFolder(name));
       default:
-        throw _Refused('没能加上：$name'); // a pipe would be waited for
+        throw _Refused(embedNow.attachStoreNotAdded(name)); // a pipe would be waited for
     }
     final file = File(await File(path).resolveSymbolicLinks());
-    if (_inAny(denied(), file.path)) throw const _Refused(attachDenied);
-    if (await file.length() > maxAttach) throw const _Refused(attachTooBig);
+    if (_inAny(denied(), file.path)) throw _Refused(attachDenied);
+    if (await file.length() > maxAttach) throw _Refused(attachTooBig);
     final dot = name.lastIndexOf('.');
     final image = dot >= 0 && _images.contains(name.substring(dot + 1).toLowerCase());
     return _stage(name, path, image, file.copy);
@@ -166,7 +171,7 @@ class AttachStore {
       final copy = await write('${dir.path}${Platform.pathSeparator}$name');
       await _timed(copy);
       final bytes = await copy.length();
-      if (bytes > maxAttach) throw const _Refused(attachTooBig); // it grew
+      if (bytes > maxAttach) throw _Refused(attachTooBig); // it grew
       final a = Attachment._(number(), name, copy.path, origin, bytes, image);
       _disposed ? _delete(a) : _all[a.n] = a;
       return a;

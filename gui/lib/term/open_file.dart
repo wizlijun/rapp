@@ -5,6 +5,8 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../l10n/embed/embed_words.dart';
+import '../l10n/words.dart';
 import '../phone/widgets.dart' show phoneTap;
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
@@ -38,16 +40,16 @@ const _notHanded = 'not handed over';
 /// Why there is no (new) file, in the app's words.
 String _words(String? why) => switch (why) {
       // The device looked on its screen and in the last 2000 rows of the history (SF-261213-35).
-      _notHanded => '终端里已经找不到这个路径了，取不了',
-      'needs a person' => '这个文件不在清单里了，等一下再点',
-      'gone' => '文件已经不在了',
-      'denied' => '这个位置的文件不能取',
-      'no space' => '本机空间不够',
-      'changed' => '文件正在被改写，等一下再点',
-      brokenOff => '传到一半断了，再点一次会接着传',
-      'offline' => '连不上对方',
-      'no session' => '那个终端已经结束',
-      _ => '没有取到',
+      _notHanded => embedNow.openFileNotHanded,
+      'needs a person' => embedNow.openFileNotListed,
+      'gone' => embedNow.openFileGone,
+      'denied' => embedNow.openFileDenied,
+      'no space' => embedNow.openFileNoSpace,
+      'changed' => embedNow.openFileChanged,
+      brokenOff => embedNow.openFileBrokenOff,
+      'offline' => embedNow.termSessionPortOffline,
+      'no session' => embedNow.termSessionPortTermOver,
+      _ => embedNow.openFileFailed,
     };
 
 /// [_words], for 分享外链.
@@ -55,20 +57,21 @@ String fileWords(String? why) => _words(why);
 
 /// Why its device did not open a file.
 String _thereWords(String? why) => switch (why) {
-      'runnable' => '这个文件能运行，没有在远端打开',
-      'no app' => '那台设备上没有能打开它的应用',
-      'unknown op' || 'old version' => '对方版本太旧',
-      oldService => '本机的 rApp 服务太旧，重启 rApp 再试',
-      'not supported' => '那台设备不能打开文件',
-      'denied' => '这个位置的文件不能打开',
+      'runnable' => embedNow.openFileRunnable,
+      'no app' => embedNow.openFileNoApp,
+      'unknown op' || 'old version' => embedNow.folderPageOldVersion,
+      oldService => embedNow.termSessionPortOldService,
+      'not supported' => embedNow.openFileNotSupported,
+      'denied' => embedNow.openFileThereDenied,
       'needs a person' || _notHanded || 'gone' || 'offline' || 'no session' => _words(why),
-      'failed' => '那台设备上的应用没有打开，再试一次',
-      _ => '没有在远端打开',
+      'failed' => embedNow.openFileThereFailed,
+      _ => embedNow.openFileThereNot,
     };
 
 String _staleWords(GotFile f) {
   final ms = f.at;
-  return '${_words(f.why)}，${ms == null ? '这是以前取的' : gotWords(DateTime.fromMillisecondsSinceEpoch(ms))}';
+  return embedNow.openFileStale(
+      _words(f.why), ms == null ? embedNow.openFileGotEarlier : gotWords(DateTime.fromMillisecondsSinceEpoch(ms)));
 }
 
 /// Gets and opens the files of one session, one at a time.
@@ -266,16 +269,16 @@ class FileOpener {
             link: linkOf?.call(f.path)),
         os: os, openLocal: openLocal, reveal: reveal, executable: executable, view: (f) async {
       if (await view(f)) return;
-      final told = '${nameOf(f.source)} 取到了，再点一次就打开';
+      final told = embedNow.openFileGotTapAgain(nameOf(f.source));
       tell(told);
       away?.call(told);
     });
-    if (more != null && n == _opens) _say(stale == null ? more : '$stale；$more');
+    if (more != null && n == _opens) _say(stale == null ? more : '$stale${embedNow.attachStoreSep}$more');
   }
 
   /// Has the device open [f], then opens the session of the app that it did with.
   Future<void> _openThere(TermFile f, void Function(String key)? entering, void Function(String told)? away) async {
-    _say('正在那台设备上打开…（点这里不等了）', stays: true);
+    _say(embedNow.openFileOpeningThereWait, stays: true);
     final ({String app, String name})? by;
     try {
       by = await _unlessStopped(api.openThere(device, f.addr));
@@ -395,9 +398,13 @@ class FileOpener {
     if (far == null && making != null) {
       final words = makingWords(_name, making.$1, making.$2);
       // Those of the queue end in brackets of their own.
-      return _say(making.$2 > 0 ? words : '$words（点这里取消）', stays: true);
+      return _say(making.$2 > 0 ? words : embedNow.openFileTapToCancel(words), stays: true);
     }
-    _say('正在取 ${far == null ? '$_name…' : gettingWords(_name, far.$1, far.$2, _rate?.perSecond)}（点这里取消）', stays: true);
+    _say(
+        far == null
+            ? embedNow.openFileGettingCancel(_name)
+            : embedNow.openFileGettingFarCancel(gettingWords(_name, far.$1, far.$2, _rate?.perSecond)),
+        stays: true);
   }
 
   void _say(String? text, {bool stays = false}) {
@@ -436,7 +443,7 @@ class _Original implements Original {
     if (_busy) return null;
     _busy = true;
     _stop = Completer();
-    _note.value = '正在取 ${nameOf(_f.path)}…';
+    _note.value = embedNow.openFileGetting(nameOf(_f.path));
     try {
       GotFile got;
       try {
@@ -445,7 +452,7 @@ class _Original implements Original {
         _get = null;
         _note.value = null;
         if (_stopped || !await confirm(e.size) || _stopped) return null;
-        _note.value = '正在取 ${nameOf(_f.path)}…';
+        _note.value = embedNow.openFileGetting(nameOf(_f.path));
         got = await _once(null);
       }
       if (_stopped) return null;
@@ -500,7 +507,7 @@ class _Original implements Original {
   @override
   Future<String?> openThere() async {
     _stop = Completer();
-    _note.value = '正在那台设备上打开…';
+    _note.value = embedNow.openFileOpeningThere;
     final ({String app, String name})? by;
     try {
       by = await _unlessStopped(_o.api.openThere(_o.device, _f.addr));
@@ -557,19 +564,28 @@ Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, vo
               return ControlMetrics(
                 minHeight: phone ? phoneTap : null,
                 child: AlertDialog(
-                  title: Text('${nameOf(f.path)} 有 ${memBytes(f.size ?? 0)}'),
+                  title: Text(c.embedWords.openFileBigTitle(nameOf(f.path), memBytes(f.size ?? 0))),
                   // Where they do not fit side by side, the first choice is at the top.
                   actionsOverflowDirection: VerticalDirection.up,
                   actions: [
-                    RappButton.quiet(key: const Key('open-file-cancel'), label: '取消', onPressed: () => pick(BigFile.cancel)),
+                    RappButton.quiet(
+                        key: const Key('open-file-cancel'),
+                        label: c.commonWords.cancel,
+                        onPressed: () => pick(BigFile.cancel)),
                     if (there) ...[
                       RappButton.secondary(
-                          key: const Key('open-file-ok'), label: '仍然下载', onPressed: () => pick(BigFile.download)),
+                          key: const Key('open-file-ok'),
+                          label: c.embedWords.openFileDownloadAnyway,
+                          onPressed: () => pick(BigFile.download)),
                       RappButton.primary(
-                          key: const Key('open-file-there'), label: '在远端打开', onPressed: () => pick(BigFile.there)),
+                          key: const Key('open-file-there'),
+                          label: c.embedWords.openFileOpenThere,
+                          onPressed: () => pick(BigFile.there)),
                     ] else
                       RappButton.primary(
-                          key: const Key('open-file-ok'), label: '仍然下载', onPressed: () => pick(BigFile.download)),
+                          key: const Key('open-file-ok'),
+                          label: c.embedWords.openFileDownloadAnyway,
+                          onPressed: () => pick(BigFile.download)),
                   ],
                 ),
               );

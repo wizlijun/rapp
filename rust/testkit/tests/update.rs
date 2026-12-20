@@ -960,7 +960,7 @@ async fn old_previous_left_aside_blocks_rollback() {
     make_app(&aside, "older");
     e.start().await;
     let r = e.call(json!({"cmd":"update_rollback"})).await;
-    assert_eq!(r, json!({"ok": false, "code": "failed", "error": "上次升级没收拾干净：请手动删除 rapp.app 同目录的 .rapp-new.app，或 previous 里的 .rapp-old.backup / .rapp-old.app"}));
+    assert_eq!(r, json!({"ok": false, "code": "failed", "error_code": "upd_leftover", "error": "上次升级没收拾干净：请手动删除 rapp.app 同目录的 .rapp-new.app，或 previous 里的 .rapp-old.backup / .rapp-old.app"}));
     e.no_restart_for(POLL * 4).await;
     assert_eq!((marker_of(&e.bundle), marker_of(&aside)), ("current".into(), "older".into()));
 }
@@ -1065,7 +1065,7 @@ async fn backup_left_aside_blocks_rollback() {
     make_app(&e.home.join("previous/.rapp-old.backup"), "older");
     e.start().await;
     let r = e.call(json!({"cmd":"update_rollback"})).await;
-    assert_eq!(r, json!({"ok": false, "code": "failed", "error": "上次升级没收拾干净：请手动删除 rapp.app 同目录的 .rapp-new.app，或 previous 里的 .rapp-old.backup / .rapp-old.app"}));
+    assert_eq!(r, json!({"ok": false, "code": "failed", "error_code": "upd_leftover", "error": "上次升级没收拾干净：请手动删除 rapp.app 同目录的 .rapp-new.app，或 previous 里的 .rapp-old.backup / .rapp-old.app"}));
 }
 
 /// Final review I-2: after 回到上一版 the restarted older service must not fetch and install the

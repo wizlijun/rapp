@@ -5,9 +5,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../hub_client.dart';
+import '../l10n/root/root_now.dart';
 import 'demo_term.dart';
 
-const demoRefusal = '演示里没有这一项';
+/// The number in a demo terminal's name (`终端 n`), for the next free one.
+final _demoTermNumbers = Expando<int>();
+
+String get demoRefusal => rootNow.demoHubRefusal;
 
 class DemoDevice {
   DemoDevice(this.id, this.name, this.os, this.headroom, this.terms);
@@ -43,10 +47,11 @@ class _Link {
 class DemoHub implements HubTransport {
   DemoHub({Duration every = const Duration(seconds: 3)}) {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final w = rootNow;
     devices = [
-      DemoDevice('900000001', '工作室 Mac', 'macos', 64,
-          [DemoDeploy('发布', since: now - 120), DemoTests('测试', since: now - 40)]),
-      DemoDevice('900000002', '家里的主机', 'linux', 88, [DemoShell('笔记', since: now - 600)]),
+      DemoDevice('900000001', w.demoHubStudioMac, 'macos', 64,
+          [DemoDeploy(w.demoHubTermDeploy, since: now - 120), DemoTests(w.demoHubTermTests, since: now - 40)]),
+      DemoDevice('900000002', w.demoHubHomeComputer, 'linux', 88, [DemoShell(w.demoHubTermNotes, since: now - 600)]),
     ];
     _ticker = Timer.periodic(every, (_) => tick());
   }
@@ -109,8 +114,8 @@ class DemoHub implements HubTransport {
     if (m == null || _closed) return;
     final req = m['req'];
     void reply(Map<String, Object?> r) => _emit({...r, 'req': ?req});
-    void refuse([String why = demoRefusal]) {
-      if (req != null) reply({'event': 'error', 'error': why});
+    void refuse([String? why]) {
+      if (req != null) reply({'event': 'error', 'error': why ?? demoRefusal});
     }
 
     final d = _device(m['id']);
@@ -137,11 +142,14 @@ class DemoHub implements HubTransport {
       case 'load' when d != null:
         reply(_load(d));
       case 'open_term' when d != null:
+        // The first number no demo terminal has (i18n spec §1.4 D7: by the number, not by the name's words).
+        final used = {for (final t in d.terms) _demoTermNumbers[t]};
         var n = 1;
-        while (d.terms.any((t) => t.name == '终端 $n')) {
+        while (used.contains(n)) {
           n++;
         }
-        final t = DemoShell('终端 $n', since: DateTime.now().millisecondsSinceEpoch ~/ 1000);
+        final t = DemoShell(rootNow.demoHubTermNumbered(n), since: DateTime.now().millisecondsSinceEpoch ~/ 1000);
+        _demoTermNumbers[t] = n;
         d.terms.add(t);
         reply({'event': 'term_created', 'term': t.id});
         _emit(_terms(d));

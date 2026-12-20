@@ -1,5 +1,7 @@
 // 常用语 (iOS): long-kept replies sent in one tap — the text, then Return — without touching the draft.
 // Spec: docs/superpowers/specs/2026-11-22-rapp-ios-phrases-design.md.
+import '../l10n/embed/embed_l10n.dart';
+import '../l10n/language.dart';
 
 /// One entry of the 常用语条: a [Phrase] or a StripCmd (strip_cmds.dart). Not sealed: StripCmd lives in another library.
 abstract interface class StripItem {
@@ -56,16 +58,27 @@ class Phrase implements StripItem {
   int get hashCode => Object.hash(text, put);
 }
 
-/// The seven a fresh install starts with, after the six commands (strip-commands spec §7).
-const defaultPhrases = [
-  Phrase('继续'),
-  Phrase('按你推荐来'),
-  Phrase('进度'),
-  Phrase('全做完别问我'),
-  Phrase('先写方案别改代码'),
-  Phrase('跑下测试'),
-  Phrase('提交并推送'),
-];
+/// The seven a fresh install starts with, after the six commands (strip-commands spec §7), in [l]: words the user
+/// sends to the AI tool as they are, so each language has its own (i18n S5). A saved list is never rewritten to them.
+List<Phrase> defaultPhrasesFor(AppLanguage l) {
+  final w = lookupEmbedL10n(l.locale);
+  return [
+    Phrase(w.phrasesDefaultContinue),
+    Phrase(w.phrasesDefaultYourCall),
+    Phrase(w.phrasesDefaultProgress),
+    Phrase(w.phrasesDefaultFinishAll),
+    Phrase(w.phrasesDefaultPlanFirst),
+    Phrase(w.phrasesDefaultRunTests),
+    Phrase(w.phrasesDefaultCommitPush),
+  ];
+}
+
+/// The default phrases in the app's current language ([currentLanguage]): what a fresh install and 恢复默认 take.
+List<Phrase> get defaultPhrases => defaultPhrasesFor(currentLanguage);
+
+/// Every language's default phrases, for what must know a default whatever the language it was made in (the fixed
+/// ids of quick_prefs.dart).
+List<Phrase> get allDefaultPhrases => [for (final l in AppLanguage.values) ...defaultPhrasesFor(l)];
 
 /// A second tap inside this window after a send is ignored (spec §4.3).
 const phraseRepeatWindow = Duration(seconds: 1);

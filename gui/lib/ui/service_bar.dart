@@ -3,6 +3,8 @@
 // back, a plain 「中继恢复了」 for a few seconds. On the overview (computer, iPad) and the phone's home, at the top.
 import 'package:flutter/material.dart';
 
+import '../l10n/ui_m/ui_m_words.dart';
+import '../l10n/words.dart';
 import '../state/service_watch.dart';
 import 'alert_marks.dart' show alertWarnIcon;
 import 'controls.dart';
@@ -58,6 +60,7 @@ class _Bar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final w = context.uiMWords;
     final o = watch.of(service);
     final line = serviceDownLine(service, addr: o.addr, error: o.error, effect: o.effect);
     final style = Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
@@ -102,13 +105,13 @@ class _Bar extends StatelessWidget {
               Wrap(spacing: 8, runSpacing: 6, children: [
                 RappButton.secondary(
                     key: Key('service-retry-${service.name}'),
-                    label: '重试',
+                    label: w.serviceBarRetry,
                     size: 32,
                     oneLine: true,
                     onPressed: () => watch.retry(service)),
                 RappButton.secondary(
                     key: Key('service-collapse-${service.name}'),
-                    label: '收起',
+                    label: context.commonWords.hide,
                     size: 32,
                     oneLine: true,
                     onPressed: () => watch.collapse(service)),
@@ -130,7 +133,7 @@ class ServiceDownMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     return Tooltip(
-      message: '${serviceName(service)}连不上，点开看',
+      message: context.uiMWords.serviceBarMarkTip(serviceName(service)),
       child: InkWell(
         key: Key('service-mark-${service.name}'),
         canRequestFocus: false,
@@ -153,5 +156,6 @@ class ServiceDownMark extends StatelessWidget {
 /// The tray menu's first line while a service is down (bar up or put away); null when none is.
 String? serviceTrayLine(ServiceWatch w) {
   final down = [for (final s in PublicService.values) if (w.down(s)) serviceName(s)];
-  return down.isEmpty ? null : '⚠ ${down.join('、')}连不上';
+  final words = uiMNow;
+  return down.isEmpty ? null : words.serviceBarTrayLine(down.join(words.serviceBarListSeparator));
 }

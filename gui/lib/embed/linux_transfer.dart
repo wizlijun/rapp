@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../l10n/embed/embed_words.dart';
 import 'session_protocol.dart';
 
 const linuxMemoryLimit = 256 * 1024 * 1024;
@@ -65,7 +66,7 @@ class _Job {
   }
 
   void check() {
-    if (cancelled) throw StateError('已取消');
+    if (cancelled) throw StateError(embedNow.linuxTransferCancelled);
   }
 }
 
@@ -191,10 +192,10 @@ class LinuxTransfers {
   }) async {
     final total = file == null ? bytes!.length : await File(file).length();
     if (kind != 'files' && total > linuxMemoryLimit) {
-      throw StateError('这一项超过 256 MB');
+      throw StateError(embedNow.linuxTransferTooBig);
     }
     final code = ['text', 'image', 'files', 'data'].indexOf(kind);
-    if (code < 0) throw StateError('不支持这一项');
+    if (code < 0) throw StateError(embedNow.linuxTransferUnsupported);
     return _enqueue(false, name, kind, total, (j) async {
       final handle = file == null ? null : await File(file).open();
       try {
@@ -210,10 +211,10 @@ class LinuxTransfers {
           ]);
           final first = await w.message();
           if (first.$1 != 24 || first.$2.length != 8) {
-            throw const FormatException('缺少上传起始响应');
+            throw FormatException(embedNow.linuxTransferNoUploadStart);
           }
           j.done = ByteData.sublistView(first.$2).getUint64(0, Endian.little);
-          if (j.done > total) throw const FormatException('无效的上传偏移');
+          if (j.done > total) throw FormatException(embedNow.linuxTransferBadUploadOffset);
           _report(j, 'running');
           if (handle != null) await handle.setPosition(j.done);
           while (j.done < total) {
@@ -222,14 +223,14 @@ class LinuxTransfers {
             final chunk = handle == null
                 ? Uint8List.sublistView(bytes!, j.done, j.done + n)
                 : await handle.read(n);
-            if (chunk.isEmpty) throw StateError('文件已改变，无法继续上传');
+            if (chunk.isEmpty) throw StateError(embedNow.linuxTransferFileChanged);
             await w.send(25, chunk);
             j.done += chunk.length;
             _report(j, 'running');
           }
           final ack = await w.message();
           if (ack.$1 != 25 || ack.$2.isNotEmpty) {
-            throw const FormatException('缺少上传完成确认');
+            throw FormatException(embedNow.linuxTransferNoUploadAck);
           }
         });
       } finally {
@@ -254,7 +255,7 @@ class LinuxTransfers {
     required int total,
     required bool toDisk,
   }) => _enqueue(true, name, toDisk ? 'files' : 'data', total, (j) async {
-    if (!toDisk && total > linuxMemoryLimit) throw StateError('这一项超过 256 MB');
+    if (!toDisk && total > linuxMemoryLimit) throw StateError(embedNow.linuxTransferTooBig);
     RandomAccessFile? handle;
     String? path;
     final memory = BytesBuilder(copy: false);
@@ -284,13 +285,13 @@ class LinuxTransfers {
         ]);
         final first = await w.message();
         if (first.$1 != 24 || first.$2.length != 8) {
-          throw const FormatException('缺少下载起始响应');
+          throw FormatException(embedNow.linuxTransferNoDownloadStart);
         }
         final size = ByteData.sublistView(first.$2).getUint64(0, Endian.little);
         if (size != j.total) {
-          if (changed) throw StateError('远端文件一直在改变');
+          if (changed) throw StateError(embedNow.linuxTransferRemoteKeepsChanging);
           if (!toDisk && size > linuxMemoryLimit) {
-            throw StateError('这一项超过 256 MB');
+            throw StateError(embedNow.linuxTransferTooBig);
           }
           changed = true;
           j.total = size;
@@ -298,7 +299,7 @@ class LinuxTransfers {
           memory.clear();
           await handle?.truncate(0);
           await handle?.setPosition(0);
-          throw const SocketException('远端文件已改变，重新下载');
+          throw SocketException(embedNow.linuxTransferRemoteChanged);
         }
         _report(j, 'running');
         while (j.done < j.total) {
@@ -307,7 +308,7 @@ class LinuxTransfers {
           if (chunk.$1 != 25 ||
               chunk.$2.isEmpty ||
               chunk.$2.length > j.total - j.done) {
-            throw const FormatException('无效的下载数据');
+            throw FormatException(embedNow.linuxTransferBadDownloadData);
           }
           if (handle == null) {
             memory.add(chunk.$2);
@@ -350,7 +351,7 @@ Uint8List wireInt(int n, int size) {
 
 List<int> wireString(String s) {
   final b = utf8.encode(s);
-  if (b.length > 65535) throw const FormatException('字符串过长');
+  if (b.length > 65535) throw FormatException(embedNow.linuxTransferStringTooLong);
   return [...wireInt(b.length, 2), ...b];
 }
 
@@ -368,7 +369,7 @@ class _Wire {
     var at = 0;
     while (at < n) {
       if (offset == chunk.length) {
-        if (!await input.moveNext()) throw const SocketException('传输连接断开');
+        if (!await input.moveNext()) throw SocketException(embedNow.linuxTransferConnectionLost);
         chunk = input.current;
         offset = 0;
       }
@@ -386,12 +387,12 @@ class _Wire {
     if (!((h[0] == 24 && n == 8) ||
         (h[0] == 25 && n <= linuxChunkSize) ||
         (h[0] == 3 && n >= 2 && n <= 65537))) {
-      throw const FormatException('无效的传输响应');
+      throw FormatException(embedNow.linuxTransferBadReply);
     }
     final body = await read(n);
     if (h[0] == 3) {
       if (ByteData.sublistView(body).getUint16(0, Endian.little) != n - 2) {
-        throw const FormatException('无效的错误响应');
+        throw FormatException(embedNow.linuxTransferBadErrorReply);
       }
       throw StateError(utf8.decode(body.sublist(2)));
     }

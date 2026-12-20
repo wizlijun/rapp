@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 
 class LinuxCandidate {
@@ -393,7 +394,7 @@ class _LinuxCandidatesSurfaceState extends State<LinuxCandidatesSurface> with Wi
                 },
           child: Semantics(
             button: true,
-            label: next ? '下一页候选' : '上一页候选',
+            label: next ? context.embedWords.linuxCandidatesNextPage : context.embedWords.linuxCandidatesPreviousPage,
             enabled: enabled,
             child: Text(
               next ? '›' : '‹',

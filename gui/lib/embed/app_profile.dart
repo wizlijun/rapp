@@ -1,5 +1,6 @@
 import 'dart:ui' show Offset, Size;
 
+import '../l10n/language.dart';
 import '../ui/workspace_store.dart' show oneLine;
 import 'inline_bar.dart';
 import 'session_port.dart';
@@ -129,6 +130,7 @@ class AppProfile {
   AppProfile({
     required this.ids,
     this.name,
+    this.names,
     this.mode,
     this.density,
     this.fps,
@@ -150,6 +152,10 @@ class AppProfile {
 
   List<String> ids;
   String? name;
+
+  /// A built-in profile's name in each language (`{"en": …, "zh": …, "ja": …}`, i18n spec §1.3); never written to
+  /// the person's own file: what they save is [name], and only when they named it themselves.
+  Map<String, String>? names;
   String? mode;
   String? density;
   int? fps;
@@ -192,9 +198,19 @@ class AppProfile {
 
   bool sharesId(AppProfile other) => ids.any(other.matches);
 
+  /// The name to show: [names] in the app's language, else the English one, else [name].
+  String? get shownName => nameIn(currentLanguage);
+
+  /// The name in [l] (see [shownName]).
+  String? nameIn(AppLanguage l) => names?[l.name] ?? names?['en'] ?? name;
+
+  /// Whether [n] is one of this profile's own names, in any language: a name the person did not pick themselves.
+  bool isOwnName(String n) => n == name || (names?.values.contains(n) ?? false);
+
   AppProfile copy() => AppProfile(
         ids: [...ids],
         name: name,
+        names: names == null ? null : {...names!},
         mode: mode,
         density: density,
         fps: fps,
@@ -257,6 +273,17 @@ class AppProfile {
       if (one.isNotEmpty) name = String.fromCharCodes(one.runes.take(40));
     }
 
+    Map<String, String>? names;
+    final ns = j['names'];
+    if (ns is Map) {
+      names = {
+        for (final e in ns.entries)
+          if (e.key is String && e.value is String && oneLine(e.value as String).isNotEmpty)
+            e.key as String: String.fromCharCodes(oneLine(e.value as String).runes.take(40)),
+      };
+      if (names.isEmpty) names = null;
+    }
+
     String? mode, density;
     int? fps;
     final s = j['stream'];
@@ -278,6 +305,7 @@ class AppProfile {
     return AppProfile(
       ids: ids,
       name: name,
+      names: names,
       mode: mode,
       density: density,
       fps: fps,
@@ -407,8 +435,12 @@ ResolvedProfile resolveProfile(String appId, {required List<AppProfile> mine, re
   final m = first(mine), b = first(builtin);
   if (m == null && b == null) return ResolvedProfile.generic;
   T? pick<T>(T? Function(AppProfile) f) => (m == null ? null : f(m)) ?? (b == null ? null : f(b));
+  // A name in the person's own file counts only when they picked it: one of the built-in's own names (an older app
+  // saved the Chinese one with any change) shows in the app's language like the built-in.
+  final mineName = m?.name;
+  final picked = mineName != null && !(b?.isOwnName(mineName) ?? false) ? mineName : null;
   return ResolvedProfile(
-    name: pick((p) => p.name) ?? (m ?? b)!.ids.first,
+    name: picked ?? b?.shownName ?? m?.shownName ?? (m ?? b)!.ids.first,
     stream: StreamChoice(pick((p) => p.mode) ?? startChoice.mode, pick((p) => p.density) ?? startChoice.density,
         pick((p) => p.fps) ?? startChoice.fps),
     afterSend: pick((p) => p.afterSend) ?? AfterSend.pressReturn,

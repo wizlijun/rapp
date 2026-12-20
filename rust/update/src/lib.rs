@@ -10,6 +10,7 @@ pub mod fetch;
 #[cfg(unix)]
 pub mod headless;
 pub mod runner;
+pub mod said;
 pub mod winpkg;
 
 pub use apply::{
@@ -148,24 +149,26 @@ struct RawAsset {
 
 /// `Ok(None)` when the manifest has no asset for `platform`.
 pub fn parse_manifest_for(bytes: &[u8], platform: &str) -> Result<Option<Manifest>, String> {
-    let raw: RawManifest = serde_json::from_slice(bytes).map_err(|_| "manifest 不是有效的 JSON".to_string())?;
-    let version = raw.version.ok_or("manifest 缺少 version")?;
+    let say = |code: &str, zh: &str| said::say(code, serde_json::json!({}), zh);
+    let raw: RawManifest = serde_json::from_slice(bytes).map_err(|_| say("upd_manifest_not_json", "manifest 不是有效的 JSON"))?;
+    let version = raw.version.ok_or_else(|| say("upd_manifest_no_version", "manifest 缺少 version"))?;
     if parse_version(&version).is_none() {
-        return Err("manifest 的版本号无法解析".into());
+        return Err(say("upd_manifest_bad_version", "manifest 的版本号无法解析"));
     }
     let Some(a) = raw.assets.get(platform) else { return Ok(None) };
-    let a: RawAsset = serde_json::from_value(a.clone()).map_err(|_| "manifest 的 asset 格式不对".to_string())?;
-    let url = a.url.ok_or("manifest 缺少 asset url")?;
-    let sha256 = a.sha256.ok_or("manifest 缺少 sha256")?;
-    let size = a.size.ok_or("manifest 缺少 size")?;
+    let a: RawAsset =
+        serde_json::from_value(a.clone()).map_err(|_| say("upd_manifest_bad_asset", "manifest 的 asset 格式不对"))?;
+    let url = a.url.ok_or_else(|| say("upd_manifest_no_url", "manifest 缺少 asset url"))?;
+    let sha256 = a.sha256.ok_or_else(|| say("upd_manifest_no_sha", "manifest 缺少 sha256"))?;
+    let size = a.size.ok_or_else(|| say("upd_manifest_no_size", "manifest 缺少 size"))?;
     if !url.starts_with("https://") {
-        return Err("asset url 不是 https".into());
+        return Err(say("upd_manifest_not_https", "asset url 不是 https"));
     }
     if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("sha256 不是 64 位十六进制".into());
+        return Err(say("upd_manifest_bad_sha", "sha256 不是 64 位十六进制"));
     }
     if size == 0 {
-        return Err("size 不能为 0".into());
+        return Err(say("upd_manifest_zero_size", "size 不能为 0"));
     }
     Ok(Some(Manifest { version, published_at: raw.published_at, notes: raw.notes, asset: Asset { url, sha256, size } }))
 }

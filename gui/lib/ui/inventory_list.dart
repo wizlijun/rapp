@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show TermEnded, TermRow;
+import '../l10n/words.dart';
 import '../term/term_id.dart' show isTermApp;
 import 'card_detail.dart' show CardDetail;
 import 'card_lines.dart';
@@ -206,10 +207,10 @@ class _InventoryListState extends State<InventoryList> {
     if (!isTermApp(e.app) || state.recordsOf(e.id) == null) return null;
     final acting = state.inventoryActing(e.id, e.app);
     return Row(mainAxisSize: MainAxisSize.min, children: [
-      _Action(key: Key('inventory-park-${e.key}'), label: '收起', onTap: acting ? null : () => _park(e)),
+      _Action(key: Key('inventory-park-${e.key}'), label: context.commonWords.hide, onTap: acting ? null : () => _park(e)),
       _Action(
         key: Key('inventory-record-${e.key}'),
-        label: '看记录',
+        label: context.uiAWords.inventoryListViewRecord,
         onTap: () => showTermRecord(context, state, e.id, e.app),
       ),
     ]);
@@ -221,7 +222,8 @@ class _InventoryListState extends State<InventoryList> {
   Widget _fold(_Kind k, int now) {
     final t = RappTokens.of(context);
     final f = _folds[k]!;
-    final word = k == _Kind.parked ? '已收起' : '历史';
+    final w = context.uiAWords;
+    final word = k == _Kind.parked ? w.inventoryListParked : w.inventoryListHistory;
     final rows = [
       for (final MapEntry(key: d, value: p) in f.pages.entries)
         for (final r in p.rows) (device: d, row: r),
@@ -254,14 +256,14 @@ class _InventoryListState extends State<InventoryList> {
                 borderRadius: BorderRadius.circular(t.r),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(2, 2, 2, 6),
-                  child: Text('${state.deviceName(d)}：$words · 点一下再试', style: small),
+                  child: Text(w.inventoryListErrorRetry(state.deviceName(d), words), style: small),
                 ),
               ),
             ),
         if (more)
           Align(
             alignment: Alignment.centerLeft,
-            child: _Action(key: Key('inventory-more-${k.name}'), label: '再列一些', onTap: () => _more(k)),
+            child: _Action(key: Key('inventory-more-${k.name}'), label: w.inventoryListMore, onTap: () => _more(k)),
           ),
       ],
     );
@@ -293,14 +295,14 @@ class _InventoryListState extends State<InventoryList> {
         menu: CardMenu(detail: detail, primary: detailAction(detail)),
         middle: _Action(
           key: Key('inventory-record-$device/${r.key}'),
-          label: '看记录',
+          label: context.uiAWords.inventoryListViewRecord,
           onTap: () => showTermRecord(context, state, device, term),
         ),
         trailing: Padding(
           padding: const EdgeInsets.only(right: 4),
           child: _Action(
             key: Key('inventory-resume-$device/${r.key}'),
-            label: '接回',
+            label: context.uiAWords.inventoryListResume,
             onTap: state.inventoryActing(device, term) ? null : () => state.resumeTerm(device, r.key),
           ),
         ),
@@ -341,16 +343,16 @@ class _ParkBusyDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        content: const Text('程序还在干活或在等你，收起会打断它。还要收起吗？'),
+        content: Text(context.uiAWords.inventoryListParkBusy),
         actions: [
           RappButton.quiet(
             key: const Key('inventory-park-cancel'),
-            label: '取消',
+            label: context.commonWords.cancel,
             onPressed: () => Navigator.pop(context, false),
           ),
           RappButton.danger(
             key: const Key('inventory-park-force'),
-            label: '收起',
+            label: context.commonWords.hide,
             onPressed: () => Navigator.pop(context, true),
           ),
         ],

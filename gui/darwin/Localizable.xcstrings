@@ -1,0 +1,390 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "dock.openApp": {
+      "comment": "The Dock menu of the connection manager (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open rApp"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "rApp を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 rApp"
+          }
+        }
+      }
+    },
+    "session.disconnected": {
+      "comment": "Taking a clip from 远程剪贴板 after the session ended (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The remote computer is disconnected"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "接続先との接続が切れています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远端已断开"
+          }
+        }
+      }
+    },
+    "session.copyGone": {
+      "comment": "Pinning a clip whose copy was dropped (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That copy is no longer here"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "そのコピーはもうありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "副本已不在"
+          }
+        }
+      }
+    },
+    "session.cantWriteData": {
+      "comment": "Pinning a clip (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t write to the data folder"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "データフォルダーに書き込めません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写不进数据目录"
+          }
+        }
+      }
+    },
+    "speech.apple.denied": {
+      "comment": "Hold to talk, the system’s recognizer (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "rApp needs access to the microphone and speech recognition"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "マイクと音声認識へのアクセスが必要です"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要麦克风和语音识别权限"
+          }
+        }
+      }
+    },
+    "speech.apple.unavailable": {
+      "comment": "Hold to talk, the system’s recognizer (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech recognition doesn’t support this system language yet. You can pick another one in System Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このシステム言語はまだ音声認識に対応していません。システム設定で別の言語を選べます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这种系统语言暂不支持语音识别，可以在系统设置里换一种"
+          }
+        }
+      }
+    },
+    "speech.xasr.denied": {
+      "comment": "Hold to talk, the offline model (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "rApp needs access to the microphone"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "マイクへのアクセスが必要です"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要麦克风权限"
+          }
+        }
+      }
+    },
+    "speech.xasr.unavailable": {
+      "comment": "Hold to talk, the offline model (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The offline speech model isn’t downloaded"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "オフライン音声モデルがありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有离线语音模型"
+          }
+        }
+      }
+    },
+    "unlock.badDevice": {
+      "comment": "Saved unlock password: a bad call (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device ID isn’t valid"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "デバイス ID が正しくありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备标识无效"
+          }
+        }
+      }
+    },
+    "unlock.badPassword": {
+      "comment": "Saved unlock password: a bad call (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The password data isn’t valid"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "パスワードのデータが正しくありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码参数无效"
+          }
+        }
+      }
+    },
+    "unlock.keychainMac": {
+      "comment": "Saved unlock password, macOS (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open the macOS keychain"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS のキーチェーンにアクセスできません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法访问 macOS 钥匙串"
+          }
+        }
+      }
+    },
+    "unlock.keychain": {
+      "comment": "Saved unlock password, iOS (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open the keychain"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "キーチェーンにアクセスできません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法访问钥匙串"
+          }
+        }
+      }
+    },
+    "web.badCertificate": {
+      "comment": "Built-in browser, iOS (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This site’s certificate has a problem, so it wasn’t opened"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このサイトの証明書に問題があるため、開きませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个网站的证书有问题，没有打开"
+          }
+        }
+      }
+    },
+    "web.notEncrypted": {
+      "comment": "Built-in browser, iOS (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This site isn’t encrypted, so it wasn’t opened"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このサイトは暗号化されていないため、開きませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个网站没有加密，没有打开"
+          }
+        }
+      }
+    },
+    "web.cantOpen": {
+      "comment": "Built-in browser, iOS (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open this page"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このページを開けません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打不开这个网页"
+          }
+        }
+      }
+    },
+    "web.noDownload": {
+      "comment": "Built-in browser, iOS; the button name is the reader bar’s (i18n spec §2.2)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can’t download here. Tap “Open in browser”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ここではダウンロードできません。「ブラウザで開く」をタップしてください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这里不能下载，点「在浏览器打开」"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

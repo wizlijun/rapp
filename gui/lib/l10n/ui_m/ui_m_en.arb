@@ -1,0 +1,3369 @@
+{
+  "@@locale": "en",
+  "msKeptStop": "\"{name}\" @ {device}: dropped {count, plural, =1{once in 10 minutes} other{{count} times in 10 minutes}}, so it won't reopen by itself for now. Find out why, then tap Restore.",
+  "@msKeptStop": {
+    "description": "「需要你」里一行：常驻终端反复断开，不再自动重开",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "msModelTier": "\"{title}\" uses {mark} ({tier} tier); project \"{project}\" needs at least {least}",
+  "@msModelTier": {
+    "description": "tier/least 是档名（顶级、强、中、轻），由别处出字",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "mark": {
+        "type": "String"
+      },
+      "tier": {
+        "type": "String"
+      },
+      "project": {
+        "type": "String"
+      },
+      "least": {
+        "type": "String"
+      }
+    }
+  },
+  "msHostCronPending": "Host added a scheduled command \"{name}\" ({when}). Look it over, then approve it.",
+  "@msHostCronPending": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "msComponentsUnreadable": "Couldn't read the component settings, so the defaults are in use",
+  "msEnded": "Ended",
+  "@msEnded": {
+    "description": "终端在记下之前就没了：项目成员显示的名字"
+  },
+  "msDeviceOffline": "Device offline",
+  "msReconnect": "Reconnect",
+  "@msReconnect": {
+    "description": "「需要你」一行的按钮"
+  },
+  "msNoTermPort": "This device can't show terminal sessions yet",
+  "msCovered": "A popup from \"{name}\" on A is blocking clicks",
+  "@msCovered": {
+    "description": "A 是被控端",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msCoveredDesktop": "A popup from \"{name}\" on A is blocking clicks. Open the desktop session to deal with it.",
+  "@msCoveredDesktop": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msOpenedOnA": "\"{name}\" opened on A",
+  "@msOpenedOnA": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msDesktopLock": "The remote computer is locked. Enter its system password to unlock it.",
+  "msChildLock": "The remote computer is locked. Enter its system password in the main window to unlock it.",
+  "msUserModeLock": "This computer has no system service, so it has to be unlocked in person",
+  "msPreloginCard": "Not logged in. Only the desktop can open.",
+  "msElevatedBlocked": "This window runs as administrator and this computer has no system service, so it can't be controlled remotely",
+  "msSasBlocked": "This computer can't receive Ctrl+Alt+Del right now",
+  "msOtherUserViewOnly": "Someone else is using this computer's screen. You can only watch for now.",
+  "msOtherUserCard": "Someone else is on the screen, view only",
+  "@msOtherUserCard": {
+    "description": "卡片上的短句；session_block.dart 里 const CardPart 用它，那一片去掉 const 后再接"
+  },
+  "msScreenAdded": "A has a new screen. Switch to it from the screen menu in the top bar.",
+  "msQuickNotSaved": "Quick bar settings weren't saved: {why}",
+  "@msQuickNotSaved": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msOpenedWith": "Opened with {app} on {device}",
+  "@msOpenedWith": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msAppSays": "{app}: {what}",
+  "@msAppSays": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "msAtSays": "{title} @ {device}: {what}",
+  "@msAtSays": {
+    "description": "某设备上某个终端/应用的状态一行",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      },
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "msAtSaysGuessed": "{title} @ {device}: {what} (guessed)",
+  "@msAtSaysGuessed": {
+    "description": "从画面推断出来的状态",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      },
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "msTidiedSent": "Tidied up by AI and sent",
+  "msTidiedKept": "AI tidied it up. It's in the writing panel.",
+  "msSaidKept": "What you just said is in {app}'s input box",
+  "@msSaidKept": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msSaidKeptEnded": "The session has ended. What you just said will be in the input box next time you open it.",
+  "msHintSep": ". ",
+  "@msHintSep": {
+    "description": "提示栏上两句接在一起时中间的符号（英文是句号加空格）"
+  },
+  "msCenterUnreachable": "Can't reach the center service. Using this device's copy for now.",
+  "msCenterBig": "The center service holds {size} of data, which is a lot. You can clean it up in Sync.",
+  "@msCenterBig": {
+    "description": "「同步」是设置里的一页",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "msStateGap": "Some of {name}'s status didn't arrive",
+  "@msStateGap": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msDisconnected": "Disconnected",
+  "msHostNoTerm": "The component is on, but no terminal came up",
+  "msHostNotUp": "{name} didn't start: {why}",
+  "@msHostNotUp": {
+    "description": "name 是 Host 的名字",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msCantReachDevice": "Can't reach this device",
+  "msComponentChanged": "The component was just changed. Try again.",
+  "msHostStarting": "{name} is starting",
+  "@msHostStarting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msHostRestarting": "{name} is restarting",
+  "@msHostRestarting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msNoAnswerLong": "No answer after a long wait",
+  "msThisDevice": "This device",
+  "msIgnoreNotSaved": "Ignored reminders weren't saved: {why}",
+  "@msIgnoreNotSaved": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msTermHistoryNotChanged": "Couldn't change \"Keep terminal history\": {why}",
+  "@msTermHistoryNotChanged": {
+    "description": "「记录终端历史」是设置项的名字，跟那一片的译法",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msTermSettingsDiskFull": "Couldn't write the settings file. Check whether the disk is full.",
+  "msTermSettingsBroken": "The terminal settings file term.json is broken. Fix it and try again.",
+  "msCronNoApproval": "This task doesn't need approval",
+  "msCronApproveFailed": "Couldn't approve: {error}",
+  "@msCronApproveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "msCronNotConnected": "Not connected. Approve once it connects.",
+  "msUnknownError": "unknown error",
+  "msCronStopFailed": "Couldn't stop it: {error}",
+  "@msCronStopFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "msHostSuggest": "{count, plural, =1{1 terminal is} other{{count} terminals are}} working on {device} · Let Host keep an eye on them?",
+  "@msHostSuggest": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "msFolded": "Folded in the overview, so not connected",
+  "msDetachFailed": "Couldn't detach: {error}",
+  "@msDetachFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "msHubUnavailable": "rapp-hub isn't available",
+  "msHubExited": "rapp-hub has quit. Restart rApp to get it back.",
+  "msAnotherDevice": "another device",
+  "msNeedRappRun": "{by} wants to run {what} in {title} · needs your OK",
+  "@msNeedRappRun": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      },
+      "title": {
+        "type": "String"
+      },
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "msNeedSessionDropped": "{app} @ {device} disconnected: {why}",
+  "@msNeedSessionDropped": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msNeedDevicePassword": "{device} needs its password",
+  "@msNeedDevicePassword": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "msNeedDeviceOffline": "{device} is offline",
+  "@msNeedDeviceOffline": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "msOnline": "Online",
+  "msOffline": "Offline",
+  "msHubNotRunning": "rapp-hub isn't running",
+  "msInUseOn": "In use on {device}",
+  "@msInUseOn": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "msOpenOn": "Open on {devices}",
+  "@msOpenOn": {
+    "placeholders": {
+      "devices": {
+        "type": "String"
+      }
+    }
+  },
+  "msListSep": ", ",
+  "@msListSep": {
+    "description": "几台设备名连在一起时中间的符号"
+  },
+  "msClearedEnded": "{count, plural, =1{Cleared 1 ended terminal} other{Cleared {count} ended terminals}}",
+  "@msClearedEnded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "msNewingTerm": "Opening a new terminal…",
+  "msReopeningTerm": "Reopening the terminal…",
+  "msNoDirHome": "The old folder wasn't saved, so it opened in your home folder",
+  "msSendLinkLost": "Disconnected. Nothing was sent.",
+  "msNoticeCloseIt": "Close it",
+  "@msNoticeCloseIt": {
+    "description": "远端弹窗挡住点击时提示条上的按钮"
+  },
+  "msNoticeInDesktop": "Handle it in the desktop session",
+  "msOpen": "Open",
+  "msNoticeDismiss": "Dismiss",
+  "msDesktop": "Desktop",
+  "msUnlockFailed": "Couldn't unlock: {why}",
+  "@msUnlockFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msSessionDropped": "{app} disconnected: {why}",
+  "@msSessionDropped": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msEndedApp": "Ended {app}",
+  "@msEndedApp": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msEndingApp": "Ending {app}",
+  "@msEndingApp": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msHubNoPort": "rapp-hub gave no port to show it on",
+  "msOpenedAppOn": "Opened {app} @ {device}",
+  "@msOpenedAppOn": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "msPrefsNotSaved": "Preferences weren't saved: {why}",
+  "@msPrefsNotSaved": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msNew": "New",
+  "@msNew": {
+    "description": "「常用」格子上的动词：新建一个终端"
+  },
+  "msRestore": "Restore",
+  "@msRestore": {
+    "description": "「常用」格子上的动词：恢复存下的终端"
+  },
+  "msNoTermWindow": "No terminal window is available on this device",
+  "msRestoringTerm": "Restoring terminals…",
+  "msRestored": "{count, plural, =1{Restored 1 terminal} other{Restored {count} terminals}}",
+  "@msRestored": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "msLatestWhy": "It picked up the latest conversation in this folder, which may not be the one you had.",
+  "@msLatestWhy": {
+    "description": "恢复/接回终端时 AI 工具接上的是这个目录最近一次对话"
+  },
+  "msSomeLatestWhy": "{count, plural, =1{One of them} other{{count} of them}} picked up the latest conversation in its folder, which may not be the one you had.",
+  "@msSomeLatestWhy": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "msTooOldPark": "rApp on this device is too old to hide terminals",
+  "msParked": "Hid {name}",
+  "@msParked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msResumingTerm": "Bringing the terminal back…",
+  "@msResumingTerm": {
+    "description": "接回：把收起或结束的终端接着原来的对话再开"
+  },
+  "msResumed": "Brought back {name}",
+  "@msResumed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msTermStillOpen": "This terminal is still open",
+  "msTooOldResume": "rApp on this device is too old to bring terminals back",
+  "msNoTermWindowInstall": "No terminal window is available on this device. Install a terminal app and log in to its desktop, then try again.",
+  "msNewingTermWait": "Opening a new terminal. One moment.",
+  "msTerminalApp": "Terminal",
+  "@msTerminalApp": {
+    "description": "macOS 自带的「终端」app 的名字（照各语言系统里的叫法）"
+  },
+  "msDialogNamed": "a system dialog \"{text}\"",
+  "@msDialogNamed": {
+    "description": "放进「…弹出了{what}」那句",
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "msDialogAccessibility": "an Accessibility permission prompt",
+  "msDialogOpenCheck": "a security check before opening",
+  "msDialogPassword": "a password prompt",
+  "msDialogSystem": "a system dialog",
+  "msRetry": "Retry",
+  "msTryOtherTermApp": "Try another terminal app",
+  "msSeeDiag": "See diagnosis",
+  "msSwitchedTermApp": "Trying again in {app}",
+  "@msSwitchedTermApp": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msOtherScreenTip": "If it isn't on this screen, try another one.",
+  "msSwitchedDesktopTip": "Switched to its desktop. If it isn't on this screen, try another one.",
+  "msSwitchedDesktop": "Switched to its desktop.",
+  "msInsteadLocal": "rApp can't control {app}, so this one opened in Terminal. To use {app}, turn on {app} under rApp in System Settings › Privacy & Security › Automation.",
+  "@msInsteadLocal": {
+    "description": "「系统设置 › 隐私与安全性 › 自动化」照 macOS 各语言里的叫法",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msInsteadRemote": "rApp can't control {app}, so this one opened in Terminal. To use {app}, turn on {app} under rApp in System Settings › Privacy & Security › Automation on that Mac.",
+  "@msInsteadRemote": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msWaitedSecs": " (waited {secs} s)",
+  "@msWaitedSecs": {
+    "description": "接在「窗口没开出来」后面",
+    "placeholders": {
+      "secs": {
+        "type": "int"
+      }
+    }
+  },
+  "msNewTermStuck": "The new terminal hasn't opened yet, and it's not clear where it's stuck",
+  "msNewTermStuckSecs": "The new terminal still hasn't opened after {secs} s, and it's not clear where it's stuck",
+  "@msNewTermStuckSecs": {
+    "placeholders": {
+      "secs": {
+        "type": "int"
+      }
+    }
+  },
+  "msThisMac": "this Mac",
+  "msThatMac": "that Mac",
+  "msAutomationIn": "in System Settings › Privacy & Security › Automation on {mac}",
+  "@msAutomationIn": {
+    "description": "放进「…打开 rApp 下面的…」那几句",
+    "placeholders": {
+      "mac": {
+        "type": "String"
+      }
+    }
+  },
+  "msDialogLocalAllow": "The new terminal is blocked by {what} on the screen. Click Allow, then try again.",
+  "@msDialogLocalAllow": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "msDialogLocalHandle": "The new terminal is blocked by {what} on the screen. Deal with it, then try again.",
+  "@msDialogLocalHandle": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "msDialogRemoteAllow": "The new terminal is blocked by {what} on the remote Mac. Click Allow on that Mac's desktop, then open a new one.",
+  "@msDialogRemoteAllow": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "msDialogRemoteHandle": "The new terminal is blocked by {what} on the remote Mac. Deal with it on that Mac's desktop, then open a new one.",
+  "@msDialogRemoteHandle": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "msOffScreenLocal": "Another account is on this Mac's screen, so the system can't show its permission prompt. Log in to this account first, then open a new one.",
+  "msOffScreenRemote": "Another account is on the remote Mac's screen, so the system can't show its permission prompt. Log in to this account on that Mac first, then open a new one.",
+  "msConsentRemote": "The remote Mac is asking whether \"rApp\" may control \"{app}\". Click Allow on that Mac{two}, then open a new one.",
+  "@msConsentRemote": {
+    "description": "two 是「（可能连着两个）」或空",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "two": {
+        "type": "String"
+      }
+    }
+  },
+  "msTwoPrompts": " (there may be two in a row)",
+  "msNotAsked": "rApp can't control {app} yet, and no prompt came up on {mac}. Turn on {app} under rApp {settings}.",
+  "@msNotAsked": {
+    "description": "mac 是 msThisMac/msThatMac，settings 是 msAutomationIn",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "mac": {
+        "type": "String"
+      },
+      "settings": {
+        "type": "String"
+      }
+    }
+  },
+  "msSlowApp": "{app} didn't answer in time and no window opened{waited}. Try again in a moment; {mac} is busy.",
+  "@msSlowApp": {
+    "description": "waited 是 msWaitedSecs 或空",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "waited": {
+        "type": "String"
+      },
+      "mac": {
+        "type": "String"
+      }
+    }
+  },
+  "msNoAnswerPerm": "{app} didn't answer and no window opened{waited}. rApp still needs permission to control it on {mac}. Turn on {app}{also} under rApp {settings}.",
+  "@msNoAnswerPerm": {
+    "description": "also 是 msAlsoSystemEvents 或空",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "waited": {
+        "type": "String"
+      },
+      "mac": {
+        "type": "String"
+      },
+      "settings": {
+        "type": "String"
+      },
+      "also": {
+        "type": "String"
+      }
+    }
+  },
+  "msAlsoSystemEvents": " and System Events",
+  "msMayNotControl": "rApp isn't allowed to control {app} on {mac}. Turn on {app} under rApp {settings}.",
+  "@msMayNotControl": {
+    "placeholders": {
+      "mac": {
+        "type": "String"
+      },
+      "app": {
+        "type": "String"
+      },
+      "settings": {
+        "type": "String"
+      }
+    }
+  },
+  "msTermNoStart": "The terminal app got the request, but the new terminal didn't start within 10 s",
+  "msLauncherNoAnswer": "The program that opens terminals didn't answer within 5 s, so no window opened",
+  "msTermNoWindow": "The terminal app didn't open a window",
+  "msNoDesktopLocal": "No one is logged in to the desktop on this device, so no terminal window can open. Log in first, then open a new one.",
+  "msNoDesktopRemote": "No one is logged in to the desktop on that device, so no terminal window can open. Log in first, then open a new one.",
+  "msTermBusy": "A terminal on this device isn't answering. Try again in a moment.",
+  "msClearPartly": "That didn't work, and only some may have been cleared. Try again.",
+  "msServiceUnreachableLocal": "Couldn't reach the rApp service on this Mac{waited}, so no terminal opened",
+  "@msServiceUnreachableLocal": {
+    "placeholders": {
+      "waited": {
+        "type": "String"
+      }
+    }
+  },
+  "msDeviceUnreachable": "Couldn't reach that device{waited}, so no terminal opened",
+  "@msDeviceUnreachable": {
+    "placeholders": {
+      "waited": {
+        "type": "String"
+      }
+    }
+  },
+  "msConsentLocal": "macOS is asking whether \"rApp\" may control \"{app}\". Click Allow{two}, then try again.",
+  "@msConsentLocal": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "two": {
+        "type": "String"
+      }
+    }
+  },
+  "msConsentLocalEither": "macOS is asking whether \"rApp\" may control \"Terminal\" or \"Ghostty\". Click Allow{two}, then try again.",
+  "@msConsentLocalEither": {
+    "placeholders": {
+      "two": {
+        "type": "String"
+      }
+    }
+  },
+  "msTermWindowNotFound": "Couldn't find this terminal's window",
+  "msNoTermControl": "rApp isn't allowed to control the terminal app. Turn on Terminal or Ghostty under rApp in System Settings › Privacy & Security › Automation.",
+  "msBeside": "Next to \"{name}\"",
+  "@msBeside": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msTooOldEnd": "rApp on this device is too old to end terminals",
+  "msQuitRunning": "{name} is still running ({doing}). Quitting stops it.",
+  "@msQuitRunning": {
+    "description": "退出前的确认",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "doing": {
+        "type": "String"
+      }
+    }
+  },
+  "msDoingSaid": "{doing}: {msg}",
+  "@msDoingSaid": {
+    "placeholders": {
+      "doing": {
+        "type": "String"
+      },
+      "msg": {
+        "type": "String"
+      }
+    }
+  },
+  "msQuitStream": "Quitting only stops the stream here and closes this card. {name} on {device} keeps running, and anything unsaved stays there.",
+  "@msQuitStream": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msQuitDone": "Quit {name}",
+  "@msQuitDone": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msLocalServiceDown": "The local service isn't running",
+  "msQuitFailed": "Couldn't quit: {why}",
+  "@msQuitFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msNotConnectedRetry": "Not connected to the device. Try again once it connects.",
+  "msRiskOn": "Marked as external risk",
+  "msRiskOff": "External risk mark removed",
+  "msRiskTooOld": "rApp on this device is too old for external risk. Update it first.",
+  "msRiskOnFailed": "Couldn't mark as external risk: {why}",
+  "@msRiskOnFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msRiskOffFailed": "Couldn't remove the external risk mark: {why}",
+  "@msRiskOffFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msAdoptClose": "Closing the window brings it right back. To end it, use Quit.",
+  "@msAdoptClose": {
+    "description": "第一次把终端交给 Host 时说的话"
+  },
+  "msHandedTo": "Handed to {name}",
+  "@msHandedTo": {
+    "description": "name 是 Host 的名字",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msTakenBack": "Taken back from Host",
+  "msAdoptTooOld": "Update this device first",
+  "msAdoptNoHost": "This device's Host isn't on duty",
+  "msAdoptFull": "Host already looks after 8 handed-over terminals. Take one back first.",
+  "msAdoptCrew": "Host runs this terminal, so it can't be taken back from inside itself",
+  "msAdoptGone": "This terminal is gone",
+  "msAdoptFailed": "Couldn't hand it to Host: {why}",
+  "@msAdoptFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msTakeBackFailed": "Couldn't take it back: {why}",
+  "@msTakeBackFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msBadTermName": "The name can't be empty or have control characters, and can be at most 64 characters",
+  "msSwitchedTo": "Switched to {app}",
+  "@msSwitchedTo": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msMarkInputTap": "Click the input box in {app}'s main window (click outside the picture to cancel)",
+  "@msMarkInputTap": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msInputMarked": "Input area marked. rApp clicks it before sending.",
+  "msInputMarkCleared": "Input area mark cleared",
+  "msUnhideWindows": "Windows like this won't be hidden anymore",
+  "msSavedDefaultFor": "Saved as the default for {app}",
+  "@msSavedDefaultFor": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msSecretUnreadable": "Couldn't read {store}. Enter the system password by hand.",
+  "@msSecretUnreadable": {
+    "description": "store 是钥匙串一类的名字",
+    "placeholders": {
+      "store": {
+        "type": "String"
+      }
+    }
+  },
+  "msOpenAppFirst": "Open an app or the desktop on this computer first",
+  "msNotLocked": "A isn't locked, so the password wasn't entered",
+  "msCheckingLock": "Checking whether the remote computer is locked",
+  "msPasswordTooLong": "Password too long (at most 1024 bytes)",
+  "msPasswordSentNotSaved": "Password sent, but it couldn't be saved to {store}",
+  "@msPasswordSentNotSaved": {
+    "placeholders": {
+      "store": {
+        "type": "String"
+      }
+    }
+  },
+  "msPasswordSentNotRemoved": "Password sent, but the old one couldn't be removed from {store}",
+  "@msPasswordSentNotRemoved": {
+    "placeholders": {
+      "store": {
+        "type": "String"
+      }
+    }
+  },
+  "msUnlockUnconfirmed": "Unlock not confirmed yet. Check the remote lock screen or the system password.",
+  "msDesktopScreens": "Desktop ({count} screens)",
+  "@msDesktopScreens": {
+    "description": "只在两块屏以上时用",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "msDesktopScreenN": "Desktop · Screen {n}",
+  "@msDesktopScreenN": {
+    "description": "注意 session_model.dart 从标题里认「屏幕 N」",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "msEnterSystemPassword": "Enter system password",
+  "@msEnterSystemPassword": {
+    "description": "锁屏横条上的按钮"
+  },
+  "msDeviceOwner": "device owner",
+  "@msDeviceOwner": {
+    "description": "术语表：机主"
+  },
+  "msSeeScreen": "See the screen",
+  "msSeeDesktopOf": "See {owner}'s desktop",
+  "@msSeeDesktopOf": {
+    "placeholders": {
+      "owner": {
+        "type": "String"
+      }
+    }
+  },
+  "msScreenNeedsComponent": "The screen shows {label}. Install the system component to see it.",
+  "@msScreenNeedsComponent": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "msScreenIs": "Screen: {label}",
+  "@msScreenIs": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "msNeedScreenInstall": "Install the system component first: sudo rapp screen install",
+  "msLoginWindowFailed": "Couldn't open the login window: {why}",
+  "@msLoginWindowFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msNoPicture": "Didn't get the picture on the screen. {owner} is still running.",
+  "@msNoPicture": {
+    "placeholders": {
+      "owner": {
+        "type": "String"
+      }
+    }
+  },
+  "msLoginWindowNoRecord": "The login window hasn't let rApp record the screen yet",
+  "msAccountNoRecord": "{account} hasn't let rApp record the screen yet. Allow it once in that account.",
+  "@msAccountNoRecord": {
+    "placeholders": {
+      "account": {
+        "type": "String"
+      }
+    }
+  },
+  "msAnotherAccount": "Another account",
+  "msReconnecting": "Reconnecting {name}…",
+  "@msReconnecting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msReconnectFailed": "Couldn't connect to {name}: {why}",
+  "@msReconnectFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msReconnected": "Reconnected {name}",
+  "@msReconnected": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msReconnectedVia": "Reconnected {name} · {path}",
+  "@msReconnectedVia": {
+    "description": "path 是走局域网还是中继",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "msOpenAtHome": "Opens in this computer's home folder",
+  "msOpenTermHere": "Open a terminal on this computer",
+  "msDoubaoPasteDenied": "Doubao's words weren't sent. Allow rApp in Settings: Privacy & Security → Paste from Other Apps.",
+  "@msDoubaoPasteDenied": {
+    "description": "豆包是语音输入法（Doubao）；后半是 iOS 设置里的叫法"
+  },
+  "msPasteAskTip": "Tired of being asked every time? Allow rApp in Settings: Privacy & Security → Paste from Other Apps.",
+  "msLlmNotSaved": "The LLM endpoint wasn't saved: {why}",
+  "@msLlmNotSaved": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msOpening": "Opening…",
+  "msLayoutCopy": "{name} copy",
+  "@msLayoutCopy": {
+    "description": "复制一个布局时新布局的名字",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msFreeZone": "Free zone",
+  "@msFreeZone": {
+    "description": "不属于任何项目的那一区"
+  },
+  "msAll": "All",
+  "@msAll": {
+    "description": "项目菜单：所有项目"
+  },
+  "msNotOpenedOffline": "Not open, device offline",
+  "msNotOpenedHere": "Not open on this device, {why}",
+  "@msNotOpenedHere": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msDisconnectedWhy": "Disconnected: {why}",
+  "@msDisconnectedWhy": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msWorkspaceNotSaved": "Projects and favorites weren't saved: {why}",
+  "@msWorkspaceNotSaved": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msUnsupported": "Not supported",
+  "msRemoteGoneNoCopy": "Remote disconnected, can't copy",
+  "msBeforeReconnectNoCopy": "From before reconnecting, can't copy",
+  "msLocalCopyGone": "The copy on this device is gone",
+  "msClipTooOld": "Too old. The remote no longer keeps it.",
+  "msPinFailed": "Couldn't pin: {why}",
+  "@msPinFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msFileGone": "File is gone: {name}",
+  "@msFileGone": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "msNoAppToOpen": "No app can open it",
+  "msNotOpened": "Didn't open",
+  "msRemoteInUse": "Another device is controlling the remote computer",
+  "msRemoteInUseBy": "{by} is controlling the remote computer",
+  "@msRemoteInUseBy": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "msEndedRemoteQuit": "{app} ended: the remote computer closed the app",
+  "@msEndedRemoteQuit": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msEndedLinkLost": "{app} ended unexpectedly: the connection dropped",
+  "@msEndedLinkLost": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msEndedNoGui": "{app} ended unexpectedly: this device didn't join the session",
+  "@msEndedNoGui": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "msEndedWhy": "{app} ended unexpectedly: {why}",
+  "@msEndedWhy": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "msTermResetDone": "Window reset",
+  "msParkNoAnswer": "The terminal isn't answering. Try again later.",
+  "wsLoadProblem": "Couldn't read your projects and favorites, so they start empty",
+  "wsLoadOldProblem": "Couldn't read your projects and favorites, so the ones saved before the update are in use for now",
+  "sidePanelTabSessions": "Sessions",
+  "@sidePanelTabSessions": {
+    "description": "侧栏页签"
+  },
+  "sidePanelTabDevices": "Devices",
+  "@sidePanelTabDevices": {
+    "description": "侧栏页签"
+  },
+  "sidePanelTabProjects": "Projects",
+  "@sidePanelTabProjects": {
+    "description": "侧栏页签"
+  },
+  "sidePanelTabResources": "Resources",
+  "@sidePanelTabResources": {
+    "description": "侧栏页签：会话里取到的文件、剪贴板这些"
+  },
+  "sidePanelClosePanel": "Hide panel",
+  "@sidePanelClosePanel": {
+    "description": "侧栏右上角按钮的提示"
+  },
+  "sidePanelDevicesFirst": "Devices first",
+  "@sidePanelDevicesFirst": {
+    "description": "「全局设置」下拉：侧栏页签先放设备还是项目"
+  },
+  "sidePanelProjectsFirst": "Projects first",
+  "sidePanelStartFullscreen": "Start in full screen",
+  "sidePanelAutoSaveTraffic": "Use less data on a poor network",
+  "sidePanelInputHistory": "Keep what I send from the writing panel",
+  "sidePanelInputHistoryNote": "Saved in inputs/ in the data folder and synced to all your devices",
+  "@sidePanelInputHistoryNote": {
+    "description": "inputs/ 是文件夹名，不译"
+  },
+  "sidePanelNeedsLog": "Keep a log of alerts and what I did",
+  "sidePanelNeedsLogNote": "What showed up in “Needs you” and how you handled it. Saved in needs-log/ in the data folder, on this device only",
+  "@sidePanelNeedsLogNote": {
+    "description": "「需要你」是界面上的名字（common.needsYou）；needs-log/ 是文件夹名，不译"
+  },
+  "sidePanelTermHistory": "Keep terminal history",
+  "sidePanelTermHistoryNote": "Terminals on this computer: what you said, and the screen each time a program stopped. Kept on this computer only",
+  "sidePanelImeIntent": "Switch to Chinese input when the writing panel opens, and back to English on the screen",
+  "@sidePanelImeIntent": {
+    "description": "本机输入法的切换；「写作版」就是写作面板"
+  },
+  "sidePanelRime": "Use the built-in input method with a physical keyboard",
+  "sidePanelRimeNote": "Rime Ice pinyin; suggestions show on the line under the text",
+  "@sidePanelRimeNote": {
+    "description": "雾凇拼音是开源项目 rime-ice 的名字"
+  },
+  "sidePanelPhrases": "Phrases",
+  "@sidePanelPhrases": {
+    "description": "设置页的名字，和「常用语▾」菜单同一个词"
+  },
+  "sidePanelPhraseCount": "{count, plural, =1{1 phrase} other{{count} phrases}}",
+  "@sidePanelPhraseCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidePanelOff": "Off",
+  "@sidePanelOff": {
+    "description": "常用语那一行：常用语栏关着"
+  },
+  "sidePanelCommands": "Commands",
+  "@sidePanelCommands": {
+    "description": "设置页的名字，和「命令▾」菜单同一个词"
+  },
+  "sidePanelCmdCount": "{count, plural, =1{1 command} other{{count} commands}}",
+  "@sidePanelCmdCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidePanelKeyboardLayout": "Keyboard layout",
+  "sidePanelComponents": "Components",
+  "sidePanelDictationDirect": "Send Doubao dictation straight to the remote computer",
+  "@sidePanelDictationDirect": {
+    "description": "豆包是一款输入法（专名，英文 Doubao）"
+  },
+  "sidePanelDictationDirectNote": "Talk with the Doubao keyboard while you watch the remote screen, and the text goes straight over. Return works as “Return and hide”",
+  "@sidePanelDictationDirectNote": {
+    "description": "「直接回车且隐藏」是别处界面上的名字，译法要和那里一致"
+  },
+  "sidePanelBuiltinVoice": "Built-in voice input",
+  "sidePanelBuiltinVoiceNoteIme": "This computer has a voice input method, so this is off at first. Turn it on for “Hold to talk” and the voice shortcut",
+  "@sidePanelBuiltinVoiceNoteIme": {
+    "description": "「按住说话」是界面上的名字"
+  },
+  "sidePanelBuiltinVoiceNote": "“Hold to talk” and the voice shortcut",
+  "sidePanelVoiceAiTidy": "Let AI tidy long dictation first",
+  "sidePanelVoiceAiTidyNote": "Over 10 characters, it goes through your LLM endpoint before it’s sent",
+  "@sidePanelVoiceAiTidyNote": {
+    "description": "「LLM 接入点」是设置里另一行的名字"
+  },
+  "sidePanelVoiceTidyModeNote": "Messages to chat apps are tidied “For people” (your tone kept, no bullet points); everything else “As a prompt”. Tap the purpose on the tidy bubble to change it",
+  "@sidePanelVoiceTidyModeNote": {
+    "description": "『对人』『提示词』是整理气泡上用途的名字，译法要和那里一致"
+  },
+  "sidePanelResetDefault": "Restore default",
+  "@sidePanelResetDefault": {
+    "description": "按钮"
+  },
+  "sidePanelVoiceAiThink": "Let AI think before it tidies",
+  "sidePanelVoiceAiThinkNote": "Better with new terms; text shows up 1–2 s later",
+  "sidePanelTrust": "Auto-approve",
+  "@sidePanelTrust": {
+    "description": "术语表 #51：「全局设置 › 放行」"
+  },
+  "sidePanelLicenses": "Open source licenses",
+  "sidePanelVoiceHotkey": "Voice shortcut",
+  "sidePanelPressHotkey": "Press the shortcut… (Esc to cancel)",
+  "sidePanelChange": "Change",
+  "@sidePanelChange": {
+    "description": "按钮：重新录一个快捷键"
+  },
+  "sidePanelTurnOff": "Turn off",
+  "@sidePanelTurnOff": {
+    "description": "按钮：不要语音快捷键"
+  },
+  "sidePanelLinuxVoiceNote": "Recognized on this device · about a 142 MB model downloads the first time",
+  "sidePanelKeyNotAllowed": "That key can’t be used",
+  "sidePanelSameAsVoiceHotkey": "The voice shortcut already uses it",
+  "sidePanelComposerHotkey": "Writing panel shortcut",
+  "sidePanelComposerHotkeyNote": "Opens the writing panel, and moves the cursor between the panel and the screen",
+  "voiceLearnedTitle": "Words learned from your voice",
+  "@voiceLearnedTitle": {
+    "description": "「全局设置」里的一行：改字时网关学到的词"
+  },
+  "voiceLearnedNone": "None yet",
+  "voiceEngineXasr": "X-ASR offline",
+  "@voiceEngineXasr": {
+    "description": "「语音识别」那一行右边：现在用哪个引擎"
+  },
+  "voiceEngineWx": "WeChat offline",
+  "voiceEngineSystem": "System",
+  "voiceEngineWhisper": "Whisper on device",
+  "voiceEngineUnavailable": "Not available",
+  "voiceEngineModelWhisper": "Whisper model",
+  "@voiceEngineModelWhisper": {
+    "description": "填进下面各句的 {model}"
+  },
+  "voiceEngineModelXasr": "X-ASR model",
+  "voiceEngineModelWx": "WeChat model",
+  "voiceEngineSize": " (about {mb} MB)",
+  "@voiceEngineSize": {
+    "description": "接在模型名后面；英文前面带一个空格",
+    "placeholders": {
+      "mb": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineReady": "{model} is ready",
+  "@voiceEngineReady": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineXasrMissing": "You can download the X-ASR offline model{size}. Speech is recognized on this device, and recordings aren’t uploaded",
+  "@voiceEngineXasrMissing": {
+    "description": "{size} 是 voiceEngineSize 或空",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineWhisperMissing": "{model} isn’t downloaded{size}. It also downloads the first time you hold to talk",
+  "@voiceEngineWhisperMissing": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineWxMissing": "{model} isn’t downloaded{size}. Once it is, rApp switches to WeChat offline recognition",
+  "@voiceEngineWxMissing": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineProgressOf": " ({received} / {total} MB)",
+  "@voiceEngineProgressOf": {
+    "description": "下载进度的括号；英文前面带一个空格",
+    "placeholders": {
+      "received": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineDownloading": "Downloading {model} {pct}%{of}",
+  "@voiceEngineDownloading": {
+    "description": "{of} 是 voiceEngineProgressOf 或空",
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "int"
+      },
+      "of": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineUnpacking": "{model} downloaded, unpacking",
+  "@voiceEngineUnpacking": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineLoading": "Loading {model}",
+  "@voiceEngineLoading": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineUnsupported": "This device can’t run {model}",
+  "@voiceEngineUnsupported": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineDiskShortSize": "Not enough space. {model} needs about {mb} MB",
+  "@voiceEngineDiskShortSize": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "mb": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineDiskShort": "Not enough space to download {model}",
+  "@voiceEngineDiskShort": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineFailedLoad": "{model} didn’t load. Tap Retry to download it again",
+  "@voiceEngineFailedLoad": {
+    "description": "「重试」是旁边按钮的名字（voiceEngineRetry）",
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineFailedWifi": "{model} downloads only on Wi-Fi. Connect to Wi-Fi, then tap Retry",
+  "@voiceEngineFailedWifi": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineFailedNetwork": "{model} didn’t download: no network",
+  "@voiceEngineFailedNetwork": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineFailedStopped": "{model} didn’t finish downloading. Tap Retry to go on",
+  "@voiceEngineFailedStopped": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineFailedCheck": "{model} didn’t download: the file is incomplete",
+  "@voiceEngineFailedCheck": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineFailedUnpack": "{model} didn’t download: it couldn’t be unpacked",
+  "@voiceEngineFailedUnpack": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineFailedDisk": "{model} didn’t download: not enough space to save it",
+  "@voiceEngineFailedDisk": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineFailed": "{model} didn’t download",
+  "@voiceEngineFailed": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineIsolationOn": "“Voice Isolation” is on. It turns down the voices around you",
+  "@voiceEngineIsolationOn": {
+    "description": "「语音突显」是 Apple 系统麦克风模式的名字（英文 Voice Isolation，日文 声を分離），照系统的叫法"
+  },
+  "voiceEngineIsolationHint": "People talking nearby? Pick “Voice Isolation” in Mic Mode",
+  "voiceEngineDownloadTitle": "Download the offline speech model?",
+  "voiceEngineDownloadBody": "The X-ASR speech model for Chinese and English, about {mb} MB. Once downloaded, speech is recognized on this device, and recordings aren’t uploaded.\n\nThe model is made by the X-ASR project and converted by the sherpa-onnx project, used under the Apache-2.0 license. It isn’t part of the rApp installer.\n\nrapphub.com sends you to GitHub or ModelScope depending on your region, and checks afterwards that the file is the original.",
+  "@voiceEngineDownloadBody": {
+    "description": "X-ASR 模型第一次下载前的说明；项目名、许可证名、网址不译",
+    "placeholders": {
+      "mb": {
+        "type": "String"
+      }
+    }
+  },
+  "voiceEngineDownloadIos": "You can lock the screen or switch to another app, and the download keeps going. Come back to rApp to unpack it.",
+  "@voiceEngineDownloadIos": {
+    "description": "只在 iPhone、iPad 上接在上一段后面"
+  },
+  "voiceEngineDownload": "Download",
+  "@voiceEngineDownload": {
+    "description": "按钮"
+  },
+  "voiceEngineRetry": "Retry",
+  "@voiceEngineRetry": {
+    "description": "按钮"
+  },
+  "voiceEngineDelete": "Delete",
+  "@voiceEngineDelete": {
+    "description": "按钮"
+  },
+  "voiceEngineDeleteTitle": "Delete the offline speech model?",
+  "voiceEngineDeleteBody": "System recognition is used after that. To use the model again, you’ll download it again.",
+  "voiceEngineMicMode": "Mic Mode",
+  "@voiceEngineMicMode": {
+    "description": "按钮；Apple 系统里的名字（英文 Mic Mode，日文 マイクモード）"
+  },
+  "voiceEngineTitle": "Speech recognition",
+  "@voiceEngineTitle": {
+    "description": "术语表 #43"
+  },
+  "voiceEngineNone": "This device has no Chinese speech recognition",
+  "@voiceEngineNone": {
+    "description": "安卓上没有中文识别器时"
+  },
+  "noLockLabel": "Don’t lock",
+  "@noLockLabel": {
+    "description": "桌面卡片上的开关：远程电脑一直亮着、不锁屏"
+  },
+  "noLockOffHint": "When no one is connected, the screen turns off and locks as System Settings say",
+  "@noLockOffHint": {
+    "description": "长按开关时的说明"
+  },
+  "noLockHeld": "Stays awake and won’t lock on its own",
+  "noLockLid": "Closing the laptop lid still puts it to sleep",
+  "noLockRetrying": "Couldn’t keep it awake. Trying again",
+  "noLockNotSupported": "This device’s setting can’t be changed",
+  "serviceBarRetry": "Retry",
+  "@serviceBarRetry": {
+    "description": "公共服务连不上的横条里的按钮"
+  },
+  "serviceBarMarkTip": "Can’t reach {service}. Tap to see more",
+  "@serviceBarMarkTip": {
+    "description": "{service} 是服务名（中继、中心服务…）",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceBarTrayLine": "⚠ Can’t reach {services}",
+  "@serviceBarTrayLine": {
+    "description": "菜单栏菜单第一行；{services} 是用 serviceBarListSeparator 连起来的服务名",
+    "placeholders": {
+      "services": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceBarListSeparator": ", ",
+  "@serviceBarListSeparator": {
+    "description": "把几个服务名连起来的分隔符；英文是逗号加空格"
+  },
+  "serviceFeedRelayOutEffect": "Port forwarding and reading other devices’ ports don’t work for now. Remote desktop and terminals work as usual",
+  "@serviceFeedRelayOutEffect": {
+    "description": "只有这台电脑往外连中继失败时，中继横条上的说明"
+  },
+  "netMarkerStrong": "Strong",
+  "@netMarkerStrong": {
+    "description": "网络强弱"
+  },
+  "netMarkerOk": "Fair",
+  "netMarkerWeak": "Weak",
+  "netMarkerDown": "Disconnected",
+  "netMarkerThisNetwork": "This device’s network",
+  "@netMarkerThisNetwork": {
+    "description": "流量菜单顶上那行的开头，后面用 · 接强弱、延迟、丢包"
+  },
+  "netMarkerRelay": "Relay {ms}ms",
+  "@netMarkerRelay": {
+    "description": "到中继的往返时间",
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "netMarkerLoss": "Packet loss {percent}%",
+  "@netMarkerLoss": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "netMarkerNotRelayed": "This session goes over {route}, not through the relay",
+  "@netMarkerNotRelayed": {
+    "description": "{route} 是「局域网」「直连」这类线路名",
+    "placeholders": {
+      "route": {
+        "type": "String"
+      }
+    }
+  },
+  "offlineBarStop": "Stop",
+  "@offlineBarStop": {
+    "description": "断线条上的按钮：不再自动重连"
+  },
+  "offlineBarReconnect": "Reconnect",
+  "@offlineBarReconnect": {
+    "description": "断线条上的按钮"
+  },
+  "topBarPanel": "Panel",
+  "@topBarPanel": {
+    "description": "顶栏按钮提示：打开侧栏"
+  },
+  "topBarBack": "Back",
+  "@topBarBack": {
+    "description": "顶栏按钮提示"
+  },
+  "topBarForward": "Forward",
+  "@topBarForward": {
+    "description": "顶栏按钮提示"
+  },
+  "topBarPhoneLayout": "Phone layout",
+  "@topBarPhoneLayout": {
+    "description": "iPad 顶栏按钮提示：换成手机的界面"
+  },
+  "topBarExitFullscreen": "Exit full screen",
+  "topBarEnterFullscreen": "Full screen",
+  "topBarDetachInLayout": "Can’t detach while it’s in a layout",
+  "topBarNoSession": "No session selected",
+  "topBarOverview": "Overview",
+  "@topBarOverview": {
+    "description": "术语表 #17"
+  },
+  "topBarSessionLabel": "{title}, {status}, {sub}",
+  "@topBarSessionLabel": {
+    "description": "读屏用：会话名、状态、下面那行",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "status": {
+        "type": "String"
+      },
+      "sub": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockTitle": "Enter system password",
+  "@unlockTitle": {
+    "description": "对话框标题，也是确定按钮"
+  },
+  "unlockPrompt": "Enter the system password of the remote computer {name}",
+  "@unlockPrompt": {
+    "description": "远程电脑 = 被控端（术语表 #3）",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockPasswordOrPin": "Password or PIN",
+  "@unlockPasswordOrPin": {
+    "description": "Windows 被控端"
+  },
+  "unlockSystemPassword": "System password",
+  "unlockRememberThisRun": "Remember password until rApp quits",
+  "unlockRemember": "Remember password",
+  "unlockAutoEnter": "Enter it automatically when connected",
+  "unlockForget": "Forget password",
+  "@unlockForget": {
+    "description": "按钮：删掉记住的密码"
+  },
+  "unlockReadFailed": "Couldn’t read {store}. You can type the password",
+  "@unlockReadFailed": {
+    "description": "{store} 是系统存密码的地方（钥匙串等）",
+    "placeholders": {
+      "store": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockForgetFailed": "Couldn’t delete the password from {store}. Try again",
+  "@unlockForgetFailed": {
+    "placeholders": {
+      "store": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockTooLong": "Password is too long (1024 bytes at most)",
+  "passwordTitle": "Enter the password for {device}",
+  "@passwordTitle": {
+    "description": "设备密码（术语表 #8），不是开机密码",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "passwordLabel": "Password",
+  "passwordOk": "OK",
+  "@passwordOk": {
+    "description": "按钮"
+  },
+  "stateServiceLabel": "Center service",
+  "@stateServiceLabel": {
+    "description": "术语表 #12"
+  },
+  "stateServiceThisDevice": "this device",
+  "@stateServiceThisDevice": {
+    "description": "填进下面句子的 {where}；英文小写"
+  },
+  "stateServiceSecondTitle": "There’s already a center service",
+  "stateServiceSecondBody": "A center service is already on at {where}. With a second one, devices may connect to different ones, and settings and sync won’t match.\n\nOne is usually enough.",
+  "@stateServiceSecondBody": {
+    "description": "{where} 是设备名或 stateServiceThisDevice",
+    "placeholders": {
+      "where": {
+        "type": "String"
+      }
+    }
+  },
+  "stateServiceTurnOnAnyway": "Turn on anyway",
+  "@stateServiceTurnOnAnyway": {
+    "description": "按钮"
+  },
+  "stateServiceOnFailed": "Couldn’t turn it on: {error}",
+  "@stateServiceOnFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "stateServiceOffFailed": "Couldn’t turn it off: {error}",
+  "@stateServiceOffFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "stateServiceRunning": "Running on port {port}",
+  "@stateServiceRunning": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "stateServiceStarting": "Starting",
+  "stateServiceElsewhere": "One is already on at {where}",
+  "@stateServiceElsewhere": {
+    "placeholders": {
+      "where": {
+        "type": "String"
+      }
+    }
+  },
+  "qrScanHint": "Point at the QR code in rApp on your computer",
+  "@qrScanHint": {
+    "description": "扫码页相机下面那行"
+  },
+  "qrScanCameraDenied": "rApp can’t use the camera. Turn it on in Settings. Or paste a connect string, or type the ID and password",
+  "@qrScanCameraDenied": {
+    "description": "连接串：术语表 #6"
+  },
+  "qrScanNoCamera": "The camera won’t open. Paste a connect string, or type the ID and password",
+  "otherFoldCount": "Others {count}",
+  "@otherFoldCount": {
+    "description": "列表底部折起来的一行：当前范围外还有几项",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "waitCardSeconds": "{seconds, plural, =1{1 second} other{{seconds} seconds}}",
+  "@waitCardSeconds": {
+    "description": "等待卡片上已经等了多久",
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "waitCardUnderMinute": "Under a minute",
+  "@waitCardUnderMinute": {
+    "description": "等待卡片（Paper 主题按分钟显示）"
+  },
+  "waitCardMinutes": "{minutes, plural, =1{1 minute} other{{minutes} minutes}}",
+  "@waitCardMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "waitCardCancelCount": "Cancel all {count}",
+  "@waitCardCancelCount": {
+    "description": "等待卡片按钮：排队的几个一起取消",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "waitsCancelled": "Cancelled",
+  "waitsQueued": "{count} more in line",
+  "@waitsQueued": {
+    "description": "等待卡片：同一种事还有几个在排队",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "waitsOthers": "{count, plural, =1{1 other thing waiting} other{{count} other things waiting}}",
+  "@waitsOthers": {
+    "description": "等待卡片：别的事还有几件在等",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cardFolder": "Folder: {path}",
+  "@cardFolder": {
+    "description": "rapp 确认卡片：命令在哪个目录跑",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "cardAlwaysAsk": "Always ask: {rule}",
+  "@cardAlwaysAsk": {
+    "description": "rapp 确认卡片：这条命令命中「永远要问」的规则。要和手机那边 reply_model 的「永远要问」+「：」拼出来的一样（needs_you 用它去重）",
+    "placeholders": {
+      "rule": {
+        "type": "String"
+      }
+    }
+  },
+  "cardKinds": "Kind: {kinds}",
+  "@cardKinds": {
+    "description": "rapp 确认卡片：命令属于哪几类",
+    "placeholders": {
+      "kinds": {
+        "type": "String"
+      }
+    }
+  },
+  "cardKindSeparator": ", ",
+  "@cardKindSeparator": {
+    "description": "几个种类之间的分隔符"
+  },
+  "cardUnknownCommand": "unrecognized command",
+  "@cardUnknownCommand": {
+    "description": "种类里认不出的那一类"
+  },
+  "cardSays": "{who} says: {note}",
+  "@cardSays": {
+    "description": "谁（Host 或终端名）给出的理由",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "cardSaysQuoted": "{who} says: “{note}”",
+  "@cardSaysQuoted": {
+    "description": "同上，带引号；note 超过 120 字已截断",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "cardNoReason": "{who} didn’t say why",
+  "@cardNoReason": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "cardOpinion": "{who}’s view: {text}",
+  "@cardOpinion": {
+    "description": "别人对这个问题留的意见",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "cardRappAsks": "rapp asks: {question}",
+  "@cardRappAsks": {
+    "description": "rapp 是命令名，不译",
+    "placeholders": {
+      "question": {
+        "type": "String"
+      }
+    }
+  },
+  "riskWord": "External risk",
+  "@riskWord": {
+    "description": "卡片上的标记（术语表 52）"
+  },
+  "riskRoundWord": "Handling outside messages",
+  "@riskRoundWord": {
+    "description": "Host 这一轮在处理带外部风险标记送来的话"
+  },
+  "riskCardLine": "Programs here can only message the Host. Other rapp commands are blocked.",
+  "@riskCardLine": {
+    "description": "会话顶上的横条，标记后面那句话"
+  },
+  "riskRoundLine": "This round, opening a terminal or sending to one needs your OK",
+  "riskBarLabel": "{mark}, {line}",
+  "@riskBarLabel": {
+    "description": "读屏念的：标记，后面那句话",
+    "placeholders": {
+      "mark": {
+        "type": "String"
+      },
+      "line": {
+        "type": "String"
+      }
+    }
+  },
+  "riskOffQuestion": "Remove external risk?\nPrograms in this terminal will be able to use rapp commands again.",
+  "riskOff": "Remove external risk",
+  "@riskOff": {
+    "description": "卡片菜单项，也是确认框的确认按钮"
+  },
+  "riskOn": "Mark as external risk",
+  "@riskOn": {
+    "description": "卡片菜单项"
+  },
+  "riskKeep": "Keep",
+  "@riskKeep": {
+    "description": "取消外部风险的确认框里，不取消"
+  },
+  "ruleSnackUndo": "Undo",
+  "@ruleSnackUndo": {
+    "description": "刚加了窗口规则的提示条按钮"
+  },
+  "starRemove": "Remove star",
+  "starAdd": "Star",
+  "tabChipClose": "Close {label}",
+  "@tabChipClose": {
+    "description": "读屏念的：页签上的 ×",
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "modelMarkPricey": "$",
+  "@modelMarkPricey": {
+    "description": "模型标记前面的一个字：这个模型贵。只能一个字符宽"
+  },
+  "stageCopyCommand": "Copy command",
+  "stageHandleOnDesktop": "Handle it in the desktop session",
+  "stageDismissIt": "Close it",
+  "@stageDismissIt": {
+    "description": "被控端提示条：把挡住画面的那个东西关掉"
+  },
+  "stageOpen": "Open",
+  "stageCloseNotice": "Close notice",
+  "needsYouCountNone": "Needs you: nothing",
+  "@needsYouCountNone": {
+    "description": "读屏念的：顶栏「需要你」按钮，没有事"
+  },
+  "needsYouCount": "Needs you: {count, plural, =1{1 item} other{{count} items}}",
+  "@needsYouCount": {
+    "description": "读屏念的：顶栏「需要你」按钮，有几件",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "needsYouIgnoredCount": "Ignored {count}",
+  "@needsYouIgnoredCount": {
+    "description": "「需要你」列表底部折起来的一行",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "needsYouNothing": "Nothing needs you right now",
+  "needsYouShowDevice": "Show this device",
+  "@needsYouShowDevice": {
+    "description": "读屏念的：点这一行会去哪"
+  },
+  "needsYouOpenComponents": "Open this device’s components",
+  "needsYouSeeOverview": "See it on Overview",
+  "needsYouOpenHostSettings": "Open Host settings",
+  "needsYouGoToSession": "Go to this session",
+  "needsYouRowLabel": "{text}, {where}",
+  "@needsYouRowLabel": {
+    "description": "读屏念的：这一行的话，再加点了去哪（或为什么灰着）",
+    "placeholders": {
+      "text": {
+        "type": "String"
+      },
+      "where": {
+        "type": "String"
+      }
+    }
+  },
+  "needsYouShowOriginal": "Show original",
+  "needsYouNoThanks": "No thanks",
+  "@needsYouNoThanks": {
+    "description": "建议设置 Host 的那一行，不要"
+  },
+  "needsYouReject": "Decline",
+  "@needsYouReject": {
+    "description": "等批准的定时任务（命令），不批"
+  },
+  "needsYouTakeLook": "Take a look",
+  "needsYouOpen": "Open",
+  "@needsYouOpen": {
+    "description": "打开那个终端"
+  },
+  "needsYouLook": "Look",
+  "needsYouReopen": "Reopen",
+  "@needsYouReopen": {
+    "description": "常驻终端被设备停了，手动再开"
+  },
+  "needsYouView": "View",
+  "@needsYouView": {
+    "description": "查看那台设备"
+  },
+  "needsYouFindCause": "Find the cause",
+  "@needsYouFindCause": {
+    "description": "术语表 80"
+  },
+  "needsYouAllowed": "Allowed",
+  "@needsYouAllowed": {
+    "description": "按了允许以后按钮那里显示的字"
+  },
+  "needsYouAllow": "Allow",
+  "@needsYouAllow": {
+    "description": "会一直生效的允许（不是只这一次）"
+  },
+  "needsYouDenied": "Denied",
+  "needsYouIgnore": "Ignore",
+  "@needsYouIgnore": {
+    "description": "每行最右边的 ×"
+  },
+  "needsYouMuted": "This kind is muted",
+  "needsYouMute": "Don’t remind me of this kind",
+  "needsYouRestore": "Restore",
+  "@needsYouRestore": {
+    "description": "把忽略的那一条放回「需要你」"
+  },
+  "needsYouRiskLine": "{word}: {why}",
+  "@needsYouRiskLine": {
+    "description": "警告一行：哪类警告，为什么",
+    "placeholders": {
+      "word": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "ovModelFilterWaiting": "waiting or disconnected",
+  "@ovModelFilterWaiting": {
+    "description": "全景只看某一类时的那一类；会拼进「只看…」「现在没有…的会话」"
+  },
+  "ovModelFilterBusy": "busy",
+  "ovModelFilterStreaming": "streaming",
+  "ovModelRelayCut": "Can’t reach the relay",
+  "@ovModelRelayCut": {
+    "description": "设备灯旁边的字"
+  },
+  "ovModelFolded": "Not connected",
+  "@ovModelFolded": {
+    "description": "在全景里收起的设备：没去连它"
+  },
+  "ovModelThisDevice": "This device",
+  "@ovModelThisDevice": {
+    "description": "术语表 2"
+  },
+  "ovModelOnline": "Online",
+  "ovModelThisDeviceOnline": "This device · Online",
+  "ovModelConnecting": "Connecting",
+  "ovModelOffline": "Offline",
+  "@ovModelOffline": {
+    "description": "术语表 15"
+  },
+  "ovModelWindows": "{count, plural, =1{1 window} other{{count} windows}}",
+  "@ovModelWindows": {
+    "description": "一个应用开了几个窗口（2 个起才显示）",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overviewFreeZone": "Free zone",
+  "@overviewFreeZone": {
+    "description": "不在任何项目里的会话合起来叫自由区"
+  },
+  "overviewOtherProjects": "{count, plural, =1{1 other project} other{{count} other projects}}",
+  "@overviewOtherProjects": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overviewCanvas": "Canvas",
+  "@overviewCanvas": {
+    "description": "术语表 46"
+  },
+  "overviewProject": "Project",
+  "overviewSessions": "{count, plural, =1{1 session} other{{count} sessions}}",
+  "@overviewSessions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overviewWaiting": "Waiting on you",
+  "@overviewWaiting": {
+    "description": "全景计数行的一块：等你回答的会话"
+  },
+  "overviewDisconnected": "{count} disconnected",
+  "@overviewDisconnected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overviewBusyIdle": "Busy/Idle",
+  "overviewConnecting": "{count} connecting",
+  "@overviewConnecting": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overviewDevicesBusyOnline": "Devices busy/online",
+  "overviewDeviceTotal": "{count, plural, =1{1 device} other{{count} devices}} in all",
+  "@overviewDeviceTotal": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overviewHeadroom": "Headroom {headroom}",
+  "@overviewHeadroom": {
+    "description": "设备还剩多少余力（数字或 —）",
+    "placeholders": {
+      "headroom": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewAlertSeparator": "; ",
+  "@overviewAlertSeparator": {
+    "description": "收起的设备徽章上几条警告之间的分隔符"
+  },
+  "overviewComputeToday": "AI work today",
+  "@overviewComputeToday": {
+    "description": "全景计数行的一块：今天各台 AI 干了多少活（工时/忙碌）"
+  },
+  "overviewTraffic": "Traffic",
+  "overviewFilterLine": "Only {filter} · {count, plural, =1{1 session} other{{count} sessions}}",
+  "@overviewFilterLine": {
+    "description": "filter 是 ovModelFilter… 那几个词",
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overviewFilterEmpty": "No {filter} sessions right now",
+  "@overviewFilterEmpty": {
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewClearFilter": "✕ Clear",
+  "overviewMoreCount": "{count} more",
+  "@overviewMoreCount": {
+    "description": "设备列里折起来的卡片",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overviewThisDeviceBadge": "Here",
+  "@overviewThisDeviceBadge": {
+    "description": "收起的本机徽章上的名字，要很短（2–4 个字母）"
+  },
+  "overviewExpandLabel": "Open {name}, {state}",
+  "@overviewExpandLabel": {
+    "description": "读屏念的：收起的设备徽章",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewFoldName": "Collapse {name}",
+  "@overviewFoldName": {
+    "description": "读屏念的：设备列名字旁边的折叠按钮",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewNoApps": "No apps open",
+  "overviewReconnect": "Reconnect",
+  "@overviewReconnect": {
+    "description": "设备列菜单"
+  },
+  "overviewRename": "Rename…",
+  "overviewComponents": "Components…",
+  "@overviewComponents": {
+    "description": "术语表 65"
+  },
+  "overviewTermApps": "Terminal apps…",
+  "overviewFold": "Collapse",
+  "@overviewFold": {
+    "description": "设备列菜单：把这台设备收成徽章"
+  },
+  "overviewExpand": "Expand",
+  "overviewWakeHost": "Wake {name}",
+  "@overviewWakeHost": {
+    "description": "设备菜单里 Host 那一行；name 是 Host 的名字",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewHostStarting": "{name} is starting · Start work now",
+  "@overviewHostStarting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewHostFailed": "{name} didn’t start · Open settings",
+  "@overviewHostFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewColumnMenu": "{name} menu",
+  "@overviewColumnMenu": {
+    "description": "读屏念的：设备列名字旁边的 ⋯",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewOpenAppsLabel": "Open app, {name}",
+  "@overviewOpenAppsLabel": {
+    "description": "读屏念的：设备列底下的「打开应用 ▾」",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewOpenApps": "Open app",
+  "whoTitle": "Directory",
+  "@whoTitle": {
+    "description": "能力目录页的标题（Host 词表 directory）"
+  },
+  "whoRunsInTerm": "terminal “{name}”",
+  "@whoRunsInTerm": {
+    "description": "服务跑在哪个终端里",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "whoRunsInApp": "app “{name}”",
+  "@whoRunsInApp": {
+    "description": "服务跑在哪个 app 里",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "whoCenterTooOld": "The center service is too old to have a directory. Update the computer that runs it first.",
+  "whoNoCenter": "Not using a center service",
+  "whoCenterUnreachable": "Can’t reach the center service",
+  "whoLoading": "Reading the directory…",
+  "whoAsOf": "Directory as of {time}",
+  "@whoAsOf": {
+    "description": "time 是「12-19 08:30」这样的时间",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "whoEmpty": "The directory is empty. No Host has written to it yet.",
+  "whoDeviceTitle": "Device {device}",
+  "@whoDeviceTitle": {
+    "description": "没有名字的设备，device 是设备号",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "whoNoHost": "No Host on this device",
+  "whoScope": "Scope: {scope}",
+  "@whoScope": {
+    "description": "Host 词表 scope；scope 是 Host 写的原文",
+    "placeholders": {
+      "scope": {
+        "type": "String"
+      }
+    }
+  },
+  "whoNote": "Note: {note}",
+  "@whoNote": {
+    "placeholders": {
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "whoDutiesNone": "Duties: none yet",
+  "@whoDutiesNone": {
+    "description": "Host 词表 duty"
+  },
+  "whoDuties": "Duties:",
+  "whoServicesNone": "Services: none yet",
+  "@whoServicesNone": {
+    "description": "Host 词表 service"
+  },
+  "whoServices": "Services:",
+  "whoUp": "running",
+  "@whoUp": {
+    "description": "服务的状态"
+  },
+  "whoDown": "stopped",
+  "@whoDown": {
+    "description": "服务的状态"
+  },
+  "whoNeverChecked": "never checked",
+  "@whoNeverChecked": {
+    "description": "服务的状态没人核对过"
+  },
+  "whoUncheckedHours": "{state} · not checked for {hours, plural, =1{1 hour} other{{hours} hours}}",
+  "@whoUncheckedHours": {
+    "description": "state 是「在跑」「停了」",
+    "placeholders": {
+      "state": {
+        "type": "String"
+      },
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "whoUncheckedDays": "{state} · not checked for {days, plural, =1{1 day} other{{days} days}}",
+  "@whoUncheckedDays": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      },
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "whoCheckedAt": "{state} · checked {time}",
+  "@whoCheckedAt": {
+    "description": "time 是「08:30」或「12-19 08:30」",
+    "placeholders": {
+      "state": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "whoDoes": "What it does: {text}",
+  "@whoDoes": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "whoInput": "Give it: {text}",
+  "@whoInput": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "whoOutput": "Gives back: {text}",
+  "@whoOutput": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "whoAsksOwner": "Asks you first every time",
+  "projectsNoMembers": "{name}: no members",
+  "@projectsNoMembers": {
+    "description": "「全部打开」以后的提示；name 是项目名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsOpening": "opening {count}",
+  "@projectsOpening": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsSkippedOffline": "{device} is offline, skipped {count}",
+  "@projectsSkippedOffline": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsSkippedFolded": "{device} is folded, skipped {count}",
+  "@projectsSkippedFolded": {
+    "description": "设备在全景里被折叠了",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsAllOpen": "all open already",
+  "projectsHint": "{name}: {parts}",
+  "@projectsHint": {
+    "description": "parts 是上面几句用 projectsHintSep 连起来的",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "parts": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsHintSep": "; ",
+  "@projectsHintSep": {
+    "description": "连接「打开 N 个」「… 离线，跳过 N 个」的分隔"
+  },
+  "projectsEndNone": "{name}: no sessions to end",
+  "@projectsEndNone": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsEnding": "{name}: ending {count, plural, =1{1 session} other{{count} sessions}}",
+  "@projectsEnding": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsEndingShared": "{name}: ending {count, plural, =1{1 session} other{{count} sessions}}, {shared} of them also in another project",
+  "@projectsEndingShared": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      },
+      "shared": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsAndOthers": "{name} and more",
+  "@projectsAndOthers": {
+    "description": "顶栏第二行：会话在好几个项目里，只写第一个",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsLeftMinutes": "Left {minutes, plural, =1{1 minute} other{{minutes} minutes}} ago",
+  "@projectsLeftMinutes": {
+    "description": "回到项目时的提示",
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsLeftHours": "Left {hours, plural, =1{1 hour} other{{hours} hours}} ago",
+  "@projectsLeftHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsLeftDays": "Left {days, plural, =1{1 day} other{{days} days}} ago",
+  "@projectsLeftDays": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsCueNeeds": "{count, plural, =1{1 needs you} other{{count} need you}}",
+  "@projectsCueNeeds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsCueDisconnected": "{count} disconnected",
+  "@projectsCueDisconnected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectsCueSince": "{time} · since then: {changes}",
+  "@projectsCueSince": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "changes": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsListSep": ", ",
+  "@projectsListSep": {
+    "description": "列举的分隔"
+  },
+  "projectsTabDeleted": "Deleted “{name}”",
+  "@projectsTabDeleted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabUndo": "Undo",
+  "projectsTabSaveAsProject": "Save as project",
+  "@projectsTabSaveAsProject": {
+    "description": "把开着的会话存成一个项目"
+  },
+  "projectsTabNewProject": "New project",
+  "projectsTabMinTierTitle": "Minimum model tier",
+  "@projectsTabMinTierTitle": {
+    "description": "项目里的 AI 终端至少用哪一档模型"
+  },
+  "projectsTabAnyTier": "Any",
+  "projectsTabTier": "{tier} tier",
+  "@projectsTabTier": {
+    "description": "tier 是档名（顶级/强/中/轻），由 model_tier 给",
+    "placeholders": {
+      "tier": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabNameLabel": "Project name {name}",
+  "@projectsTabNameLabel": {
+    "description": "读屏用",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabSwitch": "Switch to",
+  "projectsTabSwitchTo": "Switch to {name}",
+  "@projectsTabSwitchTo": {
+    "description": "读屏用",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabPin": "Pin",
+  "projectsTabUnpin": "Unpin",
+  "projectsTabPinName": "Pin {name}",
+  "@projectsTabPinName": {
+    "description": "读屏用",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabUnpinName": "Unpin {name}",
+  "@projectsTabUnpinName": {
+    "description": "读屏用",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabOpenAll": "Open all",
+  "projectsTabEndAll": "End all",
+  "projectsTabMinTierIs": "At least {tier} tier…",
+  "@projectsTabMinTierIs": {
+    "placeholders": {
+      "tier": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabMinTierPick": "Minimum tier…",
+  "projectsTabDeleteProject": "Delete project",
+  "projectsTabAddApp": "Add app",
+  "projectsTabNote": "Note",
+  "@projectsTabNote": {
+    "description": "成员的备注栏的占位字"
+  },
+  "projectsTabNoteFor": "Note for {name}",
+  "@projectsTabNoteFor": {
+    "description": "读屏用",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabRemove": "Remove",
+  "@projectsTabRemove": {
+    "description": "把成员移出项目"
+  },
+  "projectsTabRemoveName": "Remove {name}",
+  "@projectsTabRemoveName": {
+    "description": "读屏用",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabMemberLabel": "{title}, {status}",
+  "@projectsTabMemberLabel": {
+    "description": "读屏用",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsTabNothingToAdd": "No apps to add. Connect a device in “Devices” first, or set a favorite.",
+  "@projectsTabNothingToAdd": {
+    "description": "「设备」是侧栏页签名，要和那里一致；「常用」是标了 ★ 的 app"
+  },
+  "projectPmNone": "No project manager yet",
+  "projectPmNoCenter": "no center service",
+  "projectPmUnreachable": "can’t reach the center service",
+  "projectPmLine": "Project manager: {who}",
+  "@projectPmLine": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "projectPmNameHere": "{name} (this device)",
+  "@projectPmNameHere": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectPmNoHost": "no Host on duty",
+  "projectPmOnline": "online",
+  "projectPmOffline": "offline",
+  "projectPmSep": ", ",
+  "@projectPmSep": {
+    "description": "读屏和提示里几句之间的分隔"
+  },
+  "projectPmSet": "Set project manager",
+  "@projectPmSet": {
+    "description": "全景项目块右上角的小按钮，宽度有限"
+  },
+  "projectPmTitle": "Project manager",
+  "projectPmDialogTitle": "Project manager for {project}",
+  "@projectPmDialogTitle": {
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "projectPmPickHint": "Pick a device. Its Host runs this project.",
+  "projectPmNoDevices": "No other devices use this key yet.",
+  "@projectPmNoDevices": {
+    "description": "钥匙 = 各台共用的那把账户钥匙"
+  },
+  "projectPmRemove": "Remove",
+  "@projectPmRemove": {
+    "description": "去掉项目经理"
+  },
+  "projectTagsMovedOut": "{name} moved out of {where}",
+  "@projectTagsMovedOut": {
+    "description": "where 是项目名或「自由区」",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "where": {
+        "type": "String"
+      }
+    }
+  },
+  "projectTagsAll": "All projects",
+  "projectTagsNone": "No project",
+  "projectTagsCount": "{count, plural, =1{1 project} other{{count} projects}}",
+  "@projectTagsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectTagsNewName": "New project name",
+  "projectTagsCreate": "Create",
+  "projectTagsShowInMore": "Show in ▸",
+  "projectTagsShowIn": "Show in",
+  "projectTagsChosen": "Chosen projects",
+  "projectTagsNew": "New project…",
+  "projectTagsUndo": "Undo",
+  "projectEndedCount": "{count} ended",
+  "@projectEndedCount": {
+    "description": "设备那一列底下的灰字，点开恢复终端",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectEndedTitle": "Restore terminals · {scope} · {device}",
+  "@projectEndedTitle": {
+    "placeholders": {
+      "scope": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "projectEndedClearAll": "Clear all",
+  "projectEndedClear": "Clear",
+  "projectEndedResume": "Bring back",
+  "@projectEndedResume": {
+    "description": "把结束了的终端接回来"
+  },
+  "projectMenuTip": "Overview: {scope}",
+  "@projectMenuTip": {
+    "placeholders": {
+      "scope": {
+        "type": "String"
+      }
+    }
+  },
+  "projectMenuTipOutside": "Overview: {scope}, something elsewhere needs you",
+  "@projectMenuTipOutside": {
+    "placeholders": {
+      "scope": {
+        "type": "String"
+      }
+    }
+  },
+  "projectMenuSwitch": "Switch project",
+  "@projectMenuSwitch": {
+    "description": "顶栏全景按钮的 ▾：在全部、自由区、各项目之间切"
+  },
+  "pinFilesHint": "Pinned items sync to all your devices. Unpin one and it’s removed from all of them.",
+  "pinFilesRestored": "Pinned before",
+  "@pinFilesRestored": {
+    "description": "剪贴板条目的来源：从固定的文件里读回来的"
+  },
+  "sharesBadPort": "Port must be a number from 1 to 65535",
+  "sharesTitle": "Ports",
+  "sharesRefresh": "Refresh",
+  "sharesLoading": "Loading…",
+  "sharesNone": "No shared ports",
+  "sharesPortHint": "Port",
+  "sharesNoteHint": "Note (optional)",
+  "sharesShare": "Share",
+  "sharesHereIs": "Here it’s {local} ({wanted} is taken)",
+  "@sharesHereIs": {
+    "placeholders": {
+      "local": {
+        "type": "String"
+      },
+      "wanted": {
+        "type": "String"
+      }
+    }
+  },
+  "sharesTakenHere": "Another program is using {local} here. Use localhost:{port} on this device.",
+  "@sharesTakenHere": {
+    "placeholders": {
+      "local": {
+        "type": "String"
+      },
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "sharesProtocol": "Protocol",
+  "sharesAllDevices": "All devices",
+  "sharesOnly": "Only {names}",
+  "@sharesOnly": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "sharesOnlyNotHere": "Only {names} (not this device)",
+  "@sharesOnlyNotHere": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "sharesNamesSep": ", ",
+  "@sharesNamesSep": {
+    "description": "设备名之间的分隔"
+  },
+  "sharesNoFreeNumber": "No free number",
+  "sharesNoLocalPort": "No local port available",
+  "sharesTemp": "Temporary",
+  "sharesNote": "Note",
+  "sharesAuto": "Auto",
+  "@sharesAuto": {
+    "description": "协议是自动认出来的"
+  },
+  "sharesOpen": "Open",
+  "sharesUnshare": "Stop sharing",
+  "sharesRenumbered": "{from} clashed with {clash}, moved to {to}",
+  "@sharesRenumbered": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "clash": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "sharesGotIt": "Got it",
+  "projectsTabNoteIs": "Note: {note}",
+  "@projectsTabNoteIs": {
+    "description": "读屏用：已经写了备注时",
+    "placeholders": {
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "termStatusExited": "Exited",
+  "termStatusUnread": "Unread",
+  "termStatusJustNow": "Output just now",
+  "termStatusQuietUnderMinute": "Quiet for under a minute",
+  "termStatusQuietMinutes": "{count, plural, =1{Quiet for 1 minute} other{Quiet for {count} minutes}}",
+  "@termStatusQuietMinutes": {
+    "description": "终端多久没有输出",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "termStatusQuietHours": "{count, plural, =1{Quiet for 1 hour} other{Quiet for {count} hours}}",
+  "@termStatusQuietHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "termStatusWorking": "Working",
+  "@termStatusWorking": {
+    "description": "术语表 #20"
+  },
+  "termStatusWorkingProgress": "Working · {progress}%",
+  "@termStatusWorkingProgress": {
+    "placeholders": {
+      "progress": {
+        "type": "int"
+      }
+    }
+  },
+  "termStatusError": "Error",
+  "termStatusErrorMsg": "Error · {message}",
+  "@termStatusErrorMsg": {
+    "description": "message 是程序自己报的话，不翻",
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "termStatusDone": "Done",
+  "termStatusDoneMsg": "Done · {message}",
+  "@termStatusDoneMsg": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "termStatusIdle": "Idle",
+  "termStatusAskPermission": "Needs approval",
+  "@termStatusAskPermission": {
+    "description": "程序停在确认框"
+  },
+  "termStatusAskQuestion": "Asking a question",
+  "termStatusAskAuth": "Needs sign-in",
+  "termStatusAskWaiting": "Waiting for you",
+  "sessionModelLan": "LAN",
+  "@sessionModelLan": {
+    "description": "连接走的路：同一个局域网"
+  },
+  "sessionModelDirect": "Direct",
+  "sessionModelRelay": "Relay",
+  "@sessionModelRelay": {
+    "description": "术语表 #9"
+  },
+  "sessionModelRelayForced": "Relay (forced)",
+  "sessionModelTakeBack": "Take back",
+  "@sessionModelTakeBack": {
+    "description": "别的设备接管了这个会话，按钮把它拿回本机"
+  },
+  "sessionModelOpen": "Open",
+  "@sessionModelOpen": {
+    "description": "打开按钮；本片多个文件共用"
+  },
+  "sessionModelReconnect": "Reconnect",
+  "sessionModelSwitchTo": "Switch to",
+  "sessionModelNoSessions": "No sessions open. Open an app from Devices.",
+  "@sessionModelNoSessions": {
+    "description": "「设备」是侧栏页签名"
+  },
+  "sessionModelByDevice": "By device",
+  "sessionModelByApp": "By app",
+  "sessionModelByProject": "By project",
+  "sessionModelNoProject": "Not in a project",
+  "@sessionModelNoProject": {
+    "description": "按项目分组时，不属于任何项目的那一组"
+  },
+  "stepSliderCustom": "{word} (custom)",
+  "@stepSliderCustom": {
+    "description": "滑块的值是自己填的，不是五档之一",
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "stepSliderUnset": "Not set",
+  "termsEntryName": "Terminal",
+  "@termsEntryName": {
+    "description": "设备里「终端」那一项的显示名（存下的名字仍是中文「终端」，见代码）"
+  },
+  "termTreeWhoOnDevice": "{name} on {device}",
+  "@termTreeWhoOnDevice": {
+    "description": "别的设备上的某个程序（name 是程序名）",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "termTreeOpenedBy": "Opened by {who}",
+  "@termTreeOpenedBy": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "termTreeOpenedByGone": "Opened by {who} (no longer running)",
+  "@termTreeOpenedByGone": {
+    "description": "开它的那个已经不在了",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "termRestoreJustNow": "Just now",
+  "termRestoreMinutesAgo": "{count, plural, =1{1 minute ago} other{{count} minutes ago}}",
+  "@termRestoreMinutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "termRestoreHoursAgo": "{count, plural, =1{1 hour ago} other{{count} hours ago}}",
+  "@termRestoreHoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "termRestoreDaysAgo": "{count, plural, =1{1 day ago} other{{count} days ago}}",
+  "@termRestoreDaysAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "termRestoreTitle": "Restore last terminals · {device}",
+  "@termRestoreTitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "termRestoreForgetAll": "Clear all",
+  "termRestoreNew": "New",
+  "@termRestoreNew": {
+    "description": "术语表 #31：新建终端"
+  },
+  "termRestorePicked": "Restore selected",
+  "termRecordLive": "Still open",
+  "@termRecordLive": {
+    "description": "这个终端还开着"
+  },
+  "termRecordTitle": "Record",
+  "@termRecordTitle": {
+    "description": "终端记录对话框的标题（还没读到名字时）"
+  },
+  "termRecordMore": "Show more",
+  "tokensLoading": "Loading",
+  "@tokensLoading": {
+    "description": "Paper 主题里代替转圈的字"
+  },
+  "sessionBlockEditLabel": "Edit title and note",
+  "sessionBlockTitle": "Title",
+  "sessionBlockNote": "Note",
+  "sessionBlockDefaultHint": "Leave empty to use the default: {title}",
+  "@sessionBlockDefaultHint": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionBlockSave": "Save",
+  "sessionBlockStopped": "Stopped",
+  "sessionBlockNotOpen": "Not open",
+  "sessionBlockNotOpenHere": "Not open on this device",
+  "@sessionBlockNotOpenHere": {
+    "description": "别的设备接管了它"
+  },
+  "sessionBlockDisconnected": "Disconnected",
+  "@sessionBlockDisconnected": {
+    "description": "术语表 #14；本片多个文件共用"
+  },
+  "sessionBlockDisconnectedWhy": "Disconnected: {reason}",
+  "@sessionBlockDisconnectedWhy": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionBlockInferred": "Guessed",
+  "@sessionBlockInferred": {
+    "description": "状态是从画面上推断的，不是程序报的"
+  },
+  "sessionBlockProgramTitle": "Program title",
+  "sessionBlockWindowTitle": "Window title",
+  "sessionBlockName": "Name",
+  "sessionBlockDevice": "Device",
+  "sessionBlockModel": "Model",
+  "sessionBlockSpeed": "Speed",
+  "sessionBlockStart": "Start",
+  "@sessionBlockStart": {
+    "description": "按钮：终端已经没了，开一个新的接上它的标题"
+  },
+  "sessionBlockTapTo": "Tap to {verb}",
+  "@sessionBlockTapTo": {
+    "description": "读屏：verb 是按钮上的字（打开、启动…）",
+    "placeholders": {
+      "verb": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionBlockCantOpenNow": "Can't open right now",
+  "sessionBlockFavorite": "Favorite",
+  "@sessionBlockFavorite": {
+    "description": "加了 ★ 的 app；本片多个文件共用"
+  },
+  "sessionBlockListSep": ", ",
+  "@sessionBlockListSep": {
+    "description": "读屏把几段话连起来用的分隔符"
+  },
+  "sessionsTabInventory": "Inventory",
+  "@sessionsTabInventory": {
+    "description": "会话页签第四个：按档列出所有会话"
+  },
+  "sessionsTabElsewhere": "Open elsewhere",
+  "@sessionsTabElsewhere": {
+    "description": "别的 app 里开着的会话；session_switcher 也用"
+  },
+  "sessionsTabTermFavorites": "Terminal · Favorites",
+  "sessionsTabDeskFavorites": "Desktop · Favorites",
+  "sessionSwitcherRecent": "Recent",
+  "resourcesNotFinished": "Didn't finish",
+  "@resourcesNotFinished": {
+    "description": "文件没传完；resources_tab 也用"
+  },
+  "resourcesKindText": "Text",
+  "@resourcesKindText": {
+    "description": "剪贴板条目的种类"
+  },
+  "resourcesKindImage": "Image",
+  "resourcesKindFiles": "Files",
+  "resourcesKindData": "Data",
+  "resourcesKindOther": "Other",
+  "resourcesTabClipboard": "Clipboard",
+  "resourcesTabNoClips": "No clipboard items yet",
+  "resourcesTabFiles": "Files",
+  "@resourcesTabFiles": {
+    "description": "资源页里文件传输那一块的标题"
+  },
+  "resourcesTabRunning": "In progress",
+  "resourcesTabNoRunning": "No transfers in progress",
+  "resourcesTabEnded": "Transferred",
+  "resourcesTabNoEnded": "No files transferred since the app started",
+  "resourcesTabInputHistory": "Input history",
+  "resourcesTabUnpin": "Unpin",
+  "resourcesTabPin": "Pin",
+  "resourcesTabCopyHere": "Copy to this device",
+  "resourcesTabFromRemote": "↓ From remote",
+  "resourcesTabToRemote": "↑ To remote",
+  "resourcesTabCancelled": "Cancelled",
+  "resourcesTabShare": "Share",
+  "resourcesTabShareFile": "Share file",
+  "resourcesTabShowLocation": "Show in folder",
+  "termAppsNeedsVersion": "Needs {version} or later",
+  "@termAppsNeedsVersion": {
+    "description": "装这个终端 app 要的最低版本",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "termAppsOrderFailed": "Couldn't change it: {error}",
+  "@termAppsOrderFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "termAppsTitle": "Terminal apps",
+  "termAppsDragHint": "Drag to reorder. New terminals use the top one.",
+  "termAppsMore": "You can also install",
+  "termAppsMoreOn": "You can also install (on “{device}”)",
+  "@termAppsMoreOn": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "termAppsUsedForNew": "Used for new",
+  "@termAppsUsedForNew": {
+    "description": "排第一的终端 app 旁边的小字"
+  },
+  "termAppsWebsite": "Website ↗",
+  "termAppsInstallFrom": "Install {name} from its website",
+  "@termAppsInstallFrom": {
+    "description": "读屏",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "termAppsShowsUp": "Once installed, it shows up at the end of the list in about 30 seconds. Drag it to the top to use it.",
+  "termAppsLocalTitle": "Terminal apps on this device",
+  "termAppsNoneHere": "No text terminal is available on this device right now",
+  "openAppsLoading": "Loading…",
+  "openAppsNoScreens": "This device has text terminals and port sharing. App screens aren't available yet.",
+  "openAppsNoWindows": "No windows to share on that device",
+  "openAppsTermError": "Terminal: {error}",
+  "@openAppsTermError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "openAppsNoMatch": "No matching apps",
+  "openAppsEnterPassword": "Enter password",
+  "openAppsFilterHint": "Type to filter…",
+  "openAppsDeviceDetails": "Device details ›",
+  "openAppsConnecting": "Connecting",
+  "openAppsAlreadyOpen": "Already open",
+  "openAppsUnfavorite": "Remove from favorites",
+  "openAppsFavorite": "Add to favorites",
+  "openAppsNotOpen": "Not open",
+  "windowMenuHiddenCount": "{count, plural, =1{1 hidden} other{{count} hidden}}",
+  "@windowMenuHiddenCount": {
+    "description": "隐藏了几个窗口",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "windowMenuTip": "{label} ({windows, plural, =1{1 window} other{{windows} windows}})",
+  "@windowMenuTip": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "windows": {
+        "type": "int"
+      }
+    }
+  },
+  "windowMenuTipHidden": "{label} ({windows, plural, =1{1 window} other{{windows} windows}}, {hidden} hidden)",
+  "@windowMenuTipHidden": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "windows": {
+        "type": "int"
+      },
+      "hidden": {
+        "type": "int"
+      }
+    }
+  },
+  "windowMenuClose": "Close {title}",
+  "@windowMenuClose": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "windowMenuShowOnce": "Show this time",
+  "windowMenuUnhide": "Stop hiding",
+  "windowMenuDesktop": "Desktop",
+  "windowMenuDesktopShort": "Desk",
+  "@windowMenuDesktopShort": {
+    "description": "窗口按钮很窄时只放一个词"
+  },
+  "windowMenuScreen": "Screen",
+  "windowMenuScreenN": "Screen {n}",
+  "@windowMenuScreenN": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "windowMenuScreenMain": "Screen {n} (main)",
+  "@windowMenuScreenMain": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "windowMenuScreensTip": "{label} ({count, plural, =1{1 screen} other{{count} screens}})",
+  "@windowMenuScreensTip": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "windowMenuSendCad": "Send Ctrl+Alt+Del",
+  "windowMenuHideLike": "Hide windows like this",
+  "windowMenuNoComposer": "No input area for this window",
+  "windowMenuHiddenSnack": "Hidden. You can change this in the app's config.",
+  "@windowMenuHiddenSnack": {
+    "description": "「app 配置」是每个 app 自己的那一页，不是「全局设置」"
+  },
+  "windowMenuNoComposerSnack": "Input area turned off for this window. You can change this in the app's config.",
+  "mainWindowCantOpenFolder": "Couldn't open this folder"
+}

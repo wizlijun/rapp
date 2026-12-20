@@ -25,6 +25,9 @@ import 'embed/session_link.dart';
 import 'embed/linux_session_host.dart';
 import 'host_profile_model.dart';
 import 'hub_client.dart';
+import 'l10n/language.dart';
+import 'l10n/root/root_now.dart';
+import 'l10n/words.dart';
 import 'loopback_http.dart';
 import 'platform_caps.dart';
 import 'update.dart';
@@ -118,7 +121,7 @@ Future<void> main(List<String> args) async {
     ..start();
 
   if (args.contains('--cm')) {
-    await _showWindow(const Size(400, 320), 'rApp 连接管理');
+    await _showWindow(const Size(400, 320), rootNow.mainCmTitle);
     await windowManager.setPreventClose(true);
     // Linux retains this window for reuse while the main GUI is alive. Closing
     // it must not tear down an engine's GL context in the shared process.
@@ -143,7 +146,7 @@ Future<void> main(List<String> args) async {
   String? hubError;
   final hubExe = findBinary('rapp-hub', bin, os);
   if (hubExe == null) {
-    hubError = 'rapp-hub not found in $bin（可用 RAPP_BIN_DIR 指定）';
+    hubError = rootNow.mainHubNotFound(bin);
   } else {
     try {
       hub = HubClient(await ProcessHubTransport.start(hubExe));
@@ -277,7 +280,7 @@ Future<void> main(List<String> args) async {
       env: env,
       os: os,
       restartService: () async =>
-          control == null ? '找不到 rapp-service' : await control.run(ServiceAction.restart),
+          control == null ? rootNow.mainNoService : await control.run(ServiceAction.restart),
       setHubHome: (d) async => await hub?.setHome(d),
       state: state,
     ),
@@ -290,6 +293,7 @@ Future<void> main(List<String> args) async {
   runApp(_App(
     textSize: textSize,
     navigatorKey: shell.navigatorKey,
+    onLanguage: shell._updateMenu,
     state: state,
     lock: appLock,
     wipe: shell.wipe,
@@ -309,7 +313,8 @@ Future<void> _showWindow(Size size, String title) => windowManager.waitUntilRead
     );
 
 class _App extends StatelessWidget {
-  const _App({required this.home, required this.textSize, this.navigatorKey, this.state, this.lock, this.wipe});
+  const _App(
+      {required this.home, required this.textSize, this.navigatorKey, this.state, this.lock, this.wipe, this.onLanguage});
   final Widget home;
   final double textSize;
   final MainState? state;
@@ -321,6 +326,10 @@ class _App extends StatelessWidget {
   final Future<void> Function()? wipe;
   final GlobalKey<NavigatorState>? navigatorKey;
 
+  /// The language shown changed (picked in 设置 › 语言, or the system's while it is followed): the tray and Dock menus,
+  /// made outside a widget ([rootNow]), are built again.
+  final VoidCallback? onLanguage;
+
   @override
   Widget build(BuildContext context) {
     final st = state;
@@ -328,6 +337,9 @@ class _App extends StatelessWidget {
       return MaterialApp(
         title: 'rApp',
         debugShowCheckedModeBanner: false,
+        localeListResolutionCallback: resolveLocales,
+        supportedLocales: supportedLocales,
+        localizationsDelegates: l10nDelegates,
         theme: themeDataFor(RappTheme.matrix, textSize: textSize),
         themeMode: ThemeMode.dark,
         home: home,
@@ -339,10 +351,21 @@ class _App extends StatelessWidget {
         title: 'rApp',
         navigatorKey: navigatorKey,
         debugShowCheckedModeBanner: false,
+        // 设置 › 语言, or the system's (i18n spec §3).
+        locale: appLocale(st.prefs.language),
+        localeListResolutionCallback: resolveLocales,
+        supportedLocales: supportedLocales,
+        localizationsDelegates: l10nDelegates,
         theme: themeDataFor(st.prefs.theme, textSize: textSize),
         themeMode: ThemeMode.dark,
         // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.
         builder: (context, child) {
+          // Here the language is already resolved ([resolveLocales] ran): once per change, after this frame.
+          final shown = currentLanguage;
+          if (shown != _menuLanguage) {
+            _menuLanguage = shown;
+            if (onLanguage case final f?) WidgetsBinding.instance.addPostFrameCallback((_) => f());
+          }
           final app = HostProfilesScope(
             profiles: st.hostProfiles,
             child: HostSettingsScope(link: MainStateHostLink(st), child: child!),
@@ -359,6 +382,9 @@ class _App extends StatelessWidget {
     );
   }
 }
+
+/// The language the tray and Dock menus were last built in ([_App.onLanguage]).
+AppLanguage? _menuLanguage;
 
 class _QuitOnClose with WindowListener {
   _QuitOnClose(this.onClose);
@@ -491,26 +517,22 @@ class _Shell with WindowListener, TrayListener {
   }
 
   /// The quit confirmation, shown once at a time: false for a request while one is already up.
-  Future<bool> _askQuit() => _asking.ask(() => _confirmQuit(
-        title: '退出 rApp？',
-        body: '还有 $openWindows 个远程窗口，退出后都会断开。',
-        ok: '退出',
-      ));
+  Future<bool> _askQuit() => _asking.ask(() => _confirmQuit(upgrade: false));
 
   /// The upgrade's confirmation, behind the same gate as quitting.
-  Future<bool> _askUpgrade() => _asking.ask(() => _confirmQuit(
-        title: '升级 rApp？',
-        body: '还有 $openWindows 个远程窗口，升级时会断开。',
-        ok: '升级',
-      ));
+  Future<bool> _askUpgrade() => _asking.ask(() => _confirmQuit(upgrade: true));
 
   /// True straight away when no remote window is open; otherwise asks. Not while locked: the question would sit behind
   /// the lock screen, where nobody can answer it, and quitting sends nothing anywhere.
-  Future<bool> _confirmQuit({required String title, required String body, required String ok}) async {
+  Future<bool> _confirmQuit({required bool upgrade}) async {
     if (openWindows == 0 || state.appLocked) return true;
     await _show();
     final ctx = navigatorKey.currentContext;
     if (ctx == null || !ctx.mounted) return false;
+    final w = ctx.rootWords, n = openWindows;
+    final title = upgrade ? w.mainUpgradeTitle : w.mainQuitTitle;
+    final body = upgrade ? w.mainUpgradeBody(n) : w.mainQuitBody(n);
+    final ok = upgrade ? w.mainUpgradeOk : w.mainQuitOk;
     final yes = await showDialog<bool>(
       context: ctx,
       animationStyle: popupMotion(ctx),
@@ -518,7 +540,7 @@ class _Shell with WindowListener, TrayListener {
         title: Text(title),
         content: Text(body),
         actions: [
-          RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(c, false)),
+          RappButton.quiet(label: c.commonWords.cancel, onPressed: () => Navigator.pop(c, false)),
           RappButton.primary(label: ok, onPressed: () => Navigator.pop(c, true)),
         ],
       ),

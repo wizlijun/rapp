@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../hub_client.dart' show TermRecord;
 import 'card_lines.dart' show firstTitle;
 import 'controls.dart' show RappButton;
+import '../l10n/words.dart';
 import 'inventory_model.dart';
 import 'main_state.dart';
 import 'tokens.dart';
@@ -63,11 +64,12 @@ class _TermRecordDialogState extends State<TermRecordDialog> {
     final first = _first;
     final row = first?.row;
     final now = widget.state.now().millisecondsSinceEpoch ~/ 1000;
-    final sub = first == null ? null : (first.live ? '开着' : (row!.how == null ? null : endedWords(now, row)));
+    final w = context.uiMWords;
+    final sub = first == null ? null : (first.live ? w.termRecordLive : (row!.how == null ? null : endedWords(now, row)));
     final next = _next;
     return AlertDialog(
       title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text(row == null ? '看记录' : firstTitle([row.first], row.name.isEmpty ? row.key : row.name)),
+        Text(row == null ? w.termRecordTitle : firstTitle([row.first], row.name.isEmpty ? row.key : row.name)),
         if (sub != null) Text(sub, key: const Key('record-sub'), style: small),
       ]),
       content: SizedBox(
@@ -94,7 +96,7 @@ class _TermRecordDialogState extends State<TermRecordDialog> {
                   alignment: Alignment.centerLeft,
                   child: RappButton.secondary(
                     key: const Key('record-next'),
-                    label: '接着看',
+                    label: w.termRecordMore,
                     onPressed: _waiting ? null : () => _page(next),
                   ),
                 ),
@@ -103,7 +105,7 @@ class _TermRecordDialogState extends State<TermRecordDialog> {
         ),
       ),
       actions: [
-        RappButton.quiet(key: const Key('record-close'), label: '关闭', onPressed: () => Navigator.pop(context)),
+        RappButton.quiet(key: const Key('record-close'), label: context.commonWords.close, onPressed: () => Navigator.pop(context)),
       ],
     );
   }

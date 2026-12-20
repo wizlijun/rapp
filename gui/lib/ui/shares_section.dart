@@ -2,6 +2,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/ui_m/ui_m_l10n.dart';
+import '../l10n/words.dart';
 import '../shares.dart';
 import '../system_open.dart' show openUrl;
 import 'allow_dialog.dart';
@@ -126,7 +128,7 @@ class _SharesSectionState extends State<SharesSection> {
   Future<void> _add() async {
     final port = parsePort(_port.text);
     if (port == null) {
-      setState(() => _setError = '端口号是 1 到 65535 的数字');
+      setState(() => _setError = context.uiMWords.sharesBadPort);
       return;
     }
     final note = _note.text.trim();
@@ -156,6 +158,7 @@ class _SharesSectionState extends State<SharesSection> {
     final table = _table;
     final err = _loadError;
     final hidden = err != null && shareErrorHidesInput(err);
+    final w = context.uiMWords;
     Widget status(String s) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Text(s, style: TextStyle(color: t.muted)),
@@ -167,15 +170,15 @@ class _SharesSectionState extends State<SharesSection> {
           padding: const EdgeInsets.only(top: 8, bottom: 6),
           child: Row(
             children: [
-              Expanded(child: Text('端口', style: TextStyle(color: t.text, fontWeight: FontWeight.w600))),
-              RappButton.secondary(key: const Key('shares-refresh'), label: '刷新', onPressed: _loading ? null : _load),
+              Expanded(child: Text(w.sharesTitle, style: TextStyle(color: t.text, fontWeight: FontWeight.w600))),
+              RappButton.secondary(key: const Key('shares-refresh'), label: w.sharesRefresh, onPressed: _loading ? null : _load),
             ],
           ),
         ),
-        if (table == null && _loading) status('正在读取…'),
+        if (table == null && _loading) status(w.sharesLoading),
         if (err != null) status(shareErrorText(err)),
         if (table != null) ...[
-          if (table.rows.isEmpty) status('没有分享端口'),
+          if (table.rows.isEmpty) status(w.sharesNone),
           for (final r in table.rows)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -205,12 +208,12 @@ class _SharesSectionState extends State<SharesSection> {
               ),
             ),
         ],
-        if (!hidden && !(table == null && _loading)) _form(t),
+        if (!hidden && !(table == null && _loading)) _form(t, w),
       ],
     );
   }
 
-  Widget _form(RappTokens t) => Column(
+  Widget _form(RappTokens t, UiML10n w) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -220,7 +223,7 @@ class _SharesSectionState extends State<SharesSection> {
                 child: TextField(
                   key: const Key('share-port'),
                   controller: _port,
-                  decoration: const InputDecoration(hintText: '端口号'),
+                  decoration: InputDecoration(hintText: w.sharesPortHint),
                   onSubmitted: (_) => _busy ? null : _add(),
                 ),
               ),
@@ -229,12 +232,12 @@ class _SharesSectionState extends State<SharesSection> {
                 child: TextField(
                   key: const Key('share-note'),
                   controller: _note,
-                  decoration: const InputDecoration(hintText: '备注，可不填'),
+                  decoration: InputDecoration(hintText: w.sharesNoteHint),
                   onSubmitted: (_) => _busy ? null : _add(),
                 ),
               ),
               const SizedBox(width: 8),
-              RappButton.secondary(key: const Key('share-add'), label: '分享', onPressed: _busy ? null : _add),
+              RappButton.secondary(key: const Key('share-add'), label: w.sharesShare, onPressed: _busy ? null : _add),
             ],
           ),
           if (_setError != null)
@@ -285,14 +288,14 @@ class _ShareRowView extends StatelessWidget {
   static const _protos = ['http', 'https', 'tcp', 'ssh'];
 
   /// The notices under a row, in the exact words the CLI uses.
-  List<String> get _notices => [
-        if (row.wanted != null && row.local != null) '这台上是 ${row.local}（${row.wanted} 被占）',
-        if (row.taken && row.local != null) '本机上 ${row.local} 被别的程序占着，本机请用 localhost:${row.port}',
+  List<String> _notices(UiML10n w) => [
+        if (row.wanted != null && row.local != null) w.sharesHereIs('${row.local}', '${row.wanted}'),
+        if (row.taken && row.local != null) w.sharesTakenHere('${row.local}', '${row.port}'),
       ];
 
   /// The protocol control: a menu in the style of the window menu; picking the current one is a no-op.
-  Widget _protoPicker() => Tooltip(
-        message: '协议',
+  Widget _protoPicker(UiML10n w) => Tooltip(
+        message: w.sharesProtocol,
         child: RappDropdown<String>(
           key: Key('share-proto-${row.port}'),
           enabled: !busy,
@@ -306,18 +309,19 @@ class _ShareRowView extends StatelessWidget {
 
   TextStyle get _mono => TextStyle(fontFamily: t.mono, fontFamilyFallback: t.monoFallback, color: t.muted);
 
-  String get _scope {
-    if (row.allow.isEmpty) return '所有设备';
-    final names = row.allow.map((d) => d.name).join('、');
-    return row.mine ? '只给 $names' : '只给 $names（不含本机）';
+  String _scope(UiML10n w) {
+    if (row.allow.isEmpty) return w.sharesAllDevices;
+    final names = row.allow.map((d) => d.name).join(w.sharesNamesSep);
+    return row.mine ? w.sharesOnly(names) : w.sharesOnlyNotHere(names);
   }
 
   @override
   Widget build(BuildContext context) {
     final addr = row.addr;
+    final w = context.uiMWords;
     // No address: the share is not for this computer (the scope button says so), or the
     // service has no local port left for it.
-    final shown = addr.isNotEmpty ? addr : (row.mine ? (ownTable ? '没有空的号' : '没有本机端口可用') : '');
+    final shown = addr.isNotEmpty ? addr : (row.mine ? (ownTable ? w.sharesNoFreeNumber : w.sharesNoLocalPort) : '');
     return Container(
       key: Key('share-row-${row.port}'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -333,13 +337,13 @@ class _ShareRowView extends StatelessWidget {
               if (row.temp)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: Text('临时', key: Key('share-temp-${row.port}'), style: TextStyle(color: t.muted)),
+                  child: Text(w.sharesTemp, key: Key('share-temp-${row.port}'), style: TextStyle(color: t.muted)),
                 ),
               Expanded(
                 child: InlineEdit(
                   key: Key('share-note-${row.port}'),
                   text: row.note,
-                  placeholder: '备注',
+                  placeholder: w.sharesNote,
                   onCommit: onNote,
                   style: TextStyle(color: t.muted),
                 ),
@@ -357,26 +361,26 @@ class _ShareRowView extends StatelessWidget {
               children: [
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 220),
-                  child: RappButton.secondary(key: Key('share-allow-${row.port}'), label: _scope, oneLine: true, onPressed: busy ? null : onAllow),
+                  child: RappButton.secondary(key: Key('share-allow-${row.port}'), label: _scope(w), oneLine: true, onPressed: busy ? null : onAllow),
                 ),
-                if (canPickProto) _protoPicker(),
-                if (canPickProto && row.protoAuto) Text('自动', style: TextStyle(color: t.muted)),
+                if (canPickProto) _protoPicker(w),
+                if (canPickProto && row.protoAuto) Text(w.sharesAuto, style: TextStyle(color: t.muted)),
                 if (row.web)
-                  RappButton.secondary(key: Key('share-open-${row.port}'), label: '打开', onPressed: openEnabled ? onOpen : null),
+                  RappButton.secondary(key: Key('share-open-${row.port}'), label: w.sharesOpen, onPressed: openEnabled ? onOpen : null),
                 RappButton.secondary(
                   key: Key('share-copy-${row.port}'),
-                  label: '复制',
+                  label: context.commonWords.copy,
                   onPressed: addr.isEmpty ? null : () => Clipboard.setData(ClipboardData(text: addr)),
                 ),
                 ConfirmButton(
                   key: Key('share-unshare-${row.port}'),
-                  label: '取消分享',
+                  label: w.sharesUnshare,
                   onConfirmed: busy ? null : onUnshare,
                 ),
               ],
             ),
           ),
-          for (final n in _notices)
+          for (final n in _notices(w))
             Padding(padding: const EdgeInsets.only(top: 4), child: Text(n, style: TextStyle(color: t.muted))),
           // The notice names the new number: a share with none (the range had none left) has no notice.
           if (row.renumbered != null && row.local != null)
@@ -384,11 +388,11 @@ class _ShareRowView extends StatelessWidget {
               padding: const EdgeInsets.only(top: 4),
               child: Row(children: [
                 Flexible(
-                  child: Text('${row.renumbered!.from} 和 ${row.renumbered!.with_} 撞了，换成 ${row.local}',
+                  child: Text(w.sharesRenumbered('${row.renumbered!.from}', row.renumbered!.with_, '${row.local}'),
                       style: TextStyle(color: t.accent)),
                 ),
                 const SizedBox(width: 8),
-                RappButton.secondary(key: Key('share-renumbered-ok-${row.port}'), label: '知道了', onPressed: busy ? null : onAck),
+                RappButton.secondary(key: Key('share-renumbered-ok-${row.port}'), label: w.sharesGotIt, onPressed: busy ? null : onAck),
               ]),
             ),
           if (warn != null)

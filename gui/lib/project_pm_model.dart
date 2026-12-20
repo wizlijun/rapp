@@ -8,6 +8,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'hub_client.dart';
+import 'l10n/root/root_now.dart';
 import 'state/state_link.dart';
 
 /// The center service, as far as 项目经理 needs it.
@@ -51,15 +52,15 @@ enum PmBlock {
 }
 
 String pmBlockWords(PmBlock b) => switch (b) {
-  PmBlock.noCenter => '这台设备没有用中心服务，所以设不了项目经理。\n项目经理记在中心服务上。同一把钥匙、用着同一个中心服务的设备才能设，也才能当。',
-  PmBlock.unreachable => '现在连不上中心服务，看不到也设不了项目经理。\n连上以后再试一次。',
-  PmBlock.noHub => 'rApp 还没准备好，过一会儿再试。',
+  PmBlock.noCenter => rootNow.projectPmNoCenter,
+  PmBlock.unreachable => rootNow.projectPmUnreachable,
+  PmBlock.noHub => rootNow.projectPmNoHub,
 };
 
 String pmRefusedWords(String code, {String? name}) => switch (code) {
-  'not_same_key' => '${name == null ? '这台' : '$name '}不在这把钥匙下，没设。\n项目经理只能是同一把钥匙下的设备。',
-  'bad_id' => '设备号不对，没有设。',
-  _ => '没有设成。',
+  'not_same_key' => name == null ? rootNow.projectPmNotSameKey : rootNow.projectPmNotSameKeyNamed(name),
+  'bad_id' => rootNow.projectPmBadId,
+  _ => rootNow.projectPmNotSet,
 };
 
 /// A set or a clear that did not happen, in words for the person.
@@ -202,7 +203,7 @@ class ProjectPms extends ChangeNotifier {
         }
         (base, data) = stale;
       }
-      throw const PmFailed('中心服务上的设置一直在变，没写成。\n再试一次。');
+      throw PmFailed(rootNow.projectPmKeepsChanging);
     } on PmFailed {
       rethrow;
     } catch (_) {

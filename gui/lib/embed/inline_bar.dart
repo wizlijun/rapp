@@ -7,6 +7,8 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import '../l10n/embed/embed_words.dart';
+
 /// INLINE-BAR 总开关。false：哪里都不再开写作条（终端、macOS 串流画面都一样，macOS runner 也不再截键），按键和
 /// 合并以前一样；app 配置页不显示「在画面上打中文」。不改代码也能关：构建时加 `--dart-define=RAPP_INLINE_BAR=false`。
 /// 不是常量，测试可以改它。
@@ -58,23 +60,27 @@ class BarAtRest extends BarAnchor {
 
 /// The bar while it is up: where, what its label says, and whether the key hint line shows.
 class InlineBar {
-  const InlineBar({this.anchor = const BarAtRest(), this.tag = barLocalTag, this.hint = false});
+  // The parameter is `tag` (callers pass the input method's name); the field is private so [tag] can fill in the default.
+  // ignore: prefer_initializing_formals
+  const InlineBar({this.anchor = const BarAtRest(), String? tag, this.hint = false}) : _tag = tag;
   final BarAnchor anchor;
 
-  /// 「本机」, or the input method's name when it is one people know by name (豆包, 讯飞…).
-  final String tag;
+  /// 「本机」 ([barLocalTag], when made with none), or the input method's name when it is one people know by name
+  /// (豆包, 讯飞…).
+  String get tag => _tag ?? barLocalTag;
+  final String? _tag;
 
   /// The faint 「⏎ 发送　⌃⏎ 展开　Esc 收起」 under the bar (the first [barHintTimes] bars of a launch).
   final bool hint;
 
   InlineBar copyWith({BarAnchor? anchor, String? tag, bool? hint}) =>
-      InlineBar(anchor: anchor ?? this.anchor, tag: tag ?? this.tag, hint: hint ?? this.hint);
+      InlineBar(anchor: anchor ?? this.anchor, tag: tag ?? _tag, hint: hint ?? this.hint);
 }
 
-const barLocalTag = '本机';
-const barKeysHint = '⏎ 发送　⌃⏎ 展开　Esc 收起';
-const barOfflineNote = '断线了：字留着，重连后按 ⏎ 再发';
-const barSending = '发送中';
+String get barLocalTag => embedNow.inlineBarLocalTag;
+String get barKeysHint => embedNow.inlineBarKeysHint;
+String get barOfflineNote => embedNow.inlineBarOfflineNote;
+String get barSending => embedNow.composerPanelSending;
 
 /// How many bars of one launch show [barKeysHint].
 const barHintTimes = 3;
@@ -96,12 +102,13 @@ double barMinWidth(double textSize, double scale) => barMinChars * textSize * sc
 String barTagOf(String? id) {
   if (id == null) return barLocalTag;
   final s = id.toLowerCase();
-  if (s.contains('doubao')) return '豆包';
-  if (s.contains('iflytek') || s.contains('xunfei')) return '讯飞';
-  if (s.contains('sogou')) return '搜狗';
-  if (s.contains('wetype') || s.contains('wechat')) return '微信输入法';
-  if (s.contains('baidu')) return '百度';
-  if (s.contains('squirrel') || s.contains('rime')) return '鼠须管';
+  final w = embedNow;
+  if (s.contains('doubao')) return w.inlineBarImeDoubao;
+  if (s.contains('iflytek') || s.contains('xunfei')) return w.inlineBarImeIflytek;
+  if (s.contains('sogou')) return w.inlineBarImeSogou;
+  if (s.contains('wetype') || s.contains('wechat')) return w.inlineBarImeWechat;
+  if (s.contains('baidu')) return w.inlineBarImeBaidu;
+  if (s.contains('squirrel') || s.contains('rime')) return w.inlineBarImeSquirrel;
   return barLocalTag;
 }
 
@@ -188,11 +195,11 @@ ChineseOnPicture? chineseFromJson(Object? v) => switch (v) {
 String chineseToJson(ChineseOnPicture c) => c.name;
 
 /// The words for each choice (app 配置).
-const chineseLabels = {
-  ChineseOnPicture.bar: '就地写作条',
-  ChineseOnPicture.panel: '打开写作版',
-  ChineseOnPicture.live: '上屏就发（仅局域网）',
-};
+Map<ChineseOnPicture, String> get chineseLabels => {
+      ChineseOnPicture.bar: embedNow.inlineBarChoiceBar,
+      ChineseOnPicture.panel: embedNow.inlineBarChoicePanel,
+      ChineseOnPicture.live: embedNow.inlineBarChoiceLive,
+    };
 
 /// One key, in the order of spec §4.3 (the voice hotkey has already had it).
 ///

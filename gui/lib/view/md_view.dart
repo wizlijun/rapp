@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
 
+import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import 'md_blocks.dart';
 
@@ -336,7 +337,7 @@ class _Block extends StatelessWidget {
                   alignment: Alignment.topLeft,
                   heightFactor: 1,
                   child: Icon(done ? Icons.check_box : Icons.check_box_outline_blank,
-                      size: em * 1.2, color: t.text, semanticLabel: done ? '已完成' : '未完成'),
+                      size: em * 1.2, color: t.text, semanticLabel: done ? context.phoneWords.viewChecked : context.phoneWords.viewUnchecked),
                 ),
             },
           ),
@@ -458,7 +459,7 @@ class _PictureState extends State<_Picture> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context), path = _path, r = widget.run;
-    final missing = Text('缺图：$_name', style: widget.style.copyWith(color: t.muted));
+    final missing = Text(context.phoneWords.viewNoPicture(_name), style: widget.style.copyWith(color: t.muted));
     final child = path == null
         ? missing
         : ConstrainedBox(

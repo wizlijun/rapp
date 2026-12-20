@@ -5,6 +5,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../connect_qr.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
+import '../l10n/words.dart';
 import '../pages/local_section.dart' show copyConnectString, permissionsOf;
 import '../pages/permissions_panel.dart' show openSettingsPane, promptThenOpen;
 import '../pages/rename_device.dart' show upgradeServiceText;
@@ -17,10 +19,10 @@ import 'say_bar.dart';
 import 'tokens.dart';
 
 /// The titles of the steps.
-String firstRunTitle(FirstRunStep s) => switch (s) {
-      FirstRunStep.connectable => '让这台电脑可以被连',
-      FirstRunStep.addDevice => '加上你的另一台设备',
-      FirstRunStep.firstTerm => '开第一个终端',
+String firstRunTitle(UiAL10n w, FirstRunStep s) => switch (s) {
+      FirstRunStep.connectable => w.firstRunConnectable,
+      FirstRunStep.addDevice => w.firstRunAddDevice,
+      FirstRunStep.firstTerm => w.firstRunFirstTerm,
     };
 
 class FirstRunCard extends StatefulWidget {
@@ -110,7 +112,7 @@ class _FirstRunCardState extends State<FirstRunCard> {
     try {
       text = await _m.connectString();
     } catch (e) {
-      sayBar(messenger, '失败：$e');
+      if (mounted) sayBar(messenger, context.commonWords.failed('$e'));
       return;
     }
     if (!mounted) return;
@@ -145,7 +147,9 @@ class _FirstRunCardState extends State<FirstRunCard> {
     final style = Theme.of(context).textTheme.bodyMedium!;
     final head = style.copyWith(color: t.text, fontWeight: FontWeight.w600);
     final note = style.copyWith(color: t.muted);
-    final hide = RappButton.quiet(key: const Key('first-run-hide'), label: '收起', onPressed: widget.state.hideFirstRun);
+    final w = context.uiAWords;
+    final hide = RappButton.quiet(
+        key: const Key('first-run-hide'), label: context.commonWords.hide, onPressed: widget.state.hideFirstRun);
     final done = _run.finished;
     if (done != null) {
       return Container(
@@ -159,7 +163,7 @@ class _FirstRunCardState extends State<FirstRunCard> {
             child: Row(children: [
               Text('✓', style: head.copyWith(color: t.ok)),
               const SizedBox(width: 10),
-              Expanded(child: Text('上手完成：已连上 ${done.devices} 台设备，开了 ${done.terms} 个终端', style: head)),
+              Expanded(child: Text(w.firstRunDone(done.devices, done.terms), style: head)),
               hide,
             ]),
           ),
@@ -171,7 +175,7 @@ class _FirstRunCardState extends State<FirstRunCard> {
                 constraints: const BoxConstraints(minHeight: 48),
                 alignment: Alignment.centerLeft,
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Flexible(child: Text('离开 Wi-Fi 也想连？', style: note)),
+                  Flexible(child: Text(w.firstRunAway, style: note)),
                   Text(' ›', style: note),
                 ]),
               ),
@@ -194,15 +198,15 @@ class _FirstRunCardState extends State<FirstRunCard> {
           hide,
         ]),
         for (final s in steps) ...[
-          _stepLine(s, t, head, note, open: s == current),
-          if (s == current) _stepBody(s, t, style, note),
+          _stepLine(w, s, t, head, note, open: s == current),
+          if (s == current) _stepBody(w, s, t, style, note),
         ],
       ]),
     );
   }
 
   /// A step as one line: ✓ before a done one; the open one in full words, the others muted.
-  Widget _stepLine(FirstRunStep s, RappTokens t, TextStyle head, TextStyle note, {required bool open}) {
+  Widget _stepLine(UiAL10n w, FirstRunStep s, RappTokens t, TextStyle head, TextStyle note, {required bool open}) {
     final done = _run.isDone(s);
     return ConstrainedBox(
       key: Key('first-run-step-${s.name}'),
@@ -212,16 +216,16 @@ class _FirstRunCardState extends State<FirstRunCard> {
           width: 22,
           child: done ? Text('✓', key: Key('first-run-done-${s.name}'), style: head.copyWith(color: t.ok)) : null,
         ),
-        Expanded(child: Text(firstRunTitle(s), style: open ? head : note)),
+        Expanded(child: Text(firstRunTitle(w, s), style: open ? head : note)),
       ]),
     );
   }
 
-  Widget _stepBody(FirstRunStep s, RappTokens t, TextStyle style, TextStyle note) {
+  Widget _stepBody(UiAL10n w, FirstRunStep s, RappTokens t, TextStyle style, TextStyle note) {
     final body = switch (s) {
-      FirstRunStep.connectable => _permissions(t, style, note),
-      FirstRunStep.addDevice => _addDevice(t, style, note),
-      FirstRunStep.firstTerm => [Text('在手机上点这台电脑的「终端」，再点「新建」', style: style.copyWith(color: t.text))],
+      FirstRunStep.connectable => _permissions(w, t, style, note),
+      FirstRunStep.addDevice => _addDevice(w, t, style, note),
+      FirstRunStep.firstTerm => [Text(w.firstRunTermHow, style: style.copyWith(color: t.text))],
     };
     return Padding(
       padding: const EdgeInsets.only(left: 22, bottom: 8),
@@ -229,7 +233,7 @@ class _FirstRunCardState extends State<FirstRunCard> {
     );
   }
 
-  List<Widget> _permissions(RappTokens t, TextStyle style, TextStyle note) {
+  List<Widget> _permissions(UiAL10n w, RappTokens t, TextStyle style, TextStyle note) {
     final st = _m.status;
     Widget row(Permission p, bool on) => ConstrainedBox(
           key: Key('first-run-perm-${p.name}'),
@@ -243,27 +247,27 @@ class _FirstRunCardState extends State<FirstRunCard> {
       row(Permission.screenRecording, st?.screenRecording ?? false),
       row(Permission.accessibility, st?.accessibility ?? false),
       const SizedBox(height: 8),
-      RappButton.primary(key: const Key('first-run-settings'), label: '打开系统设置', onPressed: _openSettings),
+      RappButton.primary(key: const Key('first-run-settings'), label: w.firstRunOpenSettings, onPressed: _openSettings),
       const SizedBox(height: 6),
-      Text('授权后这里会自动变成 ✓', style: note),
+      Text(w.firstRunGrantNote, style: note),
     ];
   }
 
-  List<Widget> _addDevice(RappTokens t, TextStyle style, TextStyle note) {
+  List<Widget> _addDevice(UiAL10n w, RappTokens t, TextStyle style, TextStyle note) {
     if (_old) return [Text(upgradeServiceText, style: style.copyWith(color: t.text))];
     final code = _code;
     return [
       if (code != null) ...[
         QrShown(key: const Key('first-run-qr'), text: code, size: 192, onHide: _hideCode),
         const SizedBox(height: 8),
-        Text('用手机上的 rApp 扫一下', style: style.copyWith(color: t.text)),
-        Text('它等同于密码，别让别人拍到', style: note),
+        Text(w.firstRunScan, style: style.copyWith(color: t.text)),
+        Text(w.firstRunScanNote, style: note),
       ] else
-        RappButton.secondary(key: const Key('first-run-show-qr'), label: '显示二维码', onPressed: _showCode),
+        RappButton.secondary(key: const Key('first-run-show-qr'), label: w.firstRunShowQr, onPressed: _showCode),
       const SizedBox(height: 8),
-      RappButton.secondary(key: const Key('first-run-copy'), label: '复制连接串', onPressed: _copy),
+      RappButton.secondary(key: const Key('first-run-copy'), label: w.firstRunCopy, onPressed: _copy),
       const SizedBox(height: 6),
-      Text('另一台是电脑？在它的「添加设备」里粘贴', style: note),
+      Text(w.firstRunPasteNote, style: note),
     ];
   }
 }

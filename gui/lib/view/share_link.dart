@@ -2,6 +2,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
+import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import '../pages/share_link_dialog.dart';
 import '../platform_caps.dart';
@@ -22,33 +25,36 @@ bool linkable(String path) {
   return linkKinds.contains(path.substring(dot + 1).toLowerCase());
 }
 
-const _cannot = '这种文件还不能生成链接';
-
-/// What went wrong, in words for the person.
-String linkWords(Object e) {
-  if (e is! FileError) return '没有生成链接';
+/// What went wrong, in words for the person; in [words]' language, else [phoneWordsNow].
+String linkWords(Object e, {PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
+  if (e is! FileError) return w.viewLinkFailed;
   final why = e.why;
   if (why == 'too big') {
     final name = e is LinkError ? e.name : null;
-    return '${name == null || name.isEmpty ? '这个文件' : '$name '}太大了：网页最多 25 MB，图片和视频最多 50 MB';
+    return name == null || name.isEmpty ? w.viewLinkTooBig : w.viewLinkTooBigNamed(name);
   }
   return switch (why) {
-    'unknown op' || 'old version' => '对方的 rApp 要升级才能生成外链',
-    'unsupported kind' => _cannot,
-    oldService => '本机的 rApp 服务太旧，重启 rApp 再试',
-    'bad key' => '分享外链的密钥不对，在中心服务设置里改',
-    'not a worker' => '分享外链的服务地址不对，在中心服务设置里改',
-    'no worker' => '连不上分享外链的服务',
-    'worker failed' => '分享外链的服务出错了，等一会再试',
-    'bad settings' => '分享外链的设置不对，在中心服务设置里改',
+    'unknown op' || 'old version' => w.viewLinkOldPeer,
+    'unsupported kind' => w.viewLinkCannot,
+    oldService => w.viewLinkOldService,
+    'bad key' => w.viewLinkBadKey,
+    'not a worker' => w.viewLinkNotWorker,
+    'no worker' => w.viewLinkNoWorker,
+    'worker failed' => w.viewLinkWorkerFailed,
+    'bad settings' => w.viewLinkBadSettings,
     // A link is not made from a tap: the history is not looked at for it.
-    'not handed over' || 'needs a person' => '这个文件不在清单里了，等一下再点',
+    'not handed over' || 'needs a person' => w.viewLinkNotListed,
     'gone' || 'denied' || 'offline' || 'no session' => fileWords(why),
-    _ => '没有生成链接',
+    _ => w.viewLinkFailed,
   };
 }
 
-String copiedWords(ShareExpiry e) => e == ShareExpiry.never ? '链接已复制' : '链接已复制，${e.days} 天后失效';
+/// In [words]' language, else [phoneWordsNow].
+String copiedWords(ShareExpiry e, {PhoneL10n? words}) {
+  final w = words ?? phoneWordsNow;
+  return e == ShareExpiry.never ? w.viewLinkCopied : w.viewLinkCopiedExpires(e.days);
+}
 
 Future<void> shareAsLink(
   BuildContext context,
@@ -58,6 +64,7 @@ Future<void> shareAsLink(
   Future<void> Function(String text)? copy,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
+  final w = context.phoneWords;
   void say(String words, {SnackBarAction? action, bool keep = false, Duration duration = sayPlainFor}) {
     if (messenger != null) {
       sayBar(messenger, words, action: action, keep: keep, duration: duration, replace: true);
@@ -66,28 +73,28 @@ Future<void> shareAsLink(
     }
   }
 
-  if (!linkable(target.path)) return say(_cannot);
+  if (!linkable(target.path)) return say(w.viewLinkCannot);
   if (!target.doc.ready) {
     if (!await showShareLinkDialog(context, target.doc)) return;
   }
   // Until the result takes its place: a link may take minutes.
-  say('正在生成链接…', duration: const Duration(minutes: 5));
+  say(w.viewLinkMaking, duration: const Duration(minutes: 5));
   final doClip = copy ?? (String s) => Clipboard.setData(ClipboardData(text: s));
   final share = shareUrl ?? (caps.systemOpen ? mobileChannel.shareUrl : null);
   final Linked linked;
   try {
     linked = await target.api.link(target.device, term: target.term, path: target.path, settings: target.doc.payload);
   } catch (e) {
-    return say(linkWords(e));
+    return say(linkWords(e, words: w));
   }
-  final action = share == null ? null : SnackBarAction(label: '分享', onPressed: () => share(linked.url));
+  final action = share == null ? null : SnackBarAction(label: w.viewDocShare, onPressed: () => share(linked.url));
   try {
     await doClip(linked.url);
   } catch (_) {
     // The link is made: show it, so it can still be had; it stays until its × is pressed, for copying out.
     return say(linked.url, action: action, keep: true);
   }
-  say(copiedWords(target.doc.expiry), action: action);
+  say(copiedWords(target.doc.expiry, words: w), action: action);
 }
 
 /// Where [context]'s box is on the screen, for a menu under it; null when it has none.
@@ -96,10 +103,11 @@ Rect? boxOf(BuildContext context) {
   return box is RenderBox && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
 }
 
-/// The 分享 menu: both ways when a link can be made, else [file] at once. [fileLabel] names [file] in the menu.
+/// The 分享 menu: both ways when a link can be made, else [file] at once. [fileLabel] names [file] in the menu (null: 分享文件).
 Future<void> shareMenu(BuildContext context,
-    {required Future<void> Function() file, ShareLinkTarget? link, Rect? at, String fileLabel = '分享文件'}) async {
+    {required Future<void> Function() file, ShareLinkTarget? link, Rect? at, String? fileLabel}) async {
   if (link == null) return file();
+  final w = context.phoneWords;
   final size = MediaQuery.sizeOf(context);
   // Under the button, toward the middle of the screen.
   final p = at == null
@@ -111,8 +119,8 @@ Future<void> shareMenu(BuildContext context,
     context,
     position: menuAt(context, p),
     items: [
-      RappMenuItem(value: 'file', label: fileLabel, key: const Key('share-file')),
-      const RappMenuItem(value: 'link', label: '分享外链', key: Key('share-link')),
+      RappMenuItem(value: 'file', label: fileLabel ?? w.viewShareFile, key: const Key('share-file')),
+      RappMenuItem(value: 'link', label: w.viewShareLink, key: const Key('share-link')),
     ],
   );
   if (pick == 'file') return file();

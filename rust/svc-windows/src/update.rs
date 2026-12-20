@@ -15,8 +15,37 @@ use rapp_update::{
 #[cfg(windows)]
 use rapp_update::fetch_manifest_for;
 
+use rapp_update::said;
+use serde_json::json;
+
 use crate::proto::{Mode, Phase, Response, Update};
 use crate::switch::{self, Layout};
+
+/// The words of a version refused for its signer (status `error`).
+const SIGNATURE_MISMATCH: &str = "签名不匹配";
+/// Code of [`SIGNATURE_MISMATCH`] (i18n spec §2.3).
+const SIGNATURE_MISMATCH_CODE: &str = "upd_signature_mismatch";
+/// A version whose `take-over` failed and was put back (status `error`); the service says the same.
+const TAKE_OVER_FAILED: &str = "新版本没能启动，已回到上一版";
+/// Code of [`TAKE_OVER_FAILED`], the same as the service's.
+const TAKE_OVER_FAILED_CODE: &str = "upd_take_over_failed";
+
+fn signature_mismatch() -> String {
+    said::say(SIGNATURE_MISMATCH_CODE, json!({}), SIGNATURE_MISMATCH)
+}
+
+/// The status `update` of `version` after its `take-over` failed and `switch.json` put it back.
+pub fn taken_back(version: String) -> Update {
+    let error = said::say(TAKE_OVER_FAILED_CODE, json!({}), TAKE_OVER_FAILED);
+    Update {
+        version,
+        phase: Phase::Failed,
+        progress: 0,
+        error_codes: said::parts_of(&error),
+        error: Some(error),
+        needs_confirm: false,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignerDecision {
@@ -173,7 +202,8 @@ pub fn fetch_impl(
                         version,
                         phase: Phase::Failed,
                         progress: 0,
-                        error: Some("签名不匹配".into()),
+                        error: Some(signature_mismatch()),
+                        error_codes: said::parts_of(SIGNATURE_MISMATCH),
                         needs_confirm: false,
                     });
                     return Response::err("signature mismatch");
@@ -184,6 +214,7 @@ pub fn fetch_impl(
                         phase: Phase::Ready,
                         progress: 100,
                         error: None,
+                        error_codes: None,
                         needs_confirm: dec == SignerDecision::NeedConfirm,
                     });
                     return Response::ok();
@@ -196,6 +227,7 @@ pub fn fetch_impl(
             phase: Phase::Fetching,
             progress: 0,
             error: None,
+            error_codes: None,
             needs_confirm: false,
         });
     }
@@ -234,6 +266,7 @@ pub fn run_fetch_with_proxy(
             phase: Phase::Failed,
             progress: 0,
             error: Some(msg.to_string()),
+            error_codes: said::parts_of(msg),
             needs_confirm: false,
         });
         msg.to_string()
@@ -242,7 +275,7 @@ pub fn run_fetch_with_proxy(
     let url = st.effective_url();
     let manifest = match fetch_manifest_for_with_proxy(&*st.runner, url, &st.cache_dir, WINDOWS_PLATFORM, proxy) {
         Ok(Some(m)) => m,
-        Ok(None) => return Err(set_fail("清单里没有 Windows 版本")),
+        Ok(None) => return Err(set_fail(&said::say("upd_no_windows_pkg", json!({}), "清单里没有 Windows 版本"))),
         Err(e) => return Err(set_fail(&e)),
     };
 
@@ -309,7 +342,7 @@ pub fn run_fetch_with_proxy(
     match signer_decision(cur_sig.as_deref(), new_sig.as_deref(), automatic) {
         SignerDecision::Refuse => {
             let _ = std::fs::remove_dir_all(&unpacked);
-            Err(set_fail("签名不匹配"))
+            Err(set_fail(&signature_mismatch()))
         }
         dec => {
             let mut g = st.inner.lock().unwrap();
@@ -318,6 +351,7 @@ pub fn run_fetch_with_proxy(
                 phase: Phase::Ready,
                 progress: 100,
                 error: None,
+                error_codes: None,
                 needs_confirm: dec == SignerDecision::NeedConfirm,
             });
             Ok(unpacked)
@@ -414,6 +448,7 @@ pub fn apply_with(
             phase: Phase::Switching,
             progress: 100,
             error: None,
+            error_codes: None,
             needs_confirm: false,
         });
     }
@@ -426,6 +461,7 @@ pub fn apply_with(
                 phase: Phase::Failed,
                 progress: 0,
                 error: Some(format!("start take-over: {e}")),
+                error_codes: None,
                 needs_confirm: false,
             });
             Response::err(&format!("start take-over: {e}"))
@@ -459,6 +495,7 @@ pub fn rollback_with(
             phase: Phase::Switching,
             progress: 100,
             error: None,
+            error_codes: None,
             needs_confirm: false,
         });
     }
@@ -471,6 +508,7 @@ pub fn rollback_with(
                 phase: Phase::Failed,
                 progress: 0,
                 error: Some(format!("start take-over: {e}")),
+                error_codes: None,
                 needs_confirm: false,
             });
             Response::err(&format!("start take-over: {e}"))

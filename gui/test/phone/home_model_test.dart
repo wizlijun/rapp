@@ -9,7 +9,7 @@ TermRow row(String id, String state,
         ps: TermPs(state, kind: kind, msg: msg, since: since, seq: seq, progress: progress), fg: 'codex', by: by);
 
 NeedItem blocked(String dev, String term, int at) =>
-    NeedItem(NeedKind.terminal, term, '$term @ $dev：等确认', 1, device: dev, title: term, at: at);
+    NeedItem(NeedKind.terminal, term, '$term @ $dev：等确认', 1, device: dev, title: term, at: at, askKind: 'permission');
 
 HomeModel build({
   List<NeedItem> needs = const [],
@@ -320,7 +320,7 @@ void main() {
 
   test('items without a seq are hidden by id alone', () {
     final m = build(
-      needs: [const NeedItem(NeedKind.session, 'B/app', 'App @ B 已断开：网络', 1, at: 7)],
+      needs: [const NeedItem(NeedKind.session, 'B/app', 'App @ B 已断开：网络', 1, at: 7, sessionApp: 'App', sessionWhy: '网络')],
       gotIt: {'session\nB/app'},
     );
     expect(m.items, isEmpty);
@@ -447,7 +447,7 @@ void main() {
 
   test('buttons', () {
     final m = build(
-      needs: [const NeedItem(NeedKind.session, 'B/app', 'App @ B 已断开：网络', 1, at: 3)],
+      needs: [const NeedItem(NeedKind.session, 'B/app', 'App @ B 已断开：网络', 1, at: 3, sessionApp: 'App', sessionWhy: '网络')],
       lists: {
         'A': TermList('A', terms: [row('e', 'error', unread: true)]),
       },
@@ -474,8 +474,8 @@ void main() {
               blocked('A', 'boss', 30),
               blocked('A', 'kid', 5),
               blocked('A', 'x', 10),
-              const NeedItem(NeedKind.session, 'A/cut', 'cut @ A 已断开：网络', 1, at: 7),
-              const NeedItem(NeedKind.session, 'A/Safari', 'Safari @ A 已断开：网络', 1, at: 8),
+              const NeedItem(NeedKind.session, 'A/cut', 'cut @ A 已断开：网络', 1, at: 7, sessionApp: 'cut', sessionWhy: '网络'),
+              const NeedItem(NeedKind.session, 'A/Safari', 'Safari @ A 已断开：网络', 1, at: 8, sessionApp: 'Safari', sessionWhy: '网络'),
             ],
             lists: {
               'A': TermList('A', terms: [

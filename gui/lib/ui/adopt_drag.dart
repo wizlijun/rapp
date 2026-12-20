@@ -13,6 +13,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show TermRow;
+import '../l10n/language.dart';
+import '../l10n/ui_a/ui_a_l10n.dart';
 import '../term/term_id.dart' show termDisplayName;
 import 'adopt_menu.dart' show canHandOver;
 import 'card_menu.dart' show CardHold, CardHoldScope, closeCardMenu;
@@ -310,8 +312,9 @@ class AdoptDropTarget extends StatefulWidget {
   final AdoptDropKind kind;
   final Widget child;
 
-  static const hostWords = '放到这里交给 Host';
-  static const backWords = '放到这里收回';
+  /// Made outside a widget, in the app's language.
+  static String get hostWords => lookupUiAL10n(currentLanguage.locale).adoptDragToHost;
+  static String get backWords => lookupUiAL10n(currentLanguage.locale).adoptDragBack;
 
   @override
   State<AdoptDropTarget> createState() => _AdoptDropTargetState();

@@ -1,4 +1,5 @@
 // 全部打开 / 全部结束 for a project (S5 K11, K12): the plan and the hint words. Pure Dart.
+import '../l10n/ui_m/ui_m_words.dart';
 import 'lamp.dart';
 import 'session_model.dart';
 import 'workspace_store.dart';
@@ -49,19 +50,21 @@ OpenPlan planOpenAll(
 }
 
 String openAllHint(Project p, OpenPlan plan, String Function(String id) deviceName) {
-  if (p.members.isEmpty) return '${p.name}：没有成员';
+  final w = uiMNow;
+  if (p.members.isEmpty) return w.projectsNoMembers(p.name);
   final parts = [
-    if (plan.open.isNotEmpty) '打开 ${plan.open.length} 个',
-    for (final e in plan.skipped.entries) '${deviceName(e.key)} 离线，跳过 ${e.value} 个',
-    for (final e in plan.folded.entries) '${deviceName(e.key)} 折叠着，跳过 ${e.value} 个',
+    if (plan.open.isNotEmpty) w.projectsOpening(plan.open.length),
+    for (final e in plan.skipped.entries) w.projectsSkippedOffline(deviceName(e.key), e.value),
+    for (final e in plan.folded.entries) w.projectsSkippedFolded(deviceName(e.key), e.value),
   ];
-  return '${p.name}：${parts.isEmpty ? '已经全部打开' : parts.join('；')}';
+  return w.projectsHint(p.name, parts.isEmpty ? w.projectsAllOpen : parts.join(w.projectsHintSep));
 }
 
 /// [shared] of the [ended] sessions are also members of another project.
 String endAllHint(String name, int ended, int shared) {
-  if (ended == 0) return '$name：没有要结束的会话';
-  return '$name：结束 $ended 个会话${shared > 0 ? '，其中 $shared 个也属于别的项目' : ''}';
+  final w = uiMNow;
+  if (ended == 0) return w.projectsEndNone(name);
+  return shared > 0 ? w.projectsEndingShared(name, ended, shared) : w.projectsEnding(name, ended);
 }
 
 /// The top bar's second line for a session that is in a project (K16); null when it is in none.
@@ -77,7 +80,8 @@ String? projectSubtitle(SessionEntry e, List<Project> projects, {String? current
     task = p.members.firstWhere((m) => m.key == e.key).task;
     if (task.isNotEmpty) break;
   }
-  return '${e.device} · ${mine.first.name}${mine.length > 1 ? '等' : ''}${task.isEmpty ? '' : ' · $task'}';
+  final name = mine.length > 1 ? uiMNow.projectsAndOthers(mine.first.name) : mine.first.name;
+  return '${e.device} · $name${task.isEmpty ? '' : ' · $task'}';
 }
 
 /// Where to stop on switching to [p]: [last] if it is still a member and open, else the first open
@@ -95,13 +99,14 @@ String? returnCue({required DateTime? leftAt, required DateTime now, required in
   if (leftAt == null) return null;
   final ago = now.difference(leftAt);
   if (ago < const Duration(seconds: 60)) return null;
+  final w = uiMNow;
   final time = ago.inMinutes < 60
-      ? '${ago.inMinutes} 分钟前离开'
+      ? w.projectsLeftMinutes(ago.inMinutes)
       : ago.inHours < 24
-          ? '${ago.inHours} 小时前离开'
-          : '${ago.inDays} 天前离开';
-  final changes = [if (needs > 0) '$needs 个等你', if (disconnected > 0) '$disconnected 个已断开'];
-  return changes.isEmpty ? time : '$time · 这期间 ${changes.join('、')}';
+          ? w.projectsLeftHours(ago.inHours)
+          : w.projectsLeftDays(ago.inDays);
+  final changes = [if (needs > 0) w.projectsCueNeeds(needs), if (disconnected > 0) w.projectsCueDisconnected(disconnected)];
+  return changes.isEmpty ? time : w.projectsCueSince(time, changes.join(w.projectsListSep));
 }
 
 /// Pinned projects first, the rest after; each keeps its own order.

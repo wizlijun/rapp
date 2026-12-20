@@ -3,6 +3,8 @@
 
 use crate::fetch::{sha256_file, Failure, Stage};
 use crate::runner::{tar, Runner};
+use crate::said;
+use serde_json::json;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -103,12 +105,22 @@ fn fail(stage: Stage, reason: impl Into<String>) -> Failure {
     Failure { stage, reason: reason.into() }
 }
 
+/// A failed check of the package: fixed words with their code.
+fn bad(code: &str, zh: &str) -> Failure {
+    fail(Stage::Verify, said::say(code, json!({}), zh))
+}
+
+/// 「升级包缺少 …」 (`name` is a file name).
+fn missing(name: &str) -> Failure {
+    fail(Stage::Verify, said::say("upd_pkg_missing", json!({"name": name}), format!("升级包缺少 {name}")))
+}
+
 /// Unpacks `zip` into `<install>\.incoming-<version>`, checks `VERSION`, [`REQUIRED`], and
 /// `FILES.sha256`, writes [`COMPLETE_MARK`], and renames to `<install>\app-<version>`.
 /// If `<install>\app-<version>` already has [`COMPLETE_MARK`], returns it without running `tar`.
 pub fn unpack(r: &dyn Runner, zip: &Path, install: &Path, version: &str) -> Result<PathBuf, Failure> {
     if !valid_version_str(version) {
-        return Err(fail(Stage::Verify, "版本号不对"));
+        return Err(bad("upd_version_invalid", "版本号不对"));
     }
     let final_dir = install.join(format!("app-{version}"));
     if final_dir.join(COMPLETE_MARK).is_file() {
@@ -120,7 +132,7 @@ pub fn unpack(r: &dyn Runner, zip: &Path, install: &Path, version: &str) -> Resu
         let _ = std::fs::remove_dir_all(p);
     };
     cleanup(&incoming);
-    std::fs::create_dir_all(&incoming).map_err(|_| fail(Stage::Verify, "建不了临时目录"))?;
+    std::fs::create_dir_all(&incoming).map_err(|_| bad("upd_no_temp_dir", "建不了临时目录"))?;
 
     let args = vec![
         "-xf".to_string(),
@@ -132,30 +144,33 @@ pub fn unpack(r: &dyn Runner, zip: &Path, install: &Path, version: &str) -> Resu
         Ok(o) => o,
         Err(_) => {
             cleanup(&incoming);
-            return Err(fail(Stage::Verify, "无法运行 tar"));
+            return Err(bad("upd_no_tar", "无法运行 tar"));
         }
     };
     if out.code != 0 {
         cleanup(&incoming);
-        return Err(fail(Stage::Verify, format!("解包失败（退出码 {}）", out.code)));
+        return Err(fail(
+            Stage::Verify,
+            said::say("upd_untar_failed", json!({"exit": out.code.to_string()}), format!("解包失败（退出码 {}）", out.code)),
+        ));
     }
 
     let got_version = match std::fs::read_to_string(incoming.join("VERSION")) {
         Ok(s) => s.trim().to_string(),
         Err(_) => {
             cleanup(&incoming);
-            return Err(fail(Stage::Verify, "升级包缺少 VERSION"));
+            return Err(missing("VERSION"));
         }
     };
     if got_version != version {
         cleanup(&incoming);
-        return Err(fail(Stage::Verify, "包里的版本号不匹配"));
+        return Err(bad("upd_pkg_version_mismatch", "包里的版本号不匹配"));
     }
 
     for name in REQUIRED {
         if !incoming.join(name).is_file() {
             cleanup(&incoming);
-            return Err(fail(Stage::Verify, format!("升级包缺少 {name}")));
+            return Err(missing(name));
         }
     }
 
@@ -163,7 +178,7 @@ pub fn unpack(r: &dyn Runner, zip: &Path, install: &Path, version: &str) -> Resu
         Ok(s) => s,
         Err(_) => {
             cleanup(&incoming);
-            return Err(fail(Stage::Verify, "升级包缺少 FILES.sha256"));
+            return Err(missing("FILES.sha256"));
         }
     };
 
@@ -176,46 +191,46 @@ pub fn unpack(r: &dyn Runner, zip: &Path, install: &Path, version: &str) -> Resu
         }
         let Some((hash, rest)) = line.split_once(char::is_whitespace) else {
             cleanup(&incoming);
-            return Err(fail(Stage::Verify, "FILES.sha256 格式不对"));
+            return Err(bad("upd_sums_bad_line", "FILES.sha256 格式不对"));
         };
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             cleanup(&incoming);
-            return Err(fail(Stage::Verify, "FILES.sha256 摘要格式不对"));
+            return Err(bad("upd_sums_bad_hash", "FILES.sha256 摘要格式不对"));
         }
         let rel_str = rest.trim_start().strip_prefix('*').unwrap_or(rest.trim_start());
         let Some(rel) = safe_rel_path(rel_str) else {
             cleanup(&incoming);
-            return Err(fail(Stage::Verify, "FILES.sha256 路径非法"));
+            return Err(bad("upd_sums_bad_path", "FILES.sha256 路径非法"));
         };
         let target = incoming.join(&rel);
         let actual = match sha256_file(&target) {
             Ok(h) => h,
             Err(_) => {
                 cleanup(&incoming);
-                return Err(fail(Stage::Verify, "FILES.sha256 列出的文件读不到"));
+                return Err(bad("upd_sums_unreadable_file", "FILES.sha256 列出的文件读不到"));
             }
         };
         if !actual.eq_ignore_ascii_case(hash) {
             cleanup(&incoming);
-            return Err(fail(Stage::Verify, "升级包文件校验失败"));
+            return Err(bad("upd_pkg_check_failed", "升级包文件校验失败"));
         }
         verified_files.insert(rel_str.replace('\\', "/"));
         entries += 1;
     }
     if entries == 0 {
         cleanup(&incoming);
-        return Err(fail(Stage::Verify, "FILES.sha256 为空"));
+        return Err(bad("upd_sums_empty", "FILES.sha256 为空"));
     }
     for name in REQUIRED {
         if !verified_files.contains(name) {
             cleanup(&incoming);
-            return Err(fail(Stage::Verify, format!("FILES.sha256 未覆盖 {name}")));
+            return Err(fail(Stage::Verify, said::say("upd_sums_missing", json!({"name": name}), format!("FILES.sha256 未覆盖 {name}"))));
         }
     }
 
     if std::fs::write(incoming.join(COMPLETE_MARK), format!("{version}\n")).is_err() {
         cleanup(&incoming);
-        return Err(fail(Stage::Verify, "写完成标记失败"));
+        return Err(bad("upd_mark_failed", "写完成标记失败"));
     }
 
     if final_dir.exists() {
@@ -223,7 +238,7 @@ pub fn unpack(r: &dyn Runner, zip: &Path, install: &Path, version: &str) -> Resu
     }
     if r.rename(&incoming, &final_dir).is_err() {
         cleanup(&incoming);
-        return Err(fail(Stage::Install, "移动版本目录失败"));
+        return Err(fail(Stage::Install, said::say("upd_move_version_dir", json!({}), "移动版本目录失败")));
     }
 
     Ok(final_dir)

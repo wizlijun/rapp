@@ -6,22 +6,28 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../data_dir.dart' show isValidDeviceId;
+import '../l10n/pages/pages_l10n.dart';
+import '../l10n/pages/pages_now.dart';
+import '../l10n/words.dart';
 import '../state/device_names.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import '../ui/popup_motion.dart';
 
-const nameRuleText = '名字要 1–64 个字，不能有换行';
-const renameFailedText = '没改成，稍后再试';
-const upgradeServiceText = '先升级本机的 rApp 服务';
-const noCenterText = '没连上中心服务';
-const oldCenterText = '中心服务版本太旧，升级后才能改名';
-const reopenText = '重新打开 app 后生效';
+// The words by their old names, in the app's language now ([pagesNow]), for callers and tests that compare against
+// them; widgets here read context.pagesWords.
+String get nameRuleText => pagesNow.renameNameRule;
+String get renameFailedText => pagesNow.renameFailed;
+String get upgradeServiceText => pagesNow.renameUpgradeService;
+String get noCenterText => pagesNow.renameNoCenter;
+String get oldCenterText => pagesNow.renameOldCenter;
+String get reopenText => pagesNow.renameReopen;
 
 /// Why the entry is grey now: null when this device can be renamed ([names] follows a center with `devices` and
-/// [id] is known), '' when only the id is missing.
-String? renameBlocked(DeviceNames names, String? id) {
-  if (!names.available) return names.tooOld ? oldCenterText : noCenterText;
+/// [id] is known), '' when only the id is missing. In [w]'s words ([pagesNow] without it).
+String? renameBlocked(DeviceNames names, String? id, [PagesL10n? w]) {
+  final words = w ?? pagesNow;
+  if (!names.available) return names.tooOld ? words.renameOldCenter : words.renameNoCenter;
   return id == null || id.isEmpty ? '' : null;
 }
 
@@ -37,7 +43,7 @@ class RenameEntry extends StatelessWidget {
     final on = blocked == null;
     return IconButton(
       key: const Key('edit-name'),
-      tooltip: '改名',
+      tooltip: context.pagesWords.renameAction,
       icon: Icon(Icons.edit, size: 20, color: on ? t.text : t.fade(t.muted, 0.5)),
       onPressed: on ? onPressed : null,
     );
@@ -80,7 +86,7 @@ class _NameBoxState extends State<_NameBox> {
   void _save() {
     final n = DeviceNames.clean(_field.text);
     if (n == null) {
-      setState(() => _error = nameRuleText);
+      setState(() => _error = context.pagesWords.renameNameRule);
     } else {
       Navigator.pop(context, n);
     }
@@ -88,28 +94,30 @@ class _NameBoxState extends State<_NameBox> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('改名'),
+        title: Text(context.pagesWords.renameAction),
         content: TextField(
           key: const Key('name-field'),
           controller: _field,
           autofocus: true,
-          decoration: InputDecoration(labelText: '新名字', errorText: _error),
+          decoration: InputDecoration(labelText: context.pagesWords.renameNewName, errorText: _error),
           onChanged: (_) {
             if (_error != null) setState(() => _error = null);
           },
           onSubmitted: (_) => _save(),
         ),
         actions: [
-          RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(context)),
-          RappButton.primary(label: '保存', onPressed: _save),
+          RappButton.quiet(label: context.commonWords.cancel, onPressed: () => Navigator.pop(context)),
+          RappButton.primary(label: context.pagesWords.localSave, onPressed: _save),
         ],
       );
 }
 
 /// Renames this device [id] to [name] (already cleaned): the center first; only when it took the name does [here]
-/// keep it on this device (and say what went wrong, or null). Returns what to tell the person; null when done.
-Future<String?> renameDevice(DeviceNames names, String id, String name, Future<String?> Function(String name) here) async {
-  if (!await names.putName(id, name)) return renameFailedText;
+/// keep it on this device (and say what went wrong, or null). Returns what to tell the person, in [w]'s words
+/// ([pagesNow] without it); null when done.
+Future<String?> renameDevice(DeviceNames names, String id, String name, Future<String?> Function(String name) here,
+    {PagesL10n? w}) async {
+  if (!await names.putName(id, name)) return (w ?? pagesNow).renameFailed;
   return here(name);
 }
 
@@ -149,14 +157,15 @@ class _IdChangedNoticeState extends State<IdChangedNotice> {
     final to = idChangedTo(widget.localDir);
     if (to == null) return const SizedBox.shrink();
     final t = RappTokens.of(context);
+    final w = context.pagesWords;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('设备号和别的设备重复，已换成新的 $to。之前添加过这台的设备要重新添加。', style: TextStyle(color: t.accent)),
-        if (widget.reopen) Text(reopenText, style: TextStyle(color: t.muted)),
+        Text(w.renameIdChanged(to), style: TextStyle(color: t.accent)),
+        if (widget.reopen) Text(w.renameReopen, style: TextStyle(color: t.muted)),
         Align(
           alignment: Alignment.centerLeft,
-          child: RappButton.quiet(key: const Key('id-changed-ok'), label: '知道了', onPressed: _ok),
+          child: RappButton.quiet(key: const Key('id-changed-ok'), label: w.renameGotIt, onPressed: _ok),
         ),
       ]),
     );

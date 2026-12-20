@@ -2,28 +2,46 @@
 // Flutter viewer and the reader both take theirs from here. Which ones there are and what they do is the page's to say.
 import 'package:flutter/material.dart';
 
+import '../l10n/phone/phone_l10n.dart';
+import '../l10n/phone/phone_now.dart';
+import '../l10n/words.dart';
 import '../ui/bar_icon.dart';
 import '../ui/tokens.dart';
 
 enum DocAction {
-  back('back', Icons.chevron_left, '返回'),
-  outline('outline', Icons.toc, '大纲'),
-  card('card', Icons.style_outlined, '卡片'),
-  askCard('ask-card', Icons.auto_awesome_outlined, '生成卡片'),
-  original('original', Icons.hd_outlined, '原图'),
-  share('share', Icons.ios_share, '分享'),
-  forward('forward', Icons.chevron_right, '前进'),
-  browser('browser', Icons.open_in_browser, '在浏览器打开'),
-  fit('fit', Icons.fit_screen_outlined, '适合窗口'),
-  look('look', Icons.palette_outlined, '外观'),
-  done('done', Icons.close, '完成');
+  back('back', Icons.chevron_left),
+  outline('outline', Icons.toc),
+  card('card', Icons.style_outlined),
+  askCard('ask-card', Icons.auto_awesome_outlined),
+  original('original', Icons.hd_outlined),
+  share('share', Icons.ios_share),
+  forward('forward', Icons.chevron_right),
+  browser('browser', Icons.open_in_browser),
+  fit('fit', Icons.fit_screen_outlined),
+  look('look', Icons.palette_outlined),
+  done('done', Icons.close);
 
-  const DocAction(this.id, this.icon, this.label);
+  const DocAction(this.id, this.icon);
   final String id;
   final IconData icon;
 
-  /// Its words: the tooltip, and its name to a screen reader.
-  final String label;
+  /// Its words: the tooltip, and its name to a screen reader. In a widget take [labelIn] with `context.phoneWords`.
+  String get label => labelIn(phoneWordsNow);
+
+  /// Its words in [w]'s language.
+  String labelIn(PhoneL10n w) => switch (this) {
+        DocAction.back => w.viewDocBack,
+        DocAction.outline => w.viewDocOutline,
+        DocAction.card => w.viewDocCard,
+        DocAction.askCard => w.viewDocAskCard,
+        DocAction.original => w.viewDocOriginal,
+        DocAction.share => w.viewDocShare,
+        DocAction.forward => w.viewDocForward,
+        DocAction.browser => w.viewDocBrowser,
+        DocAction.fit => w.viewDocFit,
+        DocAction.look => w.viewDocLook,
+        DocAction.done => w.viewDocDone,
+      };
 
   Key get key => Key('doc-$id');
 }
@@ -50,7 +68,8 @@ class DocBar extends StatelessWidget {
   /// Closes the whole browser (built-in browser spec §16, 4); null: no 「完成」.
   final VoidCallback? onDone;
 
-  Widget _button(DocAction a, VoidCallback? onTap) => barIcon(key: a.key, icon: a.icon, tip: a.label, onTap: onTap);
+  Widget _button(BuildContext context, DocAction a, VoidCallback? onTap) =>
+      barIcon(key: a.key, icon: a.icon, tip: a.labelIn(context.phoneWords), onTap: onTap);
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +79,7 @@ class DocBar extends StatelessWidget {
       height: topBarHeight,
       decoration: BoxDecoration(color: t.bg, border: Border(bottom: t.side())),
       child: Row(children: [
-        _button(DocAction.back, onBack),
+        _button(context, DocAction.back, onBack),
         Expanded(
           child: MediaQuery.withClampedTextScaling(
             maxScaleFactor: 1.3,
@@ -71,8 +90,8 @@ class DocBar extends StatelessWidget {
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
           ),
         ),
-        for (final i in items) _button(i.action, i.onTap),
-        if (onDone case final done?) _button(DocAction.done, done),
+        for (final i in items) _button(context, i.action, i.onTap),
+        if (onDone case final done?) _button(context, DocAction.done, done),
       ]),
     );
   }
