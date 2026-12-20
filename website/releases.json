@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.250",
+    "name": "rApp 0.15.250",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-20T18:46:03Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.250",
+    "body": "Host roles and The Maze: let a Host work through ideas when you are away\n- Assign Roles in Host settings: Project manager (pick projects it manages) and Gardener (for free-space and unassigned ideas)\n- Configure The Maze under Host settings: set a Quota (% of daily budget, or Off), enable Nap after idle minutes, and set a Dream window (with Auto adjustment based on your schedule)\n- Check daily token budget and Maze quota from the CLI with `rapp tokens budget`, and manage the Gardener role with `rapp ctx pm free`\n- Compatible with 0.15.35 and later\n\nHost 职责与迷宫：你不在时，让有岗位的 Host 自己梳理和探索想法\n- Host 设置新增「职责」：可设为「项目经理」（选择负责的项目）和「畅想家」（照看自由区和未归项目的想法）\n- Host 设置新增「迷宫」：可设日预算占比「额度」（或关闭）、开启空闲后短暂思考的「小睡」，以及支持按作息「自动」调整的「梦境时段」\n- 命令行新增 `rapp tokens budget` 查看日预算与迷宫额度，新增 `rapp ctx pm free` 设定畅想家\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Host roles and The Maze: let a Host work through ideas when you are away\n- Assign Roles in Host settings: Project manager (pick projects it manages) and Gardener (for free-space and unassigned ideas)\n- Configure The Maze under Host settings: set a Quota (% of daily budget, or Off), enable Nap after idle minutes, and set a Dream window (with Auto adjustment based on your schedule)\n- Check daily token budget and Maze quota from the CLI with `rapp tokens budget`, and manage the Gardener role with `rapp ctx pm free`\n- Compatible with 0.15.35 and later",
+      "zh": "Host 职责与迷宫：你不在时，让有岗位的 Host 自己梳理和探索想法\n- Host 设置新增「职责」：可设为「项目经理」（选择负责的项目）和「畅想家」（照看自由区和未归项目的想法）\n- Host 设置新增「迷宫」：可设日预算占比「额度」（或关闭）、开启空闲后短暂思考的「小睡」，以及支持按作息「自动」调整的「梦境时段」\n- 命令行新增 `rapp tokens budget` 查看日预算与迷宫额度，新增 `rapp ctx pm free` 设定畅想家\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1979,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.250/latest.json"
+      },
+      {
+        "name": "rapp-0.15.250-android-arm64.apk",
+        "size": 86891797,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.250/rapp-0.15.250-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.250-macos-arm64.pkg",
+        "size": 52845512,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.250/rapp-0.15.250-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.250-macos-arm64.zip",
+        "size": 52894971,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.250/rapp-0.15.250-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.250-macos-x86_64.pkg",
+        "size": 48317550,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.250/rapp-0.15.250-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.250-macos-x86_64.zip",
+        "size": 48369303,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.250/rapp-0.15.250-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.249",
     "name": "rApp 0.15.249",
     "draft": false,
