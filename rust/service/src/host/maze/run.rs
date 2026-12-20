@@ -314,7 +314,7 @@ pub fn term_looks(v: &Value) -> Vec<super::inputs::TermLook> {
             state: t["st"]["state"].as_str().or_else(|| t["ps"]["state"].as_str()).unwrap_or("-").to_string(),
             app: t["ps"]["app"].as_str().map(String::from),
             // Somebody typing, not a program's reply or say (Host 12-20).
-            input: t["typed"].as_u64().filter(|&n| n > 0),
+            input: super::seen::owner_typed(t),
         })
         .collect()
 }
@@ -656,7 +656,8 @@ mod tests {
             {"id": "h", "host_agent": true, "st": {"state": "working"}, "ps": {"app": "claude-code"}},
             {"id": "k", "keep": true, "ps": {"state": "working"}, "typed": 9},
             {"id": "s", "typed": 0},
-            {"id": "r", "input": 9},
+            {"id": "r", "typed": 0, "input": 9},
+            {"id": "x", "input": 9},
         ]});
         let l = term_looks(&v);
         assert_eq!((l[0].host_agent, l[0].state.as_str(), l[0].app.as_deref()), (true, "working", Some("claude-code")));
@@ -664,6 +665,8 @@ mod tests {
         assert_eq!((l[2].state.as_str(), l[2].input), ("-", None));
         // Host 12-20: what programs sent (reply, say) is not somebody typing.
         assert_eq!(l[3].input, None);
+        // An old holder has no `typed`: its `input` stands in.
+        assert_eq!(l[4].input, Some(9));
     }
 
     #[test]

@@ -2419,6 +2419,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             projects: Vec::new(),
             restarted: 0,
             restart_ran: None,
+            input: s.input,
             typed: s.typed,
         })
         .collect()
@@ -2758,7 +2759,7 @@ mod tests {
             tty: None,
             term_program: None,
             input: 0,
-            typed: 0,
+            typed: None,
             reply: false,
             prompt: None,
             by: None,
@@ -2840,6 +2841,21 @@ mod tests {
         assert_eq!(j[0]["by"], json!({ "dev": "d1", "term": "term:pty:ab", "name": "boss" }));
         assert_eq!(j[0]["st"], json!({ "state": "done", "seq": 3 }));
         assert!(j[1].get("by").is_none() && j[1].get("st").is_none(), "{j}");
+    }
+
+    #[test]
+    fn status_rows_tell_typed_0_from_no_typed() {
+        let u = Mutex::new(Unread::default());
+        let mut new = status_with(None);
+        new.input = 1_020;
+        new.typed = Some(0);
+        // An old holder's status has no `typed` key at all.
+        let mut old: serde_json::Value = serde_json::to_value(&new).unwrap();
+        old.as_object_mut().unwrap().remove("typed");
+        let old: Status = serde_json::from_value(old).unwrap();
+        let j = serde_json::to_value(status_rows(&u, &[new, old], 1100)).unwrap();
+        assert_eq!((&j[0]["typed"], &j[0]["input"]), (&json!(0), &json!(1_020)), "{j}");
+        assert!(j[1].get("typed").is_none() && j[1]["input"] == 1_020, "{j}");
     }
 
     #[test]
@@ -2981,7 +2997,8 @@ mod tests {
             projects: Vec::new(),
             restarted: 0,
             restart_ran: None,
-            typed: 0,
+            input: 0,
+            typed: None,
         };
         let hosts =
             vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None, stopped: Vec::new(), adopt: false }];

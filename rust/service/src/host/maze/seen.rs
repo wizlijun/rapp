@@ -53,11 +53,22 @@ pub fn typed_by_owner(rows: &[patrol_terms::Row], inputs: &BTreeMap<String, u64>
         .any(|r| inputs.get(&r.id).is_some_and(|&t| t > since))
 }
 
+/// When somebody last typed into the terminal `t` (a `told` row): its `typed` where it says one, 0 being never; an
+/// old holder says no `typed` and its `input` stands in, a program's reply counted too (better the owner counted
+/// than the Host asleep while they type there; Host 12-20).
+pub fn owner_typed(t: &Value) -> Option<u64> {
+    match t.get("typed") {
+        Some(v) => v.as_u64(),
+        None => t["input"].as_u64(),
+    }
+    .filter(|&n| n > 0)
+}
+
 /// When somebody last typed into each terminal (`typed` in rapp-term's `told` answer): a program's reply or say is
 /// not the owner (Host 12-20).
 pub fn inputs_from_ls(v: &Value) -> BTreeMap<String, u64> {
     let terms = v["terms"].as_array().into_iter().flatten();
-    terms.filter_map(|t| Some((t["id"].as_str()?.to_string(), t["typed"].as_u64().filter(|&n| n > 0)?))).collect()
+    terms.filter_map(|t| Some((t["id"].as_str()?.to_string(), owner_typed(t)?))).collect()
 }
 
 /// Every minute: the owner typed here since the last look → this device's entry is now. Nothing without a center
@@ -131,14 +142,17 @@ mod tests {
             {"id": "term:pty:o", "name": "mine", "typed": 1_005, "input": 1_005},
             {"id": "term:pty:q", "name": "quiet"},
             // Host 12-20: only what programs sent (rapp term send, host send): not the owner typing.
-            {"id": "term:pty:r", "name": "sent", "input": 1_020},
+            {"id": "term:pty:r", "name": "sent", "typed": 0, "input": 1_020},
+            // An old holder says no `typed`: its `input` stands in (better the owner counted than the Host asleep).
+            {"id": "term:pty:x", "name": "old", "input": 1_007},
         ]});
         let rows = patrol_terms::rows_from_ls(&v);
         let inputs = inputs_from_ls(&v);
-        assert_eq!(inputs, BTreeMap::from([("term:pty:h".to_string(), 1_010), ("term:pty:c".to_string(), 1_010), ("term:pty:o".to_string(), 1_005)]));
+        assert_eq!(inputs, BTreeMap::from([("term:pty:h".to_string(), 1_010), ("term:pty:c".to_string(), 1_010), ("term:pty:o".to_string(), 1_005), ("term:pty:x".to_string(), 1_007)]));
         assert!(typed_by_owner(&rows, &inputs, 1_000));
-        assert!(!typed_by_owner(&rows, &inputs, 1_005), "only after since");
-        let host_and_crew: BTreeMap<String, u64> = inputs.into_iter().filter(|(id, _)| id != "term:pty:o").collect();
+        assert!(typed_by_owner(&rows, &inputs, 1_005), "the old holder's input");
+        assert!(!typed_by_owner(&rows, &inputs, 1_007), "only after since");
+        let host_and_crew: BTreeMap<String, u64> = inputs.into_iter().filter(|(id, _)| id != "term:pty:o" && id != "term:pty:x").collect();
         assert!(!typed_by_owner(&rows, &host_and_crew, 1_000), "the Host and its 小弟 are not the owner");
         assert!(!typed_by_owner(&[], &BTreeMap::new(), 0));
     }

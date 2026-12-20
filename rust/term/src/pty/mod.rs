@@ -491,7 +491,7 @@ impl Shared {
             tty: self.tty.clone(),
             term_program: self.term_program.clone(),
             input: self.input_at.load(Ordering::Relaxed),
-            typed: self.typed_at.load(Ordering::Relaxed),
+            typed: Some(self.typed_at.load(Ordering::Relaxed)),
             reply: true,
             prompt: Some(prompt),
             by: self.meta.by.clone(),

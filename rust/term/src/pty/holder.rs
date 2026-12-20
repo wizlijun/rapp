@@ -3345,10 +3345,11 @@ mod tests {
     #[test]
     fn keys_from_the_window_move_typed_at() {
         let (sh, _rx) = shared_with_input(30, 4);
-        assert_eq!(sh.status().typed, 0);
+        // A new holder always says `typed`, 0 too: a reader tells it from an old holder that says nothing.
+        assert_eq!(sh.status().typed, Some(0));
         assert!(from_keyboard(&sh.input, &sh, b"x", 0));
         assert!(sh.typed_at.load(Ordering::Relaxed) > 0);
-        assert!(sh.status().typed > 0 && sh.status().input > 0);
+        assert!(sh.status().typed > Some(0) && sh.status().input > 0);
     }
 
     #[test]

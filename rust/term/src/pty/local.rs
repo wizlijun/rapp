@@ -104,9 +104,10 @@ pub struct Status {
     /// The Unix second of the last input; absent when there was none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub input: u64,
-    /// The Unix second a person last typed (not a program's `reply`/`say`); absent when nobody did, or from an old holder.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub typed: u64,
+    /// The Unix second a person last typed (not a program's `reply`/`say`), 0 for never. A new holder always says it;
+    /// none is an old holder, which did not tell typing from a program's input (read `input` then).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<u64>,
     /// Whether the run takes a `reply` with no view; a run without the field is an old one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply: bool,
@@ -750,7 +751,7 @@ mod tests {
                     tty: None,
                     term_program: None,
                     input: 0,
-                    typed: 0,
+                    typed: None,
                     reply: false,
                     prompt: None,
                     by: None,
