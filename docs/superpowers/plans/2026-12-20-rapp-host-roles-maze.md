@@ -345,7 +345,7 @@ pub enum Kind { Nap, Dream }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Phase { Standby, In { kind: Kind, since: u64 } }
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct MazeState { pub phase: Phase /* Default = Standby */, pub woke_on: Option<NaiveDate>, pub idle_since: Option<u64> }
+pub struct MazeState { pub phase: Phase /* Default = Standby */, pub woke_on: Option<NaiveDate>, pub idle_since: Option<u64>, pub had_maze: bool /* 上次笔记后进过迷宫；组 B 终审加 */ }
 
 pub struct Roles { pub pm: Vec<String> /* 项目名 */, pub gardener: bool }
 pub struct Awake { pub headroom: Option<u8>, pub sub_left: Option<f64>, pub quota_left: bool, pub busy_terms: u32 }
@@ -356,6 +356,7 @@ pub struct Inputs<'a> {
     pub host_busy: bool,                // 有活：Host 终端在 working、有排着的话或叫醒
     pub awake: &'a Awake,
     pub owner_last: Option<u64>,        // 东家上次动静
+    pub owner_read: bool,               // owner-seen 读到了没有；没读到时不按东家动静做任何事（组 B 终审加）
     pub quota: u64, pub used: u64,      // 这一份和已用（中午到中午）
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -563,14 +564,14 @@ Run: 同 Step 2，再加 `cd gui && ~/development/flutter/bin/flutter analyze`�
 **Interfaces:**
 - Consumes: Task 5 的 `decide`、`start_line`、`up_line`；Task 6 的输入；Task 7 的 `get_doc`、`last_seen`；Task 1 的 `pms_from`、`gardener_from`；Task 3 的 `Config.maze`；Task 4 的 `budget_of`、`quota_window`。
 - Produces：
-  - 状态文件 `<Host 目录>/.rapp-host/maze.json`：`{"v":1,"state":MazeState,"spans":[[from,to],…]（当前这一份里的迷宫时间段）,"window_from":<unix s>,"up_at":<unix s>|null,"days":{"YYYY-MM-DD":["HH:MM","HH:MM"]}}`（`days` 给 Task 9 用，留 21 天）。用 `store::write_atomic` 写。
+  - 状态文件 `<Host 目录>/.rapp-host/maze.json`：`{"v":1,"state":MazeState,"spans":[[from,to],…]（当前这一份里的迷宫时间段）,"window_from":<unix s>,"up_at":<unix s>|null,"esc_ok":bool,"days":{"YYYY-MM-DD":["HH:MM","HH:MM"]},"adapted_on":"YYYY-MM-DD"|null,"unsent":["…"]}`（组 B 实现时加了 esc_ok、unsent；up_at 在「上线」那句真正送出时才记）（`days` 给 Task 9 用，留 21 天）。用 `store::write_atomic` 写。
   - 送话：开始时往 `Mem::lines` 放 `("maze", start_line(…))`；上线时放 `("maze-up", up_line(…))`，记 `up_at`；`up_at` 过了 `WRAP_UP` 秒 Host 终端还在 working，就给它送 Esc：`{"op":"say","here":"","term":<id>,"text":"","enter":false,"keys":["esc"]}`（键名以 `rapp term send --keys` 认的为准），只送一次。
   - 日志：`maze_start {kind, minutes}`、`maze_up {reason}`、`maze_esc`，不记送的话和角色名。
   - `pub fn view(&self) -> Value`：给 Task 9 的 `host_get` 用（见 Task 9）。
 
 - [ ] **Step 1: 写失败的测试**
 
-`run.rs` 里把 IO 隔开：`fn tick(&mut self, i: &Inputs, terms: &[TermLook]) -> Vec<Out>`，`enum Out { Line(String, String), Esc(String), Save }`。测试：
+`run.rs` 里把 IO 隔开：`fn tick(&mut self, i: &Inputs, host: Option<&HostTerm>) -> Vec<Out>`，`enum Out { Line { key, text, log }, Esc(String), Late, Save }`（组 B 实现时改：Esc 要 Host 终端的 id 和开始干活的时间；日志只记 kind/minutes/reason）。测试：
 `start_pushes_the_maze_line`、`up_pushes_the_up_line_then_esc_after_two_minutes`（2 分钟内不按 Esc；Host 停下了就不按；只按一次）、`state_survives_a_restart`（写 `maze.json`、重新读回来 Phase 一样；坏文件当 Standby）、`spans_reset_at_noon`（过了中午 spans 清空、`window_from` 换成新的）。
 
 - [ ] **Step 2: 跑测试，看它失败**
