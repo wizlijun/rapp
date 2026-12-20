@@ -18,7 +18,7 @@
   <div class="shell">
     <header>
       <a class="wordmark" href="/" aria-label="rApp home"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
-      <nav aria-label="Language"><a href="/guides/coding-agents-on-several-computers" lang="en" hreflang="en" aria-current="page">EN</a><a href="/ja/guides/coding-agents-on-several-computers" lang="ja" hreflang="ja">日本語</a></nav>
+      <nav aria-label="Language"><a href="/guides/coding-agents-on-several-computers" lang="en" hreflang="en" aria-current="page">EN</a><a href="/ja/guides/coding-agents-on-several-computers" lang="ja" hreflang="ja">日本語 (Beta)</a></nav>
     </header>
     <main class="doc">
       <article>
@@ -47,7 +47,6 @@
         <p>No. On the same network, rApp connects directly. For computers elsewhere (at the office, in the cloud), you need a relay:</p>
         <ul>
           <li>Run your own on a Linux server with one Docker command, then enter its key on every device. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 6</a></li>
-          <li>Or request a spot on our public relay, free during the public beta. We open spots one by one and email you an activation link. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
           <li>With the key entered, your devices trust each other automatically. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/website/activate.html">source 7</a></li>
         </ul>
 
@@ -77,7 +76,7 @@
             <tr class="us"><th scope="row">rApp</th>
               <td>All computers in one list; everything waiting in 「需要你」 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">source 2</a></td>
               <td>Claude Code, Codex, agy, OpenCode, dsh-&#8288;tui <span class="nw">(pre-release)</span> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td>
-              <td>Your own relay or our public relay, end-to-end encrypted <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 6</a> <a class="src" href="https://rapphub.com/privacy.html">source 8</a></td></tr>
+              <td>A relay you run yourself, end-to-end encrypted <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 6</a> <a class="src" href="https://rapphub.com/privacy.html">source 8</a></td></tr>
             <tr><th scope="row">Claude Code Remote Control</th>
               <td>Your computers in the Claude app’s Devices list; each must stay on with <code>claude</code> running <a class="src" href="https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser">source 11</a> <a class="src" href="https://code.claude.com/docs/en/remote-control">source 12</a></td>
               <td>Claude Code only <a class="src" href="https://code.claude.com/docs/en/remote-control">source 12</a></td>
@@ -133,6 +132,9 @@
           <ul>
           <li><a href="/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control vs rApp</a></li>
           <li><a href="/guides/approve-agent-prompts-from-phone">Approve Codex, OpenCode and Antigravity (agy) prompts from your phone</a></li>
+          <li><a href="/guides/approve-claude-code-prompts-from-iphone">Approve Claude Code permission prompts from your iPhone</a></li>
+          <li><a href="/guides/opencode-deepseek-on-remote-linux">Use OpenCode with DeepSeek on a remote Linux computer from your phone</a></li>
+          <li><a href="/guides/reach-agents-away-from-wifi">Reach your coding agents from your phone away from your Wi-Fi</a></li>
           </ul>
         </nav>
       </article>

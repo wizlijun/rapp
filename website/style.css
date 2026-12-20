@@ -105,6 +105,7 @@ a.platform-card:hover{border-color:var(--on);background:var(--raise);color:var(-
 .hero h1{font-size:clamp(40px,4.3vw,54px)}
 @media(max-width:1000px){.hero h1{font-size:clamp(40px,6.4vw,58px)}}
 @media(max-width:640px){.hero h1{font-size:40px}}
+.trial-jump[hidden],.trial[hidden]{display:none}
 .trial-jump{display:inline-block;margin-top:12px;font-size:11px;color:var(--muted);line-height:1.6}
 .trial-jump:hover{color:var(--on);text-decoration:underline}
 .features,.demo,.faq{border-top:1px solid var(--line);padding:28px 0 36px;width:100%}

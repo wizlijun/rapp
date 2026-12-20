@@ -227,11 +227,11 @@ test('languages: switching keeps the link, and rewrites what is already on the p
   assert.equal(done.els['copy-key'].textContent, ACTIVATE_COPY.zh.copy);
 });
 
-test('languages: the switch at the top reads EN · 日本語 · 中文, English first', () => {
+test('languages: the switch at the top reads EN · 日本語 (Beta) · 中文, English first', () => {
   const nav = /<nav aria-label="Language">([\s\S]*?)<\/nav>/.exec(HTML)?.[1];
   assert.ok(nav, 'nav');
   const links = [...nav.matchAll(/<a href="\?lang=([a-z]+)" lang="([A-Za-z-]+)" data-language="([a-z]+)"[^>]*>([^<]+)<\/a>/g)].map(m => [m[1], m[2], m[3], m[4]]);
-  assert.deepEqual(links, [['en', 'en', 'en', 'EN'], ['ja', 'ja', 'ja', '日本語'], ['zh', 'zh-Hans', 'zh', '中文']]);
+  assert.deepEqual(links, [['en', 'en', 'en', 'EN'], ['ja', 'ja', 'ja', '日本語 (Beta)'], ['zh', 'zh-Hans', 'zh', '中文']]);
   assert.match(HTML, /<html lang="en"/);
 });
 

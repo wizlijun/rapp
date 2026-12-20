@@ -60,11 +60,32 @@ function phrases(el, text) {
   });
 }
 
+// The FAQPage JSON-LD (written at build time from the English page) follows the questions as they are shown.
+// A "<" in the JSON is written as its escape, so the text can never close the script tag.
+const LT = '\\' + 'u003c';
+function faqData() {
+  for (const el of document.querySelectorAll('script[type="application/ld+json"]')) {
+    let data;
+    try { data = JSON.parse(el.textContent); } catch { continue; }
+    if (data['@type'] !== 'FAQPage') continue;
+    data.inLanguage = document.documentElement.lang;
+    data.mainEntity = [...document.querySelectorAll('#faq details')].map(d => ({
+      '@type': 'Question',
+      name: d.querySelector('summary').textContent.trim(),
+      acceptedAnswer: { '@type': 'Answer', text: d.querySelector('p').textContent.trim() },
+    }));
+    el.textContent = JSON.stringify(data).replace(/</g, LT);
+  }
+}
+
 function render() {
   const t = copy[language];
   document.documentElement.lang = language === 'zh' ? 'zh-Hans' : language;
   document.title = t.title;
   document.querySelector('meta[name=description]').content = t.intro;
+  // Each language is its own page for search engines (hreflang in index.html): the canonical URL follows it.
+  const canonical = document.querySelector('link[rel=canonical]');
+  if (canonical) canonical.href = 'https://rapphub.com/' + (language === 'en' ? '' : '?lang=' + language);
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t[el.dataset.i18n]; });
   document.querySelectorAll('[data-i18n-href]').forEach(el => { el.href = t[el.dataset.i18nHref]; });
   document.querySelectorAll('[data-i18n-phrases]').forEach(el => phrases(el, t[el.dataset.i18nPhrases]));
@@ -77,6 +98,7 @@ function render() {
   $('#copy').setAttribute('aria-label', t.copy);
   $('#copy-label').textContent = t.copy;
   trial?.render();
+  faqData();
 
   const os = selectedOS;
   const asset = os ? downloads[os] : null;

@@ -18,7 +18,7 @@
   <div class="shell">
     <header>
       <a class="wordmark" href="/" aria-label="rApp home"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
-      <nav aria-label="Language"><a href="/guides/approve-agent-prompts-from-phone" lang="en" hreflang="en" aria-current="page">EN</a><a href="/ja/guides/approve-agent-prompts-from-phone" lang="ja" hreflang="ja">日本語</a></nav>
+      <nav aria-label="Language"><a href="/guides/approve-agent-prompts-from-phone" lang="en" hreflang="en" aria-current="page">EN</a><a href="/ja/guides/approve-agent-prompts-from-phone" lang="ja" hreflang="ja">日本語 (Beta)</a></nav>
     </header>
     <main class="doc">
       <article>
@@ -36,7 +36,7 @@
 
         <h2>How do I set it up?</h2>
         <ol>
-          <li>Install rApp on the computer and on the phone. <a href="/#downloads">Downloads</a></li>
+          <li>Install rApp on the computer and on the phone (<a href="/#downloads">downloads</a>).</li>
           <li>On the same Wi-Fi, scan the QR code that rApp shows on the computer.</li>
           <li>Start the agent in an rApp terminal. On the phone, tap the computer’s 「终端」 (Terminals), then 「新建」 (New), and run <code>codex</code>, <code>opencode</code> or <code>agy</code>. On a Mac you can also run <code>/Applications/rapp.app/Contents/MacOS/rapp-term run -- codex</code> in a terminal you already use. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source</a></li>
           <li>When the agent asks, its card appears in 「需要你」 (“needs you”) on the phone, with the command. Tap to allow or refuse it. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></li>
@@ -78,7 +78,7 @@
         <p>No. rApp types into the agent only what you send or tap. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></p>
 
         <h2>Do I have to be on the same Wi-Fi?</h2>
-        <p>No. On the same Wi-Fi, rApp connects directly. Away from it, you need a relay: run your own on a Linux server with one command, or request a spot on our public relay, free during the public beta. Then enter the relay’s key on every device. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 8</a> <a class="src" href="https://rapphub.com/#faq">source 4</a></p>
+        <p>No. On the same Wi-Fi, rApp connects directly. Away from it, you need a relay: run your own on a Linux server with one command (<a href="/guides/reach-agents-away-from-wifi">how</a>). Then enter the relay’s key on every device. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 8</a> <a class="src" href="https://rapphub.com/#faq">source 4</a></p>
 
         <h2>Will my phone tell me when an agent asks?</h2>
         <p>Not yet. Open rApp: 「需要你」 lists everything that is waiting, from every computer. <a class="src" href="https://rapphub.com/#faq">source 4</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></p>
@@ -146,6 +146,9 @@
           <ul>
           <li><a href="/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control vs rApp</a></li>
           <li><a href="/guides/coding-agents-on-several-computers">Manage coding agents on several computers from one phone</a></li>
+          <li><a href="/guides/approve-claude-code-prompts-from-iphone">Approve Claude Code permission prompts from your iPhone</a></li>
+          <li><a href="/guides/opencode-deepseek-on-remote-linux">Use OpenCode with DeepSeek on a remote Linux computer from your phone</a></li>
+          <li><a href="/guides/reach-agents-away-from-wifi">Reach your coding agents from your phone away from your Wi-Fi</a></li>
           </ul>
         </nav>
       </article>

@@ -18,7 +18,7 @@
   <div class="shell">
     <header>
       <a class="wordmark" href="/?lang=ja" aria-label="rApp ホーム"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
-      <nav aria-label="言語"><a href="/guides/coding-agents-on-several-computers" lang="en" hreflang="en">EN</a><a href="/ja/guides/coding-agents-on-several-computers" lang="ja" hreflang="ja" aria-current="page">日本語</a></nav>
+      <nav aria-label="言語"><a href="/guides/coding-agents-on-several-computers" lang="en" hreflang="en">EN</a><a href="/ja/guides/coding-agents-on-several-computers" lang="ja" hreflang="ja" aria-current="page">日本語 (Beta)</a></nav>
     </header>
     <main class="doc">
       <article>
@@ -47,7 +47,6 @@
         <p>いいえ。同じネットワークなら直接つながります。会社やクラウドなど離れた場所のマシンには、中継が必要です。</p>
         <ul>
           <li>Linux サーバーで Docker のコマンドを 1 行実行して自前の中継を立て、すべてのデバイスにそのキーを入力します。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 6</a></li>
-          <li>または公開中継に申し込みます（パブリックベータ期間中は無料）。順番に開通し、有効化リンクをメールでお送りします。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
           <li>キーを入力すると、デバイス同士は自動で信頼し合います。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/website/activate.html">出典 7</a></li>
         </ul>
 
@@ -77,7 +76,7 @@
             <tr class="us"><th scope="row">rApp</th>
               <td>すべてのマシンが 1 つの一覧に。返事待ちは「需要你」にまとまります <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></td>
               <td>Claude Code、Codex、agy、OpenCode、dsh-&#8288;tui<span class="nw">（プレリリース版）</span> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></td>
-              <td>自前の中継か公開中継。エンドツーエンド暗号化 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 6</a> <a class="src" href="https://rapphub.com/privacy.html">出典 8</a></td></tr>
+              <td>自分で動かす中継。エンドツーエンド暗号化 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 6</a> <a class="src" href="https://rapphub.com/privacy.html">出典 8</a></td></tr>
             <tr><th scope="row">Claude Code Remote Control</th>
               <td>Claude アプリの Devices 一覧にマシンが並びます。各マシンは電源を入れたまま <code>claude</code> を動かしておく必要があります <a class="src" href="https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser">出典 11</a> <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 12</a></td>
               <td>Claude Code のみ <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 12</a></td>
@@ -133,6 +132,9 @@
           <ul>
           <li><a href="/ja/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control と rApp の比較</a></li>
           <li><a href="/ja/guides/approve-agent-prompts-from-phone">Codex・OpenCode・Antigravity（agy）の確認をスマホで承認する</a></li>
+          <li><a href="/ja/guides/approve-claude-code-prompts-from-iphone">Claude Code の権限確認を iPhone で承認する</a></li>
+          <li><a href="/ja/guides/opencode-deepseek-on-remote-linux">リモートの Linux マシンの OpenCode + DeepSeek をスマホから使う</a></li>
+          <li><a href="/ja/guides/reach-agents-away-from-wifi">Wi-Fi の外からスマホでコーディングエージェントにつなぐ</a></li>
           </ul>
         </nav>
       </article>

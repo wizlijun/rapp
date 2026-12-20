@@ -5,16 +5,13 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GUIDES } from './seo.mjs';
 
 // The comparison and question pages (compare/, guides/, ja/…): built into dist, right language, linked to each other,
 // every competitor row with a source, no logos, no scripts.
 const here = fileURLToPath(new URL('./', import.meta.url));
 const SITE = 'https://rapphub.com';
-const PAIRS = [
-  '/compare/claude-code-remote-control-vs-rapp',
-  '/guides/approve-agent-prompts-from-phone',
-  '/guides/coding-agents-on-several-computers',
-];
+const PAIRS = GUIDES;
 const PAGES = PAIRS.flatMap(path => [{ path, lang: 'en', pair: path }, { path: '/ja' + path, lang: 'ja', pair: path }]);
 const COMPETITORS = /Remote Control|Happy|Moshi|tmux/;
 
@@ -28,7 +25,7 @@ async function build(domain = '') {
 const read = (dir, path) => readFile(join(dir, 'dist', path.replace(/^\//, '') + '.html'), 'utf8');
 const attr = (tag, name) => new RegExp(name + '="([^"]*)"').exec(tag)?.[1];
 
-test('compare pages: all six are in dist, with lang, title, description, canonical and en↔ja hreflang', async () => {
+test('compare pages: all twelve are in dist, with lang, title, description, canonical and en↔ja hreflang', async () => {
   const dir = await build();
   try {
     for (const page of PAGES) {
@@ -39,7 +36,7 @@ test('compare pages: all six are in dist, with lang, title, description, canonic
       assert.ok(html.includes('<link rel="canonical" href="' + SITE + page.path + '">'), page.path + ' canonical');
       assert.ok(html.includes('<link rel="alternate" hreflang="en" href="' + SITE + page.pair + '">'), page.path + ' hreflang en');
       assert.ok(html.includes('<link rel="alternate" hreflang="ja" href="' + SITE + '/ja' + page.pair + '">'), page.path + ' hreflang ja');
-      assert.ok(html.includes('2026-12-19'), page.path + ' says when the facts were checked');
+      assert.match(html, /class="asof">[^<]*2026-12-\d\d/, page.path + ' says when the facts were checked');
       assert.match(html, /href="\/style\.css\?v=[0-9a-f]{12}"/, page.path + ' versioned style.css');
       assert.match(html, /href="\/compare\.css\?v=[0-9a-f]{12}"/, page.path + ' versioned compare.css');
     }
@@ -56,7 +53,7 @@ test('compare pages: every table row that names a competitor links a source, and
       assert.ok(named.length >= 3, page.path + ' compares at least three others');
       for (const row of named) assert.match(row, /href="https?:\/\//, page.path + ': ' + row.replace(/<[^>]+>/g, ' ').slice(0, 80));
       assert.doesNotMatch(html, /<img/i, page.path + ' has no logos');
-      assert.doesNotMatch(html, /<script|<iframe|<svg/i, page.path + ' has no scripts or embedded marks');
+      assert.doesNotMatch(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ''), /<script|<iframe|<svg/i, page.path + ' has no scripts or embedded marks (JSON-LD data aside)');
       for (const m of html.matchAll(/<link [^>]*rel="stylesheet"[^>]*>/g)) assert.match(attr(m[0], 'href'), /^\//, page.path + ' local styles only');
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -80,7 +77,7 @@ test('compare pages: Plausible is the only script, and only when PLAUSIBLE_DOMAI
   const dir = await build('rapphub.com');
   try {
     for (const page of PAGES) {
-      const scripts = [...(await read(dir, page.path)).matchAll(/<script[^>]*>/g)].map(m => m[0]);
+      const scripts = [...(await read(dir, page.path)).matchAll(/<script[^>]*>/g)].map(m => m[0]).filter(s => !s.includes('application/ld+json'));
       assert.deepEqual(scripts, ['<script defer data-domain="rapphub.com" src="https://plausible.io/js/script.js">'], page.path);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }

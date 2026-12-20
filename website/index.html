@@ -6,6 +6,11 @@
   <meta name="theme-color" content="#0c1418">
   <meta name="description" content="Claude Code, Codex, Antigravity, OpenCode and dsh-tui (pre-release), on all your computers. See what each one is doing. When one asks to run a command, allow it with one tap on your phone.">
   <title>rApp — Five agents. One screen. Approve from your phone.</title>
+  <link rel="canonical" href="https://rapphub.com/">
+  <link rel="alternate" hreflang="en" href="https://rapphub.com/">
+  <link rel="alternate" hreflang="ja" href="https://rapphub.com/?lang=ja">
+  <link rel="alternate" hreflang="zh-Hans" href="https://rapphub.com/?lang=zh">
+  <link rel="alternate" hreflang="x-default" href="https://rapphub.com/">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%23020a04'/%3E%3Ctext x='8' y='29' fill='%237dff9e' font-family='monospace' font-size='30'%3Er%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
@@ -14,7 +19,7 @@
   <div class="shell">
     <header>
       <a class="wordmark" href="./" aria-label="rApp home"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
-      <nav aria-label="Language"><a href="?lang=en" lang="en" data-language="en" aria-current="page">EN</a><a href="?lang=ja" lang="ja" data-language="ja">日本語</a><a href="?lang=zh" lang="zh-Hans" data-language="zh">中文</a></nav>
+      <nav aria-label="Language"><a href="?lang=en" lang="en" data-language="en" aria-current="page">EN</a><a href="?lang=ja" lang="ja" data-language="ja">日本語 (Beta)</a><a href="?lang=zh" lang="zh-Hans" data-language="zh">中文</a></nav>
     </header>
     <main>
       <section class="hero" aria-labelledby="intro">
@@ -26,7 +31,8 @@
           <span id="download-meta" class="download-meta" aria-live="polite"></span>
         </div>
         <div id="download-links" class="download-links"></div>
-        <a class="trial-jump" href="#trial" data-i18n="trialJump">No server? Request a spot on our public relay →</a>
+        <!-- The public relay is not open yet: the link and the request form below stay hidden until it is. -->
+        <a class="trial-jump" href="#trial" data-i18n="trialJump" hidden>No server? Request a spot on our public relay →</a>
         <p class="recommendation" data-i18n="recommendation">Free during the public beta · Open source · No account</p>
         <p id="compatibility" class="compatibility" hidden></p>
         </div>
@@ -96,7 +102,7 @@
           <li class="feature"><h3 data-i18n="f2Title">Approve with one tap</h3><p data-i18n="f2Body">Your phone shows the exact command the agent wants to run. One tap allows it, another refuses it. For file edits and commands too long to show, open the session and answer there.</p></li>
           <li class="feature"><h3 data-i18n="f3Title">Nothing is answered for you</h3><p data-i18n="f3Body">rApp types only what you send or tap. Where an agent offers “Always allow”, rApp first shows which commands will stop asking, then waits for your OK.</p></li>
           <li class="feature"><h3 data-i18n="f4Title">Pick up after a restart</h3><p data-i18n="f4Body">Terminals reopen in the same folders, with the command that continues the conversation filled in. Read it, then press Enter.</p></li>
-          <li class="feature"><h3 data-i18n="f5Title">Your devices, your network</h3><p data-i18n="f5Body">On the same Wi-Fi it works right away. Away from it you need a relay: run your own, or request a spot on ours. End-to-end encrypted either way.</p></li>
+          <li class="feature"><h3 data-i18n="f5Title">Your devices, your network</h3><p data-i18n="f5Body">On the same Wi-Fi it works right away. Away from it you need a relay you run yourself. End-to-end encrypted either way.</p></li>
         </ul>
       </section>
       <section id="demo" class="demo" aria-labelledby="demo-title" hidden>
@@ -118,7 +124,7 @@
         <div class="relay-info"><p><svg aria-hidden="true" viewBox="0 0 18 18"><rect x="4" y="8" width="10" height="8" rx="1"/><path d="M6 8V5a3 3 0 0 1 6 0v3"/></svg><span data-i18n="e2e">End-to-end encrypted.</span></p><a href="./install-relay.sh" data-i18n="script">View script ↗</a></div>
         <p class="relay-note" data-i18n="relayNote">rApp 0.6+ on both devices · Open UDP 22026 · Save the key printed at install</p>
       </section>
-      <section class="trial" id="trial" aria-labelledby="trial-title">
+      <section class="trial" id="trial" aria-labelledby="trial-title" hidden>
         <div class="relay-heading"><h2 id="trial-title" data-i18n="trialTitle">No server? Try our public relay.</h2></div>
         <p class="trial-lead" data-i18n="trialLead">Free during the public beta, 100 spots. Leave your email. We open accounts in order and email you an activation link. The activation page is in Chinese for now.</p>
         <form id="trial-form" class="command trial-form" novalidate><span class="prompt" aria-hidden="true">@</span><input id="trial-email" type="email" name="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="you@example.com" aria-labelledby="trial-title"><button id="trial-submit" type="submit">Request access</button></form>
@@ -129,7 +135,7 @@
         <h2 id="faq-title" data-i18n="faqTitle">Questions</h2>
         <details><summary data-i18n="q1">Which agents and versions work?</summary><p data-i18n="a1">Claude Code 2.1.295 or later, Codex 0.163.0+, Antigravity CLI (agy) 1.4.0+ and OpenCode 2.4.5+. dsh-tui is a pre-release; rApp was tested with 0.3.0-rc.3. Run the agents on a Mac or a Linux computer.</p></details>
         <details><summary data-i18n="q2">Do I start my agents differently?</summary><p data-i18n="a2">Yes. rApp sees only agents that run in an rApp terminal. On your phone, tap the computer’s 「终端」 (Terminals), then 「新建」 (New). On the Mac, you can also run /Applications/rapp.app/Contents/MacOS/rapp-term run -- claude in your own terminal. Sessions already running in iTerm or tmux do not show up: start them again in an rApp terminal (claude --continue picks up the conversation).</p></details>
-        <details><summary data-i18n="q3">Do I need a server or an account?</summary><p data-i18n="a3">No account. On the same Wi-Fi, scan the code your computer shows. Across networks you need a relay: set up your own on a Linux server with one command, or request a spot on our public relay, free during the public beta. We open spots one by one and email you an activation link.</p></details>
+        <details><summary data-i18n="q3">Do I need a server or an account?</summary><p data-i18n="a3">No account. On the same Wi-Fi, scan the code your computer shows. Across networks you need a relay: set up your own on a Linux server with one command.</p></details>
         <details><summary data-i18n="q4">Does my phone notify me?</summary><p data-i18n="a4">Not yet. Open rApp to see what is waiting for you.</p></details>
         <details><summary data-i18n="q5">Can rApp see my code?</summary><p data-i18n="a5">Your screen, terminals and input travel only between your own devices, end-to-end encrypted. rApp has no accounts and no analytics.</p></details>
         <details><summary data-i18n="q6">Is the app in English?</summary><p data-i18n="a6">Not yet. The app’s own screens are in Chinese for now. Your agents’ terminals show up exactly as they are.</p></details>
@@ -137,7 +143,7 @@
         <p class="open-note" data-i18n="openNote">Free during the public beta. The app has no accounts and no analytics. Source code on GitHub under GPL-3.0.</p>
       </section>
     </main>
-    <footer><span>rapphub.com</span><div class="footer-links"><a href="https://github.com/wizlijun/rapp">GitHub ↗</a><a href="https://github.com/wizlijun/rapp/releases" data-i18n="releases">Releases ↗</a><a href="https://github.com/wizlijun/rapp/blob/main/CODE_SIGNING.md" data-i18n="codeSigningPolicy">Code signing policy ↗</a><a href="/compare/claude-code-remote-control-vs-rapp" data-i18n="compare" data-i18n-href="compareHref">Compare</a><a href="/privacy.html" data-i18n="privacy" data-i18n-href="privacyHref">Privacy ↗</a><a href="mailto:support@rapphub.com" data-i18n="feedback">Feedback: support@rapphub.com</a><span>GPL-3.0</span></div><label class="theme-control"><span class="sr-only" data-i18n="theme">Theme</span><select id="theme" aria-label="Theme"><option value="avatar">Hologram</option><option value="matrix">Terminal</option><option value="westworld">Carbon</option><option value="paper">Paper</option><option value="bull">Bull</option></select></label></footer>
+    <footer><span>rapphub.com</span><div class="footer-links"><a href="https://github.com/wizlijun/rapp">GitHub ↗</a><a href="https://github.com/wizlijun/rapp/releases" data-i18n="releases">Releases ↗</a><a href="/changelog" data-i18n="changelog">Changelog</a><a href="https://github.com/wizlijun/rapp/blob/main/CODE_SIGNING.md" data-i18n="codeSigningPolicy">Code signing policy ↗</a><a href="/compare/claude-code-remote-control-vs-rapp" data-i18n="compare" data-i18n-href="compareHref">Compare</a><a href="/privacy.html" data-i18n="privacy" data-i18n-href="privacyHref">Privacy ↗</a><a href="mailto:support@rapphub.com" data-i18n="feedback">Feedback: support@rapphub.com</a><span>GPL-3.0</span></div><label class="theme-control"><span class="sr-only" data-i18n="theme">Theme</span><select id="theme" aria-label="Theme"><option value="avatar">Hologram</option><option value="matrix">Terminal</option><option value="westworld">Carbon</option><option value="paper">Paper</option><option value="bull">Bull</option></select></label></footer>
   </div>
 </body>
 </html>

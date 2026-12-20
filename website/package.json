@@ -2,6 +2,9 @@
   "name": "rapphub-site",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
   "devDependencies": {
     "cf": "1.0.0-rc.6"
   }

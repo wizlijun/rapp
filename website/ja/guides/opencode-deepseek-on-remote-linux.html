@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ja" data-theme="avatar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1418">
+  <title>リモートの Linux マシンで OpenCode + DeepSeek を動かし、スマホから承認する — rApp</title>
+  <meta name="description" content="OpenCode を DeepSeek につなぎ、Linux マシンの rApp のターミナルで動かして、権限の確認にスマホから答える方法。今使える Linux と、rApp にまだできないことをまとめました。">
+  <link rel="canonical" href="https://rapphub.com/ja/guides/opencode-deepseek-on-remote-linux">
+  <link rel="alternate" hreflang="en" href="https://rapphub.com/guides/opencode-deepseek-on-remote-linux">
+  <link rel="alternate" hreflang="ja" href="https://rapphub.com/ja/guides/opencode-deepseek-on-remote-linux">
+  <link rel="alternate" hreflang="x-default" href="https://rapphub.com/guides/opencode-deepseek-on-remote-linux">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%23020a04'/%3E%3Ctext x='8' y='29' fill='%237dff9e' font-family='monospace' font-size='30'%3Er%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/compare.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <a class="wordmark" href="/?lang=ja" aria-label="rApp ホーム"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
+      <nav aria-label="言語"><a href="/guides/opencode-deepseek-on-remote-linux" lang="en" hreflang="en">EN</a><a href="/ja/guides/opencode-deepseek-on-remote-linux" lang="ja" hreflang="ja" aria-current="page">日本語 (Beta)</a></nav>
+    </header>
+    <main class="doc">
+      <article>
+        <h1><span class="ph">リモートの Linux マシンの</span><span class="ph">OpenCode + DeepSeek を</span><span class="ph">スマホから使う方法</span></h1>
+
+        <p class="lead">OpenCode を DeepSeek で使うように設定し、Linux マシンの rApp のターミナルで起動すれば、権限の確認にスマホの rApp から答えられます。今使えるのは、デスクトップ環境のある Omarchy か Arch Linux（x86_64）です。デスクトップのない Linux サーバー向けや、Ubuntu・Debian 向けのダウンロードはまだありません。</p>
+        <p class="asof">情報は 2026-12-20 時点のものです。各回答のあとに出典へのリンクがあります。</p>
+
+        <h2>どの Linux で使えますか？</h2>
+        <ul>
+          <li>x86_64 の Omarchy か Arch Linux：<code>.pkg.tar.zst</code> を <code>sudo pacman -U</code> で入れます。<a class="src" href="https://github.com/wizlijun/rapp#install">出典 1</a></li>
+          <li>Linux のターミナルには、グラフィカルなログイン、対応するターミナルアプリ、systemd のユーザーマネージャーが必要です。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 2</a></li>
+          <li>Ubuntu、Debian、Fedora 向けのパッケージや、デスクトップのないサーバー向けのものはありません。ソースからビルドはできます。<a class="src" href="https://github.com/wizlijun/rapp#build">出典 3</a></li>
+        </ul>
+
+        <h2>OpenCode を DeepSeek につなぐには？</h2>
+        <p>DeepSeek の OpenCode 向けガイドに従ってください。DeepSeek の API キーで、OpenCode に DeepSeek を追加します。OpenCode と DeepSeek のやりとりを rApp が変えることはありません。<a class="src" href="https://api-docs.deepseek.com/guides/agent_integrations/opencode">出典 4</a></p>
+
+        <h2>どう設定しますか？</h2>
+        <ol>
+          <li>Linux マシンとスマホに rApp を入れます（<a href="/?lang=ja#downloads">ダウンロード</a>）。</li>
+          <li>同じネットワークで、Linux マシンの rApp に出る QR コードを読み取ります。</li>
+          <li>シェルコマンドと編集の前に確認するよう、OpenCode に権限のルールを設定します。初期設定ではすべて許可なので、確認で止まりません。<a class="src" href="https://opencode.ai/docs/permissions/">出典 5</a></li>
+          <li>スマホでそのマシンの「ターミナル」→「新規」をタップし、<code>opencode</code>（2.4.5 以降）を実行します。<a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">出典 6</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 2</a></li>
+          <li>OpenCode が確認を求めると、スマホの「要対応」にカードが出ます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 2</a></li>
+        </ol>
+
+        <h2>スマホで何に答えられますか？</h2>
+        <p>OpenCode の画面と同じボタンです。「常に許可」は、確認しなくなるコマンドを先に見せて、あなたの OK を待ちます。拒否すると、そのセッションで待っているほかのリクエストも拒否されます。ファイルの編集と長いコマンドは、セッションを開いて答えてください。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 2</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">出典 7</a></p>
+
+        <h2>dsh-tui でも使えますか？</h2>
+        <p>使えます。dsh-tui は DeepSeek Harness のターミナル版で、プレリリース版です。rApp は状態を表示し、コマンドを 1 回だけ許可するか拒否できます。質問とプランのレビューには、セッションを開いて答えてください。0.3.0-rc.3 で確認しています。<a class="src" href="https://github.com/wizlijun/rapp/releases/tag/v0.15.246">出典 8</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">出典 7</a> <a class="src" href="https://rapphub.com/?lang=ja#faq">出典 9</a></p>
+
+        <h2>コードや DeepSeek のキーは rApp を通りますか？</h2>
+        <p>通りません。OpenCode は Linux マシンから DeepSeek を呼びます。rApp が運ぶのはターミナルの画面と入力だけで、あなたのデバイスの間だけを、エンドツーエンド暗号化して行き来します。<a class="src" href="https://rapphub.com/privacy.html">出典 10</a></p>
+
+        <h2>ネットワークの外からつなげますか？</h2>
+        <p>つなげます。Docker の入った Linux サーバーで自分の中継を動かしてください。<a href="/ja/guides/reach-agents-away-from-wifi">中継の立て方</a>。Linux マシンでファイアウォールを使っているなら、直接つなぐために UDP 22028 の受信を許可します。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 11</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 2</a></p>
+
+        <h2>今の制限は？</h2>
+        <ul>
+          <li>デスクトップのない Linux サーバー、Ubuntu、Debian 向けのダウンロードはまだありません。<a class="src" href="https://github.com/wizlijun/rapp#install">出典 1</a></li>
+          <li>OpenCode は何を確認しているかを知らせないので、rApp は画面からコマンドを読み取ります。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 2</a></li>
+          <li>tmux の中のエージェントは状態を知らせません。ほかで動いているセッションは表示されません。<a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">出典 6</a></li>
+          <li>プッシュ通知はまだありません。rApp を開いて、待っているものを確認してください。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 9</a></li>
+        </ul>
+
+        <h2>ほかに同じことができるものは？</h2>
+        <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">製品</th><th scope="col">OpenCode</th><th scope="col">承認のしかた</th><th scope="col">Linux マシンへのつなぎ方</th></tr></thead>
+          <tbody>
+            <tr class="us"><th scope="row">rApp</th>
+              <td>対応（rApp のターミナルで）<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 2</a></td>
+              <td>「要対応」のカードをワンタップ <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 2</a></td>
+              <td>同じネットワークなら直接。外からは自前の中継。エンドツーエンド暗号化 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 11</a> <a class="src" href="https://rapphub.com/privacy.html">出典 10</a></td></tr>
+            <tr><th scope="row">Claude Code Remote Control</th>
+              <td>非対応。Claude Code のみ <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 12</a></td>
+              <td>Claude アプリで <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 12</a></td>
+              <td>Anthropic の API 経由 <a class="src" href="https://code.claude.com/docs/en/remote-control#connection-and-security">出典 13</a></td></tr>
+            <tr><th scope="row">Happy</th>
+              <td>ハーネスとしてつなげます <a class="src" href="https://github.com/slopus/happy">出典 14</a></td>
+              <td>Happy アプリで権限リクエストに答えます <a class="src" href="https://happy.engineering/mobile-app/">出典 15</a></td>
+              <td>Happy の中継（エンドツーエンド暗号化）か直接接続 <a class="src" href="https://happy.engineering/computers/">出典 16</a></td></tr>
+            <tr><th scope="row">Moshi</th>
+              <td>moshi-hook の一覧にあり <a class="src" href="https://getmoshi.app/docs/hooks">出典 17</a></td>
+              <td>受信箱から。無料プランはお試し 5 回 <a class="src" href="https://getmoshi.app/pricing">出典 18</a></td>
+              <td>SSH か Mosh <a class="src" href="https://getmoshi.app/">出典 19</a></td></tr>
+            <tr><th scope="row">SSH + tmux</th>
+              <td>ターミナルで動くものなら何でも <a class="src" href="https://github.com/tmux/tmux">出典 20</a></td>
+              <td>ターミナルに答えを打ちます <a class="src" href="https://github.com/tmux/tmux">出典 20</a></td>
+              <td>SSH。Mosh なら移動しても切れません <a class="src" href="https://mosh.org/">出典 21</a></td></tr>
+          </tbody>
+        </table>
+        </div>
+
+        <h2>試してみる</h2>
+        <p>パブリックベータ期間中は無料で、アカウント登録もいりません。<a href="/?lang=ja#downloads">ダウンロードを選ぶ</a>。iPhone・iPad では <a href="https://testflight.apple.com/join/mfmv8HYv">TestFlight ベータ版に参加</a>してください。</p>
+
+        <section class="sources" aria-labelledby="sources">
+          <h2 id="sources">出典</h2>
+          <p class="asof">情報は 2026-12-20 時点のものです。</p>
+          <ol>
+          <li><a href="https://github.com/wizlijun/rapp#install">rApp README — Install</a><br><span class="url">https://github.com/wizlijun/rapp#install</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/README.md">rApp README (Program status)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/README.md</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#build">rApp README — Build</a><br><span class="url">https://github.com/wizlijun/rapp#build</span></li>
+          <li><a href="https://api-docs.deepseek.com/guides/agent_integrations/opencode">DeepSeek API docs — OpenCode</a><br><span class="url">https://api-docs.deepseek.com/guides/agent_integrations/opencode</span></li>
+          <li><a href="https://opencode.ai/docs/permissions/">OpenCode docs — Permissions</a><br><span class="url">https://opencode.ai/docs/permissions/</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">rApp README — Start your agents in an rApp terminal</a><br><span class="url">https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">rApp source — phone reply cards (reply_model.dart)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/releases/tag/v0.15.246">rApp 0.15.246 release notes</a><br><span class="url">https://github.com/wizlijun/rapp/releases/tag/v0.15.246</span></li>
+          <li><a href="https://rapphub.com/?lang=ja#faq">rapphub.com — FAQ（日本語）</a><br><span class="url">https://rapphub.com/?lang=ja#faq</span></li>
+          <li><a href="https://rapphub.com/privacy.html">rApp privacy policy</a><br><span class="url">https://rapphub.com/privacy.html</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">rApp — self-hosted relay (Docker)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control">Claude Code docs: Remote Control</a><br><span class="url">https://code.claude.com/docs/en/remote-control</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#connection-and-security">Claude Code docs: Remote Control — Connection and security</a><br><span class="url">https://code.claude.com/docs/en/remote-control#connection-and-security</span></li>
+          <li><a href="https://github.com/slopus/happy">slopus/happy on GitHub (README, MIT license)</a><br><span class="url">https://github.com/slopus/happy</span></li>
+          <li><a href="https://happy.engineering/mobile-app/">Happy — Claude Code Mobile App for iPhone and Android</a><br><span class="url">https://happy.engineering/mobile-app/</span></li>
+          <li><a href="https://happy.engineering/computers/">Happy — Computers</a><br><span class="url">https://happy.engineering/computers/</span></li>
+          <li><a href="https://getmoshi.app/docs/hooks">Moshi docs — moshi-hook</a><br><span class="url">https://getmoshi.app/docs/hooks</span></li>
+          <li><a href="https://getmoshi.app/pricing">Moshi — Pricing</a><br><span class="url">https://getmoshi.app/pricing</span></li>
+          <li><a href="https://getmoshi.app/">Moshi — home page and FAQ</a><br><span class="url">https://getmoshi.app/</span></li>
+          <li><a href="https://github.com/tmux/tmux">tmux/tmux on GitHub (README, ISC license)</a><br><span class="url">https://github.com/tmux/tmux</span></li>
+          <li><a href="https://mosh.org/">Mosh — mosh.org</a><br><span class="url">https://mosh.org/</span></li>
+          </ol>
+        </section>
+        <nav class="related" aria-labelledby="related">
+          <h2 id="related">関連ページ</h2>
+          <ul>
+          <li><a href="/ja/guides/approve-claude-code-prompts-from-iphone">Claude Code の権限確認を iPhone で承認する</a></li>
+          <li><a href="/ja/guides/reach-agents-away-from-wifi">Wi-Fi の外からスマホでコーディングエージェントにつなぐ</a></li>
+          <li><a href="/ja/guides/approve-agent-prompts-from-phone">Codex・OpenCode・Antigravity（agy）の確認をスマホで承認する</a></li>
+          <li><a href="/ja/guides/coding-agents-on-several-computers">複数のマシンのコーディングエージェントを 1 台のスマホで管理する</a></li>
+          <li><a href="/ja/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control と rApp の比較</a></li>
+          </ul>
+        </nav>
+      </article>
+    </main>
+    <footer><span>rapphub.com</span><div class="footer-links"><a href="/?lang=ja">rApp ホーム</a><a href="https://github.com/wizlijun/rapp">GitHub ↗</a><a href="/privacy.html?lang=ja">プライバシー ↗</a><span>GPL-3.0</span></div></footer>
+  </div>
+</body>
+</html>
