@@ -27,6 +27,7 @@ fn sample_status(name: &str, pid: u32) -> Status {
         tty: None,
         term_program: None,
         input: 0,
+        typed: None,
         reply: true,
         prompt: None,
         by: None,
