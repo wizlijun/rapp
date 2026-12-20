@@ -1384,4 +1384,31 @@ class ServiceL10nEn extends ServiceL10n {
 
   @override
   String get svcAiBothNoQuota => 'Claude and agy quota not linked';
+
+  @override
+  String svcMazeAwakeLoad(int n) {
+    return 'Headroom is only $n';
+  }
+
+  @override
+  String svcMazeAwakeSub(int pct) {
+    return 'Only $pct% of the plan is left';
+  }
+
+  @override
+  String get svcMazeAwakeQuota => 'Today’s quota is used up';
+
+  @override
+  String svcMazeAwakeTerms(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n terminals are working',
+      one: '1 terminal is working',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get svcMazeAwakeCenter => 'Can’t reach the center service';
 }

@@ -2602,5 +2602,211 @@
   "hostSettingsSetUp": "Set up Host",
   "@hostSettingsSetUp": {
     "description": "设备菜单「设置 Host…」、需要你「设置 Host ›」：给这台设备配一个 Host"
+  },
+  "hostRolesHead": "Roles",
+  "@hostRolesHead": {
+    "description": "岗位页「职责」块的标题（host roles and maze spec §11）"
+  },
+  "hostRolePm": "Project manager",
+  "@hostRolePm": {
+    "description": "「职责」块里项目经理那一行的名字"
+  },
+  "hostRolePmNone": "Manages no projects",
+  "@hostRolePmNone": {
+    "description": "项目经理那一行：这台 Host 一个项目都不管时"
+  },
+  "hostRolePmPick": "Projects it manages",
+  "@hostRolePmPick": {
+    "description": "选项目的对话框标题"
+  },
+  "hostRoleGardener": "Gardener",
+  "@hostRoleGardener": {
+    "description": "「职责」块里畅想家那一行的名字：照看自由区和没归项目的想法"
+  },
+  "hostRoleGardenerNow": "Now {host} · {device}. Turn on to move it here",
+  "@hostRoleGardenerNow": {
+    "description": "畅想家在别的设备上时，这一行的小字",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "hostRolesPlainNote": "With neither role, it’s a plain Host and never enters the Maze",
+  "@hostRolesPlainNote": {
+    "description": "「职责」块下面那行小字"
+  },
+  "hostRoleSwitchConfirm": "Make this Host the gardener? {host} · {device} will stop being it.",
+  "@hostRoleSwitchConfirm": {
+    "description": "打开畅想家、原来是别的设备时的确认",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "hostRolePmOffConfirm": "{n, plural, =1{Stop being project manager? Its 1 project will be cleared.} other{Stop being project manager? Its {n} projects will be cleared.}}",
+  "@hostRolePmOffConfirm": {
+    "description": "关掉项目经理时的确认",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "hostMazeHead": "The Maze",
+  "@hostMazeHead": {
+    "description": "岗位页「迷宫」块的标题：有角色的 Host 空着时自己想事情"
+  },
+  "hostMazeQuota": "Quota",
+  "@hostMazeQuota": {
+    "description": "迷宫额度滑块左边的名字"
+  },
+  "hostMazeQuotaStop": "{pct}% of daily budget",
+  "@hostMazeQuotaStop": {
+    "description": "额度滑块右边：这一档是日预算的百分之几",
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "hostMazeQuotaOff": "Off",
+  "@hostMazeQuotaOff": {
+    "description": "额度滑块最左一档：不进迷宫"
+  },
+  "hostMazeNap": "Nap",
+  "@hostMazeNap": {
+    "description": "小睡开关那一行的名字：白天空着时短短想一会儿"
+  },
+  "hostMazeNapDesc": "{n, plural, =1{After 1 idle minute} other{After {n} idle minutes}}",
+  "@hostMazeNapDesc": {
+    "description": "小睡那一行的说明",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "hostMazeDream": "Dream window {start}–{end}",
+  "@hostMazeDream": {
+    "description": "梦境时段那一行，点开改",
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "hostMazeDreamAuto": "Auto",
+  "@hostMazeDreamAuto": {
+    "description": "梦境时段那一行后面：跟着作息自动调开着"
+  },
+  "hostMazeDreamTitle": "Dream window",
+  "@hostMazeDreamTitle": {
+    "description": "改梦境时段的对话框标题"
+  },
+  "hostMazeDreamStart": "Starts",
+  "@hostMazeDreamStart": {
+    "description": "梦境时段对话框：开始时间"
+  },
+  "hostMazeDreamEnd": "Ends",
+  "@hostMazeDreamEnd": {
+    "description": "梦境时段对话框：结束时间"
+  },
+  "hostMazeDreamAdapt": "Follow your sleep times",
+  "@hostMazeDreamAdapt": {
+    "description": "梦境时段对话框里的开关：每周一按过去 14 天调"
+  },
+  "hostMazeAwake": "Awake now: {why}",
+  "@hostMazeAwake": {
+    "description": "迷宫块的状态行：为什么现在不能进迷宫",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "hostMazeCanEnter": "Can enter the Maze now",
+  "@hostMazeCanEnter": {
+    "description": "迷宫块的状态行：三条都满足"
+  },
+  "hostMazeInNap": "Napping now",
+  "@hostMazeInNap": {
+    "description": "迷宫块的状态行：正在小睡"
+  },
+  "hostMazeInDream": "Dreaming now",
+  "@hostMazeInDream": {
+    "description": "迷宫块的状态行：正在梦境里"
+  },
+  "hostMazeLocked": "Take on project manager or gardener to use the Maze",
+  "@hostMazeLocked": {
+    "description": "普通 Host：迷宫块灰着时的说明"
+  },
+  "hostMazeStayAwake": "Stay awake",
+  "@hostMazeStayAwake": {
+    "description": "状态行点开后，三条不睡条件那一段的标题"
+  },
+  "hostMazeDetailsBudget": "About {maze} tokens tonight (last week’s daily average {daily} × {pct}%)",
+  "@hostMazeDetailsBudget": {
+    "description": "状态行点开后：这一份额度有多少",
+    "placeholders": {
+      "maze": {
+        "type": "String"
+      },
+      "daily": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "hostMazeDetailsSleep": "Last 14 days you slept around {asleep} and woke around {wake}",
+  "@hostMazeDetailsSleep": {
+    "description": "状态行点开后：14 天的作息",
+    "placeholders": {
+      "asleep": {
+        "type": "String"
+      },
+      "wake": {
+        "type": "String"
+      }
+    }
+  },
+  "hostMazeDetailsNoSleep": "Not enough days yet to learn your sleep times",
+  "@hostMazeDetailsNoSleep": {
+    "description": "状态行点开后：作息不到 7 天"
+  },
+  "hostMazeDetailsChecks": "Headroom {headroom} · Plan left {sub} · Busy terminals {terms}",
+  "@hostMazeDetailsChecks": {
+    "description": "状态行点开后：三条不睡条件各自的数",
+    "placeholders": {
+      "headroom": {
+        "type": "String"
+      },
+      "sub": {
+        "type": "String"
+      },
+      "terms": {
+        "type": "int"
+      }
+    }
+  },
+  "hostTagPm": "Project manager",
+  "@hostTagPm": {
+    "description": "身份带上的标签：这台 Host 是项目经理"
+  },
+  "hostTagGardener": "Gardener",
+  "@hostTagGardener": {
+    "description": "身份带上的标签：这台 Host 是畅想家"
   }
 }
