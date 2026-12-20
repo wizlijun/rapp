@@ -344,23 +344,22 @@ export function llmsFullTxt(built) {
 }
 
 // ---- The changelog page, from releases.json ----
-const langOf = text => (/[\u{3040}-\u{30ff}]/u.test(text) ? 'ja' : /[\u{4e00}-\u{9fff}]/u.test(text) ? 'zh-Hans' : 'en');
 const escapeHtml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// Release notes are a title line and "- " points, English first and Chinese after. The snapshot in releases.json
-// keeps no notes today; then a release shows its date and a link to its notes on GitHub only.
-function notesHtml(body) {
-  const blocks = String(body ?? '').replace(/\r/g, '').split(/\n\s*\n/).map(b => b.trim()).filter(Boolean);
-  const english = blocks.filter(b => langOf(b) === 'en');
-  return [...english, ...blocks.filter(b => !english.includes(b))].map(block => {
-    const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
-    const lang = langOf(block);
-    const head = lines[0].startsWith('- ') ? [] : [lines.shift()];
-    return '<div class="notes" lang="' + lang + '">' +
-      head.map(h => '<h3>' + escapeHtml(h) + '</h3>').join('') +
-      (lines.length ? '<ul>' + lines.map(l => '<li>' + escapeHtml(l.replace(/^- /, '')) + '</li>').join('') + '</ul>' : '') +
-      '</div>';
-  }).join('\n          ');
+// A release's notes (releases.json `notes`: { en, zh }, an empty string for a language not written) are a title line
+// and "- " points. English first, Chinese after; with no English only the Chinese; with neither, nothing.
+function noteBlock(text, lang) {
+  const lines = String(text ?? '').replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return '';
+  const head = lines[0].startsWith('- ') ? [] : [lines.shift()];
+  return '<div class="notes" lang="' + lang + '">' +
+    head.map(h => '<h3>' + escapeHtml(h) + '</h3>').join('') +
+    (lines.length ? '<ul>' + lines.map(l => '<li>' + escapeHtml(l.replace(/^- /, '')) + '</li>').join('') + '</ul>' : '') +
+    '</div>';
+}
+
+export function notesHtml(release) {
+  return [noteBlock(release.notes?.en, 'en'), noteBlock(release.notes?.zh, 'zh-Hans')].filter(Boolean).join('\n          ');
 }
 
 export function latestReleases(releases, count = 20) {
@@ -374,11 +373,12 @@ export function changelogHtml(releases, count = 20) {
   const entries = list.map(r => {
     const version = r.tag_name.slice(1);
     const day = r.published_at.slice(0, 10);
-    const notes = notesHtml(r.body);
+    const notes = notesHtml(r);
     return [
       '        <section class="release" id="' + r.tag_name + '" aria-labelledby="' + r.tag_name + '-title">',
       '          <h2 id="' + r.tag_name + '-title">rApp ' + version + '</h2>',
-      '          <p class="asof"><time datetime="' + day + '">' + day + '</time> · <a href="' + escapeAttr(r.html_url) + '">Downloads and notes on GitHub ↗</a></p>',
+      // With no notes, only the version and the date.
+      '          <p class="asof"><time datetime="' + day + '">' + day + '</time>' + (notes ? ' · <a href="' + escapeAttr(r.html_url) + '">Downloads on GitHub ↗</a>' : '') + '</p>',
       ...(notes ? ['          ' + notes] : []),
       '        </section>',
     ].join('\n');
@@ -391,7 +391,7 @@ export function changelogHtml(releases, count = 20) {
     '  <meta name="viewport" content="width=device-width, initial-scale=1">',
     '  <meta name="theme-color" content="#0c1418">',
     '  <title>rApp changelog: the last ' + count + ' releases</title>',
-    '  <meta name="description" content="What is new in each of the last ' + count + ' rApp releases, newest first, with a link to each release’s downloads and full notes on GitHub.">',
+    '  <meta name="description" content="What is new in each of the last ' + count + ' rApp releases, newest first, in English and Chinese, with a link to each release’s downloads on GitHub.">',
     ...headLinks(page).map(l => '  ' + l),
     '  <link rel="stylesheet" href="/style.css">',
     '  <link rel="stylesheet" href="/compare.css">',
@@ -404,8 +404,8 @@ export function changelogHtml(releases, count = 20) {
     '    <main class="doc">',
     '      <article>',
     '        <h1>Changelog</h1>',
-    '        <p class="lead">The last ' + count + ' releases, newest first. Each one links to its downloads and full notes on GitHub.</p>',
-    '        <p class="lead" lang="zh-Hans">最近 ' + count + ' 个版本，新的在前。每个版本都链到 GitHub 上的下载和完整说明。</p>',
+    '        <p class="lead">What changed in the last ' + count + ' releases, newest first. English first, then Chinese.</p>',
+    '        <p class="lead" lang="zh-Hans">最近 ' + count + ' 个版本改了什么，新的在前。先英文，后中文。</p>',
     ...entries,
     '        <p><a href="' + REPO + '/releases">All releases on GitHub ↗</a></p>',
     '      </article>',

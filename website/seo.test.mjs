@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PAGES, PRIVATE, AI_BOTS, SITE, latestReleases } from './seo.mjs';
+import { PAGES, PRIVATE, AI_BOTS, SITE, latestReleases, changelogHtml } from './seo.mjs';
 import { COPY } from './copy.mjs';
 import { TESTFLIGHT } from './releases.mjs';
 
@@ -170,14 +170,46 @@ test('og.png: the card is in dist and is 1200 × 630', async () => {
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
 });
 
-test('changelog: the last 20 releases from releases.json, newest first, English before Chinese', async () => {
+test('changelog: the last 20 releases from releases.json, newest first; notes.en first, then notes.zh', async () => {
   const html = await dist('changelog.html');
   const releases = JSON.parse(await readFile(join(here, 'releases.json'), 'utf8'));
-  const shownTags = [...html.matchAll(/<section class="release" id="(v[\d.]+)"/g)].map(m => m[1]);
-  assert.deepEqual(shownTags, latestReleases(releases, 20).map(r => r.tag_name));
-  assert.equal(shownTags.length, 20);
-  for (const r of latestReleases(releases, 20)) assert.ok(html.includes('href="' + r.html_url + '"'), r.tag_name + ' links GitHub');
-  assert.ok(html.indexOf('The last 20 releases') < html.indexOf('最近 20 个版本'), 'English first');
+  const latest = latestReleases(releases, 20);
+  const sections = [...html.matchAll(/<section class="release" id="(v[\d.]+)"[\s\S]*?<\/section>/g)];
+  assert.deepEqual(sections.map(m => m[1]), latest.map(r => r.tag_name));
+  assert.equal(sections.length, 20);
+  for (const [i, r] of latest.entries()) {
+    const s = sections[i][0];
+    const en = s.indexOf('<div class="notes" lang="en">');
+    const zh = s.indexOf('<div class="notes" lang="zh-Hans">');
+    assert.equal(en >= 0, Boolean(r.notes?.en?.trim()), r.tag_name + ' English notes when there are some');
+    assert.equal(zh >= 0, Boolean(r.notes?.zh?.trim()), r.tag_name + ' Chinese notes when there are some');
+    if (en >= 0 && zh >= 0) assert.ok(en < zh, r.tag_name + ' English first');
+    if (r.notes?.en?.trim()) assert.ok(s.includes('<h3>' + r.notes.en.split('\n')[0].replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</h3>'), r.tag_name + ' English title');
+  }
+  assert.ok(latest.some(r => r.notes?.en && r.notes?.zh), 'at least one release has both (0.15.248)');
+  assert.ok(html.indexOf('English first, then Chinese') < html.indexOf('先英文，后中文'), 'the page says so, English first');
+});
+
+test('changelog: both languages, Chinese only, or nothing but the version and the date', () => {
+  const at = '2026-12-01T00:00:00Z';
+  const page = changelogHtml([
+    { tag_name: 'v9.0.3', published_at: '2026-12-03T00:00:00Z', html_url: 'https://example.com/3', notes: { en: 'Title\n- One <b>\n- Two', zh: '标题\n- 一' } },
+    { tag_name: 'v9.0.2', published_at: '2026-12-02T00:00:00Z', html_url: 'https://example.com/2', notes: { en: '', zh: '只有中文\n- 一条' } },
+    { tag_name: 'v9.0.1', published_at: at, html_url: 'https://example.com/1', notes: { en: '', zh: '' } },
+    { tag_name: 'v9.0.0', published_at: '2026-11-30T00:00:00Z', html_url: 'https://example.com/0' },
+  ]);
+  const section = tag => new RegExp('<section class="release" id="' + tag.replace(/\./g, '\\.') + '"[\\s\\S]*?</section>').exec(page)[0];
+  const both = section('v9.0.3');
+  assert.ok(both.indexOf('lang="en"><h3>Title</h3><ul><li>One &lt;b&gt;</li><li>Two</li></ul>') < both.indexOf('lang="zh-Hans"><h3>标题</h3><ul><li>一</li></ul>'));
+  const zhOnly = section('v9.0.2');
+  assert.doesNotMatch(zhOnly, /lang="en"/);
+  assert.match(zhOnly, /lang="zh-Hans"><h3>只有中文<\/h3><ul><li>一条<\/li><\/ul>/);
+  for (const tag of ['v9.0.1', 'v9.0.0']) {
+    const bare = section(tag);
+    assert.doesNotMatch(bare, /class="notes"|<a /, tag + ' has only the version and the date');
+    assert.match(bare, /<h2[^>]*>rApp 9\.0\.[01]<\/h2>/);
+    assert.match(bare, /<time datetime="\d{4}-\d{2}-\d{2}">/);
+  }
 });
 
 test('launch: the public relay request is hidden on the home page, and no page offers it', async () => {
