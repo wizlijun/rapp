@@ -2,8 +2,10 @@
 //! while it is idle (a nap) or while the owner sleeps (a dream), out of a share of the daily budget. `decide` is the
 //! pure state machine; the rest feeds it and carries out what it says.
 
+pub mod adapt;
 pub mod decide;
 pub mod inputs;
+pub mod run;
 pub mod seen;
 
 /// Below this headroom (`rapp load`) the Host stays awake.
@@ -18,36 +20,5 @@ pub const WAKE_BEFORE_END_HOURS: i64 = 5;
 /// After the up line the Host has this long to wrap up before it gets an Esc (seconds).
 pub const WRAP_UP: u64 = 120;
 
-/// The maze rules from `rapp-host.json` (plan Task 3). Until group A's `rapp_patrol::config::MazeRules` lands, a
-/// mirror of the same shape.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NapRules {
-    pub on: bool,
-    pub idle_minutes: u32,
-    pub max_minutes: u32,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DreamRules {
-    pub start: chrono::NaiveTime,
-    pub end: chrono::NaiveTime,
-    pub adapt: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct MazeRules {
-    pub share: u8,
-    pub nap: NapRules,
-    pub dream: DreamRules,
-}
-
-impl Default for MazeRules {
-    fn default() -> MazeRules {
-        let hm = |h, m| chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap_or_default();
-        MazeRules {
-            share: 30,
-            nap: NapRules { on: true, idle_minutes: 20, max_minutes: 15 },
-            dream: DreamRules { start: hm(22, 0), end: hm(10, 0), adapt: true },
-        }
-    }
-}
+/// The maze rules from `rapp-host.json` (plan Task 3).
+pub use rapp_patrol::config::MazeRules;

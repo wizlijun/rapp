@@ -6,6 +6,7 @@ use super::check::{self, Check};
 use super::cron;
 use super::ledger::Books;
 use super::login;
+use super::maze;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::send;
 use super::upgrade;
@@ -294,6 +295,8 @@ impl Component<State> for HostComponent {
                 blocked: false,
                 cron_pending: Value::Null,
                 models: Value::Null,
+                maze: None,
+                maze_unsent: VecDeque::new(),
             };
             let (gen, mut orders) = host.state.host_ctl.open();
             // What an earlier run was still to tell the Host (new settings start a new run).
@@ -419,6 +422,10 @@ struct Host {
     /// confirmed (Null: none).
     cron_pending: Value,
     models: Value,
+    /// The maze (host roles and maze spec): loaded at the first look with the Host's directory.
+    maze: Option<maze::run::Maze>,
+    /// Lines of the maze not sent yet (somebody types, say), oldest first.
+    maze_unsent: VecDeque<String>,
 }
 
 /// The component item's `detail`: `{cron_pending?, models?}`, Null when it has neither.
@@ -795,6 +802,7 @@ impl Host {
         if self.cfg.patrol && dir_ok {
             unless_stopped(ctx, self.patrol()).await?;
             unless_stopped(ctx, self.new_version()).await?;
+            self.maze_tick(ctx, &terms).await?;
         }
         if dir_ok {
             unless_stopped(ctx, self.cron(ctx)).await?;
@@ -893,6 +901,112 @@ impl Host {
         match self.why.clone() {
             Some(why) => ctx.degraded(why),
             None => ctx.running(),
+        }
+        Some(())
+    }
+
+    /// The maze, once a minute (plan Task 8): gathers, decides, says the line, gives the Esc; the lines that could not go
+    /// yet are tried at every look. None when the component is to stop.
+    async fn maze_tick(&mut self, ctx: &Ctx, terms: &[TermRow]) -> Option<()> {
+        let at = now();
+        let dir = self.cfg.dir.clone();
+        let mut m = self.maze.take().unwrap_or_else(|| maze::run::Maze::load(&dir));
+        if m.due(at) && crate::sink::own_id(&self.state).is_some() {
+            let d = dir.clone();
+            let rules = off_thread(move || Config::load(&d)).await.and_then(Result::ok).map(|c| c.maze).unwrap_or_default();
+            let local = chrono::Local::now().naive_local();
+            let (from, _) = crate::ai_usage::budget::quota_window(local);
+            let mut save = m.roll((at as i64 - (local - from).num_seconds()).max(0) as u64);
+            let program = self.cfg.start.first().map(|p| rapp_term::gate::split::prog_name(p).to_ascii_lowercase()).unwrap_or_default();
+            let spans = m.spans_now(at);
+            let g = unless_stopped(ctx, maze::run::gather(&self.state, &rules, &spans, &program, at)).await?;
+            if let Some(o) = g.owner_last.filter(|_| g.owner_read) {
+                save |= m.note_owner(local + chrono::Duration::seconds(o as i64 - at as i64));
+            }
+            let row = terms.iter().find(|r| r.host_agent);
+            let working = row.and_then(|r| r.ps.as_ref()).filter(|p| p.state == "working");
+            // At work in the maze is not new work; lines waiting for it are.
+            let waiting = self.mem.wake.is_some() || !self.mem.lines.is_empty() || self.state.host_queue.len() > 0;
+            let i = maze::decide::Inputs {
+                now: at,
+                local,
+                roles: g.roles.as_ref(),
+                rules: &rules,
+                host_busy: waiting || (working.is_some() && !m.inside()),
+                awake: &g.awake,
+                owner_last: g.owner_last,
+                quota: g.budget.maze,
+                used: g.used,
+            };
+            let host = row.map(|r| maze::run::HostTerm { id: r.id.clone(), working_since: working.map(|p| p.since), claude: self.claude_host() });
+            for out in m.tick(&i, host.as_ref()) {
+                match out {
+                    maze::run::Out::Line { key, text, log } => {
+                        let start = key == "maze";
+                        self.state.log.event(Lvl::Info, if start { "maze_start" } else { "maze_up" }, log);
+                        // Never went in: nothing to come back from.
+                        let before = self.maze_unsent.len();
+                        if !start {
+                            self.maze_unsent.retain(|l| !l.starts_with("迷宫："));
+                        }
+                        if start || self.maze_unsent.len() == before {
+                            self.maze_unsent.push_back(text);
+                        }
+                    }
+                    maze::run::Out::Esc(term) => {
+                        let say = json!({"op": "say", "here": "", "term": term, "text": "", "enter": false, "keys": ["Esc"]});
+                        let r = unless_stopped(ctx, self.ask(say, term::ASK_WAIT)).await?;
+                        self.state.log.event(Lvl::Info, "maze_esc", json!({"ok": r.is_ok()}));
+                    }
+                    maze::run::Out::Late => self.state.log.event(Lvl::Info, "maze_wrap_late", json!({})),
+                    maze::run::Out::Save => save = true,
+                }
+            }
+            // Every Monday the dream window follows the owner's last 14 days (plan Task 9).
+            let today = local.date();
+            if maze::adapt::adapt_due(today, m.file.adapted_on.as_deref(), rules.dream.adapt) {
+                let window = maze::adapt::sleep_of(&maze::run::days_of(&m.file), today).map(|s| maze::adapt::window_of(&s));
+                let done = match window {
+                    Some(w) if w.0 != w.1 && w != (rules.dream.start, rules.dream.end) => {
+                        let d = dir.clone();
+                        match off_thread(move || maze::adapt::write_window(&d, w, today)).await {
+                            Some(Ok(true)) => {
+                                self.state.log.event(Lvl::Info, "maze_adapt", json!({"ok": true}));
+                                true
+                            }
+                            // Changed meanwhile, or the disk is slow: the next minute.
+                            Some(Ok(false)) | None => false,
+                            Some(Err(_)) => {
+                                self.state.log.event(Lvl::Warn, "maze_adapt", json!({"ok": false}));
+                                true
+                            }
+                        }
+                    }
+                    _ => true,
+                };
+                if done {
+                    m.file.adapted_on = Some(today.format("%Y-%m-%d").to_string());
+                    save = true;
+                }
+            }
+            if save {
+                let file = m.file.clone();
+                let d = dir.clone();
+                let ok = off_thread(move || maze::run::save_file(&d, &file)).await.is_some_and(|r| r.is_ok());
+                if !ok {
+                    self.state.log.event(Lvl::Warn, "maze_save", json!({"ok": false}));
+                }
+            }
+        }
+        self.maze = Some(m);
+        while let Some(line) = self.maze_unsent.front().cloned() {
+            match self.deliver(ctx, &line, &|| None, false, false).await? {
+                // Went, or may have: never twice.
+                Ok(_) | Err((_, true)) => {
+                    self.maze_unsent.pop_front();
+                }
+                Err((_, false)) => break,
+            }
         }
         Some(())
     }

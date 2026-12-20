@@ -9,8 +9,6 @@ pub(crate) mod cron;
 pub(crate) mod harness_models;
 mod ledger;
 pub(crate) mod login;
-// Wired into the Host component in plan Task 8; until then only the tests use it.
-#[allow(dead_code)]
 pub mod maze;
 pub(crate) mod plan;
 pub(crate) mod send;

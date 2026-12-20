@@ -191,12 +191,14 @@ fn reply(r: Result<Value, Said>) -> Value {
 
 // ---- host_get ----
 
-pub async fn get(state: &State) -> Value {
+pub async fn get(state: &Arc<State>) -> Value {
     let Some(dir) = host_dir(state) else { return err(NO_DIR) };
     let home = rapp_net::config::user_home().unwrap_or_default();
     let start = host_start(state);
     let approved = super::cron::approved_path(state);
-    reply(
+    let program = start.first().map(|p| rapp_term::gate::split::prog_name(p).to_ascii_lowercase()).unwrap_or_default();
+    let maze_dir = dir.clone();
+    let mut v = reply(
         within(move || {
             let mut v = get_at(&dir, &home, &start)?;
             // The scheduled jobs (cron spec §7); a `cron.json` that cannot be read leaves the rest as it is.
@@ -207,8 +209,20 @@ pub async fn get(state: &State) -> Value {
             Ok(v)
         })
         .await,
-    )
+    );
+    // The maze (host roles and maze spec §11): also when the component is off or the Host has no role. A center service
+    // that keeps it waiting leaves it out: the settings page then shows no status line.
+    if v["error"].is_null() {
+        let view = tokio::time::timeout(MAZE_WAIT, super::maze::run::view_now(state, &maze_dir, &program)).await;
+        if let Ok(m) = view {
+            v["maze"] = m;
+        }
+    }
+    v
 }
+
+/// The most `host_get` waits for the maze's view.
+const MAZE_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// `rapp-host.json` of `dir` as it is and its revision (both null when there is none); the table of AI tools, each
 /// with whether it is found for `home`; and the programs found (`harnesses`): the table's, then the one `start`

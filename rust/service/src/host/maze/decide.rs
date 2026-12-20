@@ -261,7 +261,7 @@ mod ymd {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::maze::{DreamRules, NapRules};
+    use rapp_patrol::config::{DreamRules, NapRules};
 
     const NOW0: u64 = 1_766_000_000; // a fixed unix second; local times are laid out around it
 
