@@ -31,9 +31,18 @@ changelog、发版说明（`RAPP_RELEASE_NOTES`，会进 GitHub Release、`lates
 - **兼容性放最后，只写一句。**
 - **每一句都要对得上代码。** 写之前看一眼提交，别为了好读把范围说大。
 
+**英文优先**（峻哥 12-19 定，长期有效）：首页、changelog、发版说明一律先写英文，中文附在后面。界面上的词照用户屏幕上看到的写；界面还只有中文时，写中文原词加英文注，比如「全局设置」(Global settings)。
+
 发版说明的样子：
 
 ```
+Commands and phrases have separate menus now, so they are quicker to find
+- The quick area's first row has two menus: 「命令▾」 (Commands) holds /new, /compact and history search; 「常用语▾」 (Phrases) holds what you send often
+- Each menu has its own settings page. Add or remove items there
+- Keyboard layout moved to its own page in 「全局设置」 (Global settings)
+- 「按键动作」 (Key actions) is gone. History search moved into 「命令▾」, and your stars and counts are kept
+- Works with 0.15.35 and later
+
 命令和常用语分开了，找起来更快
 - 快捷区第一行有两个菜单：「命令▾」放 /new、/compact 和搜历史，「常用语▾」放你常发的话
 - 两个菜单各有设置页，想加想删直接改

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ja" data-theme="avatar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1418">
+  <title>Claude Code Remote Control と rApp・Happy・Moshi・SSH + tmux の比較</title>
+  <meta name="description" content="Remote Control と rApp、Happy、Moshi、SSH + tmux を比較。対応エージェント、スマホからの承認、接続のしくみ、料金を出典付きでまとめました（2026-12-19 時点）。">
+  <link rel="canonical" href="https://rapphub.com/ja/compare/claude-code-remote-control-vs-rapp">
+  <link rel="alternate" hreflang="en" href="https://rapphub.com/compare/claude-code-remote-control-vs-rapp">
+  <link rel="alternate" hreflang="ja" href="https://rapphub.com/ja/compare/claude-code-remote-control-vs-rapp">
+  <link rel="alternate" hreflang="x-default" href="https://rapphub.com/compare/claude-code-remote-control-vs-rapp">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%23020a04'/%3E%3Ctext x='8' y='29' fill='%237dff9e' font-family='monospace' font-size='30'%3Er%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/compare.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <a class="wordmark" href="/?lang=ja" aria-label="rApp ホーム"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
+      <nav aria-label="言語"><a href="/compare/claude-code-remote-control-vs-rapp" lang="en" hreflang="en">EN</a><a href="/ja/compare/claude-code-remote-control-vs-rapp" lang="ja" hreflang="ja" aria-current="page">日本語 (Beta)</a></nav>
+    </header>
+    <main class="doc">
+      <article>
+        <h1><span class="ph">Claude Code</span> <span class="ph">Remote Control と</span> <span class="ph">rApp の比較</span></h1>
+
+        <p class="lead">どちらも、コードは自分のマシンで動かしたまま、スマホからコーディングエージェントに返事ができます。Remote Control は Claude Code に組み込まれた機能です。rApp は、すべてのマシンの Claude Code、Codex、Antigravity、OpenCode、dsh-&#8288;tui<span class="nw">（プレリリース版）</span>を 1 つの画面にまとめます。ここでは Happy、Moshi、SSH + tmux も並べて比べます。</p>
+        <p class="asof">情報は 2026-12-19 時点のものです。表の各項目に出典へのリンクがあります。古くなっている点があれば <a href="https://github.com/wizlijun/rapp/issues">GitHub でお知らせください</a>。</p>
+
+        <h2>どれが合うか</h2>
+        <ul class="fit">
+          <li><strong>Claude Code だけを Claude のプランで使っている。</strong>Remote Control は Claude Code に最初から入っていて、それで十分かもしれません。プッシュ通知もあります。rApp にはまだありません。<a class="src" href="https://code.claude.com/docs/en/remote-control">出典 1</a> <a class="src" href="https://code.claude.com/docs/en/remote-control#mobile-push-notifications">出典 2</a></li>
+          <li><strong>複数のエージェントを複数のマシンで動かしている。</strong>rApp なら 1 つの一覧で見られ、コマンドの許可はワンタップです。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></li>
+          <li><strong>契約中のプランで Claude、Codex、Grok を使えるオープンソースのアプリがほしい。</strong>Happy が候補です。<a class="src" href="https://github.com/slopus/happy">出典 4</a></li>
+          <li><strong>スマホで本物のターミナルを SSH で直接使いたい。</strong>Moshi が候補です。<a class="src" href="https://getmoshi.app/">出典 5</a></li>
+          <li><strong>新しいものは入れたくない。</strong>SSH + tmux はどのエージェントでも使えます。返事はターミナルに自分で打ちます。<a class="src" href="https://github.com/tmux/tmux">出典 6</a></li>
+        </ul>
+
+        <h2>ひと目で比較</h2>
+        <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">製品</th><th scope="col">対応エージェント</th><th scope="col">返事をする端末</th><th scope="col" class="wide">スマホで承認</th><th scope="col">接続のしくみ</th><th scope="col">料金</th><th scope="col">ソースコード</th></tr></thead>
+          <tbody>
+            <tr class="us"><th scope="row">rApp</th>
+              <td>Claude Code、Codex、Antigravity CLI（agy）、OpenCode、dsh-&#8288;tui<span class="nw">（プレリリース版）</span>。rApp のターミナルで起動<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></td>
+              <td>iPhone・iPad（TestFlight ベータ版）、Android、または別のマシンの rApp <a class="src" href="https://testflight.apple.com/join/mfmv8HYv">出典 7</a> <a class="src" href="https://github.com/wizlijun/rapp#install">出典 8</a></td>
+              <td>できます。全文が見えているコマンドは、ワンタップで許可・拒否できます。ファイルの編集や長いコマンドは、セッションを開いて答えます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></td>
+              <td>同じネットワークなら直接つながります。外からは、自分で動かす中継を通ります。エンドツーエンド暗号化です。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 9</a> <a class="src" href="https://rapphub.com/privacy.html">出典 10</a></td>
+              <td>パブリックベータ期間中は無料 <a class="src" href="https://rapphub.com/?lang=ja#faq">出典 11</a></td>
+              <td>オープンソース（GPL-3.0）<a class="src" href="https://github.com/wizlijun/rapp/blob/main/LICENSE">出典 12</a></td></tr>
+            <tr><th scope="row">Claude Code Remote Control</th>
+              <td>Claude Code のみ <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 1</a></td>
+              <td>iOS・Android の Claude アプリ、またはブラウザの claude.ai/code <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 1</a></td>
+              <td>できます。権限の確認は転送され、答えるまで開いたままです。<a class="src" href="https://code.claude.com/docs/en/remote-control#limitations">出典 13</a></td>
+              <td>Anthropic API を TLS で経由します。接続中の会話記録は Anthropic のサーバーに保存されます。<a class="src" href="https://code.claude.com/docs/en/remote-control#connection-and-security">出典 14</a></td>
+              <td>Pro、Max、Ultra、Team、Enterprise プランに含まれます。API キーでは使えません。<a class="src" href="https://code.claude.com/docs/en/remote-control#requirements">出典 15</a></td>
+              <td>オープンソースではありません（“All rights reserved”）<a class="src" href="https://github.com/anthropics/claude-code/blob/main/LICENSE.md">出典 16</a></td></tr>
+            <tr><th scope="row">Happy</th>
+              <td>Claude、Codex、Grok、Gemini。OpenCode などの ACP エージェントもつなげます。<a class="src" href="https://github.com/slopus/happy">出典 4</a></td>
+              <td>iOS・Android アプリ、macOS・Windows・Linux 用の Happy Desktop <a class="src" href="https://github.com/slopus/happy">出典 4</a></td>
+              <td>できます（権限リクエストに答えられます）<a class="src" href="https://happy.engineering/mobile-app/">出典 17</a></td>
+              <td>Happy の中継を通り、エンドツーエンド暗号化です。中継サーバーのコードはリポジトリにあります。<a class="src" href="https://happy.engineering/mobile-app/">出典 17</a> <a class="src" href="https://github.com/slopus/happy">出典 4</a></td>
+              <td>無料。音声は 30 日ごとに 20 分まで無料、それ以上は有料です。<a class="src" href="https://happy.engineering/mobile-app/">出典 17</a></td>
+              <td>オープンソース（MIT）<a class="src" href="https://github.com/slopus/happy">出典 4</a></td></tr>
+            <tr><th scope="row">Moshi</th>
+              <td>ターミナルで動くエージェントなら何でも。moshi-hook の対応一覧には Claude Code、Codex、OpenCode、Antigravity などがあります。<a class="src" href="https://getmoshi.app/">出典 5</a> <a class="src" href="https://getmoshi.app/docs/hooks">出典 18</a></td>
+              <td>iPhone、iPad、Android、Moshi Desktop、Apple Watch <a class="src" href="https://getmoshi.app/">出典 5</a></td>
+              <td>できます（moshi-hook の受信箱から）。無料プランはお試し 5 回、Pro は無制限です。<a class="src" href="https://getmoshi.app/pricing">出典 19</a></td>
+              <td>SSH か Mosh で直接つながります。スマホを起こす通知などは Moshi のサーバーを通り、エンドツーエンド暗号化にもできます。<a class="src" href="https://getmoshi.app/">出典 5</a></td>
+              <td>無料プランあり。Pro は月 14.99 ドル、年 89.99 ドル、買い切り 199 ドル。<a class="src" href="https://getmoshi.app/pricing">出典 19</a></td>
+              <td>サイトにライセンスの記載なし <a class="src" href="https://getmoshi.app/">出典 5</a></td></tr>
+            <tr><th scope="row">SSH + tmux</th>
+              <td>ターミナルで動くプログラムなら何でも <a class="src" href="https://github.com/tmux/tmux">出典 6</a></td>
+              <td>SSH か Mosh のアプリならどれでも <a class="src" href="https://mosh.org/">出典 20</a></td>
+              <td>机にいるときと同じように、ターミナルに答えを打ちます <a class="src" href="https://github.com/tmux/tmux">出典 6</a></td>
+              <td>マシンごとに SSH でつなぎます。Mosh なら移動やスリープでも切れません。<a class="src" href="https://mosh.org/">出典 20</a></td>
+              <td>無料 <a class="src" href="https://github.com/tmux/tmux">出典 6</a> <a class="src" href="https://mosh.org/">出典 20</a></td>
+              <td>tmux は ISC、Mosh は GPL-3.0 <a class="src" href="https://github.com/tmux/tmux">出典 6</a> <a class="src" href="https://mosh.org/">出典 20</a></td></tr>
+          </tbody>
+        </table>
+        </div>
+
+        <h2>複数のマシン、通知、スマホに映るもの</h2>
+        <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">製品</th><th scope="col">複数のマシン</th><th scope="col">スマホに映るもの</th><th scope="col">通知</th></tr></thead>
+          <tbody>
+            <tr class="us"><th scope="row">rApp</th>
+              <td>追加したマシンはすべて 1 つの一覧に並びます。どのマシンでも、返事を待っているセッションは「要対応」の一覧にまとまります。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docs/superpowers/specs/2026-11-12-rapp-s4-overview-design.md">出典 21</a></td>
+              <td>各エージェントのターミナルと、リモートの Mac で開いているアプリのウィンドウ <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></td>
+              <td>まだありません。rApp を開くと、返事待ちのものを確認できます。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 11</a></td></tr>
+            <tr><th scope="row">Claude Code Remote Control</th>
+              <td>Claude アプリの Devices 一覧にマシンが並びます。マシンとフォルダを選ぶとセッションを始められます。<a class="src" href="https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser">出典 22</a></td>
+              <td>Claude Code の会話、サブエージェント、変更の差分 <a class="src" href="https://code.claude.com/docs/en/remote-control#what-connected-devices-see">出典 23</a></td>
+              <td>Claude が判断を求めたときや、長い作業が終わったときにプッシュ通知 <a class="src" href="https://code.claude.com/docs/en/remote-control#mobile-push-notifications">出典 2</a></td></tr>
+            <tr><th scope="row">Happy</th>
+              <td>Happy Desktop の左端に、マシンごとのボタンが並びます。スマホからはエンドツーエンド暗号化でつながります。<a class="src" href="https://happy.engineering/computers/">出典 24</a></td>
+              <td>エージェントのセッション（開始、メッセージ送信、ターンの停止、モデルの切り替え）<a class="src" href="https://happy.engineering/mobile-app/">出典 17</a></td>
+              <td>自前のプッシュサーバー（APNs・FCM）でプッシュ通知 <a class="src" href="https://github.com/slopus/happy">出典 4</a></td></tr>
+            <tr><th scope="row">Moshi</th>
+              <td>保存できる接続は無料プランで 2 件、Pro は無制限。ホスト上のワークスペースとエージェントがサイドバーに並びます。<a class="src" href="https://getmoshi.app/pricing">出典 19</a></td>
+              <td>本物のターミナル。moshi-hook を入れるとチャット表示と差分ビューア（Pro）<a class="src" href="https://getmoshi.app/">出典 5</a> <a class="src" href="https://getmoshi.app/pricing">出典 19</a></td>
+              <td>プッシュ、ライブアクティビティ、Dynamic Island（無料プランでも）<a class="src" href="https://getmoshi.app/pricing">出典 19</a></td></tr>
+            <tr><th scope="row">SSH + tmux</th>
+              <td>マシンごとに SSH セッションを 1 つ。tmux が裏で動かし続けます。<a class="src" href="https://github.com/tmux/tmux">出典 6</a></td>
+              <td>ターミナルそのもの <a class="src" href="https://github.com/tmux/tmux">出典 6</a></td>
+              <td>tmux や SSH の機能にはありません <a class="src" href="https://github.com/tmux/tmux">出典 6</a></td></tr>
+          </tbody>
+        </table>
+        </div>
+
+        <h2>Remote Control のほうが向いている点</h2>
+        <ul>
+          <li>Claude Code を使っていれば、追加で入れるものはありません。<a class="src" href="https://code.claude.com/docs/en/remote-control#start-a-remote-control-session">出典 25</a></li>
+          <li>Claude が判断を求めると、スマホにプッシュ通知が届きます。<a class="src" href="https://code.claude.com/docs/en/remote-control#mobile-push-notifications">出典 2</a></li>
+          <li>スマホから、マシン上で新しいセッションを始められます。<a class="src" href="https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser">出典 22</a></li>
+          <li>スマホから写真やファイルを送れます。<a class="src" href="https://code.claude.com/docs/en/remote-control">出典 1</a></li>
+          <li>Claude Code の機能として Anthropic が作っています。<a class="src" href="https://code.claude.com/docs/en/remote-control">出典 1</a></li>
+        </ul>
+
+        <h2>rApp でできること</h2>
+        <ul>
+          <li>5 つのエージェントを 1 つの一覧で見られます：Claude Code、Codex、Antigravity CLI、OpenCode、dsh-&#8288;tui<span class="nw">（プレリリース版）</span>。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></li>
+          <li>実行されるコマンドをそのまま読んでから、ワンタップで許可・拒否できます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">出典 26</a></li>
+          <li>ターミナルだけでなく、Mac のアプリのウィンドウも操作できます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a></li>
+          <li>中継は自前で立てられます。同じ Wi-Fi なら中継はいりません。通信はエンドツーエンド暗号化です。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 9</a> <a class="src" href="https://rapphub.com/privacy.html">出典 10</a></li>
+          <li>再起動のあと、ターミナルは同じフォルダで開き直し、会話の続きを始めるコマンドが入力済みになります。<a class="src" href="https://github.com/wizlijun/rapp#pick-up-your-text-terminals-after-a-restart">出典 27</a></li>
+          <li>コードを読んで変えられます（GPL-3.0）。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/LICENSE">出典 12</a></li>
+        </ul>
+
+        <h2>rApp がまだできないこと</h2>
+        <ul>
+          <li>プッシュ通知はまだありません。rApp を開いて、返事待ちのものを確認してください。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 11</a></li>
+          <li>アプリの画面は、macOS と Android では 0.15.248 から、iPhone・iPad では TestFlight の 0.15.248 ビルドから、English・中文・日本語 (Beta) で表示できます。rapp コマンドラインと、以前のバージョンの Windows 版・Linux デスクトップ版は、まだ中国語です。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 11</a></li>
+          <li>iPhone・iPad 版は TestFlight ベータ版だけです。<a class="src" href="https://testflight.apple.com/join/mfmv8HYv">出典 7</a></li>
+          <li>エージェントは rApp のターミナルで起動する必要があります（その中で tmux を使うと状態は出ません）。iTerm や tmux ですでに動いているセッションは表示されません。 <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">出典</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 3</a> <a class="src" href="https://rapphub.com/?lang=ja#faq">出典 11</a></li>
+          <li>外からつなぐには中継が必要です。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 9</a></li>
+        </ul>
+
+        <h2>rApp を試す</h2>
+        <p>パブリックベータ期間中は無料で、アカウント登録もいりません。<a href="/?lang=ja#downloads">ダウンロードを選ぶ</a>。iPhone・iPad では <a href="https://testflight.apple.com/join/mfmv8HYv">TestFlight ベータ版に参加</a>してください。</p>
+
+        <section class="sources" aria-labelledby="sources">
+          <h2 id="sources">出典</h2>
+          <p class="asof">情報は 2026-12-19 時点のものです。</p>
+          <ol>
+          <li><a href="https://code.claude.com/docs/en/remote-control">Claude Code docs: Remote Control</a><br><span class="url">https://code.claude.com/docs/en/remote-control</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#mobile-push-notifications">Claude Code docs: Remote Control — Mobile push notifications</a><br><span class="url">https://code.claude.com/docs/en/remote-control#mobile-push-notifications</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/README.md">rApp README (Program status)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/README.md</span></li>
+          <li><a href="https://github.com/slopus/happy">slopus/happy on GitHub (README, MIT license)</a><br><span class="url">https://github.com/slopus/happy</span></li>
+          <li><a href="https://getmoshi.app/">Moshi — home page and FAQ</a><br><span class="url">https://getmoshi.app/</span></li>
+          <li><a href="https://github.com/tmux/tmux">tmux/tmux on GitHub (README, ISC license)</a><br><span class="url">https://github.com/tmux/tmux</span></li>
+          <li><a href="https://testflight.apple.com/join/mfmv8HYv">rApp TestFlight beta</a><br><span class="url">https://testflight.apple.com/join/mfmv8HYv</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#install">rApp README — Install</a><br><span class="url">https://github.com/wizlijun/rapp#install</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">rApp — self-hosted relay (Docker)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md</span></li>
+          <li><a href="https://rapphub.com/privacy.html">rApp privacy policy</a><br><span class="url">https://rapphub.com/privacy.html</span></li>
+          <li><a href="https://rapphub.com/?lang=ja#faq">rapphub.com — FAQ（日本語）</a><br><span class="url">https://rapphub.com/?lang=ja#faq</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/LICENSE">rApp — LICENSE (GPL-3.0)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/LICENSE</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#limitations">Claude Code docs: Remote Control — Limitations</a><br><span class="url">https://code.claude.com/docs/en/remote-control#limitations</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#connection-and-security">Claude Code docs: Remote Control — Connection and security</a><br><span class="url">https://code.claude.com/docs/en/remote-control#connection-and-security</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#requirements">Claude Code docs: Remote Control — Requirements</a><br><span class="url">https://code.claude.com/docs/en/remote-control#requirements</span></li>
+          <li><a href="https://github.com/anthropics/claude-code/blob/main/LICENSE.md">anthropics/claude-code — LICENSE.md</a><br><span class="url">https://github.com/anthropics/claude-code/blob/main/LICENSE.md</span></li>
+          <li><a href="https://happy.engineering/mobile-app/">Happy — Claude Code Mobile App for iPhone and Android</a><br><span class="url">https://happy.engineering/mobile-app/</span></li>
+          <li><a href="https://getmoshi.app/docs/hooks">Moshi docs — moshi-hook</a><br><span class="url">https://getmoshi.app/docs/hooks</span></li>
+          <li><a href="https://getmoshi.app/pricing">Moshi — Pricing</a><br><span class="url">https://getmoshi.app/pricing</span></li>
+          <li><a href="https://mosh.org/">Mosh — mosh.org</a><br><span class="url">https://mosh.org/</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/docs/superpowers/specs/2026-11-12-rapp-s4-overview-design.md">rApp spec — overview of all devices</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/docs/superpowers/specs/2026-11-12-rapp-s4-overview-design.md</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser">Claude Code docs: Remote Control — Start a new session from your phone or browser</a><br><span class="url">https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#what-connected-devices-see">Claude Code docs: Remote Control — What connected devices see</a><br><span class="url">https://code.claude.com/docs/en/remote-control#what-connected-devices-see</span></li>
+          <li><a href="https://happy.engineering/computers/">Happy — Computers</a><br><span class="url">https://happy.engineering/computers/</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#start-a-remote-control-session">Claude Code docs: Remote Control — Start a Remote Control session</a><br><span class="url">https://code.claude.com/docs/en/remote-control#start-a-remote-control-session</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">rApp source — phone reply cards (reply_model.dart)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#pick-up-your-text-terminals-after-a-restart">rApp README — Pick up your text terminals after a restart</a><br><span class="url">https://github.com/wizlijun/rapp#pick-up-your-text-terminals-after-a-restart</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">rApp README — Start your agents in an rApp terminal</a><br><span class="url">https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal</span></li>
+          </ol>
+        </section>
+        <nav class="related" aria-labelledby="related">
+          <h2 id="related">関連ページ</h2>
+          <ul>
+          <li><a href="/ja/guides/approve-agent-prompts-from-phone">Codex・OpenCode・Antigravity（agy）の確認をスマホで承認する</a></li>
+          <li><a href="/ja/guides/coding-agents-on-several-computers">複数のマシンのコーディングエージェントを 1 台のスマホで管理する</a></li>
+          <li><a href="/ja/guides/approve-claude-code-prompts-from-iphone">Claude Code の権限確認を iPhone で承認する</a></li>
+          <li><a href="/ja/guides/opencode-deepseek-on-remote-linux">リモートの Linux マシンの OpenCode + DeepSeek をスマホから使う</a></li>
+          <li><a href="/ja/guides/reach-agents-away-from-wifi">Wi-Fi の外からスマホでコーディングエージェントにつなぐ</a></li>
+          </ul>
+        </nav>
+      </article>
+    </main>
+    <footer><span>rapphub.com</span><div class="footer-links"><a href="/?lang=ja">rApp ホーム</a><a href="https://github.com/wizlijun/rapp">GitHub ↗</a><a href="/privacy.html?lang=ja">プライバシー ↗</a><span>GPL-3.0</span></div></footer>
+  </div>
+</body>
+</html>

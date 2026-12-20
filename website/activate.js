@@ -2,13 +2,10 @@
 //
 // Reads ?relay=<endpoint>#<code>.<fp16> and, after the user presses the button, asks
 // /api/activate for a key. The part after # never reaches a server; nothing is stored in the
-// browser; everything shown is written with textContent.
+// browser; everything shown is written with textContent. The words come from activate-copy.mjs: English
+// unless the address says ?lang=ja or ?lang=zh; the language links at the top switch in place.
 
-export const MESSAGES = {
-  incomplete: '这个链接不完整，请从邮件里完整复制再打开。',
-  invalid: '这个链接已经失效（超过 24 小时，或者已经用过）。请联系管理员重新发送。如果你没有用过它，说明别人可能用了，请告诉管理员。',
-  unavailable: '暂时连不上服务器，请稍后再试。这个链接还没有用掉。',
-};
+import { ACTIVATE_COPY, HTML_LANG, pickLanguage } from './activate-copy.mjs';
 
 const CODE = /^[a-z2-7]{52}$/;
 const FP16 = /^[a-z2-7]{26}$/;
@@ -23,7 +20,7 @@ export function parseLink(search, hash) {
   return { relay, code, fp16 };
 }
 
-/** What a reply from /api/activate means: { key, endpoint } or { error: <MESSAGES key> }. */
+/** What a reply from /api/activate means: { key, endpoint } or { error: <ACTIVATE_COPY key> }. */
 export async function readReply(res) {
   if (res && res.status === 200) {
     try {
@@ -41,10 +38,39 @@ export async function readReply(res) {
 export function boot(doc, loc, fetchFn, clip, hist) {
   const $ = id => doc.getElementById(id);
   const show = (id, on) => { $(id).hidden = !on; };
+  let language = pickLanguage(loc.search);
+  let spent = false;
+  // Every line on the page names its words with data-i18n, including the ones written later.
+  const render = () => {
+    const t = ACTIVATE_COPY[language];
+    doc.documentElement.lang = HTML_LANG[language];
+    doc.title = t.title;
+    for (const el of doc.querySelectorAll('[data-i18n]')) el.textContent = t[el.dataset.i18n];
+    for (const el of doc.querySelectorAll('[data-language]')) {
+      if (el.dataset.language === language) el.setAttribute('aria-current', 'page');
+      else el.removeAttribute('aria-current');
+    }
+  };
+  const say = (id, key) => {
+    $(id).dataset.i18n = key;
+    $(id).textContent = ACTIVATE_COPY[language][key];
+  };
   const fail = which => {
-    $('error').textContent = MESSAGES[which];
+    say('error', which);
     show('error', true);
   };
+  for (const el of doc.querySelectorAll('[data-language]')) {
+    el.addEventListener('click', event => {
+      event?.preventDefault?.();
+      language = el.dataset.language;
+      // Stay on this link: keep ?relay and the part after #, only the language changes.
+      const q = new URLSearchParams(spent ? '' : loc.search);
+      q.set('lang', language);
+      try { hist?.replaceState(null, '', loc.pathname + '?' + q + (spent ? '' : loc.hash)); } catch { /* not allowed */ }
+      render();
+    });
+  }
+  render();
   const link = parseLink(loc.search, loc.hash);
   if (!link) {
     fail('incomplete');
@@ -80,15 +106,16 @@ export function boot(doc, loc, fetchFn, clip, hist) {
     $('done-endpoint').textContent = out.endpoint;
     $('done-key').textContent = out.key;
     show('done', true);
-    // The link is spent: take it out of the address bar and the history entry.
-    try { hist?.replaceState(null, '', loc.pathname); } catch { /* not allowed */ }
+    // The link is spent: take it out of the address bar and the history entry (the language may stay).
+    spent = true;
+    try { hist?.replaceState(null, '', loc.pathname + (language === 'en' ? '' : '?lang=' + language)); } catch { /* not allowed */ }
     for (const [button, value] of [['copy-endpoint', out.endpoint], ['copy-key', out.key]]) {
       $(button).addEventListener('click', async () => {
         try {
           await clip.writeText(value);
-          $(button).textContent = '已复制';
+          say(button, 'copied');
         } catch {
-          $(button).textContent = '请手动复制';
+          say(button, 'copyFailed');
         }
       });
     }

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja" data-theme="avatar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1418">
+  <title>複数のマシンのコーディングエージェントを 1 台のスマホで管理する — rApp</title>
+  <meta name="description" content="すべてのマシンの Claude Code、Codex、Antigravity、OpenCode、dsh-tui（プレリリース版）をスマホの 1 つの一覧で確認し、返事待ちのものに答える方法。しくみ、必要なもの、制限をまとめました。">
+  <link rel="canonical" href="https://rapphub.com/ja/guides/coding-agents-on-several-computers">
+  <link rel="alternate" hreflang="en" href="https://rapphub.com/guides/coding-agents-on-several-computers">
+  <link rel="alternate" hreflang="ja" href="https://rapphub.com/ja/guides/coding-agents-on-several-computers">
+  <link rel="alternate" hreflang="x-default" href="https://rapphub.com/guides/coding-agents-on-several-computers">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%23020a04'/%3E%3Ctext x='8' y='29' fill='%237dff9e' font-family='monospace' font-size='30'%3Er%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/compare.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <a class="wordmark" href="/?lang=ja" aria-label="rApp ホーム"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
+      <nav aria-label="言語"><a href="/guides/coding-agents-on-several-computers" lang="en" hreflang="en">EN</a><a href="/ja/guides/coding-agents-on-several-computers" lang="ja" hreflang="ja" aria-current="page">日本語 (Beta)</a></nav>
+    </header>
+    <main class="doc">
+      <article>
+        <h1><span class="ph">複数のマシンの</span><span class="ph">コーディングエージェントを</span><span class="ph">1 台のスマホで</span><span class="ph">管理する</span></h1>
+
+        <p class="lead">それぞれのマシンとスマホに rApp を入れます。すべてのマシンのエージェントのターミナルが、1 つの一覧に並びます。返事を待っているものは 1 か所にまとまるので、マシンからマシンへ歩き回らずに答えられます。</p>
+        <p class="asof">情報は 2026-12-19 時点のものです。各回答のあとに出典へのリンクがあります。</p>
+
+        <h2>どういうしくみですか？</h2>
+        <ul>
+          <li>マシンは 1 台ずつ、一度だけ追加します。同じ Wi-Fi で、そのマシンの rApp に表示される QR コードを読み取ります。</li>
+          <li>すべてのエージェントのターミナルが、状態付きで並びます：作業中、承認待ち、質問中、エラー。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></li>
+          <li>どのマシンのものでも、あなたを待っているものは「要対応」にまとまります。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></li>
+          <li>カードには、どのマシンのものかが出ます。タップするとそのセッションが開きます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></li>
+          <li>コマンドの許可・拒否はカードの上でできます。<a href="/ja/guides/approve-agent-prompts-from-phone">承認のしかた</a></li>
+        </ul>
+
+        <h2>エージェントを動かせるマシンは？</h2>
+        <ul>
+          <li>Mac（macOS 14 以降）と Linux（Arch / Omarchy、x86_64）。エージェントの動作はこの 2 つで確認しています。<a class="src" href="https://github.com/wizlijun/rapp#install">出典 3</a> <a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
+          <li>Windows 11 と Server 2022 では、アプリとテキストターミナルを共有できます。Windows でのエージェントの状態表示は、このページではまだ扱っていません。<a class="src" href="https://github.com/wizlijun/rapp#windows-11--server-2022-x64">出典 5</a></li>
+          <li>エージェントのバージョン：Claude Code 2.1.295 以降、Codex 0.163.0 以降、Antigravity CLI（agy）1.4.0 以降、OpenCode 2.4.5 以降。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></li>
+        </ul>
+
+        <h2>マシンは同じネットワークにないといけませんか？</h2>
+        <p>いいえ。同じネットワークなら直接つながります。会社や自宅など離れた場所のマシンには、中継が必要です。</p>
+        <ul>
+          <li>Linux サーバーで Docker のコマンドを 1 行実行して自前の中継を立て、すべてのデバイスにそのキーを入力します。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 6</a></li>
+          <li>キーを入力すると、デバイス同士は自動で信頼し合います。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/website/activate.html">出典 7</a></li>
+        </ul>
+
+        <h2>コードは rApp のサーバーを通りますか？</h2>
+        <p>画面、ターミナル、入力は、中継を通る場合も含めて、あなた自身のデバイスの間だけをエンドツーエンド暗号化で行き来します。アプリにはアカウントも解析ツールもありません。<a class="src" href="https://rapphub.com/privacy.html">出典 8</a></p>
+
+        <h2>Mac のアプリも見られますか？</h2>
+        <p>はい。リモートの Mac で開いているアプリのウィンドウを、ターミナルと同じ画面に並べて操作できます。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></p>
+
+        <h2>マシンが再起動したらどうなりますか？</h2>
+        <p>テキストターミナルは同じフォルダで開き直します。Claude Code、Codex、OpenCode、Antigravity（agy）では、最新の会話の続きを始めるコマンドが入力済みになります。勝手には実行されません。内容を読んでから Enter を押してください。<a class="src" href="https://github.com/wizlijun/rapp#pick-up-your-text-terminals-after-a-restart">出典 9</a></p>
+
+        <h2>今の制限は？</h2>
+        <ul>
+          <li>プッシュ通知はまだありません。rApp を開いて、返事待ちのものを確認してください。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
+          <li>アプリの画面は、macOS と Android では 0.15.248 から、iPhone・iPad では TestFlight の 0.15.248 ビルドから、English・中文・日本語 (Beta) で表示できます。rapp コマンドラインと、以前のバージョンの Windows 版・Linux デスクトップ版は、まだ中国語です。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
+          <li>tmux の中で動かしたエージェントは、rApp のターミナル内でも状態を報告しません。 <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">出典</a></li>
+          <li>エージェントは rApp のターミナルで起動する必要があります。iTerm や tmux ですでに動いているセッションは表示されません。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 4</a></li>
+          <li>iPhone・iPad 版は TestFlight ベータ版だけです。<a class="src" href="https://testflight.apple.com/join/mfmv8HYv">出典 10</a></li>
+        </ul>
+
+        <h2>ほかのツールでは、複数のマシンをどう扱いますか？</h2>
+        <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">製品</th><th scope="col">複数のマシン</th><th scope="col">対応エージェント</th><th scope="col">外からの接続</th></tr></thead>
+          <tbody>
+            <tr class="us"><th scope="row">rApp</th>
+              <td>すべてのマシンが 1 つの一覧に。返事待ちは「要対応」にまとまります <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">出典 2</a></td>
+              <td>Claude Code、Codex、agy、OpenCode、dsh-&#8288;tui<span class="nw">（プレリリース版）</span> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 1</a></td>
+              <td>自分で動かす中継。エンドツーエンド暗号化 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 6</a> <a class="src" href="https://rapphub.com/privacy.html">出典 8</a></td></tr>
+            <tr><th scope="row">Claude Code Remote Control</th>
+              <td>Claude アプリの Devices 一覧にマシンが並びます。各マシンは電源を入れたまま <code>claude</code> を動かしておく必要があります <a class="src" href="https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser">出典 11</a> <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 12</a></td>
+              <td>Claude Code のみ <a class="src" href="https://code.claude.com/docs/en/remote-control">出典 12</a></td>
+              <td>Anthropic API を経由 <a class="src" href="https://code.claude.com/docs/en/remote-control#connection-and-security">出典 13</a></td></tr>
+            <tr><th scope="row">Happy</th>
+              <td>Happy Desktop の左端に、マシンごとのボタンが並びます <a class="src" href="https://happy.engineering/computers/">出典 14</a></td>
+              <td>Claude、Codex、Grok、Gemini など <a class="src" href="https://github.com/slopus/happy">出典 15</a></td>
+              <td>Happy の中継（エンドツーエンド暗号化）か直接接続 <a class="src" href="https://happy.engineering/computers/">出典 14</a></td></tr>
+            <tr><th scope="row">Moshi</th>
+              <td>保存できる接続は無料プランで 2 件、Pro は無制限 <a class="src" href="https://getmoshi.app/pricing">出典 16</a></td>
+              <td>ターミナルで動くエージェントなら何でも <a class="src" href="https://getmoshi.app/">出典 17</a></td>
+              <td>マシンごとに SSH か Mosh。Tailscale ならグローバル IP なしでつながります <a class="src" href="https://getmoshi.app/">出典 17</a></td></tr>
+            <tr><th scope="row">SSH + tmux</th>
+              <td>マシンごとに SSH セッションを 1 つ。tmux が動かし続けます <a class="src" href="https://github.com/tmux/tmux">出典 18</a></td>
+              <td>ターミナルで動くものなら何でも <a class="src" href="https://github.com/tmux/tmux">出典 18</a></td>
+              <td>SSH で届く経路ならどれでも。Mosh なら移動しても切れません <a class="src" href="https://mosh.org/">出典 19</a></td></tr>
+          </tbody>
+        </table>
+        </div>
+        <p>詳しい比較は <a href="/ja/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control と rApp の比較</a> をご覧ください。</p>
+
+        <h2>試してみる</h2>
+        <p>パブリックベータ期間中は無料で、アカウント登録もいりません。<a href="/?lang=ja#downloads">ダウンロードを選ぶ</a>。iPhone・iPad では <a href="https://testflight.apple.com/join/mfmv8HYv">TestFlight ベータ版に参加</a>してください。</p>
+
+        <section class="sources" aria-labelledby="sources">
+          <h2 id="sources">出典</h2>
+          <p class="asof">情報は 2026-12-19 時点のものです。</p>
+          <ol>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/README.md">rApp README (Program status)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/README.md</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart">rApp source — phone home list (home_model.dart)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/home_model.dart</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#install">rApp README — Install</a><br><span class="url">https://github.com/wizlijun/rapp#install</span></li>
+          <li><a href="https://rapphub.com/?lang=ja#faq">rapphub.com — FAQ（日本語）</a><br><span class="url">https://rapphub.com/?lang=ja#faq</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#windows-11--server-2022-x64">rApp README — Windows 11 / Server 2022</a><br><span class="url">https://github.com/wizlijun/rapp#windows-11--server-2022-x64</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">rApp — self-hosted relay (Docker)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/website/activate.html">rApp — relay activation page (activate.html)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/website/activate.html</span></li>
+          <li><a href="https://rapphub.com/privacy.html">rApp privacy policy</a><br><span class="url">https://rapphub.com/privacy.html</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#pick-up-your-text-terminals-after-a-restart">rApp README — Pick up your text terminals after a restart</a><br><span class="url">https://github.com/wizlijun/rapp#pick-up-your-text-terminals-after-a-restart</span></li>
+          <li><a href="https://testflight.apple.com/join/mfmv8HYv">rApp TestFlight beta</a><br><span class="url">https://testflight.apple.com/join/mfmv8HYv</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser">Claude Code docs: Remote Control — Start a new session from your phone or browser</a><br><span class="url">https://code.claude.com/docs/en/remote-control#start-a-new-session-from-your-phone-or-browser</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control">Claude Code docs: Remote Control</a><br><span class="url">https://code.claude.com/docs/en/remote-control</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#connection-and-security">Claude Code docs: Remote Control — Connection and security</a><br><span class="url">https://code.claude.com/docs/en/remote-control#connection-and-security</span></li>
+          <li><a href="https://happy.engineering/computers/">Happy — Computers</a><br><span class="url">https://happy.engineering/computers/</span></li>
+          <li><a href="https://github.com/slopus/happy">slopus/happy on GitHub (README, MIT license)</a><br><span class="url">https://github.com/slopus/happy</span></li>
+          <li><a href="https://getmoshi.app/pricing">Moshi — Pricing</a><br><span class="url">https://getmoshi.app/pricing</span></li>
+          <li><a href="https://getmoshi.app/">Moshi — home page and FAQ</a><br><span class="url">https://getmoshi.app/</span></li>
+          <li><a href="https://github.com/tmux/tmux">tmux/tmux on GitHub (README, ISC license)</a><br><span class="url">https://github.com/tmux/tmux</span></li>
+          <li><a href="https://mosh.org/">Mosh — mosh.org</a><br><span class="url">https://mosh.org/</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">rApp README — Start your agents in an rApp terminal</a><br><span class="url">https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal</span></li>
+          </ol>
+        </section>
+        <nav class="related" aria-labelledby="related">
+          <h2 id="related">関連ページ</h2>
+          <ul>
+          <li><a href="/ja/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control と rApp の比較</a></li>
+          <li><a href="/ja/guides/approve-agent-prompts-from-phone">Codex・OpenCode・Antigravity（agy）の確認をスマホで承認する</a></li>
+          <li><a href="/ja/guides/approve-claude-code-prompts-from-iphone">Claude Code の権限確認を iPhone で承認する</a></li>
+          <li><a href="/ja/guides/opencode-deepseek-on-remote-linux">リモートの Linux マシンの OpenCode + DeepSeek をスマホから使う</a></li>
+          <li><a href="/ja/guides/reach-agents-away-from-wifi">Wi-Fi の外からスマホでコーディングエージェントにつなぐ</a></li>
+          </ul>
+        </nav>
+      </article>
+    </main>
+    <footer><span>rapphub.com</span><div class="footer-links"><a href="/?lang=ja">rApp ホーム</a><a href="https://github.com/wizlijun/rapp">GitHub ↗</a><a href="/privacy.html?lang=ja">プライバシー ↗</a><span>GPL-3.0</span></div></footer>
+  </div>
+</body>
+</html>

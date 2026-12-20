@@ -1,6 +1,6 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+Windows releases are not code-signed yet. Free code signing by [SignPath.io](https://signpath.io/), with a certificate from [SignPath Foundation](https://signpath.org/), is planned and starts once SignPath Foundation approves the project. Until then, the installer is unsigned and Windows SmartScreen warns on first run.
 
 ## Team roles
 
@@ -12,8 +12,8 @@ All team members use multi-factor authentication (MFA) for GitHub and SignPath a
 
 ## Build and signing process
 
-- Signed Windows release artifacts are built automatically from this public repository via GitHub Actions (`.github/workflows/windows-release.yml`) using the repository's build scripts (`scripts/package-windows.ps1`, `scripts/stage-windows.ps1`, and `installer/windows/rapp.iss`).
-- Only rApp's own binaries compiled from this repository and the rApp Windows installer (`rapp-<version>-windows-x64-setup.exe`) are signed with the project certificate.
+- Windows release artifacts are built automatically from this public repository via GitHub Actions (`.github/workflows/windows-release.yml`) using the repository's build scripts (`scripts/package-windows.ps1`, `scripts/stage-windows.ps1`, and `installer/windows/rapp.iss`). The SignPath signing step is already in that workflow and stays switched off until SignPath Foundation approves the project.
+- Once signing is on, only rApp's own binaries compiled from this repository and the rApp Windows installer (`rapp-<version>-windows-x64-setup.exe`) will be signed with the project certificate.
 - Upstream open-source runtimes and system libraries bundled inside the installer (including Microsoft ConPTY, ONNX Runtime, Flutter Windows engine, and Visual C++ runtime DLLs) are never re-signed by rApp.
 
 ## Privacy policy

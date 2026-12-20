@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ja" data-theme="avatar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1418">
+  <title>Wi-Fi の外からスマホでコーディングエージェントにつなぐ（自前の中継）— rApp</title>
+  <meta name="description" content="Wi-Fi の外では、rApp は Docker の入った Linux サーバーで動かす自前の中継を通ってマシンにつながります。コマンド 1 行での立て方、中継から見えるもの、制限をまとめました。">
+  <link rel="canonical" href="https://rapphub.com/ja/guides/reach-agents-away-from-wifi">
+  <link rel="alternate" hreflang="en" href="https://rapphub.com/guides/reach-agents-away-from-wifi">
+  <link rel="alternate" hreflang="ja" href="https://rapphub.com/ja/guides/reach-agents-away-from-wifi">
+  <link rel="alternate" hreflang="x-default" href="https://rapphub.com/guides/reach-agents-away-from-wifi">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%23020a04'/%3E%3Ctext x='8' y='29' fill='%237dff9e' font-family='monospace' font-size='30'%3Er%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/compare.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <a class="wordmark" href="/?lang=ja" aria-label="rApp ホーム"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
+      <nav aria-label="言語"><a href="/guides/reach-agents-away-from-wifi" lang="en" hreflang="en">EN</a><a href="/ja/guides/reach-agents-away-from-wifi" lang="ja" hreflang="ja" aria-current="page">日本語 (Beta)</a></nav>
+    </header>
+    <main class="doc">
+      <article>
+        <h1><span class="ph">同じ Wi-Fi にいないときに</span><span class="ph">スマホから</span><span class="ph">コーディングエージェントに</span><span class="ph">つなぐ方法</span></h1>
+
+        <p class="lead">同じ Wi-Fi なら、rApp はスマホとマシンを直接つなぎます。外からは中継が必要です。Docker の入った Linux サーバーでコマンド 1 行で自分の中継を立て、すべてのデバイスの rApp にそのアドレスとキーを入力します。中継を通る通信はエンドツーエンド暗号化されます。申し込んで使える rApp の運営する中継は、まだありません。</p>
+        <p class="asof">情報は 2026-12-20 時点のものです。各回答のあとに出典へのリンクがあります。</p>
+
+        <h2>何が必要ですか？</h2>
+        <ul>
+          <li>Docker の入った Linux サーバー（x86_64 か arm64）。<a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a></li>
+          <li>サーバーのファイアウォールとクラウドのファイアウォールで、UDP 22026 の受信を開けること。<a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 2</a></li>
+          <li>すべてのデバイスに rApp 0.6 以降。<a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a></li>
+        </ul>
+
+        <h2>どう設定しますか？</h2>
+        <ol>
+          <li>サーバーで <code>curl -fsSL https://rapphub.com/install-relay.sh | sh</code> を実行します。気になる方は<a href="/install-relay.sh">先にスクリプトを読んでください</a>。<a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a></li>
+          <li>表示されたキーを保存します。キーは 1 回しか表示されません。<a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 2</a></li>
+          <li>UDP 22026 の受信を開けます。<a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a></li>
+          <li>すべてのデバイスの rApp に、サーバーのアドレスとキーを入力します。<a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a></li>
+        </ol>
+
+        <h2>中継からコードは見えますか？</h2>
+        <p>見えません。画面、入力、送ったテキストは、あなたのデバイスの間だけを、エンドツーエンド暗号化して行き来します。中継はそれを受け渡すだけです。<a class="src" href="https://rapphub.com/privacy.html">出典 3</a> <a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a></p>
+
+        <h2>家でも中継は要りますか？</h2>
+        <p>要りません。同じネットワークなら、デバイスは直接つながります。<a class="src" href="https://rapphub.com/privacy.html">出典 3</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">出典 4</a></p>
+
+        <h2>キーが漏れたり、スマホをなくしたりしたら？</h2>
+        <p>なくしたデバイスを中継で無効にしてから、キーを変えます。すべてのデバイスの接続が切れ、新しいキーの入力が必要になります。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 2</a></p>
+
+        <h2>1 つの中継を何人かで使えますか？</h2>
+        <p>使えます。一人ひとりがメールで自分のキーを受け取り、ほかの人に影響を与えずに一人だけリセットできます。やり方は中継のガイドにあります。<a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 2</a></p>
+
+        <h2>今の制限は？</h2>
+        <ul>
+          <li>中継は自分で動かします。申し込んで使える rApp の中継は、まだありません。</li>
+          <li>中継には Linux と Docker が必要です。<a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a></li>
+          <li>プッシュ通知はまだありません。rApp を開いて、待っているものを確認してください。<a class="src" href="https://rapphub.com/?lang=ja#faq">出典 5</a></li>
+        </ul>
+
+        <h2>ほかのツールは、外からどうつなぎますか？</h2>
+        <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">製品</th><th scope="col">ネットワークの外から</th><th scope="col">間のサーバーを動かすのは</th></tr></thead>
+          <tbody>
+            <tr class="us"><th scope="row">rApp</th>
+              <td>中継を通ります。エンドツーエンド暗号化 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">出典 2</a> <a class="src" href="https://rapphub.com/privacy.html">出典 3</a></td>
+              <td>あなた（自分の Linux サーバー）<a class="src" href="https://rapphub.com/install-relay.sh">出典 1</a></td></tr>
+            <tr><th scope="row">Claude Code Remote Control</th>
+              <td>TLS で Anthropic の API を通ります <a class="src" href="https://code.claude.com/docs/en/remote-control#connection-and-security">出典 6</a></td>
+              <td>Anthropic <a class="src" href="https://code.claude.com/docs/en/remote-control#connection-and-security">出典 6</a></td></tr>
+            <tr><th scope="row">Happy</th>
+              <td>Happy の中継（エンドツーエンド暗号化）か直接接続 <a class="src" href="https://happy.engineering/computers/">出典 7</a></td>
+              <td>Happy。中継サーバーのコードはリポジトリにあります <a class="src" href="https://github.com/slopus/happy">出典 8</a></td></tr>
+            <tr><th scope="row">Moshi</th>
+              <td>SSH か Mosh。Tailscale なら公開 IP がなくてもつながります <a class="src" href="https://getmoshi.app/">出典 9</a></td>
+              <td>ターミナル自体はなし。スマホを起こすイベントは Moshi のサーバーを通ります <a class="src" href="https://getmoshi.app/">出典 9</a></td></tr>
+            <tr><th scope="row">SSH + tmux</th>
+              <td>SSH で届く方法なら何でも。Mosh なら移動しても切れません <a class="src" href="https://mosh.org/">出典 10</a></td>
+              <td>あなた <a class="src" href="https://github.com/tmux/tmux">出典 11</a></td></tr>
+          </tbody>
+        </table>
+        </div>
+        <p>詳しい比較は <a href="/ja/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control と rApp の比較</a> をご覧ください。</p>
+
+        <h2>試してみる</h2>
+        <p>パブリックベータ期間中は無料で、アカウント登録もいりません。<a href="/?lang=ja#downloads">ダウンロードを選ぶ</a>。iPhone・iPad では <a href="https://testflight.apple.com/join/mfmv8HYv">TestFlight ベータ版に参加</a>してください。</p>
+
+        <section class="sources" aria-labelledby="sources">
+          <h2 id="sources">出典</h2>
+          <p class="asof">情報は 2026-12-20 時点のものです。</p>
+          <ol>
+          <li><a href="https://rapphub.com/install-relay.sh">rApp — relay install script (install-relay.sh)</a><br><span class="url">https://rapphub.com/install-relay.sh</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">rApp — self-hosted relay (Docker)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md</span></li>
+          <li><a href="https://rapphub.com/privacy.html">rApp privacy policy</a><br><span class="url">https://rapphub.com/privacy.html</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/README.md">rApp README (Program status)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/README.md</span></li>
+          <li><a href="https://rapphub.com/?lang=ja#faq">rapphub.com — FAQ（日本語）</a><br><span class="url">https://rapphub.com/?lang=ja#faq</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#connection-and-security">Claude Code docs: Remote Control — Connection and security</a><br><span class="url">https://code.claude.com/docs/en/remote-control#connection-and-security</span></li>
+          <li><a href="https://happy.engineering/computers/">Happy — Computers</a><br><span class="url">https://happy.engineering/computers/</span></li>
+          <li><a href="https://github.com/slopus/happy">slopus/happy on GitHub (README, MIT license)</a><br><span class="url">https://github.com/slopus/happy</span></li>
+          <li><a href="https://getmoshi.app/">Moshi — home page and FAQ</a><br><span class="url">https://getmoshi.app/</span></li>
+          <li><a href="https://mosh.org/">Mosh — mosh.org</a><br><span class="url">https://mosh.org/</span></li>
+          <li><a href="https://github.com/tmux/tmux">tmux/tmux on GitHub (README, ISC license)</a><br><span class="url">https://github.com/tmux/tmux</span></li>
+          </ol>
+        </section>
+        <nav class="related" aria-labelledby="related">
+          <h2 id="related">関連ページ</h2>
+          <ul>
+          <li><a href="/ja/guides/approve-claude-code-prompts-from-iphone">Claude Code の権限確認を iPhone で承認する</a></li>
+          <li><a href="/ja/guides/opencode-deepseek-on-remote-linux">リモートの Linux マシンの OpenCode + DeepSeek をスマホから使う</a></li>
+          <li><a href="/ja/guides/approve-agent-prompts-from-phone">Codex・OpenCode・Antigravity（agy）の確認をスマホで承認する</a></li>
+          <li><a href="/ja/guides/coding-agents-on-several-computers">複数のマシンのコーディングエージェントを 1 台のスマホで管理する</a></li>
+          <li><a href="/ja/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control と rApp の比較</a></li>
+          </ul>
+        </nav>
+      </article>
+    </main>
+    <footer><span>rapphub.com</span><div class="footer-links"><a href="/?lang=ja">rApp ホーム</a><a href="https://github.com/wizlijun/rapp">GitHub ↗</a><a href="/privacy.html?lang=ja">プライバシー ↗</a><span>GPL-3.0</span></div></footer>
+  </div>
+</body>
+</html>

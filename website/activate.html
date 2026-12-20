@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="zh-Hans" data-theme="avatar">
+<html lang="en" data-theme="avatar">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#0c1418">
-  <title>生成你的 rapp key</title>
+  <title>Generate your rApp key</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./activate.js"></script>
 </head>
@@ -14,26 +14,27 @@
   <div class="shell">
     <header>
       <a class="wordmark" href="./" aria-label="rApp home"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
+      <nav aria-label="Language"><a href="?lang=en" lang="en" data-language="en" aria-current="page">EN</a><a href="?lang=ja" lang="ja" data-language="ja">日本語 (Beta)</a><a href="?lang=zh" lang="zh-Hans" data-language="zh">中文</a></nav>
     </header>
     <main class="activate">
-      <h1>生成你的 rapp key</h1>
+      <h1 data-i18n="title">Generate your rApp key</h1>
 
       <section id="ready" hidden>
-        <p>接入点</p>
+        <p data-i18n="relayLabel">Relay address</p>
         <p><code id="ready-endpoint" class="activate-value"></code></p>
-        <p class="intro">点下面的按钮，生成只属于你的 key。这个链接只能用一次。</p>
-        <button id="go" class="primary" type="button">生成我的 key</button>
-        <p id="busy" class="activate-note" hidden>正在生成…</p>
+        <p class="intro" data-i18n="intro">Press the button below to get a key that is yours alone. This link works only once.</p>
+        <button id="go" class="primary" type="button" data-i18n="go">Generate my key</button>
+        <p id="busy" class="activate-note" data-i18n="busy" hidden>Generating…</p>
       </section>
 
       <section id="done" hidden>
-        <p class="activate-warn">只显示这一次。请先复制保存好。</p>
-        <p>接入点</p>
-        <p><code id="done-endpoint" class="activate-value"></code> <button id="copy-endpoint" class="activate-copy" type="button">复制</button></p>
-        <p>key</p>
-        <p><code id="done-key" class="activate-value"></code> <button id="copy-key" class="activate-copy" type="button">复制</button></p>
-        <p class="intro">在你的每台设备上打开 rapp：设备 → 本机，填入接入点和 key。设备之间会自动互信。</p>
-        <p class="activate-note">没抄下来、关掉了页面？请联系管理员重新发送。</p>
+        <p class="activate-warn" data-i18n="once">You will see this only once. Copy it and keep it somewhere safe.</p>
+        <p data-i18n="relayLabel">Relay address</p>
+        <p><code id="done-endpoint" class="activate-value"></code> <button id="copy-endpoint" class="activate-copy" type="button" data-i18n="copy">Copy</button></p>
+        <p data-i18n="keyLabel">Key</p>
+        <p><code id="done-key" class="activate-value"></code> <button id="copy-key" class="activate-copy" type="button" data-i18n="copy">Copy</button></p>
+        <p class="intro" data-i18n="next">On each of your devices, open rApp and go to 设备 → 本机 (Devices → This device). Enter the relay address (接入点) and the key. Your devices then trust each other on their own.</p>
+        <p class="activate-note" data-i18n="lost">Closed the page before you saved them? Ask the admin to send you a new link.</p>
       </section>
 
       <p id="error" class="activate-warn" role="alert" hidden></p>

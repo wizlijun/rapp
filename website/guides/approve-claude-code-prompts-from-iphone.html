@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" data-theme="avatar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1418">
+  <title>Approve Claude Code permission prompts from your iPhone — rApp</title>
+  <meta name="description" content="Run Claude Code in an rApp terminal on your Mac or Linux computer and allow or deny its permission prompts from your iPhone with one tap. What you need, what you can answer, and the limits.">
+  <link rel="canonical" href="https://rapphub.com/guides/approve-claude-code-prompts-from-iphone">
+  <link rel="alternate" hreflang="en" href="https://rapphub.com/guides/approve-claude-code-prompts-from-iphone">
+  <link rel="alternate" hreflang="ja" href="https://rapphub.com/ja/guides/approve-claude-code-prompts-from-iphone">
+  <link rel="alternate" hreflang="x-default" href="https://rapphub.com/guides/approve-claude-code-prompts-from-iphone">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%23020a04'/%3E%3Ctext x='8' y='29' fill='%237dff9e' font-family='monospace' font-size='30'%3Er%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/compare.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <a class="wordmark" href="/" aria-label="rApp home"><span class="brand-mark" aria-hidden="true">r</span>rApp<span class="cursor" aria-hidden="true">_</span></a>
+      <nav aria-label="Language"><a href="/guides/approve-claude-code-prompts-from-iphone" lang="en" hreflang="en" aria-current="page">EN</a><a href="/ja/guides/approve-claude-code-prompts-from-iphone" lang="ja" hreflang="ja">日本語 (Beta)</a></nav>
+    </header>
+    <main class="doc">
+      <article>
+        <h1>How to approve Claude Code permission prompts from your iPhone</h1>
+
+        <p class="lead">Start Claude Code in an rApp terminal on your Mac or Linux computer, and install rApp on your iPhone from the TestFlight beta. When Claude Code asks for permission, the request shows up under Needs you on the phone, and one tap allows or denies it. rApp never answers for you, and it does not send push notifications yet.</p>
+        <p class="asof">Information as of 2026-12-20. Sources are linked after each answer.</p>
+
+        <h2>What do I need?</h2>
+        <ul>
+          <li>On the computer: rApp for macOS or Linux, and Claude Code 2.1.295 or later. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a> <a class="src" href="https://github.com/wizlijun/rapp#install">source 2</a></li>
+          <li>On the iPhone or iPad: rApp from the TestFlight beta, iOS 17 or later. <a class="src" href="https://testflight.apple.com/join/mfmv8HYv">source 3</a> <a class="src" href="https://github.com/wizlijun/rapp#install">source 2</a></li>
+          <li>No rApp account. rApp is free during the public beta. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
+        </ul>
+
+        <h2>How do I set it up?</h2>
+        <ol>
+          <li>Install rApp on the computer and on the iPhone (<a href="/#downloads">downloads</a>).</li>
+          <li>On the same Wi-Fi, scan the QR code that rApp shows on the computer.</li>
+          <li>On the iPhone, tap the computer’s Terminals, then New, and run <code>claude</code>. On a Mac you can also run <code>/Applications/rapp.app/Contents/MacOS/rapp-term run -- claude</code> in a terminal you already use. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source 5</a></li>
+          <li>When Claude Code asks, its card appears under Needs you. Tap to allow or deny. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></li>
+        </ol>
+
+        <h2>Which prompts can I answer on the iPhone?</h2>
+        <p>Permission requests: allow or deny. Questions with options: pick one. Plans: approve them. The question that asks whether you trust a folder has a card too. Anything the card cannot show in full, open the session and answer in the terminal. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart">source 6</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">source 7</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></p>
+
+        <h2>What about Claude Code sessions I already have open?</h2>
+        <p>They do not show up. rApp sees only agents that run in an rApp terminal. Start them again in one; <code>claude --continue</code> picks up the conversation. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source 5</a></p>
+
+        <h2>Does it work with an API key?</h2>
+        <p>Yes. rApp runs the <code>claude</code> command in a terminal on your computer, so Claude Code signs in the way it already does. Claude Code Remote Control is different: it needs a Claude plan and does not support API keys. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source 5</a> <a class="src" href="https://code.claude.com/docs/en/remote-control#requirements">source 8</a></p>
+
+        <h2>Will my iPhone notify me?</h2>
+        <p>Not yet. Open rApp: Needs you lists every request that is waiting, from every computer. <a class="src" href="https://rapphub.com/#faq">source 4</a> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></p>
+
+        <h2>Can rApp approve things for me?</h2>
+        <p>No. rApp types into Claude Code only what you send or tap. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></p>
+
+        <h2>Do I have to be on the same Wi-Fi?</h2>
+        <p>No. On the same Wi-Fi, rApp connects directly. Away from it, you need a relay that you run on a Linux server with Docker. <a href="/guides/reach-agents-away-from-wifi">How to set up a relay</a>. <a class="src" href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">source 9</a></p>
+
+        <h2>What are the limits today?</h2>
+        <ul>
+          <li>No push notifications. Open rApp to see what is waiting. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
+          <li>Claude Code inside tmux reports no status, even in an rApp terminal. <a class="src" href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">source 5</a></li>
+          <li>On iPhone and iPad, rApp is a TestFlight beta only. <a class="src" href="https://testflight.apple.com/join/mfmv8HYv">source 3</a></li>
+          <li>We have checked this with agents on Mac and Linux computers only. <a class="src" href="https://rapphub.com/#faq">source 4</a></li>
+        </ul>
+
+        <h2>What else can do this?</h2>
+        <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Product</th><th scope="col">Claude Code prompts on the iPhone</th><th scope="col">Other agents</th><th scope="col">Source code</th></tr></thead>
+          <tbody>
+            <tr class="us"><th scope="row">rApp</th>
+              <td>One tap on the card under Needs you <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td>
+              <td>Codex, Antigravity CLI (agy), OpenCode, dsh-&#8288;tui <span class="nw">(pre-release)</span> <a class="src" href="https://github.com/wizlijun/rapp/blob/main/README.md">source 1</a></td>
+              <td>Open source, GPL-3.0 <a class="src" href="https://github.com/wizlijun/rapp/blob/main/LICENSE">source 10</a></td></tr>
+            <tr><th scope="row">Claude Code Remote Control</th>
+              <td>In the Claude app, with push notifications <a class="src" href="https://code.claude.com/docs/en/remote-control">source 11</a> <a class="src" href="https://code.claude.com/docs/en/remote-control#mobile-push-notifications">source 12</a></td>
+              <td>Claude Code only <a class="src" href="https://code.claude.com/docs/en/remote-control">source 11</a></td>
+              <td>Not open source <a class="src" href="https://github.com/anthropics/claude-code/blob/main/LICENSE.md">source 13</a></td></tr>
+            <tr><th scope="row">Happy</th>
+              <td>Answer the permission request in the Happy app <a class="src" href="https://happy.engineering/mobile-app/">source 14</a></td>
+              <td>Codex, Grok, Gemini and more <a class="src" href="https://github.com/slopus/happy">source 15</a></td>
+              <td>Open source, MIT <a class="src" href="https://github.com/slopus/happy">source 15</a></td></tr>
+            <tr><th scope="row">Moshi</th>
+              <td>From its inbox with moshi-hook; 5 approvals to try on the free plan <a class="src" href="https://getmoshi.app/docs/hooks">source 16</a> <a class="src" href="https://getmoshi.app/pricing">source 17</a></td>
+              <td>Any terminal agent <a class="src" href="https://getmoshi.app/">source 18</a></td>
+              <td>License not stated on its site <a class="src" href="https://getmoshi.app/">source 18</a></td></tr>
+            <tr><th scope="row">SSH + tmux</th>
+              <td>Type the answer in the terminal <a class="src" href="https://github.com/tmux/tmux">source 19</a></td>
+              <td>Any terminal program <a class="src" href="https://github.com/tmux/tmux">source 19</a></td>
+              <td>tmux: ISC <a class="src" href="https://github.com/tmux/tmux">source 19</a></td></tr>
+          </tbody>
+        </table>
+        </div>
+        <p>If you use only Claude Code on a Claude plan, Remote Control is built in and may be all you need. A longer side-by-side: <a href="/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control vs rApp</a>.</p>
+
+        <h2>Try it</h2>
+        <p>Free during the public beta. No account. <a href="/#downloads">Choose your download</a>, or on iPhone and iPad <a href="https://testflight.apple.com/join/mfmv8HYv">join the TestFlight beta</a>.</p>
+
+
+        <section class="sources" aria-labelledby="sources">
+          <h2 id="sources">Sources</h2>
+          <p class="asof">Information as of 2026-12-20.</p>
+          <ol>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/README.md">rApp README (Program status)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/README.md</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#install">rApp README — Install</a><br><span class="url">https://github.com/wizlijun/rapp#install</span></li>
+          <li><a href="https://testflight.apple.com/join/mfmv8HYv">rApp TestFlight beta</a><br><span class="url">https://testflight.apple.com/join/mfmv8HYv</span></li>
+          <li><a href="https://rapphub.com/#faq">rapphub.com — FAQ</a><br><span class="url">https://rapphub.com/#faq</span></li>
+          <li><a href="https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal">rApp README — Start your agents in an rApp terminal</a><br><span class="url">https://github.com/wizlijun/rapp#start-your-agents-in-an-rapp-terminal</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart">rApp source — keys per agent (reply_table.dart)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_table.dart</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart">rApp source — phone reply cards (reply_model.dart)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/gui/lib/phone/reply_model.dart</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#requirements">Claude Code docs: Remote Control — Requirements</a><br><span class="url">https://code.claude.com/docs/en/remote-control#requirements</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md">rApp — self-hosted relay (Docker)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/docker/relay/README.md</span></li>
+          <li><a href="https://github.com/wizlijun/rapp/blob/main/LICENSE">rApp — LICENSE (GPL-3.0)</a><br><span class="url">https://github.com/wizlijun/rapp/blob/main/LICENSE</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control">Claude Code docs: Remote Control</a><br><span class="url">https://code.claude.com/docs/en/remote-control</span></li>
+          <li><a href="https://code.claude.com/docs/en/remote-control#mobile-push-notifications">Claude Code docs: Remote Control — Mobile push notifications</a><br><span class="url">https://code.claude.com/docs/en/remote-control#mobile-push-notifications</span></li>
+          <li><a href="https://github.com/anthropics/claude-code/blob/main/LICENSE.md">anthropics/claude-code — LICENSE.md</a><br><span class="url">https://github.com/anthropics/claude-code/blob/main/LICENSE.md</span></li>
+          <li><a href="https://happy.engineering/mobile-app/">Happy — Claude Code Mobile App for iPhone and Android</a><br><span class="url">https://happy.engineering/mobile-app/</span></li>
+          <li><a href="https://github.com/slopus/happy">slopus/happy on GitHub (README, MIT license)</a><br><span class="url">https://github.com/slopus/happy</span></li>
+          <li><a href="https://getmoshi.app/docs/hooks">Moshi docs — moshi-hook</a><br><span class="url">https://getmoshi.app/docs/hooks</span></li>
+          <li><a href="https://getmoshi.app/pricing">Moshi — Pricing</a><br><span class="url">https://getmoshi.app/pricing</span></li>
+          <li><a href="https://getmoshi.app/">Moshi — home page and FAQ</a><br><span class="url">https://getmoshi.app/</span></li>
+          <li><a href="https://github.com/tmux/tmux">tmux/tmux on GitHub (README, ISC license)</a><br><span class="url">https://github.com/tmux/tmux</span></li>
+          </ol>
+        </section>
+        <nav class="related" aria-labelledby="related">
+          <h2 id="related">Related</h2>
+          <ul>
+          <li><a href="/guides/opencode-deepseek-on-remote-linux">Use OpenCode with DeepSeek on a remote Linux computer from your phone</a></li>
+          <li><a href="/guides/reach-agents-away-from-wifi">Reach your coding agents from your phone away from your Wi-Fi</a></li>
+          <li><a href="/guides/approve-agent-prompts-from-phone">Approve Codex, OpenCode and Antigravity (agy) prompts from your phone</a></li>
+          <li><a href="/guides/coding-agents-on-several-computers">Manage coding agents on several computers from one phone</a></li>
+          <li><a href="/compare/claude-code-remote-control-vs-rapp">Claude Code Remote Control vs rApp</a></li>
+          </ul>
+        </nav>
+      </article>
+    </main>
+    <footer><span>rapphub.com</span><div class="footer-links"><a href="/">rApp home</a><a href="https://github.com/wizlijun/rapp">GitHub ↗</a><a href="/privacy.html">Privacy ↗</a><span>GPL-3.0</span></div></footer>
+  </div>
+</body>
+</html>
