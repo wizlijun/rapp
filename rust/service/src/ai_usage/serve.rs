@@ -79,12 +79,11 @@ pub fn budget(state: &State) -> Value {
         .and_then(|d| rapp_patrol::config::Config::load(&d).ok())
         .map_or(super::budget::DEFAULT_SHARE, |c| c.maze.share);
     let now = super::time::now();
-    let today = super::time::day(now);
+    let local = chrono::Local.timestamp_opt(now, 0).single().map(|d| d.naive_local()).unwrap_or_default();
     let guard = s.store.lock().unwrap();
     let Some(store) = guard.as_ref() else { return err("no data") };
-    let b = super::budget::budget_of(&store.daily, &today, share);
+    let b = super::budget::budget_for(&store.daily, local, share);
     drop(guard);
-    let local = chrono::Local.timestamp_opt(now, 0).single().map(|d| d.naive_local()).unwrap_or_default();
     let (from, until) = super::budget::quota_window(local);
     let unix = |t: chrono::NaiveDateTime| chrono::Local.from_local_datetime(&t).earliest().map_or(0, |d| d.timestamp());
     json!({"ok": true, "week": b.week, "daily": b.daily, "share": b.share, "maze": b.maze, "window": {"from": unix(from), "until": unix(until)}})

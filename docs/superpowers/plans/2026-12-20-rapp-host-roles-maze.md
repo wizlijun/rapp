@@ -15,7 +15,7 @@
 - 名字（设计稿 §2）：界面英文 Roles / Project manager / Gardener / Quota / The Maze / Nap / Dream / Back online / Dream window / Stay awake / Maze notes；中文 职责 / 项目经理 / 畅想家 / 额度 / 迷宫 / 小睡 / 梦境 / 上线 / 梦境时段 / 这些时候不睡 / 迷宫笔记；日文照设计稿 §2 的表，标「待母语审」。对外不写出处。
 - 额度 5 档：关 / 5% / 10% / 20% / 30%（日预算的），默认 30%，最高 30%。`share` 只能是 0 / 5 / 10 / 20 / 30，0 就是关。
 - 数字（§13，先用这些）：小睡前空闲 20 分钟、每次最多 15 分钟、余力不低于 40、订阅余量不低于 20%、东家 30 分钟没动静才进梦境、05:00 以前算半夜起来、上线后 2 分钟收尾。梦境时段默认 22:00–10:00，自动调最宽 14 小时，看过去 14 天，每周一调。
-- 一份额度管「中午 12 点到第二天中午 12 点」（本地时间）。日预算 = 今天之前 7 个本地日这台设备的 token 总量 ÷ 7（token 数 = input + cache_write + output，和 `rapp tokens daily` 一样算）。
+- 一份额度管「中午 12 点到第二天中午 12 点」（本地时间）。日预算 = 这份额度开始那天（窗口起点的本地日期）之前 7 个本地日这台设备的 token 总量 ÷ 7（token 数 = input + cache_write + output，和 `rapp tokens daily` 一样算）。按窗口起点算，同一个中午到中午里额度不会在半夜 0 点变（组 A 终审 12-20 改；用 `budget_for`）。
 - 不睡的三条不能关；每分钟查一次，一条不满足就醒。普通 Host（没有角色）永远不进迷宫。读不到中心服务就不进迷宫，在里面的就上线。
 - 迷宫里 Host 只读、只想；只往 Host 目录的 `lab/ideas.md` 末尾追加；不派活、不对外发、不改代码、不往别处写。迷宫笔记一天最多一次，走 `rapp host emit`（和日报同一条路）。
 - `rapp-host.json` 的 `maze` 东家在设置页改，Host 不改（技能里写明；`rapp-host.json` 本来就在盯着的文件里）。
@@ -272,6 +272,7 @@ pub struct Budget { pub week: u64, pub daily: u64, pub share: u8, pub maze: u64 
 pub fn day_tokens(row: &Value) -> u64;                       // input + cache_write + output
 pub fn budget_of(daily: &BTreeMap<String, Value>, today: &str, share: u8) -> Budget;
 pub fn quota_window(local: chrono::NaiveDateTime) -> (chrono::NaiveDateTime, chrono::NaiveDateTime); // 中午到中午
+pub fn budget_for(daily: &BTreeMap<String, Value>, local: chrono::NaiveDateTime, share: u8) -> Budget; // = budget_of(窗口起点那天)；服务和 Task 8 都用它
 ```
 
   IPC `{"cmd":"ai_usage_budget"}` → `{"ok":true,"week","daily","share","maze","window":{"from":<unix s>,"until":<unix s>}}`；AI 用量没开或没数据时照 `tokens` 的现有错误（`component_off`、`no data`）。Task 9 会往里加 `used`。
