@@ -244,7 +244,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "components" if cmd["device"].is_string() => components_at(state, &cmd).await,
                     "components" => crate::components::serve::list(state),
                     "ai_usage_daily" | "ai_usage_tasks" if cmd["device"].is_string() => ai_usage_at(state, &cmd).await,
-                    "ai_usage" | "ai_usage_daily" | "ai_usage_tasks" | "ai_usage_refresh" | "ai_usage_link" | "ai_usage_clear" => {
+                    "ai_usage" | "ai_usage_daily" | "ai_usage_budget" | "ai_usage_tasks" | "ai_usage_refresh" | "ai_usage_link" | "ai_usage_clear" => {
                         crate::ai_usage::serve::ipc(state, &cmd).await
                     }
                     "tokens_all" => tokens_all(state, &cmd).await,

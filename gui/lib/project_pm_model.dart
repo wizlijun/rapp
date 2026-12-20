@@ -37,6 +37,17 @@ abstract class PmLogic {
     String? own,
     required Iterable<String> known,
   });
+
+  /// 畅想家 (host roles and maze spec §4): the device id in `free.gardener`; null when there is none.
+  Future<String?> gardener(Object? data);
+
+  /// The document with the gardener set to [device] (null: removed), or why not (`bad_id`, `not_same_key`).
+  Future<({Object? data, String? refused})> changeGardener(
+    Object? data, {
+    required String? device,
+    String? own,
+    required Iterable<String> known,
+  });
 }
 
 /// Why 项目经理 can be neither read nor set now.
@@ -116,6 +127,7 @@ class ProjectPms extends ChangeNotifier {
   final DateTime Function() _clock;
 
   Map<String, String> _pms = const {};
+  String? _gardener;
   bool _loaded = false;
   PmBlock? _blocked;
   DateTime? _readAt;
@@ -124,6 +136,12 @@ class ProjectPms extends ChangeNotifier {
 
   /// The device id of [project]'s manager; null when it has none (or nothing was read yet: see [loaded]).
   String? pmOf(String project) => _pms[project];
+
+  /// The projects [device] manages.
+  Set<String> projectsOf(String device) => {for (final e in _pms.entries) if (e.value == device) e.key};
+
+  /// 畅想家's device id; null when there is none (or nothing was read yet: see [loaded]).
+  String? get gardener => _gardener;
 
   /// Whether the document was read at least once.
   bool get loaded => _loaded;
@@ -152,6 +170,7 @@ class ProjectPms extends ChangeNotifier {
     try {
       final (_, data) = await c!.read();
       _pms = await l!.read(data);
+      _gardener = await l.gardener(data);
       _loaded = true;
       _blocked = null;
     } catch (_) {
@@ -192,16 +211,11 @@ class ProjectPms extends ChangeNotifier {
       for (var i = 0; i < 2; i++) {
         final r = await l!.change(data, project: project, device: device, own: me, known: known);
         if (r.refused case final code?) throw PmFailed(pmRefusedWords(code), code: code);
-        final stale = await c.write(max(_clock().millisecondsSinceEpoch, base + 1), base, r.data);
-        if (stale == null) {
-          _pms = await l.read(r.data);
-          _loaded = true;
-          _blocked = null;
-          _readAt = _clock();
-          _tell();
-          return;
+        if (await _wrote(c, l, base, r.data) case final stale?) {
+          (base, data) = stale;
+          continue;
         }
-        (base, data) = stale;
+        return;
       }
       throw PmFailed(rootNow.projectPmKeepsChanging);
     } on PmFailed {
@@ -209,6 +223,45 @@ class ProjectPms extends ChangeNotifier {
     } catch (_) {
       throw PmFailed(pmBlockWords(PmBlock.unreachable));
     }
+  }
+
+  /// Makes [device] 畅想家, in place of the one there is (only one per key), or removes it (null). As [set]: read,
+  /// change, write, once more on a copy that changed meanwhile. Throws [PmFailed].
+  Future<void> setGardener(String? device) async {
+    final (c, l, why) = _reach();
+    if (why != null) throw PmFailed(pmBlockWords(why));
+    try {
+      final me = own();
+      final known = device == null || device == me ? const <String>{} : await c!.devices();
+      var (base, data) = await c!.read();
+      for (var i = 0; i < 2; i++) {
+        final r = await l!.changeGardener(data, device: device, own: me, known: known);
+        if (r.refused case final code?) throw PmFailed(pmRefusedWords(code), code: code);
+        if (await _wrote(c, l, base, r.data) case final stale?) {
+          (base, data) = stale;
+          continue;
+        }
+        return;
+      }
+      throw PmFailed(rootNow.projectPmKeepsChanging);
+    } on PmFailed {
+      rethrow;
+    } catch (_) {
+      throw PmFailed(pmBlockWords(PmBlock.unreachable));
+    }
+  }
+
+  /// Writes [data] over the copy at [base] and takes it as read: null when written, the copy there now when not.
+  Future<(int, Object?)?> _wrote(PmCenter c, PmLogic l, int base, Object? data) async {
+    final stale = await c.write(max(_clock().millisecondsSinceEpoch, base + 1), base, data);
+    if (stale != null) return stale;
+    _pms = await l.read(data);
+    _gardener = await l.gardener(data);
+    _loaded = true;
+    _blocked = null;
+    _readAt = _clock();
+    _tell();
+    return null;
   }
 
   void _tell() {
@@ -274,4 +327,15 @@ class HubPmLogic implements PmLogic {
     String? own,
     required Iterable<String> known,
   }) => hub.ctxPmChange(data, project: project, device: device, own: own, known: known);
+
+  @override
+  Future<String?> gardener(Object? data) => hub.ctxGardenerRead(data);
+
+  @override
+  Future<({Object? data, String? refused})> changeGardener(
+    Object? data, {
+    required String? device,
+    String? own,
+    required Iterable<String> known,
+  }) => hub.ctxGardenerChange(data, device: device, own: own, known: known);
 }

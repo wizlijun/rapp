@@ -43,6 +43,97 @@ impl Default for LessonRules {
     }
 }
 
+/// The quota shares (额度) the owner may give, in % of the daily budget; 0 is off.
+pub const MAZE_SHARES: [u8; 5] = [0, 5, 10, 20, 30];
+
+/// `maze.nap` (小睡): whether the Host may nap when it is idle, after how long idle and for how long at most.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NapRules {
+    pub on: bool,
+    pub idle_minutes: u32,
+    pub max_minutes: u32,
+}
+
+/// `maze.dream` (梦境时段): the local window the Host may dream in, and whether it follows the owner's hours.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DreamRules {
+    pub start: chrono::NaiveTime,
+    pub end: chrono::NaiveTime,
+    pub adapt: bool,
+}
+
+/// `maze` (host-roles-maze spec): the owner's rules for the maze. The settings page writes the whole block; the Host
+/// never changes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MazeRules {
+    pub share: u8,
+    pub nap: NapRules,
+    pub dream: DreamRules,
+}
+
+impl Default for MazeRules {
+    fn default() -> MazeRules {
+        let hm = |h, m| chrono::NaiveTime::from_hms_opt(h, m, 0).expect("a valid time");
+        MazeRules {
+            share: 30,
+            nap: NapRules { on: true, idle_minutes: 20, max_minutes: 15 },
+            dream: DreamRules { start: hm(22, 0), end: hm(10, 0), adapt: true },
+        }
+    }
+}
+
+impl MazeRules {
+    /// `maze` read over the defaults; each key may be left out, one not known is refused.
+    fn parse(v: &Value) -> Result<MazeRules, String> {
+        let mut m = MazeRules::default();
+        for (k, v) in obj(v, "maze")? {
+            match k.as_str() {
+                "share" => {
+                    m.share = v
+                        .as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .filter(|n| MAZE_SHARES.contains(n))
+                        .ok_or("maze.share 只能是 0、5、10、20、30")?;
+                }
+                "nap" => {
+                    for (k, v) in obj(v, "maze.nap")? {
+                        let n = |lo: u64, hi: u64| {
+                            v.as_u64().filter(|n| (lo..=hi).contains(n)).map(|n| n as u32).ok_or(format!("maze.nap.{k} 要是 {lo} 到 {hi} 的整数"))
+                        };
+                        match k.as_str() {
+                            "on" => m.nap.on = v.as_bool().ok_or("maze.nap.on 要是 true 或 false")?,
+                            "idle_minutes" => m.nap.idle_minutes = n(5, 240)?,
+                            "max_minutes" => m.nap.max_minutes = n(1, 60)?,
+                            _ => return Err(format!("不认识 maze.nap.{k}")),
+                        }
+                    }
+                }
+                "dream" => {
+                    for (k, v) in obj(v, "maze.dream")? {
+                        let time = || {
+                            v.as_str()
+                                .filter(|s| s.len() == 5)
+                                .and_then(|s| chrono::NaiveTime::parse_from_str(s, "%H:%M").ok())
+                                .ok_or(format!("maze.dream.{k} 要是 HH:MM（00:00 到 23:59）"))
+                        };
+                        match k.as_str() {
+                            "start" => m.dream.start = time()?,
+                            "end" => m.dream.end = time()?,
+                            "adapt" => m.dream.adapt = v.as_bool().ok_or("maze.dream.adapt 要是 true 或 false")?,
+                            _ => return Err(format!("不认识 maze.dream.{k}")),
+                        }
+                    }
+                    if m.dream.start == m.dream.end {
+                        return Err("maze.dream 的 start 和 end 不能一样".into());
+                    }
+                }
+                _ => return Err(format!("不认识 maze.{k}")),
+            }
+        }
+        Ok(m)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub every_minutes: u64,
@@ -53,6 +144,7 @@ pub struct Config {
     pub max_events: usize,
     pub profile: Option<Profile>,
     pub lessons: LessonRules,
+    pub maze: MazeRules,
 }
 
 impl Default for Config {
@@ -73,6 +165,7 @@ impl Default for Config {
             max_events: 2000,
             profile: None,
             lessons: LessonRules::default(),
+            maze: MazeRules::default(),
         }
     }
 }
@@ -205,6 +298,7 @@ impl Config {
                         }
                     }
                 }
+                "maze" => c.maze = MazeRules::parse(v)?,
                 // Where builds of the model tier branch kept the confirmed rows before they moved to
                 // `.rapp-host/models-confirmed` (`models::CONFIRMED`); never released: read as nothing.
                 "models_confirmed" => {}
@@ -317,6 +411,34 @@ mod tests {
         ] {
             assert!(Config::parse(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn maze_defaults_and_parse() {
+        let d = Config::default();
+        assert_eq!(d.maze.share, 30);
+        assert_eq!((d.maze.nap.on, d.maze.nap.idle_minutes, d.maze.nap.max_minutes), (true, 20, 15));
+        assert_eq!((d.maze.dream.start.to_string(), d.maze.dream.end.to_string(), d.maze.dream.adapt), ("22:00:00".into(), "10:00:00".into(), true));
+        let init: Value = serde_json::from_str(&Config::default_json()).unwrap();
+        assert!(init.get("maze").is_none(), "rapp host init writes no maze");
+        let c = Config::parse(&json!({"maze": {"share": 0, "nap": {"on": false}, "dream": {"start": "23:30", "end": "07:00", "adapt": false}}})).unwrap();
+        assert_eq!((c.maze.share, c.maze.nap.on, c.maze.nap.idle_minutes), (0, false, 20));
+        assert_eq!(c.maze.dream.start.format("%H:%M").to_string(), "23:30");
+        for share in MAZE_SHARES {
+            assert_eq!(Config::parse(&json!({"maze": {"share": share}})).unwrap().maze.share, share);
+        }
+        for bad in [
+            json!({"maze": {"share": 15}}), json!({"maze": {"share": 40}}), json!({"maze": {"zq": 1}}),
+            json!({"maze": {"nap": {"idle_minutes": 0}}}), json!({"maze": {"nap": {"max_minutes": 61}}}),
+            json!({"maze": {"dream": {"start": "25:00"}}}), json!({"maze": {"dream": {"start": "10:00", "end": "10:00"}}}),
+            json!({"maze": 3}),
+            json!({"maze": {"nap": {"zq": 1}}}), json!({"maze": {"dream": {"zq": 1}}}), json!({"maze": {"nap": {"on": 1}}}),
+            json!({"maze": {"nap": {"idle_minutes": 4}}}), json!({"maze": {"nap": {"idle_minutes": 241}}}), json!({"maze": {"nap": {"max_minutes": 0}}}),
+            json!({"maze": {"dream": {"start": "9:5x"}}}), json!({"maze": {"dream": {"end": 7}}}), json!({"maze": {"dream": {"adapt": "yes"}}}),
+        ] {
+            assert!(Config::parse(&bad).is_err(), "{bad}");
+        }
+        assert_eq!(Config::parse(&json!({"maze": {"share": 15}})).unwrap_err(), "maze.share 只能是 0、5、10、20、30");
     }
 
     #[test]

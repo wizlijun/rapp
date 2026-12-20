@@ -2643,4 +2643,152 @@ class UiAL10nJa extends UiAL10n {
 
   @override
   String get hostSettingsSetUp => 'ホストを設定';
+
+  @override
+  String get hostRolesHead => '役割';
+
+  @override
+  String get hostRolePm => 'プロジェクトマネージャー';
+
+  @override
+  String get hostRolePmNone => '担当プロジェクトなし';
+
+  @override
+  String get hostRolePmPick => '担当するプロジェクト';
+
+  @override
+  String get hostRoleGardener => 'ガーデナー';
+
+  @override
+  String hostRoleGardenerNow(String host, String device) {
+    return '今は $host · $device。オンにするとこのデバイスに替わります';
+  }
+
+  @override
+  String get hostRolesPlainNote => 'どちらも担当しなければ普通のホストで、迷宮には入りません';
+
+  @override
+  String hostRoleSwitchConfirm(String host, String device) {
+    return 'このホストをガーデナーにしますか？$host · $device はガーデナーでなくなります。';
+  }
+
+  @override
+  String hostRolePmOffConfirm(int n) {
+    return 'プロジェクトマネージャーをやめますか？担当の $n 件のプロジェクトが外れます。';
+  }
+
+  @override
+  String get hostMazeHead => '迷宮';
+
+  @override
+  String get hostMazeQuota => '枠';
+
+  @override
+  String hostMazeQuotaStop(int pct) {
+    return '1 日の予算の $pct%';
+  }
+
+  @override
+  String get hostMazeQuotaOff => 'オフ';
+
+  @override
+  String get hostMazeNap => '仮眠';
+
+  @override
+  String hostMazeNapDesc(int n) {
+    return '$n 分空いたら';
+  }
+
+  @override
+  String hostMazeDream(String start, String end) {
+    return '夢の時間帯 $start–$end';
+  }
+
+  @override
+  String get hostMazeDreamAuto => '自動';
+
+  @override
+  String get hostMazeDreamTitle => '夢の時間帯';
+
+  @override
+  String get hostMazeDreamStart => '開始';
+
+  @override
+  String get hostMazeDreamEnd => '終了';
+
+  @override
+  String get hostMazeDreamAdapt => 'あなたの生活リズムに合わせて自動調整';
+
+  @override
+  String hostMazeAwake(String why) {
+    return '今は起きています：$why';
+  }
+
+  @override
+  String get hostMazeCanEnter => '今は迷宮に入れます';
+
+  @override
+  String get hostMazeInNap => '仮眠中';
+
+  @override
+  String get hostMazeInDream => '夢の中';
+
+  @override
+  String get hostMazeLocked => 'プロジェクトマネージャーかガーデナーを担当すると迷宮に入れます';
+
+  @override
+  String get hostMazeStayAwake => '眠らないとき';
+
+  @override
+  String hostMazeDetailsBudget(String maze, String daily, int pct) {
+    return '今夜は約 $maze トークン（先週の 1 日平均 $daily × $pct%）';
+  }
+
+  @override
+  String hostMazeDetailsSleep(String asleep, String wake) {
+    return '直近 14 日、あなたはだいたい $asleep に寝て $wake に起きています';
+  }
+
+  @override
+  String get hostMazeDetailsNoSleep => '生活リズムを知るにはまだ日数が足りません';
+
+  @override
+  String hostMazeDetailsChecks(String headroom, String sub, int terms) {
+    return '余力 $headroom · サブスク残り $sub · 作業中のターミナル $terms';
+  }
+
+  @override
+  String get hostTagPm => 'プロジェクトマネージャー';
+
+  @override
+  String get hostTagGardener => 'ガーデナー';
+
+  @override
+  String get hostRolePmNoProjects => 'まだプロジェクトがありません';
+
+  @override
+  String hostRolePmMoveConfirm(String list) {
+    return 'これらのプロジェクトはこのホストの担当に移ります：$list';
+  }
+
+  @override
+  String hostRolePmMoveItem(String project, String host, String device) {
+    return '$project（$host · $device）';
+  }
+
+  @override
+  String hostMazeDetailsLeft(String left, String used) {
+    return '今日の枠の残りは約 $left トークン（使用済み $used）';
+  }
+
+  @override
+  String get hostMazeDetailsLeftYes => '今日の枠はまだあります';
+
+  @override
+  String get hostMazeDetailsLeftNo => '今日の枠を使い切りました';
+
+  @override
+  String hostMazeDetailsBudgetShare(String maze, String daily, int pct) {
+    return 'この枠は約 $maze トークン（先週の 1 日平均 $daily × $pct%）';
+  }
 }

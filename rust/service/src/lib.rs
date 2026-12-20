@@ -7,6 +7,7 @@ mod app_left;
 mod auth;
 pub mod autolock;
 pub mod canvas;
+mod center_doc;
 mod channel;
 mod cm;
 mod companion;
@@ -589,6 +590,7 @@ impl Service {
             host_ctl: crate::host::Ctl::default(),
             host_tries: Default::default(),
             host_queue: Default::default(),
+            maze_view: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
@@ -629,6 +631,8 @@ impl Service {
             sink::spawn(state.clone()),
             outbox::spawn(state.clone()),
             gather::spawn(state.clone()),
+            // The owner typing here goes to the center service for the Hosts' maze (spec 2026-12-20 §8).
+            host::maze::seen::spawn(state.clone()),
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
             auth::spawn(state.clone()),
@@ -785,6 +789,7 @@ impl Service {
             host_ctl: crate::host::Ctl::default(),
             host_tries: Default::default(),
             host_queue: Default::default(),
+            maze_view: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();

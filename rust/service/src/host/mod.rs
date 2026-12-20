@@ -9,6 +9,7 @@ pub(crate) mod cron;
 pub(crate) mod harness_models;
 mod ledger;
 pub(crate) mod login;
+pub mod maze;
 pub(crate) mod plan;
 pub(crate) mod send;
 pub(crate) mod serve;

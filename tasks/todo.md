@@ -68,6 +68,20 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## Host 职责与迷宫：真机验收（规格 `docs/superpowers/specs/2026-12-20-rapp-host-roles-maze-design.md`，计划 `docs/superpowers/plans/2026-12-20-rapp-host-roles-maze.md`，分支 `feat/maze-s1s2`、`feat/maze-s3`、`feat/maze-s4s5`）
+
+三个分支都合进 main、发版以后做。先在每台 Host 的目录里重装一次技能（`rapp host install --harness <程序名>`），看到 `rapp-host-maze` 技能在。
+- [ ] Mac：Host 有角色（项目经理或畅想家）、额度不是「关」时，白天所有终端闲着 20 分钟，Host 进小睡，终端里收到「迷宫：小睡，最多 15 分钟，…」；小睡里在 Mac 上开一个终端跑命令（或在 AI 工具里干活），下一分钟内 Host 收到「上线：…，2 分钟内收尾」，不发迷宫笔记
+- [ ] Mac：夜里在梦境时段里放下手机、不碰电脑，30 分钟后 Host 收到「迷宫：梦境，…」，往 Host 目录的 `lab/ideas.md` 末尾加段落，别处不写
+- [ ] 起床线以前（默认时段 22:00–10:00 时是 05:00）打开 rApp 看一眼会话：Host 收到「上线：东家醒了一下，…」，不发迷宫笔记；放下 30 分钟、额度还有，又进梦境
+- [ ] 起床线以后打开 rApp：Host 上线，手机上收到一条迷宫笔记（成形的想法，每条有第一步和要东家定的；没有就一句「昨天没有成形的」）；当天不再进梦境，也不再发第二条
+- [ ] 普通 Host（没有角色）一夜不动：终端里没有「迷宫：」，`lab/ideas.md` 没有新内容
+- [ ] 把额度拉到 5%，等用完：Host 收到「上线：今天的额度用完了，…」，到第二天中午 12 点前不再进迷宫；`rapp tokens budget --maze` 的数对得上
+- [ ] 设置页「岗位」：职责两行（项目经理选项目、关掉要确认；畅想家在别的设备上时写「现在是 <Host> · <设备>」，打开要确认），和侧栏「项目」里的项目经理那一行同步；迷宫块的额度滑块 5 档、小睡开关、梦境时段对话框；改了算进「改了 N 处」，写入后 `rapp-host.json` 的 `maze` 跟着变；状态行「现在醒着：…」点开能看到三条的数、今晚的 token、14 天作息；身份带有「项目经理」「畅想家」标签；手机竖屏上下排
+- [ ] 普通 Host 的设置页：迷宫块整块灰着，写「担任项目经理或畅想家后才能进迷宫」
+- [ ] 英文界面：上面两条再看一遍，没有残留中文；日文看一遍不乱（待母语审）
+- [ ] Windows 上同一套（小睡、梦境、上线、额度、设置页），Windows 上「身体在干活」只看 rApp 开的终端
+
 ## 项目里结束的终端不再一张张出卡：真机检查（SF-261218-04，分支 `fix/project-ended-terms`）
 
 自动测试已过：flutter `test/ui/project_ended_test.dart`（10 个已结束成员不出卡、一行「已结束 10 个」；接回一个出卡、行变 9；清掉、全部清掉后行消失、成员移出；切项目来回、重连不回来；升级后没有记录的老成员自动移出；不记录终端的设备上自动移出；侧栏、切换器不出；自由区同样一行）。上面 SF-261215-01 那条「项目里钉住两个同目录同名、已结束的终端 → 只出一张占位卡」已经不适用：现在一张都不出。**只对专门新开的测试终端操作，不要清掉、接回别人的真终端。** 下面是真机：
@@ -5371,3 +5385,28 @@ widget 测试只证明手势分支走对；下面这些要真机。触屏一条�
 - [ ] 注意：环境里有 `DEEPSEEK_API_KEY` 时，dsh 启动会拿它去请求 `api.deepseek.com/models`。第三方中转的 key 用别的变量名（pi-ai 线路的 `apiKeyEnv` 指过去），别让它发到官方。
 - [ ] 真机（装了合并后的版本）：在 rApp 里开 dsh-tui（东家点允许），让它申请提权：卡片和手机出「允许一次 / 拒绝」，点了送 `a` / `r`；开它的程序用 `rapp term send <编号> a --no-enter --answer <号>` 被拒（only person）；卡片模型显示 V4F·H；`/model` 换成 pro 后卡片跟着变；结束 rApp 再恢复终端，预填 `dsh-tui --resume session-…`。
 - [ ] Windows 门禁没跑（Host 同意先合）：改了 rust/term、rust/service、rust/patrol 的共用代码，已列入 `tasks/windows-handoff-2026-12-18.md`。
+
+## Host 迷宫（组 B，feat/maze-s3）
+
+Task 5–9 在 `feat/maze-s3` 上做完，Host 负责 Windows 门禁和合并。规格 `docs/superpowers/specs/2026-12-20-rapp-host-roles-maze-design.md`，计划 `docs/superpowers/plans/2026-12-20-rapp-host-roles-maze.md`，报告 `/Users/bruce/rapp/agent/250068177/crew/maze-b-report.md`。终审留下的小问题，Host 12-20 定为先不修：
+
+- [ ] 按 Esc 前没看 Host 输入框里有没有打了一半的字。
+- [ ] 梦境时东家直接在 Host 终端里打字，既不算东家动静，也不算新活。
+- [ ] 每台设备每分钟要两次 `told`（东家动静的上报一次，迷宫判断一次），可以合成一次。
+- [ ] `ai_usage_budget` 算这一份从什么时候开始，和组件的算法不一样；跨夏令时的那一份，`used` 可能显示 0。
+- [ ] 组件停着的时候，东家第一次有动静会记晚；一次巡检只记最新的那次动静。
+- [ ] 组件在按 Esc 的那一刻被停掉，会丢掉还没存下的那一分钟状态（没有害处）。
+
+Host 12-21 定的下一单（合并单报告 `crew/maze-merge-report.md` §6）：
+
+- [ ] 读不到 `rapp-host.json`（没有或写坏了）时，`view_now` 还按默认 30% 给设置页看，实际组件不进迷宫。改成说「读不到」，带上原因，三种语言的字都要补。
+- [ ] `rapp tokens budget --json` 带上 `used`（服务的 `ai_usage_budget` 已经给了，CLI 没转出来）。
+
+## Host 职责与迷宫（组 A，feat/maze-s1s2）
+
+Task 1–4 在 `feat/maze-s1s2` 上做完，合进 `feat/maze`。报告 `/Users/bruce/rapp/agent/250068177/crew/maze-a-report.md` 第 5 节第 4 条。终审留下的小问题，Host 12-20 定为这一单不修：
+
+- [ ] `rapp ctx ls --all` 有畅想家、但没有任何项目时，还是 exit 1、JSON `ok:false`。
+- [ ] `rapp ctx pm free` 没有接假中心服务的端到端测试（像 `rust/cli/tests/ctx_pm.rs` 那样）。
+- [ ] `rapp tokens budget --maze` 早上跑也说「今晚迷宫额度约…」（字是计划定的）。
+- [ ] 服务的 `ai_usage_budget` 在异步线程上同步读 `rapp-host.json`（文件很小）。

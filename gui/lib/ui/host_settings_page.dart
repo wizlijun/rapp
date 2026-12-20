@@ -23,7 +23,10 @@ import '../l10n/ui_a/ui_a_l10n.dart';
 import '../l10n/words.dart';
 import '../model_tier.dart';
 import '../platform_caps.dart';
+import '../project_pm_model.dart';
+import '../l10n/root/root_now.dart';
 import '../term/attach_source.dart';
+import 'card_quit.dart' show confirmQuit;
 import 'command_fold.dart';
 import 'components_page.dart';
 import 'controls.dart' show RappButton;
@@ -38,6 +41,8 @@ import 'tokens.dart';
 import 'alert_marks.dart';
 import 'popup_motion.dart';
 import 'say_bar.dart';
+
+part 'host_roles.dart';
 
 // Words outside a widget, in the app's language ([currentLanguage]); widgets read `context.uiAWords`.
 UiAL10n get _w => lookupUiAL10n(currentLanguage.locale);
@@ -140,6 +145,10 @@ abstract class HostSettingsLink {
 
   /// A picture picked for the avatar, as PNG bytes small enough for `host_set`; null when cancelled.
   Future<Uint8List?> pickAvatar();
+
+  /// 「职责」 (host roles and maze spec §11): the managers and the gardener in the center service; null: the page shows
+  /// neither 「职责」 nor 「迷宫」, nor the band's tags.
+  HostRoles? get roles;
 }
 
 /// The longest side of an avatar as it is sent: the band shows it at 78, the ring box is 128.
@@ -218,6 +227,13 @@ class MainStateHostLink implements HostSettingsLink {
 
   @override
   bool get canPickAvatar => state.termPort?.attachSource != null;
+
+  @override
+  HostRoles? get roles => HostRoles(
+        pms: state.projectPms,
+        projectNames: () => {for (final p in state.projects) p.id: p.name},
+        info: state.pmDevice,
+      );
 
   @override
   Future<Uint8List?> pickAvatar() async {
@@ -441,11 +457,18 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     if (profiles != null) unawaited(profiles.load(_id));
     unawaited(_load());
     _clock = Timer.periodic(const Duration(seconds: 30), (_) => _redraw());
+    final roles = _roles = link.roles;
+    roles?.pms.addListener(_redraw);
+    if (roles != null) unawaited(roles.pms.refreshSoon());
   }
+
+  /// 「职责」, from the app; null: none on this page.
+  HostRoles? _roles;
 
   @override
   void dispose() {
     _clock?.cancel();
+    _roles?.pms.removeListener(_redraw);
     _apply.dispose();
     _comps?.removeListener(_onComps);
     _draft?.dispose();
@@ -796,6 +819,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   call: d.call,
                   onDuty: _item?.status == 'running',
                   deviceName: link.deviceName(_id),
+                  pm: _roles?.pms.projectsOf(_id).isNotEmpty ?? false,
+                  gardener: _roles != null && _roles!.pms.gardener == _id,
                 ),
                 Divider(height: t.stroke, color: t.line),
                 Expanded(child: _tabBody(context, tab, wide, short, d, profiles?.profileOf(_id))),
@@ -898,11 +923,44 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             SizedBox(height: tab == HostTab.profile ? 12 : 16),
             right,
           ],
+          if (tab == HostTab.post) ?_rolesRow(d, wide),
         ]),
       );
       // A phone scrolls; an iPad has room for every tab.
       return SingleChildScrollView(child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: content));
     });
+  }
+
+  /// 「职责」 and 「迷宫」 under the post's row (host roles and maze spec §11): side by side when wide, else roles first.
+  Widget? _rolesRow(HostSettingsDraft d, bool wide) {
+    final roles = _roles;
+    if (roles == null) return null;
+    final left = HostRolesBlock(deviceId: _id, pms: roles.pms, projectNames: roles.projectNames(), info: roles.info);
+    final maze = _got?['maze'];
+    final pms = roles.pms;
+    final right = HostMazeBlock(
+      d: d,
+      maze: maze is Map ? maze : null,
+      hasRole: hostHasRole(pms, _id),
+      editable: _hostEditable,
+      why: switch (pms.blocked) {
+        // Not known whether it has a role: say why, not that it has none (spec §6).
+        final b? when !pms.loaded => pmBlockWords(b),
+        // A service from before the maze would refuse the block (rapp-patrol `edit::KEYS`), and the rest of the 写入 with it.
+        _ when _got != null && maze == null => hostOldText,
+        _ => null,
+      },
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: wide
+          ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: left),
+              const SizedBox(width: 32),
+              Expanded(child: right),
+            ])
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [left, const SizedBox(height: 16), right]),
+    );
   }
 
   // 灵魂矩阵
@@ -2566,8 +2624,13 @@ class _Band extends StatelessWidget {
     required this.onDuty,
     required this.deviceName,
     this.asks,
+    this.pm = false,
+    this.gardener = false,
   });
   final String deviceId, name, call, deviceName;
+
+  /// The Host's roles, as tags after 叫你 (host roles and maze spec §11).
+  final bool pm, gardener;
 
   /// How many items of the ASK file wait for the owner; null: not known.
   final int? asks;
@@ -2605,6 +2668,10 @@ class _Band extends StatelessWidget {
     final w = context.uiAWords;
     final onDutyChip = chip(onDuty ? w.hostSettingsOnDuty : w.hostSettingsOffDuty, color: onDuty ? t.on : t.muted);
     final callChip = chip(call.isEmpty ? w.hostSettingsCallChipOwner : w.hostSettingsCallChip(call));
+    final tags = [
+      if (pm) KeyedSubtree(key: const Key('host-tag-pm'), child: chip(w.hostTagPm)),
+      if (gardener) KeyedSubtree(key: const Key('host-tag-gardener'), child: chip(w.hostTagGardener)),
+    ];
     final who = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
       nameText,
       SizedBox(height: short ? 0 : 4),
@@ -2613,9 +2680,14 @@ class _Band extends StatelessWidget {
           key: const Key('host-version-line'), maxLines: wide ? 1 : 2, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
       SizedBox(height: short ? 2 : 8),
       if (tight)
-        Row(children: [onDutyChip, const SizedBox(width: 8), Flexible(child: callChip)])
+        Row(children: [
+          onDutyChip,
+          const SizedBox(width: 8),
+          Flexible(child: callChip),
+          for (final g in tags) ...[const SizedBox(width: 8), Flexible(child: g)],
+        ])
       else
-        Wrap(spacing: 8, runSpacing: 4, children: [onDutyChip, callChip]),
+        Wrap(spacing: 8, runSpacing: 4, children: [onDutyChip, callChip, ...tags]),
     ]);
     final fill = p?.today.fill;
     final narrow = !wide && MediaQuery.sizeOf(context).width < _narrowAt;

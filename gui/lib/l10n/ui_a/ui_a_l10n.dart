@@ -4704,6 +4704,246 @@ abstract class UiAL10n {
   /// In en, this message translates to:
   /// **'Set up Host'**
   String get hostSettingsSetUp;
+
+  /// 岗位页「职责」块的标题（host roles and maze spec §11）
+  ///
+  /// In en, this message translates to:
+  /// **'Roles'**
+  String get hostRolesHead;
+
+  /// 「职责」块里项目经理那一行的名字
+  ///
+  /// In en, this message translates to:
+  /// **'Project manager'**
+  String get hostRolePm;
+
+  /// 项目经理那一行：这台 Host 一个项目都不管时
+  ///
+  /// In en, this message translates to:
+  /// **'Manages no projects'**
+  String get hostRolePmNone;
+
+  /// 选项目的对话框标题
+  ///
+  /// In en, this message translates to:
+  /// **'Projects'**
+  String get hostRolePmPick;
+
+  /// 「职责」块里畅想家那一行的名字：照看自由区和没归项目的想法
+  ///
+  /// In en, this message translates to:
+  /// **'Gardener'**
+  String get hostRoleGardener;
+
+  /// 畅想家在别的设备上时，这一行的小字
+  ///
+  /// In en, this message translates to:
+  /// **'Now {host} · {device}. Turn on to move it here'**
+  String hostRoleGardenerNow(String host, String device);
+
+  /// 「职责」块下面那行小字
+  ///
+  /// In en, this message translates to:
+  /// **'With neither role, it’s a plain Host and never enters the Maze'**
+  String get hostRolesPlainNote;
+
+  /// 打开畅想家、原来是别的设备时的确认
+  ///
+  /// In en, this message translates to:
+  /// **'Make this Host the gardener? {host} · {device} will stop being it.'**
+  String hostRoleSwitchConfirm(String host, String device);
+
+  /// 关掉项目经理时的确认
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{Stop being project manager? Its 1 project will be cleared.} other{Stop being project manager? Its {n} projects will be cleared.}}'**
+  String hostRolePmOffConfirm(int n);
+
+  /// 岗位页「迷宫」块的标题：有角色的 Host 空着时自己想事情
+  ///
+  /// In en, this message translates to:
+  /// **'The Maze'**
+  String get hostMazeHead;
+
+  /// 迷宫额度滑块左边的名字
+  ///
+  /// In en, this message translates to:
+  /// **'Quota'**
+  String get hostMazeQuota;
+
+  /// 额度滑块右边：这一档是日预算的百分之几
+  ///
+  /// In en, this message translates to:
+  /// **'{pct}% of daily budget'**
+  String hostMazeQuotaStop(int pct);
+
+  /// 额度滑块最左一档：不进迷宫
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get hostMazeQuotaOff;
+
+  /// 小睡开关那一行的名字：白天空着时短短想一会儿
+  ///
+  /// In en, this message translates to:
+  /// **'Nap'**
+  String get hostMazeNap;
+
+  /// 小睡那一行的说明
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{After 1 idle minute} other{After {n} idle minutes}}'**
+  String hostMazeNapDesc(int n);
+
+  /// 梦境时段那一行，点开改
+  ///
+  /// In en, this message translates to:
+  /// **'Dream window {start}–{end}'**
+  String hostMazeDream(String start, String end);
+
+  /// 梦境时段那一行后面：跟着作息自动调开着
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get hostMazeDreamAuto;
+
+  /// 改梦境时段的对话框标题
+  ///
+  /// In en, this message translates to:
+  /// **'Dream window'**
+  String get hostMazeDreamTitle;
+
+  /// 梦境时段对话框：开始时间
+  ///
+  /// In en, this message translates to:
+  /// **'Starts'**
+  String get hostMazeDreamStart;
+
+  /// 梦境时段对话框：结束时间
+  ///
+  /// In en, this message translates to:
+  /// **'Ends'**
+  String get hostMazeDreamEnd;
+
+  /// 梦境时段对话框里的开关：每周一按过去 14 天调
+  ///
+  /// In en, this message translates to:
+  /// **'Follow your sleep times'**
+  String get hostMazeDreamAdapt;
+
+  /// 迷宫块的状态行：为什么现在不能进迷宫
+  ///
+  /// In en, this message translates to:
+  /// **'Awake now: {why}'**
+  String hostMazeAwake(String why);
+
+  /// 迷宫块的状态行：三条都满足
+  ///
+  /// In en, this message translates to:
+  /// **'Can enter the Maze now'**
+  String get hostMazeCanEnter;
+
+  /// 迷宫块的状态行：正在小睡
+  ///
+  /// In en, this message translates to:
+  /// **'Napping now'**
+  String get hostMazeInNap;
+
+  /// 迷宫块的状态行：正在梦境里
+  ///
+  /// In en, this message translates to:
+  /// **'Dreaming now'**
+  String get hostMazeInDream;
+
+  /// 普通 Host：迷宫块灰着时的说明
+  ///
+  /// In en, this message translates to:
+  /// **'Take on project manager or gardener to use the Maze'**
+  String get hostMazeLocked;
+
+  /// 状态行点开后，三条不睡条件那一段的标题
+  ///
+  /// In en, this message translates to:
+  /// **'Stay awake'**
+  String get hostMazeStayAwake;
+
+  /// 状态行点开后：这一份额度有多少
+  ///
+  /// In en, this message translates to:
+  /// **'About {maze} tokens tonight (last week’s daily average {daily} × {pct}%)'**
+  String hostMazeDetailsBudget(String maze, String daily, int pct);
+
+  /// 状态行点开后：14 天的作息
+  ///
+  /// In en, this message translates to:
+  /// **'Last 14 days you slept around {asleep} and woke around {wake}'**
+  String hostMazeDetailsSleep(String asleep, String wake);
+
+  /// 状态行点开后：作息不到 7 天
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough days yet to learn your sleep times'**
+  String get hostMazeDetailsNoSleep;
+
+  /// 状态行点开后：三条不睡条件各自的数
+  ///
+  /// In en, this message translates to:
+  /// **'Headroom {headroom} · Plan left {sub} · Busy terminals {terms}'**
+  String hostMazeDetailsChecks(String headroom, String sub, int terms);
+
+  /// 身份带上的标签：这台 Host 是项目经理
+  ///
+  /// In en, this message translates to:
+  /// **'Project manager'**
+  String get hostTagPm;
+
+  /// 身份带上的标签：这台 Host 是畅想家
+  ///
+  /// In en, this message translates to:
+  /// **'Gardener'**
+  String get hostTagGardener;
+
+  /// 项目经理那一行：一个项目都还没有，打开开关也选不了
+  ///
+  /// In en, this message translates to:
+  /// **'No projects yet'**
+  String get hostRolePmNoProjects;
+
+  /// 勾了别的 Host 管的项目，写入前确认；list 是 hostRolePmMoveItem 用顿号连起来
+  ///
+  /// In en, this message translates to:
+  /// **'These projects will move to this Host: {list}'**
+  String hostRolePmMoveConfirm(String list);
+
+  /// 确认框里的一项：项目和原来管它的 Host、设备
+  ///
+  /// In en, this message translates to:
+  /// **'{project} ({host} · {device})'**
+  String hostRolePmMoveItem(String project, String host, String device);
+
+  /// 状态行点开后：这一份额度还剩多少
+  ///
+  /// In en, this message translates to:
+  /// **'About {left} tokens of today’s quota left ({used} used)'**
+  String hostMazeDetailsLeft(String left, String used);
+
+  /// 状态行点开后：服务只说了还有没有，没说数
+  ///
+  /// In en, this message translates to:
+  /// **'Some of today’s quota is left'**
+  String get hostMazeDetailsLeftYes;
+
+  /// 状态行点开后：今天的额度用完了
+  ///
+  /// In en, this message translates to:
+  /// **'Today’s quota is used up'**
+  String get hostMazeDetailsLeftNo;
+
+  /// 白天小睡时，状态行点开后：这一份额度有多少（不说「今晚」）
+  ///
+  /// In en, this message translates to:
+  /// **'About {maze} tokens in this quota (last week’s daily average {daily} × {pct}%)'**
+  String hostMazeDetailsBudgetShare(String maze, String daily, int pct);
 }
 
 class _UiAL10nDelegate extends LocalizationsDelegate<UiAL10n> {

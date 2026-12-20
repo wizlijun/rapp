@@ -187,6 +187,8 @@ pub struct State {
     pub host_tries: crate::host::send::Tries,
     /// `rapp host send`'s lines that wait while somebody types in the Host's terminal (SF-261217-03); memory only.
     pub host_queue: crate::host::send::Queue,
+    /// The Host component's last maze view and when it was made, for `host_get` (host roles and maze, review 8).
+    pub maze_view: Mutex<Option<(u64, serde_json::Value)>>,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }

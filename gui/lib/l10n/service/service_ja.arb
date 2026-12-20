@@ -365,5 +365,10 @@
   "svcWipeNotDeleted": "{path} を削除できませんでした：{error}",
   "svcWipeMarkerUnreadable": "消去の記録 {path} を読めません：{error}",
   "svcWipeMarkerBroken": "消去の記録 {path} が壊れているため、続きから消去できません。",
-  "svcAiBothNoQuota": "Claude と agy の利用枠は未接続"
+  "svcAiBothNoQuota": "Claude と agy の利用枠は未接続",
+  "svcMazeAwakeLoad": "コンピューターの余力が {n} しかありません",
+  "svcMazeAwakeSub": "サブスクの残りが {pct}% だけです",
+  "svcMazeAwakeQuota": "今日の枠を使い切りました",
+  "svcMazeAwakeTerms": "{n} 個のターミナルが作業中です",
+  "svcMazeAwakeCenter": "センターサービスを読めません"
 }

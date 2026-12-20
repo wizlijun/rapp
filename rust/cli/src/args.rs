@@ -66,6 +66,7 @@ rapp tokens [设备…] [--refresh] [--json]          AI 订阅的余量和今�
 rapp tokens tasks [设备] [--today|--week|--days N] [--json]   每个任务的工时、token 和成本
 rapp tokens daily [设备] [--days N] [--json]      每天的汇总
 rapp tokens pick [--json]                          推荐一个还有余量的订阅和设备
+rapp tokens budget [--maze] [--json]               日预算（上周 7 天日均）；--maze 打印迷宫这一份；一份从中午 12 点算起
 rapp statusline [--agy]                            Claude / agy 的状态栏中转（接入额度时自动写进它们的设置）
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
                                      （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
@@ -76,10 +77,11 @@ rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
 rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
 rapp res link <文件> [--json]          把文件发成外链（用中心服务设置里的分享外链），打印网址
-rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单，还有项目经理
+rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单，还有项目经理和畅想家
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
 rapp ctx pm <项目> [设备号|--clear] [--json]   这个项目归哪台设备的 Host 管：不写设备号是看，写了是设，--clear 去掉
+rapp ctx pm free [设备号|--clear] [--json]   自由区的畅想家归哪台设备的 Host：不写设备号是看，写了是设（原来那台自动去掉），--clear 去掉
 （项目经理记在中心服务上，各设备都看得到；只记设备号，名字每次现查；只有同一把钥匙下的设备能设、能当）
 rapp ctx speak on|off                  让这个项目里的 Agent 写给人的话说人话：往 AGENTS.md / CLAUDE.md 写一节，或去掉
 rapp gather add --scope <项目|free> --kind <词> --title <一句话> [--layer project|personal] [--key 键] [--state 词] [--text 说明] [--url 网址] [--file 路径] [--commit 提交] [--src 类别] [--at 时间] [--until 时间] [--value 数 --unit 单位] [--who host|person|program] [--session <设备>/<终端>] [--json] [--strict]   把一件事记进项目
@@ -520,6 +522,13 @@ fn share(args: &[String]) -> Result<Cmd, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Host 12-20: the help says where a share begins.
+    #[test]
+    fn tokens_budget_says_the_share_runs_from_noon() {
+        let line = USAGE.lines().find(|l| l.starts_with("rapp tokens budget")).unwrap();
+        assert!(line.contains("一份从中午 12 点算起"), "{line}");
+    }
 
     fn p(s: &str) -> Result<Cmd, String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())

@@ -3,6 +3,7 @@
 //! Off by default. Runs as the user: it reads the user's own files (§7 of the components spec).
 
 pub mod adapters;
+pub mod budget;
 pub mod config;
 pub mod link;
 pub mod price;

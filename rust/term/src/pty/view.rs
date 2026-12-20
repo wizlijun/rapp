@@ -263,7 +263,7 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
             self.shared.typed(&mut line, &bytes);
             let sent = self.shared.input.send(bytes).is_ok();
             if sent {
-                self.shared.note_input();
+                self.shared.note_typed();
             }
             sent
         };
@@ -423,6 +423,7 @@ mod tests {
             shell: Mutex::default(),
             resumes: Mutex::default(),
             input_at: AtomicU64::new(0),
+            typed_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
             working_ms: AtomicU64::new(0),

@@ -103,6 +103,9 @@ pub struct Shared {
     pub input_at: AtomicU64,
     /// The Unix millisecond of the last input, for `reply`'s typed check (`input_at` is whole seconds).
     pub input_ms: AtomicU64,
+    /// The Unix second a person last typed (the window's keyboard or a viewer, not a program's `reply`/`say`); 0 for never.
+    /// The Host's maze tells the owner by it.
+    pub typed_at: AtomicU64,
     /// The Unix millisecond at which the current `ps.seq` was set; 0 when there is no status.
     pub seq_ms: AtomicU64,
     /// The Unix millisecond at which the program last went to `working`, after the last input before that; 0 for never.
@@ -199,6 +202,12 @@ impl Shared {
         let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         self.input_at.store(d.as_secs(), Ordering::Relaxed);
         self.input_ms.store(d.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Notes that a person just typed: input, and `typed_at`.
+    pub fn note_typed(&self) {
+        self.note_input();
+        self.typed_at.store(self.input_at.load(Ordering::Relaxed), Ordering::Relaxed);
     }
 
     /// Tells the timeline what is about to be sent to `input`; `line` is what `shell` holds, for a text before that is noted there
@@ -482,6 +491,7 @@ impl Shared {
             tty: self.tty.clone(),
             term_program: self.term_program.clone(),
             input: self.input_at.load(Ordering::Relaxed),
+            typed: Some(self.typed_at.load(Ordering::Relaxed)),
             reply: true,
             prompt: Some(prompt),
             by: self.meta.by.clone(),

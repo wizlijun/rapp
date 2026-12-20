@@ -18,6 +18,8 @@ pub enum What {
     Tasks { device: Option<String>, days: u64 },
     Daily { device: Option<String>, days: u64 },
     Pick,
+    /// `tokens budget [--maze]`: the daily budget, or with `maze` the maze's share of it.
+    Budget { maze: bool },
 }
 
 /// `rapp tokens [设备…] [--refresh]`, `tokens tasks [设备] [--today|--week|--days N]`, `tokens daily [设备] [--days N]`,
@@ -28,11 +30,12 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     let sub = args.first().map(|s| s.as_str());
     let rest = |n: usize| args[n.min(args.len())..].to_vec();
     let mut words = Vec::new();
-    let (mut days, mut refresh) = (None, false);
-    let mut it = rest(usize::from(matches!(sub, Some("tasks" | "daily" | "pick")))).into_iter();
+    let (mut days, mut refresh, mut maze) = (None, false, false);
+    let mut it = rest(usize::from(matches!(sub, Some("tasks" | "daily" | "pick" | "budget")))).into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--refresh" if !matches!(sub, Some("tasks" | "daily" | "pick")) => refresh = true,
+            "--refresh" if !matches!(sub, Some("tasks" | "daily" | "pick" | "budget")) => refresh = true,
+            "--maze" if sub == Some("budget") => maze = true,
             "--today" if sub == Some("tasks") => days = Some(1),
             "--week" if sub == Some("tasks") => days = Some(7),
             "--days" if matches!(sub, Some("tasks" | "daily")) => {
@@ -59,6 +62,12 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
             }
             What::Pick
         }
+        Some("budget") => {
+            if let Some(w) = words.first() {
+                return Err(format!("多写了：{w}"));
+            }
+            What::Budget { maze }
+        }
         _ => What::Show { devices: words, refresh },
     };
     Ok((what, json))
@@ -76,6 +85,16 @@ pub fn tokens(n: f64) -> String {
         format!("{:.1}k", n / 1e3)
     } else {
         format!("{n:.0}")
+    }
+}
+
+/// What `rapp tokens budget` prints from the `ai_usage_budget` answer; `maze`: the maze's share.
+pub fn budget_line(r: &Value, maze: bool) -> String {
+    let share = r["share"].as_u64().unwrap_or(0);
+    match maze {
+        true if share == 0 => "额度是「关」，不进迷宫".into(),
+        true => format!("今晚迷宫额度约 {} token（上周日均 {} × {share}%）", tokens(num(&r["maze"])), tokens(num(&r["daily"]))),
+        false => format!("日预算约 {} token（上周 7 天日均）", tokens(num(&r["daily"]))),
     }
 }
 
@@ -406,6 +425,14 @@ pub async fn run(what: What, json: bool) {
             }
             out.ok(json!({"days": r["days"], "currency": r["currency"]}), daily_table(&r).trim_end());
         }
+        What::Budget { maze } => {
+            let r = call(json!({"cmd":"ai_usage_budget"})).await;
+            if r["ok"] != true {
+                fail_of(&r, "本机");
+            }
+            let j = json!({"week": r["week"], "daily": r["daily"], "share": r["share"], "maze": r["maze"], "window": r["window"]});
+            out.ok(j, &budget_line(&r, maze));
+        }
         What::Pick => {
             let (t, l) = (call(json!({"cmd":"tokens_all"})).await, call(json!({"cmd":"load_all"})).await);
             if t["ok"] != true {
@@ -440,6 +467,25 @@ mod tests {
         assert_eq!(p("daily --today"), Err("不认识的选项：--today".into()));
         assert_eq!(p("tasks --days x"), Err("--days 后面要写天数".into()));
         assert_eq!(p("tasks a b"), Err("多写了：b".into()));
+    }
+
+    #[test]
+    fn budget_parses() {
+        let p = |s: &str| parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert_eq!(p("budget"), Ok((What::Budget { maze: false }, false)));
+        assert_eq!(p("budget --maze"), Ok((What::Budget { maze: true }, false)));
+        assert_eq!(p("budget --maze --json"), Ok((What::Budget { maze: true }, true)));
+        assert_eq!(p("budget x"), Err("多写了：x".into()));
+        assert_eq!(p("daily --maze"), Err("不认识的选项：--maze".into()));
+    }
+
+    #[test]
+    fn budget_line_reads_like_the_spec() {
+        let r = json!({"daily": 24_800_000, "share": 30, "maze": 7_440_000});
+        assert_eq!(budget_line(&r, true), "今晚迷宫额度约 7.4M token（上周日均 24.8M × 30%）");
+        assert_eq!(budget_line(&r, false), "日预算约 24.8M token（上周 7 天日均）");
+        let off = json!({"daily": 24_800_000, "share": 0, "maze": 0});
+        assert_eq!(budget_line(&off, true), "额度是「关」，不进迷宫");
     }
 
     #[test]

@@ -30,5 +30,11 @@ String? hostWord(ServiceL10n w, String code, Map<String, Object?> args) => switc
     'hset_mkdir_failed' => w.svcHsetMkdirFailed(argText(args, 'error')),
     'hset_file_changed' => w.svcHsetFileChanged(argText(args, 'file')),
     'hset_no_component' => w.svcHsetNoComponent,
+    // host_get.maze.awake (rust/service/src/host/maze/decide.rs awake_why, settings.rs)
+    'maze_awake_load' => w.svcMazeAwakeLoad(argInt(args, 'n')),
+    'maze_awake_sub' => w.svcMazeAwakeSub(argInt(args, 'pct')),
+    'maze_awake_quota' => w.svcMazeAwakeQuota,
+    'maze_awake_terms' => w.svcMazeAwakeTerms(argInt(args, 'n')),
+    'maze_awake_center' => w.svcMazeAwakeCenter,
     _ => null,
   };

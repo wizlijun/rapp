@@ -58,6 +58,11 @@ impl Pm {
     pub fn line(&self) -> String {
         format!("项目经理    {}", self.words())
     }
+
+    /// The line `rapp ctx ls` (with or without `--all`) puts first for the free area's gardener (畅想家).
+    pub fn gardener_line(&self) -> String {
+        format!("畅想家      {}", self.words())
+    }
 }
 
 /// The line under a project's name in `ls` output: `text` with `line` put after its first line.
@@ -160,12 +165,17 @@ fn refusal(code: &'static str, line: String) -> Refusal {
 
 /// The line for a center service that could not be asked, for `what` (a verb phrase).
 pub(crate) fn unreachable(why: &Why, what: &str) -> Refusal {
+    unreachable_for(why, what, "项目经理")
+}
+
+/// [`unreachable`] for a role other than the project manager (`role`: 畅想家).
+pub(crate) fn unreachable_for(why: &Why, what: &str, role: &str) -> Refusal {
     let said = crate::say::plain(&why.to_string());
     match why {
         // Without a center service this device has no key group to share it with: not allowed, not offline.
         Why::NoCenter => refusal(
             "no_center",
-            format!("{said}，{what}。\n项目经理记在中心服务上，只有同一把钥匙、用着同一个中心服务的设备能设、能看。"),
+            format!("{said}，{what}。\n{role}记在中心服务上，只有同一把钥匙、用着同一个中心服务的设备能设、能看。"),
         ),
         Why::TooOld => refusal("center_unreachable", format!("{said}，{what}。先升级中心服务。")),
         _ => refusal("center_unreachable", format!("{said}，{what}。连上以后再试一次。")),
@@ -254,6 +264,12 @@ mod tests {
         let pm = Pm { device: "537063009".into(), ..Default::default() };
         assert_eq!(pm.words(), "537063009，不知道在不在线");
         assert_eq!(pm.json(), json!({"device":"537063009","device_name":null,"host_name":null,"online":null,"here":false}));
+    }
+
+    #[test]
+    fn the_gardener_line() {
+        let pm = Pm { device: "250068177".into(), device_name: Some("Mac-A".into()), host_name: Some("森·太一".into()), online: Some(true), here: false };
+        assert_eq!(pm.gardener_line(), "畅想家      森·太一 · Mac-A（250068177），在线");
     }
 
     #[test]

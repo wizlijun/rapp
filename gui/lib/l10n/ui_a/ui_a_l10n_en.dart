@@ -2805,4 +2805,164 @@ class UiAL10nEn extends UiAL10n {
 
   @override
   String get hostSettingsSetUp => 'Set up Host';
+
+  @override
+  String get hostRolesHead => 'Roles';
+
+  @override
+  String get hostRolePm => 'Project manager';
+
+  @override
+  String get hostRolePmNone => 'Manages no projects';
+
+  @override
+  String get hostRolePmPick => 'Projects';
+
+  @override
+  String get hostRoleGardener => 'Gardener';
+
+  @override
+  String hostRoleGardenerNow(String host, String device) {
+    return 'Now $host · $device. Turn on to move it here';
+  }
+
+  @override
+  String get hostRolesPlainNote => 'With neither role, it’s a plain Host and never enters the Maze';
+
+  @override
+  String hostRoleSwitchConfirm(String host, String device) {
+    return 'Make this Host the gardener? $host · $device will stop being it.';
+  }
+
+  @override
+  String hostRolePmOffConfirm(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'Stop being project manager? Its $n projects will be cleared.',
+      one: 'Stop being project manager? Its 1 project will be cleared.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get hostMazeHead => 'The Maze';
+
+  @override
+  String get hostMazeQuota => 'Quota';
+
+  @override
+  String hostMazeQuotaStop(int pct) {
+    return '$pct% of daily budget';
+  }
+
+  @override
+  String get hostMazeQuotaOff => 'Off';
+
+  @override
+  String get hostMazeNap => 'Nap';
+
+  @override
+  String hostMazeNapDesc(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'After $n idle minutes',
+      one: 'After 1 idle minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String hostMazeDream(String start, String end) {
+    return 'Dream window $start–$end';
+  }
+
+  @override
+  String get hostMazeDreamAuto => 'Auto';
+
+  @override
+  String get hostMazeDreamTitle => 'Dream window';
+
+  @override
+  String get hostMazeDreamStart => 'Starts';
+
+  @override
+  String get hostMazeDreamEnd => 'Ends';
+
+  @override
+  String get hostMazeDreamAdapt => 'Follow your sleep times';
+
+  @override
+  String hostMazeAwake(String why) {
+    return 'Awake now: $why';
+  }
+
+  @override
+  String get hostMazeCanEnter => 'Can enter the Maze now';
+
+  @override
+  String get hostMazeInNap => 'Napping now';
+
+  @override
+  String get hostMazeInDream => 'Dreaming now';
+
+  @override
+  String get hostMazeLocked => 'Take on project manager or gardener to use the Maze';
+
+  @override
+  String get hostMazeStayAwake => 'Stay awake';
+
+  @override
+  String hostMazeDetailsBudget(String maze, String daily, int pct) {
+    return 'About $maze tokens tonight (last week’s daily average $daily × $pct%)';
+  }
+
+  @override
+  String hostMazeDetailsSleep(String asleep, String wake) {
+    return 'Last 14 days you slept around $asleep and woke around $wake';
+  }
+
+  @override
+  String get hostMazeDetailsNoSleep => 'Not enough days yet to learn your sleep times';
+
+  @override
+  String hostMazeDetailsChecks(String headroom, String sub, int terms) {
+    return 'Headroom $headroom · Plan left $sub · Busy terminals $terms';
+  }
+
+  @override
+  String get hostTagPm => 'Project manager';
+
+  @override
+  String get hostTagGardener => 'Gardener';
+
+  @override
+  String get hostRolePmNoProjects => 'No projects yet';
+
+  @override
+  String hostRolePmMoveConfirm(String list) {
+    return 'These projects will move to this Host: $list';
+  }
+
+  @override
+  String hostRolePmMoveItem(String project, String host, String device) {
+    return '$project ($host · $device)';
+  }
+
+  @override
+  String hostMazeDetailsLeft(String left, String used) {
+    return 'About $left tokens of today’s quota left ($used used)';
+  }
+
+  @override
+  String get hostMazeDetailsLeftYes => 'Some of today’s quota is left';
+
+  @override
+  String get hostMazeDetailsLeftNo => 'Today’s quota is used up';
+
+  @override
+  String hostMazeDetailsBudgetShare(String maze, String daily, int pct) {
+    return 'About $maze tokens in this quota (last week’s daily average $daily × $pct%)';
+  }
 }
