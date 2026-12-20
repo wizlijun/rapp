@@ -64,7 +64,7 @@ pub fn inputs_from_ls(v: &Value) -> BTreeMap<String, u64> {
 pub(crate) fn spawn(state: Arc<State>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut since = now_secs();
-        let mut tick = tokio::time::interval(EVERY);
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + EVERY, EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
@@ -76,7 +76,8 @@ pub(crate) fn spawn(state: Arc<State>) -> tokio::task::JoinHandle<()> {
 }
 
 async fn report(state: &Arc<State>, since: u64, now: u64) {
-    if !crate::term::usable(state) {
+    // Nobody to tell: rapp-term is not even asked.
+    if !crate::center_doc::has_center(state) || !crate::term::usable(state) {
         return;
     }
     let Some(device) = crate::sink::own_id(state) else { return };

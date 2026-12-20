@@ -20,6 +20,11 @@ fn dest(state: &Arc<State>) -> Option<StateDial> {
     state.sinks.dest(crate::sink::own_id(state).as_deref()).map(|dest| StateDial { state: state.clone(), dest })
 }
 
+/// Whether a center service is chosen (nothing is dialed).
+pub(crate) fn has_center(state: &Arc<State>) -> bool {
+    dest(state).is_some()
+}
+
 /// A checked connection to the service `d` reaches.
 async fn open<D: Dial>(d: &D) -> Result<Conn, &'static str> {
     let pipe = timeout(WAIT, d.dial()).await.map_err(|_| "timeout")?.map_err(|_| "dial")?;
@@ -27,7 +32,6 @@ async fn open<D: Dial>(d: &D) -> Result<Conn, &'static str> {
 }
 
 /// Document `name` as (at, data); one that is not there is (0, null). `no_center` without a center service.
-#[allow(dead_code)] // the maze reads its documents from plan Task 8 on
 pub(crate) async fn get_doc(state: &Arc<State>, name: &str) -> Result<(u64, Value), &'static str> {
     let d = dest(state).ok_or("no_center")?;
     get_with(&mut open(&d).await?, name).await
