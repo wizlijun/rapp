@@ -4,11 +4,13 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'host_soul.dart';
+import 'l10n/language.dart';
 import 'l10n/root/root_now.dart';
 import 'l10n/root/root_l10n.dart';
 import 'l10n/service/comp_words.dart';
 import 'l10n/service/service_args.dart';
 import 'l10n/service/service_words.dart';
+import 'l10n/ui_a/ui_a_l10n.dart';
 import 'service_client.dart' show ServiceException;
 import 'model_tier.dart';
 import 'ui/components_page.dart';
@@ -34,6 +36,19 @@ Stops get frequencyStops => Stops(const [60, 30, 15, 10, 5], [for (final n in co
 
 /// 卡住就报: `blocked_rounds`.
 Stops get promptStops => Stops(const [5, 3, 2, 1, 0], [for (final n in const [5, 3, 2, 1]) rootNow.hostSettingsPromptStop(n), rootNow.hostSettingsPromptNow]);
+
+/// 迷宫的额度 (host roles and maze spec §9, §11): `maze.share`, the share of the daily budget; 0 is off.
+Stops get mazeStops {
+  final w = lookupUiAL10n(currentLanguage.locale);
+  return Stops(const [0, 5, 10, 20, 30], [w.hostMazeQuotaOff, for (final n in const [5, 10, 20, 30]) w.hostMazeQuotaStop(n)]);
+}
+
+/// `maze` as rapp-host.json has it when it says nothing (rapp-patrol `MazeRules` default).
+const mazeDefaults = {
+  'share': 30,
+  'nap': {'on': true, 'idle_minutes': 20, 'max_minutes': 15},
+  'dream': {'start': '22:00', 'end': '10:00', 'adapt': true},
+};
 
 /// One AI tool a Host may run, as the device's table has it (`host_get` → `tools`), or one the device found that the
 /// table does not have (named by its program).
@@ -510,6 +525,7 @@ class HostSettingsDraft extends ChangeNotifier {
           switch (p[1]) { 'patrol' => false, 'start' => hostDefaultStart, 'name' => hostDefaultName, _ => null };
     }
     final h = _host ?? const <String, dynamic>{};
+    if (p[1] == 'maze') return _mazeBase(_map(h['maze']), p.sublist(2));
     return switch (p.length == 3 ? '${p[1]}.${p[2]}' : p[1]) {
       'every_minutes' => h['every_minutes'] ?? 15,
       'blocked_rounds' => h['blocked_rounds'] ?? 0,
@@ -520,6 +536,17 @@ class HostSettingsDraft extends ChangeNotifier {
       'profile.versions' => _map(h['profile'])['versions'] ?? const <Object?>[],
       _ => null,
     };
+  }
+
+  /// `maze.<path>` in [maze] (the file's block), its default when the file does not say.
+  static Object? _mazeBase(Map<String, dynamic> maze, List<String> path) {
+    Object? file = maze;
+    Object? def = mazeDefaults;
+    for (final k in path) {
+      file = file is Map ? file[k] : null;
+      def = def is Map ? def[k] : null;
+    }
+    return file ?? def;
   }
 
   Object? _get(String key) => _edits.containsKey(key) ? _edits[key] : _base(key);
@@ -557,6 +584,29 @@ class HostSettingsDraft extends ChangeNotifier {
   int get promptIndex => promptStops.place(blockedRounds).index;
   set promptIndex(int i) => blockedRounds = promptStops.values[i];
   bool get promptCustom => promptStops.place(blockedRounds).custom;
+
+  /// 迷宫 (host roles and maze spec §11): the quota's stop, the nap switch and the dream window.
+  int get mazeShareIndex => mazeStops.place(_int(_get('h.maze.share'), 30)).index;
+  set mazeShareIndex(int i) => _put('h.maze.share', mazeStops.values[i]);
+  bool get napOn => _get('h.maze.nap.on') != false;
+  set napOn(bool v) => _put('h.maze.nap.on', v);
+  ({String start, String end, bool adapt}) get dream => (
+    start: '${_get('h.maze.dream.start')}',
+    end: '${_get('h.maze.dream.end')}',
+    adapt: _get('h.maze.dream.adapt') != false,
+  );
+  set dream(({String start, String end, bool adapt}) v) {
+    _put('h.maze.dream.start', v.start);
+    _put('h.maze.dream.end', v.end);
+    _put('h.maze.dream.adapt', v.adapt);
+  }
+
+  /// The whole `maze` block as the page has it: the edits on the file's values, the defaults where neither says.
+  Map<String, dynamic> get _mazeBlock => {
+    'share': _get('h.maze.share'),
+    'nap': {for (final k in const ['on', 'idle_minutes', 'max_minutes']) k: _get('h.maze.nap.$k')},
+    'dream': {for (final k in const ['start', 'end', 'adapt']) k: _get('h.maze.dream.$k')},
+  };
 
   ({bool bad, bool recovered, bool status, bool decide, bool daily}) get report => (
         bad: _get('h.report.bad') == true,
@@ -635,6 +685,8 @@ class HostSettingsDraft extends ChangeNotifier {
       if (_edits.containsKey('h.$k')) set[k] = _edits['h.$k'];
     }
     if (_edits.keys.any((k) => k.startsWith('h.profile.'))) set['profile'] = profile;
+    // The settings page writes the whole block (rapp-patrol `edit::KEYS` takes `maze` whole).
+    if (_edits.keys.any((k) => k.startsWith('h.maze.'))) set['maze'] = _mazeBlock;
     final tool = installTool;
     Map<String, dynamic>? hostSet;
     final pic = _avatar;

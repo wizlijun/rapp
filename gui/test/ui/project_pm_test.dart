@@ -86,6 +86,34 @@ class FakeLogic implements PmLogic {
     doc['projects'] = ps;
     return (data: doc, refused: null);
   }
+  @override
+  Future<String?> gardener(Object? data) async {
+    final f = (data as Map?)?['free'];
+    return f is Map && f['gardener'] is String ? f['gardener'] as String : null;
+  }
+
+  @override
+  Future<({Object? data, String? refused})> changeGardener(
+    Object? data, {
+    required String? device,
+    String? own,
+    required Iterable<String> known,
+  }) async {
+    if (device != null && device != own && !known.contains(device)) return (data: null, refused: 'not_same_key');
+    final doc = Map<String, Object?>.from((data as Map?) ?? {'v': 1, 'projects': {}});
+    final free = Map<String, Object?>.from((doc['free'] as Map?) ?? {});
+    if (device == null) {
+      free.remove('gardener');
+    } else {
+      free['gardener'] = device;
+    }
+    if (free.isEmpty) {
+      doc.remove('free');
+    } else {
+      doc['free'] = free;
+    }
+    return (data: doc, refused: null);
+  }
 }
 
 /// Mac-A runs 森·太一 here, Mac-B (高桥·健二) is offline, the mini has no Host on duty.
