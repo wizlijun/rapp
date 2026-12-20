@@ -3,6 +3,7 @@
 //! pure state machine; the rest feeds it and carries out what it says.
 
 pub mod decide;
+pub mod inputs;
 
 /// Below this headroom (`rapp load`) the Host stays awake.
 pub const HEADROOM_MIN: u8 = 40;

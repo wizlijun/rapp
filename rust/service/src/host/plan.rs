@@ -206,6 +206,9 @@ pub struct TermRow {
     /// Whether rapp-term shows it as the Host Agent terminal.
     #[serde(default)]
     pub host_agent: bool,
+    /// Whether it was opened to stay (`rapp term open --keep`, a service): the maze does not count it as at work.
+    #[serde(default)]
+    pub keep: bool,
 }
 
 /// The terminal to show as the Host Agent terminal, after a look at `terms` (those of the name): the one of the name,
