@@ -47,6 +47,7 @@ import '../state/device_names.dart';
 import '../pages/sync_section.dart' show sizeOver, bytesText;
 import '../state/apps_sync.dart';
 import '../state/center_part.dart';
+import '../state/owner_seen.dart';
 import '../state/doc_sync.dart';
 import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
@@ -3145,6 +3146,8 @@ class MainState extends ChangeNotifier {
   void clipboardLifecycle(AppLifecycleState s) {
     _appInFront = s == AppLifecycleState.resumed;
     _syncClipboard();
+    // Back in front on a session: the owner is up (host roles and maze spec §8).
+    _touchOwnerSeen();
   }
 
   /// Tells the ports which session is in use: the live one on the stage while this app is in front. A detached
@@ -11472,6 +11475,19 @@ class MainState extends ChangeNotifier {
   /// 汇报位置 (pos report spec): iOS, Android and macOS only; null elsewhere, and then there is no switch either.
   PosReporter? posReporter;
 
+  /// 东家动静 (host roles and maze spec §8): while a session is on the stage with this app in front, the owner is
+  /// around; written to the center service at most once a minute. Null in tests.
+  OwnerSeenReporter? ownerSeen;
+  Timer? _ownerSeenTick;
+
+  /// The owner is looking at a live session now: tell [ownerSeen].
+  void _touchOwnerSeen() {
+    if (_disposed || !_appInFront || _appLocked) return;
+    final r = _onStageRecord;
+    if (r == null || r.phase != Phase.live) return;
+    ownerSeen?.touch();
+  }
+
   /// The system says this computer is away (the screen locked, the session switched, asleep): set by the macOS shell
   /// from the app lock's `rapp/system_lock` reasons. Phones and tablets go by [_appInFront].
   bool Function() systemAway = () => false;
@@ -11534,6 +11550,22 @@ class MainState extends ChangeNotifier {
             : Platform.isMacOS
                 ? 'macos'
                 : null;
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      ownerSeen = OwnerSeenReporter(
+        link: () => stateSync?.link,
+        // The Mac's screen locked or asleep is nobody there, whatever is in front (review 9).
+        present: () => !_disposed && _appInFront && !_appLocked && !systemAway(),
+        // A computer by its device id; a phone, which has none, by its app's fingerprint.
+        who: () {
+          final id = data.deviceId();
+          if (id != null && id.isNotEmpty) return id;
+          final fp = hub?.meFp;
+          if (fp == null || fp.isEmpty) return null;
+          return 'app-${fp.length > 12 ? fp.substring(0, 12) : fp}';
+        },
+      );
+      _ownerSeenTick = Timer.periodic(ownerSeenEvery, (_) => _touchOwnerSeen());
+    }
     if (posOs != null) {
       final pos = posReporter = PosReporter(
         localDir: data.localDir,
@@ -11775,6 +11807,8 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _ownerSeenTick?.cancel();
+    ownerSeen?.dispose();
     serviceWatch.dispose();
     adoptDrag.dispose();
     _dropCanvas(); // before the records and the index it watches go

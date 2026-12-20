@@ -304,6 +304,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         shell: Mutex::default(),
         resumes: Mutex::default(),
         input_at: AtomicU64::new(0),
+        typed_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
         working_ms: AtomicU64::new(0),
@@ -1700,7 +1701,7 @@ fn from_keyboard(input: &mpsc::UnboundedSender<Vec<u8>>, shared: &Shared, bytes:
         return false;
     }
     if typed {
-        shared.note_input();
+        shared.note_typed();
     }
     true
 }
@@ -2472,6 +2473,7 @@ mod tests {
             shell: Mutex::default(),
             resumes: Mutex::default(),
             input_at: AtomicU64::new(0),
+            typed_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
             working_ms: AtomicU64::new(0),
@@ -3338,6 +3340,16 @@ mod tests {
         assert_eq!(window.lock().unwrap().get_ref()[len..].to_vec(), banner(&short.line, 20, 4));
         let u = sh.window_card.lock().unwrap().clone().unwrap();
         assert!(u.whole && !u.redraw && u.at > first, "{u:?} {first}");
+    }
+
+    #[test]
+    fn keys_from_the_window_move_typed_at() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        // A new holder always says `typed`, 0 too: a reader tells it from an old holder that says nothing.
+        assert_eq!(sh.status().typed, Some(0));
+        assert!(from_keyboard(&sh.input, &sh, b"x", 0));
+        assert!(sh.typed_at.load(Ordering::Relaxed) > 0);
+        assert!(sh.status().typed > Some(0) && sh.status().input > 0);
     }
 
     #[test]

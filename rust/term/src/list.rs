@@ -88,6 +88,13 @@ pub struct TermRow {
     /// at work (a terminal handed to the Host).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_ran: Option<String>,
+    /// When anything was last typed into it (Unix seconds, a program's `reply`/`say` counted too); 0 when nothing was.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub input: u64,
+    /// When a person last typed into it (the window's keyboard or a viewer, not a program's `reply`/`say`), 0 for never;
+    /// none from an old holder, which does not tell them apart (the maze reads `input` then).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<u64>,
 }
 
 fn is_zero(n: &u64) -> bool {
