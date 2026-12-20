@@ -489,7 +489,7 @@ class Flow(unittest.TestCase):
         self.assertIn("已给 alice@example.com 发出激活信（用户 id %s…），24 小时内有效。发件箱未留底。" % self.uid("alice@example.com")[:8], out)
         self.assertEqual(self.state("alice@example.com")["state"], "pending")
         mail = self.google.mails()[-1]
-        self.assertEqual((mail["to"], mail["subject"]), ("alice@example.com", "开通你的 rapp"))
+        self.assertEqual((mail["to"], mail["subject"]), ("alice@example.com", cli.activation_mail("", 24)[0]))
         self.assertEqual(self.google.deleted[-1], self.google.sent[-1][0])
         first = self.last_link()
         self.assertTrue(first.startswith("https://rapphub.com/activate?relay=" + self.relay.info["tcp"] + "#"))
@@ -536,7 +536,7 @@ class Flow(unittest.TestCase):
         finally:
             if dev.poll() is None:
                 dev.kill()
-        self.assertEqual(self.google.mails()[-1]["subject"], "你的 rapp key 已重置")
+        self.assertEqual(self.google.mails()[-1]["subject"], cli.reset_mail("", 24, cli.datetime.now(cli.timezone.utc))[0])
         # The old key: key changed.
         again = subprocess.run([PROBE_BIN, self.relay.info["listen"], key, "--id", id_dir], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
         self.assertIn(b"key changed", again.stderr)
