@@ -523,7 +523,7 @@ pub fn last_seen(data: &Value) -> Option<u64>; // 所有条目里最新的，Uni
 ```dart
 // gui/lib/state/owner_seen.dart
 class OwnerSeenReporter {
-  OwnerSeenReporter({required StateLink? Function() link, required String who, DateTime Function()? clock});
+  OwnerSeenReporter({required StateLink? Function() link, required String? Function() who, DateTime Function()? clock}); // who 在 hub 连上前不知道，所以是函数（组 B 12-20 改）
   void touch();          // 有查看会话、用户在点、在打字时调；60 秒内只写一次
   void dispose();
 }

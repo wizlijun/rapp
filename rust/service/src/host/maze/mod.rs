@@ -4,6 +4,7 @@
 
 pub mod decide;
 pub mod inputs;
+pub mod seen;
 
 /// Below this headroom (`rapp load`) the Host stays awake.
 pub const HEADROOM_MIN: u8 = 40;
