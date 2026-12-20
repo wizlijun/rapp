@@ -59,7 +59,7 @@ impl Pm {
         format!("项目经理    {}", self.words())
     }
 
-    /// The line `rapp ctx ls --all` puts first for the free area's gardener (畅想家).
+    /// The line `rapp ctx ls` (with or without `--all`) puts first for the free area's gardener (畅想家).
     pub fn gardener_line(&self) -> String {
         format!("畅想家      {}", self.words())
     }

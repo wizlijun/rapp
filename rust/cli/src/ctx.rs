@@ -935,6 +935,16 @@ pub fn all_json(a: &All) -> Value {
     o
 }
 
+/// `ls` without `--all` (design §4, §16 S1): the gardener's line first, as `ls --all` has it, and `gardener` in the JSON
+/// (null when there is none; the text is then as it was).
+pub fn put_gardener(j: &mut Value, text: &str, g: Option<&Pm>) -> String {
+    j["gardener"] = g.map_or(Value::Null, Pm::json);
+    match g {
+        Some(g) => format!("{}\n\n{text}", g.gardener_line()),
+        None => text.to_string(),
+    }
+}
+
 /// The lines for `ls` when the project word (or the current directory) named no single project.
 pub fn ls_pick_message(word: Option<&str>, all: &[Project], why: &Pick) -> String {
     match (word, why) {
@@ -1024,10 +1034,13 @@ async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
             out.fail(code, &line, None)
         }
         Ok(v) => {
-            let pm = match view_project(&v).and_then(|p| pms.get(&p.id)) {
-                Some(d) => look_all(BTreeSet::from([d.clone()]), url).await.remove(d),
-                None => None,
+            let pm_device = view_project(&v).and_then(|p| pms.get(&p.id));
+            let mut looked = match (pm_device, &gardener) {
+                (None, None) => BTreeMap::new(),
+                _ => look_all(pm_device.into_iter().chain(gardener.as_ref()).cloned().collect(), url).await,
             };
+            let gardener = gardener.map(|d| looked.get(&d).cloned().unwrap_or(Pm { device: d, ..Default::default() }));
+            let pm = pm_device.and_then(|d| looked.remove(d));
             match ls_failure(&v, &known, no_repos.as_ref()) {
                 None => {
                     let seen = Seen { all: &known, keys: keys.as_deref() };
@@ -1036,6 +1049,7 @@ async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
                         j["pm"] = pm.json();
                         t = put_under_name(&t, &pm.line());
                     }
+                    let t = put_gardener(&mut j, &t, gardener.as_ref());
                     out.ok(j, &t)
                 }
                 Some((code, mut line, mut extra)) => {
@@ -1043,7 +1057,9 @@ async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
                         extra["pm"] = pm.json();
                         line = put_under_name(&line, &pm.line());
                     }
-                    out.fail_with(code, &line, extra)
+                    // The JSON has it as `gardener`; its `message` stays the failure's.
+                    let shown = put_gardener(&mut extra, &line, gardener.as_ref());
+                    out.fail_with(code, if out.json { &line } else { &shown }, extra)
                 }
             }
         }
@@ -2217,6 +2233,23 @@ mod tests {
         assert_eq!(all_json(&a)["gardener"], pm.json());
         // Nothing else changes when there is none.
         assert!(before.starts_with("hemory\n"), "{before}");
+    }
+
+    /// Merge 12-20 (Host 3, design §4, §16 S1): `ls` without `--all` has the gardener too, the way `ls --all` does.
+    #[test]
+    fn ls_puts_the_gardener_first_too() {
+        let (_t, all, local, center) = world();
+        let v = project_view(&all[0], &local, &center);
+        let t = text(&v).trim_end().to_string();
+        let pm = Pm { device: "250068177".into(), device_name: Some("Mac-A".into()), host_name: Some("森·太一".into()), online: Some(true), here: false };
+        let mut j = json(&v);
+        assert_eq!(put_gardener(&mut j, &t, Some(&pm)), format!("{}\n\n{t}", pm.gardener_line()));
+        assert_eq!(j["gardener"], pm.json());
+        // None: the text as it was, `gardener` null in the JSON.
+        let mut j = json(&v);
+        assert_eq!(put_gardener(&mut j, &t, None), t);
+        assert!(j.as_object().unwrap().contains_key("gardener"));
+        assert_eq!(j["gardener"], Value::Null);
     }
 
     #[test]
