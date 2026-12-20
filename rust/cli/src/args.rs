@@ -66,6 +66,7 @@ rapp tokens [设备…] [--refresh] [--json]          AI 订阅的余量和今�
 rapp tokens tasks [设备] [--today|--week|--days N] [--json]   每个任务的工时、token 和成本
 rapp tokens daily [设备] [--days N] [--json]      每天的汇总
 rapp tokens pick [--json]                          推荐一个还有余量的订阅和设备
+rapp tokens budget [--maze] [--json]               日预算（上周 7 天日均）；--maze 打印迷宫这一份
 rapp statusline [--agy]                            Claude / agy 的状态栏中转（接入额度时自动写进它们的设置）
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
                                      （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
