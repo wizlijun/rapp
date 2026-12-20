@@ -913,10 +913,18 @@ impl Host {
         let mut save = false;
         if m.due(at) && crate::sink::own_id(&self.state).is_some() {
             let d = dir.clone();
-            let rules = off_thread(move || Config::load(&d)).await.and_then(Result::ok).map(|c| c.maze).unwrap_or_default();
+            // rapp-host.json not there or broken: no maze and no wake this minute, not the default share (merge 12-20).
+            let rules = off_thread(move || maze::run::rules_at(&d)).await.unwrap_or_else(|| Err("off_thread".into()));
+            match m.rules_read(rules.is_ok()) {
+                Some(false) => self.state.log.event(Lvl::Warn, "maze_rules", json!({"ok": false, "why": rules.as_ref().err()})),
+                Some(true) => self.state.log.event(Lvl::Info, "maze_rules", json!({"ok": true})),
+                None => {}
+            }
             // Quota off and nothing under way: nothing to decide, nothing to ask anybody.
-            if rules.share > 0 || m.inside() {
-                save |= self.maze_decide(ctx, &mut m, &rules, terms, at).await?;
+            if let Ok(rules) = rules {
+                if rules.share > 0 || m.inside() {
+                    save |= self.maze_decide(ctx, &mut m, &rules, terms, at).await?;
+                }
             }
         }
         while let Some(line) = m.file.unsent.first().cloned() {
@@ -948,7 +956,7 @@ impl Host {
         let mut save = m.roll(from);
         let program = self.cfg.start.first().map(|p| rapp_term::gate::split::prog_name(p).to_ascii_lowercase()).unwrap_or_default();
         let spans = m.spans_now(at);
-        let g = unless_stopped(ctx, maze::run::gather(&self.state, rules, &spans, &program, at, maze::run::share_day(local))).await?;
+        let g = unless_stopped(ctx, maze::run::gather(&self.state, rules, &spans, &program, at, local)).await?;
         if let Some(o) = g.owner_last.filter(|_| g.owner_read) {
             save |= m.note_owner(local + chrono::Duration::seconds(o as i64 - at as i64));
         }

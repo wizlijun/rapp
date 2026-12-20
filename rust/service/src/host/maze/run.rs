@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::decide::{decide, start_line, up_line, Awake, Inputs, MazeState, Phase, Reason, Roles, Step};
 use super::{MazeRules, WRAP_UP, WRAP_UP_NOTES};
-use crate::ai_usage::budget::{budget_of, Budget};
+use crate::ai_usage::budget::{budget_for, Budget};
 use crate::state::State;
 
 /// How long the look at this device's terminals waits for rapp-term, and each read of the center service.
@@ -116,13 +116,22 @@ pub enum Out {
 pub struct Maze {
     pub file: MazeFile,
     minute: Option<u64>,
+    /// `rapp-host.json` could not be read at the last look (merge 12-20, Host 2): told once, not every minute.
+    rules_unread: bool,
 }
 
 impl Maze {
     /// The maze of the Host in `dir`; a file that is not there or not readable is a fresh start, standing by.
     pub fn load(dir: &Path) -> Maze {
         let file = std::fs::read(Maze::path_of(dir)).ok().and_then(|b| serde_json::from_slice::<MazeFile>(&b).ok()).unwrap_or_default();
-        Maze { file, minute: None }
+        Maze { file, minute: None, rules_unread: false }
+    }
+
+    /// Notes whether `rapp-host.json` was read this minute; `Some(ok)` when that changed (and is to be logged).
+    pub fn rules_read(&mut self, ok: bool) -> Option<bool> {
+        let changed = self.rules_unread == ok;
+        self.rules_unread = !ok;
+        changed.then_some(ok)
     }
 
     /// Where the maze of the Host in `dir` is kept.
@@ -356,7 +365,7 @@ pub struct Gathered {
 
 /// Gathers what the maze decides on at `now`; `spans` are this share's stretches in the maze, `program` the Host's.
 /// Without AI usage the budget is 0, and the maze never begins: what it uses could not be counted.
-pub(crate) async fn gather(state: &Arc<State>, rules: &MazeRules, spans: &[(u64, u64)], program: &str, now: u64, day: NaiveDate) -> Gathered {
+pub(crate) async fn gather(state: &Arc<State>, rules: &MazeRules, spans: &[(u64, u64)], program: &str, now: u64, local: NaiveDateTime) -> Gathered {
     let device = crate::sink::own_id(state);
     // Side by side: a slow center service costs one wait, not three (review 7).
     let told = async {
@@ -384,19 +393,18 @@ pub(crate) async fn gather(state: &Arc<State>, rules: &MazeRules, spans: &[(u64,
     };
     let busy_terms = super::inputs::busy_terms(&looks, now);
     let headroom = state.load.as_ref().and_then(|l| l.hist.lock().unwrap_or_else(|e| e.into_inner()).headroom().map(|(h, _)| h));
-    let day = day.format("%Y-%m-%d").to_string();
     let (sub_left, budget, used) = match state.ai_usage.as_deref() {
         Some(ai) => {
             let snap = ai.snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let sub = super::inputs::sub_left(&snap, &super::inputs::providers_of(program));
             let guard = ai.store.lock().unwrap_or_else(|e| e.into_inner());
             let (b, used) = match guard.as_ref() {
-                Some(st) => (budget_of(&st.daily, &day, rules.share), super::inputs::maze_used(&st.tasks, spans)),
-                None => (budget_of(&BTreeMap::new(), &day, rules.share), 0),
+                Some(st) => (share_budget(Some(&st.daily), local, rules.share), super::inputs::maze_used(&st.tasks, spans)),
+                None => (share_budget(None, local, rules.share), 0),
             };
             (sub, b, used)
         }
-        None => (None, budget_of(&BTreeMap::new(), &day, rules.share), 0),
+        None => (None, share_budget(None, local, rules.share), 0),
     };
     let awake = Awake { headroom, sub_left, quota_left: used < budget.maze, busy_terms, no_budget: budget.daily == 0 };
     Gathered { roles, awake, owner_last, owner_read, budget, used, center }
@@ -428,9 +436,19 @@ pub fn view(file: &MazeFile, g: &Gathered, today: NaiveDate) -> Value {
     })
 }
 
-/// The day whose budget a share uses: the day it began (noon), so that midnight does not bring a new budget (review 5).
-pub fn share_day(local: NaiveDateTime) -> NaiveDate {
-    crate::ai_usage::budget::quota_window(local).0.date()
+/// The budget of the share `local` falls in, by [`budget_for`]: the day the share began (noon), so that midnight does not
+/// bring a new budget (review 5). No daily rows (AI usage off) is a budget of 0.
+pub fn share_budget(daily: Option<&BTreeMap<String, Value>>, local: NaiveDateTime, share: u8) -> Budget {
+    match daily {
+        Some(d) => budget_for(d, local, share),
+        None => budget_for(&BTreeMap::new(), local, share),
+    }
+}
+
+/// The maze rules in `rapp-host.json` of the Host in `dir`; the error when it is not there or cannot be read: then no
+/// maze and no wake that minute, not the default share (merge 12-20, Host 2).
+pub fn rules_at(dir: &Path) -> Result<MazeRules, String> {
+    rapp_patrol::config::Config::load(dir).map(|c| c.maze)
 }
 
 /// How long the component's view stands for `host_get` (seconds).
@@ -458,7 +476,7 @@ pub(crate) async fn view_now(state: &Arc<State>, dir: &Path, program: &str) -> V
     let file = Maze::load(dir).file;
     let rules = rapp_patrol::config::Config::load(dir).map(|c| c.maze).unwrap_or_default();
     let (from, local) = share_now(now);
-    let g = gather(state, &rules, &file.spans_at(from, now), program, now, share_day(local)).await;
+    let g = gather(state, &rules, &file.spans_at(from, now), program, now, local).await;
     view(&file, &g, local.date())
 }
 
@@ -762,12 +780,40 @@ mod tests {
         assert!(m.file.unsent.is_empty());
     }
 
-    /// Review 5: one share is one budget, also after midnight.
+    /// Merge 12-20 (Host 1): the maze counts the share with A's `budget_for`, the day the share began, past midnight too.
     #[test]
-    fn the_share_keeps_its_day_past_midnight() {
-        assert_eq!(share_day(dt("2026-12-20 23:30")), NaiveDate::from_ymd_opt(2026, 12, 20).unwrap());
-        assert_eq!(share_day(dt("2026-12-21 00:30")), NaiveDate::from_ymd_opt(2026, 12, 20).unwrap());
-        assert_eq!(share_day(dt("2026-12-21 12:00")), NaiveDate::from_ymd_opt(2026, 12, 21).unwrap());
+    fn the_share_budget_is_budget_for() {
+        use crate::ai_usage::budget::budget_for;
+        let daily: BTreeMap<String, Value> =
+            (10..=21).map(|d| (format!("2026-12-{d:02}"), json!({"tokens": {"input": d * 1_000_000, "cache_write": 0, "output": 0}}))).collect();
+        for t in ["2026-12-20 23:30", "2026-12-21 00:30", "2026-12-21 11:59", "2026-12-21 12:00"] {
+            assert_eq!(share_budget(Some(&daily), dt(t), 30), budget_for(&daily, dt(t), 30), "{t}");
+        }
+        assert_eq!(share_budget(Some(&daily), dt("2026-12-21 00:30"), 30), share_budget(Some(&daily), dt("2026-12-20 23:30"), 30), "midnight: same budget");
+        assert_ne!(share_budget(Some(&daily), dt("2026-12-21 12:00"), 30), share_budget(Some(&daily), dt("2026-12-21 11:59"), 30), "noon: the next one");
+        assert_eq!(share_budget(None, dt("2026-12-21 00:30"), 30).daily, 0, "no AI usage: 0");
+    }
+
+    /// Merge 12-20 (Host 2): `rapp-host.json` not there or broken is no maze this minute (not the default 30%).
+    #[test]
+    fn an_unreadable_rapp_host_json_means_no_maze() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(rules_at(d.path()).is_err(), "no file");
+        std::fs::write(d.path().join(rapp_patrol::config::FILE), "{\"version\": 1, ").unwrap();
+        assert!(rules_at(d.path()).is_err(), "broken");
+        std::fs::write(d.path().join(rapp_patrol::config::FILE), "{\"version\": 1, \"maze\": {\"share\": 10}}").unwrap();
+        assert_eq!(rules_at(d.path()).map(|r| r.share), Ok(10));
+    }
+
+    /// Merge 12-20 (Host 2): the warning about `rapp-host.json` is logged when it changes, not every minute.
+    #[test]
+    fn rules_unread_is_told_once_per_change() {
+        let mut m = Maze::load(tempfile::tempdir().unwrap().path());
+        assert_eq!(m.rules_read(true), None, "read from the start: nothing to say");
+        assert_eq!(m.rules_read(false), Some(false));
+        assert_eq!(m.rules_read(false), None, "still not: said already");
+        assert_eq!(m.rules_read(true), Some(true));
+        assert_eq!(m.rules_read(true), None);
     }
 
     /// Review 6: the patrol off ends a maze under way.
