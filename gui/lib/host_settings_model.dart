@@ -589,6 +589,7 @@ class HostSettingsDraft extends ChangeNotifier {
   int get mazeShareIndex => mazeStops.place(_int(_get('h.maze.share'), 30)).index;
   set mazeShareIndex(int i) => _put('h.maze.share', mazeStops.values[i]);
   bool get napOn => _get('h.maze.nap.on') != false;
+  int get napIdleMinutes => _int(_get('h.maze.nap.idle_minutes'), 20);
   set napOn(bool v) => _put('h.maze.nap.on', v);
   ({String start, String end, bool adapt}) get dream => (
     start: '${_get('h.maze.dream.start')}',

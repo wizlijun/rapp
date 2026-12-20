@@ -109,6 +109,10 @@ const hostToolsFixture = [
 class FakeLink implements HostSettingsLink {
   @override
   String oldWho(String deviceId) => '「mini」';
+
+  /// 「职责」 for the page; null: none (the page shows neither 职责 nor 迷宫).
+  @override
+  HostRoles? roles;
   FakeLink({FakeComps? comps}) : comps = comps ?? FakeComps();
   final FakeComps comps;
   Map<String, dynamic>? config = hostConfig();

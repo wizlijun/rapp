@@ -16,6 +16,8 @@ import 'package:rapp/ui/tokens.dart';
 class OnboardLink implements HostSettingsLink {
   @override
   String oldWho(String deviceId) => '「mini」';
+  @override
+  HostRoles? get roles => null;
   Map<String, dynamic>? config;
   String dir = '/Users/x/rapp/agent/dev1';
   List<String> harnesses = ['claude', 'codex'];
