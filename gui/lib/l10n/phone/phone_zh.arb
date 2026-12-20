@@ -405,7 +405,7 @@
   "filesSheetLoadFailed": "没有取到清单",
   "filesSheetRetry": "再试一次",
   "filesSheetEmpty": "清单里没有文件了",
-  "pmIntro": "每个项目归一台设备上的 Host 管。点一行换一台，或者去掉。",
+  "pmIntro": "每个项目归一台设备上的 Host 管，自由区归畅想家照看。点一行换一台，或者去掉。",
   "pmEmpty": "还没有项目。",
   "holdConfirm": "再点一次确认"
 }

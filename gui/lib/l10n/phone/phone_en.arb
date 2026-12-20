@@ -1672,7 +1672,7 @@
   "filesSheetLoadFailed": "Couldn't get the list",
   "filesSheetRetry": "Try again",
   "filesSheetEmpty": "No files left in the list",
-  "pmIntro": "Each project is looked after by the Host on one device. Tap a row to pick another device, or to remove it.",
+  "pmIntro": "Each project is looked after by the Host on one device. The gardener looks after the free zone. Tap a row to pick another device, or to remove it.",
   "pmEmpty": "No projects yet.",
   "holdConfirm": "Tap again to confirm",
   "@holdConfirm": {

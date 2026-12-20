@@ -1418,7 +1418,7 @@ class PhoneL10nEn extends PhoneL10n {
   String get filesSheetEmpty => 'No files left in the list';
 
   @override
-  String get pmIntro => 'Each project is looked after by the Host on one device. Tap a row to pick another device, or to remove it.';
+  String get pmIntro => 'Each project is looked after by the Host on one device. The gardener looks after the free zone. Tap a row to pick another device, or to remove it.';
 
   @override
   String get pmEmpty => 'No projects yet.';

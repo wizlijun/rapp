@@ -2178,6 +2178,31 @@ class UiML10nJa extends UiML10n {
   String get projectPmRemove => '外す';
 
   @override
+  String get gardenerTitle => 'ガーデナー';
+
+  @override
+  String get gardenerSet => 'ガーデナーを設定';
+
+  @override
+  String get gardenerDialogTitle => 'フリーゾーンのガーデナー';
+
+  @override
+  String get gardenerPickHint => 'デバイスを選んでください。そのデバイスのホストがフリーゾーンを見守ります。ガーデナーは一度に 1 人だけです。';
+
+  @override
+  String gardenerLine(String who) {
+    return 'ガーデナー：$who';
+  }
+
+  @override
+  String get gardenerNone => 'ガーデナーはまだいません';
+
+  @override
+  String gardenerSwitchConfirm(String next, String now) {
+    return '$next をガーデナーにしますか？$now はガーデナーでなくなります。';
+  }
+
+  @override
   String projectTagsMovedOut(String name, String where) {
     return '$name を $where から外しました';
   }

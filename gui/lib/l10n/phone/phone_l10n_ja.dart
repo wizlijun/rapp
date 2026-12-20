@@ -1410,7 +1410,7 @@ class PhoneL10nJa extends PhoneL10n {
   String get filesSheetEmpty => '一覧にファイルはもうありません';
 
   @override
-  String get pmIntro => '各プロジェクトは 1 台のデバイスのホストが担当します。行をタップすると、別のデバイスに変えたり外したりできます。';
+  String get pmIntro => '各プロジェクトは 1 台のデバイスのホストが担当し、フリーゾーンはガーデナーが見守ります。行をタップすると、別のデバイスに変えたり外したりできます。';
 
   @override
   String get pmEmpty => 'プロジェクトはまだありません。';
