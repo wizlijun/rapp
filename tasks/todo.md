@@ -5397,6 +5397,11 @@ Task 5–9 在 `feat/maze-s3` 上做完，Host 负责 Windows 门禁和合并。
 - [ ] 组件停着的时候，东家第一次有动静会记晚；一次巡检只记最新的那次动静。
 - [ ] 组件在按 Esc 的那一刻被停掉，会丢掉还没存下的那一分钟状态（没有害处）。
 
+Host 12-21 定的下一单（合并单报告 `crew/maze-merge-report.md` §6）：
+
+- [ ] 读不到 `rapp-host.json`（没有或写坏了）时，`view_now` 还按默认 30% 给设置页看，实际组件不进迷宫。改成说「读不到」，带上原因，三种语言的字都要补。
+- [ ] `rapp tokens budget --json` 带上 `used`（服务的 `ai_usage_budget` 已经给了，CLI 没转出来）。
+
 ## Host 职责与迷宫（组 A，feat/maze-s1s2）
 
 Task 1–4 在 `feat/maze-s1s2` 上做完，合进 `feat/maze`。报告 `/Users/bruce/rapp/agent/250068177/crew/maze-a-report.md` 第 5 节第 4 条。终审留下的小问题，Host 12-20 定为这一单不修：
