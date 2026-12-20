@@ -5396,3 +5396,12 @@ Task 5–9 在 `feat/maze-s3` 上做完，Host 负责 Windows 门禁和合并。
 - [ ] `ai_usage_budget` 算这一份从什么时候开始，和组件的算法不一样；跨夏令时的那一份，`used` 可能显示 0。
 - [ ] 组件停着的时候，东家第一次有动静会记晚；一次巡检只记最新的那次动静。
 - [ ] 组件在按 Esc 的那一刻被停掉，会丢掉还没存下的那一分钟状态（没有害处）。
+
+## Host 职责与迷宫（组 A，feat/maze-s1s2）
+
+Task 1–4 在 `feat/maze-s1s2` 上做完，合进 `feat/maze`。报告 `/Users/bruce/rapp/agent/250068177/crew/maze-a-report.md` 第 5 节第 4 条。终审留下的小问题，Host 12-20 定为这一单不修：
+
+- [ ] `rapp ctx ls --all` 有畅想家、但没有任何项目时，还是 exit 1、JSON `ok:false`。
+- [ ] `rapp ctx pm free` 没有接假中心服务的端到端测试（像 `rust/cli/tests/ctx_pm.rs` 那样）。
+- [ ] `rapp tokens budget --maze` 早上跑也说「今晚迷宫额度约…」（字是计划定的）。
+- [ ] 服务的 `ai_usage_budget` 在异步线程上同步读 `rapp-host.json`（文件很小）。

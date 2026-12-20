@@ -136,6 +136,7 @@ Windows supports both hosting and controlling (full desktop and single-app shari
 - `rapp tokens [device…] [--refresh] [--json]`: each device's AI subscriptions — how much of each quota window is used and when it resets (one line per account, even when several devices share it) — and today's tasks, busy time, work time, tokens and cost. Devices with AI 用量 off say 未开启 AI 用量.
 - `rapp tokens tasks [device] [--today|--week|--days N]` and `rapp tokens daily [device] [--days N]`: the work sheet per task and per day. Other devices' tasks are shown only to a device that logged in with the key.
 - `rapp tokens pick [--json]`: the subscription with the most quota left, on an online device that can run terminals and is not in 危险; `{ok, device, name, provider, left_pct, resets_at, reason}`. Exit 4 and `no_device` when none fits.
+- `rapp tokens budget [--maze] [--json]`: this device's daily AI budget, the average tokens a day (input + cache writes + output) over the 7 days before the current share began. A share runs from noon to noon. `--maze` prints the part the Host may spend in the maze: the 「额度」 (Quota) set in Host settings, off or 5% to 30% of the daily budget. `--json` prints `{ok, week, daily, share, maze, window:{from, until}}`. 本机的日预算：这一份额度开始前 7 天每天平均用的 token（输入 + 缓存写入 + 输出），一份从中午 12 点算到第二天中午 12 点；`--maze` 打印 Host 在迷宫里能用的那一份，就是 Host 设置里的「额度」（关，或日预算的 5%–30%）。
 
 ## Build
 
