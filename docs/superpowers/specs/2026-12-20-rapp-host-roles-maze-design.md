@@ -1,6 +1,6 @@
 # Host 职责、自由额度与迷宫（小睡、梦境）（设计稿）
 
-2026-12-20 · 东家和森·太一（250068177）在本机终端讨论。状态：**待东家定稿**（12-20 审过逻辑和叙事，第 13 节东家已定）。
+2026-12-20 · 东家和森·太一（250068177）在本机终端讨论。状态：**已定稿（东家 12-20）**。
 草图：[2026-12-20-rapp-host-roles-maze-mocks/host-roles-a.png](2026-12-20-rapp-host-roles-maze-mocks/host-roles-a.png)（有角色的 Host）、[2026-12-20-rapp-host-roles-maze-mocks/host-roles-b.png](2026-12-20-rapp-host-roles-maze-mocks/host-roles-b.png)（普通 Host）。角色对外说明：[2026-12-20-rapp-host-roles-maze-mocks/gardener-role-copy.md](2026-12-20-rapp-host-roles-maze-mocks/gardener-role-copy.md)。
 
 ## 1 为什么

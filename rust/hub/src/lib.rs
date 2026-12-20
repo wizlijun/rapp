@@ -687,7 +687,7 @@ impl Hub {
             Some(c @ ("canvas_derive" | "canvas_diff" | "canvas_list" | "canvas_files" | "project_file" | "canvas_place")) => {
                 canvas::command(self, c, v).await?
             }
-            Some(c @ ("ctx_pm_read" | "ctx_pm_change")) => ctx_pm::command(c, v)?,
+            Some(c @ ("ctx_pm_read" | "ctx_pm_change" | "ctx_gardener_change")) => ctx_pm::command(c, v)?,
             Some("res_ls") => res::list(self, v).await?,
             // On the heap: with all they wait for, a debug build ran out of stack polling them.
             Some("res_get") => Box::pin(res::get(self, v, stop.unwrap_or_default())).await?,

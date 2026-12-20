@@ -20,6 +20,8 @@ pub enum What {
     Speak { on: bool },
     /// `pm <项目> [设备号] [--clear]`: the project manager. Neither a device nor `clear`: show it.
     Pm { project: String, device: Option<String>, clear: bool },
+    /// `pm free [设备号] [--clear]`: the free area's gardener (畅想家). Neither a device nor `clear`: show it.
+    Gardener { device: Option<String>, clear: bool },
 }
 
 /// A word safe to show in a usage error: an address with a password is not echoed.
@@ -86,12 +88,19 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
             let project = words.first().ok_or("要写项目")?.to_string();
             extra(2)?;
             let device = words.get(1).map(|d| d.to_string());
+            // `free` is the free area's gardener; a project named free is still reached by its id.
+            let gardener = project == rapp_ctx::pm::FREE;
             match &device {
+                Some(_) if clear && gardener => return Err("--clear 就是去掉畅想家，不用写设备号".into()),
                 Some(_) if clear => return Err("--clear 就是去掉项目经理，不用写设备号".into()),
                 Some(d) if !rapp_net::crypto::is_valid_id(d) => return Err(format!("{}：{}", crate::ctx_pm::BAD_ID, shown(d))),
                 _ => {}
             }
-            What::Pm { project, device, clear }
+            if gardener {
+                What::Gardener { device, clear }
+            } else {
+                What::Pm { project, device, clear }
+            }
         }
         "speak" => {
             let on = match words.first().map(|w| w.as_str()) {
@@ -832,6 +841,8 @@ pub struct All {
     keys: Option<String>,
     /// The project managers, by project id: only the projects that have one.
     pub pms: BTreeMap<String, Pm>,
+    /// The free area's gardener (畅想家), when there is one.
+    pub gardener: Option<Pm>,
 }
 
 impl All {
@@ -867,7 +878,7 @@ pub fn all_output(all: &[Project], local: &BTreeMap<String, Here>, center: &BTre
     let ids: BTreeSet<&String> = center.keys().chain(local.keys()).collect();
     let views = all.iter().filter(|p| ids.contains(&p.id)).map(|p| project_view(p, local, center)).collect();
     let gone = ids.iter().filter(|id| !all.iter().any(|p| &p.id == **id)).count();
-    All { views, gone, known: all.to_vec(), why: None, keys: None, pms: BTreeMap::new() }
+    All { views, gone, known: all.to_vec(), why: None, keys: None, pms: BTreeMap::new(), gardener: None }
 }
 
 /// 0 when any table was printed, otherwise 8 when any project is not here, otherwise 1.
@@ -886,6 +897,9 @@ pub fn all_text(a: &All) -> String {
     let mut parts: Vec<String> = a.views.iter().map(|v| a.with_pm(v, text_in(v, a.seen()).trim_end())).collect();
     if parts.is_empty() {
         parts.push(a.unsure().unwrap_or_else(|| "还没有项目记过上下文仓库。\n在项目的仓库里运行：rapp ctx here <项目>".into()));
+    }
+    if let Some(g) = &a.gardener {
+        parts.insert(0, g.gardener_line());
     }
     if a.gone > 0 {
         parts.push(format!("有 {} 条记录的项目已经不在了", a.gone));
@@ -907,7 +921,7 @@ pub fn all_json(a: &All) -> Value {
         })
         .collect();
     let code = all_exit(a);
-    let mut o = json!({"ok": code == 0, "projects": projects, "gone": a.gone});
+    let mut o = json!({"ok": code == 0, "projects": projects, "gone": a.gone, "gardener": a.gardener.as_ref().map(Pm::json)});
     if code != 0 {
         let (error, message) = match (code, a.views.is_empty(), a.unsure()) {
             (_, _, Some(line)) => (UNREACHABLE, line),
@@ -976,9 +990,9 @@ async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
     let root = rapp_net::config::home();
     let center = crate::center::url().await;
     let (known, no_projects) = known_projects(&root, &center).await;
-    let (theirs, pms, no_repos) = match known_context(&center, no_projects.as_ref()).await {
-        Ok(data) => (context_from(&data), pms_from(&data), None),
-        Err(why) => (BTreeMap::new(), BTreeMap::new(), Some(why)),
+    let (theirs, pms, gardener, no_repos) = match known_context(&center, no_projects.as_ref()).await {
+        Ok(data) => (context_from(&data), pms_from(&data), rapp_ctx::pm::gardener_from(&data), None),
+        Err(why) => (BTreeMap::new(), BTreeMap::new(), None, Some(why)),
     };
     let url = center.as_ref().ok().map(String::as_str);
     let local = load_local(&root);
@@ -992,8 +1006,9 @@ async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
                 a.views.push(View::Unbound { project: p.clone() });
             }
         }
-        let looked = look_all(pms.values().cloned().collect(), url).await;
+        let looked = look_all(pms.values().chain(gardener.as_ref()).cloned().collect(), url).await;
         a.pms = pms.iter().filter_map(|(id, d)| Some((id.clone(), looked.get(d)?.clone()))).collect();
+        a.gardener = gardener.map(|d| looked.get(&d).cloned().unwrap_or(Pm { device: d, ..Default::default() }));
         if out.json {
             println!("{}", all_json(&a));
         } else {
@@ -1135,7 +1150,62 @@ pub async fn run(what: What, json: bool) {
         What::Here { project, dir, repo, replace } => here(out, project, dir, repo, replace).await,
         What::Ls { project, all } => ls(out, project, all).await,
         What::Pm { project, device, clear } => pm(out, project, device, clear).await,
+        What::Gardener { device, clear } => gardener(out, device, clear).await,
     }
+}
+
+/// `rapp ctx pm free`: shows, sets or clears the free area's gardener (畅想家, `free.gardener` in the center service's
+/// `context` document), with the same checks as `pm`.
+async fn gardener(out: Out, device: Option<String>, clear: bool) -> ! {
+    use crate::ctx_pm::{center_devices, unreachable_for, Refusal};
+    let what = match (&device, clear) {
+        (Some(_), _) => "没有设畅想家",
+        (None, true) => "没有去掉畅想家",
+        (None, false) => "看不到畅想家",
+    };
+    let refuse = |r: Refusal| -> ! { out.fail_with(r.code, &r.line, json!({})) };
+    let away = |why: Why| -> ! { refuse(unreachable_for(&why, what, "畅想家")) };
+    let url = crate::center::url().await.unwrap_or_else(|why| away(why));
+    let (_, data) = crate::center::get_doc(&url, "context").await.unwrap_or_else(|why| away(why));
+    let before = rapp_ctx::pm::gardener_from(&data);
+    let looked = |d: String| async { look_all(BTreeSet::from([d.clone()]), Some(&url)).await.remove(&d).unwrap_or(Pm { device: d, ..Default::default() }) };
+    let Some(device) = device else {
+        if !clear {
+            let Some(d) = before else {
+                out.fail_with("no_gardener", "还没有畅想家。\n设一个：rapp ctx pm free <设备号>（设备号用 rapp hosts 看）", json!({}))
+            };
+            let g = looked(d).await;
+            out.ok(json!({"gardener": g.json()}), &g.gardener_line())
+        }
+        let Some(old) = before else { out.ok(json!({"gardener": null, "before": null}), "本来就没有畅想家") };
+        write_gardener(&url, None).await.unwrap_or_else(|why| away(why));
+        out.ok(json!({"gardener": null, "before": old}), &format!("不再有畅想家（原来是 {old}）"))
+    };
+    let own = crate::ctx_store::own_device_id(&crate::ipc::local_dir());
+    let known = if own.as_deref() == Some(device.as_str()) {
+        BTreeMap::new()
+    } else {
+        center_devices(&url).await.unwrap_or_else(|why| away(why))
+    };
+    if !rapp_ctx::pm::of_the_key(&device, own.as_deref(), known.keys().map(String::as_str)) {
+        let line = format!("设备号 {device} 不是这把钥匙下的设备，没有设。\n畅想家只能是同一把钥匙下的设备；rapp hosts 列出它们的设备号。");
+        refuse(Refusal { code: "not_same_key", line, project: None })
+    }
+    if before.as_deref() != Some(device.as_str()) {
+        write_gardener(&url, Some(&device)).await.unwrap_or_else(|why| away(why));
+    }
+    let g = looked(device).await;
+    let mut line = format!("畅想家：{}", g.words());
+    if let Some(old) = before.as_deref().filter(|o| *o != g.device) {
+        line.push_str(&format!("\n原来是 {old}"));
+    }
+    out.ok(json!({"gardener": g.json(), "before": before}), &line)
+}
+
+/// Sets (or, for None, removes) the free area's gardener in the center service's `context` document.
+async fn write_gardener(url: &str, device: Option<&str>) -> Result<(), Why> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    crate::center::edit_doc(url, "context", now, &|doc| rapp_ctx::pm::change_gardener(doc, device)).await
 }
 
 /// `rapp ctx pm`: shows, sets or clears the project manager in the center service's `context` document. Only a device
@@ -2120,6 +2190,33 @@ mod tests {
         assert_eq!((j["ok"].clone(), j["gone"].clone()), (json!(true), json!(1)));
         assert_eq!((j["projects"][0]["ok"].clone(), j["projects"][1]["ok"].clone()), (json!(true), json!(false)));
         assert_eq!(j["projects"][1]["error"], "not_here");
+    }
+
+    #[test]
+    fn pm_free_is_the_gardener() {
+        let g = |device: Option<&str>, clear| What::Gardener { device: device.map(String::from), clear };
+        assert_eq!(parse(&s(&["pm", "free"])), Ok((g(None, false), false)));
+        assert_eq!(parse(&s(&["pm", "free", "537063009", "--json"])), Ok((g(Some("537063009"), false), true)));
+        assert_eq!(parse(&s(&["pm", "free", "--clear"])), Ok((g(None, true), false)));
+        assert!(parse(&s(&["pm", "free", "12"])).unwrap_err().contains("9 位数字"));
+        assert!(parse(&s(&["pm", "free", "537063009", "--clear"])).unwrap_err().contains("--clear"));
+        assert!(parse(&s(&["pm", "free", "537063009", "x"])).unwrap_err().contains("多写了"));
+    }
+
+    #[test]
+    fn all_text_puts_the_gardener_first() {
+        let (_t, all, local, center) = world();
+        let plain = all_output(&all, &local, &center);
+        let before = all_text(&plain);
+        assert!(all_json(&plain).as_object().unwrap().contains_key("gardener"));
+        assert_eq!(all_json(&plain)["gardener"], Value::Null);
+        let pm = Pm { device: "250068177".into(), device_name: Some("Mac-A".into()), host_name: Some("森·太一".into()), online: Some(true), here: false };
+        let a = All { gardener: Some(pm.clone()), ..all_output(&all, &local, &center) };
+        let out = all_text(&a);
+        assert_eq!(out, format!("{}\n\n{before}", pm.gardener_line()), "{out}");
+        assert_eq!(all_json(&a)["gardener"], pm.json());
+        // Nothing else changes when there is none.
+        assert!(before.starts_with("hemory\n"), "{before}");
     }
 
     #[test]
