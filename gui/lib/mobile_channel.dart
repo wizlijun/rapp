@@ -148,6 +148,12 @@ abstract class MobileChannel {
   /// Opens the panel [panel] (`outline`, `card`) of reader [id], or closes it when it is open; null closes either.
   Future<void> readerPanel(String id, String? panel);
 
+  /// Reader [id] shows [doc] now, in place: only what changed is drawn again and what is being read stays where it is
+  /// (live documents spec §6.2). [doc] is JSON as the `doc` it was made with; [words] is JSON for the line that says what
+  /// changed out of sight: `{"below":{"one":…,"many":…},"above":{"one":…,"many":…}}`, with {n} in `many` for the number. A
+  /// page that cannot: [ReaderFailed]. A reader that is gone: nothing.
+  Future<void> readerUpdate(String id, String doc, String words);
+
   /// What the pages' shells tell.
   Stream<PageEvent> get pageEvents;
 
