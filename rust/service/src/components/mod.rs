@@ -418,6 +418,11 @@ impl<E: Send + Sync + 'static> Components<E> {
         self.find(id).is_some_and(|c| c.supported() && self.wanted(c.as_ref()))
     }
 
+    /// The saved settings of `id`; Null when there are none.
+    pub fn config(&self, id: &str) -> Value {
+        self.reg.file.lock().unwrap().entry(id).config
+    }
+
     fn wanted(&self, c: &dyn Component<E>) -> bool {
         self.reg.file.lock().unwrap().entry(c.spec().id).on.unwrap_or(c.spec().default_on)
     }

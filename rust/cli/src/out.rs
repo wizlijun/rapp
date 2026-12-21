@@ -16,6 +16,8 @@ pub fn exit_code(error: &str) -> i32 {
         // `rapp lock`: the password was wrong; the lock is making us wait.
         "wrong_pin" => 4,
         "waiting" => 5,
+        // `rapp doc edit`: the repository was busy all the while.
+        "still_busy" => 5,
         // `rapp host rename`: a new name is there already; nothing was done.
         "conflict" => 2,
         // As `rapp term`'s 5: not for whoever runs it here.
