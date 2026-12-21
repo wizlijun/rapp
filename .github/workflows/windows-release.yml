@@ -100,15 +100,3 @@ jobs:
             .build/windows-dist/BUILD-INFO.json
           if-no-files-found: error
           retention-days: 14
-
-      # SignPath Foundation code signing step (enabled after SignPath Foundation approval):
-      # - name: Submit signing request to SignPath
-      #   uses: signpath/github-action-submit-signing-request@v2
-      #   with:
-      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-      #     organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-      #     project-slug: rapp
-      #     signing-policy-slug: release-signing
-      #     github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
-      #     wait-for-completion: true
-      #     output-artifact-directory: .build/windows-signed
