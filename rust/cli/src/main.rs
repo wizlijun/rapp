@@ -19,6 +19,7 @@ mod components;
 mod ctx;
 mod ctx_pm;
 mod diag;
+mod doc;
 mod ctx_table;
 mod ctx_store;
 mod statusline;
@@ -116,7 +117,7 @@ async fn main() {
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather" | "canvas" | "who")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather" | "canvas" | "who" | "doc")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -226,6 +227,7 @@ async fn main() {
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::Res { what, json } => res::run(what, json).await,
+        Cmd::Doc { what, json } => doc::run(what, json).await,
         Cmd::Term { what, json } => term::run(what, json).await,
         Cmd::App { what, json } => app::run(what, json).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,

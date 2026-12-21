@@ -7,6 +7,7 @@ mod notes;
 mod open;
 mod place;
 mod put;
+mod seen;
 pub mod serve;
 mod store;
 mod swap;

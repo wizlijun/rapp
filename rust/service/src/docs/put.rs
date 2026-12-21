@@ -423,7 +423,7 @@ fn has(text: &str, para: &str) -> bool {
 }
 
 /// `text` as the calculations want it: without the mark at the beginning, and every line end one `\n`.
-fn bare(text: &str) -> Cow<'_, str> {
+pub(super) fn bare(text: &str) -> Cow<'_, str> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.contains("\r\n") { Cow::Owned(text.replace("\r\n", "\n")) } else { Cow::Borrowed(text) }
 }

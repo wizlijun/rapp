@@ -295,10 +295,10 @@ async fn of_session(state: &Arc<State>, peer: &Peer, term: &str, path: &str) -> 
 
 /// The same questions from a program on this computer: `{"cmd":"doc_…","path",…}`. It could change the file itself, so no
 /// session need have handed it over. `by`: who it says it is.
-/// `doc_open` and `doc_close` (§5.3) are only for them.
+/// `doc_open`, `doc_close` (§5.3) and `doc_diff` (§10) are only for them.
 pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
-    if cmd["cmd"] == "doc_open" || cmd["cmd"] == "doc_close" {
-        return keep_open(state, cmd).await;
+    if matches!(cmd["cmd"].as_str(), Some("doc_open" | "doc_close" | "doc_diff")) {
+        return only_here(state, cmd).await;
     }
     let mut v = cmd.clone();
     v["op"] = cmd["cmd"].clone();
@@ -320,33 +320,54 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
         }
         None => nowhere(),
     };
-    let name = cmd["by"].as_str().map(str::trim).filter(|b| !b.is_empty()).unwrap_or("agent");
-    state.docs.ask(state, &at, op, &Who { name: Some(name.into()), how: How::Cli, cli: true }).await
+    let name = match cmd["by"].as_str().map(str::trim).filter(|b| !b.is_empty()) {
+        // That is how note.md knows a person.
+        Some(b) if b.to_lowercase().starts_with("human:") || b.chars().any(char::is_control) => return err("bad_args"),
+        Some(b) => b.to_string(),
+        None if super::writes(&op) => tool_in(state, &at.term).await.to_string(),
+        None => String::new(),
+    };
+    state.docs.ask(state, &at, op, &Who { name: Some(name), how: How::Cli, cli: true }).await
 }
 
-/// `{"cmd":"doc_open","path","term"}`, `{"cmd":"doc_close","path"}`.
-async fn keep_open(state: &Arc<State>, cmd: &Value) -> Value {
+/// `{"cmd":"doc_open","path","term"}`, `{"cmd":"doc_close","path"}`, `{"cmd":"doc_diff","path","term"}`.
+async fn only_here(state: &Arc<State>, cmd: &Value) -> Value {
     if !state.components.is_on(ID) {
         return crate::components::off_reply(ID);
     }
     let Some(path) = cmd["path"].as_str().map(asked_path).filter(|p| p.is_absolute()) else { return err("bad_args") };
     let docs = state.docs.clone();
-    let work: Box<dyn FnOnce() -> Value + Send> = if cmd["cmd"] == "doc_open" {
-        let term = cmd["term"].as_str().unwrap_or_default().to_string();
-        let title = name_of(state, &term).await;
-        Box::new(move || docs.open_doc(&path, &term, &title))
-    } else {
-        Box::new(move || docs.close_doc(&path))
+    let term = cmd["term"].as_str().unwrap_or_default().to_string();
+    let work: Box<dyn FnOnce() -> Value + Send> = match cmd["cmd"].as_str() {
+        Some("doc_open") => {
+            let title = row_of(state, &term).await["name"].as_str().unwrap_or_default().to_string();
+            Box::new(move || docs.open_doc(&path, &term, &title))
+        }
+        Some("doc_close") => Box::new(move || docs.close_doc(&path)),
+        _ => Box::new(move || match std::fs::canonicalize(path) {
+            Ok(real) => docs.diff(&At { real, term, open: false }),
+            Err(_) => err("gone"),
+        }),
     };
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
 }
 
-/// What session `term` is called; empty if there is none.
-async fn name_of(state: &Arc<State>, term: &str) -> String {
+/// The AI tools a change can be told to be of, by the program in front.
+const TOOLS: [&str; 5] = ["claude", "codex", "opencode", "agy", "dsh-tui"];
+
+/// Session `term` as the terminal worker lists it; null if there is none.
+async fn row_of(state: &Arc<State>, term: &str) -> Value {
     if term.is_empty() {
-        return String::new();
+        return Value::Null;
     }
-    let r = crate::term::local(state, &json!({"op": "list"}), TAKE_WAIT).await;
-    let it = r["terms"].as_array().into_iter().flatten().find(|t| t["id"] == term);
-    it.and_then(|t| t["name"].as_str()).unwrap_or_default().to_string()
+    let mut r = crate::term::local(state, &json!({"op": "list"}), TAKE_WAIT).await;
+    let it = r["terms"].as_array_mut().into_iter().flatten().find(|t| t["id"] == term);
+    it.map(Value::take).unwrap_or_default()
+}
+
+/// Who a program that did not say it is for: the AI tool in its terminal.
+async fn tool_in(state: &Arc<State>, term: &str) -> &'static str {
+    let row = row_of(state, term).await;
+    let fg = row["fg"].as_str().unwrap_or_default();
+    TOOLS.into_iter().find(|t| rapp_term::pty::fg::same_prog(fg, t)).unwrap_or("agent")
 }

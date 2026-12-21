@@ -445,6 +445,89 @@ async fn what_may_not_be_kept_open() {
     assert_eq!(p.a.ipc(json!({"cmd":"doc_open","path":f,"term":WORK})).await["error"], "component_off");
 }
 
+/// `rapp doc <args>` in the folder of the documents, inside session `term`.
+async fn cli(p: &Pair, term: &str, args: &[&str], input: &str) -> (i32, String, String) {
+    let bin = tokio::task::spawn_blocking(cli_bin).await.unwrap();
+    let mut stdin = tempfile::tempfile().unwrap();
+    std::io::Write::write_all(&mut stdin, input.as_bytes()).unwrap();
+    std::io::Seek::rewind(&mut stdin).unwrap();
+    let mut c = tokio::process::Command::new(bin);
+    c.arg("doc").args(args).current_dir(&p.a.files).env("RAPP_LOCAL", &p.a.home).env("RAPP_TERM", term).stdin(stdin);
+    let o = tokio::time::timeout(WAIT, c.output()).await.expect("the program ends in time").unwrap();
+    (o.status.code().unwrap_or(-1), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+}
+
+#[tokio::test]
+async fn a_command_and_a_phone_go_the_same_way() {
+    const TERM: &str = "term:pty:00000000000000aa";
+    let p = Pair::start().await;
+    let rows = json!({"allow":true,"fake_rows":[{"key":"00000000000000aa","fg":"claude","name":"work on it"}]});
+    std::fs::write(p.a.home.join("term.json"), rows.to_string()).unwrap();
+    let (f, _) = p.a.hand(TERM, "a.md", MD.as_bytes()).await;
+    let first = r#"{"old":"first","new":"by the command"}"#;
+    let (code, _, err) = cli(&p, TERM, &["edit", "a.md"], first).await;
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("允许在我的设备上批注和修改"), "{err}");
+    p.set(json!({"config":{"write":true}})).await;
+    let (code, out, err) = cli(&p, TERM, &["edit", "a.md"], first).await;
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "改好了，现在是第 2 版\n", ""));
+    let mut op = put(&f, "m-1", "One", "second", "by the phone");
+    op["term"] = json!(TERM);
+    assert_eq!(p.ask(op).await["ok"], true);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "# One\n\nby the command\n\nby the phone\n");
+    let rows = p.a.ipc(json!({"cmd":"doc_log","path":f})).await["rows"].clone();
+    assert_eq!((&rows[1]["how"], &rows[1]["by"], &rows[0]["how"]), (&json!("cli"), &json!("claude"), &json!("app")), "{rows}");
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!((keys(&rows[0]), rows.as_array().unwrap().len()), (keys(&rows[1]), 3));
+    // What a person changed, and only that, and once.
+    let (_, out, _) = cli(&p, TERM, &["diff", "a.md"], "").await;
+    assert!(out.contains("- second\n+ by the phone") && !out.contains("command"), "{out}");
+    assert_eq!(cli(&p, TERM, &["diff", "a.md"], "").await.1, "上次看过以后，没有人改过\n");
+    // In the way of each other, and back.
+    let (code, out, err) = cli(&p, TERM, &["edit", "a.md"], r#"{"old":"second","new":"x"}"#).await;
+    assert_eq!((code, out.as_str()), (2, ""), "{err}");
+    let (code, out, err) = cli(&p, TERM, &["restore", "a.md", "1"], "").await;
+    assert_eq!((code, out.as_str(), std::fs::read_to_string(&f).unwrap().as_str()), (0, "退回到第 1 版了，现在是第 4 版\n", MD), "{err}");
+    let (_, out, _) = cli(&p, TERM, &["log", "a.md"], "").await;
+    assert!(out.lines().count() == 5 && out.contains("claude（退回）") && out.contains("在电脑上改的"), "{out}");
+    // Open for the phone.
+    assert_eq!(cli(&p, TERM, &["open", "a.md"], "").await.0, 0);
+    let (_, out, _) = cli(&p, TERM, &["ls"], "").await;
+    assert!(out.contains("a.md") && out.contains("work on it"), "{out}");
+    assert_eq!(cli(&p, TERM, &["close", "a.md"], "").await.0, 0);
+    assert_eq!(cli(&p, TERM, &["ls"], "").await.1, "没有登记文档\n");
+}
+
+/// A note of a phone, read and answered by the commands.
+#[tokio::test]
+async fn a_note_is_answered_by_a_command() {
+    let p = Pair::start().await;
+    p.set(json!({"config":{"write":true}})).await;
+    let (f, _) = p.a.hand(WORK, "a.md", MD.as_bytes()).await;
+    let act = json!({"do":"add","kind":"question","quote":"first","heading":"One","before":"\n\n","after":"\n\nsecond","text":"why?"});
+    let r = p.ask(json!({"op":"doc_note","term":WORK,"path":f,"mid":"m-1","act":act})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let end = std::time::Instant::now() + WAIT;
+    let out = loop {
+        let (_, out, err) = cli(&p, WORK, &["notes", "a.md"], "").await;
+        if out.contains("批注：why?") && !out.contains("还没写进文件") {
+            break out;
+        }
+        assert!(std::time::Instant::now() < end, "{out}{err}");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    };
+    assert!(out.contains("> first\n") && !out.contains("原文已经变了"), "{out}");
+    let at = out.split("--at ").nth(1).unwrap().split('（').next().unwrap().to_string();
+    let (code, _, err) = cli(&p, WORK, &["reply", "a.md", "1", "--at", &at, "--by", "claude/1"], "Because.\n").await;
+    assert_eq!(code, 0, "{err}");
+    let r = p.ask(json!({"op":"doc_notes","term":WORK,"path":f})).await;
+    assert_eq!((&r["items"][0]["answer"]["text"], &r["items"][0]["answer"]["by"]), (&json!("Because."), &json!("claude/1")), "{r}");
+    let (code, _, err) = cli(&p, WORK, &["reply", "a.md", "1", "--at", &at], "again").await;
+    assert_eq!(code, 1, "it is another list by now: {err}");
+    let r = p.a.ipc(json!({"cmd":"doc_note","path":f,"mid":"c-1","by":"human:x","act":{"do":"reply","key":r["items"][0]["key"],"text":"x"}})).await;
+    assert_eq!(r["error"], "bad_args");
+}
+
 /// Neither what is written nor where is in the log of the service.
 #[tokio::test]
 async fn nothing_names_it_in_the_logs() {
