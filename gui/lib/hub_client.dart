@@ -23,7 +23,7 @@ import 'term/link_api.dart';
 import 'term/lease.dart' show LeaseApi;
 import 'term/term_id.dart';
 import 'terminal_apps.dart';
-import 'view/live_doc.dart' show LiveSource;
+import 'view/live_doc.dart' show DeskSource, DocDesk, DocMore;
 
 /// One JSON object per line, `\n`-terminated.
 String encodeLine(Map<String, dynamic> m) => '${jsonEncode(m)}\n';
@@ -1818,6 +1818,45 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   void refreshDoc(String tag, {required String device, required String addr}) =>
       _send({..._docCmd(tag, device, addr), 'fetch': true});
 
+  /// Who hears what a document can do besides being read (`doc_more` events, live documents step 2 spec §11), by the tag it is
+  /// followed as.
+  final _mores = <Object?, StreamController<DocMore>>{};
+
+  Stream<DocMore> _moreOf(String tag) {
+    final to = StreamController<DocMore>();
+    to.onListen = () => _mores[tag] = to;
+    to.onCancel = () {
+      if (identical(_mores[tag], to)) _mores.remove(tag);
+    };
+    return to.stream;
+  }
+
+  /// [_request], for the answers that say `ok`: one that is not throws its word.
+  Future<Map<String, dynamic>> _docAsk(Map<String, dynamic> cmd) async {
+    final m = await _request(cmd, '${cmd['cmd']}');
+    if (m['ok'] == false) throw HubException('${m['error'] ?? 'unknown error'}');
+    return m;
+  }
+
+  /// Keeps the change [act] of the document [addr] of [device] here, then sends it when it can. Its number, once it is kept:
+  /// `queue_full` and other words are thrown. [base]: the version it was made on, '' when that is not known.
+  Future<String> docDo(String device, String addr, {required String base, required Map<String, dynamic> act}) async =>
+      '${(await _docAsk({'cmd': 'doc_do', 'id': device, 'addr': addr, 'base': base, 'do': act}))['mid'] ?? ''}';
+
+  /// Asks [device] for `notes`, `log`, `asks` or `version` (of [rev], as the path of a copy here) of the document [addr], or
+  /// for the `list` of those that are open there.
+  Future<Map<String, dynamic>> docRead(String device, String what, {String? addr, String? rev}) =>
+      _docAsk({'cmd': 'doc_read', 'id': device, 'addr': ?addr, 'what': what, 'rev': ?rev});
+
+  /// The changes of all documents that have not got to their devices.
+  Future<List<Map<String, dynamic>>> docOut() async => [
+        for (final i in (await _docAsk({'cmd': 'doc_out'}))['items'] as List? ?? const [])
+          if (i is Map) i.cast<String, dynamic>(),
+      ];
+
+  /// Forgets the change [mid], which has not got to its device.
+  Future<void> docDrop(String mid) => _docAsk({'cmd': 'doc_drop', 'mid': mid});
+
   /// The hub that told of the documents is gone: none is known to be up to date.
   void _docsNow(String state) {
     for (final d in _docs.values) {
@@ -1853,6 +1892,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         return;
       case {'event': 'doc'}:
         _docs[m['tag']]?.to.add(m);
+        return;
+      case {'event': 'doc_more'}:
+        _mores[m['tag']]?.add(DocMore.fromJson(m));
         return;
       case {'event': 'res_preview_progress'}:
         if (m case {'addr': final String addr, 'pct': final int pct, 'ahead': final int ahead}) _previews[addr]?.call(pct, ahead);
@@ -2110,7 +2152,7 @@ class HubFiles implements FilesApi, LinkApi {
 }
 
 /// A document that a page on a phone or tablet shows, followed by the hub.
-class HubLive implements LiveSource {
+class HubLive implements DeskSource {
   HubLive(this._hub, this._device, this._addr);
 
   final HubClient _hub;
@@ -2125,6 +2167,33 @@ class HubLive implements LiveSource {
 
   @override
   void refresh() => _hub.refreshDoc(_tag, device: _device, addr: _addr);
+
+  @override
+  late final DocDesk desk = _HubDesk(_hub, _device, _addr, _tag);
+}
+
+class _HubDesk implements DocDesk {
+  _HubDesk(this._hub, this._device, this._addr, this._tag);
+  final HubClient _hub;
+  final String _device, _addr, _tag;
+
+  @override
+  Stream<DocMore> get more => _hub._moreOf(_tag);
+
+  @override
+  String? get me => _hub.meName;
+
+  @override
+  Future<String> send(Map<String, dynamic> act, {required String base}) => _hub.docDo(_device, _addr, base: base, act: act);
+
+  @override
+  Future<Map<String, dynamic>> read(String what, {String? rev}) => _hub.docRead(_device, what, addr: _addr, rev: rev);
+
+  @override
+  Future<List<Map<String, dynamic>>> out() async => [...(await _hub.docOut()).where((i) => i['id'] == _device)];
+
+  @override
+  Future<void> drop(String mid) => _hub.docDrop(mid);
 }
 
 class _HubPut implements FilePut {

@@ -74,6 +74,7 @@ import 'terms_entry.dart' show termsEntry;
 import 'workspace_store.dart';
 import 'tokens.dart';
 import 'who_page.dart' show openWhoPage;
+import '../view/docs_list.dart' show listsDocuments, openDocumentsPage;
 import 'service_bar.dart' show ServiceBars;
 
 const _gap = 12.0;
@@ -1840,7 +1841,7 @@ class _Column extends StatelessWidget {
 
 /// A device column's menu (card-menu spec §4.1), the same on the open column and on its folded strip: the device in
 /// short on top; first its Host (host-card spec §3) wherever the device says how its Host is, one row and no other
-/// (SF-261213-22: 上岗, 重新上岗, 下岗 and 设置 are on the Host card's own menu); then 「重连」 (another device), 「改名…」 (本机, once its service has said its name), 「组件…」, 「终端 app…」 (本机), 「折叠」 ([onFold]) or 「展开」
+/// (SF-261213-22: 上岗, 重新上岗, 下岗 and 设置 are on the Host card's own menu); then 「重连」 (another device), 「改名…」 (本机, once its service has said its name), 「组件…」, 「文档」 (on a phone or tablet, a device that keeps some), 「终端 app…」 (本机), 「折叠」 ([onFold]) or 「展开」
 /// ([onOpen]); then the device's projects (本机 by its service's id; none without a project or under the counts row's
 /// filter). Null: nothing in it.
 CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
@@ -1879,6 +1880,12 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
         key: Key('column-menu-components-$k'),
         label: w.overviewComponents,
         onPick: (c, _) => openComponentsPage(c, components),
+      ),
+    if (id != null && !leftAlone && listsDocuments(state, id))
+      CardMenuAction(
+        key: Key('column-menu-documents-$k'),
+        label: w.overviewDocuments,
+        onPick: (c, _) => openDocumentsPage(c, state, id),
       ),
     if (termApps)
       CardMenuAction(

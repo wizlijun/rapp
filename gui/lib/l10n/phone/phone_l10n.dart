@@ -2640,6 +2640,480 @@ abstract class PhoneL10n {
   /// In en, this message translates to:
   /// **'Tap again to confirm'**
   String get holdConfirm;
+
+  /// 文档顶栏：批注列表
+  ///
+  /// In en, this message translates to:
+  /// **'Notes'**
+  String get viewDocNotes;
+
+  /// 文档顶栏的 ⋯
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get viewDocMore;
+
+  /// 文档菜单：看以前的版本
+  ///
+  /// In en, this message translates to:
+  /// **'Versions'**
+  String get docVersions;
+
+  /// 选中一句后，系统菜单里的一项
+  ///
+  /// In en, this message translates to:
+  /// **'Note'**
+  String get docNote;
+
+  /// 选中一句后，系统菜单里的一项
+  ///
+  /// In en, this message translates to:
+  /// **'Highlight'**
+  String get docHighlight;
+
+  /// 选中一句后，系统菜单里的一项
+  ///
+  /// In en, this message translates to:
+  /// **'Edit paragraph'**
+  String get docEditPara;
+
+  /// No description provided for @docSavedHere.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved on this phone. {n} not sent yet.'**
+  String docSavedHere(int n);
+
+  /// No description provided for @docSavedTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to {device}'**
+  String docSavedTo(String device);
+
+  /// No description provided for @docEditOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Editing is off on {device}. Your changes stay here.'**
+  String docEditOff(String device);
+
+  /// No description provided for @docStuck.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} could not be sent'**
+  String docStuck(int n);
+
+  /// No description provided for @docConflictOne.
+  ///
+  /// In en, this message translates to:
+  /// **'1 paragraph was changed on both sides. Tap to choose.'**
+  String get docConflictOne;
+
+  /// No description provided for @docConflictMany.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} paragraphs were changed on both sides. Tap to choose.'**
+  String docConflictMany(int n);
+
+  /// No description provided for @docCovered.
+  ///
+  /// In en, this message translates to:
+  /// **'Your edit was overwritten. Restore it?'**
+  String get docCovered;
+
+  /// No description provided for @docSource.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is source material and is read-only'**
+  String get docSource;
+
+  /// No description provided for @docNotHere.
+  ///
+  /// In en, this message translates to:
+  /// **'This file can\'t be edited from here'**
+  String get docNotHere;
+
+  /// No description provided for @docDangling.
+  ///
+  /// In en, this message translates to:
+  /// **'The text has changed'**
+  String get docDangling;
+
+  /// No description provided for @docWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Will be written once the file is quiet'**
+  String get docWaiting;
+
+  /// No description provided for @docHand.
+  ///
+  /// In en, this message translates to:
+  /// **'Hand to agent'**
+  String get docHand;
+
+  /// No description provided for @docFull.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many unsent changes. Connect first.'**
+  String get docFull;
+
+  /// No description provided for @docTakeMine.
+  ///
+  /// In en, this message translates to:
+  /// **'Use mine'**
+  String get docTakeMine;
+
+  /// No description provided for @docTakeNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep the current one'**
+  String get docTakeNow;
+
+  /// No description provided for @docTakeBoth.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep both'**
+  String get docTakeBoth;
+
+  /// No description provided for @docTakeFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Save mine as a file'**
+  String get docTakeFile;
+
+  /// No description provided for @docNoPlace.
+  ///
+  /// In en, this message translates to:
+  /// **'This text can\'t have a note. Pick a sentence next to it.'**
+  String get docNoPlace;
+
+  /// No description provided for @docTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'Select 1,000 characters or fewer'**
+  String get docTooLong;
+
+  /// No description provided for @docNoHighlight.
+  ///
+  /// In en, this message translates to:
+  /// **'This text can\'t be highlighted. Add a note instead.'**
+  String get docNoHighlight;
+
+  /// No description provided for @docParaTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'This paragraph is too long to edit here'**
+  String get docParaTooLong;
+
+  /// No description provided for @docEditTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'Too long to save. Make it shorter.'**
+  String get docEditTooLong;
+
+  /// No description provided for @docNotSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Not saved. Try again.'**
+  String get docNotSaved;
+
+  /// No description provided for @docSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get docSave;
+
+  /// No description provided for @docNoteHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Write a note'**
+  String get docNoteHint;
+
+  /// No description provided for @docJustNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Just a note'**
+  String get docJustNote;
+
+  /// No description provided for @docAskAgent.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask the agent'**
+  String get docAskAgent;
+
+  /// No description provided for @docNotesEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No notes yet. Select some text to add one.'**
+  String get docNotesEmpty;
+
+  /// No description provided for @docNotesNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No notes'**
+  String get docNotesNone;
+
+  /// No description provided for @docGroupOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get docGroupOpen;
+
+  /// No description provided for @docGroupDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get docGroupDone;
+
+  /// No description provided for @docWaitsAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for an answer'**
+  String get docWaitsAnswer;
+
+  /// No description provided for @docAnswered.
+  ///
+  /// In en, this message translates to:
+  /// **'Answered'**
+  String get docAnswered;
+
+  /// No description provided for @docAnsweredBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Answered by {who}'**
+  String docAnsweredBy(String who);
+
+  /// No description provided for @docClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'Closed'**
+  String get docClosed;
+
+  /// No description provided for @docDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get docDone;
+
+  /// No description provided for @docAskMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask again'**
+  String get docAskMore;
+
+  /// No description provided for @docChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get docChange;
+
+  /// No description provided for @docClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get docClose;
+
+  /// No description provided for @docReopen.
+  ///
+  /// In en, this message translates to:
+  /// **'Reopen'**
+  String get docReopen;
+
+  /// No description provided for @docRepick.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the text again'**
+  String get docRepick;
+
+  /// No description provided for @docHangHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Select the sentence this note is about'**
+  String get docHangHint;
+
+  /// No description provided for @docHangHere.
+  ///
+  /// In en, this message translates to:
+  /// **'Attach the note here'**
+  String get docHangHere;
+
+  /// No description provided for @docNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'That text isn\'t on this page'**
+  String get docNotFound;
+
+  /// No description provided for @docNotLoaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t get this from {device}'**
+  String docNotLoaded(String device);
+
+  /// No description provided for @docYou.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get docYou;
+
+  /// No description provided for @docOnComputer.
+  ///
+  /// In en, this message translates to:
+  /// **'Changed on the computer'**
+  String get docOnComputer;
+
+  /// No description provided for @docWentBack.
+  ///
+  /// In en, this message translates to:
+  /// **'{who} · went back to an older version'**
+  String docWentBack(String who);
+
+  /// No description provided for @docNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Current version'**
+  String get docNow;
+
+  /// No description provided for @docRestoreThis.
+  ///
+  /// In en, this message translates to:
+  /// **'Go back to this version'**
+  String get docRestoreThis;
+
+  /// No description provided for @docCompare.
+  ///
+  /// In en, this message translates to:
+  /// **'Show what changed since'**
+  String get docCompare;
+
+  /// No description provided for @docVersionsNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No earlier versions'**
+  String get docVersionsNone;
+
+  /// No description provided for @docAsksTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose what to keep'**
+  String get docAsksTitle;
+
+  /// No description provided for @docMine.
+  ///
+  /// In en, this message translates to:
+  /// **'Yours'**
+  String get docMine;
+
+  /// No description provided for @docCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Current'**
+  String get docCurrent;
+
+  /// No description provided for @docGonePara.
+  ///
+  /// In en, this message translates to:
+  /// **'This paragraph is gone'**
+  String get docGonePara;
+
+  /// No description provided for @docCoveredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Your edit was overwritten'**
+  String get docCoveredTitle;
+
+  /// No description provided for @docRestoreEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore'**
+  String get docRestoreEdit;
+
+  /// No description provided for @docLeaveIt.
+  ///
+  /// In en, this message translates to:
+  /// **'No, leave it'**
+  String get docLeaveIt;
+
+  /// No description provided for @docNothingLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'All settled'**
+  String get docNothingLeft;
+
+  /// No description provided for @docOutTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent yet'**
+  String get docOutTitle;
+
+  /// No description provided for @docCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get docCopy;
+
+  /// No description provided for @docCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get docCopied;
+
+  /// No description provided for @docDrop.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard'**
+  String get docDrop;
+
+  /// No description provided for @docOld.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} needs a newer rApp'**
+  String docOld(String device);
+
+  /// No description provided for @docNotesGit.
+  ///
+  /// In en, this message translates to:
+  /// **'The notes file has Git conflicts. Fix them on the computer.'**
+  String get docNotesGit;
+
+  /// No description provided for @docNoAgent.
+  ///
+  /// In en, this message translates to:
+  /// **'That session has no AI tool'**
+  String get docNoAgent;
+
+  /// No description provided for @docCopySentence.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy this sentence'**
+  String get docCopySentence;
+
+  /// No description provided for @docHanded.
+  ///
+  /// In en, this message translates to:
+  /// **'The agent has been told'**
+  String get docHanded;
+
+  /// No description provided for @docListTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Documents'**
+  String get docListTitle;
+
+  /// No description provided for @docListEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No open documents on {device}'**
+  String docListEmpty(String device);
+
+  /// No description provided for @docLogin.
+  ///
+  /// In en, this message translates to:
+  /// **'Log in to {device} first'**
+  String docLogin(String device);
+
+  /// No description provided for @docKeptFull.
+  ///
+  /// In en, this message translates to:
+  /// **'Old versions on {device} are full. New edits wait.'**
+  String docKeptFull(String device);
 }
 
 class _PhoneL10nDelegate extends LocalizationsDelegate<PhoneL10n> {

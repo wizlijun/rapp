@@ -772,5 +772,9 @@
   "windowMenuNoComposer": "このウィンドウでは入力欄を使わない",
   "windowMenuHiddenSnack": "非表示にしました。アプリ別の設定で変更できます。",
   "windowMenuNoComposerSnack": "このウィンドウの入力欄をオフにしました。アプリ別の設定で変更できます。",
-  "mainWindowCantOpenFolder": "このフォルダーを開けません"
+  "mainWindowCantOpenFolder": "このフォルダーを開けません",
+  "overviewDocuments": "ドキュメント",
+  "docsSettingsTitle": "{device} のライブドキュメント",
+  "docsSettingsWrite": "自分のデバイスからの編集を許可",
+  "docsSettingsWriteNote": "注釈と変更はこのコンピューターのファイルに書き込まれます。書き込む前に、必ず古いバージョンを残します。"
 }

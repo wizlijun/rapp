@@ -374,5 +374,6 @@
   "svcMazeAwakeSub": "サブスクの残りが {pct}% だけです",
   "svcMazeAwakeQuota": "今日の枠を使い切りました",
   "svcMazeAwakeTerms": "{n} 個のターミナルが作業中です",
-  "svcMazeAwakeCenter": "センターサービスを読めません"
+  "svcMazeAwakeCenter": "センターサービスを読めません",
+  "svcCompDocsKeptFull": "古いバージョンが 500 MB に達しました。新しい変更は受け付けません。"
 }
