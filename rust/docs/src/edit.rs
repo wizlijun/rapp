@@ -91,17 +91,21 @@ fn the_place(seen: &Seen, old: &str, e: &Edit) -> Option<(Range<usize>, bool)> {
         }
         there = seen.places(&words, true);
     }
+    // What was a whole paragraph is not a part of a line: that is another text by now, whoever wrote it.
+    let text = &seen.plain.text;
+    let (starts, ends) = (e.before.ends_with('\n'), e.after.starts_with('\n'));
+    let first = |r: &Range<usize>| r.start == 0 || text[..r.start].ends_with('\n');
+    let last = |r: &Range<usize>| r.end == text.len() || text[r.end..].starts_with('\n');
+    there.retain(|r| (!starts || first(r)) && (!ends || last(r)));
     let want = e.want(&words);
     let known = !(e.heading.is_empty() && e.before.trim().is_empty() && e.after.trim().is_empty());
     match &there[..] {
         [] => None,
         [one] => {
             // A few letters can be in another paragraph too, after their own has changed.
-            let text = &seen.plain.text;
-            let lines = (one.start == 0 || text[..one.start].ends_with('\n')) && (one.end == text.len() || text[one.end..].starts_with('\n'));
             let sure = !known
                 || words.chars().count() >= anchor::LONG
-                || lines && (e.heading.is_empty() || seen.under(one, &want))
+                || first(one) && last(one) && (e.heading.is_empty() || seen.under(one, &want))
                 || seen.around(one, &want).sure();
             sure.then(|| (one.clone(), true))
         }
@@ -329,6 +333,10 @@ mod tests {
         let now = "# T\n\ndone\n\nlooks ok to me\n";
         let e = Edit { heading: "T".into(), before: "T\n\n".into(), after: "\n\nlooks ok to me".into(), ..edit("ok", "fine") };
         assert_eq!(apply(now, &e), Applied::Conflict);
+        // More of them: it was a paragraph, and is now a part of one that somebody else wrote.
+        let e = Edit { before: "T\n\n".into(), after: "\n\nend".into(), ..edit("the first step", "the 1st step") };
+        assert_eq!(apply("# T\n\nnow the first step comes later\n\nend\n", &e), Applied::Conflict);
+        assert_eq!(text(apply("# T\n\nx\n\nthe first step\n\ny\n", &e)), "# T\n\nx\n\nthe 1st step\n\ny\n");
         // The same, and what is new is by chance what another one says.
         let e = Edit { before: "总共两步。\n\n## 1. 准备\n\n".into(), after: "\n\n先换缓存。".into(), ..edit("看日志吧。", "写总结。") };
         assert_eq!(apply(DOC, &e), Applied::Conflict);
