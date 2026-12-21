@@ -4,9 +4,12 @@
 
 pub mod component;
 mod notes;
+mod place;
 pub mod serve;
 mod store;
+mod swap;
 pub mod watch;
+mod write;
 
 use crate::state::State;
 use rapp_docs::log::How;
@@ -74,11 +77,12 @@ impl Docs {
 
     /// Something `more` says may have changed: those who watch are told if it did.
     fn tell_more(&self) {
-        self.shared.more.send_modify(|n| *n += 1);
+        self.shared.tell_more();
     }
 
-    /// Hands every document that changed to the notes, for as long as it is awaited.
+    /// Hands every document that changed to the notes, for as long as it is awaited; first they go on with what is left.
     async fn tell_notes(&self, state: &Arc<State>) -> std::convert::Infallible {
+        notes::start(state).await;
         loop {
             self.shared.touched.told.notified().await;
             for real in std::mem::take(&mut *self.shared.touched.docs.lock().unwrap()) {
@@ -117,7 +121,7 @@ impl Docs {
     async fn more(self: &Arc<Self>, real: &Path) -> Value {
         let (docs, real) = (self.clone(), real.to_path_buf());
         let work = move || {
-            let why = (!docs.may_write()).then_some("off");
+            let why = docs.shared.why(&real);
             json!({"write": why.is_none(), "why": why, "open": false, "note_rev": notes::note_rev(&docs, &real), "conflicts": 0, "covered": 0})
         };
         tokio::task::spawn_blocking(work).await.unwrap_or(Value::Null)
