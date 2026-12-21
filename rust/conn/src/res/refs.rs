@@ -22,7 +22,7 @@ pub(super) fn known(file: &Path) -> bool {
 }
 
 /// What is written in `file`, unless that is too long. Blocks.
-pub(super) fn text(file: &Path) -> Option<String> {
+pub fn text(file: &Path) -> Option<String> {
     // Only a regular file is opened: a pipe would never end.
     std::fs::metadata(file).ok().filter(|m| m.is_file())?;
     text_in(&File::open(file).ok()?)

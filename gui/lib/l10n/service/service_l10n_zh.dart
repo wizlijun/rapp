@@ -292,6 +292,18 @@ class ServiceL10nZh extends ServiceL10n {
   String get svcCompDescHost => '开机后让这台电脑的 Host 回到岗位，到点做它的定时任务';
 
   @override
+  String get svcCompNameDocs => '实时文档';
+
+  @override
+  String get svcCompDescDocs => '手机上开着的文档，电脑上一改就自己更新';
+
+  @override
+  String get svcCompDocsFull => '磁盘满了，更新照推，但不留旧版本';
+
+  @override
+  String get svcCompDocsUnwritable => '旧版本存不下来，更新照推';
+
+  @override
   String get svcHsetSlow => '读 Host 目录太慢，过一会儿再试';
 
   @override

@@ -70,11 +70,11 @@ impl Runs {
 
 /// Another device, until the transfer is stopped or the app is in the background. `far`: where how much of a file is here
 /// goes, `(got, size)`.
-struct Other<'a> {
-    hub: &'a Hub,
-    host: Host,
-    stop: Stop,
-    far: Option<watch::Sender<(u64, u64)>>,
+pub(crate) struct Other<'a> {
+    pub(crate) hub: &'a Hub,
+    pub(crate) host: Host,
+    pub(crate) stop: Stop,
+    pub(crate) far: Option<watch::Sender<(u64, u64)>>,
 }
 
 impl Other<'_> {
@@ -242,17 +242,17 @@ pub(crate) async fn link(hub: &Hub, v: &Value) -> Result<Value> {
 
 /// What a `res_get` or `res_preview` is for: device `id` and the `addr` there, the session and the path of that, and the data
 /// root and private directory here.
-struct Asked<'v> {
-    id: &'v str,
+pub(crate) struct Asked<'v> {
+    pub(crate) id: &'v str,
     addr: &'v str,
-    term: String,
-    path: String,
-    host: Host,
-    home: PathBuf,
-    data: PathBuf,
+    pub(crate) term: String,
+    pub(crate) path: String,
+    pub(crate) host: Host,
+    pub(crate) home: PathBuf,
+    pub(crate) data: PathBuf,
 }
 
-fn asked<'v>(hub: &Hub, v: &'v Value) -> Result<Asked<'v>> {
+pub(crate) fn asked<'v>(hub: &Hub, v: &'v Value) -> Result<Asked<'v>> {
     let id = v["id"].as_str().context("missing id")?;
     let (term, path) = place(v, id)?;
     let addr = v["addr"].as_str().unwrap_or_default();
@@ -267,27 +267,14 @@ fn asked<'v>(hub: &Hub, v: &'v Value) -> Result<Asked<'v>> {
 /// `refs`: what a document refers to comes too, as far as it does (`fetch_refs`), before the answer, which is about the
 /// document alone; so is `res_get_progress`.
 pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
-    let Asked { id, addr, term, path, host, home, data } = asked(hub, v)?;
-    let (ts, mut moved) = (now_ms(), 0);
+    let a = asked(hub, v)?;
     let (far, at) = watch::channel((0, 0));
-    let other = Other { hub, host, stop, far: Some(far) };
-    let mut copy = None;
-    let r = match store::local_path(&data, id, &path) {
-        Ok(dest) => {
-            let want = Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64(), preview: false };
-            // Not the answer to the request, so without its `req`.
-            let tell = |got, size| async move { hub.emit(json!({"event":"res_get_progress","addr":addr,"got":got,"size":size}), &None).await };
-            let r = send::telling(fetch(&data, &dest, &other, &want, &mut moved), at, tell).await;
-            copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
-            r
-        }
-        Err("bad address") => bail!("bad address"),
-        Err(e) => err(e),
-    };
+    let other = Other { hub, host: a.host.clone(), stop, far: Some(far) };
+    let (r, copy) = bring(hub, &a, &other, v["ask_over"].as_u64(), Some(at)).await?;
+    let Asked { id, term, path, home, data, .. } = a;
     if r["error"] == BIG {
         return Ok(json!({"event":"res_get","id":id,"big":true,"size":r["size"]}));
     }
-    note(hub, home.clone(), data.clone(), log::got(ts, Some(id), (&term, &path), true, moved, &r)).await;
     if let Some(e) = r["error"].as_str() {
         bail!("{e}");
     }
@@ -303,6 +290,34 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
         }
     }
     Ok(ev)
+}
+
+/// Gets the file of `a` from `other`: the reply of `fetch`, and the copy here when it is that file now. `at`: a person waits
+/// for it, and hears how far it is (`Other::far`). One line in the trace; without `at` only when bytes came. None for `BIG`.
+pub(crate) async fn bring(hub: &Hub, a: &Asked<'_>, other: &Other<'_>, ask_over: Option<u64>, at: Option<watch::Receiver<(u64, u64)>>) -> Result<(Value, Option<PathBuf>)> {
+    let Asked { id, addr, term, path, home, data, .. } = a;
+    let (ts, mut moved, waits) = (now_ms(), 0, at.is_some());
+    let mut copy = None;
+    let r = match store::local_path(data, id, path) {
+        Ok(dest) => {
+            let want = Want { term, path, ui: true, ask_over, preview: false };
+            let work = fetch(data, &dest, other, &want, &mut moved);
+            // Not the answer to the request, so without its `req`.
+            let tell = |got, size| async move { hub.emit(json!({"event":"res_get_progress","addr":addr,"got":got,"size":size}), &None).await };
+            let r = match at {
+                Some(at) => send::telling(work, at, tell).await,
+                None => work.await,
+            };
+            copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
+            r
+        }
+        Err("bad address") => bail!("bad address"),
+        Err(e) => err(e),
+    };
+    if r["error"] != BIG && (waits || moved > 0) {
+        note(hub, home.clone(), data.clone(), log::got(ts, Some(*id), (term, path), true, moved, &r)).await;
+    }
+    Ok((r, copy))
 }
 
 /// A preview of a picture or a video, for a person (`ui`), as `preview_event` has it. The original is to be got as usual
@@ -486,7 +501,7 @@ pub(crate) fn stop(hub: &Hub, v: &Value) -> Result<Value> {
 
 /// Writes `line` to this device's trace; without an id yet it has none. A failure is one warning without the path and
 /// never fails the transfer.
-async fn note(hub: &Hub, home: PathBuf, data: PathBuf, line: Value) {
+pub(crate) async fn note(hub: &Hub, home: PathBuf, data: PathBuf, line: Value) {
     let work = move || match rapp_conn::settings::own_id(&home) {
         me if me.is_empty() => Ok(()),
         me => log::write(&data, &me, &line),

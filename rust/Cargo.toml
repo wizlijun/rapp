@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["wire", "conn", "relay", "net", "service", "ports", "hub", "hub-ffi", "android-ffi", "testkit", "update", "term", "client-core", "client-gtk", "cli", "patrol", "host-linux", "host-core", "speech-linux", "speech-wx", "speech-xasr", "android-speech-xasr", "host-windows", "svc-windows", "svc-macos", "applock", "gather", "ctx", "canvas", "who", "../services/center"]
+members = ["wire", "conn", "relay", "net", "service", "ports", "hub", "hub-ffi", "android-ffi", "testkit", "update", "term", "client-core", "client-gtk", "cli", "patrol", "host-linux", "host-core", "speech-linux", "speech-wx", "speech-xasr", "android-speech-xasr", "host-windows", "svc-windows", "svc-macos", "applock", "gather", "ctx", "canvas", "who", "docs", "../services/center"]
 
 [workspace.package]
 version = "0.15.253"
@@ -56,6 +56,7 @@ rapp-gather = { path = "gather" }
 rapp-ctx = { path = "ctx" }
 rapp-canvas = { path = "canvas" }
 rapp-who = { path = "who" }
+rapp-docs = { path = "docs" }
 argon2 = "0.5"
 
 [profile.release]

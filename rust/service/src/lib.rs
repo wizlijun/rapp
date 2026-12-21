@@ -16,6 +16,8 @@ pub mod config;
 mod conns;
 mod data;
 mod diag;
+#[doc(hidden)]
+pub mod docs;
 #[cfg(target_os = "macos")]
 pub mod daemon_link;
 mod forward;
@@ -525,12 +527,17 @@ impl Service {
             // A device that gets another id restarts its service (`id_change`).
             list.push(Arc::new(host::HostComponent::new(h, root, cfg.id.as_deref())));
         }
+        // Files are handed over only where there is a data root.
+        if opts.data_root.is_some() {
+            list.push(Arc::new(docs::component::DocsComponent));
+        }
         let components = components::Components::new(&opts.home, list, log.clone(), components::Timing::default());
         let own_id = cfg.id.clone().unwrap_or_default();
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
             gather: gather::Gather::new(opts.home.join("gather")),
+            docs: Arc::new(docs::Docs::new(&opts.home)),
             home: opts.home,
             bin_dir: opts.bin_dir,
             gui: opts.gui,
@@ -729,6 +736,7 @@ impl Service {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
             gather: gather::Gather::new(opts.home.join("gather")),
+            docs: Arc::new(docs::Docs::new(&opts.home)),
             home: opts.home,
             // Prelogin ignores `RAPP_BIN_DIR` and config paths (Plan F Task 7).
             bin_dir: None,
@@ -815,6 +823,12 @@ impl Service {
         ];
         tasks.extend(public_watch::spawn(state.clone(), public_watch::EVERY));
         Ok(Service { port, ipc_port: 0, shifted, state, tasks, stopped: Default::default() })
+    }
+
+    /// What 「实时文档」 is looking at (tests).
+    #[doc(hidden)]
+    pub fn docs(&self) -> &docs::Docs {
+        &self.state.docs
     }
 
     /// Resolves once a new version has been put in place and this service should exit.

@@ -114,6 +114,13 @@ pub fn look(dest: &Path) -> (Option<Held>, Option<Held>) {
     (held(dest), held(&part_of(dest)))
 }
 
+/// The copy at `dest` is not the file there, though it has its size and time: the next get must not take it for that.
+pub fn doubt(dest: &Path) {
+    let _ = std::fs::remove_file(part_of(dest));
+    // No file has this time, unlike 0, which stands for one that is not known.
+    let _ = File::options().write(true).open(dest).and_then(|f| f.set_modified(UNIX_EPOCH + Duration::from_millis(1)));
+}
+
 /// How many bytes of `part` are surely the start of the file of that size and time.
 pub fn start_of(part: Option<Held>, size: u64, mtime: u64) -> u64 {
     part.filter(|p| p.mtime == mtime && p.size <= size).map_or(0, |p| p.size)
@@ -417,6 +424,20 @@ mod tests {
         later();
         assert!(std::process::Command::new("/usr/bin/xattr").args(["-w", "rapp.test", "1"]).arg(&dest).status().unwrap().success());
         assert_eq!(look(&dest).0, came);
+    }
+
+    #[test]
+    fn a_doubted_copy_is_got_again_from_its_start() {
+        let d = tempfile::tempdir().unwrap();
+        let dest = d.path().join("a.md");
+        std::fs::write(&dest, "one").unwrap();
+        std::fs::write(part_of(&dest), "o").unwrap();
+        doubt(&dest);
+        let (copy, part) = look(&dest);
+        assert_eq!((copy.map(|c| (c.size, c.mtime)), part), (Some((3, 1)), None));
+        // Without a copy there is nothing to doubt, and none is made.
+        doubt(&d.path().join("b.md"));
+        assert!(!d.path().join("b.md").exists());
     }
 
     #[test]

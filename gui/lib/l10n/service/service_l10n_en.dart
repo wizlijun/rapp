@@ -310,6 +310,18 @@ class ServiceL10nEn extends ServiceL10n {
   String get svcCompDescHost => 'Puts the Host of this computer back to work after startup and runs its scheduled tasks on time';
 
   @override
+  String get svcCompNameDocs => 'Live documents';
+
+  @override
+  String get svcCompDescDocs => 'Documents open on your phone update as soon as they change on this computer';
+
+  @override
+  String get svcCompDocsFull => 'The disk is full. Updates still arrive, but old versions are not kept.';
+
+  @override
+  String get svcCompDocsUnwritable => 'Old versions cannot be saved. Updates still arrive.';
+
+  @override
   String get svcHsetSlow => 'Reading the Host folder took too long. Try again in a moment.';
 
   @override

@@ -105,6 +105,10 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
       _channel.invokeMethod<void>('readerPanel', {'id': id, 'panel': panel});
 
   @override
+  Future<void> readerUpdate(String id, String doc, String words) =>
+      _channel.invokeMethod<void>('readerUpdate', {'id': id, 'doc': doc, 'words': words});
+
+  @override
   Stream<PageEvent> get pageEvents {
     _listen();
     return _readers!.stream;

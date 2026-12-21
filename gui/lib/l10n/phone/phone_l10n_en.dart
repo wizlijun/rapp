@@ -514,6 +514,66 @@ class PhoneL10nEn extends PhoneL10n {
   String get viewDocDone => 'Done';
 
   @override
+  String get viewDocRefresh => 'Refresh';
+
+  @override
+  String viewLiveUpdated(String time, String device) {
+    return 'Updated $time · on $device';
+  }
+
+  @override
+  String viewLiveNoNet(String time) {
+    return 'This phone is offline. Showing the $time version.';
+  }
+
+  @override
+  String viewLiveOffline(String device, String time) {
+    return '$device is offline. Showing the $time version.';
+  }
+
+  @override
+  String get viewLiveCatching => 'Updating…';
+
+  @override
+  String get viewLiveLate => 'Still updating';
+
+  @override
+  String get viewLiveOff => 'Automatic updates are off';
+
+  @override
+  String get viewLiveGone => 'The file is gone. This is the last version.';
+
+  @override
+  String get viewLiveEnded => 'That terminal has ended, so updates have stopped';
+
+  @override
+  String get viewLiveTooBig => 'The file is now too big to update here';
+
+  @override
+  String viewLiveLogin(String device) {
+    return 'Log in to $device to get automatic updates';
+  }
+
+  @override
+  String get viewLiveGit => 'This file has Git conflicts. Fix them on the computer.';
+
+  @override
+  String get viewLiveBelowOne => '1 change below';
+
+  @override
+  String viewLiveBelowMany(String n) {
+    return '$n changes below';
+  }
+
+  @override
+  String get viewLiveAboveOne => '1 change above';
+
+  @override
+  String viewLiveAboveMany(String n) {
+    return '$n changes above';
+  }
+
+  @override
   String get viewBesideOffline => 'Can\'t reach the other device';
 
   @override
