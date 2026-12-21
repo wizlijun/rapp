@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.254",
+    "name": "rApp 0.15.254",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-21T15:02:09Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.254",
+    "body": "Live documents on mobile (optional component, off by default)\n- Turn on Live documents per computer so documents open on your phone update automatically as the file changes\n- Updates replace only changed paragraphs in place so your current reading position stays steady, with banners when changes happen above or below\n- Clear status line shows the last update time and offline state, catches up automatically after reconnecting, and includes a Refresh button\n- Read-only and non-intrusive: keeps local snapshots on your computer and never modifies your files\n- Compatible with 0.15.35 and later\n\n手机实时文档（默认关闭，可按电脑开启）\n- 在组件中开启「实时文档」后，手机上打开的文档会随电脑文件改动自动更新\n- 阅读页仅就地更新有变动的段落，当前阅读位置不跳动，屏幕外的改动会提示「上面/下面改了几处」\n- 状态栏清晰显示最近更新时间和离线状态，断线重连后自动补齐，也可随时点「刷新」手动获取\n- 全程只读不改动电脑原文件，并在本机留存查看期间的历史版本\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Live documents on mobile (optional component, off by default)\n- Turn on Live documents per computer so documents open on your phone update automatically as the file changes\n- Updates replace only changed paragraphs in place so your current reading position stays steady, with banners when changes happen above or below\n- Clear status line shows the last update time and offline state, catches up automatically after reconnecting, and includes a Refresh button\n- Read-only and non-intrusive: keeps local snapshots on your computer and never modifies your files\n- Compatible with 0.15.35 and later",
+      "zh": "手机实时文档（默认关闭，可按电脑开启）\n- 在组件中开启「实时文档」后，手机上打开的文档会随电脑文件改动自动更新\n- 阅读页仅就地更新有变动的段落，当前阅读位置不跳动，屏幕外的改动会提示「上面/下面改了几处」\n- 状态栏清晰显示最近更新时间和离线状态，断线重连后自动补齐，也可随时点「刷新」手动获取\n- 全程只读不改动电脑原文件，并在本机留存查看期间的历史版本\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1994,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.254/latest.json"
+      },
+      {
+        "name": "rapp-0.15.254-android-arm64.apk",
+        "size": 87568401,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.254/rapp-0.15.254-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.254-macos-arm64.pkg",
+        "size": 53235935,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.254/rapp-0.15.254-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.254-macos-arm64.zip",
+        "size": 53282224,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.254/rapp-0.15.254-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.254-macos-x86_64.pkg",
+        "size": 48745127,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.254/rapp-0.15.254-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.254-macos-x86_64.zip",
+        "size": 48801039,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.254/rapp-0.15.254-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.253",
     "name": "rApp 0.15.253",
     "draft": false,
