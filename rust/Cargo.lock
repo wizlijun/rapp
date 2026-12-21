@@ -2371,6 +2371,7 @@ dependencies = [
  "rapp-client-core",
  "rapp-conn",
  "rapp-ctx",
+ "rapp-docs",
  "rapp-gather",
  "rapp-net",
  "rapp-patrol",
