@@ -663,3 +663,324 @@ async fn nothing_names_the_document_in_the_logs() {
     o.p.log_has_no("geheim");
     let _ = &o.key;
 }
+
+// ---- what the review found ----
+
+/// A device whose `res_get` and `doc_watch` are answered by `answer`: the header or first line, and what follows it. A
+/// followed document says nothing more. What was asked for is counted.
+type Asks = Arc<Mutex<Vec<String>>>;
+
+fn scripted(key: &Key, answer: impl Fn(&str, usize) -> (Duration, Value, Vec<u8>) + Send + Sync + 'static) -> (String, Asks, quinn::Endpoint) {
+    let asks = Asks::default();
+    let (seen, answer) = (asks.clone(), Arc::new(answer));
+    let (at, ep) = fake_device_with(key, move |op, mut s, _| {
+        let (seen, answer) = (seen.clone(), answer.clone());
+        Box::pin(async move {
+            let op = op["op"].as_str().unwrap().to_string();
+            let nth = {
+                let mut seen = seen.lock().unwrap();
+                seen.push(op.clone());
+                seen.iter().filter(|o| **o == op).count()
+            };
+            let (wait, head, rest) = answer(&op, nth);
+            tokio::time::sleep(wait).await;
+            let _ = write_json(&mut s, &head).await;
+            let _ = s.write_all(&rest).await;
+            if op == "doc_watch" && head["ok"] == true {
+                std::future::pending::<()>().await
+            }
+            let _ = s.shutdown().await;
+        })
+    });
+    (at, asks, ep)
+}
+
+fn is_now(text: &str) -> Value {
+    ok(json!({"doc":"d","epoch":"e_1","n":1,"rev":rev(text),"size":text.len(),"at":1,"state":"ok","can":["watch"]}))
+}
+
+fn the_file(text: &str) -> (Value, Vec<u8>) {
+    (ok(json!({"size": text.len(), "mtime": 1_700_000_000_000u64})), text.into())
+}
+
+const SHORT: Duration = Duration::from_millis(50);
+
+/// While the component is down nobody knows whether the copy is the document as it is now.
+#[tokio::test]
+async fn after_a_crash_nothing_old_is_live() {
+    let mut o = Open::start().await;
+    o.watch(false).await;
+    o.event("live").await;
+    o.a.svc.docs().crash_next();
+    wait_item(&o.a, |it| it["status"] == "error").await;
+    std::fs::write(&o.f, "two").unwrap();
+    let mut told = vec![];
+    // The next run is 10 s after the failed one, and needs nobody.
+    while let Some(v) = next(&mut o.p, Duration::from_secs(40)).await {
+        if v["state"] == "live" {
+            assert_eq!((&v["rev"], &v["fresh"]), (&json!(rev("two")), &json!(true)), "{v}, after {told:?}");
+            break;
+        }
+        told.push(v["state"].clone());
+    }
+    assert!(told.contains(&json!("catching")), "the app hears that the copy may be old: {told:?}");
+}
+
+#[tokio::test]
+async fn a_slow_get_is_told() {
+    let key = Key::new_local();
+    let (at, _, _ep) = scripted(&key, |op, _| match op {
+        "doc_watch" => (SHORT, is_now("one"), vec![]),
+        _ => {
+            let (head, text) = the_file("one");
+            (Duration::from_secs(12), head, text)
+        }
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    let began = Instant::now();
+    follow(&mut p, "r1", "123456789", &res_addr::format("123456789", WORK, "/d/a.md"), false).await;
+    let mut told = vec![];
+    while told.last() != Some(&json!("live")) {
+        let v = next(&mut p, Duration::from_secs(14)).await.expect("told");
+        if v["event"] == "doc" {
+            let after = [("catching", 1), ("late", 10), ("live", 12)].into_iter().find(|(s, _)| v["state"] == *s).expect("known").1;
+            assert!(began.elapsed() >= Duration::from_secs(after), "{v} after {:?}", began.elapsed());
+            told.push(v["state"].clone());
+        }
+    }
+    assert_eq!(told, ["catching", "late", "live"]);
+}
+
+/// The time in the background is no time that the copy was behind.
+#[tokio::test]
+async fn a_long_pause_is_not_late() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    switch(&a, true).await;
+    let mut p = Phone::start_with(&key, &a.id, &a_addr(&a.svc).to_string(), Hub::start_quiet_owning);
+    assert_eq!(p.call(json!({"cmd":"login_host","id":a.id,"password":PASSWORD})).await["event"], "logged_in");
+    let (_, addr) = a.hand(WORK, "a.md", b"one").await;
+    follow(&mut p, "r1", &a.id, &addr, false).await;
+    event(&mut p, "live", SOON).await;
+    p.hub.send(json!({"cmd":"presence","paused":true})).await;
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    p.hub.send(json!({"cmd":"presence","paused":false})).await;
+    loop {
+        let v = next(&mut p, SOON).await.expect("told");
+        assert_ne!(v["state"], "late", "{v}");
+        if v["state"] == "live" {
+            return;
+        }
+    }
+}
+
+/// The person taps 「刷新」 while the new text is here already and its picture is waited for: the app was not told of that
+/// text, so it must be now.
+#[tokio::test]
+async fn a_second_start_knows_what_the_app_was_told() {
+    let key = Key::new_local();
+    let text = "![p](p.png)";
+    let (at, asks, _ep) = scripted(&key, move |op, _| match op {
+        "doc_watch" => (SHORT, is_now(text), vec![]),
+        "res_get" => {
+            let (head, text) = the_file(text);
+            (SHORT, head, text)
+        }
+        _ => (Duration::from_secs(60), Value::Null, vec![]),
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    let addr = res_addr::format("123456789", WORK, "/d/a.md");
+    follow(&mut p, "r1", "123456789", &addr, false).await;
+    let end = Instant::now() + SOON;
+    while !asks.lock().unwrap().iter().any(|op| op == "res_list") {
+        assert!(Instant::now() < end, "the picture is asked for");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    follow(&mut p, "r1", "123456789", &addr, true).await;
+    let v = event(&mut p, "live", SOON).await;
+    assert_eq!(v["fresh"], true, "{v}");
+    // Told now, so the next start has nothing new.
+    follow(&mut p, "r1", "123456789", &addr, false).await;
+    assert_eq!(event(&mut p, "live", SOON).await["fresh"], false);
+}
+
+/// A copy that is never what the device tells of is not got every second for as long as the page is open.
+#[tokio::test]
+async fn a_copy_that_never_fits_is_got_less_and_less() {
+    let key = Key::new_local();
+    let (at, asks, _ep) = scripted(&key, |op, _| match op {
+        "doc_watch" => (SHORT, is_now("two"), vec![]),
+        _ => {
+            let (head, text) = the_file("one");
+            (SHORT, head, text)
+        }
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    follow(&mut p, "r1", "123456789", &res_addr::format("123456789", WORK, "/d/a.md"), false).await;
+    while let Some(v) = next(&mut p, Duration::from_secs(9)).await {
+        assert_ne!(v["state"], "live", "{v}");
+        if v["state"] == "late" {
+            break;
+        }
+    }
+    let gets = asks.lock().unwrap().iter().filter(|op| *op == "res_get").count();
+    // Got at 0, 1, 3 and 7 s; one that starts anew asks twice.
+    assert!((2..=8).contains(&gets), "{gets} gets in 10 s");
+}
+
+/// Right after the service there started anew, its terminal worker may not be up yet.
+#[tokio::test]
+async fn what_passes_is_asked_again() {
+    let key = Key::new_local();
+    let (at, _, _ep) = scripted(&key, |op, nth| match (op, nth) {
+        ("doc_watch", 1) => (SHORT, err("terminal worker unreachable: connection refused"), vec![]),
+        ("doc_watch", 2) => (SHORT, err("the terminal worker closed"), vec![]),
+        ("doc_watch", 3) => (SHORT, err("too many"), vec![]),
+        ("doc_watch", _) => (SHORT, is_now("one"), vec![]),
+        _ => {
+            let (head, text) = the_file("one");
+            (SHORT, head, text)
+        }
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    follow(&mut p, "r1", "123456789", &res_addr::format("123456789", WORK, "/d/a.md"), false).await;
+    loop {
+        let v = next(&mut p, Duration::from_secs(20)).await.expect("told");
+        assert_ne!(v["state"], "still", "{v}");
+        if v["state"] == "live" {
+            return;
+        }
+    }
+}
+
+// ---- the whole way ----
+
+/// Three times: it fails, is seen to have failed, and is switched off and on. The terminal in use notices nothing.
+#[tokio::test]
+async fn three_crashes_leave_the_terminal_alone() {
+    let mut o = Open::start().await;
+    let r = o.p.call(json!({"cmd":"open","id":o.a.id,"app":WORK,"embed":true})).await;
+    let (port, token) = (r["port"].as_u64().unwrap() as u16, r["token"].as_str().unwrap().to_string());
+    let mut session = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    session.write_all(format!("{token}\n").as_bytes()).await.unwrap();
+    let hello = tokio::time::timeout(WAIT, read_json(&mut session)).await.unwrap().unwrap();
+    assert_eq!(hello["t"], "hello", "{hello}");
+    o.watch(false).await;
+    o.event("live").await;
+    for i in 1..=3 {
+        o.a.svc.docs().crash_next();
+        wait_item(&o.a, |it| it["status"] == "error").await;
+        session.write_all(b"ping\n").await.unwrap();
+        let mut echo = [0; 5];
+        tokio::time::timeout(WAIT, session.read_exact(&mut echo)).await.expect("the terminal answers").unwrap();
+        assert_eq!(&echo, b"ping\n");
+        switch(&o.a, false).await;
+        switch(&o.a, true).await;
+        wait_item(&o.a, |it| it["status"] == "running").await;
+        // Whoever asked while it was off was told so, and asks again when the page is opened again.
+        o.watch(false).await;
+        let text = format!("after crash {i}");
+        std::fs::write(&o.f, &text).unwrap();
+        live(&mut o.p, &rev(&text), Duration::from_secs(20)).await;
+    }
+    session.write_all(b"ping\n").await.unwrap();
+    tokio::time::timeout(WAIT, session.read_exact(&mut [0; 5])).await.expect("the terminal answers").unwrap();
+}
+
+#[tokio::test]
+async fn a_full_disk_still_updates() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut o = Open::start().await;
+    let store = o.a.home.join("docs");
+    std::fs::create_dir_all(&store).unwrap();
+    let mode = |m| std::fs::set_permissions(&store, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    o.watch(false).await;
+    o.event("live").await;
+    std::fs::write(&o.f, "two").unwrap();
+    assert_eq!(live(&mut o.p, &rev("two"), SOON).await["fresh"], true);
+    let it = wait_item(&o.a, |it| it["status"] == "degraded").await;
+    assert_eq!(it["reason_codes"][0]["code"], "comp_docs_unwritable", "{it}");
+    // Once there is room again, versions are kept again.
+    mode(0o700);
+    std::fs::write(&o.f, "three").unwrap();
+    live(&mut o.p, &rev("three"), SOON).await;
+    wait_item(&o.a, |it| it["status"] == "running").await;
+}
+
+/// From the write to the event that has the app read the copy again: 20 changes, sorted.
+async fn delays(o: &mut Open, way: &str) {
+    o.watch(false).await;
+    o.event("live").await;
+    let mut took = vec![];
+    for i in 0..20 {
+        tokio::time::sleep(Duration::from_millis(1500 + 37 * i)).await;
+        let text = format!("change {i}\n").repeat(200);
+        std::fs::write(&o.f, &text).unwrap();
+        let began = Instant::now();
+        live(&mut o.p, &rev(&text), SOON).await;
+        took.push(began.elapsed().as_millis());
+    }
+    println!("{way}: {took:?}");
+    took.sort();
+    println!("{way}: 19th of 20 {} ms, most {} ms", took[18], took[19]);
+}
+
+/// `cargo test -p rapp-testkit --test docs latency_table -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "measures"]
+async fn latency_table() {
+    delays(&mut Open::start().await, "direct").await;
+    let rig = RelayRig::start().await;
+    let a = on_relay(&rig).await;
+    let (f, addr) = a.hand(WORK, "a.md", b"one").await;
+    let mut p = far_phone(&rig, &a, Hub::start_owning).await;
+    assert_eq!(p.call(json!({"cmd":"login_host","id":a.id,"password":PASSWORD})).await["event"], "logged_in");
+    assert_eq!(p.get(&a.id, &addr).await["fresh"], true);
+    let key = rig.key.to_string().parse().unwrap();
+    delays(&mut Open { a, key, p, f, addr }, "relay").await;
+}
+
+/// The CPU time of this process so far, which runs the service.
+fn cpu() -> f64 {
+    let ps = std::process::Command::new("ps").args(["-o", "cputime=", "-p", &std::process::id().to_string()]).output().unwrap();
+    let text = String::from_utf8(ps.stdout).unwrap();
+    text.trim().split(':').fold(0.0, |all, part| all * 60.0 + part.parse::<f64>().unwrap())
+}
+
+/// Twenty documents of 20 KB looked at by one device for an hour, one changed every minute, against the same hour with the
+/// component off. `RAPP_DOCS_MINUTES`: other than 60.
+/// `cargo test -p rapp-testkit --test docs twenty_documents_for_an_hour -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "takes two hours"]
+async fn twenty_documents_for_an_hour() {
+    let minutes: u64 = std::env::var("RAPP_DOCS_MINUTES").map_or(60, |m| m.parse().unwrap());
+    let p = Pair::off().await;
+    let mut files = vec![];
+    for i in 0..20 {
+        files.push(p.a.hand(WORK, &format!("{i}.md"), "x".repeat(20_000).as_bytes()).await.0);
+    }
+    let mut spent = vec![];
+    for on in [false, true] {
+        let mut watches = vec![];
+        if on {
+            switch(&p.a, true).await;
+            wait_item(&p.a, |it| it["status"] == "running").await;
+            for f in &files {
+                let mut s = p.ask(WORK, f).await;
+                assert_eq!(line(&mut s).await["state"], "ok");
+                watches.push(tokio::spawn(async move { while read_json(&mut s).await.is_ok() {} }));
+            }
+        }
+        let was = cpu();
+        for m in 0..minutes {
+            std::fs::write(&files[m as usize % 20], format!("{on} {m}").repeat(2_000)).unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+        spent.push(cpu() - was);
+        assert!(watches.iter().all(|w| !w.is_finished()), "all were watched to the end");
+    }
+    let share = (spent[1] - spent[0]) / (minutes as f64 * 60.0) * 100.0;
+    println!("{minutes} min each: off {:.2} s, on {:.2} s of CPU time; {share:.2} % more", spent[0], spent[1]);
+    assert!(share <= 1.0);
+}
