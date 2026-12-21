@@ -516,8 +516,8 @@ final class AppPages: NSObject, WKURLSchemeHandler {
 final class ReaderPane: NSObject, FlutterPlatformView {
   let web: WKWebView
   private let dir: URL
-  /// JSON for `rapp.show`: the document, the app's colours.
-  private let doc: String
+  /// JSON for `rapp.show`: the document as it is by now (a page that is loaded again gets this one), the app's colours.
+  private var doc: String
   private let theme: String
   private let taps = Taps()
   /// The latest state of its card and outline, and whether the page has the document.
@@ -571,6 +571,21 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     if given { run("rapp.panel(p)", ["p": name ?? NSNull()]) } else { panelWanted = name }
   }
 
+  /// The document is [doc] now, JSON as for `rapp.show`: the page changes in place (live documents spec §6.2). [words]: JSON
+  /// for the line about changes out of sight. A page that cannot says `readerFailed`; one that is not up yet, or whose
+  /// process has ended, gets the document when it is.
+  func update(_ doc: String, words: String) {
+    self.doc = doc
+    guard given else { return }
+    web.callAsyncJavaScript(
+      "rapp.update(JSON.parse(d), JSON.parse(w))", arguments: ["d": doc, "w": words], in: nil, in: .page
+    ) { [weak self] result in
+      if case .failure(let error) = result, (error as? WKError)?.code == .javaScriptExceptionOccurred {
+        self?.told("readerFailed", [:])
+      }
+    }
+  }
+
   private func give() {
     guard !given else { return }
     given = true
@@ -619,6 +634,7 @@ extension ReaderPane: WKNavigationDelegate, WKUIDelegate {
   /// The page's process ended, for its memory maybe: without this the page stays white. One that ends again gives up, and
   /// the app shows the document its own way.
   func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+    given = false // what comes until it is up again is for the new page
     if reloaded { told("readerFailed", [:]) } else { web.reload() }
     reloaded = true
   }

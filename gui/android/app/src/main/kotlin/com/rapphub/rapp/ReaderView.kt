@@ -17,7 +17,7 @@ import java.io.File
 
 /**
  * The reader as a view inside Flutter (reader-toolbar spec §4.3; built-in browser spec §5.1): the app's own page showing the
- * document [doc] (JSON for rapp.show) of the copy [file]'s directory, in the app's colours [theme]. It reads only the pictures
+ * document [doc] (JSON for rapp.show; [update] gives it a newer one) of the copy [file]'s directory, in the app's colours [theme]. It reads only the pictures
  * of that directory and nothing from the network, leaves nothing behind, and nothing of the app is in its reach (no
  * addJavascriptInterface): the page draws no button, the bar over it is Flutter's; a tapped link is all it can say, by
  * [told]: a file of the directory (`readerOpen`) or an address, for a web page on top (`pageUrl`); and `readerFailed`. It
@@ -26,7 +26,7 @@ import java.io.File
 internal class ReaderPane(
     context: Context,
     file: File,
-    private val doc: String,
+    private var doc: String,
     private val theme: String,
     private val told: (String, Map<String, Any>) -> Unit,
     private val gone: () -> Unit,
@@ -96,6 +96,19 @@ internal class ReaderPane(
     /** Opens the page's panel [name] (outline, card), or closes it when it is open; null closes either. */
     fun panel(name: String?) {
         if (given) run("rapp.panel(" + (name?.let(::jsString) ?: "null") + ")") else panelWanted = name
+    }
+
+    /**
+     * The document is [doc] now, JSON as for rapp.show: the page changes in place (live documents spec §6.2). [words]: JSON for
+     * the line about changes out of sight. A page that cannot says `readerFailed`; one that is not up yet gets it when it is.
+     */
+    fun update(doc: String, words: String) {
+        this.doc = doc
+        if (!given || dead) return
+        // evaluateJavascript says nothing of an exception but a null, so the script answers itself.
+        val script = "(function(){try{rapp.update(JSON.parse(" + jsString(doc) + "),JSON.parse(" + jsString(words) + "));return 1}" +
+            "catch(e){return 0}})()"
+        web.evaluateJavascript(script) { if (it == "0" && !dead) told("readerFailed", emptyMap()) }
     }
 
     /** The document goes in once the reader's script has run. */
