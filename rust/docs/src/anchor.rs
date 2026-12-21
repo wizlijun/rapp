@@ -26,12 +26,39 @@ pub enum Found {
     None,
 }
 
+/// A document, read once to find many notes in it.
+pub struct Page<'a>(Seen<'a>);
+
+impl<'a> Page<'a> {
+    pub fn new(md: &'a str) -> Page<'a> {
+        Page(Seen::new(md))
+    }
+
+    pub fn md(&self) -> &'a str {
+        self.0.md
+    }
+
+    /// Where the words of `want` are.
+    pub fn find(&self, want: &Want) -> Found {
+        find_in(&self.0, want)
+    }
+
+    /// What is around `at`; no marks are in it.
+    pub fn here(&self, at: &Range<usize>) -> Here {
+        here_in(&self.0, at)
+    }
+}
+
 /// Where the words of `want` are in `md`.
 pub fn find(md: &str, want: &Want) -> Found {
+    find_in(&Seen::new(md), want)
+}
+
+fn find_in(seen: &Seen, want: &Want) -> Found {
     if want.quote.is_empty() {
         return Found::None;
     }
-    let seen = Seen::new(md);
+    let md = seen.md;
     let there = seen.places(want.quote, false);
     match &there[..] {
         [] => Found::None,
@@ -168,12 +195,15 @@ const AROUND: usize = 30;
 
 /// What is around `at`, bytes of `md`; no marks are in it.
 pub fn here(md: &str, at: &Range<usize>) -> Here {
-    let plain = marks::plain(md);
+    here_in(&Seen::new(md), at)
+}
+
+fn here_in(seen: &Seen, at: &Range<usize>) -> Here {
+    let (md, plain, lines) = (seen.md, &seen.plain, &seen.lines);
     let (from, to) = (plain.map.partition_point(|p| *p < at.start), plain.map.partition_point(|p| *p < at.end));
-    let lines = marks::lines(md);
     let line = lines.partition_point(|l| l.at.end < at.start).min(lines.len() - 1);
     Here {
-        heading: heading_at(md, at.start).0,
+        heading: seen.headings.iter().rev().find(|h| h.at <= at.start).map_or(String::new(), |h| h.text.clone()),
         before: last(&plain.text[..from], AROUND).into(),
         after: first(&plain.text[to..], AROUND).into(),
         line: line as u32 + 1,
