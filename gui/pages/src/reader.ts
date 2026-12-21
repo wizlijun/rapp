@@ -1,11 +1,13 @@
 // The reader: Markdown or text of a copy, its outline and its card (built-in browser spec §5.1). The shell gives it everything
 // through window.rapp (show, beside, panel); the only way back is a link the person taps, which the shell judges (§4.4). The
-// bar over it is the app's (reader-toolbar spec §4.3): the page draws no button of its own, the app opens its panels.
-import type { Marked, Token } from 'marked'
+// bar over it is the app's (reader-toolbar spec §4.3): the page draws no button of its own, the app opens its panels. A newer
+// text of the same document goes in place (update; live documents spec §6.2): only the pieces that changed are drawn again.
+import type { Marked } from 'marked'
 import { extractTocHeadings, type TocHeading } from './headings'
 import { headingName, resolveRef } from './links'
 import { renderPeleSvg } from './pele-renderer'
-import { createMarked, joinSoftBreaks, renderText, sanitize, splitFrontmatter } from './render'
+import { pieces, plan, type Piece } from './pieces'
+import { createMarked, joinLines, joinSoftBreaks, renderText, sanitize, softTexts, splitFrontmatter } from './render'
 import { appearance, applyTheme, DEFAULT_THEME, type Theme } from './theme'
 
 export type { Theme } from './theme'
@@ -34,8 +36,16 @@ export interface BesideState {
 
 export type Panel = 'outline' | 'card'
 
+/** What the line says of changes out of sight; {n} in [many] is their number. */
+export interface UpdateWords {
+  below: { one: string; many: string }
+  above: { one: string; many: string }
+}
+
 export interface Reader {
   show(doc: Doc, base: string, theme?: Theme): void
+  /** The shown document is [doc] now. What is being read stays where it is on the screen. [changed]: in how many places. */
+  update(doc: Doc, words: UpdateWords): { changed: number }
   beside(state: BesideState): void
   /** Opens [name], or closes it when it is open; null closes either. */
   panel(name: Panel | null): void
@@ -47,6 +57,30 @@ const HEADINGS = 'h1, h2, h3, h4, h5, h6'
 /** Wider than this, the outline stands on the right; narrower, it comes up from below. */
 const WIDE = 700
 const TOLD_FOR = 3000
+/** How long what changed is marked, and how long what is being read is held still for pictures that come in late. */
+const MARKED_FOR = 4000
+
+/** A piece on the page. */
+interface Drawn {
+  key: string
+  /** Of its source, for the batches. */
+  size: number
+  /** Its nodes as they were drawn: see [live]. */
+  nodes: ChildNode[]
+  /** The first character and the last text that line ends of its neighbours look at (joinSoftBreaks); null: it has no text. */
+  first: string | null
+  last: Text | null
+  edges: Edge[]
+}
+
+/** A text of a piece that begins or ends with a line end, so that what is left of it depends on the piece before or after. */
+interface Edge {
+  node: Text
+  source: string
+  /** The text before it in its piece, and the character after it there; null: that is in another piece. */
+  before: Text | null
+  after: string | null
+}
 
 export function createReader(document: Document): Reader {
   const window = document.defaultView!
@@ -75,6 +109,17 @@ export function createReader(document: Document): Reader {
   let theme = DEFAULT_THEME
   const diagrams = new Map<HTMLElement, string>()
   let drawnWidth = 0
+  let shown: Doc | null = null
+  let marked = markedFor()
+  /** The pieces on the page in their order, and those still to draw. */
+  let drawn: Drawn[] = []
+  let rest: Piece[] = []
+  /** What stands where a picture was, for a picture of the document itself: Drawn.nodes has the picture. */
+  const standIns = new WeakMap<Node, ChildNode>()
+  /** The pictures that were not there, by what stands in for them. */
+  const lost = new Map<HTMLElement, HTMLImageElement>()
+  /** What a heading is called by: its text when it was drawn. */
+  const titles = new WeakMap<Element, string>()
   let toldTimer: ReturnType<typeof setTimeout> | undefined
 
   // ---- the document -----------------------------------------------------------------------------------------------------
@@ -112,8 +157,8 @@ export function createReader(document: Document): Reader {
   }
 
   /** What only the reader knows: where pictures and links lead, the names of headings, diagrams, line ends. */
-  function finish(part: HTMLElement) {
-    joinSoftBreaks(part)
+  function finish(part: HTMLElement, texts = softTexts(part)) {
+    joinSoftBreaks(part, texts)
     for (const img of [...part.querySelectorAll('img')]) {
       const src = img.getAttribute('src') ?? '', alt = img.getAttribute('alt') ?? ''
       const ref = /^data:image\//i.test(src) ? null : resolveRef(src, base)
@@ -125,7 +170,12 @@ export function createReader(document: Document): Reader {
         img.replaceWith(missing(alt))
       } else {
         if (ref) img.setAttribute('src', ref.url)
-        img.addEventListener('error', () => img.replaceWith(missing(alt)), { once: true })
+        img.addEventListener('error', () => {
+          const span = missing(alt)
+          lost.set(span, img)
+          swap(img, span)
+          holdStill()
+        }, { once: true })
       }
     }
     for (const a of [...part.querySelectorAll('a[href]')]) {
@@ -136,7 +186,11 @@ export function createReader(document: Document): Reader {
         a.classList.add('out')
       } else if (ref.kind === 'other') a.removeAttribute('href')
     }
-    for (const h of part.querySelectorAll(HEADINGS)) h.setAttribute('data-anchor', headingName(h.textContent ?? '', names))
+    for (const h of part.querySelectorAll(HEADINGS)) {
+      const title = h.textContent ?? ''
+      titles.set(h, title)
+      h.setAttribute('data-anchor', headingName(title, names))
+    }
     for (const pre of [...part.querySelectorAll<HTMLElement>('pre.diagram-src')]) {
       const figure = el('figure', { className: 'diagram' })
       diagrams.set(figure, pre.textContent ?? '')
@@ -145,53 +199,374 @@ export function createReader(document: Document): Reader {
     }
   }
 
-  function append(html: string) {
+  function swap(old: ChildNode, now: ChildNode) {
+    old.replaceWith(now)
+    standIns.set(old, now)
+  }
+
+  /** What is on the page for [node] of a piece. */
+  function live(node: ChildNode): ChildNode {
+    for (let now; (now = standIns.get(node));) node = now
+    return node
+  }
+
+  const sizeOf = (p: Piece) => p.tokens.reduce((sum, t) => sum + t.raw.length, 0)
+  const elementsOf = (d: Drawn) => d.nodes.map(live).filter((n): n is HTMLElement => n instanceof window.HTMLElement)
+
+  /** Where one piece ends and the next begins, while they are HTML: a name that no document can know. */
+  const cutName = `cut-${Math.random().toString(36).slice(2)}`
+  const markPattern = new RegExp(`<wbr data-${cutName}="\\d+">`, 'g')
+  let strays = 0
+
+  /**
+   * Draws [list]: cleaned in one go, as cleaning each by itself takes far longer. Their nodes are in no document yet. Pieces
+   * that turn out to be one in the other (what HTML makes of them is not what pieces.ts read) are one, and never kept.
+   * [inside]: something of the document is before them, which counts for an end tag that nothing opened.
+   */
+  function draw(list: Piece[], inside = false): Drawn[] {
+    const walk = marked.defaults.walkTokens
+    const out = list.map((p): Drawn => ({ key: p.key, size: sizeOf(p), nodes: [], first: null, last: null, edges: [] }))
+    /** Those that draw something. A plain block is one element; there is a mark before and behind any other. */
+    const filled: Drawn[] = [], plain: boolean[] = [], htmls: string[] = []
+    list.forEach((p, i) => {
+      if (walk) marked.walkTokens(p.tokens, walk)
+      const own = marked.parser(p.tokens)
+      if (!own) return
+      filled.push(out[i])
+      plain.push(p.plain)
+      htmls.push(own)
+    })
+    if (!filled.length) return out
     const part = el('div')
+    const last = htmls.length - 1, lead = inside ? `<wbr data-${cutName}="lead">` : ''
+    let html = sanitize(lead + htmls.map((own, i) => (i === last || (plain[i] && plain[i + 1]) ? own : `${own}<wbr data-${cutName}="${i}">`)).join(''))
+    // Marks that made something else of the document (tags that close nothing, tables that never end) go: it is drawn as it is
+    // without them, and all of it is one.
+    if (plain.includes(false)) {
+      const clean = sanitize(lead + htmls.join(''))
+      if (html.replace(markPattern, '') !== clean) {
+        html = clean
+        plain.fill(false)
+      }
+    }
     part.innerHTML = html
-    finish(part)
-    main.append(...part.childNodes)
+    for (const mark of part.querySelectorAll(`[data-${cutName}]`)) {
+      if (mark.parentNode !== part || mark.getAttribute(`data-${cutName}`) === 'lead') mark.remove()
+    }
+
+    /** Gives each piece its nodes. */
+    const share = () => {
+      const nodes = [...part.childNodes], marks = new Map<number, number>()
+      nodes.forEach((n, at) => {
+        const mark = (n as Element).getAttribute?.(`data-${cutName}`)
+        if (mark) marks.set(Number(mark), at)
+      })
+      const isText = (n?: ChildNode) => n?.nodeType === window.Node.TEXT_NODE
+      let at = 0
+      for (let i = 0; i < filled.length; i++) {
+        const from = at, d = filled[i]
+        if (plain[i] && plain[i + 1]) {
+          if (at < nodes.length) at++
+          while (isText(nodes[at])) at++
+          d.nodes = nodes.slice(from, at)
+          continue
+        }
+        const first = i
+        while (i < filled.length - 1 && !marks.has(i)) i++
+        at = marks.get(i) ?? nodes.length
+        d.nodes = nodes.slice(from, at++)
+        if (i > first) for (const s of filled.slice(first, i + 1)) s.key = `stray ${strays++}`
+      }
+    }
+    share()
+    // Before the line ends go: what the edges of each piece were.
+    const texts = softTexts(part), of = new Map<Node, Text[]>()
+    for (const text of texts) {
+      let top: Node = text
+      while (top.parentNode !== part) top = top.parentNode!
+      const own = of.get(top)
+      if (own) own.push(text)
+      else of.set(top, [text])
+    }
+    for (const d of filled) Object.assign(d, edgesOf(d.nodes.flatMap(n => of.get(n) ?? [])))
+    finish(part, texts)
+    share()
+    return out
   }
 
-  function renderBatch(m: Marked, tokens: Token[]) {
-    const walk = m.defaults.walkTokens
-    if (walk) m.walkTokens(tokens, walk)
-    append(sanitize(m.parser(tokens)))
+  function edgesOf(texts: Text[]): Pick<Drawn, 'first' | 'last' | 'edges'> {
+    const edges: Edge[] = [], end = texts.length - 1
+    texts.forEach((node, i) => {
+      if (i !== 0 && i !== end) return
+      const source = node.data
+      if ((i === 0 && /^[ \t]*\n/.test(source)) || (i === end && /\n[ \t]*$/.test(source))) {
+        edges.push({ node, source, before: texts[i - 1] ?? null, after: texts[i + 1]?.data[0] ?? null })
+      }
+    })
+    return { first: texts[0]?.data[0] ?? null, last: texts[end] ?? null, edges }
   }
 
-  /** The tokens from [from] on that make about [size] characters of the source. */
-  function cut(tokens: Token[], from: number, size: number): number {
+  /** The pieces from [from] on that make about [size] characters of the source: up to the index given back. */
+  function cut(sizes: number[], from: number, size: number): number {
     let to = from, chars = 0
-    while (to < tokens.length && (chars < size || to === from)) chars += tokens[to++].raw.length
+    while (to < sizes.length && (chars < size || to === from)) chars += sizes[to++]
     return to
   }
 
-  function showMarkdown(text: string, lines: boolean) {
+  /** The line ends at the edges of pieces, as if the page had been drawn in one go: batches are what joinSoftBreaks sees. */
+  function joinEdges() {
+    const sizes = drawn.map(d => d.size)
+    for (let from = 0, to; from < drawn.length; from = to) {
+      to = cut(sizes, from, from === 0 ? FIRST : BATCH)
+      const afters: string[] = []
+      for (let i = to - 1, after = ''; i >= from; i--) {
+        afters[i] = after
+        after = drawn[i].first ?? after
+      }
+      let before = ''
+      for (let i = from; i < to; i++) {
+        for (const e of drawn[i].edges) {
+          const joined = joinLines(e.source, e.before ? e.before.data.slice(-1) : before, e.after ?? afters[i])
+          if (e.node.data !== joined) e.node.data = joined
+        }
+        if (drawn[i].last) before = drawn[i].last!.data.slice(-1)
+      }
+    }
+  }
+
+  /** The names of all headings, as if they had been drawn in one go. */
+  function nameHeadings() {
+    names = new Map()
+    for (const h of main.querySelectorAll(HEADINGS)) {
+      const name = headingName(titles.get(h) ?? '', names)
+      if (h.getAttribute('data-anchor') !== name) h.setAttribute('data-anchor', name)
+    }
+  }
+
+  function drawBatch(size: number) {
+    const to = cut(rest.map(sizeOf), 0, size)
+    const batch = draw(rest.slice(0, to))
+    rest = rest.slice(to)
+    main.append(...batch.flatMap(d => d.nodes))
+    drawn = drawn.concat(batch)
+  }
+
+  /** The frontmatter, a piece of its own that is no Markdown, and the pieces of the rest. */
+  function read(text: string, lines: boolean): { fold: Drawn | null; list: Piece[] } {
     const { yaml, body } = splitFrontmatter(text)
+    let fold: Drawn | null = null
     if (yaml !== null) {
-      const fold = el('details', { className: 'frontmatter' })
-      fold.append(el('summary', { textContent: '属性' }), el('pre', { textContent: yaml }))
-      main.append(fold)
+      const node = el('details', { className: 'frontmatter' })
+      node.append(el('summary', { textContent: '属性' }), el('pre', { textContent: yaml }))
+      fold = { key: `frontmatter ${yaml}`, size: 0, nodes: [node], first: null, last: null, edges: [] }
     }
-    const m = markedFor(lines)
-    const tokens = m.lexer(body)
+    // Its own for each text: marked-footnote counts on where it left off when no note's number was drawn.
+    marked = createMarked(lines)
+    const tokens = marked.lexer(body)
     // marked-footnote leaves its list at the top; it belongs at the end, which its own walk would do on the whole list.
-    if (tokens[0]?.type === 'footnotes') tokens.push(tokens.splice(0, 1, { type: 'space', raw: '' } as Token)[0])
+    if (tokens[0]?.type === 'footnotes') tokens.push(tokens.splice(0, 1, { type: 'space', raw: '' })[0])
+    return { fold, list: pieces(tokens) }
+  }
+
+  function readHeadings(text: string) {
     const mine = generation
-    let at = cut(tokens, 0, FIRST)
-    renderBatch(m, tokens.slice(0, at))
-    const more = () => {
-      if (mine !== generation || at >= tokens.length) return
-      const to = cut(tokens, at, BATCH)
-      renderBatch(m, tokens.slice(at, to))
-      at = to
-      setTimeout(more, 0)
-    }
-    setTimeout(more, 0)
     setTimeout(() => {
       if (mine !== generation) return
       headings = extractTocHeadings(text)
       if (!outline.hidden) drawOutline()
     }, 0)
+  }
+
+  function showMarkdown(text: string, lines: boolean) {
+    const { fold, list } = read(text, lines)
+    if (fold) {
+      main.append(...fold.nodes)
+      drawn.push(fold)
+    }
+    rest = list
+    const mine = generation
+    drawBatch(FIRST)
+    const more = () => {
+      if (mine !== generation || rest.length === 0) return
+      drawBatch(BATCH)
+      setTimeout(more, 0)
+    }
+    setTimeout(more, 0)
+    readHeadings(text)
+  }
+
+  function showText(doc: Doc) {
+    main.innerHTML = renderText(doc.text, doc.ext.toLowerCase())
+  }
+
+  // ---- a newer text (live documents spec §6.2) -----------------------------------------------------------------------------
+
+  /** What is being read: where [node] is to stay, as long as nobody scrolls. */
+  let held: { node: Element; top: number; scroll: number; until: number } | null = null
+
+  /** Moves the page so that what is being read is where it was: something above it has another height now. */
+  function holdStill() {
+    if (!held) return
+    if (window.scrollY !== held.scroll || Date.now() > held.until || !held.node.isConnected) {
+      held = null
+      return
+    }
+    const by = held.node.getBoundingClientRect().top - held.top
+    if (by !== 0) window.scrollBy(0, by)
+    held.scroll = window.scrollY
+  }
+  main.addEventListener('load', holdStill, true)
+
+  /** Of [d], the first element that is not all above the screen. */
+  const firstBelowTop = (d: Drawn) => elementsOf(d).find(e => e.getBoundingClientRect().bottom > 0)
+
+  /**
+   * What the person reads, and what it will be: the first piece in sight that stays; before it, a row, an item or a paragraph
+   * in a piece that is drawn again, if its text is there once in [fresh]. All in sight is new: the last piece above it.
+   */
+  function reading(stays: Set<Drawn>, fresh: Drawn[]): { from: Element; to: Element } | null {
+    let above: Element | undefined
+    for (const d of drawn) {
+      const seen = firstBelowTop(d)
+      if (!seen) {
+        if (stays.has(d)) above = elementsOf(d).at(-1) ?? above
+        continue
+      }
+      if (seen.getBoundingClientRect().top >= window.innerHeight) break
+      if (stays.has(d)) return { from: seen, to: seen }
+      for (const part of [seen, ...seen.querySelectorAll('li, tr, p, pre')]) {
+        const { top, bottom } = part.getBoundingClientRect()
+        if (bottom <= 0) continue
+        if (top >= window.innerHeight) break
+        const same = fresh.flatMap(f => elementsOf(f)).flatMap(e => [e, ...e.querySelectorAll(part.localName)])
+          .filter(e => e.localName === part.localName && e.textContent === part.textContent)
+        if (same.length === 1 && part.textContent!.trim()) return { from: part, to: same[0] }
+      }
+    }
+    return above ? { from: above, to: above } : null
+  }
+
+  /** The places that changed, each what is new between two pieces that stayed; and in how many places something only went. */
+  function placesOf(old: Drawn[], next: Drawn[], keep: [number, number][]) {
+    const places: HTMLElement[][] = []
+    let gone = 0, now: HTMLElement[] = [], had = false, o = 0, n = 0
+    const end = () => {
+      if (now.length) places.push(now)
+      else if (had) gone++
+      now = []
+      had = false
+    }
+    for (const [ko, kn] of [...keep, [old.length, next.length]]) {
+      for (; o < ko; o++) had ||= elementsOf(old[o]).length > 0
+      for (; n < kn; n++) now.push(...elementsOf(next[n]))
+      if (ko === old.length || elementsOf(old[ko]).length) end()
+      o = ko + 1
+      n = kn + 1
+    }
+    return { places, gone }
+  }
+
+  function markChanged(place: Element[]) {
+    for (const e of place) e.classList.add('changed')
+    setTimeout(() => {
+      for (const e of place) {
+        e.classList.remove('changed')
+        if (!e.classList.length) e.removeAttribute('class')
+      }
+    }, MARKED_FOR)
+  }
+
+  /** The changes that nobody has seen yet, and the line that says so: made with the first update. */
+  let unseen: HTMLElement[][] = []
+  let words: UpdateWords | null = null
+  let moved: HTMLButtonElement | null = null
+
+  /** How far [place] is from the screen: less than 0 above it, more than 0 below; 0: in sight. */
+  function away(place: HTMLElement[]): number {
+    const rects = place.map(e => e.getBoundingClientRect())
+    const top = Math.min(...rects.map(r => r.top)), bottom = Math.max(...rects.map(r => r.bottom))
+    return top >= window.innerHeight ? top - window.innerHeight + 1 : bottom <= 0 ? bottom - 1 : 0
+  }
+
+  function sayMoved() {
+    unseen = unseen.map(p => p.filter(e => e.isConnected)).filter(p => p.length && away(p) !== 0)
+    if (!moved) {
+      if (!unseen.length) return
+      moved = el('button', { id: 'moved', type: 'button', onclick: toNearest })
+      document.body.append(moved)
+    }
+    const below = unseen.filter(p => away(p) > 0).length
+    const say = (n: number, w: UpdateWords['below']) => n === 0 ? [] : [n === 1 ? w.one : w.many.replace('{n}', String(n))]
+    moved.textContent = words ? [...say(below, words.below), ...say(unseen.length - below, words.above)].join(' · ') : ''
+    moved.hidden = unseen.length === 0
+  }
+
+  function toNearest() {
+    const nearest = unseen.reduce((a, b) => (Math.abs(away(b)) < Math.abs(away(a)) ? b : a))
+    unseen = []
+    sayMoved()
+    nearest[0].scrollIntoView({ block: 'start' })
+    markChanged(nearest)
+  }
+
+  /** The pictures that were not there may be by now: one that is takes its place again. */
+  function retryPictures() {
+    for (const [span, img] of lost) {
+      lost.delete(span)
+      if (!span.isConnected) continue
+      const again = img.cloneNode() as HTMLImageElement
+      again.addEventListener('load', () => {
+        if (!span.isConnected) return
+        swap(span, again)
+        holdStill()
+      }, { once: true })
+      again.addEventListener('error', () => { if (span.isConnected) lost.set(span, img) }, { once: true })
+    }
+  }
+
+  function updateMarkdown(doc: Doc): number {
+    // What is still to come of the text before goes in first, so that there is one page to compare with.
+    while (rest.length) drawBatch(BATCH)
+    generation++
+    const { fold, list } = read(doc.text, doc.lines === true)
+    const old = drawn
+    const { keep } = plan(old.map(d => d.key), [...(fold ? [fold.key] : []), ...list.map(p => p.key)])
+    const at = fold ? 1 : 0, stay = new Set(keep.map(([, n]) => n))
+    const first = list.findIndex(p => !p.tokens.every(t => t.type === 'space' || t.type === 'def' || t.type === 'footnote'))
+    const fresh = draw(list.filter((_, i) => !stay.has(i + at)), stay.has(first + at))
+    if (fold && !stay.has(0)) fresh.unshift(fold)
+    const next: Drawn[] = []
+    for (const [o, n] of keep) next[n] = old[o]
+    let taken = 0
+    for (let i = 0; i < list.length + at; i++) next[i] ??= fresh[taken++]
+
+    const kept = new Set(keep.map(([o]) => old[o]))
+    const read0 = reading(kept, fresh)
+    const top = read0?.from.getBoundingClientRect().top ?? 0
+    const { places, gone } = placesOf(old, next, keep)
+    // The page is moved here, once: a web view that does it too (Android's) keeps out until it is done.
+    document.documentElement.classList.add('updating')
+    try {
+      for (const d of old) if (!kept.has(d)) for (const n of d.nodes) live(n).remove()
+      let before: ChildNode | null = null
+      for (let i = next.length - 1; i >= 0; i--) {
+        if (!stay.has(i)) for (const n of next[i].nodes) main.insertBefore(n, before)
+        if (next[i].nodes.length) before = live(next[i].nodes[0])
+      }
+      drawn = next
+      joinEdges()
+      nameHeadings()
+      for (const figure of [...diagrams.keys()]) if (!figure.isConnected) diagrams.delete(figure)
+      places.forEach(markChanged)
+      held = read0 && { node: read0.to, top, scroll: window.scrollY, until: Date.now() + MARKED_FOR }
+      holdStill()
+    } finally {
+      document.documentElement.classList.remove('updating')
+    }
+    unseen.push(...places)
+    sayMoved()
+    readHeadings(doc.text)
+    return places.length + gone
   }
 
   // ---- the bar, the outline, the card ------------------------------------------------------------------------------------
@@ -268,6 +643,7 @@ export function createReader(document: Document): Reader {
     window.requestAnimationFrame?.(() => {
       marking = false
       markCurrent()
+      if (unseen.length) sayMoved()
     }) ?? (marking = false)
   }, { passive: true })
 
@@ -330,12 +706,33 @@ export function createReader(document: Document): Reader {
       headings = []
       diagrams.clear()
       drawnWidth = main.clientWidth
+      drawn = []
+      rest = []
+      lost.clear()
+      held = null
+      unseen = []
+      if (moved) moved.hidden = true
+      shown = doc
       main.replaceChildren()
       closeOutline()
       closeSheet()
       document.title = doc.name
-      if (doc.kind === 'text') main.innerHTML = renderText(doc.text, doc.ext.toLowerCase())
+      if (doc.kind === 'text') showText(doc)
       else showMarkdown(doc.text, doc.lines === true)
+    },
+    update(doc, newWords) {
+      words = newWords
+      const before = shown
+      shown = doc
+      document.title = doc.name
+      retryPictures()
+      if (before?.text === doc.text) return { changed: 0 }
+      if (kind === 'markdown') return { changed: updateMarkdown(doc) }
+      // Text is one piece: drawn again as a whole, where the person had scrolled to.
+      const { scrollX, scrollY } = window
+      showText(doc)
+      window.scrollTo(scrollX, scrollY)
+      return { changed: 1 }
     },
     beside(next) {
       state = next

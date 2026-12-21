@@ -69,6 +69,18 @@ section.footnotes { font-size: .9em; color: var(--muted); border-top: 1px solid 
   body.outline-open #doc, body.sheet-open #doc { margin-right: 300px; }
 }
 
+/* A newer text of the document came in place (live documents spec §6.2). */
+@keyframes changed { from, 70% { background: var(--mark); } }
+#doc .changed { animation: changed 4s ease-out; border-radius: 4px; }
+/* While update() moves the page: Android's web view would move it once more to keep its own place. */
+html.updating { overflow-anchor: none; }
+#moved {
+  position: fixed; z-index: 2; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  max-width: 80vw; min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 22px;
+  background: var(--raise); color: var(--link); font: inherit; box-shadow: 0 2px 12px rgba(0,0,0,.25);
+}
+#moved[hidden] { display: none; }
+
 #toast {
   position: fixed; z-index: 4; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%);
   max-width: 80vw; padding: 10px 16px; border-radius: 8px; background: rgba(40,40,40,.92); color: #fff;

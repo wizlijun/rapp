@@ -202,23 +202,33 @@ export function splitFrontmatter(md: string): { yaml: string | null; body: strin
 const CHINESE = /[\u{2E80}-\u{9FFF}\u{F900}-\u{FAFF}\u{FF00}-\u{FF60}]/u
 const KEEPS_LINES = 'pre, code, svg, math, .katex, script, style, textarea'
 
-/**
- * 段内的折行：两边都是中文就什么都不留，否则留一个空格，和 md_blocks.dart 一样。
- * 折行前后的字可能在相邻的元素里（`**中**\n文`），所以按文字的先后看。
- */
-export function joinSoftBreaks(root: Element): void {
+/** [root] 里 joinSoftBreaks 会看的文字，按先后。 */
+export function softTexts(root: Element): Text[] {
   const texts: Text[] = []
   const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     if (!n.parentElement?.closest(KEEPS_LINES)) texts.push(n as Text)
   }
+  return texts
+}
+
+/** [text] 里的折行收掉以后的样子；[before]、[after] 是它前后紧挨着的那个字，没有就是空的。 */
+export function joinLines(text: string, before: string, after: string): string {
+  return text.replace(/[ \t]*\n[ \t]*/g, (match, at: number) => {
+    const left = at > 0 ? text[at - 1] : before
+    const right = at + match.length < text.length ? text[at + match.length] : after
+    return CHINESE.test(left) && CHINESE.test(right) ? '' : ' '
+  })
+}
+
+/**
+ * 段内的折行：两边都是中文就什么都不留，否则留一个空格，和 md_blocks.dart 一样。
+ * 折行前后的字可能在相邻的元素里（`**中**\n文`），所以按文字的先后看。
+ */
+export function joinSoftBreaks(root: Element, texts = softTexts(root)): void {
   texts.forEach((node, i) => {
-    const text = node.data
-    if (!text.includes('\n')) return
-    node.data = text.replace(/[ \t]*\n[ \t]*/g, (match, at: number) => {
-      const before = at > 0 ? text[at - 1] : texts[i - 1]?.data.slice(-1) ?? ''
-      const after = at + match.length < text.length ? text[at + match.length] : texts[i + 1]?.data[0] ?? ''
-      return CHINESE.test(before) && CHINESE.test(after) ? '' : ' '
-    })
+    if (node.data.includes('\n')) {
+      node.data = joinLines(node.data, texts[i - 1]?.data.slice(-1) ?? '', texts[i + 1]?.data[0] ?? '')
+    }
   })
 }
