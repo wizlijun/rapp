@@ -8,8 +8,8 @@ import '../ui/host_badge.dart';
 import '../ui/lamp.dart';
 import '../model_tier.dart' show ModelMarkInfo;
 import '../ui/main_state.dart' show NeedKind;
-import '../ui/model_mark.dart' show ModelMark, modelMarkOnLine, modelMarkTitleGap;
 import '../ui/risk_mark.dart' show RiskKind, RiskMark, riskColors, riskFrameWidth;
+import '../ui/title_marks.dart';
 import '../ui/tokens.dart';
 import 'home_model.dart';
 import '../ui/alert_marks.dart';
@@ -209,9 +209,12 @@ String _source(HomeItem i, PhoneL10n w) =>
 
 String _spoken(HomeItem i, PhoneL10n w, [ModelMarkInfo? model, RiskKind? risk]) {
   final sep = w.widgetsSpokenSeparator;
-  final said = model == null ? _said(i, w) : '${_said(i, w)}$sep${model.spoken}';
-  final whose = i.hostAgent ? 'Host$sep$said' : said;
-  return risk == null ? whose : '${risk == RiskKind.card ? RiskMark.word : RiskMark.roundWord}$sep$whose';
+  return [
+    if (i.hostAgent) 'Host',
+    _said(i, w),
+    if (risk != null) risk == RiskKind.card ? RiskMark.word : RiskMark.roundWord,
+    ?model?.spoken,
+  ].join(sep);
 }
 
 String _said(HomeItem i, PhoneL10n w) {
@@ -237,7 +240,7 @@ class PhoneRow extends StatelessWidget {
   final HomeItem item;
   final VoidCallback onTap;
 
-  /// Its terminal is marked 外部风险, or a Host handles words so marked: [RiskMark] first on the first line.
+  /// Its terminal is marked 外部风险, or a Host handles words so marked: [RiskMark] at the first line's right end, before the model's.
   final RiskKind? risk;
 
   /// The model mark of the terminal's AI CLI (model-tier spec §4), at the first line's right end; null: none.
@@ -275,16 +278,15 @@ class PhoneRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        if (risk case final r?) ...[RiskMark(kind: r), const SizedBox(width: 6)],
-                        if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
-                        if (model case final m?) ...[
-                          Expanded(child: source()),
-                          const SizedBox(width: modelMarkTitleGap),
-                          modelMarkOnLine(context, m, style),
-                        ] else
+                      TitleWithMarks(
+                        title: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                           Flexible(child: source()),
-                      ]),
+                        ]),
+                        risk: risk,
+                        model: model,
+                        line: style,
+                      ),
                       if (item.line.isNotEmpty) Text(item.line, style: style?.copyWith(color: t.muted)),
                       if (item.by case final words?) Text(words, style: style?.copyWith(color: t.muted)),
                     ],
@@ -305,7 +307,7 @@ class PhoneCard extends StatelessWidget {
       {super.key, required this.item, required this.onOpen, required this.onButton, this.actions, this.onFiles, this.model, this.risk});
   final HomeItem item;
 
-  /// Its terminal is marked 外部风险, or a Host handles words so marked: [RiskMark] first on the first line, and a card
+  /// Its terminal is marked 外部风险, or a Host handles words so marked: [RiskMark] before the model's mark, and a card
   /// that does not wait for you takes its frame in the warning colour.
   final RiskKind? risk;
 
@@ -364,18 +366,24 @@ class PhoneCard extends StatelessWidget {
                           children: [
                             StatusLamp(item.lamp),
                             const SizedBox(width: 12),
-                            if (risk case final r?) ...[RiskMark(kind: r), const SizedBox(width: 6)],
-                            if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                             Expanded(
-                              // Bull: what waits for you is a solid yellow block with a bell, not the theme's red.
-                              child: waiting && t.alertShapes
-                                  ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item, w), style: style, maxLines: null))
-                                  : Text(
-                                      _source(item, w),
-                                      style: style?.copyWith(color: waiting ? t.attention : t.text, fontWeight: FontWeight.w600),
-                                    ),
+                              child: TitleWithMarks(
+                                title: Row(children: [
+                                  if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
+                                  Expanded(
+                                    // Bull: what waits for you is a solid yellow block with a bell, not the theme's red.
+                                    child: waiting && t.alertShapes
+                                        ? Align(alignment: Alignment.centerLeft, child: needsBlock(context, _source(item, w), style: style, maxLines: null))
+                                        : Text(
+                                            _source(item, w),
+                                            style: style?.copyWith(color: waiting ? t.attention : t.text, fontWeight: FontWeight.w600),
+                                          ),
+                                  ),
+                                ]),
+                                risk: risk,
+                                model: model,
+                              ),
                             ),
-                            if (model case final m?) ...[const SizedBox(width: modelMarkTitleGap), ModelMark(m)],
                           ],
                         ),
                         if (item.line.isNotEmpty)

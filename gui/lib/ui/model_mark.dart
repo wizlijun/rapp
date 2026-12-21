@@ -90,14 +90,10 @@ ModelBoxLook modelBoxLook(ModelMarkInfo info, RappTokens t, {bool onBlock = fals
 double modelMarkHeight(BuildContext context) =>
     math.max(modelMarkBoxHeight, MediaQuery.textScalerOf(context).scale(modelMarkFontSize) + 5);
 
-/// [info]'s mark at the end of a line of [style] that may wrap: its middle on the first line's.
-Widget modelMarkOnLine(BuildContext context, ModelMarkInfo info, TextStyle? style, {bool onBlock = false}) {
+/// How tall a line of text in [style] is here: what a mark beside a title that may wrap is centred on.
+double firstLineHeight(BuildContext context, TextStyle? style) {
   final s = DefaultTextStyle.of(context).style.merge(style);
-  final line = MediaQuery.textScalerOf(context).scale(s.fontSize ?? 14) * (s.height ?? 1.4);
-  return Padding(
-    padding: EdgeInsets.only(top: math.max(0, (line - modelMarkHeight(context)) / 2)),
-    child: ModelMark(info, onBlock: onBlock),
-  );
+  return MediaQuery.textScalerOf(context).scale(s.fontSize ?? 14) * (s.height ?? 1.4);
 }
 
 /// [info] drawn: 贵 where it is pricey, the maker's icon where it is known, the box. Says nothing to a screen reader:
