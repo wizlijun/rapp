@@ -175,6 +175,7 @@ fn reply_limit(op: &Op) -> usize {
         Op::HostProfile { .. } => PROFILE_LINE,
         Op::Diag { .. } => HISTORY_LINE,
         Op::CanvasList { .. } | Op::CanvasFiles { .. } | Op::ProjectFile { .. } => FILES_LINE,
+        Op::DocNotes { .. } | Op::DocLog { .. } | Op::DocAsks { .. } | Op::DocList => FILES_LINE,
         _ => MAX_LINE,
     }
 }
@@ -221,7 +222,7 @@ fn aside(op: &Op) -> bool {
             | Op::ProjectFile { .. }
             | Op::CanvasPlace { .. }
             | Op::DocWatch { .. }
-    )
+    ) || op.is_doc()
 }
 
 /// The host has the request, and its reply did not come in time.
@@ -1636,6 +1637,24 @@ mod tests {
         }
         let place = Op::CanvasPlace { project: "p".into(), file: "canvas/a.canvas".into(), node: "c1".into(), x: 0, y: 0, width: 1, height: 1 };
         assert_eq!(reply_limit(&place), MAX_LINE);
+    }
+
+    /// Notes, versions, conflicts and the list of documents may be long (live documents step 2, §13.1); what is asked to be
+    /// written is answered in a word.
+    #[test]
+    fn some_doc_replies_may_be_long() {
+        let (term, path) = (String::from("t"), String::from("/a.md"));
+        let notes = Op::DocNotes { term: term.clone(), path: path.clone() };
+        let log = Op::DocLog { term: term.clone(), path: path.clone() };
+        let asks = Op::DocAsks { term: term.clone(), path: path.clone() };
+        for op in [&notes, &log, &asks, &Op::DocList] {
+            assert_eq!(reply_limit(op), FILES_LINE, "{op:?}");
+        }
+        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Default::default(), redo: None };
+        assert_eq!(reply_limit(&put), MAX_LINE);
+        for op in [&notes, &log, &asks, &Op::DocList, &put] {
+            assert!(super::aside(op) && super::repeatable(op), "{op:?}");
+        }
     }
 
     /// A reply past 64 KiB to `canvas_files` is read whole, where the same line to a `ping` is refused.

@@ -232,6 +232,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "who_scan" => crate::who::scan_ipc(state, &cmd).await,
                     // The canvas file channel (canvas spec §9, D30), for this device's repos.
                     "canvas_list" | "canvas_files" | "project_file" | "canvas_place" => crate::canvas::ipc(state, &cmd).await,
+                    // Live documents (step 2 spec §10): the same as another device asks.
+                    c if c.starts_with("doc_") => crate::docs::serve::ipc(state, &cmd).await,
                     "auth_give" => crate::auth::give(state, &cmd).await,
                     "auth_take" => crate::auth::take(state, &cmd),
                     "auth_get" => crate::auth::get(state, &cmd).await,
@@ -524,7 +526,7 @@ const HISTORY_DEFAULT: u64 = 50;
 const HISTORY_MAX: u64 = 500;
 
 /// 访问记录 (spec §6): sessions, terminal inputs, failed auths, refused requests and blocked input; never side
-/// connections, nor the hub's background `watch_terms`, `watch_labels`, `doc_watch`, `load` or `watch_load` (polled like `ping`, not a user action).
+/// connections, nor the hub's background `watch_terms`, `watch_labels`, `doc_*`, `load` or `watch_load` (polled like `ping`, not a user action).
 /// Who sent an `update_apply`/`update_rollback`: `rapp update` says `"by": "cli"`.
 fn by(cmd: &Value) -> update::By {
     if cmd["by"] == "cli" {
@@ -548,7 +550,7 @@ fn in_history(v: &Value) -> bool {
             | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused" | "ai_usage_link" | "ai_usage_link_failed" | "ai_usage_clear" | "ai_usage_refused" | "host_profile_refused"
             | "host_set" | "host_init" | "host_get_refused" | "host_set_refused" | "host_init_refused" | "host_cron"
             | "host_cron_refused" | "diag" | "diag_refused") => true,
-        Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "doc_watch" | "load" | "watch_load" | "components" | "watch_components" | "ai_usage" | "watch_ai_usage" | "ai_usage_daily" | "ai_usage_refresh")),
+        Some("request") => v["result"] != "ok" && !v["op"].as_str().is_some_and(|op| op.starts_with("doc_")) && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load" | "components" | "watch_components" | "ai_usage" | "watch_ai_usage" | "ai_usage_daily" | "ai_usage_refresh")),
         _ => false,
     };
     shown && v["side"] != true

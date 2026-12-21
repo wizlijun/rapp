@@ -1,16 +1,28 @@
 //! 「实时文档」 (live documents spec 2026-12-21): the documents that are open on phones are looked at here, each version is
-//! kept, and the phones are told that there is a new one. It only reads: no document is ever written.
+//! kept, and the phones are told that there is a new one. Since step 2 the user's devices and this computer's own programs
+//! may also ask for its versions and notes, and change it if the component's setting lets them; nothing else writes one.
 
 pub mod component;
+mod notes;
 pub mod serve;
 mod store;
 pub mod watch;
 
-use std::path::Path;
+use crate::state::State;
+use rapp_docs::log::How;
+use rapp_net::line::err;
+use rapp_net::msg::Op;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The component's id.
 pub const ID: &str = "docs";
+/// The component's setting does not let anybody write.
+pub const WRITE_OFF: &str = "write_off";
+/// How long a request waits for a component that was switched on, or set up anew, just now.
+const START_WAIT: Duration = Duration::from_secs(2);
 
 /// What the component and the requests share.
 pub struct Docs {
@@ -19,9 +31,95 @@ pub struct Docs {
     sessions: serve::Sessions,
 }
 
+/// Who asks for a change.
+pub struct Who {
+    /// The `by` of the version it makes: the device, or the AI tool.
+    pub name: Option<String>,
+    pub how: How,
+    /// A program on this computer asked, not a person.
+    pub cli: bool,
+}
+
+/// A document that may be asked about: whoever asks was let to it.
+pub struct At {
+    /// Links followed.
+    pub real: PathBuf,
+    /// The session it is of; empty for a program on this computer.
+    pub term: String,
+    /// It is one of those kept open.
+    pub open: bool,
+}
+
+/// Whether `op` may change something.
+fn writes(op: &Op) -> bool {
+    matches!(op, Op::DocPut { .. } | Op::DocNote { .. } | Op::DocPick { .. } | Op::DocRestore { .. } | Op::DocSkip { .. })
+}
+
 impl Docs {
     /// `home` is the device's `local/`. Touches nothing on the disk.
     pub fn new(home: &Path) -> Docs {
         Docs { shared: Arc::new(watch::Shared::new(home)), sessions: Default::default() }
+    }
+
+    /// Whether documents may be written, as the component is set up now.
+    pub fn may_write(&self) -> bool {
+        *self.shared.write.borrow()
+    }
+
+    fn set_write(&self, on: bool) {
+        if self.shared.write.send_replace(on) != on {
+            self.tell_more();
+        }
+    }
+
+    /// Something `more` says may have changed: those who watch are told if it did.
+    fn tell_more(&self) {
+        self.shared.more.send_modify(|n| *n += 1);
+    }
+
+    /// Hands every document that changed to the notes, for as long as it is awaited.
+    async fn tell_notes(&self, state: &Arc<State>) -> std::convert::Infallible {
+        loop {
+            self.shared.touched.told.notified().await;
+            for real in std::mem::take(&mut *self.shared.touched.docs.lock().unwrap()) {
+                let state = state.clone();
+                tokio::spawn(async move { notes::seen(&state, &At { real, term: String::new(), open: false }).await });
+            }
+        }
+    }
+
+    /// Why `op` is not even looked at: the component is off, does not run, or lets nobody write.
+    async fn refuses(&self, state: &Arc<State>, op: &Op) -> Option<Value> {
+        if !state.components.is_on(ID) {
+            return Some(crate::components::off_reply(ID));
+        }
+        let mut running = self.running();
+        if !matches!(tokio::time::timeout(START_WAIT, running.wait_for(|r| *r)).await, Ok(Ok(_))) {
+            return Some(err(serve::NOT_READY));
+        }
+        (writes(op) && !self.may_write()).then(|| err(WRITE_OFF))
+    }
+
+    /// The answer to `op` about `at`, whoever asked: another device or a program here. Every one but `doc_get`, whose answer
+    /// is not one line (`serve`).
+    pub(crate) async fn ask(&self, state: &Arc<State>, at: &At, op: Op, who: &Who) -> Value {
+        if let Some(no) = self.refuses(state, &op).await {
+            return no;
+        }
+        match op {
+            Op::DocNotes { .. } => notes::read(state, at).await,
+            Op::DocNote { mid, act, .. } => notes::act(state, at, &mid, &act, who).await,
+            _ => err(serve::NOT_READY),
+        }
+    }
+
+    /// What a device that knows step 2 hears of the document at `real` besides its versions (step 2 spec §13.2).
+    async fn more(self: &Arc<Self>, real: &Path) -> Value {
+        let (docs, real) = (self.clone(), real.to_path_buf());
+        let work = move || {
+            let why = (!docs.may_write()).then_some("off");
+            json!({"write": why.is_none(), "why": why, "open": false, "note_rev": notes::note_rev(&docs, &real), "conflicts": 0, "covered": 0})
+        };
+        tokio::task::spawn_blocking(work).await.unwrap_or(Value::Null)
     }
 }

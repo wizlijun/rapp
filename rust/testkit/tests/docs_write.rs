@@ -1,0 +1,223 @@
+//! Live documents, step 2 (spec 2026-12-21-rapp-live-doc-step2-design): what another device and this computer's own
+//! programs may ask of a document besides watching it, all with a real service.
+#![cfg(unix)]
+
+mod common;
+use common::res_rig::*;
+use common::*;
+
+use rapp_conn::Pipe;
+use rapp_net::line::read_json_max;
+use rapp_wire::{Identity, Key};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::Arc;
+
+/// A with the fake terminal, and a device that logged in to it.
+struct Pair {
+    a: Rig,
+    key: Key,
+    b: Arc<Identity>,
+}
+
+impl Pair {
+    /// 「实时文档」 is off.
+    async fn off() -> Pair {
+        let key = Key::new_local();
+        let a = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+        Pair { a, key, b: Arc::new(Identity::generate().unwrap()) }
+    }
+
+    /// It is on, and nothing may be written.
+    async fn start() -> Pair {
+        let p = Pair::off().await;
+        p.set(json!({"on":true})).await;
+        p
+    }
+
+    /// Changes the component: `on`, `config`.
+    async fn set(&self, more: Value) -> Value {
+        let list = self.a.ipc(json!({"cmd":"components"})).await;
+        let it = list["components"].as_array().unwrap().iter().find(|c| c["id"] == "docs").unwrap().clone();
+        let mut cmd = json!({"cmd":"set_component","id":"docs","rev":it["rev"]});
+        cmd.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        self.a.ipc(cmd).await
+    }
+
+    async fn send(&self, op: Value) -> Pipe {
+        let conn = dial2(a_addr(&self.a.svc), &self.b).await;
+        hello_and_send(&conn, &self.b, &self.a.id, Some(&self.key), op).await.unwrap()
+    }
+
+    /// What the device hears when it asks `op`.
+    async fn ask(&self, op: Value) -> Value {
+        line(&mut self.send(op).await).await
+    }
+
+    async fn watch(&self, f: &Path, v: u64) -> Pipe {
+        let mut op = json!({"op":"doc_watch","term":WORK,"path":f});
+        if v > 0 {
+            op["v"] = json!(v);
+        }
+        self.send(op).await
+    }
+}
+
+async fn line(s: &mut Pipe) -> Value {
+    tokio::time::timeout(WAIT, read_json_max(s, 1 << 20)).await.expect("a line in time").unwrap()
+}
+
+/// The next line that says something.
+async fn news(s: &mut Pipe) -> Value {
+    loop {
+        let v = line(s).await;
+        if v["beat"] != true {
+            return v;
+        }
+    }
+}
+
+const MD: &str = "# One\n\nfirst\n\nsecond\n";
+
+/// Every request of step 2 about `f`; those that write come last.
+fn all(f: &Path) -> ([Value; 5], [Value; 5]) {
+    let of = |op: &str, more: Value| {
+        let mut v = json!({"op": op, "term": WORK, "path": f});
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        v
+    };
+    let edit = json!({"heading":"One","old":"first","new":"FIRST","before":"","after":""});
+    (
+        [of("doc_notes", json!({})), of("doc_log", json!({})), of("doc_get", json!({"rev":""})), of("doc_asks", json!({})), json!({"op":"doc_list"})],
+        [
+            of("doc_put", json!({"mid":"m-1","base":"","edit":edit})),
+            of("doc_note", json!({"mid":"m-2","act":{"do":"add","kind":"note","quote":"first","heading":"One","before":"","after":"","text":"n"}})),
+            of("doc_pick", json!({"mid":"m-3","id":"c_1","take":"mine"})),
+            of("doc_restore", json!({"mid":"m-4","rev":rapp_docs::rev(MD.as_bytes())})),
+            of("doc_skip", json!({"mid":"m-5","of":"m-1"})),
+        ],
+    )
+}
+
+/// The same as this computer's own programs ask it.
+fn local(op: &Value) -> Value {
+    let mut v = op.clone();
+    v["cmd"] = v["op"].take();
+    v.as_object_mut().unwrap().retain(|k, _| k != "op" && k != "term");
+    v
+}
+
+fn as_it_is(f: &Path) -> (Vec<u8>, std::time::SystemTime, Vec<std::ffi::OsString>) {
+    let mut beside: Vec<_> = std::fs::read_dir(f.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    beside.sort();
+    (std::fs::read(f).unwrap(), std::fs::metadata(f).unwrap().modified().unwrap(), beside)
+}
+
+#[tokio::test]
+async fn writing_is_off_by_default() {
+    let p = Pair::start().await;
+    let (f, _) = p.a.hand(WORK, "a.md", MD.as_bytes()).await;
+    let was = as_it_is(&f);
+    let off = json!({"ok":false,"error":"write_off"});
+    let (reads, writes) = all(&f);
+    for op in &writes {
+        assert_eq!(p.ask(op.clone()).await, off, "{op}");
+        assert_eq!(p.a.ipc(local(op)).await, off, "{op}");
+    }
+    for op in &reads {
+        assert_ne!(p.ask(op.clone()).await["error"], "write_off", "{op}");
+        assert_ne!(p.a.ipc(local(op)).await["error"], "write_off", "{op}");
+    }
+    assert!(as_it_is(&f) == was);
+    p.a.log_has_no("a.md");
+}
+
+#[tokio::test]
+async fn off_is_off_for_all() {
+    let p = Pair::off().await;
+    let (f, _) = p.a.hand(WORK, "a.md", MD.as_bytes()).await;
+    let off = json!({"ok":false,"error":"component_off","component":"docs"});
+    let (reads, writes) = all(&f);
+    for op in reads.iter().chain(&writes) {
+        assert_eq!(p.ask(op.clone()).await, off, "{op}");
+        assert_eq!(p.a.ipc(local(op)).await, off, "{op}");
+    }
+    assert!(!p.a.home.join("docs").exists());
+}
+
+#[tokio::test]
+async fn a_guest_gets_none_of_them() {
+    let p = Pair::start().await;
+    p.set(json!({"config":{"write":true}})).await;
+    let (f, _) = p.a.hand(WORK, "a.md", MD.as_bytes()).await;
+    let was = as_it_is(&f);
+    let guest = Identity::generate().unwrap();
+    let (reads, writes) = all(&f);
+    for op in reads.iter().chain(&writes) {
+        let conn = dial2(a_addr(&p.a.svc), &guest).await;
+        let mut s = hello_and_send_guest(&conn, &guest, &p.a.id, &p.key, op.clone()).await.unwrap();
+        assert_eq!(line(&mut s).await, json!({"ok":false,"error":"password required"}), "{op}");
+        wait_log(&p.a.home, "guest_refused", |v| v["op"] == op["op"]).await;
+    }
+    assert!(as_it_is(&f) == was);
+}
+
+/// What the phone of step 1 hears is what it heard.
+#[tokio::test]
+async fn an_older_phone_hears_what_it_heard() {
+    let p = Pair::start().await;
+    let (f, _) = p.a.hand(WORK, "a.md", MD.as_bytes()).await;
+    let r = line(&mut p.watch(&f, 0).await).await;
+    let mut keys: Vec<&String> = r.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["at", "can", "doc", "epoch", "n", "ok", "rev", "size", "state"]);
+    assert_eq!(r["can"], json!(["watch"]));
+    let r = line(&mut p.watch(&f, 2).await).await;
+    assert_eq!(r["can"], json!(["watch"]), "{r}");
+    assert_eq!(r["more"], json!({"write":false,"why":"off","open":false,"note_rev":null,"conflicts":0,"covered":0}), "{r}");
+}
+
+#[tokio::test]
+async fn the_switch_is_a_setting() {
+    let p = Pair::start().await;
+    let (f, _) = p.a.hand(WORK, "a.md", MD.as_bytes()).await;
+    let (mut new, mut old) = (p.watch(&f, 2).await, p.watch(&f, 0).await);
+    assert_eq!(line(&mut new).await["more"]["write"], false);
+    assert_eq!(line(&mut old).await["ok"], true);
+    for bad in [json!({"write":1}), json!({"x":true}), json!([true]), json!({"write":true,"x":1})] {
+        let r = p.set(json!({"config":bad})).await;
+        assert!(r["error"].as_str().is_some_and(|e| e.starts_with("bad config")), "{r}");
+    }
+    assert_eq!(p.set(json!({"config":{"write":true}})).await["ok"], true);
+    let r = news(&mut new).await;
+    assert_eq!((&r["ok"], &r["more"]["write"], &r["more"]["why"]), (&json!(true), &json!(true), &Value::Null), "{r}");
+    assert!(r.get("state").is_none(), "{r}");
+    assert_eq!(p.set(json!({"config":{"write":false}})).await["ok"], true);
+    let r = news(&mut new).await;
+    assert_eq!((&r["more"]["write"], &r["more"]["why"]), (&json!(false), &json!("off")), "{r}");
+    let (_, writes) = all(&f);
+    assert_eq!(p.ask(writes[0].clone()).await["error"], "write_off");
+    // Both went on through it, and the one of step 1 heard nothing of it.
+    std::fs::write(&f, "new").unwrap();
+    for s in [&mut new, &mut old] {
+        let r = news(s).await;
+        assert_eq!((&r["rev"], &r["n"]), (&json!(rapp_docs::rev(b"new")), &json!(2)), "{r}");
+    }
+    // Off is told as before.
+    p.set(json!({"on":false})).await;
+    assert_eq!(news(&mut old).await, json!({"ok":true,"state":"off"}));
+}
+
+/// The phone tries again and again: what it is refused is not in the record of accesses the user sees.
+#[tokio::test]
+async fn what_is_refused_is_not_in_the_record() {
+    let p = Pair::start().await;
+    let (f, _) = p.a.hand(WORK, "a.md", MD.as_bytes()).await;
+    for op in all(&f).1 {
+        p.ask(op.clone()).await;
+        let l = wait_log(&p.a.home, "request", |v| v["op"] == op["op"]).await;
+        assert_eq!(l["result"], "write_off", "{l}");
+    }
+    let h = p.a.ipc(json!({"cmd":"history"})).await;
+    assert!(!h.to_string().contains("doc_"), "{h}");
+}

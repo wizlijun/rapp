@@ -256,7 +256,7 @@ impl Doc {
         let v = self.v.clone();
         // Removed from the list of devices meanwhile.
         let Ok(a) = asked(&hub, &v) else { return self.still("denied").await };
-        let op = Op::DocWatch { term: a.term, path: a.path, have: self.have.clone().unwrap_or_default() };
+        let op = Op::DocWatch { term: a.term, path: a.path, have: self.have.clone().unwrap_or_default(), v: 0 };
         let asking = BESIDE.scope(true, hub.request(&a.host, &op));
         let (s, head) = match self.meanwhile(asking).await {
             Ok((s, head, _)) => (s, head),
