@@ -83,7 +83,7 @@ void main() {
   });
 
   group('the mark', () {
-    testWidgets('only the marked terminal\'s card has 外部风险, said first, its frame in the warning colour', (tester) async {
+    testWidgets('only the marked terminal\'s card has 外部风险, said after its title, its frame in the warning colour', (tester) async {
       await tester.pumpWidget(wrap(Align(
         alignment: Alignment.topLeft,
         child: SizedBox(width: 260, child: LocalTerms(rows: [_row('bot', risk: true), _row('work')], onNew: () {}, onFront: null)),
@@ -94,8 +94,8 @@ void main() {
       expect(find.descendant(of: find.byKey(const Key('local-term-term:pty:work')), matching: find.byKey(RiskMark.cardKey)),
           findsNothing);
       expect(find.text(RiskMark.word), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp('^外部风险，.*bot')), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp('外部风险.*work')), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('^bot.*外部风险')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('work.*外部风险')), findsNothing);
       final frame = tester.widget<Container>(find.byKey(const Key('local-term-term:pty:bot')));
       final border = (frame.decoration! as BoxDecoration).border! as Border;
       final t = tokensFor(RappTheme.matrix);
@@ -118,7 +118,7 @@ void main() {
       expect(find.byKey(RiskMark.cardKey), findsNothing);
       final mark = tester.widget<Container>(find.byKey(RiskMark.roundKey));
       expect((mark.decoration! as BoxDecoration).color, riskColors(tokensFor(RappTheme.matrix)).fill);
-      expect(find.bySemanticsLabel(RegExp('^在处理外部的话，Host')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('^Host.*在处理外部的话')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -197,7 +197,7 @@ void main() {
       });
     }
 
-    testWidgets('a phone row of a marked terminal has the mark first, and says it first', (tester) async {
+    testWidgets('a phone row of a marked terminal has the mark, and says it after its words', (tester) async {
       const item = HomeItem(
         kind: HomeKind.waiting,
         id: 'term\nd1\nterm:pty:bot',
@@ -212,7 +212,7 @@ void main() {
       );
       await tester.pumpWidget(wrap(SizedBox(width: 390, child: PhoneRow(item: item, onTap: () {}, risk: RiskKind.card))));
       expect(find.byKey(RiskMark.cardKey), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp('^外部风险，在问你')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('^在问你.*外部风险')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

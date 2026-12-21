@@ -34,6 +34,7 @@ import 'card_menu.dart'
     show CardControl, CardGestures, CardMenu, CardMoreGlyph, detailAction, labelEditAction, moreKeyOf, openAction, termResetAction;
 import 'term_tree.dart';
 import 'terms_entry.dart' show termsEntry;
+import 'title_marks.dart';
 import 'tokens.dart';
 import 'working_line.dart';
 import 'workspace_store.dart' show AppRef;
@@ -265,14 +266,14 @@ class SessionCard extends StatelessWidget {
   /// first where they do not both fit; null: no AI CLI in front, no mark.
   final ModelMarkInfo? model;
 
-  /// The terminal was opened to stay ([KeepMark] after the title): it is not among the 8 its opener may have at work.
+  /// The terminal was opened to stay ([KeepMark] at the first line's right end): it is not among the 8 its opener may have at work.
   final bool keep;
 
-  /// The terminal is handed to its Host ([AdoptMark] after the title, adopt-term spec §2.1.4).
+  /// The terminal is handed to its Host ([AdoptMark] after 常驻, adopt-term spec §2.1.4).
   final bool adopted;
 
-  /// Marked 外部风险, or a Host handling words so marked (external-risk spec §3.3): [RiskMark] before the title and a
-  /// wide frame in its colour; null: neither.
+  /// Marked 外部风险, or a Host handling words so marked (external-risk spec §3.3): [RiskMark] first of the marks
+  /// at the first line's right end and a wide frame in its colour; null: neither.
   final RiskKind? risk;
 
   @override
@@ -332,28 +333,22 @@ class SessionCard extends StatelessWidget {
           )
         : HostTitle(name: h.name, style: titleStyle);
     final mark = model;
-    // The mark's right end 8 from the border, lined up with the 「⋯」 under it (the body's 2 and 6 here); its words
-    // centred on the title's first line where the title wraps.
-    // On Paper's black block the title goes white; the mark draws its own white look (a white filter over it would
-    // turn 顶级's block and its words into one white patch).
-    // The word for one that stays goes right after the title, before the model's mark; the title is cut first.
-    // The warning goes first, where nothing cuts it: the title is cut before it is.
+    // The marks go at the right end in one row ([TitleWithMarks]), the last one's right end 8 from the border, lined up
+    // with the 「⋯」 under it (the body's 2 and 6 here); the title is cut first.
+    // On Paper's black block the title goes white; the model's mark draws its own white look (a white filter over it
+    // would turn 顶级's block and its words into one white patch), and the warning keeps its colours.
     final warning = risk;
-    final Widget firstLine = mark == null && !keep && !adopted && warning == null
-        ? ink(titleText)
-        : Row(
-            crossAxisAlignment: titleWrap ? CrossAxisAlignment.start : CrossAxisAlignment.center,
-            children: [
-              if (warning != null) ...[RiskMark(kind: warning), const SizedBox(width: 6)],
-              Flexible(fit: mark == null ? FlexFit.loose : FlexFit.tight, child: ink(titleText)),
-              if (keep) ...[const SizedBox(width: 6), ink(const KeepMark())],
-              if (adopted) ...[const SizedBox(width: 6), ink(const AdoptMark())],
-              if (mark != null) ...[
-                const SizedBox(width: modelMarkTitleGap),
-                if (titleWrap) modelMarkOnLine(context, mark, titleStyle, onBlock: block) else ModelMark(mark, onBlock: block),
-              ],
-            ],
-          );
+    final marked = mark != null || keep || adopted || warning != null;
+    final firstLine = TitleWithMarks(
+      title: ink(titleText),
+      risk: warning,
+      keep: keep,
+      adopted: adopted,
+      model: mark,
+      line: titleWrap ? titleStyle : null,
+      onBlock: block,
+      ink: ink,
+    );
     // The Host's avatar takes its own width, with as much room on its left (inside the border) as between it and the
     // text ([hostAvatarGap]); the lamp itself goes into the avatar.
     final lead = h == null
@@ -400,7 +395,7 @@ class SessionCard extends StatelessWidget {
                     ExcludeSemantics(
                       child: Padding(
                         // Lined up with the second line's text, not the controls' row.
-                        padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : (mark == null ? 8 : 6)),
+                        padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : (marked ? 6 : 8)),
                         child: firstLine,
                       ),
                     ),
@@ -448,8 +443,8 @@ class SessionCard extends StatelessWidget {
             child: body,
           );
     final label = [
-      if (warning != null) warning == RiskKind.card ? RiskMark.word : RiskMark.roundWord,
       if (h != null) 'Host，$spoken' else spoken,
+      if (warning != null) warning == RiskKind.card ? RiskMark.word : RiskMark.roundWord,
       if (keep) KeepMark.word,
       if (adopted) AdoptMark.word,
       ?model?.spoken,

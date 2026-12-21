@@ -54,8 +54,8 @@ import 'host_settings_page.dart' show hostSetUpWord, openHostSettings, openHostS
 import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show ProjectTarget;
-import 'project_pm.dart' show ProjectPmChip;
-import 'gardener_pm.dart' show GardenerChip;
+import 'project_pm.dart' show projectPmBlock, showProjectPmPicker;
+import 'gardener_pm.dart' show gardenerBlock, showGardenerPicker;
 import 'project_ended.dart' show EndedLine;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
@@ -221,7 +221,7 @@ class Overview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([state, state.resources, ?monitor]),
+      listenable: Listenable.merge([state, state.resources, state.projectPms, ?monitor]),
       builder: (context, _) {
         final entries = state.entries;
         final hosts = state.hub?.hosts ?? const [];
@@ -472,6 +472,38 @@ class _MetricsRow extends StatelessWidget {
     );
   }
 
+  /// The 项目 block (SF-261221-01): large, who runs the project (自由区: its 畅想家); the project's own name is in the
+  /// title, or first in the line below where the title has no room for it. A tap on the name picks who it is, anywhere else opens the 项目 page.
+  _MetricCell _projectCell(RappTokens t, UiML10n w, String name) {
+    final pms = state.projectPms, info = state.pmDevice;
+    final project = state.currentProject;
+    final role = project == null ? gardenerBlock(pms, info, w) : projectPmBlock(pms, project, info, w);
+    final sessions = w.overviewSessions(entries.length);
+    final warning = role.warning(w);
+    return _MetricCell(
+      cellKey: 'count-project',
+      mark: Icon(Icons.folder_outlined, size: 14, color: t.muted),
+      titleHead: name,
+      title: role.role,
+      value: role.name,
+      name: true,
+      muted: !role.someone,
+      subHead: role.device,
+      subParts: [?warning, sessions],
+      keepSub: warning != null,
+      subColour: warning == null ? null : t.warn,
+      label: role.label(w, scope: name, sessions: sessions),
+      valueTap: (
+        key: project == null ? 'count-gardener' : 'count-project-pm',
+        said: role.said,
+        onTap: (cell) => unawaited(project == null
+            ? showGardenerPicker(cell, pms: pms, info: info)
+            : showProjectPmPicker(cell, pms: pms, project: project, projectName: name, info: info)),
+      ),
+      onTap: (_) => project == null ? state.showPanel(PanelTab.projects) : state.showProject(project),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -501,33 +533,12 @@ class _MetricsRow extends StatelessWidget {
     // 本机 is always up; the lamp goes out when no device of the scope (in 全部: no added one) is.
     final allOff = scope == null ? devices > 1 && online <= 1 : online == 0;
     final w = context.uiMWords;
+    // Who looks after the scope, read again when the row shows or changes, at most every 20 s.
+    if (scopeName != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(state.projectPms.refreshSoon()));
+    }
     final cells = <_MetricCell>[
-      if (scopeName case final name?)
-        _MetricCell(
-          cellKey: 'count-project',
-          mark: Icon(Icons.folder_outlined, size: 14, color: t.muted),
-          title: w.overviewProject,
-          value: name,
-          name: true,
-          sub: w.overviewSessions(entries.length),
-          // 项目经理 on the block itself (ctx-project-pm): who runs this project, or 「设项目经理」; a tap picks one.
-          // The 画布 block beside it opens the canvas.
-          // In 自由区 the same place has 畅想家, who looks after it (host roles and maze spec §11).
-          action: switch (state.currentProject) {
-            final project? => (_) => ProjectPmChip(
-                  pms: state.projectPms,
-                  project: project,
-                  projectName: name,
-                  info: state.pmDevice,
-                ),
-            null when state.freeZone => (_) => GardenerChip(pms: state.projectPms, info: state.pmDevice),
-            _ => null,
-          },
-          onTap: (_) => switch (state.currentProject) {
-            final id? => state.showProject(id),
-            null => state.showPanel(PanelTab.projects),
-          },
-        ),
+      if (scopeName case final name?) _projectCell(t, w, name),
       // The project's canvas, beside it (canvas plan C14): a project's scope only, where there is a canvas page.
       if (state.currentProject case final project? when scopeName != null && caps.canvas != CanvasHost.none)
         _canvasCell(t, w, project),
@@ -686,13 +697,31 @@ class _MetricCell extends StatelessWidget {
     this.subParts,
     this.tip,
     this.widest,
-    this.action,
+    this.titleHead,
+    this.subHead,
+    this.keepSub = false,
+    this.label,
+    this.valueTap,
   });
 
   final String cellKey;
 
-  /// Something to tap on the block's top right, apart from the block (项目's 项目经理), given the block's context.
-  final Widget Function(BuildContext cell)? action;
+  /// Before [title], joined with 「 · 」. Where there is no room for both it goes to the line under the value instead,
+  /// before [subParts] (after a kept warning), and [subHead] is left out.
+  final String? titleHead;
+
+  /// Before [subParts] where there is room, cut with an ellipsis; not shown when too little of it would be.
+  final String? subHead;
+
+  /// The first of [subParts] is always there, cut if it must be.
+  final bool keepSub;
+
+  /// What a screen reader says of the block, instead of its lines one after another.
+  final String? label;
+
+  /// The value is a button of its own, apart from the block (项目's 项目经理): its key, what it says on a hover and to a
+  /// screen reader, and its tap, given the block's context.
+  final ({String key, String said, void Function(BuildContext cell) onTap})? valueTap;
 
   /// [sub] in parts, most needed first: as many whole parts as fit, from the first, joined with 「 · 」; none when
   /// even the first does not fit. Never cut, never shrunk.
@@ -741,41 +770,85 @@ class _MetricCell extends StatelessWidget {
     final valueSize = type?.value ?? _valueSize;
     final titleStyle = caption?.copyWith(color: ink(t.muted), fontSize: type?.title);
     Widget fit(Widget w) => name ? w : FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: w);
+    final own = valueTap;
+    // With a button of its own inside, the block says its label itself and leaves the button to be found apart.
+    Widget quiet(Widget w) => own == null ? w : ExcludeSemantics(child: w);
+    Widget valueBox = fit(Text(
+      value,
+      key: Key('$cellKey-value'),
+      maxLines: 1,
+      overflow: name ? TextOverflow.ellipsis : null,
+      style: _valueStyle(t, valueSize).copyWith(color: ink(muted ? t.muted : t.text)),
+    ));
+    if (own != null) {
+      valueBox = Tooltip(
+        message: own.said,
+        excludeFromSemantics: true,
+        child: Semantics(
+          button: true,
+          label: own.said,
+          excludeSemantics: true,
+          onTap: () => own.onTap(context),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: Key(own.key),
+              onTap: () => own.onTap(context),
+              borderRadius: radius,
+              // As wide as the name, so the rest of the block stays the block's; 「—」 is still wide enough for a finger.
+              child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 44), child: valueBox),
+            ),
+          ),
+        ),
+      );
+    }
+    // [moved]: [titleHead], when it had no room in the title.
+    Widget lines(String title, {String? moved}) => Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            quiet(Row(children: [
+              shownMark,
+              const SizedBox(width: 6),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(title, key: Key('$cellKey-title'), maxLines: 1, style: titleStyle),
+                ),
+              ),
+            ])),
+            valueBox,
+            if (subParts case final parts? when parts.isNotEmpty)
+              quiet(_FittedParts(
+                  key: Key('$cellKey-sub'),
+                  head: moved == null ? subHead : null,
+                  parts: moved == null ? parts : [if (keepSub) parts.first, moved, ...parts.skip(keepSub ? 1 : 0)],
+                  keepFirst: keepSub || moved != null,
+                  tight: moved != null,
+                  style: caption?.copyWith(color: ink(subColour ?? t.muted))))
+            else
+              Text(sub,
+                  key: Key('$cellKey-sub'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: caption?.copyWith(color: ink(subColour ?? t.muted))),
+          ],
+        );
     final body = Padding(
       padding: const EdgeInsets.symmetric(horizontal: _cellPad, vertical: 4),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            shownMark,
-            const SizedBox(width: 6),
-            Expanded(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(title, key: Key('$cellKey-title'), maxLines: 1, style: titleStyle),
-              ),
-            ),
-          ]),
-          fit(Text(
-            value,
-            key: Key('$cellKey-value'),
-            maxLines: 1,
-            overflow: name ? TextOverflow.ellipsis : null,
-            style: _valueStyle(t, valueSize).copyWith(color: ink(muted ? t.muted : t.text)),
-          )),
-          if (subParts case final parts? when parts.isNotEmpty)
-            _FittedParts(
-                key: Key('$cellKey-sub'), parts: parts, style: caption?.copyWith(color: ink(subColour ?? t.muted)))
-          else
-            Text(sub,
-                key: Key('$cellKey-sub'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: caption?.copyWith(color: ink(subColour ?? t.muted))),
-        ],
-      ),
+      child: switch (titleHead) {
+        null => lines(title),
+        final head => LayoutBuilder(builder: (context, box) {
+            final width = _widthOf(context, titleStyle), room = box.maxWidth - _markRoom;
+            // The spaces around the dot go first: they are as wide as two letters, and a short name then stays.
+            for (final dot in const [' · ', '·']) {
+              final both = '$head$dot$title';
+              if (width(both) <= room) return lines(both);
+            }
+            return lines(title, moved: head);
+          }),
+      },
     );
     final frame = Container(
       key: Key('frame-$cellKey'),
@@ -789,7 +862,7 @@ class _MetricCell extends StatelessWidget {
         body,
       ]),
     );
-    final label = [title, value, if (sub.isNotEmpty) sub, ?tip].join(' ');
+    final label = this.label ?? [title, value, if (sub.isNotEmpty) sub, ?tip].join(' ');
     final cell = SizedBox(
       key: Key(cellKey),
       height: 88,
@@ -799,68 +872,79 @@ class _MetricCell extends StatelessWidget {
               button: true,
               selected: selected,
               label: label,
-              excludeSemantics: true,
+              container: own != null,
+              explicitChildNodes: own != null,
+              excludeSemantics: own == null,
               onTap: () => onTap!(context),
               child: Material(
                 type: MaterialType.transparency,
-                child: InkWell(onTap: () => onTap!(context), borderRadius: radius, child: frame),
+                child: InkWell(
+                    onTap: () => onTap!(context), excludeFromSemantics: own != null, borderRadius: radius, child: frame),
               ),
             ),
     );
     // Hover on a desktop, a long press on a touch screen; the words are in [label] already.
-    final tipped = tip == null ? cell : Tooltip(message: tip, excludeFromSemantics: true, child: cell);
-    final act = action;
-    if (act == null) return tipped;
-    // Over the block, not in it: a tap there is the action's, and it keeps its own meaning for a screen reader. It
-    // gets what the mark and the title leave of the block's width, so it never covers the title.
-    final titleWidth = (TextPainter(
-      text: TextSpan(text: title, style: titleStyle),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 1,
-    )..layout())
-        .width;
-    return LayoutBuilder(builder: (context, box) {
-      final room = box.maxWidth - 6 - (_cellPad + 14 + 6 + titleWidth + 6);
-      return Stack(children: [
-        tipped,
-        Positioned(
-          top: 6,
-          right: 6,
-          child: ConstrainedBox(constraints: BoxConstraints(maxWidth: math.max(0, room)), child: act(context)),
-        ),
-      ]);
-    });
+    return tip == null ? cell : Tooltip(message: tip, excludeFromSemantics: true, child: cell);
   }
+}
+
+/// How wide a line is in [style] here.
+double Function(String) _widthOf(BuildContext context, TextStyle? style) {
+  final drawn = DefaultTextStyle.of(context).style.merge(style);
+  final scaler = MediaQuery.textScalerOf(context);
+  final direction = Directionality.of(context);
+  return (s) {
+    final p = TextPainter(text: TextSpan(text: s, style: drawn), textDirection: direction, textScaler: scaler, maxLines: 1)
+      ..layout();
+    final w = p.width;
+    p.dispose();
+    return w;
+  };
 }
 
 /// A block's line under its value, in [parts] most needed first: as many whole parts as fit the width, joined with
 /// 「 · 」; nothing when even the first is too wide. Never an ellipsis, never shrunk: the same size as every block's.
+/// Only [head], before them (a device's name), is cut to make room, and is left out when fewer than [_leastHead] of its
+/// characters would show. With [keepFirst] the first part stays whatever the width, cut with an ellipsis if it must be.
+/// With [tight] the spaces around the dots go before a part does.
 class _FittedParts extends StatelessWidget {
-  const _FittedParts({super.key, required this.parts, this.style});
+  const _FittedParts(
+      {super.key, this.head, required this.parts, this.keepFirst = false, this.tight = false, this.style});
+  final String? head;
+  final bool keepFirst, tight;
   final List<String> parts;
   final TextStyle? style;
 
+  /// 「Bruc…」 says nothing.
+  static const _leastHead = 6;
+
+  String _line(double room, double Function(String) width) {
+    for (var n = parts.length; n > 0; n--) {
+      for (final dot in [' · ', if (tight) '·']) {
+        final s = parts.take(n).join(dot);
+        if (width(s) > room) continue;
+        final head = this.head;
+        if (head == null || n < parts.length) return s;
+        final whole = '$head · $s';
+        if (width(whole) <= room) return whole;
+        final letters = head.characters;
+        for (var k = letters.length - 1; k >= _leastHead; k--) {
+          final cut = '${letters.take(k).toString().trimRight()}… · $s';
+          if (width(cut) <= room) return cut;
+        }
+        return s;
+      }
+    }
+    return keepFirst && parts.isNotEmpty ? parts.first : '';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final style = DefaultTextStyle.of(context).style.merge(this.style);
-    final scaler = MediaQuery.textScalerOf(context);
-    final direction = Directionality.of(context);
-    return LayoutBuilder(builder: (context, box) {
-      double width(String s) {
-        final p = TextPainter(text: TextSpan(text: s, style: style), textDirection: direction, textScaler: scaler, maxLines: 1)
-          ..layout();
-        final w = p.width;
-        p.dispose();
-        return w;
-      }
-
-      var n = parts.length;
-      while (n > 0 && width(parts.take(n).join(' · ')) > box.maxWidth) {
-        n--;
-      }
-      return Text(parts.take(n).join(' · '), maxLines: 1, softWrap: false, style: style);
-    });
+    final width = _widthOf(context, style);
+    return LayoutBuilder(
+      builder: (context, box) => Text(_line(box.maxWidth, width),
+          maxLines: 1, softWrap: false, overflow: keepFirst ? TextOverflow.ellipsis : null, style: style),
+    );
   }
 }
 

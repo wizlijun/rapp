@@ -5424,3 +5424,9 @@ Task 1–4 在 `feat/maze-s1s2` 上做完，合进 `feat/maze`。报告 `/Users/
 - [ ] 从 Wi-Fi 切到 5G：自己接上，不用点。
 - [ ] 没登录过的手机点文档：文档页写「先登录」，设备卡片不因此变样。
 - [ ] 开着终端和一篇文档，在组件页把「实时文档」关、开几次：终端不断。
+
+## Linux 0.15.251 版本跟随对齐发布（合并覆盖 0.15.246–0.15.251，2026-12-21）
+
+- [x] 严格跟随上游 macOS 已发布 `v0.15.251`（Release ID `490725123`，上游提交 `e242fae54`，合并覆盖 `feat/dsh-tui`、`fix/one-host-terminal`、`feat/i18n-base` 含 Linux GTK3 `rapp_words.h`、`feat/gtm`、`feat/maze` & `fix/maze-ui`），不抢先升级版本号、不改动版本文件或新建 tag。
+- [x] 全量验证通过：Linux 脚本/桌面/画布测试、官网测试（95/95 pass, 1 skipped）、Flutter 3.50.0 `analyze` + `platform_caps_test` + 新增测试、Rust `--release --locked` `rapp-patrol` / `rapp-service --lib host`（255/255）与 5-crate `clippy -D warnings`；隔离包测试 `test-linux-terminal-service.py` 与 `unshare -r -n` `test-linux-bundle.py` 全过（`91` 文件 / `16` ELF `ldd-clean` / `rapp-gui` 零 WebKitGTK 直链）。
+- [x] 3 个 Linux/Omarchy 产物（`tar.gz` `02f4ab1f…`、`pkg.tar.zst` `a0bd67bb…`、`SHA256SUMS` `8d80a95d…`）已上传至 `v0.15.251` Release 并校验全部 9 个资产 `state=uploaded`，同步更新 `website/releases.json`、`website/README.md` 与 `docs/superpowers/plans/2026-12-21-linux-015251-parity.md`。

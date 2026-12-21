@@ -15,13 +15,14 @@ import '../ui/card_menu.dart' show cardActed;
 import '../ui/host_badge.dart';
 import '../ui/host_card_menu.dart' show hostCardMenu, hostLabels;
 import '../ui/host_slot.dart' show hostLookOf;
-import '../ui/risk_mark.dart' show RiskKind, RiskMark, riskAction, riskOfTerm;
+import '../ui/risk_mark.dart' show RiskKind, riskAction, riskOfTerm;
 import '../ui/local_terms.dart' show termRowCard;
 import '../ui/host_settings_page.dart' show openHostSettings, openHostSetUp;
 import '../ui/lan_start.dart';
 import '../model_tier.dart' show AiRun, ModelMarkInfo;
 import '../ui/main_state.dart';
-import '../ui/model_mark.dart' show modelMarkOf, modelMarkOnLine, modelMarkTitleGap;
+import '../ui/model_mark.dart' show modelMarkOf;
+import '../ui/title_marks.dart';
 import '../ui/password_prompt.dart' show enterDevicePassword, enterPasswordFor;
 import '../ui/term_tree.dart' show termIndent;
 import '../ui/tokens.dart';
@@ -647,19 +648,17 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (risk case final r?) ...[RiskMark(kind: r), const SizedBox(width: 6)],
-              if (hostAgent) ...[HostBadge(deviceId: deviceId), const SizedBox(width: 6)],
-              Flexible(
-                fit: model == null ? FlexFit.loose : FlexFit.tight,
-                child: Text([program, term, device].where((x) => x.isNotEmpty).join(' · '), style: style.copyWith(color: t.text)),
-              ),
-              // The model mark at the right end (model-tier spec §4); the screen reader hears it with the row.
-              if (model != null) ...[
-                const SizedBox(width: modelMarkTitleGap),
-                Semantics(label: model.spoken, child: modelMarkOnLine(context, model, style)),
-              ],
-            ]),
+            TitleWithMarks(
+              title: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (hostAgent) ...[HostBadge(deviceId: deviceId), const SizedBox(width: 6)],
+                Flexible(
+                  child: Text([program, term, device].where((x) => x.isNotEmpty).join(' · '), style: style.copyWith(color: t.text)),
+                ),
+              ]),
+              risk: risk,
+              model: model,
+              line: style,
+            ),
             if (line != null && line.isNotEmpty) Text(line, style: style.copyWith(color: t.muted)),
             if (by != null) Text(by, style: style.copyWith(color: t.muted)),
             ?tail,

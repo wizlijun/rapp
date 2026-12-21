@@ -1,7 +1,7 @@
-// 畅想家 (host roles and maze spec §4, §11) on screen, outside the Host's settings: the small button on 全景's 项目 block
-// when it shows 自由区, and the 自由区 row on the phone's 项目经理 page. Both open one picker: a device of the key, 去掉,
-// or 关闭; picking another while there is one asks first. The 项目经理 pieces are reused (project_pm.dart): the
-// button's box, the picker. They read and write the same [ProjectPms] as 「岗位」's 畅想家 switch.
+// 畅想家 (host roles and maze spec §4, §11) on screen, outside the Host's settings: the name on 全景's 项目 block when it
+// shows 自由区, and the 自由区 row on the phone's 项目经理 page. Both open one picker: a device of the key, 去掉, or 关闭;
+// picking another while there is one asks first. The 项目经理 pieces are reused (project_pm.dart): the block's words,
+// the picker. They read and write the same [ProjectPms] as 「岗位」's 畅想家 switch.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -74,52 +74,16 @@ class GardenerDialog extends StatelessWidget {
   }
 }
 
-/// 畅想家 on 全景's 项目 block in 自由区, top right, as [ProjectPmChip]: their Host's name (the device's when it has no
-/// Host), 「设畅想家」 when there is none; a tap opens the picker. Reads the document again when it shows, at most every 20 s.
-class GardenerChip extends StatefulWidget {
-  const GardenerChip({super.key, required this.pms, required this.info});
-  final ProjectPms pms;
-  final PmDevice Function(String id) info;
-
-  @override
-  State<GardenerChip> createState() => _GardenerChipState();
-}
-
-class _GardenerChipState extends State<GardenerChip> {
-  @override
-  void initState() {
-    super.initState();
-    unawaited(widget.pms.refreshSoon());
-  }
-
-  @override
-  void didUpdateWidget(GardenerChip old) {
-    super.didUpdateWidget(old);
-    unawaited(widget.pms.refreshSoon());
-  }
-
-  void _open() => unawaited(showGardenerPicker(context, pms: widget.pms, info: widget.info));
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    return ListenableBuilder(
-      listenable: widget.pms,
-      builder: (context, _) {
-        final id = widget.pms.gardener;
-        final d = id == null ? null : widget.info(id);
-        final words = context.uiMWords;
-        final w = gardenerLineWords(widget.pms, widget.info, words: words);
-        final label = d != null ? (d.host ?? d.name) : (widget.pms.loaded ? words.gardenerSet : words.gardenerTitle);
-        final colour = d != null && (!d.online || d.host == null)
-            ? t.warn
-            : (d == null && !widget.pms.loaded ? t.muted : t.text);
-        final said = [w.text, if (w.noHost) words.projectPmNoHost, if (w.offline) words.projectPmOffline].join(words.projectPmSep);
-        return PmChipBox(id: 'count-gardener', label: label, colour: colour, said: said, onTap: _open);
-      },
-    );
-  }
-}
+/// 自由区's 畅想家 for 全景's 项目 block.
+RoleBlock gardenerBlock(ProjectPms pms, PmDevice Function(String id) info, UiML10n words) => roleBlock(
+  pms,
+  pms.gardener,
+  info,
+  role: words.gardenerTitle,
+  set: words.gardenerSet,
+  line: gardenerLineWords(pms, info, words: words),
+  words: words,
+);
 
 /// 「畅想家：…」 under 自由区 on the phone's 项目经理 page, as [ProjectPmLine]; a tap opens the picker.
 class GardenerLine extends StatefulWidget {

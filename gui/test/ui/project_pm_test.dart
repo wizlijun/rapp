@@ -3,6 +3,7 @@
 // meanwhile. The center service and the shared code are fakes here; the hub's side has its own tests in Rust.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/l10n/ui_m/ui_m_words.dart';
 import 'package:rapp/project_pm_model.dart';
 import 'package:rapp/ui/project_pm.dart';
 
@@ -288,50 +289,44 @@ void main() {
     });
   });
 
-  group('the chip on 全景', () {
-    Future<void> chip(WidgetTester tester, ProjectPms m, String project, String name) async {
-      tester.view.physicalSize = const Size(900, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(wrap(ProjectPmChip(pms: m, project: project, projectName: name, info: info)));
-      await tester.runAsync(() => m.refresh());
-      await tester.pump();
+  group('the block on 全景', () {
+    Future<RoleBlock> block(ProjectPms m, String project) async {
+      await m.refresh();
+      return projectPmBlock(m, project, info, uiMNow);
     }
 
-    String label(WidgetTester tester) => tester.widget<Text>(find.byKey(const Key('count-project-pm-label'))).data!;
-
-    testWidgets('with none it offers to set one, and setting it there shows who', (tester) async {
-      final m = pms();
-      await chip(tester, m, 'p2', 'hemory');
-      expect(label(tester), '设项目经理');
-      await tester.tap(find.byKey(const Key('count-project-pm')));
-      await tester.pump();
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pumpAndSettle();
-      expect(find.text('hemory 的项目经理'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('pm-option-250068177')));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-      await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(((center.data as Map)['projects'] as Map)['p2'], {'repo': 'git@x:hemory', 'pm': '250068177'});
-      expect(label(tester), '森·太一');
+    test('the Host\'s name, with the device apart', () async {
+      final b = await block(pms(), 'p1');
+      expect((b.role, b.name, b.device, b.someone), ('项目经理', '森·太一', 'Mac-A', true));
+      expect(b.warning(uiMNow), isNull);
+      expect(b.said, '项目经理：森·太一 · Mac-A（本机）');
+      expect(b.label(uiMNow, scope: 'rapp', sessions: '12 个会话'), '项目经理 森·太一，rapp，12 个会话');
     });
 
-    testWidgets('a device with no Host on duty shows its own name', (tester) async {
+    test('with none it offers to set one', () async {
+      final b = await block(pms(), 'p2');
+      expect((b.name, b.device, b.someone), ('设项目经理', null, false));
+      expect(b.label(uiMNow, scope: 'hemory', sessions: '3 个会话'), '还没有项目经理，hemory，3 个会话');
+    });
+
+    test('a device with no Host on duty shows its own name, once', () async {
       (center.data as Map)['projects'] = {
         'p1': {'pm': '537063009'},
+        'p2': {'pm': '811111111'},
       };
-      await chip(tester, pms(), 'p1', 'rapp');
-      expect(label(tester), 'Mac-B');
+      final off = await block(pms(), 'p1');
+      expect((off.name, off.device, off.warning(uiMNow)), ('Mac-B', null, '不在线'));
+      expect(off.said, '项目经理：Mac-B，没有在岗的 Host，不在线');
+      expect(off.label(uiMNow, scope: 'rapp', sessions: '1 个会话'), '项目经理 Mac-B，rapp，1 个会话，不在线，没有在岗的 Host');
+      final no = await block(pms(), 'p2');
+      expect((no.name, no.device, no.warning(uiMNow)), ('mini', null, '没有在岗的 Host'));
     });
 
-    testWidgets('without a center service it still opens, to say why', (tester) async {
+    test('not read yet, or no center service: 「—」', () async {
+      expect(projectPmBlock(pms(), 'p1', info, uiMNow).name, '—');
       useCenter = false;
-      await chip(tester, pms(), 'p1', 'rapp');
-      expect(label(tester), '项目经理');
-      await tester.tap(find.byKey(const Key('count-project-pm')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('pm-blocked')), findsOneWidget);
+      final b = await block(pms(), 'p1');
+      expect((b.name, b.someone, b.said), ('—', false, '项目经理：没用中心服务'));
     });
   });
 

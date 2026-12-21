@@ -11,6 +11,16 @@
 
 ## 待办
 
+- [x] SF-261221-01 | 2026-12-21 | 总览顶部 · 项目 / 自由区的第一块，突出项目经理 / 畅想家的名字，项目名退到次要位置 | 已完成：合并提交 c1ba3ff52（功能提交 05c75deb1、95df345d4，测试 b5db75087；2026-12-21，本机 main，未推送、未发版）。大字是项目经理 / 畅想家的 Host 名（没有 Host 写设备名，没设写「设项目经理」/「设畅想家」，没读到写「—」），小标题「项目名 · 角色」，放不下时项目名挪到第三行最前；第三行优先级：警示、项目名、会话数、设备名。点人名选人，点块的别处照旧；右上角小按钮去掉。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-pm-block-report.md`。
+  - 现象（用户 2026-12-21）：进到项目或自由区时，总览顶部第一块（「项目」）大字写的是项目名，项目经理（自由区是畅想家；用户口述「梦想家」，界面上叫「畅想家」）只是右上角一个小框。用户要主要突出项目经理 / 畅想家的名字，而不是项目名。
+  - 要求：把两样东西的主次换过来，或者用更友好的说法，Host 定。方向举例：大字写项目经理的名字（Host 名，没有 Host 时写设备名），小字一行写「项目经理 · &lt;项目名&gt;」或「&lt;项目名&gt; 的项目经理」，自由区写「畅想家 · 自由区」；会话数仍留在下面一行。
+    - 还没设项目经理 / 畅想家时：大字写项目名，下面一句「还没有项目经理，点这里设」（叫法 Host 定），点了打开现有的挑选框。
+    - 项目经理不在线、或那台设备没有 Host 时，照现在的样子用警告色，说清是哪种。
+    - 点大字照旧：点项目经理的名字打开挑选框（或跳到它的 Host 卡，Host 定）；点项目名照旧进项目页。两处点哪里做什么要分得清，别让人点错。
+    - 字号、排版和别的块一样（见 SF-261213-32），窄的时候先保住名字。
+    - 电脑、iPad、手机上的同一块都改；手机「项目经理」页那一行要不要跟着换，Host 看着定。
+  - 线索：`gui/lib/ui/overview.dart` 约 505–530 行 `count-project` 这一块（`value: name` 是项目名，`action` 里是 `ProjectPmChip` / `GardenerChip`）；小框在 `gui/lib/ui/project_pm.dart` 136 行起 `ProjectPmChip`、`PmChipBox`（最宽 112），自由区的在 `gui/lib/ui/gardener_pm.dart`；名字从 `state.pmDevice`（`main_state.dart` 约 11295 行）来。
+
 - [x] SF-261218-10 | 2026-12-18 | Host · 一台设备只认一个 Host 终端；agy 的 Host 换了终端后 `rapp host send` 一直回 down | 已完成：合并提交 14879bbf1（功能提交 f740388ae 测试、bb08c41f8、bd5a9dcdd、60616d0f1，规格 c892d560b；2026-12-18，本机 main，未推送、未发版）。规格 `docs/superpowers/specs/2026-12-18-rapp-one-host-terminal-design.md`。原因：组件认「Host 在跑」靠前台程序名等于启动命令第一个词，agy 在有的机器上前台名是 `antigravity`，对不上，组件一直当 Host 没在跑（`rapp host send` 回 down、巡检和定时任务的话送不进、出勤记不在、重新上岗回「终端没回来」），打 Host 标记却只看名字。现在：`agy` 也认 `antigravity`、`antigravity-cli`（Host 组件、AI 用量、rapp-term 的 agent_in_front 共用一张别名表）；同名终端不止一个时，老终端里 Host 还在跑就继续用老的，新的不标、不结束，组件原因说一句；老终端退回 shell 或没了，同名里只有一个在跑 Host 程序就认下它，标记和组件的状态一起跟过去；都不在跑照旧等东家定。新终端是谁开的（组件补开还是重新上岗）没核实，缺 343758121 的服务日志。**Windows 门禁没跑，Host 同意先合；已列入 tasks/windows-handoff-2026-12-18.md。** 报告 `/Users/bruce/rapp/agent/250068177/crew/one-host-report.md`。
 
 - [x] SF-261218-09 | 2026-12-18 | 终端 · 接入 dsh-tui（DeepSeek Harness，第 5 个 AI 工具）；它的确认框原来谁都能答 | 已完成：合并提交 3de68951d（段 1）、ffcd4cb1f（段 2）、e1e9fd4c3（段 3）、859389ca5（段 4）；功能提交 2d76d2497 计划、0cf19b5a4、c0c527dd5、c0b070fb0、d447308b3、4d6bb222d、7ca1f3fac 修测试、f31112c5c 文档（2026-12-18，本机 main，未推送、未发版）。规格 `docs/superpowers/specs/2026-12-18-rapp-dsh-tui-design.md`，计划 `docs/superpowers/plans/2026-12-18-rapp-dsh-tui.md`。漏洞：dsh-tui 的确认框和提问框都报 kind=question，开终端的程序（Host、小弟）能替东家点「允许一次」（修前实测 `{"ok":true}`）。现在：rApp 读屏幕分开确认框和提问框，确认框按权限算、只有东家能答（开终端的程序送 a/r 被拒 only person），提问框照旧谁都能答；手机上能答确认框（允许送 a、拒绝送 r，命令没显示全时不给「允许」）；`/permission danger-full-access`、`--preset danger-full-access`、`DSH_PERMISSION_MODE=danger-full-access`、`--patch` 只有东家能放行；Host 自检看到配置是全放开就不开；认得 deepseek-flash（id 还是 deepseek-v4.1-flash）；卡片显示模型、接回 `--resume`、命令条 /new /model /sessions；Host 巡检、派活、登录检查、找原因认得它。真模型用东家给的中转跑通（走 dsh 自带的 OpenAI 格式线路；中转的 Anthropic 入口 dsh 读不了）：rApp 收到 working→idle、确认框 blocked。没做：用量只列不计（Provider::Dsh）、卡片上提示「全放开」，待东家定的几条在 tasks/todo.md。**Windows 门禁没跑，Host 同意先合；已列入 tasks/windows-handoff-2026-12-18.md。** 报告 `/Users/bruce/rapp/agent/250068177/crew/dsh-dev-report.md`。

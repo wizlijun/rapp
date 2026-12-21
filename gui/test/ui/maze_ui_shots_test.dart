@@ -1,6 +1,6 @@
 // The maze UI fixes (maze-ui task, 2026-12-21), for a person to look at. Not part of the suite:
 //   RAPP_MAZE_UI_SHOTS=<dir> flutter test test/ui/maze_ui_shots_test.dart
-// Writes the dream window dialog (02:59 kept as it is), 全景 in 自由区 with the 畅想家 button outlined, the 畅想家
+// Writes the dream window dialog (02:59 kept as it is), 全景 in 自由区 with its 项目 block outlined, the 畅想家
 // picker, and the phone's 项目经理 page with its 自由区 row.
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -108,7 +108,7 @@ void main() {
     await capture(tester, key, '1-dream-dialog');
   });
 
-  testWidgets('2 全景 in 自由区, the 畅想家 button', skip: dir == null, (tester) async {
+  testWidgets('2 全景 in 自由区, the 畅想家 block', skip: dir == null, (tester) async {
     final saved = caps;
     addTearDown(() => caps = saved);
     caps = PlatformCaps.forOs('macos');
@@ -153,7 +153,7 @@ void main() {
                 child: Container(
                   color: Colors.red,
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  child: const Text('自由区的「项目」块：右上角是「畅想家」（这里没接中心服务，所以只写名字）',
+                  child: const Text('自由区的「项目」块：大字是「畅想家」（这里没接中心服务，所以是「—」）',
                       style: TextStyle(color: Colors.white, fontSize: 12)),
                 ),
               ),
@@ -180,8 +180,8 @@ void main() {
     final m = pms(center);
     await tester.runAsync(m.refresh);
     final key = GlobalKey();
-    await tester.pumpWidget(app(key, Center(child: GardenerChip(pms: m, info: info))));
-    await tester.tap(find.byKey(const Key('count-gardener')));
+    await tester.pumpWidget(app(key, Center(child: GardenerLine(pms: m, info: info))));
+    await tester.tap(find.byKey(const Key('gardener-line')));
     await tester.pump();
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pumpAndSettle();

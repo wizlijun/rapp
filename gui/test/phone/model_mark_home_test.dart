@@ -139,7 +139,8 @@ void main() {
       await tester.pumpWidget(app(PhoneCard(item: item, onOpen: () {}, onButton: () {}, model: mark)));
       expect(find.text('Op·H'), findsOneWidget);
       final first = tester.getRect(find.textContaining('做完了 · claude'));
-      expect(tester.getRect(find.byKey(const Key('model-mark'))).center.dy, closeTo(first.center.dy, 1));
+      // Its first line, where it wraps (sf-marks), not the middle of all its lines.
+      expect(tester.getRect(find.byKey(const Key('model-mark'))).center.dy, lessThan(first.top + 14));
       expect(tester.getSemantics(find.byType(PhoneCard)).label, contains(mark.spoken));
       h.dispose();
     });

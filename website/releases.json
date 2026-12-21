@@ -1,5 +1,110 @@
 [
   {
+    "tag_name": "v0.15.252",
+    "name": "rApp 0.15.252",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-21T07:41:17Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.252",
+    "body": "Highlight Project manager and Gardener on Overview project cards\n- Overview project cards now display the Project manager or Gardener name in large text, with the project name in the subtitle\n- When the subtitle does not have enough room, the project name moves to the start of the third line so nothing is clipped\n- Compatible with 0.15.35 and later\n\n全景项目块突出显示项目经理与畅想家\n- 全景「项目」块改用大字显示项目经理或畅想家的名字，项目名退至小标题\n- 小标题放不下项目名时自动挪到第三行最前，避免截断\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Highlight Project manager and Gardener on Overview project cards\n- Overview project cards now display the Project manager or Gardener name in large text, with the project name in the subtitle\n- When the subtitle does not have enough room, the project name moves to the start of the third line so nothing is clipped\n- Compatible with 0.15.35 and later",
+      "zh": "全景项目块突出显示项目经理与畅想家\n- 全景「项目」块改用大字显示项目经理或畅想家的名字，项目名退至小标题\n- 小标题放不下项目名时自动挪到第三行最前，避免截断\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1459,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.252/latest.json"
+      },
+      {
+        "name": "rapp-0.15.252-android-arm64.apk",
+        "size": 86891797,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.252/rapp-0.15.252-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.252-macos-arm64.pkg",
+        "size": 52866209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.252/rapp-0.15.252-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.252-macos-arm64.zip",
+        "size": 52921237,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.252/rapp-0.15.252-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.252-macos-x86_64.pkg",
+        "size": 48326172,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.252/rapp-0.15.252-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.252-macos-x86_64.zip",
+        "size": 48380000,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.252/rapp-0.15.252-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.251",
+    "name": "rApp 0.15.251",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-21T05:17:29Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.251",
+    "body": "Easier Dream window picker and quick Gardener entry\n- Pick start and end times for the Dream window with Hour and Minute dropdowns instead of typing, showing total duration and overnight spans\n- Set or switch the Gardener directly from the Projects card in Overview on desktop, and from the Project managers page on mobile\n- Compatible with 0.15.35 and later\n\n梦境时段改用下拉选择，新增畅想家快捷入口\n- 梦境时段改为「时」「分」下拉框选择，无需手动输入，并实时显示总时长与是否跨夜\n- 电脑端全景「项目」块右上角与手机端「项目经理」页新增自由区「畅想家」入口，可直接指定或切换\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Easier Dream window picker and quick Gardener entry\n- Pick start and end times for the Dream window with Hour and Minute dropdowns instead of typing, showing total duration and overnight spans\n- Set or switch the Gardener directly from the Projects card in Overview on desktop, and from the Project managers page on mobile\n- Compatible with 0.15.35 and later",
+      "zh": "梦境时段改用下拉选择，新增畅想家快捷入口\n- 梦境时段改为「时」「分」下拉框选择，无需手动输入，并实时显示总时长与是否跨夜\n- 电脑端全景「项目」块右上角与手机端「项目经理」页新增自由区「畅想家」入口，可直接指定或切换\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1554,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.251/latest.json"
+      },
+      {
+        "name": "rapp-0.15.251-android-arm64.apk",
+        "size": 86891797,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.251/rapp-0.15.251-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.251-macos-arm64.pkg",
+        "size": 52875477,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.251/rapp-0.15.251-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.251-macos-arm64.zip",
+        "size": 52923012,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.251/rapp-0.15.251-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.251-macos-x86_64.pkg",
+        "size": 48312477,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.251/rapp-0.15.251-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.251-macos-x86_64.zip",
+        "size": 48369070,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.251/rapp-0.15.251-macos-x86_64.zip"
+      },
+      {
+        "name": "rapp-0.15.251-omarchy-x86_64-SHA256SUMS",
+        "size": 211,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.251/rapp-0.15.251-omarchy-x86_64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.251-omarchy-x86_64.tar.gz",
+        "size": 45900578,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.251/rapp-0.15.251-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-omarchy-0.15.251-1-x86_64.pkg.tar.zst",
+        "size": 42585299,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.251/rapp-omarchy-0.15.251-1-x86_64.pkg.tar.zst"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.250",
     "name": "rApp 0.15.250",
     "draft": false,

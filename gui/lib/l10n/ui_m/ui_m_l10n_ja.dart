@@ -1714,9 +1714,6 @@ class UiML10nJa extends UiML10n {
   String get overviewCanvas => 'キャンバス';
 
   @override
-  String get overviewProject => 'プロジェクト';
-
-  @override
   String overviewSessions(int count) {
     return 'セッション $count 件';
   }
