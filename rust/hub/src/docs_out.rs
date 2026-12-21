@@ -191,14 +191,18 @@ impl Kept {
         }
         *self = Kept { home: Some(home.into()), ..Kept::default() };
         let root = home.join("docs-out");
-        forget_old(&root.join("more"));
+        for dir in dirs(&root.join("more")).chain([root.join("view")]) {
+            forget_old(&dir);
+        }
         for doc in dirs(&root).filter(|d| named(d, rapp_net::crypto::is_valid_id)).flat_map(|d| dirs(&d)) {
             for file in files(&doc) {
                 if !named(&file, |n| n.ends_with(".json")) {
                     continue;
                 }
-                let read = std::fs::read(&file).ok().and_then(|b| Some((serde_json::from_slice::<Item>(&b).ok()?, b.len() as u64)));
-                match read {
+                // One that cannot be read now is there the next time.
+                let Ok(bytes) = std::fs::read(&file) else { continue };
+                let size = bytes.len() as u64;
+                match serde_json::from_slice::<Item>(&bytes).ok().map(|i| (i, size)) {
                     Some((item, size)) if doc.ends_with(Path::new(&item.device).join(item.key().1)) => {
                         self.items.push(Item { file, size, ..item });
                     }
@@ -230,7 +234,12 @@ impl Kept {
             if let Some(mid) = last.filter(|m| self.items.iter().any(|i| i.mid == *m && !i.sent && i.state == How::Waiting)) {
                 let item = self.at(&mid).expect("just seen");
                 let again = match &item.what {
-                    What::Edit { edit: was } if was.new.trim() == edit.old.trim() && !was.new.trim().is_empty() => {
+                    // What is around it, too: another paragraph may say the same.
+                    What::Edit { edit: was }
+                        if was.new.trim() == edit.old.trim()
+                            && !was.new.trim().is_empty()
+                            && (&was.heading, &was.before, &was.after) == (&edit.heading, &edit.before, &edit.after) =>
+                    {
                         Some(DocEdit { new: edit.new.clone(), ..was.clone() })
                     }
                     _ => None,
@@ -301,13 +310,13 @@ fn named(path: &Path, is: impl Fn(&str) -> bool) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(is)
 }
 
-/// Takes the files out of `more` that nobody needed for long.
-fn forget_old(more: &Path) {
+/// Takes the files out of `dir` that nobody needed for long.
+fn forget_old(dir: &Path) {
     let old = |f: &PathBuf| {
         let age = std::fs::metadata(f).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
         age.is_some_and(|a| a > Duration::from_secs(MORE_DAYS * 24 * 60 * 60))
     };
-    for f in dirs(more).flat_map(|d| files(&d)).filter(old) {
+    for f in files(dir).filter(old) {
         let _ = std::fs::remove_file(f);
     }
 }
@@ -378,31 +387,23 @@ impl Out {
         any.then_some(now)
     }
 
-    /// The first change of `key` that is to go; None ends its task.
-    fn next(&self, key: &Key) -> Option<Item> {
-        let kept = self.kept.lock().unwrap();
-        let next = kept.of(key).find(|i| i.state == How::Waiting).cloned();
-        if next.is_none() {
+    /// The first change of `key` that is to go. It may be there from then on: that is put down first, or a later change of the
+    /// same words would be lost in it.
+    fn turn(&self, key: &Key) -> Turn {
+        let mut kept = self.kept.lock().unwrap();
+        let Some(mut next) = kept.of(key).find(|i| i.state == How::Waiting).cloned() else {
             // Under the lock: one that comes now finds no task, and starts one.
             self.tasks.lock().unwrap().remove(key);
+            return Turn::Over;
+        };
+        if !next.sent {
+            next.sent = true;
+            if next.save().is_err() {
+                return Turn::Not(next.mid);
+            }
+            *kept.at(&next.mid).expect("just seen") = next.clone();
         }
-        next
-    }
-
-    /// The change `mid` may be there from now on. False when that cannot be put down: then it must not go, or a later change
-    /// of the same words would be lost in it.
-    fn going(&self, mid: &str) -> bool {
-        let mut kept = self.kept.lock().unwrap();
-        let Some(item) = kept.at(mid) else { return false };
-        if item.sent {
-            return true;
-        }
-        let mut next = Item { sent: true, ..item.clone() };
-        let ok = next.save().is_ok();
-        if ok {
-            *item = next;
-        }
-        ok
+        Turn::Send(Box::new(next))
     }
 
     /// The device answered `mid`.
@@ -440,6 +441,15 @@ impl Out {
 fn words(e: &DocEdit) -> Edit {
     let DocEdit { heading, old, new, before, after } = e.clone();
     Edit { heading, old, new, before, after }
+}
+
+/// What the task of a document does next.
+enum Turn {
+    Send(Box<Item>),
+    /// The disk does not take that this one goes.
+    Not(String),
+    /// Nothing is to go: it ends.
+    Over,
 }
 
 /// What became of a change that was sent.
@@ -509,23 +519,29 @@ async fn run(hub: Arc<Hub>, key: Key) {
                 return;
             }
         }
-        let Some(item) = out.next(&key) else { return };
         again.mark_unchanged();
-        let (h, mid) = (hub.clone(), item.mid.clone());
-        let ready = tokio::task::spawn_blocking(move || h.docs_out.going(&mid)).await.unwrap_or(false);
-        let end = if ready {
-            tokio::select! {
-                r = give(&hub, &item) => end_of(&r),
-                // Whether it still gets there does not show: it is sent again, and done once.
-                _ = roused(&hub, &mut pause, &mut wake) => {
-                    fails = 0;
-                    continue;
-                }
+        let (h, k) = (hub.clone(), key.clone());
+        let (mid, end) = match tokio::task::spawn_blocking(move || h.docs_out.turn(&k)).await {
+            Ok(Turn::Send(item)) => {
+                let end = tokio::select! {
+                    r = give(&hub, &item) => end_of(&r),
+                    // Whether it still gets there does not show: it is sent again, and done once.
+                    _ = roused(&hub, &mut pause, &mut wake) => {
+                        fails = 0;
+                        continue;
+                    }
+                };
+                (item.mid, end)
             }
-        } else {
-            End::Later("cannot write".into())
+            Ok(Turn::Not(mid)) => (mid, End::Later("cannot write".into())),
+            Ok(Turn::Over) | Err(_) => return,
         };
-        out.heard(&item.mid, &end);
+        let h = hub.clone();
+        let heard = move || {
+            h.docs_out.heard(&mid, &end);
+            end
+        };
+        let Ok(end) = tokio::task::spawn_blocking(heard).await else { return };
         let End::Later(why) = end else {
             fails = 0;
             continue;
@@ -826,6 +842,54 @@ mod tests {
         k.add(item("/a.md", edit("else", "x"))).unwrap();
         k.add(item("/b.md", edit("four", "x"))).unwrap();
         assert_eq!(k.items.len(), 6);
+    }
+
+    #[test]
+    fn two_paragraphs_that_say_the_same_stay_two() {
+        let home = tempfile::tempdir().unwrap();
+        let mut k = kept(home.path());
+        let at = |old: &str, new: &str, before: &str| json!({"kind":"edit","edit":{"heading":"T","old":old,"new":new,"before":before,"after":"\n"}});
+        k.add(item("/a.md", at("Yes", "No", "one\n"))).unwrap();
+        k.add(item("/a.md", at("No", "Yes", "five\n"))).unwrap();
+        k.add(item("/a.md", at("Yes", "Yes, 12-20", "nine\n"))).unwrap();
+        let texts: Vec<&str> = k.items.iter().map(|i| i.what.text()).collect();
+        assert_eq!(texts, ["No", "Yes", "Yes, 12-20"]);
+        k.add(item("/a.md", at("Yes, 12-20", "Yes, 12-21", "nine\n"))).unwrap();
+        assert_eq!((k.items.len(), k.items[2].what.text()), (3, "Yes, 12-21"));
+    }
+
+    #[test]
+    fn what_goes_is_what_is_kept() {
+        let home = tempfile::tempdir().unwrap();
+        let out = Out::default();
+        *out.kept.lock().unwrap() = kept(home.path());
+        let first = item("/a.md", edit("one", "two"));
+        let key = first.key();
+        let mid = out.kept.lock().unwrap().add(first).unwrap();
+        let Turn::Send(goes) = out.turn(&key) else { panic!() };
+        assert_eq!((goes.mid.as_str(), goes.sent, goes.what.text()), (mid.as_str(), true, "two"));
+        // From then on another change of the same words is one of its own.
+        let next = out.kept.lock().unwrap().add(item("/a.md", edit("two", "three"))).unwrap();
+        assert_ne!(next, mid);
+        out.heard(&mid, &End::Done { written: true });
+        let Turn::Send(goes) = out.turn(&key) else { panic!() };
+        assert_eq!(goes.what.text(), "three");
+        out.heard(&next, &End::Done { written: true });
+        assert!(matches!(out.turn(&key), Turn::Over));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_that_cannot_be_read_now_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let mut k = kept(home.path());
+        k.add(item("/a.md", edit("one", "two"))).unwrap();
+        let file = k.items[0].file.clone();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+        assert!(kept(home.path()).items.is_empty());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(kept(home.path()).items.len(), 1);
     }
 
     #[test]
