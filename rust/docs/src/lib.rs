@@ -1,7 +1,10 @@
 //! Live documents (spec 2026-12-21-rapp-live-doc-design, §3, §5.3): what a version of a document is called, the lines of
 //! its log, and which versions stay. Only computes: it reads and writes no file and asks nobody.
 
+pub mod anchor;
+pub mod edit;
 pub mod log;
+pub mod marks;
 pub mod prune;
 
 use sha2::{Digest, Sha256};
