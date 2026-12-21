@@ -2178,6 +2178,31 @@ class UiML10nZh extends UiML10n {
   String get projectPmRemove => '去掉';
 
   @override
+  String get gardenerTitle => '畅想家';
+
+  @override
+  String get gardenerSet => '设畅想家';
+
+  @override
+  String get gardenerDialogTitle => '自由区的畅想家';
+
+  @override
+  String get gardenerPickHint => '选一台设备，它上面的 Host 照看自由区。同一时间只有一位。';
+
+  @override
+  String gardenerLine(String who) {
+    return '畅想家：$who';
+  }
+
+  @override
+  String get gardenerNone => '还没有畅想家';
+
+  @override
+  String gardenerSwitchConfirm(String next, String now) {
+    return '换成 $next 当畅想家？$now 就不再是了。';
+  }
+
+  @override
   String projectTagsMovedOut(String name, String where) {
     return '$name 已移出 $where';
   }

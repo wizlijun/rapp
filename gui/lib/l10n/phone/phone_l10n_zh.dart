@@ -1410,7 +1410,7 @@ class PhoneL10nZh extends PhoneL10n {
   String get filesSheetEmpty => '清单里没有文件了';
 
   @override
-  String get pmIntro => '每个项目归一台设备上的 Host 管。点一行换一台，或者去掉。';
+  String get pmIntro => '每个项目归一台设备上的 Host 管，自由区归畅想家照看。点一行换一台，或者去掉。';
 
   @override
   String get pmEmpty => '还没有项目。';

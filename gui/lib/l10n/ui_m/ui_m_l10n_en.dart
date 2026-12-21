@@ -2322,6 +2322,31 @@ class UiML10nEn extends UiML10n {
   String get projectPmRemove => 'Remove';
 
   @override
+  String get gardenerTitle => 'Gardener';
+
+  @override
+  String get gardenerSet => 'Set gardener';
+
+  @override
+  String get gardenerDialogTitle => 'Gardener for the free zone';
+
+  @override
+  String get gardenerPickHint => 'Pick a device. Its Host looks after the free zone. There is only one at a time.';
+
+  @override
+  String gardenerLine(String who) {
+    return 'Gardener: $who';
+  }
+
+  @override
+  String get gardenerNone => 'No gardener yet';
+
+  @override
+  String gardenerSwitchConfirm(String next, String now) {
+    return 'Make $next the gardener? $now will stop being it.';
+  }
+
+  @override
   String projectTagsMovedOut(String name, String where) {
     return '$name moved out of $where';
   }

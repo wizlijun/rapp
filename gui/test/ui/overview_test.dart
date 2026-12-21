@@ -4179,20 +4179,37 @@ void main() {
     });
   }
 
-  testWidgets('项目经理 on the 项目 block only in a project, wherever a canvas can be shown or not', (tester) async {
+  testWidgets('项目经理 on the 项目 block only in a project, 畅想家 in 自由区, wherever a canvas can be shown or not', (tester) async {
     await bootCanvas(tester, 'macos');
     expect(find.byKey(const Key('count-project-pm')), findsOneWidget);
+    expect(find.byKey(const Key('count-gardener')), findsNothing);
     s.switchFreeZone();
     await tester.pump();
     expect(find.byKey(const Key('count-project')), findsOneWidget);
     expect(find.byKey(const Key('count-project-pm')), findsNothing);
+    // 自由区 has its 畅想家 in the same place; nothing read here (no center service), so it says what it is.
+    final gardener = find.byKey(const Key('count-gardener'));
+    expect(gardener.hitTestable(), findsOneWidget);
+    expect(find.descendant(of: gardener, matching: find.text('畅想家')), findsOneWidget);
+    final block = rectOf(tester, 'count-project');
+    final at = tester.getRect(gardener);
+    expect(block.contains(at.topLeft) && block.contains(at.bottomRight), isTrue, reason: '$at in $block');
+    expect(at.right, greaterThan(block.center.dx), reason: 'top right');
+    await tester.tap(gardener);
+    await tester.pumpAndSettle();
+    expect(find.text('自由区的畅想家'), findsOneWidget);
+    expect(find.byKey(const Key('pm-blocked')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('pm-close')));
+    await tester.pumpAndSettle();
     s.leaveProject();
     await tester.pump();
     expect(find.byKey(const Key('count-project-pm')), findsNothing);
+    expect(find.byKey(const Key('count-gardener')), findsNothing, reason: '全部 has neither');
     caps = const PlatformCaps(hasService: true, canvas: CanvasHost.none);
     s.switchProject(s.projects.first.id);
     await tester.pump();
     expect(find.byKey(const Key('count-project-pm')), findsOneWidget);
+    expect(find.byKey(const Key('count-gardener')), findsNothing);
     // A tap on the rest of the 项目 block still opens the 项目 page.
     caps = PlatformCaps.forOs('macos');
     s.notifyListeners();

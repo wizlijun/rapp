@@ -2530,7 +2530,7 @@ abstract class PhoneL10n {
   /// No description provided for @pmIntro.
   ///
   /// In en, this message translates to:
-  /// **'Each project is looked after by the Host on one device. Tap a row to pick another device, or to remove it.'**
+  /// **'Each project is looked after by the Host on one device. The gardener looks after the free zone. Tap a row to pick another device, or to remove it.'**
   String get pmIntro;
 
   /// No description provided for @pmEmpty.

@@ -2758,6 +2758,44 @@
   "@projectPmRemove": {
     "description": "去掉项目经理"
   },
+  "gardenerTitle": "Gardener",
+  "@gardenerTitle": {
+    "description": "畅想家：照看自由区的 Host。全景项目块右上角小按钮在没读到时写这个"
+  },
+  "gardenerSet": "Set gardener",
+  "@gardenerSet": {
+    "description": "全景项目块（自由区）右上角的小按钮，宽度有限"
+  },
+  "gardenerDialogTitle": "Gardener for the free zone",
+  "@gardenerDialogTitle": {
+    "description": "选畅想家的对话框标题"
+  },
+  "gardenerPickHint": "Pick a device. Its Host looks after the free zone. There is only one at a time.",
+  "@gardenerPickHint": {
+    "description": "选畅想家的对话框里的说明"
+  },
+  "gardenerLine": "Gardener: {who}",
+  "@gardenerLine": {
+    "description": "手机项目经理页「自由区」下面那行",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "gardenerNone": "No gardener yet",
+  "gardenerSwitchConfirm": "Make {next} the gardener? {now} will stop being it.",
+  "@gardenerSwitchConfirm": {
+    "description": "已有畅想家、选了另一台时的确认",
+    "placeholders": {
+      "next": {
+        "type": "String"
+      },
+      "now": {
+        "type": "String"
+      }
+    }
+  },
   "projectTagsMovedOut": "{name} moved out of {where}",
   "@projectTagsMovedOut": {
     "description": "where 是项目名或「自由区」",

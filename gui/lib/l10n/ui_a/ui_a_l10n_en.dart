@@ -2894,6 +2894,46 @@ class UiAL10nEn extends UiAL10n {
   String get hostMazeDreamAdapt => 'Follow your sleep times';
 
   @override
+  String get hostMazeDreamHour => 'Hour';
+
+  @override
+  String get hostMazeDreamMinute => 'Minute';
+
+  @override
+  String hostMazeDreamLenH(int h) {
+    String _temp0 = intl.Intl.pluralLogic(
+      h,
+      locale: localeName,
+      other: '$h hours',
+      one: '1 hour',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String hostMazeDreamLenHM(int h, int m) {
+    return '$h h $m min';
+  }
+
+  @override
+  String hostMazeDreamLenM(int m) {
+    return '$m min';
+  }
+
+  @override
+  String hostMazeDreamSpan(String length) {
+    return '$length in all';
+  }
+
+  @override
+  String hostMazeDreamOvernight(String length) {
+    return 'Overnight, $length in all';
+  }
+
+  @override
+  String get hostMazeDreamSame => 'Start and end can\'t be the same';
+
+  @override
   String hostMazeAwake(String why) {
     return 'Awake now: $why';
   }

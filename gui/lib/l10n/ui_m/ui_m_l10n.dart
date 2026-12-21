@@ -3571,6 +3571,48 @@ abstract class UiML10n {
   /// **'Remove'**
   String get projectPmRemove;
 
+  /// 畅想家：照看自由区的 Host。全景项目块右上角小按钮在没读到时写这个
+  ///
+  /// In en, this message translates to:
+  /// **'Gardener'**
+  String get gardenerTitle;
+
+  /// 全景项目块（自由区）右上角的小按钮，宽度有限
+  ///
+  /// In en, this message translates to:
+  /// **'Set gardener'**
+  String get gardenerSet;
+
+  /// 选畅想家的对话框标题
+  ///
+  /// In en, this message translates to:
+  /// **'Gardener for the free zone'**
+  String get gardenerDialogTitle;
+
+  /// 选畅想家的对话框里的说明
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a device. Its Host looks after the free zone. There is only one at a time.'**
+  String get gardenerPickHint;
+
+  /// 手机项目经理页「自由区」下面那行
+  ///
+  /// In en, this message translates to:
+  /// **'Gardener: {who}'**
+  String gardenerLine(String who);
+
+  /// No description provided for @gardenerNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No gardener yet'**
+  String get gardenerNone;
+
+  /// 已有畅想家、选了另一台时的确认
+  ///
+  /// In en, this message translates to:
+  /// **'Make {next} the gardener? {now} will stop being it.'**
+  String gardenerSwitchConfirm(String next, String now);
+
   /// where 是项目名或「自由区」
   ///
   /// In en, this message translates to:

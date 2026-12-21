@@ -55,6 +55,7 @@ import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show ProjectTarget;
 import 'project_pm.dart' show ProjectPmChip;
+import 'gardener_pm.dart' show GardenerChip;
 import 'project_ended.dart' show EndedLine;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
@@ -511,6 +512,7 @@ class _MetricsRow extends StatelessWidget {
           sub: w.overviewSessions(entries.length),
           // 项目经理 on the block itself (ctx-project-pm): who runs this project, or 「设项目经理」; a tap picks one.
           // The 画布 block beside it opens the canvas.
+          // In 自由区 the same place has 畅想家, who looks after it (host roles and maze spec §11).
           action: switch (state.currentProject) {
             final project? => (_) => ProjectPmChip(
                   pms: state.projectPms,
@@ -518,6 +520,7 @@ class _MetricsRow extends StatelessWidget {
                   projectName: name,
                   info: state.pmDevice,
                 ),
+            null when state.freeZone => (_) => GardenerChip(pms: state.projectPms, info: state.pmDevice),
             _ => null,
           },
           onTap: (_) => switch (state.currentProject) {

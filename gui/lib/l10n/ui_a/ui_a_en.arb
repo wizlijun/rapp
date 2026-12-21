@@ -2726,6 +2726,66 @@
   "@hostMazeDreamAdapt": {
     "description": "梦境时段对话框里的开关：每周一按过去 14 天调"
   },
+  "hostMazeDreamHour": "Hour",
+  "@hostMazeDreamHour": {
+    "description": "梦境时段对话框：「时」下拉框上面的小字"
+  },
+  "hostMazeDreamMinute": "Minute",
+  "@hostMazeDreamMinute": {
+    "description": "梦境时段对话框：「分」下拉框上面的小字"
+  },
+  "hostMazeDreamLenH": "{h, plural, =1{1 hour} other{{h} hours}}",
+  "@hostMazeDreamLenH": {
+    "description": "梦境时段多长：整小时",
+    "placeholders": {
+      "h": {
+        "type": "int"
+      }
+    }
+  },
+  "hostMazeDreamLenHM": "{h} h {m} min",
+  "@hostMazeDreamLenHM": {
+    "description": "梦境时段多长：小时加分钟",
+    "placeholders": {
+      "h": {
+        "type": "int"
+      },
+      "m": {
+        "type": "int"
+      }
+    }
+  },
+  "hostMazeDreamLenM": "{m} min",
+  "@hostMazeDreamLenM": {
+    "description": "梦境时段多长：不到一小时",
+    "placeholders": {
+      "m": {
+        "type": "int"
+      }
+    }
+  },
+  "hostMazeDreamSpan": "{length} in all",
+  "@hostMazeDreamSpan": {
+    "description": "梦境时段对话框下面那行小字：不跨零点",
+    "placeholders": {
+      "length": {
+        "type": "String"
+      }
+    }
+  },
+  "hostMazeDreamOvernight": "Overnight, {length} in all",
+  "@hostMazeDreamOvernight": {
+    "description": "梦境时段对话框下面那行小字：跨零点",
+    "placeholders": {
+      "length": {
+        "type": "String"
+      }
+    }
+  },
+  "hostMazeDreamSame": "Start and end can't be the same",
+  "@hostMazeDreamSame": {
+    "description": "开始和结束一样时那行小字，确定变灰"
+  },
   "hostMazeAwake": "Awake now: {why}",
   "@hostMazeAwake": {
     "description": "迷宫块的状态行：为什么现在不能进迷宫",

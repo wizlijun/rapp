@@ -180,7 +180,6 @@ class _ProjectPmChipState extends State<ProjectPmChip> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final radius = BorderRadius.circular(t.r);
     return ListenableBuilder(
       listenable: widget.pms,
       builder: (context, _) {
@@ -193,46 +192,62 @@ class _ProjectPmChipState extends State<ProjectPmChip> {
             ? t.warn
             : (d == null && !widget.pms.loaded ? t.muted : t.text);
         final said = [w.text, if (w.noHost) words.projectPmNoHost, if (w.offline) words.projectPmOffline].join(words.projectPmSep);
-        return Tooltip(
-          message: said,
-          excludeFromSemantics: true,
-          child: Semantics(
-            button: true,
-            label: said,
-            excludeSemantics: true,
-            onTap: _open,
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                key: const Key('count-project-pm'),
-                onTap: _open,
-                borderRadius: radius,
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: ProjectPmChip.maxWidth),
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                  decoration: BoxDecoration(color: t.bg, borderRadius: radius, border: t.frame()),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.support_agent, size: 13, color: colour),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          label,
-                          key: const Key('count-project-pm-label'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colour),
-                        ),
-                      ),
-                    ],
+        return PmChipBox(id: 'count-project-pm', label: label, colour: colour, said: said, onTap: _open);
+      },
+    );
+  }
+}
+
+/// The small button on 全景's 项目 block, top right: an icon and a name in a thin box, at most [ProjectPmChip.maxWidth]
+/// wide. [id] keys the button and (with `-label`) its words. 项目经理 and 畅想家 share it.
+class PmChipBox extends StatelessWidget {
+  const PmChipBox({super.key, required this.id, required this.label, required this.colour, required this.said, required this.onTap});
+  final String id, label, said;
+  final Color colour;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final radius = BorderRadius.circular(t.r);
+    return Tooltip(
+      message: said,
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        label: said,
+        excludeSemantics: true,
+        onTap: onTap,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: Key(id),
+            onTap: onTap,
+            borderRadius: radius,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: ProjectPmChip.maxWidth),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(color: t.bg, borderRadius: radius, border: t.frame()),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.support_agent, size: 13, color: colour),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      label,
+                      key: Key('$id-label'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colour),
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -250,7 +265,8 @@ Future<void> showProjectPmPicker(
   builder: (_) => ProjectPmDialog(pms: pms, project: project, projectName: projectName, info: info),
 );
 
-class ProjectPmDialog extends StatefulWidget {
+/// [project]'s manager: [PmPickerDialog] on the project's field.
+class ProjectPmDialog extends StatelessWidget {
   const ProjectPmDialog({
     super.key,
     required this.pms,
@@ -263,21 +279,65 @@ class ProjectPmDialog extends StatefulWidget {
   final PmDevice Function(String id) info;
 
   @override
-  State<ProjectPmDialog> createState() => _ProjectPmDialogState();
+  Widget build(BuildContext context) {
+    final w = context.uiMWords;
+    return PmPickerDialog(
+      pms: pms,
+      info: info,
+      title: w.projectPmDialogTitle(projectName),
+      hint: w.projectPmPickHint,
+      current: () => pms.pmOf(project),
+      write: (device) => pms.set(project, device),
+    );
+  }
 }
 
-class _ProjectPmDialogState extends State<ProjectPmDialog> {
+/// Picks one device of the key for a role (项目经理 of a project, 畅想家 of the 自由区), or 去掉 the one there is.
+/// [write] sets it; a refusal or a failure ([PmFailed]) stays in the dialog, in words. With [confirmSwitch], picking
+/// another device while one is set asks first (null or false: nothing is written).
+class PmPickerDialog extends StatefulWidget {
+  const PmPickerDialog({
+    super.key,
+    required this.pms,
+    required this.info,
+    required this.title,
+    required this.hint,
+    required this.current,
+    required this.write,
+    this.confirmSwitch,
+  });
+  final ProjectPms pms;
+  final PmDevice Function(String id) info;
+  final String title, hint;
+
+  /// The device set now; null when none.
+  final String? Function() current;
+  final Future<void> Function(String? device) write;
+
+  /// Asked before [now] is replaced by [next]; true goes on.
+  final Future<bool> Function(BuildContext context, PmDevice now, PmDevice next)? confirmSwitch;
+
+  @override
+  State<PmPickerDialog> createState() => _PmPickerDialogState();
+}
+
+class _PmPickerDialogState extends State<PmPickerDialog> {
   late Future<Set<String>> _ids = widget.pms.candidates();
   String? _busy, _error;
 
   Future<void> _pick(String? device) async {
     if (_busy != null) return;
+    final now = widget.current();
+    final ask = widget.confirmSwitch;
+    if (ask != null && device != null && now != null && device != now) {
+      if (!await ask(context, widget.info(now), widget.info(device)) || !mounted) return;
+    }
     setState(() {
       _busy = device ?? '';
       _error = null;
     });
     try {
-      await widget.pms.set(widget.project, device);
+      await widget.write(device);
       if (mounted) Navigator.of(context).pop();
     } on PmFailed catch (e) {
       if (!mounted) return;
@@ -358,9 +418,9 @@ class _ProjectPmDialogState extends State<ProjectPmDialog> {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final w = context.uiMWords;
-    final current = widget.pms.pmOf(widget.project);
+    final current = widget.current();
     return AlertDialog(
-      title: Text(w.projectPmDialogTitle(widget.projectName)),
+      title: Text(widget.title),
       content: SizedBox(
         width: 360,
         child: FutureBuilder<Set<String>>(
@@ -379,7 +439,7 @@ class _ProjectPmDialogState extends State<ProjectPmDialog> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(w.projectPmPickHint, style: TextStyle(color: t.muted, fontSize: 12)),
+                  Text(widget.hint, style: TextStyle(color: t.muted, fontSize: 12)),
                   const SizedBox(height: 6),
                   if (ids.isEmpty) Text(w.projectPmNoDevices, style: TextStyle(color: t.muted)),
                   for (final d in _order(ids)) _row(context, d, current),
