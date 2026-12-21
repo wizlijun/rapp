@@ -23,6 +23,7 @@ import 'term/link_api.dart';
 import 'term/lease.dart' show LeaseApi;
 import 'term/term_id.dart';
 import 'terminal_apps.dart';
+import 'view/live_doc.dart' show LiveSource;
 
 /// One JSON object per line, `\n`-terminated.
 String encodeLine(Map<String, dynamic> m) => '${jsonEncode(m)}\n';
@@ -1734,6 +1735,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     await _sub.cancel();
     alive = false; // nothing more goes to the old hub while it ends
     _forget('rapp-hub restarted');
+    _docsNow('catching');
     hostsKnown = false;
     hosts = const [];
     portMaps = const [];
@@ -1756,6 +1758,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     lastError = null;
     // The new hub waits for the list before it dials anything by itself.
     _sendFolded();
+    for (final d in _docs.values) {
+      _send(d.cmd);
+    }
     notifyListeners();
   }
 
@@ -1782,6 +1787,43 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   final _gets = <String, void Function(int got, int size)>{};
   final _previews = <String, void Function(int pct, int ahead)>{};
 
+  /// The documents that are followed, by their tag: what asked for each, and who hears of it.
+  final _docs = <String, ({Map<String, dynamic> cmd, StreamController<Map<String, dynamic>> to})>{};
+
+  int _nextDoc = 1;
+
+  Map<String, dynamic> _docCmd(String tag, String device, String addr) =>
+      {'cmd': 'doc_watch', 'tag': tag, 'on': true, 'id': device, 'addr': addr};
+
+  /// What the hub tells of the document [addr] of [device] (`doc` events: `rust/hub/src/docs.rs`), from when it is listened to
+  /// until that ends. A hub started again is asked again.
+  Stream<Map<String, dynamic>> watchDoc(String tag, {required String device, required String addr}) {
+    final to = StreamController<Map<String, dynamic>>();
+    to.onListen = () {
+      final cmd = _docCmd(tag, device, addr);
+      _docs[tag] = (cmd: cmd, to: to);
+      _send(cmd);
+    };
+    to.onCancel = () {
+      if (!identical(_docs[tag]?.to, to)) return;
+      _docs.remove(tag);
+      _send({'cmd': 'doc_watch', 'tag': tag, 'on': false});
+    };
+    return to.stream;
+  }
+
+  /// Has the document that is followed as [tag] got now: the person asked for it. The same tag without an end before it: by
+  /// it the hub knows which version the page shows.
+  void refreshDoc(String tag, {required String device, required String addr}) =>
+      _send({..._docCmd(tag, device, addr), 'fetch': true});
+
+  /// The hub that told of the documents is gone: none is known to be up to date.
+  void _docsNow(String state) {
+    for (final d in _docs.values) {
+      d.to.add({'event': 'doc', 'state': state});
+    }
+  }
+
   void _send(Map<String, dynamic> cmd) {
     if (!alive) return;
     try {
@@ -1807,6 +1849,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         return;
       case {'event': 'res_get_progress'}:
         if (m case {'addr': final String addr, 'got': final int got, 'size': final int size}) _gets[addr]?.call(got, size);
+        return;
+      case {'event': 'doc'}:
+        _docs[m['tag']]?.to.add(m);
         return;
       case {'event': 'res_preview_progress'}:
         if (m case {'addr': final String addr, 'pct': final int pct, 'ahead': final int ahead}) _previews[addr]?.call(pct, ahead);
@@ -1970,6 +2015,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     alive = false;
     lastError = 'rapp-hub exited';
     _forget('rapp-hub exited');
+    _docsNow('late');
     notifyListeners();
   }
 
@@ -2060,6 +2106,21 @@ class HubFiles implements FilesApi, LinkApi {
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
       _HubPut(hub, {'cmd': 'res_put', 'id': device, 'term': term, 'file': file, if (again) 'again': true}, onProgress);
+}
+
+/// A document that a page on a phone or tablet shows, followed by the hub.
+class HubLive implements LiveSource {
+  HubLive(this._hub, this._device, this._addr);
+
+  final HubClient _hub;
+  final String _device, _addr;
+  late final _tag = 'doc-${_hub._nextDoc++}';
+
+  @override
+  Stream<Map<String, dynamic>> open() => _hub.watchDoc(_tag, device: _device, addr: _addr);
+
+  @override
+  void refresh() => _hub.refreshDoc(_tag, device: _device, addr: _addr);
 }
 
 class _HubPut implements FilePut {

@@ -19,6 +19,7 @@ import 'browser.dart';
 import 'copy_page.dart';
 import 'doc_actions.dart';
 import 'doc_companions.dart';
+import 'live_doc.dart';
 import 'md_view.dart' show copyAt, leadsOut;
 import 'share_link.dart' show shareMenu;
 import 'show_copy.dart';
@@ -123,13 +124,25 @@ class _ReaderPageState extends State<ReaderPage> {
       markdown: _markdown, tell: _tell, words: () => mounted ? context.phoneWords : phoneWordsNow)
     ..addListener(_changed);
   late final StreamSubscription<PageEvent> _events;
-  late final bool _outline = _markdown && hasOutline(widget.text);
+
+  /// The document as the page has it, or is about to.
+  late String _text = widget.text;
+  late bool _outline = _markdown && hasOutline(_text);
+
+  /// How it goes on changing on its device; null: that is not told.
+  LiveDoc? _live;
+
+  /// The document changed before the view was there.
+  var _owed = false;
+
+  /// The copy is another one than the page was opened with.
+  var _changedSince = false;
 
   /// The view is there to be told.
   var _up = false;
 
-  /// Its creation parameters, made once: the view is not made again when the page is built again.
-  Map<String, Object?>? _params;
+  /// The view, made once: it is not made again when the page is built again.
+  Widget? _view;
 
   bool get _markdown => widget.kind == ViewKind.markdown;
   MobileChannel get _ch => widget.channel;
@@ -140,11 +153,44 @@ class _ReaderPageState extends State<ReaderPage> {
     super.initState();
     _events = _ch.pageEvents.where((e) => e.id == _id).listen(_on);
     unawaited(_companions.look());
+    if (widget.file.live case final source?) {
+      final f = widget.file;
+      _live = LiveDoc(source,
+          device: f.deviceName.isEmpty ? f.device : f.deviceName, from: () => cameAt(f.path), onFresh: _fresh)
+        ..addListener(() => setState(() {}));
+    }
   }
+
+  /// The copy at [path] is another one now: the page takes it in place. Throws when it cannot be read.
+  void _fresh(String path) {
+    _text = readCopy(path);
+    _outline = _markdown && hasOutline(_text);
+    _changedSince = true;
+    _companions.outdate();
+    _update();
+  }
+
+  void _update() {
+    _owed = !_up;
+    if (!_up) return;
+    final words = jsonEncode(updateWords(context.phoneWords));
+    unawaited(_ch.readerUpdate(_id, _doc(), words).catchError((_) {}));
+  }
+
+  /// The document as the page takes it (gui/pages/src/reader.ts `Doc`).
+  String _doc() => jsonEncode({
+        'kind': _markdown ? 'markdown' : 'text',
+        'name': nameOf(widget.file.source),
+        'ext': _extOf(nameOf(widget.file.source)),
+        'text': _text,
+        // A card keeps its lines, as on the viewer.
+        'lines': isCard(widget.file.source),
+      });
 
   @override
   void dispose() {
     unawaited(_events.cancel());
+    _live?.dispose();
     _companions.dispose();
     super.dispose();
   }
@@ -166,6 +212,7 @@ class _ReaderPageState extends State<ReaderPage> {
   void _created() {
     _up = true;
     _beside();
+    if (_owed && mounted) _update();
   }
 
   void _panel(String name) => unawaited(_ch.readerPanel(_id, name).catchError((_) {}));
@@ -182,14 +229,24 @@ class _ReaderPageState extends State<ReaderPage> {
         final f = widget.file;
         unawaited(openLink(context, url, device: f.deviceName, deviceId: f.device, channel: _ch));
       case ReaderFailed():
+        _live?.stop();
         // This page gives way where it stands, which need not be on top: a reader opened from it may be.
         final route = mounted ? ModalRoute.of(context) : null;
         if (route != null && route.isActive) {
-          BrowserStack.of(Navigator.of(context)).replace(route, (_) => ViewerPage(widget.file));
+          BrowserStack.of(Navigator.of(context)).replace(route, (_) => ViewerPage(_fileNow()));
         }
       case _:
         break;
     }
+  }
+
+  /// The file for the viewer, which does not follow it: after a change the note says from when the copy is now.
+  ViewFile _fileNow() {
+    final f = widget.file;
+    if (!_changedSince) return f;
+    final note = gotWords(cameAt(f.path), words: mounted ? context.phoneWords : null);
+    return ViewFile(
+        path: f.path, source: f.source, device: f.device, deviceName: f.deviceName, staleLine: note, beside: f.beside, link: f.link);
   }
 
   Future<void> _share() => shareMenu(context, file: _shareFile, link: widget.file.link);
@@ -232,20 +289,14 @@ class _ReaderPageState extends State<ReaderPage> {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
-    final c = _companions, card = c.card, said = c.said, stale = widget.file.staleLine;
-    final params = _params ??= {
+    final c = _companions, card = c.card, said = c.said, live = _live, how = live?.line(context.phoneWords);
+    final stale = how != null || (live?.current ?? false) ? null : widget.file.staleLine;
+    final view = _view ??= readerView({
       'id': _id,
       'path': widget.file.path,
-      'doc': jsonEncode({
-        'kind': _markdown ? 'markdown' : 'text',
-        'name': nameOf(widget.file.source),
-        'ext': _extOf(nameOf(widget.file.source)),
-        'text': widget.text,
-        // A card keeps its lines, as on the viewer.
-        'lines': isCard(widget.file.source),
-      }),
+      'doc': _doc(),
       'theme': jsonEncode(pageTheme(t)),
-    };
+    }, _created);
     return Scaffold(
       backgroundColor: t.bg,
       body: KeepKeys(
@@ -255,8 +306,15 @@ class _ReaderPageState extends State<ReaderPage> {
               if (c.toc != null || _outline) DocBarItem(DocAction.outline, () => _panel('outline')),
               if (card != null) DocBarItem(DocAction.card, () => _panel('card')),
               if (c.canAsk) DocBarItem(DocAction.askCard, c.asking ? null : c.ask),
+              if (live != null && live.canRefresh) DocBarItem(DocAction.refresh, live.refreshing ? null : live.refresh),
               DocBarItem(DocAction.share, _share),
             ], onDone: () => closeBrowser(context)),
+            if (how != null)
+              Padding(
+                key: const Key('doc-live'),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: live!.calm ? Text(how, style: style?.copyWith(color: t.muted)) : alertText(context, how, style: style),
+              ),
             if (stale != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -267,7 +325,7 @@ class _ReaderPageState extends State<ReaderPage> {
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: Text(said, key: const Key('doc-said'), style: style?.copyWith(color: t.muted)),
               ),
-            Expanded(child: readerView(params, _created)),
+            Expanded(child: view),
           ]),
         ),
       ),

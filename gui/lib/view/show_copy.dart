@@ -14,6 +14,7 @@ import '../system_open.dart';
 import '../term/link_api.dart' show ShareLinkTarget;
 import '../ui/resources_state.dart' show hhmm;
 import 'beside.dart';
+import 'live_doc.dart' show LiveSource;
 import 'md_view.dart' show isTooHigh;
 
 /// The last name in [path], of any system.
@@ -128,7 +129,8 @@ class ViewFile {
       this.staleLine,
       this.beside,
       this.preview,
-      this.link});
+      this.link,
+      this.live});
 
   /// Of the preview, when there is one: the file itself is not here.
   final String path;
@@ -150,6 +152,9 @@ class ViewFile {
 
   /// Who makes a link for [source] on its device (分享外链); null: none can be made from here.
   final ShareLinkTarget? link;
+
+  /// Tells how [source] goes on changing on its device; null: nobody does, and the copy stays as it is.
+  final LiveSource? live;
 }
 
 /// The preview of a picture or video, of [bytes]. The file itself has [orig] bytes and is [width] × [height] (null: not

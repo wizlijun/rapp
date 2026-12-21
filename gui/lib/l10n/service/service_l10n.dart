@@ -559,6 +559,30 @@ abstract class ServiceL10n {
   /// **'Puts the Host of this computer back to work after startup and runs its scheduled tasks on time'**
   String get svcCompDescHost;
 
+  /// code comp_name_docs: the component's name (rust/service/src/components/mod.rs item() name_code/desc_code)
+  ///
+  /// In en, this message translates to:
+  /// **'Live documents'**
+  String get svcCompNameDocs;
+
+  /// code comp_desc_docs: the component's one sentence (rust/service/src/components/mod.rs item() name_code/desc_code)
+  ///
+  /// In en, this message translates to:
+  /// **'Documents open on your phone update as soon as they change on this computer'**
+  String get svcCompDescDocs;
+
+  /// code comp_docs_full (rust/service/src/docs/component.rs)
+  ///
+  /// In en, this message translates to:
+  /// **'The disk is full. Updates still arrive, but old versions are not kept.'**
+  String get svcCompDocsFull;
+
+  /// code comp_docs_unwritable (rust/service/src/docs/component.rs)
+  ///
+  /// In en, this message translates to:
+  /// **'Old versions cannot be saved. Updates still arrive.'**
+  String get svcCompDocsUnwritable;
+
   /// code hset_slow (rust/service/src/host/serve.rs SLOW)
   ///
   /// In en, this message translates to:

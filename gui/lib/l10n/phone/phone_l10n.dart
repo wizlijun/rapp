@@ -1027,6 +1027,102 @@ abstract class PhoneL10n {
   /// **'Done'**
   String get viewDocDone;
 
+  /// 文档页上的按钮：现在就去取一次
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get viewDocRefresh;
+
+  /// 文档页的状态行（规格 2026-12-21-rapp-live-doc-design.md §6.3）；time 是 12:03，不是今天的是 12-18 12:03
+  ///
+  /// In en, this message translates to:
+  /// **'Updated {time} · on {device}'**
+  String viewLiveUpdated(String time, String device);
+
+  /// 同上
+  ///
+  /// In en, this message translates to:
+  /// **'This phone is offline. Showing the {time} version.'**
+  String viewLiveNoNet(String time);
+
+  /// 同上
+  ///
+  /// In en, this message translates to:
+  /// **'{device} is offline. Showing the {time} version.'**
+  String viewLiveOffline(String device, String time);
+
+  /// 同上
+  ///
+  /// In en, this message translates to:
+  /// **'Updating…'**
+  String get viewLiveCatching;
+
+  /// 同上：10 秒还没补齐
+  ///
+  /// In en, this message translates to:
+  /// **'Still updating'**
+  String get viewLiveLate;
+
+  /// 同上：看着看着组件关了
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic updates are off'**
+  String get viewLiveOff;
+
+  /// 同上
+  ///
+  /// In en, this message translates to:
+  /// **'The file is gone. This is the last version.'**
+  String get viewLiveGone;
+
+  /// 同上：交出这个文件的终端
+  ///
+  /// In en, this message translates to:
+  /// **'That terminal has ended, so updates have stopped'**
+  String get viewLiveEnded;
+
+  /// 同上：超过 2 MB
+  ///
+  /// In en, this message translates to:
+  /// **'The file is now too big to update here'**
+  String get viewLiveTooBig;
+
+  /// 同上
+  ///
+  /// In en, this message translates to:
+  /// **'Log in to {device} to get automatic updates'**
+  String viewLiveLogin(String device);
+
+  /// 同上
+  ///
+  /// In en, this message translates to:
+  /// **'This file has Git conflicts. Fix them on the computer.'**
+  String get viewLiveGit;
+
+  /// 文档里的小条：变在屏幕外
+  ///
+  /// In en, this message translates to:
+  /// **'1 change below'**
+  String get viewLiveBelowOne;
+
+  /// 同上；n 由页面换成个数
+  ///
+  /// In en, this message translates to:
+  /// **'{n} changes below'**
+  String viewLiveBelowMany(String n);
+
+  /// 同上
+  ///
+  /// In en, this message translates to:
+  /// **'1 change above'**
+  String get viewLiveAboveOne;
+
+  /// 同上
+  ///
+  /// In en, this message translates to:
+  /// **'{n} changes above'**
+  String viewLiveAboveMany(String n);
+
   /// 为什么现在不能请会话写卡片
   ///
   /// In en, this message translates to:

@@ -97,6 +97,7 @@ import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
 import '../view/beside.dart';
+import '../view/live_doc.dart' show LiveSource;
 import '../view/show_copy.dart' show ViewFile, shownByUsWhenSent;
 import 'app_opens.dart';
 import 'card_memory.dart';
@@ -968,7 +969,8 @@ class MainState extends ChangeNotifier {
         deviceName: deviceName(id),
         term: app,
         ended: copiesChanged,
-        previews: caps.systemOpen);
+        previews: caps.systemOpen,
+        liveOf: _liveOf(id));
   }
 
   /// Counts how often the files of other devices that are kept here (`files/from/` in [data]) may have changed, as far as
@@ -980,6 +982,13 @@ class MainState extends ChangeNotifier {
   }
 
   int _askOver() => prefs.askOverMb * 1024 * 1024;
+
+  /// Who follows the files of [device] while they are shown: the hub of a phone or tablet. A computer has the system show
+  /// them (null).
+  LiveSource Function(TermFile f)? _liveOf(String device) {
+    final h = hub;
+    return h == null || caps.hasService ? null : (f) => HubLive(h, device, f.addr);
+  }
 
   /// The card and outline of the file [source] of session [term] of [device]; null: it can have none.
   Beside? _besideOf(FilesApi api, String device, String term, String source) {
@@ -1028,7 +1037,8 @@ class MainState extends ChangeNotifier {
         deviceName: deviceName(device),
         term: term,
         ended: copiesChanged,
-        previews: caps.systemOpen);
+        previews: caps.systemOpen,
+        liveOf: _liveOf(device));
   }
 
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.
