@@ -44,25 +44,36 @@ const LATE: Duration = Duration::from_secs(10);
 const STEADY: Duration = Duration::from_secs(5);
 /// How long the pictures of a document hold up its text.
 const REFS_WAIT: Duration = Duration::from_secs(3);
-/// What a device answers that has the document but cannot follow it right now.
-const NOT_NOW: [&str; 3] = ["not ready", "the terminal worker did not answer", "busy"];
+/// What a device answers that cannot follow the document right now; its terminal worker may not be up yet (`WORKER` too).
+const NOT_NOW: [&str; 5] = ["not ready", "the terminal worker did not answer", "the terminal worker closed", "failed", "too many"];
+const WORKER: &str = "terminal worker unreachable";
 /// What it answers before anybody logged in there.
 const NOT_UP: [&str; 2] = ["not available before login", "other user"];
 
+/// The `rev` of what the app shows; None until that is looked up.
+type Shown = Arc<Mutex<Option<Option<String>>>>;
+
+/// A document that is followed.
+struct Run {
+    task: AbortHandle,
+    dest: PathBuf,
+    shown: Shown,
+}
+
 /// The documents that are followed, by the app's tag.
 #[derive(Default)]
-pub(crate) struct Docs(Mutex<HashMap<String, AbortHandle>>);
+pub(crate) struct Docs(Mutex<HashMap<String, Run>>);
 
 impl Docs {
     fn stop(&self, tag: &str) {
-        if let Some(t) = self.0.lock().unwrap().remove(tag) {
-            t.abort();
+        if let Some(run) = self.0.lock().unwrap().remove(tag) {
+            run.task.abort();
         }
     }
 
     pub(crate) fn stop_all(&self) {
-        for (_, t) in self.0.lock().unwrap().drain() {
-            t.abort();
+        for (_, run) in self.0.lock().unwrap().drain() {
+            run.task.abort();
         }
     }
 }
@@ -77,11 +88,15 @@ pub(crate) fn read(hub: &Arc<Hub>, line: &str) -> bool {
         return true;
     }
     let Ok(dest) = place(hub, &v) else { return false };
+    let mut runs = hub.docs.0.lock().unwrap();
+    // Started again (「刷新」): the app shows what it was last told of, which may not be what is on the disk by now.
+    let was = runs.remove(tag).inspect(|run| run.task.abort());
+    let shown = was.filter(|run| run.dest == dest).map(|run| run.shown).unwrap_or_default();
     let doc = Doc {
         hub: hub.clone(),
         tag: tag.into(),
-        dest,
-        shown: None,
+        dest: dest.clone(),
+        shown: shown.clone(),
         have: None,
         got: false,
         said: Value::Null,
@@ -91,10 +106,8 @@ pub(crate) fn read(hub: &Arc<Hub>, line: &str) -> bool {
         doubt: false,
         v: v.clone(),
     };
-    let task = tokio::spawn(doc.run(v["fetch"] == true));
-    if let Some(was) = hub.docs.0.lock().unwrap().insert(tag.into(), task.abort_handle()) {
-        was.abort();
-    }
+    let task = tokio::spawn(doc.run(v["fetch"] == true)).abort_handle();
+    runs.insert(tag.into(), Run { task, dest, shown });
     true
 }
 
@@ -130,8 +143,7 @@ struct Doc {
     tag: String,
     /// The copy here.
     dest: PathBuf,
-    /// The `rev` of what the app shows.
-    shown: Option<String>,
+    shown: Shown,
     /// The `rev` of the copy, as far as is known.
     have: Option<String>,
     /// The person asked for the file, and it came.
@@ -141,7 +153,7 @@ struct Doc {
     /// Since when the copy may not be the document as it is now.
     behind: Option<Instant>,
     next_get: Instant,
-    /// How often in a row it could not be got.
+    /// How often in a row it could not be got, or was not what the device had told of.
     fails: usize,
     /// The copy looks like the file there, but is not: the next get must not go by that.
     doubt: bool,
@@ -184,8 +196,8 @@ impl Doc {
         let (mut pause, mut wake) = (hub.pause_watch(), hub.net.wake.subscribe());
         pause.mark_unchanged();
         wake.mark_unchanged();
-        self.shown = rev_of(&self.dest).await;
-        self.have = self.shown.clone();
+        self.have = rev_of(&self.dest).await;
+        self.shown.lock().unwrap().get_or_insert_with(|| self.have.clone());
         let mut first = fetch;
         let mut tries = 0;
         loop {
@@ -194,6 +206,7 @@ impl Doc {
                 if pause.wait_for(|p| !*p).await.is_err() {
                     return;
                 }
+                self.unsure();
             }
             let next = tokio::select! {
                 next = self.listen(&mut first, &mut tries) => next,
@@ -271,13 +284,14 @@ impl Doc {
                 got = async { (&mut getting.as_mut().expect("asked").task).await }, if getting.is_some() => {
                     getting = None;
                     let got = got.unwrap_or(Got { rev: self.have.clone(), ok: false, same: false });
-                    self.fails = if got.ok { 0 } else { self.fails + 1 };
+                    let fits = want.as_ref().is_none_or(|w| got.rev.as_ref() == Some(&w.rev));
+                    self.fails = if got.ok && fits { 0 } else { self.fails + 1 };
                     if self.fails > 0 {
                         let wait = WAITS[(self.fails - 1).min(WAITS.len() - 1)];
                         self.next_get = self.next_get.max(Instant::now() + Duration::from_secs(wait));
                     }
                     self.have = got.rev;
-                    self.doubt = got.same && want.as_ref().is_some_and(|w| Some(&w.rev) != self.have.as_ref());
+                    self.doubt = got.same && !fits;
                     self.settle(&want, false).await;
                 }
                 line = lines.recv() => {
@@ -308,6 +322,11 @@ impl Doc {
         match line["state"].as_str() {
             Some(state @ ("ok" | "readonly")) => {
                 let rev = line["rev"].as_str().unwrap_or_default().to_string();
+                if want.as_ref().is_none_or(|w| w.rev != rev) {
+                    // Another version: that the last ones could not be got says nothing about it.
+                    self.fails = 0;
+                    self.next_get = self.next_get.min(Instant::now() + GET_EVERY);
+                }
                 *want = Some(Told { rev, n: line["n"].clone(), at: line["at"].clone(), git: state == "readonly" });
                 None
             }
@@ -335,13 +354,13 @@ impl Doc {
             }
             return;
         }
-        let fresh = self.have != self.shown;
+        let fresh = self.app_is_behind();
         if fresh {
             let pictures = pictures(self.hub.clone(), self.v.clone(), self.dest.clone());
             self.meanwhile(pictures).await;
         }
         self.behind = None;
-        self.shown = self.have.clone();
+        self.app_has_it();
         let ev = json!({"state": "live", "rev": want.rev, "n": want.n, "at": want.at, "path": self.dest, "fresh": fresh, "git": want.git});
         if fresh || first || self.said != ev {
             self.tell(ev).await;
@@ -361,7 +380,7 @@ impl Doc {
                 *tries = WAITS.len();
                 return Next::Later;
             }
-            w if NOT_NOW.contains(&w) => {
+            w if NOT_NOW.contains(&w) || w.starts_with(WORKER) => {
                 self.behind.get_or_insert_with(Instant::now);
                 if self.said["state"] == "away" {
                     self.tell(json!({"state": "catching"})).await;
@@ -389,13 +408,23 @@ impl Doc {
         let mut ev = json!({"state": "still", "why": why});
         if self.got {
             ev["path"] = json!(self.dest);
-            ev["fresh"] = json!(self.have != self.shown);
-            self.shown = self.have.clone();
+            ev["fresh"] = json!(self.app_is_behind());
+            self.app_has_it();
         }
         if self.said != ev {
             self.tell(ev).await;
         }
         Next::End
+    }
+
+    /// Whether the app shows another version than the copy.
+    fn app_is_behind(&self) -> bool {
+        self.shown.lock().unwrap().as_ref() != Some(&self.have)
+    }
+
+    /// It is told of the copy next, and nothing may come in between: this task can be cut off at any wait.
+    fn app_has_it(&self) {
+        *self.shown.lock().unwrap() = Some(self.have.clone());
     }
 
     /// When the app is next to hear that the copy is behind.

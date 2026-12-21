@@ -241,6 +241,11 @@ impl Up {
 
 impl Drop for Up {
     fn drop(&mut self) {
+        // Nobody looks any more, so how the documents stand is not known. Told before the end of the run: who asks in between
+        // must not hear how one was.
+        for e in self.0.open.lock().unwrap().values() {
+            e.tx.send_replace(None);
+        }
         self.0.running.send_replace(false);
     }
 }
