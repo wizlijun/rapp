@@ -4,6 +4,8 @@
 //! docs.json               {"version":1,"epoch":"e_…","docs":{"d_…":{"path":"…"}}}
 //! d_…/log.ndjson          a line for each version
 //! d_…/v/<rev>             the content of one, the same only once
+//! docs.json.bad-<ms>      a list that made no sense, as it was; the newest 3
+//! lost/<ms>/d_…           folders of a list that is gone, set aside then
 //! ```
 //!
 //! Nothing is made before the first version. What cannot be kept is still counted, in memory: an update is told of all the
@@ -17,8 +19,12 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// The most all contents may take.
 const CAP: u64 = 500 * 1024 * 1024;
+/// How many lists that made no sense are kept.
+const BAD_LISTS: usize = 3;
+/// After a list was made again, folders nobody opened the document of are set aside after this, and what was set aside goes
+/// after as long.
+const ASIDE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// What a version came to be kept as.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +55,10 @@ type Write = Arc<dyn Fn(&Path, &[u8], bool) -> std::io::Result<()> + Send + Sync
 struct Index {
     version: u32,
     epoch: String,
+    /// When it was made again because the one before made no sense (Unix milliseconds): there may be folders of documents
+    /// it does not name yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rebuilt: Option<u64>,
     docs: BTreeMap<String, Entry>,
 }
 
@@ -59,7 +69,7 @@ struct Entry {
 
 impl Index {
     fn new() -> Index {
-        Index { version: 1, epoch: format!("e_{}", rapp_net::crypto::random_hex(4)), docs: BTreeMap::new() }
+        Index { version: 1, epoch: format!("e_{}", rapp_net::crypto::random_hex(4)), rebuilt: None, docs: BTreeMap::new() }
     }
 }
 
@@ -89,6 +99,8 @@ pub struct Store {
     inner: Mutex<Inner>,
     /// By itself: it is asked for where nothing may wait for the disk.
     trouble: Mutex<Option<Trouble>>,
+    /// The most all contents may take.
+    cap: u64,
 }
 
 impl Store {
@@ -98,7 +110,7 @@ impl Store {
     }
 
     fn with(home: &Path, write: Write) -> Store {
-        Store { dir: home.join("docs"), write, inner: Mutex::default(), trouble: Mutex::default() }
+        Store { dir: home.join("docs"), write, inner: Mutex::default(), trouble: Mutex::default(), cap: CAP }
     }
 
     /// The document at `path` was seen to be `bytes`: a new version, unless that is what it was. `unseen_ms`: nobody was
@@ -110,15 +122,14 @@ impl Store {
         let (doc, rev) = (doc_id(&path), rapp_docs::rev(bytes));
         let mut guard = self.inner.lock().unwrap();
         let inner = &mut *guard;
-        let read = self.open(inner);
-        let epoch = inner.index.as_ref().expect("opened").epoch.clone();
+        let read = self.open(inner, now_ms);
+        let index = inner.index.as_ref().expect("opened");
+        let (epoch, known) = (index.epoch.clone(), index.docs.contains_key(&doc));
         if !inner.docs.contains_key(&doc) {
-            let known = inner.index.as_ref().is_some_and(|i| i.docs.contains_key(&doc));
-            if !known && read.is_ok() {
-                // Left by a store whose list is gone: not this one's.
-                let _ = std::fs::remove_dir_all(self.dir.join(&doc));
-            }
-            match self.load(&doc) {
+            // Left by a store whose list is gone: not this one's. If the list was made again, it is the document's all the same.
+            let stranger = !known && read.is_ok() && index.rebuilt.is_none();
+            let aside = if stranger { self.set_aside(&doc, now_ms) } else { Ok(()) };
+            match aside.and_then(|()| self.load(&doc)) {
                 Ok(d) => drop(inner.docs.insert(doc.clone(), d)),
                 // As if there were none, and the log is not touched as long as it cannot be read.
                 Err(e) => {
@@ -143,6 +154,10 @@ impl Store {
             },
         };
         let stored = if d.rows.last().is_some_and(|l| l.n == row.n) {
+            if !known && read.is_ok() {
+                // As it was, in a folder the list made again does not name yet. If that fails, it is done the next time.
+                let _ = self.list(inner, &doc, &path);
+            }
             true
         } else {
             let kept = read.and_then(|()| self.keep(inner, &doc, &path, &row, bytes));
@@ -159,14 +174,19 @@ impl Store {
         let mut guard = self.inner.lock().unwrap();
         let inner = &mut *guard;
         // Nothing was ever kept: nothing is made for this.
-        if !self.dir.join("docs.json").exists() || self.open(inner).is_err() {
+        if !self.dir.join("docs.json").exists() || self.open(inner, now_ms).is_err() {
             return;
         }
-        let ids: Vec<String> = inner.index.as_ref().expect("opened").docs.keys().cloned().collect();
-        // What a store whose list is gone left behind would never be counted.
-        for f in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
-            if f.file_name().to_str().is_some_and(|n| n.starts_with("d_") && !ids.iter().any(|i| i == n)) {
-                let _ = std::fs::remove_dir_all(f.path());
+        let index = inner.index.as_ref().expect("opened");
+        let mut ids: Vec<String> = index.docs.keys().cloned().collect();
+        let waits = index.rebuilt.is_some_and(|at| now_ms.saturating_sub(at) <= ASIDE_MS);
+        for name in names(&self.dir).filter(|n| n.starts_with("d_") && !index.docs.contains_key(n)) {
+            if waits {
+                // Its document may still be opened: it counts like the others.
+                ids.push(name);
+            } else {
+                // What a store whose list is gone left behind.
+                let _ = self.set_aside(&name, now_ms);
             }
         }
         let mut stay: Vec<(String, Vec<Row>)> = vec![];
@@ -179,7 +199,8 @@ impl Store {
             let keep = prune::keep(rows, now_ms);
             stay.push((id.clone(), rows.iter().filter(|r| keep.binary_search(&r.n).is_ok()).cloned().collect()));
         }
-        let over = prune::over(&stay, CAP);
+        self.prune_lost(now_ms, stay.iter().map(|(_, rows)| size_of(rows)).sum());
+        let over = prune::over(&stay, self.cap);
         for (id, mut rows) in stay {
             rows.retain(|r| !over.iter().any(|(d, n)| *d == id && *n == r.n));
             let d = inner.docs.get_mut(&id).expect("loaded");
@@ -206,7 +227,7 @@ impl Store {
 
     /// Makes `inner.index` the one on the disk, or a new one when there is none (any more). `Err`: it cannot be read;
     /// there is one in memory all the same.
-    fn open(&self, inner: &mut Inner) -> std::io::Result<()> {
+    fn open(&self, inner: &mut Inner, now_ms: u64) -> std::io::Result<()> {
         let at = self.dir.join("docs.json");
         let read = match std::fs::metadata(&at) {
             Ok(_) if inner.on_disk => return Ok(()),
@@ -215,10 +236,11 @@ impl Store {
         };
         match read {
             Ok(b) => {
-                inner.docs.clear();
-                // One that makes no sense is replaced: the store is made anew.
-                inner.index = Some(serde_json::from_slice(&b).unwrap_or_else(|_| Index::new()));
-                inner.on_disk = true;
+                let index = match serde_json::from_slice(&b) {
+                    Ok(index) => index,
+                    Err(_) => self.make_again(inner, &b, now_ms)?,
+                };
+                *inner = Inner { index: Some(index), on_disk: true, docs: BTreeMap::new() };
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 if inner.on_disk || inner.index.is_none() {
@@ -229,6 +251,77 @@ impl Store {
                 inner.index.get_or_insert_with(Index::new);
                 return Err(e);
             }
+        }
+        Ok(())
+    }
+
+    /// A new list in the place of one that makes no sense (`bad`), which is kept beside it first. `Err`: the bad one is
+    /// still there, and `inner` has the new one.
+    fn make_again(&self, inner: &mut Inner, bad: &[u8], now_ms: u64) -> std::io::Result<Index> {
+        // The same one as the last time, when it could not be written.
+        if inner.on_disk || inner.index.as_ref().is_none_or(|i| i.rebuilt.is_none()) {
+            *inner = Inner { index: Some(Index { rebuilt: Some(now_ms), ..Index::new() }), ..Inner::default() };
+        }
+        let index = inner.index.clone().expect("just put there");
+        let mut kept: Vec<(u64, PathBuf)> = names(&self.dir)
+            .filter_map(|n| Some((n.strip_prefix("docs.json.bad-")?.parse().ok()?, self.dir.join(&n))))
+            .collect();
+        kept.sort();
+        if !kept.iter().any(|(_, p)| std::fs::read(p).is_ok_and(|b| b == bad)) {
+            let at = kept.last().map_or(now_ms, |(last, _)| now_ms.max(last + 1));
+            let to = self.dir.join(format!("docs.json.bad-{at}"));
+            (self.write)(&to, bad, false)?;
+            kept.push((at, to));
+        }
+        (self.write)(&self.dir.join("docs.json"), &serde_json::to_vec(&index)?, false)?;
+        for (_, p) in &kept[..kept.len().saturating_sub(BAD_LISTS)] {
+            let _ = std::fs::remove_file(p);
+        }
+        Ok(index)
+    }
+
+    /// Moves the folder `doc`, if there is one, to `lost/`.
+    fn set_aside(&self, doc: &str, now_ms: u64) -> std::io::Result<()> {
+        let from = self.dir.join(doc);
+        if !from.exists() {
+            return Ok(());
+        }
+        let lost = self.dir.join("lost");
+        let to = (now_ms..).map(|ms| lost.join(ms.to_string())).find(|d| !d.join(doc).exists()).expect("one is free");
+        private_dir(&lost)?;
+        private_dir(&to)?;
+        std::fs::rename(from, to.join(doc))
+    }
+
+    /// Drops what was set aside long ago, and the oldest of the rest as long as all contents, `others` bytes without
+    /// these, take too much.
+    fn prune_lost(&self, now_ms: u64, others: u64) {
+        let lost = self.dir.join("lost");
+        let mut all: Vec<(u64, PathBuf, u64)> = names(&lost)
+            .filter_map(|n| {
+                let (at, p) = (n.parse().ok()?, lost.join(&n));
+                let bytes = bytes_in(&p);
+                Some((at, p, bytes))
+            })
+            .collect();
+        all.sort();
+        let mut total = others + all.iter().map(|(_, _, b)| b).sum::<u64>();
+        for (at, p, bytes) in all {
+            if total > self.cap || now_ms.saturating_sub(at) > ASIDE_MS {
+                let _ = std::fs::remove_dir_all(p);
+                total -= bytes;
+            }
+        }
+    }
+
+    /// Names `doc` in `docs.json`, unless it is.
+    fn list(&self, inner: &mut Inner, doc: &str, path: &str) -> std::io::Result<()> {
+        let index = inner.index.as_mut().expect("opened");
+        if !inner.on_disk || !index.docs.contains_key(doc) {
+            let mut next = index.clone();
+            next.docs.insert(doc.into(), Entry { path: path.into() });
+            (self.write)(&self.dir.join("docs.json"), &serde_json::to_vec(&next)?, false)?;
+            (*index, inner.on_disk) = (next, true);
         }
         Ok(())
     }
@@ -246,17 +339,11 @@ impl Store {
 
     /// Puts `row` of `doc` on the disk: its place in the list first, then its content, then its line.
     fn keep(&self, inner: &mut Inner, doc: &str, path: &str, row: &Row, bytes: &[u8]) -> std::io::Result<()> {
-        let index = inner.index.as_mut().expect("opened");
         let at = self.dir.join(doc);
         for d in [&self.dir, &at, &at.join("v")] {
             private_dir(d)?;
         }
-        if !inner.on_disk || !index.docs.contains_key(doc) {
-            let mut next = index.clone();
-            next.docs.insert(doc.into(), Entry { path: path.into() });
-            (self.write)(&self.dir.join("docs.json"), &serde_json::to_vec(&next)?, false)?;
-            (*index, inner.on_disk) = (next, true);
-        }
+        self.list(inner, doc, path)?;
         let content = at.join("v").join(&row.rev);
         if !content.exists() {
             (self.write)(&content, bytes, false)?;
@@ -275,6 +362,27 @@ impl Store {
         d.rows.push(row.clone());
         Ok(())
     }
+}
+
+/// The names in `dir`; none if it cannot be read.
+fn names(dir: &Path) -> impl Iterator<Item = String> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok())
+}
+
+/// The bytes of all files in `dir`, however deep.
+fn bytes_in(dir: &Path) -> u64 {
+    let of = |e: std::fs::DirEntry| match e.metadata() {
+        Ok(m) if m.is_dir() => bytes_in(&e.path()),
+        Ok(m) => m.len(),
+        Err(_) => 0,
+    };
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(of).sum()
+}
+
+/// What the contents of `rows` take, the same one only once.
+fn size_of(rows: &[Row]) -> u64 {
+    let mut seen = std::collections::HashSet::new();
+    rows.iter().filter(|r| seen.insert(&r.rev)).map(|r| r.bytes).sum()
 }
 
 fn lines(rows: &[Row]) -> String {
@@ -498,6 +606,164 @@ mod tests {
         assert!(!t.path().join("docs/d_0000000000000000").exists());
         assert_eq!(s.note(Path::new(DOC), b"one", T0 + 1, None).n, 6);
         assert_eq!(revs(t.path()).len(), 3);
+    }
+
+    /// Every folder of a document set aside in `lost/`.
+    fn lost(home: &Path) -> Vec<PathBuf> {
+        let dirs = |p: &Path| -> Vec<PathBuf> { std::fs::read_dir(p).into_iter().flatten().map(|e| e.unwrap().path()).collect() };
+        let mut all: Vec<PathBuf> = dirs(&home.join("docs/lost")).iter().flat_map(|d| dirs(d)).collect();
+        all.sort();
+        all
+    }
+
+    /// The lists that made no sense, oldest first.
+    fn bad_lists(home: &Path) -> Vec<PathBuf> {
+        let all = std::fs::read_dir(home.join("docs")).unwrap().map(|e| e.unwrap().path());
+        let mut all: Vec<PathBuf> =
+            all.filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("docs.json.bad-")).collect();
+        all.sort();
+        all
+    }
+
+    const DAY: u64 = 24 * 3_600_000;
+
+    #[test]
+    fn a_list_that_makes_no_sense_loses_no_version() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Store::new(t.path());
+        s.note(Path::new(DOC), b"one", T0, None);
+        let two = s.note(Path::new(DOC), b"two", T0 + 1, None);
+        std::fs::write(t.path().join("docs/docs.json"), "{\"vers").unwrap();
+        let three = Store::new(t.path()).note(Path::new(DOC), b"three", T0 + 2, None);
+        assert_eq!((three.n, three.stored), (3, true));
+        assert_ne!(three.epoch, two.epoch);
+        assert_eq!(text(t.path()).lines().count(), 3);
+        let mut all = [rapp_docs::rev(b"one"), rapp_docs::rev(b"two"), rapp_docs::rev(b"three")];
+        all.sort();
+        assert_eq!(revs(t.path()), all);
+        let bad = bad_lists(t.path());
+        assert_eq!(bad.len(), 1);
+        assert_eq!(std::fs::read(&bad[0]).unwrap(), b"{\"vers");
+        // The new list is a good one, and the store goes on with it.
+        assert_eq!(Store::new(t.path()).note(Path::new(DOC), b"four", T0 + 3, None).epoch, three.epoch);
+    }
+
+    /// Cut off right after the list was found bad: the folders are still those of a list that was made again.
+    #[test]
+    fn a_list_made_again_is_there_before_anything_else() {
+        let t = tempfile::tempdir().unwrap();
+        Store::new(t.path()).note(Path::new(DOC), b"one", T0, None);
+        std::fs::write(t.path().join("docs/docs.json"), "").unwrap();
+        Store::new(t.path()).prune(T0 + 1);
+        assert_eq!(Store::new(t.path()).note(Path::new(DOC), b"two", T0 + 2, None).n, 2);
+        assert_eq!(bad_lists(t.path()).len(), 1);
+    }
+
+    /// The bad one cannot be put aside: it stays where it is, and nothing is lost.
+    #[test]
+    fn a_bad_list_stays_until_it_can_be_kept() {
+        let t = tempfile::tempdir().unwrap();
+        Store::new(t.path()).note(Path::new(DOC), b"one", T0, None);
+        std::fs::write(t.path().join("docs/docs.json"), "{\"vers").unwrap();
+        let (s, full) = failing(t.path(), std::io::ErrorKind::StorageFull);
+        full.store(true, Ordering::SeqCst);
+        let two = s.note(Path::new(DOC), b"two", T0 + 1, None);
+        assert_eq!((two.n, two.stored), (2, false));
+        assert_eq!(std::fs::read(t.path().join("docs/docs.json")).unwrap(), b"{\"vers");
+        full.store(false, Ordering::SeqCst);
+        let two = s.note(Path::new(DOC), b"two", T0 + 2, None);
+        assert_eq!((two.n, two.stored, bad_lists(t.path()).len()), (2, true, 1));
+    }
+
+    #[test]
+    fn only_three_bad_lists_are_kept() {
+        let t = tempfile::tempdir().unwrap();
+        for i in 0..5u64 {
+            Store::new(t.path()).note(Path::new(DOC), format!("{i}").as_bytes(), T0 + i, None);
+            std::fs::write(t.path().join("docs/docs.json"), format!("bad {i}")).unwrap();
+        }
+        assert_eq!(Store::new(t.path()).note(Path::new(DOC), b"5", T0 + 5, None).n, 6);
+        let kept: Vec<String> = bad_lists(t.path()).iter().map(|p| std::fs::read_to_string(p).unwrap()).collect();
+        assert_eq!(kept, ["bad 2", "bad 3", "bad 4"]);
+    }
+
+    #[test]
+    fn an_unclaimed_folder_stays_when_pruning() {
+        let t = tempfile::tempdir().unwrap();
+        let other = Path::new("/Users/x/b.md");
+        let s = Store::new(t.path());
+        s.note(Path::new(DOC), b"one", T0, None);
+        s.note(other, b"uno", T0, None);
+        std::fs::write(t.path().join("docs/docs.json"), "{\"vers").unwrap();
+        let s = Store::new(t.path());
+        s.note(Path::new(DOC), b"two", T0 + 1, None);
+        s.prune(T0 + 2);
+        let id = rapp_docs::doc_id("/Users/x/b.md");
+        let (at, content) = (t.path().join("docs").join(&id), rapp_docs::rev(b"uno"));
+        assert_eq!(std::fs::read(at.join("v").join(&content)).unwrap(), b"uno");
+        Store::new(t.path()).prune(T0 + 29 * DAY);
+        assert!(at.exists());
+        Store::new(t.path()).prune(T0 + 31 * DAY);
+        assert!(!at.exists());
+        let aside = lost(t.path());
+        assert_eq!(aside.len(), 1);
+        assert!(aside[0].ends_with(&id));
+        assert_eq!(std::fs::read(aside[0].join("v").join(&content)).unwrap(), b"uno");
+        // And after as long again it goes for good.
+        Store::new(t.path()).prune(T0 + 62 * DAY);
+        assert!(lost(t.path()).is_empty());
+        assert!(dir_of(t.path()).exists());
+    }
+
+    /// Opened again, and nothing had changed: that is enough to be in the list again.
+    #[test]
+    fn an_unchanged_document_is_claimed_too() {
+        let t = tempfile::tempdir().unwrap();
+        Store::new(t.path()).note(Path::new(DOC), b"one", T0, None);
+        std::fs::write(t.path().join("docs/docs.json"), "{\"vers").unwrap();
+        let k = Store::new(t.path()).note(Path::new(DOC), b"one", T0 + 1, None);
+        assert_eq!((k.n, k.stored, k.at), (1, true, T0));
+        assert_eq!(text(t.path()).lines().count(), 1);
+        Store::new(t.path()).prune(T0 + 31 * DAY);
+        assert!(dir_of(t.path()).exists() && lost(t.path()).is_empty());
+    }
+
+    #[test]
+    fn a_list_that_is_gone_moves_the_old_ones_aside() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Store::new(t.path());
+        s.note(Path::new(DOC), b"one", T0, None);
+        s.note(Path::new(DOC), b"two", T0 + 1, None);
+        std::fs::remove_file(t.path().join("docs/docs.json")).unwrap();
+        assert_eq!(s.note(Path::new(DOC), b"three", T0 + 2, None).n, 1);
+        assert_eq!(revs(t.path()), [rapp_docs::rev(b"three")]);
+        let aside = lost(t.path());
+        assert_eq!(aside.len(), 1);
+        assert_eq!(aside[0].file_name(), dir_of(t.path()).file_name());
+        assert_eq!(std::fs::read(aside[0].join("v").join(rapp_docs::rev(b"one"))).unwrap(), b"one");
+        assert_eq!(std::fs::read(aside[0].join("v").join(rapp_docs::rev(b"two"))).unwrap(), b"two");
+        s.prune(T0 + 3);
+        assert_eq!(lost(t.path()), aside);
+    }
+
+    #[test]
+    fn lost_goes_first_over_the_cap() {
+        let t = tempfile::tempdir().unwrap();
+        let mut s = Store::new(t.path());
+        s.note(Path::new(DOC), &[b'l'; 400], T0, None);
+        std::fs::remove_file(t.path().join("docs/docs.json")).unwrap();
+        for i in 0..4u8 {
+            s.note(Path::new(DOC), &[b'0' + i; 100], T0 + 1 + i as u64, None);
+        }
+        s.cap = 100_000;
+        s.prune(T0 + 10);
+        assert_eq!((lost(t.path()).len(), revs(t.path()).len()), (1, 4));
+        s.cap = 450;
+        s.prune(T0 + 10);
+        assert_eq!((lost(t.path()).len(), revs(t.path()).len()), (0, 4), "that was enough");
+        s.cap = 250;
+        s.prune(T0 + 10);
+        assert_eq!(rapp_docs::log::parse(&text(t.path())).0.iter().map(|r| r.n).collect::<Vec<_>>(), [3, 4]);
     }
 
     #[cfg(unix)]

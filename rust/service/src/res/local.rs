@@ -366,7 +366,7 @@ async fn open_listed(state: &Arc<State>, term: &str, path: PathBuf, ui: bool, fr
 }
 
 /// `path` as in an address, as a path here: on Windows a `/` stands before the drive.
-pub(super) fn asked_path(path: &str) -> PathBuf {
+pub(crate) fn asked_path(path: &str) -> PathBuf {
     PathBuf::from(if cfg!(windows) { path.strip_prefix('/').unwrap_or(path) } else { path })
 }
 

@@ -4,7 +4,7 @@
 use super::store::{Store, Trouble};
 use super::Docs;
 use crate::res::local::{now_ms, open_file};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -80,6 +80,12 @@ pub struct Watching {
     id: u64,
 }
 
+impl Watching {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 impl Drop for Watching {
     fn drop(&mut self) {
         if let Some(e) = self.shared.open.lock().unwrap().get_mut(&self.path).filter(|e| e.id == self.id) {
@@ -111,6 +117,25 @@ pub(super) struct Shared {
     looks: AtomicU64,
     /// The component runs.
     running: watch::Sender<bool>,
+    /// Documents may be written.
+    pub write: watch::Sender<bool>,
+    /// Goes up when something `Docs::more` says may have changed.
+    pub more: watch::Sender<u64>,
+    pub touched: Touched,
+}
+
+/// The documents that changed and were not handed to the notes yet.
+#[derive(Default)]
+pub(super) struct Touched {
+    pub docs: Mutex<BTreeSet<PathBuf>>,
+    pub told: Notify,
+}
+
+impl Touched {
+    fn add(&self, path: &Path) {
+        self.docs.lock().unwrap().insert(path.into());
+        self.told.notify_one();
+    }
 }
 
 impl Shared {
@@ -123,6 +148,9 @@ impl Shared {
             crash: Notify::new(),
             looks: AtomicU64::new(0),
             running: watch::channel(false).0,
+            write: watch::channel(false).0,
+            more: watch::channel(0).0,
+            touched: Touched::default(),
         }
     }
 }
@@ -162,12 +190,29 @@ impl Docs {
         self.shared.running.subscribe()
     }
 
-    /// The component: looks at the documents that are watched until `stopped`, and then tells every watcher `Off`. `says`
-    /// is told how the versions are kept, at the start and whenever that changes. After an `Err` it is run again, and goes
-    /// on with those that are still watched.
+    /// Wakes when something [`Docs::more`] says may have changed.
+    pub(super) fn more_told(&self) -> watch::Receiver<u64> {
+        self.shared.more.subscribe()
+    }
+
+    /// [`Docs::run_on`] of a component that is switched off when it is stopped.
+    #[cfg(test)]
     pub(super) async fn run(&self, stopped: impl Future<Output = ()>, says: impl Fn(Option<Trouble>)) -> anyhow::Result<()> {
+        self.run_on(stopped, says, || None).await
+    }
+
+    /// The component: looks at the documents that are watched until `stopped`, and then tells every watcher `Off`, unless
+    /// `stays` says that it is run again at once, and whether documents may be written then. `says` is told how the versions
+    /// are kept, at the start and whenever that changes. After an `Err` it is run again, and goes on with those that are
+    /// still watched.
+    pub(super) async fn run_on(
+        &self,
+        stopped: impl Future<Output = ()>,
+        says: impl Fn(Option<Trouble>),
+        stays: impl Fn() -> Option<bool>,
+    ) -> anyhow::Result<()> {
         let s = &self.shared;
-        let _up = Up::now(s);
+        let mut up = Up::now(s);
         let mut tasks = JoinSet::new();
         let mut on: BTreeMap<u64, AbortHandle> = BTreeMap::new();
         let mut told = None;
@@ -216,8 +261,16 @@ impl Docs {
                 _ = sleep_until(next) => {}
             }
         }
+        let next = stays();
+        // Before anything else: nothing is written once it was switched off.
+        s.write.send_replace(next.unwrap_or(false));
         // None of them says anything after this.
         tasks.shutdown().await;
+        if next.is_some() {
+            up.stays = true;
+            self.tell_more();
+            return Ok(());
+        }
         for (_, e) in std::mem::take(&mut *s.open.lock().unwrap()) {
             e.tx.send_modify(|now| {
                 if let Some(now) = now {
@@ -230,23 +283,30 @@ impl Docs {
 }
 
 /// `Shared::running` as long as it lives, however the run ends.
-struct Up(Arc<Shared>);
+struct Up {
+    shared: Arc<Shared>,
+    /// The next run begins at once: nobody need notice.
+    stays: bool,
+}
 
 impl Up {
     fn now(s: &Arc<Shared>) -> Up {
         s.running.send_replace(true);
-        Up(s.clone())
+        Up { shared: s.clone(), stays: false }
     }
 }
 
 impl Drop for Up {
     fn drop(&mut self) {
+        if self.stays {
+            return;
+        }
         // Nobody looks any more, so how the documents stand is not known. Told before the end of the run: who asks in between
         // must not hear how one was.
-        for e in self.0.open.lock().unwrap().values() {
+        for e in self.shared.open.lock().unwrap().values() {
             e.tx.send_replace(None);
         }
-        self.0.running.send_replace(false);
+        self.shared.running.send_replace(false);
     }
 }
 
@@ -383,11 +443,13 @@ impl Doc {
         let got = tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
         match got {
             Err(why) => return why,
-            Ok(None) => self.say(|now| now.state = DocState::TooBig),
+            Ok(None) => drop(self.say(|now| now.state = DocState::TooBig)),
             Ok(Some((kept, size, marks))) => {
                 let state = if marks { DocState::Readonly } else { DocState::Ok };
                 let next = Now { doc: kept.doc, epoch: kept.epoch, n: kept.n, rev: kept.rev, size, at: kept.at, state };
-                self.say(|now| *now = next);
+                if self.say(|now| *now = next) {
+                    self.shared.touched.add(&self.path);
+                }
                 // How it was kept may be told anew.
                 self.shared.wake.notify_one();
             }
@@ -396,8 +458,8 @@ impl Doc {
         Some(true)
     }
 
-    /// Changes what is known of the document; those that watch it hear of it only if it is another then.
-    fn say(&self, change: impl FnOnce(&mut Now)) {
+    /// Changes what is known of the document; those that watch it hear of it only if it is another then, which it says.
+    fn say(&self, change: impl FnOnce(&mut Now)) -> bool {
         self.tx.send_if_modified(|now| {
             let mut next = now.clone().unwrap_or_else(|| Now {
                 doc: rapp_docs::doc_id(&self.path.to_string_lossy()),
@@ -412,7 +474,7 @@ impl Doc {
             let other = now.as_ref() != Some(&next);
             *now = Some(next);
             other
-        });
+        })
     }
 }
 

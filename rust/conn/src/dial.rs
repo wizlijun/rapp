@@ -903,6 +903,8 @@ fn reply_limit(op: &Op) -> usize {
         Op::Diag { .. } => rapp_net::line::HISTORY_LINE,
         // A canvas's files, one project file, a long list of canvases (plan A18).
         Op::CanvasList { .. } | Op::CanvasFiles { .. } | Op::ProjectFile { .. } => rapp_net::line::FILES_LINE,
+        // Notes, versions and conflicts of a live document, and the list of those kept open (step 2, §13.1).
+        Op::DocNotes { .. } | Op::DocLog { .. } | Op::DocAsks { .. } | Op::DocList => rapp_net::line::FILES_LINE,
         _ => MAX_LINE,
     }
 }
@@ -1099,6 +1101,21 @@ mod tests {
         }
         let place = Op::CanvasPlace { project: "p".into(), file: "canvas/a.canvas".into(), node: "c1".into(), x: 0, y: 0, width: 1, height: 1 };
         assert_eq!(reply_limit(&place), MAX_LINE);
+    }
+
+    /// Notes, versions, conflicts and the list of documents may be long (live documents step 2, §13.1); what is asked to be
+    /// written is answered in a word.
+    #[test]
+    fn some_doc_replies_may_be_long() {
+        let (term, path) = (String::from("t"), String::from("/a.md"));
+        let notes = Op::DocNotes { term: term.clone(), path: path.clone() };
+        let log = Op::DocLog { term: term.clone(), path: path.clone() };
+        let asks = Op::DocAsks { term: term.clone(), path: path.clone() };
+        for op in [&notes, &log, &asks, &Op::DocList] {
+            assert_eq!(reply_limit(op), rapp_net::line::FILES_LINE, "{op:?}");
+        }
+        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Default::default(), redo: None };
+        assert_eq!(reply_limit(&put), MAX_LINE);
     }
 
     /// A reply past 64 KiB to `project_file` is read whole by `ask`, where the same line to a `ping` is refused.
