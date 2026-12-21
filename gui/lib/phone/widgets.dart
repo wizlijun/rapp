@@ -382,6 +382,7 @@ class PhoneCard extends StatelessWidget {
                                 ]),
                                 risk: risk,
                                 model: model,
+                                line: style,
                               ),
                             ),
                           ],

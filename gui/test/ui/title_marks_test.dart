@@ -177,6 +177,12 @@ void main() {
           expect(tester.getRect(find.textContaining('做完了 · claude')).right, lessThan(risk.left));
           expect(model.left - risk.right, modelMarkTitleGap);
           expect((model.left, model.right), (alone.left, alone.right));
+          // On the title's first line, also where it wraps.
+          final title = tester.getRect(find.textContaining('做完了 · claude'));
+          if (term == _long) expect(title.height, greaterThan(40), reason: 'it wrapped');
+          for (final r in [risk, model]) {
+            expect(r.center.dy, lessThan(title.top + 14));
+          }
           expect(tester.takeException(), isNull);
         }
         await tester.pumpWidget(at('w', model: false, risk: RiskKind.card));
