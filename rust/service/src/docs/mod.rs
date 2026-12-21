@@ -2,23 +2,26 @@
 //! kept, and the phones are told that there is a new one. It only reads: no document is ever written.
 
 pub mod component;
+pub mod serve;
 mod store;
+pub mod watch;
 
 use std::path::Path;
-use store::Store;
+use std::sync::Arc;
 
 /// The component's id.
 pub const ID: &str = "docs";
 
-/// What the component shares with the requests.
+/// What the component and the requests share.
 pub struct Docs {
-    #[allow(dead_code)] // Watching a document notes its versions.
-    store: Store,
+    shared: Arc<watch::Shared>,
+    /// The sessions of the documents watched (`serve`).
+    sessions: serve::Sessions,
 }
 
 impl Docs {
     /// `home` is the device's `local/`. Touches nothing on the disk.
     pub fn new(home: &Path) -> Docs {
-        Docs { store: Store::new(home) }
+        Docs { shared: Arc::new(watch::Shared::new(home)), sessions: Default::default() }
     }
 }

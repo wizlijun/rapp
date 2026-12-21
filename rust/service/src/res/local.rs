@@ -35,7 +35,7 @@ static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 static ASKING: Mutex<()> = Mutex::const_new(());
 
 /// Milliseconds since the Unix epoch.
-pub(super) fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
@@ -372,7 +372,7 @@ pub(super) fn asked_path(path: &str) -> PathBuf {
 
 /// The regular file at `path`. What may have taken its place since it was checked is not opened: a link is not
 /// followed, and a pipe not waited for. `gone` when there is no such file any more, `cannot read` when there is.
-pub(super) fn open_file(path: &Path) -> Result<(File, Metadata), &'static str> {
+pub(crate) fn open_file(path: &Path) -> Result<(File, Metadata), &'static str> {
     let mut opts = File::options();
     opts.read(true);
     #[cfg(unix)]

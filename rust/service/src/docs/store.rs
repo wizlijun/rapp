@@ -9,8 +9,6 @@
 //! Nothing is made before the first version. What cannot be kept is still counted, in memory: an update is told of all the
 //! same. Every call here blocks.
 
-#![cfg_attr(not(test), allow(dead_code))] // Until a document is watched.
-
 use rapp_docs::log::{How, Row};
 use rapp_docs::{doc_id, prune};
 use serde::{Deserialize, Serialize};
@@ -83,13 +81,14 @@ struct Inner {
     /// `docs.json` was there.
     on_disk: bool,
     docs: BTreeMap<String, Doc>,
-    trouble: Option<Trouble>,
 }
 
 pub struct Store {
     dir: PathBuf,
     write: Write,
     inner: Mutex<Inner>,
+    /// By itself: it is asked for where nothing may wait for the disk.
+    trouble: Mutex<Option<Trouble>>,
 }
 
 impl Store {
@@ -99,7 +98,7 @@ impl Store {
     }
 
     fn with(home: &Path, write: Write) -> Store {
-        Store { dir: home.join("docs"), write, inner: Mutex::default() }
+        Store { dir: home.join("docs"), write, inner: Mutex::default(), trouble: Mutex::default() }
     }
 
     /// The document at `path` was seen to be `bytes`: a new version, unless that is what it was.
@@ -120,7 +119,7 @@ impl Store {
                 Ok(d) => drop(inner.docs.insert(doc.clone(), d)),
                 // As if there were none, and the log is not touched as long as it cannot be read.
                 Err(e) => {
-                    inner.trouble = Some(trouble_of(&e));
+                    *self.trouble.lock().unwrap() = Some(trouble_of(&e));
                     return Kept { doc, epoch, n: 1, rev, at: now_ms, stored: false };
                 }
             }
@@ -144,7 +143,7 @@ impl Store {
             true
         } else {
             let kept = read.and_then(|()| self.keep(inner, &doc, &path, &row, bytes));
-            inner.trouble = kept.as_ref().err().map(trouble_of);
+            *self.trouble.lock().unwrap() = kept.as_ref().err().map(trouble_of);
             kept.is_ok()
         };
         let (n, rev, at) = (row.n, row.rev.clone(), row.at);
@@ -199,7 +198,7 @@ impl Store {
 
     /// Why the last version was not kept; None once one is again.
     pub fn trouble(&self) -> Option<Trouble> {
-        self.inner.lock().unwrap().trouble
+        *self.trouble.lock().unwrap()
     }
 
     /// Makes `inner.index` the one on the disk, or a new one when there is none (any more). `Err`: it cannot be read;
@@ -220,7 +219,7 @@ impl Store {
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 if inner.on_disk || inner.index.is_none() {
-                    *inner = Inner { index: Some(Index::new()), trouble: inner.trouble, ..Inner::default() };
+                    *inner = Inner { index: Some(Index::new()), ..Inner::default() };
                 }
             }
             Err(e) => {

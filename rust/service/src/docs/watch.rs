@@ -1,8 +1,9 @@
 //! Looking at the documents that are open elsewhere (live documents spec §5.1). Each has a task of its own, so that a disk
 //! that hangs holds up nobody else's. The component's `run` starts and ends them; without it nothing is looked at.
 
-use super::store::Trouble;
+use super::store::{Store, Trouble};
 use super::Docs;
+use crate::res::local::{now_ms, open_file};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io::Read;
@@ -74,18 +75,18 @@ pub struct Now {
 pub struct Watching {
     /// None until it was looked at.
     pub now: watch::Receiver<Option<Now>>,
-    docs: Arc<Docs>,
+    shared: Arc<Shared>,
     path: PathBuf,
     id: u64,
 }
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        if let Some(e) = self.docs.open.lock().unwrap().get_mut(&self.path).filter(|e| e.id == self.id) {
+        if let Some(e) = self.shared.open.lock().unwrap().get_mut(&self.path).filter(|e| e.id == self.id) {
             e.watchers -= 1;
             e.idle = Instant::now();
         }
-        self.docs.wake.notify_one();
+        self.shared.wake.notify_one();
     }
 }
 
@@ -99,5 +100,611 @@ struct Entry {
 }
 
 /// What the requests and the running component share.
-#[derive(Default)]
-pub(super) struct Open(Mutex<BTreeMap<PathBuf, Entry>>);
+pub(super) struct Shared {
+    pub store: Store,
+    /// By path, links followed.
+    open: Mutex<BTreeMap<PathBuf, Entry>>,
+    ids: AtomicU64,
+    /// A document came or lost its last watcher, or a version was noted: the component looks at what there is to do.
+    wake: Notify,
+    crash: Notify,
+    looks: AtomicU64,
+    /// The component runs.
+    running: watch::Sender<bool>,
+}
+
+impl Shared {
+    pub fn new(home: &Path) -> Shared {
+        Shared {
+            store: Store::new(home),
+            open: Mutex::default(),
+            ids: AtomicU64::new(0),
+            wake: Notify::new(),
+            crash: Notify::new(),
+            looks: AtomicU64::new(0),
+            running: watch::channel(false).0,
+        }
+    }
+}
+
+impl Docs {
+    /// Watches the document at `real` (links followed), together with whoever does already. `Err`: `too many` are.
+    pub fn watch(&self, real: PathBuf) -> Result<Watching, &'static str> {
+        let s = &self.shared;
+        let mut open = s.open.lock().unwrap();
+        if !open.contains_key(&real) {
+            if open.values().filter(|e| e.watchers > 0).count() >= MAX_DOCS {
+                return Err("too many");
+            }
+            let id = s.ids.fetch_add(1, Ordering::Relaxed);
+            open.insert(real.clone(), Entry { id, tx: watch::channel(None).0, watchers: 0, idle: Instant::now() });
+        }
+        let e = open.get_mut(&real).expect("just put there");
+        e.watchers += 1;
+        let watching = Watching { now: e.tx.subscribe(), shared: s.clone(), path: real, id: e.id };
+        drop(open);
+        s.wake.notify_one();
+        Ok(watching)
+    }
+
+    /// How often any document was looked at so far (tests).
+    pub fn looks(&self) -> u64 {
+        self.shared.looks.load(Ordering::Relaxed)
+    }
+
+    /// The running component fails once (tests).
+    pub fn crash_next(&self) {
+        self.shared.crash.notify_one();
+    }
+
+    /// Whether the component runs, now and whenever that changes.
+    pub(super) fn running(&self) -> watch::Receiver<bool> {
+        self.shared.running.subscribe()
+    }
+
+    /// The component: looks at the documents that are watched until `stopped`, and then tells every watcher `Off`. `says`
+    /// is told how the versions are kept, at the start and whenever that changes. After an `Err` it is run again, and goes
+    /// on with those that are still watched.
+    pub(super) async fn run(&self, stopped: impl Future<Output = ()>, says: impl Fn(Option<Trouble>)) -> anyhow::Result<()> {
+        let s = &self.shared;
+        let _up = Up::now(s);
+        let mut tasks = JoinSet::new();
+        let mut on: BTreeMap<u64, AbortHandle> = BTreeMap::new();
+        let mut told = None;
+        let mut prune_at = Instant::now() + PRUNE_EVERY;
+        let mut stopped = std::pin::pin!(stopped);
+        loop {
+            let (mut new, mut next) = (false, prune_at);
+            {
+                let mut open = s.open.lock().unwrap();
+                open.retain(|_, e| e.watchers > 0 || e.idle.elapsed() < LINGER);
+                on.retain(|id, task| {
+                    let stays = open.values().any(|e| e.id == *id);
+                    if !stays {
+                        task.abort();
+                    }
+                    stays
+                });
+                for (path, e) in open.iter() {
+                    if e.watchers == 0 {
+                        next = next.min(e.idle + LINGER);
+                    }
+                    if let std::collections::btree_map::Entry::Vacant(v) = on.entry(e.id) {
+                        v.insert(tasks.spawn(follow(s.clone(), path.clone(), e.tx.clone())));
+                        new = true;
+                    }
+                }
+            }
+            let trouble = s.store.trouble();
+            if told != Some(trouble) {
+                told = Some(trouble);
+                says(trouble);
+            }
+            if new || Instant::now() >= prune_at {
+                prune_at = Instant::now() + PRUNE_EVERY;
+                let s = s.clone();
+                tokio::task::spawn_blocking(move || s.store.prune(now_ms()));
+            }
+            tokio::select! {
+                biased;
+                _ = &mut stopped => break,
+                _ = s.crash.notified() => anyhow::bail!("told to fail"),
+                Some(ended) = tasks.join_next() => if ended.is_err_and(|e| e.is_panic()) {
+                    anyhow::bail!("looking at a document crashed");
+                },
+                _ = s.wake.notified() => {}
+                _ = sleep_until(next) => {}
+            }
+        }
+        // None of them says anything after this.
+        tasks.shutdown().await;
+        for (_, e) in std::mem::take(&mut *s.open.lock().unwrap()) {
+            e.tx.send_modify(|now| {
+                if let Some(now) = now {
+                    now.state = DocState::Off;
+                }
+            });
+        }
+        Ok(())
+    }
+}
+
+/// `Shared::running` as long as it lives, however the run ends.
+struct Up(Arc<Shared>);
+
+impl Up {
+    fn now(s: &Arc<Shared>) -> Up {
+        s.running.send_replace(true);
+        Up(s.clone())
+    }
+}
+
+impl Drop for Up {
+    fn drop(&mut self) {
+        self.0.running.send_replace(false);
+    }
+}
+
+/// What tells one state of a file from another without reading it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    mtime: Option<std::time::SystemTime>,
+    /// The file itself, and when anything of it last changed: the size and the time of a change can be set back.
+    #[cfg(unix)]
+    inode: (u64, i64, i64),
+}
+
+/// The regular file at `path`; None: there is none (any more), and a link in its place is none either.
+fn stamp(path: &Path) -> Option<Stamp> {
+    let m = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file())?;
+    Some(Stamp {
+        size: m.len(),
+        mtime: m.modified().ok(),
+        #[cfg(unix)]
+        inode: {
+            use std::os::unix::fs::MetadataExt;
+            (m.ino(), m.ctime(), m.ctime_nsec())
+        },
+    })
+}
+
+/// What came of reading a document.
+enum Read1 {
+    /// Its bytes, and whether it stayed as it was meanwhile.
+    Bytes(Vec<u8>, bool),
+    TooBig,
+    /// It is not there, or cannot be read.
+    No,
+}
+
+fn read(path: &Path, before: Stamp) -> Read1 {
+    if before.size > MAX_BYTES {
+        return Read1::TooBig;
+    }
+    // A link further up may have taken the place of a folder.
+    if std::fs::canonicalize(path).ok().as_deref() != Some(path) {
+        return Read1::No;
+    }
+    let Ok((file, _)) = open_file(path) else { return Read1::No };
+    let mut bytes = Vec::with_capacity(before.size as usize);
+    match file.take(MAX_BYTES + 1).read_to_end(&mut bytes) {
+        Err(_) => Read1::No,
+        Ok(n) if n as u64 > MAX_BYTES => Read1::TooBig,
+        Ok(_) => Read1::Bytes(bytes, stamp(path) == Some(before)),
+    }
+}
+
+/// One document, as it is looked at.
+struct Doc {
+    shared: Arc<Shared>,
+    path: PathBuf,
+    tx: watch::Sender<Option<Now>>,
+    /// The file as it was last taken in.
+    last: Option<Stamp>,
+}
+
+async fn follow(shared: Arc<Shared>, path: PathBuf, tx: watch::Sender<Option<Now>>) {
+    let mut doc = Doc { shared, path, tx, last: None };
+    let mut missing: Option<Instant> = None;
+    loop {
+        if doc.step().await {
+            missing = None;
+        } else if missing.get_or_insert_with(Instant::now).elapsed() >= GONE_AFTER {
+            doc.last = None;
+            doc.say(|now| now.state = DocState::Gone);
+        }
+        sleep(EVERY).await;
+    }
+}
+
+impl Doc {
+    async fn look(&self) -> Option<Stamp> {
+        self.shared.looks.fetch_add(1, Ordering::Relaxed);
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || stamp(&path)).await.ok().flatten()
+    }
+
+    /// Looks once, and takes in what changed. False: there is no file that can be read.
+    async fn step(&mut self) -> bool {
+        let Some(mut seen) = self.look().await else { return false };
+        if self.last == Some(seen) {
+            return true;
+        }
+        // Read at once the first time: nothing says that it is being written.
+        let mut steady = self.tx.borrow().is_none();
+        let had = self.tx.borrow().as_ref().is_some_and(|n| n.size > 0);
+        let began = Instant::now();
+        loop {
+            let waited = began.elapsed();
+            let emptied = seen.size == 0 && had && waited < SETTLE + EMPTY;
+            if (steady && !emptied) || waited >= MOST {
+                // None: it changed while it was read.
+                if let Some(there) = self.take(seen, waited >= MOST).await {
+                    return there;
+                }
+            }
+            sleep(SETTLE).await;
+            let Some(next) = self.look().await else { return false };
+            steady = next == seen;
+            seen = next;
+        }
+    }
+
+    /// Reads the file, seen as `seen`, and says what it is. None: it changed meanwhile, unless it is taken `anyway`.
+    /// `Some(false)`: it cannot be read.
+    async fn take(&mut self, seen: Stamp, anyway: bool) -> Option<bool> {
+        let (path, shared) = (self.path.clone(), self.shared.clone());
+        let work = move || match read(&path, seen) {
+            Read1::Bytes(_, false) if !anyway => Err(None),
+            Read1::Bytes(bytes, _) => {
+                let kept = shared.store.note(&path, &bytes, now_ms());
+                let marks = rapp_docs::has_conflict_marks(&String::from_utf8_lossy(&bytes));
+                Ok(Some((kept, bytes.len() as u64, marks)))
+            }
+            Read1::TooBig => Ok(None),
+            Read1::No => Err(Some(false)),
+        };
+        // A panic there is one here.
+        let got = tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
+        match got {
+            Err(why) => return why,
+            Ok(None) => self.say(|now| now.state = DocState::TooBig),
+            Ok(Some((kept, size, marks))) => {
+                let state = if marks { DocState::Readonly } else { DocState::Ok };
+                let next = Now { doc: kept.doc, epoch: kept.epoch, n: kept.n, rev: kept.rev, size, at: kept.at, state };
+                self.say(|now| *now = next);
+                // How it was kept may be told anew.
+                self.shared.wake.notify_one();
+            }
+        }
+        self.last = Some(seen);
+        Some(true)
+    }
+
+    /// Changes what is known of the document; those that watch it hear of it only if it is another then.
+    fn say(&self, change: impl FnOnce(&mut Now)) {
+        self.tx.send_if_modified(|now| {
+            let mut next = now.clone().unwrap_or_else(|| Now {
+                doc: rapp_docs::doc_id(&self.path.to_string_lossy()),
+                epoch: String::new(),
+                n: 0,
+                rev: String::new(),
+                size: 0,
+                at: now_ms(),
+                state: DocState::Gone,
+            });
+            change(&mut next);
+            let other = now.as_ref() != Some(&next);
+            *now = Some(next);
+            other
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::task::JoinHandle;
+
+    const SOON: Duration = Duration::from_secs(5);
+
+    /// A running component and a folder for documents.
+    struct Rig {
+        docs: Arc<Docs>,
+        files: PathBuf,
+        run: JoinHandle<anyhow::Result<()>>,
+        _dirs: [tempfile::TempDir; 2],
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            self.run.abort();
+        }
+    }
+
+    fn rig() -> Rig {
+        let (home, files) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let docs = Arc::new(Docs::new(home.path()));
+        let run = tokio::spawn({
+            let docs = docs.clone();
+            async move { docs.run(std::future::pending(), |_| {}).await }
+        });
+        let at = std::fs::canonicalize(files.path()).unwrap();
+        Rig { docs, files: at, run, _dirs: [home, files] }
+    }
+
+    impl Rig {
+        fn doc(&self, text: &str) -> PathBuf {
+            let p = self.files.join("a.md");
+            std::fs::write(&p, text).unwrap();
+            p
+        }
+    }
+
+    /// What the document is once `pred` takes it, and all it was until then.
+    async fn until(w: &mut Watching, pred: impl Fn(&Now) -> bool) -> (Now, Vec<Now>) {
+        let mut seen = vec![];
+        let done = tokio::time::timeout(SOON, async {
+            loop {
+                let now = w.now.borrow_and_update().clone();
+                if let Some(now) = now {
+                    seen.push(now.clone());
+                    if pred(&now) {
+                        return now;
+                    }
+                }
+                w.now.changed().await.unwrap();
+            }
+        })
+        .await;
+        let now = done.unwrap_or_else(|_| panic!("never: {seen:?}"));
+        (now, seen)
+    }
+
+    async fn is(w: &mut Watching, text: &str) -> (Now, Vec<Now>) {
+        let rev = rapp_docs::rev(text.as_bytes());
+        until(w, |n| n.rev == rev && n.state == DocState::Ok).await
+    }
+
+    #[tokio::test]
+    async fn three_ways_of_saving_are_seen() {
+        let r = rig();
+        let p = r.doc("one");
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        let (first, _) = is(&mut w, "one").await;
+        assert_eq!((first.n, first.size), (1, 3));
+        // Over what was there.
+        std::fs::write(&p, "two").unwrap();
+        let (now, mut seen) = is(&mut w, "two").await;
+        assert_eq!(now.n, 2);
+        // Beside it, and put in its place.
+        let beside = r.files.join("a.md.new");
+        std::fs::write(&beside, "three").unwrap();
+        std::fs::rename(&beside, &p).unwrap();
+        seen.extend(is(&mut w, "three").await.1);
+        // Taken away, and made again a moment later.
+        std::fs::remove_file(&p).unwrap();
+        sleep(Duration::from_millis(500)).await;
+        std::fs::write(&p, "four").unwrap();
+        let (now, more) = is(&mut w, "four").await;
+        seen.extend(more);
+        assert_eq!((now.n, now.epoch), (4, first.epoch));
+        assert!(seen.iter().all(|n| n.state == DocState::Ok), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn thirty_changes_end_on_the_last() {
+        let r = rig();
+        let p = r.doc("0");
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        is(&mut w, "0").await;
+        for i in 1..=30 {
+            std::fs::write(&p, format!("change {i}")).unwrap();
+            sleep(Duration::from_millis(50)).await;
+        }
+        is(&mut w, "change 30").await;
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(w.now.borrow().as_ref().unwrap().rev, rapp_docs::rev(&std::fs::read(&p).unwrap()));
+    }
+
+    /// The size and the time of the last change are as before.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_same_size_and_time_is_still_a_change() {
+        let r = rig();
+        let p = r.doc("one");
+        let time = std::fs::metadata(&p).unwrap().modified().unwrap();
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        is(&mut w, "one").await;
+        std::fs::write(&p, "two").unwrap();
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(time).unwrap();
+        is(&mut w, "two").await;
+    }
+
+    #[tokio::test]
+    async fn an_emptied_file_is_waited_for() {
+        let r = rig();
+        let p = r.doc("one");
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        is(&mut w, "one").await;
+        std::fs::write(&p, "").unwrap();
+        sleep(Duration::from_millis(300)).await;
+        std::fs::write(&p, "two").unwrap();
+        let (now, seen) = is(&mut w, "two").await;
+        assert!(seen.iter().all(|n| n.rev != rapp_docs::rev(b"")), "{seen:?}");
+        assert_eq!(now.n, 2);
+        // One that stays empty is just that.
+        std::fs::write(&p, "").unwrap();
+        is(&mut w, "").await;
+    }
+
+    #[tokio::test]
+    async fn gone_after_two_seconds_and_back() {
+        let r = rig();
+        let p = r.doc("one");
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        let (one, _) = is(&mut w, "one").await;
+        std::fs::remove_file(&p).unwrap();
+        let began = Instant::now();
+        let (gone, _) = until(&mut w, |n| n.state == DocState::Gone).await;
+        assert!(began.elapsed() >= Duration::from_millis(1900), "{:?}", began.elapsed());
+        assert_eq!((&gone.rev, gone.n), (&one.rev, 1));
+        std::fs::write(&p, "one").unwrap();
+        assert_eq!(is(&mut w, "one").await.0.n, 1, "the same content is the same version");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_in_its_place_is_gone() {
+        let r = rig();
+        let p = r.doc("one");
+        let other = r.files.join("secret.md");
+        std::fs::write(&other, "secret").unwrap();
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        is(&mut w, "one").await;
+        std::fs::remove_file(&p).unwrap();
+        std::os::unix::fs::symlink(&other, &p).unwrap();
+        let (now, seen) = until(&mut w, |n| n.state == DocState::Gone).await;
+        assert_eq!(now.rev, rapp_docs::rev(b"one"));
+        assert!(seen.iter().all(|n| n.rev != rapp_docs::rev(b"secret")), "{seen:?}");
+    }
+
+    /// A folder on the way to it was replaced by a link to another one that has a file of the same name.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_further_up_is_not_followed_either() {
+        let r = rig();
+        let (dir, other) = (r.files.join("d"), r.files.join("e"));
+        for (d, text) in [(&dir, "one"), (&other, "secret")] {
+            std::fs::create_dir(d).unwrap();
+            std::fs::write(d.join("a.md"), text).unwrap();
+        }
+        let mut w = r.docs.watch(dir.join("a.md")).unwrap();
+        is(&mut w, "one").await;
+        std::fs::rename(&dir, r.files.join("was")).unwrap();
+        std::os::unix::fs::symlink(&other, &dir).unwrap();
+        let (now, seen) = until(&mut w, |n| n.state == DocState::Gone).await;
+        assert_eq!(now.rev, rapp_docs::rev(b"one"));
+        assert!(seen.iter().all(|n| n.rev != rapp_docs::rev(b"secret")), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn git_marks_are_readonly() {
+        let r = rig();
+        let p = r.doc("one");
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        is(&mut w, "one").await;
+        let marks = "<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> other\n";
+        std::fs::write(&p, marks).unwrap();
+        let (now, _) = until(&mut w, |n| n.state == DocState::Readonly).await;
+        assert_eq!((now.rev, now.n), (rapp_docs::rev(marks.as_bytes()), 2));
+        std::fs::write(&p, "two").unwrap();
+        is(&mut w, "two").await;
+    }
+
+    #[tokio::test]
+    async fn over_two_megabytes_is_too_big() {
+        let r = rig();
+        let p = r.doc("one");
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        is(&mut w, "one").await;
+        std::fs::write(&p, vec![b'a'; MAX_BYTES as usize + 1]).unwrap();
+        let (now, _) = until(&mut w, |n| n.state == DocState::TooBig).await;
+        assert_eq!(now.n, 1);
+        std::fs::write(&p, vec![b'a'; MAX_BYTES as usize]).unwrap();
+        let (now, _) = until(&mut w, |n| n.state == DocState::Ok).await;
+        assert_eq!((now.n, now.size), (2, MAX_BYTES));
+    }
+
+    #[tokio::test]
+    async fn nobody_looking_no_looks() {
+        let r = rig();
+        let mut w = r.docs.watch(r.doc("one")).unwrap();
+        is(&mut w, "one").await;
+        drop(w);
+        // Still looked at for whoever comes back.
+        let before = r.docs.looks();
+        sleep(Duration::from_secs(1)).await;
+        assert!(r.docs.looks() > before);
+        sleep(Duration::from_secs(4)).await;
+        let before = r.docs.looks();
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(r.docs.looks(), before);
+        assert!(r.docs.shared.open.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_watchers_one_look() {
+        let r = rig();
+        let p = r.doc("one");
+        let (mut a, mut b) = (r.docs.watch(p.clone()).unwrap(), r.docs.watch(p.clone()).unwrap());
+        is(&mut a, "one").await;
+        is(&mut b, "one").await;
+        let before = r.docs.looks();
+        sleep(Duration::from_secs(1)).await;
+        let looks = r.docs.looks() - before;
+        assert!((1..=5).contains(&looks), "{looks}");
+        drop(a);
+        std::fs::write(&p, "two").unwrap();
+        is(&mut b, "two").await;
+    }
+
+    #[tokio::test]
+    async fn sixty_four_at_most() {
+        let r = rig();
+        let docs: Vec<Watching> = (0..64).map(|i| r.docs.watch(r.files.join(format!("{i}.md"))).unwrap()).collect();
+        assert_eq!(r.docs.watch(r.files.join("more.md")).err(), Some("too many"));
+        // One more who watches the same is none more.
+        assert!(r.docs.watch(r.files.join("1.md")).is_ok());
+        drop(docs);
+        assert!(r.docs.watch(r.files.join("more.md")).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_run_that_failed_is_gone_on_with_and_one_that_was_stopped_says_off() {
+        let r = rig();
+        let p = r.doc("one");
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        is(&mut w, "one").await;
+        r.docs.crash_next();
+        let mut running = r.docs.running();
+        tokio::time::timeout(SOON, running.wait_for(|r| !r)).await.unwrap().unwrap();
+        std::fs::write(&p, "two").unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let run = tokio::spawn({
+            let docs = r.docs.clone();
+            async move { docs.run(async { drop(stopped.await) }, |_| {}).await }
+        });
+        is(&mut w, "two").await;
+        stop.send(()).unwrap();
+        run.await.unwrap().unwrap();
+        assert_eq!(w.now.borrow().as_ref().unwrap().state, DocState::Off);
+        let looks = r.docs.looks();
+        sleep(Duration::from_millis(700)).await;
+        assert_eq!(r.docs.looks(), looks);
+    }
+
+    /// Through every way it is seen, a document is only read.
+    #[tokio::test]
+    async fn a_document_is_never_written() {
+        let r = rig();
+        let p = r.doc("one");
+        let as_is = |p: &Path| {
+            let m = std::fs::metadata(p).unwrap();
+            (std::fs::read(p).unwrap(), m.permissions(), m.modified().unwrap())
+        };
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        let long = "x".repeat(MAX_BYTES as usize + 1);
+        for text in ["one", "two", "", "<<<<<<< a\n=======\n>>>>>>> b\n", &long, "three"] {
+            std::fs::write(&p, text).unwrap();
+            let was = as_is(&p);
+            sleep(Duration::from_millis(1700)).await;
+            assert!(as_is(&p) == was, "{} bytes", text.len());
+        }
+        is(&mut w, "three").await;
+        let mut names: Vec<_> = std::fs::read_dir(&r.files).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["a.md"], "nothing beside it");
+    }
+}

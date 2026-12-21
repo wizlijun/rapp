@@ -825,6 +825,12 @@ impl Service {
         Ok(Service { port, ipc_port: 0, shifted, state, tasks, stopped: Default::default() })
     }
 
+    /// What 「实时文档」 is looking at (tests).
+    #[doc(hidden)]
+    pub fn docs(&self) -> &docs::Docs {
+        &self.state.docs
+    }
+
     /// Resolves once a new version has been put in place and this service should exit.
     /// Completes once the IPC `wipe` was asked for.
     pub fn wipe_wanted(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
