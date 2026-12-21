@@ -771,5 +771,9 @@
   "windowMenuNoComposer": "这个窗口不要输入区",
   "windowMenuHiddenSnack": "已隐藏，可在 app 配置里改",
   "windowMenuNoComposerSnack": "已关掉这个窗口的输入区，可在 app 配置里改",
-  "mainWindowCantOpenFolder": "打不开这个文件夹"
+  "mainWindowCantOpenFolder": "打不开这个文件夹",
+  "overviewDocuments": "文档",
+  "docsSettingsTitle": "{device} 的实时文档",
+  "docsSettingsWrite": "允许在我的设备上批注和修改",
+  "docsSettingsWriteNote": "批注和修改会写进这台电脑上的文件，写之前总会先留一版。"
 }

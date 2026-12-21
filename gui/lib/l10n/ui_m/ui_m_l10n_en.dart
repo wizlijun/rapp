@@ -3043,4 +3043,18 @@ class UiML10nEn extends UiML10n {
 
   @override
   String get mainWindowCantOpenFolder => 'Couldn\'t open this folder';
+
+  @override
+  String get overviewDocuments => 'Documents';
+
+  @override
+  String docsSettingsTitle(String device) {
+    return 'Live documents on $device';
+  }
+
+  @override
+  String get docsSettingsWrite => 'Allow editing from my devices';
+
+  @override
+  String get docsSettingsWriteNote => 'Notes and edits are written into the files on this computer. The old version is always kept first.';
 }

@@ -4728,6 +4728,30 @@ abstract class UiML10n {
   /// In en, this message translates to:
   /// **'Couldn\'t open this folder'**
   String get mainWindowCantOpenFolder;
+
+  /// 设备菜单：那台设备上一直开着的文档
+  ///
+  /// In en, this message translates to:
+  /// **'Documents'**
+  String get overviewDocuments;
+
+  /// No description provided for @docsSettingsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Live documents on {device}'**
+  String docsSettingsTitle(String device);
+
+  /// No description provided for @docsSettingsWrite.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow editing from my devices'**
+  String get docsSettingsWrite;
+
+  /// No description provided for @docsSettingsWriteNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Notes and edits are written into the files on this computer. The old version is always kept first.'**
+  String get docsSettingsWriteNote;
 }
 
 class _UiML10nDelegate extends LocalizationsDelegate<UiML10n> {

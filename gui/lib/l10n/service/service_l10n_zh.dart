@@ -1375,4 +1375,7 @@ class ServiceL10nZh extends ServiceL10n {
 
   @override
   String get svcMazeAwakeCenter => '读不到中心服务';
+
+  @override
+  String get svcCompDocsKeptFull => '旧版本占满了 500 MB，先不收新的修改。';
 }

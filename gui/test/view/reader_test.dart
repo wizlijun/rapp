@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/l10n/language.dart' show l10nDelegates;
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/state/share_link_doc.dart';
 import 'package:rapp/term/link_api.dart';
@@ -21,6 +22,8 @@ import 'package:rapp/view/reader.dart';
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
 import 'package:rapp/view/web_page.dart';
+
+import 'fake_desk.dart';
 
 class _Channel extends Fake implements MobileChannel {
   final states = <(String, Map<String, Object?>)>[];
@@ -519,6 +522,429 @@ void main() {
       expect(live.left, isTrue);
     });
   });
+
+  // Live documents step 2 (spec §12): what can be done besides reading.
+  group('a document that can be written in', () {
+    late _Desk live;
+    late _DeskChannel page;
+    late File f;
+    setUp(() {
+      live = _Desk();
+      ch = page = _DeskChannel();
+    });
+
+    /// Opens it, live at version r1, on a phone's screen [wide]; [more] is what its device says of it, if anything.
+    Future<void> openDesk(WidgetTester t, {String text = '# 标题\n先换缓存。', DocMore? more = const DocMore(write: true, noteRev: 'n1'), Beside? beside, double wide = 390, Locale? locale}) async {
+      t.view.physicalSize = Size(wide * 3, 844 * 3);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      live.desk.answers.putIfAbsent('notes', () => {'items': <Object?>[]});
+      f = File('$dir/a.md')..writeAsStringSync(text);
+      final v = ViewFile(path: f.path, source: '/w/docs/a.md', device: '111', deviceName: 'mini', live: live, beside: beside);
+      if (locale == null) {
+        await open(t, v);
+      } else {
+        await t.pumpWidget(const SizedBox());
+        await t.pumpWidget(MaterialApp(
+          theme: themeDataFor(RappTheme.matrix),
+          locale: locale,
+          supportedLocales: const [Locale('en'), Locale('zh'), Locale('ja')],
+          localizationsDelegates: l10nDelegates,
+          home: Builder(builder: (c) => TextButton(onPressed: () => openView(c, v, channel: ch), child: const Text('open'))),
+        ));
+        await t.pumpAndSettle();
+        await t.tap(find.text('open'));
+        await t.pumpAndSettle();
+      }
+      live.bus.add({'state': 'live', 'at': DateTime.now().millisecondsSinceEpoch, 'path': f.path, 'fresh': false, 'git': false, 'rev': 'r1'});
+      if (more != null) live.desk.bus.add(more);
+      await t.pumpAndSettle();
+    }
+
+    Map<String, dynamic> picked({String quote = '先换缓存', String old = '先换缓存。', bool long = false}) => {
+          'quote': quote, 'heading': '标题', 'before': 'b', 'after': 'a', //
+          'para': {'old': old, 'before': 'pb\n\n', 'after': '\n\npa', if (long) 'long': true},
+        };
+    Future<void> pick(WidgetTester t, String act, Map<String, dynamic> p) async {
+      page.bus.add(ReaderPicked(id(), act, p));
+      await t.pumpAndSettle();
+    }
+
+    const place = {'quote': '先换缓存', 'heading': '标题', 'before': 'b', 'after': 'a'};
+    final box = find.byKey(const Key('doc-write-text')), save = find.byKey(const Key('doc-write-save'));
+    Finder line(String id) => find.byKey(Key('doc-line-$id'));
+
+    testWidgets('without a desk it is as it was', (t) async {
+      await openDesk(t, more: null);
+      expect(find.byKey(DocAction.share.key), findsOneWidget);
+      expect(find.byKey(DocAction.notes.key), findsNothing);
+      expect(find.byKey(DocAction.more.key), findsNothing);
+      expect(page.menus, isEmpty);
+      expect(page.notes, isEmpty);
+      expect(live.desk.reads, isEmpty);
+      // One that can be read only, as in step 1, hears of none either.
+      live.bus.add({'state': 'still', 'why': 'off'});
+      await t.pumpAndSettle();
+      expect(find.byKey(DocAction.notes.key), findsNothing);
+    });
+
+    testWidgets('read-only it has notes and versions but no menu', (t) async {
+      await openDesk(t, more: const DocMore(why: 'off', noteRev: 'n1'));
+      expect(page.menus, isEmpty);
+      expect(find.byKey(DocAction.notes.key), findsOneWidget);
+      expect(line('why'), findsNothing, reason: 'its device has writing off: as in step 1, nothing is said');
+      await t.tap(find.byKey(DocAction.more.key));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('doc-menu-versions')), findsOneWidget);
+      expect(find.byKey(const Key('doc-menu-share')), findsOneWidget);
+      expect(find.byKey(const Key('doc-menu-ask-card')), findsNothing);
+    });
+
+    testWidgets('the menu over a selection comes and goes with the right to write', (t) async {
+      await openDesk(t);
+      expect(page.menu, ['批注', '高亮', '改这一段']);
+      expect([for (final i in page.menus.single) i.act], ['note', 'mark', 'edit']);
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1', waiting: 1));
+      await t.pumpAndSettle();
+      expect(page.menus, hasLength(1), reason: 'it is the same one');
+      live.desk.bus.add(const DocMore(why: 'off', noteRev: 'n1'));
+      await t.pumpAndSettle();
+      expect(page.menu, isEmpty);
+    });
+
+    testWidgets('switched off on its device it is as it was, but for what is still here', (t) async {
+      live.desk.answers['notes'] = {'items': [{'key': 'k', 'kind': 'note', 'quote': 'q', 'text': 't'}]};
+      await openDesk(t, more: const DocMore(write: true, noteRev: 'n1', waiting: 2));
+      // What the hub says first, each time.
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1', waiting: 2));
+      live.bus.add({'state': 'still', 'why': 'off'});
+      await t.pumpAndSettle();
+      expect(page.menu, isEmpty);
+      expect(page.notes.last.$1, isEmpty);
+      expect(find.byKey(DocAction.notes.key), findsNothing);
+      expect(find.byKey(DocAction.share.key), findsOneWidget);
+      expect(find.text('mini 关了修改。你写的都留在手机上'), findsOneWidget);
+      // One more is counted, and it is still off.
+      live.desk.bus.add(const DocMore(waiting: 3));
+      await t.pumpAndSettle();
+      expect(find.byKey(DocAction.notes.key), findsNothing);
+      live.bus.add({'state': 'still', 'why': 'login'});
+      await t.pumpAndSettle();
+      expect(find.text('已保存在手机上，3 处还没送出去'), findsOneWidget);
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1'));
+      live.bus.add({'state': 'live', 'at': 1, 'path': f.path, 'fresh': false, 'git': false, 'rev': 'r1'});
+      await t.pumpAndSettle();
+      expect(page.menu, hasLength(3));
+      await t.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('a note on what was picked', (t) async {
+      await openDesk(t);
+      await pick(t, 'note', picked());
+      await t.enterText(box, '能不能再拆小');
+      await t.tap(find.byKey(const Key('doc-note-ask')));
+      await t.pump();
+      await t.tap(save);
+      await t.pumpAndSettle();
+      expect(live.desk.act, {
+        'kind': 'note', 'act': {'do': 'add', 'kind': 'question', ...place, 'text': '能不能再拆小'}, //
+      });
+      expect(live.desk.sent.single.$2, 'r1');
+    });
+
+    testWidgets('a paragraph anew', (t) async {
+      await openDesk(t);
+      await pick(t, 'edit', picked());
+      expect(t.widget<TextField>(box).controller!.text, '先换缓存。');
+      await t.enterText(box, '先换缓存，观察一天。');
+      await t.pump();
+      await t.tap(save);
+      await t.pumpAndSettle();
+      expect(live.desk.act, {
+        'kind': 'edit', 'edit': {'heading': '标题', 'old': '先换缓存。', 'new': '先换缓存，观察一天。', 'before': 'pb\n\n', 'after': '\n\npa'}, //
+      }, reason: 'with the line ends around it, by which the hub knows a whole paragraph');
+    });
+
+    testWidgets('an edit is on the version the paragraph was picked in, whatever comes meanwhile', (t) async {
+      await openDesk(t);
+      await pick(t, 'edit', picked());
+      f.writeAsStringSync('# 标题\n别人写的。');
+      live.bus.add({'state': 'live', 'at': DateTime.now().millisecondsSinceEpoch, 'path': f.path, 'fresh': true, 'git': false, 'rev': 'r2'});
+      await t.pumpAndSettle();
+      await t.enterText(box, '我写的。');
+      await t.pump();
+      await t.tap(save);
+      await t.pumpAndSettle();
+      expect(live.desk.sent.single.$2, 'r1');
+    });
+
+    testWidgets('what was being written is still there when the app closes the sheet', (t) async {
+      await openDesk(t);
+      await pick(t, 'edit', picked());
+      await t.enterText(box, '写了一半');
+      await t.pump();
+      // As a phone does that is unfolded (phone/form.dart).
+      Navigator.of(t.element(box)).popUntil((r) => r.isFirst);
+      await t.pumpAndSettle();
+      expect(box, findsNothing);
+      await openDesk(t);
+      expect(find.text('有一段还没写完，点开接着写'), findsOneWidget);
+      await t.tap(line('draft'));
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(box).controller!.text, '写了一半');
+      await t.tap(save);
+      await t.pumpAndSettle();
+      expect((live.desk.act['edit'] as Map)['new'], '写了一半');
+      expect((live.desk.act['edit'] as Map)['old'], '先换缓存。');
+      expect(line('draft'), findsNothing);
+      // One that was given up is not kept.
+      await pick(t, 'note', picked());
+      await t.enterText(box, 'x');
+      await t.tap(find.byKey(const Key('doc-write-cancel')));
+      await t.pumpAndSettle();
+      expect(line('draft'), findsNothing);
+    });
+
+    testWidgets('opened offline, the notes come once its device is there', (t) async {
+      await openDesk(t, more: null);
+      live.desk.answers.remove('notes');
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1'));
+      live.bus.add({'state': 'away', 'why': 'offline'});
+      await t.pumpAndSettle();
+      expect(page.notes, isEmpty);
+      live.desk.answers['notes'] = {'items': [{'key': 'k', 'kind': 'note', 'quote': 'q', 'text': 't'}]};
+      live.bus.add({'state': 'live', 'at': 1, 'path': f.path, 'fresh': false, 'git': false, 'rev': 'r1'});
+      await t.pumpAndSettle();
+      expect(page.notes.last.$1, hasLength(1));
+    });
+
+    testWidgets('one that both sides changed is not said to be saved, whichever is told first', (t) async {
+      await openDesk(t);
+      for (final events in const [
+        [DocMore(write: true, waiting: 1), DocMore(write: true), DocMore(write: true, conflicts: 1)],
+        [DocMore(write: true, conflicts: 1, waiting: 1), DocMore(write: true, conflicts: 2, waiting: 1), DocMore(write: true, conflicts: 2)],
+      ]) {
+        events.forEach(live.desk.bus.add);
+        await t.pumpAndSettle();
+        expect(line('conflicts'), findsOneWidget);
+        expect(line('saved'), findsNothing);
+      }
+    });
+
+    testWidgets('of a device with an older rApp it is said so', (t) async {
+      await openDesk(t, more: const DocMore(waiting: 1));
+      live.bus.add({'state': 'still', 'why': 'old'});
+      await t.pumpAndSettle();
+      expect(find.text('mini 的 rApp 要升级'), findsOneWidget);
+      expect(find.text('mini 关了修改。你写的都留在手机上'), findsNothing);
+    });
+
+    testWidgets('a highlight is one tap', (t) async {
+      await openDesk(t);
+      await pick(t, 'mark', picked());
+      expect(live.desk.act, {'kind': 'note', 'act': {'do': 'add', 'kind': 'mark', ...place}});
+    });
+
+    testWidgets('what cannot be done with it is said, and nothing is sent', (t) async {
+      await openDesk(t);
+      for (final (act, p, said) in [
+        ('note', <String, dynamic>{}, '这里的字批注不了，选旁边的一句'),
+        ('mark', picked(quote: 'a^b'), '这里不能高亮，可以写批注'),
+        ('note', picked(quote: '字' * 1001), '一次最多选 1000 个字'),
+        ('edit', picked(long: true), '这一段太长，不能在这里改'),
+        ('edit', picked(old: '字' * 6000), '这一段太长，不能在这里改'),
+      ]) {
+        await pick(t, act, p);
+        expect(find.text(said), findsOneWidget, reason: said);
+        ScaffoldMessenger.of(t.element(find.byKey(const Key('web')))).clearSnackBars();
+        await t.pumpAndSettle();
+      }
+      live.desk.refuses = 'queue_full';
+      await pick(t, 'mark', picked());
+      expect(find.text('没送出去的太多了，先连上网'), findsOneWidget);
+      expect(box, findsNothing);
+      expect(live.desk.sent, isEmpty);
+    });
+
+    testWidgets('what is not sent yet is on the page, and the document itself again after that', (t) async {
+      await openDesk(t);
+      final view = File('$dir/view.md')..writeAsStringSync('# 标题\n我改的。');
+      live.desk.bus.add(DocMore(write: true, noteRev: 'n1', view: view.path, waiting: 1));
+      await t.pumpAndSettle();
+      expect(page.updates.single.$2['text'], '# 标题\n我改的。');
+      expect(find.text('已保存在手机上，1 处还没送出去'), findsOneWidget);
+      // The view stands above a fresh copy too, until the hub gives another.
+      f.writeAsStringSync('# 标题\n先换缓存。\n\n新的一段');
+      live.bus.add({'state': 'live', 'at': DateTime.now().millisecondsSinceEpoch, 'path': f.path, 'fresh': true, 'git': false, 'rev': 'r2'});
+      await t.pumpAndSettle();
+      expect(page.updates.last.$2['text'], '# 标题\n我改的。');
+      view.deleteSync();
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1'));
+      await t.pumpAndSettle();
+      expect(page.updates.last.$2['text'], '# 标题\n先换缓存。\n\n新的一段');
+      expect(find.text('已写进 mini'), findsOneWidget);
+      await t.pump(const Duration(seconds: 5));
+      expect(find.text('已写进 mini'), findsNothing);
+    });
+
+    testWidgets('its notes are on the page, and how many are open on the button', (t) async {
+      live.desk.answers['notes'] = {'items': [
+        {'key': 'k1', 'kind': 'question', 'quote': 'q', 'text': 't', 'status': 'open', 'state': 'ok'},
+        {'key': 'k2', 'kind': 'question', 'quote': 'q', 'text': 't', 'status': 'answered', 'state': 'ok', 'answer': {'text': 'x'}},
+      ]};
+      await openDesk(t);
+      expect([for (final n in page.notes.single.$1) (n! as Map)['key']], ['k1', 'k2']);
+      expect(page.notes.single.$2, {'answered': '已回答', 'open': '等回答'});
+      expect([for (final n in page.notes.single.$1) (n! as Map)['says']], ['等回答', '已回答']);
+      expect(find.descendant(of: find.byKey(const Key('doc-bar')), matching: find.text('1')), findsOneWidget);
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n2'));
+      await t.pumpAndSettle();
+      expect(live.desk.reads, ['notes', 'notes']);
+      expect(page.notes, hasLength(1), reason: 'they are the same');
+    });
+
+    testWidgets('from the list to its place on the page', (t) async {
+      live.desk.answers['notes'] = {'items': [{'key': 'k1', 'kind': 'note', 'quote': 'q', 'text': 'my note', 'state': 'ok'}]};
+      await openDesk(t);
+      for (final there in [true, false]) {
+        page.there = there;
+        await t.tap(find.byKey(DocAction.notes.key));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('doc-note-go-k1')));
+        await t.pumpAndSettle();
+        expect(find.text('这一页上找不到那句话'), there ? findsNothing : findsOneWidget);
+      }
+      expect(page.went, ['k1', 'k1']);
+    });
+
+    testWidgets('a note whose words are gone is put on others', (t) async {
+      live.desk.answers['notes'] = {'items': [{'key': 'k1', 'kind': 'note', 'quote': 'q', 'text': 'my note', 'state': 'dangling'}]};
+      await openDesk(t);
+      Future<void> hang() async {
+        await t.tap(find.byKey(DocAction.notes.key));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('doc-note-hang-k1')));
+        await t.pumpAndSettle();
+      }
+
+      await hang();
+      expect(find.text('选中这条批注说的那句话'), findsOneWidget);
+      expect(page.menu, ['挂到这里']);
+      await t.tap(find.byKey(const Key('doc-hang-cancel')));
+      await t.pumpAndSettle();
+      expect(page.menu, hasLength(3));
+      await hang();
+      await pick(t, 'note', picked());
+      expect(live.desk.act, {'kind': 'note', 'act': {'do': 'hang', 'key': 'k1', ...place}});
+      expect(find.byKey(const Key('doc-hang')), findsNothing);
+      expect(page.menu, hasLength(3));
+    });
+
+    testWidgets('offline it still saves', (t) async {
+      await openDesk(t);
+      live.bus.add({'state': 'away', 'why': 'offline'});
+      await t.pumpAndSettle();
+      expect(page.menu, hasLength(3), reason: 'as its device said last');
+      await pick(t, 'mark', picked());
+      expect(live.desk.sent, hasLength(1));
+    });
+
+    testWidgets('it all fits on a narrow phone', (t) async {
+      await openDesk(t, text: '# 一\n\n## 二', beside: _Beside(card: (File('$dir/c.md')..writeAsStringSync('x')).path), wide: 320);
+      live.bus.add({'state': 'late'});
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      for (final a in [DocAction.outline, DocAction.card, DocAction.notes, DocAction.more, DocAction.done]) {
+        expect(find.byKey(a.key), findsOneWidget, reason: a.name);
+      }
+      await t.tap(find.byKey(DocAction.more.key));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('doc-menu-refresh')));
+      await t.pump();
+      expect(live.refreshes, 1);
+      live.bus.add({'state': 'late'});
+      await t.pumpAndSettle();
+    });
+
+    testWidgets('the lines lead to what they are about', (t) async {
+      live.desk.answers['asks'] = {'conflicts': <Object?>[], 'covered': <Object?>[]};
+      await openDesk(t, more: const DocMore(write: true, noteRev: 'n1', conflicts: 1, covered: 1, waiting: 1, stuck: 1));
+      for (final (id, title) in [('conflicts', '选留哪一份'), ('covered', '选留哪一份'), ('stuck', '还没送出去的'), ('waiting', '还没送出去的')]) {
+        await t.tap(line(id));
+        await t.pumpAndSettle();
+        expect(find.text(title), findsOneWidget, reason: id);
+        await t.pageBack();
+        await t.pumpAndSettle();
+      }
+      expect(t.getTopLeft(line('conflicts')).dy, lessThan(t.getTopLeft(line('waiting')).dy));
+    });
+
+    // The sentences of spec §12.4, whole.
+    const said = {
+      'en': [
+        'Saved on this phone. 2 not sent yet.', 'Saved to mini', 'Editing is off on mini. Your changes stay here.', '2 could not be sent',
+        '1 paragraph was changed on both sides. Tap to choose.', '2 paragraphs were changed on both sides. Tap to choose.',
+        'Your edit was overwritten. Restore it?', 'This file is source material and is read-only', "This file can't be edited from here",
+      ],
+      'zh': [
+        '已保存在手机上，2 处还没送出去', '已写进 mini', 'mini 关了修改。你写的都留在手机上', '有 2 处送不出去',
+        '有 1 处两边都改了，点开选', '有 2 处两边都改了，点开选', '你改的那句被盖掉了，要恢复吗？', '这篇是原始资料，只能看', '这篇不能在这里改',
+      ],
+      'ja': [
+        'このスマートフォンに保存しました。未送信 2 件', 'mini に保存しました', 'mini では編集がオフです。変更はこのスマートフォンに残ります', '2 件を送信できませんでした',
+        '1 か所が両方で変更されました。タップして選んでください', '2 か所が両方で変更されました。タップして選んでください',
+        'あなたの変更が上書きされました。元に戻しますか？', 'このファイルは元の資料なので、見るだけです', 'このファイルはここでは編集できません',
+      ],
+    };
+    for (final MapEntry(key: lang, value: words) in said.entries) {
+      testWidgets('each line of 12.4 ($lang)', (t) async {
+        live.desk.answers['asks'] = <String, dynamic>{};
+        await openDesk(t, locale: Locale(lang));
+        for (final (i, more) in const [
+          DocMore(write: true, waiting: 2),
+          DocMore(write: true),
+          DocMore(why: 'off', waiting: 2),
+          DocMore(write: true, stuck: 2),
+          DocMore(write: true, conflicts: 1),
+          DocMore(write: true, conflicts: 2),
+          DocMore(write: true, covered: 1),
+          DocMore(why: 'vault'),
+          DocMore(why: 'link'),
+        ].indexed) {
+          live.desk.bus.add(more);
+          await t.pumpAndSettle();
+          expect(find.text(words[i]), findsOneWidget, reason: words[i]);
+        }
+        await t.pump(const Duration(seconds: 5));
+      });
+    }
+  });
+}
+
+/// One that can be written in.
+class _Desk extends _Live implements DeskSource {
+  @override
+  final FakeDesk desk = FakeDesk();
+}
+
+class _DeskChannel extends _Channel {
+  final menus = <List<({String act, String label})>>[];
+  final notes = <(List<Object?>, Map<String, Object?>)>[];
+  final went = <String>[];
+  var there = true;
+
+  List<String> get menu => [for (final i in menus.last) i.label];
+
+  @override
+  Future<void> readerMenu(String id, List<({String act, String label})> items) async => menus.add(items);
+  @override
+  Future<void> readerNotes(String id, String list, String words) async =>
+      notes.add((jsonDecode(list) as List, jsonDecode(words) as Map<String, Object?>));
+  @override
+  Future<bool> readerGoTo(String id, String key) async {
+    went.add(key);
+    return there;
+  }
 }
 
 /// A document's device, as the test has it.

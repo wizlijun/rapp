@@ -2340,6 +2340,12 @@ abstract class ServiceL10n {
   /// In en, this message translates to:
   /// **'Can’t reach the center service'**
   String get svcMazeAwakeCenter;
+
+  /// code comp_docs_kept_full (rust/service/src/docs/component.rs)
+  ///
+  /// In en, this message translates to:
+  /// **'Old versions fill 500 MB. New edits wait.'**
+  String get svcCompDocsKeptFull;
 }
 
 class _ServiceL10nDelegate extends LocalizationsDelegate<ServiceL10n> {

@@ -2263,5 +2263,9 @@
   "svcMazeAwakeCenter": "Can’t reach the center service",
   "@svcMazeAwakeCenter": {
     "description": "code maze_awake_center (rust/service/src/host/settings.rs host_get maze)"
+  },
+  "svcCompDocsKeptFull": "Old versions fill 500 MB. New edits wait.",
+  "@svcCompDocsKeptFull": {
+    "description": "code comp_docs_kept_full (rust/service/src/docs/component.rs)"
   }
 }

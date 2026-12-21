@@ -96,4 +96,12 @@ class PagePanesTest {
             said,
         )
     }
+
+    /** Live documents step 2 spec §12.1: what the page says of a selection is looked at before the app hears it. */
+    @Test fun whatIsPickedIsOfTheRightSize() {
+        val good = """{"quote":"a"}"""
+        assertEquals(good, pickedOf(good))
+        assertNull(pickedOf(null))
+        assertNull("over 48 KB of bytes, not of letters", pickedOf(good.replace("\"a\"", "\"" + "字".repeat(17000) + "\"")))
+    }
 }

@@ -193,6 +193,24 @@ final class IosPlugin: NSObject, FlutterPlugin {
         readers.object(forKey: id as NSString)?.update(doc, words: words)
       }
       result(true)
+    case "readerMenu":
+      if let id = args["id"] as? String {
+        let items = (args["items"] as? [[String: Any]] ?? []).compactMap { item -> (act: String, label: String)? in
+          guard let act = item["act"] as? String, let label = item["label"] as? String else { return nil }
+          return (act, label)
+        }
+        readers.object(forKey: id as NSString)?.menu(items)
+      }
+      result(true)
+    case "readerNotes":
+      if let id = args["id"] as? String, let notes = args["notes"] as? String, let words = args["words"] as? String {
+        readers.object(forKey: id as NSString)?.notes(notes, words: words)
+      }
+      result(true)
+    case "readerGoTo":
+      guard let id = args["id"] as? String, let key = args["key"] as? String, let reader = readers.object(forKey: id as NSString)
+      else { return result(false) }
+      reader.goTo(key) { result($0) }
     case "readerPanel":
       if let id = args["id"] as? String { readers.object(forKey: id as NSString)?.panel(args["panel"] as? String) }
       result(true)

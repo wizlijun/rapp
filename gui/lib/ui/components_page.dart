@@ -13,6 +13,7 @@ import 'command_fold.dart';
 import 'ai_usage_settings.dart' show aiUsageSettingsBuilder;
 import 'components_source.dart';
 import 'controls.dart';
+import 'docs_settings.dart' show docsSettingsBuilder;
 import 'host_settings_page.dart' show hostSettingsBuilder;
 import 'main_state.dart';
 import 'tokens.dart';
@@ -36,6 +37,8 @@ const Map<String, ComponentSettingsBuilder> componentSettingsPages = {
   'ai_usage': aiUsageSettingsBuilder,
   // Host (Host settings spec §2): opens also while the component is off.
   'host': hostSettingsBuilder,
+  // 实时文档 (live documents step 2 spec §4.1).
+  'docs': docsSettingsBuilder,
 };
 
 /// The title of a device's page: 「本机的组件」 for this machine while its service gives no name ([unnamed]; Chinese puts

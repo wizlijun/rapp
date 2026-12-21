@@ -1777,5 +1777,213 @@
   "holdConfirm": "Tap again to confirm",
   "@holdConfirm": {
     "description": "按钮第一次点下后的字"
+  },
+  "viewDocNotes": "Notes",
+  "@viewDocNotes": {
+    "description": "文档顶栏：批注列表"
+  },
+  "viewDocMore": "More",
+  "@viewDocMore": {
+    "description": "文档顶栏的 ⋯"
+  },
+  "docVersions": "Versions",
+  "@docVersions": {
+    "description": "文档菜单：看以前的版本"
+  },
+  "docNote": "Note",
+  "@docNote": {
+    "description": "选中一句后，系统菜单里的一项"
+  },
+  "docHighlight": "Highlight",
+  "@docHighlight": {
+    "description": "选中一句后，系统菜单里的一项"
+  },
+  "docEditPara": "Edit paragraph",
+  "@docEditPara": {
+    "description": "选中一句后，系统菜单里的一项"
+  },
+  "docSavedHere": "Saved on this phone. {n} not sent yet.",
+  "@docSavedHere": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "docSavedTo": "Saved to {device}",
+  "@docSavedTo": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docEditOff": "Editing is off on {device}. Your changes stay here.",
+  "@docEditOff": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docStuck": "{n} could not be sent",
+  "@docStuck": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "docConflictOne": "1 paragraph was changed on both sides. Tap to choose.",
+  "docConflictMany": "{n} paragraphs were changed on both sides. Tap to choose.",
+  "@docConflictMany": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "docCovered": "Your edit was overwritten. Restore it?",
+  "docSource": "This file is source material and is read-only",
+  "docNotHere": "This file can't be edited from here",
+  "docDangling": "The text has changed",
+  "docWaiting": "Will be written once the file is quiet",
+  "docHand": "Hand to agent",
+  "docFull": "Too many unsent changes. Connect first.",
+  "docTakeMine": "Use mine",
+  "docTakeNow": "Keep the current one",
+  "docTakeBoth": "Keep both",
+  "docTakeFile": "Save mine as a file",
+  "docNoPlace": "This text can't have a note. Pick a sentence next to it.",
+  "docTooLong": "Select 1,000 characters or fewer",
+  "docNoHighlight": "This text can't be highlighted. Add a note instead.",
+  "docParaTooLong": "This paragraph is too long to edit here",
+  "docEditTooLong": "Too long to save. Make it shorter.",
+  "docNotSaved": "Not saved. Try again.",
+  "docSave": "Save",
+  "docNoteHint": "Write a note",
+  "docJustNote": "Just a note",
+  "docAskAgent": "Ask the agent",
+  "docNotesEmpty": "No notes yet. Select some text to add one.",
+  "docNotesNone": "No notes",
+  "docGroupOpen": "Open",
+  "docGroupDone": "Done",
+  "docWaitsAnswer": "Waiting for an answer",
+  "docAnswered": "Answered",
+  "docAnsweredBy": "Answered by {who}",
+  "@docAnsweredBy": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "docClosed": "Closed",
+  "docDone": "Done",
+  "docAskMore": "Ask again",
+  "docChange": "Edit",
+  "docClose": "Close",
+  "docReopen": "Reopen",
+  "docRepick": "Choose the text again",
+  "docHangHint": "Select the sentence this note is about",
+  "docHangHere": "Attach the note here",
+  "docNotFound": "That text isn't on this page",
+  "docNotLoaded": "Couldn't get this from {device}",
+  "@docNotLoaded": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docYou": "You",
+  "docOnComputer": "Changed on the computer",
+  "docWentBack": "{who} · went back to an older version",
+  "@docWentBack": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "docNow": "Current version",
+  "docRestoreThis": "Go back to this version",
+  "docCompare": "Show what changed since",
+  "docVersionsNone": "No earlier versions",
+  "docAsksTitle": "Choose what to keep",
+  "docMine": "Yours",
+  "docCurrent": "Current",
+  "docGonePara": "This paragraph is gone",
+  "docCoveredTitle": "Your edit was overwritten",
+  "docRestoreEdit": "Restore",
+  "docLeaveIt": "No, leave it",
+  "docNothingLeft": "All settled",
+  "docOutTitle": "Not sent yet",
+  "docCopy": "Copy",
+  "docCopied": "Copied",
+  "docDrop": "Discard",
+  "docOld": "{device} needs a newer rApp",
+  "@docOld": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docNotesGit": "The notes file has Git conflicts. Fix them on the computer.",
+  "docNoAgent": "That session has no AI tool",
+  "docCopySentence": "Copy this sentence",
+  "docHanded": "The agent has been told",
+  "docListTitle": "Documents",
+  "docListEmpty": "No open documents on {device}",
+  "@docListEmpty": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docLogin": "Log in to {device} first",
+  "@docLogin": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docKeptFull": "Old versions on {device} are full. New edits wait.",
+  "@docKeptFull": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docDraft": "You were writing something. Tap to go on.",
+  "docNotesFence": "A code block in the notes file has no end. Fix it on the computer.",
+  "docNotTaken": "{device} did not take this change",
+  "@docNotTaken": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docLeaveGone": "Leave it out",
+  "docSince": "Changes since {time}",
+  "@docSince": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "docRestoreAt": "Go back to the {time} version",
+  "@docRestoreAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
   }
 }

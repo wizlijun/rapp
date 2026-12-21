@@ -19,6 +19,7 @@ String? compWord(ServiceL10n w, String code, Map<String, Object?> args) => switc
   'comp_desc_docs' => w.svcCompDescDocs,
   'comp_docs_full' => w.svcCompDocsFull,
   'comp_docs_unwritable' => w.svcCompDocsUnwritable,
+  'comp_docs_kept_full' => w.svcCompDocsKeptFull,
   'comp_host_bad_config' => w.svcCompHostBadConfig,
   'comp_no_rules' => w.svcCompNoRules,
   'comp_fix_no_rules' => w.svcCompFixNoRules,

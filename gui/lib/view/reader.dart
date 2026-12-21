@@ -7,18 +7,25 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../files/came.dart';
 import '../l10n/phone/phone_now.dart';
 import '../l10n/words.dart';
 import '../mobile_channel.dart';
+import '../ui/controls.dart';
 import '../ui/tokens.dart';
-import 'beside.dart' show isCard;
+import 'beside.dart' show NoteHands, isCard;
 import 'browser.dart';
 import 'copy_page.dart';
 import 'doc_actions.dart';
+import 'doc_asks.dart';
 import 'doc_companions.dart';
+import 'doc_edit.dart';
+import 'doc_notes.dart';
+import 'doc_versions.dart';
+import 'doc_work.dart';
 import 'live_doc.dart';
 import 'md_view.dart' show copyAt, leadsOut;
 import 'share_link.dart' show shareMenu;
@@ -132,6 +139,21 @@ class _ReaderPageState extends State<ReaderPage> {
   /// How it goes on changing on its device; null: that is not told.
   LiveDoc? _live;
 
+  /// What more can be done with it than reading (live documents step 2 spec §12); null, or not [DocWork.active]: nothing, and
+  /// the page is as it was before there was more.
+  DocWork? _work;
+
+  /// Where the document is here, and what its device last said of it, as the page has it.
+  late String _copy = widget.file.path;
+  DocMore? _more;
+
+  /// The items in the menu over a selection, and the notes, as the shell has them.
+  var _menu = const <({String act, String label})>[];
+  String? _notes;
+
+  /// The note whose words the person is choosing again.
+  String? _hang;
+
   /// The document changed before the view was there.
   var _owed = false;
 
@@ -157,18 +179,190 @@ class _ReaderPageState extends State<ReaderPage> {
       final f = widget.file;
       _live = LiveDoc(source,
           device: f.deviceName.isEmpty ? f.device : f.deviceName, from: () => cameAt(f.path), onFresh: _fresh)
-        ..addListener(() => setState(() {}));
+        ..addListener(_stood);
+      if (source is DeskSource && source.desk != null) {
+        _work = DocWork(source.desk!, device: _live!.device, id: '${f.device} ${f.source}', base: () => _live!.rev)
+          ..addListener(_worked);
+      }
     }
+  }
+
+  void _stood() {
+    setState(() {});
+    if (_live case final live?) _work?.stood(live: live.live, off: live.offWhy);
   }
 
   /// The copy at [path] is another one now: the page takes it in place. Throws when it cannot be read.
   void _fresh(String path) {
-    _text = readCopy(path);
+    _copy = path;
+    _take(_read());
+    _companions.outdate();
+  }
+
+  /// The document as it is to be shown: with what the person wrote and is not sent yet, when there is any.
+  String _read() {
+    if (_work case DocWork(active: true, more: DocMore(:final view?))) {
+      try {
+        return readCopy(view);
+      } on FileSystemException {
+        // The hub takes it away once all is sent.
+      }
+    }
+    return readCopy(_copy);
+  }
+
+  void _take(String text) {
+    _text = text;
     _outline = _markdown && hasOutline(_text);
     _changedSince = true;
-    _companions.outdate();
     _update();
   }
+
+  /// The hub said what can be done, or the notes came.
+  void _worked() {
+    if (!mounted) return;
+    final more = _work!.more, had = _more?.view != null;
+    if (!identical(more, _more)) {
+      _more = more;
+      if (more?.view != null || had) {
+        try {
+          final text = _read();
+          if (text != _text) _take(text);
+        } on FileSystemException {
+          // The page still shows the one before.
+        }
+      }
+    }
+    setState(() {});
+    _equip();
+  }
+
+  /// Gives the shell the menu and the notes, when they are others than it has.
+  void _equip() {
+    final work = _work;
+    if (!_up || work == null || !mounted) return;
+    final w = context.phoneWords;
+    final can = work.active && work.canWrite;
+    if (!can) _hang = null;
+    final menu = [
+      if (can && _hang != null) (act: 'note', label: w.docHangHere),
+      if (can && _hang == null) ...[
+        (act: 'note', label: w.docNote),
+        (act: 'mark', label: w.docHighlight),
+        (act: 'edit', label: w.docEditPara),
+      ],
+    ];
+    if (!listEquals(menu, _menu)) {
+      _menu = menu;
+      unawaited(_ch.readerMenu(_id, menu).catchError((_) {}));
+    }
+    if (work.notes == null) return;
+    final notes = jsonEncode([if (work.active) for (final n in work.notes!) n.item(w)]);
+    if (notes == _notes || (_notes == null && notes == '[]')) return;
+    _notes = notes;
+    final words = jsonEncode({'answered': w.docAnswered, 'open': w.docWaitsAnswer});
+    unawaited(_ch.readerNotes(_id, notes, words).catchError((_) {}));
+  }
+
+  /// The person tapped [act] over a selection: [picked] is that, empty when nothing can be done with it.
+  Future<void> _picked(String act, Map<String, dynamic> picked) async {
+    final work = _work, w = context.phoneWords;
+    if (work == null || !work.canWrite) return;
+    if (picked.isEmpty) return _tell(w.docNoPlace);
+    final quote = picked['quote'] as String, para = picked['para'] as Map<String, dynamic>;
+    final place = {'quote': quote, 'heading': picked['heading'], 'before': picked['before'], 'after': picked['after']};
+    if (act == 'edit') {
+      final old = para['old'] as String;
+      if (para['long'] == true || 2 * bytesOf(old) > mostEdit) return _tell(w.docParaTooLong);
+      if (old.trim().isEmpty) return _tell(w.docNoPlace);
+      final edit = {'heading': picked['heading'], 'old': old, 'before': para['before'], 'after': para['after']};
+      await writeDraft(context, work, DocDraft(act: {'kind': 'edit', 'edit': edit}, base: work.base(), quote: '', was: old));
+      return;
+    }
+    if (quote.isEmpty) return _tell(w.docNoPlace);
+    if (quote.runes.length > mostQuote) return _tell(w.docTooLong);
+    if (act == 'mark') {
+      if (quote.contains('^') || quote.contains('\n')) return _tell(w.docNoHighlight);
+      return _keep({'do': 'add', 'kind': 'mark', ...place});
+    }
+    if (_hang case final key?) {
+      setState(() => _hang = null);
+      _equip();
+      return _keep({'do': 'hang', 'key': key, ...place});
+    }
+    await writeDraft(context, work, DocDraft(
+        act: {'kind': 'note', 'act': {'do': 'add', ...place}}, base: work.base(), quote: quote, choose: true));
+  }
+
+  Future<void> _keep(Map<String, dynamic> act) async {
+    final w = context.phoneWords;
+    try {
+      await _work!.note(act);
+    } catch (e) {
+      _tell(notKeptWord(w, e));
+    }
+  }
+
+  Future<T?> _over<T>(Widget page) => Navigator.of(context).push(MaterialPageRoute<T>(builder: (_) => page));
+
+  void _line(DocLineTo to) {
+    final work = _work;
+    if (work == null) return;
+    switch (to) {
+      case DocLineTo.none:
+        break;
+      case DocLineTo.asks:
+        unawaited(_over<void>(DocAsksPage(work)));
+      case DocLineTo.out:
+        unawaited(_over<void>(DocOutPage(work)));
+      case DocLineTo.draft:
+        if (work.draft case final d?) unawaited(writeDraft(context, work, d));
+    }
+  }
+
+  Future<void> _openNotes() async {
+    final work = _work!, beside = widget.file.beside, w = context.phoneWords;
+    final hands = beside is NoteHands ? beside as NoteHands : null;
+    if (work.notesFailed) unawaited(work.loadNotes());
+    final pick = await _over<NotePick>(DocNotesPage(work, hand: hands, onLine: _line));
+    if (pick == null || !mounted) return;
+    if (pick.hang) {
+      setState(() => _hang = pick.key);
+      return _equip();
+    }
+    if (!await _ch.readerGoTo(_id, pick.key).catchError((_) => false)) _tell(w.docNotFound);
+  }
+
+  Future<void> _openMenu() async {
+    final w = context.phoneWords, media = MediaQuery.of(context);
+    final pick = await showRappMenu<VoidCallback>(
+      context,
+      position: RelativeRect.fromLTRB(media.size.width, media.padding.top + topBarHeight, 0, 0),
+      items: [
+        if (_live case final live? when live.canRefresh)
+          RappMenuItem(value: live.refresh, label: w.viewDocRefresh, enabled: !live.refreshing, key: const Key('doc-menu-refresh')),
+        RappMenuItem(value: _versions, label: w.docVersions, key: const Key('doc-menu-versions')),
+        if (_companions.canAsk)
+          RappMenuItem(value: _companions.ask, label: w.viewDocAskCard, enabled: !_companions.asking, key: const Key('doc-menu-ask-card')),
+        RappMenuItem(value: () => unawaited(_share()), label: w.viewDocShare, key: const Key('doc-menu-share')),
+      ],
+    );
+    if (mounted) pick?.call();
+  }
+
+  void _versions() => unawaited(_over<bool>(DocVersionsPage(
+        _work!,
+        channel: _ch,
+        docOf: _docOf,
+        read: readCopy,
+        now: () => _text,
+        view: (context, id, text, created) => readerView({
+          'id': id,
+          'path': widget.file.path,
+          'doc': _docOf(text),
+          'theme': jsonEncode(pageTheme(RappTokens.of(context))),
+        }, created),
+      )));
 
   void _update() {
     _owed = !_up;
@@ -178,11 +372,13 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   /// The document as the page takes it (gui/pages/src/reader.ts `Doc`).
-  String _doc() => jsonEncode({
+  String _doc() => _docOf(_text);
+
+  String _docOf(String text) => jsonEncode({
         'kind': _markdown ? 'markdown' : 'text',
         'name': nameOf(widget.file.source),
         'ext': _extOf(nameOf(widget.file.source)),
-        'text': _text,
+        'text': text,
         // A card keeps its lines, as on the viewer.
         'lines': isCard(widget.file.source),
       });
@@ -190,6 +386,7 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void dispose() {
     unawaited(_events.cancel());
+    _work?.dispose();
     _live?.dispose();
     _companions.dispose();
     super.dispose();
@@ -213,6 +410,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _up = true;
     _beside();
     if (_owed && mounted) _update();
+    _equip();
   }
 
   void _panel(String name) => unawaited(_ch.readerPanel(_id, name).catchError((_) {}));
@@ -228,6 +426,8 @@ class _ReaderPageState extends State<ReaderPage> {
       case PageUrl(:final url) when mounted:
         final f = widget.file;
         unawaited(openLink(context, url, device: f.deviceName, deviceId: f.device, channel: _ch));
+      case ReaderPicked(:final act, :final picked) when mounted:
+        unawaited(_picked(act, picked));
       case ReaderFailed():
         _live?.stop();
         // This page gives way where it stands, which need not be on top: a reader opened from it may be.
@@ -295,6 +495,7 @@ class _ReaderPageState extends State<ReaderPage> {
         : how != null || (live?.current ?? false)
             ? null
             : widget.file.staleLine;
+    final work = _work, more = work != null && work.active;
     final view = _view ??= readerView({
       'id': _id,
       'path': widget.file.path,
@@ -309,15 +510,36 @@ class _ReaderPageState extends State<ReaderPage> {
             DocBar(title: nameOf(widget.file.source), onBack: () => Navigator.of(context).maybePop(), items: [
               if (c.toc != null || _outline) DocBarItem(DocAction.outline, () => _panel('outline')),
               if (card != null) DocBarItem(DocAction.card, () => _panel('card')),
-              if (c.canAsk) DocBarItem(DocAction.askCard, c.asking ? null : c.ask),
-              if (live != null && live.canRefresh) DocBarItem(DocAction.refresh, live.refreshing ? null : live.refresh),
-              DocBarItem(DocAction.share, _share),
+              if (c.canAsk && !more) DocBarItem(DocAction.askCard, c.asking ? null : c.ask),
+              if (live != null && live.canRefresh && !more) DocBarItem(DocAction.refresh, live.refreshing ? null : live.refresh),
+              // With more to do than reading, what is seldom wanted is in a menu: a phone's bar holds no more.
+              if (more) ...[
+                DocBarItem(DocAction.notes, _openNotes, count: work.openNotes),
+                DocBarItem(DocAction.more, _openMenu),
+              ] else
+                DocBarItem(DocAction.share, _share),
             ], onDone: () => closeBrowser(context)),
             if (how != null)
               Padding(
                 key: const Key('doc-live'),
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: live!.calm ? Text(how, style: style?.copyWith(color: t.muted)) : alertText(context, how, style: style),
+              ),
+            if (work != null) DocLines(work, onTap: _line),
+            if (_hang != null)
+              Padding(
+                key: const Key('doc-hang'),
+                padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+                child: Row(children: [
+                  Expanded(child: Text(context.phoneWords.docHangHint, style: style?.copyWith(color: t.text))),
+                  RappButton.quiet(
+                      key: const Key('doc-hang-cancel'),
+                      label: context.commonWords.cancel,
+                      onPressed: () {
+                        setState(() => _hang = null);
+                        _equip();
+                      }),
+                ]),
               ),
             if (stale != null)
               Padding(
