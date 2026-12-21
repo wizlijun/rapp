@@ -520,7 +520,7 @@ mod tests {
         let html = p1["html"].as_str().unwrap();
         let ups = f_urls(&w, html);
         assert_eq!(ups.len(), 2, "{html}");
-        assert!(!html.contains("a.png\"") && !html.contains("\"b.png\""), "{html}");
+        assert!(!html.contains("\"a.png\"") && !html.contains("\"b.png\""), "{html}");
         assert!(html.contains("<title>周报</title>"));
         assert_eq!(p1["expires_in_seconds"].as_u64(), Some(2_592_000));
         assert_eq!(p1["metadata"]["original_filename"].as_str(), Some("周报.md"));
