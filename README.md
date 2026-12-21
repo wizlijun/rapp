@@ -123,7 +123,7 @@ Windows supports both hosting and controlling (full desktop and single-app shari
 7. Terminal windows on the remote computer may not resize to follow the controller; the window title directory may remain at the starting directory.
 8. System-intercepted keys on the controller (`Alt+Tab`, `Win` combos, `Ctrl+Alt+Del`) are sent via the key bar or window menu.
 9. Built-in state rules and app profiles do not yet include Windows app entries.
-10. Until a code-signing certificate is in place, the installer is unsigned and Windows SmartScreen prompts on first run.
+10. The Windows installer is not code-signed, so Windows SmartScreen prompts on first run.
 11. Local voice input on Windows is pending for a later release.
 
 ## 给 agent 的说明 (Notes for agents)
