@@ -133,124 +133,85 @@ class _ProjectPmLineState extends State<ProjectPmLine> {
   }
 }
 
-/// 项目经理 on 全景's 项目 block, top right: who it is (their Host's name, or the device's), 「设项目经理」 when there is
-/// none; a tap opens the same picker as the line. Reads the document again when it shows, at most every 20 s.
-class ProjectPmChip extends StatefulWidget {
-  const ProjectPmChip({
-    super.key,
-    required this.pms,
-    required this.project,
-    required this.projectName,
-    required this.info,
+/// Who looks after what 全景's 项目 block shows: a project's 项目经理, or 自由区's 畅想家.
+class RoleBlock {
+  const RoleBlock({
+    required this.role,
+    required this.name,
+    required this.said,
+    this.someone = false,
+    this.device,
+    this.offline = false,
+    this.noHost = false,
   });
-  final ProjectPms pms;
-  final String project, projectName;
-  final PmDevice Function(String id) info;
 
-  /// The widest it gets: the block's title keeps its room.
-  static const maxWidth = 112.0;
+  /// 「项目经理」 or 「畅想家」.
+  final String role;
 
-  @override
-  State<ProjectPmChip> createState() => _ProjectPmChipState();
+  /// The block's large word: the Host's name, or the device's when no Host is on duty there; 「设项目经理」 when there is
+  /// nobody, 「—」 when it could not be read.
+  final String name;
+
+  /// Somebody has the role ([name] is a name).
+  final bool someone;
+
+  /// The device, when [name] does not say it already.
+  final String? device;
+  final bool offline, noHost;
+
+  /// The whole of it in one line, as the 项目经理 line says it.
+  final String said;
+
+  /// What to warn about, the nearer reason only: a device that is offline shows no Host either.
+  String? warning(UiML10n w) => offline ? w.projectPmOffline : (noHost ? w.projectPmNoHost : null);
+
+  /// The block for a screen reader: who first, then [scope] (the project, 自由区) and [sessions].
+  String label(UiML10n w, {required String scope, required String sessions}) => [
+    someone ? '$role $name' : said,
+    scope,
+    sessions,
+    if (offline) w.projectPmOffline,
+    if (noHost) w.projectPmNoHost,
+  ].join(w.projectPmSep);
 }
 
-class _ProjectPmChipState extends State<ProjectPmChip> {
-  @override
-  void initState() {
-    super.initState();
-    unawaited(widget.pms.refreshSoon());
-  }
-
-  @override
-  void didUpdateWidget(ProjectPmChip old) {
-    super.didUpdateWidget(old);
-    unawaited(widget.pms.refreshSoon());
-  }
-
-  void _open() => unawaited(
-    showProjectPmPicker(
-      context,
-      pms: widget.pms,
-      project: widget.project,
-      projectName: widget.projectName,
-      info: widget.info,
-    ),
+/// The [RoleBlock] of the device [id] (null: nobody, or nothing read yet); [line] is what the role's line says.
+RoleBlock roleBlock(
+  ProjectPms pms,
+  String? id,
+  PmDevice Function(String id) info, {
+  required String role,
+  required String set,
+  required ({String text, bool noHost, bool offline, bool none}) line,
+  required UiML10n words,
+}) {
+  if (id == null) return RoleBlock(role: role, name: pms.loaded ? set : '—', said: line.text);
+  final d = info(id);
+  return RoleBlock(
+    role: role,
+    name: d.host ?? d.name,
+    someone: true,
+    device: d.host == null ? null : d.name,
+    offline: line.offline,
+    noHost: line.noHost,
+    said: [
+      line.text,
+      if (line.noHost) words.projectPmNoHost,
+      if (line.offline) words.projectPmOffline,
+    ].join(words.projectPmSep),
   );
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    return ListenableBuilder(
-      listenable: widget.pms,
-      builder: (context, _) {
-        final id = widget.pms.pmOf(widget.project);
-        final d = id == null ? null : widget.info(id);
-        final words = context.uiMWords;
-        final w = pmLineWords(widget.pms, widget.project, widget.info, words: words);
-        final label = d != null ? (d.host ?? d.name) : (widget.pms.loaded ? words.projectPmSet : words.projectPmTitle);
-        final colour = d != null && (!d.online || d.host == null)
-            ? t.warn
-            : (d == null && !widget.pms.loaded ? t.muted : t.text);
-        final said = [w.text, if (w.noHost) words.projectPmNoHost, if (w.offline) words.projectPmOffline].join(words.projectPmSep);
-        return PmChipBox(id: 'count-project-pm', label: label, colour: colour, said: said, onTap: _open);
-      },
-    );
-  }
 }
 
-/// The small button on 全景's 项目 block, top right: an icon and a name in a thin box, at most [ProjectPmChip.maxWidth]
-/// wide. [id] keys the button and (with `-label`) its words. 项目经理 and 畅想家 share it.
-class PmChipBox extends StatelessWidget {
-  const PmChipBox({super.key, required this.id, required this.label, required this.colour, required this.said, required this.onTap});
-  final String id, label, said;
-  final Color colour;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    final radius = BorderRadius.circular(t.r);
-    return Tooltip(
-      message: said,
-      excludeFromSemantics: true,
-      child: Semantics(
-        button: true,
-        label: said,
-        excludeSemantics: true,
-        onTap: onTap,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            key: Key(id),
-            onTap: onTap,
-            borderRadius: radius,
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: ProjectPmChip.maxWidth),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(color: t.bg, borderRadius: radius, border: t.frame()),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.support_agent, size: 13, color: colour),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      label,
-                      key: Key('$id-label'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colour),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
+/// [project]'s 项目经理 for 全景's 项目 block.
+RoleBlock projectPmBlock(ProjectPms pms, String project, PmDevice Function(String id) info, UiML10n words) => roleBlock(
+  pms,
+  pms.pmOf(project),
+  info,
+  role: words.projectPmTitle,
+  set: words.projectPmSet,
+  line: pmLineWords(pms, project, info, words: words),
+  words: words,
+);
 
 /// Picks [project]'s manager from the devices of the key, or removes it. When it cannot be set it says why.
 Future<void> showProjectPmPicker(

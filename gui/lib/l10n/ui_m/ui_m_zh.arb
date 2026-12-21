@@ -461,7 +461,6 @@
   "overviewFreeZone": "自由区",
   "overviewOtherProjects": "其他 {count} 个项目",
   "overviewCanvas": "画布",
-  "overviewProject": "项目",
   "overviewSessions": "{count} 个会话",
   "overviewWaiting": "等你",
   "overviewDisconnected": "已断开 {count}",

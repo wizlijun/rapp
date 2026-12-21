@@ -1714,9 +1714,6 @@ class UiML10nZh extends UiML10n {
   String get overviewCanvas => '画布';
 
   @override
-  String get overviewProject => '项目';
-
-  @override
   String overviewSessions(int count) {
     return '$count 个会话';
   }

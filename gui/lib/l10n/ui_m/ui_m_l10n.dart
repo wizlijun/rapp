@@ -2863,12 +2863,6 @@ abstract class UiML10n {
   /// **'Canvas'**
   String get overviewCanvas;
 
-  /// No description provided for @overviewProject.
-  ///
-  /// In en, this message translates to:
-  /// **'Project'**
-  String get overviewProject;
-
   /// No description provided for @overviewSessions.
   ///
   /// In en, this message translates to:
