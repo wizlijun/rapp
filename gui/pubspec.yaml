@@ -2,7 +2,7 @@ name: rapp
 description: "rapp desktop GUI: client manager, and the connection manager with --cm."
 publish_to: 'none'
 
-version: 0.15.253+309
+version: 0.15.254+310
 
 environment:
   sdk: ^3.12.1
