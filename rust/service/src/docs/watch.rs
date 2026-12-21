@@ -66,7 +66,7 @@ pub struct Now {
     pub n: u64,
     pub rev: String,
     pub size: u64,
-    /// When this version was first seen (Unix milliseconds).
+    /// When this version was first seen (Unix milliseconds); of the first one, when its file last changed.
     pub at: u64,
     pub state: DocState,
 }
@@ -260,6 +260,13 @@ struct Stamp {
     inode: (u64, i64, i64),
 }
 
+impl Stamp {
+    /// When the file says it last changed (Unix milliseconds).
+    fn changed_ms(&self) -> Option<u64> {
+        self.mtime?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+    }
+}
+
 /// The regular file at `path`; None: there is none (any more), and a link in its place is none either.
 fn stamp(path: &Path) -> Option<Stamp> {
     let m = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file())?;
@@ -363,7 +370,7 @@ impl Doc {
         let work = move || match read(&path, seen) {
             Read1::Bytes(_, false) if !anyway => Err(None),
             Read1::Bytes(bytes, _) => {
-                let kept = shared.store.note(&path, &bytes, now_ms());
+                let kept = shared.store.note(&path, &bytes, now_ms(), seen.changed_ms());
                 let marks = rapp_docs::has_conflict_marks(&String::from_utf8_lossy(&bytes));
                 Ok(Some((kept, bytes.len() as u64, marks)))
             }
@@ -496,6 +503,22 @@ mod tests {
         seen.extend(more);
         assert_eq!((now.n, now.epoch), (4, first.epoch));
         assert!(seen.iter().all(|n| n.state == DocState::Ok), "{seen:?}");
+    }
+
+    /// A file nobody touched for a week does not say that it changed just now, because somebody opened it.
+    #[tokio::test]
+    async fn the_first_version_is_from_when_the_file_changed() {
+        let r = rig();
+        let p = r.doc("one");
+        let week_ago = now_ms() - 7 * 24 * 3_600_000;
+        let to = std::time::UNIX_EPOCH + Duration::from_millis(week_ago);
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(to).unwrap();
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        assert_eq!(is(&mut w, "one").await.0.at, week_ago);
+        let before = now_ms();
+        std::fs::write(&p, "two").unwrap();
+        let at = is(&mut w, "two").await.0.at;
+        assert!((before..=now_ms()).contains(&at), "{at}");
     }
 
     #[tokio::test]
