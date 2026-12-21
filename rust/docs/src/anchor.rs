@@ -146,6 +146,41 @@ impl<'a> Seen<'a> {
     }
 }
 
+/// Whether `words` are in `md`, and only in code or in the front matter.
+pub fn only_in_code(md: &str, words: &str) -> bool {
+    let seen = Seen::new(md);
+    seen.places(words, false).is_empty() && !seen.places(words, true).is_empty()
+}
+
+/// What is around some words, to find them by later.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Here {
+    pub heading: String,
+    pub before: String,
+    pub after: String,
+    /// From 1.
+    pub line: u32,
+    pub line_hash: String,
+}
+
+/// So many letters before and after some words are kept.
+const AROUND: usize = 30;
+
+/// What is around `at`, bytes of `md`; no marks are in it.
+pub fn here(md: &str, at: &Range<usize>) -> Here {
+    let plain = marks::plain(md);
+    let (from, to) = (plain.map.partition_point(|p| *p < at.start), plain.map.partition_point(|p| *p < at.end));
+    let lines = marks::lines(md);
+    let line = lines.partition_point(|l| l.at.end < at.start).min(lines.len() - 1);
+    Here {
+        heading: heading_at(md, at.start).0,
+        before: last(&plain.text[..from], AROUND).into(),
+        after: first(&plain.text[to..], AROUND).into(),
+        line: line as u32 + 1,
+        line_hash: line_hash(&md[lines[line].at.clone()]),
+    }
+}
+
 /// The last `n` letters of `s`.
 pub fn last(s: &str, n: usize) -> &str {
     s.char_indices().rev().take(n).last().map_or("", |(i, _)| &s[i..])
@@ -386,5 +421,23 @@ mod tests {
         println!("right (short, long) {right:?}, wrong {wrong}, hangs {hangs:?}, line gone and none told {gone}, on the last one alike {last_alike}, on what took its place {same_place}");
         assert_eq!(wrong, 0);
         assert!(hangs[1] * 50 <= right[1] + hangs[1]);
+    }
+
+    #[test]
+    fn what_is_here_finds_it_again() {
+        let md = "# A\n\nzero {==one==}{>>n<<} two\n\n## B\n\nthree one four\n\n```\nonly here\n```\n";
+        let m = &marks::find(md)[0];
+        let at = m.at.start + 3..m.at.start + 6;
+        let h = here(md, &at);
+        assert_eq!((h.heading.as_str(), h.before.as_str(), h.line), ("A", "# A\n\nzero ", 3));
+        assert!(h.after.starts_with(" two\n"), "{h:?}");
+        let want = |h: &Here| find(md, &Want { quote: "one", heading: &h.heading, before: &h.before, after: &h.after, line_hash: Some(&h.line_hash) });
+        assert_eq!(want(&h), Found::At(at));
+        let other = md.rfind("one").unwrap();
+        assert_eq!(want(&here(md, &(other..other + 3))), Found::At(other..other + 3));
+        assert!(only_in_code(md, "only here") && !only_in_code(md, "one") && !only_in_code(md, "nowhere"));
+        // At the end, and in nothing.
+        assert_eq!(here("ab", &(2..2)).before, "ab");
+        assert_eq!(here("", &(0..0)).line, 1);
     }
 }
