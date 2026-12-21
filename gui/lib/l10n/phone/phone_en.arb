@@ -1846,6 +1846,7 @@
   "docCovered": "Your edit was overwritten. Restore it?",
   "docSource": "This file is source material and is read-only",
   "docNotHere": "This file can't be edited from here",
+  "docReadOnly": "This file is set to read-only",
   "docDangling": "The text has changed",
   "docWaiting": "Will be written once the file is quiet",
   "docHand": "Hand to agent",
@@ -1960,6 +1961,9 @@
     }
   },
   "docDraft": "You were writing something. Tap to go on.",
+  "docDropAsk": "Discard what you wrote?",
+  "docDropKeep": "Keep writing",
+  "docDropOk": "Discard",
   "docNotesFence": "A code block in the notes file has no end. Fix it on the computer.",
   "docNotTaken": "{device} did not take this change",
   "@docNotTaken": {

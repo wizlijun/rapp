@@ -76,6 +76,7 @@
 | 有 Git 冲突记号的 | `rapp_docs::has_conflict_marks` | `git` |
 | 有硬链接的 | 链接数大于 1（互换会把两个名字拆开） | `link` |
 | 属主不是服务自己的 | 换上的新文件属主会变 | `owner` |
+| 设成只读的 | macOS、Linux 看属主有没有写权限，macOS 还看「锁定」；Windows 看只读属性。互换不需要这个文件的写权限，不查就会换掉。它的 `.note.md` 设成只读，批注也不写（Host 12-22 定） | `readonly` |
 | 所在的盘不支持互换的 | 系统调用说不支持（§6.1） | `fs` |
 
 - 名字的比较：macOS、Windows 不分大小写，用现成的 `under`（`rust/service/src/res/check.rs:168`）。Unix 上再按设备号和 inode 比一遍，防别名。
@@ -408,7 +409,7 @@ app 和 hub 之间：
 
 ### 12.2 写批注
 
-底部弹出一个框：上面是引用的那句，下面写字，两个选择「只记一句」「要 Agent 回答」，一个「存」。改段落的框里是这一段的源码，去掉了批注标记。
+底部弹出一个框：上面是引用的那句，下面写字，两个选择「只记一句」「要 Agent 回答」，一个「存」。改段落的框里是这一段的源码，去掉了批注标记。写了字再点「取消」，先问一次「不要这段了？」（Discard what you wrote?），选「不要了」才丢；没写字的直接关。
 
 ### 12.3 批注列表
 
@@ -428,6 +429,7 @@ app 和 hub 之间：
 | 二选一 | Use mine / Keep the current one / Keep both / Save mine as a file | 用我的 / 用现在的 / 两段都留 / 另存到旁边 |
 | 被盖掉 | Your edit was overwritten. Restore it? | 你改的那句被盖掉了，要恢复吗？ |
 | `ssot/`、`.notemd/` | This file is source material and is read-only | 这篇是原始资料，只能看 |
+| 设成只读的 | This file is set to read-only | 这篇设成了只读，不能改 |
 | 别的不能写 | This file can't be edited from here | 这篇不能在这里改 |
 | 悬空的一组 | The text has changed | 原文已经变了 |
 | 批注正在等 | Will be written once the file is quiet | 等文件没人动了就写进去 |

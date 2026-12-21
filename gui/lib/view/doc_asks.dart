@@ -219,7 +219,7 @@ class _DocOutPageState extends State<DocOutPage> {
       'fence' => w.docNotesFence,
       _ when i['state'] != 'stuck' => null,
       // Those of the service (rust/service/src/docs/place.rs).
-      'vault' || 'place' || 'kind' || 'too_big' || 'link' || 'owner' || 'fs' => DocWork.whyNotWord(w, i['why'] as String),
+      'vault' || 'place' || 'kind' || 'too_big' || 'link' || 'owner' || 'readonly' || 'fs' => DocWork.whyNotWord(w, i['why'] as String),
       _ => w.docNotTaken(device),
     };
   }

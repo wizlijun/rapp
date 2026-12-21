@@ -970,6 +970,20 @@ mod tests {
         assert_eq!(r.put("m", DOC, "second", "z")["ok"], true, "that was no answer to keep");
     }
 
+    #[test]
+    fn what_is_read_only_is_not_written() {
+        let r = rig(DOC);
+        let was = fs::metadata(&r.at.real).unwrap().permissions();
+        let mut no = was.clone();
+        no.set_readonly(true);
+        fs::set_permissions(&r.at.real, no.clone()).unwrap();
+        assert_eq!(r.docs.shared.why(&r.at.real), Some("readonly"));
+        assert_eq!(r.put("m", DOC, "second", "z"), json!({"ok": false, "error": "unwritable", "why": "readonly"}));
+        assert_eq!((r.text(), fs::metadata(&r.at.real).unwrap().permissions()), (DOC.to_string(), no));
+        fs::set_permissions(&r.at.real, was).unwrap();
+        assert_eq!(r.put("m", DOC, "second", "z")["ok"], true, "that was no answer to keep");
+    }
+
     /// The notes on a paragraph stay with their words.
     #[test]
     fn marks_stay_with_their_words() {

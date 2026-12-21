@@ -1534,6 +1534,9 @@ class PhoneL10nZh extends PhoneL10n {
   String get docNotHere => '这篇不能在这里改';
 
   @override
+  String get docReadOnly => '这篇设成了只读，不能改';
+
+  @override
   String get docDangling => '原文已经变了';
 
   @override
@@ -1741,6 +1744,15 @@ class PhoneL10nZh extends PhoneL10n {
 
   @override
   String get docDraft => '有一段还没写完，点开接着写';
+
+  @override
+  String get docDropAsk => '不要这段了？';
+
+  @override
+  String get docDropKeep => '接着写';
+
+  @override
+  String get docDropOk => '不要了';
 
   @override
   String get docNotesFence => '批注文件里有一段代码没收尾，要到电脑上处理';

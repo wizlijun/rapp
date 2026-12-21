@@ -1534,6 +1534,9 @@ class PhoneL10nJa extends PhoneL10n {
   String get docNotHere => 'このファイルはここでは編集できません';
 
   @override
+  String get docReadOnly => 'このファイルは読み取り専用に設定されています';
+
+  @override
   String get docDangling => '元の文が変わりました';
 
   @override
@@ -1741,6 +1744,15 @@ class PhoneL10nJa extends PhoneL10n {
 
   @override
   String get docDraft => '書きかけがあります。タップして続ける';
+
+  @override
+  String get docDropAsk => '書いた内容を破棄しますか？';
+
+  @override
+  String get docDropKeep => '書き続ける';
+
+  @override
+  String get docDropOk => '破棄';
 
   @override
   String get docNotesFence => '注釈ファイルのコードブロックが閉じていません。コンピューターで直してください';

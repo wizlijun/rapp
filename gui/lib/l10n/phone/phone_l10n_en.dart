@@ -1542,6 +1542,9 @@ class PhoneL10nEn extends PhoneL10n {
   String get docNotHere => 'This file can\'t be edited from here';
 
   @override
+  String get docReadOnly => 'This file is set to read-only';
+
+  @override
   String get docDangling => 'The text has changed';
 
   @override
@@ -1749,6 +1752,15 @@ class PhoneL10nEn extends PhoneL10n {
 
   @override
   String get docDraft => 'You were writing something. Tap to go on.';
+
+  @override
+  String get docDropAsk => 'Discard what you wrote?';
+
+  @override
+  String get docDropKeep => 'Keep writing';
+
+  @override
+  String get docDropOk => 'Discard';
 
   @override
   String get docNotesFence => 'A code block in the notes file has no end. Fix it on the computer.';

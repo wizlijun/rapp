@@ -2731,6 +2731,12 @@ abstract class PhoneL10n {
   /// **'This file can\'t be edited from here'**
   String get docNotHere;
 
+  /// No description provided for @docReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is set to read-only'**
+  String get docReadOnly;
+
   /// No description provided for @docDangling.
   ///
   /// In en, this message translates to:
@@ -3120,6 +3126,24 @@ abstract class PhoneL10n {
   /// In en, this message translates to:
   /// **'You were writing something. Tap to go on.'**
   String get docDraft;
+
+  /// No description provided for @docDropAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard what you wrote?'**
+  String get docDropAsk;
+
+  /// No description provided for @docDropKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep writing'**
+  String get docDropKeep;
+
+  /// No description provided for @docDropOk.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard'**
+  String get docDropOk;
 
   /// No description provided for @docNotesFence.
   ///

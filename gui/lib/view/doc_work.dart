@@ -338,6 +338,7 @@ class DocWork extends ChangeNotifier {
   static String? whyNotWord(PhoneL10n w, String? why) => switch (why) {
         null || 'off' || 'git' => null,
         'vault' => w.docSource,
+        'readonly' => w.docReadOnly,
         _ => w.docNotHere,
       };
 

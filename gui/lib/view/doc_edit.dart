@@ -1,8 +1,11 @@
 // What a person writes about a document on a phone or tablet: a note on a sentence, or a paragraph anew (live documents step 2
-// spec §12.2). A sheet closes only when its words are kept, or when the person gives them up.
+// spec §12.2). A sheet closes only when its words are kept, or when the person gives them up: that is asked once more.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../l10n/words.dart';
+import '../ui/card_quit.dart' show confirmQuit;
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import 'doc_work.dart';
@@ -52,7 +55,7 @@ Future<void> writeDraft(BuildContext context, DocWork work, DocDraft d) async {
 
 /// What both sheets are: a head, the box, a word when it is not kept, and two buttons.
 class _Sheet extends StatelessWidget {
-  const _Sheet({required this.title, required this.children, this.foot = const [], required this.said, required this.busy, required this.onSave});
+  const _Sheet({required this.title, required this.children, this.foot = const [], required this.said, required this.busy, required this.wrote, required this.onSave});
   final String title;
   final List<Widget> children;
 
@@ -60,7 +63,16 @@ class _Sheet extends StatelessWidget {
   final List<Widget> foot;
   final String? said;
   final bool busy;
+
+  /// There are words in the box that are nowhere else.
+  final bool Function() wrote;
   final VoidCallback? onSave;
+
+  Future<void> _cancel(BuildContext context) async {
+    final w = context.phoneWords;
+    if (wrote() && !await confirmQuit(context, w.docDropAsk, ok: w.docDropOk, cancel: w.docDropKeep)) return;
+    if (context.mounted) Navigator.of(context).pop(false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +100,7 @@ class _Sheet extends StatelessWidget {
           RappButton.quiet(
               key: const Key('doc-write-cancel'),
               label: context.commonWords.cancel,
-              onPressed: busy ? null : () => Navigator.of(context).pop(false)),
+              onPressed: busy ? null : () => unawaited(_cancel(context))),
           const SizedBox(width: 8),
           RappButton.primary(key: const Key('doc-write-save'), label: w.docSave, onPressed: busy ? null : onSave),
         ]),
@@ -166,6 +178,7 @@ class _NoteSheetState extends State<_NoteSheet> with _Keeping {
       title: w.docNote,
       said: said,
       busy: busy,
+      wrote: () => _text.text.trim() != (widget.text ?? '').trim(),
       onSave: can ? () => keep(() => widget.save(text, _question)) : null,
       foot: [
         if (widget.choose) ...[
@@ -227,6 +240,7 @@ class _ParagraphSheetState extends State<_ParagraphSheet> with _Keeping {
       title: w.docEditPara,
       said: fits ? said : w.docEditTooLong,
       busy: busy,
+      wrote: () => _text.text != widget.old,
       onSave: fits && text != widget.old ? () => keep(() => widget.save(text)) : null,
       children: [
         TextField(

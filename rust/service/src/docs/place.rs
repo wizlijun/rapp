@@ -21,6 +21,8 @@ pub enum No {
     Link,
     /// It is somebody else's.
     Owner,
+    /// Somebody set it to be read only.
+    ReadOnly,
     /// Its disk cannot do it.
     Fs,
 }
@@ -36,6 +38,7 @@ impl No {
             No::Git => "git",
             No::Link => "link",
             No::Owner => "owner",
+            No::ReadOnly => "readonly",
             No::Fs => "fs",
         }
     }
@@ -98,7 +101,26 @@ pub fn check(real: &Path, home: &Path, data: &Path, note: bool) -> Result<(), No
             return Err(No::Owner);
         }
     }
+    if read_only(&m) {
+        return Err(No::ReadOnly);
+    }
     Ok(())
+}
+
+/// Whether a file of ours that is `m` was set to be read only. A swap asks for no leave to write in it, so it has to be looked at.
+fn read_only(m: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        // Locked in the Finder, or with chflags.
+        let locked = libc::UF_IMMUTABLE | libc::UF_APPEND | libc::SF_IMMUTABLE | libc::SF_APPEND;
+        if std::os::macos::fs::MetadataExt::st_flags(m) & locked != 0 {
+            return true;
+        }
+    }
+    #[cfg(unix)]
+    return std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o200 == 0;
+    #[cfg(not(unix))]
+    m.permissions().readonly()
 }
 
 /// Whether `real` is in `dir`, by its path or, as a folder may have more than one, by what that folder is.
@@ -268,6 +290,45 @@ mod tests {
         assert_eq!(asked(&at, "a.md"), Ok(()));
         fs::hard_link(&a, at.join("b.md")).unwrap();
         assert_eq!(asked(&at, "a.md"), Err(No::Link));
+    }
+
+    /// Somebody wants it as it is: a swap would not even ask.
+    #[test]
+    fn what_is_read_only_stays_as_it_is() {
+        let (_t, at) = folder();
+        let a = put(&at, "a.md");
+        let was = fs::metadata(&a).unwrap().permissions();
+        let mut no = was.clone();
+        no.set_readonly(true);
+        fs::set_permissions(&a, no.clone()).unwrap();
+        assert_eq!(asked(&at, "a.md"), Err(No::ReadOnly));
+        fs::set_permissions(&a, was.clone()).unwrap();
+        assert_eq!(asked(&at, "a.md"), Ok(()));
+        // The one with its notes too.
+        let n = put(&at, "a.note.md");
+        fs::set_permissions(&n, no).unwrap();
+        assert_eq!(check(&n, &at.join("home"), &at.join("data"), true), Err(No::ReadOnly));
+        fs::set_permissions(&n, was).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Others may write in it, its owner may not.
+            fs::set_permissions(&a, fs::Permissions::from_mode(0o466)).unwrap();
+            assert_eq!(asked(&at, "a.md"), Err(No::ReadOnly));
+        }
+    }
+
+    /// 「锁定」 in the Finder.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_is_locked_stays_as_it_is() {
+        let (_t, at) = folder();
+        let a = put(&at, "a.md");
+        let flag = |f: &str| assert!(std::process::Command::new("/usr/bin/chflags").arg(f).arg(&a).status().unwrap().success());
+        flag("uchg");
+        let locked = asked(&at, "a.md");
+        flag("nouchg");
+        assert_eq!((locked, asked(&at, "a.md")), (Err(No::ReadOnly), Ok(())));
     }
 
     /// The one beside a document is written for its notes, and only where the document is.

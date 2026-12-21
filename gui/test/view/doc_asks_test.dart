@@ -100,6 +100,7 @@ void main() {
       ('waiting', 'full'): 'Mac mini 上的旧版本占满了，先不收新的修改',
       ('waiting', 'login'): '先登录 Mac mini',
       ('stuck', 'place'): '这篇不能在这里改',
+      ('stuck', 'readonly'): '这篇设成了只读，不能改',
       ('stuck', 'gone'): 'Mac mini 没有收下这处修改',
       ('stuck', 'fence'): '批注文件里有一段代码没收尾，要到电脑上处理',
       ('stuck', 'git'): '批注文件有 Git 冲突，要到电脑上处理',

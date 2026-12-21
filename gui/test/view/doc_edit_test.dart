@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart' show HubException;
+import 'package:rapp/l10n/language.dart' show l10nDelegates;
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/doc_edit.dart';
 import 'package:rapp/view/doc_work.dart';
@@ -10,10 +11,13 @@ void main() {
   final box = find.byKey(const Key('doc-write-text')), save = find.byKey(const Key('doc-write-save'));
 
   /// Opens a sheet with a tap; what it gave is in the list.
-  Future<List<bool?>> open(WidgetTester t, Future<bool?> Function(BuildContext c) sheet) async {
+  Future<List<bool?>> open(WidgetTester t, Future<bool?> Function(BuildContext c) sheet, {Locale? locale}) async {
     final gave = <bool?>[];
     await t.pumpWidget(MaterialApp(
       theme: themeDataFor(RappTheme.matrix),
+      locale: locale,
+      supportedLocales: const [Locale('en'), Locale('zh'), Locale('ja')],
+      localizationsDelegates: locale == null ? null : l10nDelegates,
       home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () async => gave.add(await sheet(c)), child: const Text('go')))),
     ));
     await t.tap(find.text('go'));
@@ -70,16 +74,77 @@ void main() {
     expect(gave, [true]);
   });
 
-  testWidgets('a slip beside the sheet loses nothing; Cancel gives it up', (t) async {
+  final cancel = find.byKey(const Key('doc-write-cancel')), dialog = find.byKey(const Key('quit-dialog'));
+
+  testWidgets('a slip beside the sheet loses nothing; Cancel asks first', (t) async {
     final gave = await open(t, (c) => editParagraph(c, old: 'a', save: (_) async => fail('not saved')));
     await t.enterText(box, 'b');
     await t.tapAt(const Offset(10, 10));
     await t.pumpAndSettle();
     expect(box, findsOneWidget);
-    await t.tap(find.byKey(const Key('doc-write-cancel')));
+    await t.tap(cancel);
+    await t.pumpAndSettle();
+    expect(find.text('不要这段了？'), findsOneWidget);
+    await t.tap(find.text('接着写'));
+    await t.pumpAndSettle();
+    expect(gave, isEmpty);
+    expect(t.widget<TextField>(box).controller!.text, 'b');
+    await t.tap(cancel);
+    await t.pumpAndSettle();
+    await t.tap(find.text('不要了'));
     await t.pumpAndSettle();
     expect(gave, [false]);
+    expect(box, findsNothing);
   });
+
+  testWidgets('Cancel asks nothing when nothing was written', (t) async {
+    for (final sheet in <Future<bool?> Function(BuildContext)>[
+      (c) => editParagraph(c, old: 'a', save: (_) async {}),
+      (c) => writeNote(c, quote: 'q', save: (_, _) async {}),
+      (c) => writeNote(c, quote: 'q', text: 'was', save: (_, _) async {}),
+    ]) {
+      final gave = await open(t, sheet);
+      await t.tap(cancel);
+      await t.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(gave, [false]);
+    }
+  });
+
+  testWidgets('Cancel asks before the words of a note go, also those of a sheet that was closed', (t) async {
+    for (final (sheet, write) in <(Future<bool?> Function(BuildContext), String?)>[
+      ((c) => writeNote(c, quote: 'q', save: (_, _) async {}), 'x'),
+      ((c) => writeNote(c, quote: 'q', text: 'was', save: (_, _) async {}), 'was more'),
+      ((c) => writeNote(c, quote: 'q', now: ('half', true), save: (_, _) async {}), null),
+      ((c) => editParagraph(c, old: 'a', now: 'half', save: (_) async {}), null),
+    ]) {
+      final gave = await open(t, sheet);
+      if (write != null) await t.enterText(box, write);
+      await t.tap(cancel);
+      await t.pumpAndSettle();
+      expect(dialog, findsOneWidget);
+      expect(gave, isEmpty);
+      await t.tap(find.byKey(const Key('quit-ok')));
+      await t.pumpAndSettle();
+      expect(gave, [false]);
+    }
+  });
+
+  for (final (lang, question, keep, drop) in [
+    ('en', 'Discard what you wrote?', 'Keep writing', 'Discard'),
+    ('zh', '不要这段了？', '接着写', '不要了'),
+    ('ja', '書いた内容を破棄しますか？', '書き続ける', '破棄'),
+  ]) {
+    testWidgets('that question in $lang', (t) async {
+      await open(t, (c) => editParagraph(c, old: 'a', save: (_) async {}), locale: Locale(lang));
+      await t.enterText(box, 'b');
+      await t.tap(cancel);
+      await t.pumpAndSettle();
+      for (final s in [question, keep, drop]) {
+        expect(find.descendant(of: dialog, matching: find.text(s)), findsOneWidget, reason: s);
+      }
+    });
+  }
 
   testWidgets('more than a request holds is said, and not saved', (t) async {
     await open(t, (c) => editParagraph(c, old: 'a', save: (_) async => fail('too long')));

@@ -702,6 +702,8 @@ void main() {
       await t.enterText(box, 'x');
       await t.tap(find.byKey(const Key('doc-write-cancel')));
       await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('quit-ok')));
+      await t.pumpAndSettle();
       expect(line('draft'), findsNothing);
     });
 
@@ -885,15 +887,18 @@ void main() {
         'Saved on this phone. 2 not sent yet.', 'Saved to mini', 'Editing is off on mini. Your changes stay here.', '2 could not be sent',
         '1 paragraph was changed on both sides. Tap to choose.', '2 paragraphs were changed on both sides. Tap to choose.',
         'Your edit was overwritten. Restore it?', 'This file is source material and is read-only', "This file can't be edited from here",
+        'This file is set to read-only',
       ],
       'zh': [
         '已保存在手机上，2 处还没送出去', '已写进 mini', 'mini 关了修改。你写的都留在手机上', '有 2 处送不出去',
         '有 1 处两边都改了，点开选', '有 2 处两边都改了，点开选', '你改的那句被盖掉了，要恢复吗？', '这篇是原始资料，只能看', '这篇不能在这里改',
+        '这篇设成了只读，不能改',
       ],
       'ja': [
         'このスマートフォンに保存しました。未送信 2 件', 'mini に保存しました', 'mini では編集がオフです。変更はこのスマートフォンに残ります', '2 件を送信できませんでした',
         '1 か所が両方で変更されました。タップして選んでください', '2 か所が両方で変更されました。タップして選んでください',
         'あなたの変更が上書きされました。元に戻しますか？', 'このファイルは元の資料なので、見るだけです', 'このファイルはここでは編集できません',
+        'このファイルは読み取り専用に設定されています',
       ],
     };
     for (final MapEntry(key: lang, value: words) in said.entries) {
@@ -910,6 +915,7 @@ void main() {
           DocMore(write: true, covered: 1),
           DocMore(why: 'vault'),
           DocMore(why: 'link'),
+          DocMore(why: 'readonly'),
         ].indexed) {
           live.desk.bus.add(more);
           await t.pumpAndSettle();
