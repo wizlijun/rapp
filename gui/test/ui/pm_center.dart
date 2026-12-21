@@ -43,7 +43,7 @@ void answerPms(FakeTransport t) {
       'req': m['req'],
       'pms': {
         for (final e in ((doc['projects'] as Map?) ?? const {}).entries)
-          if ((e.value as Map)['pm'] case final pm?) e.key: pm,
+          e.key: ?(e.value as Map)['pm'],
       },
       'gardener': ?(doc['free'] as Map?)?['gardener'],
     });
