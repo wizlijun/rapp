@@ -414,6 +414,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         }
         // Told again and again that an open document changed (live documents spec §5.2): not for a guest.
         Ok(op @ Op::DocWatch { .. }) => crate::docs::serve::request(state, s, &peer, op).await,
+        // Its notes, versions and changes (step 2 spec §13.1): not for a guest either.
+        Ok(op) if op.is_doc() => crate::docs::serve::request(state, s, &peer, op).await,
         Ok(op @ (Op::WatchLabels | Op::SetLabel { .. } | Op::ResetLabel { .. })) => {
             crate::labels::request(state, &mut s, &peer, op).await
         }
