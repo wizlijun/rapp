@@ -1,0 +1,520 @@
+//! Documents the app has open that another device has (live documents spec §6.1). `{"cmd":"doc_watch","tag","on":true,"id",
+//! "addr","fetch"}` follows one, `{"cmd":"doc_watch","tag","on":false}` ends that; neither is answered. The device tells when
+//! the document changes, and then the copy here is brought up to date with `res_get`: the app only hears how it stands,
+//! `{"event":"doc","tag","state"}` with
+//!
+//! - `live`: the copy at `path` is the document as it is now (`rev`, `n`, `at`); `fresh`: it is another than the app was last
+//!   told of, and is to be read again; `git`: Git left marks of a conflict in it;
+//! - `catching`, `late`: it is not, for a second, for ten;
+//! - `away` (`why`: `no_net`, `offline`): the device cannot be asked, which is tried again by itself;
+//! - `still` (`why`: `off`, `old`, `login`, `gone`, `ended`, `too_big`, `denied`): nothing more comes, but after `gone`.
+//!
+//! `fetch`: the person asked for it, so the file is got first, whatever the device says to following it; a `still` then has
+//! `path` and `fresh`. It never ends or marks what else goes on with that device (`link::BESIDE`).
+
+use crate::link::BESIDE;
+use crate::res::{asked, bring, why, Asked, Other, Stop};
+use crate::Hub;
+use anyhow::Result;
+use rapp_conn::netq::Level;
+use rapp_conn::res::{fetch::fetch_refs, refs, store};
+use rapp_conn::Pipe;
+use rapp_net::line::read_json;
+use rapp_net::msg::Op;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{mpsc, watch};
+use tokio::task::{AbortHandle, JoinHandle};
+use tokio::time::{sleep, sleep_until, timeout, Instant};
+
+/// Without a line for so long the device is gone: it sends one every 20 s.
+const SILENT: Duration = Duration::from_secs(40);
+/// The waits before a document is asked for again, the last one from then on.
+const WAITS: [u64; 5] = [1, 2, 4, 8, 15];
+/// One document is got at most this often.
+const GET_EVERY: Duration = Duration::from_secs(1);
+/// When the app hears that the copy is behind, and that it still is.
+const CATCHING: Duration = Duration::from_secs(1);
+const LATE: Duration = Duration::from_secs(10);
+/// A device that was heard for so long is asked again at once when it is lost.
+const STEADY: Duration = Duration::from_secs(5);
+/// How long the pictures of a document hold up its text.
+const REFS_WAIT: Duration = Duration::from_secs(3);
+/// What a device answers that has the document but cannot follow it right now.
+const NOT_NOW: [&str; 3] = ["not ready", "the terminal worker did not answer", "busy"];
+/// What it answers before anybody logged in there.
+const NOT_UP: [&str; 2] = ["not available before login", "other user"];
+
+/// The documents that are followed, by the app's tag.
+#[derive(Default)]
+pub(crate) struct Docs(Mutex<HashMap<String, AbortHandle>>);
+
+impl Docs {
+    fn stop(&self, tag: &str) {
+        if let Some(t) = self.0.lock().unwrap().remove(tag) {
+            t.abort();
+        }
+    }
+
+    pub(crate) fn stop_all(&self) {
+        for (_, t) in self.0.lock().unwrap().drain() {
+            t.abort();
+        }
+    }
+}
+
+/// Follows a good `doc_watch` line, or ends that; false for any other line. Called as the lines are read, so that an end
+/// right behind a start is one.
+pub(crate) fn read(hub: &Arc<Hub>, line: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
+    let (Some("doc_watch"), Some(tag), Some(on)) = (v["cmd"].as_str(), v["tag"].as_str(), v["on"].as_bool()) else { return false };
+    if !on {
+        hub.docs.stop(tag);
+        return true;
+    }
+    let Ok(dest) = place(hub, &v) else { return false };
+    let doc = Doc {
+        hub: hub.clone(),
+        tag: tag.into(),
+        dest,
+        shown: None,
+        have: None,
+        got: false,
+        said: Value::Null,
+        behind: None,
+        next_get: Instant::now(),
+        fails: 0,
+        doubt: false,
+        v: v.clone(),
+    };
+    let task = tokio::spawn(doc.run(v["fetch"] == true));
+    if let Some(was) = hub.docs.0.lock().unwrap().insert(tag.into(), task.abort_handle()) {
+        was.abort();
+    }
+    true
+}
+
+/// Where the copy of the document of `v` is.
+fn place(hub: &Hub, v: &Value) -> Result<PathBuf> {
+    let a = asked(hub, v)?;
+    store::local_path(&a.data, a.id, &a.path).map_err(|e| anyhow::anyhow!(e))
+}
+
+/// The document as its device last told it.
+#[derive(Clone)]
+struct Told {
+    rev: String,
+    n: Value,
+    at: Value,
+    git: bool,
+}
+
+/// What follows once a device was listened to.
+enum Next {
+    /// Nothing: the app was told why.
+    End,
+    /// It is asked again at once.
+    Now,
+    /// It is asked again after a wait.
+    Later,
+}
+
+struct Doc {
+    hub: Arc<Hub>,
+    /// The command.
+    v: Value,
+    tag: String,
+    /// The copy here.
+    dest: PathBuf,
+    /// The `rev` of what the app shows.
+    shown: Option<String>,
+    /// The `rev` of the copy, as far as is known.
+    have: Option<String>,
+    /// The person asked for the file, and it came.
+    got: bool,
+    /// The last event.
+    said: Value,
+    /// Since when the copy may not be the document as it is now.
+    behind: Option<Instant>,
+    next_get: Instant,
+    /// How often in a row it could not be got.
+    fails: usize,
+    /// The copy looks like the file there, but is not: the next get must not go by that.
+    doubt: bool,
+}
+
+/// Cut off when dropped.
+struct Cut<T>(JoinHandle<T>);
+
+impl<T> Drop for Cut<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// A get that runs by itself: dropped, it is told to end, and keeps what has come (`Runs`).
+struct Getting {
+    stop: Stop,
+    task: JoinHandle<Got>,
+}
+
+impl Drop for Getting {
+    fn drop(&mut self) {
+        self.stop.send_replace(true);
+    }
+}
+
+/// What came of a get.
+struct Got {
+    /// The `rev` of the copy now.
+    rev: Option<String>,
+    /// The device had the file, and it is here.
+    ok: bool,
+    /// The copy was taken for the file as it is.
+    same: bool,
+}
+
+impl Doc {
+    async fn run(mut self, fetch: bool) {
+        let hub = self.hub.clone();
+        let (mut pause, mut wake) = (hub.pause_watch(), hub.net.wake.subscribe());
+        pause.mark_unchanged();
+        wake.mark_unchanged();
+        self.shown = rev_of(&self.dest).await;
+        self.have = self.shown.clone();
+        let mut first = fetch;
+        let mut tries = 0;
+        loop {
+            // In the background nothing goes out.
+            while hub.quiet() {
+                if pause.wait_for(|p| !*p).await.is_err() {
+                    return;
+                }
+            }
+            let next = tokio::select! {
+                next = self.listen(&mut first, &mut tries) => next,
+                // What there was is dropped: whether it still lives does not show.
+                _ = roused(&hub, &mut pause, &mut wake) => {
+                    tries = 0;
+                    self.unsure();
+                    continue;
+                }
+            };
+            let wait = match next {
+                Next::End => return,
+                Next::Now => continue,
+                Next::Later => Duration::from_secs(WAITS[tries.min(WAITS.len() - 1)]),
+            };
+            tries += 1;
+            tokio::select! {
+                _ = self.meanwhile(sleep(wait)) => {}
+                _ = roused(&hub, &mut pause, &mut wake) => {
+                    tries = 0;
+                    self.unsure();
+                }
+            }
+        }
+    }
+
+    /// The copy may be old by now. The time counts from here, also for one that was behind already.
+    fn unsure(&mut self) {
+        if self.said["state"] != "away" && !self.said.is_null() {
+            self.behind = Some(Instant::now());
+        }
+    }
+
+    /// Asks the device to tell how the document is, and keeps the copy at that as long as it does.
+    async fn listen(&mut self, fetch: &mut bool, tries: &mut usize) -> Next {
+        let hub = self.hub.clone();
+        if *fetch {
+            self.behind = Some(Instant::now());
+            let mut getting = self.get(None);
+            let got = self.meanwhile(&mut getting.task).await;
+            *fetch = false;
+            if let Ok(g) = got {
+                self.got = g.ok;
+                self.have = g.rev;
+            }
+        }
+        let v = self.v.clone();
+        // Removed from the list of devices meanwhile.
+        let Ok(a) = asked(&hub, &v) else { return self.still("denied").await };
+        let op = Op::DocWatch { term: a.term, path: a.path, have: self.have.clone().unwrap_or_default() };
+        let asking = BESIDE.scope(true, hub.request(&a.host, &op));
+        let (s, head) = match self.meanwhile(asking).await {
+            Ok((s, head, _)) => (s, head),
+            Err(e) => return self.refused(&why(&e), tries).await,
+        };
+        let began = Instant::now();
+        let (mut lines, _reader) = lines_of(s);
+        let mut want = None;
+        if let Some(next) = self.hear(head, &mut want).await {
+            return next;
+        }
+        self.settle(&want, true).await;
+        let mut getting: Option<Getting> = None;
+        loop {
+            let due = want.is_some() && self.behind.is_some() && getting.is_none();
+            if due && Instant::now() >= self.next_get {
+                self.next_get = Instant::now() + GET_EVERY;
+                getting = Some(self.get(want.as_ref().map(|w: &Told| w.rev.clone())));
+                continue;
+            }
+            let get_at = due.then_some(self.next_get);
+            let tell_at = self.tell_at();
+            tokio::select! {
+                biased;
+                got = async { (&mut getting.as_mut().expect("asked").task).await }, if getting.is_some() => {
+                    getting = None;
+                    let got = got.unwrap_or(Got { rev: self.have.clone(), ok: false, same: false });
+                    self.fails = if got.ok { 0 } else { self.fails + 1 };
+                    if self.fails > 0 {
+                        let wait = WAITS[(self.fails - 1).min(WAITS.len() - 1)];
+                        self.next_get = self.next_get.max(Instant::now() + Duration::from_secs(wait));
+                    }
+                    self.have = got.rev;
+                    self.doubt = got.same && want.as_ref().is_some_and(|w| Some(&w.rev) != self.have.as_ref());
+                    self.settle(&want, false).await;
+                }
+                line = lines.recv() => {
+                    let Some(line) = line else { break };
+                    if let Some(next) = self.hear(line, &mut want).await {
+                        return next;
+                    }
+                    self.settle(&want, false).await;
+                }
+                _ = sleep_until(get_at.unwrap_or(began)), if get_at.is_some() => {}
+                _ = sleep_until(tell_at.unwrap_or(began)), if tell_at.is_some() => self.tell_behind().await,
+            }
+        }
+        // Lost. The copy is what it was, but that may not be so for long.
+        self.unsure();
+        if began.elapsed() < STEADY {
+            return Next::Later;
+        }
+        *tries = 0;
+        Next::Now
+    }
+
+    /// Takes in a line of the device. Some: that was the last one.
+    async fn hear(&mut self, line: Value, want: &mut Option<Told>) -> Option<Next> {
+        if line["beat"] == true {
+            return None;
+        }
+        match line["state"].as_str() {
+            Some(state @ ("ok" | "readonly")) => {
+                let rev = line["rev"].as_str().unwrap_or_default().to_string();
+                *want = Some(Told { rev, n: line["n"].clone(), at: line["at"].clone(), git: state == "readonly" });
+                None
+            }
+            // It may come back.
+            Some("gone") => {
+                *want = None;
+                self.still("gone").await;
+                None
+            }
+            Some("off") => Some(self.still("off").await),
+            Some("ended") => Some(self.still("ended").await),
+            Some("too_big") => Some(self.still("too_big").await),
+            _ => None,
+        }
+    }
+
+    /// Tells the app that the copy is the document, when it is; else the copy is behind. `first`: the device was just asked.
+    async fn settle(&mut self, want: &Option<Told>, first: bool) {
+        let Some(want) = want else { return };
+        if self.have.as_ref() != Some(&want.rev) {
+            let away = self.said["state"] == "away";
+            self.behind.get_or_insert_with(Instant::now);
+            if away {
+                self.tell(json!({"state": "catching"})).await;
+            }
+            return;
+        }
+        let fresh = self.have != self.shown;
+        if fresh {
+            let pictures = pictures(self.hub.clone(), self.v.clone(), self.dest.clone());
+            self.meanwhile(pictures).await;
+        }
+        self.behind = None;
+        self.shown = self.have.clone();
+        let ev = json!({"state": "live", "rev": want.rev, "n": want.n, "at": want.at, "path": self.dest, "fresh": fresh, "git": want.git});
+        if fresh || first || self.said != ev {
+            self.tell(ev).await;
+        }
+    }
+
+    /// The device did not take the request.
+    async fn refused(&mut self, why: &str, tries: &mut usize) -> Next {
+        let still = match why {
+            "component_off" => "off",
+            "unknown op" => "old",
+            "password required" | "bad password" | "not trusted" => "login",
+            "no session" => "ended",
+            "too big" => "too_big",
+            "gone" => {
+                self.still("gone").await;
+                *tries = WAITS.len();
+                return Next::Later;
+            }
+            w if NOT_NOW.contains(&w) => {
+                self.behind.get_or_insert_with(Instant::now);
+                if self.said["state"] == "away" {
+                    self.tell(json!({"state": "catching"})).await;
+                }
+                return Next::Later;
+            }
+            // Given up as the app went to the background: it is asked again after that.
+            "offline" if self.hub.quiet() => return Next::Now,
+            w if w == "offline" || NOT_UP.contains(&w) => {
+                let why = if self.hub.net_level() == Some(Level::Down) { "no_net" } else { "offline" };
+                self.behind = None;
+                let ev = json!({"state": "away", "why": why});
+                if self.said != ev {
+                    self.tell(ev).await;
+                }
+                return Next::Later;
+            }
+            _ => "denied",
+        };
+        self.still(still).await
+    }
+
+    async fn still(&mut self, why: &str) -> Next {
+        self.behind = None;
+        let mut ev = json!({"state": "still", "why": why});
+        if self.got {
+            ev["path"] = json!(self.dest);
+            ev["fresh"] = json!(self.have != self.shown);
+            self.shown = self.have.clone();
+        }
+        if self.said != ev {
+            self.tell(ev).await;
+        }
+        Next::End
+    }
+
+    /// When the app is next to hear that the copy is behind.
+    fn tell_at(&self) -> Option<Instant> {
+        let since = self.behind?;
+        match self.said["state"].as_str() {
+            Some("late" | "away") => None,
+            Some("catching") => Some(since + LATE),
+            _ => Some(since + CATCHING),
+        }
+    }
+
+    async fn tell_behind(&mut self) {
+        let late = self.behind.is_some_and(|since| since.elapsed() >= LATE);
+        self.tell(json!({"state": if late { "late" } else { "catching" }})).await;
+    }
+
+    /// `work` to its end; the app hears when that takes long.
+    async fn meanwhile<T>(&mut self, work: impl Future<Output = T>) -> T {
+        let mut work = std::pin::pin!(work);
+        loop {
+            let at = self.tell_at();
+            tokio::select! {
+                biased;
+                r = &mut work => return r,
+                _ = sleep_until(at.unwrap_or_else(Instant::now)), if at.is_some() => self.tell_behind().await,
+            }
+        }
+    }
+
+    /// The event `ev`, whole even if this task is cut off meanwhile.
+    async fn tell(&mut self, ev: Value) {
+        self.said = ev.clone();
+        let mut line = json!({"event": "doc", "tag": self.tag});
+        line.as_object_mut().expect("an object").extend(ev.as_object().expect("an object").clone());
+        let hub = self.hub.clone();
+        let _ = tokio::spawn(async move { hub.emit(line, &None).await }).await;
+    }
+
+    /// Gets the file, unless the copy is `want` already: another page may have got it.
+    fn get(&mut self, want: Option<String>) -> Getting {
+        let (hub, v, dest) = (self.hub.clone(), self.v.clone(), self.dest.clone());
+        let stop = Stop::new(watch::Sender::new(false));
+        let doubt = std::mem::take(&mut self.doubt);
+        let ending = stop.clone();
+        let work = async move {
+            let rev = rev_of(&dest).await;
+            if want.is_some() && rev == want {
+                return Got { rev, ok: true, same: false };
+            }
+            if doubt {
+                let at = dest.clone();
+                let _ = tokio::task::spawn_blocking(move || store::doubt(&at)).await;
+            }
+            let got = async {
+                let a = asked(&hub, &v)?;
+                let other = Other { hub: &hub, host: a.host.clone(), stop: ending, far: None };
+                bring(&hub, &a, &other, None, None).await
+            };
+            let r = got.await.map(|(r, _)| r).unwrap_or(Value::Null);
+            let ok = r["ok"] == true && r["stale"] != true;
+            Got { rev: rev_of(&dest).await, ok, same: ok && r["fresh"] != true }
+        };
+        Getting { stop, task: tokio::spawn(BESIDE.scope(true, work)) }
+    }
+}
+
+/// Once the app is back in the foreground or the network changed; with a hub that is quiet in the background, also when
+/// the app goes there.
+async fn roused(hub: &Hub, pause: &mut watch::Receiver<bool>, wake: &mut watch::Receiver<u64>) {
+    loop {
+        tokio::select! {
+            Ok(()) = pause.changed() => if !*pause.borrow_and_update() || hub.quiet() {
+                return;
+            },
+            Ok(()) = wake.changed() => return,
+            else => std::future::pending().await,
+        }
+    }
+}
+
+/// The lines out of `s` until it ends or is silent. They are read by themselves: half a line must not be lost.
+fn lines_of(mut s: Pipe) -> (mpsc::Receiver<Value>, Cut<()>) {
+    let (tx, rx) = mpsc::channel(16);
+    let read = async move {
+        while let Ok(Ok(v)) = timeout(SILENT, read_json(&mut s)).await {
+            if tx.send(v).await.is_err() {
+                return;
+            }
+        }
+    };
+    (rx, Cut(tokio::spawn(read)))
+}
+
+/// The `rev` of the file at `path`; None when there is none.
+async fn rev_of(path: &Path) -> Option<String> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || std::fs::read(path).ok().map(|b| rapp_docs::rev(&b))).await.ok().flatten()
+}
+
+/// Gets the pictures the document names that are not here yet. They go on coming when that takes longer than it may.
+async fn pictures(hub: Arc<Hub>, v: Value, dest: PathBuf) {
+    let work = async move {
+        let Ok(a) = asked(&hub, &v) else { return };
+        let (id, data, path) = (a.id.to_string(), a.data.clone(), a.path.clone());
+        let at = dest.clone();
+        let missing = move || {
+            let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+            let named = refs::text(&at).map_or_else(Vec::new, |t| refs::named(&t, dir));
+            named.iter().any(|f| store::local_path(&data, &id, f).is_ok_and(|p| !p.exists()))
+        };
+        if !tokio::task::spawn_blocking(missing).await.unwrap_or(false) {
+            return;
+        }
+        let Asked { id, term, path, host, home, data, .. } = a;
+        let other = Other { hub: &hub, host, stop: Stop::new(watch::Sender::new(false)), far: None };
+        for line in fetch_refs(&data, id, &other, &term, &path, &dest).await {
+            crate::res::note(&hub, home.clone(), data.clone(), line).await;
+        }
+    };
+    let _ = timeout(REFS_WAIT, tokio::spawn(BESIDE.scope(true, work))).await;
+}

@@ -57,10 +57,17 @@ const RECHECK_GAP: Duration = Duration::from_secs(10);
 tokio::task_local! {
     /// Set around presence probes: they must leave hub.log alone (no `route`, no `reconnecting`).
     pub static QUIET: bool;
+    /// Set around what follows an open document (`docs`), which asks again and again by itself: it leaves hub.log alone and
+    /// marks no host as one that asks for its password.
+    pub static BESIDE: bool;
 }
 
 fn quiet() -> bool {
     QUIET.try_with(|q| *q).unwrap_or(false)
+}
+
+fn beside() -> bool {
+    BESIDE.try_with(|b| *b).unwrap_or(false)
 }
 
 /// How a host is reached: over a QUIC connection of ours, or by a stream through the relay per request.
@@ -213,6 +220,7 @@ fn aside(op: &Op) -> bool {
             | Op::CanvasFiles { .. }
             | Op::ProjectFile { .. }
             | Op::CanvasPlace { .. }
+            | Op::DocWatch { .. }
     )
 }
 
@@ -544,6 +552,9 @@ impl Hub {
     /// forgets an earlier `unknown id`); a probe asks only as `probe_asks_relay` says.
     fn asks_relay(&self, host: &Host) -> bool {
         let mut seen = self.relay_seen.lock().unwrap();
+        if beside() {
+            return seen.get(&host.id) != Some(&false);
+        }
         if !quiet() {
             if seen.get(&host.id) == Some(&false) {
                 seen.remove(&host.id);
@@ -571,7 +582,7 @@ impl Hub {
     async fn establish_forced(&self, host: &Host) -> Result<Link> {
         // The relay counts `unknown id` against B: a probe does not ask again about a host it said it
         // does not know (as `asks_relay`); the user acting on the host asks, and its answer is stored.
-        if quiet() && self.relay_seen.lock().unwrap().get(&host.id) == Some(&false) {
+        if (quiet() || beside()) && self.relay_seen.lock().unwrap().get(&host.id) == Some(&false) {
             bail!("unknown id");
         }
         let relay = tokio::time::timeout(RELAY_WAIT, self.relay())
@@ -950,6 +961,7 @@ impl Hub {
             let mut r = self.refusals.lock().unwrap();
             match refused {
                 None => r.heard(id, since, None),
+                Some(_) if beside() => false,
                 Some(e) if wants_password(e) => r.heard(id, since, Some(&e.to_string())),
                 Some(_) => false,
             }
@@ -1087,7 +1099,7 @@ impl Hub {
         if let Some(a) = addr {
             v["addr"] = a.into();
         }
-        if quiet() {
+        if quiet() || beside() {
             return;
         }
         let lvl = if result.is_ok() { Lvl::Info } else { Lvl::Warn };
@@ -1261,7 +1273,7 @@ impl Hub {
     }
 
     async fn request_now(&self, host: &Host, op: &Op) -> Result<(Pipe, Value, &'static str)> {
-        if !quiet() {
+        if !quiet() && !beside() {
             // The user is acting on this host: presence may try it again.
             self.probe_halt.lock().unwrap().remove(&host.id);
         }
@@ -1290,7 +1302,7 @@ impl Hub {
                     self.forget_if_dead(&host.id, &link, op);
                     return Err(e);
                 }
-                Err(e) if quiet() => drop(e),
+                Err(e) if quiet() || beside() => drop(e),
                 Err(e) => self.log.msg(Lvl::Warn, format_args!("{} via {}: {e:#}; reconnecting", host.id, link.path())),
                 Ok(x) => return finish(x, link.path()),
             }

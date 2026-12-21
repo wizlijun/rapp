@@ -9,6 +9,7 @@ mod canvas;
 mod components;
 mod ctx_pm;
 mod diag;
+mod docs;
 mod trust;
 mod host_profile;
 mod host_settings;
@@ -185,6 +186,8 @@ pub(crate) struct Hub {
     taken: register::Taken,
     /// The files being got from other devices and sent to them (`res`).
     runs: res::Runs,
+    /// The open documents that are followed (`docs`).
+    docs: docs::Docs,
 }
 
 pub async fn run<R, W>(opts: Opts, input: R, output: W) -> Result<()>
@@ -224,6 +227,10 @@ where
                 hub.set_folded(ids);
                 continue;
             }
+            // And for a document: the end of following it finds what it ends.
+            if docs::read(&hub, &line) {
+                continue;
+            }
             let (hub, stop) = (hub.clone(), hub.runs.read(&line));
             tokio::spawn(async move { hub.command(&line, stop).await });
         }
@@ -247,6 +254,7 @@ where
     if let Some(p) = hub.ports.get() {
         p.stop();
     }
+    hub.docs.stop_all();
     read?;
     hub.close_all().await;
     if let Some(c) = hub.relay.lock().await.take() {
@@ -333,6 +341,7 @@ where
         ports: Default::default(),
         taken: Default::default(),
         runs: Default::default(),
+        docs: Default::default(),
     }))
 }
 
@@ -649,6 +658,11 @@ impl Hub {
                 let paused = v.get("paused").and_then(Value::as_bool).context("missing paused")?;
                 self.set_paused(paused);
                 return Ok(None);
+            }
+            // A good one never gets here (`docs::read`).
+            Some("doc_watch") => {
+                res::asked(self, v)?;
+                bail!("bad doc_watch");
             }
             // A well-formed one never gets here (`folded_ids`).
             Some("folded") => bail!("bad ids"),

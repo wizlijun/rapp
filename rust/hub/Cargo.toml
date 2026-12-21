@@ -23,6 +23,7 @@ rapp-ports.workspace = true
 rapp-applock.workspace = true
 rapp-canvas.workspace = true
 rapp-ctx.workspace = true
+rapp-docs.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
