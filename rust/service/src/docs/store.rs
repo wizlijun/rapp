@@ -4,6 +4,7 @@
 //! docs.json               {"version":1,"epoch":"e_…","docs":{"d_…":{"path":"…"}}}
 //! d_…/log.ndjson          a line for each version
 //! d_…/v/<rev>             the content of one, the same only once
+//! d_…/done.ndjson         what each change was answered
 //! docs.json.bad-<ms>      a list that made no sense, as it was; the newest 3
 //! lost/<ms>/d_…           folders of a list that is gone, set aside then
 //! ```
@@ -14,6 +15,7 @@
 use rapp_docs::log::{How, Row};
 use rapp_docs::{doc_id, prune};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -38,6 +40,8 @@ pub struct Kept {
     pub at: u64,
     /// Whether it is on the disk; if not, see [`Store::trouble`].
     pub stored: bool,
+    /// It was not the last one already.
+    pub new: bool,
 }
 
 /// Why versions are not kept.
@@ -118,6 +122,15 @@ impl Store {
     pub fn note(&self, path: &Path, bytes: &[u8], now_ms: u64, unseen_ms: Option<u64>) -> Kept {
         // Opening the document is no change of it.
         let came_ms = unseen_ms.map_or(now_ms, |c| c.min(now_ms));
+        self.put(path, bytes, now_ms, came_ms, (How::External, None, None))
+    }
+
+    /// `bytes` were just written to the document at `path`: a new version, unless that is what it was.
+    pub(super) fn add(&self, path: &Path, bytes: &[u8], now_ms: u64, how: How, by: Option<&str>, mid: Option<&str>) -> Kept {
+        self.put(path, bytes, now_ms, now_ms, (how, by, mid))
+    }
+
+    fn put(&self, path: &Path, bytes: &[u8], now_ms: u64, came_ms: u64, (how, by, mid): (How, Option<&str>, Option<&str>)) -> Kept {
         let path = path.to_string_lossy();
         let (doc, rev) = (doc_id(&path), rapp_docs::rev(bytes));
         let mut guard = self.inner.lock().unwrap();
@@ -134,12 +147,13 @@ impl Store {
                 // As if there were none, and the log is not touched as long as it cannot be read.
                 Err(e) => {
                     *self.trouble.lock().unwrap() = Some(trouble_of(&e));
-                    return Kept { doc, epoch, n: 1, rev, at: came_ms, stored: false };
+                    return Kept { doc, epoch, n: 1, rev, at: came_ms, stored: false, new: true };
                 }
             }
         }
         let d = inner.docs.get_mut(&doc).expect("loaded");
         let same = d.last.as_ref().filter(|l| l.rev == rev);
+        let new = same.is_none();
         let row = match same {
             Some(l) => l.clone(),
             None => Row {
@@ -147,9 +161,9 @@ impl Store {
                 rev,
                 prev: d.last.as_ref().map(|l| l.rev.clone()),
                 at: came_ms,
-                how: How::External,
-                by: None,
-                mid: None,
+                how,
+                by: by.map(String::from),
+                mid: mid.map(String::from),
                 bytes: bytes.len() as u64,
             },
         };
@@ -166,7 +180,81 @@ impl Store {
         };
         let (n, rev, at) = (row.n, row.rev.clone(), row.at);
         inner.docs.get_mut(&doc).expect("loaded").last = Some(row);
-        Kept { doc, epoch, n, rev, at, stored }
+        Kept { doc, epoch, n, rev, at, stored, new }
+    }
+
+    /// Where all of it is.
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The folder of the document at `path`; there once a version of it was kept.
+    pub(super) fn folder(&self, path: &Path) -> PathBuf {
+        self.dir.join(doc_id(&path.to_string_lossy()))
+    }
+
+    /// Makes the folder of `at`, if that is in the store.
+    pub(super) fn make_room(&self, at: &Path) -> std::io::Result<()> {
+        for d in at.ancestors().skip(1).take_while(|d| d.starts_with(&self.dir)).collect::<Vec<_>>().into_iter().rev() {
+            private_dir(d)?;
+        }
+        Ok(())
+    }
+
+    /// Writes a file of the store as the store does: private, on the disk once it returns; with `add` at its end.
+    pub(super) fn save(&self, at: &Path, bytes: &[u8], add: bool) -> std::io::Result<()> {
+        self.make_room(at)?;
+        (self.write)(at, bytes, add && at.exists())
+    }
+
+    /// The versions of the document at `path`, the oldest first.
+    pub(super) fn rows(&self, path: &Path, now_ms: u64) -> Vec<Row> {
+        let doc = doc_id(&path.to_string_lossy());
+        let mut guard = self.inner.lock().unwrap();
+        let inner = &mut *guard;
+        let _ = self.open(inner, now_ms);
+        if !inner.docs.contains_key(&doc) {
+            let index = inner.index.as_ref().expect("opened");
+            // A folder the list does not name is somebody else's, unless the list was made again.
+            if !index.docs.contains_key(&doc) && index.rebuilt.is_none() {
+                return vec![];
+            }
+            let Ok(d) = self.load(&doc) else { return vec![] };
+            inner.docs.insert(doc.clone(), d);
+        }
+        inner.docs[&doc].rows.clone()
+    }
+
+    /// The content of version `rev` of the document at `path`; None when it is not kept (any more).
+    pub(super) fn content(&self, path: &Path, rev: &str) -> Option<Vec<u8>> {
+        // It is a name of a file.
+        let good = rev.len() == 64 && rev.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        good.then(|| std::fs::read(self.folder(path).join("v").join(rev)).ok()).flatten()
+    }
+
+    /// Puts `bytes` where the content of a version goes, before there is a line for it.
+    pub(super) fn hold(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let at = self.folder(path).join("v").join(rapp_docs::rev(bytes));
+        if at.exists() {
+            return Ok(());
+        }
+        self.save(&at, bytes, false)
+    }
+
+    /// What the change `mid` of the document at `path` was answered, if it was: the first answer stands.
+    pub(super) fn answered(&self, path: &Path, mid: &str) -> Option<Value> {
+        let text = std::fs::read(self.folder(path).join("done.ndjson")).ok()?;
+        let said = |l: &str| serde_json::from_str::<Value>(l).ok().filter(|v| v["mid"] == mid).map(|v| v["answer"].clone());
+        String::from_utf8_lossy(&text).lines().find_map(said)
+    }
+
+    /// Keeps the answer to `mid`, for when it is asked again.
+    pub(super) fn answer(&self, path: &Path, mid: &str, now_ms: u64, answer: &Value) -> std::io::Result<()> {
+        let at = self.folder(path).join("done.ndjson");
+        // One that was cut off must not spoil this one.
+        let whole = std::fs::read(&at).map_or(true, |b| b.is_empty() || b.ends_with(b"\n"));
+        let line = format!("{}{}\n", if whole { "" } else { "\n" }, json!({"mid": mid, "at": now_ms, "answer": answer}));
+        self.save(&at, line.as_bytes(), true)
     }
 
     /// Drops the versions that are not to stay (`rapp_docs::prune`). What cannot be done now is done the next time.
@@ -419,7 +507,7 @@ fn to_disk(path: &Path, bytes: &[u8], add: bool) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -524,7 +612,7 @@ mod tests {
     }
 
     /// A store whose writes fail with `kind` while the flag is up.
-    fn failing(home: &Path, kind: std::io::ErrorKind) -> (Store, Arc<AtomicBool>) {
+    pub(in crate::docs) fn failing(home: &Path, kind: std::io::ErrorKind) -> (Store, Arc<AtomicBool>) {
         let full = Arc::new(AtomicBool::new(false));
         let up = full.clone();
         let write: Write = Arc::new(move |p, b, add| if up.load(Ordering::SeqCst) { Err(kind.into()) } else { to_disk(p, b, add) });

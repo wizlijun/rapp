@@ -1,7 +1,9 @@
 //! Looking at the documents that are open elsewhere (live documents spec §5.1). Each has a task of its own, so that a disk
 //! that hangs holds up nobody else's. The component's `run` starts and ends them; without it nothing is looked at.
 
+use super::place;
 use super::store::{Store, Trouble};
+use super::write::{self, Writing};
 use super::Docs;
 use crate::res::local::{now_ms, open_file};
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,7 +109,10 @@ struct Entry {
 
 /// What the requests and the running component share.
 pub(super) struct Shared {
+    /// The device's `local/`.
+    pub home: PathBuf,
     pub store: Store,
+    pub writing: Writing,
     /// By path, links followed.
     open: Mutex<BTreeMap<PathBuf, Entry>>,
     ids: AtomicU64,
@@ -132,7 +137,7 @@ pub(super) struct Touched {
 }
 
 impl Touched {
-    fn add(&self, path: &Path) {
+    pub fn add(&self, path: &Path) {
         self.docs.lock().unwrap().insert(path.into());
         self.told.notify_one();
     }
@@ -140,8 +145,14 @@ impl Touched {
 
 impl Shared {
     pub fn new(home: &Path) -> Shared {
+        Shared::with(home, Store::new(home))
+    }
+
+    pub fn with(home: &Path, store: Store) -> Shared {
         Shared {
-            store: Store::new(home),
+            home: home.into(),
+            store,
+            writing: Writing::default(),
             open: Mutex::default(),
             ids: AtomicU64::new(0),
             wake: Notify::new(),
@@ -151,6 +162,19 @@ impl Shared {
             write: watch::channel(false).0,
             more: watch::channel(0).0,
             touched: Touched::default(),
+        }
+    }
+
+    /// Something `Docs::more` says may have changed: those who watch are told if it did.
+    pub fn tell_more(&self) {
+        self.more.send_modify(|n| *n += 1);
+    }
+
+    /// Changes what those who watch the document at `path` know, if anybody does.
+    pub fn told(&self, path: &Path, change: impl FnOnce(&mut Now)) {
+        let open = self.open.lock().unwrap();
+        if let Some(e) = open.get(path).filter(|e| e.tx.borrow().is_some()) {
+            say(&e.tx, path, change);
         }
     }
 }
@@ -212,6 +236,9 @@ impl Docs {
         stays: impl Fn() -> Option<bool>,
     ) -> anyhow::Result<()> {
         let s = &self.shared;
+        // Before anybody may write again.
+        let shared = s.clone();
+        tokio::task::spawn_blocking(move || shared.recover()).await?;
         let mut up = Up::now(s);
         let mut tasks = JoinSet::new();
         let mut on: BTreeMap<u64, AbortHandle> = BTreeMap::new();
@@ -374,27 +401,36 @@ struct Doc {
     tx: watch::Sender<Option<Now>>,
     /// The file as it was last taken in.
     last: Option<Stamp>,
+    /// The `.note.md` beside it, as it was last seen; None: not looked at yet.
+    note: Option<Option<Stamp>>,
 }
 
 async fn follow(shared: Arc<Shared>, path: PathBuf, tx: watch::Sender<Option<Now>>) {
-    let mut doc = Doc { shared, path, tx, last: None };
+    let mut doc = Doc { shared, path, tx, last: None, note: None };
     let mut missing: Option<Instant> = None;
     loop {
         if doc.step().await {
             missing = None;
         } else if missing.get_or_insert_with(Instant::now).elapsed() >= GONE_AFTER {
             doc.last = None;
-            doc.say(|now| now.state = DocState::Gone);
+            say(&doc.tx, &doc.path, |now| now.state = DocState::Gone);
         }
         sleep(EVERY).await;
     }
 }
 
 impl Doc {
-    async fn look(&self) -> Option<Stamp> {
+    async fn look(&mut self) -> Option<Stamp> {
         self.shared.looks.fetch_add(1, Ordering::Relaxed);
         let path = self.path.clone();
-        tokio::task::spawn_blocking(move || stamp(&path)).await.ok().flatten()
+        let work = move || (stamp(&path), place::companion(&path).and_then(|p| stamp(&p)));
+        let (seen, note) = tokio::task::spawn_blocking(work).await.ok()?;
+        // Its notes are written there by note.md too.
+        if self.note.replace(note).is_some_and(|was| was != note) {
+            self.shared.touched.add(&self.path);
+            self.shared.tell_more();
+        }
+        seen
     }
 
     /// Looks once, and takes in what changed. False: there is no file that can be read.
@@ -426,56 +462,58 @@ impl Doc {
     /// Reads the file, seen as `seen`, and says what it is. None: it changed meanwhile, unless it is taken `anyway`.
     /// `Some(false)`: it cannot be read.
     async fn take(&mut self, seen: Stamp, anyway: bool) -> Option<bool> {
-        let (path, shared) = (self.path.clone(), self.shared.clone());
+        let (path, shared, tx) = (self.path.clone(), self.shared.clone(), self.tx.clone());
         // What it is at the first look, it may have been for long.
         let unseen_ms = if self.tx.borrow().is_none() { seen.changed_ms() } else { None };
-        let work = move || match read(&path, seen) {
-            Read1::Bytes(_, false) if !anyway => Err(None),
-            Read1::Bytes(bytes, _) => {
-                let kept = shared.store.note(&path, &bytes, now_ms(), unseen_ms);
-                let marks = rapp_docs::has_conflict_marks(&String::from_utf8_lossy(&bytes));
-                Ok(Some((kept, bytes.len() as u64, marks)))
+        let work = move || {
+            // Until it is told: what is written meanwhile comes after it, for everybody.
+            let lock = shared.writing.lock(&path);
+            let _mine = write::hold(&lock);
+            match read(&path, seen) {
+                Read1::Bytes(_, false) if !anyway => return None,
+                Read1::Bytes(bytes, _) => {
+                    let kept = shared.saw(&path, &bytes, unseen_ms);
+                    let marks = rapp_docs::has_conflict_marks(&String::from_utf8_lossy(&bytes));
+                    let state = if marks { DocState::Readonly } else { DocState::Ok };
+                    let size = bytes.len() as u64;
+                    let next = Now { doc: kept.doc, epoch: kept.epoch, n: kept.n, rev: kept.rev, size, at: kept.at, state };
+                    if say(&tx, &path, |now| *now = next) {
+                        shared.touched.add(&path);
+                    }
+                    // How it was kept may be told anew.
+                    shared.wake.notify_one();
+                }
+                Read1::TooBig => drop(say(&tx, &path, |now| now.state = DocState::TooBig)),
+                Read1::No => return Some(false),
             }
-            Read1::TooBig => Ok(None),
-            Read1::No => Err(Some(false)),
+            Some(true)
         };
         // A panic there is one here.
         let got = tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
-        match got {
-            Err(why) => return why,
-            Ok(None) => drop(self.say(|now| now.state = DocState::TooBig)),
-            Ok(Some((kept, size, marks))) => {
-                let state = if marks { DocState::Readonly } else { DocState::Ok };
-                let next = Now { doc: kept.doc, epoch: kept.epoch, n: kept.n, rev: kept.rev, size, at: kept.at, state };
-                if self.say(|now| *now = next) {
-                    self.shared.touched.add(&self.path);
-                }
-                // How it was kept may be told anew.
-                self.shared.wake.notify_one();
-            }
+        if got == Some(true) {
+            self.last = Some(seen);
         }
-        self.last = Some(seen);
-        Some(true)
+        got
     }
+}
 
-    /// Changes what is known of the document; those that watch it hear of it only if it is another then, which it says.
-    fn say(&self, change: impl FnOnce(&mut Now)) -> bool {
-        self.tx.send_if_modified(|now| {
-            let mut next = now.clone().unwrap_or_else(|| Now {
-                doc: rapp_docs::doc_id(&self.path.to_string_lossy()),
-                epoch: String::new(),
-                n: 0,
-                rev: String::new(),
-                size: 0,
-                at: now_ms(),
-                state: DocState::Gone,
-            });
-            change(&mut next);
-            let other = now.as_ref() != Some(&next);
-            *now = Some(next);
-            other
-        })
-    }
+/// Changes what is known of the document at `path`; those that watch it hear of it only if it is another then, which it says.
+fn say(tx: &watch::Sender<Option<Now>>, path: &Path, change: impl FnOnce(&mut Now)) -> bool {
+    tx.send_if_modified(|now| {
+        let mut next = now.clone().unwrap_or_else(|| Now {
+            doc: rapp_docs::doc_id(&path.to_string_lossy()),
+            epoch: String::new(),
+            n: 0,
+            rev: String::new(),
+            size: 0,
+            at: now_ms(),
+            state: DocState::Gone,
+        });
+        change(&mut next);
+        let other = now.as_ref() != Some(&next);
+        *now = Some(next);
+        other
+    })
 }
 
 #[cfg(test)]

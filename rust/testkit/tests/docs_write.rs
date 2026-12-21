@@ -208,6 +208,30 @@ async fn the_switch_is_a_setting() {
     assert_eq!(news(&mut old).await, json!({"ok":true,"state":"off"}));
 }
 
+/// Why one document cannot be written while others can.
+#[tokio::test]
+async fn why_not_is_told_with_the_first_line() {
+    let p = Pair::start().await;
+    p.set(json!({"config":{"write":true}})).await;
+    std::fs::create_dir_all(p.a.files.join("v/.notemd")).unwrap();
+    std::fs::create_dir_all(p.a.files.join("v/ssot")).unwrap();
+    std::fs::write(p.a.files.join("v/.notemd/vault-id"), "x").unwrap();
+    let marks = "<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n";
+    for (name, text, why) in [("a.md", MD, json!(null)), ("v/ssot/a.md", MD, json!("vault")), ("v/b.md", MD, json!(null)), ("v/b.note.md", "- x\n", json!("kind")), ("git.md", marks, json!("git"))] {
+        let (f, _) = p.a.hand(WORK, name, text.as_bytes()).await;
+        let mut s = p.watch(&f, 2).await;
+        let r = line(&mut s).await;
+        assert_eq!((&r["more"]["write"], &r["more"]["why"]), (&json!(why.is_null()), &why), "{name}: {r}");
+        if name == "git.md" {
+            std::fs::write(&f, MD).unwrap();
+            // In either order.
+            let two = [news(&mut s).await, news(&mut s).await];
+            assert!(two.iter().any(|l| l["state"] == "ok"), "{two:?}");
+            assert!(two.iter().any(|l| l["more"]["write"] == true && l["more"]["why"].is_null()), "{two:?}");
+        }
+    }
+}
+
 /// The phone tries again and again: what it is refused is not in the record of accesses the user sees.
 #[tokio::test]
 async fn what_is_refused_is_not_in_the_record() {

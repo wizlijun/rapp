@@ -8,6 +8,9 @@ use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 
+/// The component has come up: goes on with what was taken in and is not in a file yet.
+pub(super) async fn start(_state: &Arc<State>) {}
+
 /// `doc_notes`: its answer (§13.1).
 pub(super) async fn read(_state: &Arc<State>, _at: &At) -> Value {
     err(NOT_READY)

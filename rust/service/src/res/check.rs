@@ -165,7 +165,7 @@ fn same(a: &str, b: &str, blind: bool) -> bool {
 }
 
 /// Whether `a` is `b` or under it, by path components; case-blind where the file system is.
-pub(super) fn under(a: &Path, b: &Path) -> bool {
+pub(crate) fn under(a: &Path, b: &Path) -> bool {
     if cfg!(any(target_os = "macos", windows)) {
         let (mut x, mut y) = (a.components(), b.components());
         loop {
