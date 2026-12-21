@@ -1755,6 +1755,32 @@ class PhoneL10nZh extends PhoneL10n {
   String get docDropOk => '不要了';
 
   @override
+  String get docOverlap => '这句已经有批注了';
+
+  @override
+  String get docNoNote => '这条批注已经不在了';
+
+  @override
+  String get docNoVersion => '那一版已经清掉了';
+
+  @override
+  String get docGone => '文件不见了';
+
+  @override
+  String get docEnded => '那个终端结束了，改不了了';
+
+  @override
+  String get docNoEditHere => '这里改不了，选旁边的一段';
+
+  @override
+  String get docVersionGit => '那一版里有 Git 冲突记号，不能退回';
+
+  @override
+  String docUnsent(int n) {
+    return '$n 处还没送出去';
+  }
+
+  @override
   String get docNotesFence => '批注文件里有一段代码没收尾，要到电脑上处理';
 
   @override

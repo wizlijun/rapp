@@ -592,6 +592,17 @@ impl Doc {
     }
 }
 
+/// Gets the document of a `res_get` by [`again`]: where its copy is, and how long it is.
+pub(crate) async fn kept_open(hub: &Hub, v: &Value) -> Result<(PathBuf, u64)> {
+    let dest = {
+        let a = asked(hub, v)?;
+        store::local_path(&a.data, a.id, &a.path).map_err(|e| anyhow::anyhow!(e))?
+    };
+    again(hub, v, &dest).await?;
+    let bytes = tokio::fs::metadata(&dest).await?.len();
+    Ok((dest, bytes))
+}
+
 /// Gets the document as it is now by the other way (`doc_get`), and gives its `rev`.
 async fn again(hub: &Hub, v: &Value, dest: &Path) -> Result<String> {
     let Asked { term, path, host, data, .. } = asked(hub, v)?;

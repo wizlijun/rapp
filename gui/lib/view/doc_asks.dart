@@ -215,11 +215,19 @@ class _DocOutPageState extends State<DocOutPage> {
       'login' => w.docLogin(device),
       'busy' => w.docWaiting,
       'full' => w.docKeptFull(device),
-      'git' => i['kind'] == 'note' ? w.docNotesGit : w.viewLiveGit,
+      'git' => switch (i['kind']) { 'note' => w.docNotesGit, 'restore' => w.docVersionGit, _ => w.viewLiveGit },
       'fence' => w.docNotesFence,
       _ when i['state'] != 'stuck' => null,
       // Those of the service (rust/service/src/docs/place.rs).
       'vault' || 'place' || 'kind' || 'too_big' || 'link' || 'owner' || 'readonly' || 'fs' => DocWork.whyNotWord(w, i['why'] as String),
+      // And why a change cannot be made there (put.rs, notes.rs, rapp-docs `marks`).
+      'overlap' => w.docOverlap,
+      'no_place' => w.docNoPlace,
+      'no_note' => w.docNoNote,
+      'no version' => w.docNoVersion,
+      'gone' => w.docGone,
+      'no session' || 'not handed over' => w.docEnded,
+      'too big' => w.docNotHere,
       _ => w.docNotTaken(device),
     };
   }

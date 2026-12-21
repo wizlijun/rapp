@@ -215,6 +215,9 @@ class DocWork extends ChangeNotifier {
   /// Why the document is not followed there ([LiveDoc.offWhy]); null: it is.
   String? _off;
 
+  /// Nothing gets into the document any more ([LiveDoc.over]).
+  var _over = false;
+
   /// How many conflicts and stuck changes there were before anything waited.
   var _before = (conflicts: 0, stuck: 0);
 
@@ -226,7 +229,7 @@ class DocWork extends ChangeNotifier {
   Timer? _savedFor;
   static const _savedShown = Duration(seconds: 4);
 
-  bool get canWrite => _more?.write ?? false;
+  bool get canWrite => (_more?.write ?? false) && !_over;
 
   /// How many notes somebody still has to do something about.
   int get openNotes => _notes?.where((n) => !n.settled).length ?? 0;
@@ -259,15 +262,16 @@ class DocWork extends ChangeNotifier {
   }
 
   /// How the document stands ([LiveDoc]): [live], its device can be asked; [off], why it is not followed there, so that nothing
-  /// can be done with it.
-  void stood({required bool live, required String? off}) {
+  /// can be done with it; [over], it is there no more.
+  void stood({required bool live, required String? off, bool over = false}) {
     if (_disposed) return;
     final came = live && !_live;
     _live = live;
     // What could not be got while it was away.
     if (came && _notesFailed) unawaited(loadNotes());
-    if (_off == off) return;
+    if (_off == off && _over == over) return;
     _off = off;
+    _over = over;
     if (_more != null) notifyListeners();
   }
 
@@ -316,10 +320,13 @@ class DocWork extends ChangeNotifier {
     // Switched off there, only what is still here is worth a word.
     if (_off case final off?) {
       final text = switch (off) { 'off' => w.docEditOff(device), 'old' => w.docOld(device), _ => w.docSavedHere(m.waiting) };
-      return [if (m.waiting > 0) (id: 'waiting', text: text, calm: off != 'off' && off != 'old', to: DocLineTo.out)];
+      return [
+        if (m.stuck > 0) (id: 'stuck', text: w.docStuck(m.stuck), calm: false, to: DocLineTo.out),
+        if (m.waiting > 0) (id: 'waiting', text: text, calm: off != 'off' && off != 'old', to: DocLineTo.out),
+      ];
     }
     return [
-      if (m.write && draft != null) (id: 'draft', text: w.docDraft, calm: false, to: DocLineTo.draft),
+      if (canWrite && draft != null) (id: 'draft', text: w.docDraft, calm: false, to: DocLineTo.draft),
       if (m.conflicts > 0)
         (id: 'conflicts', text: m.conflicts == 1 ? w.docConflictOne : w.docConflictMany(m.conflicts), calm: false, to: DocLineTo.asks),
       if (m.covered > 0) (id: 'covered', text: w.docCovered, calm: false, to: DocLineTo.asks),

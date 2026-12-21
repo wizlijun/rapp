@@ -36,6 +36,24 @@ pub enum Applied {
 
 /// `text` with the change `e`. Nothing else in it changes.
 pub fn apply(text: &str, e: &Edit) -> Applied {
+    apply_among(text, e, 1)
+}
+
+/// In how many places of `text`, which `e` was made on, its `old` is: as a whole and under its heading.
+pub fn places(text: &str, e: &Edit) -> usize {
+    let old = e.old.replace("\r\n", "\n");
+    let seen = Seen::new(text);
+    let (words, there) = whole_places(&seen, old.trim_matches('\n'), e);
+    alike_places(&seen, &there, &e.want(&words))
+}
+
+fn alike_places(seen: &Seen, there: &[Range<usize>], want: &Want) -> usize {
+    there.iter().filter(|r| want.heading.is_empty() || seen.under(r, want)).count()
+}
+
+/// [`apply`] for a change that was made where [`places`] was `among`: with fewer of them left, one of the others is not taken for
+/// the one that was meant.
+pub fn apply_among(text: &str, e: &Edit, among: usize) -> Applied {
     let old = e.old.replace("\r\n", "\n");
     let old = old.trim_matches('\n');
     let new = e.new.replace("\r\n", "\n");
@@ -44,7 +62,7 @@ pub fn apply(text: &str, e: &Edit) -> Applied {
         return Applied::Conflict;
     }
     let seen = Seen::new(text);
-    let Some((at, _)) = the_place(&seen, old, e) else {
+    let Some((at, _)) = the_place(&seen, old, e, among) else {
         return if already(&seen, new, e) { Applied::Already } else { Applied::Conflict };
     };
     if added(&seen, &at, &marks::plain(new).text, e) {
@@ -83,25 +101,36 @@ pub fn apply(text: &str, e: &Edit) -> Applied {
     Applied::New { text: format!("{head}{words}{tail}"), lost }
 }
 
-/// Where `old` is in the plain text, and whether there was just one place.
-fn the_place(seen: &Seen, old: &str, e: &Edit) -> Option<(Range<usize>, bool)> {
-    if old.trim().is_empty() {
-        return None;
-    }
+/// The words of `old` as they are looked for, and all the places in the plain text that they are in.
+fn whole_places(seen: &Seen, old: &str, e: &Edit) -> (String, Vec<Range<usize>>) {
     let mut words = old.to_string();
+    if words.trim().is_empty() {
+        return (words, vec![]);
+    }
     let mut there = seen.places(&words, true);
     if there.is_empty() {
         words = marks::plain(old).text;
         if words.trim().is_empty() {
-            return None;
+            return (words, vec![]);
         }
         there = seen.places(&words, true);
     }
     // What was a whole paragraph is not a part of a line: that is another text by now, whoever wrote it.
     let (starts, ends) = (e.before.ends_with('\n'), e.after.starts_with('\n'));
+    there.retain(|r| (!starts || starts_line(seen, r)) && (!ends || ends_line(seen, r)));
+    (words, there)
+}
+
+/// Where `old` is in the plain text, and whether there was just one place. `among`: as [`apply_among`].
+fn the_place(seen: &Seen, old: &str, e: &Edit, among: usize) -> Option<(Range<usize>, bool)> {
     let (first, last) = (|r: &Range<usize>| starts_line(seen, r), |r: &Range<usize>| ends_line(seen, r));
-    there.retain(|r| (!starts || first(r)) && (!ends || last(r)));
+    let (words, there) = whole_places(seen, old, e);
     let want = e.want(&words);
+    if !there.is_empty() && alike_places(seen, &there, &want) < among {
+        // Perhaps it is the one that is gone.
+        let best = if let [one] = &there[..] { one.clone() } else { seen.best(&there, &want)? };
+        return seen.around(&best, &want).sure().then_some((best, there.len() == 1));
+    }
     let known = !(e.heading.is_empty() && e.before.trim().is_empty() && e.after.trim().is_empty());
     match &there[..] {
         [] => None,
@@ -206,7 +235,7 @@ pub fn region(base: &str, now: &str, old: &str) -> Option<String> {
 pub fn region_of(base: &str, now: &str, e: &Edit) -> Option<Range<usize>> {
     let old = e.old.replace("\r\n", "\n");
     let (was, is) = (Seen::new(base), Seen::new(now));
-    let (at, _) = the_place(&was, old.trim_matches('\n'), e)?;
+    let (at, _) = the_place(&was, old.trim_matches('\n'), e, 1)?;
     let (a, b) = (full(&was.plain.text), full(&is.plain.text));
     let pairs = same_lines(&a, &b);
     // The lines of it, and between which lines that did not change they are.
@@ -431,6 +460,18 @@ mod tests {
         assert_eq!(apply(&two.replacen("ask the owner first", "ask them all", 1), &e), Applied::Conflict);
         // It went to another place with what was beside it, or its heading has another name.
         assert!(matches!(apply("# C\n\nask the owner first\n\nx one\n", &e), Applied::New { .. }));
+    }
+
+    /// The same under one heading: only what is around them tells them apart.
+    #[test]
+    fn one_of_two_under_one_heading_is_not_the_other() {
+        let two = "## A\n\nx one\n\nto be said\n\ny two\n\nto be said\n\nz three\n";
+        let e = Edit { heading: "A".into(), before: "## A\n\nx one\n\n".into(), after: "\n\ny two\n\nto be".into(), ..edit("to be said", "mine") };
+        assert_eq!(places(two, &e), 2);
+        assert_eq!(text(apply_among(two, &e, 2)), two.replacen("to be said", "mine", 1));
+        assert_eq!(apply_among(&two.replacen("to be said", "theirs", 1), &e, 2), Applied::Conflict);
+        // The other one is another by now: this is still it.
+        assert_eq!(text(apply_among("## A\n\nx one\n\nto be said\n\ny two\n\nto be sure\n\nz three\n", &e, 2)), "## A\n\nx one\n\nmine\n\ny two\n\nto be sure\n\nz three\n");
     }
 
     #[test]

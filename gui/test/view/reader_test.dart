@@ -881,6 +881,32 @@ void main() {
       expect(t.getTopLeft(line('conflicts')).dy, lessThan(t.getTopLeft(line('waiting')).dy));
     });
 
+    testWidgets('stuck changes are in sight also while the device does not follow the document', (t) async {
+      await openDesk(t);
+      live.desk.bus.add(const DocMore(write: true, stuck: 1));
+      live.bus.add({'state': 'still', 'why': 'off'});
+      await t.pumpAndSettle();
+      expect(line('stuck'), findsOneWidget);
+      expect(line('waiting'), findsNothing);
+      await t.tap(line('stuck'));
+      await t.pumpAndSettle();
+      expect(find.text('还没送出去的'), findsOneWidget);
+    });
+
+    for (final why in ['ended', 'gone', 'too_big']) {
+      testWidgets('nothing can be written where it would not get in ($why)', (t) async {
+        await openDesk(t);
+        expect(page.menu, isNotEmpty);
+        live.bus.add({'state': 'still', 'why': why});
+        await t.pumpAndSettle();
+        expect(page.menu, isEmpty);
+        // The document is there again.
+        live.bus.add({'state': 'live', 'at': 1, 'path': f.path, 'fresh': false, 'git': false, 'rev': 'r1'});
+        await t.pumpAndSettle();
+        expect(page.menu, isNotEmpty);
+      });
+    }
+
     // The sentences of spec §12.4, whole.
     const said = {
       'en': [

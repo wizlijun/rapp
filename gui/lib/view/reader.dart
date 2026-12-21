@@ -189,7 +189,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   void _stood() {
     setState(() {});
-    if (_live case final live?) _work?.stood(live: live.live, off: live.offWhy);
+    if (_live case final live?) _work?.stood(live: live.live, off: live.offWhy, over: live.over);
   }
 
   /// The copy at [path] is another one now: the page takes it in place. Throws when it cannot be read.
@@ -268,13 +268,14 @@ class _ReaderPageState extends State<ReaderPage> {
   Future<void> _picked(String act, Map<String, dynamic> picked) async {
     final work = _work, w = context.phoneWords;
     if (work == null || !work.canWrite) return;
-    if (picked.isEmpty) return _tell(w.docNoPlace);
+    final nowhere = act == 'edit' ? w.docNoEditHere : w.docNoPlace;
+    if (picked.isEmpty) return _tell(nowhere);
     final quote = picked['quote'] as String, para = picked['para'] as Map<String, dynamic>;
     final place = {'quote': quote, 'heading': picked['heading'], 'before': picked['before'], 'after': picked['after']};
     if (act == 'edit') {
       final old = para['old'] as String;
       if (para['long'] == true || 2 * bytesOf(old) > mostEdit) return _tell(w.docParaTooLong);
-      if (old.trim().isEmpty) return _tell(w.docNoPlace);
+      if (old.trim().isEmpty) return _tell(nowhere);
       final edit = {'heading': picked['heading'], 'old': old, 'before': para['before'], 'after': para['after']};
       await writeDraft(context, work, DocDraft(act: {'kind': 'edit', 'edit': edit}, base: work.base(), quote: '', was: old));
       return;

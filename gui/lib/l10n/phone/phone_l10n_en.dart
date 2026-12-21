@@ -1763,6 +1763,32 @@ class PhoneL10nEn extends PhoneL10n {
   String get docDropOk => 'Discard';
 
   @override
+  String get docOverlap => 'This sentence already has a note';
+
+  @override
+  String get docNoNote => 'That note is gone';
+
+  @override
+  String get docNoVersion => 'That version is gone';
+
+  @override
+  String get docGone => 'The file is gone';
+
+  @override
+  String get docEnded => 'That terminal has ended, so this can\'t be changed';
+
+  @override
+  String get docNoEditHere => 'This text can\'t be changed from here. Pick a paragraph next to it.';
+
+  @override
+  String get docVersionGit => 'That version has Git conflict marks, so it can\'t come back';
+
+  @override
+  String docUnsent(int n) {
+    return '$n not sent yet';
+  }
+
+  @override
   String get docNotesFence => 'A code block in the notes file has no end. Fix it on the computer.';
 
   @override

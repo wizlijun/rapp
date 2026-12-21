@@ -1737,6 +1737,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     _forget('rapp-hub restarted');
     _docsNow('catching');
     hostsKnown = false;
+    unsentDocs = const {};
     hosts = const [];
     portMaps = const [];
     lastAccess = null;
@@ -1854,6 +1855,12 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
           if (i is Map) i.cast<String, dynamic>(),
       ];
 
+  /// How many changes of documents have not got to each device; none are not in it.
+  Map<String, int> unsentDocs = const {};
+
+  /// The way to what has not got to [device], whatever document it is about.
+  DocDesk deskOf(String device) => _HubDesk(this, device, '', 'doc-of-$device');
+
   /// Forgets the change [mid], which has not got to its device.
   Future<void> docDrop(String mid) => _docAsk({'cmd': 'doc_drop', 'mid': mid});
 
@@ -1895,6 +1902,15 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         return;
       case {'event': 'doc_more'}:
         _mores[m['tag']]?.add(DocMore.fromJson(m));
+        return;
+      case {'event': 'docs_out'}:
+        final now = m['devices'];
+        unsentDocs = {
+          if (now is Map)
+            for (final MapEntry(:key, :value) in now.entries)
+              if (value is int && value > 0) '$key': value,
+        };
+        notifyListeners();
         return;
       case {'event': 'res_preview_progress'}:
         if (m case {'addr': final String addr, 'pct': final int pct, 'ahead': final int ahead}) _previews[addr]?.call(pct, ahead);

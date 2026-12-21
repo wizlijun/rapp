@@ -262,6 +262,11 @@ pub(crate) fn asked<'v>(hub: &Hub, v: &'v Value) -> Result<Asked<'v>> {
     Ok(Asked { id, addr, term, path, host, home, data })
 }
 
+/// The terminal of an address has ended.
+const NO_SESSION: &str = "no session";
+/// A document that is kept open there is here within this.
+const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Only the app sends this, for a person's tap: so it always asks as one (`ui`). One line in the trace; none when more than
 /// `ask_over` bytes must come: then nothing does, and the answer is `{"event":"res_get","id","big":true,"size"}`.
 /// `refs`: what a document refers to comes too, as far as it does (`fetch_refs`), before the answer, which is about the
@@ -274,6 +279,12 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     let Asked { id, term, path, home, data, .. } = a;
     if r["error"] == BIG {
         return Ok(json!({"event":"res_get","id":id,"big":true,"size":r["size"]}));
+    }
+    if r["error"] == NO_SESSION || r["why"] == NO_SESSION {
+        // It may be a document that is kept open there without its terminal.
+        if let Ok(Ok((path, bytes))) = tokio::time::timeout(OPEN_WAIT, super::docs::kept_open(hub, v)).await {
+            return Ok(json!({"event":"res_get","id":id,"path":path,"bytes":bytes,"fresh":true}));
+        }
     }
     if let Some(e) = r["error"].as_str() {
         bail!("{e}");

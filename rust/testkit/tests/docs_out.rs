@@ -659,3 +659,18 @@ async fn the_device_is_asked_about_it() {
     let r = p.call(json!({"cmd":"doc_read","id":DESK,"what":"list"})).await;
     assert_eq!(r, failed("unknown op"));
 }
+
+/// What has not got to a device can be found without its document: the app hears how many there are, also when it starts.
+#[tokio::test]
+async fn how_many_are_left_is_told() {
+    let desk = Desk::start();
+    let (mut p, gate) = unplugged(&desk).await;
+    p.send(json!({"cmd":"doc_do","id":DESK,"addr":addr("/d/a.md"),"base":"","do":edit("first step", "1st")})).await;
+    let is = |n: Value| move |v: &Value| v["event"] == "docs_out" && v["devices"] == n;
+    event(&mut p, is(json!({DESK: 1}))).await;
+    let mut p = again(p);
+    event(&mut p, is(json!({DESK: 1}))).await;
+    gate.open();
+    p.hub.send(json!({"cmd":"net_changed"})).await;
+    event(&mut p, is(json!({}))).await;
+}

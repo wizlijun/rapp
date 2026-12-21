@@ -127,6 +127,9 @@ class LiveDoc extends ChangeNotifier {
   String? get offWhy => _is == _Is.off || _is == _Is.login ? _offWhy ?? 'off' : null;
   String? _offWhy;
 
+  /// The document is not there any more, or can be asked for no more: nothing written now would get into it.
+  bool get over => _is == _Is.gone || _is == _Is.ended || _is == _Is.tooBig;
+
   /// The version of the copy shown; '' when the hub did not say.
   String get rev => _rev;
   var _rev = '';

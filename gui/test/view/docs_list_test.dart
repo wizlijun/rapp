@@ -46,6 +46,43 @@ void main() {
     expect(find.text('没能从 mini 取到'), findsOneWidget);
   });
 
+  testWidgets('a tap that opens nothing says why', (t) async {
+    final note = ValueNotifier<String?>(null);
+    addTearDown(note.dispose);
+    await openPage(
+        t,
+        (_) => DocumentsPage(
+            device: 'mini',
+            load: () async => [
+                  OpenDocument.fromJson({'path': '/w/a.md', 'addr': 'rapp://m1/term:pty:a//w/a.md'})!,
+                  OpenDocument.fromJson({'path': '/w/b.md', 'addr': 'rapp://m1/term:pty:a//w/b.md'})!,
+                ],
+            noteOf: (_) => note,
+            open: (_, d) => note.value = 'offline'));
+    await t.tap(find.byKey(const Key('document-/w/b.md')));
+    await t.pump();
+    expect(find.text('offline'), findsOneWidget, reason: 'by the one that was tapped');
+  });
+
+  testWidgets('what has not got to the device is a tap away, whatever it is about', (t) async {
+    final desk = FakeDesk()
+      ..items = [
+        {'mid': 'm1', 'path': '/w/closed.md', 'kind': 'edit', 'state': 'stuck', 'why': 'no session', 'text': 'my words'},
+      ];
+    final work = workOf(desk);
+    await openPage(t, (_) => DocumentsPage(device: 'mini', load: () async => throw HubException('offline'), open: (_, _) {}, unsent: work));
+    await t.tap(find.text('1 处还没送出去'));
+    await t.pumpAndSettle();
+    expect(find.text('my words'), findsOneWidget);
+    expect(find.text('那个终端结束了，改不了了'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    desk.items = [];
+    await t.pumpWidget(const SizedBox());
+    await openPage(t, (_) => DocumentsPage(device: 'mini', load: () async => [], open: (_, _) {}, unsent: work));
+    expect(find.byKey(const Key('documents-unsent')), findsNothing);
+  });
+
   test('one without an address cannot be opened, and is left out', () {
     expect(OpenDocument.fromJson({'path': '/w/a.md'}), isNull);
     expect(OpenDocument.fromJson({'path': '/w/a.md', 'addr': 'rapp://m1/term%3Apty%3Aa//w/a.md'})!.term, 'term:pty:a');
@@ -72,6 +109,11 @@ void main() {
     expect(await lists({'id': 'docs', 'on': true, 'config_version': 0}), isFalse, reason: 'a device of step 1');
     expect(await lists({'id': 'docs', 'on': true}), isFalse);
     expect(await lists(null), isFalse);
+    // Words that did not get there have to be found, whatever became of the component.
+    t.emit({'event': 'docs_out', 'devices': {'d1': 2}});
+    expect(await lists({'id': 'docs', 'on': false}), isTrue);
+    t.emit({'event': 'docs_out', 'devices': <String, Object?>{}});
+    expect(await lists({'id': 'docs', 'on': false}), isFalse);
   });
 
   group('the way there', () {

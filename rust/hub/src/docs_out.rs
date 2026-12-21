@@ -18,13 +18,13 @@ use crate::link::{Refused, BESIDE};
 use crate::res::{asked, why};
 use crate::Hub;
 use anyhow::{bail, Context, Result};
-use rapp_docs::edit::{apply, Applied, Edit};
+use rapp_docs::edit::{apply_among, Applied, Edit};
 use rapp_net::config::write_private;
 use rapp_net::msg::{DocEdit, Op};
 use rapp_net::res_addr;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -51,6 +51,9 @@ const MOST_DOC: u64 = 2 * 1024 * 1024;
 const GET_WAIT: Duration = Duration::from_secs(60);
 /// What a device said about a document is forgotten after so many days.
 const MORE_DAYS: u64 = 30;
+
+/// The terminal in the address of a document that was opened in none. No session has it.
+const NO_TERM: &str = "term:pty:none";
 
 /// A document: its device, and its id there.
 pub(crate) type Key = (String, String);
@@ -235,13 +238,7 @@ impl Kept {
                 let item = self.at(&mid).expect("just seen");
                 let again = match &item.what {
                     // What is around it, too: another paragraph may say the same.
-                    What::Edit { edit: was }
-                        if was.new.trim() == edit.old.trim()
-                            && !was.new.trim().is_empty()
-                            && (&was.heading, &was.before, &was.after) == (&edit.heading, &edit.before, &edit.after) =>
-                    {
-                        Some(DocEdit { new: edit.new.clone(), ..was.clone() })
-                    }
+                    What::Edit { edit: was } if goes_on(was, edit) => Some(DocEdit { new: edit.new.clone(), ..was.clone() }),
                     _ => None,
                 };
                 if let Some(edit) = again {
@@ -278,6 +275,28 @@ impl Kept {
         Ok(mid)
     }
 
+    /// The person gives `mid` up. A change that went on from its words is one of the words from before it then: nobody else has
+    /// ever seen those in between.
+    fn drop_it(&mut self, mid: &str) -> Result<(), No> {
+        let gone = self.items.iter().position(|i| i.mid == mid).map(|n| (n, self.items[n].clone()));
+        self.forget(mid)?;
+        let Some((n, gone)) = gone else { return Ok(()) };
+        let What::Edit { edit: was } = &gone.what else { return Ok(()) };
+        let next = self.items.iter_mut().skip(n).find(|i| i.key() == gone.key() && matches!(&i.what, What::Edit { edit } if goes_on(was, edit)));
+        if let Some(i) = next {
+            let mut on = i.clone();
+            if let What::Edit { edit } = &mut on.what {
+                edit.old.clone_from(&was.old);
+            }
+            on.base = gone.base;
+            // Not kept, it stays as it was; the device finds out.
+            if on.save().is_ok() {
+                *i = on;
+            }
+        }
+        Ok(())
+    }
+
     /// `mid` goes, from the disk too.
     fn forget(&mut self, mid: &str) -> Result<(), No> {
         let Some(i) = self.items.iter().position(|i| i.mid == mid) else { return Ok(()) };
@@ -292,6 +311,12 @@ impl Kept {
         self.items.remove(i);
         Ok(())
     }
+}
+
+/// Whether `next` changes the words that `was` put there. What is around them, too: another paragraph may say the same.
+fn goes_on(was: &DocEdit, next: &DocEdit) -> bool {
+    let place = |e: &'_ DocEdit| (e.heading.clone(), e.before.clone(), e.after.clone());
+    was.new.trim() == next.old.trim() && !was.new.trim().is_empty() && place(was) == place(next)
 }
 
 fn entries(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
@@ -330,11 +355,13 @@ pub(crate) struct Out {
     changed: watch::Sender<u64>,
     /// Goes up when a device may take now what it did not.
     again: watch::Sender<u64>,
+    /// How many each device has not got, as the app was told last.
+    left: Mutex<BTreeMap<String, usize>>,
 }
 
 impl Default for Out {
     fn default() -> Self {
-        Out { kept: Mutex::default(), tasks: Mutex::default(), changed: watch::channel(0).0, again: watch::channel(0).0 }
+        Out { kept: Mutex::default(), tasks: Mutex::default(), changed: watch::channel(0).0, again: watch::channel(0).0, left: Mutex::default() }
     }
 }
 
@@ -370,7 +397,10 @@ impl Out {
         let mut kept = self.kept.lock().unwrap();
         let mut now = text.replace("\r\n", "\n");
         let mut any = false;
-        let mut put = |edit: &DocEdit| match apply(&now, &words(edit)) {
+        // One that is done is made only where all around it is as it was, if that is known: else it is another paragraph that
+        // says the same.
+        let strictly = |e: &DocEdit| if e.before.trim().is_empty() && e.after.trim().is_empty() { 1 } else { usize::MAX };
+        let mut put = |edit: &DocEdit, among: usize| match apply_among(&now, &words(edit), among) {
             Applied::New { text, .. } => {
                 (now, any) = (text, true);
                 true
@@ -378,10 +408,10 @@ impl Out {
             _ => false,
         };
         // Those that are written there came first. One that does not fit any more is in the copy.
-        kept.landing.retain(|l| l.key != *key || l.since.elapsed() < LANDING && put(&l.edit));
+        kept.landing.retain(|l| l.key != *key || l.since.elapsed() < LANDING && put(&l.edit, strictly(&l.edit)));
         for i in kept.of(key).filter(|i| i.state == How::Waiting) {
             if let What::Edit { edit } = &i.what {
-                put(edit);
+                put(edit, 1);
             }
         }
         any.then_some(now)
@@ -494,8 +524,25 @@ pub(crate) async fn start(hub: Arc<Hub>) {
         kept.open(&h.at_home().0);
         kept.items.iter().map(Item::key).collect::<std::collections::BTreeSet<Key>>()
     });
-    for key in keys.await.unwrap_or_default() {
+    let keys = keys.await.unwrap_or_default();
+    tell_left(&hub).await;
+    for key in keys {
         send(&hub, key);
+    }
+}
+
+/// `{"event":"docs_out","devices":{"<id>":3}}`, whenever another number of changes has not got to a device: the app has a way
+/// to them also when their document cannot be opened any more. Nothing while there are none.
+async fn tell_left(hub: &Hub) {
+    let now = {
+        let kept = hub.docs_out.kept.lock().unwrap();
+        let mut n: BTreeMap<String, usize> = BTreeMap::new();
+        kept.items.iter().for_each(|i| *n.entry(i.device.clone()).or_default() += 1);
+        n
+    };
+    let new = std::mem::replace(&mut *hub.docs_out.left.lock().unwrap(), now.clone()) != now;
+    if new {
+        hub.emit(json!({"event": "docs_out", "devices": now}), &None).await;
     }
 }
 
@@ -542,6 +589,7 @@ async fn run(hub: Arc<Hub>, key: Key) {
             end
         };
         let Ok(end) = tokio::task::spawn_blocking(heard).await else { return };
+        tell_left(&hub).await;
         let End::Later(why) = end else {
             fails = 0;
             continue;
@@ -597,8 +645,9 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
         }
         "doc_drop" => {
             let mid = v["mid"].as_str().context("missing mid")?.to_string();
-            let gone = on_disk(hub, move |kept| kept.forget(&mid)).await?;
+            let gone = on_disk(hub, move |kept| kept.drop_it(&mid)).await?;
             hub.docs_out.told();
+            tell_left(hub).await;
             Ok(match gone {
                 Ok(()) => json!({"event":"doc_drop","ok":true}),
                 Err(e) => json!({"event":"doc_drop","ok":false,"error":e}),
@@ -644,6 +693,7 @@ async fn take(hub: &Arc<Hub>, v: &Value) -> Result<String, No> {
     let key = item.key();
     let mid = on_disk(hub, move |kept| kept.add(item)).await.map_err(|_| "cannot write")??;
     hub.docs_out.told();
+    tell_left(hub).await;
     send(hub, key);
     Ok(mid)
 }
@@ -668,7 +718,9 @@ async fn read(hub: &Arc<Hub>, v: &Value) -> Result<Value> {
     let mut r = if what == "list" {
         let (_, mut r, _) = ask(Op::DocList).await?;
         for d in r["docs"].as_array_mut().into_iter().flatten() {
-            d["addr"] = json!(res_addr::format(id, d["term"].as_str().unwrap_or_default(), d["path"].as_str().unwrap_or_default()));
+            // One that was opened in no terminal needs a name for it in its address all the same.
+            let term = d["term"].as_str().filter(|t| !t.is_empty()).unwrap_or(NO_TERM);
+            d["addr"] = json!(res_addr::format(id, term, d["path"].as_str().unwrap_or_default()));
         }
         r
     } else {
@@ -876,6 +928,39 @@ mod tests {
         assert_eq!(goes.what.text(), "three");
         out.heard(&next, &End::Done { written: true });
         assert!(matches!(out.turn(&key), Turn::Over));
+    }
+
+    /// What was written after a change that is given up is on the words from before it.
+    #[test]
+    fn what_followed_a_dropped_change() {
+        let home = tempfile::tempdir().unwrap();
+        let mut k = kept(home.path());
+        let first = k.add(item("/a.md", edit("one", "two"))).unwrap();
+        k.at(&first).unwrap().sent = true;
+        k.add(item("/a.md", edit("two", "three"))).unwrap();
+        k.drop_it(&first).unwrap();
+        for k in [&k, &kept(home.path())] {
+            let What::Edit { edit } = &k.items[0].what else { panic!() };
+            assert_eq!((k.items.len(), edit.old.as_str(), edit.new.as_str()), (1, "one", "three"));
+        }
+    }
+
+    /// The copy here has the change by now: it is not made once more, on another paragraph that says the same.
+    #[test]
+    fn a_change_that_landed_is_not_made_on_the_next_one() {
+        let home = tempfile::tempdir().unwrap();
+        let out = Out::default();
+        *out.kept.lock().unwrap() = kept(home.path());
+        let two = "## T\n\nto be said\n\nx\n\nto be said\n\ny\n";
+        let what = json!({"kind":"edit","edit":{"heading":"T","old":"to be said","new":"said","before":"## T\n\n","after":"\n\nx\n\nto be said"}});
+        let i = item("/a.md", what);
+        let key = i.key();
+        let mid = out.kept.lock().unwrap().add(i).unwrap();
+        let done = two.replacen("to be said", "said", 1);
+        assert_eq!(out.over(&key, two).as_deref(), Some(done.as_str()));
+        out.heard(&mid, &End::Done { written: true });
+        assert_eq!(out.over(&key, two).as_deref(), Some(done.as_str()), "the copy is the old one yet");
+        assert_eq!(out.over(&key, &done), None);
     }
 
     #[cfg(unix)]

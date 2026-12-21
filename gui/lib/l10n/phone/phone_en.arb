@@ -1964,6 +1964,21 @@
   "docDropAsk": "Discard what you wrote?",
   "docDropKeep": "Keep writing",
   "docDropOk": "Discard",
+  "docOverlap": "This sentence already has a note",
+  "docNoNote": "That note is gone",
+  "docNoVersion": "That version is gone",
+  "docGone": "The file is gone",
+  "docEnded": "That terminal has ended, so this can't be changed",
+  "docNoEditHere": "This text can't be changed from here. Pick a paragraph next to it.",
+  "docVersionGit": "That version has Git conflict marks, so it can't come back",
+  "docUnsent": "{n} not sent yet",
+  "@docUnsent": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "docNotesFence": "A code block in the notes file has no end. Fix it on the computer.",
   "docNotTaken": "{device} did not take this change",
   "@docNotTaken": {

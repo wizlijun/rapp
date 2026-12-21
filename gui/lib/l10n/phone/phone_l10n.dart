@@ -3145,6 +3145,54 @@ abstract class PhoneL10n {
   /// **'Discard'**
   String get docDropOk;
 
+  /// No description provided for @docOverlap.
+  ///
+  /// In en, this message translates to:
+  /// **'This sentence already has a note'**
+  String get docOverlap;
+
+  /// No description provided for @docNoNote.
+  ///
+  /// In en, this message translates to:
+  /// **'That note is gone'**
+  String get docNoNote;
+
+  /// No description provided for @docNoVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'That version is gone'**
+  String get docNoVersion;
+
+  /// No description provided for @docGone.
+  ///
+  /// In en, this message translates to:
+  /// **'The file is gone'**
+  String get docGone;
+
+  /// No description provided for @docEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'That terminal has ended, so this can\'t be changed'**
+  String get docEnded;
+
+  /// No description provided for @docNoEditHere.
+  ///
+  /// In en, this message translates to:
+  /// **'This text can\'t be changed from here. Pick a paragraph next to it.'**
+  String get docNoEditHere;
+
+  /// No description provided for @docVersionGit.
+  ///
+  /// In en, this message translates to:
+  /// **'That version has Git conflict marks, so it can\'t come back'**
+  String get docVersionGit;
+
+  /// No description provided for @docUnsent.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} not sent yet'**
+  String docUnsent(int n);
+
   /// No description provided for @docNotesFence.
   ///
   /// In en, this message translates to:

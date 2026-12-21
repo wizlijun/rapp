@@ -1755,6 +1755,32 @@ class PhoneL10nJa extends PhoneL10n {
   String get docDropOk => '破棄';
 
   @override
+  String get docOverlap => 'この文にはすでに注釈があります';
+
+  @override
+  String get docNoNote => 'この注釈はもうありません';
+
+  @override
+  String get docNoVersion => 'その版は削除されました';
+
+  @override
+  String get docGone => 'ファイルがなくなりました';
+
+  @override
+  String get docEnded => 'そのターミナルは終了したため、変更できません';
+
+  @override
+  String get docNoEditHere => 'ここは編集できません。近くの段落を選んでください';
+
+  @override
+  String get docVersionGit => 'その版には Git の競合マークがあるため、戻せません';
+
+  @override
+  String docUnsent(int n) {
+    return '未送信 $n 件';
+  }
+
+  @override
   String get docNotesFence => '注釈ファイルのコードブロックが閉じていません。コンピューターで直してください';
 
   @override

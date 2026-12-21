@@ -101,7 +101,14 @@ void main() {
       ('waiting', 'login'): '先登录 Mac mini',
       ('stuck', 'place'): '这篇不能在这里改',
       ('stuck', 'readonly'): '这篇设成了只读，不能改',
-      ('stuck', 'gone'): 'Mac mini 没有收下这处修改',
+      ('stuck', 'gone'): '文件不见了',
+      ('stuck', 'no session'): '那个终端结束了，改不了了',
+      ('stuck', 'overlap'): '这句已经有批注了',
+      ('stuck', 'no_place'): '这里的字批注不了，选旁边的一句',
+      ('stuck', 'no_note'): '这条批注已经不在了',
+      ('stuck', 'no version'): '那一版已经清掉了',
+      ('stuck', 'too big'): '这篇不能在这里改',
+      ('stuck', 'bad_args'): 'Mac mini 没有收下这处修改',
       ('stuck', 'fence'): '批注文件里有一段代码没收尾，要到电脑上处理',
       ('stuck', 'git'): '批注文件有 Git 冲突，要到电脑上处理',
     };
@@ -112,6 +119,13 @@ void main() {
       await openPage(t, (_) => DocOutPage(work));
       expect(find.text(said), findsOneWidget, reason: why);
     }
+  });
+
+  testWidgets('a version with the marks of Git is not said to be the document', (t) async {
+    desk.items = [{'mid': 'm', 'path': '/w/a.md', 'kind': 'restore', 'state': 'stuck', 'why': 'git', 'text': ''}];
+    final work = workOf(desk);
+    await openPage(t, (_) => DocOutPage(work));
+    expect(find.text('那一版里有 Git 冲突记号，不能退回'), findsOneWidget);
   });
 
   testWidgets('what cannot be sent: why, a copy of it, and giving it up takes two taps', (t) async {
