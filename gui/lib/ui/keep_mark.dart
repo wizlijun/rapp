@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../l10n/language.dart';
 import '../l10n/ui_a/ui_a_l10n.dart';
 import '../l10n/words.dart';
-import 'tokens.dart';
+import 'mark_frame.dart';
 
 /// What the second line of a kept terminal's card adds once its device opened it again after it was taken away
 /// (kept-restart spec §7): 「自动重开 12-18 08:02」, for a day; null for [restarted] 0, and after that.
@@ -17,43 +17,37 @@ String? restartedWord(int restarted, DateTime now) {
 }
 
 /// The word a terminal opened to stay carries (`rapp term open --keep`): one that is not among the 8 its opener may have
-/// at work. A small framed word, as the Host's mark has, not a pin: a pin is what a starred card has.
+/// at work. A small framed word, as the Host's mark has; [compact]: a pin in the same frame (a starred card has a star).
 class KeepMark extends StatelessWidget {
-  const KeepMark({super.key});
+  const KeepMark({super.key, this.compact = false});
+  final bool compact;
 
   /// What the mark says, and what a screen reader says of it (in the app's language, for words made outside a widget).
   static String get word => lookupUiAL10n(currentLanguage.locale).keepMarkWord;
 
+  static const icon = Icons.push_pin_outlined;
+
+  static double widthOf(BuildContext context) => FramedMark.widthOf(context, context.uiAWords.keepMarkWord);
+
   @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    final style = Theme.of(context).textTheme.labelSmall ?? const TextStyle(fontSize: 11);
-    return Container(
-      key: const Key('keep-mark'),
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(4)),
-      child: Text(context.uiAWords.keepMarkWord, maxLines: 1, style: style.copyWith(color: t.muted, fontWeight: FontWeight.w600, height: 1.3)),
-    );
-  }
+  Widget build(BuildContext context) =>
+      FramedMark(key: const Key('keep-mark'), word: context.uiAWords.keepMarkWord, icon: icon, compact: compact);
 }
 
 /// The word a terminal handed to its Host carries (adopt-term spec §2.1.4 第 3 条): its card stands under the Host's, and this
-/// tells it from what the Host opened. The same framed word as [KeepMark].
+/// tells it from what the Host opened. The same framed word as [KeepMark]; [compact]: a raised hand.
 class AdoptMark extends StatelessWidget {
-  const AdoptMark({super.key});
+  const AdoptMark({super.key, this.compact = false});
+  final bool compact;
 
   /// What the mark says, and what a screen reader says of it (in the app's language, for words made outside a widget).
   static String get word => lookupUiAL10n(currentLanguage.locale).keepMarkAdopted;
 
+  static const icon = Icons.back_hand_outlined;
+
+  static double widthOf(BuildContext context) => FramedMark.widthOf(context, context.uiAWords.keepMarkAdopted);
+
   @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    final style = Theme.of(context).textTheme.labelSmall ?? const TextStyle(fontSize: 11);
-    return Container(
-      key: const Key('adopt-mark'),
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      decoration: BoxDecoration(border: t.frame(t.muted), borderRadius: BorderRadius.circular(4)),
-      child: Text(context.uiAWords.keepMarkAdopted, maxLines: 1, style: style.copyWith(color: t.muted, fontWeight: FontWeight.w600, height: 1.3)),
-    );
-  }
+  Widget build(BuildContext context) =>
+      FramedMark(key: const Key('adopt-mark'), word: context.uiAWords.keepMarkAdopted, icon: icon, compact: compact);
 }

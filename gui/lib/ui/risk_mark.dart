@@ -10,6 +10,8 @@ import '../l10n/words.dart';
 import 'card_menu.dart' show CardMenuAction;
 import 'card_quit.dart' show confirmQuit;
 import 'main_state.dart';
+import 'mark_frame.dart';
+import 'model_mark.dart' show lineWidth;
 import 'tokens.dart';
 
 /// What the mark says of a card.
@@ -36,11 +38,11 @@ enum RiskKind {
 /// The width of a marked card's frame: wider than any other card's, so it shows from across the room.
 const riskFrameWidth = 2.0;
 
-/// The mark: ⚠ and the words, in [riskColors]. [large]: the size of body text (the top of a session).
+/// The mark: ⚠ and the words, in [riskColors]. [large]: the size of body text (the top of a session). [compact]: ⚠ alone.
 class RiskMark extends StatelessWidget {
-  const RiskMark({super.key, this.kind = RiskKind.card, this.large = false});
+  const RiskMark({super.key, this.kind = RiskKind.card, this.large = false, this.compact = false});
   final RiskKind kind;
-  final bool large;
+  final bool large, compact;
 
   /// What the mark says, and what a screen reader says of it.
   static String get word => uiMNow.riskWord;
@@ -55,23 +57,36 @@ class RiskMark extends StatelessWidget {
   /// [text] in [w]'s language.
   String textOf(UiML10n w) => kind == RiskKind.card ? w.riskWord : w.riskRoundWord;
 
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    final c = riskColors(t);
+  static const icon = Icons.warning_amber_rounded;
+
+  TextStyle _style(BuildContext context) {
     final theme = Theme.of(context).textTheme;
     final base = (large ? theme.bodyMedium : theme.labelSmall) ?? TextStyle(fontSize: large ? 14 : 11);
-    final style = base.copyWith(color: c.ink, fontWeight: FontWeight.w700, height: 1.3, shadows: const []);
+    return base.copyWith(color: riskColors(RappTokens.of(context)).ink, fontWeight: FontWeight.w700, height: 1.3, shadows: const []);
+  }
+
+  /// How wide a card's mark is with its words.
+  double widthOf(BuildContext context) {
+    final style = _style(context);
+    return 2 * markPad + (style.fontSize ?? 12) + 1 + 2 + lineWidth(context, textOf(context.uiMWords), style);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = riskColors(RappTokens.of(context));
+    final style = _style(context);
     final size = (style.fontSize ?? 12) + 1;
     return Container(
       key: kind == RiskKind.card ? cardKey : roundKey,
-      padding: EdgeInsets.symmetric(horizontal: large ? 8 : 5, vertical: large ? 2 : 0),
+      padding: EdgeInsets.symmetric(horizontal: compact ? markSignPad : (large ? 8 : markPad), vertical: large ? 2 : 0),
       decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(4)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.warning_amber_rounded, size: size, color: c.ink),
-        SizedBox(width: large ? 4 : 2),
-        Flexible(child: Text(textOf(context.uiMWords), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
-      ]),
+      child: compact
+          ? MarkSign(icon: icon, word: textOf(context.uiMWords), style: style)
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: size, color: c.ink),
+              SizedBox(width: large ? 4 : 2),
+              Flexible(child: Text(textOf(context.uiMWords), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+            ]),
     );
   }
 }
