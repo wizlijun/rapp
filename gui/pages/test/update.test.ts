@@ -178,7 +178,7 @@ describe('an update equals a full draw', () => {
   }, 60_000)
 
   it('an update during the first draw loses nothing', async () => {
-    const long = samples['more than one batch'], changed = long.replace('第 10 段', '改了')
+    const long = samples['more than one batch'], changed = long.replace('第 900 段', '改了')
     reader.show(doc(long), base)
     expect(main().textContent).not.toContain('第 1399 段')
     expect(reader.update(doc(changed), words).changed).toBe(1)
