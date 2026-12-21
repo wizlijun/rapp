@@ -9,9 +9,15 @@
 //! - `away` (`why`: `no_net`, `offline`): the device cannot be asked, which is tried again by itself;
 //! - `still` (`why`: `off`, `old`, `login`, `gone`, `ended`, `too_big`, `denied`): nothing more comes, but after `gone`.
 //!
+//! Of a device that knows step 2 the app also hears `{"event":"doc_more","tag","more","out":{"waiting","stuck"},"view"}`: what
+//! may be done with the document (its device's words, or the last it said while it cannot be asked), how many changes of it
+//! are not there yet (`docs_out`), and the text with those in it, "" when that is the copy itself. It comes before the `doc`
+//! event that it goes with, and again whenever any of it changed, the text of `view` too.
+//!
 //! `fetch`: the person asked for it, so the file is got first, whatever the device says to following it; a `still` then has
 //! `path` and `fresh`. It never ends or marks what else goes on with that device (`link::BESIDE`).
 
+use crate::docs_out;
 use crate::link::BESIDE;
 use crate::res::{asked, bring, why, Asked, Other, Stop};
 use crate::Hub;
@@ -45,10 +51,10 @@ const STEADY: Duration = Duration::from_secs(5);
 /// How long the pictures of a document hold up its text.
 const REFS_WAIT: Duration = Duration::from_secs(3);
 /// What a device answers that cannot follow the document right now; its terminal worker may not be up yet (`WORKER` too).
-const NOT_NOW: [&str; 5] = ["not ready", "the terminal worker did not answer", "the terminal worker closed", "failed", "too many"];
-const WORKER: &str = "terminal worker unreachable";
+pub(crate) const NOT_NOW: [&str; 5] = ["not ready", "the terminal worker did not answer", "the terminal worker closed", "failed", "too many"];
+pub(crate) const WORKER: &str = "terminal worker unreachable";
 /// What it answers before anybody logged in there.
-const NOT_UP: [&str; 2] = ["not available before login", "other user"];
+pub(crate) const NOT_UP: [&str; 2] = ["not available before login", "other user"];
 
 /// The `rev` of what the app shows; None until that is looked up.
 type Shown = Arc<Mutex<Option<Option<String>>>>;
@@ -104,6 +110,7 @@ pub(crate) fn read(hub: &Arc<Hub>, line: &str) -> bool {
         next_get: Instant::now(),
         fails: 0,
         doubt: false,
+        more: More::new(hub, tag, &v, &dest),
         v: v.clone(),
     };
     let task = tokio::spawn(doc.run(v["fetch"] == true)).abort_handle();
@@ -157,6 +164,32 @@ struct Doc {
     fails: usize,
     /// The copy looks like the file there, but is not: the next get must not go by that.
     doubt: bool,
+    more: More,
+}
+
+/// What the app is told in `doc_more`.
+struct More {
+    key: docs_out::Key,
+    /// The private directory the changes are in.
+    home: PathBuf,
+    /// The text with the changes in it goes here.
+    view: PathBuf,
+    /// What the device said of the document; Null when it said nothing, or does not know step 2.
+    says: Value,
+    /// The last event, and the `rev` of the text at `view` then.
+    said: Option<(Value, Option<String>)>,
+    changed: watch::Receiver<u64>,
+}
+
+impl More {
+    fn new(hub: &Hub, tag: &str, v: &Value, dest: &Path) -> More {
+        let home = hub.at_home().0;
+        let addr = v["addr"].as_str().and_then(rapp_net::res_addr::parse);
+        let key = addr.map(|(id, _, path)| (id, rapp_docs::doc_id(&path))).unwrap_or_default();
+        let view = docs_out::view_path(&home, tag);
+        debug_assert_ne!(view, dest);
+        More { key, home, view, says: Value::Null, said: None, changed: hub.docs_out.changed() }
+    }
 }
 
 /// Cut off when dropped.
@@ -198,6 +231,10 @@ impl Doc {
         wake.mark_unchanged();
         self.have = rev_of(&self.dest).await;
         self.shown.lock().unwrap().get_or_insert_with(|| self.have.clone());
+        let (home, key) = (self.more.home.clone(), self.more.key.clone());
+        let was = tokio::task::spawn_blocking(move || docs_out::remembered(&home, &key)).await;
+        self.more.says = was.ok().flatten().unwrap_or_default();
+        self.more.changed.mark_changed();
         let mut first = fetch;
         let mut tries = 0;
         loop {
@@ -218,7 +255,7 @@ impl Doc {
                 }
             };
             let wait = match next {
-                Next::End => return,
+                Next::End => break,
                 Next::Now => continue,
                 Next::Later => Duration::from_secs(WAITS[tries.min(WAITS.len() - 1)]),
             };
@@ -231,6 +268,9 @@ impl Doc {
                 }
             }
         }
+        // Nothing more comes from there, but what the person wrote may still wait.
+        self.behind = None;
+        self.meanwhile(std::future::pending::<()>()).await;
     }
 
     /// The copy may be old by now. The time counts from here, also for one that was behind already.
@@ -256,7 +296,7 @@ impl Doc {
         let v = self.v.clone();
         // Removed from the list of devices meanwhile.
         let Ok(a) = asked(&hub, &v) else { return self.still("denied").await };
-        let op = Op::DocWatch { term: a.term, path: a.path, have: self.have.clone().unwrap_or_default(), v: 0 };
+        let op = Op::DocWatch { term: a.term, path: a.path, have: self.have.clone().unwrap_or_default(), v: 2 };
         let asking = BESIDE.scope(true, hub.request(&a.host, &op));
         let (s, head) = match self.meanwhile(asking).await {
             Ok((s, head, _)) => (s, head),
@@ -265,6 +305,10 @@ impl Doc {
         let began = Instant::now();
         let (mut lines, _reader) = lines_of(s);
         let mut want = None;
+        if head["more"].is_null() {
+            // An older one, or one that was put back to it.
+            self.learn(Value::Null).await;
+        }
         if let Some(next) = self.hear(head, &mut want).await {
             return next;
         }
@@ -303,6 +347,7 @@ impl Doc {
                 }
                 _ = sleep_until(get_at.unwrap_or(began)), if get_at.is_some() => {}
                 _ = sleep_until(tell_at.unwrap_or(began)), if tell_at.is_some() => self.tell_behind().await,
+                Ok(()) = self.more.changed.changed() => self.tell_more(false).await,
             }
         }
         // Lost. The copy is what it was, but that may not be so for long.
@@ -318,6 +363,9 @@ impl Doc {
     async fn hear(&mut self, line: Value, want: &mut Option<Told>) -> Option<Next> {
         if line["beat"] == true {
             return None;
+        }
+        if line["more"].is_object() {
+            self.learn(line["more"].clone()).await;
         }
         match line["state"].as_str() {
             Some(state @ ("ok" | "readonly")) => {
@@ -451,12 +499,57 @@ impl Doc {
                 biased;
                 r = &mut work => return r,
                 _ = sleep_until(at.unwrap_or_else(Instant::now)), if at.is_some() => self.tell_behind().await,
+                Ok(()) = self.more.changed.changed() => self.tell_more(false).await,
             }
+        }
+    }
+
+    /// The device said what may be done with the document; Null: it knows nothing of that.
+    async fn learn(&mut self, says: Value) {
+        if says["write"] == true && self.more.says["write"] != true {
+            self.hub.docs_out.again();
+        }
+        if self.more.says != says {
+            self.more.says = says.clone();
+            let (home, key) = (self.more.home.clone(), self.more.key.clone());
+            let _ = tokio::task::spawn_blocking(move || docs_out::remember(&home, &key, says.is_object().then_some(&says))).await;
+        }
+        if !self.more.says.is_null() || self.more.said.is_some() {
+            self.tell_more(true).await;
+        }
+    }
+
+    /// Tells the app what may be done with the document and what of its changes is not there yet, if it was told otherwise.
+    /// `known`: what the device says is as it is now; else the app is only told what it could not know from before.
+    async fn tell_more(&mut self, known: bool) {
+        let (hub, key, dest, view) = (self.hub.clone(), self.more.key.clone(), self.dest.clone(), self.more.view.clone());
+        let work = move || {
+            let count = hub.docs_out.count(&key);
+            let copy = std::fs::read(&dest).ok().and_then(|b| String::from_utf8(b).ok());
+            let over = copy.and_then(|text| hub.docs_out.over(&key, &text));
+            // One that cannot be written is not shown: the app has the copy.
+            let over = over.filter(|text| rapp_net::config::write_private(&view, text.as_bytes()).is_ok());
+            (count, over.map(|text| rapp_docs::rev(text.as_bytes())))
+        };
+        let Ok((count, over)) = tokio::task::spawn_blocking(work).await else { return };
+        if self.more.said.is_none() && !known && count == docs_out::Count::default() {
+            return;
+        }
+        let view = over.as_ref().map_or(json!(""), |_| json!(self.more.view));
+        let out = json!({"waiting": count.waiting, "stuck": count.stuck});
+        let ev = json!({"event": "doc_more", "tag": self.tag, "more": self.more.says, "out": out, "view": view});
+        let next = Some((ev.clone(), over));
+        if self.more.said != next {
+            self.more.said = next;
+            let hub = self.hub.clone();
+            let _ = tokio::spawn(async move { hub.emit(ev, &None).await }).await;
         }
     }
 
     /// The event `ev`, whole even if this task is cut off meanwhile.
     async fn tell(&mut self, ev: Value) {
+        // First: with a new copy goes the text that has the changes in it.
+        self.tell_more(!self.more.says.is_null()).await;
         self.said = ev.clone();
         let mut line = json!({"event": "doc", "tag": self.tag});
         line.as_object_mut().expect("an object").extend(ev.as_object().expect("an object").clone());
@@ -470,6 +563,7 @@ impl Doc {
         let stop = Stop::new(watch::Sender::new(false));
         let doubt = std::mem::take(&mut self.doubt);
         let ending = stop.clone();
+        let open = self.more.says["open"] == true;
         let work = async move {
             let rev = rev_of(&dest).await;
             if want.is_some() && rev == want {
@@ -486,15 +580,36 @@ impl Doc {
             };
             let r = got.await.map(|(r, _)| r).unwrap_or(Value::Null);
             let ok = r["ok"] == true && r["stale"] != true;
+            if !ok && open {
+                // Its terminal may have ended; the document is still one of those kept open there.
+                if let Ok(rev) = again(&hub, &v, &dest).await {
+                    return Got { rev: Some(rev), ok: true, same: false };
+                }
+            }
             Got { rev: rev_of(&dest).await, ok, same: ok && r["fresh"] != true }
         };
         Getting { stop, task: tokio::spawn(BESIDE.scope(true, work)) }
     }
 }
 
+/// Gets the document as it is now by the other way (`doc_get`), and gives its `rev`.
+async fn again(hub: &Hub, v: &Value, dest: &Path) -> Result<String> {
+    let Asked { term, path, host, data, .. } = asked(hub, v)?;
+    let (rev, bytes) = docs_out::version(hub, &host, Op::DocGet { term, path, rev: String::new() }).await?;
+    let dest = dest.to_path_buf();
+    let work = move || -> Result<()> {
+        let mut f = store::open_part(&data, &dest, 0)?;
+        std::io::Write::write_all(&mut f, &bytes)?;
+        // No time of the file there is known: the next `res_get` is not to go by this one (`store::doubt`).
+        store::settle(f, &dest, 1, Ok(())).map_err(|e| anyhow::anyhow!(e))
+    };
+    tokio::task::spawn_blocking(work).await??;
+    Ok(rev)
+}
+
 /// Once the app is back in the foreground or the network changed; with a hub that is quiet in the background, also when
 /// the app goes there.
-async fn roused(hub: &Hub, pause: &mut watch::Receiver<bool>, wake: &mut watch::Receiver<u64>) {
+pub(crate) async fn roused(hub: &Hub, pause: &mut watch::Receiver<bool>, wake: &mut watch::Receiver<u64>) {
     loop {
         tokio::select! {
             Ok(()) = pause.changed() => if !*pause.borrow_and_update() || hub.quiet() {
