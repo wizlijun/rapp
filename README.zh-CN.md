@@ -8,7 +8,7 @@ Claude Code、Codex、Antigravity（agy）、OpenCode、dsh-tui（预发布版�
 
 公测期间免费 · 开源（GPL-3.0）· 没有账号
 
-[官网与下载](https://rapphub.com/?lang=zh) · [发布记录](https://github.com/wizlijun/rapp/releases) · [代码签名政策](CODE_SIGNING.md) · [English](README.md)
+[官网与下载](https://rapphub.com/?lang=zh) · [发布记录](https://github.com/wizlijun/rapp/releases) · [English](README.md)
 
 ## 安装
 
@@ -111,7 +111,7 @@ Windows 支持作为控制端与被控端（整桌面与单应用共享、多屏
 7. 终端窗口可能不跟着控制端变大小；标题里的目录可能停在启动目录。
 8. 控制端上被本机系统截走的键（Alt+Tab、Win 组合键、Ctrl+Alt+Del）要用键栏和菜单发。
 9. 随包的状态规则和应用档案里还没有 Windows app 的内容。
-10. 证书到位前安装包不签名，系统会多提示一次。
+10. Windows 安装包没有代码签名，首次运行时 Windows SmartScreen 会提示。
 11. Windows 本机语音输入暂未开放（后续版本补齐）。
 
 ## 编译
@@ -145,13 +145,6 @@ Linux 0.14.13 在应用画面和文字终端支持本地按住说话：长按右
 程序状态：在 rApp 终端里（怎么开见[在 rApp 终端里开 Agent](#在-rapp-终端里开-agent)），通过 OSC 7501 报告状态的 CLI，其状态（在干活、等确认、在提问、出错）显示在会话列表里，等你处理的会话进“需要你”。rApp 只读报告、答 CLI 的探测；只有你发的话、点的按钮才会输入到 CLI 里。被控端上需要 Claude Code ≥ 2.1.295、Codex ≥ 0.163.0、agy ≥ 1.4.0 或 OpenCode ≥ 2.4.5。OpenCode 不报告要你确认什么，rApp 从它的屏幕上读出命令；手机上的按钮和它屏幕上的一样；点「总是允许」，先看清以后不再问哪些命令，再确定。改文件和显示不全的命令，要打开会话再允许。在 `local/term.json` 里写 `"programStatus": false` 可对新开的会话关掉。
 
 多个文字终端：在文字终端里按 ⌘T（非 macOS 为 Ctrl+Shift+T），在同一目录、同一个 shell 里新开一个终端，被控 Mac 上是 Terminal 的新标签页，标题为 `<目录> · <程序>`。⌘W 或会话菜单的「结束终端」会结束这个终端（有程序在跑时先确认），标签页随之自动关闭；「关闭」只是不再查看，终端继续在被控端运行。
-
-## 代码签名政策（Code signing policy）
-
-Windows 安装包目前没有代码签名。计划用 [SignPath.io](https://signpath.io/) 的免费签名、[SignPath Foundation](https://signpath.org/) 的证书，等 SignPath Foundation 批准后才开始。在那之前，首次运行时 Windows SmartScreen 会提示。
-
-- **提交者、审核人与签名审批人**：[@wizlijun](https://github.com/wizlijun)
-- **隐私政策**：除用户或安装/运维人员明确请求外，本程序不会向其他网络系统传输任何信息。详见[隐私政策](https://rapphub.com/privacy.html)与完整[代码签名政策](CODE_SIGNING.md)。
 
 ## 许可证
 
