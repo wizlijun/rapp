@@ -473,7 +473,7 @@ class _MetricsRow extends StatelessWidget {
   }
 
   /// The 项目 block (SF-261221-01): large, who runs the project (自由区: its 畅想家); the project's own name is in the
-  /// title. A tap on the name picks who it is, anywhere else opens the 项目 page.
+  /// title, or first in the line below where the title has no room for it. A tap on the name picks who it is, anywhere else opens the 项目 page.
   _MetricCell _projectCell(RappTokens t, UiML10n w, String name) {
     final pms = state.projectPms, info = state.pmDevice;
     final project = state.currentProject;
@@ -706,10 +706,11 @@ class _MetricCell extends StatelessWidget {
 
   final String cellKey;
 
-  /// Before [title], joined with 「 · 」: cut with an ellipsis where there is no room, [title] never is.
+  /// Before [title], joined with 「 · 」. Where there is no room for both it goes to the line under the value instead,
+  /// before [subParts] (after a kept warning), and [subHead] is left out.
   final String? titleHead;
 
-  /// Before [subParts], cut the same way.
+  /// Before [subParts] where there is room, cut with an ellipsis; not shown when too little of it would be.
   final String? subHead;
 
   /// The first of [subParts] is always there, cut if it must be.
@@ -769,11 +770,6 @@ class _MetricCell extends StatelessWidget {
     final valueSize = type?.value ?? _valueSize;
     final titleStyle = caption?.copyWith(color: ink(t.muted), fontSize: type?.title);
     Widget fit(Widget w) => name ? w : FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: w);
-    Widget titleText(String s) => FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(s, key: Key('$cellKey-title'), maxLines: 1, style: titleStyle),
-        );
     final own = valueTap;
     // With a button of its own inside, the block says its label itself and leaves the button to be found apart.
     Widget quiet(Widget w) => own == null ? w : ExcludeSemantics(child: w);
@@ -806,40 +802,53 @@ class _MetricCell extends StatelessWidget {
         ),
       );
     }
+    // [moved]: [titleHead], when it had no room in the title.
+    Widget lines(String title, {String? moved}) => Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            quiet(Row(children: [
+              shownMark,
+              const SizedBox(width: 6),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(title, key: Key('$cellKey-title'), maxLines: 1, style: titleStyle),
+                ),
+              ),
+            ])),
+            valueBox,
+            if (subParts case final parts? when parts.isNotEmpty)
+              quiet(_FittedParts(
+                  key: Key('$cellKey-sub'),
+                  head: moved == null ? subHead : null,
+                  parts: moved == null ? parts : [if (keepSub) parts.first, moved, ...parts.skip(keepSub ? 1 : 0)],
+                  keepFirst: keepSub || moved != null,
+                  tight: moved != null,
+                  style: caption?.copyWith(color: ink(subColour ?? t.muted))))
+            else
+              Text(sub,
+                  key: Key('$cellKey-sub'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: caption?.copyWith(color: ink(subColour ?? t.muted))),
+          ],
+        );
     final body = Padding(
       padding: const EdgeInsets.symmetric(horizontal: _cellPad, vertical: 4),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          quiet(Row(children: [
-            shownMark,
-            const SizedBox(width: 6),
-            Expanded(
-              child: switch (titleHead) {
-                null => titleText(title),
-                final head => LayoutBuilder(
-                    builder: (context, box) => titleText(
-                        _headed(head, title, box.maxWidth, _widthOf(context, titleStyle), tight: true) ?? title)),
-              },
-            ),
-          ])),
-          valueBox,
-          if (subParts case final parts? when parts.isNotEmpty)
-            quiet(_FittedParts(
-                key: Key('$cellKey-sub'),
-                head: subHead,
-                parts: parts,
-                keepFirst: keepSub,
-                style: caption?.copyWith(color: ink(subColour ?? t.muted))))
-          else
-            Text(sub,
-                key: Key('$cellKey-sub'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: caption?.copyWith(color: ink(subColour ?? t.muted))),
-        ],
-      ),
+      child: switch (titleHead) {
+        null => lines(title),
+        final head => LayoutBuilder(builder: (context, box) {
+            final width = _widthOf(context, titleStyle), room = box.maxWidth - _markRoom;
+            // The spaces around the dot go first: they are as wide as two letters, and a short name then stays.
+            for (final dot in const [' · ', '·']) {
+              final both = '$head$dot$title';
+              if (width(both) <= room) return lines(both);
+            }
+            return lines(title, moved: head);
+          }),
+      },
     );
     final frame = Container(
       key: Key('frame-$cellKey'),
@@ -893,46 +902,49 @@ double Function(String) _widthOf(BuildContext context, TextStyle? style) {
   };
 }
 
-/// 「[head] · [tail]」 within [room]: [head] is cut with an ellipsis, [tail] never is. With [tight] the spaces around the
-/// dot go first: they are as wide as two letters, and a short name then stays whole. Null when not even two characters of
-/// [head] fit: one says nothing.
-String? _headed(String head, String tail, double room, double Function(String) width, {bool tight = false}) {
-  final whole = '$head · $tail';
-  if (width(whole) <= room) return whole;
-  final dot = tight ? '·' : ' · ';
-  if (tight && width('$head$dot$tail') <= room) return '$head$dot$tail';
-  final letters = head.characters;
-  for (var n = letters.length - 1; n > 1; n--) {
-    final s = '${letters.take(n).toString().trimRight()}…$dot$tail';
-    if (width(s) <= room) return s;
-  }
-  return null;
-}
-
 /// A block's line under its value, in [parts] most needed first: as many whole parts as fit the width, joined with
 /// 「 · 」; nothing when even the first is too wide. Never an ellipsis, never shrunk: the same size as every block's.
-/// Only [head], before them (a device's name), is cut to make room, and goes before any of them does. With [keepFirst]
-/// the first part stays whatever the width, cut with an ellipsis if it must be: a warning is never dropped.
+/// Only [head], before them (a device's name), is cut to make room, and is left out when fewer than [_leastHead] of its
+/// characters would show. With [keepFirst] the first part stays whatever the width, cut with an ellipsis if it must be.
+/// With [tight] the spaces around the dots go before a part does.
 class _FittedParts extends StatelessWidget {
-  const _FittedParts({super.key, this.head, required this.parts, this.keepFirst = false, this.style});
+  const _FittedParts(
+      {super.key, this.head, required this.parts, this.keepFirst = false, this.tight = false, this.style});
   final String? head;
-  final bool keepFirst;
+  final bool keepFirst, tight;
   final List<String> parts;
   final TextStyle? style;
+
+  /// 「Bruc…」 says nothing.
+  static const _leastHead = 6;
+
+  String _line(double room, double Function(String) width) {
+    for (var n = parts.length; n > 0; n--) {
+      for (final dot in [' · ', if (tight) '·']) {
+        final s = parts.take(n).join(dot);
+        if (width(s) > room) continue;
+        final head = this.head;
+        if (head == null || n < parts.length) return s;
+        final whole = '$head · $s';
+        if (width(whole) <= room) return whole;
+        final letters = head.characters;
+        for (var k = letters.length - 1; k >= _leastHead; k--) {
+          final cut = '${letters.take(k).toString().trimRight()}… · $s';
+          if (width(cut) <= room) return cut;
+        }
+        return s;
+      }
+    }
+    return keepFirst && parts.isNotEmpty ? parts.first : '';
+  }
 
   @override
   Widget build(BuildContext context) {
     final width = _widthOf(context, style);
-    return LayoutBuilder(builder: (context, box) {
-      var n = parts.length;
-      while (n > (keepFirst ? 1 : 0) && width(parts.take(n).join(' · ')) > box.maxWidth) {
-        n--;
-      }
-      final shown = parts.take(n).join(' · ');
-      final headed = head == null || n < parts.length ? null : _headed(head!, shown, box.maxWidth, width);
-      return Text(headed ?? shown,
-          maxLines: 1, softWrap: false, overflow: keepFirst ? TextOverflow.ellipsis : null, style: style);
-    });
+    return LayoutBuilder(
+      builder: (context, box) => Text(_line(box.maxWidth, width),
+          maxLines: 1, softWrap: false, overflow: keepFirst ? TextOverflow.ellipsis : null, style: style),
+    );
   }
 }
 

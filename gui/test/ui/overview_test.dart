@@ -4361,15 +4361,61 @@ void main() {
       expect(s.panel, PanelTab.projects);
     });
 
-    testWidgets('a long project name is cut, 「· 项目经理」 never is', (tester) async {
+    testWidgets('a project name with no room in the title goes first in the line below, without the device', (tester) async {
       await bootPms(tester, both, width: 1500);
-      s.renameProject(p.a, '一个名字特别特别长的项目，长到放不下');
+      const long = '一个名字特别特别长的项目，长到放不下';
+      s.renameProject(p.a, long);
       await tester.pump();
-      final title = titleOf(tester, 'count-project');
-      expect(title, startsWith('一个'));
-      expect(title, endsWith('…·项目经理'));
-      expect(tester.getRect(find.byKey(const Key('count-project-title'))).right,
-          lessThanOrEqualTo(rectOf(tester, 'count-project').right));
+      expect(titleOf(tester, 'count-project'), '项目经理');
+      expect(sub(tester), long, reason: 'cut with an ellipsis as it is drawn');
+      s.renameProject(p.a, '名字不算很长');
+      await tester.pump();
+      expect(titleOf(tester, 'count-project'), '项目经理');
+      expect(sub(tester), '名字不算很长');
+    });
+
+    testWidgets('in English at 1280 with the 画布 block: the line below starts with the project', (tester) async {
+      final saved = caps;
+      addTearDown(() => caps = saved);
+      caps = PlatformCaps.forOs('macos');
+      await bootPms(tester, both, width: 1280, locale: const Locale('en'));
+      expect(find.byKey(const Key('count-canvas')), findsOneWidget);
+      s.renameProject(p.a, 'rapp');
+      await tester.pump();
+      expect(titleOf(tester, 'count-project'), 'Project manager');
+      expect(sub(tester), startsWith('rapp'));
+      expect(sub(tester), isNot(contains('mini')));
+      tester.view.physicalSize = const Size(2200, 900);
+      await tester.pump();
+      expect(titleOf(tester, 'count-project'), 'Project manager');
+      expect(sub(tester), 'rapp · 2 sessions');
+    });
+
+    testWidgets('a warning comes before a project name that had no room in the title', (tester) async {
+      await bootPms(tester, (a) => {
+        'v': 1,
+        'projects': {
+          a: {'pm': 'm2'},
+        },
+      }, width: 2420, locale: const Locale('en'));
+      s.renameProject(p.a, 'rapp');
+      await tester.pump();
+      expect(titleOf(tester, 'count-project'), 'Project manager');
+      expect(sub(tester), 'no Host on duty·rapp');
+      expect(subColour(tester), tokens(tester).warn);
+      tester.view.physicalSize = const Size(1280, 900);
+      await tester.pump();
+      expect(sub(tester), 'no Host on duty');
+    });
+
+    testWidgets('a device name is cut only while at least 6 characters of it show', (tester) async {
+      await bootPms(tester, both);
+      sync.rename('m1', 'Bruce的Mac书房');
+      await tester.pump();
+      expect(sub(tester), matches(RegExp(r'^Bruce的.*… · 2 个会话$')));
+      tester.view.physicalSize = const Size(1500, 900);
+      await tester.pump();
+      expect(sub(tester), '2 个会话');
     });
 
     testWidgets('a short project name stays whole where the spaces around the dot are all that is too much', (tester) async {
