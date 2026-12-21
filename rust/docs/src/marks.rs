@@ -94,12 +94,12 @@ fn scan(line: &str, base: usize) -> (Vec<Token>, Vec<Range<usize>>) {
         let found = if rest.starts_with("{==") {
             until(i + 3, '=', "==}{>>").and_then(|end| {
                 let note = end + 6;
-                let close = note + line[note..].find("<<}")?;
+                let close = note + line[note..].find("<<}").filter(|&n| !line[note..note + n].contains(ENDS))?;
                 Some((close + 3, Some(token(Kind::Wrap, close + 3 - i, i + 3..end, note..close))))
             })
         } else if rest.starts_with("{>>") {
             let note = i + 3;
-            let close = line[note..].find("<<}").map(|n| note + n);
+            let close = line[note..].find("<<}").map(|n| note + n).filter(|&c| !line[note..c].contains(ENDS));
             close.map(|c| (c + 3, Some(token(Kind::Point, c + 3 - i, i..i, note..c))))
         } else if rest.starts_with("^^") {
             until(i + 2, '^', "^^").map(|e| (e + 2, Some(token(Kind::High, e + 2 - i, i + 2..e, e..e))))
@@ -180,6 +180,9 @@ pub(crate) fn strip(md: &str, tokens: &[Token]) -> Plain {
     out
 }
 
+/// Line ends, in note.md's expression too: no note goes over one.
+const ENDS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoMark {
     /// In code, in the front matter, in HTML; or a highlight that cannot be written.
@@ -191,7 +194,7 @@ pub enum NoMark {
 /// A note's words as they can stand in a mark: on one line, and with nothing in them that ends it (as note.md cleans them).
 /// In a table a bar would end the cell.
 pub fn clean_note(s: &str, in_table: bool) -> String {
-    let mut s = s.trim().replace("\r\n", " ").replace('\n', " ").replace("<<}", "< <}");
+    let mut s = s.trim().replace("\r\n", " ").replace(ENDS, " ").replace("<<}", "< <}");
     if in_table {
         s = s.replace('|', "｜");
     }
@@ -243,7 +246,7 @@ pub fn place(md: &str, quote: Range<usize>, kind: Kind, note: &str) -> Result<(S
     if kind == Kind::High {
         let start = if first == last { start.max(own) } else { start };
         let words = &md[start..end];
-        let barred = words.contains(['^', '\n']) || in_table && words.contains('|') || lone(words);
+        let barred = words.contains('^') || words.contains(ENDS) || in_table && words.contains('|') || lone(words);
         if barred || inside(start).is_some() || inside(end).is_some() {
             return Err(NoMark::NoPlace);
         }
@@ -254,7 +257,8 @@ pub fn place(md: &str, quote: Range<usize>, kind: Kind, note: &str) -> Result<(S
     let words = &md[start..end];
     let wraps = kind == Kind::Wrap
         && start >= own
-        && !words.contains(['=', '\n'])
+        && !words.contains('=')
+        && !words.contains(ENDS)
         && !words.starts_with("```")
         && !(in_table && words.contains('|'))
         && !lone(words)

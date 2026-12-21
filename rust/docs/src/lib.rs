@@ -5,6 +5,7 @@ pub mod anchor;
 pub mod edit;
 pub mod log;
 pub mod marks;
+pub mod note;
 pub mod prune;
 
 use sha2::{Digest, Sha256};
