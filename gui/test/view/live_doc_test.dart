@@ -60,7 +60,7 @@ void main() {
 
   test('live', () {
     live(at: ms(12, 3));
-    says('Updated 12:03 · on Mac mini', '12:03 刚改过 · 在 Mac mini 上', '12:03 に更新 · Mac mini', refresh: false);
+    says('Updated 12:03 · on Mac mini', '12:03 改过 · 在 Mac mini 上', '12:03 に更新 · Mac mini', refresh: false);
   });
 
   test('a version of another day has its day', () {
@@ -116,7 +116,7 @@ void main() {
     still('gone');
     says('The file is gone. This is the last version.', '文件不见了，这是最后看到的内容', 'ファイルがなくなりました。これは最後に見た内容です', refresh: true);
     live(at: ms(12, 10), fresh: true);
-    says('Updated 12:10 · on Mac mini', '12:10 刚改过 · 在 Mac mini 上', '12:10 に更新 · Mac mini', refresh: false);
+    says('Updated 12:10 · on Mac mini', '12:10 改过 · 在 Mac mini 上', '12:10 に更新 · Mac mini', refresh: false);
     expect(fresh, ['/c/a.md']);
   });
 

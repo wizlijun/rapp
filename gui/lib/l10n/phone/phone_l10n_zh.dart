@@ -517,7 +517,7 @@ class PhoneL10nZh extends PhoneL10n {
 
   @override
   String viewLiveUpdated(String time, String device) {
-    return '$time 刚改过 · 在 $device 上';
+    return '$time 改过 · 在 $device 上';
   }
 
   @override

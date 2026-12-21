@@ -28,7 +28,7 @@ pub struct Kept {
     pub epoch: String,
     pub n: u64,
     pub rev: String,
-    /// When this version was first seen (Unix milliseconds); of the first one, when its file last changed.
+    /// When this version was first seen (Unix milliseconds); of one that came while nobody looked, when its file last changed.
     pub at: u64,
     /// Whether it is on the disk; if not, see [`Store::trouble`].
     pub stored: bool,
@@ -101,11 +101,11 @@ impl Store {
         Store { dir: home.join("docs"), write, inner: Mutex::default(), trouble: Mutex::default() }
     }
 
-    /// The document at `path` was seen to be `bytes`: a new version, unless that is what it was. `changed_ms`: when the file
-    /// itself says it last changed, if it does.
-    pub fn note(&self, path: &Path, bytes: &[u8], now_ms: u64, changed_ms: Option<u64>) -> Kept {
-        // Nobody saw the first version come: opening the document is no change of it.
-        let first_ms = changed_ms.map_or(now_ms, |c| c.min(now_ms));
+    /// The document at `path` was seen to be `bytes`: a new version, unless that is what it was. `unseen_ms`: nobody was
+    /// looking until now, and this is when the file itself says it last changed.
+    pub fn note(&self, path: &Path, bytes: &[u8], now_ms: u64, unseen_ms: Option<u64>) -> Kept {
+        // Opening the document is no change of it.
+        let came_ms = unseen_ms.map_or(now_ms, |c| c.min(now_ms));
         let path = path.to_string_lossy();
         let (doc, rev) = (doc_id(&path), rapp_docs::rev(bytes));
         let mut guard = self.inner.lock().unwrap();
@@ -123,7 +123,7 @@ impl Store {
                 // As if there were none, and the log is not touched as long as it cannot be read.
                 Err(e) => {
                     *self.trouble.lock().unwrap() = Some(trouble_of(&e));
-                    return Kept { doc, epoch, n: 1, rev, at: first_ms, stored: false };
+                    return Kept { doc, epoch, n: 1, rev, at: came_ms, stored: false };
                 }
             }
         }
@@ -135,7 +135,7 @@ impl Store {
                 n: d.last.as_ref().map_or(0, |l| l.n) + 1,
                 rev,
                 prev: d.last.as_ref().map(|l| l.rev.clone()),
-                at: if d.last.is_some() { now_ms } else { first_ms },
+                at: came_ms,
                 how: How::External,
                 by: None,
                 mid: None,
@@ -367,17 +367,23 @@ mod tests {
         assert_eq!(revs(t.path()).len(), 2);
     }
 
-    /// Nobody saw the first version come: it may have been like that for a week.
+    /// It may have been like that for a week.
     #[test]
-    fn the_first_version_is_from_when_the_file_changed() {
+    fn a_version_nobody_saw_come_is_from_when_the_file_changed() {
         const WEEK: u64 = 7 * 24 * 3_600_000;
         let t = tempfile::tempdir().unwrap();
         let s = Store::new(t.path());
         assert_eq!(s.note(Path::new(DOC), b"one", T0, Some(T0 - WEEK)).at, T0 - WEEK);
         assert_eq!(rapp_docs::log::parse(&text(t.path())).0[0].at, T0 - WEEK);
-        // The next one was seen to come, whatever time its file was given.
-        let two = s.note(Path::new(DOC), b"two", T0 + 10, Some(T0 - 2 * WEEK));
+        // The next one was seen to come.
+        let two = s.note(Path::new(DOC), b"two", T0 + 10, None);
         assert_eq!((two.n, two.at), (2, T0 + 10));
+        // One that came while nobody looked was found, and one that was known already stays from when it was.
+        let three = s.note(Path::new(DOC), b"three", T0 + WEEK, Some(T0 + 20));
+        assert_eq!((three.n, three.at), (3, T0 + 20));
+        assert_eq!(s.note(Path::new(DOC), b"three", T0 + WEEK, Some(T0 + 30)).at, T0 + 20);
+        let four = s.note(Path::new(DOC), b"four", T0 + WEEK, Some(T0 + 2 * WEEK));
+        assert_eq!((four.n, four.at), (4, T0 + WEEK), "not from the future either");
         let ahead = s.note(Path::new("/Users/x/b.md"), b"one", T0, Some(T0 + WEEK));
         assert_eq!(ahead.at, T0, "a file from the future is from now");
         assert_eq!(s.note(Path::new("/Users/x/c.md"), b"one", T0, None).at, T0);

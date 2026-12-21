@@ -110,7 +110,7 @@
 {"n":42,"rev":"c07b19…","prev":"9f2c41…","at":1797822061500,"how":"external","by":null,"mid":null,"bytes":62301}
 ```
 
-- `at`（这里和 §5.2）是电脑看到这一版的时间。第一次盯一篇时的第一版例外：用文件的修改时间，晚于现在的按现在算。不然一周没动的文档，一打开就写「刚改过」。
+- `at`（这里和 §5.2）是电脑看到这一版的时间。没人看着时改的例外：第一次盯一篇时的第一版，和再打开时发现的新版本，都用文件的修改时间，晚于现在的按现在算。不然一周没动的文档，一打开就写成现在改的。
 - `how` 这一步只会写 `external`；`app`、`cli`、`restore`、`merge` 留给以后。`by` 不猜，写空。
 - 目录和文件只有本人能读。`local/` 本来就不许别的设备来取（`rust/service/src/res/check.rs:188`），应用锁的「清空」也会一起删。
 - 先把内容落盘，再加日志行。
@@ -151,7 +151,7 @@ iOS 和安卓一份代码，放在 `rust/hub/src/docs.rs`。app 只收结果。
 
 | 状态 | 英文 | 中文 | 「刷新」 |
 |---|---|---|---|
-| 实时 | Updated 12:03 · on Mac mini | 12:03 刚改过 · 在 Mac mini 上 | |
+| 实时 | Updated 12:03 · on Mac mini | 12:03 改过 · 在 Mac mini 上 | |
 | 手机没网 | This phone is offline. Showing the 11:58 version. | 手机没网，这是 11:58 的内容 | |
 | 电脑不在线 | Mac mini is offline. Showing the 11:58 version. | Mac mini 不在线，这是 11:58 的内容 | |
 | 补齐中 | Updating… | 正在更新… | |

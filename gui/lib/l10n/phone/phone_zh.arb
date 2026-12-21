@@ -156,7 +156,7 @@
   "viewDocLook": "外观",
   "viewDocDone": "完成",
   "viewDocRefresh": "刷新",
-  "viewLiveUpdated": "{time} 刚改过 · 在 {device} 上",
+  "viewLiveUpdated": "{time} 改过 · 在 {device} 上",
   "viewLiveNoNet": "手机没网，这是 {time} 的内容",
   "viewLiveOffline": "{device} 不在线，这是 {time} 的内容",
   "viewLiveCatching": "正在更新…",

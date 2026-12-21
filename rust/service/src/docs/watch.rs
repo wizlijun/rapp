@@ -66,7 +66,7 @@ pub struct Now {
     pub n: u64,
     pub rev: String,
     pub size: u64,
-    /// When this version was first seen (Unix milliseconds); of the first one, when its file last changed.
+    /// When this version was first seen (Unix milliseconds); of one that came while nobody looked, when its file last changed.
     pub at: u64,
     pub state: DocState,
 }
@@ -367,10 +367,12 @@ impl Doc {
     /// `Some(false)`: it cannot be read.
     async fn take(&mut self, seen: Stamp, anyway: bool) -> Option<bool> {
         let (path, shared) = (self.path.clone(), self.shared.clone());
+        // What it is at the first look, it may have been for long.
+        let unseen_ms = if self.tx.borrow().is_none() { seen.changed_ms() } else { None };
         let work = move || match read(&path, seen) {
             Read1::Bytes(_, false) if !anyway => Err(None),
             Read1::Bytes(bytes, _) => {
-                let kept = shared.store.note(&path, &bytes, now_ms(), seen.changed_ms());
+                let kept = shared.store.note(&path, &bytes, now_ms(), unseen_ms);
                 let marks = rapp_docs::has_conflict_marks(&String::from_utf8_lossy(&bytes));
                 Ok(Some((kept, bytes.len() as u64, marks)))
             }
@@ -505,16 +507,29 @@ mod tests {
         assert!(seen.iter().all(|n| n.state == DocState::Ok), "{seen:?}");
     }
 
-    /// A file nobody touched for a week does not say that it changed just now, because somebody opened it.
+    /// A file nobody touched for a week does not say that it changed just now, because somebody opened it: not the first
+    /// time, and not when it changed since the last time.
     #[tokio::test]
-    async fn the_first_version_is_from_when_the_file_changed() {
+    async fn a_version_nobody_saw_come_is_from_when_the_file_changed() {
         let r = rig();
         let p = r.doc("one");
-        let week_ago = now_ms() - 7 * 24 * 3_600_000;
-        let to = std::time::UNIX_EPOCH + Duration::from_millis(week_ago);
-        std::fs::File::options().write(true).open(&p).unwrap().set_modified(to).unwrap();
+        let day = 24 * 3_600_000;
+        let (week_ago, two_days_ago) = (now_ms() - 7 * day, now_ms() - 2 * day);
+        let date = |ms| {
+            let to = std::time::UNIX_EPOCH + Duration::from_millis(ms);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(to).unwrap();
+        };
+        date(week_ago);
         let mut w = r.docs.watch(p.clone()).unwrap();
         assert_eq!(is(&mut w, "one").await.0.at, week_ago);
+        // Closed, changed, and opened again.
+        drop(w);
+        sleep(LINGER + SETTLE + EVERY).await;
+        std::fs::write(&p, "one and a half").unwrap();
+        date(two_days_ago);
+        let mut w = r.docs.watch(p.clone()).unwrap();
+        let (now, _) = is(&mut w, "one and a half").await;
+        assert_eq!((now.n, now.at), (2, two_days_ago));
         let before = now_ms();
         std::fs::write(&p, "two").unwrap();
         let at = is(&mut w, "two").await.0.at;
