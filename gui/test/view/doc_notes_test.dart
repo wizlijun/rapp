@@ -191,6 +191,8 @@ void main() {
     });
     Map<String, Object?> page(Map<String, dynamic> m) => DocNote.fromJson(m)!.item(phoneWordsNow);
     expect(page(note('k', asks: [{'key': 'a', 'text': 'sure?', 'status': 'open'}]))['says'], '等回答');
+    final more = page(note('k', status: 'answered', answer: {'text': 'yes'}, asks: [{'key': 'a', 'text': 'sure?', 'status': 'open'}]));
+    expect((more['says'], more['answer']), ('已回答', 'yes\n\n› sure?\n\n等回答'), reason: 'only what was asked later waits');
     expect(page(note('k', status: 'closed'))['says'], '已关掉');
     expect(page(note('k', state: 'waiting'))['says'], '等文件没人动了就写进去');
     expect(page(note('k', kind: 'mark', text: ''))['mark'], true);

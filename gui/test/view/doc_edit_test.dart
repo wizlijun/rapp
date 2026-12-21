@@ -130,6 +130,9 @@ void main() {
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
       expect(t.getBottomLeft(save).dy, lessThanOrEqualTo(h - (w < 350 ? 253 : 336)));
+      // Nor is it hidden that an answer can be asked for.
+      expect(find.byKey(const Key('doc-note-ask')).hitTestable(), findsOneWidget);
+      expect(find.byKey(const Key('doc-note-just')).hitTestable(), findsOneWidget);
     });
   }
 

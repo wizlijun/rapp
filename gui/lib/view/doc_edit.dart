@@ -52,9 +52,12 @@ Future<void> writeDraft(BuildContext context, DocWork work, DocDraft d) async {
 
 /// What both sheets are: a head, the box, a word when it is not kept, and two buttons.
 class _Sheet extends StatelessWidget {
-  const _Sheet({required this.title, required this.children, required this.said, required this.busy, required this.onSave});
+  const _Sheet({required this.title, required this.children, this.foot = const [], required this.said, required this.busy, required this.onSave});
   final String title;
   final List<Widget> children;
+
+  /// Always in sight, as the buttons are.
+  final List<Widget> foot;
   final String? said;
   final bool busy;
   final VoidCallback? onSave;
@@ -74,6 +77,7 @@ class _Sheet extends StatelessWidget {
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
           ),
         ),
+        ...foot,
         if (said case final said?)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -163,6 +167,15 @@ class _NoteSheetState extends State<_NoteSheet> with _Keeping {
       said: said,
       busy: busy,
       onSave: can ? () => keep(() => widget.save(text, _question)) : null,
+      foot: [
+        if (widget.choose) ...[
+          const SizedBox(height: 8),
+          RappChoice(
+              key: const Key('doc-note-just'), label: w.docJustNote, selected: !_question, onTap: () => _ask(false)),
+          RappChoice(
+              key: const Key('doc-note-ask'), label: w.docAskAgent, selected: _question, onTap: () => _ask(true)),
+        ],
+      ],
       children: [
         DocQuote(widget.quote, maxLines: 3),
         const SizedBox(height: 12),
@@ -179,13 +192,6 @@ class _NoteSheetState extends State<_NoteSheet> with _Keeping {
           decoration: InputDecoration(hintText: w.docNoteHint),
           onChanged: (_) => _changed(),
         ),
-        if (widget.choose) ...[
-          const SizedBox(height: 8),
-          RappChoice(
-              key: const Key('doc-note-just'), label: w.docJustNote, selected: !_question, onTap: () => _ask(false)),
-          RappChoice(
-              key: const Key('doc-note-ask'), label: w.docAskAgent, selected: _question, onTap: () => _ask(true)),
-        ],
       ],
     );
   }

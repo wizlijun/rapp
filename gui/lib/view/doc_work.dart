@@ -107,7 +107,7 @@ class DocNote {
     if (closed) return w.docClosed;
     if (mark) return w.docHighlight;
     if (!question) return done ? w.docDone : null;
-    if (answer == null || asks.any((a) => a.open)) return w.docWaitsAnswer;
+    if (answer == null) return w.docWaitsAnswer;
     return by == null ? w.docAnswered : w.docAnsweredBy(by!);
   }
 
@@ -115,7 +115,7 @@ class DocNote {
   Map<String, Object?> item(PhoneL10n w) {
     final more = [
       ?answer,
-      for (final a in asks) ...['› ${a.text}', ?a.answer],
+      for (final a in asks) ...['› ${a.text}', a.answer ?? (a.open ? w.docWaitsAnswer : w.docClosed)],
     ].join('\n\n');
     return {
       'key': key, 'quote': quote, 'text': text, 'state': state, //
