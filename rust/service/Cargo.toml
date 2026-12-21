@@ -35,6 +35,7 @@ rapp-gather.workspace = true
 rapp-canvas.workspace = true
 rapp-ctx.workspace = true
 rapp-who.workspace = true
+rapp-docs.workspace = true
 sha2.workspace = true
 rapp-client-core = { path = "../client-core" }
 rustls.workspace = true

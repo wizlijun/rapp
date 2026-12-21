@@ -2177,6 +2177,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapp-docs"
+version = "0.15.250"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "rapp-gather"
 version = "0.15.250"
 dependencies = [
@@ -2248,6 +2257,7 @@ dependencies = [
  "rapp-canvas",
  "rapp-conn",
  "rapp-ctx",
+ "rapp-docs",
  "rapp-net",
  "rapp-ports",
  "rapp-term",
@@ -2362,6 +2372,7 @@ dependencies = [
  "rapp-client-core",
  "rapp-conn",
  "rapp-ctx",
+ "rapp-docs",
  "rapp-gather",
  "rapp-net",
  "rapp-patrol",
@@ -2480,6 +2491,7 @@ dependencies = [
  "rapp-center",
  "rapp-client-core",
  "rapp-conn",
+ "rapp-docs",
  "rapp-host-core",
  "rapp-hub",
  "rapp-net",

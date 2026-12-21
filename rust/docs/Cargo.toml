@@ -1,0 +1,16 @@
+[package]
+name = "rapp-docs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Live documents (spec 2026-12-21-rapp-live-doc-design): the check value of a version, the lines of a document's log and
+# which versions stay. Only computes: it reads and writes no file and asks nobody.
+
+[lib]
+name = "rapp_docs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

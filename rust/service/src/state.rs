@@ -179,6 +179,8 @@ pub struct State {
     pub auth: crate::auth::Auth,
     /// The owner's `desktop:` follows the Mac's screen (macOS, `Service::start_with_screen`); None: it never does.
     pub screen: Option<Arc<crate::screen::Follow>>,
+    /// The documents that are looked at for other devices (实时文档).
+    pub docs: Arc<crate::docs::Docs>,
     /// The Host, while the Host component runs one (set by it, read by the AI usage component).
     pub host_now: Mutex<Option<crate::host::HostNow>>,
     /// The way in to the Host component's run, for `host_act` (Host apply-now spec).

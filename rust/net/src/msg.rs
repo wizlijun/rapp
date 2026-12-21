@@ -243,6 +243,16 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         again: bool,
     },
+    /// How the document `path` that session `term` handed over is, and again whenever that changes, until the stream closes
+    /// (live documents spec §5.2): `{"ok":true,"doc","epoch","n","rev","size","at","state","can"}`, then lines with what is
+    /// new, and `{"ok":true,"beat":true}` when nothing was for a while. Never the text itself. `have`: the `rev` of the copy
+    /// the asker has; nothing goes by it yet. An older device answers `unknown op`, one with 「实时文档」 off `component_off`.
+    DocWatch {
+        term: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        have: String,
+    },
     /// The device's session labels now and whenever they change (the whole table each time), until the stream closes.
     WatchLabels,
     /// Label session `app` (a bundle id or a terminal id) with `title` and `note`; both empty clears it.
@@ -950,6 +960,17 @@ mod tests {
         let j = json!({"op":"set_trust","kind":"touch","open":false,"mark":"regret","of":7});
         assert_eq!(serde_json::to_value(&op).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+    }
+
+    #[test]
+    fn doc_watch_round_trips() {
+        for j in [
+            json!({"op":"doc_watch","term":"pty:k","path":"/a.md"}),
+            json!({"op":"doc_watch","term":"pty:k","path":"/a.md","have":"9f2c"}),
+        ] {
+            let op = serde_json::from_value::<Op>(j.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        }
     }
 
     #[test]
