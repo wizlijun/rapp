@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-docs"
-version = "0.15.252"
+version = "0.15.253"
 dependencies = [
  "serde",
  "serde_json",
