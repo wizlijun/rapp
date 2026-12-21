@@ -18,7 +18,7 @@ use crate::link::{Refused, BESIDE};
 use crate::res::{asked, why};
 use crate::Hub;
 use anyhow::{bail, Context, Result};
-use rapp_docs::edit::{apply_among, Applied, Edit};
+use rapp_docs::edit::{apply_among, Among, Applied, Edit};
 use rapp_net::config::write_private;
 use rapp_net::msg::{DocEdit, Op};
 use rapp_net::res_addr;
@@ -356,12 +356,12 @@ pub(crate) struct Out {
     /// Goes up when a device may take now what it did not.
     again: watch::Sender<u64>,
     /// How many each device has not got, as the app was told last.
-    left: Mutex<BTreeMap<String, usize>>,
+    left: tokio::sync::Mutex<BTreeMap<String, usize>>,
 }
 
 impl Default for Out {
     fn default() -> Self {
-        Out { kept: Mutex::default(), tasks: Mutex::default(), changed: watch::channel(0).0, again: watch::channel(0).0, left: Mutex::default() }
+        Out { kept: Mutex::default(), tasks: Mutex::default(), changed: watch::channel(0).0, again: watch::channel(0).0, left: tokio::sync::Mutex::default() }
     }
 }
 
@@ -397,10 +397,9 @@ impl Out {
         let mut kept = self.kept.lock().unwrap();
         let mut now = text.replace("\r\n", "\n");
         let mut any = false;
-        // One that is done is made only where all around it is as it was, if that is known: else it is another paragraph that
+        // `done`: it may be in the copy. Then it is made only where all around it is as it was: else it is another paragraph that
         // says the same.
-        let strictly = |e: &DocEdit| if e.before.trim().is_empty() && e.after.trim().is_empty() { 1 } else { usize::MAX };
-        let mut put = |edit: &DocEdit, among: usize| match apply_among(&now, &words(edit), among) {
+        let mut put = |edit: &DocEdit, done: bool| match apply_among(&now, &words(edit), if done { Among::UNKNOWN } else { Among::default() }) {
             Applied::New { text, .. } => {
                 (now, any) = (text, true);
                 true
@@ -408,10 +407,11 @@ impl Out {
             _ => false,
         };
         // Those that are written there came first. One that does not fit any more is in the copy.
-        kept.landing.retain(|l| l.key != *key || l.since.elapsed() < LANDING && put(&l.edit, strictly(&l.edit)));
+        kept.landing.retain(|l| l.key != *key || l.since.elapsed() < LANDING && put(&l.edit, true));
         for i in kept.of(key).filter(|i| i.state == How::Waiting) {
             if let What::Edit { edit } = &i.what {
-                put(edit, 1);
+                let there = i.sent && !edit.new.trim().is_empty() && text.replace("\r\n", "\n").contains(edit.new.trim());
+                put(edit, there);
             }
         }
         any.then_some(now)
@@ -534,14 +534,16 @@ pub(crate) async fn start(hub: Arc<Hub>) {
 /// `{"event":"docs_out","devices":{"<id>":3}}`, whenever another number of changes has not got to a device: the app has a way
 /// to them also when their document cannot be opened any more. Nothing while there are none.
 async fn tell_left(hub: &Hub) {
+    // Held until the app has it: they are told in their order.
+    let mut left = hub.docs_out.left.lock().await;
     let now = {
         let kept = hub.docs_out.kept.lock().unwrap();
         let mut n: BTreeMap<String, usize> = BTreeMap::new();
         kept.items.iter().for_each(|i| *n.entry(i.device.clone()).or_default() += 1);
         n
     };
-    let new = std::mem::replace(&mut *hub.docs_out.left.lock().unwrap(), now.clone()) != now;
-    if new {
+    if *left != now {
+        left.clone_from(&now);
         hub.emit(json!({"event": "docs_out", "devices": now}), &None).await;
     }
 }
@@ -960,6 +962,14 @@ mod tests {
         assert_eq!(out.over(&key, two).as_deref(), Some(done.as_str()));
         out.heard(&mid, &End::Done { written: true });
         assert_eq!(out.over(&key, two).as_deref(), Some(done.as_str()), "the copy is the old one yet");
+        assert_eq!(out.over(&key, &done), None);
+        // And so before its answer is here.
+        let what = json!({"kind":"edit","edit":{"heading":"T","old":"to be said","new":"said","before":"## T\n\n","after":"\n\nx\n\nto be said"}});
+        let i = item("/b.md", what);
+        let key = i.key();
+        let mid = out.kept.lock().unwrap().add(i).unwrap();
+        out.kept.lock().unwrap().at(&mid).unwrap().sent = true;
+        assert_eq!(out.over(&key, two).as_deref(), Some(done.as_str()));
         assert_eq!(out.over(&key, &done), None);
     }
 

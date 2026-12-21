@@ -553,8 +553,11 @@ impl<'a> Desk<'a> {
             let key = known.map(|a| a.key.clone()).unwrap_or_else(|| self.free_key(note::key(nodes, q)));
             asks.push(Ask { key, created, text: n.text.clone(), status: n.status.clone() });
         }
-        // Those that are not there yet.
-        let waits = |a: &&Ask| self.book.todo.iter().any(|t| matches!(&t.act, Act::Ask { created, .. } if *created == a.created));
+        // Those that are not there yet, or went away while the person had other words for them.
+        let waits = |a: &&Ask| {
+            let is = |t: &Todo| matches!(&t.act, Act::Ask { created, .. } if *created == a.created) || matches!(t.act, Act::Text { .. }) && t.key == a.key;
+            self.book.todo.iter().any(is)
+        };
         let more: Vec<Ask> = self.book.notes[k].asks.iter().filter(|a| waits(a) && !asks.iter().any(|b| b.created == a.created)).cloned().collect();
         asks.extend(more);
         let r = &mut self.book.notes[k];
@@ -707,11 +710,18 @@ impl<'a> Desk<'a> {
         when
     }
 
-    /// The note of `t` went out of both files after its new words were taken in. The person's phone does not have them any more:
-    /// the note is one from here on whose place is gone, and says them.
+    /// The note of `t` went out of both files after new words or a question were taken in. The person's phone does not have them
+    /// any more: the note is one from here on whose place is gone, and has them.
     fn keep_words(&mut self, t: &Todo) {
-        let Act::Text { text } = &t.act else { return };
         let Some(k) = self.number(&t.key) else { return };
+        let Act::Text { text } = &t.act else {
+            if matches!(t.act, Act::Ask { .. }) {
+                // It has the question already.
+                let r = &mut self.book.notes[k];
+                (r.node, r.dangling, r.gone) = (None, true, None);
+            }
+            return;
+        };
         let new = marks::clean_note(text, false);
         let open = note::asks(&new).then(|| "open".to_string());
         let r = &mut self.book.notes[k];
@@ -817,16 +827,10 @@ impl<'a> Desk<'a> {
             }
             // It is made with the note itself, if that ever gets a node.
             Act::Ask { .. } if r.node.is_none() => Did::Done,
-            Act::Ask { created, text } => {
-                let d = self.change(k, &who, created, &mut |nodes, i| {
-                    let there = nodes.iter().any(|n| n.created.as_ref() == Some(created) && n.ty == Type::Question);
-                    Some(if there { vec![] } else { vec![Change::Ask { of: i, text }] })
-                });
-                if matches!(d, Did::Done) {
-                    self.know();
-                }
-                d
-            }
+            Act::Ask { created, text } => match self.whole(k) {
+                Some(not) => not,
+                None => self.ask(k, created, text, &who),
+            },
             Act::Text { text } => self.say(k, ask, text, &who),
             Act::Close | Act::Open => {
                 let to = if matches!(t.act, Act::Close) { "closed" } else { "open" };
@@ -875,6 +879,18 @@ impl<'a> Desk<'a> {
                 Did::Done
             }
         }
+    }
+
+    /// The question `text` below the note `k`, unless it is there.
+    fn ask(&mut self, k: usize, created: &str, text: &str, who: &Who) -> Did {
+        let d = self.change(k, who, created, &mut |nodes, i| {
+            let there = nodes.iter().any(|n| n.created.as_deref() == Some(created) && n.ty == Type::Question);
+            Some(if there { vec![] } else { vec![Change::Ask { of: i, text }] })
+        });
+        if matches!(d, Did::Done) {
+            self.know();
+        }
+        d
     }
 
     /// Puts the mark of the note `k` into the text; or, when there goes none, finds its words. If they are gone it has no node
@@ -1005,10 +1021,15 @@ impl<'a> Desk<'a> {
         let i = recs.iter().position(|&o| o == k)?;
         let ty = at[i].and_then(|n| Some(self.file_text(false).map(|t| note::parse(&t).nodes)?.get(n)?.ty));
         let md = self.md()?;
-        let marked = || pairs(&Page::new(&md), &marks::find(&md), &recs.iter().map(|&o| &self.book.notes[o]).collect::<Vec<_>>())[i].is_some();
-        let d = match ty {
-            Some(Type::Manual) => self.lift(k),
-            None if marked() => self.add_node(k, &itself()),
+        let (page, all) = (Page::new(&md), marks::find(&md));
+        let marked = || pairs(&page, &all, &recs.iter().map(|&o| &self.book.notes[o]).collect::<Vec<_>>())[i];
+        let d = match (ty, marked()) {
+            (Some(Type::Manual), _) => self.lift(k),
+            (None, Some(m)) => {
+                // Below the heading that it is under now.
+                self.book.notes[k].has(&page, &all[m]);
+                self.add_node(k, &itself())
+            }
             _ => return None,
         };
         (!matches!(d, Did::Done)).then_some(d)
@@ -1048,6 +1069,12 @@ impl<'a> Desk<'a> {
             let d = self.on_words(k, ask, who, &mut |nodes, q| {
                 Some(if nodes[q].text == new { vec![] } else { vec![Change::Text { of: q, text: &new }] })
             });
+            if let (Some(a), Did::Never(e)) = (ask, &d) {
+                if e["error"] == "no_note" {
+                    // The question went away below its note: it is asked again, as it is now.
+                    return self.ask(k, &r.asks[a].created, &new, who);
+                }
+            }
             if !matches!(d, Did::Done) {
                 return d;
             }
@@ -1156,23 +1183,30 @@ impl<'a> Desk<'a> {
     }
 
     /// Notes whose words are gone while there is a mark that says the same and is nobody's: somebody wrote its words anew and left
-    /// the note on them, as an agent is told to. By their numbers, with that mark; not where several could be meant.
+    /// the note on them, as an agent is told to. By their numbers, with that mark; not where several could be meant, and not for one
+    /// that is closed, or has been without its words for longer: then the mark is another one that says the same.
     fn rewritten(&self, page: &Page, all: &[Mark], nodes: &[Node], recs: &[usize], at: &[Option<usize>], has: &[Option<usize>]) -> HashMap<usize, usize> {
-        let mut lone: Vec<usize> = vec![];
+        let mut lone: Vec<(usize, bool)> = vec![];
         for ((&k, node), mark) in recs.iter().zip(at).zip(has) {
             let r = &self.book.notes[k];
             let noted = node.is_some_and(|i| nodes[i].ty == Type::Annotation);
             if mark.is_none() && noted && !r.mark && r.node.is_some() && r.find(page).is_none() {
-                lone.push(k);
+                lone.push((k, !r.closed() && !r.dangling));
             }
         }
         let free: Vec<usize> = (0..all.len()).filter(|m| all[*m].kind == Kind::Wrap && !has.contains(&Some(*m))).collect();
         let mut out = HashMap::new();
-        for &k in &lone {
+        for &(k, may) in &lone {
             let says = &self.book.notes[k].text;
             let mine: Vec<usize> = free.iter().copied().filter(|&m| alike(&all[m].note, says)).collect();
-            if let ([m], 1) = (&mine[..], lone.iter().filter(|&&o| alike(&self.book.notes[o].text, says)).count()) {
-                out.insert(k, *m);
+            if let ([m], 1, true) = (&mine[..], lone.iter().filter(|(o, _)| alike(&self.book.notes[*o].text, says)).count(), may) {
+                let mut there = self.book.notes[k].clone();
+                there.has(page, &all[*m]);
+                let r = &self.book.notes[k];
+                let same = |a: &str, b: &str| !a.trim().is_empty() && a == b;
+                if there.heading == r.heading || same(&there.before, &r.before) || same(&there.after, &r.after) {
+                    out.insert(k, *m);
+                }
             }
         }
         out
@@ -1303,6 +1337,10 @@ impl<'a> Desk<'a> {
                 return Err(err("no_note"));
             }
             let r = &self.book.notes[k];
+            if matches!(act, Act::Text { .. } | Act::Hang { .. }) {
+                // Both files change, or none.
+                self.can(r)?;
+            }
             if who.cli && r.node.is_none() {
                 // It is not where an agent answers it, and may never be.
                 return Err(err(if r.dangling { "no_note" } else { "busy" }));
@@ -2284,6 +2322,116 @@ mod tests {
         assert_eq!(pass(&r.docs, &r.f, QUICK), When::Never);
     }
 
+    /// Git is at work, so that what is asked for waits.
+    fn locked(r: &Rig, on: bool) {
+        let git = r.f.with_file_name(".git");
+        let _ = fs::create_dir(&git);
+        let lock = git.join("index.lock");
+        if on { fs::write(lock, "").unwrap() } else { fs::remove_file(lock).unwrap() }
+    }
+
+    /// A question that was taken in, whose note is gone before it is written: the phone has it no more.
+    #[test]
+    fn a_question_on_a_note_that_goes_away_is_not_lost() {
+        let r = rig();
+        let key = r.ok(add("question", "First the cache, then the database", "smaller steps?"), &phone());
+        r.settle();
+        locked(&r, true);
+        let a = r.take(json!({"do":"ask","key":key,"text":"in three?"}), &phone());
+        assert_eq!(a["state"], "waiting", "{a}");
+        r.other(&r.f, DOC);
+        fs::remove_file(r.beside()).unwrap();
+        locked(&r, false);
+        r.settle();
+        let it = r.one();
+        assert_eq!((&it["asks"][0]["text"], &it["state"]), (&json!("in three?"), &json!("dangling")), "{it}");
+    }
+
+    /// The question itself went away, as note.md does with one it did not make: with its new words it is there again.
+    #[test]
+    fn other_words_for_a_question_that_went_away() {
+        let r = rig();
+        let key = r.ok(add("question", "First the cache, then the database", "smaller steps?"), &phone());
+        r.settle();
+        let before = r.notes();
+        let ask = r.ok(json!({"do":"ask","key":key,"text":"how many?"}), &phone());
+        r.settle();
+        locked(&r, true);
+        let a = r.take(json!({"do":"text","key":ask,"text":"in three?"}), &phone());
+        assert_eq!(a["state"], "waiting", "{a}");
+        r.other(&r.beside(), &before);
+        locked(&r, false);
+        r.settle();
+        let it = r.one();
+        assert_eq!((it["asks"].as_array().unwrap().len(), &it["asks"][0]["text"], &it["state"]), (1, &json!("in three?"), &json!("ok")), "{it}");
+        assert_eq!((r.node("in three?").ty, r.notes().contains("how many?")), (Type::Question, false), "{}", r.notes());
+    }
+
+    #[test]
+    fn a_question_on_one_that_was_made_plain_text() {
+        let r = rig();
+        let key = r.ok(add("question", "First the cache, then the database", "smaller steps?"), &phone());
+        r.settle();
+        r.other(&r.beside(), &demoted(&r.notes()));
+        r.ok(json!({"do":"ask","key":key,"text":"in three?"}), &phone());
+        r.settle();
+        let it = r.one();
+        assert_eq!((&it["asks"][0]["text"], &it["state"]), (&json!("in three?"), &json!("ok")), "{it}\n{}", r.notes());
+        assert_eq!((r.node("in three?").ty, r.node("smaller steps?").ty), (Type::Question, Type::Question));
+    }
+
+    /// One whose words went away long ago is not the one somebody writes now, though it says the same.
+    #[test]
+    fn an_old_note_does_not_take_a_new_mark() {
+        for closed in [true, false] {
+            let r = rig();
+            let key = r.ok(add("question", "First the cache, then the database", "shorter?"), &phone());
+            r.settle();
+            if closed {
+                r.ok(json!({"do":"close","key":key}), &phone());
+                r.settle();
+            }
+            let line = r.text().lines().find(|l| l.contains("{==")).unwrap().to_string();
+            r.other(&r.f, &r.text().replace(&line, "Something else."));
+            std::thread::sleep(QUICK.quiet);
+            r.settle();
+            r.other(&r.f, &r.text().replace("We look at it twice", "{==We look at it twice==}{>>shorter?<<}"));
+            std::thread::sleep(QUICK.quiet);
+            r.settle();
+            let it = r.items().into_iter().find(|i| i["key"] == key).unwrap();
+            assert_eq!((&it["state"], &it["quote"]), (&json!("dangling"), &json!("First the cache, then the database")), "closed {closed}: {it}");
+        }
+    }
+
+    /// Its file beside the document may not be written: then its mark in the text is not changed either.
+    #[cfg(unix)]
+    #[test]
+    fn other_words_are_in_both_files_or_in_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = rig();
+        let key = r.ok(add("question", "First the cache, then the database", "smaller steps?"), &phone());
+        r.settle();
+        fs::set_permissions(r.beside(), fs::Permissions::from_mode(0o444)).unwrap();
+        let text = r.text();
+        let a = r.take(json!({"do":"text","key":key,"text":"in three?"}), &phone());
+        assert_eq!((&a["error"], &a["why"]), (&json!("unwritable"), &json!("readonly")), "{a}");
+        r.settle();
+        assert_eq!(r.text(), text);
+    }
+
+    /// The node that is made again goes below the heading its words are under now.
+    #[test]
+    fn a_node_that_is_made_again_is_where_the_words_are() {
+        let r = rig();
+        let key = r.ok(add("question", "First the cache, then the database", "smaller steps?"), &phone());
+        r.settle();
+        fs::remove_file(r.beside()).unwrap();
+        r.other(&r.f, &format!("## Before it all\n\n{}\n{}", "a\n\n".repeat(12), r.text()));
+        r.ok(json!({"do":"text","key":key,"text":"in three?"}), &phone());
+        r.settle();
+        assert!(!r.notes().contains("Before it all") && r.notes().contains("in three?"), "{}", r.notes());
+    }
+
     /// Two that say the same: nobody can tell which mark is whose.
     #[test]
     fn of_two_rewritten_ones_none_is_guessed() {
@@ -2303,8 +2451,8 @@ mod tests {
         r.settle();
         let two = r.items().into_iter().find(|i| i["key"] == key).unwrap();
         assert_eq!((&two["state"], &two["quote"]), (&json!("ok"), &json!("All of them can be undone")), "{two}");
-        // Then the last one that is left is the other's.
-        assert!(r.items().iter().any(|i| i["quote"] == "The cache in two steps" && i["state"] == "ok"), "{:?}", r.items());
+        // The other one waits for the person, too.
+        assert!(r.items().iter().any(|i| i["quote"] == "First the cache, then the database" && i["state"] == "dangling"), "{:?}", r.items());
         assert_eq!(r.text(), text);
     }
 

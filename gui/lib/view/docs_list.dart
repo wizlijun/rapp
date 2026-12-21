@@ -35,6 +35,14 @@ Future<void> openDocumentsPage(BuildContext context, MainState state, String dev
   final hub = state.hub;
   if (hub == null) return Future.value();
   final unsent = DocWork(hub.deskOf(device), device: state.deviceName(device), base: () => '');
+  var was = hub.unsentDocs[device];
+  void look() {
+    if (hub.unsentDocs[device] == was) return;
+    was = hub.unsentDocs[device];
+    unsent.moved();
+  }
+
+  hub.addListener(look);
   return Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => DocumentsPage(
           device: state.deviceName(device),
@@ -45,7 +53,10 @@ Future<void> openDocumentsPage(BuildContext context, MainState state, String dev
             final opener = state.fileOpenerFor(device, d.term);
             if (opener == null) return;
             openTarget(c, FileTarget(TermFile(addr: d.addr, path: d.path), d.path, inFolder: true), opener, phone: true);
-          }))).whenComplete(unsent.dispose);
+          }))).whenComplete(() {
+    hub.removeListener(look);
+    unsent.dispose();
+  });
 }
 
 class OpenDocument {
@@ -107,8 +118,15 @@ class _DocumentsPageState extends State<DocumentsPage> {
   @override
   void initState() {
     super.initState();
+    widget.unsent?.addListener(_count);
     unawaited(_count());
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    widget.unsent?.removeListener(_count);
+    super.dispose();
   }
 
   Future<void> _count() async {

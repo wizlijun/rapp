@@ -308,6 +308,11 @@ class DocWork extends ChangeNotifier {
 
   Future<String> note(Map<String, dynamic> act) => send({'kind': 'note', 'act': act});
 
+  /// Something got to the device, or was written for it, that is not of one document.
+  void moved() {
+    if (!_disposed) notifyListeners();
+  }
+
   Future<void> drop(String mid) {
     _dropped = true;
     return desk.drop(mid);
@@ -317,16 +322,19 @@ class DocWork extends ChangeNotifier {
   List<DocLine> lines(PhoneL10n w) {
     final m = _more;
     if (m == null) return const [];
+    // Its words are nowhere else, whatever became of the document.
+    final unfinished = draft == null ? null : (id: 'draft', text: w.docDraft, calm: false, to: DocLineTo.draft);
     // Switched off there, only what is still here is worth a word.
     if (_off case final off?) {
       final text = switch (off) { 'off' => w.docEditOff(device), 'old' => w.docOld(device), _ => w.docSavedHere(m.waiting) };
       return [
+        ?unfinished,
         if (m.stuck > 0) (id: 'stuck', text: w.docStuck(m.stuck), calm: false, to: DocLineTo.out),
         if (m.waiting > 0) (id: 'waiting', text: text, calm: off != 'off' && off != 'old', to: DocLineTo.out),
       ];
     }
     return [
-      if (canWrite && draft != null) (id: 'draft', text: w.docDraft, calm: false, to: DocLineTo.draft),
+      ?unfinished,
       if (m.conflicts > 0)
         (id: 'conflicts', text: m.conflicts == 1 ? w.docConflictOne : w.docConflictMany(m.conflicts), calm: false, to: DocLineTo.asks),
       if (m.covered > 0) (id: 'covered', text: w.docCovered, calm: false, to: DocLineTo.asks),

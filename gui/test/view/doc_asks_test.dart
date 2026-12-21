@@ -122,7 +122,7 @@ void main() {
   });
 
   testWidgets('a version with the marks of Git is not said to be the document', (t) async {
-    desk.items = [{'mid': 'm', 'path': '/w/a.md', 'kind': 'restore', 'state': 'stuck', 'why': 'git', 'text': ''}];
+    desk.items = [{'mid': 'm', 'path': '/w/a.md', 'kind': 'restore', 'state': 'stuck', 'why': 'git_version', 'text': ''}];
     final work = workOf(desk);
     await openPage(t, (_) => DocOutPage(work));
     expect(find.text('那一版里有 Git 冲突记号，不能退回'), findsOneWidget);

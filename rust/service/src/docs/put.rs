@@ -6,7 +6,8 @@ use super::watch::Shared;
 use super::write::{hold, Job, Next, Wrote};
 use super::{At, Docs, Who, WRITE_OFF};
 use crate::res::local::now_ms;
-use rapp_docs::edit::{self, Applied, Edit};
+use super::place::No;
+use rapp_docs::edit::{self, Among, Applied, Edit};
 use rapp_docs::log::How;
 use rapp_docs::marks;
 use rapp_net::line::{err, ok, FILES_LINE};
@@ -20,6 +21,8 @@ use std::path::{Path, PathBuf};
 const NO_VERSION: &str = "no version";
 /// How many versions a list has.
 const LOG_ROWS: usize = 200;
+/// So many of the last versions are looked through for what a change was made on.
+const LOOK_BACK: usize = 50;
 /// The most `old` and `new` may be together.
 const MOST: usize = 32 * 1024;
 /// How many texts from before it a change remembers.
@@ -49,6 +52,9 @@ pub(super) struct Copy {
     /// What `mine` was before the person went on from it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<String>,
+    /// The changes that did that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<String>,
 }
 
 /// One change a person made (`edits/<mid>.json`, §7.5).
@@ -91,7 +97,15 @@ impl Docs {
             return a;
         }
         let e = Edit { heading: e.heading.clone(), old: e.old.clone(), new: e.new.clone(), before: e.before.clone(), after: e.after.clone() };
-        let among = s.store.content(&at.real, base).map_or(1, |b| edit::places(&bare(&String::from_utf8_lossy(&b)), &e));
+        // It may be what is there now, which nobody has looked at yet.
+        let now = || std::fs::read(&at.real).ok().filter(|b| rapp_docs::rev(b) == base);
+        let made_on = s.store.content(&at.real, base).or_else(now).map(|b| bare(&String::from_utf8_lossy(&b)).into_owned());
+        let among = match &made_on {
+            Some(t) => edit::places(t, &e),
+            // A command may not say on which: it has just read it.
+            None if base.is_empty() => Among::default(),
+            None => s.seen_among(&at.real, &e),
+        };
         let mut was = None;
         let wrote = self.write(&Job { real: &at.real, mid: Some(mid), who, companion: false }, &mut |b| {
             was = Some(b.to_vec());
@@ -104,12 +118,20 @@ impl Docs {
                 if who.cli {
                     return json!({"ok": false, "error": "conflict", "now": s.stands_there(&at.real, base, &e)});
                 }
-                // The person went on from words of theirs that never got into the document.
+                let copies: Vec<Copy> = s.files(&at.real, "conflicts");
+                if let Some(c) = copies.iter().find(|c| c.mid == mid || c.with.iter().any(|m| m == mid)) {
+                    // It is one already, but the service ended before it said so.
+                    return s.keep_copy(&at.real, mid, c);
+                }
+                // The person went on from words of theirs that never got into the document. Those that were in it when this was
+                // written are other ones.
+                let own = made_on.is_none_or(|t| !has(&t, &e.old));
                 let (mut base, mut was) = (base.to_string(), e.old.clone());
-                if let Some(mut c) = s.not_taken(&at.real, &e) {
+                if let Some(mut c) = own.then(|| not_taken(copies, &e)).flatten() {
                     if c.state == "open" {
                         // Still one thing to choose.
                         c.earlier.push(std::mem::replace(&mut c.mine, e.new));
+                        c.with.push(mid.into());
                         c.now = s.stands_there(&at.real, &c.base, &Edit { heading: c.heading.clone(), old: c.was.clone(), new: String::new(), before: c.before.clone(), after: c.after.clone() });
                         return s.keep_copy(&at.real, mid, &c);
                     }
@@ -131,6 +153,7 @@ impl Docs {
                     after: e.after,
                     state: "open".into(),
                     earlier: vec![],
+                    with: vec![],
                 };
                 return s.keep_copy(&at.real, mid, &copy);
             }
@@ -233,9 +256,12 @@ impl Docs {
             return a;
         }
         let Some(whole) = s.store.content(&at.real, rev) else { return err(NO_VERSION) };
-        if let Err(no) = super::place::content(&whole) {
-            // From the middle of a merge, or no text: nothing here could change the document after that.
-            return refused(&Wrote::No(no));
+        match super::place::content(&whole) {
+            // From the middle of a merge, or no text: nothing here could change the document after that. It is the version that
+            // is so, not the document.
+            Err(No::Git) => return json!({"ok": false, "error": "unwritable", "why": "git_version"}),
+            Err(no) => return refused(&Wrote::No(no)),
+            Ok(()) => {}
         }
         let by = Who { how: How::Restore, ..who.clone() };
         let mut was = None;
@@ -325,7 +351,7 @@ impl Docs {
             out
         };
         // What the person wrote before that is kept, and not told.
-        let conflicts = fit(conflicts.into_iter().map(|c| json!(Copy { earlier: vec![], ..c })).collect());
+        let conflicts = fit(conflicts.into_iter().map(|c| json!(Copy { earlier: vec![], with: vec![], ..c })).collect());
         let covered = fit(covered.iter().map(|k| json!({"mid": k.mid, "at": k.at, "n": k.n, "heading": k.heading, "old": k.old, "new": k.new})).collect());
         let mut v = json!({"conflicts": conflicts, "covered": covered});
         if more_than {
@@ -365,8 +391,8 @@ impl Shared {
     /// What stands where `e.old` was at version `base`, without the marks of notes; empty when that cannot be told.
     fn stands_there(&self, path: &Path, base: &str, e: &Edit) -> String {
         let text = |b: Vec<u8>| String::from_utf8(b).ok().map(|t| bare(&t).into_owned());
-        let was = self.store.content(path, base).and_then(text).or_else(|| {
-            // It was not said, or is not kept: the last version that had it.
+        let was = self.store.content(path, base).and_then(text).filter(|t| has(t, &e.old)).or_else(|| {
+            // It was not said, or is not kept, or the person went on from their own words: the last version that had it.
             let rows = self.store.rows(path, now_ms());
             rows.iter().rev().filter_map(|r| self.store.content(path, &r.rev).and_then(text)).find(|t| has(t, &e.old))
         });
@@ -375,11 +401,13 @@ impl Shared {
         edit::region_of(&was, &now, e).map(|r| marks::plain(&now[r]).text).unwrap_or_default()
     }
 
-    /// The last conflict in which `e.old` was the person's side.
-    fn not_taken(&self, path: &Path, e: &Edit) -> Option<Copy> {
-        let mut all: Vec<Copy> = self.files(path, "conflicts");
-        all.retain(|c| c.heading == e.heading && has(&c.mine, &e.old) && has(&e.old, &c.mine));
-        all.into_iter().max_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)))
+    /// In how many places `e.old` was, when the version it was made on is not kept: as many as there ever were of late, in the
+    /// versions that are, and in what the device says was around it.
+    fn seen_among(&self, path: &Path, e: &Edit) -> Among {
+        let around = format!("{}{}{}", e.before, e.old, e.after);
+        let rows = self.store.rows(path, now_ms());
+        let kept = rows.iter().rev().take(LOOK_BACK).filter_map(|r| self.store.content(path, &r.rev));
+        kept.map(|b| bare(&String::from_utf8_lossy(&b)).into_owned()).chain([around]).map(|t| edit::places(&t, e)).fold(Among::default(), Among::most)
     }
 
     /// Keeps `copy`, and says so to `mid`.
@@ -491,6 +519,13 @@ fn has(text: &str, para: &str) -> bool {
     times(text, para) > 0
 }
 
+/// The last conflict of `all` in which `e.old` was the person's side and did not get into the document.
+fn not_taken(mut all: Vec<Copy>, e: &Edit) -> Option<Copy> {
+    all.retain(|c| !matches!(c.state.as_str(), "mine" | "both") && c.heading == e.heading && has(&c.mine, &e.old) && has(&e.old, &c.mine));
+    let near = |c: &Copy| usize::from(c.before == e.before) + usize::from(c.after == e.after);
+    all.into_iter().max_by(|a, b| (near(a), a.at, &a.id).cmp(&(near(b), b.at, &b.id)))
+}
+
 /// How often it is.
 fn times(text: &str, para: &str) -> usize {
     let (text, para) = (marks::plain(&bare(text)).text, marks::plain(&bare(para)).text);
@@ -510,11 +545,11 @@ pub(super) fn bare(text: &str) -> Cow<'_, str> {
 
 /// The document `bytes` with the change `e`; whatever is not of it stays to the byte.
 fn changed(bytes: &[u8], e: &Edit) -> Next {
-    changed_among(bytes, e, 1)
+    changed_among(bytes, e, Among::default())
 }
 
-/// The same for one that was made on a version with `among` paragraphs that say the same.
-fn changed_among(bytes: &[u8], e: &Edit, among: usize) -> Next {
+/// The same for one that was made on a version with `among` paragraphs that say what it had.
+fn changed_among(bytes: &[u8], e: &Edit, among: Among) -> Next {
     let Ok(text) = std::str::from_utf8(bytes) else { return Next::Conflict(Value::Null) };
     match edit::apply_among(&bare(text), e, among) {
         Applied::New { text: new, .. } => Next::Write(dressed(text, &new).into()),
@@ -1060,6 +1095,76 @@ mod tests {
         assert_eq!(r.text(), two.replacen("to be said", "mine", 1));
     }
 
+    fn at_place(old: &str, new: &str, before: &str, after: &str) -> DocEdit {
+        DocEdit { heading: "One".into(), old: old.into(), new: new.into(), before: before.into(), after: after.into() }
+    }
+
+    /// Without the version it was made on nobody knows that there were two of them.
+    #[test]
+    fn without_its_version_the_other_one_is_left_alone() {
+        let two = "# T\n\n## One\n\nto be said\n\nsecond\n\nto be said\n\nthird\n";
+        let theirs = two.replacen("to be said", "said by them", 1);
+        let r = rig(&theirs);
+        r.outside(&theirs);
+        let e = at_place("to be said", "mine", "# T\n\n## One\n\n", "\n\nsecond\n\nto be said\n\nthird\n");
+        let a = r.docs.put(&r.at, "m-1", &rapp_docs::rev(two.as_bytes()), &e, None, &phone());
+        assert_eq!((&a["error"], r.text()), (&json!("conflict"), theirs), "{a}");
+    }
+
+    /// Another paragraph says what the person wrote in a conflict: that one has nothing to do with it.
+    #[test]
+    fn a_paragraph_that_says_the_same_is_another_conflict() {
+        let was = "# T\n\n## One\n\nnot begun\n\nsecond\n\ndone\n\nlast\n";
+        let r = rig(was);
+        r.outside(was);
+        r.outside(&was.replace("not begun", "theirs, the first").replace("done", "theirs, the other"));
+        let base = rapp_docs::rev(was.as_bytes());
+        let first = at_place("not begun", "done", "# T\n\n## One\n\n", "\n\nsecond\n\ndone\n\nlast\n");
+        assert_eq!(r.docs.put(&r.at, "m-1", &base, &first, None, &phone())["error"], "conflict");
+        let other = at_place("done", "done, and seen", "# T\n\n## One\n\nnot begun\n\nsecond\n\n", "\n\nlast\n");
+        assert_eq!(r.docs.put(&r.at, "m-2", &base, &other, None, &phone())["error"], "conflict");
+        let c: Vec<Value> = r.asks("conflicts").iter().map(|c| json!([c["was"], c["mine"], c["now"]])).collect();
+        assert_eq!(c, [json!(["not begun", "done", "theirs, the first"]), json!(["done", "done, and seen", "theirs, the other"])]);
+    }
+
+    /// What was chosen is in the document: a later change of it has nothing to do with what was there before.
+    #[test]
+    fn a_choice_that_was_written_is_no_old_conflict() {
+        let r = rig(DOC);
+        let id = r.clash();
+        r.pick("m-2", &id, "mine");
+        let base = r.text();
+        assert!(base.contains("mine"));
+        r.outside(&base.replace("mine", "another by them\n\nfirst words here and there"));
+        assert_eq!(r.put("m-3", &base, "mine", "mine, and more")["error"], "conflict");
+        let c = r.asks("conflicts");
+        assert_eq!((c.len(), &c[0]["was"]), (1, &json!("mine")), "{c:?}");
+    }
+
+    /// The phone went on from its own words, on the version from before them.
+    #[test]
+    fn what_became_of_the_persons_own_words_is_told() {
+        let r = rig(DOC);
+        r.outside(DOC);
+        assert_eq!(r.put("m-1", DOC, "first words here", "mine")["ok"], true);
+        r.outside(&DOC.replace("first words here", "theirs"));
+        assert_eq!(r.put("m-2", DOC, "mine", "mine, and more")["error"], "conflict");
+        assert_eq!(r.asks("conflicts")[0]["now"], "theirs");
+    }
+
+    /// The service ended between the copy and the answer.
+    #[test]
+    fn a_change_that_was_taken_into_a_conflict_is_taken_once() {
+        let r = rig(DOC);
+        let id = r.clash();
+        assert_eq!(r.put("m-2", DOC, "mine", "mine, and more")["conflict"], id);
+        fs::remove_file(r.docs.shared.store.folder(&r.at.real).join("done.ndjson")).unwrap();
+        let docs = Docs::new(&r.home);
+        ready(&docs);
+        let a = docs.put(&r.at, "m-2", &rapp_docs::rev(DOC.as_bytes()), &change("mine", "mine, and more"), None, &phone());
+        assert_eq!((&a["conflict"], r.asks("conflicts").len()), (&id, 1), "{a}");
+    }
+
     /// A version from the middle of a merge, or that is no text, would leave a document nobody can change here.
     #[test]
     fn a_version_that_may_not_be_written_does_not_come_back() {
@@ -1069,7 +1174,7 @@ mod tests {
         r.outside(git);
         r.outside(DOC);
         let a = r.docs.restore(&r.at, "m-1", &rapp_docs::rev(git.as_bytes()), &phone());
-        assert_eq!((a, r.text().as_str()), (json!({"ok": false, "error": "unwritable", "why": "git"}), DOC));
+        assert_eq!((a, r.text().as_str()), (json!({"ok": false, "error": "unwritable", "why": "git_version"}), DOC));
     }
 
     #[test]

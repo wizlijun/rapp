@@ -689,6 +689,14 @@ void main() {
       expect(box, findsNothing);
       await openDesk(t);
       expect(find.text('有一段还没写完，点开接着写'), findsOneWidget);
+      // Its words are nowhere else: they can be got at whatever became of the document.
+      for (final why in ['gone', 'ended', 'off']) {
+        live.bus.add({'state': 'still', 'why': why});
+        await t.pumpAndSettle();
+        expect(line('draft'), findsOneWidget, reason: why);
+      }
+      live.bus.add({'state': 'live', 'at': 1, 'path': f.path, 'fresh': false, 'git': false, 'rev': 'r1'});
+      await t.pumpAndSettle();
       await t.tap(line('draft'));
       await t.pumpAndSettle();
       expect(t.widget<TextField>(box).controller!.text, '写了一半');

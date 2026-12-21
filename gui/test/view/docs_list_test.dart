@@ -75,9 +75,14 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('my words'), findsOneWidget);
     expect(find.text('那个终端结束了，改不了了'), findsOneWidget);
+    // Gone meanwhile: neither page still says so.
+    desk.items = [];
+    work.moved();
+    await t.pumpAndSettle();
+    expect(find.text('my words'), findsNothing);
     await t.pageBack();
     await t.pumpAndSettle();
-    desk.items = [];
+    expect(find.byKey(const Key('documents-unsent')), findsNothing);
     await t.pumpWidget(const SizedBox());
     await openPage(t, (_) => DocumentsPage(device: 'mini', load: () async => [], open: (_, _) {}, unsent: work));
     expect(find.byKey(const Key('documents-unsent')), findsNothing);

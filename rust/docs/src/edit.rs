@@ -36,15 +36,36 @@ pub enum Applied {
 
 /// `text` with the change `e`. Nothing else in it changes.
 pub fn apply(text: &str, e: &Edit) -> Applied {
-    apply_among(text, e, 1)
+    apply_among(text, e, Among::default())
 }
 
-/// In how many places of `text`, which `e` was made on, its `old` is: as a whole and under its heading.
-pub fn places(text: &str, e: &Edit) -> usize {
+/// In how many places the `old` of a change was, as a whole, in the text that the change was made on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Among {
+    pub all: usize,
+    /// Under its heading.
+    pub under: usize,
+}
+
+impl Among {
+    /// Nobody knows how many there were: only one with the same around it is taken for the one that was meant.
+    pub const UNKNOWN: Among = Among { all: usize::MAX, under: usize::MAX };
+
+    pub fn most(self, o: Among) -> Among {
+        Among { all: self.all.max(o.all), under: self.under.max(o.under) }
+    }
+
+    /// Whether one of them is gone or another by now. One that is alone may have got another heading.
+    fn fewer(self, now: Among) -> bool {
+        now.all < self.all || self.under > 1 && now.under < self.under
+    }
+}
+
+pub fn places(text: &str, e: &Edit) -> Among {
     let old = e.old.replace("\r\n", "\n");
     let seen = Seen::new(text);
     let (words, there) = whole_places(&seen, old.trim_matches('\n'), e);
-    alike_places(&seen, &there, &e.want(&words))
+    Among { all: there.len(), under: alike_places(&seen, &there, &e.want(&words)) }
 }
 
 fn alike_places(seen: &Seen, there: &[Range<usize>], want: &Want) -> usize {
@@ -53,7 +74,7 @@ fn alike_places(seen: &Seen, there: &[Range<usize>], want: &Want) -> usize {
 
 /// [`apply`] for a change that was made where [`places`] was `among`: with fewer of them left, one of the others is not taken for
 /// the one that was meant.
-pub fn apply_among(text: &str, e: &Edit, among: usize) -> Applied {
+pub fn apply_among(text: &str, e: &Edit, among: Among) -> Applied {
     let old = e.old.replace("\r\n", "\n");
     let old = old.trim_matches('\n');
     let new = e.new.replace("\r\n", "\n");
@@ -122,11 +143,12 @@ fn whole_places(seen: &Seen, old: &str, e: &Edit) -> (String, Vec<Range<usize>>)
 }
 
 /// Where `old` is in the plain text, and whether there was just one place. `among`: as [`apply_among`].
-fn the_place(seen: &Seen, old: &str, e: &Edit, among: usize) -> Option<(Range<usize>, bool)> {
+fn the_place(seen: &Seen, old: &str, e: &Edit, among: Among) -> Option<(Range<usize>, bool)> {
     let (first, last) = (|r: &Range<usize>| starts_line(seen, r), |r: &Range<usize>| ends_line(seen, r));
     let (words, there) = whole_places(seen, old, e);
     let want = e.want(&words);
-    if !there.is_empty() && alike_places(seen, &there, &want) < among {
+    let around_it = !(e.before.trim().is_empty() && e.after.trim().is_empty());
+    if !there.is_empty() && around_it && among.fewer(Among { all: there.len(), under: alike_places(seen, &there, &want) }) {
         // Perhaps it is the one that is gone.
         let best = if let [one] = &there[..] { one.clone() } else { seen.best(&there, &want)? };
         return seen.around(&best, &want).sure().then_some((best, there.len() == 1));
@@ -235,7 +257,7 @@ pub fn region(base: &str, now: &str, old: &str) -> Option<String> {
 pub fn region_of(base: &str, now: &str, e: &Edit) -> Option<Range<usize>> {
     let old = e.old.replace("\r\n", "\n");
     let (was, is) = (Seen::new(base), Seen::new(now));
-    let (at, _) = the_place(&was, old.trim_matches('\n'), e, 1)?;
+    let (at, _) = the_place(&was, old.trim_matches('\n'), e, Among::default())?;
     let (a, b) = (full(&was.plain.text), full(&is.plain.text));
     let pairs = same_lines(&a, &b);
     // The lines of it, and between which lines that did not change they are.
@@ -467,11 +489,20 @@ mod tests {
     fn one_of_two_under_one_heading_is_not_the_other() {
         let two = "## A\n\nx one\n\nto be said\n\ny two\n\nto be said\n\nz three\n";
         let e = Edit { heading: "A".into(), before: "## A\n\nx one\n\n".into(), after: "\n\ny two\n\nto be".into(), ..edit("to be said", "mine") };
-        assert_eq!(places(two, &e), 2);
-        assert_eq!(text(apply_among(two, &e, 2)), two.replacen("to be said", "mine", 1));
-        assert_eq!(apply_among(&two.replacen("to be said", "theirs", 1), &e, 2), Applied::Conflict);
+        assert_eq!(places(two, &e), Among { all: 2, under: 2 });
+        assert_eq!(text(apply_among(two, &e, places(two, &e))), two.replacen("to be said", "mine", 1));
+        assert_eq!(apply_among(&two.replacen("to be said", "theirs", 1), &e, places(two, &e)), Applied::Conflict);
         // The other one is another by now: this is still it.
-        assert_eq!(text(apply_among("## A\n\nx one\n\nto be said\n\ny two\n\nto be sure\n\nz three\n", &e, 2)), "## A\n\nx one\n\nmine\n\ny two\n\nto be sure\n\nz three\n");
+        assert_eq!(text(apply_among("## A\n\nx one\n\nto be said\n\ny two\n\nto be sure\n\nz three\n", &e, places(two, &e))), "## A\n\nx one\n\nmine\n\ny two\n\nto be sure\n\nz three\n");
+    }
+
+    /// The heading above has another number by now; the paragraph is the only one that says this, as it always was.
+    #[test]
+    fn a_heading_that_was_renamed_is_no_reason_to_ask() {
+        let was = "# Plan\n\nabout it\n\n## 2. Steps\n\nshort\n\nfirst the cache, then the rest\n\nmore\n";
+        let e = Edit { heading: "2. Steps".into(), before: "# Plan\n\nabout it\n\n## 2. Steps\n\nshort\n\n".into(), after: "\n\nmore\n".into(), ..edit("first the cache, then the rest", "mine") };
+        let now = was.replace("## 2. Steps", "## 2. Before\n\nnew words of an agent\n\n## 3. Steps");
+        assert_eq!(text(apply_among(&now, &e, places(was, &e))), now.replace("first the cache, then the rest", "mine"));
     }
 
     #[test]
