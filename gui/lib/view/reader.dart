@@ -290,7 +290,11 @@ class _ReaderPageState extends State<ReaderPage> {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium;
     final c = _companions, card = c.card, said = c.said, live = _live, how = live?.line(context.phoneWords);
-    final stale = how != null || (live?.current ?? false) ? null : widget.file.staleLine;
+    final stale = live != null && live.failed
+        ? gotWords(cameAt(widget.file.path), words: context.phoneWords)
+        : how != null || (live?.current ?? false)
+            ? null
+            : widget.file.staleLine;
     final view = _view ??= readerView({
       'id': _id,
       'path': widget.file.path,

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:ui' show Locale;
 
 import 'package:clock/clock.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/l10n/phone/phone_l10n.dart';
 import 'package:rapp/l10n/service/comp_words.dart' show compWord;
@@ -13,6 +14,8 @@ import 'package:rapp/view/live_doc.dart';
 class FakeSource implements LiveSource {
   final bus = StreamController<Map<String, dynamic>>(sync: true);
   var refreshes = 0;
+  @override
+  var on = true;
   bool get left => !bus.hasListener;
   @override
   Stream<Map<String, dynamic>> open() => bus.stream;
@@ -134,6 +137,49 @@ void main() {
     says('Log in to Mac mini to get automatic updates', '先登录 Mac mini，才能自动更新', '自動更新するには、まず Mac mini にログインしてください', refresh: true);
   });
 
+  test('nobody logged in where the component is off, or not known to be on: nothing is said', () {
+    source.on = false;
+    still('login');
+    says(null, null, null, refresh: true);
+  });
+
+  test('a password that was changed is said whatever is known of the component', () {
+    live();
+    source.on = false;
+    still('login');
+    expect(lines().$1, 'Log in to Mac mini to get automatic updates');
+  });
+
+  test('a refresh that brought nothing is known, until one does', () {
+    still('off');
+    expect(doc.failed, isFalse, reason: 'nobody asked');
+    doc.refresh();
+    say({'state': 'catching'});
+    still('off');
+    expect((doc.failed, doc.current), (true, false));
+    doc.refresh();
+    still('off', path: '/c/a.md', fresh: false);
+    expect((doc.failed, doc.current), (false, true));
+  });
+
+  test('a refresh that nobody answers can be asked for again', () => fakeAsync((a) {
+        still('off');
+        doc.refresh();
+        a.elapse(const Duration(seconds: 6));
+        expect((doc.refreshing, doc.failed), (false, true));
+        doc.refresh();
+        expect(source.refreshes, 2);
+        doc.stop();
+      }));
+
+  test('where it was never followed, the hub going or coming says nothing', () {
+    still('off');
+    say({'state': 'catching'});
+    says(null, null, null, refresh: true);
+    say({'state': 'late'});
+    says(null, null, null, refresh: true);
+  });
+
   test('git marks are said while it goes on updating', () {
     live(fresh: true, git: true);
     says('This file has Git conflicts. Fix them on the computer.', '这篇有 Git 冲突，要到电脑上处理',
@@ -171,6 +217,8 @@ void main() {
     unread = StateError('no');
     live(fresh: true);
     says('Still updating', '还没更新好', 'まだ更新中です', refresh: true);
+    say({'state': 'away', 'why': 'offline'});
+    expect(lines().$1, 'Mac mini is offline. Showing the 09:05 version.', reason: 'not the one that could not be read');
     unread = null;
     live();
     expect(fresh, ['/c/a.md']);

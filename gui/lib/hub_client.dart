@@ -1749,6 +1749,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
       next = await start();
     } catch (e) {
       lastError = hubRestartFailed;
+      _docsNow('late');
       notifyListeners();
       rethrow;
     }
@@ -2115,6 +2116,9 @@ class HubLive implements LiveSource {
   final HubClient _hub;
   final String _device, _addr;
   late final _tag = 'doc-${_hub._nextDoc++}';
+
+  @override
+  bool get on => _hub.components[_device]?.any((c) => c['id'] == 'docs' && c['on'] == true) ?? false;
 
   @override
   Stream<Map<String, dynamic>> open() => _hub.watchDoc(_tag, device: _device, addr: _addr);

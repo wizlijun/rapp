@@ -407,6 +407,17 @@ void main() {
       expect(find.text('这是 12月9日 10:00 取的'), findsNothing, reason: 'it was got just now');
     });
 
+    testWidgets('a refresh that failed says from when the copy is', (t) async {
+      await openLive(t, '# a');
+      live.bus.add({'state': 'still', 'why': 'off'});
+      await t.pump();
+      expect(find.textContaining('取的'), findsNothing);
+      await t.tap(find.byKey(DocAction.refresh.key));
+      live.bus.add({'state': 'still', 'why': 'off'});
+      await t.pumpAndSettle();
+      expect(find.textContaining('取的'), findsOneWidget);
+    });
+
     testWidgets('how it stands takes the place of the note about the copy', (t) async {
       final f = await openLive(t, '# a', stale: '这是 12月9日 10:00 取的');
       live.bus.add(now(f, fresh: false));
@@ -514,6 +525,8 @@ void main() {
 class _Live implements LiveSource {
   final bus = StreamController<Map<String, dynamic>>.broadcast(sync: true);
   var refreshes = 0;
+  @override
+  var on = true;
   bool get left => !bus.hasListener;
   @override
   Stream<Map<String, dynamic>> open() => bus.stream;

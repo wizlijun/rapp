@@ -75,12 +75,34 @@ void main() {
     expect(seen, ['catching', 'live']);
   });
 
+  test('a hub that does not start again leaves nobody waiting', () async {
+    final seen = <Object?>[];
+    watch('r1').listen((m) => seen.add(m['state']));
+    await expectLater(hub.restart(() => throw StateError('no')), throwsStateError);
+    await pumpEventQueue();
+    expect(seen, ['catching', 'late']);
+  });
+
   test('a hub that is gone leaves nobody with "live"', () async {
     final seen = <Object?>[];
     watch('r1').listen((m) => seen.add(m['state']));
     await t.die();
     await pumpEventQueue();
     expect(seen, ['late']);
+  });
+
+  test('whether following is on there is what the device\'s list says', () async {
+    final live = HubLive(hub, 'm1', 'rapp://m1/t/w/a.md');
+    expect(live.on, isFalse, reason: 'not known');
+    Future<void> list(bool on) async {
+      t.emit({'event': 'components', 'id': 'm1', 'components': [{'id': 'load', 'on': true}, {'id': 'docs', 'on': on}]});
+      await pumpEventQueue();
+    }
+
+    await list(true);
+    expect(live.on, isTrue);
+    await list(false);
+    expect(live.on, isFalse);
   });
 
   group('the files of a session', () {
