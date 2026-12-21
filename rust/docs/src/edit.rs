@@ -47,6 +47,9 @@ pub fn apply(text: &str, e: &Edit) -> Applied {
     let Some((at, _)) = the_place(&seen, old, e) else {
         return if already(&seen, new, e) { Applied::Already } else { Applied::Conflict };
     };
+    if added(&seen, &at, &marks::plain(new).text, e) {
+        return Applied::Already;
+    }
     let tokens = marks::tokens(text);
     let raw = seen.plain.of(&at, text);
     let raw = cover(&tokens, raw);
@@ -82,6 +85,9 @@ pub fn apply(text: &str, e: &Edit) -> Applied {
 
 /// Where `old` is in the plain text, and whether there was just one place.
 fn the_place(seen: &Seen, old: &str, e: &Edit) -> Option<(Range<usize>, bool)> {
+    if old.trim().is_empty() {
+        return None;
+    }
     let mut words = old.to_string();
     let mut there = seen.places(&words, true);
     if there.is_empty() {
@@ -91,18 +97,23 @@ fn the_place(seen: &Seen, old: &str, e: &Edit) -> Option<(Range<usize>, bool)> {
         }
         there = seen.places(&words, true);
     }
+    // What was a whole paragraph is not a part of a line: that is another text by now, whoever wrote it.
+    let (starts, ends) = (e.before.ends_with('\n'), e.after.starts_with('\n'));
+    let (first, last) = (|r: &Range<usize>| starts_line(seen, r), |r: &Range<usize>| ends_line(seen, r));
+    there.retain(|r| (!starts || first(r)) && (!ends || last(r)));
     let want = e.want(&words);
     let known = !(e.heading.is_empty() && e.before.trim().is_empty() && e.after.trim().is_empty());
     match &there[..] {
         [] => None,
         [one] => {
             // A few letters can be in another paragraph too, after their own has changed.
-            let text = &seen.plain.text;
-            let lines = (one.start == 0 || text[..one.start].ends_with('\n')) && (one.end == text.len() || text[one.end..].starts_with('\n'));
+            let around = seen.around(one, &want);
+            // Long ones can be in two, of which one is another by now: then the other has nothing of what was around this one.
+            let long = words.chars().count() >= anchor::LONG && (seen.under(one, &want) || around.same > 0 || around.of == 0 && e.heading.is_empty());
             let sure = !known
-                || words.chars().count() >= anchor::LONG
-                || lines && (e.heading.is_empty() || seen.under(one, &want))
-                || seen.around(one, &want).sure();
+                || long
+                || first(one) && last(one) && (e.heading.is_empty() || seen.under(one, &want))
+                || around.sure();
             sure.then(|| (one.clone(), true))
         }
         _ => {
@@ -111,6 +122,33 @@ fn the_place(seen: &Seen, old: &str, e: &Edit) -> Option<(Range<usize>, bool)> {
             (seen.under(&best, &want) || same * 2 >= of && same > 0).then_some((best, false))
         }
     }
+}
+
+fn starts_line(seen: &Seen, r: &Range<usize>) -> bool {
+    r.start == 0 || seen.plain.text[..r.start].ends_with('\n')
+}
+
+fn ends_line(seen: &Seen, r: &Range<usize>) -> bool {
+    r.end == seen.plain.text.len() || seen.plain.text[r.end..].starts_with('\n')
+}
+
+/// Whether what `new` has besides `old`, which is at `at`, is around it already: then what was around `old` is around all of it.
+fn added(seen: &Seen, at: &Range<usize>, new: &str, e: &Edit) -> bool {
+    let text = &seen.plain.text;
+    let old = &text[at.clone()];
+    if new.len() <= old.len() {
+        return false;
+    }
+    let fits = |r: &Range<usize>| {
+        let (begins, ends) = (e.before.trim().is_empty() && text[..r.start].trim().is_empty(), e.after.trim().is_empty() && text[r.end..].trim().is_empty());
+        (seen.around(r, &e.want(new)).same, usize::from(begins) + usize::from(ends))
+    };
+    let was = fits(at);
+    new.match_indices(old).any(|(i, _)| {
+        let Some(from) = at.start.checked_sub(i) else { return false };
+        let r = from..from + new.len();
+        text.get(r.clone()) == Some(new) && fits(&r) > was
+    })
 }
 
 /// Whether `new` is already where `old` was.
@@ -127,13 +165,16 @@ fn already(seen: &Seen, new: &str, e: &Edit) -> bool {
         return !before.is_empty() && !after.is_empty() && letters(text).contains(&both);
     }
     let there = seen.places(&words, true);
+    let whole = |r: &Range<usize>| starts_line(seen, r) && ends_line(seen, r);
     if before.is_empty() && after.is_empty() {
-        return there.len() == 1;
+        return there.len() == 1 && whole(&there[0]);
     }
+    let lines = e.before.ends_with('\n') && e.after.starts_with('\n');
     there.iter().any(|r| {
         let ends = !before.is_empty() && letters(last(&text[..r.start], 4 * NEAR)).ends_with(before);
         let starts = !after.is_empty() && letters(first(&text[r.end..], 4 * NEAR)).starts_with(after);
-        ends || starts
+        // A part of what somebody else has written there is not it.
+        if whole(r) { ends || starts } else { !lines && ends && starts }
     })
 }
 
@@ -329,6 +370,10 @@ mod tests {
         let now = "# T\n\ndone\n\nlooks ok to me\n";
         let e = Edit { heading: "T".into(), before: "T\n\n".into(), after: "\n\nlooks ok to me".into(), ..edit("ok", "fine") };
         assert_eq!(apply(now, &e), Applied::Conflict);
+        // More of them: it was a paragraph, and is now a part of one that somebody else wrote.
+        let e = Edit { before: "T\n\n".into(), after: "\n\nend".into(), ..edit("the first step", "the 1st step") };
+        assert_eq!(apply("# T\n\nnow the first step comes later\n\nend\n", &e), Applied::Conflict);
+        assert_eq!(text(apply("# T\n\nx\n\nthe first step\n\ny\n", &e)), "# T\n\nx\n\nthe 1st step\n\ny\n");
         // The same, and what is new is by chance what another one says.
         let e = Edit { before: "总共两步。\n\n## 1. 准备\n\n".into(), after: "\n\n先换缓存。".into(), ..edit("看日志吧。", "写总结。") };
         assert_eq!(apply(DOC, &e), Applied::Conflict);
@@ -344,6 +389,48 @@ mod tests {
         assert_eq!(apply(DOC, &Edit { after: "\n\n先换缓存。".into(), ..edit("停一下。", "") }), Applied::Conflict);
         assert_eq!(apply(DOC, &Edit { before: "先看日志。\n\n".into(), after: "\n\n先换缓存。".into(), ..edit("停一下。", "") }), Applied::Already);
         assert_eq!(text(apply(DOC, &edit("先换缓存。", "先换缓存。"))), DOC);
+    }
+
+    #[test]
+    fn a_part_of_what_they_wrote_is_not_what_was_to_be_written() {
+        // It was made shorter here, and longer there: both began the same.
+        let e = Edit { before: "先看日志。\n\n".into(), after: "\n\n再换数据库。".into(), ..edit("先换缓存，观察一天。", "先换缓存") };
+        let now = DOC.replace("先换缓存。", "先换缓存，再压测。");
+        assert_eq!(apply(&now, &e), Applied::Conflict);
+        assert_eq!(apply(&DOC.replace("先换缓存。", "先换缓存"), &e), Applied::Already);
+        let e = Edit { new: "观察一天。".into(), ..e };
+        assert_eq!(apply(&DOC.replace("先换缓存。", "还是观察一天。"), &e), Applied::Conflict);
+        // In a line, or with nothing said of what is around it.
+        let e = Edit { before: "x ".into(), after: " y".into(), ..edit("one two three", "one") };
+        assert_eq!(apply("x one more y\n", &e), Applied::Conflict);
+        assert_eq!(apply("x one y\n", &e), Applied::Already);
+        assert_eq!(apply("one more\n", &edit("one two three", "one")), Applied::Conflict);
+    }
+
+    #[test]
+    fn what_was_added_to_it_is_added_once() {
+        let more = |before: &str, after: &str| Edit { before: before.into(), after: after.into(), ..edit("- a\n- b", "- a\n- b\n- c") };
+        for (before, after, was) in [("T\n\n", "\n\nend", "T\n\n- a\n- b\n\nend\n"), ("T\n\n", "\n", "T\n\n- a\n- b\n"), ("T\n\n", "", "T\n\n- a\n- b\n"), ("", "\n\nend", "- a\n- b\n\nend\n")] {
+            let now = text(apply(was, &more(before, after)));
+            assert_eq!(now, was.replace("- b", "- b\n- c"));
+            assert_eq!(apply(&now, &more(before, after)), Applied::Already, "{was}");
+        }
+        // In front of it.
+        let e = Edit { before: "T\n\n".into(), after: "\n\nend".into(), ..edit("- b", "- a\n- b") };
+        assert_eq!(apply("T\n\n- a\n- b\n\nend\n", &e), Applied::Already);
+        // The same line twice is what somebody may want.
+        let e = Edit { before: "T\n\n".into(), after: "\n\n- a\n\nend".into(), ..edit("- a", "- a\n\n- a") };
+        assert_eq!(text(apply("T\n\n- a\n\n- a\n\nend\n", &e)), "T\n\n- a\n\n- a\n\n- a\n\nend\n");
+    }
+
+    #[test]
+    fn one_of_two_alike_is_not_the_other() {
+        let two = "# A\n\nask the owner first\n\nx one\n\n# B\n\nask the owner first\n\ny two\n";
+        let e = Edit { heading: "A".into(), before: "A\n\n".into(), after: "\n\nx one".into(), ..edit("ask the owner first", "do not ask") };
+        assert_eq!(text(apply(two, &e)), two.replacen("ask the owner first", "do not ask", 1));
+        assert_eq!(apply(&two.replacen("ask the owner first", "ask them all", 1), &e), Applied::Conflict);
+        // It went to another place with what was beside it, or its heading has another name.
+        assert!(matches!(apply("# C\n\nask the owner first\n\nx one\n", &e), Applied::New { .. }));
     }
 
     #[test]
@@ -390,5 +477,6 @@ mod tests {
         assert_eq!(region(DOC, &DOC.replace("先换缓存。\n\n", ""), "先换缓存。"), None);
         assert_eq!(region(DOC, "", "先换缓存。"), None);
         assert_eq!(region(DOC, DOC, "从来没有。"), None);
+        assert_eq!((region(DOC, DOC, ""), region(DOC, DOC, "\n")), (None, None));
     }
 }
