@@ -5,6 +5,7 @@
 pub mod component;
 mod notes;
 mod place;
+mod put;
 pub mod serve;
 mod store;
 mod swap;
@@ -35,6 +36,7 @@ pub struct Docs {
 }
 
 /// Who asks for a change.
+#[derive(Clone)]
 pub struct Who {
     /// The `by` of the version it makes: the device, or the AI tool.
     pub name: Option<String>,
@@ -44,6 +46,7 @@ pub struct Who {
 }
 
 /// A document that may be asked about: whoever asks was let to it.
+#[derive(Clone)]
 pub struct At {
     /// Links followed.
     pub real: PathBuf,
@@ -113,7 +116,18 @@ impl Docs {
         match op {
             Op::DocNotes { .. } => notes::read(state, at).await,
             Op::DocNote { mid, act, .. } => notes::act(state, at, &mid, &act, who).await,
-            _ => err(serve::NOT_READY),
+            Op::DocLog { .. } | Op::DocList | Op::DocRestore { .. } => err(serve::NOT_READY),
+            op => {
+                let (docs, at, who) = (state.docs.clone(), at.clone(), who.clone());
+                let work = move || match op {
+                    Op::DocPut { mid, base, edit, redo, .. } => docs.put(&at, &mid, &base, &edit, redo.as_deref(), &who),
+                    Op::DocPick { mid, id, take, .. } => docs.pick(&at, &mid, &id, &take, &who),
+                    Op::DocSkip { mid, of, .. } => docs.skip(&at, &mid, &of),
+                    Op::DocAsks { .. } => docs.asks(&at),
+                    _ => err("unknown op"),
+                };
+                tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
+            }
         }
     }
 
@@ -122,7 +136,11 @@ impl Docs {
         let (docs, real) = (self.clone(), real.to_path_buf());
         let work = move || {
             let why = docs.shared.why(&real);
-            json!({"write": why.is_none(), "why": why, "open": false, "note_rev": notes::note_rev(&docs, &real), "conflicts": 0, "covered": 0})
+            let (conflicts, covered) = docs.shared.asked(&real);
+            json!({
+                "write": why.is_none(), "why": why, "open": false, "note_rev": notes::note_rev(&docs, &real),
+                "conflicts": conflicts, "covered": covered,
+            })
         };
         tokio::task::spawn_blocking(work).await.unwrap_or(Value::Null)
     }

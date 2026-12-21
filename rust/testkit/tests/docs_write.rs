@@ -232,6 +232,100 @@ async fn why_not_is_told_with_the_first_line() {
     }
 }
 
+/// What a phone sends to change a paragraph.
+fn put(f: &Path, mid: &str, heading: &str, old: &str, new: &str) -> Value {
+    json!({"op":"doc_put","term":WORK,"path":f,"mid":mid,"base":rapp_docs::rev(&std::fs::read(f).unwrap()),
+        "edit":{"heading":heading,"old":old,"new":new,"before":"","after":""}})
+}
+
+/// The line of `who` in the document.
+fn word(f: &Path, who: &str) -> String {
+    let t = std::fs::read_to_string(f).unwrap();
+    t.lines().find(|l| l.starts_with(who)).unwrap_or_default().to_string()
+}
+
+/// Two programs change their own paragraphs right in the file, as they do, while a person changes a third one.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_agents_and_a_phone() {
+    let p = Pair::start().await;
+    p.set(json!({"config":{"write":true}})).await;
+    let (f, _) = p.a.hand(WORK, "a.md", b"# T\n\none 0\n\n## Two\n\ntwo 0\n\n## Phone\n\nphone 0\n").await;
+    // The programs do not write over each other: that is not ours to mend.
+    let turn = Arc::new(std::sync::Mutex::new(()));
+    let agents: Vec<_> = ["one", "two"]
+        .into_iter()
+        .map(|who| {
+            let (f, turn) = (f.clone(), turn.clone());
+            std::thread::spawn(move || {
+                for i in 1..=50 {
+                    let one = turn.lock().unwrap();
+                    let was = word(&f, who);
+                    if !was.is_empty() {
+                        let text = std::fs::read_to_string(&f).unwrap();
+                        std::fs::write(&f, text.replace(&was, &format!("{who} {i}"))).unwrap();
+                    }
+                    drop(one);
+                    std::thread::sleep(std::time::Duration::from_millis(20 + i % 7));
+                }
+            })
+        })
+        .collect();
+    let mut last = "phone 0".to_string();
+    for i in 1..=50 {
+        let new = format!("phone {i}");
+        let r = p.ask(put(&f, &format!("m-{i}"), "Phone", &last, &new)).await;
+        if r["error"] == "conflict" {
+            // The person sees both, and wants theirs.
+            let pick = json!({"op":"doc_pick","term":WORK,"path":f,"mid":format!("p-{i}"),"id":r["conflict"],"take":"mine"});
+            assert_eq!(p.ask(pick).await["ok"], true, "{i}");
+        } else {
+            assert_eq!(r["ok"], true, "{i}: {r}");
+        }
+        last = new;
+    }
+    for a in agents {
+        a.join().unwrap();
+    }
+    // Until the old files were looked at once more.
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    assert_eq!((word(&f, "one"), word(&f, "two")), ("one 50".into(), "two 50".into()));
+    if word(&f, "phone") != "phone 50" {
+        // A program wrote its older copy over it: that is told, and brings it back.
+        let asks = p.ask(json!({"op":"doc_asks","term":WORK,"path":f})).await;
+        let c = asks["covered"].as_array().unwrap().iter().find(|c| c["new"] == "phone 50").unwrap_or_else(|| panic!("{asks}")).clone();
+        let mut again = put(&f, "m-again", "Phone", c["old"].as_str().unwrap(), "phone 50");
+        again["redo"] = c["mid"].clone();
+        assert_eq!(p.ask(again).await["ok"], true);
+        assert_eq!(word(&f, "phone"), "phone 50");
+    }
+}
+
+/// Neither what is written nor where is in the log of the service.
+#[tokio::test]
+async fn nothing_names_it_in_the_logs() {
+    let p = Pair::start().await;
+    p.set(json!({"config":{"write":true}})).await;
+    let (f, _) = p.a.hand(WORK, "zebra.md", MD.as_bytes()).await;
+    let mut s = p.watch(&f, 2).await;
+    assert_eq!(line(&mut s).await["more"]["write"], true);
+    assert_eq!(p.ask(put(&f, "m-1", "One", "first", "giraffe")).await["ok"], true);
+    let r = news(&mut s).await;
+    assert_eq!((&r["n"], &r["state"]), (&json!(2), &json!("ok")), "{r}");
+    std::fs::write(&f, MD.replace("first", "walrus")).unwrap();
+    let r = p.ask(put(&f, "m-2", "One", "giraffe", "lemur")).await;
+    assert_eq!(r["error"], "conflict");
+    while news(&mut s).await["more"]["conflicts"] != 1 {}
+    let pick = json!({"op":"doc_pick","term":WORK,"path":f,"mid":"m-3","id":r["conflict"],"take":"file"});
+    assert_eq!(p.ask(pick).await["ok"], true);
+    while news(&mut s).await["more"]["conflicts"] != 0 {}
+    assert_eq!(p.a.ipc(local(&put(&f, "m-4", "One", "nothing of it", "okapi"))).await["error"], "conflict");
+    p.ask(json!({"op":"doc_skip","term":WORK,"path":f,"mid":"m-5","of":"m-1"})).await;
+    wait_log(&p.a.home, "request", |v| v["op"] == "doc_skip").await;
+    for word in ["zebra", "giraffe", "walrus", "lemur", "okapi", "nothing of it", "first"] {
+        p.a.log_has_no(word);
+    }
+}
+
 /// The phone tries again and again: what it is refused is not in the record of accesses the user sees.
 #[tokio::test]
 async fn what_is_refused_is_not_in_the_record() {

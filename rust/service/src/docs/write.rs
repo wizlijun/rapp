@@ -90,6 +90,7 @@ pub(super) struct Writing {
     #[cfg(test)]
     pub hook: Mutex<Option<Hook>>,
     recovered: AtomicBool,
+    asks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
 }
 
 /// Between which steps a test does something; `true`: the service dies there.
@@ -116,6 +117,14 @@ impl Writing {
     /// Who holds it is the only one to write the document at `path`, or to take in what it is.
     pub fn lock(&self, path: &Path) -> Arc<Mutex<()>> {
         let mut locks = self.locks.lock().unwrap();
+        locks.retain(|_, l| Arc::strong_count(l) > 1);
+        locks.entry(path.into()).or_default().clone()
+    }
+
+    /// Who holds it is the only one to answer a change of the document at `path`, from looking whether it was answered to
+    /// keeping the answer. Taken before [`Writing::lock`].
+    pub fn asked(&self, path: &Path) -> Arc<Mutex<()>> {
+        let mut locks = self.asks.lock().unwrap();
         locks.retain(|_, l| Arc::strong_count(l) > 1);
         locks.entry(path.into()).or_default().clone()
     }
@@ -194,11 +203,25 @@ impl From<Wrote> for Not {
 impl Docs {
     /// Writes a document: `make` gets what it is now and says what it is to be; when somebody writes in between, it is
     /// asked again. Blocks. The answer to `mid` is kept once it is written.
-    #[allow(dead_code)] // Until the first request that writes.
     pub(super) fn write(&self, job: &Job, make: &mut dyn FnMut(&[u8]) -> Next) -> Wrote {
         let lock = self.shared.writing.lock(job.real);
         let _mine = hold(&lock);
         self.shared.write_held(job, make)
+    }
+
+    /// Makes a document that is not there yet; None: there is one. Blocks.
+    pub(super) fn write_new(&self, job: &Job, bytes: &[u8]) -> Option<Wrote> {
+        let lock = self.shared.writing.lock(job.real);
+        let _mine = hold(&lock);
+        if let Err(no) = self.shared.allowed(job.real, job.companion) {
+            return Some(no);
+        }
+        match self.shared.exchange(job, None, bytes) {
+            Ok(_) => Some(self.shared.written(job, bytes, None, None)),
+            Err(Not::There) => None,
+            Err(Not::Wrote(no)) => Some(no),
+            Err(Not::Died) => Some(Wrote::Busy),
+        }
     }
 }
 
@@ -206,7 +229,13 @@ impl Shared {
     /// The document at `path` was found to be `bytes`, not written by us. `changed_ms`: when nobody was looking, when the file
     /// says it changed. Its lock is held.
     pub fn saw(&self, path: &Path, bytes: &[u8], changed_ms: Option<u64>) -> Kept {
-        self.store.note(path, bytes, now_ms(), changed_ms)
+        let last = self.store.rows(path, now_ms()).pop();
+        let before = last.and_then(|r| self.store.content(path, &r.rev));
+        let kept = self.store.note(path, bytes, now_ms(), changed_ms);
+        if kept.new {
+            self.overwritten(path, before.as_deref(), bytes);
+        }
+        kept
     }
 
     /// Whether `path` may be written, as things are now.
@@ -740,7 +769,7 @@ fn merge(from: &[u8], to: &[u8], now: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::fs;
 
@@ -765,7 +794,7 @@ mod tests {
         r
     }
 
-    fn ready(docs: &Docs) {
+    pub(in crate::docs) fn ready(docs: &Docs) {
         docs.shared.write.send_replace(true);
         *docs.shared.writing.waits.lock().unwrap() = quick();
     }
