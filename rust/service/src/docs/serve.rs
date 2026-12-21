@@ -32,6 +32,9 @@ const BEAT: Duration = Duration::from_secs(20);
 const ALIVE_EVERY: Duration = Duration::from_secs(5);
 /// How long the other device has to take the last line.
 const TAKE_WAIT: Duration = Duration::from_secs(5);
+/// The same behind a whole document, which may be long on its way through a slow relay, and how long each part of it has.
+const TAKE_TEXT_WAIT: Duration = Duration::from_secs(300);
+const PART_WAIT: Duration = Duration::from_secs(30);
 /// The component is on, but does not run right now (it failed, and is started again), or did not get to it.
 pub const NOT_READY: &str = "not ready";
 
@@ -58,7 +61,7 @@ type Begun = (Watching, Now, watch::Receiver<bool>);
 
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> Result<()> {
     let Op::DocWatch { term, path, v: knows, .. } = op else { return answer(state, s, peer, op).await };
-    let begun = timeout(FIRST_WAIT, begin(state, peer, &term, &path)).await.unwrap_or_else(|_| Err(err(NOT_READY)));
+    let begun = timeout(FIRST_WAIT, begin(state, peer, &term, &path, knows)).await.unwrap_or_else(|_| Err(err(NOT_READY)));
     let mut more = None;
     let first = match &begun {
         Ok((w, now, _)) => {
@@ -84,17 +87,17 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> Re
 }
 
 /// `Err` is the refusal as a reply.
-async fn begin(state: &Arc<State>, peer: &Peer, term: &str, path: &str) -> Result<Begun, Value> {
+async fn begin(state: &Arc<State>, peer: &Peer, term: &str, path: &str, knows: u64) -> Result<Begun, Value> {
     if !state.components.is_on(ID) {
         return Err(crate::components::off_reply(ID));
     }
-    crate::term::allowed(state).map_err(|e| err(&e))?;
-    let file = open(state, term, path, true, ("out", peer.id.clone())).await?;
-    if file.size > MAX_BYTES {
-        return Err(err("too big"));
-    }
+    let real = if knows >= 2 {
+        locate(state, peer, term, path).await?.real
+    } else {
+        of_session(state, peer, term, path).await?
+    };
     let running = state.docs.running();
-    let mut w = state.docs.watch(file.path).map_err(err)?;
+    let mut w = state.docs.watch(real).map_err(err)?;
     let settled = Instant::now() + SETTLED;
     loop {
         let late = Instant::now() >= settled;
@@ -129,10 +132,12 @@ fn line(now: &Now) -> Value {
 async fn follow(state: &Arc<State>, s: &mut Pipe, term: &str, (mut w, first, mut running): Begun, mut more: Option<Value>) {
     let mut epoch = first.epoch;
     let mut tick = state.docs.more_told();
+    let (knows, path) = (more.is_some(), w.path().to_path_buf());
     let over = async {
         loop {
             sleep(ALIVE_EVERY).await;
-            if state.docs.sessions.ended(state, term).await {
+            // One that is kept open goes on, if the other device knows that there are such.
+            if state.docs.sessions.ended(state, term).await && !(knows && state.docs.shared.is_open(&path)) {
                 return;
             }
         }
@@ -186,6 +191,9 @@ async fn follow(state: &Arc<State>, s: &mut Pipe, term: &str, (mut w, first, mut
 /// One question of another device, and its answer.
 async fn answer(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> Result<()> {
     let name = serde_json::to_value(&op).map_or(Value::Null, |v| v["op"].clone());
+    if let Op::DocGet { term, path, rev } = &op {
+        return give(state, s, peer, (term, path, rev)).await;
+    }
     let r = timeout(FIRST_WAIT, asked(state, peer, op)).await.unwrap_or_else(|_| err(NOT_READY));
     // Never which document, nor a word of it.
     log_request(state, peer, json!({"op": name}), &r);
@@ -195,13 +203,42 @@ async fn answer(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> Result<
     Ok(())
 }
 
+/// `doc_get`: `{"ok":true,"size","rev"}` and the bytes of that version, or the refusal alone.
+async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path, rev): (&str, &str, &str)) -> Result<()> {
+    let found = async {
+        let op = Op::DocGet { term: term.into(), path: path.into(), rev: rev.into() };
+        if let Some(no) = state.docs.refuses(state, &op).await {
+            return Err(no);
+        }
+        let at = locate(state, peer, term, path).await?;
+        state.docs.get(&at, rev).await
+    };
+    let found = timeout(FIRST_WAIT, found).await.unwrap_or_else(|_| Err(err(NOT_READY)));
+    let r = match &found {
+        Ok((rev, bytes)) => ok(json!({"size": bytes.len(), "rev": rev})),
+        Err(r) => r.clone(),
+    };
+    log_request(state, peer, json!({"op": "doc_get"}), &r);
+    write_json(&mut s, &r).await?;
+    for part in found.iter().flat_map(|(_, b)| b.chunks(64 * 1024)) {
+        // No update restarts the service meanwhile.
+        state.activity.touch();
+        if !matches!(timeout(PART_WAIT, s.write_all(part)).await, Ok(Ok(()))) {
+            return Ok(());
+        }
+    }
+    let _ = timeout(TAKE_WAIT, s.shutdown()).await;
+    taken(&mut s, if found.is_ok() { TAKE_TEXT_WAIT } else { TAKE_WAIT }).await;
+    Ok(())
+}
+
 async fn asked(state: &Arc<State>, peer: &Peer, op: Op) -> Value {
     if let Some(no) = state.docs.refuses(state, &op).await {
         return no;
     }
     let at = match place_of(&op) {
         Some((term, path)) => locate(state, peer, term, path).await,
-        None => Ok(nowhere()),
+        None => crate::term::allowed(state).map(|_| nowhere()).map_err(|e| err(&e)),
     };
     let who = Who { name: peer.name.clone().or_else(|| peer.id.clone()), how: How::App, cli: false };
     match at {
@@ -231,19 +268,38 @@ fn nowhere() -> At {
     At { real: PathBuf::new(), term: String::new(), open: false }
 }
 
-/// The document `path` of session `term`, for another device: the check `doc_watch` does. `Err` is the refusal as a reply.
+/// The document `path` of session `term`, for another device: the check `doc_watch` does, but one that is kept open needs
+/// no session. `Err` is the refusal as a reply.
 async fn locate(state: &Arc<State>, peer: &Peer, term: &str, path: &str) -> Result<At, Value> {
+    crate::term::allowed(state).map_err(|e| err(&e))?;
+    let (docs, asked) = (state.docs.clone(), asked_path(path));
+    let kept = move || docs.shared.open_at(&asked).map(|p| (std::fs::metadata(&p).map_or(0, |m| m.len()), p));
+    if let Some((size, real)) = tokio::task::spawn_blocking(kept).await.ok().flatten() {
+        if size > MAX_BYTES {
+            return Err(err("too big"));
+        }
+        return Ok(At { real, term: term.into(), open: true });
+    }
+    Ok(At { real: of_session(state, peer, term, path).await?, term: term.into(), open: false })
+}
+
+/// The same of one that session `term` has to be running for.
+async fn of_session(state: &Arc<State>, peer: &Peer, term: &str, path: &str) -> Result<PathBuf, Value> {
     crate::term::allowed(state).map_err(|e| err(&e))?;
     let file = open(state, term, path, true, ("out", peer.id.clone())).await?;
     if file.size > MAX_BYTES {
         return Err(err("too big"));
     }
-    Ok(At { real: file.path, term: term.into(), open: false })
+    Ok(file.path)
 }
 
 /// The same questions from a program on this computer: `{"cmd":"doc_…","path",…}`. It could change the file itself, so no
 /// session need have handed it over. `by`: who it says it is.
+/// `doc_open` and `doc_close` (§5.3) are only for them.
 pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
+    if cmd["cmd"] == "doc_open" || cmd["cmd"] == "doc_close" {
+        return keep_open(state, cmd).await;
+    }
     let mut v = cmd.clone();
     v["op"] = cmd["cmd"].clone();
     if !v["term"].is_string() {
@@ -266,4 +322,31 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
     };
     let name = cmd["by"].as_str().map(str::trim).filter(|b| !b.is_empty()).unwrap_or("agent");
     state.docs.ask(state, &at, op, &Who { name: Some(name.into()), how: How::Cli, cli: true }).await
+}
+
+/// `{"cmd":"doc_open","path","term"}`, `{"cmd":"doc_close","path"}`.
+async fn keep_open(state: &Arc<State>, cmd: &Value) -> Value {
+    if !state.components.is_on(ID) {
+        return crate::components::off_reply(ID);
+    }
+    let Some(path) = cmd["path"].as_str().map(asked_path).filter(|p| p.is_absolute()) else { return err("bad_args") };
+    let docs = state.docs.clone();
+    let work: Box<dyn FnOnce() -> Value + Send> = if cmd["cmd"] == "doc_open" {
+        let term = cmd["term"].as_str().unwrap_or_default().to_string();
+        let title = name_of(state, &term).await;
+        Box::new(move || docs.open_doc(&path, &term, &title))
+    } else {
+        Box::new(move || docs.close_doc(&path))
+    };
+    tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
+}
+
+/// What session `term` is called; empty if there is none.
+async fn name_of(state: &Arc<State>, term: &str) -> String {
+    if term.is_empty() {
+        return String::new();
+    }
+    let r = crate::term::local(state, &json!({"op": "list"}), TAKE_WAIT).await;
+    let it = r["terms"].as_array().into_iter().flatten().find(|t| t["id"] == term);
+    it.and_then(|t| t["name"].as_str()).unwrap_or_default().to_string()
 }

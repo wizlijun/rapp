@@ -1,6 +1,7 @@
 //! Looking at the documents that are open elsewhere (live documents spec §5.1). Each has a task of its own, so that a disk
 //! that hangs holds up nobody else's. The component's `run` starts and ends them; without it nothing is looked at.
 
+use super::open::Opened;
 use super::place;
 use super::store::{Store, Trouble};
 use super::write::{self, Writing};
@@ -127,6 +128,8 @@ pub(super) struct Shared {
     /// Goes up when something `Docs::more` says may have changed.
     pub more: watch::Sender<u64>,
     pub touched: Touched,
+    /// The documents kept open.
+    pub opened: Opened,
 }
 
 /// The documents that changed and were not handed to the notes yet.
@@ -162,12 +165,27 @@ impl Shared {
             write: watch::channel(false).0,
             more: watch::channel(0).0,
             touched: Touched::default(),
+            opened: Opened::default(),
         }
+    }
+
+    /// The entry of the document at `path`, made if there is none.
+    fn entry<'a>(&self, open: &'a mut BTreeMap<PathBuf, Entry>, path: &Path) -> &'a mut Entry {
+        open.entry(path.into()).or_insert_with(|| {
+            let id = self.ids.fetch_add(1, Ordering::Relaxed);
+            Entry { id, tx: watch::channel(None).0, watchers: 0, idle: Instant::now() }
+        })
     }
 
     /// Something `Docs::more` says may have changed: those who watch are told if it did.
     pub fn tell_more(&self) {
         self.more.send_modify(|n| *n += 1);
+    }
+
+    /// Another document is kept open, or one is not any more.
+    pub fn changed_list(&self) {
+        self.wake.notify_one();
+        self.tell_more();
     }
 
     /// Changes what those who watch the document at `path` know, if anybody does.
@@ -184,14 +202,11 @@ impl Docs {
     pub fn watch(&self, real: PathBuf) -> Result<Watching, &'static str> {
         let s = &self.shared;
         let mut open = s.open.lock().unwrap();
-        if !open.contains_key(&real) {
-            if open.values().filter(|e| e.watchers > 0).count() >= MAX_DOCS {
-                return Err("too many");
-            }
-            let id = s.ids.fetch_add(1, Ordering::Relaxed);
-            open.insert(real.clone(), Entry { id, tx: watch::channel(None).0, watchers: 0, idle: Instant::now() });
+        let watched = |e: &Entry| e.watchers > 0;
+        if !open.get(&real).is_some_and(watched) && open.values().filter(|e| watched(e)).count() >= MAX_DOCS {
+            return Err("too many");
         }
-        let e = open.get_mut(&real).expect("just put there");
+        let e = s.entry(&mut open, &real);
         e.watchers += 1;
         let watching = Watching { now: e.tx.subscribe(), shared: s.clone(), path: real, id: e.id };
         drop(open);
@@ -238,7 +253,12 @@ impl Docs {
         let s = &self.shared;
         // Before anybody may write again.
         let shared = s.clone();
-        tokio::task::spawn_blocking(move || shared.recover()).await?;
+        tokio::task::spawn_blocking(move || {
+            shared.recover();
+            // From the disk, the first time.
+            shared.opened();
+        })
+        .await?;
         let mut up = Up::now(s);
         let mut tasks = JoinSet::new();
         let mut on: BTreeMap<u64, AbortHandle> = BTreeMap::new();
@@ -247,9 +267,13 @@ impl Docs {
         let mut stopped = std::pin::pin!(stopped);
         loop {
             let (mut new, mut next) = (false, prune_at);
+            let stay: BTreeSet<PathBuf> = s.opened().into_iter().map(|o| o.path).collect();
             {
                 let mut open = s.open.lock().unwrap();
-                open.retain(|_, e| e.watchers > 0 || e.idle.elapsed() < LINGER);
+                open.retain(|p, e| e.watchers > 0 || stay.contains(p) || e.idle.elapsed() < LINGER);
+                for p in &stay {
+                    s.entry(&mut open, p);
+                }
                 on.retain(|id, task| {
                     let stays = open.values().any(|e| e.id == *id);
                     if !stays {
@@ -258,7 +282,7 @@ impl Docs {
                     stays
                 });
                 for (path, e) in open.iter() {
-                    if e.watchers == 0 {
+                    if e.watchers == 0 && !stay.contains(path) {
                         next = next.min(e.idle + LINGER);
                     }
                     if let std::collections::btree_map::Entry::Vacant(v) = on.entry(e.id) {
@@ -275,7 +299,11 @@ impl Docs {
             if new || Instant::now() >= prune_at {
                 prune_at = Instant::now() + PRUNE_EVERY;
                 let s = s.clone();
-                tokio::task::spawn_blocking(move || s.store.prune(now_ms()));
+                tokio::task::spawn_blocking(move || {
+                    s.store.prune(now_ms());
+                    // It may have found that there is no room.
+                    s.wake.notify_one();
+                });
             }
             tokio::select! {
                 biased;
@@ -791,6 +819,48 @@ mod tests {
         drop(a);
         std::fs::write(&p, "two").unwrap();
         is(&mut b, "two").await;
+    }
+
+    /// One kept open is looked at though nobody watches, and every version stays.
+    #[tokio::test]
+    async fn nobody_looks_and_it_is_kept() {
+        let r = rig();
+        let p = r.doc("one");
+        assert_eq!(r.docs.open_doc(&p, "t", "name")["ok"], true);
+        let rows = || r.docs.shared.store.rows(&p, now_ms()).len();
+        for (i, text) in ["one", "two", "three", "four"].iter().enumerate() {
+            std::fs::write(&p, text).unwrap();
+            sleep(Duration::from_secs(1)).await;
+            assert_eq!(rows(), i + 1);
+        }
+        // Not any more.
+        assert_eq!(r.docs.close_doc(&p)["ok"], true);
+        sleep(Duration::from_millis(500)).await;
+        let looks = r.docs.looks();
+        std::fs::write(&p, "five").unwrap();
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!((rows(), r.docs.looks()), (4, looks));
+    }
+
+    #[tokio::test]
+    async fn thirty_three_is_too_many() {
+        let r = rig();
+        let doc = |i: usize| {
+            let p = r.files.join(format!("{i}.md"));
+            std::fs::write(&p, "x").unwrap();
+            p
+        };
+        for i in 0..32 {
+            assert_eq!(r.docs.open_doc(&doc(i), "t", "")["ok"], true, "{i}");
+        }
+        assert_eq!(r.docs.open_doc(&doc(32), "t", ""), rapp_net::line::err("too many"));
+        // Once more is none more.
+        assert_eq!(r.docs.open_doc(&doc(1), "t2", "")["ok"], true);
+        // The phones have their own.
+        let _w: Vec<Watching> = (100..164).map(|i| r.docs.watch(doc(i)).unwrap()).collect();
+        assert_eq!(r.docs.close_doc(&doc(3))["ok"], true);
+        assert_eq!(r.docs.open_doc(&doc(32), "t", "")["ok"], true);
+        assert_eq!(r.docs.close_doc(&doc(3)), rapp_net::line::err("not open"));
     }
 
     #[tokio::test]

@@ -4,6 +4,7 @@
 
 pub mod component;
 mod notes;
+mod open;
 mod place;
 mod put;
 pub mod serve;
@@ -14,7 +15,7 @@ mod write;
 
 use crate::state::State;
 use rapp_docs::log::How;
-use rapp_net::line::err;
+use rapp_net::line::{err, ok};
 use rapp_net::msg::Op;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -107,8 +108,8 @@ impl Docs {
         (writes(op) && !self.may_write()).then(|| err(WRITE_OFF))
     }
 
-    /// The answer to `op` about `at`, whoever asked: another device or a program here. Every one but `doc_get`, whose answer
-    /// is not one line (`serve`).
+    /// The answer to `op` about `at`, whoever asked: another device or a program here. Another device gets `doc_get`
+    /// in another way (`serve`).
     pub(crate) async fn ask(&self, state: &Arc<State>, at: &At, op: Op, who: &Who) -> Value {
         if let Some(no) = self.refuses(state, &op).await {
             return no;
@@ -116,7 +117,11 @@ impl Docs {
         match op {
             Op::DocNotes { .. } => notes::read(state, at).await,
             Op::DocNote { mid, act, .. } => notes::act(state, at, &mid, &act, who).await,
-            Op::DocLog { .. } | Op::DocList | Op::DocRestore { .. } => err(serve::NOT_READY),
+            Op::DocGet { rev, .. } => match self.get(at, &rev).await.map(|(rev, b)| (rev, b.len(), String::from_utf8(b))) {
+                Ok((rev, size, Ok(text))) => ok(json!({"size": size, "rev": rev, "text": text})),
+                Ok(_) => err("not text"),
+                Err(no) => no,
+            },
             op => {
                 let (docs, at, who) = (state.docs.clone(), at.clone(), who.clone());
                 let work = move || match op {
@@ -124,11 +129,20 @@ impl Docs {
                     Op::DocPick { mid, id, take, .. } => docs.pick(&at, &mid, &id, &take, &who),
                     Op::DocSkip { mid, of, .. } => docs.skip(&at, &mid, &of),
                     Op::DocAsks { .. } => docs.asks(&at),
+                    Op::DocRestore { mid, rev, .. } => docs.restore(&at, &mid, &rev, &who),
+                    Op::DocLog { .. } => docs.log(&at),
+                    Op::DocList => docs.list_docs(),
                     _ => err("unknown op"),
                 };
                 tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
             }
         }
+    }
+
+    /// Version `rev` of the document, or what it is now: its `rev` and its bytes.
+    async fn get(&self, at: &At, rev: &str) -> Result<(String, Vec<u8>), Value> {
+        let (shared, at, rev) = (self.shared.clone(), at.clone(), rev.to_string());
+        tokio::task::spawn_blocking(move || shared.text_of(&at, &rev)).await.unwrap_or_else(|_| Err(err("failed")))
     }
 
     /// What a device that knows step 2 hears of the document at `real` besides its versions (step 2 spec §13.2).
@@ -138,7 +152,7 @@ impl Docs {
             let why = docs.shared.why(&real);
             let (conflicts, covered) = docs.shared.asked(&real);
             json!({
-                "write": why.is_none(), "why": why, "open": false, "note_rev": notes::note_rev(&docs, &real),
+                "write": why.is_none(), "why": why, "open": docs.shared.is_open(&real), "note_rev": notes::note_rev(&docs, &real),
                 "conflicts": conflicts, "covered": covered,
             })
         };

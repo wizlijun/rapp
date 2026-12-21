@@ -7,6 +7,7 @@ use super::write::{hold, Job, Next, Wrote};
 use super::{At, Docs, Who, WRITE_OFF};
 use crate::res::local::now_ms;
 use rapp_docs::edit::{self, Applied, Edit};
+use rapp_docs::log::How;
 use rapp_docs::marks;
 use rapp_net::line::{err, ok, FILES_LINE};
 use rapp_net::msg::DocEdit;
@@ -15,6 +16,10 @@ use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+/// That version is not kept (any more), or never was one.
+const NO_VERSION: &str = "no version";
+/// How many versions a list has.
+const LOG_ROWS: usize = 200;
 /// The most `old` and `new` may be together.
 const MOST: usize = 32 * 1024;
 /// What a person changed is looked after for so long.
@@ -78,7 +83,12 @@ impl Docs {
             return a;
         }
         let e = Edit { heading: e.heading.clone(), old: e.old.clone(), new: e.new.clone(), before: e.before.clone(), after: e.after.clone() };
-        let wrote = self.write(&Job { real: &at.real, mid: Some(mid), who, companion: false }, &mut |b| changed(b, &e));
+        let mut was = None;
+        let wrote = self.write(&Job { real: &at.real, mid: Some(mid), who, companion: false }, &mut |b| {
+            was = Some(b.to_vec());
+            changed(b, &e)
+        });
+        self.may_cover(at, who, &wrote, was);
         let n = match &wrote {
             Wrote::Done { n, .. } | Wrote::Same { n, .. } => *n,
             Wrote::Conflict(_) => {
@@ -185,6 +195,49 @@ impl Docs {
         }
     }
 
+    /// `doc_restore`: the whole document becomes version `rev` again. The one it was before is kept, as of any write.
+    pub(super) fn restore(&self, at: &At, mid: &str, rev: &str, who: &Who) -> Value {
+        if !good_name(mid) {
+            return err("bad_args");
+        }
+        let s = &self.shared;
+        let lock = s.writing.asked(&at.real);
+        let _mine = hold(&lock);
+        if let Some(a) = s.store.answered(&at.real, mid) {
+            return a;
+        }
+        let Some(whole) = s.store.content(&at.real, rev) else { return err(NO_VERSION) };
+        let by = Who { how: How::Restore, ..who.clone() };
+        let mut was = None;
+        let wrote = self.write(&Job { real: &at.real, mid: Some(mid), who: &by, companion: false }, &mut |b| {
+            was = Some(b.to_vec());
+            Next::Write(whole.clone())
+        });
+        self.may_cover(at, who, &wrote, was);
+        match wrote {
+            // Somebody wrote again and again: there is nothing to choose between.
+            Wrote::Conflict(_) => err("busy"),
+            other => refused(&other),
+        }
+    }
+
+    /// A program may have written over what a person changed by a command too.
+    fn may_cover(&self, at: &At, who: &Who, wrote: &Wrote, was: Option<Vec<u8>>) {
+        let s = &self.shared;
+        if let (true, Wrote::Done { rev, .. }) = (who.cli, wrote) {
+            if let Some(now) = s.store.content(&at.real, rev) {
+                s.overwritten(&at.real, was.as_deref(), &now);
+            }
+        }
+    }
+
+    /// `doc_log`: the last versions, the newest first.
+    pub(super) fn log(&self, at: &At) -> Value {
+        let rows = self.shared.store.rows(&at.real, now_ms());
+        let row = |r: &rapp_docs::log::Row| json!({"n": r.n, "rev": r.rev, "at": r.at, "how": r.how, "by": r.by, "bytes": r.bytes});
+        ok(json!({"rows": rows.iter().rev().take(LOG_ROWS).map(row).collect::<Vec<_>>()}))
+    }
+
     /// Puts `whole` into a file of its own beside the document, named after who wrote it and when.
     fn beside(&self, real: &Path, copy: &Copy, whole: &[u8], who: &Who) -> Result<(), Wrote> {
         let stem = real.file_stem().unwrap_or_default().to_string_lossy();
@@ -252,6 +305,19 @@ impl Docs {
 }
 
 impl Shared {
+    /// The content of version `rev`, or with none what the document is now, and its `rev`. `Err` is the refusal as a reply.
+    pub(super) fn text_of(&self, at: &At, rev: &str) -> Result<(String, Vec<u8>), Value> {
+        if !rev.is_empty() {
+            return self.store.content(&at.real, rev).map(|b| (rev.into(), b)).ok_or_else(|| err(NO_VERSION));
+        }
+        match self.read_quiet(&at.real) {
+            Ok(Some(b)) => Ok((rapp_docs::rev(&b), b)),
+            Ok(None) => Err(err("gone")),
+            Err(Wrote::No(super::place::No::TooBig)) => Err(err("too big")),
+            Err(_) => Err(err("failed")),
+        }
+    }
+
     /// How many conflicts of the document at `path` are open, and how many changes were covered.
     pub fn asked(&self, path: &Path) -> (usize, usize) {
         let conflicts = self.files::<Copy>(path, "conflicts").iter().filter(|c| c.state == "open").count();
@@ -468,7 +534,6 @@ pub(super) fn refused(w: &Wrote) -> Value {
 mod tests {
     use super::super::write::tests::ready;
     use super::*;
-    use rapp_docs::log::How;
     use std::fs;
 
     const DOC: &str = "# T\n\nintro\n\n## One\n\nfirst words here\n\nsecond\n\n## Two\n\nlast\n";
@@ -728,6 +793,21 @@ mod tests {
         assert!(r.asks("covered").is_empty());
         r.outside(&DOC.replace("last", "x"));
         assert!(r.asks("covered").is_empty() && r.docs.shared.asked(&r.at.real) == (0, 0));
+    }
+
+    /// A command may put an old one back too; when a person does, they know.
+    #[test]
+    fn a_command_that_goes_back_covers_too() {
+        let r = rig(DOC);
+        r.put("m-1", DOC, "first words here", "mine");
+        let old = rapp_docs::rev(DOC.as_bytes());
+        assert_eq!(r.docs.restore(&r.at, "m-2", &old, &phone())["ok"], true);
+        assert!(r.asks("covered").is_empty());
+        let r = rig(DOC);
+        r.put("m-1", DOC, "first words here", "mine");
+        let agent = Who { name: Some("claude".into()), how: How::Cli, cli: true };
+        assert_eq!(r.docs.restore(&r.at, "m-2", &old, &agent)["ok"], true);
+        assert_eq!((r.asks("covered").len(), r.rows().pop().unwrap().how), (1, How::Restore));
     }
 
     #[test]

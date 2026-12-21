@@ -51,6 +51,7 @@ impl Component<State> for DocsComponent {
 /// What the component's page says while versions cannot be kept.
 fn why(t: Option<Trouble>) -> Option<Why> {
     Some(match t? {
+        Trouble::KeptFull => Why::coded("comp_docs_kept_full", json!({}), "旧版本占满了 500 MB，先不收新的修改"),
         Trouble::Full => Why::coded("comp_docs_full", json!({}), "磁盘满了，更新照推，但不留旧版本"),
         Trouble::Unwritable => Why::coded("comp_docs_unwritable", json!({}), "旧版本存不下来，更新照推"),
     })

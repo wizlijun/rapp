@@ -278,6 +278,9 @@ impl Shared {
         if let Err(no) = self.allowed(job.real, job.companion) {
             return no;
         }
+        if self.store.takes_no_more() {
+            return Wrote::Full;
+        }
         if place::repo_busy(job.real, SystemTime::now()) {
             return Wrote::Busy;
         }
@@ -610,7 +613,7 @@ impl Shared {
     }
 
     /// The file at `path` once nobody seems to be writing it, or after a while all the same; None: there is none.
-    fn read_quiet(&self, path: &Path) -> Result<Option<Vec<u8>>, Wrote> {
+    pub fn read_quiet(&self, path: &Path) -> Result<Option<Vec<u8>>, Wrote> {
         let Waits { quiet, most, .. } = *self.writing.waits.lock().unwrap();
         let began = Instant::now();
         loop {
@@ -1207,6 +1210,20 @@ pub(super) mod tests {
             assert_eq!(text(&r.f), ONE);
             assert!(r.beside() == 1);
         }
+    }
+
+    /// What must stay takes all there is: nothing is written, and nothing is dropped for it.
+    #[test]
+    fn full_of_what_must_stay_is_full() {
+        let mut r = rig();
+        let shared = Shared::with(&r.home, super::super::store::Store::new(&r.home).with_cap(60));
+        r.docs = Docs { shared: Arc::new(shared), sessions: Default::default() };
+        ready(&r.docs);
+        assert!(matches!(r.ours("m-1", "1"), Wrote::Done { .. }));
+        r.docs.shared.store.prune(now_ms());
+        let was = text(&r.f);
+        assert_eq!(r.ours("m-2", "2"), Wrote::Full);
+        assert_eq!((text(&r.f), r.rows().len()), (was, 2));
     }
 
     #[test]

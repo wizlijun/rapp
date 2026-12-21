@@ -7,6 +7,9 @@
 //! d_…/done.ndjson         what each change was answered
 //! docs.json.bad-<ms>      a list that made no sense, as it was; the newest 3
 //! lost/<ms>/d_…           folders of a list that is gone, set aside then
+//! open.json               the documents kept open (`open.rs`)
+//! work/, tmp/             writes that are under way (`write.rs`)
+//! d_…/edits, conflicts    what a person changed, and what they have to choose about (`put.rs`)
 //! ```
 //!
 //! Nothing is made before the first version. What cannot be kept is still counted, in memory: an update is told of all the
@@ -19,6 +22,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const CAP: u64 = 500 * 1024 * 1024;
@@ -27,6 +31,8 @@ const BAD_LISTS: usize = 3;
 /// After a list was made again, folders nobody opened the document of are set aside after this, and what was set aside goes
 /// after as long.
 const ASIDE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// What a person wrote stays for so long, whatever else goes.
+const PERSON_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// What a version came to be kept as.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +53,8 @@ pub struct Kept {
 /// Why versions are not kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
+    /// What must stay takes all there is: nothing more is written, though versions are kept still.
+    KeptFull,
     Full,
     Unwritable,
 }
@@ -105,6 +113,8 @@ pub struct Store {
     trouble: Mutex<Option<Trouble>>,
     /// The most all contents may take.
     cap: u64,
+    /// What must stay takes more than that.
+    kept_full: AtomicBool,
 }
 
 impl Store {
@@ -114,7 +124,7 @@ impl Store {
     }
 
     fn with(home: &Path, write: Write) -> Store {
-        Store { dir: home.join("docs"), write, inner: Mutex::default(), trouble: Mutex::default(), cap: CAP }
+        Store { dir: home.join("docs"), write, inner: Mutex::default(), trouble: Mutex::default(), cap: CAP, kept_full: AtomicBool::new(false) }
     }
 
     /// The document at `path` was seen to be `bytes`: a new version, unless that is what it was. `unseen_ms`: nobody was
@@ -250,6 +260,8 @@ impl Store {
 
     /// Keeps the answer to `mid`, for when it is asked again.
     pub(super) fn answer(&self, path: &Path, mid: &str, now_ms: u64, answer: &Value) -> std::io::Result<()> {
+        // `prune` takes the old ones out.
+        let _mine = self.inner.lock().unwrap();
         let at = self.folder(path).join("done.ndjson");
         // One that was cut off must not spoil this one.
         let whole = std::fs::read(&at).map_or(true, |b| b.is_empty() || b.ends_with(b"\n"));
@@ -257,7 +269,8 @@ impl Store {
         self.save(&at, line.as_bytes(), true)
     }
 
-    /// Drops the versions that are not to stay (`rapp_docs::prune`). What cannot be done now is done the next time.
+    /// Drops the versions that are not to stay (`rapp_docs::prune`): what a person wrote and what was there before it stays,
+    /// and so does a copy they have to choose about yet. What cannot be done now is done the next time.
     pub fn prune(&self, now_ms: u64) {
         let mut guard = self.inner.lock().unwrap();
         let inner = &mut *guard;
@@ -278,17 +291,34 @@ impl Store {
             }
         }
         let mut stay: Vec<(String, Vec<Row>)> = vec![];
+        // What of it is not to be dropped to make room, in bytes; the rest goes by age.
+        let mut fixed = 0;
+        let mut free: Vec<(String, Vec<Row>)> = vec![];
         for id in &ids {
             if !inner.docs.contains_key(id) {
                 let Ok(d) = self.load(id) else { continue };
                 inner.docs.insert(id.clone(), d);
             }
             let rows = &inner.docs[id].rows;
-            let keep = prune::keep(rows, now_ms);
-            stay.push((id.clone(), rows.iter().filter(|r| keep.binary_search(&r.n).is_ok()).cloned().collect()));
+            let (keep, person) = (prune::keep(rows, now_ms), by_person(rows, now_ms));
+            let rows: Vec<Row> = rows.iter().filter(|r| person.contains(&r.n) || keep.binary_search(&r.n).is_ok()).cloned().collect();
+            let theirs: Vec<Row> = rows.iter().filter(|r| person.contains(&r.n)).cloned().collect();
+            fixed += size_of(&theirs) + self.prune_asks(id, now_ms);
+            let used = prune::used(&theirs);
+            let last = rows.last().map(|r| r.n);
+            let others = rows.iter().filter(|r| !person.contains(&r.n) || Some(r.n) == last);
+            // The same content is there once.
+            let others = others.map(|r| if used.contains(r.rev.as_str()) { Row { bytes: 0, ..r.clone() } } else { r.clone() });
+            free.push((id.clone(), others.collect()));
+            stay.push((id.clone(), rows));
         }
-        self.prune_lost(now_ms, stay.iter().map(|(_, rows)| size_of(rows)).sum());
-        let over = prune::over(&stay, self.cap);
+        self.prune_lost(now_ms, fixed + free.iter().map(|(_, rows)| size_of(rows)).sum::<u64>());
+        let over = prune::over(&free, self.cap.saturating_sub(fixed));
+        for (id, rows) in &mut free {
+            rows.retain(|r| !over.iter().any(|(d, n)| d == id && *n == r.n));
+        }
+        let total = fixed + free.iter().map(|(_, rows)| size_of(rows)).sum::<u64>();
+        self.kept_full.store(total > self.cap, Ordering::Relaxed);
         for (id, mut rows) in stay {
             rows.retain(|r| !over.iter().any(|(d, n)| *d == id && *n == r.n));
             let d = inner.docs.get_mut(&id).expect("loaded");
@@ -308,9 +338,21 @@ impl Store {
         }
     }
 
+    /// The store may take `cap` bytes at most (tests).
+    #[cfg(test)]
+    pub(super) fn with_cap(mut self, cap: u64) -> Store {
+        self.cap = cap;
+        self
+    }
+
     /// Why the last version was not kept; None once one is again.
     pub fn trouble(&self) -> Option<Trouble> {
-        *self.trouble.lock().unwrap()
+        (*self.trouble.lock().unwrap()).or(self.takes_no_more().then_some(Trouble::KeptFull))
+    }
+
+    /// Whether what must stay takes all there is: nothing more is written.
+    pub(super) fn takes_no_more(&self) -> bool {
+        self.kept_full.load(Ordering::Relaxed)
     }
 
     /// Makes `inner.index` the one on the disk, or a new one when there is none (any more). `Err`: it cannot be read;
@@ -379,6 +421,34 @@ impl Store {
         private_dir(&lost)?;
         private_dir(&to)?;
         std::fs::rename(from, to.join(doc))
+    }
+
+    /// Drops what was settled, changed and answered long ago in folder `id`; how many bytes the copies take that a person has
+    /// to choose about yet.
+    fn prune_asks(&self, id: &str, now_ms: u64) -> u64 {
+        let old = |v: &Value| v["at"].as_u64().is_some_and(|at| now_ms.saturating_sub(at) > ASIDE_MS);
+        let mut waiting = 0;
+        for (kind, may) in [("conflicts", true), ("edits", false)] {
+            let dir = self.dir.join(id).join(kind);
+            for p in names(&dir).map(|n| dir.join(n)) {
+                let Ok(b) = std::fs::read(&p) else { continue };
+                let Ok(v) = serde_json::from_slice::<Value>(&b) else { continue };
+                if may && v["state"] == "open" {
+                    waiting += b.len() as u64;
+                } else if old(&v) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let done = self.dir.join(id).join("done.ndjson");
+        if let Ok(text) = std::fs::read_to_string(&done) {
+            let stays = |l: &&str| serde_json::from_str::<Value>(l).is_ok_and(|v| !old(&v));
+            let left: String = text.lines().filter(stays).flat_map(|l| [l, "\n"]).collect();
+            if left.len() != text.len() {
+                let _ = (self.write)(&done, left.as_bytes(), false);
+            }
+        }
+        waiting
     }
 
     /// Drops what was set aside long ago, and the oldest of the rest as long as all contents, `others` bytes without
@@ -465,6 +535,12 @@ fn bytes_in(dir: &Path) -> u64 {
         Err(_) => 0,
     };
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(of).sum()
+}
+
+/// The `n` of what a person wrote in the last 30 days, and of what was there before each.
+fn by_person(rows: &[Row], now_ms: u64) -> std::collections::HashSet<u64> {
+    let theirs = |r: &Row| r.how == How::App && now_ms.saturating_sub(r.at) <= PERSON_MS;
+    rows.iter().enumerate().filter(|(_, r)| theirs(r)).flat_map(|(i, r)| [r.n, rows[i.saturating_sub(1)].n]).collect()
 }
 
 /// What the contents of `rows` take, the same one only once.
@@ -617,6 +693,88 @@ pub(super) mod tests {
         let up = full.clone();
         let write: Write = Arc::new(move |p, b, add| if up.load(Ordering::SeqCst) { Err(kind.into()) } else { to_disk(p, b, add) });
         (Store::with(home, write), full)
+    }
+
+    /// What a person wrote stays, and what was there before it, though both are of the same ten minutes as others.
+    #[test]
+    fn what_a_person_wrote_stays_thirty_days() {
+        const MIN: u64 = 60_000;
+        const DAY: u64 = 24 * 60 * MIN;
+        let t = tempfile::tempdir().unwrap();
+        let s = Store::new(t.path());
+        let t0 = T0 / (10 * MIN) * (10 * MIN);
+        let doc = Path::new(DOC);
+        for (i, text) in ["one", "two", "three", "four", "five"].iter().enumerate() {
+            let how = if *text == "three" { How::App } else { How::Cli };
+            s.add(doc, text.as_bytes(), t0 + i as u64 * MIN, how, None, None);
+        }
+        let left = |s: &Store, now| s.rows(doc, now).iter().map(|r| r.n).collect::<Vec<_>>();
+        s.prune(t0 + 2 * DAY);
+        assert_eq!(left(&s, t0), [2, 3, 5]);
+        for text in ["two", "three", "five"] {
+            assert_eq!(s.content(doc, &rapp_docs::rev(text.as_bytes())).unwrap(), text.as_bytes());
+        }
+        s.prune(t0 + 31 * DAY);
+        assert_eq!(left(&s, t0), [5]);
+    }
+
+    /// A person has to choose yet: that is not thrown away. What was settled long ago is.
+    #[test]
+    fn an_open_conflict_keeps_its_file() {
+        const DAY: u64 = 24 * 3_600_000;
+        let t = tempfile::tempdir().unwrap();
+        let s = Store::new(t.path());
+        let doc = Path::new(DOC);
+        s.note(doc, b"one", T0, None);
+        let dir = dir_of(t.path());
+        let put = |name: &str, v: Value| s.save(&dir.join(name), v.to_string().as_bytes(), false).unwrap();
+        put("conflicts/c_open.json", json!({"at": T0, "state": "open"}));
+        put("conflicts/c_old.json", json!({"at": T0, "state": "mine"}));
+        put("conflicts/c_new.json", json!({"at": T0 + 20 * DAY, "state": "mine"}));
+        put("edits/m-old.json", json!({"at": T0, "state": "covered"}));
+        put("edits/m-new.json", json!({"at": T0 + 20 * DAY, "state": "ok"}));
+        s.answer(doc, "m-old", T0, &json!({"ok": true})).unwrap();
+        s.answer(doc, "m-new", T0 + 20 * DAY, &json!({"ok": true})).unwrap();
+        s.prune(T0 + 29 * DAY);
+        assert!(dir.join("conflicts/c_old.json").exists() && dir.join("edits/m-old.json").exists() && s.answered(doc, "m-old").is_some());
+        s.prune(T0 + 31 * DAY);
+        let left = |d: &str| {
+            let mut all: Vec<String> = names(&dir.join(d)).collect();
+            all.sort();
+            all
+        };
+        assert_eq!((left("conflicts"), left("edits")), (vec!["c_new.json".to_string(), "c_open.json".into()], vec!["m-new.json".to_string()]));
+        assert!(s.answered(doc, "m-old").is_none() && s.answered(doc, "m-new").is_some());
+    }
+
+    #[test]
+    fn full_of_what_must_stay_takes_no_more() {
+        let t = tempfile::tempdir().unwrap();
+        let mut s = Store::new(t.path());
+        let doc = Path::new(DOC);
+        s.note(doc, &[b'0'; 100], T0, None);
+        s.note(doc, &[b'1'; 100], T0 + 1, None);
+        for i in 0..3u8 {
+            s.add(doc, &[b'a' + i; 100], T0 + 2 + i as u64, How::App, None, None);
+        }
+        s.cap = 450;
+        s.prune(T0 + 10);
+        // The first goes; the four others are what a person wrote and what was there before.
+        assert_eq!((s.rows(doc, T0).len(), s.trouble()), (4, None));
+        s.cap = 350;
+        s.prune(T0 + 10);
+        assert_eq!((s.rows(doc, T0).len(), s.trouble()), (4, Some(Trouble::KeptFull)));
+        // What others write is kept all the same, and that does not hide it.
+        assert!(s.note(doc, b"more", T0 + 11, None).stored);
+        assert_eq!(s.trouble(), Some(Trouble::KeptFull));
+        // A copy that waits counts as well.
+        s.cap = 500;
+        s.prune(T0 + 12);
+        assert_eq!(s.trouble(), None);
+        let c = dir_of(t.path()).join("conflicts/c_1.json");
+        s.save(&c, json!({"at": T0, "state": "open", "mine": "x".repeat(200)}).to_string().as_bytes(), false).unwrap();
+        s.prune(T0 + 12);
+        assert_eq!((s.trouble(), s.rows(doc, T0).len()), (Some(Trouble::KeptFull), 5));
     }
 
     #[test]

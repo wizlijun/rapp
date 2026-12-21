@@ -55,7 +55,11 @@ impl Pair {
     }
 
     async fn watch(&self, f: &Path, v: u64) -> Pipe {
-        let mut op = json!({"op":"doc_watch","term":WORK,"path":f});
+        self.watch_in(WORK, f, v).await
+    }
+
+    async fn watch_in(&self, term: &str, f: &Path, v: u64) -> Pipe {
+        let mut op = json!({"op":"doc_watch","term":term,"path":f});
         if v > 0 {
             op["v"] = json!(v);
         }
@@ -298,6 +302,147 @@ async fn two_agents_and_a_phone() {
         assert_eq!(p.ask(again).await["ok"], true);
         assert_eq!(word(&f, "phone"), "phone 50");
     }
+}
+
+/// The answer to `doc_get` and what comes behind it.
+async fn get(p: &Pair, term: &str, f: &Path, rev: &str) -> (Value, Vec<u8>) {
+    let mut s = p.send(json!({"op":"doc_get","term":term,"path":f,"rev":rev})).await;
+    let r = line(&mut s).await;
+    let mut b = vec![];
+    tokio::time::timeout(WAIT, tokio::io::AsyncReadExt::read_to_end(&mut s, &mut b)).await.unwrap().unwrap();
+    (r, b)
+}
+
+#[tokio::test]
+async fn any_version_comes_back_byte_for_byte() {
+    let p = Pair::start().await;
+    p.set(json!({"config":{"write":true}})).await;
+    let texts: Vec<Vec<u8>> = (1..=10).map(|i| format!("\u{feff}# {i}\r\n\r\nword {i}\nno end {}", "é".repeat(i * 9000)).into_bytes()).collect();
+    let (f, _) = p.a.hand(WORK, "a.md", &texts[0]).await;
+    let mut s = p.watch(&f, 2).await;
+    assert_eq!(line(&mut s).await["n"], 1);
+    for (i, t) in texts.iter().enumerate().skip(1) {
+        std::fs::write(&f, t).unwrap();
+        assert_eq!(news(&mut s).await["n"], i + 1);
+    }
+    let log = p.ask(json!({"op":"doc_log","term":WORK,"path":f})).await;
+    let rows = log["rows"].as_array().unwrap();
+    assert_eq!((rows.len(), &rows[0]["n"], &rows[9]["n"]), (10, &json!(10), &json!(1)), "{log}");
+    let mut keys: Vec<&String> = rows[0].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["at", "by", "bytes", "how", "n", "rev"]);
+    for (row, t) in rows.iter().rev().zip(&texts) {
+        let (r, b) = get(&p, WORK, &f, row["rev"].as_str().unwrap()).await;
+        assert_eq!(r, json!({"ok":true,"size":t.len(),"rev":rapp_docs::rev(t)}));
+        assert!(b == *t);
+    }
+    // What it is now.
+    let (r, b) = get(&p, WORK, &f, "").await;
+    assert!(r["rev"] == rows[0]["rev"] && b == texts[9]);
+    // Back to the third, and forth again.
+    let restore = |mid: &str, i: usize| json!({"op":"doc_restore","term":WORK,"path":f,"mid":mid,"rev":rapp_docs::rev(&texts[i])});
+    for (mid, i, n) in [("m-1", 2, 11), ("m-2", 9, 12)] {
+        let r = p.ask(restore(mid, i)).await;
+        assert_eq!(r, json!({"ok":true,"n":n,"rev":rapp_docs::rev(&texts[i])}));
+        assert!(std::fs::read(&f).unwrap() == texts[i]);
+        assert_eq!(p.ask(restore(mid, i)).await, r, "asked again");
+    }
+    let log = p.a.ipc(json!({"cmd":"doc_log","path":f})).await;
+    let rows = log["rows"].as_array().unwrap();
+    assert_eq!((rows.len(), &rows[0]["how"], &rows[1]["how"], &rows[2]["how"]), (12, &json!("restore"), &json!("restore"), &json!("external")));
+    assert!(rows[0]["by"].is_string());
+    // The wrong one of two was chosen: that is taken back the same way.
+    let theirs = b"# One\n\ntheirs\n";
+    std::fs::write(&f, theirs).unwrap();
+    let c = p.ask(put(&f, "m-3", "One", "first", "mine")).await;
+    let pick = json!({"op":"doc_pick","term":WORK,"path":f,"mid":"m-4","id":c["conflict"],"take":"mine"});
+    assert_eq!(p.ask(pick).await["ok"], true);
+    assert!(std::fs::read(&f).unwrap() != theirs);
+    let back = json!({"op":"doc_restore","term":WORK,"path":f,"mid":"m-5","rev":rapp_docs::rev(theirs)});
+    assert_eq!(p.ask(back).await["ok"], true);
+    assert!(std::fs::read(&f).unwrap() == theirs);
+}
+
+#[tokio::test]
+async fn a_version_that_is_gone() {
+    let p = Pair::start().await;
+    p.set(json!({"config":{"write":true}})).await;
+    let (f, _) = p.a.hand(WORK, "a.md", MD.as_bytes()).await;
+    let none = json!({"ok":false,"error":"no version"});
+    for rev in [rapp_docs::rev(b"never"), "../../service.json".into(), "x".into()] {
+        assert_eq!(get(&p, WORK, &f, &rev).await, (none.clone(), vec![]), "{rev}");
+        let op = json!({"op":"doc_restore","term":WORK,"path":f,"mid":"m-1","rev":rev});
+        assert_eq!(p.ask(op.clone()).await, none);
+        assert_eq!(p.a.ipc(local(&op)).await, none);
+    }
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), MD);
+}
+
+#[tokio::test]
+async fn an_open_document_outlives_its_terminal() {
+    const TERM: &str = "term:pty:00000000000000aa";
+    let mut p = Pair::start().await;
+    p.set(json!({"config":{"write":true}})).await;
+    let rows = |rows: Value| std::fs::write(p.a.home.join("term.json"), json!({"allow":true,"fake_rows":rows}).to_string()).unwrap();
+    rows(json!(["00000000000000aa"]));
+    let (f, _) = p.a.hand(TERM, "a.md", MD.as_bytes()).await;
+    let (g, _) = p.a.hand(TERM, "b.md", MD.as_bytes()).await;
+    let r = p.a.ipc(json!({"cmd":"doc_open","path":f,"term":TERM})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let (mut new, mut old, mut other) = (p.watch_in(TERM, &f, 2).await, p.watch_in(TERM, &f, 0).await, p.watch_in(TERM, &g, 2).await);
+    assert_eq!(line(&mut new).await["more"]["open"], true);
+    assert_eq!(line(&mut old).await["ok"], true);
+    assert_eq!(line(&mut other).await["more"]["open"], false);
+    rows(json!([]));
+    assert_eq!(news(&mut old).await, json!({"ok":true,"state":"ended"}));
+    assert_eq!(news(&mut other).await, json!({"ok":true,"state":"ended"}));
+    std::fs::write(&f, "# One\n\nnew\n").unwrap();
+    assert_eq!(news(&mut new).await["n"], 2);
+    // And one who comes only now.
+    assert_eq!(line(&mut p.watch_in(TERM, &f, 2).await).await["n"], 2);
+    assert_eq!(line(&mut p.watch_in(TERM, &f, 0).await).await["error"], "no session");
+    assert_eq!(line(&mut p.watch_in(TERM, &g, 2).await).await["error"], "no session");
+    assert_eq!(get(&p, TERM, &f, "").await.1, b"# One\n\nnew\n");
+    let mut op = put(&f, "m-1", "One", "new", "from the phone");
+    op["term"] = json!(TERM);
+    assert_eq!(p.ask(op.clone()).await["ok"], true);
+    assert_eq!(news(&mut new).await["n"], 3);
+    let list = p.ask(json!({"op":"doc_list"})).await;
+    let d = &list["docs"][0];
+    assert_eq!((list["docs"].as_array().unwrap().len(), &d["path"], &d["term"], &d["n"]), (1, &json!(f), &json!(TERM), &json!(3)), "{list}");
+    assert!(d["title"].is_string() && d["at"].is_u64() && d["rev"] == rapp_docs::rev(&std::fs::read(&f).unwrap()), "{list}");
+    // It is kept open through an update.
+    drop((new, old, other));
+    p.a.restart(|_| {}).await;
+    assert_eq!(p.a.ipc(json!({"cmd":"doc_list"})).await["docs"][0]["path"], json!(f));
+    let mut new = p.watch_in(TERM, &f, 2).await;
+    assert_eq!(line(&mut new).await["n"], 3);
+    assert_eq!(p.a.ipc(json!({"cmd":"doc_close","path":f})).await["ok"], true);
+    assert_eq!(news(&mut new).await["more"]["open"], false);
+    assert_eq!(news(&mut new).await, json!({"ok":true,"state":"ended"}));
+    assert_eq!(p.ask(op).await["error"], "no session");
+    assert_eq!(p.ask(json!({"op":"doc_list"})).await, json!({"ok":true,"docs":[]}));
+}
+
+/// A program cannot hand over by this what it cannot hand over otherwise.
+#[tokio::test]
+async fn what_may_not_be_kept_open() {
+    let p = Pair::start().await;
+    let (f, _) = p.a.hand(WORK, "a.md", MD.as_bytes()).await;
+    let secret = p.a.home.join("service.json");
+    assert_eq!(p.a.ipc(json!({"cmd":"doc_open","path":secret,"term":WORK})).await, json!({"ok":false,"error":"denied"}));
+    std::fs::write(p.a.files.join("big.md"), vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
+    std::fs::write(p.a.files.join("p.md"), [0u8, 0xff]).unwrap();
+    for (name, why) in [("nope.md", "no file"), ("big.md", "too big"), ("p.md", "not text")] {
+        let r = p.a.ipc(json!({"cmd":"doc_open","path":p.a.files.join(name),"term":WORK})).await;
+        assert_eq!(r["error"], why, "{name}");
+    }
+    assert_eq!(p.a.ipc(json!({"cmd":"doc_list"})).await["docs"], json!([]));
+    // Only a program on this computer may.
+    let r = p.ask(json!({"op":"doc_open","term":WORK,"path":f})).await;
+    assert_eq!(r["ok"], false, "{r}");
+    p.set(json!({"on":false})).await;
+    assert_eq!(p.a.ipc(json!({"cmd":"doc_open","path":f,"term":WORK})).await["error"], "component_off");
 }
 
 /// Neither what is written nor where is in the log of the service.
