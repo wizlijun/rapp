@@ -1738,4 +1738,28 @@ class PhoneL10nJa extends PhoneL10n {
   String docKeptFull(String device) {
     return '$device の古いバージョンがいっぱいです。新しい変更は待機します';
   }
+
+  @override
+  String get docDraft => '書きかけがあります。タップして続ける';
+
+  @override
+  String get docNotesFence => '注釈ファイルのコードブロックが閉じていません。コンピューターで直してください';
+
+  @override
+  String docNotTaken(String device) {
+    return '$device はこの変更を受け付けませんでした';
+  }
+
+  @override
+  String get docLeaveGone => 'なしのままにする';
+
+  @override
+  String docSince(String time) {
+    return '$time 以降の変更';
+  }
+
+  @override
+  String docRestoreAt(String time) {
+    return '$time のバージョンに戻す';
+  }
 }

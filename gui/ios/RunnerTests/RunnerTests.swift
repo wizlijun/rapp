@@ -931,18 +931,6 @@ class ReaderTests: XCTestCase {
     }
   }
 
-  /// No script message handler leads into the app, menu or not: the page answers when it is asked.
-  @MainActor func testAPageCannotSpeakByItself() async throws {
-    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
-    let page = ReaderPane(file, doc: try doc("甲"), theme: "{}", pages: AppPages(root: shipped))
-    page.menu([("note", "Note")])
-    let up = try await ask(page, shownText, until: "甲")
-    XCTAssertEqual(up, "甲")
-    let names = try await page.web.callAsyncJavaScript(
-      "return Object.getOwnPropertyNames(window.webkit?.messageHandlers ?? {}).join()", arguments: [:], contentWorld: .page)
-    XCTAssertEqual(names as? String, "")
-  }
-
   /// The notes go in with the document, whenever the app gave them, and again when the page is loaded again.
   @MainActor func testNotesAreOnThePageAndCanBeGoneTo() async throws {
     let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))

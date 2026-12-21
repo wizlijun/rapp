@@ -502,5 +502,11 @@
   "docListTitle": "文档",
   "docListEmpty": "{device} 上没有打开的文档",
   "docLogin": "先登录 {device}",
-  "docKeptFull": "{device} 上的旧版本占满了，先不收新的修改"
+  "docKeptFull": "{device} 上的旧版本占满了，先不收新的修改",
+  "docDraft": "有一段还没写完，点开接着写",
+  "docNotesFence": "批注文件里有一段代码没收尾，要到电脑上处理",
+  "docNotTaken": "{device} 没有收下这处修改",
+  "docLeaveGone": "就这样，不加回来",
+  "docSince": "{time} 以来的改动",
+  "docRestoreAt": "退回到 {time} 那一版"
 }

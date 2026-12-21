@@ -7,15 +7,48 @@ import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import 'doc_work.dart';
 
-/// Asks for a note on [quote]. [save] keeps it (question: an answer is wanted) and throws when it cannot. True once it is kept.
-/// [text]: one that is there already is changed, and stays what it is; [ask]: another question to one.
-Future<bool> writeNote(BuildContext context,
-        {required String quote, required Future<void> Function(String text, bool question) save, String? text, bool ask = false}) async =>
-    await writingSheet<bool>(context, _NoteSheet(quote: quote, save: save, text: text, choose: text == null && !ask)) ?? false;
+/// Asks for a note on [quote]. [save] keeps it (question: an answer is wanted) and throws when it cannot. True once it is kept,
+/// false when the person gave it up, null when something else closed the sheet. [text]: one that is there already is changed, and
+/// stays what it is; [ask]: another question to one. [now]: what the box begins with; [onText] hears each change.
+Future<bool?> writeNote(BuildContext context,
+        {required String quote,
+        required Future<void> Function(String text, bool question) save,
+        String? text,
+        bool ask = false,
+        (String, bool)? now,
+        void Function(String text, bool question)? onText}) =>
+    writingSheet<bool>(context, _NoteSheet(quote: quote, save: save, text: text, choose: text == null && !ask, now: now, onText: onText));
 
-/// Has the paragraph [old] written anew. [save] keeps the new one and throws when it cannot. True once it is kept.
-Future<bool> editParagraph(BuildContext context, {required String old, required Future<void> Function(String text) save}) async =>
-    await writingSheet<bool>(context, _ParagraphSheet(old: old, save: save)) ?? false;
+/// Has the paragraph [old] written anew. [save] keeps the new one and throws when it cannot. What it gives, [now] and [onText]:
+/// as [writeNote].
+Future<bool?> editParagraph(BuildContext context,
+        {required String old, required Future<void> Function(String text) save, String? now, void Function(String text)? onText}) =>
+    writingSheet<bool>(context, _ParagraphSheet(old: old, save: save, now: now, onText: onText));
+
+/// Has [d] written, and sends it. When something else closes the sheet, [work] keeps what was written.
+Future<void> writeDraft(BuildContext context, DocWork work, DocDraft d) async {
+  Future<void> send(String text, bool question) async {
+    d
+      ..text = text
+      ..question = question;
+    await work.send(d.whole, base: d.base);
+    work.end(d, over: true);
+  }
+
+  work.begin(d);
+  final done = d.isEdit
+      ? await editParagraph(context, old: d.was!, now: d.text, onText: (s) => d.text = s, save: (s) => send(s, false))
+      : await writeNote(context,
+          quote: d.quote,
+          text: d.was,
+          ask: !d.choose,
+          now: (d.text, d.question),
+          onText: (s, q) => d
+            ..text = s
+            ..question = q,
+          save: send);
+  work.end(d, over: done != null);
+}
 
 /// What both sheets are: a head, the box, a word when it is not kept, and two buttons.
 class _Sheet extends StatelessWidget {
@@ -35,7 +68,12 @@ class _Sheet extends StatelessWidget {
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(title, style: TextStyle(color: t.text, fontSize: t.textSize + 2, fontWeight: FontWeight.w600)),
         const SizedBox(height: 12),
-        ...children,
+        // The buttons stay in sight, whatever the keyboard leaves.
+        Flexible(
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+          ),
+        ),
         if (said case final said?)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -80,21 +118,33 @@ mixin _Keeping<T extends StatefulWidget> on State<T> {
 }
 
 class _NoteSheet extends StatefulWidget {
-  const _NoteSheet({required this.quote, required this.save, required this.text, required this.choose});
+  const _NoteSheet({required this.quote, required this.save, required this.text, required this.choose, this.now, this.onText});
   final String quote;
   final Future<void> Function(String text, bool question) save;
   final String? text;
 
   /// Whether an answer is wanted is asked.
   final bool choose;
+  final (String, bool)? now;
+  final void Function(String text, bool question)? onText;
 
   @override
   State<_NoteSheet> createState() => _NoteSheetState();
 }
 
 class _NoteSheetState extends State<_NoteSheet> with _Keeping {
-  late final _text = TextEditingController(text: widget.text ?? '');
-  late var _question = false;
+  late final _text = TextEditingController(text: widget.now?.$1 ?? widget.text ?? '');
+  late var _question = widget.now?.$2 ?? false;
+
+  void _changed() {
+    widget.onText?.call(_text.text, _question);
+    setState(() {});
+  }
+
+  void _ask(bool on) {
+    _question = on;
+    _changed();
+  }
 
   @override
   void dispose() {
@@ -127,14 +177,14 @@ class _NoteSheetState extends State<_NoteSheet> with _Keeping {
           buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
           style: TextStyle(color: t.text),
           decoration: InputDecoration(hintText: w.docNoteHint),
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => _changed(),
         ),
         if (widget.choose) ...[
           const SizedBox(height: 8),
           RappChoice(
-              key: const Key('doc-note-just'), label: w.docJustNote, selected: !_question, onTap: () => setState(() => _question = false)),
+              key: const Key('doc-note-just'), label: w.docJustNote, selected: !_question, onTap: () => _ask(false)),
           RappChoice(
-              key: const Key('doc-note-ask'), label: w.docAskAgent, selected: _question, onTap: () => setState(() => _question = true)),
+              key: const Key('doc-note-ask'), label: w.docAskAgent, selected: _question, onTap: () => _ask(true)),
         ],
       ],
     );
@@ -142,8 +192,10 @@ class _NoteSheetState extends State<_NoteSheet> with _Keeping {
 }
 
 class _ParagraphSheet extends StatefulWidget {
-  const _ParagraphSheet({required this.old, required this.save});
+  const _ParagraphSheet({required this.old, required this.save, this.now, this.onText});
   final String old;
+  final String? now;
+  final void Function(String text)? onText;
   final Future<void> Function(String text) save;
 
   @override
@@ -151,7 +203,7 @@ class _ParagraphSheet extends StatefulWidget {
 }
 
 class _ParagraphSheetState extends State<_ParagraphSheet> with _Keeping {
-  late final _text = TextEditingController(text: widget.old);
+  late final _text = TextEditingController(text: widget.now ?? widget.old);
 
   @override
   void dispose() {
@@ -171,20 +223,18 @@ class _ParagraphSheetState extends State<_ParagraphSheet> with _Keeping {
       busy: busy,
       onSave: fits && text != widget.old ? () => keep(() => widget.save(text)) : null,
       children: [
-        Flexible(
-          child: TextField(
-            key: const Key('doc-write-text'),
-            controller: _text,
-            autofocus: true,
-            enabled: !busy,
-            minLines: 3,
-            maxLines: 12,
-            // It is Markdown: signs stay the ones that were typed.
-            smartDashesType: SmartDashesType.disabled,
-            smartQuotesType: SmartQuotesType.disabled,
-            style: TextStyle(color: t.text),
-            onChanged: (_) => setState(() {}),
-          ),
+        TextField(
+          key: const Key('doc-write-text'),
+          controller: _text,
+          autofocus: true,
+          enabled: !busy,
+          minLines: 3,
+          maxLines: 12,
+          // It is Markdown: signs stay the ones that were typed.
+          smartDashesType: SmartDashesType.disabled,
+          smartQuotesType: SmartQuotesType.disabled,
+          style: TextStyle(color: t.text),
+          onChanged: (s) => setState(() => widget.onText?.call(s)),
         ),
       ],
     );

@@ -116,7 +116,8 @@ class _DocumentsPageState extends State<DocumentsPage> {
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(d.title.isEmpty ? nameOf(d.path) : d.title, style: TextStyle(color: t.text)),
-                Text([if (d.at case final at?) canvasTime(at ~/ 1000, clock.now()), d.path].join(' · '),
+                // The end of a path may be cut off: its name stands first.
+                Text([if (d.title.isNotEmpty) nameOf(d.path), if (d.at case final at?) canvasTime(at ~/ 1000, clock.now()), d.path].join(' · '),
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
               ]),
             ),

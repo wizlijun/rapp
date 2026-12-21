@@ -1746,4 +1746,28 @@ class PhoneL10nEn extends PhoneL10n {
   String docKeptFull(String device) {
     return 'Old versions on $device are full. New edits wait.';
   }
+
+  @override
+  String get docDraft => 'You were writing something. Tap to go on.';
+
+  @override
+  String get docNotesFence => 'A code block in the notes file has no end. Fix it on the computer.';
+
+  @override
+  String docNotTaken(String device) {
+    return '$device did not take this change';
+  }
+
+  @override
+  String get docLeaveGone => 'Leave it out';
+
+  @override
+  String docSince(String time) {
+    return 'Changes since $time';
+  }
+
+  @override
+  String docRestoreAt(String time) {
+    return 'Go back to the $time version';
+  }
 }

@@ -121,9 +121,11 @@ class LiveDoc extends ChangeNotifier {
   bool get refreshing => _refreshing;
   var _refreshing = false;
 
-  /// Its device does not follow it any more, or never did; because it wants its password first.
-  bool get off => _is == _Is.off || login;
-  bool get login => _is == _Is.login;
+  bool get live => _is == _Is.live;
+
+  /// Why its device does not follow it, in the hub's word (`off`, `old`, `login`, …); null: it does, or cannot be asked now.
+  String? get offWhy => _is == _Is.off || _is == _Is.login ? _offWhy ?? 'off' : null;
+  String? _offWhy;
 
   /// The version of the copy shown; '' when the hub did not say.
   String get rev => _rev;
@@ -194,6 +196,7 @@ class LiveDoc extends ChangeNotifier {
     _git = m['git'] == true;
     _wasLive = _wasLive || now == _Is.live;
     _is = now;
+    _offWhy = why is String ? why : null;
     notifyListeners();
   }
 

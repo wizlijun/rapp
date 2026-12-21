@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/l10n/phone/phone_now.dart';
 import 'package:rapp/view/beside.dart';
 import 'package:rapp/view/doc_notes.dart';
 import 'package:rapp/view/doc_work.dart';
@@ -55,6 +56,24 @@ void main() {
     int partOf(String key) => parts.lastIndexWhere((p) => p < top(t, 'doc-note-$key'));
     expect({for (final k in ['hung', 'open', 'said', 'again', 'done']) k: partOf(k)}, {'hung': 0, 'open': 1, 'said': 1, 'again': 1, 'done': 2});
     expect(find.text('claude 回答了'), findsOneWidget);
+  });
+
+  testWidgets('a highlight is not something to do', (t) async {
+    final hand = _Hands();
+    await open(t, [note('a'), {...note('m', kind: 'mark', text: ''), 'status': null}, {...note('g', kind: 'mark', text: '', state: 'dangling')}], hand: hand);
+    expect(find.byKey(const Key('doc-note-text-m')), findsNothing);
+    expect(find.byKey(const Key('doc-note-close-m')), findsNothing);
+    expect(find.byKey(const Key('doc-note-hang-g')), findsOneWidget);
+    await t.tap(find.byKey(const Key('doc-hand')));
+    await t.pumpAndSettle();
+    expect(hand.told, [1]);
+  });
+
+  testWidgets('one that cannot be written says why', (t) async {
+    await open(t, [{...note('k', state: 'waiting'), 'why': 'link'}, {...note('f', state: 'waiting'), 'why': 'fence'}]);
+    expect(find.text('这篇不能在这里改'), findsOneWidget);
+    expect(find.text('批注文件里有一段代码没收尾，要到电脑上处理'), findsOneWidget);
+    expect(find.text('等文件没人动了就写进去'), findsNothing);
   });
 
   testWidgets('asking again, changing and closing each send what is meant', (t) async {
@@ -167,7 +186,14 @@ void main() {
 
   test('what the page draws of a note has what was asked later in it', () {
     final n = DocNote.fromJson(note('k', status: 'answered', answer: {'text': 'yes'}, asks: [{'key': 'a', 'text': 'sure?', 'status': 'answered', 'answer': {'text': 'yes!'}}]))!;
-    expect(n.item, {'key': 'k', 'quote': 'q-k', 'text': 't-k', 'state': 'ok', 'answer': 'yes\n\n› sure?\n\nyes!', 'line': 3});
+    expect(n.item(phoneWordsNow), {
+      'key': 'k', 'quote': 'q-k', 'text': 't-k', 'state': 'ok', 'answer': 'yes\n\n› sure?\n\nyes!', 'line': 3, 'says': '已回答', //
+    });
+    Map<String, Object?> page(Map<String, dynamic> m) => DocNote.fromJson(m)!.item(phoneWordsNow);
+    expect(page(note('k', asks: [{'key': 'a', 'text': 'sure?', 'status': 'open'}]))['says'], '等回答');
+    expect(page(note('k', status: 'closed'))['says'], '已关掉');
+    expect(page(note('k', state: 'waiting'))['says'], '等文件没人动了就写进去');
+    expect(page(note('k', kind: 'mark', text: ''))['mark'], true);
     expect(DocNote.fromJson({'kind': 'note'}), isNull);
   });
 }

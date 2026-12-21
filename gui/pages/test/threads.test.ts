@@ -49,6 +49,22 @@ describe('a badge opens its thread in place', () => {
     expect(threads()[0].textContent).toContain(words.open)
     expect(threads()[1].textContent).toBe('so')
   })
+  it('says what the app says of it, when that is given', () => {
+    show('{==a==}{>>why?<<} {==b==}{>>so?<<}\n')
+    reader.notes([note('1', 'a', 'why?', { says: 'Closed' }), note('2', 'b', 'so?', { answer: '› more?', says: words.open })], words)
+    badges().forEach(b => b.click())
+    expect(threads()[0].textContent).toBe('why?Closed')
+    expect(threads()[1].textContent).toBe(`so?${words.open}› more?`)
+  })
+  it('does not cut the sentence: it is behind the paragraph, and before the lists of an item', () => {
+    show('one {==two==}{>>n<<}, three [{==l==}{>>m<<}](https://e.test) four.\n\n- top {==x==}{>>o<<} end\n  - inner\n')
+    reader.notes([note('1', 'two', 'n'), note('2', 'l', 'm'), note('3', 'x', 'o')], words)
+    badges().reverse().forEach(b => b.click())
+    expect(main().children[0].textContent).toMatch(/four\.nm$/)
+    expect(threads()[1].closest('a')).toBeNull()
+    expect(threads()[2].nextElementSibling!.tagName).toBe('UL')
+    expect(threads()[2].parentElement!.tagName).toBe('LI')
+  })
   it('two that say the same: each its own', () => {
     show('{==one==}{>>?<<} {==two==}{>>?<<} {==two==}{>>?<<}\n')
     reader.notes([note('b', 'two', '?', { answer: 'B' }), note('a', 'one', '?', { answer: 'A' }), note('c', 'two', '?', { answer: 'C' })], words)
@@ -91,6 +107,29 @@ describe('notes that are not written in the text (outside a Vault)', () => {
     expect(badges()[0].closest('em')!.textContent).toMatch(/^three/)
     badges()[0].click()
     expect(threads()).toHaveLength(1)
+  })
+  it('right behind them, in the middle of a sentence', () => {
+    show('one two three\n')
+    reader.notes([note('1', 'two', 'x')], words)
+    expect(badges()[0].previousSibling!.textContent).toBe('one two')
+    reader.notes([], words)
+    expect(main().querySelector('p')!.childNodes).toHaveLength(1)
+  })
+  it('a highlight is drawn as one, over bold too, with nothing to open', () => {
+    show('one two **three** four\n')
+    const before = main().innerHTML
+    reader.notes([note('1', 'two **three** fo', '', { mark: true })], words)
+    expect([...main().querySelectorAll('mark.own')].map(m => m.textContent)).toEqual(['two ', 'three', ' fo'])
+    expect(badges()).toHaveLength(0)
+    expect(main().textContent!.trim()).toBe('one two three four')
+    expect(reader.goTo('1')).toBe(true)
+    // It can be selected in as before.
+    const inside = main().querySelector('strong')!.querySelector('mark')!.firstChild!
+    getSelection()!.setBaseAndExtent(inside, 0, inside, 5)
+    expect(reader.picked()!.quote).toBe('three')
+    main().querySelector('.changed')!.classList.remove('changed')
+    reader.notes([], words)
+    expect(main().innerHTML.replace(' class=""', '')).toBe(before)
   })
   it('the same words twice: by the line, or nowhere', () => {
     show('same\n\nsame\n')

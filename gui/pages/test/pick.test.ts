@@ -139,6 +139,23 @@ describe('a selection is found in the source', () => {
     expect(reader.picked()).toEqual({ quote: 'three', heading: '', before: 'one two\n\n', after: '\nfour\n',
       para: { old: 'three\nfour', before: 'one two\n\n', after: '\n' } })
   })
+  it.each([
+    ['three lists in one another', '- top words\n  - mid\n    - low\n- other item\n', ['top', 'mid', 'low', 'other']],
+    ['a line of an inner item that goes on', '- top\n  - mid is\n      long here\n  - next\n- last\n', ['top', 'mid', 'long here', 'next', 'last']],
+    ['code in an item', '- top\n\n      code a\n        code b\n\n- last\n', ['top', 'code a', 'code b', 'last']],
+    ['fenced code in an inner item', '- top\n  - mid\n\n    ```\n    a\n      b\n    ```\n- last\n', ['mid', 'a', 'b', 'last']],
+    ['lists in a quote', '> - top\n>   - mid\n>     - low\n>\n> after\n', ['top', 'mid', 'low', 'after']],
+    ['numbers, and an empty line', '1. top\n\n   more\n\n   - mid\n\n     more mid\n2. last\n', ['top', 'more', 'more mid', 'last']],
+    ['a tab', '- top\n\t- mid\n\t\t- low\n- last\n', ['top', 'mid', 'low', 'last']],
+  ])('%s: each by itself', (_, md, all) => {
+    show(md)
+    for (const words of all) {
+      select(words)
+      const p = reader.picked()!
+      expect(p.quote, words).toBe(words)
+      expect(md.indexOf(p.before + p.quote + p.after), words).toBeGreaterThanOrEqual(0)
+    }
+  })
   it('a paragraph picked by its element', () => {
     show('one\n\ntwo *it*\n')
     getSelection()!.selectAllChildren(main().querySelectorAll('p')[1])

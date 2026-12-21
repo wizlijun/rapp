@@ -1738,4 +1738,28 @@ class PhoneL10nZh extends PhoneL10n {
   String docKeptFull(String device) {
     return '$device 上的旧版本占满了，先不收新的修改';
   }
+
+  @override
+  String get docDraft => '有一段还没写完，点开接着写';
+
+  @override
+  String get docNotesFence => '批注文件里有一段代码没收尾，要到电脑上处理';
+
+  @override
+  String docNotTaken(String device) {
+    return '$device 没有收下这处修改';
+  }
+
+  @override
+  String get docLeaveGone => '就这样，不加回来';
+
+  @override
+  String docSince(String time) {
+    return '$time 以来的改动';
+  }
+
+  @override
+  String docRestoreAt(String time) {
+    return '退回到 $time 那一版';
+  }
 }

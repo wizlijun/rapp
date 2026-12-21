@@ -28,11 +28,12 @@ class _DocAsksPageState extends State<DocAsksPage> {
   List<Map<Object?, Object?>>? _conflicts, _covered;
   var _failed = false;
 
-  /// Settled here: the device may still list them.
-  final _settled = <String>{};
-  (int, int)? _counts;
+  /// Settled here: the device lists them until it hears of it. By their numbers and what they say now: it asks again when that
+  /// has changed.
+  final _settled = <(String, Object?)>{};
+  (int, int, int)? _counts;
 
-  (int, int)? get _countsNow => switch (widget.work.more) { final m? => (m.conflicts, m.covered), null => null };
+  (int, int, int)? get _countsNow => switch (widget.work.more) { final m? => (m.conflicts, m.covered, m.waiting), null => null };
 
   @override
   void initState() {
@@ -49,8 +50,11 @@ class _DocAsksPageState extends State<DocAsksPage> {
   }
 
   void _changed() {
-    if (_counts == _countsNow) return;
-    _counts = _countsNow;
+    final was = _counts, now = _countsNow;
+    if (was == now) return;
+    _counts = now;
+    // All was heard there: what it lists still is to be settled.
+    if (was != null && now != null && was.$3 > 0 && now.$3 == 0) _settled.clear();
     unawaited(_load());
   }
 
@@ -69,7 +73,7 @@ class _DocAsksPageState extends State<DocAsksPage> {
     }
   }
 
-  Future<void> _settle(String id, Map<String, dynamic> act) async {
+  Future<void> _settle((String, Object?) id, Map<String, dynamic> act) async {
     final bar = ScaffoldMessenger.of(context), w = context.phoneWords;
     setState(() => _settled.add(id));
     try {
@@ -86,7 +90,7 @@ class _DocAsksPageState extends State<DocAsksPage> {
     final w = context.phoneWords;
     final muted = TextStyle(color: t.muted);
     List<Map<Object?, Object?>> left(List<Map<Object?, Object?>>? all, String id) =>
-        [...?all?.where((x) => x[id] is String && !_settled.contains(x[id]))];
+        [...?all?.where((x) => x[id] is String && !_settled.contains((x[id], x['now'])))];
     final conflicts = left(_conflicts, 'id'), covered = left(_covered, 'mid');
     return DocSubPage(title: w.docAsksTitle, children: [
       if (_failed) Text(w.docNotLoaded(widget.work.device), key: const Key('doc-asks-failed'), style: muted),
@@ -112,7 +116,7 @@ class _DocAsksPageState extends State<DocAsksPage> {
     Widget take(String what, String label) => RappButton.secondary(
         key: Key('doc-take-$what-$id'),
         label: label,
-        onPressed: () => unawaited(_settle(id, {'kind': 'pick', 'conflict': id, 'take': what})));
+        onPressed: () => unawaited(_settle((id, now), {'kind': 'pick', 'conflict': id, 'take': what})));
     return Padding(
       key: Key('doc-conflict-$id'),
       padding: const EdgeInsets.only(bottom: 24),
@@ -125,8 +129,8 @@ class _DocAsksPageState extends State<DocAsksPage> {
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [
           take('mine', w.docTakeMine),
-          take('now', w.docTakeNow),
-          take('both', w.docTakeBoth),
+          take('now', gone ? w.docLeaveGone : w.docTakeNow),
+          if (!gone) take('both', w.docTakeBoth),
           take('file', w.docTakeFile),
         ]),
       ]),
@@ -140,6 +144,7 @@ class _DocAsksPageState extends State<DocAsksPage> {
       padding: const EdgeInsets.only(bottom: 24),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(w.docCoveredTitle, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+        if (c['heading'] case final String heading when heading.isNotEmpty) _head(t, heading),
         _head(t, w.docMine),
         DocQuote('${c['new'] ?? ''}'),
         _head(t, w.docCurrent),
@@ -149,11 +154,11 @@ class _DocAsksPageState extends State<DocAsksPage> {
           RappButton.secondary(
               key: Key('doc-redo-$mid'),
               label: w.docRestoreEdit,
-              onPressed: () => unawaited(_settle(mid, {'kind': 'redo', 'of': mid}))),
+              onPressed: () => unawaited(_settle((mid, null), {'kind': 'redo', 'of': mid}))),
           RappButton.quiet(
               key: Key('doc-skip-$mid'),
               label: w.docLeaveIt,
-              onPressed: () => unawaited(_settle(mid, {'kind': 'skip', 'of': mid}))),
+              onPressed: () => unawaited(_settle((mid, null), {'kind': 'skip', 'of': mid}))),
         ]),
       ]),
     );
@@ -210,10 +215,25 @@ class _DocOutPageState extends State<DocOutPage> {
       'login' => w.docLogin(device),
       'busy' => w.docWaiting,
       'full' => w.docKeptFull(device),
-      'git' => w.docNotesGit,
-      final why => i['state'] == 'stuck' ? DocWork.whyNotWord(w, why is String ? why : '') : null,
+      'git' => i['kind'] == 'note' ? w.docNotesGit : w.viewLiveGit,
+      'fence' => w.docNotesFence,
+      _ when i['state'] != 'stuck' => null,
+      // Those of the service (rust/service/src/docs/place.rs).
+      'vault' || 'place' || 'kind' || 'too_big' || 'link' || 'owner' || 'fs' => DocWork.whyNotWord(w, i['why'] as String),
+      _ => w.docNotTaken(device),
     };
   }
+
+  /// What was done.
+  String? _kind(PhoneL10n w, Object? kind) => switch (kind) {
+        'edit' => w.docEditPara,
+        'note' => w.docNote,
+        'pick' => w.docAsksTitle,
+        'restore' => w.docRestoreThis,
+        'redo' => w.docRestoreEdit,
+        'skip' => w.docLeaveIt,
+        _ => null,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -229,13 +249,13 @@ class _DocOutPageState extends State<DocOutPage> {
             key: Key('doc-out-$mid'),
             padding: const EdgeInsets.only(bottom: 20),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text(nameOf('${i['path'] ?? ''}'), style: small),
+              Text([nameOf('${i['path'] ?? ''}'), ?_kind(w, i['kind'])].join(' · '), style: small),
               const SizedBox(height: 4),
               if (i['text'] case final String text when text.isNotEmpty) DocQuote(text, maxLines: 8),
               if (_why(w, i) case final why?) Padding(padding: const EdgeInsets.only(top: 4), child: Text(why, style: small)),
               const SizedBox(height: 8),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                if (i['text'] case final String text when text.isNotEmpty)
+              Row(children: [
+                if (i['text'] case final String text when text.isNotEmpty) ...[
                   RappButton.secondary(
                     key: Key('doc-out-copy-$mid'),
                     label: w.docCopy,
@@ -244,9 +264,14 @@ class _DocOutPageState extends State<DocOutPage> {
                       sayBar(ScaffoldMessenger.of(context), w.docCopied);
                     },
                   ),
+                  const SizedBox(width: 8),
+                ],
                 // Gone for good, so it takes two taps.
-                PhoneHoldButton(
-                    key: Key('doc-out-drop-$mid'), label: w.docDrop, armKey: mid, risky: true, dense: true, onSend: () => unawaited(_drop(mid))),
+                SizedBox(
+                  width: 160,
+                  child: PhoneHoldButton(
+                      key: Key('doc-out-drop-$mid'), label: w.docDrop, armKey: mid, risky: true, dense: true, onSend: () => unawaited(_drop(mid))),
+                ),
               ]),
             ]),
           ),

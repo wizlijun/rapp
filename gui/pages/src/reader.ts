@@ -10,7 +10,7 @@ import { pickedOf, sourceOf, Spelled, type Picked, type Spot } from './pick'
 import { MOST_OPEN, pieces, plan, type Piece } from './pieces'
 import { createMarked, joinLines, joinSoftBreaks, renderText, sanitize, softTexts, splitFrontmatter } from './render'
 import { appearance, applyTheme, DEFAULT_THEME, type Theme } from './theme'
-import { createThreads, type NoteItem, type NoteWords } from './threads'
+import { createThreads, type NoteItem, type NoteWords, type Run } from './threads'
 
 export type { Theme } from './theme'
 
@@ -705,8 +705,8 @@ export function createReader(document: Document): Reader {
     return pickedOf(text, first.from + (start?.[0] ?? 0), end ? last.from + end[1] : last.to, block, !start)
   }
 
-  /** Where a note is that is not written in the text: behind its words, when they are there once, or once in its line. */
-  function behind(note: NoteItem): Text | null {
+  /** Where the words of a note are that is not written in the text, when they are there once, or once in its line. */
+  function wordsOf(note: NoteItem): Run[] | null {
     const text = source(), at: number[] = []
     if (!note.quote) return null
     for (let i = text.indexOf(note.quote); i >= 0 && at.length < 500; i = text.indexOf(note.quote, i + 1)) at.push(i)
@@ -715,10 +715,10 @@ export function createReader(document: Document): Reader {
     if (own.length !== 1) return null
     const end = own[0] + note.quote.length
     const piece = placed().find(p => p.from < end && end <= p.to)
-    return piece ? Spelled.of(piece.tokens, piece.nodes)?.textBefore(end - piece.from) ?? null : null
+    return piece ? Spelled.of(piece.tokens, piece.nodes)?.runs(own[0] - piece.from, end - piece.from) ?? null : null
   }
 
-  const threads = createThreads(main, behind)
+  const threads = createThreads(main, wordsOf)
   main.addEventListener('click', e => {
     const sign = (e.target as Element | null)?.closest?.<HTMLElement>('.crit-badge')
     // In a link too it is the note that was tapped.

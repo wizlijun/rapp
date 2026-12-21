@@ -1,6 +1,7 @@
 // Which words of the source are picked on the page (live documents step 2 spec §12.1): the page is asked, it never says so by
 // itself. What it gives has no signs of notes in it, as the service sees a document (rust/docs/src/marks.rs).
 import type { Token, Tokens } from 'marked'
+import type { Run } from './threads'
 
 export interface Picked {
   quote: string
@@ -105,6 +106,8 @@ const BLANK = /\s/
 const ENTITY = /&(?:#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/iy
 const TAG = /<!--[\s\S]*?-->|<[^>]*>/g
 
+const lineStart = (s: string, at: number) => /^[ \t>]*/.exec(s.slice(at, at + 200))![0]
+
 /** Where each letter of [child], from [from] on, is in [parent]: the lexer takes off what a line of a list or a quote begins with. */
 function within(parent: string, child: string, from: number): number[] | null {
   for (let start = from; start < parent.length; start++) {
@@ -115,6 +118,10 @@ function within(parent: string, child: string, from: number): number[] | null {
       if (p === c) {
         at[j++] = i++
         lead = p === '\n'
+        if (!lead) continue
+        // Of what the parent's line begins with, the child has the end: its own spaces are the last ones.
+        const [own, its] = [lineStart(parent, i), lineStart(child, j)]
+        if (j + its.length < child.length && own.endsWith(its)) i += own.length - its.length
       } else if (p === '\\' && parent[i + 1] === '|' && c === '|') {
         at[j++] = i
         i += 2
@@ -342,15 +349,22 @@ export class Spelled {
     return [start, end]
   }
 
-  /** The text on the page that has the last letter before [end], a place in the source. */
-  textBefore(end: number): Text | null {
-    let n = this.letters.filter(l => l.from < end).length - 1
-    if (n < 0) return null
-    for (const t of this.texts) {
-      n -= lettersIn(t.data)
-      if (n < 0) return t
+  /** The letters on the page that are from [from] to [to] in the source, and the spaces between them. */
+  runs(from: number, to: number): Run[] {
+    const own = this.letters.flatMap((l, i) => (l.from >= from && l.from < to ? [i] : []))
+    if (!own.length) return []
+    const first = own[0], last = own[own.length - 1], out: Run[] = []
+    let n = 0
+    for (const node of this.texts) {
+      const at = [...node.data.matchAll(/\S/gu)].flatMap(m => m[0].split('').map((_, i) => m.index + i))
+      const start = Math.max(first - n, 0), end = Math.min(last - n, at.length - 1)
+      if (start <= end) {
+        // Spaces at an edge belong to it when the words go on there.
+        out.push({ node, from: n + start > first ? 0 : at[start], to: n + end < last ? node.data.length : at[end] + 1 })
+      }
+      n += at.length
     }
-    return null
+    return out
   }
 }
 

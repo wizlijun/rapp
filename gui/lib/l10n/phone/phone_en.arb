@@ -1958,5 +1958,32 @@
         "type": "String"
       }
     }
+  },
+  "docDraft": "You were writing something. Tap to go on.",
+  "docNotesFence": "A code block in the notes file has no end. Fix it on the computer.",
+  "docNotTaken": "{device} did not take this change",
+  "@docNotTaken": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docLeaveGone": "Leave it out",
+  "docSince": "Changes since {time}",
+  "@docSince": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "docRestoreAt": "Go back to the {time} version",
+  "@docRestoreAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
   }
 }

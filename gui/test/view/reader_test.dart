@@ -665,6 +665,80 @@ void main() {
       }, reason: 'with the line ends around it, by which the hub knows a whole paragraph');
     });
 
+    testWidgets('an edit is on the version the paragraph was picked in, whatever comes meanwhile', (t) async {
+      await openDesk(t);
+      await pick(t, 'edit', picked());
+      f.writeAsStringSync('# 标题\n别人写的。');
+      live.bus.add({'state': 'live', 'at': DateTime.now().millisecondsSinceEpoch, 'path': f.path, 'fresh': true, 'git': false, 'rev': 'r2'});
+      await t.pumpAndSettle();
+      await t.enterText(box, '我写的。');
+      await t.pump();
+      await t.tap(save);
+      await t.pumpAndSettle();
+      expect(live.desk.sent.single.$2, 'r1');
+    });
+
+    testWidgets('what was being written is still there when the app closes the sheet', (t) async {
+      await openDesk(t);
+      await pick(t, 'edit', picked());
+      await t.enterText(box, '写了一半');
+      await t.pump();
+      // As a phone does that is unfolded (phone/form.dart).
+      Navigator.of(t.element(box)).popUntil((r) => r.isFirst);
+      await t.pumpAndSettle();
+      expect(box, findsNothing);
+      await openDesk(t);
+      expect(find.text('有一段还没写完，点开接着写'), findsOneWidget);
+      await t.tap(line('draft'));
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(box).controller!.text, '写了一半');
+      await t.tap(save);
+      await t.pumpAndSettle();
+      expect((live.desk.act['edit'] as Map)['new'], '写了一半');
+      expect((live.desk.act['edit'] as Map)['old'], '先换缓存。');
+      expect(line('draft'), findsNothing);
+      // One that was given up is not kept.
+      await pick(t, 'note', picked());
+      await t.enterText(box, 'x');
+      await t.tap(find.byKey(const Key('doc-write-cancel')));
+      await t.pumpAndSettle();
+      expect(line('draft'), findsNothing);
+    });
+
+    testWidgets('opened offline, the notes come once its device is there', (t) async {
+      await openDesk(t, more: null);
+      live.desk.answers.remove('notes');
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1'));
+      live.bus.add({'state': 'away', 'why': 'offline'});
+      await t.pumpAndSettle();
+      expect(page.notes, isEmpty);
+      live.desk.answers['notes'] = {'items': [{'key': 'k', 'kind': 'note', 'quote': 'q', 'text': 't'}]};
+      live.bus.add({'state': 'live', 'at': 1, 'path': f.path, 'fresh': false, 'git': false, 'rev': 'r1'});
+      await t.pumpAndSettle();
+      expect(page.notes.last.$1, hasLength(1));
+    });
+
+    testWidgets('one that both sides changed is not said to be saved, whichever is told first', (t) async {
+      await openDesk(t);
+      for (final events in const [
+        [DocMore(write: true, waiting: 1), DocMore(write: true), DocMore(write: true, conflicts: 1)],
+        [DocMore(write: true, conflicts: 1, waiting: 1), DocMore(write: true, conflicts: 2, waiting: 1), DocMore(write: true, conflicts: 2)],
+      ]) {
+        events.forEach(live.desk.bus.add);
+        await t.pumpAndSettle();
+        expect(line('conflicts'), findsOneWidget);
+        expect(line('saved'), findsNothing);
+      }
+    });
+
+    testWidgets('of a device with an older rApp it is said so', (t) async {
+      await openDesk(t, more: const DocMore(waiting: 1));
+      live.bus.add({'state': 'still', 'why': 'old'});
+      await t.pumpAndSettle();
+      expect(find.text('mini 的 rApp 要升级'), findsOneWidget);
+      expect(find.text('mini 关了修改。你写的都留在手机上'), findsNothing);
+    });
+
     testWidgets('a highlight is one tap', (t) async {
       await openDesk(t);
       await pick(t, 'mark', picked());
@@ -721,6 +795,7 @@ void main() {
       await openDesk(t);
       expect([for (final n in page.notes.single.$1) (n! as Map)['key']], ['k1', 'k2']);
       expect(page.notes.single.$2, {'answered': '已回答', 'open': '等回答'});
+      expect([for (final n in page.notes.single.$1) (n! as Map)['says']], ['等回答', '已回答']);
       expect(find.descendant(of: find.byKey(const Key('doc-bar')), matching: find.text('1')), findsOneWidget);
       live.desk.bus.add(const DocMore(write: true, noteRev: 'n2'));
       await t.pumpAndSettle();

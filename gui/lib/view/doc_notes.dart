@@ -34,6 +34,12 @@ class DocNotesPage extends StatelessWidget {
     }
   }
 
+  void _write(BuildContext context, DocNote n, String what, {String? was}) => unawaited(writeDraft(
+      context,
+      work,
+      DocDraft(
+          act: {'kind': 'note', 'act': {'do': what, 'key': n.key}}, base: work.base(), quote: n.quote, was: was)));
+
   Future<void> _hand(BuildContext context, NoteHands to, int n) async {
     final bar = ScaffoldMessenger.of(context), w = context.phoneWords;
     String said;
@@ -99,18 +105,7 @@ class DocNotesPage extends StatelessWidget {
   Widget _row(BuildContext context, RappTokens t, PhoneL10n w, DocNote n) {
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final body = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text);
-    final by = n.by;
-    final status = n.state == 'waiting'
-        ? w.docWaiting
-        : n.closed
-            ? w.docClosed
-            : !n.question
-                ? (n.done ? w.docDone : null)
-                : n.answer == null
-                    ? w.docWaitsAnswer
-                    : by == null
-                        ? w.docAnswered
-                        : w.docAnsweredBy(by);
+    final status = n.says(w);
     void leave({required bool hang}) => Navigator.of(context).pop<NotePick>((key: n.key, hang: hang));
     // One that is not written yet has nothing to be changed.
     final can = work.canWrite && n.state != 'waiting';
@@ -140,12 +135,11 @@ class DocNotesPage extends StatelessWidget {
               act('open', w.docReopen, () => _do(context, {'do': 'open', 'key': n.key}))
             else ...[
               if (n.dangling) act('hang', w.docRepick, () => leave(hang: true)),
-              if (n.question)
-                act('ask', w.docAskMore, () => writeNote(context,
-                    quote: n.quote, ask: true, save: (text, _) => work.note({'do': 'ask', 'key': n.key, 'text': text}))),
-              act('text', w.docChange, () => writeNote(context,
-                  quote: n.quote, text: n.text, save: (text, _) => work.note({'do': 'text', 'key': n.key, 'text': text}))),
-              act('close', w.docClose, () => _do(context, {'do': 'close', 'key': n.key})),
+              if (n.question) act('ask', w.docAskMore, () => _write(context, n, 'ask')),
+              if (!n.mark) ...[
+                act('text', w.docChange, () => _write(context, n, 'text', was: n.text)),
+                act('close', w.docClose, () => _do(context, {'do': 'close', 'key': n.key})),
+              ],
             ],
           ]),
       ]),

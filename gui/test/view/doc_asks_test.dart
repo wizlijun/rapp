@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/l10n/phone/phone_now.dart';
 import 'package:rapp/view/doc_asks.dart';
+import 'package:rapp/view/doc_work.dart';
 import 'package:rapp/view/live_doc.dart';
 
 import 'fake_desk.dart';
@@ -12,10 +13,11 @@ import 'fake_desk.dart';
 void main() {
   late FakeDesk desk;
   setUp(() => desk = FakeDesk());
-  Future<void> asks(WidgetTester t, {List<Object?> conflicts = const [], List<Object?> covered = const []}) async {
+  Future<DocWork> asks(WidgetTester t, {List<Object?> conflicts = const [], List<Object?> covered = const []}) async {
     desk.answers['asks'] = {'conflicts': conflicts, 'covered': covered};
     final work = workOf(desk, more: DocMore(write: true, conflicts: conflicts.length, covered: covered.length));
     await openPage(t, (_) => DocAsksPage(work));
+    return work;
   }
 
   const one = {'id': 'c_1', 'mid': 'm', 'heading': '2. 上线步骤', 'was': 'w', 'mine': '我的', 'now': '现在', 'state': 'open'};
@@ -57,10 +59,32 @@ void main() {
     expect(find.text('又变了'), findsOneWidget);
   });
 
+  testWidgets('one that the device asks again, under the same number, is there again', (t) async {
+    final work = await asks(t, conflicts: [one]);
+    await t.tap(find.byKey(const Key('doc-take-mine-c_1')));
+    await t.pumpAndSettle();
+    desk.bus.add(const DocMore(write: true, conflicts: 1, waiting: 1));
+    desk.answers['asks'] = {'conflicts': [{...one, 'now': '又变了'}], 'covered': <Object?>[]};
+    desk.bus.add(const DocMore(write: true, conflicts: 1));
+    await t.pumpAndSettle();
+    expect(find.text('又变了'), findsOneWidget);
+    expect(find.text('都处理好了'), findsNothing);
+    expect(work.lines(phoneWordsNow).map((l) => l.id), ['conflicts'], reason: 'the choice was not taken: nothing was saved');
+  });
+
+  testWidgets('of a paragraph that is gone there are not two to keep', (t) async {
+    await asks(t, conflicts: [{...one, 'now': ''}]);
+    expect(find.byKey(const Key('doc-take-both-c_1')), findsNothing);
+    await t.tap(find.text('就这样，不加回来'));
+    await t.pumpAndSettle();
+    expect(desk.act, {'kind': 'pick', 'conflict': 'c_1', 'take': 'now'});
+  });
+
   testWidgets('a change written over: put back, or let be', (t) async {
-    const c = {'mid': 'm1', 'at': 1, 'n': 4, 'heading': '', 'old': '旧的', 'new': '新的'};
+    const c = {'mid': 'm1', 'at': 1, 'n': 4, 'heading': '3. 回滚', 'old': '旧的', 'new': '新的'};
     await asks(t, covered: [c, {...c, 'mid': 'm2'}]);
     expect(find.text('新的'), findsNWidgets(2));
+    expect(find.text('3. 回滚'), findsNWidgets(2));
     await t.tap(find.byKey(const Key('doc-redo-m1')));
     await t.pumpAndSettle();
     expect(desk.act, {'kind': 'redo', 'of': 'm1'});
@@ -76,10 +100,12 @@ void main() {
       ('waiting', 'full'): 'Mac mini 上的旧版本占满了，先不收新的修改',
       ('waiting', 'login'): '先登录 Mac mini',
       ('stuck', 'place'): '这篇不能在这里改',
+      ('stuck', 'gone'): 'Mac mini 没有收下这处修改',
+      ('stuck', 'fence'): '批注文件里有一段代码没收尾，要到电脑上处理',
       ('stuck', 'git'): '批注文件有 Git 冲突，要到电脑上处理',
     };
     for (final MapEntry(key: (state, why), value: said) in words.entries) {
-      desk.items = [{'mid': why, 'path': '/w/a.md', 'state': state, 'why': why, 'text': 'x'}];
+      desk.items = [{'mid': why, 'path': '/w/a.md', 'kind': 'note', 'state': state, 'why': why, 'text': 'x'}];
       final work = workOf(desk);
       await t.pumpWidget(const SizedBox());
       await openPage(t, (_) => DocOutPage(work));
@@ -102,7 +128,7 @@ void main() {
     expect(find.text('这篇是原始资料，只能看'), findsOneWidget);
     expect(find.text('Mac mini 关了修改。你写的都留在手机上'), findsOneWidget);
     expect(find.text('Mac mini 的 rApp 要升级'), findsOneWidget);
-    expect(find.text('a.md'), findsOneWidget);
+    expect(find.text('a.md · 改这一段'), findsOneWidget);
     await t.tap(find.byKey(const Key('doc-out-copy-a')));
     await t.pump();
     expect(copied, ['text-a']);

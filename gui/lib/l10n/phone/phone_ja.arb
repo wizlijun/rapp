@@ -503,5 +503,11 @@
   "docListTitle": "ドキュメント",
   "docListEmpty": "{device} で開いているドキュメントはありません",
   "docLogin": "先に {device} にログインしてください",
-  "docKeptFull": "{device} の古いバージョンがいっぱいです。新しい変更は待機します"
+  "docKeptFull": "{device} の古いバージョンがいっぱいです。新しい変更は待機します",
+  "docDraft": "書きかけがあります。タップして続ける",
+  "docNotesFence": "注釈ファイルのコードブロックが閉じていません。コンピューターで直してください",
+  "docNotTaken": "{device} はこの変更を受け付けませんでした",
+  "docLeaveGone": "なしのままにする",
+  "docSince": "{time} 以降の変更",
+  "docRestoreAt": "{time} のバージョンに戻す"
 }

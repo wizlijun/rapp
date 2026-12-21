@@ -71,7 +71,7 @@ void main() {
     expect(shown, isEmpty, reason: 'it is the one that is shown already');
   });
 
-  testWidgets('one as it was, and then what changed since', (t) async {
+  testWidgets('one as it was, and then what changed since', (t) => withClock(Clock.fixed(DateTime(2026, 12, 21, 12)), () async {
     desk.answers['version'] = {'path': '/v/2'};
     await open(t, [row(3, 'app', null), row(2, 'cli', 'claude')]);
     await t.tap(find.byKey(const Key('doc-version-2')));
@@ -84,7 +84,9 @@ void main() {
     expect(ch.updates.single.$1, shown.single.$1);
     expect(ch.updates.single.$2, {'text': 'text now'});
     expect(shown, hasLength(1), reason: 'the view is not made again');
-  });
+    expect(find.text('10:02 以来的改动'), findsOneWidget);
+    expect(find.text('退回到 10:02 那一版'), findsOneWidget);
+  }));
 
   testWidgets('going back takes two taps, and leaves the list', (t) async {
     desk.answers['version'] = {'path': '/v/2'};

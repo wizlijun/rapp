@@ -180,7 +180,7 @@ class _DocVersionPageState extends State<DocVersionPage> {
       appBar: AppBar(
         backgroundColor: t.bg,
         foregroundColor: t.text,
-        title: Text(_compared ? w.docNow : '${widget.version.time} · ${widget.version.who(w, widget.of.work.desk.me)}',
+        title: Text(_compared ? w.docSince(widget.version.time) : '${widget.version.time} · ${widget.version.who(w, widget.of.work.desk.me)}',
             key: const Key('doc-version-title'), style: TextStyle(color: t.text)),
       ),
       body: SafeArea(
@@ -196,7 +196,7 @@ class _DocVersionPageState extends State<DocVersionPage> {
                 const SizedBox(height: 8),
                 PhoneHoldButton(
                     key: const Key('doc-version-restore'),
-                    label: w.docRestoreThis,
+                    label: w.docRestoreAt(widget.version.time),
                     armKey: widget.version.rev,
                     risky: true,
                     onSend: _busy ? null : () => unawaited(_restore())),

@@ -10,8 +10,8 @@ void main() {
   final box = find.byKey(const Key('doc-write-text')), save = find.byKey(const Key('doc-write-save'));
 
   /// Opens a sheet with a tap; what it gave is in the list.
-  Future<List<bool>> open(WidgetTester t, Future<bool> Function(BuildContext c) sheet) async {
-    final gave = <bool>[];
+  Future<List<bool?>> open(WidgetTester t, Future<bool?> Function(BuildContext c) sheet) async {
+    final gave = <bool?>[];
     await t.pumpWidget(MaterialApp(
       theme: themeDataFor(RappTheme.matrix),
       home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () async => gave.add(await sheet(c)), child: const Text('go')))),
@@ -118,6 +118,20 @@ void main() {
     await t.pumpAndSettle();
     expect(kept, [('x', false)]);
   });
+
+  for (final (w, h) in [(320.0, 568.0), (390.0, 844.0)]) {
+    testWidgets('with the keyboard up it can be saved on a phone of $w by $h', (t) async {
+      t.view.physicalSize = Size(w, h);
+      t.view.devicePixelRatio = 1;
+      t.view.viewInsets = FakeViewPadding(bottom: w < 350 ? 253 : 336);
+      addTearDown(t.view.reset);
+      await open(t, (c) => writeNote(c, quote: '一句很长的话 ' * 40, save: (_, _) async {}));
+      await t.enterText(box, 'line\n' * 8);
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(t.getBottomLeft(save).dy, lessThanOrEqualTo(h - (w < 350 ? 253 : 336)));
+    });
+  }
 
   testWidgets('one that is changed is not asked what it is', (t) async {
     await open(t, (c) => writeNote(c, quote: 'q', text: 'was', save: (_, _) async {}));

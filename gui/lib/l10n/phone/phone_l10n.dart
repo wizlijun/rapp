@@ -3114,6 +3114,42 @@ abstract class PhoneL10n {
   /// In en, this message translates to:
   /// **'Old versions on {device} are full. New edits wait.'**
   String docKeptFull(String device);
+
+  /// No description provided for @docDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'You were writing something. Tap to go on.'**
+  String get docDraft;
+
+  /// No description provided for @docNotesFence.
+  ///
+  /// In en, this message translates to:
+  /// **'A code block in the notes file has no end. Fix it on the computer.'**
+  String get docNotesFence;
+
+  /// No description provided for @docNotTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} did not take this change'**
+  String docNotTaken(String device);
+
+  /// No description provided for @docLeaveGone.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave it out'**
+  String get docLeaveGone;
+
+  /// No description provided for @docSince.
+  ///
+  /// In en, this message translates to:
+  /// **'Changes since {time}'**
+  String docSince(String time);
+
+  /// No description provided for @docRestoreAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Go back to the {time} version'**
+  String docRestoreAt(String time);
 }
 
 class _PhoneL10nDelegate extends LocalizationsDelegate<PhoneL10n> {

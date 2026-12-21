@@ -181,14 +181,15 @@ class _ReaderPageState extends State<ReaderPage> {
           device: f.deviceName.isEmpty ? f.device : f.deviceName, from: () => cameAt(f.path), onFresh: _fresh)
         ..addListener(_stood);
       if (source is DeskSource && source.desk != null) {
-        _work = DocWork(source.desk!, device: _live!.device, base: () => _live!.rev)..addListener(_worked);
+        _work = DocWork(source.desk!, device: _live!.device, id: '${f.device} ${f.source}', base: () => _live!.rev)
+          ..addListener(_worked);
       }
     }
   }
 
   void _stood() {
     setState(() {});
-    if (_live case final live?) _work?.stood(off: live.off, login: live.login);
+    if (_live case final live?) _work?.stood(live: live.live, off: live.offWhy);
   }
 
   /// The copy at [path] is another one now: the page takes it in place. Throws when it cannot be read.
@@ -256,7 +257,7 @@ class _ReaderPageState extends State<ReaderPage> {
       unawaited(_ch.readerMenu(_id, menu).catchError((_) {}));
     }
     if (work.notes == null) return;
-    final notes = jsonEncode([if (work.active) for (final n in work.notes!) n.item]);
+    final notes = jsonEncode([if (work.active) for (final n in work.notes!) n.item(w)]);
     if (notes == _notes || (_notes == null && notes == '[]')) return;
     _notes = notes;
     final words = jsonEncode({'answered': w.docAnswered, 'open': w.docWaitsAnswer});
@@ -274,10 +275,8 @@ class _ReaderPageState extends State<ReaderPage> {
       final old = para['old'] as String;
       if (para['long'] == true || 2 * bytesOf(old) > mostEdit) return _tell(w.docParaTooLong);
       if (old.trim().isEmpty) return _tell(w.docNoPlace);
-      await editParagraph(context, old: old, save: (text) => work.send({
-            'kind': 'edit',
-            'edit': {'heading': picked['heading'], 'old': old, 'new': text, 'before': para['before'], 'after': para['after']},
-          }));
+      final edit = {'heading': picked['heading'], 'old': old, 'before': para['before'], 'after': para['after']};
+      await writeDraft(context, work, DocDraft(act: {'kind': 'edit', 'edit': edit}, base: work.base(), quote: '', was: old));
       return;
     }
     if (quote.isEmpty) return _tell(w.docNoPlace);
@@ -291,9 +290,8 @@ class _ReaderPageState extends State<ReaderPage> {
       _equip();
       return _keep({'do': 'hang', 'key': key, ...place});
     }
-    await writeNote(context,
-        quote: quote,
-        save: (text, question) => work.note({'do': 'add', 'kind': question ? 'question' : 'note', ...place, 'text': text}));
+    await writeDraft(context, work, DocDraft(
+        act: {'kind': 'note', 'act': {'do': 'add', ...place}}, base: work.base(), quote: quote, choose: true));
   }
 
   Future<void> _keep(Map<String, dynamic> act) async {
@@ -309,13 +307,23 @@ class _ReaderPageState extends State<ReaderPage> {
 
   void _line(DocLineTo to) {
     final work = _work;
-    if (work == null || to == DocLineTo.none) return;
-    unawaited(_over<void>(to == DocLineTo.asks ? DocAsksPage(work) : DocOutPage(work)));
+    if (work == null) return;
+    switch (to) {
+      case DocLineTo.none:
+        break;
+      case DocLineTo.asks:
+        unawaited(_over<void>(DocAsksPage(work)));
+      case DocLineTo.out:
+        unawaited(_over<void>(DocOutPage(work)));
+      case DocLineTo.draft:
+        if (work.draft case final d?) unawaited(writeDraft(context, work, d));
+    }
   }
 
   Future<void> _openNotes() async {
     final work = _work!, beside = widget.file.beside, w = context.phoneWords;
     final hands = beside is NoteHands ? beside as NoteHands : null;
+    if (work.notesFailed) unawaited(work.loadNotes());
     final pick = await _over<NotePick>(DocNotesPage(work, hand: hands, onLine: _line));
     if (pick == null || !mounted) return;
     if (pick.hang) {
