@@ -513,6 +513,66 @@ class PhoneL10nZh extends PhoneL10n {
   String get viewDocDone => '完成';
 
   @override
+  String get viewDocRefresh => '刷新';
+
+  @override
+  String viewLiveUpdated(String time, String device) {
+    return '$time 刚改过 · 在 $device 上';
+  }
+
+  @override
+  String viewLiveNoNet(String time) {
+    return '手机没网，这是 $time 的内容';
+  }
+
+  @override
+  String viewLiveOffline(String device, String time) {
+    return '$device 不在线，这是 $time 的内容';
+  }
+
+  @override
+  String get viewLiveCatching => '正在更新…';
+
+  @override
+  String get viewLiveLate => '还没更新好';
+
+  @override
+  String get viewLiveOff => '不再自动更新';
+
+  @override
+  String get viewLiveGone => '文件不见了，这是最后看到的内容';
+
+  @override
+  String get viewLiveEnded => '那个终端结束了，不再更新';
+
+  @override
+  String get viewLiveTooBig => '文件太大，不再自动更新';
+
+  @override
+  String viewLiveLogin(String device) {
+    return '先登录 $device，才能自动更新';
+  }
+
+  @override
+  String get viewLiveGit => '这篇有 Git 冲突，要到电脑上处理';
+
+  @override
+  String get viewLiveBelowOne => '下面改了 1 处';
+
+  @override
+  String viewLiveBelowMany(String n) {
+    return '下面改了 $n 处';
+  }
+
+  @override
+  String get viewLiveAboveOne => '上面改了 1 处';
+
+  @override
+  String viewLiveAboveMany(String n) {
+    return '上面改了 $n 处';
+  }
+
+  @override
   String get viewBesideOffline => '连不上对方';
 
   @override

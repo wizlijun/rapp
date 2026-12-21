@@ -54,6 +54,7 @@ void main() {
       DocAction.card: '卡片',
       DocAction.askCard: '生成卡片',
       DocAction.original: '原图',
+      DocAction.refresh: '刷新',
       DocAction.share: '分享',
       DocAction.forward: '前进',
       DocAction.browser: '在浏览器打开',

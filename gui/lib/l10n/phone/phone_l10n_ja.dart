@@ -513,6 +513,66 @@ class PhoneL10nJa extends PhoneL10n {
   String get viewDocDone => '完了';
 
   @override
+  String get viewDocRefresh => '更新';
+
+  @override
+  String viewLiveUpdated(String time, String device) {
+    return '$time に更新 · $device';
+  }
+
+  @override
+  String viewLiveNoNet(String time) {
+    return 'スマートフォンがオフラインです。$time 時点の内容です';
+  }
+
+  @override
+  String viewLiveOffline(String device, String time) {
+    return '$device はオフラインです。$time 時点の内容です';
+  }
+
+  @override
+  String get viewLiveCatching => '更新中…';
+
+  @override
+  String get viewLiveLate => 'まだ更新中です';
+
+  @override
+  String get viewLiveOff => '自動更新はオフです';
+
+  @override
+  String get viewLiveGone => 'ファイルがなくなりました。これは最後に見た内容です';
+
+  @override
+  String get viewLiveEnded => 'そのターミナルは終了したため、更新も止まりました';
+
+  @override
+  String get viewLiveTooBig => 'ファイルが大きくなりすぎたため、ここでは更新できません';
+
+  @override
+  String viewLiveLogin(String device) {
+    return '自動更新するには、まず $device にログインしてください';
+  }
+
+  @override
+  String get viewLiveGit => 'このファイルには Git の競合があります。コンピューターで解消してください';
+
+  @override
+  String get viewLiveBelowOne => '下で 1 か所変わりました';
+
+  @override
+  String viewLiveBelowMany(String n) {
+    return '下で $n か所変わりました';
+  }
+
+  @override
+  String get viewLiveAboveOne => '上で 1 か所変わりました';
+
+  @override
+  String viewLiveAboveMany(String n) {
+    return '上で $n か所変わりました';
+  }
+
+  @override
   String get viewBesideOffline => '相手に接続できません';
 
   @override

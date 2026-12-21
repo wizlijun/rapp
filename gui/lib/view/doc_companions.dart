@@ -117,6 +117,14 @@ class DocCompanions extends ChangeNotifier {
     if (!_gone) keep(c);
   }
 
+  /// The document was changed just now: what is here was written before that.
+  void outdate() {
+    Companion? older(Companion? c) => c == null ? null : (text: c.text, old: true, lines: c.lines);
+    card = older(card);
+    toc = older(toc);
+    _changed();
+  }
+
   void _stopLooking() {
     _again?.cancel();
     _end?.cancel();

@@ -462,6 +462,22 @@
   "@svcCompDescHost": {
     "description": "code comp_desc_host: the component's one sentence (rust/service/src/components/mod.rs item() name_code/desc_code)"
   },
+  "svcCompNameDocs": "Live documents",
+  "@svcCompNameDocs": {
+    "description": "code comp_name_docs: the component's name (rust/service/src/components/mod.rs item() name_code/desc_code)"
+  },
+  "svcCompDescDocs": "Documents open on your phone update as soon as they change on this computer",
+  "@svcCompDescDocs": {
+    "description": "code comp_desc_docs: the component's one sentence (rust/service/src/components/mod.rs item() name_code/desc_code)"
+  },
+  "svcCompDocsFull": "The disk is full. Updates still arrive, but old versions are not kept.",
+  "@svcCompDocsFull": {
+    "description": "code comp_docs_full (rust/service/src/docs/component.rs)"
+  },
+  "svcCompDocsUnwritable": "Old versions cannot be saved. Updates still arrive.",
+  "@svcCompDocsUnwritable": {
+    "description": "code comp_docs_unwritable (rust/service/src/docs/component.rs)"
+  },
   "svcHsetSlow": "Reading the Host folder took too long. Try again in a moment.",
   "@svcHsetSlow": {
     "description": "code hset_slow (rust/service/src/host/serve.rs SLOW)"

@@ -12,6 +12,7 @@ import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart' show ControlMetrics;
 import '../view/beside.dart';
+import '../view/live_doc.dart' show LiveSource;
 import '../view/show_copy.dart';
 import '../view/reader.dart';
 import '../view/web_page.dart' show openLink;
@@ -95,6 +96,7 @@ class FileOpener {
     this.executable,
     this.previews = false,
     this.linkOf,
+    this.liveOf,
   });
 
   final FilesApi api;
@@ -143,6 +145,10 @@ class FileOpener {
 
   /// Who makes a link for the file that has this path on [device] (分享外链); null: none can be made.
   final ShareLinkTarget? Function(String source)? linkOf;
+
+  /// Who tells how a file of [device] goes on changing there, for the page that shows it; null: nobody does. On a phone or
+  /// tablet.
+  final LiveSource? Function(TermFile f)? liveOf;
 
   final _note = ValueNotifier<String?>(null);
   Timer? _noteTimer;
@@ -266,7 +272,8 @@ class FileOpener {
             staleLine: stale,
             beside: beside?.call(f.path),
             preview: preview,
-            link: linkOf?.call(f.path)),
+            link: linkOf?.call(f.path),
+            live: liveOf?.call(f)),
         os: os, openLocal: openLocal, reveal: reveal, executable: executable, view: (f) async {
       if (await view(f)) return;
       final told = embedNow.openFileGotTapAgain(nameOf(f.source));

@@ -687,6 +687,106 @@
   "@viewDocDone": {
     "description": "文档页顶栏右边：关掉整个浏览器"
   },
+  "viewDocRefresh": "Refresh",
+  "@viewDocRefresh": {
+    "description": "文档页上的按钮：现在就去取一次"
+  },
+  "viewLiveUpdated": "Updated {time} · on {device}",
+  "@viewLiveUpdated": {
+    "description": "文档页的状态行（规格 2026-12-21-rapp-live-doc-design.md §6.3）；time 是 12:03，不是今天的是 12-18 12:03",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLiveNoNet": "This phone is offline. Showing the {time} version.",
+  "@viewLiveNoNet": {
+    "description": "同上",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLiveOffline": "{device} is offline. Showing the {time} version.",
+  "@viewLiveOffline": {
+    "description": "同上",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLiveCatching": "Updating…",
+  "@viewLiveCatching": {
+    "description": "同上"
+  },
+  "viewLiveLate": "Still updating",
+  "@viewLiveLate": {
+    "description": "同上：10 秒还没补齐"
+  },
+  "viewLiveOff": "Automatic updates are off",
+  "@viewLiveOff": {
+    "description": "同上：看着看着组件关了"
+  },
+  "viewLiveGone": "The file is gone. This is the last version.",
+  "@viewLiveGone": {
+    "description": "同上"
+  },
+  "viewLiveEnded": "That terminal has ended, so updates have stopped",
+  "@viewLiveEnded": {
+    "description": "同上：交出这个文件的终端"
+  },
+  "viewLiveTooBig": "The file is now too big to update here",
+  "@viewLiveTooBig": {
+    "description": "同上：超过 2 MB"
+  },
+  "viewLiveLogin": "Log in to {device} to get automatic updates",
+  "@viewLiveLogin": {
+    "description": "同上",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLiveGit": "This file has Git conflicts. Fix them on the computer.",
+  "@viewLiveGit": {
+    "description": "同上"
+  },
+  "viewLiveBelowOne": "1 change below",
+  "@viewLiveBelowOne": {
+    "description": "文档里的小条：变在屏幕外"
+  },
+  "viewLiveBelowMany": "{n} changes below",
+  "@viewLiveBelowMany": {
+    "description": "同上；n 由页面换成个数",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLiveAboveOne": "1 change above",
+  "@viewLiveAboveOne": {
+    "description": "同上"
+  },
+  "viewLiveAboveMany": "{n} changes above",
+  "@viewLiveAboveMany": {
+    "description": "同上",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
   "viewBesideOffline": "Can't reach the other device",
   "@viewBesideOffline": {
     "description": "为什么现在不能请会话写卡片"
