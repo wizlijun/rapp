@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/l10n/language.dart';
 import 'package:rapp/model_tier.dart';
 import 'package:rapp/phone/home_model.dart';
 import 'package:rapp/phone/widgets.dart';
@@ -57,7 +58,7 @@ Widget _page(TargetPlatform platform, double width, List<Widget> Function(BuildC
 
 Widget _card(String title, TextStyle? small, {bool keep = false, bool adopted = false, bool risk = false, bool model = false}) {
   final lines = cardLines(
-      title: title, kind: CardKind.cli, program: model ? 'claude' : 'tail', status: const CardPart('空闲'), where: 'rapp');
+      title: title, kind: CardKind.cli, program: model ? 'claude' : 'tail', status: CardPart(currentLanguage == AppLanguage.en ? 'Idle' : '空闲'), where: 'rapp');
   return SessionCard(
     frameKey: Key('shot-$title-$keep-$model-$risk'),
     lamp: Lamp.idle,
@@ -75,12 +76,12 @@ Widget _card(String title, TextStyle? small, {bool keep = false, bool adopted = 
 const _long = '一直开着看群消息的文档助手，名字很长';
 
 /// The three cards with all four marks: a short title, a long one, and a 本机 row whose title wraps.
-List<Widget> _four(BuildContext context, TextStyle? small) => [
-      _card('文档助手', small, keep: true, adopted: true, risk: true, model: true),
-      _card(_long, small, keep: true, adopted: true, risk: true, model: true),
+List<Widget> _four(BuildContext context, TextStyle? small, {String short = '文档助手', String long = _long}) => [
+      _card(short, small, keep: true, adopted: true, risk: true, model: true),
+      _card(long, small, keep: true, adopted: true, risk: true, model: true),
       termRowCard(
           context,
-          const TermRow('term:pty:a', _long, 'claude', null, 1, 0, 1, false, false,
+          TermRow('term:pty:a', long, 'claude', null, 1, 0, 1, false, false,
               fg: 'claude', ai: _opus, keep: true, adopted: true, risk: true)),
     ];
 
@@ -119,11 +120,16 @@ void main() {
     await _font('MaterialIcons', ['$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf']);
   });
 
-  Future<void> shoot(WidgetTester tester, String name, Widget child) async {
+  Future<void> shoot(WidgetTester tester, String name, Widget child, {AppLanguage lang = AppLanguage.zh}) async {
     final key = GlobalKey();
+    currentLanguageForTest = lang;
+    addTearDown(() => currentLanguageForTest = null);
     await tester.binding.setSurfaceSize(const Size(600, 900));
     await tester.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
+      locale: lang.locale,
+      supportedLocales: [for (final l in AppLanguage.values) l.locale],
+      localizationsDelegates: l10nDelegates,
       theme: themeDataFor(RappTheme.matrix),
       home: Align(alignment: Alignment.topLeft, child: Material(type: MaterialType.transparency, child: RepaintBoundary(key: key, child: child))),
     ));
@@ -156,13 +162,18 @@ void main() {
             PhoneRow(item: _item(HomeKind.done, '做完了'), onTap: () {}, risk: RiskKind.card),
           ];
         }));
-    await shoot(tester, '5-mac-four-256.png', _page(mac, 256, _four));
-    await shoot(
-        tester,
-        '6-mac-three-220.png',
-        _page(mac, 220, (c, small) => [
-              _card('文档助手', small, keep: true, adopted: true, model: true),
-              _card(_long, small, keep: true, adopted: true, model: true),
-            ]));
+    for (final (lang, end) in [(AppLanguage.zh, ''), (AppLanguage.en, '-en')]) {
+      final short = lang == AppLanguage.zh ? '文档助手' : 'Docs helper';
+      final long = lang == AppLanguage.zh ? _long : 'Docs helper that keeps watching the group chat';
+      await shoot(tester, '5-mac-four-256$end.png', _page(mac, 256, (c, small) => _four(c, small, short: short, long: long)), lang: lang);
+      await shoot(
+          tester,
+          '6-mac-three-220$end.png',
+          _page(mac, 220, (c, small) => [
+                _card(short, small, keep: true, adopted: true, model: true),
+                _card(long, small, keep: true, adopted: true, model: true),
+              ]),
+          lang: lang);
+    }
   });
 }

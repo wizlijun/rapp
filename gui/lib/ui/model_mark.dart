@@ -96,6 +96,45 @@ double firstLineHeight(BuildContext context, TextStyle? style) {
   return MediaQuery.textScalerOf(context).scale(s.fontSize ?? 14) * (s.height ?? 1.4);
 }
 
+/// How wide a [Text] of [text] in [style] is here, on one line.
+double lineWidth(BuildContext context, String text, TextStyle style) {
+  final bold = MediaQuery.boldTextOf(context) ? const TextStyle(fontWeight: FontWeight.bold) : null;
+  final p = TextPainter(
+    text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style).merge(bold)),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    locale: Localizations.maybeLocaleOf(context),
+    maxLines: 1,
+  )..layout();
+  final w = p.width;
+  p.dispose();
+  return w;
+}
+
+/// How wide [ModelMark] of [info] is drawn here.
+double modelMarkWidth(BuildContext context, ModelMarkInfo info) =>
+    (info.pricey ? lineWidth(context, context.uiMWords.modelMarkPricey, _priceyStyle(context)) + priceyGap : 0) +
+    (info.vendor != null ? vendorMarkSize + vendorMarkGap : 0) +
+    lineWidth(context, info.text, _boxStyle(context)) +
+    2 * modelMarkPad;
+
+/// The theme's own text style: Terminal's glow comes with it.
+TextStyle _markBase(BuildContext context) => Theme.of(context).textTheme.bodySmall ?? DefaultTextStyle.of(context).style;
+
+TextStyle _boxStyle(BuildContext context) =>
+    _markBase(context).copyWith(fontSize: modelMarkFontSize, fontWeight: FontWeight.w500, height: 1, letterSpacing: 0);
+
+TextStyle _priceyStyle(BuildContext context) {
+  final t = RappTokens.of(context);
+  return _markBase(context).copyWith(
+    fontSize: priceyFontSize,
+    fontWeight: FontWeight.bold,
+    height: 1,
+    fontFamily: t.font,
+    fontFamilyFallback: t.fontFallback,
+  );
+}
+
 /// [info] drawn: 贵 where it is pricey, the maker's icon where it is known, the box. Says nothing to a screen reader:
 /// the card says [ModelMarkInfo.spoken] in its own label.
 class ModelMark extends StatelessWidget {
@@ -110,16 +149,7 @@ class ModelMark extends StatelessWidget {
     final t = RappTokens.of(context);
     final look = modelBoxLook(info, t, onBlock: onBlock);
     final white = t.eink && onBlock;
-    // The theme's own text style: Terminal's glow comes with it.
-    final base = Theme.of(context).textTheme.bodySmall ?? DefaultTextStyle.of(context).style;
-    final words = base.copyWith(
-      fontSize: modelMarkFontSize,
-      fontWeight: FontWeight.w500,
-      height: 1,
-      letterSpacing: 0,
-      color: look.text,
-    );
-    final box = _modelBox(t, look, info.text, words);
+    final box = _modelBox(t, look, info.text, _boxStyle(context).copyWith(color: look.text));
     final vendor = info.vendor;
     return ExcludeSemantics(
       child: Row(
@@ -129,14 +159,7 @@ class ModelMark extends StatelessWidget {
             Text(
               context.uiMWords.modelMarkPricey,
               key: const Key('model-mark-pricey'),
-              style: base.copyWith(
-                fontSize: priceyFontSize,
-                fontWeight: FontWeight.bold,
-                height: 1,
-                color: white ? t.pickInk : t.muted,
-                fontFamily: t.font,
-                fontFamilyFallback: t.fontFallback,
-              ),
+              style: _priceyStyle(context).copyWith(color: white ? t.pickInk : t.muted),
             ),
             const SizedBox(width: priceyGap),
           ],
@@ -175,9 +198,8 @@ class ModelTierBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final look = modelBoxLook(ModelMarkInfo(text: tierWord(tier), tier: tier, spoken: tierWord(tier)), t);
-    final base = Theme.of(context).textTheme.bodySmall ?? DefaultTextStyle.of(context).style;
-    final words = base.copyWith(fontSize: modelMarkFontSize, fontWeight: FontWeight.w500, height: 1, letterSpacing: 0, color: look.text);
-    return SizedBox(height: modelMarkHeight(context), child: _modelBox(t, look, tierWord(tier), words));
+    return SizedBox(
+        height: modelMarkHeight(context), child: _modelBox(t, look, tierWord(tier), _boxStyle(context).copyWith(color: look.text)));
   }
 }
 

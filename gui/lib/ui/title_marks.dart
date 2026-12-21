@@ -12,8 +12,16 @@ import 'risk_mark.dart' show RiskKind, RiskMark;
 /// The room between two marks; the model's keeps [modelMarkTitleGap] on its left, as the first mark does to the title.
 const titleMarkGap = 6.0;
 
+/// The room between two marks, the model's too, where they are signs.
+const compactMarkGap = 4.0;
+
+/// How many full-width characters (a 汉字; about two Latin letters each) a title keeps before the marks go compact:
+/// counted, so a language with longer words gets there on a wider card.
+const titleMinChars = 4;
+
 /// [title] with the marks it has at the right end, side by side: [risk], [keep], [adopted], [model]. The title takes the
-/// rest of the line and is cut first; the marks are never cut. No marks: [title] alone.
+/// rest of the line and is cut first; the marks are never cut. Where that leaves the title less than [titleMinChars],
+/// 外部风险, 常驻 and 接管 are signs without their words. No marks: [title] alone.
 ///
 /// [line]: the title's style where it may wrap: the marks' middle is on its first line's; null: on the title's middle.
 /// [onBlock]: on Paper's solid black block, where [ink] draws the framed words white (the warning keeps its colours, the
@@ -41,18 +49,24 @@ class TitleWithMarks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget inked(Widget w) => ink?.call(w) ?? w;
-    final words = [
-      if (risk case final r?) RiskMark(kind: r),
-      if (keep) inked(const KeepMark()),
-      if (adopted) inked(const AdoptMark()),
-    ];
     final m = model;
-    if (words.isEmpty && m == null) return title;
-    final marks = Row(mainAxisSize: MainAxisSize.min, children: [
-      for (final (i, w) in words.indexed) ...[if (i > 0) const SizedBox(width: titleMarkGap), w],
-      if (m != null) ...[if (words.isNotEmpty) const SizedBox(width: modelMarkTitleGap), Semantics(label: m.spoken, child: ModelMark(m, onBlock: onBlock))],
-    ]);
+    final hasWords = risk != null || keep || adopted;
+    if (!hasWords && m == null) return title;
+    Widget marksRow({required bool compact}) {
+      final words = [
+        if (risk case final r?) RiskMark(kind: r, compact: compact),
+        if (keep) inked(KeepMark(compact: compact)),
+        if (adopted) inked(AdoptMark(compact: compact)),
+      ];
+      return Row(mainAxisSize: MainAxisSize.min, children: [
+        for (final (i, w) in words.indexed) ...[if (i > 0) SizedBox(width: compact ? compactMarkGap : titleMarkGap), w],
+        if (m != null) ...[if (words.isNotEmpty) SizedBox(width: compact ? compactMarkGap : modelMarkTitleGap), Semantics(label: m.spoken, child: ModelMark(m, onBlock: onBlock))],
+      ]);
+    }
+
     return LayoutBuilder(builder: (context, box) {
+      final compact = hasWords && box.hasBoundedWidth && box.maxWidth - modelMarkTitleGap - _fullWidth(context) < _titleMin(context);
+      final marks = marksRow(compact: compact);
       // Marks wider than the whole line shrink together: none is cut, and the last one keeps its place at the right end.
       Widget row = marks;
       if (box.hasBoundedWidth) {
@@ -81,4 +95,23 @@ class TitleWithMarks extends StatelessWidget {
       );
     });
   }
+
+  /// How wide the marks are with their words.
+  double _fullWidth(BuildContext context) {
+    final words = [
+      if (risk case final r?) RiskMark(kind: r).widthOf(context),
+      if (keep) KeepMark.widthOf(context),
+      if (adopted) AdoptMark.widthOf(context),
+    ];
+    var w = titleMarkGap * (words.length - 1);
+    for (final x in words) {
+      w += x;
+    }
+    if (model case final m?) w += modelMarkTitleGap + modelMarkWidth(context, m);
+    return w;
+  }
+
+  /// The room a title keeps: [titleMinChars] full-width characters in its size.
+  double _titleMin(BuildContext context) =>
+      titleMinChars * MediaQuery.textScalerOf(context).scale(DefaultTextStyle.of(context).style.merge(line).fontSize ?? 14);
 }
