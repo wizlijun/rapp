@@ -23,6 +23,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// How often a change is made again on what somebody wrote in between.
 const ROUNDS: usize = 5;
+/// And how often while nobody's words are lost by that, which ends when the other one makes a pause.
+const MORE: usize = 50;
+/// So many of what was there in between are remembered.
+const KEPT: usize = 8;
 /// How often it is tried to put back what they wrote after that.
 const BACK: usize = 50;
 /// An empty file is given this much to be filled: some programs empty one before they write it.
@@ -301,11 +305,23 @@ impl Shared {
         let mut there = base.clone();
         // The file with their words, while ours is in its place.
         let mut theirs: Option<Old> = None;
-        for _ in 0..ROUNDS {
-            let next = match make(base.as_deref().unwrap_or_default()) {
+        // What several wrote at once, when no file has all of it: it is to be written though `make` has nothing more to change.
+        let mut whole: Option<Vec<u8>> = None;
+        // What was in the file for a moment.
+        let mut ours: Vec<Vec<u8>> = vec![];
+        for round in 0..MORE {
+            if round >= ROUNDS && whole.is_none() {
+                break;
+            }
+            let all = whole.take().and_then(|all| match make(&all) {
+                Next::Write(b) => Some(b),
+                Next::Same => Some(all),
+                Next::Conflict(_) => None,
+            });
+            let next = match all.map_or_else(|| make(base.as_deref().unwrap_or_default()), Next::Write) {
                 Next::Write(b) if Some(&b) == base.as_ref() => Err(Next::Same),
                 Next::Write(b) if b.len() as u64 > MAX_BYTES => {
-                    self.put_back(job.real, theirs);
+                    self.put_back(job.real, theirs, there.as_deref().unwrap_or_default());
                     return Wrote::No(No::TooBig);
                 }
                 Next::Write(b) => Ok(b),
@@ -325,7 +341,7 @@ impl Shared {
                             _ => {}
                         }
                     }
-                    self.put_back(job.real, theirs);
+                    self.put_back(job.real, theirs, there.as_deref().unwrap_or_default());
                     return self.unwritten(job, end);
                 }
             };
@@ -342,7 +358,7 @@ impl Shared {
                     continue;
                 }
                 Err(Not::Wrote(no)) => {
-                    self.put_back(job.real, theirs);
+                    self.put_back(job.real, theirs, there.as_deref().unwrap_or_default());
                     return no;
                 }
             };
@@ -356,16 +372,26 @@ impl Shared {
             // Somebody wrote in between. Their file is ours to read now, and what is in its place is without their words.
             if let Err(no) = place::content(&old.bytes) {
                 self.saw(job.real, &old.bytes, None);
-                self.put_back(job.real, Some(old));
+                self.put_back(job.real, Some(old), &bytes);
                 return Wrote::No(no);
             }
             self.saw(job.real, &old.bytes, None);
+            if theirs.is_some() {
+                // It may be written on one of ours in which the words of the one before were missing: on that which it left
+                // as it was, but for what it put in.
+                ours.extend(there.take());
+                if ours.len() > KEPT {
+                    ours.remove(0);
+                }
+                let on = ours.iter().rev().min_by_key(|o| change(&lines(o), &lines(&old.bytes)).0.len());
+                whole = on.and_then(|on| both(on, &old.bytes, &bytes));
+            }
             (base, there) = (Some(old.bytes.clone()), Some(bytes));
             if let Some(before) = theirs.replace(old) {
                 self.later(before);
             }
         }
-        self.put_back(job.real, theirs);
+        self.put_back(job.real, theirs, there.as_deref().unwrap_or_default());
         Wrote::Conflict(Value::Null)
     }
 
@@ -530,25 +556,37 @@ impl Shared {
         self.store.save(work, &serde_json::to_vec(flight)?, false)
     }
 
-    /// Puts the file with somebody else's words back in the place of ours.
-    fn put_back(self: &Arc<Self>, real: &Path, theirs: Option<Old>) {
+    /// Puts the file with somebody else's words back in the place of `ours`.
+    fn put_back(self: &Arc<Self>, real: &Path, theirs: Option<Old>, ours: &[u8]) {
         let Some(mut old) = theirs else { return };
-        // What goes into the file, and what is thought to be in it.
-        let (mut put, mut there) = (old.bytes.clone(), old.flight.to.clone());
+        let who = Who { name: None, how: How::External, cli: false };
+        let job = Job { real, mid: None, who: &who, companion: place::is_note(real) };
+        // What is thought to be in the file, and what goes there instead of the old one as it is.
+        let (mut there, mut all) = (ours.to_vec(), None::<Vec<u8>>);
         let mut back = false;
         for _ in 0..BACK {
-            if self.allowed(real, true).is_err_and(|no| no == Wrote::Gone) || swap::swap(&old.flight.temp, real).is_err() {
-                break;
-            }
+            let put = if let Some(all) = all.take() {
+                let Ok(Some(new)) = self.exchange(&job, Some(&there), &all) else { continue };
+                self.saw(real, &all, None);
+                self.later(std::mem::replace(&mut old, new));
+                all
+            } else {
+                if self.allowed(real, true).is_err_and(|no| no == Wrote::Gone) || swap::swap(&old.flight.temp, real).is_err() {
+                    break;
+                }
+                let out = self.read_quiet(&old.flight.temp).ok().flatten().unwrap_or_default();
+                std::mem::replace(&mut old.bytes, out)
+            };
             back = true;
             old.flight.to = rapp_docs::rev(&put);
-            old.bytes = self.read_quiet(&old.flight.temp).ok().flatten().unwrap_or_default();
-            if rapp_docs::rev(&old.bytes) == there {
+            if old.bytes == there {
                 break;
             }
-            // And once more somebody wrote, which is newer than what was just put back.
+            // And once more somebody wrote. That is newer than what was just put back, and may have been written on what was
+            // there without it.
             self.saw(real, &old.bytes, None);
-            (there, put) = (old.flight.to.clone(), old.bytes.clone());
+            all = both(&there, &old.bytes, &put).filter(|all| *all != old.bytes && place::content(all).is_ok());
+            there = put;
         }
         if back {
             // Whoever had the one open that has lost its place now may still write it.
@@ -760,6 +798,35 @@ fn not_written(e: std::io::Error) -> Not {
         ErrorKind::NotFound => Wrote::Gone,
         _ => Wrote::Busy,
     })
+}
+
+/// What two made of `from`, one of them `one` and the other `two`, in one text, line by line. None when they changed the same
+/// lines.
+fn both(from: &[u8], one: &[u8], two: &[u8]) -> Option<Vec<u8>> {
+    let (from, one, two) = (lines(from), lines(one), lines(two));
+    let (mut a, mut b) = (change(&from, &one), change(&from, &two));
+    if a.0 == b.0 && a.0.is_empty() {
+        // The one that was there first is the first, and what it ends with may be what the other begins with.
+        let same = (0..=a.1.len().min(b.1.len())).rev().find(|n| b.1.ends_with(&a.1[..*n])).unwrap_or(0);
+        let at = a.0.start;
+        return Some([&from[..at], &b.1, &a.1[same..], &from[at..]].concat().concat());
+    }
+    if a.0.start > b.0.start || a.0.start == b.0.start && a.0.end > b.0.end {
+        std::mem::swap(&mut a, &mut b);
+    }
+    (a.0.end <= b.0.start).then(|| [&from[..a.0.start], &a.1, &from[a.0.end..b.0.start], &b.1, &from[b.0.end..]].concat().concat())
+}
+
+fn lines(b: &[u8]) -> Vec<&[u8]> {
+    b.split_inclusive(|c| *c == b'\n').collect()
+}
+
+/// Which lines of `from` are others in `to`, and what they are there.
+fn change<'a>(from: &[&[u8]], to: &[&'a [u8]]) -> (std::ops::Range<usize>, Vec<&'a [u8]>) {
+    let head = from.iter().zip(to).take_while(|(x, y)| x == y).count();
+    let left = from.len().min(to.len()) - head;
+    let tail = from.iter().rev().zip(to.iter().rev()).take(left).take_while(|(x, y)| x == y).count();
+    (head..from.len() - tail, to[head..to.len() - tail].to_vec())
 }
 
 /// `now` with what somebody changed when they made `to` of `from`: from the first line that is another to the last. None when
@@ -1233,6 +1300,106 @@ pub(super) mod tests {
         r.docs.shared.recover();
         assert_eq!(text(&r.f), theirs);
         assert!(r.kept(&theirs) && r.docs.shared.store.answered(&r.f, "m").is_none());
+    }
+
+    /// While somebody's words are out of the file, another one writes on what is there without them.
+    #[test]
+    fn written_on_while_words_are_out_of_it() {
+        for note in [false, true] {
+            // One paragraph all of it, as a companion is, or several.
+            let gap = if note { "" } else { "\n" };
+            let one = if note { "ours: 0\nbetween\nend\n".to_string() } else { ONE.to_string() };
+            let r = rig();
+            fs::write(&r.f, &one).unwrap();
+            let (f, first, mut step) = (r.f.clone(), one.clone(), 0);
+            r.hook(move |s| {
+                step += 1;
+                let add = |t: &str, more: &str| fs::write(&f, format!("{t}{gap}{more}\n")).unwrap();
+                match (s, step) {
+                    (Step::Made, 2) => add(&first, "- theirs A"),
+                    (Step::Swapped, 3) => add(&fs::read_to_string(&f).unwrap(), "- theirs B"),
+                    _ => {}
+                }
+                false
+            });
+            let wrote = r.ours("m", "1");
+            let t = text(&r.f);
+            assert!(matches!(wrote, Wrote::Done { .. }), "{note}: {wrote:?} {t}");
+            assert_eq!([t.matches("theirs A").count(), t.matches("theirs B").count(), t.matches("ours: 1").count()], [1, 1, 1], "{note}: {t}");
+        }
+    }
+
+    #[test]
+    fn what_two_put_in_is_there_once() {
+        let of = |from: &str, one: &str, two: &str| both(from.as_bytes(), one.as_bytes(), two.as_bytes()).map(|b| String::from_utf8(b).unwrap());
+        let is = |t: &str| Some(t.to_string());
+        assert_eq!(of("a\n", "a\n3\n4\n", "a\n1\n2\n3\n"), is("a\n1\n2\n3\n4\n"));
+        assert_eq!(of("a\n", "a\n1\n", "a\n1\n"), is("a\n1\n"));
+        assert_eq!(of("a\n", "a\n1\n", "a\n2\n"), is("a\n2\n1\n"));
+        assert_eq!(of("a\nb\nc\n", "x\nb\nc\n", "a\nb\ny\n"), is("x\nb\ny\n"));
+        assert_eq!(of("a\nb\nc\n", "a\nx\nc\n", "a\ny\nc\n"), None);
+    }
+
+    /// The same, and it is written on what was there two times before: it was slow.
+    #[test]
+    fn written_on_the_one_before_the_last() {
+        let r = rig();
+        let (f, mut was, mut step) = (r.f.clone(), String::new(), 0);
+        r.hook(move |s| {
+            step += 1;
+            let now = fs::read_to_string(&f).unwrap();
+            let add = |t: &str, more: &str| fs::write(&f, format!("{t}\n- theirs {more}\n")).unwrap();
+            match (s, step) {
+                (Step::Made, 2) => add(&now, "A"),
+                (Step::Swapped, 3) => was = now,
+                (Step::Made, 5) => add(&now, "B"),
+                (Step::Swapped, 6) => add(&was, "C"),
+                _ => {}
+            }
+            false
+        });
+        assert!(matches!(r.ours("m", "1"), Wrote::Done { .. }));
+        let t = text(&r.f);
+        assert_eq!(["theirs A", "theirs B", "theirs C", "ours: 1"].map(|w| t.matches(w).count()), [1; 4], "{t}");
+    }
+
+    /// The same, and ours cannot be written on what they wrote: what goes back has the words of both of them, and not ours.
+    #[test]
+    fn written_on_while_words_go_back() {
+        let r = rig();
+        let first = ONE.replace("ours: 0\n\n", "");
+        let (f, t, mut step) = (r.f.clone(), first.clone(), 0);
+        r.hook(move |s| {
+            step += 1;
+            match (s, step) {
+                (Step::Made, 2) => fs::write(&f, &t).unwrap(),
+                (Step::Swapped, 3) => fs::write(&f, format!("{}\n- theirs B\n", fs::read_to_string(&f).unwrap())).unwrap(),
+                _ => {}
+            }
+            false
+        });
+        assert!(matches!(r.ours("m", "1"), Wrote::Conflict(_)));
+        assert_eq!(text(&r.f), format!("{first}\n- theirs B\n"));
+        assert_eq!(r.rows().last().unwrap().rev, rapp_docs::rev(text(&r.f).as_bytes()));
+    }
+
+    /// One that writes and writes, on whatever is there: that ends some time, and nothing of it is missing.
+    #[test]
+    fn written_on_again_and_again() {
+        let r = rig();
+        let (f, mut i) = (r.f.clone(), 0);
+        r.hook(move |s| {
+            if s == Step::Made && i == 0 || s == Step::Swapped && i < 12 {
+                i += 1;
+                fs::write(&f, format!("{}\n- theirs {i:02}\n", fs::read_to_string(&f).unwrap())).unwrap();
+            }
+            false
+        });
+        let wrote = r.ours("m", "1");
+        let t = text(&r.f);
+        assert!(matches!(wrote, Wrote::Done { .. }), "{wrote:?} {t}");
+        let missing: Vec<i32> = (1..=12).filter(|i| t.matches(&format!("- theirs {i:02}\n")).count() != 1).collect();
+        assert!(missing.is_empty() && t.contains("ours: 1"), "{missing:?} {t}");
     }
 
     /// The same, and it was written once more before the service was there again: whose file that is cannot be told, but
