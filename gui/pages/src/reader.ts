@@ -2,11 +2,11 @@
 // through window.rapp (show, beside, panel); the only way back is a link the person taps, which the shell judges (§4.4). The
 // bar over it is the app's (reader-toolbar spec §4.3): the page draws no button of its own, the app opens its panels. A newer
 // text of the same document goes in place (update; live documents spec §6.2): only the pieces that changed are drawn again.
-import type { Marked } from 'marked'
+import type { Marked, Token, Tokens } from 'marked'
 import { extractTocHeadings, type TocHeading } from './headings'
 import { headingName, resolveRef } from './links'
 import { renderPeleSvg } from './pele-renderer'
-import { pieces, plan, type Piece } from './pieces'
+import { MOST_OPEN, pieces, plan, type Piece } from './pieces'
 import { createMarked, joinLines, joinSoftBreaks, renderText, sanitize, softTexts, splitFrontmatter } from './render'
 import { appearance, applyTheme, DEFAULT_THEME, type Theme } from './theme'
 
@@ -52,7 +52,7 @@ export interface Reader {
 }
 
 /** Drawn at once, then a batch at a time: a 1 MB document shows its head first (§10, check 10). */
-const FIRST = 32 * 1024, BATCH = 64 * 1024
+const FIRST = 32 * 1024, BATCH = MOST_OPEN
 const HEADINGS = 'h1, h2, h3, h4, h5, h6'
 /** Wider than this, the outline stands on the right; narrower, it comes up from below. */
 const WIDE = 700
@@ -218,18 +218,34 @@ export function createReader(document: Document): Reader {
   const markPattern = new RegExp(`<wbr data-${cutName}="\\d+">`, 'g')
   let strays = 0
 
+  /** Tokens that have been through [colour]: a second time would colour the colours. */
+  let coloured = new WeakSet<Token>()
+
+  /** What marked does before it draws: code gets its colours. That in a note too, which is drawn with the list of notes. */
+  function colour(tokens: Token[]) {
+    const walk = marked.defaults.walkTokens
+    if (!walk) return
+    const notes = tokens.flatMap(t => (t.type === 'footnotes' ? (t as Tokens.Generic).items as Token[] : []))
+    marked.walkTokens([...tokens, ...notes], function (this: unknown, t) {
+      if (coloured.has(t)) return
+      coloured.add(t)
+      return walk.call(this as never, t)
+    })
+  }
+
   /**
    * Draws [list]: cleaned in one go, as cleaning each by itself takes far longer. Their nodes are in no document yet. Pieces
    * that turn out to be one in the other (what HTML makes of them is not what pieces.ts read) are one, and never kept.
    * [inside]: something of the document is before them, which counts for an end tag that nothing opened.
    */
   function draw(list: Piece[], inside = false): Drawn[] {
-    const walk = marked.defaults.walkTokens
+    const torn = list.findIndex(p => p.torn) + 1
+    if (torn > 0 && torn < list.length) return [...draw(list.slice(0, torn), inside), ...draw(list.slice(torn))]
     const out = list.map((p): Drawn => ({ key: p.key, size: sizeOf(p), nodes: [], first: null, last: null, edges: [] }))
     /** Those that draw something. A plain block is one element; there is a mark before and behind any other. */
     const filled: Drawn[] = [], plain: boolean[] = [], htmls: string[] = []
     list.forEach((p, i) => {
-      if (walk) marked.walkTokens(p.tokens, walk)
+      colour(p.tokens)
       const own = marked.parser(p.tokens)
       if (!own) return
       filled.push(out[i])
@@ -417,6 +433,12 @@ export function createReader(document: Document): Reader {
   }
   main.addEventListener('load', holdStill, true)
 
+  /** From now on [node] stays at [top] on the screen. */
+  function hold(node: Element | undefined, top: number) {
+    held = node ? { node, top, scroll: window.scrollY, until: Date.now() + MARKED_FOR } : null
+    holdStill()
+  }
+
   /** Of [d], the first element that is not all above the screen. */
   const firstBelowTop = (d: Drawn) => elementsOf(d).find(e => e.getBoundingClientRect().bottom > 0)
 
@@ -481,11 +503,25 @@ export function createReader(document: Document): Reader {
   let words: UpdateWords | null = null
   let moved: HTMLButtonElement | null = null
 
-  /** How far [place] is from the screen: less than 0 above it, more than 0 below; 0: in sight. */
+  /** How far [place] is from the screen: less than 0 above it, more than 0 below; 0: in sight, or never to be seen. */
   function away(place: HTMLElement[]): number {
-    const rects = place.map(e => e.getBoundingClientRect())
+    const rects = place.map(e => e.getBoundingClientRect()).filter(r => r.width > 0 || r.height > 0)
+    if (!rects.length) return 0
     const top = Math.min(...rects.map(r => r.top)), bottom = Math.max(...rects.map(r => r.bottom))
     return top >= window.innerHeight ? top - window.innerHeight + 1 : bottom <= 0 ? bottom - 1 : 0
+  }
+
+  /** [elements] as places: those with nothing between them are one, whichever update brought them. */
+  function sideBySide(elements: Set<HTMLElement>): HTMLElement[][] {
+    const out: HTMLElement[][] = []
+    let before: Element | null = null
+    for (const e of main.children as Iterable<Element> & HTMLCollection) {
+      if (!elements.has(e as HTMLElement)) continue
+      if (before && e.previousElementSibling === before) out.at(-1)!.push(e as HTMLElement)
+      else out.push([e as HTMLElement])
+      before = e
+    }
+    return out
   }
 
   function sayMoved() {
@@ -517,8 +553,11 @@ export function createReader(document: Document): Reader {
       const again = img.cloneNode() as HTMLImageElement
       again.addEventListener('load', () => {
         if (!span.isConnected) return
+        // By now the person may have read on.
+        const at = reading(new Set(drawn), [])
+        const top = at?.from.getBoundingClientRect().top ?? 0
         swap(span, again)
-        holdStill()
+        hold(at?.to, top)
       }, { once: true })
       again.addEventListener('error', () => { if (span.isConnected) lost.set(span, img) }, { once: true })
     }
@@ -558,12 +597,11 @@ export function createReader(document: Document): Reader {
       nameHeadings()
       for (const figure of [...diagrams.keys()]) if (!figure.isConnected) diagrams.delete(figure)
       places.forEach(markChanged)
-      held = read0 && { node: read0.to, top, scroll: window.scrollY, until: Date.now() + MARKED_FOR }
-      holdStill()
+      hold(read0?.to, top)
     } finally {
       document.documentElement.classList.remove('updating')
     }
-    unseen.push(...places)
+    unseen = sideBySide(new Set([...unseen, ...places].flat()))
     sayMoved()
     readHeadings(doc.text)
     return places.length + gone
@@ -729,8 +767,9 @@ export function createReader(document: Document): Reader {
       if (before?.text === doc.text) return { changed: 0 }
       if (kind === 'markdown') return { changed: updateMarkdown(doc) }
       // Text is one piece: drawn again as a whole, where the person had scrolled to.
-      const { scrollX, scrollY } = window
+      const { scrollX, scrollY } = window, sideways = main.firstElementChild?.scrollLeft ?? 0
       showText(doc)
+      if (main.firstElementChild) main.firstElementChild.scrollLeft = sideways
       window.scrollTo(scrollX, scrollY)
       return { changed: 1 }
     },

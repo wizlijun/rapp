@@ -133,6 +133,7 @@ describe('an update equals a full draw', () => {
     ['a heading before others of its name', '# 甲\n\n字\n\n# 甲\n', '# 甲\n\n# 甲\n\n字\n\n# 甲\n'],
     ['line ends between Chinese and other text', '中\n\n文\n\nabc\n', '中\n\nabc\n\n文\n\n中\n'],
     ['a <div> opened before what stays', '甲\n\n乙\n', '甲\n\n<div>\n\n乙\n'],
+    ['code in a note that stays, when another note changes', '甲[^a] 乙[^b]\n\n[^a]: 看\n\n    ```js\n    const a = "<b>"\n    ```\n\n[^b]: 二\n', '甲[^a] 乙[^b]\n\n[^a]: 看\n\n    ```js\n    const a = "<b>"\n    ```\n\n[^b]: 三\n'],
     ['a table and code', samples.table + '\n' + samples.code, samples.table.replace('| a | 1 |', '| a | 9 |') + '\n' + samples.code],
   ])('%s', async (_, from, to) => {
     for (const [a, b] of [[from, to], [to, from]]) {
@@ -180,10 +181,29 @@ describe('an update equals a full draw', () => {
   it('an update during the first draw loses nothing', async () => {
     const long = samples['more than one batch'], changed = long.replace('第 700 段', '改了')
     reader.show(doc(long), base)
-    expect(main().textContent).not.toContain('第 1399 段')
+    expect(main().textContent!.includes('第 1399 段')).toBe(false)
     expect(reader.update(doc(changed), words).changed).toBe(1)
     await drawn()
     expect(plainHtml() === await shownWhole(changed)).toBe(true)
+  }, 60_000)
+})
+
+describe('a document with a tag that never closes', () => {
+  const long = '<a name="top"/>\n\n' + Array.from({ length: 2000 }, (_, i) => (i % 50 ? `第 ${i} 段，${'有些字，再有些字。'.repeat(8)}` : `## 第 ${i} 节 <i>`)).join('\n\n') + '\n'
+  it('is still drawn a batch at a time, with its headings where the outline finds them', async () => {
+    reader.show(doc(long), base)
+    expect(main().textContent!.includes('第 1999 段')).toBe(false)
+    await drawn()
+    expect(main().textContent!.includes('第 1999 段')).toBe(true)
+    expect([...main().children].filter(e => e.matches('h2[data-md]')).length).toBeGreaterThan(0)
+  }, 60_000)
+  it('an update equals a full draw', async () => {
+    reader.show(doc(long), base)
+    await drawn()
+    for (const next of [long.replace('第 3 段', '改了'), long.replace('第 1990 段', '改了'), long.replace('第 3 段', '# 新\n\n第 3 段')]) {
+      reader.update(doc(next), words)
+      expect(plainHtml() === await shownWhole(next)).toBe(true)
+    }
   }, 60_000)
 })
 
@@ -297,6 +317,36 @@ describe('what is being read does not move', () => {
     main().querySelector('img')!.dispatchEvent(new Event('load'))
     expect(page.scroll).toBe(300)
   })
+  it('a picture that comes long after the text', () => {
+    const page = layOut(), blocks = paras(40)
+    vi.useFakeTimers()
+    page.height = e => (e.querySelector('img') ? 400 : 100)
+    reader.show(doc(text(blocks)), base)
+    page.scroll = 2050
+    const next = doc(text(['![图](a.png)', ...blocks]))
+    reader.update(next, words)
+    main().querySelector('img')!.dispatchEvent(new Event('error'))
+    const top = child('第 20 段').getBoundingClientRect().top
+    vi.advanceTimersByTime(60_000)
+    const made: HTMLImageElement[] = [], clone = HTMLImageElement.prototype.cloneNode
+    const spy = vi.spyOn(HTMLImageElement.prototype, 'cloneNode').mockImplementation(function (this: HTMLImageElement) {
+      made.push(clone.call(this) as HTMLImageElement)
+      return made.at(-1)!
+    })
+    reader.update(next, words)
+    spy.mockRestore()
+    made[0].dispatchEvent(new Event('load'))
+    expect(main().querySelector('img')).not.toBeNull()
+    expect(child('第 20 段').getBoundingClientRect().top).toBe(top)
+  })
+  it('text with long lines stays where it was scrolled sideways', () => {
+    const show = (text: string) => ({ kind: 'text' as const, name: 'a.log', ext: 'log', text })
+    layOut()
+    reader.show(show('一\n'), base)
+    main().querySelector('pre')!.scrollLeft = 300
+    reader.update(show('一\n二\n'), words)
+    expect(main().querySelector('pre')!.scrollLeft).toBe(300)
+  })
   it('text is drawn again and stays scrolled where it was', () => {
     const page = layOut(), show = (text: string) => ({ kind: 'text' as const, name: 'a.txt', ext: 'txt', text })
     reader.show(show('一\n二\n'), base)
@@ -350,6 +400,24 @@ describe('changes out of sight are counted', () => {
     expect(moved()!.textContent).toBe('1 change below')
     await scrolled(3200)
     expect(moved()!.hidden).toBe(true)
+  })
+  it('paragraphs added one update after the other, side by side, are one place', () => {
+    layOut()
+    const blocks = paras(40)
+    reader.show(doc(text(blocks)), base)
+    for (let i = 0; i < 5; i++) {
+      blocks.push(`又一段 ${i}`)
+      reader.update(doc(text(blocks)), words)
+    }
+    expect(moved()!.textContent).toBe('1 change below')
+  })
+  it('what is there but not to be seen is not counted', () => {
+    const page = layOut(), blocks = paras(40)
+    page.height = e => (e.localName === 'div' ? 0 : 100)
+    reader.show(doc(text(blocks)), base)
+    page.scroll = 1000
+    reader.update(doc(text(['<div style="display:none">x</div>', ...blocks])), words)
+    expect(moved()?.hidden ?? true).toBe(true)
   })
   it('a paragraph that went is a change with nothing to go to', () => {
     layOut()

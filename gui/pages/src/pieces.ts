@@ -8,7 +8,12 @@ export interface Piece {
   tokens: Token[]
   /** One block of Markdown with no HTML in it: it draws one element, and nothing it does goes on after it. */
   plain: boolean
+  /** Its HTML was still open when it was cut off ([MOST_OPEN]): the browser is to close it, before anything else is drawn. */
+  torn: boolean
 }
+
+/** HTML that is still open after this much of the source ends there: a document is drawn in batches of that size. */
+export const MOST_OPEN = 64 * 1024
 
 // ---- which tokens stay together ------------------------------------------------------------------------------------------
 
@@ -23,6 +28,8 @@ const ENDS_P = words('address article aside blockquote center dd details dialog 
   'h1 h2 h3 h4 h5 h6 header hgroup hr li listing main menu nav ol p plaintext pre search section summary table ul xmp')
 /** Tokens of Markdown that marked draws as such an element. */
 const BLOCKS = words('blockquote code footnotes heading hr list paragraph table')
+/** More open tags than this are taken for never closing: following each would take for ever. */
+const MOST_TAGS = 500
 /** On the stack for a tag that never got its `>`: what comes after is in it. */
 const UNENDED = '<'
 
@@ -43,10 +50,11 @@ function readTags(html: string, open: string[]) {
     if (tag === undefined || top === UNENDED) continue
     const name = tag.toLowerCase()
     if (top !== undefined && RAW_TEXT.has(top) && !(slash && name === top)) continue
-    if (!end) open.push(UNENDED)
+    if (!end || open.length > MOST_TAGS) open.push(UNENDED)
     else if (slash) close(open, name)
     else {
       if (ENDS_P.has(name)) close(open, 'p')
+      if (name === 'a') close(open, 'a') // no link in a link
       const drawing = open.includes('svg') || open.includes('math')
       if (!VOID.has(name) && !(drawing && attributes.endsWith('/'))) open.push(name)
     }
@@ -68,10 +76,13 @@ function follow(token: Token, open: string[]) {
   if (token.type === 'html') return readTags(token.raw, open)
   if (!BLOCKS.has(token.type)) return
   close(open, 'p')
-  if (token.type !== 'footnotes' && !token.raw.includes('<')) return
+  if (token.type !== 'footnotes' && !token.raw.includes('<') && !open.includes('a')) return
   const own = token.type === 'paragraph' ? 'p' : '#'
   open.push(own)
-  each(token, t => { if (t.type === 'html') readTags(t.raw, open) })
+  each(token, t => {
+    if (t.type === 'html') readTags(t.raw, open)
+    else if (t.type === 'link' || t.type === 'footnoteRef') close(open, 'a')
+  })
   close(open, own)
 }
 
@@ -84,7 +95,7 @@ function keyOf(tokens: Token[]): string {
     parts.push(token.type, token.raw)
     if (token.type !== 'footnotes' && !token.raw.includes('[')) continue
     each(token, t => {
-      if (t.type === 'link' || t.type === 'image') parts.push(t.href, t.title)
+      if (t.type === 'link' || t.type === 'image') parts.push(t.raw, t.href, t.title)
       else if (t.type === 'footnoteRef') parts.push((t as any).id, (t as any).index, (t as any).label)
       else if (t.type === 'footnote') parts.push((t as any).label, t.raw)
     })
@@ -92,15 +103,23 @@ function keyOf(tokens: Token[]): string {
   return JSON.stringify(parts)
 }
 
-/** [tokens] in pieces: one token each, but HTML that leaves a tag open goes with all up to where it closes, or to the end. */
+/**
+ * [tokens] in pieces: one token each, but HTML that leaves a tag open goes with all up to where it closes, or to the end, or
+ * for [MOST_OPEN].
+ */
 export function pieces(tokens: Token[]): Piece[] {
   const out: Piece[] = [], open: string[] = []
-  let from = 0
+  let from = 0, size = 0
   tokens.forEach((token, i) => {
     follow(token, open)
-    if (open.length > 0 && i < tokens.length - 1) return
+    size += token.raw.length
+    const torn = open.length > 0 && size >= MOST_OPEN
+    if (open.length > 0 && !torn && i < tokens.length - 1) return
+    size = 0
+    open.length = 0
     const own = tokens.slice(from, i + 1)
-    out.push({ key: keyOf(own), tokens: own, plain: own.length === 1 && token.type !== 'footnotes' && BLOCKS.has(token.type) && !token.raw.includes('<') })
+    const plain = own.length === 1 && token.type !== 'footnotes' && BLOCKS.has(token.type) && !token.raw.includes('<')
+    out.push({ key: keyOf(own), tokens: own, plain, torn })
     from = i + 1
   })
   return out

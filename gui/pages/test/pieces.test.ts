@@ -33,7 +33,24 @@ describe('pieces', () => {
     ['a picture of its own tags', '<svg>\n\n<path d="M0 0"/>\n\n</svg>\n\n后', 2],
     ['a > in an attribute', '<div title="</div>">\n\n里\n\n</div>\n\n后', 2],
     ['an end tag of nothing', '</div>\n\n后', 2],
+    ['an <a> that never closes ends with the next one', '<a name="top"/>\n\n甲\n\n<a href="x.md">x</a>\n\n乙\n\n丙', 3],
+    ['or with the next link', '<a name="top"/>\n\n甲\n\n[x](x.md)\n\n乙\n\n丙', 3],
   ])('%s', (_, text, n) => expect(raws(text).length).toBe(n))
+})
+
+describe('what never closes', () => {
+  it('goes no further than a batch', () => {
+    const list = pieces(createMarked().lexer('甲 <i>斜\n\n' + '字'.repeat(100).concat('\n\n').repeat(3000)))
+    const sizes = list.map(p => p.tokens.reduce((n, t) => n + t.raw.length, 0))
+    expect(Math.max(...sizes)).toBeLessThan(66_000)
+    expect(list.filter(p => p.torn).length).toBe(1)
+    expect(list.length).toBeGreaterThan(3000)
+  })
+  it('a page of nothing but open tags is read in no time', () => {
+    const start = performance.now()
+    pieces(createMarked().lexer('<b>'.repeat(60_000)))
+    expect(performance.now() - start).toBeLessThan(3000)
+  })
 })
 
 describe('the key of a piece', () => {
@@ -45,6 +62,9 @@ describe('the key of a piece', () => {
   })
   it('changes when its link is defined no more', () => {
     expect(keyFor('用 [甲][a]\n\n[a]: 1.md', '用')).not.toBe(keyFor('用 [甲][a]', '用'))
+  })
+  it('changes when another of its words is the link', () => {
+    expect(keyFor('见 [a] 和 [b]\n\n[a]: x.md', '见')).not.toBe(keyFor('见 [a] 和 [b]\n\n[b]: x.md', '见'))
   })
   it('changes with the number of its note and which mention of it this is', () => {
     const notes = '\n\n[^a]: 一\n[^b]: 二'
