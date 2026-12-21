@@ -12,6 +12,17 @@ pub fn format(device: &str, term: &str, path: &str) -> String {
     format!("{SCHEME}{}/{}/{}", encode(device), encode(term), segments.join("/"))
 }
 
+/// `path` without what Windows puts before a local drive when it follows links (`\\?\C:\…`, from `fs::canonicalize`). A share
+/// (`\\?\UNC\…`) and a device (`\\.\…`) keep it: without it they would be other paths.
+pub fn plain_drive(path: &str) -> &str {
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        if matches!(rest.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic()) {
+            return rest;
+        }
+    }
+    path
+}
+
 /// Device, term and path of an address; the path always starts with `/`.
 pub fn parse(addr: &str) -> Option<(String, String, String)> {
     let (device, rest) = addr.strip_prefix(SCHEME)?.split_once('/')?;
@@ -50,6 +61,16 @@ pub fn decode(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_drive_loses_its_prefix() {
+        assert_eq!(plain_drive(r"\\?\C:\Users\a.md"), r"C:\Users\a.md");
+        assert_eq!(plain_drive(r"\\?\d:/a.md"), "d:/a.md");
+        assert_eq!(plain_drive(r"\\?\UNC\server\share\a.md"), r"\\?\UNC\server\share\a.md");
+        assert_eq!(plain_drive(r"\\.\pipe\x"), r"\\.\pipe\x");
+        assert_eq!(plain_drive(r"\\?\C:"), r"\\?\C:");
+        assert_eq!(plain_drive("/Users/a.md"), "/Users/a.md");
+    }
 
     #[test]
     fn addr_round_trip() {

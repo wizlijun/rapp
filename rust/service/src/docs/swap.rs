@@ -21,7 +21,8 @@ pub fn like(temp: &File, orig: &Path) -> std::io::Result<()> {
     os::like(temp, orig)
 }
 
-/// The files at `temp` and `orig` change places, at once for everybody who looks. `temp` is the old file then.
+/// The files at `temp` and `orig` change places, at once for everybody who looks (on Windows nearly: see there). `temp` is
+/// the old file then. On Windows it can also be `AlreadyExists`: another file took the place of the old one in between.
 pub fn swap(temp: &Path, orig: &Path) -> Result<(), SwapErr> {
     os::swap(temp, orig)
 }
@@ -187,9 +188,13 @@ mod os {
     use super::*;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
-        ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_FUNCTION, ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_UNABLE_TO_MOVE_REPLACEMENT,
-        ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
+        ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_FUNCTION, ERROR_LOCK_VIOLATION, ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED,
+        ERROR_SHARING_VIOLATION, ERROR_UNABLE_TO_MOVE_REPLACEMENT, ERROR_UNABLE_TO_MOVE_REPLACEMENT_2, ERROR_UNABLE_TO_REMOVE_REPLACED,
     };
+    use std::time::{Duration, Instant};
+
+    /// So long a file that somebody has open is waited for before the swap is given up: busy then.
+    const IN_USE: Duration = Duration::from_secs(1);
     use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, ReplaceFileW, MOVEFILE_WRITE_THROUGH, REPLACEFILE_WRITE_THROUGH};
 
     fn wide(p: &Path) -> Vec<u16> {
@@ -197,7 +202,10 @@ mod os {
     }
 
     fn failed() -> SwapErr {
-        let e = Error::last_os_error();
+        why(Error::last_os_error())
+    }
+
+    fn why(e: Error) -> SwapErr {
         match e.raw_os_error().map(|c| c as u32) {
             Some(ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION | ERROR_CALL_NOT_IMPLEMENTED) => SwapErr::Unsupported,
             Some(ERROR_NOT_SAME_DEVICE | ERROR_UNABLE_TO_MOVE_REPLACEMENT) => SwapErr::Io(ErrorKind::CrossesDevices.into()),
@@ -206,23 +214,55 @@ mod os {
     }
 
     /// The one call that puts a file in the place of another keeps the old one under a third name, and gives the new one
-    /// what belonged to the old one.
+    /// what belonged to the old one. It is not one step: the old one gets its third name, then the new one the name of the
+    /// old one, and in between there is no file by that name. A program that opens it then is told there is none; one that
+    /// opens it while the call still holds the new one is told it is in use (step 2 spec §6.1).
+    ///
+    /// `AlreadyExists`: somebody else's file took the empty place in between. It stays there, `temp` is as it was, and the
+    /// old one is out of its place, under its third name (`taken_out`).
     pub fn swap(temp: &Path, orig: &Path) -> Result<(), SwapErr> {
         let old = third(temp);
         let (t, o, b) = (wide(temp), wide(orig), wide(&old));
-        // SAFETY: the three names end in a zero and live until it returns; the rest is unused and null.
-        let r = unsafe { ReplaceFileW(o.as_ptr(), t.as_ptr(), b.as_ptr(), REPLACEFILE_WRITE_THROUGH, std::ptr::null(), std::ptr::null()) };
-        if r == 0 {
-            let e = failed();
-            if matches!(&e, SwapErr::Io(e) if e.raw_os_error() == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32)) {
-                // The old one has its third name already, and nothing is in its place.
-                let _ = patient(|| place_new(&old, orig));
+        let began = Instant::now();
+        loop {
+            // SAFETY: the three names end in a zero and live until it returns; the rest is unused and null.
+            let r = unsafe { ReplaceFileW(o.as_ptr(), t.as_ptr(), b.as_ptr(), REPLACEFILE_WRITE_THROUGH, std::ptr::null(), std::ptr::null()) };
+            if r != 0 {
+                break;
             }
-            return Err(e);
+            let e = Error::last_os_error();
+            match e.raw_os_error().map(|c| c as u32) {
+                Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) => match put_back(&old, orig) {
+                    // The old one had its third name already, and ours did not get its place.
+                    Ok(()) => {}
+                    Err(SwapErr::Io(taken)) if taken.kind() == ErrorKind::AlreadyExists => return Err(SwapErr::Io(taken)),
+                    Err(_) => return Err(SwapErr::Io(e)),
+                },
+                // Somebody has one of the two open so that it may not be moved, and lets go of it soon. Both are as they were.
+                Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION | ERROR_UNABLE_TO_REMOVE_REPLACED) => {}
+                _ => return Err(why(e)),
+            }
+            if began.elapsed() >= IN_USE {
+                return Err(why(e));
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
         // They are swapped; the old one is found by `taken_out` if something holds on to it all the while.
         let _ = patient(|| std::fs::rename(&old, temp));
         Ok(())
+    }
+
+    /// The old one back in its place, unless another one has taken it.
+    fn put_back(old: &Path, orig: &Path) -> Result<(), SwapErr> {
+        let mut last = Ok(());
+        for _ in 0..20 {
+            last = place_new(old, orig);
+            match &last {
+                Err(SwapErr::Io(e)) if e.kind() != ErrorKind::AlreadyExists => std::thread::sleep(Duration::from_millis(50)),
+                _ => return last,
+            }
+        }
+        last
     }
 
     /// Tries `f` for a second: a scanner opens what is new, and lets go of it soon.
@@ -231,7 +271,7 @@ mod os {
             if let Ok(v) = f() {
                 return Ok(v);
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
         f()
     }

@@ -161,7 +161,7 @@ const MAX_UP: usize = 8;
 /// directory; each once, none on a server. Blocks: each level is asked whether it holds `.git`, nothing more.
 fn starts(dirs: &[PathBuf], home: &Path, host: Option<&Path>) -> Vec<PathBuf> {
     let windows = cfg!(windows);
-    let near = |p: &Path| p.is_absolute() && !on_a_share(strip_verbatim_drive(&p.to_string_lossy()), windows) && !by_a_server(p);
+    let near = |p: &Path| p.is_absolute() && !on_a_share(rapp_net::res_addr::plain_drive(&p.to_string_lossy()), windows) && !by_a_server(p);
     let dirs: Vec<&PathBuf> = dirs.iter().filter(|d| near(d)).collect();
     let mut out: Vec<PathBuf> = Vec::new();
     let ups = dirs.iter().flat_map(|d| above(d, home));
@@ -225,18 +225,6 @@ fn on_a_share(path: &str, windows: bool) -> bool {
     windows && path.chars().take_while(|c| matches!(c, '/' | '\\')).count() >= 2
 }
 
-/// Strips a Windows verbatim local drive prefix (`\\?\C:\…`, produced e.g. by `fs::canonicalize`) without
-/// touching UNC shares (`\\?\UNC\…`) or device paths (`\\.\…`).
-fn strip_verbatim_drive(path: &str) -> &str {
-    if let Some(rest) = path.strip_prefix(r"\\?\") {
-        let b = rest.as_bytes();
-        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') {
-            return rest;
-        }
-    }
-    path
-}
-
 /// The absolute path that `written` means to a program in `cwd`; None for a relative one when that is not known, and for one
 /// on a server.
 pub(super) fn resolve(written: &str, cwd: Option<&Path>, home: &Path) -> Option<PathBuf> {
@@ -256,7 +244,7 @@ fn resolve_on(written: &str, cwd: Option<&Path>, home: &Path, windows: bool) -> 
     // Where `cwd` or `home` is on a share, so is what is joined to it; a local verbatim drive (`\\?\C:\…`) is not a share.
     Some(path).filter(|p| {
         p.is_absolute()
-            && !on_a_share(strip_verbatim_drive(&p.to_string_lossy()), windows)
+            && !on_a_share(rapp_net::res_addr::plain_drive(&p.to_string_lossy()), windows)
             && !by_a_server(p)
     })
 }

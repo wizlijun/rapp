@@ -60,6 +60,11 @@ fn dir() -> tempfile::TempDir {
     d
 }
 
+/// `file` as `rapp doc` hands it over: links followed, and on Windows without the `\\?\` that gives a drive.
+fn real(file: &Path) -> String {
+    rapp_net::res_addr::plain_drive(&std::fs::canonicalize(file).unwrap().to_string_lossy()).to_string()
+}
+
 fn list() -> Value {
     let q = |key: &str, kind: &str| json!({"key": key, "kind": kind, "quote": "q", "heading": "", "line": 1, "state": "ok", "text": "t", "status": "open", "at": 0, "asks": [], "done": false, "folded": false});
     json!({"ok": true, "note_rev": "1a2b3c4d5e", "home": "beside", "items": [q("k1", "question"), q("k2", "note")]})
@@ -79,7 +84,7 @@ async fn a_changed_file_is_not_answered() {
     assert_eq!(r.code, 0, "{}", r.err);
     let c = asked.lock().unwrap().pop().unwrap();
     assert_eq!((&c["cmd"], &c["act"], &c["by"], &c["term"]), (&json!("doc_note"), &json!({"do": "reply", "key": "k1", "text": "yes\n\nthree"}), &json!("claude/1"), &json!("term:pty:t")));
-    assert_eq!(c["path"], json!(std::fs::canonicalize(d.path().join("a.md")).unwrap()));
+    assert_eq!(c["path"], json!(real(&d.path().join("a.md"))));
     // A note needs no answer, and a key no list.
     assert_eq!(rapp(d.path(), &["reply", "a.md", "2", "--at", at], "yes").await.code, 2);
     assert_eq!(rapp(d.path(), &["reply", "a.md", "1", "--at", at], " \n").await.code, 2);
@@ -126,7 +131,7 @@ async fn open_hands_it_over_too() {
     let asked = service(d.path(), |_| json!({"ok": true})).await;
     assert_eq!(rapp(d.path(), &["open", "a.md"], "").await.code, 0);
     let all = asked.lock().unwrap().clone();
-    let path = json!(std::fs::canonicalize(d.path().join("a.md")).unwrap());
+    let path = json!(real(&d.path().join("a.md")));
     assert_eq!((&all[0]["cmd"], &all[0]["path"], &all[0]["term"]), (&json!("doc_open"), &path, &json!("term:pty:t")));
     assert_eq!((&all[1]["cmd"], &all[1]["paths"]), (&json!("res_add"), &json!([path])));
 }

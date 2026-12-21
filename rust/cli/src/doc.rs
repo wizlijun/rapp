@@ -334,9 +334,7 @@ fn opened(r: &Value) -> String {
 /// `file` from where this runs, links followed as far as it is there.
 fn absolute(file: &str) -> String {
     let p = std::fs::canonicalize(file).or_else(|_| std::path::absolute(file)).unwrap_or_else(|_| file.into());
-    let s = p.to_string_lossy().into_owned();
-    // What Windows puts before a path whose links were followed.
-    s.strip_prefix(r"\\?\").map(String::from).unwrap_or(s)
+    rapp_net::res_addr::plain_drive(&p.to_string_lossy()).to_string()
 }
 
 /// Sends `cmd`; a reply that is not `ok` is told and ends the program.
