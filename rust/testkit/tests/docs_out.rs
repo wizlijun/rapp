@@ -401,7 +401,8 @@ async fn a_lost_receipt_is_asked_again() {
 async fn cut_at_every_step_twenty_times() {
     for cut in [Cut::Before, Cut::After, Cut::Half] {
         let desk = Desk::start();
-        let doc: String = (0..20).map(|i| format!("this is line {i:02}\n\n")).collect();
+        let lines: String = (0..20).map(|i| format!("this is line {i:02}\n\n")).collect();
+        let doc = format!("# Plan\n\n{lines}");
         desk.write("/d/a.md", &doc);
         let mut p = desk.phone();
         for i in 0..20 {
@@ -409,7 +410,7 @@ async fn cut_at_every_step_twenty_times() {
             change_it(&mut p, "/d/a.md", edit(&format!("this is line {i:02}"), &format!("THIS IS LINE {i:02}"))).await;
             all_gone(&mut p, SOON).await;
         }
-        assert_eq!(desk.text("/d/a.md"), doc.to_uppercase(), "{cut:?}");
+        assert_eq!(desk.text("/d/a.md"), format!("# Plan\n\n{}", lines.to_uppercase()), "{cut:?}");
         let st = desk.st.lock().unwrap();
         assert_eq!((st.writes["/d/a.md"], st.done.len()), (22, 20), "{cut:?}");
     }

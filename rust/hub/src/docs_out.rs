@@ -886,7 +886,7 @@ mod tests {
         let mut k = kept(home.path());
         k.add(item("/a.md", edit("one", "two"))).unwrap();
         let file = k.items[0].file.clone();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
         assert!(kept(home.path()).items.is_empty());
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(kept(home.path()).items.len(), 1);
