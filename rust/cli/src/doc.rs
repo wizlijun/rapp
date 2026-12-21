@@ -138,7 +138,8 @@ fn word(r: &Value) -> (&'static str, String) {
         ("not open", _) => line("failed", "这篇没有登记过"),
         ("too many", _) => line("failed", "最多登记 32 篇，先用 rapp doc close 取消几篇"),
         ("full", _) => line("no_space", "磁盘满了，或者旧版本占满了 500 MB，先不收新的修改"),
-        ("bad_args", _) => line("usage", "内容不对：是空的，或者太长（一次最多 32 KB）"),
+        // Not the 2 of a wrong command line, nor of a conflict: asked again the same way, it is refused again.
+        ("bad_args", _) => line("failed", "内容不对：是空的，或者太长（一次最多 32 KB）"),
         ("not ready", _) => line("timeout", "「实时文档」正在启动，等一会再试"),
         ("unknown cmd" | "unknown op", _) => line("unsupported", "本机的 rApp 服务太旧，升级后再用"),
         (e, _) => failure(e, HERE),
@@ -250,9 +251,16 @@ fn listing(r: &Value, path: &str, all: bool) -> String {
     out + &format!("回答：rapp doc reply {path} <编号> --at {at}（内容从标准输入给）；改好了：rapp doc done {path} <编号> --at {at}")
 }
 
-/// The first letters of the `note_rev` of a list, as `--at` has them.
+/// What `--at` says of a list: which notes it has, in which order, and how they were. The order goes by the text of the
+/// document, which may change with no note changing.
 fn at_of(r: &Value) -> String {
-    r["note_rev"].as_str().unwrap_or("-").chars().take(8).collect()
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    r["note_rev"].as_str().hash(&mut h);
+    for (i, ask) in numbered(r) {
+        ask.unwrap_or(i)["key"].as_str().hash(&mut h);
+    }
+    format!("{:08x}", h.finish() as u32)
 }
 
 /// The key of the note `which` in the list `r`; `Err` as [`word`].
@@ -420,7 +428,8 @@ pub async fn run(what: What, json: bool) {
             out.ok(r, &line);
         }
         What::Notes { file, all } => {
-            let r = ask(out, of("doc_notes", &file, json!({}))).await;
+            let mut r = ask(out, of("doc_notes", &file, json!({}))).await;
+            r["at"] = json!(at_of(&r));
             let line = listing(&r, &absolute(&file), all);
             out.ok(r, &line);
         }
@@ -563,7 +572,9 @@ mod tests {
         assert!(t.contains("回答（claude）：Because."), "{t}");
         assert!(t.contains("原文已经变了"), "{t}");
         let last = t.lines().last().unwrap();
-        assert_eq!(last, r"回答：rapp doc reply '/x/it'\''s a.md' <编号> --at 1a2b3c4d（内容从标准输入给）；改好了：rapp doc done '/x/it'\''s a.md' <编号> --at 1a2b3c4d");
+        let at = at_of(&notes());
+        assert_eq!(at.len(), 8);
+        assert_eq!(last, format!(r"回答：rapp doc reply '/x/it'\''s a.md' <编号> --at {at}（内容从标准输入给）；改好了：rapp doc done '/x/it'\''s a.md' <编号> --at {at}"));
         let all = listing(&notes(), "/x/a.md", true);
         assert!(all.contains("3  提问") && all.contains("批注：old") && all.contains("5  记录") && all.contains("已改好") && all.contains("6  高亮"), "{all}");
         assert!(!t.contains("高亮"), "{t}");
@@ -572,6 +583,17 @@ mod tests {
         let mut done = notes();
         done["items"].as_array_mut().unwrap().retain(|i| i["key"] == "k4");
         assert_eq!(listing(&done, "/x/a.md", false), "没有要处理的批注（带 --all 看全部 1 条）");
+    }
+
+    /// The text changed, and with it where the notes are: the numbers are of others then.
+    #[test]
+    fn the_same_notes_in_another_order_are_another_list() {
+        let v = notes();
+        let at = at_of(&v);
+        let mut moved = v.clone();
+        moved["items"].as_array_mut().unwrap().swap(0, 1);
+        assert_eq!(key_of(&v, &Which::No { no: 1, at: at.clone() }), Ok("k1".into()));
+        assert_eq!(key_of(&moved, &Which::No { no: 1, at }).map_err(|(c, _)| c), Err("changed"));
     }
 
     /// What is quoted cannot look like something else.
@@ -586,12 +608,13 @@ mod tests {
     #[test]
     fn a_number_is_of_that_list() {
         let v = notes();
+        let at = at_of(&v);
         let no = |no, at: &str| key_of(&v, &Which::No { no, at: at.into() }).map_err(|(code, _)| code);
-        assert_eq!(no(1, "1a2b3c4d"), Ok("k1".into()));
-        assert_eq!(no(2, "1a2b3c4d"), Ok("k1a".into()));
-        assert_eq!(no(5, "1a2b3c4d"), Ok("k4".into()));
-        assert_eq!(no(7, "1a2b3c4d"), Err("no_note"));
-        assert_eq!(no(0, "1a2b3c4d"), Err("no_note"));
+        assert_eq!(no(1, &at), Ok("k1".into()));
+        assert_eq!(no(2, &at), Ok("k1a".into()));
+        assert_eq!(no(5, &at), Ok("k4".into()));
+        assert_eq!(no(7, &at), Err("no_note"));
+        assert_eq!(no(0, &at), Err("no_note"));
         assert_eq!(no(1, "ffffffff"), Err("changed"));
         assert_eq!(no(1, ""), Err("changed"));
         assert_eq!(key_of(&v, &Which::Key("k|v".into())), Ok("k|v".into()));

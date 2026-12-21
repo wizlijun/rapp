@@ -22,6 +22,8 @@ const NO_VERSION: &str = "no version";
 const LOG_ROWS: usize = 200;
 /// The most `old` and `new` may be together.
 const MOST: usize = 32 * 1024;
+/// How many texts from before it a change remembers.
+const OLDER: usize = 5;
 /// What a person changed is looked after for so long.
 pub(super) const LOOK_AFTER_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -56,6 +58,9 @@ pub(super) struct Kept {
     pub old: String,
     pub new: String,
     pub state: Stands,
+    /// What was there before `old`, when the person had changed that too: a program may have it still.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +121,7 @@ impl Docs {
             other => return refused(other),
         };
         if !who.cli {
-            s.look_after(&at.real, &Kept { mid: mid.into(), at: now_ms(), n, heading: e.heading, old: e.old, new: e.new, state: Stands::Ok });
+            s.look_after_new(&at.real, Kept { mid: mid.into(), at: now_ms(), n, heading: e.heading, old: e.old, new: e.new, state: Stands::Ok, older: vec![] });
         }
         if let Some(of) = redo {
             s.settle(&at.real, of);
@@ -138,12 +143,17 @@ impl Docs {
         }
         let file = s.store.folder(real).join("conflicts").join(format!("{id}.json"));
         let copy = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Copy>(&b).ok());
-        // Somebody chose already, on another device.
-        let Some(mut copy) = copy.filter(|c| c.state == "open") else { return err("gone") };
+        let Some(mut copy) = copy else { return err("gone") };
+        if copy.state != "open" {
+            // Somebody chose already, on another device: that stays, and nothing is left to do.
+            let last = s.store.rows(real, now_ms()).pop();
+            let (n, rev) = last.map_or((0, String::new()), |r| (r.n, r.rev));
+            return ok(json!({"n": n, "rev": rev, "took": copy.state}));
+        }
         let new = if take == "both" && !copy.now.is_empty() && !copy.mine.is_empty() { format!("{}\n\n{}", copy.now, copy.mine) } else { copy.mine.clone() };
         let e = Edit { heading: copy.heading.clone(), old: copy.now.clone(), new, before: copy.before.clone(), after: copy.after.clone() };
         // With nothing there now, it goes where it was.
-        let make = |b: &[u8]| if e.old.trim().is_empty() { put_in(b, &e) } else { changed(b, &e) };
+        let make = |b: &[u8]| if e.old.trim().is_empty() { put_in(b, &e) } else { changed(b, &once(b, &e)) };
         let wrote = match take {
             "now" => self.write(&Job { real, mid: Some(mid), who, companion: false }, &mut |_| Next::Same),
             "both" if copy.mine.is_empty() => self.write(&Job { real, mid: Some(mid), who, companion: false }, &mut |_| Next::Same),
@@ -181,7 +191,7 @@ impl Docs {
                     let _ = s.store.answer(real, mid, now_ms(), &answer);
                 }
                 if matches!(take, "mine" | "both") && !copy.now.is_empty() {
-                    s.look_after(real, &Kept { mid: mid.into(), at: now_ms(), n, heading: e.heading, old: e.old, new: e.new, state: Stands::Ok });
+                    s.look_after_new(real, Kept { mid: mid.into(), at: now_ms(), n, heading: e.heading, old: e.old, new: e.new, state: Stands::Ok, older: vec![] });
                 }
                 s.tell_more();
                 answer
@@ -334,7 +344,13 @@ impl Shared {
     /// What stands where `e.old` was at version `base`, without the marks of notes; empty when that cannot be told.
     fn stands_there(&self, path: &Path, base: &str, e: &Edit) -> String {
         let text = |b: Vec<u8>| String::from_utf8(b).ok().map(|t| bare(&t).into_owned());
-        let was = self.store.content(path, base).and_then(text);
+        let was = if base.is_empty() {
+            // It was not said: the last version that had it.
+            let rows = self.store.rows(path, now_ms());
+            rows.iter().rev().filter_map(|r| self.store.content(path, &r.rev).and_then(text)).find(|t| has(t, &e.old))
+        } else {
+            self.store.content(path, base).and_then(text)
+        };
         let now = std::fs::read(path).ok().and_then(text);
         let (Some(was), Some(now)) = (was, now) else { return String::new() };
         edit::region_of(&was, &now, e).map(|r| marks::plain(&now[r]).text).unwrap_or_default()
@@ -366,7 +382,24 @@ impl Shared {
         self.store.folder(path).join("edits").join(format!("{mid}.json"))
     }
 
-    /// From now on it is looked whether `k` is overwritten. If that cannot be kept, the change is made all the same.
+    /// The person changed something: from now on it is looked whether that is overwritten. If it was what they had written
+    /// before, that one is not looked after any more, but what was there before it is another that may come back.
+    fn look_after_new(&self, path: &Path, mut k: Kept) {
+        let mut last: Vec<Kept> = self.files(path, "edits");
+        last.retain(|l| l.state != Stands::Settled && l.mid != k.mid && l.heading == k.heading && !l.new.trim().is_empty() && has(&l.new, &k.old) && has(&k.old, &l.new));
+        if let Some(mut l) = last.into_iter().max_by_key(|l| (l.at, l.n)) {
+            k.older = std::mem::take(&mut l.older);
+            k.older.push(l.old.clone());
+            k.older.retain(|o| *o != k.old && *o != k.new);
+            let extra = k.older.len().saturating_sub(OLDER);
+            k.older.drain(..extra);
+            l.state = Stands::Settled;
+            self.look_after(path, &l);
+        }
+        self.look_after(path, &k);
+    }
+
+    /// If that cannot be kept, the change is made all the same.
     fn look_after(&self, path: &Path, k: &Kept) {
         let _ = self.store.save(&self.edit_file(path, &k.mid), &serde_json::to_vec(k).unwrap_or_default(), false);
     }
@@ -390,15 +423,28 @@ impl Shared {
         if kept.is_empty() {
             return;
         }
-        let plain = |b: &[u8]| marks::plain(&bare(&String::from_utf8_lossy(b))).text;
-        let (before, now) = (before.map(plain), plain(now));
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        let (before, now) = (before.map(text), text(now));
         let mut told = false;
         for mut k in kept {
             // What is taken out is there when what it was is not.
             let there = |t: &str| if k.new.trim().is_empty() { !has(t, &k.old) } else { has(t, &k.new) };
-            let state = if !there(&now) && has(&now, &k.old) {
-                let was = k.state == Stands::Covered || before.as_deref().is_none_or(there);
-                if was { Stands::Covered } else { k.state }
+            // Come back, and not only there: another paragraph may say the same.
+            let back = |old: &&String| before.as_deref().is_none_or(|b| times(&now, old) > times(b, old));
+            let state = if there(&now) {
+                Stands::Ok
+            } else if k.state == Stands::Covered && has(&now, &k.old) {
+                Stands::Covered
+            } else if !before.as_deref().is_none_or(there) {
+                Stands::Ok
+            } else if let Some(old) = std::iter::once(&k.old).chain(&k.older).find(back).cloned() {
+                if old != k.old {
+                    // It is that one now that is to be changed again.
+                    k.older.retain(|o| *o != old);
+                    let last = std::mem::replace(&mut k.old, old);
+                    k.older.push(last);
+                }
+                Stands::Covered
             } else {
                 Stands::Ok
             };
@@ -416,10 +462,18 @@ impl Shared {
 
 /// Whether `para` is in `text` as whole lines.
 fn has(text: &str, para: &str) -> bool {
-    let para = marks::plain(&bare(para)).text;
+    times(text, para) > 0
+}
+
+/// How often it is.
+fn times(text: &str, para: &str) -> usize {
+    let (text, para) = (marks::plain(&bare(text)).text, marks::plain(&bare(para)).text);
     let para = para.trim_matches('\n');
+    if para.is_empty() {
+        return 0;
+    }
     let ends = |at: usize| (at == 0 || text[..at].ends_with('\n')) && (at + para.len() == text.len() || text[at + para.len()..].starts_with('\n'));
-    !para.is_empty() && text.match_indices(para).any(|(at, _)| ends(at))
+    text.match_indices(para).filter(|(at, _)| ends(*at)).count()
 }
 
 /// `text` as the calculations want it: without the mark at the beginning, and every line end one `\n`.
@@ -436,6 +490,13 @@ fn changed(bytes: &[u8], e: &Edit) -> Next {
         Applied::Already => Next::Same,
         Applied::Conflict => Next::Conflict(Value::Null),
     }
+}
+
+/// `e` without what was around it, if the document `bytes` has `e.old` just once: the person has seen that one, and all around
+/// it may be new.
+fn once(bytes: &[u8], e: &Edit) -> Edit {
+    let alone = times(&String::from_utf8_lossy(bytes), &e.old) == 1;
+    if alone { Edit { old: e.old.clone(), new: e.new.clone(), ..Edit::default() } } else { e.clone() }
 }
 
 /// The document `bytes` with `e.new` as a paragraph where `e` says that it was: behind what was before it, or before what was
@@ -695,6 +756,9 @@ mod tests {
         assert_eq!(a, json!({"ok": false, "error": "conflict", "now": "theirs"}));
         assert!(r.asks("conflicts").is_empty());
         assert!(!r.docs.shared.store.folder(&r.at.real).join("conflicts").exists());
+        // It did not say what it had read.
+        let a = r.docs.put(&r.at, "m-1b", "", &change("first words here", "mine"), None, &agent);
+        assert_eq!(a["now"], "theirs", "{a}");
         // And what it changes is nobody's to be looked after.
         assert_eq!(r.docs.put(&r.at, "m-2", "", &change("theirs", "its own"), None, &agent)["ok"], true);
         r.outside(&DOC.replace("first words here", "theirs"));
@@ -725,8 +789,9 @@ mod tests {
             } else {
                 assert!(beside.is_empty(), "{take}: {beside:?}");
             }
-            // Somebody chose already.
-            assert_eq!(r.pick("p-2", &id, "mine")["error"], "gone");
+            // Somebody chose already: that is what it is, and it is said which.
+            let again = r.pick("p-2", &id, "mine");
+            assert_eq!((&again["ok"], &again["took"], r.text()), (&json!(true), &json!(take), want.clone()));
         }
         let r = rig(DOC);
         let id = r.clash();
@@ -749,6 +814,23 @@ mod tests {
         assert_eq!(r.pick("p-1", &id, "mine"), a, "the same choice is not made on what the person has not seen");
         assert_eq!(r.pick("p-2", &id, "mine")["ok"], true);
         assert_eq!(r.text(), DOC.replace("first words here", "mine"));
+    }
+
+    /// The heading has another name by now, and the paragraphs around it are others: what is there now is there once.
+    #[test]
+    fn it_can_be_chosen_though_all_around_it_is_new() {
+        let was = "# T\n\n## Step 1\n\nfirst\n\nnext one\n\nlast line of it\n";
+        let now = "# T\n\n## Getting ready\n\ntheir first words\n\nanother next one\n\nlast line of it\n";
+        for (take, want) in [("mine", now.replace("their first words", "mine")), ("both", now.replace("their first words", "their first words\n\nmine")), ("file", now.into())] {
+            let r = rig(was);
+            r.outside(was);
+            r.outside(now);
+            let e = DocEdit { heading: "Step 1".into(), old: "first".into(), new: "mine".into(), before: "## Step 1\n\n".into(), after: "\n\nnext one".into() };
+            let a = r.docs.put(&r.at, "m-1", &rapp_docs::rev(was.as_bytes()), &e, None, &phone());
+            assert!(r.asks("conflicts")[0]["now"].as_str().unwrap().contains("their first words"), "{a}");
+            assert_eq!(r.pick("p-1", &a["conflict"], take)["ok"], true, "{take}: {:?}", r.asks("conflicts"));
+            assert_eq!(r.text(), want, "{take}");
+        }
     }
 
     /// Nothing is there any more to be chosen instead: mine goes where it was.
@@ -808,6 +890,42 @@ mod tests {
         let agent = Who { name: Some("claude".into()), how: How::Cli, cli: true };
         assert_eq!(r.docs.restore(&r.at, "m-2", &old, &agent)["ok"], true);
         assert_eq!((r.asks("covered").len(), r.rows().pop().unwrap().how), (1, How::Restore));
+    }
+
+    /// Another paragraph says what this one said: that is not this one come back.
+    #[test]
+    fn another_one_with_the_old_words_is_not_it() {
+        let doc = DOC.replace("second", "first words here");
+        let r = rig(&doc);
+        assert_eq!(r.put("m-1", &doc, "first words here", "Monday")["ok"], true, "the first of the two");
+        let mine = r.text();
+        assert_eq!(mine.matches("first words here").count(), 1);
+        r.outside(&mine.replace("Monday", "Tuesday"));
+        assert!(r.asks("covered").is_empty());
+        r.outside(&mine);
+        r.outside(&doc);
+        assert_eq!(r.asks("covered").len(), 1, "and now it did");
+    }
+
+    /// Changed twice, and a program has it from before the first time.
+    #[test]
+    fn two_changes_and_a_copy_from_before_both() {
+        let r = rig(DOC);
+        r.put("m-1", DOC, "first words here", "mine");
+        r.put("m-2", &r.text(), "mine", "mine again");
+        r.outside(&DOC.replace("last", "LAST"));
+        let c = r.asks("covered");
+        assert_eq!((c.len(), &c[0]["mid"], &c[0]["old"], &c[0]["new"]), (1, &json!("m-2"), &json!("first words here"), &json!("mine again")), "{c:?}");
+        // So it can be brought back as it is told.
+        assert_eq!(r.docs.put(&r.at, "m-3", "", &change("first words here", "mine again"), Some("m-2"), &phone())["ok"], true);
+        assert!(r.asks("covered").is_empty());
+        // The one between is what it had.
+        let r = rig(DOC);
+        r.put("m-1", DOC, "first words here", "mine");
+        let first = r.text();
+        r.put("m-2", &first, "mine", "mine again");
+        r.outside(&first);
+        assert_eq!((r.asks("covered").len(), &r.asks("covered")[0]["old"]), (1, &json!("mine")));
     }
 
     #[test]

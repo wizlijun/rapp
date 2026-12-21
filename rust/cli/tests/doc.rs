@@ -73,14 +73,16 @@ async fn a_changed_file_is_not_answered() {
     assert_eq!((r.code, r.out.as_str()), (1, ""));
     assert!(r.err.contains("重新运行 rapp doc notes"), "{}", r.err);
     assert!(asked.lock().unwrap().iter().all(|c| c["cmd"] == "doc_notes"));
-    let r = rapp(d.path(), &["reply", "a.md", "1", "--at", "1a2b3c4d", "--by", "claude/1"], "yes\n\nthree\n").await;
+    let v: Value = serde_json::from_str(&rapp(d.path(), &["notes", "a.md", "--json"], "").await.out).unwrap();
+    let at = v["at"].as_str().unwrap();
+    let r = rapp(d.path(), &["reply", "a.md", "1", "--at", at, "--by", "claude/1"], "yes\n\nthree\n").await;
     assert_eq!(r.code, 0, "{}", r.err);
     let c = asked.lock().unwrap().pop().unwrap();
     assert_eq!((&c["cmd"], &c["act"], &c["by"], &c["term"]), (&json!("doc_note"), &json!({"do": "reply", "key": "k1", "text": "yes\n\nthree"}), &json!("claude/1"), &json!("term:pty:t")));
     assert_eq!(c["path"], json!(std::fs::canonicalize(d.path().join("a.md")).unwrap()));
     // A note needs no answer, and a key no list.
-    assert_eq!(rapp(d.path(), &["reply", "a.md", "2", "--at", "1a2b3c4d"], "yes").await.code, 2);
-    assert_eq!(rapp(d.path(), &["reply", "a.md", "1", "--at", "1a2b3c4d"], " \n").await.code, 2);
+    assert_eq!(rapp(d.path(), &["reply", "a.md", "2", "--at", at], "yes").await.code, 2);
+    assert_eq!(rapp(d.path(), &["reply", "a.md", "1", "--at", at], " \n").await.code, 2);
     asked.lock().unwrap().clear();
     assert_eq!(rapp(d.path(), &["done", "a.md", "2026-12-21T10:00|why", "--say", "ok"], "").await.code, 0);
     let all = asked.lock().unwrap().clone();

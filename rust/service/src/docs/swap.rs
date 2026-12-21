@@ -3,7 +3,7 @@
 
 use std::fs::File;
 use std::io::{Error, ErrorKind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Why two files did not change places. Both are as they were.
 #[derive(Debug)]
@@ -169,11 +169,23 @@ fn group(temp: &File, m: &std::fs::Metadata) -> std::io::Result<()> {
     std::os::unix::fs::fchown(temp, None, Some(m.gid()))
 }
 
+/// The name the old file has for a moment on Windows, where `temp` is to take its place.
+fn third(temp: &Path) -> PathBuf {
+    let mut old = temp.as_os_str().to_owned();
+    old.push(".old");
+    old.into()
+}
+
+/// Where the old file is after `temp` was swapped: at `temp`, or on Windows still under its third name.
+pub fn taken_out(temp: &Path) -> PathBuf {
+    let old = third(temp);
+    if old.symlink_metadata().is_ok() { old } else { temp.into() }
+}
+
 #[cfg(windows)]
 mod os {
     use super::*;
     use std::os::windows::ffi::OsStrExt;
-    use std::path::PathBuf;
     use windows_sys::Win32::Foundation::{
         ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_FUNCTION, ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_UNABLE_TO_MOVE_REPLACEMENT,
         ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
@@ -196,9 +208,7 @@ mod os {
     /// The one call that puts a file in the place of another keeps the old one under a third name, and gives the new one
     /// what belonged to the old one.
     pub fn swap(temp: &Path, orig: &Path) -> Result<(), SwapErr> {
-        let mut old = temp.as_os_str().to_owned();
-        old.push(".old");
-        let old = PathBuf::from(old);
+        let old = third(temp);
         let (t, o, b) = (wide(temp), wide(orig), wide(&old));
         // SAFETY: the three names end in a zero and live until it returns; the rest is unused and null.
         let r = unsafe { ReplaceFileW(o.as_ptr(), t.as_ptr(), b.as_ptr(), REPLACEFILE_WRITE_THROUGH, std::ptr::null(), std::ptr::null()) };
@@ -206,11 +216,24 @@ mod os {
             let e = failed();
             if matches!(&e, SwapErr::Io(e) if e.raw_os_error() == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32)) {
                 // The old one has its third name already, and nothing is in its place.
-                let _ = place_new(&old, orig);
+                let _ = patient(|| place_new(&old, orig));
             }
             return Err(e);
         }
-        std::fs::rename(&old, temp).map_err(SwapErr::Io)
+        // They are swapped; the old one is found by `taken_out` if something holds on to it all the while.
+        let _ = patient(|| std::fs::rename(&old, temp));
+        Ok(())
+    }
+
+    /// Tries `f` for a second: a scanner opens what is new, and lets go of it soon.
+    fn patient<T, E>(f: impl Fn() -> Result<T, E>) -> Result<T, E> {
+        for _ in 0..20 {
+            if let Ok(v) = f() {
+                return Ok(v);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        f()
     }
 
     pub fn place_new(temp: &Path, to: &Path) -> Result<(), SwapErr> {

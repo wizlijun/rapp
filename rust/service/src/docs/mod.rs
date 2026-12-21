@@ -87,6 +87,8 @@ impl Docs {
 
     /// Hands every document that changed to the notes, for as long as it is awaited; first they go on with what is left.
     async fn tell_notes(&self, state: &Arc<State>) -> std::convert::Infallible {
+        // What was cut off is ended first: until then nothing is written.
+        let _ = self.running().wait_for(|r| *r).await;
         notes::start(state).await;
         loop {
             self.shared.touched.told.notified().await;

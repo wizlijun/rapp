@@ -459,8 +459,11 @@ impl Shared {
         match r {
             Err(Not::Died) => return Err(Not::Died),
             Err(no) => {
-                let _ = std::fs::remove_file(&flight.temp);
-                let _ = std::fs::remove_file(&work);
+                // With the old one still out of its place (Windows), it goes back when the service starts again.
+                if swap::taken_out(&flight.temp) == flight.temp {
+                    let _ = std::fs::remove_file(&flight.temp);
+                    let _ = std::fs::remove_file(&work);
+                }
                 return Err(no);
             }
             Ok(()) => {}
@@ -472,6 +475,7 @@ impl Shared {
             let _ = std::fs::remove_file(&work);
             return Ok(None);
         }
+        flight.temp = swap::taken_out(&flight.temp);
         // As it was, or with what somebody else has written, or is still writing.
         let mut old = std::fs::read(&flight.temp).unwrap_or_default();
         if Some(old.as_slice()) != there {
@@ -608,7 +612,36 @@ impl Shared {
                 }
             }
         }
-        let _ = std::fs::remove_file(&flight.temp);
+        self.let_go(work, flight);
+    }
+
+    /// Throws the old file of `flight` away, once what is in it is ours or a version. What can be no version is put aside in
+    /// the store; and if nothing can be kept, the file stays where it is until the service starts again.
+    fn let_go(&self, work: &Path, flight: &Flight) {
+        let real = &flight.path;
+        match std::fs::read(&flight.temp) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(_) => return,
+            Ok(b) => {
+                let rev = rapp_docs::rev(&b);
+                if rev != flight.to && self.store.content(real, &rev).is_none() {
+                    let kept = if place::content(&b).is_ok() {
+                        let kept = self.saw(real, &b, None).stored;
+                        // The last version is the one in the file.
+                        if let Ok(Some(now)) = self.read_quiet(real) {
+                            self.saw(real, &now, None);
+                        }
+                        kept
+                    } else {
+                        self.store.put_aside(real, &b, now_ms()).is_ok()
+                    };
+                    if !kept {
+                        return;
+                    }
+                }
+                let _ = std::fs::remove_file(&flight.temp);
+            }
+        }
         let _ = std::fs::remove_file(work);
     }
 
@@ -638,8 +671,10 @@ impl Shared {
                 return Err(Wrote::Busy);
             }
             let fresh = before.is_some_and(|(at, _)| at.elapsed().is_ok_and(|d| d < quiet));
-            let most = if bytes.is_empty() && fresh { most.max(EMPTY.min(most * 4)) } else { most };
-            if !fresh && changed() == before || began.elapsed() >= most {
+            // Some programs empty it before they write it.
+            let emptied = bytes.is_empty() && self.store.rows(path, now_ms()).last().is_some_and(|r| r.bytes > 0);
+            let most = if emptied { most.max(EMPTY.min(most * 4)) } else { most };
+            if !fresh && !emptied && changed() == before || began.elapsed() >= most {
                 return Ok(Some(bytes));
             }
             std::thread::sleep(quiet);
@@ -672,6 +707,14 @@ impl Shared {
     /// Ends one swap that was cut off.
     fn finish(self: &Arc<Self>, work: &Path, flight: &Flight) {
         let real = &flight.path;
+        let flight = &Flight { temp: swap::taken_out(&flight.temp), ..flight.clone() };
+        if flight.from.is_some() && std::fs::symlink_metadata(real).is_err() && flight.temp.extension().is_some_and(|e| e == "old") {
+            // Neither of the two got into its place (Windows).
+            let _ = swap::place_new(&flight.temp, real);
+            if let Ok(Some(now)) = self.read_quiet(real) {
+                self.saw(real, &now, None);
+            }
+        }
         let rev_of = |b: &Option<Vec<u8>>| b.as_deref().map(rapp_docs::rev);
         let (now, temp) = (std::fs::read(real).ok(), std::fs::read(&flight.temp).ok());
         if flight.stage == Stage::Done {
@@ -693,8 +736,7 @@ impl Shared {
                 }
             }
         }
-        let _ = std::fs::remove_file(&flight.temp);
-        let _ = std::fs::remove_file(work);
+        self.let_go(work, flight);
     }
 }
 
@@ -1191,6 +1233,102 @@ pub(super) mod tests {
         r.docs.shared.recover();
         assert_eq!(text(&r.f), theirs);
         assert!(r.kept(&theirs) && r.docs.shared.store.answered(&r.f, "m").is_none());
+    }
+
+    /// The same, and it was written once more before the service was there again: whose file that is cannot be told, but
+    /// what was in it is a version.
+    #[test]
+    fn cut_off_and_written_again() {
+        let mut r = rig();
+        let theirs = set(ONE, "theirs", "1");
+        let (f, t) = (r.f.clone(), theirs.clone());
+        r.hook(move |s| {
+            if s == Step::Made {
+                fs::write(&f, &t).unwrap();
+            }
+            s == Step::Swapped
+        });
+        r.ours("m", "1");
+        fs::write(&r.f, "all of it is new").unwrap();
+        r.docs = Docs::new(&r.home);
+        ready(&r.docs);
+        r.docs.shared.recover();
+        assert_eq!(text(&r.f), "all of it is new");
+        assert!(r.kept(&theirs));
+        assert_eq!(r.rows().last().unwrap().rev, rapp_docs::rev(b"all of it is new"));
+        assert!(r.left().is_empty());
+    }
+
+    /// What was written late is no text: it is no version, and is not thrown away either.
+    #[test]
+    fn written_late_and_no_text() {
+        for late in [vec![0u8, 0xff, 1], vec![b'x'; MAX_BYTES as usize + 1], b"<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n".to_vec()] {
+            let r = rig();
+            let mut open = fs::File::options().write(true).open(&r.f).unwrap();
+            assert!(matches!(r.ours("m", "1"), Wrote::Done { .. }));
+            open.set_len(0).unwrap();
+            open.write_all(&late).unwrap();
+            drop(open);
+            let end = Instant::now() + Duration::from_secs(5);
+            while !r.left().is_empty() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut found = vec![];
+            for d in fs::read_dir(r.home.join("docs/lost")).into_iter().flatten().flatten() {
+                for d in fs::read_dir(d.path()).unwrap().flatten() {
+                    found.extend(fs::read_dir(d.path()).unwrap().flatten().map(|f| fs::read(f.path()).unwrap()));
+                }
+            }
+            assert!(found.contains(&late), "{} found", found.len());
+            assert_eq!(text(&r.f), set(ONE, "ours", "1"));
+        }
+    }
+
+    /// On Windows the old file has a third name for a moment, and may keep it when something holds on to it.
+    #[test]
+    fn cut_off_with_the_old_one_under_its_third_name() {
+        for gone in [false, true] {
+            let mut r = rig();
+            let theirs = set(ONE, "theirs", "1");
+            let (f, t) = (r.f.clone(), theirs.clone());
+            r.hook(move |s| {
+                if s == Step::Made {
+                    fs::write(&f, &t).unwrap();
+                }
+                s == Step::Swapped
+            });
+            r.ours("m", "1");
+            let temp = r.left().into_iter().find(|p| p.extension().is_some_and(|e| e == "tmp")).unwrap();
+            let mut old = temp.clone().into_os_string();
+            old.push(".old");
+            fs::rename(&temp, &old).unwrap();
+            if gone {
+                // Ours did not get into its place.
+                fs::rename(&r.f, &temp).unwrap();
+            }
+            r.docs = Docs::new(&r.home);
+            ready(&r.docs);
+            r.docs.shared.recover();
+            assert_eq!(text(&r.f), theirs, "{gone}");
+            assert!(r.kept(&theirs) && r.left().is_empty(), "{gone}: {:?}", r.left());
+        }
+    }
+
+    /// A program emptied it, and takes a moment to write it.
+    #[test]
+    fn an_emptied_one_is_waited_for() {
+        let r = rig();
+        assert!(matches!(r.ours("m-0", "0.5"), Wrote::Done { .. }));
+        fs::write(&r.f, "").unwrap();
+        let (f, t) = (r.f.clone(), set(ONE, "theirs", "1"));
+        let slow = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            fs::write(&f, t).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(matches!(r.ours("m", "1"), Wrote::Done { .. }));
+        slow.join().unwrap();
+        assert_eq!(text(&r.f), set(&set(ONE, "theirs", "1"), "ours", "1"));
     }
 
     #[test]

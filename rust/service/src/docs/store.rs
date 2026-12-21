@@ -423,6 +423,12 @@ impl Store {
         std::fs::rename(from, to.join(doc))
     }
 
+    /// Keeps `bytes`, which can be no version of the document at `path`, in `lost/`.
+    pub(super) fn put_aside(&self, path: &Path, bytes: &[u8], now_ms: u64) -> std::io::Result<()> {
+        let at = self.dir.join("lost").join(now_ms.to_string()).join(doc_id(&path.to_string_lossy()));
+        self.save(&at.join(format!("{}.late", rapp_net::crypto::random_hex(4))), bytes, false)
+    }
+
     /// Drops what was settled, changed and answered long ago in folder `id`; how many bytes the copies take that a person has
     /// to choose about yet.
     fn prune_asks(&self, id: &str, now_ms: u64) -> u64 {
