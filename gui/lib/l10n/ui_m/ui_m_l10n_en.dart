@@ -1792,9 +1792,6 @@ class UiML10nEn extends UiML10n {
   String get overviewCanvas => 'Canvas';
 
   @override
-  String get overviewProject => 'Project';
-
-  @override
   String overviewSessions(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

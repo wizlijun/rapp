@@ -2116,7 +2116,6 @@
   "@overviewCanvas": {
     "description": "术语表 46"
   },
-  "overviewProject": "Project",
   "overviewSessions": "{count, plural, =1{1 session} other{{count} sessions}}",
   "@overviewSessions": {
     "placeholders": {

@@ -462,7 +462,6 @@
   "overviewFreeZone": "フリーゾーン",
   "overviewOtherProjects": "ほかのプロジェクト {count} 件",
   "overviewCanvas": "キャンバス",
-  "overviewProject": "プロジェクト",
   "overviewSessions": "セッション {count} 件",
   "overviewWaiting": "あなた待ち",
   "overviewDisconnected": "切断 {count}",

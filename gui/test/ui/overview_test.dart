@@ -15,6 +15,7 @@ import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/term/term_session_port.dart';
 import 'package:rapp/embed/traffic_label.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/l10n/language.dart';
 import 'package:rapp/labels.dart';
 import 'package:rapp/load_model.dart';
 import 'package:rapp/platform_caps.dart';
@@ -44,6 +45,7 @@ import '../ai_usage_fixture.dart';
 import '../canvas/fake_canvas.dart' show FakePane;
 import '../fakes.dart';
 import 'helpers.dart';
+import 'pm_center.dart';
 
 void main() {
   late FakeTransport t;
@@ -155,6 +157,8 @@ void main() {
   Finder inside(String key, Finder f) => find.descendant(of: find.byKey(Key(key)), matching: f);
 
   Text valueOf(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(Key('$key-value')));
+
+  String titleOf(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(Key('$key-title'))).data!;
 
   BoxDecoration deco(WidgetTester tester, String key) =>
       tester.widget<Container>(find.byKey(Key(key))).decoration! as BoxDecoration;
@@ -2375,7 +2379,7 @@ void main() {
       expect(values['count-compute']!.$2, FontWeight.w600);
       expect(titles.values.toSet(), hasLength(1), reason: '$titles');
       expect(lines.values.toSet(), hasLength(1), reason: '$lines');
-      // The project's name is the one value cut with an ellipsis; the numbers never are.
+      // Who runs the project is the one value cut with an ellipsis; the numbers never are.
       expect(cuts['count-project'], TextOverflow.ellipsis);
       for (final k in keys.skip(1)) {
         expect(cuts[k], isNot(TextOverflow.ellipsis), reason: k);
@@ -2388,7 +2392,10 @@ void main() {
     s.switchProject(p.a);
     await show(tester);
     expect(find.byKey(const Key('counts')), findsOneWidget);
-    expect(valueOf(tester, 'count-project').data, '甲');
+    // No center service in these tests: who runs it cannot be read.
+    // (The test font is wide: at this width it leaves the title no room for the project's name.)
+    expect(titleOf(tester, 'count-project'), endsWith('项目经理'));
+    expect(valueOf(tester, 'count-project').data, '—');
     expect(inside('count-project', find.text('2 个会话')), findsOneWidget);
     expect(valueOf(tester, 'count-waiting').data, '0');
     expect(valueOf(tester, 'count-busy').data, '2/0');
@@ -2673,7 +2680,8 @@ void main() {
     final p = await twoProjects(tester);
     s.switchFreeZone();
     await show(tester);
-    expect(valueOf(tester, 'count-project').data, '自由区');
+    expect(titleOf(tester, 'count-project'), '自由区 · 畅想家');
+    expect(valueOf(tester, 'count-project').data, '—');
     expect(valueOf(tester, 'count-busy').data, '1/0');
     expect(find.byKey(const Key('column-m1')), findsNothing);
     expect(find.byKey(const Key('column-m2')), findsOneWidget);
@@ -2861,7 +2869,7 @@ void main() {
     await tester.pumpAndSettle();
     expect((s.currentProject, s.overview, s.panel), (ids.last, true, null));
     expect(s.focusProject, isNull);
-    expect(valueOf(tester, 'count-project').data, '项目11');
+    expect(titleOf(tester, 'count-project'), endsWith('项目经理'));
   });
 
   testWidgets('自由区 cell: first in 全部 whenever there is a project; a tap lands on its 全景 like a project\'s '
@@ -4144,31 +4152,27 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  // ---- 项目经理 on the 项目 block (ctx-project-pm; it took the place of 画布, which has its own block) ----
+  // ---- who runs the project, large on the 项目 block (SF-261221-01) ----
 
   for (final (os, width) in [('macos', 1280.0), ('ios', 390.0)]) {
-    testWidgets('项目经理 on the 项目 block, $width wide: at its top right, and a tap opens the picker', (tester) async {
+    testWidgets('the 项目 block, $width wide: the large word is the 项目经理, and a tap on it opens the picker', (tester) async {
       await bootCanvas(tester, os);
       final other = s.createProject('乙')!;
       s.switchProject(other.id);
       tester.view.physicalSize = Size(width, 844);
       await tester.pump(const Duration(milliseconds: 100));
       final project = rectOf(tester, 'count-project');
-      // 画布 is no longer on the block: its own block, beside it, opens the canvas.
-      expect(find.byKey(const Key('count-project-canvas')), findsNothing);
       expect(find.byKey(const Key('count-canvas')), findsOneWidget);
-      final chip = find.byKey(const Key('count-project-pm'));
-      expect(chip.hitTestable(), findsOneWidget);
-      final at = tester.getRect(chip);
+      final name = find.byKey(const Key('count-project-pm'));
+      expect(name.hitTestable(), findsOneWidget);
+      final at = tester.getRect(name);
       expect(project.contains(at.topLeft) && project.contains(at.bottomRight), isTrue, reason: '$at in $project');
-      expect(at.right, greaterThan(project.center.dx), reason: 'top right');
-      expect(at.width, lessThanOrEqualTo(112));
-      // The 项目 block's title keeps its room.
-      expect(tester.getRect(find.byKey(const Key('count-project-title'))).overlaps(at), isFalse,
-          reason: '${tester.getRect(find.byKey(const Key('count-project-title')))} $at $project');
-      // No center service in these tests: nothing read, so it says only what it is, and the picker says why.
-      expect(find.descendant(of: chip, matching: find.text('项目经理')), findsOneWidget);
-      await tester.tap(chip);
+      expect(find.descendant(of: name, matching: find.byKey(const Key('count-project-value'))), findsOneWidget);
+      expect(at.width, greaterThanOrEqualTo(44), reason: 'wide enough for a finger, even at 「—」');
+      expect(titleOf(tester, 'count-project'), endsWith('项目经理'));
+      // No center service in these tests: nothing read, so no name, and the picker says why.
+      expect(valueOf(tester, 'count-project').data, '—');
+      await tester.tap(name);
       await tester.pumpAndSettle();
       expect(find.text('乙 的项目经理'), findsOneWidget);
       expect(find.byKey(const Key('pm-blocked')), findsOneWidget);
@@ -4179,7 +4183,7 @@ void main() {
     });
   }
 
-  testWidgets('项目经理 on the 项目 block only in a project, 畅想家 in 自由区, wherever a canvas can be shown or not', (tester) async {
+  testWidgets('项目经理 in a project, 畅想家 in 自由区, neither in 全部, wherever a canvas can be shown or not', (tester) async {
     await bootCanvas(tester, 'macos');
     expect(find.byKey(const Key('count-project-pm')), findsOneWidget);
     expect(find.byKey(const Key('count-gardener')), findsNothing);
@@ -4187,15 +4191,8 @@ void main() {
     await tester.pump();
     expect(find.byKey(const Key('count-project')), findsOneWidget);
     expect(find.byKey(const Key('count-project-pm')), findsNothing);
-    // 自由区 has its 畅想家 in the same place; nothing read here (no center service), so it says what it is.
-    final gardener = find.byKey(const Key('count-gardener'));
-    expect(gardener.hitTestable(), findsOneWidget);
-    expect(find.descendant(of: gardener, matching: find.text('畅想家')), findsOneWidget);
-    final block = rectOf(tester, 'count-project');
-    final at = tester.getRect(gardener);
-    expect(block.contains(at.topLeft) && block.contains(at.bottomRight), isTrue, reason: '$at in $block');
-    expect(at.right, greaterThan(block.center.dx), reason: 'top right');
-    await tester.tap(gardener);
+    expect(titleOf(tester, 'count-project'), '自由区 · 畅想家');
+    await tester.tap(find.byKey(const Key('count-gardener')));
     await tester.pumpAndSettle();
     expect(find.text('自由区的畅想家'), findsOneWidget);
     expect(find.byKey(const Key('pm-blocked')), findsOneWidget);
@@ -4203,22 +4200,216 @@ void main() {
     await tester.pumpAndSettle();
     s.leaveProject();
     await tester.pump();
+    expect(find.byKey(const Key('count-project')), findsNothing, reason: '全部 has no such block');
     expect(find.byKey(const Key('count-project-pm')), findsNothing);
-    expect(find.byKey(const Key('count-gardener')), findsNothing, reason: '全部 has neither');
+    expect(find.byKey(const Key('count-gardener')), findsNothing);
     caps = const PlatformCaps(hasService: true, canvas: CanvasHost.none);
     s.switchProject(s.projects.first.id);
     await tester.pump();
     expect(find.byKey(const Key('count-project-pm')), findsOneWidget);
-    expect(find.byKey(const Key('count-gardener')), findsNothing);
-    // A tap on the rest of the 项目 block still opens the 项目 page.
-    caps = PlatformCaps.forOs('macos');
-    s.notifyListeners();
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('count-project-value')));
-    await tester.pump();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(s.canvas, isNull);
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  group('the 项目 block with a center service', () {
+    late PmSync sync;
+    late ({String a, String b}) p;
+
+    /// 甲 (m1: a1, a2) and 乙 (m2: b1), read as [doc] says. 森·太一 is on duty on m1 (mini); m2 (gpu) has no Host.
+    Future<void> bootPms(WidgetTester tester, Map<String, Object?> Function(String a) doc, {double width = 1900, Locale? locale}) async {
+      hosts = [
+        {'id': 'm1', 'name': 'mini'},
+        {'id': 'm2', 'name': 'gpu'},
+      ];
+      sync = PmSync(tmp.path);
+      addTearDown(sync.dispose);
+      await boot(tester, apps: ['m1/a1', 'm1/a2', 'm2/b1', 'm2/free'], stateSync: sync);
+      answerPms(t);
+      for (var i = 1; i <= 4; i++) {
+        frame(i);
+      }
+      final a = s.createProject('甲')!, b = s.createProject('乙')!;
+      s.addMember(a.id, const AppRef('m1', 'a1', 'a1'));
+      s.addMember(a.id, const AppRef('m1', 'a2', 'a2'));
+      s.addMember(b.id, const AppRef('m2', 'b1', 'b1'));
+      p = (a: a.id, b: b.id);
+      hostOnDuty(s, 'm1', '森·太一');
+      sync.pmLink.doc = doc(a.id);
+      s.switchProject(a.id);
+      if (!s.overview) s.toggleOverview();
+      tester.view.physicalSize = Size(width, 900);
+      final home = Scaffold(body: Overview(state: s));
+      await tester.pumpWidget(locale == null
+          ? wrap(home)
+          : MaterialApp(
+              localizationsDelegates: l10nDelegates,
+              supportedLocales: supportedLocales,
+              locale: locale,
+              theme: themeDataFor(RappTheme.matrix),
+              home: home,
+            ));
+      await tester.pump();
+      await tester.runAsync(() => s.projectPms.refresh());
+      await tester.pump();
+    }
+
+    Map<String, Object?> both(String a) => {
+      'v': 1,
+      'projects': {
+        a: {'pm': 'm1'},
+      },
+      'free': {'gardener': 'm1'},
+    };
+
+    String sub(WidgetTester tester) =>
+        tester.widget<Text>(find.descendant(of: find.byKey(const Key('count-project-sub')), matching: find.byType(Text))).data!;
+    Color? subColour(WidgetTester tester) => tester
+        .widget<Text>(find.descendant(of: find.byKey(const Key('count-project-sub')), matching: find.byType(Text)))
+        .style
+        ?.color;
+
+    testWidgets('a project: its 项目经理 large, the project in the title, the device and the sessions below', (tester) async {
+      await bootPms(tester, both);
+      expect(titleOf(tester, 'count-project'), '甲 · 项目经理');
+      expect(valueOf(tester, 'count-project').data, '森·太一');
+      expect(valueOf(tester, 'count-project').style!.color, tokens(tester).text);
+      expect(sub(tester), 'mini · 2 个会话');
+      expect(subColour(tester), tokens(tester).muted);
+    });
+
+    testWidgets('自由区: its 畅想家 large', (tester) async {
+      await bootPms(tester, both);
+      s.switchFreeZone();
+      await tester.pump();
+      expect(titleOf(tester, 'count-project'), '自由区 · 畅想家');
+      expect(valueOf(tester, 'count-project').data, '森·太一');
+      expect(sub(tester), 'mini · 1 个会话');
+    });
+
+    testWidgets('nobody yet: 设项目经理 and 设畅想家, muted, with the sessions only', (tester) async {
+      await bootPms(tester, (_) => {'v': 1, 'projects': <String, Object?>{}});
+      expect(valueOf(tester, 'count-project').data, '设项目经理');
+      expect(valueOf(tester, 'count-project').style!.color, tokens(tester).muted);
+      expect(sub(tester), '2 个会话');
+      s.switchFreeZone();
+      await tester.pump();
+      expect(valueOf(tester, 'count-project').data, '设畅想家');
+      expect(sub(tester), '1 个会话');
+    });
+
+    testWidgets('no Host on duty: the device\'s name large, and a warning in its line', (tester) async {
+      await bootPms(tester, (a) => {
+        'v': 1,
+        'projects': {
+          a: {'pm': 'm2'},
+        },
+      }, width: 2600);
+      expect(valueOf(tester, 'count-project').data, 'gpu');
+      expect(sub(tester), '没有在岗的 Host · 2 个会话');
+      expect(subColour(tester), tokens(tester).warn);
+      // Where both do not fit, the warning stays.
+      tester.view.physicalSize = const Size(1194, 900);
+      await tester.pump();
+      expect(sub(tester), '没有在岗的 Host');
+    });
+
+    testWidgets('an offline 项目经理 says so, in the warning colour', (tester) async {
+      offline = {'m2'};
+      await bootPms(tester, (a) => {
+        'v': 1,
+        'projects': {
+          a: {'pm': 'm2'},
+        },
+      });
+      expect(valueOf(tester, 'count-project').data, 'gpu');
+      expect(sub(tester), '不在线 · 2 个会话');
+      expect(subColour(tester), tokens(tester).warn);
+    });
+
+    testWidgets('a tap on the name opens the picker; anywhere else opens the 项目 page', (tester) async {
+      await bootPms(tester, both);
+      await tester.tap(find.byKey(const Key('count-project-value')));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('甲 的项目经理'), findsOneWidget);
+      expect(s.panel, isNull);
+      await tester.tap(find.byKey(const Key('pm-close')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AlertDialog), findsNothing);
+      // Its title, its line, and the room right of the name.
+      final block = rectOf(tester, 'count-project');
+      final value = tester.getRect(find.byKey(const Key('count-project-pm')));
+      for (final at in [
+        tester.getCenter(find.byKey(const Key('count-project-title'))),
+        tester.getCenter(find.byKey(const Key('count-project-sub'))),
+        Offset(block.right - 6, value.center.dy),
+      ]) {
+        s.closePanel();
+        s.focusProject = null;
+        await tester.tapAt(at);
+        await tester.pump();
+        expect((s.panel, s.focusProject), (PanelTab.projects, p.a), reason: '$at');
+        expect(find.byType(AlertDialog), findsNothing);
+      }
+      s.closePanel();
+      s.switchFreeZone();
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('count-project-title')));
+      await tester.pump();
+      expect(s.panel, PanelTab.projects);
+    });
+
+    testWidgets('a long project name is cut, 「· 项目经理」 never is', (tester) async {
+      await bootPms(tester, both, width: 1500);
+      s.renameProject(p.a, '一个名字特别特别长的项目，长到放不下');
+      await tester.pump();
+      final title = titleOf(tester, 'count-project');
+      expect(title, startsWith('一个'));
+      expect(title, endsWith('…·项目经理'));
+      expect(tester.getRect(find.byKey(const Key('count-project-title'))).right,
+          lessThanOrEqualTo(rectOf(tester, 'count-project').right));
+    });
+
+    testWidgets('a short project name stays whole where the spaces around the dot are all that is too much', (tester) async {
+      await bootPms(tester, both, width: 1194);
+      expect(titleOf(tester, 'count-project'), '甲·项目经理');
+    });
+
+    testWidgets('a screen reader hears who first, and finds the name as a button of its own', (tester) async {
+      final handle = tester.ensureSemantics();
+      await bootPms(tester, both);
+      expect(find.bySemanticsLabel('项目经理 森·太一，甲，2 个会话'), findsOneWidget);
+      final name = tester.getSemantics(find.bySemanticsLabel('项目经理：森·太一 · mini'));
+      expect(name.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      handle.dispose();
+    });
+
+    for (final (locale, title, free, set, line) in [
+      (const Locale('en'), '甲 · Project manager', 'Free zone · Gardener', 'Set gardener', 'mini · 2 sessions'),
+      (const Locale('ja'), '甲 · プロジェクトマネージャー', 'フリーゾーン · ガーデナー', 'ガーデナーを設定', 'mini · セッション 2 件'),
+    ]) {
+      testWidgets('in ${locale.languageCode}', (tester) async {
+        await bootPms(
+            tester,
+            (a) => {
+                  'v': 1,
+                  'projects': {
+                    a: {'pm': 'm1'},
+                  },
+                },
+            width: 3000,
+            locale: locale);
+        expect(titleOf(tester, 'count-project'), title);
+        expect(valueOf(tester, 'count-project').data, '森·太一');
+        expect(sub(tester), line);
+        s.switchFreeZone();
+        await tester.pump();
+        expect(titleOf(tester, 'count-project'), free);
+        expect(valueOf(tester, 'count-project').data, set);
+      });
+    }
   });
 
   testWidgets('tapping 画布 on a tablet opens a page of the browser that can drag', (tester) async {
