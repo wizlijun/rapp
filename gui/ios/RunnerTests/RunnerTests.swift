@@ -787,6 +787,144 @@ class ReaderTests: XCTestCase {
     XCTAssertEqual(blocked, "blocked", "not even the app's own script reaches the network")
   }
 
+  /// JSON of the document [text], as the app gives it.
+  private func doc(_ text: String) throws -> String {
+    let doc = ["kind": "markdown", "name": "a.md", "ext": "md", "text": text]
+    return String(data: try JSONSerialization.data(withJSONObject: doc), encoding: .utf8)!
+  }
+
+  private let updateWords = ##"{"below":{"one":"1 below","many":"{n} below"},"above":{"one":"1 above","many":"{n} above"}}"##
+
+  /// What [body] gives in the page of [pane], asked until it is what is [wanted] (at most 10 s): the last answer.
+  @MainActor private func ask<T: Equatable>(_ pane: ReaderPane, _ body: String, until wanted: T) async throws -> T? {
+    var last: T?
+    for _ in 0..<200 {
+      last = (try? await pane.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page)) as? T
+      if last == wanted { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    return last
+  }
+
+  private let shownText = "return [...document.querySelectorAll('#doc p')].map(p => p.textContent).join('|')"
+
+  /// [pane] in a window of its own, as large as a phone's.
+  @MainActor private func show(_ pane: ReaderPane) -> UIWindow {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+    window.rootViewController = UIViewController()
+    pane.web.frame = window.bounds
+    window.rootViewController!.view.addSubview(pane.web)
+    window.isHidden = false
+    return window
+  }
+
+  /// Pictures above what is being read come in a moment after the text: iOS may lose one of two moves so close together.
+  @MainActor func testPicturesThatComeInLaterDoNotMoveWhatIsRead() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    var blocks = (0..<100).map { "第 \($0) 段 " + String(repeating: "字", count: 20 + $0 * 37 % 90) }
+    let page = ReaderPane(file, doc: try doc(blocks.joined(separator: "\n\n")), theme: "{}", pages: AppPages(root: shipped))
+    let window = show(page)
+    defer { window.isHidden = true }
+    let count = try await ask(page, "return document.querySelectorAll('#doc p').length", until: 100)
+    XCTAssertEqual(count, 100)
+    let top = "return Math.round([...document.querySelectorAll('#doc p')].find(p => p.textContent.startsWith('第 50 段')).getBoundingClientRect().top)"
+    _ = try await page.web.callAsyncJavaScript(
+      "[...document.querySelectorAll('#doc p')][50].scrollIntoView(); window.scrollBy(0, 5)", arguments: [:], contentWorld: .page)
+    try await Task.sleep(nanoseconds: 500_000_000)
+    for round in 0..<8 {
+      let png = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 160)).pngData { $0.fill(CGRect(x: 0, y: 0, width: 50, height: 50)) }
+      try png.write(to: dir.appendingPathComponent("p\(round).png"))
+      blocks.insert(contentsOf: ["![p](p\(round).png)", "新 \(round)"], at: 0)
+      page.update(try doc(blocks.joined(separator: "\n\n")), words: updateWords)
+      let there = try await ask(page, "return document.querySelectorAll('#doc img').length === \(round + 1) && [...document.querySelectorAll('#doc img')].every(i => i.naturalHeight > 0)", until: true)
+      XCTAssertEqual(there, true)
+      try await Task.sleep(nanoseconds: 1_000_000_000)
+      let now = try await page.web.callAsyncJavaScript(top, arguments: [:], contentWorld: .page) as? Int
+      XCTAssertEqual(Double(now ?? 0), -5, accuracy: 1, "round \(round)")
+    }
+  }
+
+  /// A newer text goes into the page that is there (live documents spec §6.2), and what is being read stays where it is.
+  @MainActor func testAReaderIsUpdatedInPlace() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = ReaderPane(file, doc: try doc("甲\n\n乙"), theme: "{}", pages: AppPages(root: shipped))
+    let window = show(page)
+    defer { window.isHidden = true }
+    var told = [String]()
+    page.told = { name, _ in told.append(name) }
+    // Before the page is up: it begins with the newer one.
+    page.update(try doc("甲\n\n丙"), words: updateWords)
+    let first = try await ask(page, shownText, until: "甲|丙")
+    XCTAssertEqual(first, "甲|丙")
+    _ = try await page.web.callAsyncJavaScript("window.sameOne = true", arguments: [:], contentWorld: .page)
+    let long = (0..<100).map { "第 \($0) 段 " + String(repeating: "字", count: 20 + $0 * 37 % 90) }
+    page.update(try doc(long.joined(separator: "\n\n")), words: updateWords)
+    let count = try await ask(page, "return document.querySelectorAll('#doc p').length", until: 100)
+    XCTAssertEqual(count, 100)
+    let top = "return Math.round([...document.querySelectorAll('#doc p')].find(p => p.textContent.startsWith('第 50 段')).getBoundingClientRect().top)"
+    _ = try await page.web.callAsyncJavaScript(
+      "[...document.querySelectorAll('#doc p')][50].scrollIntoView(); window.scrollBy(0, 5)", arguments: [:], contentWorld: .page)
+    let before = try await ask(page, top, until: -5)
+    XCTAssertEqual(before, -5)
+    try await Task.sleep(nanoseconds: 500_000_000)  // the scroll view, in this process, has it too
+    page.update(try doc(((0..<20).map { "新 \($0)" } + long).joined(separator: "\n\n")), words: updateWords)
+    let more = try await ask(page, "return document.querySelectorAll('#doc p').length", until: 120)
+    XCTAssertEqual(more, 120)
+    try await Task.sleep(nanoseconds: 1_000_000_000)
+    let after = try await page.web.callAsyncJavaScript(top, arguments: [:], contentWorld: .page) as? Int
+    XCTAssertEqual(Double(after ?? 0), -5, accuracy: 1, "20 paragraphs before it: what is being read does not move")
+    let moved = try await page.web.callAsyncJavaScript(
+      "return document.querySelector('#moved').textContent", arguments: [:], contentWorld: .page) as? String
+    XCTAssertEqual(moved, "1 above")
+    let same = try await page.web.callAsyncJavaScript("return window.sameOne === true", arguments: [:], contentWorld: .page) as? Bool
+    XCTAssertEqual(same, true, "not loaded again")
+    XCTAssertEqual(told, [])
+  }
+
+  /// The system took the page's process, and the page is loaded again: it shows the document as it is by now.
+  @MainActor func testAReloadedReaderShowsTheLatestDocument() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = ReaderPane(file, doc: try doc("旧"), theme: "{}", pages: AppPages(root: shipped))
+    let old = try await ask(page, shownText, until: "旧")
+    XCTAssertEqual(old, "旧")
+    page.update(try doc("新"), words: updateWords)
+    let new = try await ask(page, shownText, until: "新")
+    XCTAssertEqual(new, "新")
+    _ = try await page.web.callAsyncJavaScript("window.sameOne = true", arguments: [:], contentWorld: .page)
+    page.web.reload()
+    let again = try await ask(page, "return window.sameOne ? 'not yet' : (() => { \(shownText) })()", until: "新")
+    XCTAssertEqual(again, "新")
+  }
+
+  /// A newer text that comes while the page is loaded again after its process ended is for the new page: no failure.
+  @MainActor func testAnUpdateWhileThePageComesBackWaitsForIt() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = ReaderPane(file, doc: try doc("旧"), theme: "{}", pages: AppPages(root: shipped))
+    let old = try await ask(page, shownText, until: "旧")
+    XCTAssertEqual(old, "旧")
+    var told = [String]()
+    page.told = { name, _ in told.append(name) }
+    // As after its process ended: a page with nothing of the reader in it.
+    _ = try await page.web.callAsyncJavaScript("delete window.rapp; window.rapp = undefined", arguments: [:], contentWorld: .page)
+    page.webViewWebContentProcessDidTerminate(page.web)
+    page.update(try doc("新"), words: updateWords)
+    let new = try await ask(page, shownText, until: "新")
+    XCTAssertEqual(new, "新")
+    XCTAssertEqual(told, [])
+  }
+
+  /// The page could not take the newer text: the app is told, and shows the document its own way.
+  @MainActor func testAnUpdateThatThrowsGivesUp() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = ReaderPane(file, doc: try doc("甲"), theme: "{}", pages: AppPages(root: shipped))
+    let up = try await ask(page, shownText, until: "甲")
+    XCTAssertEqual(up, "甲")
+    let failed = expectation(description: "readerFailed")
+    page.told = { name, _ in if name == "readerFailed" { failed.fulfill() } }
+    page.update("{", words: updateWords)
+    await fulfillment(of: [failed], timeout: 10)
+  }
+
   /// The canvas page asks for two things only, right after a tap or a drag (canvas spec §10); nothing else goes anywhere.
   func testCanvasTakesOnlyOpenAndPlaceRightAfterATap() throws {
     let open = "rapp-do:open?node=c2%2Fk%2Fitem%3A1"

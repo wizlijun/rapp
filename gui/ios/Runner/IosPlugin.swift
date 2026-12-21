@@ -188,6 +188,11 @@ final class IosPlugin: NSObject, FlutterPlugin {
     case "readerBeside":
       if let id = args["id"] as? String, let state = args["state"] as? String { readers.object(forKey: id as NSString)?.beside(state) }
       result(true)
+    case "readerUpdate":
+      if let id = args["id"] as? String, let doc = args["doc"] as? String, let words = args["words"] as? String {
+        readers.object(forKey: id as NSString)?.update(doc, words: words)
+      }
+      result(true)
     case "readerPanel":
       if let id = args["id"] as? String { readers.object(forKey: id as NSString)?.panel(args["panel"] as? String) }
       result(true)

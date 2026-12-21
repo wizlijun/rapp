@@ -231,6 +231,12 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 readers[call.argument<String>("id")]?.beside(call.argument<String>("state") ?: "{}")
                 result.success(null)
             }
+            "readerUpdate" -> {
+                val doc = call.argument<String>("doc")
+                val words = call.argument<String>("words")
+                if (doc != null && words != null) readers[call.argument<String>("id")]?.update(doc, words)
+                result.success(null)
+            }
             "readerPanel" -> {
                 readers[call.argument<String>("id")]?.panel(call.argument<String>("panel"))
                 result.success(null)
