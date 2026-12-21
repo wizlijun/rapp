@@ -307,6 +307,54 @@ describe('what is being read does not move', () => {
     main().querySelector('img')!.dispatchEvent(new Event('load'))
     expect(child('第 20 段').getBoundingClientRect().top).toBe(top)
   })
+  /** 20 paragraphs and a picture come in above; then iOS loses the first of the two moves, as it does when they come close. */
+  function movedTwice() {
+    const page = layOut(), blocks = paras(40)
+    vi.useFakeTimers()
+    let loaded = false
+    page.height = e => (e.querySelector('img') && loaded ? 400 : 100)
+    reader.show(doc(text(blocks)), base)
+    page.scroll = 2050
+    const top = child('第 20 段').getBoundingClientRect().top
+    reader.update(doc(text(['![图](a.png)', ...paras(20, 100), ...blocks])), words)
+    loaded = true
+    main().querySelector('img')!.dispatchEvent(new Event('load'))
+    expect(child('第 20 段').getBoundingClientRect().top).toBe(top)
+    return { page, top }
+  }
+  it('nor when the system takes back one of the moves', () => {
+    const { page, top } = movedTwice()
+    page.scroll -= 2100
+    vi.advanceTimersByTime(1000)
+    expect(child('第 20 段').getBoundingClientRect().top).toBe(top)
+  })
+  it('a move taken back only for a moment is not made twice', () => {
+    const { page, top } = movedTwice()
+    page.scroll -= 300
+    vi.advanceTimersByTime(70)
+    vi.advanceTimersByTime(1000)
+    expect(child('第 20 段').getBoundingClientRect().top).toBe(top)
+  })
+  it('at the end of the document, where the page can go no further, it is let be', () => {
+    const page = layOut(), blocks = paras(12)
+    vi.useFakeTimers()
+    let end = 400, asked = 0
+    vi.mocked(window.scrollBy).mockImplementation(((_x: number, y: number) => { asked++; page.scroll = Math.min(end, page.scroll + y) }) as typeof window.scrollBy)
+    vi.mocked(window.scrollTo).mockImplementation(((_x: number, y: number) => { asked++; page.scroll = Math.min(end, y) }) as typeof window.scrollTo)
+    reader.show(doc(text(blocks)), base)
+    page.scroll = 350
+    reader.update(doc(text(['新', ...blocks])), words)
+    vi.advanceTimersByTime(5000)
+    expect(page.scroll).toBe(400)
+    expect(asked).toBeLessThan(10)
+  })
+  it('a person who scrolls right after is let go', () => {
+    const { page } = movedTwice()
+    page.scroll += 37
+    const there = page.scroll
+    vi.advanceTimersByTime(5000)
+    expect(page.scroll).toBe(there)
+  })
   it('but once the person has scrolled, nothing pulls back', () => {
     const page = layOut(), blocks = paras(40)
     reader.show(doc(text(blocks)), base)

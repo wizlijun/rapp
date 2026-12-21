@@ -60,6 +60,9 @@ const TOLD_FOR = 3000
 /** How long what changed is marked, and how long what is being read is held still for pictures that come in late. */
 const MARKED_FOR = 4000
 
+/** When to look again whether the page is where it was moved to (ms). */
+const CHECKS = [60, 200, 500]
+
 /** A piece on the page. */
 interface Drawn {
   key: string
@@ -418,24 +421,48 @@ export function createReader(document: Document): Reader {
   // ---- a newer text (live documents spec §6.2) -----------------------------------------------------------------------------
 
   /** What is being read: where [node] is to stay, as long as nobody scrolls. */
-  let held: { node: Element; top: number; scroll: number; until: number } | null = null
+  let held: Held | null = null
+  let checks: ReturnType<typeof setTimeout>[] = []
+  interface Held {
+    node: Element
+    top: number
+    /** Where the page is scrolled to by now, and how far it was moved to get there, each time. */
+    scroll: number
+    moves: number[]
+    until: number
+  }
 
-  /** Moves the page so that what is being read is where it was: something above it has another height now. */
+  /**
+   * Moves the page so that what is being read is where it was: something above it has another height now. iOS scrolls in
+   * another process, and of two moves close together it may take one back; so where the page is, is looked at again.
+   */
   function holdStill() {
     if (!held) return
-    if (window.scrollY !== held.scroll || Date.now() > held.until || !held.node.isConnected) {
+    const off = Math.abs(held.scroll - window.scrollY), all = held.moves.reduce((a, b) => a + b, 0)
+    const byTheSystem = [...held.moves, all].some(m => Math.abs(off - Math.abs(m)) <= 1)
+    if ((off > 1 && !byTheSystem) || Date.now() > held.until || !held.node.isConnected) {
       held = null
       return
     }
     const by = held.node.getBoundingClientRect().top - held.top
-    if (by !== 0) window.scrollBy(0, by)
+    if (Math.abs(by) < 0.5) return
+    const before = window.scrollY
+    // The first is relative, so that it goes with a page that still glides; one more says where, which can be said twice.
+    if (held.moves.length === 0) window.scrollBy(0, by)
+    else window.scrollTo(window.scrollX, before + by)
+    if (off <= 1) held.moves.push(by)
     held.scroll = window.scrollY
+    checks.forEach(clearTimeout)
+    // At the end of the document it goes no further: nothing to look at again.
+    checks = Math.abs(held.scroll - before) < 0.5 ? [] : CHECKS.map(ms => setTimeout(holdStill, ms))
   }
   main.addEventListener('load', holdStill, true)
+  // Told before it is painted: a picture has its height before it is all there.
+  if (window.ResizeObserver) new window.ResizeObserver(() => holdStill()).observe(main)
 
   /** From now on [node] stays at [top] on the screen. */
   function hold(node: Element | undefined, top: number) {
-    held = node ? { node, top, scroll: window.scrollY, until: Date.now() + MARKED_FOR } : null
+    held = node ? { node, top, scroll: window.scrollY, moves: [], until: Date.now() + MARKED_FOR } : null
     holdStill()
   }
 
