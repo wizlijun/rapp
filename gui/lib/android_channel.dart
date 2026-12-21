@@ -109,6 +109,22 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
       _channel.invokeMethod<void>('readerUpdate', {'id': id, 'doc': doc, 'words': words});
 
   @override
+  Future<void> readerMenu(String id, List<({String act, String label})> items) => _channel.invokeMethod<void>('readerMenu', {
+    'id': id,
+    'items': [
+      for (final i in items) {'act': i.act, 'label': i.label},
+    ],
+  });
+
+  @override
+  Future<void> readerNotes(String id, String notes, String words) =>
+      _channel.invokeMethod<void>('readerNotes', {'id': id, 'notes': notes, 'words': words});
+
+  @override
+  Future<bool> readerGoTo(String id, String key) async =>
+      await _channel.invokeMethod<bool>('readerGoTo', {'id': id, 'key': key}) ?? false;
+
+  @override
   Stream<PageEvent> get pageEvents {
     _listen();
     return _readers!.stream;
