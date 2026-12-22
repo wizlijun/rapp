@@ -1969,7 +1969,9 @@ pub(super) mod tests {
     enum Swaps {
         /// As they do here.
         Here,
-        /// In two steps, as on Windows (`swap::in_two`), with up to two milliseconds in between.
+        /// In two steps, as on Windows (`swap::in_two`), with up to two milliseconds in between. Not run on Windows
+        /// (`three_hundred_rounds_as_on_windows`).
+        #[cfg_attr(windows, allow(dead_code))]
         InTwo,
         /// In two steps, the second one over what is there: what `ReplaceFileW` seems to do (step 2 spec §6.1).
         OverInTwo,
@@ -2095,6 +2097,13 @@ pub(super) mod tests {
     }
 
     /// The swaps in two steps as on Windows, here too, and the other one in that moment.
+    ///
+    /// Not on Windows: there the swap already is in two steps and in the way of the other one for real, and
+    /// `three_hundred_rounds` is that (Windows round 5, report-5: 8 runs of 8, 24 trips with 0 lost, real os error 5 3–60
+    /// times a trip, all waited for, at most 23–69 ms). This one puts its moments and its os error 5 on top of those; in the
+    /// trip of `renamed` 29–31 of 300 were `Conflict` then, and done + same 269–270, on the line of > 270: two failures on top
+    /// of each other, not what the product does. Here, where the swap is one step, it is how the Windows way is run.
+    #[cfg(not(windows))]
     #[test]
     fn three_hundred_rounds_as_on_windows() {
         rounds(300, in_place, Swaps::InTwo);
