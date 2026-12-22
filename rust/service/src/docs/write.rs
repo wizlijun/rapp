@@ -29,6 +29,8 @@ const MORE: usize = 50;
 const KEPT: usize = 8;
 /// How often it is tried to put back what they wrote after that.
 const BACK: usize = 50;
+/// And how often more, a while later each, when the file is in use; then it goes back when the service starts again.
+const AGAIN: usize = 5;
 /// An empty file is given this much to be filled: some programs empty one before they write it.
 const EMPTY: Duration = Duration::from_secs(1);
 
@@ -580,6 +582,12 @@ impl Shared {
         opts.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, if like.is_some() { 0o600 } else { 0o666 });
+        // So that it can be given the access list of the one it is to replace.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::access_mode(
+            &mut opts,
+            windows_sys::Win32::Foundation::GENERIC_WRITE | windows_sys::Win32::Storage::FileSystem::WRITE_DAC,
+        );
         let made = opts.open(temp).and_then(|mut f| {
             f.write_all(bytes)?;
             if let Some(orig) = like {
@@ -596,13 +604,19 @@ impl Shared {
 
     /// Puts the file with somebody else's words back in the place of `ours`. Whether it is there (or there was none).
     fn put_back(self: &Arc<Self>, real: &Path, theirs: Option<Old>, ours: &[u8]) -> bool {
+        self.put_back_tries(real, theirs, ours, AGAIN)
+    }
+
+    /// `put_back`; when the file is in use, it is tried `tries` times more, a while later each.
+    fn put_back_tries(self: &Arc<Self>, real: &Path, theirs: Option<Old>, ours: &[u8], tries: usize) -> bool {
         let Some(mut old) = theirs else { return true };
         let who = Who { name: None, how: How::External, cli: false };
         let job = Job { real, mid: None, who: &who, companion: place::is_note(real) };
         // What is thought to be in the file, and what goes there instead of the old one as it is.
         let (mut there, mut all) = (ours.to_vec(), None::<Vec<u8>>);
-        // Whether theirs can never go back: another file took the place of the document, or there is none any more.
-        let (mut back, mut no_place) = (false, false);
+        // Whether theirs can never go back: another file took the place of the document, or there is none any more. Or not
+        // now: the file is in use.
+        let (mut back, mut no_place, mut in_use) = (false, false, false);
         for _ in 0..BACK {
             let put = if let Some(all) = all.take() {
                 let Ok(Some(new)) = self.exchange(&job, Some(&there), &all) else { continue };
@@ -617,7 +631,14 @@ impl Shared {
                 if let Err(e) = self.writing.swap(&old.flight.temp, real) {
                     self.taken_too(real, &old.flight.temp);
                     no_place = matches!(&e, SwapErr::Io(e) if matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound));
+                    in_use = !no_place;
                     break;
+                }
+                // What went back may have been written while it was out of its place, by a program that had it open: that is
+                // a version too, and what is in the file now.
+                if let Some(b) = self.read_quiet(real).ok().flatten().filter(|b| *b != old.bytes && place::content(b).is_ok()) {
+                    self.saw(real, &b, None);
+                    old.bytes = b;
                 }
                 let out = self.read_quiet(&old.flight.temp).ok().flatten().unwrap_or_default();
                 std::mem::replace(&mut old.bytes, out)
@@ -636,12 +657,25 @@ impl Shared {
         if back || no_place {
             // Whoever had the one open that has lost its place now may still write it. Or theirs stays a version.
             self.later(old);
+        } else if in_use && tries > 0 {
+            self.back_later(real, old, there, tries - 1);
         }
         // If not, theirs is a version, and what tells of it stays: it goes back when the service starts again.
         if let Ok(Some(now)) = self.read_quiet(real) {
             self.saw(real, &now, None);
         }
         back
+    }
+
+    /// Theirs goes back a while later: the file was in use.
+    fn back_later(self: &Arc<Self>, real: &Path, old: Old, ours: Vec<u8>, tries: usize) {
+        let (shared, wait, real) = (self.clone(), self.writing.waits.lock().unwrap().late, real.to_path_buf());
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            let lock = shared.writing.lock(&real);
+            let _mine = hold(&lock);
+            shared.put_back_tries(&real, Some(old), &ours, tries);
+        });
     }
 
     /// After a swap of `temp` that failed (Windows): what was in the place of the document and is out of it now, because
@@ -1049,7 +1083,12 @@ pub(super) mod tests {
         GapSame,
         /// As `Gap`, and that one was taken away again.
         GapGone,
+        /// A program that had the file going in open writes it (`LATE`) right before; then the swap is made.
+        Late,
     }
+
+    /// What a program wrote that had the file open while it was out of its place.
+    const LATE: &str = "# T\n\nours: late\n\nbetween\n\ntheirs: late\n";
 
     /// What somebody wrote while there was no file.
     const GAP: &str = "# T\n\nours: gap\n\nbetween\n\ntheirs: gap\n";
@@ -1060,6 +1099,10 @@ pub(super) mod tests {
             let mut plan = plan.into_iter();
             *self.docs.shared.writing.fake_swap.lock().unwrap() = Some(Box::new(move |temp, real| {
                 let how = plan.next().flatten()?;
+                if matches!(how, Fails::Late) {
+                    fs::write(temp, LATE).unwrap();
+                    return None;
+                }
                 Some(match how {
                     Fails::InUse => Err(SwapErr::Io(std::io::Error::other("os error 32"))),
                     Fails::Gap | Fails::GapSame | Fails::GapGone => {
@@ -1071,6 +1114,7 @@ pub(super) mod tests {
                         }
                         Err(SwapErr::Io(ErrorKind::AlreadyExists.into()))
                     }
+                    Fails::Late => unreachable!(),
                 })
             }));
         }
@@ -1114,15 +1158,28 @@ pub(super) mod tests {
         assert_eq!(r.beside(), 1);
     }
 
-    /// As before, but theirs could not go back either: they stay, and go back when the service starts again.
+    /// As before, but the file was in use when theirs were to go back: they go back a while later.
+    #[test]
+    fn put_back_busy_tries_again() {
+        let r = rig();
+        let theirs = set(ONE, "theirs", "1");
+        r.between(&theirs);
+        r.swaps(vec![None, Some(Fails::InUse), Some(Fails::InUse), Some(Fails::InUse)]);
+        assert_eq!(r.ours("m", "1"), Wrote::Busy);
+        assert!(r.all_let_go(), "{:?}", r.left());
+        assert_eq!(text(&r.f), theirs);
+        assert_eq!(r.beside(), 1);
+    }
+
+    /// In use each time it is tried: theirs stay, and go back when the service starts again.
     #[test]
     fn put_back_busy_waits_for_the_next_start() {
         let mut r = rig();
         let theirs = set(ONE, "theirs", "1");
         r.between(&theirs);
-        r.swaps(vec![None, Some(Fails::InUse), Some(Fails::InUse)]);
+        r.swaps([None, Some(Fails::InUse)].into_iter().chain(std::iter::repeat_n(Some(Fails::InUse), 1 + AGAIN)).collect());
         assert_eq!(r.ours("m", "1"), Wrote::Busy);
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(100 * (AGAIN as u64 + 3)));
         assert_eq!(r.left().len(), 2);
         r.docs = Docs::new(&r.home);
         ready(&r.docs);
@@ -1141,6 +1198,20 @@ pub(super) mod tests {
         r.swaps(vec![None, Some(Fails::GapGone)]);
         assert_eq!(r.ours("m", "1"), Wrote::Busy);
         assert!(r.kept(&theirs));
+        assert!(r.all_let_go(), "{:?}", r.left());
+    }
+
+    /// Their words were swapped out, a program that had their file open wrote it while it was out, and then it went back:
+    /// what it wrote is a version, and in the file.
+    #[test]
+    fn written_while_out_and_put_back() {
+        let r = rig();
+        let theirs = set(ONE, "theirs", "1");
+        r.between(&theirs);
+        r.swaps(vec![None, Some(Fails::InUse), Some(Fails::Late)]);
+        assert_eq!(r.ours("m", "1"), Wrote::Busy);
+        assert_eq!(text(&r.f), LATE);
+        assert!(r.kept(&theirs) && r.kept(LATE));
         assert!(r.all_let_go(), "{:?}", r.left());
     }
 
@@ -1427,6 +1498,39 @@ pub(super) mod tests {
         assert_eq!(is.created().unwrap(), was.created().unwrap());
         assert!(is.modified().unwrap() > was.modified().unwrap());
         assert!(is.modified().unwrap().elapsed().is_ok_and(|d| d < Duration::from_secs(60)), "it changed just now");
+    }
+
+    /// What `ReplaceFileW` kept, the swap in two steps keeps too: the access list, when it was made, and that it is hidden.
+    #[cfg(windows)]
+    #[test]
+    fn what_belongs_to_the_file_stays_on_windows() {
+        use std::os::windows::fs::{FileTimesExt, MetadataExt};
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Security::{GetKernelObjectSecurity, DACL_SECURITY_INFORMATION};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN};
+        let dacl = |p: &Path| {
+            let f = fs::File::open(p).unwrap();
+            let mut need = 0u32;
+            // SAFETY: asked with no room, it only says how much it needs; then the buffer has that room.
+            unsafe { GetKernelObjectSecurity(f.as_raw_handle(), DACL_SECURITY_INFORMATION, std::ptr::null_mut(), 0, &mut need) };
+            let mut sd = vec![0u8; need as usize];
+            assert_ne!(unsafe { GetKernelObjectSecurity(f.as_raw_handle(), DACL_SECURITY_INFORMATION, sd.as_mut_ptr().cast(), need, &mut need) }, 0);
+            sd
+        };
+        let r = rig();
+        let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        fs::File::options().write(true).open(&r.f).unwrap().set_times(fs::FileTimes::new().set_created(long_ago)).unwrap();
+        let name: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(r.f.as_os_str()).chain([0]).collect();
+        // SAFETY: the name ends in a zero and lives until it returns.
+        assert_ne!(unsafe { windows_sys::Win32::Storage::FileSystem::SetFileAttributesW(name.as_ptr(), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE) }, 0);
+        let (was, was_dacl) = (fs::metadata(&r.f).unwrap(), dacl(&r.f));
+        assert!(matches!(r.ours("m", "1"), Wrote::Done { .. }));
+        let is = fs::metadata(&r.f).unwrap();
+        assert_eq!(is.created().unwrap(), was.created().unwrap());
+        assert_eq!(is.file_attributes() & FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_HIDDEN);
+        assert_eq!(dacl(&r.f), was_dacl);
+        assert!(is.modified().unwrap() > was.modified().unwrap());
+        assert_eq!(text(&r.f), set(ONE, "ours", "1"));
     }
 
     #[test]
@@ -1781,62 +1885,107 @@ pub(super) mod tests {
         assert_eq!(at(ONE, "", &ours), None);
     }
 
-    /// What the other program does, trying again when the file is not there or in use. That is only on Windows, where a swap
-    /// has such a moment (step 2 spec §6.1); `waited` counts how often. Elsewhere it never is, and fails at once.
-    fn again<T>(waited: &AtomicUsize, f: impl Fn() -> std::io::Result<T>) -> T {
-        const NOT_FOUND: i32 = 2;
-        const ACCESS_DENIED: i32 = 5;
-        const SHARING_VIOLATION: i32 = 32;
-        let end = Instant::now() + Duration::from_secs(2);
-        loop {
-            match f() {
-                Ok(v) => return v,
-                Err(e) if cfg!(windows) && Instant::now() < end && matches!(e.raw_os_error(), Some(NOT_FOUND | ACCESS_DENIED | SHARING_VIOLATION)) => {
-                    waited.fetch_add(1, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(1));
+    /// The other program. On Windows, and here when the swaps go in two steps as there, it tries again for a moment when the
+    /// file is not there or in use: a swap has such a moment there (step 2 spec §6.1). `waited` counts how often. Elsewhere
+    /// that never is, and it fails at once.
+    struct Other {
+        waited: AtomicUsize,
+        patient: bool,
+    }
+
+    impl Other {
+        fn again<T>(&self, f: impl Fn() -> std::io::Result<T>) -> T {
+            const ACCESS_DENIED: i32 = 5;
+            const SHARING_VIOLATION: i32 = 32;
+            let end = Instant::now() + Duration::from_secs(2);
+            loop {
+                match f() {
+                    Ok(v) => return v,
+                    Err(e)
+                        if (cfg!(windows) || self.patient)
+                            && Instant::now() < end
+                            && (e.kind() == ErrorKind::NotFound || cfg!(windows) && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION))) =>
+                    {
+                        self.waited.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(e) => panic!("{e:?}"),
                 }
-                Err(e) => panic!("{e:?}"),
             }
         }
     }
 
-    type Theirs = fn(&Path, &str, &AtomicUsize);
+    type Theirs = fn(&Path, &str, &Other);
 
-    fn in_place(f: &Path, t: &str, waited: &AtomicUsize) {
-        again(waited, || fs::write(f, t));
+    fn in_place(f: &Path, t: &str, o: &Other) {
+        o.again(|| fs::write(f, t));
     }
 
-    fn renamed(f: &Path, t: &str, waited: &AtomicUsize) {
+    fn renamed(f: &Path, t: &str, o: &Other) {
         let new = f.with_file_name(format!("{}.new", rapp_net::crypto::random_hex(4)));
         fs::write(&new, t).unwrap();
-        again(waited, || fs::rename(&new, f));
+        o.again(|| fs::rename(&new, f));
+    }
+
+    /// Opens the file, and writes it a moment later, as an editor that keeps it open: what it opened may have lost its place
+    /// by then.
+    fn held(f: &Path, t: &str, o: &Other) {
+        let mut file = o.again(|| fs::OpenOptions::new().write(true).open(f));
+        std::thread::sleep(Duration::from_micros(u64::from(u8::from_str_radix(&rapp_net::crypto::random_hex(1), 16).unwrap()) * 8));
+        file.set_len(0).unwrap();
+        file.write_all(t.as_bytes()).unwrap();
+    }
+
+    /// How our swaps go.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Swaps {
+        /// As they do here.
+        Here,
+        /// In two steps, as on Windows (`swap::in_two`), with up to two milliseconds in between.
+        InTwo,
+        /// In two steps, the second one over what is there: what `ReplaceFileW` seems to do (step 2 spec §6.1).
+        OverInTwo,
+    }
+
+    /// A moment between the two steps: up to two milliseconds.
+    fn moment() {
+        std::thread::sleep(Duration::from_micros(u64::from(u8::from_str_radix(&rapp_net::crypto::random_hex(1), 16).unwrap()) * 8));
     }
 
     /// Two write at once, `n` times each at least: we with a swap, the other one `how`. Whatever the other one wrote and did
     /// not write over itself is a version.
-    fn rounds(n: usize, how: Theirs) {
-        rounds_on(n, how, false);
+    fn rounds(n: usize, how: Theirs, swaps: Swaps) {
+        let (lost, written, seen) = rounds_on(n, how, swaps);
+        assert!(lost.is_empty(), "{} of {written} lost: {:?}; swaps: {seen:?}", lost.len(), lost.iter().map(|l| l.replace('\n', "|")).collect::<Vec<_>>());
     }
 
-    /// `as_on_windows`: of the swaps, about one in ten finds that somebody else wrote while there was no file. (One that
-    /// finds the file in use longer than it waits leaves theirs for the next start: `put_back_busy_waits_for_the_next_start`.)
-    fn rounds_on(n: usize, how: Theirs, as_on_windows: bool) {
+    /// What of theirs was lost, of how many in between, and how the swaps ended.
+    fn rounds_on(n: usize, how: Theirs, swaps: Swaps) -> (Vec<String>, usize, std::collections::BTreeMap<String, usize>) {
         let r = rig();
-        if as_on_windows {
-            *r.docs.shared.writing.fake_swap.lock().unwrap() = Some(Box::new(|temp, real| {
-                let roll = u8::from_str_radix(&rapp_net::crypto::random_hex(1), 16).unwrap();
-                match roll {
-                    0..=25 => {
-                        // As if the old one went out and the same came in again, without the moment in between: the other
-                        // one here does not try again when it finds no file.
-                        fs::copy(real, swap::third(temp)).unwrap();
-                        Some(Err(SwapErr::Io(ErrorKind::AlreadyExists.into())))
-                    }
-                    _ => None,
+        let seen: Arc<Mutex<std::collections::BTreeMap<String, usize>>> = Arc::default();
+        let tally = seen.clone();
+        *r.docs.shared.writing.fake_swap.lock().unwrap() = Some(Box::new(move |temp, real| {
+            let done = match swaps {
+                Swaps::Here => swap::swap(temp, real),
+                Swaps::InTwo => swap::in_two(temp, real, moment),
+                Swaps::OverInTwo => {
+                    let old = swap::third(temp);
+                    fs::rename(real, &old).unwrap();
+                    moment();
+                    fs::rename(temp, real).unwrap();
+                    fs::rename(&old, temp).unwrap();
+                    Ok(())
                 }
-            }));
-        }
-        let waited = AtomicUsize::new(0);
+            };
+            let k = match &done {
+                Ok(()) => "ok".to_string(),
+                Err(SwapErr::Io(e)) => format!("{:?} {:?}", e.kind(), e.raw_os_error()),
+                Err(e) => format!("{e:?}"),
+            };
+            *tally.lock().unwrap().entry(k).or_default() += 1;
+            Some(done)
+        }));
+        let other = Other { waited: AtomicUsize::new(0), patient: swaps != Swaps::Here };
         let (written, over) = (Mutex::new(vec![]), AtomicBool::new(false));
         let made: Mutex<std::collections::BTreeMap<String, usize>> = Mutex::default();
         std::thread::scope(|s| {
@@ -1846,13 +1995,13 @@ pub(super) mod tests {
                     if i >= n && over.load(Ordering::SeqCst) {
                         break;
                     }
-                    let now = again(&waited, || fs::read_to_string(&r.f));
+                    let now = other.again(|| fs::read_to_string(&r.f));
                     if let Some(l) = last.take().filter(|l| *l != now) {
                         written.lock().unwrap().push(l);
                     }
                     let base = if now.contains("theirs: ") { now } else { ONE.into() };
                     let new = set(&base, "theirs", &format!("{i} {}", rapp_net::crypto::random_hex(4)));
-                    how(&r.f, &new, &waited);
+                    how(&r.f, &new, &other);
                     last = Some(new);
                     // About as often as we do, and never in step.
                     let pause = u64::from_str_radix(&rapp_net::crypto::random_hex(2), 16).unwrap() % 40_000;
@@ -1868,45 +2017,57 @@ pub(super) mod tests {
                 over.store(true, Ordering::SeqCst);
             });
         });
+        let seen = seen.lock().unwrap().clone();
         // Until every old file was looked at once more.
         let end = Instant::now() + Duration::from_secs(60);
         while !r.left().is_empty() {
-            assert!(Instant::now() < end, "{:?}", r.left().iter().map(|p| (p.clone(), fs::read_to_string(p))).collect::<Vec<_>>());
+            assert!(Instant::now() < end, "swaps: {seen:?}; {:?}", r.left().iter().map(|p| (p.clone(), fs::read_to_string(p))).collect::<Vec<_>>());
             std::thread::sleep(Duration::from_millis(50));
         }
         let written = written.into_inner().unwrap();
-        let lost: Vec<&String> = written.iter().filter(|w| !r.kept(w) && text(&r.f) != **w).collect();
-        assert!(lost.is_empty(), "{} of {} lost: {:?}", lost.len(), written.len(), lost.iter().map(|l| l.replace('\n', "|")).collect::<Vec<_>>());
+        let lost: Vec<String> = written.iter().filter(|w| !r.kept(w) && text(&r.f) != **w).cloned().collect();
         // And ours: each that was said to be there is in one too.
         for i in 0..n {
             if let Some(a) = r.docs.shared.store.answered(&r.f, &format!("m-{i}")) {
                 let b = r.docs.shared.store.content(&r.f, a["rev"].as_str().unwrap()).unwrap();
-                assert!(String::from_utf8(b).unwrap().contains(&format!("ours: {i}\n")), "{i}");
+                assert!(String::from_utf8(b).unwrap().contains(&format!("ours: {i}\n")), "{i}; swaps: {seen:?}");
             }
         }
         let made = made.into_inner().unwrap();
-        eprintln!("ours: {made:?}; {} of theirs in between, none lost; not there or in use {} times", written.len(), waited.into_inner());
+        eprintln!("ours: {made:?}; {} of theirs in between, {} lost; not there or in use {} times; swaps: {seen:?}", written.len(), lost.len(), other.waited.into_inner());
         // "same": they read ours in the moment it was there, and wrote on that.
-        assert!(made["done"] + made.get("same").unwrap_or(&0) > n * 9 / 10 && r.beside() == 1);
+        assert!(made["done"] + made.get("same").unwrap_or(&0) > n * 9 / 10 && r.beside() == 1, "{made:?}");
+        (lost, written.len(), seen)
     }
 
     #[test]
     fn three_hundred_rounds() {
-        rounds(300, in_place);
-        rounds(300, renamed);
+        rounds(300, in_place, Swaps::Here);
+        rounds(300, renamed, Swaps::Here);
+        rounds(300, held, Swaps::Here);
     }
 
-    /// The failures a swap has on Windows, here too.
+    /// The swaps in two steps as on Windows, here too, and the other one in that moment.
     #[test]
     fn three_hundred_rounds_as_on_windows() {
-        rounds_on(300, in_place, true);
-        rounds_on(300, renamed, true);
+        rounds(300, in_place, Swaps::InTwo);
+        rounds(300, renamed, Swaps::InTwo);
+        rounds(300, held, Swaps::InTwo);
+    }
+
+    /// Why not `ReplaceFileW`: a second step over what is there loses what the other one wrote in between.
+    #[test]
+    #[ignore = "shows a loss; minutes"]
+    fn over_in_two_loses() {
+        let (lost, written, seen) = rounds_on(300, in_place, Swaps::OverInTwo);
+        eprintln!("{} of {written} lost; swaps: {seen:?}", lost.len());
+        assert!(!lost.is_empty());
     }
 
     #[test]
     #[ignore = "takes minutes"]
     fn four_thousand_rounds() {
-        rounds(4000, in_place);
-        rounds(4000, renamed);
+        rounds(4000, in_place, Swaps::Here);
+        rounds(4000, renamed, Swaps::Here);
     }
 }
