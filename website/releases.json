@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.256",
+    "name": "rApp 0.15.256",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-22T18:07:50Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.256",
+    "body": "Fix visual glitch on the app lock PIN box border\n- Fixed stray white lines appearing outside the corners of the PIN input border in the Terminal theme while the border glow passes sharp corners\n- The border glow now tracks all four corners smoothly as one continuous stroke without off-screen blur artifacts\n- Compatible with 0.15.35 and later\n\n修复应用锁密码框直角流光显示异常\n- 修复 Terminal 主题（直角边框）下输入密码时，流光经过拐角偶尔在边框外画出偏离白线的问题\n- 重写边框光晕绘制并连通四个直角，流光贴合边框过渡更顺滑\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Fix visual glitch on the app lock PIN box border\n- Fixed stray white lines appearing outside the corners of the PIN input border in the Terminal theme while the border glow passes sharp corners\n- The border glow now tracks all four corners smoothly as one continuous stroke without off-screen blur artifacts\n- Compatible with 0.15.35 and later",
+      "zh": "修复应用锁密码框直角流光显示异常\n- 修复 Terminal 主题（直角边框）下输入密码时，流光经过拐角偶尔在边框外画出偏离白线的问题\n- 重写边框光晕绘制并连通四个直角，流光贴合边框过渡更顺滑\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1483,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.256/latest.json"
+      },
+      {
+        "name": "rapp-0.15.256-android-arm64.apk",
+        "size": 88441633,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.256/rapp-0.15.256-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.256-macos-arm64.pkg",
+        "size": 54227905,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.256/rapp-0.15.256-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.256-macos-arm64.zip",
+        "size": 54279139,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.256/rapp-0.15.256-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.256-macos-x86_64.pkg",
+        "size": 49834459,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.256/rapp-0.15.256-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.256-macos-x86_64.zip",
+        "size": 49890911,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.256/rapp-0.15.256-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.255",
     "name": "rApp 0.15.255",
     "draft": false,
