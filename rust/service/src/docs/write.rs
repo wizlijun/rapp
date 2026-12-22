@@ -93,6 +93,9 @@ pub(super) struct Writing {
     no_swap: Mutex<HashSet<PathBuf>>,
     #[cfg(test)]
     pub hook: Mutex<Option<Hook>>,
+    /// What a swap does instead, when it says (tests): fails as it can on Windows.
+    #[cfg(test)]
+    pub fake_swap: Mutex<Option<FakeSwap>>,
     recovered: AtomicBool,
     asks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
 }
@@ -100,6 +103,10 @@ pub(super) struct Writing {
 /// Between which steps a test does something; `true`: the service dies there.
 #[cfg(test)]
 type Hook = Box<dyn FnMut(Step) -> bool + Send>;
+
+/// Given `temp` and the document; None: the real swap.
+#[cfg(test)]
+type FakeSwap = Box<dyn FnMut(&Path, &Path) -> Option<Result<(), SwapErr>> + Send>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
@@ -136,6 +143,15 @@ impl Writing {
     /// Whether the disk of `path` was found not to swap files.
     pub fn cannot(&self, path: &Path) -> bool {
         path.parent().is_some_and(|d| self.no_swap.lock().unwrap().contains(d))
+    }
+
+    /// The files at `temp` and `real` change places (`swap::swap`).
+    fn swap(&self, temp: &Path, real: &Path) -> Result<(), SwapErr> {
+        #[cfg(test)]
+        if let Some(r) = self.fake_swap.lock().unwrap().as_mut().and_then(|f| f(temp, real)) {
+            return r;
+        }
+        swap::swap(temp, real)
     }
 
     #[cfg(test)]
@@ -341,7 +357,19 @@ impl Shared {
                             _ => {}
                         }
                     }
-                    self.put_back(job.real, theirs, there.as_deref().unwrap_or_default());
+                    let had = theirs.is_some();
+                    if !self.put_back(job.real, theirs.take(), there.as_deref().unwrap_or_default()) && had && matches!(end, Next::Same) {
+                        // What is as it should be is theirs, and another file took its place before it went back (Windows):
+                        // the change is made again on that.
+                        match self.read_quiet(job.real) {
+                            Ok(Some(now)) if place::content(&now).is_ok() => {
+                                self.saw(job.real, &now, None);
+                                (base, there) = (Some(now.clone()), Some(now));
+                                continue;
+                            }
+                            _ => return Wrote::Busy,
+                        }
+                    }
                     return self.unwritten(job, end);
                 }
             };
@@ -349,6 +377,9 @@ impl Shared {
                 Ok(old) => old,
                 Err(Not::Died) => return Wrote::Busy,
                 Err(Not::There) => {
+                    // Another file took the place (Windows; or where there was none). Words of theirs that are out of the file
+                    // go back first, onto that one: what is read next has them.
+                    self.put_back(job.real, theirs.take(), there.as_deref().unwrap_or_default());
                     let Ok(Some(now)) = self.read_quiet(job.real) else { return Wrote::Busy };
                     if let Err(no) = place::content(&now) {
                         return Wrote::No(no);
@@ -527,7 +558,7 @@ impl Shared {
         }
         // Once more, right before it: a folder may have become a link, and the switch may have been turned.
         self.allowed(real, job.companion)?;
-        let r = if there { swap::swap(&flight.temp, real) } else { swap::place_new(&flight.temp, real) };
+        let r = if there { self.writing.swap(&flight.temp, real) } else { swap::place_new(&flight.temp, real) };
         match r {
             Ok(()) => Ok(()),
             Err(SwapErr::Io(e)) if e.kind() == ErrorKind::AlreadyExists => Err(Not::There),
@@ -563,14 +594,15 @@ impl Shared {
         self.store.save(work, &serde_json::to_vec(flight)?, false)
     }
 
-    /// Puts the file with somebody else's words back in the place of `ours`.
-    fn put_back(self: &Arc<Self>, real: &Path, theirs: Option<Old>, ours: &[u8]) {
-        let Some(mut old) = theirs else { return };
+    /// Puts the file with somebody else's words back in the place of `ours`. Whether it is there (or there was none).
+    fn put_back(self: &Arc<Self>, real: &Path, theirs: Option<Old>, ours: &[u8]) -> bool {
+        let Some(mut old) = theirs else { return true };
         let who = Who { name: None, how: How::External, cli: false };
         let job = Job { real, mid: None, who: &who, companion: place::is_note(real) };
         // What is thought to be in the file, and what goes there instead of the old one as it is.
         let (mut there, mut all) = (ours.to_vec(), None::<Vec<u8>>);
-        let mut back = false;
+        // Whether theirs can never go back: another file took the place of the document, or there is none any more.
+        let (mut back, mut no_place) = (false, false);
         for _ in 0..BACK {
             let put = if let Some(all) = all.take() {
                 let Ok(Some(new)) = self.exchange(&job, Some(&there), &all) else { continue };
@@ -579,10 +611,12 @@ impl Shared {
                 all
             } else {
                 if self.allowed(real, true).is_err_and(|no| no == Wrote::Gone) {
+                    no_place = true;
                     break;
                 }
-                if swap::swap(&old.flight.temp, real).is_err() {
+                if let Err(e) = self.writing.swap(&old.flight.temp, real) {
                     self.taken_too(real, &old.flight.temp);
+                    no_place = matches!(&e, SwapErr::Io(e) if matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound));
                     break;
                 }
                 let out = self.read_quiet(&old.flight.temp).ok().flatten().unwrap_or_default();
@@ -599,14 +633,15 @@ impl Shared {
             all = both(&there, &old.bytes, &put).filter(|all| *all != old.bytes && place::content(all).is_ok());
             there = put;
         }
-        if back {
-            // Whoever had the one open that has lost its place now may still write it.
+        if back || no_place {
+            // Whoever had the one open that has lost its place now may still write it. Or theirs stays a version.
             self.later(old);
         }
         // If not, theirs is a version, and what tells of it stays: it goes back when the service starts again.
         if let Ok(Some(now)) = self.read_quiet(real) {
             self.saw(real, &now, None);
         }
+        back
     }
 
     /// After a swap of `temp` that failed (Windows): what was in the place of the document and is out of it now, because
@@ -1000,6 +1035,143 @@ pub(super) mod tests {
         fn beside(&self) -> usize {
             fs::read_dir(self.f.parent().unwrap()).unwrap().count()
         }
+    }
+
+    /// How a swap fails as it can on Windows (step 2 spec §6.1).
+    #[derive(Clone, Copy, Debug)]
+    enum Fails {
+        /// Somebody has one of the two open for longer than it waits (os error 32): busy, and both are as they were.
+        InUse,
+        /// Somebody else wrote while there was no file (os error 1177): theirs is in the place, the old one under its third
+        /// name, and `temp` as it was.
+        Gap,
+        /// As `Gap`, and what came in is what went out.
+        GapSame,
+        /// As `Gap`, and that one was taken away again.
+        GapGone,
+    }
+
+    /// What somebody wrote while there was no file.
+    const GAP: &str = "# T\n\nours: gap\n\nbetween\n\ntheirs: gap\n";
+
+    impl Rig {
+        /// The swaps from now on, one after the other as `plan` says; None, and all after the last: the real one.
+        fn swaps(&self, plan: Vec<Option<Fails>>) {
+            let mut plan = plan.into_iter();
+            *self.docs.shared.writing.fake_swap.lock().unwrap() = Some(Box::new(move |temp, real| {
+                let how = plan.next().flatten()?;
+                Some(match how {
+                    Fails::InUse => Err(SwapErr::Io(std::io::Error::other("os error 32"))),
+                    Fails::Gap | Fails::GapSame | Fails::GapGone => {
+                        fs::rename(real, swap::third(temp)).unwrap();
+                        match how {
+                            Fails::Gap => fs::write(real, GAP).unwrap(),
+                            Fails::GapSame => drop(fs::copy(swap::third(temp), real).unwrap()),
+                            _ => {}
+                        }
+                        Err(SwapErr::Io(ErrorKind::AlreadyExists.into()))
+                    }
+                })
+            }));
+        }
+
+        /// Somebody writes `text` right before our first swap.
+        fn between(&self, text: &str) {
+            let (f, t, mut first) = (self.f.clone(), text.to_string(), true);
+            self.hook(move |s| {
+                if s == Step::Made && std::mem::take(&mut first) {
+                    fs::write(&f, &t).unwrap();
+                }
+                false
+            });
+        }
+
+        /// Until nothing is left in `docs/tmp` and `docs/work`, for at most two seconds.
+        fn all_let_go(&self) -> bool {
+            let end = Instant::now() + Duration::from_secs(2);
+            while !self.left().is_empty() {
+                if Instant::now() > end {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            true
+        }
+    }
+
+    /// Their words were swapped out, ours could not take the place (busy), and when theirs were to go back somebody else's file
+    /// had taken it (Windows): theirs are a version, and no file of theirs stays behind.
+    #[test]
+    fn put_back_where_another_one_is_now() {
+        let r = rig();
+        let theirs = set(ONE, "theirs", "1");
+        r.between(&theirs);
+        r.swaps(vec![None, Some(Fails::InUse), Some(Fails::Gap)]);
+        assert_eq!(r.ours("m", "1"), Wrote::Busy);
+        assert_eq!(text(&r.f), GAP);
+        assert!(r.kept(&theirs) && r.kept(GAP));
+        assert!(r.all_let_go(), "{:?}", r.left());
+        assert_eq!(r.beside(), 1);
+    }
+
+    /// As before, but theirs could not go back either: they stay, and go back when the service starts again.
+    #[test]
+    fn put_back_busy_waits_for_the_next_start() {
+        let mut r = rig();
+        let theirs = set(ONE, "theirs", "1");
+        r.between(&theirs);
+        r.swaps(vec![None, Some(Fails::InUse), Some(Fails::InUse)]);
+        assert_eq!(r.ours("m", "1"), Wrote::Busy);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(r.left().len(), 2);
+        r.docs = Docs::new(&r.home);
+        ready(&r.docs);
+        r.docs.shared.recover();
+        assert_eq!(text(&r.f), theirs);
+        assert!(r.all_let_go(), "{:?}", r.left());
+    }
+
+    /// Their words were swapped out, and while ours went in once more somebody else's file took the place, and was taken away
+    /// (Windows): nothing stays behind.
+    #[test]
+    fn gone_in_the_gap_with_their_words_out() {
+        let r = rig();
+        let theirs = set(ONE, "theirs", "1");
+        r.between(&theirs);
+        r.swaps(vec![None, Some(Fails::GapGone)]);
+        assert_eq!(r.ours("m", "1"), Wrote::Busy);
+        assert!(r.kept(&theirs));
+        assert!(r.all_let_go(), "{:?}", r.left());
+    }
+
+    /// Their words were swapped out, and while ours went in once more there was a gap (Windows): their words go back, ours are
+    /// made again on them, and what is said to be there is.
+    #[test]
+    fn their_words_out_and_a_gap() {
+        let r = rig();
+        let theirs = set(ONE, "theirs", "1");
+        r.between(&theirs);
+        r.swaps(vec![None, Some(Fails::GapSame)]);
+        let both = set(&theirs, "ours", "1");
+        let w = r.ours("m", "1");
+        assert!(matches!(w, Wrote::Done { .. } | Wrote::Same { .. }), "{w:?}");
+        assert_eq!(text(&r.f), both);
+        let a = r.docs.shared.store.answered(&r.f, "m").unwrap();
+        assert_eq!(r.docs.shared.store.content(&r.f, a["rev"].as_str().unwrap()).unwrap(), both.as_bytes());
+        assert!(r.all_let_go(), "{:?}", r.left());
+        assert_eq!(r.beside(), 1);
+    }
+
+    /// Somebody else's file took the place in between (Windows): the change is made again on it, and nothing stays behind.
+    #[test]
+    fn written_again_on_what_came_in_the_gap() {
+        let r = rig();
+        r.swaps(vec![Some(Fails::Gap)]);
+        assert!(matches!(r.ours("m", "1"), Wrote::Done { .. }));
+        assert_eq!(text(&r.f), set(GAP, "ours", "1"));
+        assert!(r.kept(ONE) && r.kept(GAP));
+        assert!(r.all_let_go(), "{:?}", r.left());
+        assert_eq!(r.beside(), 1);
     }
 
     fn by_rename(f: &Path, text: &str) {
@@ -1643,7 +1815,27 @@ pub(super) mod tests {
     /// Two write at once, `n` times each at least: we with a swap, the other one `how`. Whatever the other one wrote and did
     /// not write over itself is a version.
     fn rounds(n: usize, how: Theirs) {
+        rounds_on(n, how, false);
+    }
+
+    /// `as_on_windows`: of the swaps, about one in ten finds that somebody else wrote while there was no file. (One that
+    /// finds the file in use longer than it waits leaves theirs for the next start: `put_back_busy_waits_for_the_next_start`.)
+    fn rounds_on(n: usize, how: Theirs, as_on_windows: bool) {
         let r = rig();
+        if as_on_windows {
+            *r.docs.shared.writing.fake_swap.lock().unwrap() = Some(Box::new(|temp, real| {
+                let roll = u8::from_str_radix(&rapp_net::crypto::random_hex(1), 16).unwrap();
+                match roll {
+                    0..=25 => {
+                        // As if the old one went out and the same came in again, without the moment in between: the other
+                        // one here does not try again when it finds no file.
+                        fs::copy(real, swap::third(temp)).unwrap();
+                        Some(Err(SwapErr::Io(ErrorKind::AlreadyExists.into())))
+                    }
+                    _ => None,
+                }
+            }));
+        }
         let waited = AtomicUsize::new(0);
         let (written, over) = (Mutex::new(vec![]), AtomicBool::new(false));
         let made: Mutex<std::collections::BTreeMap<String, usize>> = Mutex::default();
@@ -1702,6 +1894,13 @@ pub(super) mod tests {
     fn three_hundred_rounds() {
         rounds(300, in_place);
         rounds(300, renamed);
+    }
+
+    /// The failures a swap has on Windows, here too.
+    #[test]
+    fn three_hundred_rounds_as_on_windows() {
+        rounds_on(300, in_place, true);
+        rounds_on(300, renamed, true);
     }
 
     #[test]

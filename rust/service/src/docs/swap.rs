@@ -171,7 +171,7 @@ fn group(temp: &File, m: &std::fs::Metadata) -> std::io::Result<()> {
 }
 
 /// The name the old file has for a moment on Windows, where `temp` is to take its place.
-fn third(temp: &Path) -> PathBuf {
+pub(super) fn third(temp: &Path) -> PathBuf {
     let mut old = temp.as_os_str().to_owned();
     old.push(".old");
     old.into()
