@@ -459,7 +459,9 @@ class _PinInputState extends State<PinInput>
         border: Border.all(color: frame, width: edge),
         borderRadius: BorderRadius.circular(t.r),
         boxShadow: _busy
-            ? t.shadows([BoxShadow(color: t.on.withValues(alpha: .6), blurRadius: 28)])
+            ? t.shadows([
+                BoxShadow(color: t.on.withValues(alpha: .6), blurRadius: 28),
+              ])
             : null,
       ),
       child: inside,
@@ -523,34 +525,30 @@ class _Flow extends CustomPainter {
   /// The soft see-through halo under the line; off in Paper.
   final bool glow;
 
+  /// The halo as wider see-through strokes under the line: CSS's drop-shadow(0 0 7px) in the mock. Not a blur
+  /// mask: on macOS the blurred dash drew sharp copies and boxes tens of pixels off the frame round the corners
+  /// (flow-corner, 2026-12-23).
+  /// Ten strokes 6–24 wide, 2 % each: about 20 % next to the line, fading evenly to nothing 10 px out.
+  static final _halo = [for (var w = 24.0; w >= 6; w -= 2) w];
+
   @override
   void paint(Canvas canvas, Size size) {
     if (still && !full) return;
-    final path = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(r)),
-      );
-    final glow = Paint()
+    final path = full ? flowOutline(size, r) : flowDash(size, r, run.value);
+    // Square ends and corners, as the mock (stroke-linecap: square).
+    Paint stroke(double width, Color c) => Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..color = color.withValues(alpha: .6)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..color = color;
-    if (full) {
-      if (this.glow) canvas.drawPath(path, glow);
-      canvas.drawPath(path, line);
-      return;
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.square
+      ..strokeJoin = StrokeJoin.miter
+      ..color = c;
+    if (glow) {
+      final faint = color.withValues(alpha: .02);
+      for (final width in _halo) {
+        canvas.drawPath(path, stroke(width, faint));
+      }
     }
-    final m = path.computeMetrics().first;
-    final len = m.length;
-    final from = ((run.value + .38) % 1) * len, to = from + .14 * len;
-    final dash = m.extractPath(from, math.min(to, len));
-    if (to > len) dash.addPath(m.extractPath(0, to - len), Offset.zero);
-    if (this.glow) canvas.drawPath(dash, glow);
-    canvas.drawPath(dash, line);
+    canvas.drawPath(path, stroke(4, color));
   }
 
   @override
@@ -560,4 +558,46 @@ class _Flow extends CustomPainter {
       old.full != full ||
       old.still != still ||
       old.glow != glow;
+}
+
+/// The field's outline, clockwise from the top-left corner. A square frame is a plain rectangle.
+@visibleForTesting
+Path flowOutline(Size size, double r) {
+  final box = Offset.zero & size;
+  return r <= 0
+      ? (Path()..addRect(box))
+      : (Path()..addRRect(RRect.fromRectAndRadius(box, Radius.circular(r))));
+}
+
+/// The dash at [at] (0–1 of the lap): 14 % of the outline. Always one piece: a square frame's is a line through
+/// the corners it passes, also the start corner; a round frame's is cut from the outline.
+@visibleForTesting
+Path flowDash(Size size, double r, double at) {
+  final w = size.width, h = size.height;
+  if (r <= 0) {
+    final len = 2 * (w + h);
+    // Where [s] along the outline is; the corners are at 0, w, w + h, 2w + h.
+    Offset point(double s) {
+      s %= len;
+      if (s <= w) return Offset(s, 0);
+      if (s <= w + h) return Offset(w, s - w);
+      if (s <= 2 * w + h) return Offset(w - (s - w - h), h);
+      return Offset(0, h - (s - 2 * w - h));
+    }
+
+    final from = ((at + .38) % 1) * len, to = from + .14 * len;
+    final dash = Path()..moveTo(point(from).dx, point(from).dy);
+    for (final corner in [w, w + h, 2 * w + h, len, len + w, len + w + h]) {
+      if (corner > from && corner < to) {
+        dash.lineTo(point(corner).dx, point(corner).dy);
+      }
+    }
+    return dash..lineTo(point(to).dx, point(to).dy);
+  }
+  final m = flowOutline(size, r).computeMetrics().first;
+  final len = m.length;
+  final from = ((at + .38) % 1) * len, to = from + .14 * len;
+  final dash = m.extractPath(from, math.min(to, len));
+  if (to > len) dash.addPath(m.extractPath(0, to - len), Offset.zero);
+  return dash;
 }
