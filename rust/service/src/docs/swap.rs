@@ -57,6 +57,11 @@ mod os {
         rename(temp, orig, libc::RENAME_SWAP)
     }
 
+    /// Nothing here is in the way only for a moment (`passing`).
+    pub fn denied(_: &Path) -> bool {
+        false
+    }
+
     pub fn place_new(temp: &Path, to: &Path) -> Result<(), SwapErr> {
         rename(temp, to, libc::RENAME_EXCL)
     }
@@ -94,6 +99,11 @@ mod os {
 
     pub fn swap(temp: &Path, orig: &Path) -> Result<(), SwapErr> {
         rename(temp, orig, libc::RENAME_EXCHANGE)
+    }
+
+    /// Nothing here is in the way only for a moment (`passing`).
+    pub fn denied(_: &Path) -> bool {
+        false
     }
 
     pub fn place_new(temp: &Path, to: &Path) -> Result<(), SwapErr> {
@@ -170,6 +180,66 @@ fn group(temp: &File, m: &std::fs::Metadata) -> std::io::Result<()> {
     std::os::unix::fs::fchown(temp, None, Some(m.gid()))
 }
 
+/// A Windows error code as a test makes it anywhere (`windows_error`): on macOS 5 is another error.
+#[cfg(test)]
+#[derive(Debug)]
+pub struct WindowsCode(pub i32);
+
+#[cfg(test)]
+impl std::fmt::Display for WindowsCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "os error {} (Windows)", self.0)
+    }
+}
+
+#[cfg(test)]
+impl std::error::Error for WindowsCode {}
+
+/// The error Windows gives with `code`, here too (tests): 5 is `PermissionDenied` as there.
+#[cfg(test)]
+pub fn windows_error(code: i32) -> Error {
+    Error::new(if code == 5 { ErrorKind::PermissionDenied } else { ErrorKind::Other }, WindowsCode(code))
+}
+
+/// So long somebody in the way of a swap (`passing`) is waited for before it is given up: busy then.
+const IN_USE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The Windows error code of `e`: none elsewhere, but in tests one made with `windows_error`.
+fn windows_code(e: &Error) -> Option<i32> {
+    #[cfg(test)]
+    if let Some(c) = e.get_ref().and_then(|i| i.downcast_ref::<WindowsCode>()) {
+        return Some(c.0);
+    }
+    if cfg!(windows) {
+        e.raw_os_error()
+    } else {
+        None
+    }
+}
+
+/// Windows: somebody else is in the way of a swap for a moment, and both files are as they were. 32 and 33: has one of them
+/// open so that it may not be moved. 5 (access denied): renames a file to the same name at that moment, or deletes the one
+/// there while somebody still has it open (step 2 spec §6.1); whose the file is was looked at before.
+pub(super) fn passing(e: &Error) -> bool {
+    matches!(windows_code(e), Some(32 | 33 | 5))
+}
+
+/// `once` until it is not in somebody's way (`passing`), for up to `IN_USE`.
+pub(super) fn patiently(mut once: impl FnMut() -> Result<(), SwapErr>) -> Result<(), SwapErr> {
+    let began = std::time::Instant::now();
+    loop {
+        match once() {
+            Err(SwapErr::Io(e)) if passing(&e) && began.elapsed() < IN_USE => std::thread::sleep(std::time::Duration::from_millis(20)),
+            r => return r,
+        }
+    }
+}
+
+/// Whether the file at `path` really may not be moved by us, and not only for a moment as `passing` says (Windows).
+pub(super) fn denied(path: &Path) -> bool {
+    os::denied(path)
+}
+
 /// The name the old file has for a moment on Windows, where `temp` is to take its place.
 pub(super) fn third(temp: &Path) -> PathBuf {
     let mut old = temp.as_os_str().to_owned();
@@ -241,19 +311,14 @@ mod os {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::fs::MetadataExt;
     use std::os::windows::io::AsRawHandle;
-    use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_FUNCTION, ERROR_LOCK_VIOLATION, ERROR_NOT_SAME_DEVICE,
-        ERROR_NOT_SUPPORTED, ERROR_SHARING_VIOLATION,
+        ERROR_ACCESS_DENIED, ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_FUNCTION, ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED,
     };
     use windows_sys::Win32::Security::{GetKernelObjectSecurity, SetKernelObjectSecurity, DACL_SECURITY_INFORMATION};
     use windows_sys::Win32::Storage::FileSystem::{
         FileBasicInfo, MoveFileExW, SetFileInformationByHandle, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
         FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_SYSTEM, FILE_BASIC_INFO, MOVEFILE_WRITE_THROUGH,
     };
-
-    /// So long a file that somebody has open is waited for before the swap is given up: busy then.
-    const IN_USE: Duration = Duration::from_secs(1);
 
     fn wide(p: &Path) -> Vec<u16> {
         p.as_os_str().encode_wide().chain([0]).collect()
@@ -268,21 +333,24 @@ mod os {
         }
     }
 
-    /// In two steps (`in_two`). Not with `ReplaceFileW`: what it does with a file that somebody else put in the place in
-    /// between is not told, and on Windows words were lost so.
+    /// In two steps (`in_two`), once: who is in the way is waited for above (`patiently`). Not with `ReplaceFileW`: what it
+    /// does with a file that somebody else put in the place in between is not told, and on Windows words were lost so.
     pub fn swap(temp: &Path, orig: &Path) -> Result<(), SwapErr> {
-        let began = Instant::now();
-        loop {
-            match in_two(temp, orig, || {}) {
-                // Somebody has one of the two open so that it may not be moved, and lets go of it soon. Both are as they were.
-                Err(SwapErr::Io(e)) if in_use(&e) && began.elapsed() < IN_USE => std::thread::sleep(Duration::from_millis(20)),
-                r => return r,
-            }
-        }
+        in_two(temp, orig, || {})
     }
 
-    fn in_use(e: &Error) -> bool {
-        matches!(e.raw_os_error().map(|c| c as u32), Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION | ERROR_ACCESS_DENIED))
+    /// Access denied all along: we may not take the file away (no leave to delete it). Not when it cannot be opened at all,
+    /// as while it is deleted and somebody still has it open: that passes.
+    pub fn denied(path: &Path) -> bool {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_READ_ATTRIBUTES: u32 = 0x80;
+        const DELETE: u32 = 0x1_0000;
+        const SHARE_ALL: u32 = 7;
+        let open = |access| std::fs::OpenOptions::new().access_mode(access).share_mode(SHARE_ALL).open(path);
+        if open(FILE_READ_ATTRIBUTES).is_err() {
+            return false;
+        }
+        open(DELETE).is_err_and(|e| e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32))
     }
 
     pub fn place_new(temp: &Path, to: &Path) -> Result<(), SwapErr> {
@@ -337,6 +405,10 @@ mod os {
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod os {
     use super::*;
+
+    pub fn denied(_: &Path) -> bool {
+        false
+    }
 
     pub fn swap(_: &Path, _: &Path) -> Result<(), SwapErr> {
         Err(SwapErr::Unsupported)

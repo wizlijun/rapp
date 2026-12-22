@@ -147,13 +147,15 @@ impl Writing {
         path.parent().is_some_and(|d| self.no_swap.lock().unwrap().contains(d))
     }
 
-    /// The files at `temp` and `real` change places (`swap::swap`).
+    /// The files at `temp` and `real` change places (`swap::swap`), once nobody is in the way (`swap::patiently`).
     fn swap(&self, temp: &Path, real: &Path) -> Result<(), SwapErr> {
-        #[cfg(test)]
-        if let Some(r) = self.fake_swap.lock().unwrap().as_mut().and_then(|f| f(temp, real)) {
-            return r;
-        }
-        swap::swap(temp, real)
+        swap::patiently(|| {
+            #[cfg(test)]
+            if let Some(r) = self.fake_swap.lock().unwrap().as_mut().and_then(|f| f(temp, real)) {
+                return r;
+            }
+            swap::swap(temp, real)
+        })
     }
 
     #[cfg(test)]
@@ -571,6 +573,8 @@ impl Shared {
                 self.tell_more();
                 Err(Wrote::No(No::Fs).into())
             }
+            // Still in somebody's way: not that it is somebody else's file.
+            Err(SwapErr::Io(e)) if swap::passing(&e) && !swap::denied(real) => Err(Wrote::Busy.into()),
             Err(SwapErr::Io(e)) => Err(not_written(e)),
         }
     }
@@ -870,7 +874,7 @@ impl Shared {
                 // And took somebody else's words out, before anybody was told: theirs go back, ours come again.
                 self.saw(real, theirs, None);
                 if self.allowed(real, true).is_ok() || self.allowed(real, false).is_ok() {
-                    let _ = swap::swap(&flight.temp, real);
+                    let _ = self.writing.swap(&flight.temp, real);
                 }
             }
         }
@@ -1085,6 +1089,8 @@ pub(super) mod tests {
         GapGone,
         /// A program that had the file going in open writes it (`LATE`) right before; then the swap is made.
         Late,
+        /// Windows' os error 5 (access denied), as while another program renames a file to the same name: both are as they were.
+        Denied,
     }
 
     /// What a program wrote that had the file open while it was out of its place.
@@ -1105,6 +1111,7 @@ pub(super) mod tests {
                 }
                 Some(match how {
                     Fails::InUse => Err(SwapErr::Io(std::io::Error::other("os error 32"))),
+                    Fails::Denied => Err(SwapErr::Io(swap::windows_error(5))),
                     Fails::Gap | Fails::GapSame | Fails::GapGone => {
                         fs::rename(real, swap::third(temp)).unwrap();
                         match how {
@@ -1159,6 +1166,27 @@ pub(super) mod tests {
     }
 
     /// As before, but the file was in use when theirs were to go back: they go back a while later.
+    /// Windows says access denied for a moment while another program renames its file to the same name: that is waited
+    /// for as one who has it open, and it is written.
+    #[test]
+    fn denied_for_a_moment_is_waited_for() {
+        let r = rig();
+        r.swaps(vec![Some(Fails::Denied), Some(Fails::Denied)]);
+        assert!(matches!(r.ours("m", "1"), Wrote::Done { .. }));
+        assert!(text(&r.f).contains("ours: 1\n"));
+    }
+
+    /// And when it stays so: busy, to be tried again. It is not said to be somebody else's file: whose it is was looked at
+    /// before, and it still may be moved.
+    #[test]
+    fn denied_all_along_is_busy() {
+        let r = rig();
+        r.swaps((0..200).map(|_| Some(Fails::Denied)).collect());
+        assert_eq!(r.ours("m", "1"), Wrote::Busy);
+        assert_eq!(text(&r.f), ONE);
+        assert!(r.all_let_go());
+    }
+
     #[test]
     fn put_back_busy_tries_again() {
         let r = rig();
@@ -1964,9 +1992,15 @@ pub(super) mod tests {
         let r = rig();
         let seen: Arc<Mutex<std::collections::BTreeMap<String, usize>>> = Arc::default();
         let tally = seen.clone();
+        // Since when the swap is in somebody's way (`swap::passing`), and the longest that lasted.
+        let mut since: Option<Instant> = None;
         *r.docs.shared.writing.fake_swap.lock().unwrap() = Some(Box::new(move |temp, real| {
             let done = match swaps {
                 Swaps::Here => swap::swap(temp, real),
+                // Now and then access denied, as on Windows while the other one renames its file to the same name.
+                Swaps::InTwo if u8::from_str_radix(&rapp_net::crypto::random_hex(1), 16).unwrap() < 6 => {
+                    Err(SwapErr::Io(swap::windows_error(5)))
+                }
                 Swaps::InTwo => swap::in_two(temp, real, moment),
                 Swaps::OverInTwo => {
                     let old = swap::third(temp);
@@ -1982,7 +2016,18 @@ pub(super) mod tests {
                 Err(SwapErr::Io(e)) => format!("{:?} {:?}", e.kind(), e.raw_os_error()),
                 Err(e) => format!("{e:?}"),
             };
-            *tally.lock().unwrap().entry(k).or_default() += 1;
+            let mut tally = tally.lock().unwrap();
+            *tally.entry(k).or_default() += 1;
+            match &done {
+                Err(SwapErr::Io(e)) if swap::passing(e) => drop(since.get_or_insert_with(Instant::now)),
+                _ => {
+                    if let Some(at) = since.take() {
+                        let ms = at.elapsed().as_millis() as usize;
+                        let most = tally.entry("longest in the way (ms)".into()).or_default();
+                        *most = (*most).max(ms);
+                    }
+                }
+            }
             Some(done)
         }));
         let other = Other { waited: AtomicUsize::new(0), patient: swaps != Swaps::Here };
@@ -2036,7 +2081,9 @@ pub(super) mod tests {
         let made = made.into_inner().unwrap();
         eprintln!("ours: {made:?}; {} of theirs in between, {} lost; not there or in use {} times; swaps: {seen:?}", written.len(), lost.len(), other.waited.into_inner());
         // "same": they read ours in the moment it was there, and wrote on that.
-        assert!(made["done"] + made.get("same").unwrap_or(&0) > n * 9 / 10 && r.beside() == 1, "{made:?}");
+        assert!(made.get("done").unwrap_or(&0) + made.get("same").unwrap_or(&0) > n * 9 / 10 && r.beside() == 1, "{made:?}");
+        // The file is ours all along: never said to be somebody else's, read only and so on.
+        assert!(!made.keys().any(|k| k.starts_with("No(")), "{made:?}; swaps: {seen:?}");
         (lost, written.len(), seen)
     }
 
