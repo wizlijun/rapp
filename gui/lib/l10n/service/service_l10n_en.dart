@@ -1423,4 +1423,7 @@ class ServiceL10nEn extends ServiceL10n {
 
   @override
   String get svcMazeAwakeCenter => 'Can’t reach the center service';
+
+  @override
+  String get svcCompDocsKeptFull => 'Old versions fill 500 MB. New edits wait.';
 }

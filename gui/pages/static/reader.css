@@ -11,6 +11,11 @@
   color-scheme: dark;
 }
 
+/* On any ground of the app's: a light one takes a light yellow, a dark one a dark. */
+@supports (color: color-mix(in srgb, red, blue)) {
+  :root { --mark: color-mix(in srgb, #ffd400 30%, var(--bg)); }
+}
+
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--font);
@@ -46,6 +51,17 @@ section.footnotes { font-size: .9em; color: var(--muted); border-top: 1px solid 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .crit-anno { background: var(--mark); border-bottom: 1px dashed #d9a400; }
 .crit-badge { color: #b8860b; font-size: .75em; }
+/* A finger needs more than the sign is; what is around it does not move for that. */
+.crit-badge { position: relative; cursor: pointer; }
+.crit-badge::after { content: ""; position: absolute; inset: -12px -10px; }
+/* What a note says, opened in its place. */
+.thread {
+  display: block; margin: 8px 0; padding: 8px 12px; border-left: 3px solid #d9a400; border-radius: 4px; background: var(--raise);
+  color: var(--text); font-size: .9rem; font-weight: normal; font-style: normal; line-height: 1.5; white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.thread > span { display: block; }
+.thread-state { margin-top: 4px; color: var(--muted); font-size: .85em; }
 
 /* The outline and the card: from below on a phone, on the right of a wide screen. */
 #outline, #sheet {

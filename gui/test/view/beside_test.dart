@@ -253,4 +253,48 @@ void main() {
       }
     });
   });
+
+  // Live documents step 2 (spec §9.6).
+  group('notes', () {
+    const ps = {'state': 'idle', 'app': 'claude', 'seq': 4};
+    Future<void> list(Map<String, Object?> row) async {
+      t.emit({'event': 'terms', 'id': 'm1', 'terms': [{'id': 'term:pty:a', ...row}]});
+      await pumpEventQueue();
+    }
+
+    test('one line that says there are some, with the path quoted', () {
+      expect(notesRequest('/t/a b.md', 3), "「a b.md」有 3 条新批注。运行 rapp doc notes '/t/a b.md' 看，改完用 rapp doc reply 回答。");
+      expect(notesRequest(r"/t/it's $(x).md", 1), contains(r"rapp doc notes '/t/it'\''s $(x).md' 看"));
+      expect(notesRequest(r'\\?\C:\t\a.md', 1), "「a.md」有 1 条新批注。运行 rapp doc notes 'C:\\t\\a.md' 看，改完用 rapp doc reply 回答。");
+    });
+
+    test('a name with a control character is refused, and one that makes it too long', () {
+      for (final c in [0, 9, 10, 13, 0x1b, 0x7f, 0x9b, 0x2028, 0x2029]) {
+        expect(() => notesRequest('/t/a${String.fromCharCode(c)}b.md', 1), throwsFormatException, reason: '$c');
+      }
+      expect(() => notesRequest('/t/${'中' * 1000}.md', 1), throwsFormatException);
+      expect(of('/t/a\nb.md').handWords(1), isNull);
+    });
+
+    test('only an AI tool that is not waiting for an answer is told', () async {
+      final b = of('/t/a.md');
+      await list({'ps': ps, 'shell': true, 'reply': true});
+      expect(b.whyNotHand(1), '那个会话里没有 AI 工具');
+      await list({'ps': {...ps, 'state': 'blocked'}, 'shell': false, 'reply': true});
+      expect(b.whyNotHand(1), '它在等你回答，先去回答');
+      await list({'ps': ps, 'shell': false, 'reply': true});
+      expect(b.whyNotHand(1), isNull);
+    });
+
+    test('told once, for the state that was seen; a refusal has its words', () async {
+      await list({'ps': ps, 'shell': false, 'reply': true});
+      t.sent.clear();
+      final done = of('/t/a.md').handNotes(2);
+      expect(t.sent.single, containsPair('seq', 4));
+      expect(t.sent.single, containsPair('text', notesRequest('/t/a.md', 2)));
+      final said = expectLater(done, throwsA(isA<NotAsked>().having((e) => e.words, 'words', '那个会话正忙，等一下再试')));
+      t.emit({'event': 'error', 'req': t.sent.single['req'], 'error': 'changed'});
+      await said;
+    });
+  });
 }

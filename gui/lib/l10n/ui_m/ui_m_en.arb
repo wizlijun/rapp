@@ -3402,5 +3402,19 @@
     "description": "「app 配置」是每个 app 自己的那一页，不是「全局设置」"
   },
   "windowMenuNoComposerSnack": "Input area turned off for this window. You can change this in the app's config.",
-  "mainWindowCantOpenFolder": "Couldn't open this folder"
+  "mainWindowCantOpenFolder": "Couldn't open this folder",
+  "overviewDocuments": "Documents",
+  "@overviewDocuments": {
+    "description": "设备菜单：那台设备上一直开着的文档"
+  },
+  "docsSettingsTitle": "Live documents on {device}",
+  "@docsSettingsTitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "docsSettingsWrite": "Allow editing from my devices",
+  "docsSettingsWriteNote": "Notes and edits are written into the files on this computer. The old version is always kept first."
 }

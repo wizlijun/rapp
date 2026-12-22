@@ -22,6 +22,19 @@ abstract class Beside {
   Future<void> askForCard();
 }
 
+/// Tells the session that a document came from of the notes on it (live documents step 2 spec §9.6). Only a word that there
+/// are some: what they say is in the document, and the session reads it there.
+abstract class NoteHands {
+  /// Why it cannot be told of [n] notes now, in the app's words; null: it can.
+  String? whyNotHand(int n);
+
+  /// Tells it, when [whyNotHand] has nothing against it. Fails with [NotAsked].
+  Future<void> handNotes(int n);
+
+  /// What it is told, for the person to pass on; null when the path cannot be written in a command.
+  String? handWords(int n);
+}
+
 /// The session did not take the request: [words] tell the person why.
 class NotAsked implements Exception {
   const NotAsked(this.words);
@@ -85,8 +98,18 @@ String cardRequest(String source) {
   return text;
 }
 
+/// What an AI tool is told, in one line, of [n] new notes on the document [source]. Throws a [FormatException] when that path
+/// cannot be written there.
+String notesRequest(String source, int n) {
+  final told = _told(source), path = "'${told.replaceAll("'", r"'\''")}'";
+  final name = told.split(RegExp(r'[/\\]')).last;
+  final text = '「$name」有 $n 条新批注。运行 rapp doc notes $path 看，改完用 rapp doc reply 回答。';
+  if (_control.hasMatch(text) || utf8.encode(text).length > _maxRequest) throw const FormatException();
+  return text;
+}
+
 /// The companions of the document [source] that session [term] of [device] handed over.
-class SessionBeside implements Beside {
+class SessionBeside implements Beside, NoteHands {
   SessionBeside({
     required this.api,
     required this.hub,
@@ -136,23 +159,54 @@ class SessionBeside implements Beside {
 
   TermRow? get _row => hub.termLists[device]?.terms.where((r) => r.id == term && !r.dead).firstOrNull;
 
-  @override
-  String? whyNotAsk() {
+  /// Why the session cannot be told [request] now; [noTool]: that it runs no AI tool.
+  String? _whyNot(String Function() request, String noTool) {
     final list = hub.termLists[device], row = _row, ps = row?.ps;
     final w = phoneWordsNow;
     if (list == null || list.error != null) return w.viewBesideOffline;
     if (row == null) return w.viewSessionEnded;
     // A shell would run it.
-    if (ps == null || row.shell != false || !row.reply) return w.viewBesideNoAiTool;
+    if (ps == null || row.shell != false || !row.reply) return noTool;
     // It would be taken for the answer.
     if (ps.state == 'blocked') return w.viewBesideAnswerFirst;
     try {
-      cardRequest(source);
+      request();
     } on FormatException {
       return w.viewBesideBadName;
     }
     return null;
   }
+
+  Future<void> _tell(int seq, String text) async {
+    final w = phoneWordsNow;
+    try {
+      await hub.replyTerm(device, term, seq: seq, text: text, enter: true);
+    } on HubException catch (e) {
+      throw NotAsked(switch (e.message) {
+        'changed' => w.viewBesideBusy,
+        'typed' => w.viewBesideTyped,
+        _ => w.viewBesideFailed,
+      });
+    }
+  }
+
+  @override
+  String? whyNotHand(int n) => _whyNot(() => notesRequest(source, n), phoneWordsNow.docNoAgent);
+
+  @override
+  Future<void> handNotes(int n) => _tell(_row!.ps!.seq, notesRequest(source, n));
+
+  @override
+  String? handWords(int n) {
+    try {
+      return notesRequest(source, n);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  String? whyNotAsk() => _whyNot(() => cardRequest(source), phoneWordsNow.viewBesideNoAiTool);
 
   @override
   Future<void> askForCard() async {
@@ -167,14 +221,6 @@ class SessionBeside implements Beside {
     }
     final w = phoneWordsNow;
     if (version != null && isNewerVersion(_cardsSince, version)) throw NotAsked(w.viewBesideUpgrade(_cardsSince));
-    try {
-      await hub.replyTerm(device, term, seq: seq, text: cardRequest(source), enter: true);
-    } on HubException catch (e) {
-      throw NotAsked(switch (e.message) {
-        'changed' => w.viewBesideBusy,
-        'typed' => w.viewBesideTyped,
-        _ => w.viewBesideFailed,
-      });
-    }
+    await _tell(seq, cardRequest(source));
   }
 }

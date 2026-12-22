@@ -1,6 +1,7 @@
 // What shared mobile code (background watch, fullscreen, the local section) asks of the platform, whichever
 // of `rapp/ios` or `rapp/android` is behind it. Which one is used is decided by the entry point, never here.
 import 'dart:async';
+import 'dart:convert';
 
 import 'embed/session_copy.dart';
 import 'ios_channel.dart';
@@ -51,6 +52,7 @@ sealed class PageEvent {
     return switch (method) {
       'readerOpen' when args['rel'] is String => ReaderOpen(id, args['rel'] as String),
       'readerFailed' => ReaderFailed(id),
+      'readerPicked' when args['act'] is String => ReaderPicked(id, args['act'] as String, _picked(args['picked'])),
       'pageUrl' when args['url'] is String => PageUrl(id, args['url'] as String),
       'pageFailed' => PageFailed(id),
       'webState' when args['url'] is String => WebState(
@@ -75,6 +77,35 @@ class ReaderOpen extends PageEvent {
 /// document its own way.
 class ReaderFailed extends PageEvent {
   const ReaderFailed(super.id);
+}
+
+/// The person tapped [act] (`note`, `mark`, `edit`) in the menu over a selection of the reader (live documents step 2 spec
+/// §12.1). [picked]: `quote`, `heading`, `before`, `after` and `para` (`old`, `before`, `after`, or `long`: true for one that
+/// is too long to edit); empty when nothing is selected that the document's source has.
+class ReaderPicked extends PageEvent {
+  const ReaderPicked(super.id, this.act, this.picked);
+  final String act;
+  final Map<String, dynamic> picked;
+}
+
+/// What a page may say of a selection, as JSON.
+const _mostPicked = 48 * 1024;
+
+/// The page's own words, looked at once more: anything but what it is to say is nothing.
+Map<String, dynamic> _picked(Object? json) {
+  if (json is! String || json.length > _mostPicked || utf8.encode(json).length > _mostPicked) return const {};
+  final Object? all;
+  try {
+    all = jsonDecode(json);
+  } on FormatException {
+    return const {};
+  }
+  if (all is! Map<String, dynamic>) return const {};
+  final para = all['para'];
+  bool texts(Map<String, dynamic> m, List<String> names) => names.every((n) => m[n] is String);
+  if (!texts(all, const ['quote', 'heading', 'before', 'after'])) return const {};
+  if (para is! Map<String, dynamic> || !texts(para, const ['old', 'before', 'after'])) return const {};
+  return all;
 }
 
 /// A tapped link of a copy page to [url] (an address, not a file).
@@ -153,6 +184,17 @@ abstract class MobileChannel {
   /// changed out of sight: `{"below":{"one":…,"many":…},"above":{"one":…,"many":…}}`, with {n} in `many` for the number. A
   /// page that cannot: [ReaderFailed]. A reader that is gone: nothing.
   Future<void> readerUpdate(String id, String doc, String words);
+
+  /// The items that the menu over a selection in reader [id] has besides the system's (`act`: `note`, `mark`, `edit`); none:
+  /// the menu is the system's own, as before the first call. A tap: [ReaderPicked].
+  Future<void> readerMenu(String id, List<({String act, String label})> items);
+
+  /// The notes on the document of reader [id], as JSON for `rapp.notes`: a list of `{key, quote, text, answer?, state, line?}`,
+  /// and `{"answered":…,"open":…}`.
+  Future<void> readerNotes(String id, String notes, String words);
+
+  /// Reader [id] goes to the note [key]; false when that is nowhere on the page.
+  Future<bool> readerGoTo(String id, String key);
 
   /// What the pages' shells tell.
   Stream<PageEvent> get pageEvents;

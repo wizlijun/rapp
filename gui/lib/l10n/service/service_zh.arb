@@ -373,5 +373,6 @@
   "svcMazeAwakeSub": "订阅只剩 {pct}%",
   "svcMazeAwakeQuota": "今天的额度用完了",
   "svcMazeAwakeTerms": "{n} 个终端在干活",
-  "svcMazeAwakeCenter": "读不到中心服务"
+  "svcMazeAwakeCenter": "读不到中心服务",
+  "svcCompDocsKeptFull": "旧版本占满了 500 MB，先不收新的修改。"
 }

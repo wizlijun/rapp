@@ -6,9 +6,11 @@ import type { Marked, Token, Tokens } from 'marked'
 import { extractTocHeadings, type TocHeading } from './headings'
 import { headingName, resolveRef } from './links'
 import { renderPeleSvg } from './pele-renderer'
+import { pickedOf, sourceOf, Spelled, type Picked, type Spot } from './pick'
 import { MOST_OPEN, pieces, plan, type Piece } from './pieces'
 import { createMarked, joinLines, joinSoftBreaks, renderText, sanitize, softTexts, splitFrontmatter } from './render'
 import { appearance, applyTheme, DEFAULT_THEME, type Theme } from './theme'
+import { createThreads, type NoteItem, type NoteWords, type Run } from './threads'
 
 export type { Theme } from './theme'
 
@@ -49,6 +51,12 @@ export interface Reader {
   beside(state: BesideState): void
   /** Opens [name], or closes it when it is open; null closes either. */
   panel(name: Panel | null): void
+  /** What is selected in the document, as its source says it; null: nothing, or nothing that can be told. */
+  picked(): Picked | null
+  /** The notes on the document, all of them (live documents step 2 spec §12.3). */
+  notes(list: NoteItem[], words: NoteWords): void
+  /** Goes to where the note [key] is; false when it is nowhere on the page. */
+  goTo(key: string): boolean
 }
 
 /** Drawn at once, then a batch at a time: a 1 MB document shows its head first (§10, check 10). */
@@ -66,6 +74,8 @@ const CHECKS = [60, 200, 500]
 /** A piece on the page. */
 interface Drawn {
   key: string
+  /** What it was drawn from. */
+  tokens: Token[]
   /** Of its source, for the batches. */
   size: number
   /** Its nodes as they were drawn: see [live]. */
@@ -244,7 +254,7 @@ export function createReader(document: Document): Reader {
   function draw(list: Piece[], inside = false): Drawn[] {
     const torn = list.findIndex(p => p.torn) + 1
     if (torn > 0 && torn < list.length) return [...draw(list.slice(0, torn), inside), ...draw(list.slice(torn))]
-    const out = list.map((p): Drawn => ({ key: p.key, size: sizeOf(p), nodes: [], first: null, last: null, edges: [] }))
+    const out = list.map((p): Drawn => ({ key: p.key, tokens: p.tokens, size: sizeOf(p), nodes: [], first: null, last: null, edges: [] }))
     /** Those that draw something. A plain block is one element; there is a mark before and behind any other. */
     const filled: Drawn[] = [], plain: boolean[] = [], htmls: string[] = []
     list.forEach((p, i) => {
@@ -377,7 +387,7 @@ export function createReader(document: Document): Reader {
     if (yaml !== null) {
       const node = el('details', { className: 'frontmatter' })
       node.append(el('summary', { textContent: '属性' }), el('pre', { textContent: yaml }))
-      fold = { key: `frontmatter ${yaml}`, size: 0, nodes: [node], first: null, last: null, edges: [] }
+      fold = { key: `frontmatter ${yaml}`, tokens: [], size: 0, nodes: [node], first: null, last: null, edges: [] }
     }
     // Its own for each text: marked-footnote counts on where it left off when no note's number was drawn.
     marked = createMarked(lines)
@@ -408,6 +418,7 @@ export function createReader(document: Document): Reader {
     const more = () => {
       if (mine !== generation || rest.length === 0) return
       drawBatch(BATCH)
+      if (rest.length === 0) threads.again()
       setTimeout(more, 0)
     }
     setTimeout(more, 0)
@@ -622,6 +633,7 @@ export function createReader(document: Document): Reader {
       drawn = next
       joinEdges()
       nameHeadings()
+      threads.again()
       for (const figure of [...diagrams.keys()]) if (!figure.isConnected) diagrams.delete(figure)
       places.forEach(markChanged)
       hold(read0?.to, top)
@@ -632,6 +644,96 @@ export function createReader(document: Document): Reader {
     sayMoved()
     readHeadings(doc.text)
     return places.length + gone
+  }
+
+  // ---- what is picked, and the notes (live documents step 2 spec §12.1, §12.3) ----------------------------------------------
+
+  /** The document as the pieces were cut from it: marked reads every line end as \n. */
+  const source = () => (shown?.text ?? '').replace(/\r\n|\r/g, '\n')
+
+  /** The pieces on the page that are words of the source, and where each is in it. A text file is one. */
+  function placed(): { tokens: Token[]; nodes: Node[]; from: number; to: number }[] {
+    const text = source()
+    if (kind === 'text') return [{ tokens: [{ type: 'file', raw: text }], nodes: [...main.childNodes], from: 0, to: text.length }]
+    const { yaml, body } = splitFrontmatter(text)
+    let at = yaml === null ? 0 : text.length - body.length
+    const out: ReturnType<typeof placed> = []
+    for (const d of drawn) {
+      const raw = d.tokens.filter(t => t.type !== 'footnotes').map(t => t.raw).join('')
+      if (!raw) continue
+      const from = text.startsWith(raw, at) ? at : text.indexOf(raw, at)
+      if (from < 0) continue
+      at = from + raw.length
+      if (d.nodes.length) out.push({ tokens: d.tokens, nodes: d.nodes.map(live), from, to: at })
+    }
+    return out
+  }
+
+  /** The first and the last text that are selected, in the document. */
+  function selected(): { from: Spot; to: Spot } | null {
+    const selection = window.getSelection()
+    if (!selection?.rangeCount || selection.isCollapsed) return null
+    const range = selection.getRangeAt(0), root = range.commonAncestorContainer
+    if (!main.contains(root)) return null
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    const texts: Text[] = root.nodeType === window.Node.TEXT_NODE ? [root as Text] : []
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (range.intersectsNode(n)) texts.push(n as Text)
+    const from = (t: Text) => (t === range.startContainer ? range.startOffset : 0)
+    const to = (t: Text) => (t === range.endContainer ? range.endOffset : t.data.length)
+    const own = texts.filter(t => t.data.slice(from(t), to(t)).trim())
+    if (!own.length) return null
+    const first = own[0], last = own.at(-1)!
+    return { from: { node: first, offset: from(first) }, to: { node: last, offset: to(last) } }
+  }
+
+  function picked(): Picked | null {
+    const spots = selected()
+    if (!spots) return null
+    const all = placed(), holds = (at: Spot) => all.findIndex(p => p.nodes.some(n => n.contains(at.node)))
+    const a = holds(spots.from), b = holds(spots.to)
+    if (a < 0 || b < a) return null
+    const first = all[a], last = all[b], one = a === b
+    const start = sourceOf(first.tokens, first.nodes, spots.from, one ? spots.to : null)
+    const end = one ? start : sourceOf(last.tokens, last.nodes, null, spots.to)
+    const text = source()
+    let block: [number, number] = [first.from, first.to]
+    if (kind === 'text' && start) {
+      // What is between two empty lines.
+      const empty = [...text.matchAll(/\n(?=[ \t]*\n)/g)].map(m => m.index)
+      block = [(empty.filter(i => i < start[0]).at(-1) ?? -1) + 1, empty.find(i => i >= start[0]) ?? text.length]
+    }
+    return pickedOf(text, first.from + (start?.[0] ?? 0), end ? last.from + end[1] : last.to, block, !start)
+  }
+
+  /** Where the words of a note are that is not written in the text, when they are there once, or once in its line. */
+  function wordsOf(note: NoteItem): Run[] | null {
+    const text = source(), at: number[] = []
+    if (!note.quote) return null
+    for (let i = text.indexOf(note.quote); i >= 0 && at.length < 500; i = text.indexOf(note.quote, i + 1)) at.push(i)
+    const line = (i: number) => text.slice(0, i).split('\n').length
+    const own = at.length > 1 ? at.filter(i => line(i) === note.line) : at
+    if (own.length !== 1) return null
+    const end = own[0] + note.quote.length
+    const piece = placed().find(p => p.from < end && end <= p.to)
+    return piece ? Spelled.of(piece.tokens, piece.nodes)?.runs(own[0] - piece.from, end - piece.from) ?? null : null
+  }
+
+  const threads = createThreads(main, wordsOf)
+  main.addEventListener('click', e => {
+    const sign = (e.target as Element | null)?.closest?.<HTMLElement>('.crit-badge')
+    // In a link too it is the note that was tapped.
+    if (sign && threads.tap(sign)) e.preventDefault(), e.stopPropagation()
+  })
+
+  function goTo(key: string): boolean {
+    while (rest.length) drawBatch(BATCH)
+    threads.again()
+    let place: Element | null = threads.sign(key)
+    if (!place) return false
+    while (place.parentElement !== main) place = place.parentElement!
+    place.scrollIntoView({ block: 'center' })
+    markChanged([place])
+    return true
   }
 
   // ---- the bar, the outline, the card ------------------------------------------------------------------------------------
@@ -778,6 +880,7 @@ export function createReader(document: Document): Reader {
       unseen = []
       if (moved) moved.hidden = true
       shown = doc
+      threads.set([], { answered: '', open: '' })
       main.replaceChildren()
       closeOutline()
       closeSheet()
@@ -796,6 +899,7 @@ export function createReader(document: Document): Reader {
       // Text is one piece: drawn again as a whole, where the person had scrolled to.
       const { scrollX, scrollY } = window, sideways = main.firstElementChild?.scrollLeft ?? 0
       showText(doc)
+      threads.again()
       if (main.firstElementChild) main.firstElementChild.scrollLeft = sideways
       window.scrollTo(scrollX, scrollY)
       return { changed: 1 }
@@ -813,5 +917,8 @@ export function createReader(document: Document): Reader {
       if (name === 'outline') openOutline()
       else if (state.card) openSheet(companionView(state.card))
     },
+    picked,
+    notes: (list, newWords) => threads.set(list, newWords),
+    goTo,
   }
 }

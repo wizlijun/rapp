@@ -881,6 +881,75 @@ class ReaderTests: XCTestCase {
     XCTAssertEqual(told, [])
   }
 
+  /// Live documents step 2 spec §12.1: the menu over a selection is the system's own until the app asks for more.
+  @MainActor func testTheMenuHasOurItemsOnlyWhenAsked() throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = ReaderPane(file, doc: try doc("甲"), theme: "{}", pages: AppPages(root: shipped))
+    XCTAssertNil(page.web.own)
+    page.menu([("note", "Note"), ("mark", "Highlight"), ("edit", "Edit paragraph")])
+    XCTAssertEqual(page.web.own?.children.map(\.title), ["Note", "Highlight", "Edit paragraph"])
+    page.menu([])
+    XCTAssertNil(page.web.own)
+  }
+
+  /// A tap on an item, and only that, asks the page what is selected.
+  @MainActor func testAPickedSentenceIsTold() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = ReaderPane(file, doc: try doc("# 标题\n\n先**换缓存**，再说。"), theme: "{}", pages: AppPages(root: shipped))
+    let window = show(page)
+    defer { window.isHidden = true }
+    var told = [(String, [String: Any])]()
+    page.told = { told.append(($0, $1)) }
+    let up = try await ask(page, shownText, until: "先换缓存，再说。")
+    XCTAssertEqual(up, "先换缓存，再说。")
+    _ = try await page.web.callAsyncJavaScript(
+      "getSelection().selectAllChildren(document.querySelector('#doc strong'))", arguments: [:], contentWorld: .page)
+    try await Task.sleep(nanoseconds: 300_000_000)
+    XCTAssertTrue(told.isEmpty, "selecting says nothing")
+    page.web.chosen("note")
+    for _ in 0..<100 where told.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+    XCTAssertEqual(told.map(\.0), ["readerPicked"])
+    XCTAssertEqual(told.first?.1["act"] as? String, "note")
+    let json = try XCTUnwrap(told.first?.1["picked"] as? String)
+    let picked = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    XCTAssertEqual(picked["quote"] as? String, "换缓存")
+    XCTAssertEqual(picked["heading"] as? String, "标题")
+    XCTAssertEqual((picked["para"] as? [String: Any])?["old"] as? String, "先**换缓存**，再说。")
+    // Nothing selected: told so, for the app to say something.
+    _ = try await page.web.callAsyncJavaScript("getSelection().removeAllRanges()", arguments: [:], contentWorld: .page)
+    page.web.chosen("edit")
+    for _ in 0..<100 where told.count < 2 { try await Task.sleep(nanoseconds: 50_000_000) }
+    XCTAssertEqual(told.last?.1["picked"] as? String, "null")
+  }
+
+  func testWhatThePageSaysIsLookedAt() throws {
+    let good = ##"{"quote":"a","heading":"","before":"","after":"","para":{"old":"a","before":"","after":""}}"##
+    XCTAssertEqual(ReaderPane.picked(good), good)
+    let long = good.replacingOccurrences(of: ##""quote":"a""##, with: ##""quote":""## + String(repeating: "字", count: 17000) + "\"")
+    for bad: Any? in [nil, NSNull(), "null", "[]", "{", 7, good.replacingOccurrences(of: "para", with: "p"), long] {
+      XCTAssertNil(ReaderPane.picked(bad), "\(bad ?? "nil")".prefix(60).description)
+    }
+  }
+
+  /// The notes go in with the document, whenever the app gave them, and again when the page is loaded again.
+  @MainActor func testNotesAreOnThePageAndCanBeGoneTo() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = ReaderPane(file, doc: try doc("甲\n\n乙{>>为什么？<<}"), theme: "{}", pages: AppPages(root: shipped))
+    page.notes(##"[{"key":"k","quote":"","text":"为什么？","answer":"因为","state":"ok"}]"##, words: ##"{"answered":"A","open":"O"}"##)
+    let window = show(page)
+    defer { window.isHidden = true }
+    let opened = "const b = document.querySelector('.crit-badge'); if (!document.querySelector('.thread')) b?.click(); return document.querySelector('.thread')?.textContent ?? ''"
+    let first = try await ask(page, opened, until: "为什么？A因为")
+    XCTAssertEqual(first, "为什么？A因为")
+    let there = await withCheckedContinuation { done in page.goTo("k") { done.resume(returning: $0) } }
+    XCTAssertTrue(there)
+    let none = await withCheckedContinuation { done in page.goTo("x") { done.resume(returning: $0) } }
+    XCTAssertFalse(none)
+    page.web.reload()
+    let again = try await ask(page, opened, until: "为什么？A因为")
+    XCTAssertEqual(again, "为什么？A因为")
+  }
+
   /// The system took the page's process, and the page is loaded again: it shows the document as it is by now.
   @MainActor func testAReloadedReaderShowsTheLatestDocument() async throws {
     let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))

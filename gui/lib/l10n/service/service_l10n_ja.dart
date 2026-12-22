@@ -1375,4 +1375,7 @@ class ServiceL10nJa extends ServiceL10n {
 
   @override
   String get svcMazeAwakeCenter => 'センターサービスを読めません';
+
+  @override
+  String get svcCompDocsKeptFull => '古いバージョンが 500 MB に達しました。新しい変更は受け付けません。';
 }

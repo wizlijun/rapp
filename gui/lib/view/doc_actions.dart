@@ -15,11 +15,13 @@ enum DocAction {
   askCard('ask-card', Icons.auto_awesome_outlined),
   original('original', Icons.hd_outlined),
   refresh('refresh', Icons.refresh),
+  notes('notes', Icons.sticky_note_2_outlined),
   share('share', Icons.ios_share),
   forward('forward', Icons.chevron_right),
   browser('browser', Icons.open_in_browser),
   fit('fit', Icons.fit_screen_outlined),
   look('look', Icons.palette_outlined),
+  more('more', Icons.more_horiz),
   done('done', Icons.close);
 
   const DocAction(this.id, this.icon);
@@ -37,11 +39,13 @@ enum DocAction {
         DocAction.askCard => w.viewDocAskCard,
         DocAction.original => w.viewDocOriginal,
         DocAction.refresh => w.viewDocRefresh,
+        DocAction.notes => w.viewDocNotes,
         DocAction.share => w.viewDocShare,
         DocAction.forward => w.viewDocForward,
         DocAction.browser => w.viewDocBrowser,
         DocAction.fit => w.viewDocFit,
         DocAction.look => w.viewDocLook,
+        DocAction.more => w.viewDocMore,
         DocAction.done => w.viewDocDone,
       };
 
@@ -50,9 +54,12 @@ enum DocAction {
 
 /// One action on the bar; [onTap] null: grey.
 class DocBarItem {
-  const DocBarItem(this.action, this.onTap);
+  const DocBarItem(this.action, this.onTap, {this.count = 0});
   final DocAction action;
   final VoidCallback? onTap;
+
+  /// Stands on the icon when there is any.
+  final int count;
 }
 
 /// The bar over a document: as high as the main window's TopBar, on its ground, with its line below. 返回 on the left, the
@@ -73,6 +80,26 @@ class DocBar extends StatelessWidget {
   Widget _button(BuildContext context, DocAction a, VoidCallback? onTap) =>
       barIcon(key: a.key, icon: a.icon, tip: a.labelIn(context.phoneWords), onTap: onTap);
 
+  Widget _item(BuildContext context, DocBarItem i) {
+    final button = _button(context, i.action, i.onTap);
+    if (i.count == 0) return button;
+    final t = RappTokens.of(context);
+    return Stack(children: [
+      button,
+      Positioned(
+        top: 6,
+        right: 4,
+        child: IgnorePointer(
+          child: MediaQuery.withNoTextScaling(
+            child: Text(i.count > 99 ? '99+' : '${i.count}',
+                key: Key('doc-${i.action.id}-count'),
+                style: TextStyle(color: t.accent, fontSize: 11, fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -92,7 +119,7 @@ class DocBar extends StatelessWidget {
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
           ),
         ),
-        for (final i in items) _button(context, i.action, i.onTap),
+        for (final i in items) _item(context, i),
         if (onDone case final done?) _button(context, DocAction.done, done),
       ]),
     );

@@ -107,13 +107,13 @@ pub(super) async fn saved(state: &Arc<State>) {
 
 /// This user's home, where most of the denied places are. Without it nobody could tell them: then nothing is read or handed
 /// over.
-pub(super) fn user_home() -> Result<PathBuf, &'static str> {
+pub(crate) fn user_home() -> Result<PathBuf, &'static str> {
     rapp_net::config::user_home().ok_or("not supported")
 }
 
 /// `path` as it goes on a list (links followed) and its size, or the `why` it is skipped. A denied place is told before
 /// anything about what is in it.
-pub(super) fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64), &'static str> {
+pub(crate) fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64), &'static str> {
     if !path.is_absolute() {
         return Err("no file");
     }
@@ -366,7 +366,7 @@ async fn open_listed(state: &Arc<State>, term: &str, path: PathBuf, ui: bool, fr
 }
 
 /// `path` as in an address, as a path here: on Windows a `/` stands before the drive.
-pub(super) fn asked_path(path: &str) -> PathBuf {
+pub(crate) fn asked_path(path: &str) -> PathBuf {
     PathBuf::from(if cfg!(windows) { path.strip_prefix('/').unwrap_or(path) } else { path })
 }
 

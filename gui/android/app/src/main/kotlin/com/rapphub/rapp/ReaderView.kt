@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.net.Uri
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -20,7 +23,8 @@ import java.io.File
  * document [doc] (JSON for rapp.show; [update] gives it a newer one) of the copy [file]'s directory, in the app's colours [theme]. It reads only the pictures
  * of that directory and nothing from the network, leaves nothing behind, and nothing of the app is in its reach (no
  * addJavascriptInterface): the page draws no button, the bar over it is Flutter's; a tapped link is all it can say, by
- * [told]: a file of the directory (`readerOpen`) or an address, for a web page on top (`pageUrl`); and `readerFailed`. It
+ * [told]: a file of the directory (`readerOpen`) or an address, for a web page on top (`pageUrl`); and `readerFailed`. What
+ * is selected it is asked for, when the person taps one of the app's items in the menu over it (`readerPicked`). It
  * uses the default store ([DefaultWebData]). [gone] is called once it is disposed.
  */
 internal class ReaderPane(
@@ -32,7 +36,7 @@ internal class ReaderPane(
     private val gone: () -> Unit,
 ) : PlatformView {
     private val dir = file.parentFile!!
-    private val web = WebView(context)
+    private val web = ReaderWeb(context, ::pick)
     private val hold = undoneIfThrows(web::destroy) { DefaultWebData.hold() }
 
     /** The latest state of its card and outline, and whether the page has its document. */
@@ -41,6 +45,9 @@ internal class ReaderPane(
 
     /** A panel asked for before the page had its document: opened once it has. */
     private var panelWanted: String? = null
+
+    /** The notes on the document and the words for them, JSON for rapp.notes. */
+    private var notesState: Pair<String, String>? = null
 
     /** The page's process ended: the web view is not to be used any more (Android's rule), only destroyed. */
     private var dead = false
@@ -111,6 +118,36 @@ internal class ReaderPane(
         web.evaluateJavascript(script) { if (it == "0" && !dead) told("readerFailed", emptyMap()) }
     }
 
+    /** What the menu over a selection has besides the system's own, act to label (live documents step 2 spec §12.1); none: it is as it was. */
+    fun menu(items: List<Pair<String, String>>) {
+        web.items = items
+    }
+
+    /** The notes on the document and the words for them, as JSON for rapp.notes. */
+    fun notes(notes: String, words: String) {
+        notesState = notes to words
+        if (given) giveNotes()
+    }
+
+    private fun giveNotes() {
+        notesState?.let { (notes, words) -> run("rapp.notes(JSON.parse(" + jsString(notes) + "), JSON.parse(" + jsString(words) + "))") }
+    }
+
+    /** Goes to the note [key]; [done] gets whether it is on the page. */
+    fun goTo(key: String, done: (Boolean) -> Unit) {
+        if (!given || dead) return done(false)
+        web.evaluateJavascript("rapp.goTo(" + jsString(key) + ")") { done(it == "true") }
+    }
+
+    /** The person tapped [act] in the menu: only now is the page asked what is selected. It cannot say so by itself. */
+    private fun pick(act: String, done: () -> Unit) {
+        if (!given || dead) return done()
+        web.evaluateJavascript("rapp.picked()") {
+            done()
+            if (!dead) told("readerPicked", mapOf("act" to act, "picked" to (pickedOf(it) ?: "null")))
+        }
+    }
+
     /** The document goes in once the reader's script has run. */
     private fun give() {
         if (given) return
@@ -118,6 +155,7 @@ internal class ReaderPane(
         val base = Uri.fromFile(dir).toString().trimEnd('/') + "/"
         run("rapp.show(JSON.parse(" + jsString(doc) + "), " + jsString(base) + ", JSON.parse(" + jsString(theme) + "))")
         besideState?.let { run("rapp.beside(JSON.parse(" + jsString(it) + "))") }
+        giveNotes()
         panelWanted?.let { run("rapp.panel(" + jsString(it) + ")") }
         panelWanted = null
     }
@@ -161,6 +199,60 @@ internal class ReaderPane(
             told("readerFailed", emptyMap())
             return true
         }
+    }
+}
+
+/** [json], what the page says is selected, when it is no more than 48 KB. What is in it the app looks at (mobile_channel.dart). */
+internal fun pickedOf(json: String?): String? =
+    json?.takeIf { it.length <= MOST_PICKED && it.toByteArray().size <= MOST_PICKED }
+
+private const val MOST_PICKED = 48 * 1024
+
+/** The reader's web view: the menu over a selection has [items] too (act to label), and a tap on one goes to [chosen], not to the page. */
+@SuppressLint("ViewConstructor")
+internal class ReaderWeb(context: Context, private val chosen: (act: String, done: () -> Unit) -> Unit) : WebView(context) {
+    var items = emptyList<Pair<String, String>>()
+
+    override fun startActionMode(callback: ActionMode.Callback): ActionMode? = super.startActionMode(with(callback))
+
+    override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? = super.startActionMode(with(callback), type)
+
+    private fun with(callback: ActionMode.Callback) = if (items.isEmpty()) callback else Items(callback)
+
+    /** [system]'s menu, and ours in it. The web view fills its own again and again. */
+    private inner class Items(private val system: ActionMode.Callback) : ActionMode.Callback2() {
+        private val own = items
+
+        private fun add(menu: Menu) = own.forEachIndexed { i, (_, label) ->
+            if (menu.findItem(FIRST + i) == null) menu.add(Menu.NONE, FIRST + i, Menu.NONE, label).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        }
+
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean =
+            system.onCreateActionMode(mode, menu).also { if (it) add(menu) }
+
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val changed = system.onPrepareActionMode(mode, menu)
+            add(menu)
+            return changed
+        }
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            val (act, _) = own.getOrNull(item.itemId - FIRST) ?: return system.onActionItemClicked(mode, item)
+            // The selection goes with the menu: first the page is asked.
+            chosen(act) { mode.finish() }
+            return true
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) = system.onDestroyActionMode(mode)
+
+        override fun onGetContentRect(mode: ActionMode, view: View, outRect: android.graphics.Rect) {
+            if (system is ActionMode.Callback2) system.onGetContentRect(mode, view, outRect) else super.onGetContentRect(mode, view, outRect)
+        }
+    }
+
+    private companion object {
+        /** Item ids that neither the system nor the web view has. */
+        const val FIRST = 0x72617070
     }
 }
 

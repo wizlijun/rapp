@@ -2839,4 +2839,18 @@ class UiML10nJa extends UiML10n {
 
   @override
   String get mainWindowCantOpenFolder => 'このフォルダーを開けません';
+
+  @override
+  String get overviewDocuments => 'ドキュメント';
+
+  @override
+  String docsSettingsTitle(String device) {
+    return '$device のライブドキュメント';
+  }
+
+  @override
+  String get docsSettingsWrite => '自分のデバイスからの編集を許可';
+
+  @override
+  String get docsSettingsWriteNote => '注釈と変更はこのコンピューターのファイルに書き込まれます。書き込む前に、必ず古いバージョンを残します。';
 }

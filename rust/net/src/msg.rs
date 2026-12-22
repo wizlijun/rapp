@@ -252,7 +252,41 @@ pub enum Op {
         path: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         have: String,
+        /// 2: the asker knows step 2 of live documents, and hears `more` too (step 2 spec §13.2); 0: it does not.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        v: u64,
     },
+    /// The notes on the document `path` of session `term` (live documents step 2, §13.1): `{"ok":true,"note_rev","home",
+    /// "items"}`. An older device answers `unknown op` to this and to every `doc_*` below.
+    DocNotes { term: String, path: String },
+    /// Its last versions, the newest first: `{"ok":true,"rows":[{"n","rev","at","how","by","bytes"}]}`.
+    DocLog { term: String, path: String },
+    /// One version of it, `rev` (empty: as it is now): `{"ok":true,"size","rev"}`, then its bytes.
+    DocGet { term: String, path: String, rev: String },
+    /// What waits for a person: `{"ok":true,"conflicts":[…],"covered":[…]}`.
+    DocAsks { term: String, path: String },
+    /// The documents that are kept open there: `{"ok":true,"docs":[{"path","term","title","at","n","rev"}]}`.
+    DocList,
+    /// Change one paragraph, seen at version `base`: `{"ok":true,"n","rev"}`, or `conflict` with the id of the copy kept.
+    /// `mid` is the change's own id, here and below: the same one again is answered the same, and nothing is done twice.
+    /// `redo`: it brings back that change, which was overwritten.
+    DocPut {
+        term: String,
+        path: String,
+        mid: String,
+        base: String,
+        edit: DocEdit,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        redo: Option<String>,
+    },
+    /// Do `act` to the notes: `{"ok":true,"key","state"}`. It stays raw JSON: `docs::notes` of the service reads it.
+    DocNote { term: String, path: String, mid: String, act: Value },
+    /// Settle the conflict `id`: `take` is `mine`, `now`, `both` or `file`. The reply is `doc_put`'s.
+    DocPick { term: String, path: String, mid: String, id: String, take: String },
+    /// Put version `rev` back. The reply is `doc_put`'s.
+    DocRestore { term: String, path: String, mid: String, rev: String },
+    /// Do not ask again about the change `of`, which was overwritten.
+    DocSkip { term: String, path: String, mid: String, of: String },
     /// The device's session labels now and whenever they change (the whole table each time), until the stream closes.
     WatchLabels,
     /// Label session `app` (a bundle id or a terminal id) with `title` and `note`; both empty clears it.
@@ -534,6 +568,37 @@ impl Op {
             _ => false,
         }
     }
+
+    /// Whether it is one of step 2 of live documents: each is one question and one answer. `doc_watch` is not.
+    pub fn is_doc(&self) -> bool {
+        matches!(
+            self,
+            Op::DocNotes { .. }
+                | Op::DocLog { .. }
+                | Op::DocGet { .. }
+                | Op::DocAsks { .. }
+                | Op::DocList
+                | Op::DocPut { .. }
+                | Op::DocNote { .. }
+                | Op::DocPick { .. }
+                | Op::DocRestore { .. }
+                | Op::DocSkip { .. }
+        )
+    }
+}
+
+/// One paragraph as it is to be changed (live documents step 2, §7.1): `old` is what it says, without the marks of notes,
+/// `new` what it is to say (empty: it goes). `heading` is the nearest one above, `before` and `after` what is around it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocEdit {
+    #[serde(default)]
+    pub heading: String,
+    pub old: String,
+    pub new: String,
+    #[serde(default)]
+    pub before: String,
+    #[serde(default)]
+    pub after: String,
 }
 
 /// The terminal a `term_cmd` comes from, as its own device knows it. Which device that is, the hello says.
@@ -971,6 +1036,37 @@ mod tests {
             let op = serde_json::from_value::<Op>(j.clone()).unwrap();
             assert_eq!(serde_json::to_value(&op).unwrap(), j);
         }
+    }
+
+    /// Live documents, step 2 (spec §7.1, §7.4, §8, §9.3, §13.1). Without `v` a `doc_watch` is, byte for byte, the one of
+    /// step 1.
+    #[test]
+    fn doc_requests_round_trip() {
+        let edit = json!({"heading":"2. 上线步骤","old":"先换缓存。","new":"先换缓存，观察一天。","before":"…","after":"…"});
+        let act = json!({"do":"add","kind":"question","quote":"先换缓存","heading":"2","before":"","after":"","text":"能不能再拆小"});
+        let all = [
+            json!({"op":"doc_notes","term":"pty:k","path":"/a.md"}),
+            json!({"op":"doc_log","term":"pty:k","path":"/a.md"}),
+            json!({"op":"doc_get","term":"pty:k","path":"/a.md","rev":""}),
+            json!({"op":"doc_asks","term":"pty:k","path":"/a.md"}),
+            json!({"op":"doc_list"}),
+            json!({"op":"doc_put","term":"pty:k","path":"/a.md","mid":"m-1","base":"9f2c","edit":edit}),
+            json!({"op":"doc_put","term":"pty:k","path":"/a.md","mid":"m-2","base":"9f2c","edit":edit,"redo":"m-1"}),
+            json!({"op":"doc_note","term":"pty:k","path":"/a.md","mid":"m-3","act":act}),
+            json!({"op":"doc_pick","term":"pty:k","path":"/a.md","mid":"m-4","id":"c_1","take":"both"}),
+            json!({"op":"doc_restore","term":"pty:k","path":"/a.md","mid":"m-5","rev":"9f2c"}),
+            json!({"op":"doc_skip","term":"pty:k","path":"/a.md","mid":"m-6","of":"m-1"}),
+        ];
+        for j in all {
+            let op = serde_json::from_value::<Op>(j.clone()).unwrap_or_else(|e| panic!("{j}: {e}"));
+            assert_eq!(serde_json::to_value(&op).unwrap(), j);
+            assert!(op.is_doc(), "{j}");
+            assert!(!op.once(), "a second one with the same mid does nothing: {j}");
+        }
+        let watch = |v| Op::DocWatch { term: "pty:k".into(), path: "/a.md".into(), have: String::new(), v };
+        assert_eq!(serde_json::to_string(&watch(0)).unwrap(), r#"{"op":"doc_watch","term":"pty:k","path":"/a.md"}"#);
+        assert_eq!(serde_json::to_value(watch(2)).unwrap(), json!({"op":"doc_watch","term":"pty:k","path":"/a.md","v":2}));
+        assert!(!watch(2).is_doc() && !Op::Ping.is_doc());
     }
 
     #[test]

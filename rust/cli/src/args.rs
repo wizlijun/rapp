@@ -77,6 +77,15 @@ rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
 rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
 rapp res link <文件> [--json]          把文件发成外链（用中心服务设置里的分享外链），打印网址
+rapp doc open|close <文件> [--json]    登记一篇文档：一直留着每一版，终端结束了手机上也能看；close 取消
+rapp doc ls [--json]                   登记了哪些文档
+rapp doc notes <文件> [--all] [--json]   读人写的批注：平时只列还没处理的，每条有编号
+rapp doc reply <文件> <编号> --at <版本> [--by 名字] [--json]   回答一条批注，内容从标准输入读；--at 照 notes 最后一行写
+rapp doc done <文件> <编号> --at <版本> [--say 一句话] [--by 名字] [--json]   标成改好了
+rapp doc edit <文件> [--base 版本] [--by 名字] [--json]   改一段，标准输入给 {\"old\",\"new\"}；那一段被人改过就不写，退出码 2
+rapp doc diff <文件> [--json]          这个终端上次看过以后，人改了哪几处
+rapp doc log <文件> [--json]           留下的各个版本
+rapp doc restore <文件> <版本号> [--by 名字] [--json]   整篇退回到那一版
 rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单，还有项目经理和畅想家
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
@@ -189,6 +198,8 @@ pub enum Cmd {
     Emit { level: String, text: String, key: Option<String>, json: bool, strict: bool },
     /// `rapp res …` (session-resources spec §4.2).
     Res { what: crate::res::What, json: bool },
+    /// `rapp doc …` (live documents step 2 spec §10).
+    Doc { what: crate::doc::What, json: bool },
     /// `rapp ctx init|here|ls`: a project's context entries.
     Ctx { what: crate::ctx::What, json: bool },
     /// `rapp gather add|link|move|ls|watch` (project-canvas spec §6.3).
@@ -312,6 +323,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "canvas" => crate::canvas::parse(rest).map(|(what, json)| Cmd::Canvas { what, json }),
         "who" => crate::who::parse(rest).map(|(what, json)| Cmd::Who { what, json }),
         "emit" => emit(rest),
+        "doc" => crate::doc::parse(rest).map(|(what, json)| Cmd::Doc { what, json }),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
         "host" => crate::host::parse(rest).map(|(what, opts)| Cmd::Host { what, opts }),

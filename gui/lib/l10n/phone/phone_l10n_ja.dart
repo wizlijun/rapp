@@ -1477,4 +1477,327 @@ class PhoneL10nJa extends PhoneL10n {
 
   @override
   String get holdConfirm => 'もう一度タップして確認';
+
+  @override
+  String get viewDocNotes => '注釈';
+
+  @override
+  String get viewDocMore => 'その他';
+
+  @override
+  String get docVersions => 'バージョン';
+
+  @override
+  String get docNote => '注釈';
+
+  @override
+  String get docHighlight => 'ハイライト';
+
+  @override
+  String get docEditPara => '段落を編集';
+
+  @override
+  String docSavedHere(int n) {
+    return 'このスマートフォンに保存しました。未送信 $n 件';
+  }
+
+  @override
+  String docSavedTo(String device) {
+    return '$device に保存しました';
+  }
+
+  @override
+  String docEditOff(String device) {
+    return '$device では編集がオフです。変更はこのスマートフォンに残ります';
+  }
+
+  @override
+  String docStuck(int n) {
+    return '$n 件を送信できませんでした';
+  }
+
+  @override
+  String get docConflictOne => '1 か所が両方で変更されました。タップして選んでください';
+
+  @override
+  String docConflictMany(int n) {
+    return '$n か所が両方で変更されました。タップして選んでください';
+  }
+
+  @override
+  String get docCovered => 'あなたの変更が上書きされました。元に戻しますか？';
+
+  @override
+  String get docSource => 'このファイルは元の資料なので、見るだけです';
+
+  @override
+  String get docNotHere => 'このファイルはここでは編集できません';
+
+  @override
+  String get docReadOnly => 'このファイルは読み取り専用に設定されています';
+
+  @override
+  String get docDangling => '元の文が変わりました';
+
+  @override
+  String get docWaiting => 'ファイルの変更が落ち着いたら書き込みます';
+
+  @override
+  String get docHand => 'エージェントに渡す';
+
+  @override
+  String get docFull => '未送信の変更が多すぎます。先に接続してください';
+
+  @override
+  String get docTakeMine => '自分のを使う';
+
+  @override
+  String get docTakeNow => '今のを残す';
+
+  @override
+  String get docTakeBoth => '両方残す';
+
+  @override
+  String get docTakeFile => '自分のを別ファイルに保存';
+
+  @override
+  String get docNoPlace => 'ここには注釈を付けられません。近くの文を選んでください';
+
+  @override
+  String get docTooLong => '選べるのは 1000 文字までです';
+
+  @override
+  String get docNoHighlight => 'ここはハイライトできません。注釈なら付けられます';
+
+  @override
+  String get docParaTooLong => 'この段落は長すぎて、ここでは編集できません';
+
+  @override
+  String get docEditTooLong => '長すぎて保存できません。短くしてください';
+
+  @override
+  String get docNotSaved => '保存できませんでした。もう一度試してください';
+
+  @override
+  String get docSave => '保存';
+
+  @override
+  String get docNoteHint => '注釈を書く';
+
+  @override
+  String get docJustNote => 'メモだけ';
+
+  @override
+  String get docAskAgent => 'エージェントに質問';
+
+  @override
+  String get docNotesEmpty => '注釈はまだありません。文を選ぶと付けられます';
+
+  @override
+  String get docNotesNone => '注釈はありません';
+
+  @override
+  String get docGroupOpen => '未対応';
+
+  @override
+  String get docGroupDone => '対応済み';
+
+  @override
+  String get docWaitsAnswer => '回答待ち';
+
+  @override
+  String get docAnswered => '回答済み';
+
+  @override
+  String docAnsweredBy(String who) {
+    return '$who が回答';
+  }
+
+  @override
+  String get docClosed => '終了';
+
+  @override
+  String get docDone => '対応済み';
+
+  @override
+  String get docAskMore => 'さらに質問';
+
+  @override
+  String get docChange => '編集';
+
+  @override
+  String get docClose => '終了する';
+
+  @override
+  String get docReopen => '再開する';
+
+  @override
+  String get docRepick => '文を選び直す';
+
+  @override
+  String get docHangHint => 'この注釈が指す文を選んでください';
+
+  @override
+  String get docHangHere => 'ここに付ける';
+
+  @override
+  String get docNotFound => 'このページにその文は見つかりません';
+
+  @override
+  String docNotLoaded(String device) {
+    return '$device から取得できませんでした';
+  }
+
+  @override
+  String get docYou => '自分';
+
+  @override
+  String get docOnComputer => 'コンピューターで変更';
+
+  @override
+  String docWentBack(String who) {
+    return '$who · 古いバージョンに戻しました';
+  }
+
+  @override
+  String get docNow => '現在のバージョン';
+
+  @override
+  String get docRestoreThis => 'このバージョンに戻す';
+
+  @override
+  String get docCompare => 'その後の変更を見る';
+
+  @override
+  String get docVersionsNone => '以前のバージョンはありません';
+
+  @override
+  String get docAsksTitle => '残すほうを選ぶ';
+
+  @override
+  String get docMine => '自分の変更';
+
+  @override
+  String get docCurrent => '現在の内容';
+
+  @override
+  String get docGonePara => 'この段落はなくなりました';
+
+  @override
+  String get docCoveredTitle => 'あなたの変更が上書きされました';
+
+  @override
+  String get docRestoreEdit => '元に戻す';
+
+  @override
+  String get docLeaveIt => 'このままにする';
+
+  @override
+  String get docNothingLeft => 'すべて片付きました';
+
+  @override
+  String get docOutTitle => '未送信';
+
+  @override
+  String get docCopy => 'コピー';
+
+  @override
+  String get docCopied => 'コピーしました';
+
+  @override
+  String get docDrop => '破棄';
+
+  @override
+  String docOld(String device) {
+    return '$device の rApp を更新してください';
+  }
+
+  @override
+  String get docNotesGit => '注釈ファイルに Git の競合があります。コンピューターで直してください';
+
+  @override
+  String get docNoAgent => 'そのセッションに AI ツールはありません';
+
+  @override
+  String get docCopySentence => 'この文をコピー';
+
+  @override
+  String get docHanded => 'エージェントに伝えました';
+
+  @override
+  String get docListTitle => 'ドキュメント';
+
+  @override
+  String docListEmpty(String device) {
+    return '$device で開いているドキュメントはありません';
+  }
+
+  @override
+  String docLogin(String device) {
+    return '先に $device にログインしてください';
+  }
+
+  @override
+  String docKeptFull(String device) {
+    return '$device の古いバージョンがいっぱいです。新しい変更は待機します';
+  }
+
+  @override
+  String get docDraft => '書きかけがあります。タップして続ける';
+
+  @override
+  String get docDropAsk => '書いた内容を破棄しますか？';
+
+  @override
+  String get docDropKeep => '書き続ける';
+
+  @override
+  String get docDropOk => '破棄';
+
+  @override
+  String get docOverlap => 'この文にはすでに注釈があります';
+
+  @override
+  String get docNoNote => 'この注釈はもうありません';
+
+  @override
+  String get docNoVersion => 'その版は削除されました';
+
+  @override
+  String get docGone => 'ファイルがなくなりました';
+
+  @override
+  String get docEnded => 'そのターミナルは終了したため、変更できません';
+
+  @override
+  String get docNoEditHere => 'ここは編集できません。近くの段落を選んでください';
+
+  @override
+  String get docVersionGit => 'その版には Git の競合マークがあるため、戻せません';
+
+  @override
+  String docUnsent(int n) {
+    return '未送信 $n 件';
+  }
+
+  @override
+  String get docNotesFence => '注釈ファイルのコードブロックが閉じていません。コンピューターで直してください';
+
+  @override
+  String docNotTaken(String device) {
+    return '$device はこの変更を受け付けませんでした';
+  }
+
+  @override
+  String get docLeaveGone => 'なしのままにする';
+
+  @override
+  String docSince(String time) {
+    return '$time 以降の変更';
+  }
+
+  @override
+  String docRestoreAt(String time) {
+    return '$time のバージョンに戻す';
+  }
 }

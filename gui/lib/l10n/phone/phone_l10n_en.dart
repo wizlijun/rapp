@@ -1485,4 +1485,327 @@ class PhoneL10nEn extends PhoneL10n {
 
   @override
   String get holdConfirm => 'Tap again to confirm';
+
+  @override
+  String get viewDocNotes => 'Notes';
+
+  @override
+  String get viewDocMore => 'More';
+
+  @override
+  String get docVersions => 'Versions';
+
+  @override
+  String get docNote => 'Note';
+
+  @override
+  String get docHighlight => 'Highlight';
+
+  @override
+  String get docEditPara => 'Edit paragraph';
+
+  @override
+  String docSavedHere(int n) {
+    return 'Saved on this phone. $n not sent yet.';
+  }
+
+  @override
+  String docSavedTo(String device) {
+    return 'Saved to $device';
+  }
+
+  @override
+  String docEditOff(String device) {
+    return 'Editing is off on $device. Your changes stay here.';
+  }
+
+  @override
+  String docStuck(int n) {
+    return '$n could not be sent';
+  }
+
+  @override
+  String get docConflictOne => '1 paragraph was changed on both sides. Tap to choose.';
+
+  @override
+  String docConflictMany(int n) {
+    return '$n paragraphs were changed on both sides. Tap to choose.';
+  }
+
+  @override
+  String get docCovered => 'Your edit was overwritten. Restore it?';
+
+  @override
+  String get docSource => 'This file is source material and is read-only';
+
+  @override
+  String get docNotHere => 'This file can\'t be edited from here';
+
+  @override
+  String get docReadOnly => 'This file is set to read-only';
+
+  @override
+  String get docDangling => 'The text has changed';
+
+  @override
+  String get docWaiting => 'Will be written once the file is quiet';
+
+  @override
+  String get docHand => 'Hand to agent';
+
+  @override
+  String get docFull => 'Too many unsent changes. Connect first.';
+
+  @override
+  String get docTakeMine => 'Use mine';
+
+  @override
+  String get docTakeNow => 'Keep the current one';
+
+  @override
+  String get docTakeBoth => 'Keep both';
+
+  @override
+  String get docTakeFile => 'Save mine as a file';
+
+  @override
+  String get docNoPlace => 'This text can\'t have a note. Pick a sentence next to it.';
+
+  @override
+  String get docTooLong => 'Select 1,000 characters or fewer';
+
+  @override
+  String get docNoHighlight => 'This text can\'t be highlighted. Add a note instead.';
+
+  @override
+  String get docParaTooLong => 'This paragraph is too long to edit here';
+
+  @override
+  String get docEditTooLong => 'Too long to save. Make it shorter.';
+
+  @override
+  String get docNotSaved => 'Not saved. Try again.';
+
+  @override
+  String get docSave => 'Save';
+
+  @override
+  String get docNoteHint => 'Write a note';
+
+  @override
+  String get docJustNote => 'Just a note';
+
+  @override
+  String get docAskAgent => 'Ask the agent';
+
+  @override
+  String get docNotesEmpty => 'No notes yet. Select some text to add one.';
+
+  @override
+  String get docNotesNone => 'No notes';
+
+  @override
+  String get docGroupOpen => 'Open';
+
+  @override
+  String get docGroupDone => 'Done';
+
+  @override
+  String get docWaitsAnswer => 'Waiting for an answer';
+
+  @override
+  String get docAnswered => 'Answered';
+
+  @override
+  String docAnsweredBy(String who) {
+    return 'Answered by $who';
+  }
+
+  @override
+  String get docClosed => 'Closed';
+
+  @override
+  String get docDone => 'Done';
+
+  @override
+  String get docAskMore => 'Ask again';
+
+  @override
+  String get docChange => 'Edit';
+
+  @override
+  String get docClose => 'Close';
+
+  @override
+  String get docReopen => 'Reopen';
+
+  @override
+  String get docRepick => 'Choose the text again';
+
+  @override
+  String get docHangHint => 'Select the sentence this note is about';
+
+  @override
+  String get docHangHere => 'Attach the note here';
+
+  @override
+  String get docNotFound => 'That text isn\'t on this page';
+
+  @override
+  String docNotLoaded(String device) {
+    return 'Couldn\'t get this from $device';
+  }
+
+  @override
+  String get docYou => 'You';
+
+  @override
+  String get docOnComputer => 'Changed on the computer';
+
+  @override
+  String docWentBack(String who) {
+    return '$who · went back to an older version';
+  }
+
+  @override
+  String get docNow => 'Current version';
+
+  @override
+  String get docRestoreThis => 'Go back to this version';
+
+  @override
+  String get docCompare => 'Show what changed since';
+
+  @override
+  String get docVersionsNone => 'No earlier versions';
+
+  @override
+  String get docAsksTitle => 'Choose what to keep';
+
+  @override
+  String get docMine => 'Yours';
+
+  @override
+  String get docCurrent => 'Current';
+
+  @override
+  String get docGonePara => 'This paragraph is gone';
+
+  @override
+  String get docCoveredTitle => 'Your edit was overwritten';
+
+  @override
+  String get docRestoreEdit => 'Restore';
+
+  @override
+  String get docLeaveIt => 'No, leave it';
+
+  @override
+  String get docNothingLeft => 'All settled';
+
+  @override
+  String get docOutTitle => 'Not sent yet';
+
+  @override
+  String get docCopy => 'Copy';
+
+  @override
+  String get docCopied => 'Copied';
+
+  @override
+  String get docDrop => 'Discard';
+
+  @override
+  String docOld(String device) {
+    return '$device needs a newer rApp';
+  }
+
+  @override
+  String get docNotesGit => 'The notes file has Git conflicts. Fix them on the computer.';
+
+  @override
+  String get docNoAgent => 'That session has no AI tool';
+
+  @override
+  String get docCopySentence => 'Copy this sentence';
+
+  @override
+  String get docHanded => 'The agent has been told';
+
+  @override
+  String get docListTitle => 'Documents';
+
+  @override
+  String docListEmpty(String device) {
+    return 'No open documents on $device';
+  }
+
+  @override
+  String docLogin(String device) {
+    return 'Log in to $device first';
+  }
+
+  @override
+  String docKeptFull(String device) {
+    return 'Old versions on $device are full. New edits wait.';
+  }
+
+  @override
+  String get docDraft => 'You were writing something. Tap to go on.';
+
+  @override
+  String get docDropAsk => 'Discard what you wrote?';
+
+  @override
+  String get docDropKeep => 'Keep writing';
+
+  @override
+  String get docDropOk => 'Discard';
+
+  @override
+  String get docOverlap => 'This sentence already has a note';
+
+  @override
+  String get docNoNote => 'That note is gone';
+
+  @override
+  String get docNoVersion => 'That version is gone';
+
+  @override
+  String get docGone => 'The file is gone';
+
+  @override
+  String get docEnded => 'That terminal has ended, so this can\'t be changed';
+
+  @override
+  String get docNoEditHere => 'This text can\'t be changed from here. Pick a paragraph next to it.';
+
+  @override
+  String get docVersionGit => 'That version has Git conflict marks, so it can\'t come back';
+
+  @override
+  String docUnsent(int n) {
+    return '$n not sent yet';
+  }
+
+  @override
+  String get docNotesFence => 'A code block in the notes file has no end. Fix it on the computer.';
+
+  @override
+  String docNotTaken(String device) {
+    return '$device did not take this change';
+  }
+
+  @override
+  String get docLeaveGone => 'Leave it out';
+
+  @override
+  String docSince(String time) {
+    return 'Changes since $time';
+  }
+
+  @override
+  String docRestoreAt(String time) {
+    return 'Go back to the $time version';
+  }
 }

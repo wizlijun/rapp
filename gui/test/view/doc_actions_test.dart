@@ -56,6 +56,8 @@ void main() {
       DocAction.original: '原图',
       DocAction.refresh: '刷新',
       DocAction.share: '分享',
+      DocAction.notes: '批注',
+      DocAction.more: '更多',
       DocAction.forward: '前进',
       DocAction.browser: '在浏览器打开',
       DocAction.fit: '适合窗口',

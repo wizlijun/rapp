@@ -237,6 +237,23 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 if (doc != null && words != null) readers[call.argument<String>("id")]?.update(doc, words)
                 result.success(null)
             }
+            "readerMenu" -> {
+                val items = call.argument<List<Map<String, Any?>>>("items").orEmpty()
+                    .mapNotNull { i -> (i["act"] as? String)?.let { act -> (i["label"] as? String)?.let { act to it } } }
+                readers[call.argument<String>("id")]?.menu(items)
+                result.success(null)
+            }
+            "readerNotes" -> {
+                val notes = call.argument<String>("notes")
+                val words = call.argument<String>("words")
+                if (notes != null && words != null) readers[call.argument<String>("id")]?.notes(notes, words)
+                result.success(null)
+            }
+            "readerGoTo" -> {
+                val key = call.argument<String>("key")
+                val reader = readers[call.argument<String>("id")]
+                if (key == null || reader == null) result.success(false) else reader.goTo(key) { result.success(it) }
+            }
             "readerPanel" -> {
                 readers[call.argument<String>("id")]?.panel(call.argument<String>("panel"))
                 result.success(null)

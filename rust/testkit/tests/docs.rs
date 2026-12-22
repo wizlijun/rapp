@@ -40,7 +40,7 @@ async fn off_by_default_and_leaves_no_trace() {
     let it = item(&list);
     assert_eq!((&it["on"], &it["default"], &it["status"]), (&json!(false), &json!(false), &json!("off")), "{it}");
     assert_eq!((&it["name"], &it["name_code"], &it["desc_code"]), (&json!("实时文档"), &json!("comp_name_docs"), &json!("comp_desc_docs")));
-    assert_eq!((&it["config_version"], &it["supported"]), (&json!(0), &json!(true)));
+    assert_eq!((&it["config_version"], &it["supported"]), (&json!(1), &json!(true)));
     assert_eq!(list["components"][0]["id"], "load", "the first one is still the load");
     assert!(!a.home.join("docs").exists());
 }

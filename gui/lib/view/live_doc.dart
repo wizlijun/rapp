@@ -21,6 +21,78 @@ abstract class LiveSource {
   void refresh();
 }
 
+/// One whose document can be more than read (live documents step 2 spec §11). Apart from [LiveSource], which others have too.
+abstract class DeskSource implements LiveSource {
+  DocDesk? get desk;
+}
+
+/// Where a page writes a document and asks for what is around it.
+abstract class DocDesk {
+  /// What can be done with it now, and each time that is another. Nothing comes from an older device, nor from one with the
+  /// component off: then the page is as if there were no desk.
+  Stream<DocMore> get more;
+
+  /// What this phone or tablet is called, as it stands in the versions; null: not known.
+  String? get me;
+
+  /// Keeps [act] here and sends it when it can: its number. Throws a HubException when it cannot be kept.
+  Future<String> send(Map<String, dynamic> act, {required String base});
+
+  /// `notes`, `log`, `asks`, `version` (with [rev]). Throws when its device cannot say.
+  Future<Map<String, dynamic>> read(String what, {String? rev});
+
+  /// The changes that have not got to its device, those of its other documents too.
+  Future<List<Map<String, dynamic>>> out();
+  Future<void> drop(String mid);
+}
+
+/// A `doc_more` event.
+class DocMore {
+  const DocMore({
+    this.write = false,
+    this.open = false,
+    this.why,
+    this.noteRev,
+    this.view,
+    this.conflicts = 0,
+    this.covered = 0,
+    this.waiting = 0,
+    this.stuck = 0,
+  });
+
+  factory DocMore.fromJson(Map<String, dynamic> m) {
+    final more = m['more'] is Map ? m['more'] as Map : const {}, out = m['out'] is Map ? m['out'] as Map : const {};
+    String? word(Object? v) => v is String && v.isNotEmpty ? v : null;
+    int count(Object? v) => v is int && v > 0 ? v : 0;
+    return DocMore(
+      write: more['write'] == true,
+      open: more['open'] == true,
+      why: word(more['why']),
+      noteRev: word(more['note_rev']),
+      view: word(m['view']),
+      conflicts: count(more['conflicts']),
+      covered: count(more['covered']),
+      waiting: count(out['waiting']),
+      stuck: count(out['stuck']),
+    );
+  }
+
+  /// It can be written in; it is one that a program handed over for good (`rapp doc open`).
+  final bool write, open;
+
+  /// Why it cannot (spec §4.2; `off`: its device has writing off).
+  final String? why;
+
+  /// Changes with its notes; null: it has none.
+  final String? noteRev;
+
+  /// The copy with what is not sent yet put in; null: there is nothing of that.
+  final String? view;
+
+  /// Paragraphs that both sides changed; changes that somebody wrote over; what is not sent; what cannot be.
+  final int conflicts, covered, waiting, stuck;
+}
+
 enum _Is { live, noNet, offline, catching, late, off, gone, ended, tooBig, login }
 
 class LiveDoc extends ChangeNotifier {
@@ -48,6 +120,19 @@ class LiveDoc extends ChangeNotifier {
   /// 「刷新」 was asked for, and nothing was heard since.
   bool get refreshing => _refreshing;
   var _refreshing = false;
+
+  bool get live => _is == _Is.live;
+
+  /// Why its device does not follow it, in the hub's word (`off`, `old`, `login`, …); null: it does, or cannot be asked now.
+  String? get offWhy => _is == _Is.off || _is == _Is.login ? _offWhy ?? 'off' : null;
+  String? _offWhy;
+
+  /// The document is not there any more, or can be asked for no more: nothing written now would get into it.
+  bool get over => _is == _Is.gone || _is == _Is.ended || _is == _Is.tooBig;
+
+  /// The version of the copy shown; '' when the hub did not say.
+  String get rev => _rev;
+  var _rev = '';
 
   /// The copy shown is as the document was when the hub last spoke, although it is not followed.
   bool get current => _current;
@@ -107,12 +192,14 @@ class LiveDoc extends ChangeNotifier {
           if (now == _Is.live) now = _Is.late;
         }
       }
+      if (!_unread) _rev = m['rev'] is String ? m['rev'] as String : '';
       _current = !_unread;
       if (!_unread) _at = now == _Is.live && m['at'] is int ? m['at'] as int : null;
     }
     _git = m['git'] == true;
     _wasLive = _wasLive || now == _Is.live;
     _is = now;
+    _offWhy = why is String ? why : null;
     notifyListeners();
   }
 

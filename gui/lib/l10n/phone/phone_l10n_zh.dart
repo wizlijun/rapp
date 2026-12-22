@@ -1477,4 +1477,327 @@ class PhoneL10nZh extends PhoneL10n {
 
   @override
   String get holdConfirm => '再点一次确认';
+
+  @override
+  String get viewDocNotes => '批注';
+
+  @override
+  String get viewDocMore => '更多';
+
+  @override
+  String get docVersions => '版本';
+
+  @override
+  String get docNote => '批注';
+
+  @override
+  String get docHighlight => '高亮';
+
+  @override
+  String get docEditPara => '改这一段';
+
+  @override
+  String docSavedHere(int n) {
+    return '已保存在手机上，$n 处还没送出去';
+  }
+
+  @override
+  String docSavedTo(String device) {
+    return '已写进 $device';
+  }
+
+  @override
+  String docEditOff(String device) {
+    return '$device 关了修改。你写的都留在手机上';
+  }
+
+  @override
+  String docStuck(int n) {
+    return '有 $n 处送不出去';
+  }
+
+  @override
+  String get docConflictOne => '有 1 处两边都改了，点开选';
+
+  @override
+  String docConflictMany(int n) {
+    return '有 $n 处两边都改了，点开选';
+  }
+
+  @override
+  String get docCovered => '你改的那句被盖掉了，要恢复吗？';
+
+  @override
+  String get docSource => '这篇是原始资料，只能看';
+
+  @override
+  String get docNotHere => '这篇不能在这里改';
+
+  @override
+  String get docReadOnly => '这篇设成了只读，不能改';
+
+  @override
+  String get docDangling => '原文已经变了';
+
+  @override
+  String get docWaiting => '等文件没人动了就写进去';
+
+  @override
+  String get docHand => '交给 Agent';
+
+  @override
+  String get docFull => '没送出去的太多了，先连上网';
+
+  @override
+  String get docTakeMine => '用我的';
+
+  @override
+  String get docTakeNow => '用现在的';
+
+  @override
+  String get docTakeBoth => '两段都留';
+
+  @override
+  String get docTakeFile => '另存到旁边';
+
+  @override
+  String get docNoPlace => '这里的字批注不了，选旁边的一句';
+
+  @override
+  String get docTooLong => '一次最多选 1000 个字';
+
+  @override
+  String get docNoHighlight => '这里不能高亮，可以写批注';
+
+  @override
+  String get docParaTooLong => '这一段太长，不能在这里改';
+
+  @override
+  String get docEditTooLong => '太长了，存不下，删短一点';
+
+  @override
+  String get docNotSaved => '没存上，再试一次';
+
+  @override
+  String get docSave => '存';
+
+  @override
+  String get docNoteHint => '写批注';
+
+  @override
+  String get docJustNote => '只记一句';
+
+  @override
+  String get docAskAgent => '要 Agent 回答';
+
+  @override
+  String get docNotesEmpty => '还没有批注。选中一句话就能加';
+
+  @override
+  String get docNotesNone => '没有批注';
+
+  @override
+  String get docGroupOpen => '还没处理';
+
+  @override
+  String get docGroupDone => '处理过了';
+
+  @override
+  String get docWaitsAnswer => '等回答';
+
+  @override
+  String get docAnswered => '已回答';
+
+  @override
+  String docAnsweredBy(String who) {
+    return '$who 回答了';
+  }
+
+  @override
+  String get docClosed => '已关掉';
+
+  @override
+  String get docDone => '改好了';
+
+  @override
+  String get docAskMore => '追问';
+
+  @override
+  String get docChange => '改';
+
+  @override
+  String get docClose => '关掉';
+
+  @override
+  String get docReopen => '重新打开';
+
+  @override
+  String get docRepick => '重新选一句';
+
+  @override
+  String get docHangHint => '选中这条批注说的那句话';
+
+  @override
+  String get docHangHere => '挂到这里';
+
+  @override
+  String get docNotFound => '这一页上找不到那句话';
+
+  @override
+  String docNotLoaded(String device) {
+    return '没能从 $device 取到';
+  }
+
+  @override
+  String get docYou => '你';
+
+  @override
+  String get docOnComputer => '在电脑上改的';
+
+  @override
+  String docWentBack(String who) {
+    return '$who · 退回旧版本';
+  }
+
+  @override
+  String get docNow => '现在这一版';
+
+  @override
+  String get docRestoreThis => '退回到这一版';
+
+  @override
+  String get docCompare => '看后来改了哪里';
+
+  @override
+  String get docVersionsNone => '还没有旧版本';
+
+  @override
+  String get docAsksTitle => '选留哪一份';
+
+  @override
+  String get docMine => '你写的';
+
+  @override
+  String get docCurrent => '现在的';
+
+  @override
+  String get docGonePara => '这一段已经没了';
+
+  @override
+  String get docCoveredTitle => '你改的那句被盖掉了';
+
+  @override
+  String get docRestoreEdit => '恢复';
+
+  @override
+  String get docLeaveIt => '不用了';
+
+  @override
+  String get docNothingLeft => '都处理好了';
+
+  @override
+  String get docOutTitle => '还没送出去的';
+
+  @override
+  String get docCopy => '复制';
+
+  @override
+  String get docCopied => '已复制';
+
+  @override
+  String get docDrop => '丢掉';
+
+  @override
+  String docOld(String device) {
+    return '$device 的 rApp 要升级';
+  }
+
+  @override
+  String get docNotesGit => '批注文件有 Git 冲突，要到电脑上处理';
+
+  @override
+  String get docNoAgent => '那个会话里没有 AI 工具';
+
+  @override
+  String get docCopySentence => '复制这句话';
+
+  @override
+  String get docHanded => '已经告诉 Agent 了';
+
+  @override
+  String get docListTitle => '文档';
+
+  @override
+  String docListEmpty(String device) {
+    return '$device 上没有打开的文档';
+  }
+
+  @override
+  String docLogin(String device) {
+    return '先登录 $device';
+  }
+
+  @override
+  String docKeptFull(String device) {
+    return '$device 上的旧版本占满了，先不收新的修改';
+  }
+
+  @override
+  String get docDraft => '有一段还没写完，点开接着写';
+
+  @override
+  String get docDropAsk => '不要这段了？';
+
+  @override
+  String get docDropKeep => '接着写';
+
+  @override
+  String get docDropOk => '不要了';
+
+  @override
+  String get docOverlap => '这句已经有批注了';
+
+  @override
+  String get docNoNote => '这条批注已经不在了';
+
+  @override
+  String get docNoVersion => '那一版已经清掉了';
+
+  @override
+  String get docGone => '文件不见了';
+
+  @override
+  String get docEnded => '那个终端结束了，改不了了';
+
+  @override
+  String get docNoEditHere => '这里改不了，选旁边的一段';
+
+  @override
+  String get docVersionGit => '那一版里有 Git 冲突记号，不能退回';
+
+  @override
+  String docUnsent(int n) {
+    return '$n 处还没送出去';
+  }
+
+  @override
+  String get docNotesFence => '批注文件里有一段代码没收尾，要到电脑上处理';
+
+  @override
+  String docNotTaken(String device) {
+    return '$device 没有收下这处修改';
+  }
+
+  @override
+  String get docLeaveGone => '就这样，不加回来';
+
+  @override
+  String docSince(String time) {
+    return '$time 以来的改动';
+  }
+
+  @override
+  String docRestoreAt(String time) {
+    return '退回到 $time 那一版';
+  }
 }

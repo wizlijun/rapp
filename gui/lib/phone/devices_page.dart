@@ -25,6 +25,7 @@ import 'enter_when_open.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
 import '../l10n/words.dart';
+import '../view/docs_list.dart' show listsDocuments, openDocumentsPage;
 
 class DeviceList extends StatefulWidget {
   const DeviceList({super.key, required this.state, required this.nav, this.takesAsks = true});
@@ -153,6 +154,16 @@ class _DeviceListState extends State<DeviceList> {
                       onPressed: state.hubUsable ? () => state.reconnectDevice(c.id!) : null,
                     ),
                   ]),
+                ),
+              // The phone has no menu of a device: what its programs handed over for good (live documents step 2 spec §5.3).
+              if (!state.deviceFolded(c.id!) && listsDocuments(state, c.id!))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: PhoneButton(
+                    key: Key('phone-documents-${c.id}'),
+                    label: context.phoneWords.docListTitle,
+                    onPressed: () => openDocumentsPage(context, state, c.id!),
+                  ),
                 ),
               // AI 用量 (device-tokens §11.1): the same two lines; its detail is a page of its own.
               if (state.aiUsageOf(c.id) != null)

@@ -2839,4 +2839,18 @@ class UiML10nZh extends UiML10n {
 
   @override
   String get mainWindowCantOpenFolder => '打不开这个文件夹';
+
+  @override
+  String get overviewDocuments => '文档';
+
+  @override
+  String docsSettingsTitle(String device) {
+    return '$device 的实时文档';
+  }
+
+  @override
+  String get docsSettingsWrite => '允许在我的设备上批注和修改';
+
+  @override
+  String get docsSettingsWriteNote => '批注和修改会写进这台电脑上的文件，写之前总会先留一版。';
 }

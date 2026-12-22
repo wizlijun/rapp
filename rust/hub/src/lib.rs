@@ -10,6 +10,7 @@ mod components;
 mod ctx_pm;
 mod diag;
 mod docs;
+mod docs_out;
 mod trust;
 mod host_profile;
 mod host_settings;
@@ -188,6 +189,8 @@ pub(crate) struct Hub {
     runs: res::Runs,
     /// The open documents that are followed (`docs`).
     docs: docs::Docs,
+    /// What the user changed in documents of other devices, until it is there (`docs_out`).
+    docs_out: docs_out::Out,
 }
 
 pub async fn run<R, W>(opts: Opts, input: R, output: W) -> Result<()>
@@ -210,6 +213,7 @@ where
     let upgrade = tokio::spawn(upgrade::run(hub.clone()));
     let netmon = tokio::spawn(netmon::run(hub.clone()));
     let register = tokio::spawn(register::at_start(hub.clone()));
+    let left = tokio::spawn(docs_out::start(hub.clone()));
     let mut lines = BufReader::new(input).lines();
     let read = async {
         while let Some(line) = lines.next_line().await? {
@@ -255,6 +259,8 @@ where
         p.stop();
     }
     hub.docs.stop_all();
+    let _ = left.await;
+    hub.docs_out.stop_all();
     read?;
     hub.close_all().await;
     if let Some(c) = hub.relay.lock().await.take() {
@@ -342,6 +348,7 @@ where
         taken: Default::default(),
         runs: Default::default(),
         docs: Default::default(),
+        docs_out: Default::default(),
     }))
 }
 
@@ -549,6 +556,7 @@ impl Hub {
             }
             Some("set_home") => {
                 self.set_home(std::path::Path::new(s("dir")?)).await?;
+                docs_out::start(self.clone()).await;
                 json!({"event":"home_set"})
             }
             Some("apps") => {
@@ -664,6 +672,7 @@ impl Hub {
                 res::asked(self, v)?;
                 bail!("bad doc_watch");
             }
+            Some(c @ ("doc_do" | "doc_out" | "doc_drop" | "doc_read")) => Box::pin(docs_out::command(self, c, v)).await?,
             // A well-formed one never gets here (`folded_ids`).
             Some("folded") => bail!("bad ids"),
             Some("net") => self.net_event(),

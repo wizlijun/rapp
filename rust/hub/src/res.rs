@@ -262,6 +262,11 @@ pub(crate) fn asked<'v>(hub: &Hub, v: &'v Value) -> Result<Asked<'v>> {
     Ok(Asked { id, addr, term, path, host, home, data })
 }
 
+/// The terminal of an address has ended.
+const NO_SESSION: &str = "no session";
+/// A document that is kept open there is here within this.
+const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Only the app sends this, for a person's tap: so it always asks as one (`ui`). One line in the trace; none when more than
 /// `ask_over` bytes must come: then nothing does, and the answer is `{"event":"res_get","id","big":true,"size"}`.
 /// `refs`: what a document refers to comes too, as far as it does (`fetch_refs`), before the answer, which is about the
@@ -270,16 +275,23 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     let a = asked(hub, v)?;
     let (far, at) = watch::channel((0, 0));
     let other = Other { hub, host: a.host.clone(), stop, far: Some(far) };
-    let (r, copy) = bring(hub, &a, &other, v["ask_over"].as_u64(), Some(at)).await?;
+    let (r, copy) = Box::pin(bring(hub, &a, &other, v["ask_over"].as_u64(), Some(at))).await?;
     let Asked { id, term, path, home, data, .. } = a;
     if r["error"] == BIG {
         return Ok(json!({"event":"res_get","id":id,"big":true,"size":r["size"]}));
+    }
+    if r["error"] == NO_SESSION || r["why"] == NO_SESSION {
+        // It may be a document that is kept open there without its terminal.
+        let work = Box::pin(super::docs::kept_open(hub, v));
+        if let Ok(Ok((path, bytes))) = tokio::time::timeout(OPEN_WAIT, work).await {
+            return Ok(json!({"event":"res_get","id":id,"path":path,"bytes":bytes,"fresh":true}));
+        }
     }
     if let Some(e) = r["error"].as_str() {
         bail!("{e}");
     }
     if let Some(copy) = copy.filter(|_| v["refs"] == true) {
-        for line in fetch_refs(&data, id, &other, &term, &path, &copy).await {
+        for line in Box::pin(fetch_refs(&data, id, &other, &term, &path, &copy)).await {
             note(hub, home.clone(), data.clone(), line).await;
         }
     }
@@ -301,7 +313,8 @@ pub(crate) async fn bring(hub: &Hub, a: &Asked<'_>, other: &Other<'_>, ask_over:
     let r = match store::local_path(data, id, path) {
         Ok(dest) => {
             let want = Want { term, path, ui: true, ask_over, preview: false };
-            let work = fetch(data, &dest, other, &want, &mut moved);
+            // In a box, as the other long ones here: in a debug build the way down is near the end of a thread's stack.
+            let work = Box::pin(fetch(data, &dest, other, &want, &mut moved));
             // Not the answer to the request, so without its `req`.
             let tell = |got, size| async move { hub.emit(json!({"event":"res_get_progress","addr":addr,"got":got,"size":size}), &None).await };
             let r = match at {

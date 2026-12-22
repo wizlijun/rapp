@@ -514,7 +514,7 @@ final class AppPages: NSObject, WKURLSchemeHandler {
 /// handler leads into the app: the page draws no button, the bar over it is Flutter's; a tapped link is all it can say: a file
 /// of the directory (`readerOpen`) or an address, for a web page on top (`pageUrl`).
 final class ReaderPane: NSObject, FlutterPlatformView {
-  let web: WKWebView
+  let web: ReaderWeb
   private let dir: URL
   /// JSON for `rapp.show`: the document as it is by now (a page that is loaded again gets this one), the app's colours.
   private var doc: String
@@ -525,8 +525,10 @@ final class ReaderPane: NSObject, FlutterPlatformView {
   private var given = false
   /// A panel asked for before the page had its document: opened once it has.
   private var panelWanted: String?
+  /// The notes on the document and the words for them, JSON for `rapp.notes`: a page that is loaded again gets them too.
+  private var notesState: (notes: String, words: String)?
   private var reloaded = false
-  /// Tells the app: `readerOpen` (rel), `pageUrl` (url), `readerFailed`.
+  /// Tells the app: `readerOpen` (rel), `pageUrl` (url), `readerPicked` (act, picked), `readerFailed`.
   var told: (String, [String: Any]) -> Void = { _, _ in }
   /// Whether the person tapped just now. VoiceOver taps without a touch.
   var tapped: () -> Bool
@@ -540,9 +542,10 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(PageFiles(dir, imagesOnly: true), forURLScheme: PageFiles.scheme)
     config.setURLSchemeHandler(pages ?? AppPages(), forURLScheme: AppPages.scheme)
-    web = WKWebView(frame: .zero, configuration: config)
+    web = ReaderWeb(frame: .zero, configuration: config)
     tapped = { [taps] in taps.justNow || UIAccessibility.isVoiceOverRunning }
     super.init()
+    web.chosen = { [weak self] in self?.pick($0) }
     web.navigationDelegate = self
     web.uiDelegate = self
     // Flutter's page shows through until the document is in: no white flash on a dark app.
@@ -586,11 +589,54 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     }
   }
 
+  /// What the menu over a selection has besides the system's own (live documents step 2 spec §12.1); none: it is as it was.
+  func menu(_ items: [(act: String, label: String)]) { web.items = items }
+
+  /// The notes on the document and the words for them, as JSON for `rapp.notes`.
+  func notes(_ notes: String, words: String) {
+    notesState = (notes, words)
+    if given { giveNotes() }
+  }
+
+  private func giveNotes() {
+    if let notesState { run("rapp.notes(JSON.parse(n), JSON.parse(w))", ["n": notesState.notes, "w": notesState.words]) }
+  }
+
+  /// Goes to the note [key]; [done] gets whether it is on the page.
+  func goTo(_ key: String, _ done: @escaping (Bool) -> Void) {
+    guard given else { return done(false) }
+    web.callAsyncJavaScript("return rapp.goTo(k)", arguments: ["k": key], in: nil, in: .page) { result in
+      if case .success(let there) = result { done(there as? Bool ?? false) } else { done(false) }
+    }
+  }
+
+  /// The person tapped [act] in the menu: only now is the page asked what is selected. It cannot say so by itself.
+  private func pick(_ act: String) {
+    guard given else { return }
+    web.callAsyncJavaScript("return JSON.stringify(rapp.picked())", arguments: [:], in: nil, in: .page) { [weak self] result in
+      var picked: String?
+      if case .success(let json) = result { picked = Self.picked(json) }
+      self?.told("readerPicked", ["act": act, "picked": picked ?? "null"])
+    }
+  }
+
+  /// [json], what the page says is selected, when it is that: an object of what the app reads, no more than 48 KB.
+  static func picked(_ json: Any?) -> String? {
+    guard let text = json as? String, text.utf8.count <= 48 * 1024,
+      let all = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      let para = all["para"] as? [String: Any],
+      ["quote", "heading", "before", "after"].allSatisfy({ all[$0] is String }),
+      ["old", "before", "after"].allSatisfy({ para[$0] is String })
+    else { return nil }
+    return text
+  }
+
   private func give() {
     guard !given else { return }
     given = true
     run("rapp.show(JSON.parse(d), b, JSON.parse(t))", ["d": doc, "b": PageFiles.url(of: "").absoluteString, "t": theme])
     if let besideState { run("rapp.beside(JSON.parse(s))", ["s": besideState]) }
+    giveNotes()
     if let panelWanted { run("rapp.panel(p)", ["p": panelWanted]) }
     panelWanted = nil
   }
@@ -637,6 +683,34 @@ extension ReaderPane: WKNavigationDelegate, WKUIDelegate {
     given = false // what comes until it is up again is for the new page
     if reloaded { told("readerFailed", [:]) } else { web.reload() }
     reloaded = true
+  }
+}
+
+/// The reader's web view: the menu over a selection has what the app put there too, and a tap on it goes to the app, not to the
+/// page.
+final class ReaderWeb: WKWebView {
+  var items = [(act: String, label: String)]()
+  var chosen: (String) -> Void = { _ in }
+
+  /// What is added to the system's menu; nil: nothing.
+  var own: UIMenu? {
+    guard !items.isEmpty else { return nil }
+    let actions = items.map { item in
+      UIAction(title: item.label, identifier: .init("rapp.\(item.act)")) { [weak self] _ in self?.chosen(item.act) }
+    }
+    return UIMenu(title: "", identifier: .init("rapp.reader"), options: .displayInline, children: actions)
+  }
+
+  override func buildMenu(with builder: UIMenuBuilder) {
+    super.buildMenu(with: builder)
+    // The menu over a selection only, not the iPad's menu bar.
+    guard builder.system == .context, let own else { return }
+    // Behind Copy.
+    if builder.menu(for: .standardEdit) != nil {
+      builder.insertSibling(own, afterMenu: .standardEdit)
+    } else {
+      builder.insertChild(own, atStartOfMenu: .root)
+    }
   }
 }
 
