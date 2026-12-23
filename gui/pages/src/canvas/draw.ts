@@ -4,6 +4,7 @@ import { renderMarkdown } from '../render'
 import type { CanvasTheme } from '../theme'
 import { drawDiagram } from './diagram'
 import { CARD_H, CARD_W, PAD, pos, timeSpan } from './layout'
+import { LOADING, picturePath, whyWords } from './images'
 import { drawLive } from './live'
 import { localTime, ticks } from './time'
 import type { CanvasEdge, CanvasNode, Side } from './types'
@@ -234,7 +235,9 @@ function drawCard(node: CanvasNode, ctx: DrawCtx): HTMLElement {
 }
 
 /** What people wrote in JSON Canvas: text as Markdown (the reader's, links without an address), a file or a link the shell
- *  opens; anything else as its words. */
+ *  opens; anything else as its words. A file that is a picture (picturePath) is its bar until the picture is in, with a
+ *  line that says it is coming or why it will not (the page puts the picture in, canvas.ts); its path is kept in data-pic,
+ *  never as an address. */
 function drawHuman(node: CanvasNode, document: Document): HTMLElement {
   let e: HTMLElement
   if (node.type === 'text') {
@@ -249,6 +252,17 @@ function drawHuman(node: CanvasNode, document: Document): HTMLElement {
     e = make(document, 'a', file ? 'node fnode' : 'node lnode')
     ;(e as HTMLAnchorElement).href = openUrl(node.id)
     e.append(make(document, 'span', 'w', file ? '文件' : '网址'), make(document, 'span', 'p', (file ? node.file : node.url) ?? ''))
+    const pic = file ? picturePath(node.file) : null
+    if (pic) {
+      e.classList.add('pic')
+      if ('path' in pic) {
+        e.dataset.pic = pic.path
+        e.append(make(document, 'span', 'why', LOADING))
+      } else {
+        e.classList.add('bad')
+        e.append(make(document, 'span', 'why', whyWords(pic.refused)))
+      }
+    }
   } else e = make(document, 'div', 'node tnode', node.text ?? node.label ?? '')
   const color = colorOf(node.color)
   if (color) e.style.borderColor = color

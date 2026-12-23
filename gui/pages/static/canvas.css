@@ -4,6 +4,8 @@
 :root {
   --bg: #121212; --text: #f4f4f2; --muted: #a3a3a0; --line: #3a3a3a; --raise: #1e1e1e;
   --link: #6fb8ff; --warn: #ff9f0a;
+  /* Under a picture in a file node, whatever the theme: diagrams are drawn for paper. */
+  --paper: #fff;
   --on: var(--text); --panel: var(--raise); --ok: var(--link); --attention: var(--text); --danger: var(--warn); --tint: var(--raise);
   --scheme: dark;
   --font: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
@@ -173,6 +175,14 @@ a.node { text-decoration: none; color: inherit; }
 }
 .fnode .w, .lnode .w { font-size: 11px; color: var(--bg); background: var(--muted); border-radius: calc(var(--r) / 2); padding: 0 5px; line-height: 16px; flex: none; text-shadow: none; }
 .fnode .p, .lnode .p { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+/* A file that is a picture: its bar says the picture is coming, or why not; once in, the picture fills the box keeping its
+   shape, on white (diagrams are drawn for paper), and the bar goes. A tap still opens the file. */
+.fnode .why { flex: none; font-size: 12px; color: var(--muted); }
+.fnode.bad .why { color: var(--warn-text); }
+.fnode.pic.shown { display: block; padding: 0; background: var(--paper); }
+.fnode.pic.shown::before { content: none; }
+.fnode.pic.shown > :not(img) { display: none; }
+.fnode.pic > img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
 /* A text diagram: Pele's drawing scaled into the box, keeping its shape; or its source and why it could not be drawn. */
 .diagram { overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .diagram > svg { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; }
