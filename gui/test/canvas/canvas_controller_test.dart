@@ -777,17 +777,43 @@ void main() {
         rig.link.projectFiles['docs/p.png'] = png;
         rig.opened_(file: progress);
         expect(imagePatches(rig), hasLength(1));
-        // Read again after 15 s on this computer: nothing changed, nothing sent.
-        async.elapse(const Duration(seconds: 16));
+        // Not read again for a while: the repo device writes a line in its log for each read.
+        async.elapse(const Duration(minutes: 4));
+        expect(rig.link.of('projectFile').length, 2);
+        // Read again after 5 min on this computer: nothing changed, nothing sent.
+        async.elapse(const Duration(minutes: 1, seconds: 2));
         expect(rig.link.of('projectFile').length, 4);
         expect(imagePatches(rig), hasLength(1));
         rig.link.projectFiles['docs/model/m.svg'] = const CanvasFail('not_found');
-        async.elapse(const Duration(seconds: 16));
+        async.elapse(const Duration(minutes: 5, seconds: 2));
         expect(imagePatches(rig).last, {'docs/model/m.svg': {'error': 'not_found'}});
-        // Back again: tried every round while it could not be read.
+        // One that cannot be read is tried again every minute, not every round.
+        final failed = rig.link.of('projectFile').length;
+        async.elapse(const Duration(seconds: 30));
+        expect(rig.link.of('projectFile').length, failed);
         rig.link.projectFiles['docs/model/m.svg'] = svg;
-        async.elapse(const Duration(seconds: 2));
+        async.elapse(const Duration(seconds: 32));
         expect(imagePatches(rig).last, {'docs/model/m.svg': {'type': 'image/svg+xml', 'data': base64.encode(svg)}});
+      });
+    });
+
+    test('the canvas file changed: every picture is read again at once', () {
+      fakeAsync((async) {
+        final rig = Rig(async, tmp.path, local: 'd1');
+        rig.canvas(progress, bundleOf(progress, nodes: nodes));
+        rig.link.projectFiles['docs/model/m.svg'] = svg;
+        rig.opened_(file: progress);
+        final before = rig.link.of('projectFile').length, sentBefore = imagePatches(rig).length;
+        rig.link.projectFiles['docs/model/m.svg'] = const CanvasFail('not_found');
+        rig.canvas(progress, bundleOf(progress, nodes: [...nodes, fileNode('q', 'docs/q.svg', y: 2800)]), digest: 'v2');
+        async.elapse(const Duration(seconds: 3));
+        final asked = [for (final c in rig.link.of('projectFile').skip(before)) c.args[2]];
+        expect(asked.toSet(), {'docs/model/m.svg', 'docs/p.png', 'docs/q.svg'});
+        final sent = {for (final p in imagePatches(rig).skip(sentBefore)) ...p};
+        expect(sent['docs/model/m.svg'], {'error': 'not_found'});
+        expect(sent['docs/q.svg'], {'type': 'image/svg+xml', 'data': base64.encode(utf8.encode('# docs/q.svg'))});
+        // The one unchanged is not sent again.
+        expect(sent.containsKey('docs/p.png'), isFalse);
       });
     });
 

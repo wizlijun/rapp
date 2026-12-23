@@ -95,8 +95,9 @@ class CanvasController extends ChangeNotifier {
     this.pollRemote = const Duration(seconds: 3),
     this.findEvery = const Duration(seconds: 15),
     this.timeout = const Duration(seconds: 10),
-    this.picturesLocal = const Duration(seconds: 15),
-    this.picturesRemote = const Duration(seconds: 60),
+    this.picturesLocal = const Duration(minutes: 5),
+    this.picturesRemote = const Duration(minutes: 10),
+    this.picturesRetry = const Duration(minutes: 1),
     this.hubAlive = _yes,
     this.words = _wordsNow,
   }) {
@@ -131,8 +132,9 @@ class CanvasController extends ChangeNotifier {
   final Duration findEvery;
 
   /// How often a picture shown in a file node is read again from the repo device (this computer, another device), to see
-  /// it changed or went away; one that could not be read is tried again every round.
-  final Duration picturesLocal, picturesRemote;
+  /// it changed or went away, and how often one that could not be read is tried again. Every picture is read again at once
+  /// when the canvas's files change. Seldom: the repo device writes a log line for each read.
+  final Duration picturesLocal, picturesRemote, picturesRetry;
 
   /// The longest one canvas call is waited for; derive and diff run one at a time, so a reply that never comes would
   /// stop the canvas.
@@ -177,6 +179,9 @@ class CanvasController extends ChangeNotifier {
 
   /// The pictures are being read; again right after; every one goes to the page then, not only those that changed.
   bool _picturing = false, _picturesAgain = false, _picturesAll = false;
+
+  /// The digest of the canvas's files when the pictures were last read: another one reads them all again.
+  String? _picturesOf;
   Future<void> _hubChain = Future.value();
 
   CanvasStatus get status => _status;
@@ -550,6 +555,7 @@ class CanvasController extends ChangeNotifier {
     _bundle = _base = _shown = null;
     _pictures.clear();
     _picturing = _picturesAgain = _picturesAll = false;
+    _picturesOf = null;
     _digest = null;
     _fetchedAt = null;
     _status = CanvasStatus.finding;
@@ -668,8 +674,9 @@ class CanvasController extends ChangeNotifier {
 
   /// Reads the pictures of the scene's file nodes from the repo device, the way the canvas's files come (this computer's
   /// service, or the hub for another device), and gives the page those that changed (with [all], every one) in a patch's
-  /// `images`: the type and the bytes, or the device's word for why not. Each is read again after [picturesLocal] or
-  /// [picturesRemote]; one that could not be read, every round. While the repo device is away, what was read stays.
+  /// `images`: the type and the bytes, or the device's word for why not. Each is read again when the canvas's files
+  /// change, and after [picturesLocal] or [picturesRemote]; one that could not be read, after [picturesRetry]. While the
+  /// repo device is away, what was read stays.
   Future<void> _syncPictures({bool all = false}) async {
     if (_disposed) return;
     _picturesAll |= all;
@@ -695,12 +702,15 @@ class CanvasController extends ChangeNotifier {
     final wanted = _example == null ? picturePaths(_shown) : const <String>{};
     _pictures.removeWhere((k, _) => !wanted.contains(k));
     final out = <String, Object?>{};
+    final digest = _digest;
+    final filesChanged = digest != _picturesOf;
     for (final path in wanted) {
       final had = _pictures[path];
       final dev = _device;
       final now = clock();
       final again = had == null ||
-          now.difference(had.at) >= (had.error != null ? (local ? pollLocal : pollRemote) : (local ? picturesLocal : picturesRemote));
+          filesChanged ||
+          now.difference(had.at) >= (had.error != null ? picturesRetry : (local ? picturesLocal : picturesRemote));
       _Picture? next;
       if (again && dev != null && !_stale) {
         try {
@@ -724,6 +734,7 @@ class CanvasController extends ChangeNotifier {
       }
       if (all && !out.containsKey(path)) out[path] = _pictures[path]!.answer(path);
     }
+    if (!_stale && _device != null) _picturesOf = digest;
     if (out.isEmpty || !_ready || !_painted || gen != _gen || _disposed) return;
     final seq = (_shown?['rapp'] as Map?)?['seq'];
     await _call(() => pane.patch({'v': 1, 'seq': seq is int ? seq : 0, 'images': out}));
