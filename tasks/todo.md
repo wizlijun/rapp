@@ -68,6 +68,18 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## 画布里的图片文件节点直接显示图：真机检查（WIZ-261224-76，分支 `feat/canvas-img`，已合本机 main cc6dfc792、7e8818596）
+
+自动测试已过：`gui/pages/test/canvas-images.test.ts`（..、绝对路径、网址、写法不对都拒；进入视野才放、先 decode 再放；读不到、不存在、格式不认识退回小条写原因；SVG 文本不进页面、脚本没跑；同一张画布重 set 留图、换画布清掉）、`gui/test/canvas/canvas_controller_test.dart` 的 pictures 组（走 project_file 读、被拒的路径不去读、没变的不重发、页面重载全部重发、画布文件变了马上重读、设备不在时留着上次的）。WebKit（用 `gui/darwin/CanvasWeb.swift` 搭的测试程序）和无头 Chrome 都实测过，截图在 `~/rapp/agent/250068177/crew/canvas-img-shots/`。**不要改 wiz 仓库里的文件**；改名那条用一份拷贝的画布或自己的测试仓库。下面是真机：
+
+- [ ] Mac：rApp 打开 wiz 项目画布 `docs/canvas/03-决策记录.canvas` → 最下面「系统模型图」框里直接是图；放到 400%，issue 编号和 «依赖» 下面的原因能看清；点图 → 用外部程序打开这个 svg
+- [ ] Mac：`00-过程资产全景.canvas` 三张图都在；拖着画布来回走、两指缩放，不卡；缩放停下后字是清楚的（手势中间可能先糊一下）
+- [ ] Mac：测试仓库里把画布引用的一张图改名 → 最多 5 分钟（或改一下画布文件、重开画布马上）那个框退回「文件 路径 文件不存在」，别的节点照常
+- [ ] iPhone / iPad：打开同一张 wiz 画布（存仓库的是这台 Mac）→ 三张图都在，能放大看清；Mac 断开后图还在（留着上次读到的）
+- [ ] 安卓（OPPO / 荣耀平板）：同上
+- [ ] Windows / Linux：别的电脑打开同一张画布 → 图都在（页面和 patch 都没改原生代码，WebView2、WebKitGTK 照样转）
+- [ ] 存仓库的设备是旧版 rApp（没有 project_file）时，那个框写「读不到：存仓库的设备上 rApp 太旧」
+
 ## Host 职责与迷宫：真机验收（规格 `docs/superpowers/specs/2026-12-20-rapp-host-roles-maze-design.md`，计划 `docs/superpowers/plans/2026-12-20-rapp-host-roles-maze.md`，分支 `feat/maze-s1s2`、`feat/maze-s3`、`feat/maze-s4s5`）
 
 三个分支都合进 main、发版以后做。先在每台 Host 的目录里重装一次技能（`rapp host install --harness <程序名>`），看到 `rapp-host-maze` 技能在。
