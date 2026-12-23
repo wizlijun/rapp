@@ -178,6 +178,9 @@ a.node { text-decoration: none; color: inherit; }
 /* A file that is a picture: its bar says the picture is coming, or why not; once in, the picture fills the box keeping its
    shape, on white (diagrams are drawn for paper), and the bar goes. A tap still opens the file. */
 .fnode .why { flex: none; font-size: 12px; color: var(--muted); }
+/* A picture's box is as big as the picture: its bar's words sit together in the middle, not at its two ends. */
+.fnode.pic { justify-content: center; }
+.fnode.pic .p { flex: 0 1 auto; }
 .fnode.bad .why { color: var(--warn-text); }
 .fnode.pic.shown { display: block; padding: 0; background: var(--paper); }
 .fnode.pic.shown::before { content: none; }
