@@ -94,7 +94,7 @@ describe('the shipped canvas loads nothing from the network', () => {
   const html = readFileSync(join(dir, 'index.html'), 'utf8')
   const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1] ?? ''
   it('has the policy of the plan', () => {
-    expect(csp).toBe("default-src 'none'; script-src rapp-app: file:; style-src rapp-app: file: 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+    expect(csp).toBe("default-src 'none'; script-src rapp-app: file:; style-src rapp-app: file: 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'")
   })
   it('no source in it names the web', () => {
     for (const part of csp.split(';')) expect(part, part).not.toMatch(/https?:|\*|'unsafe-eval'/)

@@ -1,6 +1,7 @@
 // What the app gives the canvas page and what it calls (project canvas spec §10; plan B's contract): a scene in JSON Canvas
 // with rApp's keys under `rapp`, as rust/canvas derives it, and a patch of it.
 import type { CanvasTheme } from '../theme'
+import type { PictureAnswer } from './images'
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'idle'
 
@@ -77,6 +78,9 @@ export interface Patch {
   seq: number
   upsert?: { nodes?: CanvasNode[]; edges?: CanvasEdge[] }
   remove?: { nodes?: string[]; edges?: string[] }
+  /** The pictures of file nodes (images.ts), by path: what the app read from the repo, or why it could not. Not part of the
+   *  scene: kept by the page across patches and the sets of the same canvas. */
+  images?: Record<string, PictureAnswer>
 }
 
 export interface SetOptions {

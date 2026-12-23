@@ -3,6 +3,7 @@
 import { applyCanvasTheme, DEFAULT_THEME, type CanvasTheme } from '../theme'
 import { wireDrag } from './drag'
 import { arrowDefs, drawEdge, drawFrame, drawNode, isMore, redecorate, type DrawCtx } from './draw'
+import { LOADING, picturePath, Pictures, whyWords } from './images'
 import { Store } from './store'
 import type { CanvasApi, CanvasEdge, CanvasNode } from './types'
 import { createView, LOD_BELOW, STEP, zoomAt, type Bounds, type View } from './view'
@@ -57,6 +58,11 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   let shown: { from: string | undefined } | null = null
   /** The person has panned or zoomed once: the line of help stays away. */
   let helped = false
+  /** The pictures the app gave (images.ts); the file nodes that are pictures; the picture each one's element has, or is
+   *  decoding. */
+  const pictures = new Pictures()
+  let pictureNodes: string[] = []
+  const pictureOf = new WeakMap<HTMLElement, string>()
 
   /** The theme onto the page: its CSS variables, and .flat and .solid on the root for what a variable cannot say (e-ink,
    *  filled boxes; U22). */
@@ -126,6 +132,68 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     else edgeEls.delete(id)
   }
 
+  // ---- pictures in file nodes (WIZ-261224-76): put in once in sight, decoded off the drawing ------------------------------
+
+  /** The file nodes that are pictures, again from the scene. */
+  const findPictures = () => {
+    pictureNodes = []
+    for (const n of store.nodes.values()) {
+      const p = n.type === 'file' && !n.rapp ? picturePath(n.file) : null
+      if (p && 'path' in p) pictureNodes.push(n.id)
+    }
+  }
+
+  /** Whether node n, with half a window around the window, is in sight: only then is its picture put in. A stage not laid
+   *  out yet sees everything. */
+  const inSight = (n: CanvasNode, v: View) => {
+    const w = stage.clientWidth, h = stage.clientHeight
+    if (!(w > 0 && h > 0)) return true
+    const x0 = v.x + n.x * v.scale, y0 = v.y + n.y * v.scale
+    return x0 + n.width * v.scale > -w / 2 && x0 < w * 1.5 && y0 + n.height * v.scale > -h / 2 && y0 < h * 1.5
+  }
+
+  /** One picture node as what the app said: the bar saying it is coming, the bar saying why not, or the picture. A picture
+   *  is decoded first (img.decode, off the main drawing) and only then put in, in place of the one before. */
+  const showPicture = (id: string, v: View) => {
+    const n = store.nodes.get(id)
+    const e = nodeEls.get(id)
+    const path = e?.dataset.pic
+    if (!n || !e || path === undefined) return
+    const got = pictures.of(path)
+    const why = e.querySelector('.why')
+    if (!got || 'error' in got) {
+      pictureOf.delete(e)
+      e.querySelector(':scope > img')?.remove()
+      e.classList.remove('shown')
+      e.classList.toggle('bad', !!got)
+      if (why) why.textContent = got ? whyWords(got.error) : LOADING
+      return
+    }
+    if (pictureOf.get(e) === got.src || !inSight(n, v)) return
+    pictureOf.set(e, got.src)
+    const img = document.createElement('img')
+    img.alt = ''
+    img.decoding = 'async'
+    img.draggable = false
+    img.src = got.src
+    const decoded = typeof img.decode === 'function' ? img.decode() : Promise.resolve()
+    decoded.then(() => {
+      if (pictureOf.get(e) !== got.src) return
+      e.querySelector(':scope > img')?.remove()
+      e.append(img)
+      e.classList.add('shown')
+      e.classList.remove('bad')
+    }, () => {
+      if (pictureOf.get(e) !== got.src) return
+      pictures.failed(path)
+      showPicture(id, control.get())
+    })
+  }
+  const showPictures = () => {
+    const v = control.get()
+    for (const id of pictureNodes) showPicture(id, v)
+  }
+
   // ---- the view: pan, zoom, fit; the zoom bar; the frames' names when zoomed far out (B10–B12) -------------------------
 
   /** Around every node; nothing when there is none. */
@@ -183,6 +251,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       hint.hidden = true
     }
     drawLabels()
+    showPictures()
   }
   const control = createView(stage, world, (v) => onView(v))
   const fitAll = () => control.fitTo(bounds())
@@ -244,6 +313,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       }
       for (const id of redo) redrawEdge(id)
       drawLabels()
+      showPictures()
     },
     resize(id, w, h) {
       const n = store.nodes.get(id)
@@ -291,6 +361,8 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
         page.touch = opts.touch === true
       }
       stage.classList.toggle('drag', page.drag)
+      // Another canvas: the pictures of the one before go.
+      if (shown && shown.from !== scene.rapp?.from) pictures.clear()
       const wasEmpty = store.nodes.size === 0
       store.set(scene)
       nodeEls.clear()
@@ -317,16 +389,19 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       edges.replaceChildren(defs, ...lines)
       hint.hidden = !page.touch || helped
       labelsFresh = false
+      findPictures()
       const from = scene.rapp?.from
       // A canvas that was empty and has something now is fitted too, while the person has not moved the view.
       if (!shown || shown.from !== from || (wasEmpty && store.nodes.size > 0 && !control.touched())) {
         shown = { from }
         fitAll()
       } else drawLabels()
+      showPictures()
     },
     patch(p) {
       const wasEmpty = store.nodes.size === 0
       const changed = store.apply(p)
+      pictures.put(p.images)
       const c = ctx()
       // Every edge the patch named, and every edge one of whose ends it moved, changed or took away.
       const redo = new Set(changed.edges)
@@ -356,6 +431,8 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       // The first things on an empty canvas: fitted, while the person has not moved the view.
       if (wasEmpty && store.nodes.size > 0 && !control.touched()) fitAll()
       relabel()
+      findPictures()
+      showPictures()
       // A drag goes on through a patch (B13): what was drawn again is put where the drag has it.
       dragger.again()
     },

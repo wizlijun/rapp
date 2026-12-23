@@ -61,6 +61,9 @@ class FakeCanvasLink implements CanvasLink {
 
   /// What projectFile throws; null: it gives the file.
   CanvasFail? projectFileFail;
+
+  /// By path: the bytes projectFile gives, or the [CanvasFail] it throws; a path not here is `# <path>`.
+  final projectFiles = <String, Object>{};
   final calls = <Call>[];
 
   /// While set, a files (derive) call waits for it.
@@ -94,6 +97,12 @@ class FakeCanvasLink implements CanvasLink {
   Future<Uint8List> projectFile(String device, String project, String path) async {
     calls.add((op: 'projectFile', at: elapsed(), args: [device, project, path]));
     if (projectFileFail case final f?) throw f;
+    switch (projectFiles[path]) {
+      case final CanvasFail f:
+        throw f;
+      case final Uint8List b:
+        return b;
+    }
     return Uint8List.fromList(utf8.encode('# $path'));
   }
 

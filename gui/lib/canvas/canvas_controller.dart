@@ -95,6 +95,9 @@ class CanvasController extends ChangeNotifier {
     this.pollRemote = const Duration(seconds: 3),
     this.findEvery = const Duration(seconds: 15),
     this.timeout = const Duration(seconds: 10),
+    this.picturesLocal = const Duration(minutes: 5),
+    this.picturesRemote = const Duration(minutes: 10),
+    this.picturesRetry = const Duration(minutes: 1),
     this.hubAlive = _yes,
     this.words = _wordsNow,
   }) {
@@ -127,6 +130,11 @@ class CanvasController extends ChangeNotifier {
 
   /// How often the repo device is looked for while it is away or none has the repo.
   final Duration findEvery;
+
+  /// How often a picture shown in a file node is read again from the repo device (this computer, another device), to see
+  /// it changed or went away, and how often one that could not be read is tried again. Every picture is read again at once
+  /// when the canvas's files change. Seldom: the repo device writes a log line for each read.
+  final Duration picturesLocal, picturesRemote, picturesRetry;
 
   /// The longest one canvas call is waited for; derive and diff run one at a time, so a reply that never comes would
   /// stop the canvas.
@@ -165,6 +173,15 @@ class CanvasController extends ChangeNotifier {
 
   /// A round of fetching runs; another is wanted right after it; the repo device must be looked for first.
   bool _polling = false, _pollAgain = false, _refind = true;
+
+  /// The pictures of the scene's file nodes (WIZ-261224-76), by path in the repo: what was last read and when.
+  final _pictures = <String, _Picture>{};
+
+  /// The pictures are being read; again right after; every one goes to the page then, not only those that changed.
+  bool _picturing = false, _picturesAgain = false, _picturesAll = false;
+
+  /// The digest of the canvas's files when the pictures were last read: another one reads them all again.
+  String? _picturesOf;
   Future<void> _hubChain = Future.value();
 
   CanvasStatus get status => _status;
@@ -384,6 +401,7 @@ class CanvasController extends ChangeNotifier {
         _pollAgain = false;
         await _fetch(gen);
       } while (_pollAgain && gen == _gen && !_disposed);
+      if (gen == _gen && !_disposed) unawaited(_syncPictures());
     } finally {
       if (gen == _gen && !_disposed) {
         _polling = false;
@@ -535,6 +553,9 @@ class CanvasController extends ChangeNotifier {
     _polling = _pollAgain = _busy = _changed = _needDerive = false;
     _stale = _noLink = _toldTooBig = _painted = false;
     _bundle = _base = _shown = null;
+    _pictures.clear();
+    _picturing = _picturesAgain = _picturesAll = false;
+    _picturesOf = null;
     _digest = null;
     _fetchedAt = null;
     _status = CanvasStatus.finding;
@@ -624,7 +645,10 @@ class CanvasController extends ChangeNotifier {
       debugPrint('rapp: canvas diff: $e');
       return _set();
     }
-    if (gen != _gen || _disposed || _emptyPatch(patch)) return;
+    if (gen != _gen || _disposed) return;
+    // A picture node that is new in this scene is read now, not at the next round.
+    unawaited(_syncPictures());
+    if (_emptyPatch(patch)) return;
     await _call(() => pane.patch(patch));
   }
 
@@ -642,6 +666,78 @@ class CanvasController extends ChangeNotifier {
     _painted = true;
     // An example is only looked at: its containers do not move.
     await _call(() => pane.set(s, CanvasOpts(theme: _theme(), drag: drag && _example == null, touch: touch)));
+    // The page may be new (loaded again): it gets every picture again.
+    unawaited(_syncPictures(all: true));
+  }
+
+  // --- Pictures (WIZ-261224-76) ---
+
+  /// Reads the pictures of the scene's file nodes from the repo device, the way the canvas's files come (this computer's
+  /// service, or the hub for another device), and gives the page those that changed (with [all], every one) in a patch's
+  /// `images`: the type and the bytes, or the device's word for why not. Each is read again when the canvas's files
+  /// change, and after [picturesLocal] or [picturesRemote]; one that could not be read, after [picturesRetry]. While the
+  /// repo device is away, what was read stays.
+  Future<void> _syncPictures({bool all = false}) async {
+    if (_disposed) return;
+    _picturesAll |= all;
+    if (_picturing) {
+      _picturesAgain = true;
+      return;
+    }
+    _picturing = true;
+    final gen = _gen;
+    try {
+      do {
+        _picturesAgain = false;
+        final every = _picturesAll;
+        _picturesAll = false;
+        await _readPictures(gen, every);
+      } while (_picturesAgain && gen == _gen && !_disposed);
+    } finally {
+      if (gen == _gen) _picturing = false;
+    }
+  }
+
+  Future<void> _readPictures(int gen, bool all) async {
+    final wanted = _example == null ? picturePaths(_shown) : const <String>{};
+    _pictures.removeWhere((k, _) => !wanted.contains(k));
+    final out = <String, Object?>{};
+    final digest = _digest;
+    final filesChanged = digest != _picturesOf;
+    for (final path in wanted) {
+      final had = _pictures[path];
+      final dev = _device;
+      final now = clock();
+      final again = had == null ||
+          filesChanged ||
+          now.difference(had.at) >= (had.error != null ? picturesRetry : (local ? picturesLocal : picturesRemote));
+      _Picture? next;
+      if (again && dev != null && !_stale) {
+        try {
+          next = _Picture(now, bytes: await link.projectFile(dev, project, path).timeout(timeout));
+        } on TimeoutException {
+          next = _Picture(now, error: 'offline');
+        } on CanvasFail catch (e) {
+          next = _Picture(now, error: e.word);
+        } on Exception {
+          next = _Picture(now, error: 'io');
+        }
+        if (gen != _gen || _disposed) return;
+        // Away since it was read last: what was read stays.
+        if (had?.bytes != null && (next.error == 'offline' || next.error == 'no_link')) next = had;
+      } else if (had == null) {
+        next = _Picture(now, error: dev == null ? 'no_dir' : 'offline');
+      }
+      if (next != null) {
+        _pictures[path] = next;
+        if (had == null || !next.same(had)) out[path] = next.answer(path);
+      }
+      if (all && !out.containsKey(path)) out[path] = _pictures[path]!.answer(path);
+    }
+    if (!_stale && _device != null) _picturesOf = digest;
+    if (out.isEmpty || !_ready || !_painted || gen != _gen || _disposed) return;
+    final seq = (_shown?['rapp'] as Map?)?['seq'];
+    await _call(() => pane.patch({'v': 1, 'seq': seq is int ? seq : 0, 'images': out}));
   }
 
   Future<void> _call(Future<void> Function() f) async {
@@ -768,3 +864,51 @@ bool _inRepo(String path) =>
     !path.startsWith('/') &&
     !path.contains(r'\') &&
     path.split('/').every((s) => s.isNotEmpty && s != '.' && s != '..');
+
+/// What was last read of one picture: its bytes, or the word for why not, and when.
+class _Picture {
+  _Picture(this.at, {this.bytes, this.error});
+  final DateTime at;
+  final Uint8List? bytes;
+  final String? error;
+
+  bool same(_Picture o) => error == o.error && (identical(bytes, o.bytes) || (bytes != null && o.bytes != null && listEquals(bytes, o.bytes)));
+
+  /// As the page takes it (images.ts `PictureAnswer`).
+  Map<String, Object?> answer(String path) {
+    final b = bytes;
+    if (b == null) return {'error': error ?? 'io'};
+    return {'type': pictureType(path)!, 'data': base64.encode(b)};
+  }
+}
+
+/// The type a picture is sent to the page with, by its ending (images.ts): null when the path is not a picture's.
+String? pictureType(String path) {
+  final dot = path.lastIndexOf('.');
+  if (dot < 0) return null;
+  return switch (path.substring(dot + 1).toLowerCase()) {
+    'svg' => 'image/svg+xml',
+    'png' => 'image/png',
+    'jpg' || 'jpeg' => 'image/jpeg',
+    'webp' => 'image/webp',
+    _ => null,
+  };
+}
+
+/// The paths of [scene]'s file nodes that the page shows as pictures (images.ts `picturePath`): JSON Canvas file nodes
+/// (not rApp's) whose path is a picture's, relative to the repo and inside it, and no address. What the page refuses is
+/// never asked for.
+Set<String> picturePaths(Map<String, Object?>? scene) {
+  final nodes = scene?['nodes'];
+  if (nodes is! List) return const {};
+  final out = <String>{};
+  for (final n in nodes) {
+    if (n is! Map || n['type'] != 'file' || n['rapp'] != null) continue;
+    final path = n['file'];
+    if (path is! String || pictureType(path) == null || !_inRepo(path) || path.startsWith('~') || _scheme.hasMatch(path)) continue;
+    out.add(path);
+  }
+  return out;
+}
+
+final _scheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:');
