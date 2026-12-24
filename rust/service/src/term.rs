@@ -249,7 +249,11 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
                 answer(ask(state, &json!({"op": "ended", "parked": parked, "from": from})).await)
             }
             Op::TermRecord { term, from, tail } => {
-                answer(ask(state, &json!({"op": "record", "term": term, "from": from, "tail": tail})).await)
+                let mut req = json!({"op": "record", "term": term, "from": from});
+                if let Some(n) = tail {
+                    req["tail"] = json!(n);
+                }
+                answer(ask(state, &req).await)
             }
             Op::ReplyTerm { term, seq, text, enter, keys } => answer(
                 ask(state, &json!({"op": "reply", "term": term, "seq": seq, "text": text, "enter": enter, "keys": keys, "by": peer.id.clone().or_else(|| peer.name.clone())}))
