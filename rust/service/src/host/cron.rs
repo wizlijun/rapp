@@ -711,6 +711,7 @@ pub fn now_ms() -> i64 {
 /// Runs command job `job` in `dir` (§4): ok on exit 0; an error on another, on a signal, past its time (then it is
 /// stopped, with whatever it started), or when it cannot start. What it printed: stdout, else stderr, its end. On
 /// Unix a process group stops the whole tree; on Windows a Win32 Job Object (`KILL_ON_JOB_CLOSE`) does the same.
+#[cfg(test)]
 pub async fn run(dir: PathBuf, job: Job) -> Ran {
     run_in(dir, job, &[]).await
 }
