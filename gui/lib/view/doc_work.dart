@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 
+import '../canvas/canvas_controller.dart' show canvasTime;
 import '../hub_client.dart' show HubException;
 import '../l10n/phone/phone_l10n.dart';
 import '../l10n/words.dart';
@@ -165,7 +166,7 @@ String notesFileWord(PhoneL10n w, String why) => why == 'fence' ? w.docNotesFenc
 String notKeptWord(PhoneL10n w, Object e) => e is HubException && e.message == 'queue_full' ? w.docFull : w.docNotSaved;
 
 /// What a tap on a line over the document opens.
-enum DocLineTo { none, asks, out, draft }
+enum DocLineTo { none, asks, out, draft, behind }
 
 typedef DocLine = ({String id, String text, bool calm, DocLineTo to});
 
@@ -369,6 +370,7 @@ class DocWork extends ChangeNotifier {
         (id: 'conflicts', text: m.conflicts == 1 ? w.docConflictOne : w.docConflictMany(m.conflicts), calm: false, to: DocLineTo.asks),
       if (m.covered > 0) (id: 'covered', text: w.docCovered, calm: false, to: DocLineTo.asks),
       ..._heldLines(w, m),
+      ..._movedLines(w, m),
       if (m.stuck > 0) (id: 'stuck', text: w.docStuck(m.stuck), calm: false, to: DocLineTo.out),
       if (m.waiting > 0)
         m.why == 'off'
@@ -405,6 +407,18 @@ class DocWork extends ChangeNotifier {
             calm: true,
             to: DocLineTo.none,
           ),
+    ];
+  }
+
+  /// Where it is kept, when another computer is in it (step 3 spec §11.4, §11.5, §13.2): since when it is kept here, what was
+  /// changed on the first one afterwards, or that it is kept on another one now.
+  List<DocLine> _movedLines(PhoneL10n w, DocMore m) {
+    final s = m.switched, behind = s?.behind;
+    final to = behind == null ? DocLineTo.none : DocLineTo.behind;
+    return [
+      if (s != null) (id: 'switched', text: w.docSwitched(device, canvasTime(s.at ~/ 1000, clock.now())), calm: true, to: to),
+      if (s != null && behind != null && behind > 0) (id: 'behind', text: w.docBehind(s.name, behind), calm: false, to: to),
+      if (m.moved case final moved?) (id: 'moved', text: w.docMovedTo(moved.name), calm: true, to: DocLineTo.none),
     ];
   }
 

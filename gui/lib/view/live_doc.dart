@@ -180,6 +180,9 @@ class LiveDoc extends ChangeNotifier {
 
   bool get live => _is == _Is.live;
 
+  /// Its device cannot be asked, though this phone or tablet is on the network (step 3 spec §11.1).
+  bool get offline => _is == _Is.offline;
+
   /// Why its device does not follow it, in the hub's word (`off`, `old`, `login`, …); null: it does, or cannot be asked now.
   String? get offWhy => _is == _Is.off || _is == _Is.login ? _offWhy ?? 'off' : null;
   String? _offWhy;

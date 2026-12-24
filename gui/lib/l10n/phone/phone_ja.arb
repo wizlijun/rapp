@@ -564,5 +564,9 @@
   "docMovedTo": "このドキュメントは現在 {device} がメインです",
   "docBehind": "{device} には、切り替え後の変更が {n} か所あります",
   "docBringOver": "取り込む",
-  "docSwitchBack": "{device} に戻す"
+  "docSwitchBack": "{device} に戻す",
+  "docSwitchYes": "切り替える",
+  "docFoundOnPlain": "{device}：{time} の版",
+  "docSwitchFailed": "切り替えられませんでした。しばらくしてからもう一度お試しください",
+  "docWhereFailed": "ほかのコンピューターを探せませんでした。しばらくしてからもう一度お試しください"
 }

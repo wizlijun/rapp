@@ -563,5 +563,9 @@
   "docMovedTo": "这篇现在以 {device} 为主",
   "docBehind": "{device} 上还有 {n} 处是换走以后改的",
   "docBringOver": "拿过来",
-  "docSwitchBack": "换回 {device}"
+  "docSwitchBack": "换回 {device}",
+  "docSwitchYes": "换",
+  "docFoundOnPlain": "{device}：{time} 的版本",
+  "docSwitchFailed": "没换成，过一会再试",
+  "docWhereFailed": "没能去别的电脑上找，过一会再试"
 }

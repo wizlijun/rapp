@@ -2003,4 +2003,18 @@ class PhoneL10nEn extends PhoneL10n {
   String docSwitchBack(String device) {
     return 'Switch back to $device';
   }
+
+  @override
+  String get docSwitchYes => 'Switch';
+
+  @override
+  String docFoundOnPlain(String device, String time) {
+    return '$device: version of $time';
+  }
+
+  @override
+  String get docSwitchFailed => 'Couldn\'t switch. Try again later.';
+
+  @override
+  String get docWhereFailed => 'Couldn\'t look on your other computers. Try again later.';
 }

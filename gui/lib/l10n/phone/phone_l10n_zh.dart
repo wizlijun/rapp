@@ -1977,4 +1977,18 @@ class PhoneL10nZh extends PhoneL10n {
   String docSwitchBack(String device) {
     return '换回 $device';
   }
+
+  @override
+  String get docSwitchYes => '换';
+
+  @override
+  String docFoundOnPlain(String device, String time) {
+    return '$device：$time 的版本';
+  }
+
+  @override
+  String get docSwitchFailed => '没换成，过一会再试';
+
+  @override
+  String get docWhereFailed => '没能去别的电脑上找，过一会再试';
 }

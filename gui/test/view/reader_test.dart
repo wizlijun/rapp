@@ -18,6 +18,7 @@ import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/beside.dart';
 import 'package:rapp/view/copy_page.dart';
 import 'package:rapp/view/doc_actions.dart';
+import 'package:rapp/view/doc_switch.dart';
 import 'package:rapp/view/live_doc.dart';
 import 'package:rapp/view/reader.dart';
 import 'package:rapp/view/show_copy.dart';
@@ -1161,6 +1162,98 @@ void main() {
       });
     }
   });
+
+  // Live documents step 3 (spec §11.1, §11.4, §12.3): another computer keeps it.
+  group('another computer keeps it', () {
+    late _Moving live;
+    late File f;
+    final opened = <(String, String)>[];
+    setUp(() {
+      live = _Moving();
+      ch = _DeskChannel();
+      opened.clear();
+      openLiveDocAt = (c, device, addr) {
+        opened.add((device, addr));
+        return true;
+      };
+    });
+    tearDown(() => openLiveDocAt = null);
+
+    Future<void> openIt(WidgetTester t, {DocMore more = const DocMore(write: true, noteRev: 'n1', merge: true)}) async {
+      t.view.physicalSize = const Size(390 * 3, 844 * 3);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      live.desk.answers.putIfAbsent('notes', () => {'items': <Object?>[]});
+      f = File('$dir/a.md')..writeAsStringSync('# 标题\n先换缓存。');
+      await open(t, ViewFile(path: f.path, source: '/w/docs/a.md', device: '111', deviceName: 'mini', live: live));
+      live.bus.add({'state': 'live', 'at': DateTime.now().millisecondsSinceEpoch, 'path': f.path, 'fresh': false, 'git': false, 'rev': 'r1'});
+      live.desk.bus.add(more);
+      await t.pumpAndSettle();
+    }
+
+    Finder useOther() => find.byKey(const Key('doc-use-other'));
+
+    testWidgets('only while its computer is offline, and only one that puts changes together', (t) async {
+      await openIt(t);
+      expect(useOther(), findsNothing, reason: 'it is there');
+      live.bus.add({'state': 'away', 'why': 'offline'});
+      await t.pumpAndSettle();
+      expect(useOther(), findsOneWidget);
+      expect(find.text('换一台为主'), findsOneWidget);
+      live.bus.add({'state': 'away', 'why': 'no_net'});
+      await t.pumpAndSettle();
+      expect(useOther(), findsNothing, reason: 'without a network no other one is there either');
+      live.bus.add({'state': 'away', 'why': 'offline'});
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1'));
+      await t.pumpAndSettle();
+      expect(useOther(), findsNothing, reason: 'one of step 2');
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1', merge: true, moved: (device: '222', name: 'MacBook Air', at: 1)));
+      await t.pumpAndSettle();
+      expect(useOther(), findsNothing, reason: 'moved already');
+      openLiveDocAt = null;
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n2', merge: true));
+      await t.pumpAndSettle();
+      expect(useOther(), findsNothing, reason: 'nothing here could open another one');
+    });
+
+    testWidgets('switched to another, this page gives way to that one', (t) async {
+      live.there = {
+        'ok': true, 'home': {'vault': 'v'}, 'unsent': 0,
+        'there': [{'id': '222', 'name': 'MacBook Air', 'path': '/e/a.md', 'at': 1}],
+      };
+      await openIt(t);
+      live.bus.add({'state': 'away', 'why': 'offline'});
+      await t.pumpAndSettle();
+      await t.tap(useOther());
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('doc-make-main-222')));
+      await t.pumpAndSettle();
+      expect(find.text('mini 上线后，它那里新改的不会自动过来，要等它同步。换吗？'), findsOneWidget);
+      await t.tap(find.byKey(const Key('doc-switch-yes')));
+      await t.pumpAndSettle();
+      expect(live.switches, [('222', '/e/a.md')]);
+      expect(opened, [('222', 'rapp://222/term:pty:none/e/a.md')]);
+      expect(find.byType(ReaderPage), findsNothing);
+      expect(live.left, isTrue);
+    });
+
+    testWidgets('opened where it was, it goes where it is now', (t) async {
+      await openIt(t);
+      live.moving.add((id: '222', name: 'MacBook Air', addr: 'rapp://222/term:pty:none/e/a.md'));
+      await t.pumpAndSettle();
+      expect(opened, [('222', 'rapp://222/term:pty:none/e/a.md')]);
+      expect(find.byType(ReaderPage), findsNothing);
+    });
+
+    testWidgets('kept here since a switch: what is new there opens with a tap', (t) async {
+      live.back = {'ok': true, 'name': 'mini', 'sum': {'changed': 1}, 'parts': [{'do': 'changed', 'heading': '标题', 'a': 'x', 'b': 'y'}]};
+      await openIt(t, more: const DocMore(write: true, noteRev: 'n1', merge: true, switched: (id: '333', name: 'iMac', addr: 'rapp://333/k/a.md', at: 1, behind: 1)));
+      expect(find.textContaining('为主（'), findsOneWidget);
+      await t.tap(find.text('iMac 上还有 1 处是换走以后改的'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('doc-bring-0')), findsOneWidget);
+    });
+  });
 }
 
 /// One that can be written in.
@@ -1209,4 +1302,24 @@ class _Live implements LiveSource {
   Stream<Map<String, dynamic>> open() => bus.stream;
   @override
   void refresh() => refreshes++;
+}
+
+
+/// One that can be moved to another computer (live documents step 3 spec §11).
+class _Moving extends _Desk implements DocMover {
+  Map<String, dynamic>? there, back;
+  final switches = <(String, String)>[];
+  final moving = StreamController<DocTarget>.broadcast(sync: true);
+  @override
+  Future<Map<String, dynamic>> where() async => there ?? (throw Exception('offline'));
+  @override
+  Future<DocTarget> switchTo(String id, String path) async {
+    switches.add((id, path));
+    return (id: id, name: '', addr: 'rapp://$id/term:pty:none/e/a.md');
+  }
+
+  @override
+  Future<Map<String, dynamic>> behind() async => back ?? (throw Exception('offline'));
+  @override
+  Stream<DocTarget> get moves => moving.stream;
 }

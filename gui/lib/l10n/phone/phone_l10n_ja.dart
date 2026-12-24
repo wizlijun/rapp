@@ -1977,4 +1977,18 @@ class PhoneL10nJa extends PhoneL10n {
   String docSwitchBack(String device) {
     return '$device に戻す';
   }
+
+  @override
+  String get docSwitchYes => '切り替える';
+
+  @override
+  String docFoundOnPlain(String device, String time) {
+    return '$device：$time の版';
+  }
+
+  @override
+  String get docSwitchFailed => '切り替えられませんでした。しばらくしてからもう一度お試しください';
+
+  @override
+  String get docWhereFailed => 'ほかのコンピューターを探せませんでした。しばらくしてからもう一度お試しください';
 }

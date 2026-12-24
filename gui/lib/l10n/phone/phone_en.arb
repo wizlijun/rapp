@@ -2335,5 +2335,29 @@
         "type": "String"
       }
     }
+  },
+  "docSwitchYes": "Switch",
+  "@docSwitchYes": {
+    "description": "再问一次的确认按钮"
+  },
+  "docFoundOnPlain": "{device}: version of {time}",
+  "@docFoundOnPlain": {
+    "description": "找到了，但没拿到内容，不知道差几处",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "docSwitchFailed": "Couldn't switch. Try again later.",
+  "@docSwitchFailed": {
+    "description": "换一台为主没换成"
+  },
+  "docWhereFailed": "Couldn't look on your other computers. Try again later.",
+  "@docWhereFailed": {
+    "description": "找别的电脑没找成"
   }
 }

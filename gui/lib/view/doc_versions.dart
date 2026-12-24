@@ -325,12 +325,43 @@ class DocComparePage extends StatefulWidget {
 }
 
 class _DocComparePageState extends State<DocComparePage> {
+  @override
+  Widget build(BuildContext context) {
+    final w = context.phoneWords, b = widget.b;
+    return DocComparedPage(
+      title: b == null ? w.docCompareNowTitle(widget.a.n) : w.docCompareTwoTitle(widget.a.n, b.n),
+      compared: widget.compared,
+      view: widget.of.compareView!,
+      me: widget.of.work.desk.me,
+    );
+  }
+}
+
+/// Two texts compared on the reader's page (step 3 spec §9.2): two versions, or this phone's and another computer's (§11.3).
+/// How many places changed stands over it; [foot] under it.
+class DocComparedPage extends StatefulWidget {
+  const DocComparedPage({super.key, required this.title, required this.compared, required this.view, this.me, this.foot});
+  final String title;
+
+  /// `parts`, `sum` and `who` (C group contract §1.3).
+  final Map<String, dynamic> compared;
+  final CompareView view;
+
+  /// What this phone is called in the versions.
+  final String? me;
+  final Widget? foot;
+
+  @override
+  State<DocComparedPage> createState() => _DocComparedPageState();
+}
+
+class _DocComparedPageState extends State<DocComparedPage> {
   final _id = 'c${DateTime.now().microsecondsSinceEpoch}-${_shown++}';
   Widget? _view;
 
   /// What the page is given (C group contract §2.3), in [w]'s language.
   String _compare(PhoneL10n w) {
-    final c = widget.compared, me = widget.of.work.desk.me;
+    final c = widget.compared, me = widget.me;
     return jsonEncode({
       'parts': c['parts'] is List ? c['parts'] : const [],
       'who': [
@@ -346,42 +377,41 @@ class _DocComparePageState extends State<DocComparePage> {
     });
   }
 
-  /// How many places changed, were added, were taken out.
-  String _sum(PhoneL10n w) {
-    final sum = widget.compared['sum'] is Map ? widget.compared['sum'] as Map : const {};
-    int count(String k) => sum[k] is int ? sum[k] as int : 0;
-    final said = [
-      if (count('changed') > 0) w.docSumChanged(count('changed')),
-      if (count('added') > 0) w.docSumAdded(count('added')),
-      if (count('removed') > 0) w.docSumRemoved(count('removed')),
-    ];
-    return said.isEmpty ? w.docSumSame : said.join(' · ');
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final w = context.phoneWords;
-    final b = widget.b;
-    final view = _view ??= widget.of.compareView!(context, _id, _compare(w), () {});
+    final view = _view ??= widget.view(context, _id, _compare(w), () {});
     return Scaffold(
       backgroundColor: t.bg,
       appBar: AppBar(
         backgroundColor: t.bg,
         foregroundColor: t.text,
-        title: Text(b == null ? w.docCompareNowTitle(widget.a.n) : w.docCompareTwoTitle(widget.a.n, b.n),
-            key: const Key('doc-compare-title'), style: TextStyle(color: t.text)),
+        title: Text(widget.title, key: const Key('doc-compare-title'), style: TextStyle(color: t.text)),
       ),
       body: SafeArea(
         top: false,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(_sum(w), key: const Key('doc-compare-sum'), style: TextStyle(color: t.muted)),
+            child: Text(compareSum(w, widget.compared), key: const Key('doc-compare-sum'), style: TextStyle(color: t.muted)),
           ),
           Expanded(child: view),
+          ?widget.foot,
         ]),
       ),
     );
   }
+}
+
+/// How many places changed, were added, were taken out, as [compared] (`sum`) says.
+String compareSum(PhoneL10n w, Map<String, dynamic> compared) {
+  final sum = compared['sum'] is Map ? compared['sum'] as Map : const {};
+  int count(String k) => sum[k] is int ? sum[k] as int : 0;
+  final said = [
+    if (count('changed') > 0) w.docSumChanged(count('changed')),
+    if (count('added') > 0) w.docSumAdded(count('added')),
+    if (count('removed') > 0) w.docSumRemoved(count('removed')),
+  ];
+  return said.isEmpty ? w.docSumSame : said.join(' · ');
 }

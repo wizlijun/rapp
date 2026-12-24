@@ -3480,6 +3480,30 @@ abstract class PhoneL10n {
   /// In en, this message translates to:
   /// **'Switch back to {device}'**
   String docSwitchBack(String device);
+
+  /// 再问一次的确认按钮
+  ///
+  /// In en, this message translates to:
+  /// **'Switch'**
+  String get docSwitchYes;
+
+  /// 找到了，但没拿到内容，不知道差几处
+  ///
+  /// In en, this message translates to:
+  /// **'{device}: version of {time}'**
+  String docFoundOnPlain(String device, String time);
+
+  /// 换一台为主没换成
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t switch. Try again later.'**
+  String get docSwitchFailed;
+
+  /// 找别的电脑没找成
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t look on your other computers. Try again later.'**
+  String get docWhereFailed;
 }
 
 class _PhoneL10nDelegate extends LocalizationsDelegate<PhoneL10n> {
