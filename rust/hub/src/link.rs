@@ -1650,10 +1650,28 @@ mod tests {
         for op in [&notes, &log, &asks, &Op::DocList] {
             assert_eq!(reply_limit(op), FILES_LINE, "{op:?}");
         }
-        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Default::default(), redo: None };
+        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Some(Default::default()), whole: None, exact: false, redo: None };
         assert_eq!(reply_limit(&put), MAX_LINE);
         for op in [&notes, &log, &asks, &Op::DocList, &put] {
             assert!(super::aside(op) && super::repeatable(op), "{op:?}");
+        }
+    }
+
+    /// The requests of step 3 of live documents fail as those of step 2: the link stays, and they may go again.
+    #[test]
+    fn doc_requests_of_step_3_are_aside() {
+        let (term, path) = (String::from("t"), String::from("/a.md"));
+        let all = [
+            Op::DocUp { term: term.clone(), path: path.clone(), up: "u".into(), at: 0, text: "x".into() },
+            Op::DocHold { term: term.clone(), path: path.clone(), part: Default::default(), off: false },
+            Op::DocFind { home: Default::default() },
+            Op::DocTake { term: term.clone(), path: path.clone(), from: Default::default() },
+            Op::DocMoved { term: term.clone(), path: path.clone(), to: None },
+            Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: None, whole: Some(Default::default()), exact: true, redo: None },
+        ];
+        for op in &all {
+            assert!(super::aside(op) && super::repeatable(op), "{op:?}");
+            assert_eq!(reply_limit(op), MAX_LINE, "{op:?}");
         }
     }
 

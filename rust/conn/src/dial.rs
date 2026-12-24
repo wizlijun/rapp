@@ -1114,7 +1114,7 @@ mod tests {
         for op in [&notes, &log, &asks, &Op::DocList] {
             assert_eq!(reply_limit(op), rapp_net::line::FILES_LINE, "{op:?}");
         }
-        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Default::default(), redo: None };
+        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Some(Default::default()), whole: None, exact: false, redo: None };
         assert_eq!(reply_limit(&put), MAX_LINE);
     }
 

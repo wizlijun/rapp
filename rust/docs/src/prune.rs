@@ -79,7 +79,7 @@ mod tests {
     const NOW: u64 = 1_797_822_000_000;
 
     fn row(n: u64, at: u64) -> Row {
-        Row { n, rev: format!("r{n}"), prev: None, at, how: How::External, by: None, mid: None, bytes: 10 }
+        Row { n, rev: format!("r{n}"), prev: None, at, how: How::External, by: None, mid: None, bytes: 10, term: None, from: None }
     }
 
     #[test]
