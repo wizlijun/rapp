@@ -1430,35 +1430,36 @@ class _Column extends StatelessWidget {
             // Found only in 「其他」, it is still not outside: the Host belongs to no project (spec §4.1).
             entry: hostIn.host ?? hostOut.host);
     // 卡片分组 (card-groups spec): the column in three groups, each under its fixed card, one level in. The Host's crew
-    // (what its terminal opened, however many steps on) under its card, whatever project they are in; the other text
-    // terminals under 终端; the other apps under 桌面. A group without its card stands flat where it is.
+    // (what its terminal opened, however many steps on, or was handed to it) under its card; the other text terminals
+    // under 终端; the other apps under 桌面. A group without its card stands flat where it is.
     final crewOf = hostCard == null || hostDevice == null ? null : hostTerm;
     bool crew(String term) =>
         crewOf != null &&
         isTermApp(term) &&
         openedByHost(term, device: hostDevice!, rows: state.termRowsOf(hostDevice));
-    final crewOut = [for (final e in hostOut.rest) if (crew(e.app)) e];
-    final outsideCrew = {for (final e in crewOut) e.key};
-    final outside = [for (final e in hostOut.rest) if (!outsideCrew.contains(e.key)) e];
-    final crewIn = [for (final e in hostIn.rest) if (crew(e.app)) e];
+    // In a project or the free zone only the crew in it (SF-261224-01, card-groups spec 2026-12-24): the rest stay
+    // outside, in 「其他 N」 like any card. One rule for 本机's terminal rows and the other devices' cards: crew are
+    // taken from what is inside only, so what shows is what the counts row counts.
+    ({List<T> crew, List<T> rest}) crewFrom<T>(List<T> inside, String Function(T) termOf) => (
+          crew: [for (final x in inside) if (crew(termOf(x))) x],
+          rest: [for (final x in inside) if (!crew(termOf(x))) x],
+        );
+    final outside = hostOut.rest;
+    final crewIn = crewFrom(hostIn.rest, (e) => e.app).crew;
     // Each ★ pinned at the top of its group, under the group's card, in ★ order, never folded (SF-261213-21): not
     // open, its 常用 card; open (here, 别处开着, labelled, a member) its session's card in the same place, and that
     // session not once more below. The pinned 终端 / 桌面, the Host and its crew stand for theirs already.
-    final pinned = pinFavorites(favorites, [for (final e in hostIn.rest) if (!crew(e.app)) e], taken: {
+    final pinned = pinFavorites(favorites, crewFrom(hostIn.rest, (e) => e.app).rest, taken: {
       for (final k in shown) ?k,
       ?hostIn.host?.key,
       ?hostOut.host?.key,
-      for (final e in [...crewIn, ...crewOut]) e.key,
+      for (final e in crewIn) e.key,
     });
     final rest = pinned.rest;
-    // 本机's crew: its terminal rows, taken out of 「终端」.
-    final localCrew = [
-      for (final r in [...localHost.inside, ...localHost.outside]) if (id == null && crew(r.id)) r,
-    ];
-    final localSplit = (
-      inside: [for (final r in localHost.inside) if (!localCrew.contains(r)) r],
-      outside: [for (final r in localHost.outside) if (!localCrew.contains(r)) r],
-    );
+    // 本机's crew: its terminal rows in the scope, taken out of 「终端」; those outside it stay in its 「其他 N」.
+    final localIn = id == null ? crewFrom(localHost.inside, (r) => r.id) : (crew: const <TermRow>[], rest: localHost.inside);
+    final localCrew = localIn.crew;
+    final localSplit = (inside: localIn.rest, outside: localHost.outside);
     final localPlan = !localTerms
         ? null
         : localId == null
@@ -1565,8 +1566,7 @@ class _Column extends StatelessWidget {
                     entry: e,
                     middle: noLock(e.app),
                     depth: depth,
-                    by: by,
-                    outside: outsideCrew.contains(e.key))),
+                    by: by)),
         ];
     final hostGroup = id == null
         ? group<TermRow>('host',
@@ -1601,7 +1601,7 @@ class _Column extends StatelessWidget {
                 ])
         : group<SessionEntry>('host',
             card: hostCard,
-            items: [...crewIn, ...crewOut],
+            items: crewIn,
             keyOf: (e) => e.key,
             matters: state.entryMatters,
             placeholder: (e) => e.standby == Standby.stopped,

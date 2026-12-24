@@ -38,9 +38,11 @@ class _Mon extends ServiceMonitor {
 }
 
 /// A terminal on [dev]; [by]: the one that opened it (on the same device); [activity]: the larger, the more recent.
-TermRow _row(String id, {String dev = 'm1', String? by, bool host = false, int activity = 1, bool waiting = false}) =>
+TermRow _row(String id,
+        {String dev = 'm1', String? by, bool host = false, int activity = 1, bool waiting = false, bool adopted = false}) =>
     TermRow('term:pty:$id', id, 'zsh', null, 1, 0, activity, false, false,
         hostAgent: host,
+        adopted: adopted,
         by: by == null ? null : TermBy(dev, 'term:pty:$by', by),
         ps: waiting ? const TermPs('blocked', kind: 'permission', msg: 'ok?', since: 1, seq: 1) : null);
 
@@ -281,20 +283,114 @@ void main() {
     expect(at(tester, block('p1')).left, term.left + 16);
   });
 
-  testWidgets('crew_outside_the_project_follows_the_host', (tester) async {
+  Finder inHost(Finder f) => find.descendant(of: find.byKey(const Key('column-m1-host')), matching: f);
+  Finder other(int n) => find.descendant(of: find.byKey(const Key('column-m1-other')), matching: find.text('其他 $n'));
+
+  // SF-261224-01: in a project only its own crew are under the Host; the others fold into 「其他 N」 like any card.
+  testWidgets('crew_outside_the_project_folds_into_other', (tester) async {
     await boot(tester, terms: family());
     final a = s.createProject('甲')!;
     s.addMember(a.id, const AppRef('m1', 'term:pty:p1', 'p1'));
     s.switchProject(a.id);
     await tester.pump();
-    final host = at(tester, slot('m1'));
+    // The Host's card stays (host-card spec §4.1); none of its crew is in 甲.
+    expect(slot('m1'), findsOneWidget);
+    expect(block('c1'), findsNothing);
+    expect(block('c2'), findsNothing);
+    // 「其他」: c1, c2 and p2.
+    expect(other(3), findsOneWidget);
+    s.openColumnOther('m1', true);
+    await tester.pump();
     expect(block('c1'), findsOneWidget);
-    expect(block('c2'), findsOneWidget);
-    expect(at(tester, block('c1')).left, host.left + 16);
-    expect(at(tester, block('c2')).left, host.left + 32);
-    expect(at(tester, block('c1')).top, lessThan(at(tester, termCard()).top));
-    // 「其他」 holds what is left outside: p2 only.
-    expect(find.descendant(of: find.byKey(const Key('column-m1-other')), matching: find.text('其他 1')), findsOneWidget);
+    expect(inHost(block('c1')), findsNothing);
+    expect(at(tester, block('c1')).top, greaterThan(at(tester, termCard()).top));
+  });
+
+  testWidgets('two_projects_each_see_only_their_crew', (tester) async {
+    await boot(tester, terms: [
+      _row('h', host: true, activity: 5),
+      _row('ca', by: 'h', activity: 4),
+      _row('cb', by: 'h', activity: 3),
+    ]);
+    final a = s.createProject('甲')!, b = s.createProject('乙')!;
+    s.addMember(a.id, const AppRef('m1', 'term:pty:ca', 'ca'));
+    s.addMember(b.id, const AppRef('m1', 'term:pty:cb', 'cb'));
+    s.switchProject(a.id);
+    await tester.pump();
+    expect(inHost(block('ca')), findsOneWidget);
+    expect(block('cb'), findsNothing);
+    expect(other(1), findsOneWidget);
+    s.switchProject(b.id);
+    await tester.pump();
+    expect(inHost(block('cb')), findsOneWidget);
+    expect(block('ca'), findsNothing);
+    expect(other(1), findsOneWidget);
+    s.leaveProject();
+    await tester.pump();
+    expect(inHost(block('ca')), findsOneWidget);
+    expect(inHost(block('cb')), findsOneWidget);
+    expect(find.byKey(const Key('column-m1-other')), findsNothing);
+  });
+
+  testWidgets('adopted_terminals_filter_by_project_too', (tester) async {
+    await boot(tester, terms: [
+      _row('h', host: true, activity: 5),
+      _row('ta', adopted: true, activity: 4),
+      _row('tb', adopted: true, activity: 3),
+    ]);
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'term:pty:ta', 'ta'));
+    s.leaveProject();
+    await tester.pump();
+    expect(inHost(block('ta')), findsOneWidget);
+    expect(inHost(block('tb')), findsOneWidget);
+    s.switchProject(a.id);
+    await tester.pump();
+    expect(inHost(block('ta')), findsOneWidget);
+    expect(block('tb'), findsNothing);
+    expect(other(1), findsOneWidget);
+  });
+
+  testWidgets('chain_middle_outside_the_project_is_left_out', (tester) async {
+    // h → c1 → c2 → c3; only c2 is in 甲: it hangs under the Host one level in, c1 does not come along, nor c3.
+    await boot(tester, terms: [...family(), _row('c3', by: 'c2', activity: 0)]);
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'term:pty:c2', 'c2'));
+    s.switchProject(a.id);
+    await tester.pump();
+    final host = at(tester, slot('m1'));
+    expect(inHost(block('c2')), findsOneWidget);
+    expect(block('c1'), findsNothing);
+    expect(block('c3'), findsNothing);
+    // As deep as what shows: one level in, no gap left for c1, which is named on the card instead.
+    expect(at(tester, block('c2')).left, host.left + 16);
+    expect(find.descendant(of: block('c2'), matching: find.textContaining('c1')), findsWidgets);
+    // c1, c3, p1, p2 fold into 「其他」.
+    expect(other(4), findsOneWidget);
+  });
+
+  testWidgets('counts_match_the_crew_cards_in_a_project', (tester) async {
+    await boot(tester,
+        terms: [
+          _row('h', host: true, activity: 5),
+          _row('ca', by: 'h', activity: 4),
+          _row('cb', by: 'h', activity: 3),
+        ],
+        apps: ['m1/term:pty:ca', 'm1/term:pty:cb']);
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'term:pty:ca', 'ca'));
+    s.switchProject(a.id);
+    await tester.pump();
+    Finder inside(String key, Finder f) => find.descendant(of: find.byKey(Key(key)), matching: f);
+    // One open session in 甲, and one crew card under the Host: the same one.
+    expect(inside('count-project', find.text('1 个会话')), findsOneWidget);
+    expect(inHost(block('ca')), findsOneWidget);
+    expect(block('cb'), findsNothing);
+    final shown = [
+      for (final k in ['ca', 'cb'])
+        if (inHost(block(k)).evaluate().isNotEmpty) k,
+    ];
+    expect(shown.length, s.splitByScope(s.listed, (e) => e.key).inside.length);
   });
 
   testWidgets('local_crew_under_host_not_in_local_terms', (tester) async {
@@ -320,5 +416,28 @@ void main() {
     expect(at(tester, row('l2')).top, greaterThan(host.bottom));
     expect(at(tester, row('l3')).top, lessThan(at(tester, find.byKey(const Key('local-terms'))).top));
     expect(find.textContaining(RegExp('由 .+ 开的')), findsNothing);
+  });
+
+  testWidgets('local_crew_outside_the_project_stays_out_of_the_host_group', (tester) async {
+    await boot(tester, terms: const []);
+    m.setTerms(TermList('local', terms: [
+      _row('l7', dev: 'L1', host: true, activity: 2),
+      _row('l2', dev: 'L1', by: 'l7', activity: 3),
+      _row('l4', dev: 'L1', by: 'l7', activity: 4),
+    ]));
+    s.presence['L1'] = const HostPresence(HostKind.on, '小明', termId: 'term:pty:l7');
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('L1', 'term:pty:l2', 'l2'));
+    s.switchProject(a.id);
+    await tester.pump();
+    Finder row(String id) => find.byKey(Key('local-term-term:pty:$id'));
+    Finder inLocalHost(Finder f) => find.descendant(of: find.byKey(const Key('column-local-host')), matching: f);
+    expect(slot('L1'), findsOneWidget);
+    expect(inLocalHost(row('l2')), findsOneWidget);
+    expect(inLocalHost(row('l4')), findsNothing);
+    s.leaveProject();
+    await tester.pump();
+    expect(inLocalHost(row('l2')), findsOneWidget);
+    expect(inLocalHost(row('l4')), findsOneWidget);
   });
 }
