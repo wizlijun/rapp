@@ -320,7 +320,10 @@ impl Kept {
         let dir = home.join("docs-out").join(&key.0).join(&key.1);
         let mut last = files(&dir).filter_map(|f| f.file_name()?.to_str()?.split_once('-')?.0.parse::<u64>().ok()).max().unwrap_or(0);
         let (mut moved, mut gone) = (0, vec![]);
-        let theirs: Vec<usize> = (0..self.items.len()).filter(|&n| self.items[n].key() == *from).collect();
+        // A pick, a putting back, a redo and a skip are about what is on the first one: they stay for it.
+        let goes = |i: &Item| i.key() == *from && matches!(i.what, What::Edit { .. } | What::Note { .. });
+        let theirs: Vec<usize> = (0..self.items.len()).filter(|&n| goes(&self.items[n])).collect();
+        let mut failed = None;
         for n in theirs {
             let old = self.items[n].clone();
             if self.items.iter().any(|i| i.mid == old.mid && i.key() == key) {
@@ -340,13 +343,17 @@ impl Kept {
                 file: dir.join(format!("{last:08}-{}.json", old.mid)),
                 ..old.clone()
             };
-            new.save().map_err(|_| "cannot write")?;
-            match std::fs::remove_file(&old.file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err("cannot write"),
-                _ => {}
+            if new.save().is_err() {
+                failed = Some("cannot write");
+                break;
             }
+            // Both are there now: the next time takes it from here (above).
             self.items[n] = new;
             moved += 1;
+            if matches!(std::fs::remove_file(&old.file), Err(e) if e.kind() != std::io::ErrorKind::NotFound) {
+                failed = Some("cannot write");
+                break;
+            }
         }
         for n in gone.into_iter().rev() {
             self.items.remove(n);
@@ -354,7 +361,7 @@ impl Kept {
         // Only when it is empty.
         let _ = std::fs::remove_dir(home.join("docs-out").join(&from.0).join(&from.1));
         self.items.sort_by(|a, b| (a.key(), a.file.file_name()).cmp(&(b.key(), b.file.file_name())));
-        Ok(moved)
+        failed.map_or(Ok(moved), Err)
     }
 
     /// `mid` goes, from the disk too.
@@ -419,6 +426,8 @@ pub(crate) struct Out {
     left: tokio::sync::Mutex<BTreeMap<String, usize>>,
     /// Documents another device keeps now (step 3 spec §11).
     pub(crate) moved: crate::docs_moved::State,
+    /// The documents whose last change that was written was put together with what others wrote (step 3 spec §6.4).
+    merged: Mutex<std::collections::HashSet<Key>>,
 }
 
 impl Default for Out {
@@ -430,6 +439,7 @@ impl Default for Out {
             again: watch::channel(0).0,
             left: tokio::sync::Mutex::default(),
             moved: Default::default(),
+            merged: Mutex::default(),
         }
     }
 }
@@ -448,6 +458,46 @@ impl Out {
         self.told();
     }
 
+    /// Whether the last change of `key` that was written was put together with others' (step 3 spec §6.4).
+    pub(crate) fn merged(&self, key: &Key) -> bool {
+        self.merged.lock().unwrap().contains(key)
+    }
+
+    fn merge_told(&self, key: &Key, merged: bool) {
+        let mut all = self.merged.lock().unwrap();
+        if merged {
+            all.insert(key.clone());
+        } else {
+            all.remove(key);
+        }
+    }
+
+    /// Moves what waits for documents that another device keeps now, as far as that was not done (cut off, or the disk did not
+    /// take it then), and sends it.
+    pub(crate) async fn resettle(&self, hub: &Arc<Hub>) {
+        let h = hub.clone();
+        let work = move || {
+            let mut kept = h.docs_out.kept.lock().unwrap();
+            let home = h.at_home().0;
+            kept.open(&home);
+            let mut keys = vec![];
+            for (from, to) in crate::docs_moved::settle(&home) {
+                if kept.move_to(&from, &to).is_ok_and(|n| n > 0) {
+                    keys.push((to.device.clone(), rapp_docs::doc_id(&to.path)));
+                }
+            }
+            keys
+        };
+        let keys = tokio::task::spawn_blocking(work).await.unwrap_or_default();
+        if !keys.is_empty() {
+            self.told();
+            tell_left(hub).await;
+        }
+        for key in keys {
+            send(hub, key);
+        }
+    }
+
     /// What waits for the document `from` goes to `to` from now on (step 3 spec §11.4).
     pub(crate) async fn move_doc(&self, hub: &Arc<Hub>, from: &Key, to: Target) {
         if let Some(t) = self.tasks.lock().unwrap().remove(from) {
@@ -460,6 +510,7 @@ impl Out {
             kept.open(&h.at_home().0);
             kept.move_to(&from_key, &to)
         };
+        // Not all of it, when the disk did not take it: the rest goes the next time (`resettle`).
         let _ = tokio::task::spawn_blocking(work).await;
         self.told();
         tell_left(hub).await;
@@ -530,8 +581,21 @@ impl Out {
     }
 
     /// The device answered `mid`.
+    #[cfg(test)]
     fn heard(&self, mid: &str, end: &End) {
+        self.heard_at(None, mid, end);
+    }
+
+    /// The device of `key` answered `mid`: nothing when that change is another document's by now (step 3 spec §11.4).
+    fn heard_of(&self, key: &Key, mid: &str, end: &End) {
+        self.heard_at(Some(key), mid, end);
+    }
+
+    fn heard_at(&self, key: Option<&Key>, mid: &str, end: &End) {
         let mut kept = self.kept.lock().unwrap();
+        if key.is_some_and(|k| !kept.items.iter().any(|i| i.mid == mid && i.key() == *k)) {
+            return;
+        }
         let Some(item) = kept.at(mid) else { return };
         match end {
             End::Done { written } => {
@@ -672,7 +736,14 @@ async fn run(hub: Arc<Hub>, key: Key) {
         let (mid, end) = match tokio::task::spawn_blocking(move || h.docs_out.turn(&k)).await {
             Ok(Turn::Send(item)) => {
                 let end = tokio::select! {
-                    r = give(&hub, &item) => end_of(&r),
+                    r = give(&hub, &item) => {
+                        // Put together with what others wrote (step 3 spec §6.4): the app says so.
+                        let merged = r.as_ref().is_ok_and(|v| v["merged"] == true);
+                        if matches!(item.what, What::Edit { .. }) && r.is_ok() {
+                            out.merge_told(&key, merged);
+                        }
+                        end_of(&r)
+                    }
                     // Whether it still gets there does not show: it is sent again, and done once.
                     _ = roused(&hub, &mut pause, &mut wake) => {
                         fails = 0;
@@ -684,9 +755,9 @@ async fn run(hub: Arc<Hub>, key: Key) {
             Ok(Turn::Not(mid)) => (mid, End::Later("cannot write".into())),
             Ok(Turn::Over) | Err(_) => return,
         };
-        let h = hub.clone();
+        let (h, k) = (hub.clone(), key.clone());
         let heard = move || {
-            h.docs_out.heard(&mid, &end);
+            h.docs_out.heard_of(&k, &mid, &end);
             end
         };
         let Ok(end) = tokio::task::spawn_blocking(heard).await else { return };
@@ -734,9 +805,10 @@ async fn give(hub: &Hub, item: &Item) -> Result<Value> {
 /// seconds while the person writes, and `off` once that is over; nothing of it is kept here.
 pub(crate) async fn hold(hub: &Arc<Hub>, v: &Value) -> Result<()> {
     let a = asked(hub, v)?;
-    let part: rapp_net::msg::DocPart = serde_json::from_value(v["part"].clone()).context("bad part")?;
+    // Nobody hears an answer to it: one that makes no sense is dropped.
+    let Ok(part) = serde_json::from_value::<rapp_net::msg::DocPart>(v["part"].clone()) else { return Ok(()) };
     if part.old.trim().is_empty() || part.old.len() > EDIT_BYTES || part.heading.len() > EDIT_BYTES / 4 {
-        bail!("bad part");
+        return Ok(());
     }
     if hub.quiet() {
         return Ok(());
@@ -807,8 +879,20 @@ async fn take(hub: &Arc<Hub>, v: &Value) -> Result<String, No> {
         file: PathBuf::new(),
         size: 0,
     };
-    let key = item.key();
-    let mid = on_disk(hub, move |kept| kept.add(item)).await.map_err(|_| "cannot write")??;
+    let work = move |kept: &mut Kept| {
+        let mut item = item;
+        // Another device keeps it now (step 3 spec §11.4): a change and a note go there, as those that waited did.
+        if matches!(item.what, What::Edit { .. } | What::Note { .. }) {
+            let home = kept.home.clone().expect("opened");
+            if let Some((_, to)) = crate::docs_moved::now_at(&crate::docs_moved::load(&home), &item.key()) {
+                let to = to.target();
+                (item.device, item.addr, item.term, item.path) = (to.device, to.addr, to.term, to.path);
+            }
+        }
+        let key = item.key();
+        kept.add(item).map(|mid| (mid, key))
+    };
+    let (mid, key) = on_disk(hub, work).await.map_err(|_| "cannot write")??;
     hub.docs_out.told();
     tell_left(hub).await;
     send(hub, key);
@@ -1212,6 +1296,40 @@ mod tests {
         assert!(!home.path().join("docs-out").join(ID).join(&from.1).exists());
         // Again: nothing more to do.
         assert_eq!(k.move_to(&from, &to), Ok(0));
+    }
+
+    /// A sending that was cut off by a switch still hears its answer: it is not about the change that moved.
+    #[test]
+    fn an_answer_for_where_it_was_leaves_what_moved() {
+        let home = tempfile::tempdir().unwrap();
+        let out = Out::default();
+        *out.kept.lock().unwrap() = kept(home.path());
+        let first = item("/a.md", edit("one", "two"));
+        let from = first.key();
+        let mid = out.kept.lock().unwrap().add(first).unwrap();
+        let to = Target { device: "234567891".into(), addr: "rapp://234567891/term:pty:none/e/a.md".into(), term: NO_TERM.into(), path: "/e/a.md".into() };
+        out.kept.lock().unwrap().move_to(&from, &to).unwrap();
+        out.heard_of(&from, &mid, &End::Done { written: true });
+        out.heard_of(&from, &mid, &End::Never("moved".into()));
+        let k = out.kept.lock().unwrap();
+        assert_eq!((k.items.len(), k.items[0].state, k.items[0].path.as_str()), (1, How::Waiting, "/e/a.md"));
+    }
+
+    /// Only a change and a note go to the device that keeps it now: the rest are about what is on the first one.
+    #[test]
+    fn what_is_of_the_first_one_stays_there() {
+        let home = tempfile::tempdir().unwrap();
+        let mut k = kept(home.path());
+        for what in [edit("one", "two"), json!({"kind":"pick","conflict":"c","take":"mine"}), json!({"kind":"restore","rev":"r"}),
+            json!({"kind":"redo","of":"m"}), json!({"kind":"skip","of":"m"}), json!({"kind":"note","act":{"do":"add","kind":"note","quote":"q","text":"n"}})] {
+            k.add(item("/a.md", what)).unwrap();
+        }
+        let from = item("/a.md", edit("a", "b")).key();
+        let to = Target { device: "234567891".into(), addr: "a".into(), term: NO_TERM.into(), path: "/e/a.md".into() };
+        assert_eq!(k.move_to(&from, &to), Ok(2));
+        let kinds = |key: &Key| k.of(key).map(|i| i.what.kind()).collect::<Vec<_>>();
+        assert_eq!(kinds(&from), ["pick", "restore", "redo", "skip"]);
+        assert_eq!(kinds(&("234567891".into(), rapp_docs::doc_id("/e/a.md"))), ["edit", "note"]);
     }
 
     #[test]

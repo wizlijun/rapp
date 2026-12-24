@@ -36,6 +36,8 @@ const MOST_PARTS: usize = 256 * 1024;
 /// The waits before the first device is tried again, the last one from then on.
 const WAITS: [u64; 6] = [5, 15, 30, 60, 120, 300];
 const TELL_WAIT: Duration = Duration::from_secs(10);
+/// The device it is on is taken to be away when it does not answer in so long (§11.1).
+const PING_WAIT: Duration = Duration::from_secs(3);
 /// A move of a move of … is followed so far.
 const CHAIN: usize = 8;
 
@@ -57,7 +59,7 @@ impl Place {
         res_addr::parse(&self.addr).map_or_else(|| NO_TERM.into(), |(_, t, _)| t)
     }
 
-    fn target(&self) -> Target {
+    pub(crate) fn target(&self) -> Target {
         Target { device: self.id.clone(), addr: self.addr.clone(), term: self.term(), path: self.path.clone() }
     }
 }
@@ -157,6 +159,8 @@ async fn tell(hub: Arc<Hub>) {
             }
         }
         kick.mark_unchanged();
+        // What a cut-off move, or a full disk, left where it was.
+        hub.docs_out.resettle(&hub).await;
         let home = hub.at_home().0;
         let h = home.clone();
         let list = tokio::task::spawn_blocking(move || load(&h)).await.unwrap_or_default();
@@ -273,7 +277,7 @@ async fn found(hub: &Hub, host: crate::hosts::Host, home: DocHome, mine: Option<
     let mut one = json!({"id": host.id, "name": host.name, "path": path, "rev": r["rev"], "n": r["n"], "at": r["at"], "size": r["size"]});
     let get = version(hub, &host, Op::DocGet { term: String::new(), path, rev: String::new() });
     if let (Some(mine), Ok(Ok((_, bytes)))) = (mine, timeout(TEXT_WAIT, get).await) {
-        let c = compare(&mine, &String::from_utf8_lossy(&bytes));
+        let Ok(c) = tokio::task::spawn_blocking(move || compare(&mine, &String::from_utf8_lossy(&bytes))).await else { return Some(one) };
         one["sum"] = json!(c.sum);
         let parts = json!(c.parts);
         if parts.to_string().len() <= MOST_PARTS {
@@ -293,6 +297,12 @@ async fn switch(hub: &Arc<Hub>, v: &Value) -> Result<Value> {
     }
     let to_host = hub.host(&to_id)?;
     let from_host = hub.host(a.id)?;
+    // Only while the one it is on cannot be asked (§11.1, N14): else two would keep it, and what is on its way there now
+    // would be written on both.
+    let ping = timeout(PING_WAIT, BESIDE.scope(true, hub.request(&from_host, &Op::Ping))).await;
+    if matches!(ping, Ok(Ok(_))) {
+        return Ok(json!({"event":"doc_switch","ok":false,"error":"online"}));
+    }
     let key: Key = (a.id.to_string(), rapp_docs::doc_id(&a.path));
     let home = a.home.clone();
     let h = home.clone();
@@ -358,7 +368,7 @@ async fn changed_there(hub: &Hub, s: &Switch) -> Result<rapp_docs::diff::Compare
     let get = |rev: &str| version(hub, &host, Op::DocGet { term: s.from.term(), path: s.from.path.clone(), rev: rev.into() });
     let (_, now) = get("").await?;
     let then = if s.rev.is_empty() { now.clone() } else { get(&s.rev).await?.1 };
-    Ok(compare(&String::from_utf8_lossy(&then), &String::from_utf8_lossy(&now)))
+    Ok(tokio::task::spawn_blocking(move || compare(&String::from_utf8_lossy(&then), &String::from_utf8_lossy(&now))).await?)
 }
 
 /// Finds out, once, how much the first device changed of the document \`key\` since it came here by \`s\`: the app hears of it
@@ -372,8 +382,9 @@ pub(crate) fn look_back(hub: &Arc<Hub>, key: Key, s: Switch) {
         let (mut pause, mut wake) = (hub.pause_watch(), hub.net.wake.subscribe());
         pause.mark_unchanged();
         wake.mark_unchanged();
-        let mut fails = 0;
-        loop {
+        let (mut fails, home) = (0, hub.at_home().0);
+        // Not when the device is not on the list any more, or this is another account now.
+        while hub.host(&s.from.id).is_ok() && hub.at_home().0 == home {
             if !hub.quiet() {
                 match timeout(2 * TEXT_WAIT, BESIDE.scope(true, changed_there(&hub, &s))).await {
                     Ok(Ok(c)) => {

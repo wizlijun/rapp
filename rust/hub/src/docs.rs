@@ -556,7 +556,10 @@ impl Doc {
             return;
         }
         let view = over.as_ref().map_or(json!(""), |_| json!(self.more.view));
-        let out = json!({"waiting": count.waiting, "stuck": count.stuck});
+        let mut out = json!({"waiting": count.waiting, "stuck": count.stuck});
+        if self.hub.docs_out.merged(&self.more.key) {
+            out["merged"] = json!(true);
+        }
         let mut ev = json!({"event": "doc_more", "tag": self.tag, "more": self.more.says, "out": out, "view": view});
         if let Some(came) = came {
             ev["switched"] = came;

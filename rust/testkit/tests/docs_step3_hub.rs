@@ -41,6 +41,8 @@ struct State {
     more: Value,
     /// What doc_find answers.
     find: Option<Value>,
+    /// What a change that was written says besides: `merged` (step 3 spec §12.1).
+    merged: bool,
 }
 
 struct Desk {
@@ -149,7 +151,11 @@ async fn serve(st: Arc<Mutex<State>>, told: watch::Sender<u64>, op: Value, mut s
                         let r = match st.docs.get(&path).map(|t| apply(t, &edit)) {
                             Some(Applied::New { text, .. }) => {
                                 write_in(&mut st, &path, &text, json!({"how":"phone","by":"My iPhone","mid":mid}));
-                                ok(json!({"n": st.log.len(), "rev": rev(text.as_bytes())}))
+                                let mut r = ok(json!({"n": st.log.len(), "rev": rev(text.as_bytes())}));
+                                if st.merged {
+                                    r["merged"] = json!(true);
+                                }
+                                r
                             }
                             Some(Applied::Already) => ok(json!({"n": st.log.len()})),
                             Some(Applied::Conflict) => json!({"ok":false,"error":"conflict","conflict":"c_1"}),
@@ -174,6 +180,14 @@ async fn serve(st: Arc<Mutex<State>>, told: watch::Sender<u64>, op: Value, mut s
                     Some(t) => ok(json!({"addr": format!("rapp://{OTHER}/doc:{}", path), "rev": rev(t.as_bytes()), "n": st.log.len()})),
                     None => err("not here"),
                 }
+            };
+            reply(&mut s, &r).await
+        }
+        "doc_note" => {
+            let r = {
+                let mut st = st.lock().unwrap();
+                let mid = op["mid"].as_str().unwrap().to_string();
+                st.done.entry(mid).or_insert_with(|| ok(json!({"key":"k","state":"waiting"}))).clone()
             };
             reply(&mut s, &r).await
         }
@@ -500,6 +514,78 @@ async fn nothing_to_switch_to() {
     let r = p.call(json!({"cmd":"doc_where","id":DESK,"addr":addr("/d/a.md")})).await;
     assert_eq!((&r["home"]["vault"], &r["there"]), (&json!("v-1"), &json!([])), "{r}");
     // A take that is refused is said, and nothing is moved.
+    gate.close();
     let r = p.call(json!({"cmd":"doc_switch","from":{"id":DESK,"addr":addr("/d/a.md")},"to":{"id":OTHER,"path":"/e/none.md"}})).await;
     assert_eq!(r, json!({"event":"doc_switch","ok":false,"error":"not here"}));
+}
+
+#[tokio::test]
+async fn one_that_can_be_asked_is_not_switched_from() {
+    let key = Key::new_local();
+    let (desk, other, _there) = two_with_one_document(&key).await;
+    let (mut p, gate) = phone_of(&key, &desk, &other).await;
+    gate.open();
+    let r = p.call(json!({"cmd":"doc_switch","from":{"id":DESK,"addr":addr("/d/a.md")},"to":{"id":OTHER,"path":"/e/a.md"}})).await;
+    assert_eq!(r, json!({"event":"doc_switch","ok":false,"error":"online"}));
+    assert!(other.seen("doc_take").is_empty());
+}
+
+#[tokio::test]
+async fn after_a_switch_what_is_changed_where_it_was_goes_where_it_is() {
+    let key = Key::new_local();
+    let (desk, other, _there) = two_with_one_document(&key).await;
+    let (mut p, gate) = phone_of(&key, &desk, &other).await;
+    gate.close();
+    // A pick and a putting back are of the conflicts and versions there: they stay; a change and a note go.
+    let mids = [
+        change_it(&mut p, DESK, &addr("/d/a.md"), edit("first step", "1st")).await,
+        change_it(&mut p, DESK, &addr("/d/a.md"), json!({"kind":"pick","conflict":"c_1","take":"mine"})).await,
+        change_it(&mut p, DESK, &addr("/d/a.md"), json!({"kind":"note","act":{"do":"add","kind":"note","quote":"second step","heading":"Plan","before":"","after":"","text":"n"}})).await,
+    ];
+    let r = p.call(json!({"cmd":"doc_switch","from":{"id":DESK,"addr":addr("/d/a.md")},"to":{"id":OTHER,"path":"/e/a.md"}})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    // Made where it was after the switch: it goes there too.
+    let late = change_it(&mut p, DESK, &addr("/d/a.md"), edit("third step", "3rd")).await;
+    other.until("written", |st| st.docs["/e/a.md"].contains("3rd")).await;
+    let items = left(&mut p).await;
+    let stays: Vec<(&str, &str)> = items.iter().map(|i| (i["mid"].as_str().unwrap(), i["id"].as_str().unwrap())).collect();
+    assert_eq!(stays, [(mids[1].as_str(), DESK)], "{items:?}");
+    let went: Vec<String> = other.seen("doc_put").iter().map(|o| o["mid"].as_str().unwrap().to_string()).collect();
+    assert!(went.contains(&mids[0]) && went.contains(&late), "{went:?}");
+    assert!(other.seen("doc_pick").is_empty());
+}
+
+#[tokio::test]
+async fn a_write_that_was_merged_is_told() {
+    let key = Key::new_local();
+    let (desk, other) = (Desk::start(DESK, &key), Desk::start(OTHER, &key));
+    desk.write("/d/a.md", DOC, json!({}));
+    desk.set(|st| st.merged = true);
+    let (mut p, _gate) = phone_of(&key, &desk, &other).await;
+    open(&mut p, "r1", DESK, &addr("/d/a.md"), Some(3)).await;
+    live(&mut p, "r1").await;
+    change_it(&mut p, DESK, &addr("/d/a.md"), edit("first step", "1st")).await;
+    let m = event(&mut p, |v| v["event"] == "doc_more" && v["out"]["merged"] == true && v["out"]["waiting"] == 0).await;
+    assert_eq!(m["out"]["stuck"], 0, "{m}");
+    // The next one that is not merged takes it back.
+    desk.set(|st| st.merged = false);
+    change_it(&mut p, DESK, &addr("/d/a.md"), edit("second step", "2nd")).await;
+    event(&mut p, |v| v["event"] == "doc_more" && v["out"]["waiting"] == 0 && v["out"].get("merged").is_none()).await;
+}
+
+#[tokio::test]
+async fn a_bad_hold_is_dropped_without_a_word() {
+    let key = Key::new_local();
+    let (desk, other) = (Desk::start(DESK, &key), Desk::start(OTHER, &key));
+    desk.write("/d/a.md", DOC, json!({}));
+    let (mut p, _gate) = phone_of(&key, &desk, &other).await;
+    p.hub.send(json!({"cmd":"doc_hold","id":DESK,"addr":addr("/d/a.md"),"part":{"heading":"Plan","old":" "}})).await;
+    p.hub.send(json!({"cmd":"doc_hold","id":DESK,"addr":addr("/d/a.md")})).await;
+    let r = p.call(json!({"cmd":"doc_out"})).await;
+    assert_eq!(r["event"], "doc_out");
+    let end = tokio::time::Instant::now() + Duration::from_millis(300);
+    while let Ok(v) = tokio::time::timeout_at(end, p.hub.next()).await {
+        assert_ne!(v["event"], "error", "{v}");
+    }
+    assert!(desk.seen("doc_hold").is_empty());
 }
