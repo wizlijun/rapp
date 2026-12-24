@@ -7,6 +7,7 @@ mod app_left;
 mod auth;
 pub mod autolock;
 pub mod canvas;
+mod chat;
 mod center_doc;
 mod channel;
 mod cm;
