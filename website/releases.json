@@ -1,5 +1,95 @@
 [
   {
+    "tag_name": "v0.15.261",
+    "name": "rApp 0.15.261",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-24T17:59:59Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.261",
+    "body": "Add `rapp chat` commands for Roundtable conversations\n- Added `rapp chat` (ls, log, seen, seat, say, stop) to list sessions, read Q&A turns, track read progress, manage seats, send messages, and stop running turns\n- Added tail-slice timeline queries in `rapp-term` for fast recent conversation loading\n- Note: the new `rapp chat` commands require the rApp service to be updated to 0.15.261 or later (older services will prompt you to upgrade first)\n- Compatible with 0.15.35 and later\n\n新增圆桌对话命令 `rapp chat`\n- 新增 `rapp chat`（ls / log / seen / seat / say / stop），支持列出对话、按一问一答查看记录、标记已读、管理座位、发言和停止\n- `rapp-term` 新增末尾分段拉取时间线，加快近期对话加载\n- 说明：`rapp chat` 新命令需要本机与目标服务同步升级到 0.15.261 及以上版本（旧版服务会提示先升级）\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Add `rapp chat` commands for Roundtable conversations\n- Added `rapp chat` (ls, log, seen, seat, say, stop) to list sessions, read Q&A turns, track read progress, manage seats, send messages, and stop running turns\n- Added tail-slice timeline queries in `rapp-term` for fast recent conversation loading\n- Note: the new `rapp chat` commands require the rApp service to be updated to 0.15.261 or later (older services will prompt you to upgrade first)\n- Compatible with 0.15.35 and later",
+      "zh": "新增圆桌对话命令 `rapp chat`\n- 新增 `rapp chat`（ls / log / seen / seat / say / stop），支持列出对话、按一问一答查看记录、标记已读、管理座位、发言和停止\n- `rapp-term` 新增末尾分段拉取时间线，加快近期对话加载\n- 说明：`rapp chat` 新命令需要本机与目标服务同步升级到 0.15.261 及以上版本（旧版服务会提示先升级）\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1775,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/latest.json"
+      },
+      {
+        "name": "rapp-0.15.261-android-arm64.apk",
+        "size": 88443097,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.261-macos-arm64.pkg",
+        "size": 54506773,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.261-macos-arm64.zip",
+        "size": 54550582,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.261-macos-x86_64.pkg",
+        "size": 50141636,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.261-macos-x86_64.zip",
+        "size": 50200010,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.260",
+    "name": "rApp 0.15.260",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-24T14:32:08Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.260",
+    "body": "Add metric CLI and avatar metric bar for Roundtable\n- Added `rapp metric` (put, ls, rm, pick) to push custom metrics and query live Host load (LD) and quota (TK) metrics\n- Added the MetricBar component above avatars with remaining capacity, warning/stale/unconnected states, and English/Chinese/Japanese localization\n- Compatible with 0.15.35 and later\n\n新增圆桌指标命令与头像指标条组件\n- 新增 `rapp metric`（put / ls / rm / pick），支持推送自定义指标，并实时查询 Host 的负载（LD）与额度（TK）指标\n- 新增头像上方指标条组件（MetricBar），支持剩余量、危险/过期/未接入状态显示及中英日三语本地化\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Add metric CLI and avatar metric bar for Roundtable\n- Added `rapp metric` (put, ls, rm, pick) to push custom metrics and query live Host load (LD) and quota (TK) metrics\n- Added the MetricBar component above avatars with remaining capacity, warning/stale/unconnected states, and English/Chinese/Japanese localization\n- Compatible with 0.15.35 and later",
+      "zh": "新增圆桌指标命令与头像指标条组件\n- 新增 `rapp metric`（put / ls / rm / pick），支持推送自定义指标，并实时查询 Host 的负载（LD）与额度（TK）指标\n- 新增头像上方指标条组件（MetricBar），支持剩余量、危险/过期/未接入状态显示及中英日三语本地化\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1558,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.260/latest.json"
+      },
+      {
+        "name": "rapp-0.15.260-android-arm64.apk",
+        "size": 88426713,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.260/rapp-0.15.260-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.260-macos-arm64.pkg",
+        "size": 54329484,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.260/rapp-0.15.260-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.260-macos-arm64.zip",
+        "size": 54380560,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.260/rapp-0.15.260-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.260-macos-x86_64.pkg",
+        "size": 49933938,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.260/rapp-0.15.260-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.260-macos-x86_64.zip",
+        "size": 49989152,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.260/rapp-0.15.260-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.259",
     "name": "rApp 0.15.259",
     "draft": false,
