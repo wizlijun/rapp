@@ -145,6 +145,19 @@ fn record(dir: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// What a command job neither reads nor writes (SF-261213-31 ④): this service's `local/` (its keys, its password, the
+/// approvals), and the data root's when that is another.
+pub fn walls(state: &State) -> Vec<PathBuf> {
+    let mut w = vec![state.home.clone()];
+    if let Some(root) = state.own_name.data_root() {
+        let l = rapp_net::config::local(root);
+        if !w.contains(&l) {
+            w.push(l);
+        }
+    }
+    w
+}
+
 /// Where this service keeps `Approved`; none without a data root.
 pub fn approved_path(state: &State) -> Option<PathBuf> {
     Some(rapp_net::config::local(state.own_name.data_root()?).join(APPROVED))
@@ -554,9 +567,10 @@ pub(super) fn kill_group(pid: u32) {
 /// Runs `job` for a component (`guard` claimed it): its end recorded, the Host woken when it failed, unless the component
 /// stopped it. Whether a wake was queued.
 /// `fast`: how much faster than the wall clock the jobs' clock runs (1 but in tests).
-pub async fn run_for(dir: PathBuf, job: Job, fast: i64) -> (Ran, bool) {
+/// `walls`: rApp's `local/` (its keys, the approvals): the command neither reads nor writes there (SF-261213-31 ④).
+pub async fn run_for(dir: PathBuf, job: Job, fast: i64, walls: Vec<PathBuf>) -> (Ran, bool) {
     let held = Holding::new(&job.id);
-    let mut r = run(dir.clone(), job).await;
+    let mut r = run_in(dir.clone(), job, &walls).await;
     (r.started_ms, r.ended_ms) = (r.started_ms.saturating_mul(fast), r.ended_ms.saturating_mul(fast));
     let stopped = held.finish();
     if stopped {
@@ -593,29 +607,34 @@ async fn tail<R: AsyncRead + Unpin>(r: Option<R>) -> Vec<u8> {
 
 /// The command of `job`, to run in `dir` (or its own `cwd`, from `dir`): `command` through `sh -lc` (`cmd.exe /d /s /c`
 /// on Windows), `argv` as it is.
-fn command_of(dir: &Path, job: &Job) -> Result<tokio::process::Command, String> {
+fn command_of(dir: &Path, job: &Job, walls: &[PathBuf]) -> Result<tokio::process::Command, String> {
     let Payload::Command { command, argv, cwd, env } = &job.payload else { return Err("not a command".into()) };
-    let mut c = match (command, argv) {
-        (Some(line), _) => {
-            #[cfg(windows)]
-            {
+    #[cfg(windows)]
+    let mut c = {
+        // No wall here yet (SF-261213-31 ④ is macOS's): what it may reach is the service's.
+        let _ = walls;
+        match (command, argv) {
+            (Some(line), _) => {
                 let mut c = tokio::process::Command::new("cmd.exe");
                 c.args(["/d", "/s", "/c"]).raw_arg(format!("\"{line}\""));
                 c
             }
-            #[cfg(not(windows))]
-            {
-                let mut c = tokio::process::Command::new("sh");
-                c.arg("-lc").arg(line);
+            (None, Some(a)) if !a.is_empty() => {
+                let mut c = tokio::process::Command::new(&a[0]);
+                c.args(&a[1..]);
                 c
             }
+            _ => return Err("没有命令".into()),
         }
-        (None, Some(a)) if !a.is_empty() => {
-            let mut c = tokio::process::Command::new(&a[0]);
-            c.args(&a[1..]);
-            c
-        }
-        _ => return Err("没有命令".into()),
+    };
+    #[cfg(not(windows))]
+    let mut c = {
+        let (prog, args): (String, Vec<String>) = match (command, argv) {
+            (Some(line), _) => ("sh".into(), vec!["-lc".into(), line.clone()]),
+            (None, Some(a)) if !a.is_empty() => (a[0].clone(), a[1..].to_vec()),
+            _ => return Err("没有命令".into()),
+        };
+        walled(&prog, &args, walls)?
     };
     let wd = cwd.as_deref().map_or_else(|| dir.to_path_buf(), |w| dir.join(w));
     c.current_dir(wd).env("RAPP_HOST_DIR", dir).env("RAPP_CRON_JOB", &job.id);
@@ -630,6 +649,61 @@ fn command_of(dir: &Path, job: &Job) -> Result<tokio::process::Command, String> 
     Ok(c)
 }
 
+/// macOS's own sandbox, which a command job runs in (SF-261213-31 ④).
+#[cfg(target_os = "macos")]
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// `prog` with `args`, walled off from `walls` (rApp's `local/`): on macOS under `sandbox-exec`, which neither reads nor
+/// writes there but `ipc.token` and `ipc.sock`, so that `rapp` works as in the Host's own sandbox; whatever it starts is
+/// walled off too. Where there is no such sandbox here it would run without one: not run then. Elsewhere as it is (no wall
+/// on Linux yet).
+#[cfg(unix)]
+fn walled(prog: &str, args: &[String], walls: &[PathBuf]) -> Result<tokio::process::Command, String> {
+    #[cfg(target_os = "macos")]
+    if !walls.is_empty() {
+        if !Path::new(SANDBOX_EXEC).exists() {
+            return Err(NO_WALL.into());
+        }
+        let mut c = tokio::process::Command::new(SANDBOX_EXEC);
+        c.arg("-p").arg(wall_profile(walls)).arg(prog).args(args);
+        return Ok(c);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = walls;
+    let mut c = tokio::process::Command::new(prog);
+    c.args(args);
+    Ok(c)
+}
+
+/// Why a command job did not start: no sandbox to run it in.
+#[cfg(target_os = "macos")]
+const NO_WALL: &str = "这台电脑上找不到隔开 rApp 数据的沙箱（sandbox-exec），没有运行";
+
+/// The `sandbox-exec` profile that walls `walls` off: each as it is written and as it is once its links are followed
+/// (`/var` is `/private/var`), the sandbox sees the latter. The rules after the wall open what `rapp` needs: the later
+/// rule wins.
+#[cfg(target_os = "macos")]
+fn wall_profile(walls: &[PathBuf]) -> String {
+    let q = |p: &Path| format!("\"{}\"", p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\""));
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for w in walls {
+        for p in [Some(w.clone()), std::fs::canonicalize(w).ok()].into_iter().flatten() {
+            if !dirs.contains(&p) {
+                dirs.push(p);
+            }
+        }
+    }
+    let mut s = String::from("(version 1)\n(allow default)\n");
+    for d in &dirs {
+        s += &format!("(deny file-read* file-write* (subpath {}))\n", q(d));
+    }
+    for d in &dirs {
+        s += &format!("(allow file-read* (literal {}))\n", q(&d.join("ipc.token")));
+        s += &format!("(allow file-read* file-write* network-outbound (literal {}))\n", q(&d.join("ipc.sock")));
+    }
+    s
+}
+
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -638,12 +712,17 @@ pub fn now_ms() -> i64 {
 /// stopped, with whatever it started), or when it cannot start. What it printed: stdout, else stderr, its end. On
 /// Unix a process group stops the whole tree; on Windows a Win32 Job Object (`KILL_ON_JOB_CLOSE`) does the same.
 pub async fn run(dir: PathBuf, job: Job) -> Ran {
+    run_in(dir, job, &[]).await
+}
+
+/// [`run`], walled off from `walls` ([`run_for`]).
+pub async fn run_in(dir: PathBuf, job: Job, walls: &[PathBuf]) -> Ran {
     let started_ms = now_ms();
     let fail = |how: String| Ran { id: job.id.clone(), ok: false, started_ms, ended_ms: now_ms(), exit: None, summary: None, how: Some(how) };
     if !cfg!(any(unix, windows)) {
         return fail(NO_COMMANDS.into());
     }
-    let mut child = match command_of(&dir, &job).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
+    let mut child = match command_of(&dir, &job, walls).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
         Ok(c) => c,
         Err(e) => return fail(format!("启动不了：{e}")),
     };

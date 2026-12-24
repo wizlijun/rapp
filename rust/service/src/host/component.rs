@@ -1620,8 +1620,9 @@ impl Host {
         }
         let (woke, log) = (self.cron_woke.clone(), self.state.log.clone());
         let fast = 60 / self.opts.minute.clamp(1, 60) as i64;
+        let walls = cron::walls(&self.state);
         tokio::spawn(async move {
-            let (r, alert) = cron::run_for(dir, job, fast).await;
+            let (r, alert) = cron::run_for(dir, job, fast, walls).await;
             log.event(if r.ok { Lvl::Info } else { Lvl::Warn }, "host_cron_run", json!({"ok": r.ok, "exit": r.exit}));
             if alert {
                 woke.store(true, Ordering::SeqCst);
