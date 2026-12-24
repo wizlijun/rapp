@@ -931,6 +931,50 @@ class ReaderTests: XCTestCase {
     }
   }
 
+  /// Live documents step 3 spec §6.1: what the page says of a section is looked at before the app hears it.
+  func testWhatThePageSaysOfASectionIsLookedAt() throws {
+    let good = ##"{"heading":"一","old":"# 一\n\n甲","before":"","after":""}"##
+    XCTAssertEqual(ReaderPane.section(good), good)
+    let long = ##"{"heading":"一","old":"","before":"","after":"","long":true}"##
+    XCTAssertEqual(ReaderPane.section(long), long)
+    for bad: Any? in [nil, NSNull(), "null", "[]", "{", 7, good.replacingOccurrences(of: "old", with: "o")] {
+      XCTAssertNil(ReaderPane.section(bad), "\(bad ?? "nil")")
+    }
+  }
+
+  /// The app asks for the section to edit, and gets the source of it (gui/pages/test/section.test.ts has the rest); or the whole
+  /// document.
+  @MainActor func testASectionIsGiven() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = ReaderPane(file, doc: try doc("# 一\n\n甲。\n\n# 二\n\n乙。"), theme: "{}", pages: AppPages(root: shipped))
+    let window = show(page)
+    defer { window.isHidden = true }
+    let up = try await ask(page, shownText, until: "甲。|乙。")
+    XCTAssertEqual(up, "甲。|乙。")
+    let section = await withCheckedContinuation { done in page.section(whole: false) { done.resume(returning: $0) } }
+    let one = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(section).utf8)) as? [String: Any])
+    XCTAssertEqual(one["heading"] as? String, "一")
+    XCTAssertEqual(one["old"] as? String, "# 一\n\n甲。")
+    let whole = await withCheckedContinuation { done in page.section(whole: true) { done.resume(returning: $0) } }
+    let all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(whole).utf8)) as? [String: Any])
+    XCTAssertEqual(all["old"] as? String, "# 一\n\n甲。\n\n# 二\n\n乙。")
+    XCTAssertEqual(all["heading"] as? String, "")
+  }
+
+  /// Live documents step 3 spec §9.2: a reader made with `compare` shows two versions in one, not a document.
+  @MainActor func testAComparisonIsDrawnInsteadOfTheDocument() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let compare = ##"{"parts":[{"do":"same","b":"甲"},{"do":"changed","a":"先换缓存。","b":"先换缓存，观察一天。","bits":[{"do":"same","t":"先换缓存"},{"do":"removed","t":"。"},{"do":"added","t":"，观察一天。"}]}],"who":[{"part":1,"label":"第 43 版 · 手机"}],"words":{"unchanged":"没变的 {n} 段"}}"##
+    let page = ReaderPane(file, doc: "{}", theme: "{}", compare: compare, pages: AppPages(root: shipped))
+    let window = show(page)
+    defer { window.isHidden = true }
+    let drawn = "return [...document.querySelectorAll('#doc .cmp-who, #doc ins, #doc del')].map(e => e.textContent).join('|')"
+    let marks = try await ask(page, drawn, until: "第 43 版 · 手机|。|，观察一天。")
+    XCTAssertEqual(marks, "第 43 版 · 手机|。|，观察一天。")
+    let none = await withCheckedContinuation { done in page.section(whole: false) { done.resume(returning: $0) } }
+    XCTAssertNil(none, "a comparison has no section to edit")
+  }
+
   /// The notes go in with the document, whenever the app gave them, and again when the page is loaded again.
   @MainActor func testNotesAreOnThePageAndCanBeGoneTo() async throws {
     let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))

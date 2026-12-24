@@ -40,6 +40,18 @@ class FakeDesk implements DocDesk {
     return answers[what] ?? (throw HubException('offline'));
   }
 
+  /// What was held, and let go ([hold]'s off), in order.
+  final holds = <(Map<String, String>, bool)>[];
+  @override
+  void hold(Map<String, String> part, {bool off = false}) => holds.add((part, off));
+
+  /// Two versions compared: what [answers] has for 'compare'.
+  @override
+  Future<Map<String, dynamic>> compare(String a, String b) async {
+    reads.add('compare $a $b');
+    return answers['compare'] ?? (throw HubException('offline'));
+  }
+
   @override
   Future<List<Map<String, dynamic>>> out() async => items;
   @override

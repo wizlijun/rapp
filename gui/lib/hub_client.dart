@@ -23,6 +23,7 @@ import 'term/link_api.dart';
 import 'term/lease.dart' show LeaseApi;
 import 'term/term_id.dart';
 import 'terminal_apps.dart';
+import 'view/doc_switch.dart' show DocMover, DocTarget;
 import 'view/live_doc.dart' show DeskSource, DocDesk, DocMore;
 
 /// One JSON object per line, `\n`-terminated.
@@ -1794,15 +1795,16 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   int _nextDoc = 1;
 
-  Map<String, dynamic> _docCmd(String tag, String device, String addr) =>
-      {'cmd': 'doc_watch', 'tag': tag, 'on': true, 'id': device, 'addr': addr};
+  Map<String, dynamic> _docCmd(String tag, String device, String addr, int? v) =>
+      {'cmd': 'doc_watch', 'tag': tag, 'on': true, 'id': device, 'addr': addr, 'v': ?v};
 
   /// What the hub tells of the document [addr] of [device] (`doc` events: `rust/hub/src/docs.rs`), from when it is listened to
-  /// until that ends. A hub started again is asked again.
-  Stream<Map<String, dynamic>> watchDoc(String tag, {required String device, required String addr}) {
+  /// until that ends. A hub started again is asked again. [v]: the step of live documents this app knows (3: live documents
+  /// step 3 spec §12.2); none, as in step 1.
+  Stream<Map<String, dynamic>> watchDoc(String tag, {required String device, required String addr, int? v}) {
     final to = StreamController<Map<String, dynamic>>();
     to.onListen = () {
-      final cmd = _docCmd(tag, device, addr);
+      final cmd = _docCmd(tag, device, addr, v);
       _docs[tag] = (cmd: cmd, to: to);
       _send(cmd);
     };
@@ -1816,8 +1818,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   /// Has the document that is followed as [tag] got now: the person asked for it. The same tag without an end before it: by
   /// it the hub knows which version the page shows.
-  void refreshDoc(String tag, {required String device, required String addr}) =>
-      _send({..._docCmd(tag, device, addr), 'fetch': true});
+  void refreshDoc(String tag, {required String device, required String addr, int? v}) =>
+      _send({..._docCmd(tag, device, addr, v), 'fetch': true});
 
   /// Who hears what a document can do besides being read (`doc_more` events, live documents step 2 spec §11), by the tag it is
   /// followed as.
@@ -1846,8 +1848,26 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   /// Asks [device] for `notes`, `log`, `asks` or `version` (of [rev], as the path of a copy here) of the document [addr], or
   /// for the `list` of those that are open there.
-  Future<Map<String, dynamic>> docRead(String device, String what, {String? addr, String? rev}) =>
-      _docAsk({'cmd': 'doc_read', 'id': device, 'addr': ?addr, 'what': what, 'rev': ?rev});
+  Future<Map<String, dynamic>> docRead(String device, String what, {String? addr, String? rev, String? a, String? b}) =>
+      _docAsk({'cmd': 'doc_read', 'id': device, 'addr': ?addr, 'what': what, 'rev': ?rev, 'a': ?a, 'b': ?b});
+
+  /// Tells [device] that [part] of the document [addr] is being written here, or no more ([off]): no answer comes (live
+  /// documents step 3 spec §6.3).
+  /// Which other computers have the document [addr] of [device] (`doc_where`, live documents step 3 spec §11.3).
+  Future<Map<String, dynamic>> docWhere(String device, String addr) => _docAsk({'cmd': 'doc_where', 'id': device, 'addr': addr});
+
+  /// Has [toId] keep the document [addr] of [device] from now on, as its [toPath] ('': where it came from); §11.4.
+  Future<Map<String, dynamic>> docSwitch(String device, String addr, String toId, String toPath) =>
+      _docAsk({'cmd': 'doc_switch', 'from': {'id': device, 'addr': addr}, 'to': {'id': toId, 'path': toPath}});
+
+  /// What the first computer changed since the document [addr] of [device] came here from it (§11.5).
+  Future<Map<String, dynamic>> docBehind(String device, String addr) => _docAsk({'cmd': 'doc_behind', 'id': device, 'addr': addr});
+
+  /// `doc_moved` events: a document is kept on another computer now.
+  final _moved = StreamController<Map<String, dynamic>>.broadcast();
+
+  void docHold(String device, String addr, Map<String, String> part, {bool off = false}) =>
+      _send({'cmd': 'doc_hold', 'id': device, 'addr': addr, 'part': part, 'off': off});
 
   /// The changes of all documents that have not got to their devices.
   Future<List<Map<String, dynamic>>> docOut() async => [
@@ -1899,6 +1919,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         return;
       case {'event': 'doc'}:
         _docs[m['tag']]?.to.add(m);
+        return;
+      case {'event': 'doc_moved'}:
+        _moved.add(m);
         return;
       case {'event': 'doc_more'}:
         _mores[m['tag']]?.add(DocMore.fromJson(m));
@@ -2168,7 +2191,7 @@ class HubFiles implements FilesApi, LinkApi {
 }
 
 /// A document that a page on a phone or tablet shows, followed by the hub.
-class HubLive implements DeskSource {
+class HubLive implements DeskSource, DocMover {
   HubLive(this._hub, this._device, this._addr);
 
   final HubClient _hub;
@@ -2179,10 +2202,33 @@ class HubLive implements DeskSource {
   bool get on => _hub.components[_device]?.any((c) => c['id'] == 'docs' && c['on'] == true) ?? false;
 
   @override
-  Stream<Map<String, dynamic>> open() => _hub.watchDoc(_tag, device: _device, addr: _addr);
+  Stream<Map<String, dynamic>> open() => _hub.watchDoc(_tag, device: _device, addr: _addr, v: docStep);
 
   @override
-  void refresh() => _hub.refreshDoc(_tag, device: _device, addr: _addr);
+  void refresh() => _hub.refreshDoc(_tag, device: _device, addr: _addr, v: docStep);
+
+  @override
+  Future<Map<String, dynamic>> where() => _hub.docWhere(_device, _addr);
+
+  @override
+  Future<DocTarget> switchTo(String id, String path) async {
+    final m = await _hub.docSwitch(_device, _addr, id, path);
+    final addr = m['addr'] is String ? m['addr'] as String : '';
+    if (addr.isEmpty) throw HubException('bad reply');
+    return (id: m['id'] is String ? m['id'] as String : id, name: '', addr: addr);
+  }
+
+  @override
+  Future<Map<String, dynamic>> behind() => _hub.docBehind(_device, _addr);
+
+  /// Only those about the page itself: one that was switched from it already knows where it went.
+  @override
+  Stream<DocTarget> get moves => _hub._moved.stream.where((m) => m['tag'] == _tag).expand((m) => [
+        if (m['to'] case {'id': final String id, 'addr': final String addr}) (id: id, name: '${(m['to'] as Map)['name'] ?? ''}', addr: addr),
+      ]);
+
+  /// The step of live documents that this app knows (step 3 spec §12.2).
+  static const docStep = 3;
 
   @override
   late final DocDesk desk = _HubDesk(_hub, _device, _addr, _tag);
@@ -2204,6 +2250,12 @@ class _HubDesk implements DocDesk {
 
   @override
   Future<Map<String, dynamic>> read(String what, {String? rev}) => _hub.docRead(_device, what, addr: _addr, rev: rev);
+
+  @override
+  Future<Map<String, dynamic>> compare(String a, String b) => _hub.docRead(_device, 'compare', addr: _addr, a: a, b: b);
+
+  @override
+  void hold(Map<String, String> part, {bool off = false}) => _hub.docHold(_device, _addr, part, off: off);
 
   @override
   Future<List<Map<String, dynamic>>> out() async => [...(await _hub.docOut()).where((i) => i['id'] == _device)];

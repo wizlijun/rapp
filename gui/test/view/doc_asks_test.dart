@@ -173,4 +173,72 @@ void main() {
     expect(work.lines(phoneWordsNow).single.id, 'saved');
     await t.pump(const Duration(seconds: 5));
   });
+
+  group('step 3', () {
+    final sentence = <String, Object>{
+      ...one, 'mine': '我的一句。', 'now': '现在的一句。',
+      'para': {'was': '开头。原来的一句。结尾。', 'mine': '开头。我的一句。结尾。', 'now': '开头。现在的一句。结尾。'},
+    };
+
+    for (final take in ['mine', 'now', 'both', 'file']) {
+      testWidgets('one sentence: its paragraph around it, the two side by side ($take)', (t) async {
+        await asks(t, conflicts: [sentence]);
+        expect(find.text('这一句两边都改了'), findsOneWidget);
+        expect(find.text('开头。'), findsOneWidget);
+        expect(find.text('结尾。'), findsOneWidget);
+        final sides = find.byKey(const Key('doc-sides-c_1'));
+        expect(find.descendant(of: sides, matching: find.text('我的一句。')), findsOneWidget);
+        expect(find.descendant(of: sides, matching: find.text('现在的一句。')), findsOneWidget);
+        expect(t.getTopLeft(find.text('我的一句。')).dy, t.getTopLeft(find.text('现在的一句。')).dy, reason: 'side by side');
+        expect(find.text('两句都留'), findsOneWidget);
+        expect(find.text('两段都留'), findsNothing);
+        await t.tap(find.byKey(Key('doc-take-$take-c_1')));
+        await t.pumpAndSettle();
+        expect(desk.act, {'kind': 'pick', 'conflict': 'c_1', 'take': take});
+        expect(find.byKey(const Key('doc-conflict-c_1')), findsNothing);
+      });
+    }
+
+    testWidgets('one whose sentence is not in its paragraph is shown as in step 2', (t) async {
+      await asks(t, conflicts: [{...sentence, 'para': {'was': 'a', 'mine': 'b', 'now': 'c'}}]);
+      expect(find.text('这一句两边都改了'), findsNothing);
+      expect(find.text('两段都留'), findsOneWidget);
+    });
+
+    const putBack = {'mid': 'm1', 'at': 1, 'n': 4, 'heading': '3. 回滚', 'old': '旧的', 'new': '新的', 'auto': 1700, 'over': '盖的'};
+
+    testWidgets('one that was put back by itself: undone, the sentence that was there goes in again', (t) async {
+      await asks(t, covered: [putBack, {...putBack, 'mid': 'm2', 'over': null}]);
+      expect(find.text('你改的那句被盖掉了，已经补回去了'), findsNWidgets(2));
+      expect(find.byKey(const Key('doc-redo-m1')), findsNothing, reason: 'it is back already');
+      await t.tap(find.byKey(const Key('doc-undo-m1')));
+      await t.pumpAndSettle();
+      expect([for (final s in desk.sent) s.$1], [
+        {'kind': 'edit', 'edit': {'heading': '3. 回滚', 'old': '新的', 'new': '盖的', 'before': '', 'after': ''}},
+        {'kind': 'skip', 'of': 'm1'},
+      ]);
+      expect(find.byKey(const Key('doc-covered-m1')), findsNothing);
+      await t.tap(find.byKey(const Key('doc-undo-m2')));
+      await t.pumpAndSettle();
+      expect(desk.sent[2].$1, {'kind': 'edit', 'edit': {'heading': '3. 回滚', 'old': '新的', 'new': '旧的', 'before': '', 'after': ''}});
+      expect(find.text('都处理好了'), findsOneWidget);
+    });
+
+    testWidgets('one that was put back can be let be', (t) async {
+      await asks(t, covered: [putBack]);
+      await t.tap(find.byKey(const Key('doc-keep-m1')));
+      await t.pumpAndSettle();
+      expect(desk.act, {'kind': 'skip', 'of': 'm1'});
+      expect(desk.sent, hasLength(1));
+    });
+
+    testWidgets('an undo that is not kept can be made again', (t) async {
+      await asks(t, covered: [putBack]);
+      desk.refuses = 'queue_full';
+      await t.tap(find.byKey(const Key('doc-undo-m1')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('doc-covered-m1')), findsOneWidget);
+      expect(find.text('没送出去的太多了，先连上网'), findsOneWidget);
+    });
+  });
 }

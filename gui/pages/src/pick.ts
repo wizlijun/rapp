@@ -72,6 +72,11 @@ function headingAt(md: string, at: number): string {
     const m = line.code ? null : /^#{1,6}\s+(.*)$/.exec(md.slice(line.at, line.end))
     if (m) found = m[1]
   }
+  return headingWords(found)
+}
+
+/** What a heading's line says after its #s, in its own words: no signs of notes, highlights or links. */
+export function headingWords(found: string): string {
   return plain(found).text
     .replace(/\^\^([^^\n]+?)\^\^/g, '$1')
     .replace(/(?<![\w=])==([^\s=][^=\n]*?)==(?![\w=])/g, '$1')
@@ -382,9 +387,9 @@ export function sourceOf(tokens: Token[], nodes: Node[], from: Spot | null, to: 
 /** What a block begins with that is not its words. */
 const PREFIX = /^(?:\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d{1,9}[.)]\s+))+/
 
-const bytes = (s: string) => new TextEncoder().encode(s).length
+export const bytes = (s: string) => new TextEncoder().encode(s).length
 /** No half of a letter at either end. */
-const clean = (s: string) => s.replace(/^[\u{DC00}-\u{DFFF}]/u, '').replace(/[\u{D800}-\u{DBFF}]$/u, '')
+export const clean = (s: string) => s.replace(/^[\u{DC00}-\u{DFFF}]/u, '').replace(/[\u{D800}-\u{DBFF}]$/u, '')
 
 /** The words [from, to) of [md], in the block [block], as the app is told. [whole]: the words are that block. */
 export function pickedOf(md: string, from: number, to: number, block: [number, number], whole = false): Picked | null {

@@ -3222,6 +3222,300 @@ abstract class PhoneL10n {
   /// In en, this message translates to:
   /// **'Go back to the {time} version'**
   String docRestoreAt(String time);
+
+  /// 文档页「⋯」菜单：改离屏幕顶最近的那一节（选中字时是选区所在那一节）；也是编辑框的标题
+  ///
+  /// In en, this message translates to:
+  /// **'Edit section'**
+  String get docEditSection;
+
+  /// 文档页「⋯」菜单：改整篇；也是编辑框的标题
+  ///
+  /// In en, this message translates to:
+  /// **'Edit whole document'**
+  String get docEditWhole;
+
+  /// 点了「改整篇」，全文太长
+  ///
+  /// In en, this message translates to:
+  /// **'Too long to edit as a whole. Edit a section instead.'**
+  String get docWholeTooLong;
+
+  /// 点了「改这一节」，可文档里没有标题
+  ///
+  /// In en, this message translates to:
+  /// **'This document has no headings, so it can\'t be edited by section'**
+  String get docNoSection;
+
+  /// 文档页顶上：别的设备正在改的那一节
+  ///
+  /// In en, this message translates to:
+  /// **'{device} is editing \"{section}\"'**
+  String docHeld(String device, String section);
+
+  /// 文档页顶上：别的设备正在改整篇
+  ///
+  /// In en, this message translates to:
+  /// **'{device} is editing the whole document'**
+  String docHeldWhole(String device);
+
+  /// 送到以后，电脑把这次改动和别人的合在了一起
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to {device}, together with the other changes'**
+  String docSavedMerged(String device);
+
+  /// 「选留哪一份」页：被盖掉的改动已经自动补回
+  ///
+  /// In en, this message translates to:
+  /// **'Your edit was overwritten. It has been put back.'**
+  String get docPutBack;
+
+  /// 撤掉自动补回，留着盖掉它的那句
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get docUndoPutBack;
+
+  /// 自动补回的那句就这样留着，不再提示
+  ///
+  /// In en, this message translates to:
+  /// **'Keep it'**
+  String get docKeepPutBack;
+
+  /// 版本页：拿这一版和手机上现在这份比
+  ///
+  /// In en, this message translates to:
+  /// **'Compare with now'**
+  String get docCompareNow;
+
+  /// 版本页长按另一版：拿刚才看的那一版和这一版比
+  ///
+  /// In en, this message translates to:
+  /// **'Compare with this one'**
+  String get docCompareThis;
+
+  /// 对比页里收起来的几段；n 由页面换成个数
+  ///
+  /// In en, this message translates to:
+  /// **'{n} paragraphs unchanged'**
+  String docUnchanged(String n);
+
+  /// 对比页每处改动旁边：最后改到它的是哪一版、谁改的
+  ///
+  /// In en, this message translates to:
+  /// **'Version {n} · {who}'**
+  String docVersionOf(int n, String who);
+
+  /// 版本页每一行：谁改了哪一节，还有几处
+  ///
+  /// In en, this message translates to:
+  /// **'{who} changed \"{section}\" and {n} more'**
+  String docVersionLine(String who, String section, int n);
+
+  /// 版本页每一行：只改了一处
+  ///
+  /// In en, this message translates to:
+  /// **'{who} changed \"{section}\"'**
+  String docVersionLineOne(String who, String section);
+
+  /// 版本页每一行：不知道是谁改的
+  ///
+  /// In en, this message translates to:
+  /// **'Changed \"{section}\" and {n} more on the computer'**
+  String docVersionOnComputer(String section, int n);
+
+  /// 版本页每一行：不知道是谁改的，只改了一处
+  ///
+  /// In en, this message translates to:
+  /// **'Changed \"{section}\" on the computer'**
+  String docVersionOnComputerOne(String section);
+
+  /// 版本页每一行：rApp 自动补回了被盖掉的一句
+  ///
+  /// In en, this message translates to:
+  /// **'Put back by rApp: \"{section}\"'**
+  String docVersionPutBack(String section);
+
+  /// 版本页：rApp 自动补回的那一版是谁改的
+  ///
+  /// In en, this message translates to:
+  /// **'Put back by rApp'**
+  String get docByRApp;
+
+  /// 版本页：命令交来的，工具名加终端和设备，比如 Claude Code（rapp-3 · MacBook Air）
+  ///
+  /// In en, this message translates to:
+  /// **'{tool} ({where})'**
+  String docByTool(String tool, String where);
+
+  /// 版本页：改的是第一个标题之前那部分
+  ///
+  /// In en, this message translates to:
+  /// **'the beginning'**
+  String get docTopPart;
+
+  /// 对比页标题
+  ///
+  /// In en, this message translates to:
+  /// **'Version {n} and now'**
+  String docCompareNowTitle(int n);
+
+  /// 对比页标题
+  ///
+  /// In en, this message translates to:
+  /// **'Version {a} and version {b}'**
+  String docCompareTwoTitle(int a, int b);
+
+  /// 对比页顶上：改了几处
+  ///
+  /// In en, this message translates to:
+  /// **'{n} changed'**
+  String docSumChanged(int n);
+
+  /// 对比页顶上：加了几处
+  ///
+  /// In en, this message translates to:
+  /// **'{n} added'**
+  String docSumAdded(int n);
+
+  /// 对比页顶上：删了几处
+  ///
+  /// In en, this message translates to:
+  /// **'{n} removed'**
+  String docSumRemoved(int n);
+
+  /// 对比页顶上：两版一样
+  ///
+  /// In en, this message translates to:
+  /// **'No differences'**
+  String get docSumSame;
+
+  /// 「选留哪一份」页：冲突是一句
+  ///
+  /// In en, this message translates to:
+  /// **'This sentence was changed on both sides'**
+  String get docSentenceBoth;
+
+  /// 「选留哪一份」页：冲突是一句时的「两段都留」
+  ///
+  /// In en, this message translates to:
+  /// **'Keep both'**
+  String get docKeepBothSentences;
+
+  /// 文档所在的电脑不在线时，换一台电脑为主
+  ///
+  /// In en, this message translates to:
+  /// **'Use another computer'**
+  String get docUseOther;
+
+  /// 换一台为主：正在找
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for this document on your other computers…'**
+  String get docLooking;
+
+  /// 换一台为主：找到了一台
+  ///
+  /// In en, this message translates to:
+  /// **'{device}: version of {time}, {n, plural, =1{1 difference} other{{n} differences}} from this phone'**
+  String docFoundOn(String device, String time, int n);
+
+  /// 换一台为主：没找到
+  ///
+  /// In en, this message translates to:
+  /// **'None of your other computers has this document'**
+  String get docFoundNone;
+
+  /// 换一台为主：不能换
+  ///
+  /// In en, this message translates to:
+  /// **'This document is not in a vault or a Git repository, so other computers can\'t have it'**
+  String get docNoHome;
+
+  /// 换一台为主：没送出去的会跟过去
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 change not sent yet will go to {device}} other{{n} changes not sent yet will go to {device}}}'**
+  String docUnsentGoes(int n, String device);
+
+  /// 换一台为主：确认
+  ///
+  /// In en, this message translates to:
+  /// **'Make {device} the main one'**
+  String docMakeMain(String device);
+
+  /// 换一台为主：再问一次
+  ///
+  /// In en, this message translates to:
+  /// **'Changes made on {old} after this won\'t come over by themselves. Switch?'**
+  String docSwitchAsk(String old);
+
+  /// 换过了：文档页顶上
+  ///
+  /// In en, this message translates to:
+  /// **'Now kept on {device} (since {date})'**
+  String docSwitched(String device, String date);
+
+  /// 在原来那台上看：文档页顶上
+  ///
+  /// In en, this message translates to:
+  /// **'This document is now kept on {device}'**
+  String docMovedTo(String device);
+
+  /// 原来那台还有新的
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{{device} has 1 change made after the switch} other{{device} has {n} changes made after the switch}}'**
+  String docBehind(String device, int n);
+
+  /// 原来那台换走以后改的，一处一处拿到新的那台
+  ///
+  /// In en, this message translates to:
+  /// **'Bring over'**
+  String get docBringOver;
+
+  /// 换回原来那台
+  ///
+  /// In en, this message translates to:
+  /// **'Switch back to {device}'**
+  String docSwitchBack(String device);
+
+  /// 「改这一节」那一节太长
+  ///
+  /// In en, this message translates to:
+  /// **'This section is too long to edit here'**
+  String get docSectionTooLong;
+
+  /// 「改整篇」时页面给不出全文
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t edit it right now. Try again later.'**
+  String get docCannotEditNow;
+
+  /// 再问一次的确认按钮
+  ///
+  /// In en, this message translates to:
+  /// **'Switch'**
+  String get docSwitchYes;
+
+  /// 找到了，但没拿到内容，不知道差几处
+  ///
+  /// In en, this message translates to:
+  /// **'{device}: version of {time}'**
+  String docFoundOnPlain(String device, String time);
+
+  /// 换一台为主没换成
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t switch. Try again later.'**
+  String get docSwitchFailed;
+
+  /// 找别的电脑没找成
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t look on your other computers. Try again later.'**
+  String get docWhereFailed;
 }
 
 class _PhoneL10nDelegate extends LocalizationsDelegate<PhoneL10n> {

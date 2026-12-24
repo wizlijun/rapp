@@ -1,6 +1,7 @@
 // The `rapp/android` channel (RappApplication.kt). Native-to-Dart events arrive as method calls (`pathChanged`,
 // `memoryWarning`, `installResult`, `systemUi`).
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
@@ -123,6 +124,13 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   @override
   Future<bool> readerGoTo(String id, String key) async =>
       await _channel.invokeMethod<bool>('readerGoTo', {'id': id, 'key': key}) ?? false;
+
+  @override
+  Future<Map<String, dynamic>?> readerSection(String id, {bool whole = false}) async {
+    final json = await _channel.invokeMethod<String>('readerSection', {'id': id, 'whole': whole});
+    final v = json == null ? null : jsonDecode(json);
+    return v is Map ? v.cast<String, dynamic>() : null;
+  }
 
   @override
   Stream<PageEvent> get pageEvents {

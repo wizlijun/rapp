@@ -25,13 +25,15 @@ import java.io.File
  * addJavascriptInterface): the page draws no button, the bar over it is Flutter's; a tapped link is all it can say, by
  * [told]: a file of the directory (`readerOpen`) or an address, for a web page on top (`pageUrl`); and `readerFailed`. What
  * is selected it is asked for, when the person taps one of the app's items in the menu over it (`readerPicked`). It
- * uses the default store ([DefaultWebData]). [gone] is called once it is disposed.
+ * uses the default store ([DefaultWebData]). [gone] is called once it is disposed. With [compare] (JSON {parts, who, words}
+ * for rapp.compare, live documents step 3 spec §9.2) it shows two versions in one instead of [doc].
  */
 internal class ReaderPane(
     context: Context,
     file: File,
     private var doc: String,
     private val theme: String,
+    private val compare: String?,
     private val told: (String, Map<String, Any>) -> Unit,
     private val gone: () -> Unit,
 ) : PlatformView {
@@ -139,6 +141,15 @@ internal class ReaderPane(
         web.evaluateJavascript("rapp.goTo(" + jsString(key) + ")") { done(it == "true") }
     }
 
+    /**
+     * The section to edit, as the page says it (live documents step 3 spec §6.1; rapp.section); [whole]: the whole document.
+     * [done] gets its JSON, or null when there is none, the page is not up or cannot say (an exception is a null too).
+     */
+    fun section(whole: Boolean, done: (String?) -> Unit) {
+        if (!given || dead) return done(null)
+        web.evaluateJavascript("rapp.section(" + whole + ")") { done(sectionOf(it)) }
+    }
+
     /** The person tapped [act] in the menu: only now is the page asked what is selected. It cannot say so by itself. */
     private fun pick(act: String, done: () -> Unit) {
         if (!given || dead) return done()
@@ -153,7 +164,12 @@ internal class ReaderPane(
         if (given) return
         given = true
         val base = Uri.fromFile(dir).toString().trimEnd('/') + "/"
-        run("rapp.show(JSON.parse(" + jsString(doc) + "), " + jsString(base) + ", JSON.parse(" + jsString(theme) + "))")
+        if (compare != null) {
+            run("(function(){var c=JSON.parse(" + jsString(compare) + ");rapp.compare(c.parts,c.who,c.words,JSON.parse(" + jsString(theme) +
+                ")," + jsString(base) + ")})()")
+        } else {
+            run("rapp.show(JSON.parse(" + jsString(doc) + "), " + jsString(base) + ", JSON.parse(" + jsString(theme) + "))")
+        }
         besideState?.let { run("rapp.beside(JSON.parse(" + jsString(it) + "))") }
         giveNotes()
         panelWanted?.let { run("rapp.panel(" + jsString(it) + ")") }
@@ -207,6 +223,13 @@ internal fun pickedOf(json: String?): String? =
     json?.takeIf { it.length <= MOST_PICKED && it.toByteArray().size <= MOST_PICKED }
 
 private const val MOST_PICKED = 48 * 1024
+
+/**
+ * [json], what the page says of a section (evaluateJavascript's JSON of what rapp.section gave), when it is an object; null
+ * for null, an exception or anything else. What is in it Dart looks at (android_channel.dart).
+ */
+internal fun sectionOf(json: String?): String? =
+    json?.trim()?.takeIf { it.startsWith("{") && it.endsWith("}") }
 
 /** The reader's web view: the menu over a selection has [items] too (act to label), and a tap on one goes to [chosen], not to the page. */
 @SuppressLint("ViewConstructor")

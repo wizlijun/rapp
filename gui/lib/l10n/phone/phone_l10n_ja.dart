@@ -1800,4 +1800,201 @@ class PhoneL10nJa extends PhoneL10n {
   String docRestoreAt(String time) {
     return '$time のバージョンに戻す';
   }
+
+  @override
+  String get docEditSection => 'このセクションを編集';
+
+  @override
+  String get docEditWhole => 'ドキュメント全体を編集';
+
+  @override
+  String get docWholeTooLong => '長すぎて全体は編集できません。セクションごとに編集してください';
+
+  @override
+  String get docNoSection => 'このドキュメントには見出しがないため、セクションごとには編集できません';
+
+  @override
+  String docHeld(String device, String section) {
+    return '$device が「$section」を編集中です';
+  }
+
+  @override
+  String docHeldWhole(String device) {
+    return '$device がドキュメント全体を編集中です';
+  }
+
+  @override
+  String docSavedMerged(String device) {
+    return '$device に保存し、ほかの変更とまとめました';
+  }
+
+  @override
+  String get docPutBack => 'あなたの変更が上書きされたので、元に戻しました';
+
+  @override
+  String get docUndoPutBack => '取り消す';
+
+  @override
+  String get docKeepPutBack => 'このままにする';
+
+  @override
+  String get docCompareNow => '今と比べる';
+
+  @override
+  String get docCompareThis => 'この版と比べる';
+
+  @override
+  String docUnchanged(String n) {
+    return '変更なしの段落 $n 個';
+  }
+
+  @override
+  String docVersionOf(int n, String who) {
+    return '第 $n 版 · $who';
+  }
+
+  @override
+  String docVersionLine(String who, String section, int n) {
+    return '$who が「$section」ほか $n か所を変更';
+  }
+
+  @override
+  String docVersionLineOne(String who, String section) {
+    return '$who が「$section」を変更';
+  }
+
+  @override
+  String docVersionOnComputer(String section, int n) {
+    return 'コンピューターで「$section」ほか $n か所を変更';
+  }
+
+  @override
+  String docVersionOnComputerOne(String section) {
+    return 'コンピューターで「$section」を変更';
+  }
+
+  @override
+  String docVersionPutBack(String section) {
+    return 'rApp が「$section」を元に戻しました';
+  }
+
+  @override
+  String get docByRApp => 'rApp が元に戻しました';
+
+  @override
+  String docByTool(String tool, String where) {
+    return '$tool（$where）';
+  }
+
+  @override
+  String get docTopPart => '冒頭';
+
+  @override
+  String docCompareNowTitle(int n) {
+    return '第 $n 版と現在';
+  }
+
+  @override
+  String docCompareTwoTitle(int a, int b) {
+    return '第 $a 版と第 $b 版';
+  }
+
+  @override
+  String docSumChanged(int n) {
+    return '変更 $n か所';
+  }
+
+  @override
+  String docSumAdded(int n) {
+    return '追加 $n か所';
+  }
+
+  @override
+  String docSumRemoved(int n) {
+    return '削除 $n か所';
+  }
+
+  @override
+  String get docSumSame => '違いはありません';
+
+  @override
+  String get docSentenceBoth => 'この文は両方で変更されました';
+
+  @override
+  String get docKeepBothSentences => '両方残す';
+
+  @override
+  String get docUseOther => '別のコンピューターを使う';
+
+  @override
+  String get docLooking => 'ほかのコンピューターでこのドキュメントを探しています…';
+
+  @override
+  String docFoundOn(String device, String time, int n) {
+    return '$device：$time の版。このスマートフォンとの違いは $n か所';
+  }
+
+  @override
+  String get docFoundNone => 'ほかのコンピューターにはこのドキュメントがありません';
+
+  @override
+  String get docNoHome => 'このドキュメントは Vault にも Git リポジトリにもないため、ほかのコンピューターでは見つかりません';
+
+  @override
+  String docUnsentGoes(int n, String device) {
+    return '未送信の $n 件は、切り替えると $device に送られます';
+  }
+
+  @override
+  String docMakeMain(String device) {
+    return '$device をメインにする';
+  }
+
+  @override
+  String docSwitchAsk(String old) {
+    return 'この後 $old で変更した内容は、自動では移りません。切り替えますか？';
+  }
+
+  @override
+  String docSwitched(String device, String date) {
+    return '現在は $device がメインです（$date に切り替え）';
+  }
+
+  @override
+  String docMovedTo(String device) {
+    return 'このドキュメントは現在 $device がメインです';
+  }
+
+  @override
+  String docBehind(String device, int n) {
+    return '$device には、切り替え後の変更が $n か所あります';
+  }
+
+  @override
+  String get docBringOver => '取り込む';
+
+  @override
+  String docSwitchBack(String device) {
+    return '$device に戻す';
+  }
+
+  @override
+  String get docSectionTooLong => 'このセクションは長すぎるため、ここでは編集できません';
+
+  @override
+  String get docCannotEditNow => '今は編集できません。しばらくしてからもう一度お試しください';
+
+  @override
+  String get docSwitchYes => '切り替える';
+
+  @override
+  String docFoundOnPlain(String device, String time) {
+    return '$device：$time の版';
+  }
+
+  @override
+  String get docSwitchFailed => '切り替えられませんでした。しばらくしてからもう一度お試しください';
+
+  @override
+  String get docWhereFailed => 'ほかのコンピューターを探せませんでした。しばらくしてからもう一度お試しください';
 }
