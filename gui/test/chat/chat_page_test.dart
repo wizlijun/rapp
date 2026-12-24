@@ -43,8 +43,13 @@ Map<String, Object?> turn(int at, String text, String answer) =>
 Widget app(Widget child) => MaterialApp(theme: themeDataFor(RappTheme.matrix), home: Scaffold(body: child));
 
 Future<void> open(WidgetTester tester, FakeSource s,
-    {Key? key, Widget Function(BuildContext, ChatHost)? askCard, bool Function()? onTerminal, Duration refresh = const Duration(hours: 1)}) async {
-  await tester.pumpWidget(app(ChatPage(key: key, source: s, device: 'mac2', askCard: askCard, onTerminal: onTerminal, refresh: refresh)));
+    {Key? key,
+    Widget Function(BuildContext, ChatHost)? askCard,
+    bool Function()? onTerminal,
+    Future<bool> Function(ChatHost, String)? answer,
+    Duration refresh = const Duration(hours: 1)}) async {
+  await tester.pumpWidget(
+      app(ChatPage(key: key, source: s, device: 'mac2', askCard: askCard, onTerminal: onTerminal, answer: answer, refresh: refresh)));
   await tester.pump();
   await tester.pump();
 }
@@ -72,6 +77,41 @@ void main() {
     expect(tester.getTopLeft(find.byKey(const Key('chat-pinned-ask'))), at);
     expect(find.text('好 7'), findsOneWidget);
     await close(tester);
+  });
+
+  testWidgets('while it waits, words typed answer it: never said, back in the box when they did not go', (tester) async {
+    final answers = <(int?, String)>[];
+    var ok = false;
+    final s = FakeSource(host: host('needs_you', ask: {'msg': '用哪个分支？', 'kind': 'question', 'seq': 9}));
+    await open(tester, s, answer: (h, text) async {
+      answers.add((h.ask?.seq, text));
+      return ok;
+    });
+    expect(find.byKey(const Key('chat-pinned-ask')), findsOneWidget);
+    expect(find.text('说一句，或写要怎么改…'), findsOneWidget);
+    expect(find.byKey(const Key('chat-stop')).hitTestable(), findsOneWidget);
+    expect(tester.widget<InkWell>(find.byKey(const Key('chat-stop'))).onTap, isNull);
+    await tester.enterText(find.byKey(const Key('chat-input')), '用 main');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(answers, [(9, '用 main')]);
+    expect(s.said, isEmpty, reason: 'an answer is never a 说');
+    expect(tester.widget<TextField>(find.byKey(const Key('chat-input'))).controller!.text, '用 main');
+    expect(find.byKey(const Key('chat-answer-not')), findsOneWidget);
+    ok = true;
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byKey(const Key('chat-input'))).controller!.text, '');
+    await close(tester);
+  });
+
+  testWidgets('a card out of a seat shows the question alone', (tester) async {
+    await tester.pumpWidget(app(const ChatPinnedAsk(ask: ChatAsk(msg: '发吗？'), answering: false, child: SizedBox())));
+    expect(find.text('发吗？'), findsOneWidget);
+    expect(find.textContaining('你在回答'), findsNothing);
   });
 
   testWidgets('buttons_wait_400ms', (tester) async {

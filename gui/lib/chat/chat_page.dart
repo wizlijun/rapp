@@ -40,6 +40,7 @@ class ChatPage extends StatefulWidget {
     this.askCard,
     this.hold,
     this.onTerminal,
+    this.answer,
     this.metrics,
     this.refresh = chatRefresh,
   });
@@ -64,6 +65,10 @@ class ChatPage extends StatefulWidget {
 
   /// Hold to talk, given what to do with the words; null: none.
   final Widget Function(BuildContext context, void Function(String text) say)? hold;
+
+  /// Answers what it waits on with words (the way answers go, with its status number: spec §9 rule 4); whether they
+  /// went. Null: while it waits there is no input, only [askCard].
+  final Future<bool> Function(ChatHost host, String text)? answer;
 
   /// Goes to the Host's terminal; false: there is none to go to (「找不到 … 的终端。」). Null: no 「进终端」.
   final bool Function()? onTerminal;
@@ -222,6 +227,34 @@ class _ChatPageState extends State<ChatPage> {
     if (s.result != ChatResult.failed) unawaited(_load());
   }
 
+  bool _answerNot = false;
+
+  /// Words that answer what it waits on: never 「说」 (it would be refused, `blocked`), never taken for 「好」. Not gone: back
+  /// in the input.
+  Future<void> _reply(ChatHost host, String text) async {
+    text = text.trim();
+    final go = widget.answer;
+    if (text.isEmpty || go == null) return;
+    setState(() {
+      _answerNot = false;
+      _input.clear();
+    });
+    final ok = await go(host, text);
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _answerNot = true;
+        if (_input.text.trim().isEmpty) _input.text = text;
+      });
+    } else {
+      unawaited(_load(all: true));
+    }
+  }
+
+  Widget _barLineText(BuildContext context, String text, Key key) => Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+      child: Text(text, key: key, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: RappTokens.of(context).muted)));
+
   /// 「等它空了再送」: tries every [chatWaitGap] here, where it is seen and can be cancelled, until it went or was refused
   /// for another reason.
   void _waitFree() {
@@ -304,6 +337,21 @@ class _ChatPageState extends State<ChatPage> {
                       : TextButton(key: const Key('chat-ask-terminal'), onPressed: _terminal, child: Text(w.chatGoTerminal)),
                 ),
           ),
+        if (waits && widget.answer != null) ...[
+          if (_answerNot) _barLineText(context, context.chatWords.chatAnswerNot, const Key('chat-answer-not')),
+          Padding(
+            key: const Key('chat-reply-bar'),
+            padding: EdgeInsets.fromLTRB(12, 8, 12, 8 + MediaQuery.viewInsetsOf(context).bottom),
+            child: ChatReplyBar(
+              input: _input,
+              working: false,
+              hint: w.chatAnswerHint,
+              onSay: ({required queue}) => _reply(host, _input.text),
+              onStop: () {},
+              hold: widget.hold?.call(context, (text) => _reply(host, text)),
+            ),
+          ),
+        ],
         if (!_offline && !waits) ...[
           if (_failed != null || _why != null || _waiting != null || _stopNot != null) _barLine(context),
           Padding(
@@ -318,7 +366,7 @@ class _ChatPageState extends State<ChatPage> {
             ),
           ),
         ],
-        if (waits || _offline) SizedBox(height: MediaQuery.paddingOf(context).bottom),
+        if ((waits && widget.answer == null) || _offline) SizedBox(height: MediaQuery.paddingOf(context).bottom),
       ]),
     );
   }

@@ -65,5 +65,7 @@
   "chatWhyOther": "出了点问题（{code}）",
   "chatRolePm": "{project} 的项目经理",
   "chatRoleGardener": "畅想家",
-  "chatUnseen": "{n} 句没看过"
+  "chatUnseen": "{n} 句没看过",
+  "chatAnswerHint": "说一句，或写要怎么改…",
+  "chatAnswerNot": "没送到 · 它可能已经不在等这一问了，进终端看看"
 }

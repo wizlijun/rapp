@@ -346,5 +346,13 @@
         "type": "int"
       }
     }
+  },
+  "chatAnswerHint": "Say something, or how it should change…",
+  "@chatAnswerHint": {
+    "description": "它在等你时输入框里的提示字：写的话是在回答那件事"
+  },
+  "chatAnswerNot": "Not sent · the question may be gone; look in the terminal",
+  "@chatAnswerNot": {
+    "description": "回答没送到（问题过期、连不上）"
   }
 }

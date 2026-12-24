@@ -492,6 +492,18 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'{n, plural, =1{1 new answer} other{{n} new answers}}'**
   String chatUnseen(int n);
+
+  /// 它在等你时输入框里的提示字：写的话是在回答那件事
+  ///
+  /// In en, this message translates to:
+  /// **'Say something, or how it should change…'**
+  String get chatAnswerHint;
+
+  /// 回答没送到（问题过期、连不上）
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent · the question may be gone; look in the terminal'**
+  String get chatAnswerNot;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

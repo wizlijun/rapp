@@ -237,4 +237,10 @@ class ChatL10nJa extends ChatL10n {
   String chatUnseen(int n) {
     return '未読 $n 件';
   }
+
+  @override
+  String get chatAnswerHint => 'ひとこと、または直してほしい点を…';
+
+  @override
+  String get chatAnswerNot => '届いていません · もうこの質問を待っていないかもしれません。ターミナルを見てください';
 }
