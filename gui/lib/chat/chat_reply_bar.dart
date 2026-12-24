@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/words.dart';
+import '../ui/popup_motion.dart';
 import '../ui/tokens.dart';
 import '../user_input.dart';
 
@@ -38,6 +39,7 @@ class ChatReplyBar extends StatelessWidget {
     final at = box.localToGlobal(Offset.zero);
     final pick = await showMenu<bool>(
       context: context,
+      popUpAnimationStyle: popupMotion(context),
       position: RelativeRect.fromLTRB(at.dx, at.dy - 2 * chatTap, at.dx + box.size.width, at.dy),
       items: [
         PopupMenuItem(key: const Key('chat-say-now'), value: false, child: Text(w.chatSayNow)),
