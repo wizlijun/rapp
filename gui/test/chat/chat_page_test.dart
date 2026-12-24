@@ -1,0 +1,238 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/chat/chat_model.dart';
+import 'package:rapp/chat/chat_page.dart';
+import 'package:rapp/chat/chat_pinned_ask.dart';
+import 'package:rapp/chat/chat_source.dart';
+import 'package:rapp/ui/tokens.dart';
+
+class FakeSource implements ChatSource {
+  FakeSource({required this.host, List<Map<String, Object?>>? rows, this.staleAt}) : rows = rows ?? [];
+  Map<String, Object?> host;
+  List<Map<String, Object?>> rows;
+  int? staleAt;
+  final said = <String>[];
+  Map<String, Object?> Function(String text) answer = (_) => {'ok': true, 'result': 'sent', 'when': 'now', 'sent_at': 100};
+  int stops = 0, seens = 0;
+
+  @override
+  Future<ChatBoard> ls() async => ChatBoard.fromJson({'hosts': [host]});
+  @override
+  Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async =>
+      ChatLog.fromJson(device, {'device': device, 'name': host['name'], 'rows': rows, 'stale_at': staleAt});
+  @override
+  Future<void> seen(String device) async => seens++;
+  @override
+  Future<ChatSend> say(String? device, String text, {bool queue = false}) async {
+    said.add(text);
+    return ChatSend.fromJson(text, answer(text), queue: queue);
+  }
+
+  @override
+  Future<void> stop(String device) async => stops++;
+  @override
+  Future<void> seat(List<String> order) async {}
+}
+
+Map<String, Object?> host(String status, {Map<String, Object?>? ask}) =>
+    {'device': 'mac2', 'device_name': 'mac2', 'name': '森·太一', 'status': status, 'seat': 0, 'ask': ask, 'term': 'term:pty:1'};
+
+Map<String, Object?> turn(int at, String text, String answer) =>
+    {'kind': 'turn', 'at': at, 'who': {'kind': 'me'}, 'text': text, 'answer': {'at': at + 1, 'text': answer}};
+
+Widget app(Widget child) => MaterialApp(theme: themeDataFor(RappTheme.matrix), home: Scaffold(body: child));
+
+Future<void> open(WidgetTester tester, FakeSource s,
+    {Key? key,
+    Widget Function(BuildContext, ChatHost)? askCard,
+    bool Function()? onTerminal,
+    Future<bool> Function(ChatHost, String)? answer,
+    Duration refresh = const Duration(hours: 1)}) async {
+  await tester.pumpWidget(
+      app(ChatPage(key: key, source: s, device: 'mac2', askCard: askCard, onTerminal: onTerminal, answer: answer, refresh: refresh)));
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<void> close(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(const Duration(seconds: 5));
+}
+
+InkWell inkOf(WidgetTester tester, String key) => tester.widget<InkWell>(find.byKey(Key(key)));
+
+void main() {
+  testWidgets('pinned_ask_stays_while_scrolling', (tester) async {
+    final s = FakeSource(
+        host: host('needs_you', ask: {'msg': '发 0.15.240？', 'kind': 'permission', 'seq': 7}),
+        rows: [for (var i = 0; i < 40; i++) turn(i * 10, '第 $i 句', '回答 $i')]);
+    await open(tester, s, askCard: (_, h) => TextButton(key: const Key('ans'), onPressed: () {}, child: Text('好 ${h.ask!.seq}')));
+    expect(find.text('◆ 森·太一 等你'), findsOneWidget);
+    expect(find.text('发 0.15.240？'), findsOneWidget);
+    expect(find.byKey(const Key('chat-input')), findsNothing, reason: 'no way to answer with words: the card only');
+    final at = tester.getTopLeft(find.byKey(const Key('chat-pinned-ask')));
+    await tester.drag(find.byKey(const Key('chat-list')), const Offset(0, 600));
+    await tester.pump();
+    await tester.drag(find.byKey(const Key('chat-list')), const Offset(0, -300));
+    await tester.pump();
+    expect(tester.getTopLeft(find.byKey(const Key('chat-pinned-ask'))), at);
+    expect(find.text('好 7'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('while it waits, words typed answer it: never said, back in the box when they did not go', (tester) async {
+    final answers = <(int?, String)>[];
+    var ok = false;
+    final s = FakeSource(host: host('needs_you', ask: {'msg': '用哪个分支？', 'kind': 'question', 'seq': 9}));
+    await open(tester, s, answer: (h, text) async {
+      answers.add((h.ask?.seq, text));
+      return ok;
+    });
+    expect(find.byKey(const Key('chat-pinned-ask')), findsOneWidget);
+    expect(find.text('说一句，或写要怎么改…'), findsOneWidget);
+    expect(find.text('你在回答：用哪个分支？'), findsOneWidget, reason: 'over the input (sketch 11)');
+    expect(find.byKey(const Key('chat-stop')).hitTestable(), findsOneWidget);
+    expect(tester.widget<InkWell>(find.byKey(const Key('chat-stop'))).onTap, isNull);
+    await tester.enterText(find.byKey(const Key('chat-input')), '用 main');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(answers, [(9, '用 main')]);
+    expect(s.said, isEmpty, reason: 'an answer is never a 说');
+    expect(tester.widget<TextField>(find.byKey(const Key('chat-input'))).controller!.text, '用 main');
+    expect(find.byKey(const Key('chat-answer-not')), findsOneWidget);
+    ok = true;
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byKey(const Key('chat-input'))).controller!.text, '');
+    await close(tester);
+  });
+
+  testWidgets('a card out of a seat shows the question alone', (tester) async {
+    await tester.pumpWidget(app(const ChatPinnedAsk(ask: ChatAsk(msg: '发吗？'), child: SizedBox())));
+    expect(find.text('发吗？'), findsOneWidget);
+    expect(find.textContaining('你在回答'), findsNothing);
+  });
+
+  testWidgets('buttons_wait_400ms', (tester) async {
+    var taps = 0;
+    Widget card(BuildContext _, ChatHost _) => TextButton(key: const Key('ans'), onPressed: () => taps++, child: const Text('好'));
+    final s = FakeSource(host: host('needs_you', ask: {'msg': '删吗？', 'seq': 3}));
+    await open(tester, s, askCard: card);
+    await tester.tap(find.byKey(const Key('ans')), warnIfMissed: false);
+    expect(taps, 0, reason: 'just came up: a tap meant for what was there before');
+    await tester.pump(chatAskSettle);
+    await tester.tap(find.byKey(const Key('ans')));
+    expect(taps, 1);
+    // Another question waits again.
+    s.host = host('needs_you', ask: {'msg': '再删一个？', 'seq': 4});
+    await open(tester, s, key: const Key('again'), askCard: card);
+    await tester.tap(find.byKey(const Key('ans')), warnIfMissed: false);
+    expect(taps, 1);
+    await close(tester);
+  });
+
+  testWidgets('stop_only_lit_while_working', (tester) async {
+    final s = FakeSource(host: host('idle'));
+    await open(tester, s);
+    expect(inkOf(tester, 'chat-stop').onTap, isNull);
+    await tester.enterText(find.byKey(const Key('chat-input')), '先别动');
+    await tester.pump();
+    expect(inkOf(tester, 'chat-say').onLongPress, isNull, reason: 'free: 说 and 排到后面 are the same');
+    s.host = host('working');
+    await open(tester, s, key: const Key('w'));
+    await tester.tap(find.byKey(const Key('chat-stop')));
+    await tester.pump();
+    expect(s.stops, 1);
+    await tester.enterText(find.byKey(const Key('chat-input')), '先别动');
+    await tester.pump();
+    expect(inkOf(tester, 'chat-say').onLongPress, isNotNull, reason: 'at work: 现在说 / 排到后面');
+    await close(tester);
+  });
+
+  testWidgets('failed_line_goes_back_to_the_box', (tester) async {
+    final s = FakeSource(host: host('working'))..answer = (_) => {'ok': false, 'result': 'failed', 'error': 'working', 'no_queue': true};
+    await open(tester, s);
+    await tester.enterText(find.byKey(const Key('chat-input')), '看一下日志');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(s.said, ['看一下日志']);
+    expect(tester.widget<TextField>(find.byKey(const Key('chat-input'))).controller!.text, '看一下日志');
+    expect(find.text('没送到 · 它在忙，现在收不下'), findsOneWidget);
+    expect(find.byKey(const Key('chat-wait-free')), findsOneWidget);
+    // Never sent again by itself.
+    await tester.pump(const Duration(seconds: 10));
+    expect(s.said.length, 1);
+    // 等它空了再送: tries here until it goes.
+    await tester.tap(find.byKey(const Key('chat-wait-free')));
+    await tester.pump();
+    expect(find.byKey(const Key('chat-waiting')), findsOneWidget);
+    await tester.pump(chatWaitGap);
+    await tester.pump();
+    expect(s.said.length, 2);
+    s.answer = (_) => {'ok': true, 'result': 'sent', 'when': 'now', 'sent_at': 100};
+    await tester.pump(chatWaitGap);
+    await tester.pump();
+    expect(s.said.length, 3);
+    expect(find.byKey(const Key('chat-waiting')), findsNothing);
+    expect(find.text('送进去了'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a line said and then read is one line', (tester) async {
+    final s = FakeSource(host: host('idle'), rows: [turn(10, '早', '早')]);
+    await open(tester, s, refresh: const Duration(seconds: 2));
+    expect(s.seens, 1, reason: 'opened: 有话说 goes');
+    await tester.enterText(find.byKey(const Key('chat-input')), '发版吧');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('送进去了'), findsOneWidget);
+    s.rows = [...s.rows, {...turn(101, '发版吧', '好的'), 'read': true}];
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('发版吧'), findsOneWidget);
+    expect(find.text('它读到了'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('offline_page_has_no_reply_bar', (tester) async {
+    final s = FakeSource(host: host('offline'), rows: [turn(10, '早', '早')], staleAt: 9);
+    await open(tester, s);
+    expect(find.text('离线 · 上次看到的'), findsOneWidget);
+    expect(find.byKey(const Key('chat-input')), findsNothing);
+    expect(find.byKey(const Key('chat-reply-bar')), findsNothing);
+    expect(s.seens, 0, reason: 'what was seen offline is not what it says now');
+    await close(tester);
+  });
+
+  testWidgets('terminal not found says so, with try again', (tester) async {
+    var found = false;
+    final s = FakeSource(host: host('idle'));
+    await open(tester, s, onTerminal: () => found);
+    await tester.tap(find.byKey(const Key('chat-terminal')));
+    await tester.pump();
+    expect(find.text('找不到 森·太一 的终端。'), findsOneWidget);
+    found = true;
+    await tester.tap(find.text('再试一次'));
+    await tester.pump();
+    expect(find.byKey(const Key('chat-not-found')), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a long answer shows 6 lines and 看全文', (tester) async {
+    final long = [for (var i = 1; i <= 9; i++) '第$i行'].join('\n');
+    final s = FakeSource(host: host('idle'), rows: [turn(10, '说说', long)]);
+    await open(tester, s);
+    expect(tester.widget<Text>(find.byKey(const Key('chat-answer-10'))).data!.split('\n').length, 6);
+    await tester.tap(find.byKey(const Key('chat-show-all-10')));
+    await tester.pump();
+    expect(tester.widget<Text>(find.byKey(const Key('chat-answer-10'))).data, long);
+    await close(tester);
+  });
+}

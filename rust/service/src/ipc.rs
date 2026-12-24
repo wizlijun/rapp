@@ -282,7 +282,6 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                             gone = true;
                         };
                         let reply = match cmd["cmd"].as_str() {
-                            Some("chat_say") => crate::chat::say(state, &cmd, peer_pid, card.as_ref(), left).await,
                             Some("chat_note") => {
                                 drop(left);
                                 // By the process, never by the terminal it names; none: the system does not say.
@@ -292,6 +291,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                                 };
                                 crate::chat::notes::ipc(state, &cmd, by, card.as_ref()).await
                             }
+                            Some("chat_say") => crate::chat::say(state, &cmd, peer_pid, card.as_ref(), None, left).await,
                             _ => crate::chat::stop(state, &cmd, peer_pid, left).await,
                         };
                         if gone {

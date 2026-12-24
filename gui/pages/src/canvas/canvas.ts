@@ -1,13 +1,16 @@
 // The canvas page (project canvas spec §10): it only draws. The shell gives it a scene and patches through window.rapp; the
-// only ways back are two navigations, rapp-do:open (a card tapped) and rapp-do:place (a frame dragged or sized).
+// only ways back are navigations: rapp-do:open (a card tapped), rapp-do:place (a frame dragged or sized) and rapp-do:hold (a
+// seat of the round table held down).
 import { applyCanvasTheme, DEFAULT_THEME, type CanvasTheme } from '../theme'
 import { wireDrag } from './drag'
 import { arrowDefs, drawEdge, drawFrame, drawNode, isMore, redecorate, type DrawCtx } from './draw'
+import { wireHold } from './hold'
 import { LOADING, picturePath, Pictures, whyWords } from './images'
+import { holdable } from './seat'
 import { Store } from './store'
 import type { CanvasApi, CanvasEdge, CanvasNode } from './types'
 import { createView, LOD_BELOW, STEP, zoomAt, type Bounds, type View } from './view'
-import { cornerText } from './words'
+import { cornerText, isRoundTable } from './words'
 
 export interface CanvasDeps {
   /** Where the page tells the shell: a navigation. */
@@ -74,7 +77,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   }
 
   const layerOf = (n: CanvasNode) => (n.type === 'group' ? frames : nodes)
-  const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag, theme })
+  const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag, theme, node: (id) => store.nodes.get(id) })
 
   /** What is drawn in a frame: its lanes, its text diagram, whether older records are folded into a "+N". */
   const inside = (frameId: string) => {
@@ -224,7 +227,8 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       labelEls.clear()
       const ref = now()
       for (const n of store.nodes.values()) {
-        if (n.type !== 'group') continue
+        // The round table shows no name or count of its own (its template's name is not for people).
+        if (n.type !== 'group' || isRoundTable(n)) continue
         const f = el('div', { className: 'flabel' })
         f.append(el('div', { className: 'a', textContent: n.label ?? '' }), el('div', { className: 'b', textContent: cornerText(n, inside(n.id).diagram, ref) }))
         labelEls.set(n.id, f)
@@ -342,6 +346,27 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     },
   })
 
+  // ---- holding a seat of the round table (rt-s4 contract §4) ----------------------------------------------------------------
+
+  const holder = wireHold({
+    stage,
+    seat(target) {
+      const id = target?.closest<HTMLElement>('.node[data-node]')?.dataset.node
+      const n = id === undefined ? undefined : store.nodes.get(id)
+      return holdable(n) ? n : undefined
+    },
+    again(id) {
+      const n = store.nodes.get(id)
+      return holdable(n) ? n : undefined
+    },
+    rect(n) {
+      const v = control.get()
+      const r = stage.getBoundingClientRect()
+      return { x: r.left + v.x + n.x * v.scale, y: r.top + v.y + n.y * v.scale, width: n.width * v.scale, height: n.height * v.scale }
+    },
+    go: (url) => go(url),
+  })
+
   // A new window size: fitted again until the person has moved the view.
   document.defaultView?.addEventListener('resize', () => {
     if (shown && !control.touched()) fitAll()
@@ -349,8 +374,9 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
 
   return {
     set(scene, opts) {
-      // A whole new scene: a drag in it is over.
+      // A whole new scene: a drag in it is over, and so is a press waiting to hold.
       dragger.cancel()
+      holder.cancel()
       // The options first (R6): what follows draws with them.
       if (opts) {
         if (opts.theme) {

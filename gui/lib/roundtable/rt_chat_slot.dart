@@ -1,0 +1,73 @@
+// The round table's way to S3's chat page (gui/lib/chat/chat_page.dart) and to the bars (metric_ls): one thin place, so
+// what the page takes changes here only.
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../chat/chat_model.dart';
+import '../chat/chat_page.dart';
+import '../chat/chat_source.dart';
+import '../chat/metric_bar.dart';
+import '../service_client.dart';
+import 'roundtable_controller.dart' show RtMetrics;
+
+/// Makes the chat page that comes in over the table.
+typedef RtChatPageBuilder = Widget Function({
+  Key? key,
+  required ChatSource source,
+  required String device,
+  ChatHost? host,
+  Widget? top,
+  VoidCallback? onClose,
+  String? draft,
+  String? draftWhy,
+  Widget Function(BuildContext context, ChatHost host)? askCard,
+  Future<bool> Function(ChatHost host, String text)? answer,
+  bool Function()? onTerminal,
+  MetricBoard? metrics,
+});
+
+/// S3's [ChatPage] with the round table's slots: [top] is the row of the Hosts it covers and the summary button.
+Widget rtChatPage({
+  Key? key,
+  required ChatSource source,
+  required String device,
+  ChatHost? host,
+  Widget? top,
+  VoidCallback? onClose,
+  String? draft,
+  String? draftWhy,
+  Widget Function(BuildContext context, ChatHost host)? askCard,
+  Future<bool> Function(ChatHost host, String text)? answer,
+  bool Function()? onTerminal,
+  MetricBoard? metrics,
+}) =>
+    ChatPage(
+      key: key,
+      source: source,
+      device: device,
+      host: host,
+      top: top,
+      onClose: onClose,
+      draft: draft,
+      draftWhy: draftWhy,
+      askCard: askCard,
+      answer: answer,
+      onTerminal: onTerminal,
+      metrics: metrics,
+    );
+
+/// The bars by this computer's service (metric_ls), on a connection of its own for each ask.
+RtMetrics serviceMetrics(Future<ServiceConnection> Function() connect) => () async {
+      final c = await connect();
+      try {
+        final m = await c.requestRaw({'cmd': 'metric_ls'});
+        if (m['ok'] == false) throw ChatException('${m['error'] ?? 'unknown'}');
+        return MetricBoard.fromJson(m);
+      } finally {
+        unawaited(c.close());
+      }
+    };
+
+/// No way to the bars (a tablet: the hub has no metric_ls yet): two empty places over each avatar.
+Future<MetricBoard> noMetrics() async => const MetricBoard();

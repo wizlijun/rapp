@@ -1,0 +1,554 @@
+// One Host's chat (round-table spec §6, §7.2): the lines said to it, each with its last answer, one turn after another; what
+// it waits on pinned over the reply bar; what came of each line said here. The phone (S3) and the round table (S4) show the
+// same page; what differs comes in by the slots: the answer card, hold to talk, the terminal, the round table's own row.
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../l10n/chat/chat_l10n.dart';
+import '../l10n/words.dart';
+import '../ui/tokens.dart';
+import 'chat_model.dart';
+import 'chat_pinned_ask.dart';
+import 'chat_reply_bar.dart';
+import 'chat_source.dart';
+import 'chat_words.dart';
+import 'metric_bar.dart';
+
+/// How many lines of an answer show before 「看全文」 (spec §17).
+const chatAnswerLines = 6;
+
+/// How often an open chat is asked again; the Host's state comes with every third.
+const chatRefresh = Duration(seconds: 5);
+
+/// How often 「等它空了再送」 tries again.
+const chatWaitGap = Duration(seconds: 3);
+
+/// The slack between two devices' clocks when a line said here is looked for among the turns.
+const _slack = 5;
+
+class ChatPage extends StatefulWidget {
+  const ChatPage({
+    super.key,
+    required this.source,
+    required this.device,
+    this.host,
+    this.top,
+    this.onClose,
+    this.draft,
+    this.draftWhy,
+    this.askCard,
+    this.hold,
+    this.onTerminal,
+    this.answer,
+    this.metrics,
+    this.refresh = chatRefresh,
+  });
+
+  final ChatSource source;
+
+  /// The device whose Host it is.
+  final String device;
+
+  /// What the list knew of it; asked again either way.
+  final ChatHost? host;
+
+  /// Under the top bar: the round table's row of the Hosts it covers (S4).
+  final Widget? top;
+  final VoidCallback? onClose;
+
+  /// Words that did not go, put in the input, and why ([draftWhy], shown over it).
+  final String? draft, draftWhy;
+
+  /// The buttons of what it waits on (the phone's reply card); null: the question and 「进终端」 only.
+  final Widget Function(BuildContext context, ChatHost host)? askCard;
+
+  /// Hold to talk, given what to do with the words; null: none.
+  final Widget Function(BuildContext context, void Function(String text) say)? hold;
+
+  /// Answers what it waits on with words (the way answers go, with its status number: spec §9 rule 4); whether they
+  /// went. Null: while it waits there is no input, only [askCard].
+  final Future<bool> Function(ChatHost host, String text)? answer;
+
+  /// Goes to the Host's terminal; false: there is none to go to (「找不到 … 的终端。」). Null: no 「进终端」.
+  final bool Function()? onTerminal;
+
+  /// The bars over avatars (`metric_ls`); null: two empty places.
+  final MetricBoard? metrics;
+  final Duration refresh;
+
+  @override
+  State<ChatPage> createState() => _ChatPageState();
+}
+
+class _ChatPageState extends State<ChatPage> {
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  final _landing = GlobalKey();
+  ChatHost? _host;
+  ChatLog? _log;
+  String? _error;
+  bool _notFound = false;
+  bool _landed = false, _seenSent = false;
+  Timer? _timer;
+  int _tick = 0;
+
+  /// Lines said here that went and are not among the turns yet.
+  final List<ChatSend> _sends = [];
+
+  /// The turns lines said here went in as: 「它读到了」 under them.
+  final Set<int> _readAt = {};
+
+  /// The last line that did not go: its words are back in the input.
+  ChatSend? _failed;
+  String? _why;
+
+  /// 「等它空了再送」 runs for this line.
+  String? _waiting;
+  Timer? _waitTimer;
+  String? _stopNot;
+
+  /// Words on their way: shown while 「说」 waits for its answer.
+  String? _saying;
+
+  final Set<int> _open = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _host = widget.host;
+    if (widget.draft case final d? when d.isNotEmpty) _input.text = d;
+    _why = widget.draftWhy;
+    unawaited(_load(all: true));
+    _timer = Timer.periodic(widget.refresh, (_) => _load(all: ++_tick % 3 == 0));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _waitTimer?.cancel();
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  bool get _offline => (_host?.status == ChatStatus.offline) || _log?.staleAt != null;
+  String get _deviceName => _host?.deviceName ?? _log?.deviceName ?? widget.device;
+  String get _name => _host?.name ?? _log?.name ?? _deviceName;
+
+  Future<void> _load({bool all = false}) async {
+    if (all) {
+      try {
+        final b = await widget.source.ls();
+        final h = b.hosts.where((h) => h.device == widget.device).firstOrNull;
+        if (mounted && h != null) setState(() => _host = h);
+      } catch (_) {
+        // The chat itself says what is wrong.
+      }
+    }
+    try {
+      final pending = [for (final s in _sends) if (s.result != ChatResult.failed) s];
+      final log = await widget.source.log(widget.device, sent: pending);
+      if (!mounted) return;
+      setState(() {
+        _log = log;
+        _error = null;
+        _match(log);
+      });
+      _land(log);
+    } on ChatException catch (e) {
+      if (mounted) setState(() => _error = e.code);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  /// The lines said here that the log has now: out of [_sends], 「它读到了」 under their turn. Each turn once.
+  void _match(ChatLog log) {
+    final taken = <int>{..._readAt};
+    for (final s in [..._sends]) {
+      final turn = log.rows.whereType<ChatTurn>().where((r) =>
+          !taken.contains(r.at) && r.at + _slack >= s.at && (r.read || r.who.owner) && (r.text ?? '').trim() == s.text.trim()).firstOrNull;
+      if (turn == null) continue;
+      taken.add(turn.at);
+      _readAt.add(turn.at);
+      _sends.remove(s);
+    }
+  }
+
+  /// Opens at the first answer not seen, else the last (spec §6); once. Seen from then on.
+  void _land(ChatLog log) {
+    if (_landed || log.rows.isEmpty) return;
+    _landed = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _landing.currentContext;
+      if (c != null && c.mounted) {
+        Scrollable.ensureVisible(c, alignment: 0.1);
+      } else if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+    if (!_seenSent && log.staleAt == null) {
+      _seenSent = true;
+      unawaited(widget.source.seen(widget.device).then((_) {}, onError: (_) {}));
+    }
+  }
+
+  Future<void> _say(String text, {bool queue = false, bool again = false}) async {
+    text = text.trim();
+    if (text.isEmpty) return;
+    if (!again) {
+      setState(() {
+        _saying = text;
+        _failed = null;
+        _why = null;
+        _stopNot = null;
+        _input.clear();
+      });
+    }
+    final s = await widget.source.say(widget.device, text, queue: queue);
+    if (!mounted) return;
+    // 「等它空了再送」: still busy, try again later; cancelled meanwhile, nothing more.
+    if (again && (_waiting == null || (s.result == ChatResult.failed && s.reason == 'working'))) return;
+    setState(() {
+      _saying = null;
+      _stopWaiting();
+      if (s.result == ChatResult.failed) {
+        // Never sent again by itself (spec §9 rule 3): the words wait in the input, and why.
+        _failed = s;
+        final now = _input.text;
+        _input.text = now.trim().isEmpty ? s.text : '${s.text}\n$now';
+        _input.selection = TextSelection.collapsed(offset: _input.text.length);
+      } else {
+        _sends.add(s);
+      }
+    });
+    if (s.result == ChatResult.failed && s.reason == 'blocked') unawaited(_load(all: true));
+    if (s.result != ChatResult.failed) unawaited(_load());
+  }
+
+  bool _answerNot = false;
+
+  /// Words that answer what it waits on: never 「说」 (it would be refused, `blocked`), never taken for 「好」. Not gone: back
+  /// in the input.
+  Future<void> _reply(ChatHost host, String text) async {
+    text = text.trim();
+    final go = widget.answer;
+    if (text.isEmpty || go == null) return;
+    setState(() {
+      _answerNot = false;
+      _input.clear();
+    });
+    final ok = await go(host, text);
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _answerNot = true;
+        if (_input.text.trim().isEmpty) _input.text = text;
+      });
+    } else {
+      unawaited(_load(all: true));
+    }
+  }
+
+  Widget _barLineText(BuildContext context, String text, Key key) => Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+      child: Text(text, key: key, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: RappTokens.of(context).muted)));
+
+  /// 「等它空了再送」: tries every [chatWaitGap] here, where it is seen and can be cancelled, until it went or was refused
+  /// for another reason.
+  void _waitFree() {
+    if (_failed == null) return;
+    final text = _input.text.trim();
+    if (text.isEmpty) return;
+    setState(() {
+      _waiting = text;
+      _failed = null;
+      _input.clear();
+    });
+    _waitTimer?.cancel();
+    _waitTimer = Timer.periodic(chatWaitGap, (_) {
+      final t = _waiting;
+      if (t != null) unawaited(_say(t, again: true));
+    });
+  }
+
+  void _stopWaiting() {
+    _waitTimer?.cancel();
+    _waitTimer = null;
+    _waiting = null;
+  }
+
+  void _cancelWait() {
+    final t = _waiting;
+    setState(() {
+      _stopWaiting();
+      if (t != null && _input.text.trim().isEmpty) _input.text = t;
+    });
+  }
+
+  Future<void> _stop() async {
+    setState(() => _stopNot = null);
+    try {
+      await widget.source.stop(widget.device);
+      unawaited(_load(all: true));
+    } on ChatException catch (e) {
+      if (mounted) setState(() => _stopNot = e.code);
+    } catch (e) {
+      if (mounted) setState(() => _stopNot = '$e');
+    }
+  }
+
+  void _terminal() {
+    final go = widget.onTerminal;
+    if (go == null) return;
+    final found = go();
+    if (mounted) setState(() => _notFound = !found);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final w = context.chatWords;
+    final host = _host;
+    final waits = host != null && host.status == ChatStatus.needsYou && host.ask != null && !_offline;
+    final log = _log;
+    final error = _error;
+    return Material(
+      color: t.bg,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _top(context),
+        ?widget.top,
+        if (_notFound) _banner(context, w.chatTermNotFound(_name), key: const Key('chat-not-found'), action: (w.chatTryAgain, _terminal)),
+        if (_offline) _banner(context, w.chatOfflineSeen, key: const Key('chat-offline')),
+        if (log != null && log.oldDevice) _banner(context, w.chatOldDevice, key: const Key('chat-old-device')),
+        if (error != null && (log == null || log.rows.isEmpty))
+          _banner(context, w.chatLogFailed(chatWhyWord(w, error, device: _deviceName)),
+              key: const Key('chat-error'), action: (w.chatTryAgain, () => _load(all: true))),
+        Expanded(child: _list(context, log)),
+        if (waits)
+          ChatPinnedAsk(
+            ask: host.ask!,
+            who: _name,
+            child: widget.askCard?.call(context, host) ??
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: widget.onTerminal == null
+                      ? const SizedBox.shrink()
+                      : TextButton(key: const Key('chat-ask-terminal'), onPressed: _terminal, child: Text(w.chatGoTerminal)),
+                ),
+          ),
+        if (waits && widget.answer != null) ...[
+          _barLineText(context, w.chatAnswering(host.ask!.msg), const Key('chat-answering')),
+          if (_answerNot) _barLineText(context, context.chatWords.chatAnswerNot, const Key('chat-answer-not')),
+          Padding(
+            key: const Key('chat-reply-bar'),
+            padding: EdgeInsets.fromLTRB(12, 8, 12, 8 + MediaQuery.viewInsetsOf(context).bottom),
+            child: ChatReplyBar(
+              input: _input,
+              working: false,
+              hint: w.chatAnswerHint,
+              onSay: ({required queue}) => _reply(host, _input.text),
+              onStop: () {},
+              hold: widget.hold?.call(context, (text) => _reply(host, text)),
+            ),
+          ),
+        ],
+        if (!_offline && !waits) ...[
+          if (_failed != null || _why != null || _waiting != null || _stopNot != null) _barLine(context),
+          Padding(
+            key: const Key('chat-reply-bar'),
+            padding: EdgeInsets.fromLTRB(12, 8, 12, 8 + MediaQuery.viewInsetsOf(context).bottom),
+            child: ChatReplyBar(
+              input: _input,
+              working: host?.status == ChatStatus.working,
+              onSay: ({required queue}) => _say(_input.text, queue: queue),
+              onStop: _stop,
+              hold: widget.hold?.call(context, (text) => _say(text)),
+            ),
+          ),
+        ],
+        if ((waits && widget.answer == null) || _offline) SizedBox(height: MediaQuery.paddingOf(context).bottom),
+      ]),
+    );
+  }
+
+  Widget _top(BuildContext context) {
+    final t = RappTokens.of(context);
+    final w = context.chatWords;
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    final roles = chatRolesWord(w, _host?.roles ?? const []);
+    final slots = (widget.metrics ?? const MetricBoard()).slots(widget.device);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+      decoration: BoxDecoration(border: Border(bottom: t.side(t.line))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          if (widget.onClose != null)
+            IconButton(key: const Key('chat-close'), onPressed: widget.onClose, icon: Icon(Icons.arrow_back, color: t.text))
+          else
+            const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(_name,
+                  key: const Key('chat-title'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+              Text([_deviceName, if (roles.isNotEmpty) roles].join(' · '),
+                  key: const Key('chat-subtitle'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.muted)),
+            ]),
+          ),
+          if (widget.onTerminal != null)
+            TextButton(key: const Key('chat-terminal'), onPressed: _terminal, child: Text(w.chatGoTerminal, style: style.copyWith(color: t.on))),
+        ]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final each = ((box.maxWidth - 16) / 2).clamp(0.0, 200.0);
+              return Row(children: [
+                MetricBar(key: const Key('chat-metric-0'), slot: slots[0], width: each),
+                const SizedBox(width: 16),
+                MetricBar(key: const Key('chat-metric-1'), slot: slots[1], width: each),
+              ]);
+            },
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _banner(BuildContext context, String text, {required Key key, (String, VoidCallback)? action}) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(color: chatTint(t, t.muted, .12), border: t.eink ? Border(bottom: t.side(t.line)) : null),
+      child: Row(children: [
+        Expanded(child: Text(text, style: style.copyWith(color: t.text))),
+        if (action != null) TextButton(onPressed: action.$2, child: Text(action.$1)),
+      ]),
+    );
+  }
+
+  Widget _barLine(BuildContext context) {
+    final t = RappTokens.of(context);
+    final w = context.chatWords;
+    final style = Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted);
+    final f = _failed, stopNot = _stopNot;
+    final Widget line;
+    if (_waiting != null) {
+      line = Row(children: [
+        Expanded(child: Text(w.chatWaitingFree, key: const Key('chat-waiting'), style: style)),
+        TextButton(key: const Key('chat-wait-cancel'), onPressed: _cancelWait, child: Text(w.chatCancel)),
+      ]);
+    } else if (f != null) {
+      line = Row(children: [
+        Expanded(child: Text(chatSendWord(w, f, device: _deviceName), key: const Key('chat-failed'), style: style)),
+        if (f.reason == 'working') TextButton(key: const Key('chat-wait-free'), onPressed: _waitFree, child: Text(w.chatWaitFree)),
+      ]);
+    } else if (stopNot != null) {
+      line = Text(w.chatStopNot(chatWhyWord(w, stopNot, device: _deviceName)), key: const Key('chat-stop-not'), style: style);
+    } else {
+      line = Text(_why ?? '', key: const Key('chat-draft-why'), style: style);
+    }
+    return Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 0), child: line);
+  }
+
+  Widget _list(BuildContext context, ChatLog? log) {
+    final t = RappTokens.of(context);
+    final w = context.chatWords;
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    if (log == null) return const SizedBox.shrink();
+    final land = log.landing(_host?.seenAt);
+    final items = <Widget>[
+      for (final (i, r) in log.rows.indexed) KeyedSubtree(key: i == land ? _landing : null, child: _row(context, w, r)),
+      for (final s in _sends) _said(context, s.text, chatSendWord(w, s, device: _deviceName)),
+      if (_saying case final s?) _said(context, s, null),
+    ];
+    if (items.isEmpty) {
+      return Center(child: Text(w.chatNoHistory, key: const Key('chat-empty'), style: style.copyWith(color: t.muted)));
+    }
+    return ListView(
+        key: const Key('chat-list'), controller: _scroll, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), children: items);
+  }
+
+  Widget _row(BuildContext context, ChatL10n w, ChatRow r) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    switch (r) {
+      case ChatNew():
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(children: [
+            Expanded(child: Divider(color: t.line)),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text(w.chatNewConvo, style: style.copyWith(color: t.muted))),
+            Expanded(child: Divider(color: t.line)),
+          ]),
+        );
+      case ChatTurn():
+        final mark = chatWhoWord(w, r.who);
+        final said = r.text ?? (r.who.kind == ChatWhoKind.keys ? w.chatTypedInTerm : '');
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (r.who.owner)
+            _said(context, said, _readAt.contains(r.at) ? w.chatRead : null, key: Key('chat-said-${r.at}'))
+          else
+            Padding(
+              key: Key('chat-said-${r.at}'),
+              padding: const EdgeInsets.only(top: 8),
+              child: Text([?mark, said].join(' '), style: style.copyWith(color: t.muted)),
+            ),
+          if (r.answer case final a?) _answer(context, w, r.at, a),
+        ]);
+    }
+  }
+
+  /// A line said by the owner: on the right, with what came of it under it.
+  Widget _said(BuildContext context, String text, String? outcome, {Key? key}) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.only(top: 8, left: 48),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+              color: chatTint(t, t.on, .14), border: t.eink ? Border.fromBorderSide(t.side(t.line)) : null, borderRadius: BorderRadius.circular(t.r)),
+          child: Text(text, style: style.copyWith(color: t.text)),
+        ),
+        if (outcome != null)
+          Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(outcome, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted))),
+      ]),
+    );
+  }
+
+  Widget _answer(BuildContext context, ChatL10n w, int at, ChatAnswer a) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    final all = a.text.split('\n');
+    final open = _open.contains(at);
+    final long = all.length > chatAnswerLines;
+    final shown = long && !open ? all.take(chatAnswerLines).join('\n') : a.text;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, right: 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(shown, key: Key('chat-answer-$at'), style: style.copyWith(color: t.text)),
+        Row(children: [
+          if (long)
+            TextButton(
+              key: Key('chat-show-all-$at'),
+              onPressed: () => setState(() => open ? _open.remove(at) : _open.add(at)),
+              child: Text(open ? w.chatShowLess : w.chatShowAll),
+            ),
+          if (widget.onTerminal != null)
+            TextButton(key: Key('chat-process-$at'), onPressed: _terminal, child: Text(w.chatProcess, style: style.copyWith(color: t.muted))),
+        ]),
+      ]),
+    );
+  }
+}

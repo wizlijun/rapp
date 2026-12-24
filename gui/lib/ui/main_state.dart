@@ -147,7 +147,8 @@ import 'workspace_store.dart';
 
 export 'lifecycle.dart' show hubWord, hubWords;
 
-enum PanelTab { sessions, devices, projects, resources }
+/// The side panel's tabs. [roundtable] is no tab of its own: its chip opens the round table over the window.
+enum PanelTab { sessions, devices, projects, resources, roundtable }
 
 /// The two top-bar corners; at most one is open.
 /// The top bar's popovers: the stream menu, 需要你, 本机, 远程, and the session list.

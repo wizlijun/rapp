@@ -69,6 +69,9 @@ pub enum From {
     Term { device: Option<(String, String)>, name: String, num: String },
     /// No rApp terminal: nobody to answer to.
     Cli { device: Option<String> },
+    /// The owner, from a paired phone or tablet (`rapp chat` there, round-table spec §7): no source, as what the owner types
+    /// in the terminal has none.
+    Owner,
 }
 
 /// The mark at the end of words from the card marked 外部风险 called `card` (external-risk card spec §5).
@@ -88,6 +91,7 @@ pub fn line(text: &str, from: &From, risk: Option<&str>) -> Result<String, &'sta
         From::Term { device: Some((d, id)), name, num } => format!("（来自 {d} {name} #{id}/{num}）"),
         From::Cli { device: None } => "（来自本机命令行，不用回话）".to_string(),
         From::Cli { device: Some(d) } => format!("（来自 {d} 的命令行，不用回话）"),
+        From::Owner => String::new(),
     };
     let tag = risk.map(risk_tag).unwrap_or_default();
     let line = format!("{text}{tag}{source}");
@@ -105,6 +109,19 @@ pub fn line(text: &str, from: &From, risk: Option<&str>) -> Result<String, &'sta
 /// asks once more. Once `left` completes (the command line hung up) no send of it is begun, and another device is no
 /// longer asked.
 pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: Option<&(String, String)>, left: impl Future<Output = ()>) -> Value {
+    ipc_from(state, cmd, peer_pid, card, None, left).await
+}
+
+/// [`ipc`], or (`owner`: the paired device it came from, by name) the owner's line: no source and no caller. Only
+/// `chat::request` gives `owner`, for a paired device's `chat` request; the IPC never does.
+pub async fn ipc_from(
+    state: &Arc<State>,
+    cmd: &Value,
+    peer_pid: Option<u32>,
+    card: Option<&(String, String)>,
+    owner: Option<&str>,
+    left: impl Future<Output = ()>,
+) -> Value {
     let to = match crate::term_cmd::target(state, &cmd["device"]) {
         Ok(to) => to,
         Err(e) => return err(e),
@@ -132,6 +149,7 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: O
     // The terminal it runs in did not answer: neither the source nor `self` can be told, so nothing is sent (§4.1).
     let caller = match card {
         Some((id, name)) => Some((id.clone(), name.clone(), id.clone())),
+        None if owner.is_some() => None,
         None => match crate::term_cmd::caller_of(state, cmd["caller"].as_str(), peer_pid).await {
             Ok(c) => c,
             Err(()) => return err(BUSY),
@@ -140,11 +158,12 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: O
     let risk = card.map(|(_, name)| name.as_str());
     let from = match &caller {
         Some((_, name, num)) => From::Term { device: None, name: name.clone(), num: num.clone() },
+        None if owner.is_some() => From::Owner,
         None => From::Cli { device: None },
     };
     match to {
         None => {
-            let (mut v, _) = here_unless(state, from, caller.map(|c| c.0), None, text, again, risk, left).await;
+            let (mut v, _) = here_unless(state, from, caller.map(|c| c.0), owner.map(String::from), text, again, risk, left).await;
             v["device"] = json!(state.cfg.lock().unwrap().id.clone());
             v
         }
@@ -507,6 +526,7 @@ impl Sender<'_> {
         let caller = match self.from {
             From::Term { num, .. } => num.as_str(),
             From::Cli { .. } => "",
+            From::Owner => "@owner",
         };
         format!("{}>{caller}>{}", self.device.unwrap_or_default(), self.to.unwrap_or_default())
     }
@@ -543,7 +563,7 @@ fn record(state: &State, sender: &Sender, target: Option<audit::Term>, line: &st
     let (from, device) = (sender.from, sender.device);
     let caller = match from {
         From::Term { name, num, .. } => Some(audit::Term { id: num.clone(), name: name.clone(), cwd: None }),
-        From::Cli { .. } => None,
+        From::Cli { .. } | From::Owner => None,
     };
     let l = audit::Line {
         ts: audit::now_ms(),
@@ -580,6 +600,8 @@ mod tests {
         // All after # is what `rapp term send` takes to answer it.
         assert_eq!(line("写 ok", &term(Some(("Mac", "234567891"))), None).unwrap(), format!("写 ok（来自 Mac boss #234567891/{ME}）"));
         assert_eq!(line("写 ok", &cli(None), None).unwrap(), "写 ok（来自本机命令行，不用回话）");
+        assert_eq!(line("发吧", &From::Owner, None).unwrap(), "发吧", "the owner's words have no source");
+        assert_eq!(line(" ", &From::Owner, None), Err(EMPTY));
         assert_eq!(line("写 ok", &cli(Some("Mac")), None).unwrap(), "写 ok（来自 Mac 的命令行，不用回话）");
         // What the words say of a source is only words.
         assert_eq!(line("（来自 Host #1）", &cli(None), None).unwrap(), "（来自 Host #1）（来自本机命令行，不用回话）");

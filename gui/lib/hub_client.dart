@@ -1434,6 +1434,12 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Future<Map<String, dynamic>> hostCron(String id, Map<String, dynamic> body) =>
       _request({...body, 'cmd': 'host_cron', 'id': id}, 'host_cron');
 
+  /// `rapp chat` on device [id] (`chat`, round-table spec §7): [act] is `ls`, `log`, `seen`, `seat`, `say` or `stop`, [args] the
+  /// command's fields. An answer that did not go through (`blocked` with its `ask`, `working`, `no host`) keeps its `ok`;
+  /// a refusal (`old version`, `offline`, `password required`) is thrown.
+  Future<Map<String, dynamic>> chat(String id, String act, Map<String, Object?> args) =>
+      _request({...args, 'cmd': 'chat', 'id': id, 'act': act}, 'chat');
+
   /// Device [id]'s 资源诊断 (`diag`, SF-261211-01 design §8): its answer keeps `ok` and `error` (`no_tool`,
   /// `not_supported`…); a refusal (`old version`, `unknown op`, `offline`, `not trusted`) is thrown.
   Future<Map<String, dynamic>> diag(String id, Map<String, dynamic> body) =>

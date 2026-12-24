@@ -25,7 +25,7 @@
         "y": { "$ref": "#/definitions/axis" },
         "structure": {
           "oneOf": [
-            { "enum": ["none", "connected", "nested", "matrix", "aggregate"] },
+            { "enum": ["none", "connected", "nested", "matrix", "aggregate", "ring"] },
             { "type": "array", "items": { "enum": ["nested", "connected"] }, "minItems": 1, "uniqueItems": true }
           ]
         }
