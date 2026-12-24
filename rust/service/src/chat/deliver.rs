@@ -4,14 +4,18 @@
 use serde_json::Value;
 
 /// When a line that went in is read, from the answer of `host_send`: `now` (it was free), `step` (at work: once the
-/// tools it runs are done), `typing` (it waits until nobody types in the Host's terminal).
+/// tools it runs are done), `turn` (at work: once the turn is over), `typing` (it waits until nobody types in the Host's
+/// terminal). By its `how`; an answer without one, by whether it went to a status.
 pub fn when(sent: &Value) -> &'static str {
     if sent["queued"] == true {
-        "typing"
-    } else if sent["seq"].is_u64() {
-        "now"
-    } else {
-        "step"
+        return "typing";
+    }
+    match sent["how"].as_str() {
+        Some("reply") => "now",
+        Some("say") => "step",
+        Some("queue") => "turn",
+        _ if sent["seq"].is_u64() => "now",
+        _ => "step",
     }
 }
 
@@ -81,5 +85,9 @@ mod tests {
         assert_eq!(when(&json!({"ok": true, "seq": 7})), "now");
         assert_eq!(when(&json!({"ok": true, "seq": null})), "step");
         assert_eq!(when(&json!({"ok": true, "queued": true})), "typing");
+        assert_eq!(when(&json!({"ok": true, "seq": 7, "how": "reply"})), "now");
+        assert_eq!(when(&json!({"ok": true, "seq": null, "how": "say"})), "step");
+        assert_eq!(when(&json!({"ok": true, "seq": null, "how": "queue"})), "turn");
+        assert_eq!(when(&json!({"ok": true, "queued": true, "how": "queue"})), "typing");
     }
 }
