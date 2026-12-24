@@ -1,0 +1,9 @@
+{
+  "@@locale": "zh",
+  "metricNotLinked": "还没接入",
+  "metricJustNow": "刚才",
+  "metricMinutesAgo": "{n} 分钟前",
+  "metricHoursAgo": "{n} 小时前",
+  "metricDaysAgo": "{n} 天前",
+  "metricLeft": "{abbr} 还剩 {value}"
+}
