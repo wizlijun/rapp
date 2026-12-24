@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'chat/chat_l10n.dart';
 import 'common/common_l10n.dart';
 import 'embed/embed_l10n.dart';
 import 'pages/pages_l10n.dart';
@@ -133,6 +134,7 @@ const l10nDelegates = <LocalizationsDelegate<Object>>[
   EmbedL10n.delegate,
   PhoneL10n.delegate,
   ServiceL10n.delegate,
+  ChatL10n.delegate,
   GlobalMaterialLocalizations.delegate,
   GlobalWidgetsLocalizations.delegate,
   GlobalCupertinoLocalizations.delegate,
