@@ -572,7 +572,7 @@ impl<'a> Desk<'a> {
 
     /// Writes the text of the document.
     fn write(&self, who: &Who, make: &mut dyn FnMut(&str) -> Option<String>) -> Wrote {
-        let job = Job { real: self.real, mid: None, who, companion: false };
+        let job = Job { real: self.real, mid: None, who, companion: false, later: false };
         self.docs.write(&job, &mut |b| match std::str::from_utf8(b).ok().and_then(&mut *make) {
             Some(t) => To::Write(t.into_bytes()),
             None => To::Conflict(Value::Null),
@@ -601,7 +601,7 @@ impl<'a> Desk<'a> {
                 None => Did::Never(why),
             };
         }
-        let job = Job { real: &at, mid: None, who, companion: true };
+        let job = Job { real: &at, mid: None, who, companion: true, later: false };
         let mut refused = false;
         let wrote = self.docs.write(&job, &mut |b| {
             let new = std::str::from_utf8(b).ok().and_then(&mut full);

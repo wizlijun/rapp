@@ -730,7 +730,7 @@ async fn read(hub: &Arc<Hub>, v: &Value) -> Result<Value> {
         let (term, path) = (a.term, a.path);
         match what {
             "notes" => ask(Op::DocNotes { term, path }).await?.1,
-            "log" => ask(Op::DocLog { term, path }).await?.1,
+            "log" => ask(Op::DocLog { term, path, v: 0 }).await?.1,
             "asks" => ask(Op::DocAsks { term, path }).await?.1,
             "version" => {
                 let rev = v["rev"].as_str().filter(|r| r.len() == 64 && r.bytes().all(|b| b.is_ascii_hexdigit())).context("bad rev")?;

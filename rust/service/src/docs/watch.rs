@@ -191,12 +191,12 @@ impl Shared {
         self.more.send_modify(|n| *n += 1);
     }
 
-    /// Another document is kept open, or one is not any more.
     /// The documents that are looked at now.
     pub fn watched(&self) -> Vec<PathBuf> {
         self.open.lock().unwrap().keys().cloned().collect()
     }
 
+    /// Another document is kept open, or one is not any more.
     pub fn changed_list(&self) {
         self.wake.notify_one();
         self.tell_more();

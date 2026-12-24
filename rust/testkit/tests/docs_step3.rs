@@ -32,10 +32,10 @@ async fn on(r: &Rig) {
 }
 
 /// `rapp doc <args>` as an agent runs it in the session of the fake terminal, with `input` on stdin.
-async fn cli(r: &Rig, args: &[&str], input: &str) -> (i32, String, String) {
+async fn cli(r: &Rig, args: &[&str], input: impl AsRef<[u8]>) -> (i32, String, String) {
     let bin = tokio::task::spawn_blocking(cli_bin).await.unwrap();
     let mut stdin = tempfile::tempfile().unwrap();
-    std::io::Write::write_all(&mut stdin, input.as_bytes()).unwrap();
+    std::io::Write::write_all(&mut stdin, input.as_ref()).unwrap();
     std::io::Seek::rewind(&mut stdin).unwrap();
     let mut c = tokio::process::Command::new(bin);
     c.arg("doc").args(args).current_dir(&r.files).env("RAPP_LOCAL", &r.home).env("RAPP_TERM", WORK).stdin(stdin);
@@ -52,7 +52,7 @@ fn rev_of(err: &str) -> (String, u64) {
 }
 
 async fn rows(r: &Rig, f: &Path) -> Vec<Value> {
-    r.ipc(json!({"cmd":"doc_log","path":f})).await["rows"].as_array().cloned().unwrap_or_default()
+    r.ipc(json!({"cmd":"doc_log","path":f,"v":3})).await["rows"].as_array().cloned().unwrap_or_default()
 }
 
 /// Until the newest version of `f` is `text`.
@@ -227,6 +227,71 @@ async fn a_part_held_on_a_phone_is_waited_for() {
     assert_eq!(text(&f), other.replace("We look at it twice.", "We look once."));
 }
 
+/// Nothing, or what is not text, on stdin is not a document: not a byte is written.
+#[tokio::test]
+async fn what_is_handed_over_must_be_text() {
+    let a = Rig::start_with(bins(), json!({})).await;
+    on(&a).await;
+    let f = PathBuf::from(a.file("plan.md", DOC));
+    assert_eq!(cli(&a, &["open", "plan.md"], "").await.0, 0);
+    seen(&a, &f, DOC).await;
+    let base = rapp_docs::rev(DOC.as_bytes());
+    for input in [&b""[..], b"# Plan\n\xff\xfe\n"] {
+        let (code, out, err) = cli(&a, &["put", "plan.md", "--base", &base], input).await;
+        assert!(code != 0 && code != 2, "{code} {out}{err}");
+        assert_eq!(text(&f), DOC);
+    }
+}
+
+/// Held the whole 30 seconds: the command waits all of it, and then writes (spec §6.3).
+#[tokio::test]
+async fn held_all_along_the_command_still_writes() {
+    let a = Rig::start_with(bins(), json!({})).await;
+    on(&a).await;
+    let f = PathBuf::from(a.file("plan.md", DOC));
+    assert_eq!(cli(&a, &["open", "plan.md"], "").await.0, 0);
+    seen(&a, &f, DOC).await;
+    let hold = json!({"cmd":"doc_hold","path":f,"by":"iPhone 7","part":{"heading":"End","old":"All of them."},"off":false});
+    assert_eq!(a.ipc(hold).await["ok"], true);
+    let change = DOC.replace("All of them.", "All.");
+    let (code, out, err) = cli(&a, &["put", "plan.md", "--base", &rapp_docs::rev(DOC.as_bytes())], &change).await;
+    assert!(code == 0 && err.contains("等了"), "{code} {out}{err}");
+    assert_eq!(text(&f), change);
+}
+
+/// What another computer may ask for a command there: only to read and to put a document, never as a person (spec §5.4).
+#[tokio::test]
+async fn another_computer_asks_only_what_a_command_may() {
+    let (a, b, key) = two().await;
+    on(&a).await;
+    let f = vault(&a, "v-by", DOC);
+    assert_eq!(cli(&a, &["open", "plan.md"], "").await.0, 0);
+    seen(&a, &f, DOC).await;
+    let d = Device { a_addr: a_addr(&a.svc), a_id: a.id.clone(), key, me: Arc::new(Identity::generate().unwrap()) };
+    let note = json!({"op":"doc_note","term":"","path":f,"mid":"n-1","act":{"do":"add","kind":"note","quote":"All of them.","heading":"End","before":"","after":"","text":"n"}});
+    let put = json!({"op":"doc_put","term":"","path":f,"mid":"m-1","base":"","edit":{"heading":"End","old":"All of them.","new":"x","before":"","after":""}});
+    for ask in [
+        json!({"op":"doc_by","by":"human:me","ask":put}),
+        json!({"op":"doc_by","by":"codex","ask":note}),
+        json!({"op":"doc_by","by":"codex","ask":{"op":"doc_moved","term":"","path":f,"to":null}}),
+    ] {
+        let r = d.ask(ask.clone()).await;
+        assert_eq!(r["error"], "bad_args", "{ask}: {r}");
+    }
+    assert_eq!(text(&f), DOC);
+    // Through a command on B: what changes notes, picks, versions is not sent at all.
+    for cmd in [
+        json!({"cmd":"doc_note","path":f,"on":"mini","mid":"n-2","act":{"do":"add","kind":"note","quote":"All of them.","heading":"End","before":"","after":"","text":"n"}}),
+        json!({"cmd":"doc_pick","path":f,"on":"mini","mid":"p-1","id":"c_1","take":"mine"}),
+        json!({"cmd":"doc_restore","path":f,"on":"mini","mid":"r-1","rev":rapp_docs::rev(DOC.as_bytes())}),
+        json!({"cmd":"doc_moved","path":f,"on":"mini","to":null}),
+    ] {
+        let r = b.ipc(cmd.clone()).await;
+        assert_eq!(r["error"], "bad_args", "{cmd}: {r}");
+    }
+    assert!(!f.with_file_name("plan.note.md").exists());
+}
+
 /// What a person changed on a phone and a program wrote over comes back by itself, once; written over again, it is only
 /// told; a version put back on purpose is not undone (spec §7, §16 item 5).
 #[tokio::test]
@@ -331,7 +396,7 @@ async fn another_computer_becomes_the_main_one() {
     let to = json!({"device":b.id,"name":"MacBook Air","path":g,"at":1766000000000u64});
     assert_eq!(a.ipc(json!({"cmd":"doc_moved","path":f,"to":to})).await["ok"], true);
     let (code, _, err) = cli(&a, &["put", "plan.md", "--base", &rapp_docs::rev(DOC.as_bytes())], &DOC.replace("All", "Most")).await;
-    assert!(code == 1 && err.contains("现在以 MacBook Air 为主") && err.contains("--on MacBook Air"), "{code} {err}");
+    assert!(code == 1 && err.contains("现在以 MacBook Air 为主") && err.contains("--on 'MacBook Air'"), "{code} {err}");
     let e = json!({"heading":"End","old":"All of them.","new":"x","before":"","after":""});
     let r = a.ipc(json!({"cmd":"doc_put","path":f,"mid":"m-1","base":"","edit":e})).await;
     assert_eq!((&r["error"], &r["to"]["device"]), (&json!("moved"), &json!(b.id)), "{r}");

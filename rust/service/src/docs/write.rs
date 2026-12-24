@@ -67,6 +67,9 @@ pub struct Job<'a> {
     pub who: &'a Who,
     /// It is the `.note.md` beside a document: only notes write one, and it need not be there yet.
     pub companion: bool,
+    /// Its answer is kept by the one that asked, once all of it is done: a merge that keeps copies too (step 3 spec §6.2).
+    /// Cut short before that, the change is done again when it is asked again.
+    pub later: bool,
 }
 
 /// The waits; a test has shorter ones.
@@ -191,6 +194,9 @@ struct Flight {
     term: Option<String>,
     #[serde(default, rename = "from_device", skip_serializing_if = "Option::is_none")]
     from_device: Option<String>,
+    /// [Job::later].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    later: bool,
     at: u64,
     stage: Stage,
 }
@@ -454,7 +460,7 @@ impl Shared {
         }
         let last = self.store.rows(job.real, now_ms()).pop();
         let Some(last) = last else { return Wrote::Gone };
-        if let Some(mid) = job.mid {
+        if let Some(mid) = job.mid.filter(|_| !job.later) {
             let _ = self.store.answer(job.real, mid, now_ms(), &done(last.n, &last.rev));
         }
         Wrote::Same { n: last.n, rev: last.rev }
@@ -470,7 +476,7 @@ impl Shared {
         if self.writing.dies(Step::Logged) {
             return Wrote::Busy;
         }
-        if let Some(mid) = job.mid {
+        if let Some(mid) = job.mid.filter(|_| !job.later) {
             let _ = self.store.answer(job.real, mid, now_ms(), &done(kept.n, &kept.rev));
         }
         if self.writing.dies(Step::Answered) {
@@ -521,6 +527,7 @@ impl Shared {
             mid: job.mid.map(String::from),
             term: job.who.term.clone(),
             from_device: job.who.from.clone(),
+            later: job.later,
             at: now_ms(),
             stage: Stage::Ready,
         };
@@ -634,7 +641,7 @@ impl Shared {
     fn put_back_tries(self: &Arc<Self>, real: &Path, theirs: Option<Old>, ours: &[u8], tries: usize) -> bool {
         let Some(mut old) = theirs else { return true };
         let who = Who { name: None, how: How::External, cli: false, term: None, from: None };
-        let job = Job { real, mid: None, who: &who, companion: place::is_note(real) };
+        let job = Job { real, mid: None, who: &who, companion: place::is_note(real), later: false };
         // What is thought to be in the file, and what goes there instead of the old one as it is.
         let (mut there, mut all) = (ours.to_vec(), None::<Vec<u8>>);
         // Whether theirs can never go back: another file took the place of the document, or there is none any more. Or not
@@ -741,7 +748,7 @@ impl Shared {
             let kept = flight.from.as_ref().and_then(|r| self.store.content(real, r));
             let from = was.map(<[u8]>::to_vec).or(kept).unwrap_or_default();
             let who = Who { name: None, how: How::External, cli: false, term: None, from: None };
-            let job = Job { real, mid: None, who: &who, companion: place::is_note(real) };
+            let job = Job { real, mid: None, who: &who, companion: place::is_note(real), later: false };
             let ours = &flight.to;
             let mut noted = false;
             let wrote = self.write_held(&job, &mut |now| {
@@ -887,7 +894,7 @@ impl Shared {
                 let bytes = now.unwrap_or_default();
                 let sign = Sign { by: flight.by.as_deref(), mid: flight.mid.as_deref(), term: flight.term.as_deref(), from: flight.from_device.as_deref() };
                 let kept = self.store.add_signed(real, &bytes, now_ms(), flight.how, sign);
-                if let Some(mid) = flight.mid.as_ref().filter(|m| self.store.answered(real, m).is_none()) {
+                if let Some(mid) = flight.mid.as_ref().filter(|m| !flight.later && self.store.answered(real, m).is_none()) {
                     let _ = self.store.answer(real, mid, now_ms(), &done(kept.n, &kept.rev));
                 }
             } else if let Some(theirs) = &temp {
@@ -1085,7 +1092,7 @@ pub(super) mod tests {
         /// Writes our line.
         fn ours(&self, mid: &str, to: &str) -> Wrote {
             let who = phone();
-            let job = Job { real: &self.f, mid: Some(mid), who: &who, companion: false };
+            let job = Job { real: &self.f, mid: Some(mid), who: &who, companion: false, later: false };
             self.docs.write(&job, &mut |b| {
                 let now = std::str::from_utf8(b).unwrap();
                 if now.contains("ours: ") { Next::Write(set(now, "ours", to).into()) } else { Next::Conflict(json!("no line")) }
@@ -1384,7 +1391,7 @@ pub(super) mod tests {
         });
         let who = phone();
         let real = dir.join("a.md");
-        let job = Job { real: &real, mid: None, who: &who, companion: false };
+        let job = Job { real: &real, mid: None, who: &who, companion: false, later: false };
         assert_eq!(r.docs.write(&job, &mut |_| Next::Write(b"new".to_vec())), Wrote::Gone);
         assert_eq!(text(&other.join("a.md")), ONE);
     }
@@ -1915,7 +1922,7 @@ pub(super) mod tests {
         let r = rig();
         let note = place::companion(&r.f).unwrap();
         let who = phone();
-        let job = Job { real: &note, mid: None, who: &who, companion: true };
+        let job = Job { real: &note, mid: None, who: &who, companion: true, later: false };
         let add = |b: &[u8]| Next::Write([b, b"- one\n"].concat());
         assert!(matches!(r.docs.write(&job, &mut { add }), Wrote::Done { n: 1, .. }));
         assert_eq!(text(&note), "- one\n");

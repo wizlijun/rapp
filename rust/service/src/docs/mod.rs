@@ -188,7 +188,7 @@ impl Docs {
                     Op::DocSkip { mid, of, .. } => docs.skip(&at, &mid, &of),
                     Op::DocAsks { .. } => docs.asks(&at),
                     Op::DocRestore { mid, rev, .. } => docs.restore(&at, &mid, &rev, &who),
-                    Op::DocLog { .. } => docs.log(&at),
+                    Op::DocLog { v, .. } => docs.log(&at, v),
                     Op::DocList => docs.list_docs(),
                     Op::DocFind { home } => docs.find(&home, near),
                     Op::DocTake { from, .. } => docs.take(&at.real, &from),

@@ -261,7 +261,13 @@ pub enum Op {
     /// "items"}`. An older device answers `unknown op` to this and to every `doc_*` below.
     DocNotes { term: String, path: String },
     /// Its last versions, the newest first: `{"ok":true,"rows":[{"n","rev","at","how","by","bytes"}]}`.
-    DocLog { term: String, path: String },
+    DocLog {
+        term: String,
+        path: String,
+        /// 3: each row says too from which terminal and computer, and which parts changed (step 3 spec §8); 0: as in step 2.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        v: u64,
+    },
     /// One version of it, `rev` (empty: as it is now): `{"ok":true,"size","rev"}`, then its bytes.
     DocGet { term: String, path: String, rev: String },
     /// What waits for a person: `{"ok":true,"conflicts":[…],"covered":[…]}`.

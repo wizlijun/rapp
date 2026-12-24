@@ -19,6 +19,9 @@ const AGAIN: Duration = Duration::from_secs(1);
 const NAME: usize = 64;
 /// The most text of one `doc_up` piece: one line of a request holds 64 KB (step 3 spec §5.2).
 const PIECE: usize = 48 * 1024;
+/// How long a command waits for the service: it may wait 30 seconds for a person to let go, and another computer longer
+/// (step 3 spec §5.4, §6.3).
+const DOC_CALL: Duration = Duration::from_secs(100);
 /// The most a whole document may be.
 const MOST_DOC: usize = 2 * 1024 * 1024;
 /// How often a whole document is sent again when its pieces did not come together.
@@ -176,7 +179,8 @@ fn word(r: &Value) -> (&'static str, String) {
         ("stale", _) => line("stale", "文件已经变了，--exact 不合并：先 rapp doc get 再改"),
         ("moved", _) => {
             let to = plain(r["to"]["name"].as_str().filter(|n| !n.is_empty()).or(r["to"]["device"].as_str()).unwrap_or("另一台电脑"));
-            ("moved", format!("这篇现在以 {to} 为主，用 --on {to} 交"))
+            let arg = if to.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)) { to.clone() } else { format!("'{}'", to.replace('\'', "'\\''")) };
+            ("moved", format!("这篇现在以 {to} 为主，用 --on {arg} 交"))
         }
         ("gone", _) | ("no file" | "not a file", _) => line("gone", "没有这个文件"),
         ("no_note", _) => line("no_note", "没有这条批注，重新运行 rapp doc notes 看"),
@@ -447,8 +451,11 @@ async fn ask(out: Out, cmd: Value) -> Value {
 }
 
 async fn raw(out: Out, cmd: Value) -> Value {
-    match ipc::call(cmd, CALL).await {
+    let begun = Instant::now();
+    match ipc::call(cmd, DOC_CALL).await {
         Ok(r) => r,
+        // It was asked, and said nothing all that while.
+        Err(Gone) if begun.elapsed() + Duration::from_secs(1) >= DOC_CALL => out.fail("timeout", "等了太久没有回答，不知道写进去没有：先 rapp doc get 看看", None),
         Err(Gone) => out.fail("not_running", NOT_RUNNING, None),
     }
 }
@@ -476,16 +483,24 @@ fn fail_on(out: Out, r: &Value, on: Option<&str>) -> ! {
     out.fail(code, &line, None)
 }
 
-/// `text` cut in pieces of at most [PIECE] bytes where letters end, each with where it begins.
+/// `text` cut in pieces of at most [PIECE] bytes as JSON writes them (a quote is two, a line end too), where letters end,
+/// each with where it begins.
 fn pieces(text: &str) -> Vec<(usize, &str)> {
-    let (mut out, mut at) = (vec![], 0);
-    while at < text.len() {
-        let mut end = (at + PIECE).min(text.len());
-        while !text.is_char_boundary(end) {
-            end -= 1;
+    let json_len = |c: char| match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        c if (c as u32) < 0x20 => 6,
+        c => c.len_utf8(),
+    };
+    let (mut out, mut at, mut size) = (vec![], 0, 0);
+    for (i, c) in text.char_indices() {
+        if size + json_len(c) > PIECE {
+            out.push((at, &text[at..i]));
+            (at, size) = (i, 0);
         }
-        out.push((at, &text[at..end]));
-        at = end;
+        size += json_len(c);
+    }
+    if at < text.len() {
+        out.push((at, &text[at..]));
     }
     out
 }
@@ -621,7 +636,7 @@ pub async fn run(what: What, json: bool) {
             out.ok(r, &line);
         }
         What::Log { file } => {
-            let r = ask(out, of("doc_log", &file, json!({}))).await;
+            let r = ask(out, of("doc_log", &file, json!({"v": 3}))).await;
             let line = versions(&r);
             out.ok(r, &line);
         }
@@ -644,7 +659,11 @@ pub async fn run(what: What, json: bool) {
             std::process::exit(0)
         }
         What::Put { file, base, on, by: name, exact } => {
-            let text = stdin();
+            let text = std::io::read_to_string(std::io::stdin()).unwrap_or_else(|_| out.fail("refused", "标准输入不是文字（要 UTF-8），没有交", None));
+            // Nothing is no document: a pipe that broke would empty it.
+            if text.trim().is_empty() {
+                out.fail("refused", "标准输入是空的，没有交：整篇从标准输入给", None);
+            }
             if text.len() > MOST_DOC {
                 out.fail("refused", "文档太大了，最多 2 MB", None);
             }
@@ -791,6 +810,11 @@ mod tests {
         assert_eq!(all.iter().map(|(_, p)| *p).collect::<String>(), text);
         assert!(all.windows(2).all(|w| w[0].0 + w[0].1.len() == w[1].0));
         assert!(pieces("").is_empty());
+        // What JSON writes longer: each piece fits all the same.
+        let quoted = "\"\\\n\t\u{1}a".repeat(20_000);
+        let all = pieces(&quoted);
+        assert!(all.iter().all(|(_, p)| json!(p).to_string().len() <= PIECE + 2), "{:?}", all.iter().map(|(_, p)| json!(p).to_string().len()).max());
+        assert_eq!(all.iter().map(|(_, p)| *p).collect::<String>(), quoted);
     }
 
     #[test]

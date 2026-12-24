@@ -241,8 +241,9 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path, rev): (
 async fn asked(state: &Arc<State>, peer: &Peer, op: Op) -> Value {
     let (op, who) = match op {
         // A command on the other computer (step 3 spec §5.4): which computer, the connection says.
-        Op::DocBy { by, term, ask: op } if op.is_doc() && !matches!(*op, Op::DocBy { .. }) => {
-            if bad_name(&by) || bad_name(&term) {
+        // Only a document put, and never as a person.
+        Op::DocBy { by, term, ask: op } if matches!(*op, Op::DocPut { .. }) => {
+            if bad_name(&by) || bad_name(&term) || by.trim().to_lowercase().starts_with("human:") {
                 return err("bad_args");
             }
             let from = peer.fp.as_ref().and_then(|fp| crate::pipe::paired_name(state, fp)).or_else(|| peer.name.clone()).or_else(|| peer.id.clone());
@@ -274,7 +275,7 @@ async fn asked(state: &Arc<State>, peer: &Peer, op: Op) -> Value {
 fn place_of(op: &Op) -> Option<(&str, &str)> {
     match op {
         Op::DocNotes { term, path }
-        | Op::DocLog { term, path }
+        | Op::DocLog { term, path, .. }
         | Op::DocGet { term, path, .. }
         | Op::DocAsks { term, path }
         | Op::DocPut { term, path, .. }
@@ -390,6 +391,12 @@ async fn far(state: &Arc<State>, cmd: &Value, id: &str) -> Value {
 }
 
 async fn far_now(state: &Arc<State>, cmd: &Value, id: &str) -> Value {
+    // What a command may ask of another computer (§5.4): to read, and to put a document. Notes, choices, versions and which
+    // computer it is kept on are a person's, and the phone asks them itself.
+    const MAY: [&str; 8] = ["doc_get", "doc_log", "doc_list", "doc_find", "doc_notes", "doc_asks", "doc_up", "doc_put"];
+    if !cmd["cmd"].as_str().is_some_and(|c| MAY.contains(&c)) {
+        return err("bad_args");
+    }
     let mut v = cmd.clone();
     let Some(o) = v.as_object_mut() else { return err("bad_args") };
     let name = o.remove("cmd").unwrap_or_default();
@@ -442,7 +449,7 @@ async fn far_now(state: &Arc<State>, cmd: &Value, id: &str) -> Value {
     let Ok(text) = String::from_utf8(bytes) else { return err("not text") };
     r["text"] = json!(text);
     // Which version that is there.
-    let log = crate::pipe::request(state, id, &Op::DocLog { term: String::new(), path: path.clone() }).await;
+    let log = crate::pipe::request(state, id, &Op::DocLog { term: String::new(), path: path.clone(), v: 0 }).await;
     r["n"] = json!(log.ok().and_then(|l| l["rows"].as_array()?.iter().find(|row| row["rev"] == r["rev"]).map(|row| row["n"].clone())).unwrap_or(json!(0)));
     r
 }

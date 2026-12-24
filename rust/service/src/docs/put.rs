@@ -107,6 +107,10 @@ impl Docs {
         if !good_name(mid) || e.old.trim().is_empty() || e.old.len() + e.new.len() > MOST {
             return err("bad_args");
         }
+        // Asked again: answered as before, and nobody is waited for.
+        if let Some(a) = self.shared.store.answered(&at.real, mid) {
+            return a;
+        }
         // A command waits for a person who is changing it on a phone (step 3 spec §6.3); a person does not.
         let waited = if who.cli {
             let change = Edit { heading: e.heading.clone(), old: e.old.clone(), new: e.new.clone(), before: e.before.clone(), after: e.after.clone() };
@@ -138,7 +142,7 @@ impl Docs {
             None => s.seen_among(&at.real, &e),
         };
         let mut was = None;
-        let wrote = self.write(&Job { real: &at.real, mid: Some(mid), who, companion: false }, &mut |b| {
+        let wrote = self.write(&Job { real: &at.real, mid: Some(mid), who, companion: false, later: false }, &mut |b| {
             was = Some(b.to_vec());
             changed_among(b, &e, among)
         });
@@ -216,6 +220,10 @@ impl Docs {
             return err("bad_args");
         }
         let s = &self.shared;
+        // Asked again: the pieces may be gone, and nobody is waited for.
+        if let Some(a) = s.store.answered(&at.real, mid) {
+            return a;
+        }
         let mine = match s.up_whole(&whole.up, whole.size, &whole.rev) {
             Ok(b) => b,
             Err(no) => return no,
@@ -254,7 +262,8 @@ impl Docs {
             return json!({"ok": false, "error": "stale", "rev": there_rev});
         }
         let (mut clashed, mut merged, mut was) = (None, false, None);
-        let job = Job { real: &at.real, mid: Some(mid), who, companion: false };
+        // Answered once all of it is known, as it is then.
+        let job = Job { real: &at.real, mid: Some(mid), who, companion: false, later: true };
         let wrote = self.write_whole(&job, &mut |b| {
             was = Some(b.to_vec());
             clashed = None;
@@ -268,17 +277,20 @@ impl Docs {
             if m.text.as_bytes() == b { Next::Same } else { Next::Write(m.text.into_bytes()) }
         });
         self.may_cover(at, who, &wrote, was);
-        let answer = match wrote {
-            Wrote::Done { n, rev } => json!({"ok": true, "n": n, "rev": rev, "merged": merged}),
-            Wrote::Same { n, rev } => json!({"ok": true, "n": n, "rev": rev, "same": true}),
+        let kept = |a: Value| {
+            let _ = s.store.answer(&at.real, mid, now_ms(), &a);
+            a
+        };
+        match wrote {
+            Wrote::Done { n, rev } => kept(json!({"ok": true, "n": n, "rev": rev, "merged": merged})),
+            Wrote::Same { n, rev } => kept(json!({"ok": true, "n": n, "rev": rev, "same": true})),
             Wrote::Conflict(_) => match clashed {
                 Some((clashes, rev)) => clash_answer(clashes, &rev),
                 // Somebody wrote again and again.
                 None => err("busy"),
             },
-            other => return refused(&other),
-        };
-        answer
+            other => refused(&other),
+        }
     }
 
     /// A change of a person or a command that does not fit what is there (step 3 spec §6.2): the document as it was made on,
@@ -290,7 +302,8 @@ impl Docs {
         let s = &self.shared;
         let real = &at.real;
         let (mut clashes, mut part, mut was) = (vec![], None, None);
-        let job = Job { real, mid: Some(mid), who, companion: false };
+        // Answered once the copies are kept: cut short before, it is all done again when it is asked again.
+        let job = Job { real, mid: Some(mid), who, companion: false, later: true };
         let wrote = self.write(&job, &mut |b| {
             (clashes, part, was) = (vec![], None, Some(b.to_vec()));
             let Ok(now) = std::str::from_utf8(b) else { return Next::Conflict(Value::Null) };
@@ -396,11 +409,11 @@ impl Docs {
             None => changed(b, &once(b, &e)),
         };
         let wrote = match take {
-            "now" => self.write(&Job { real, mid: Some(mid), who, companion: false }, &mut |_| Next::Same),
-            "both" if copy.mine.is_empty() => self.write(&Job { real, mid: Some(mid), who, companion: false }, &mut |_| Next::Same),
+            "now" => self.write(&Job { real, mid: Some(mid), who, companion: false, later: false }, &mut |_| Next::Same),
+            "both" if copy.mine.is_empty() => self.write(&Job { real, mid: Some(mid), who, companion: false, later: false }, &mut |_| Next::Same),
             "file" => {
                 let mut whole = None;
-                let read = self.write(&Job { real, mid: None, who, companion: false }, &mut |b| match make(b) {
+                let read = self.write(&Job { real, mid: None, who, companion: false, later: false }, &mut |b| match make(b) {
                     Next::Conflict(v) => Next::Conflict(v),
                     Next::Same => {
                         whole = Some(b.to_vec());
@@ -419,7 +432,7 @@ impl Docs {
                     (other, _) => other,
                 }
             }
-            _ => self.write(&Job { real, mid: Some(mid), who, companion: false }, &mut |b| make(b)),
+            _ => self.write(&Job { real, mid: Some(mid), who, companion: false, later: false }, &mut |b| make(b)),
         };
         match &wrote {
             Wrote::Done { n, .. } | Wrote::Same { n, .. } => {
@@ -471,7 +484,7 @@ impl Docs {
         }
         let by = Who { how: How::Restore, ..who.clone() };
         let mut was = None;
-        let wrote = self.write(&Job { real: &at.real, mid: Some(mid), who: &by, companion: false }, &mut |b| {
+        let wrote = self.write(&Job { real: &at.real, mid: Some(mid), who: &by, companion: false, later: false }, &mut |b| {
             was = Some(b.to_vec());
             Next::Write(whole.clone())
         });
@@ -494,11 +507,16 @@ impl Docs {
     }
 
     /// `doc_log`: the last versions, the newest first.
-    pub(super) fn log(&self, at: &At) -> Value {
+    /// `doc_log`: the versions, newest first. `v` 3: with the terminal, the computer and the parts of each (step 3 spec §8).
+    pub(super) fn log(&self, at: &At, v: u64) -> Value {
         let rows = self.shared.store.rows(&at.real, now_ms());
         let begun = std::time::Instant::now();
         let row = |r: &rapp_docs::log::Row| {
-            let mut v = json!({"n": r.n, "rev": r.rev, "at": r.at, "how": r.how, "by": r.by, "bytes": r.bytes});
+            let mut v3 = json!({"n": r.n, "rev": r.rev, "at": r.at, "how": r.how, "by": r.by, "bytes": r.bytes});
+            if v < 3 {
+                return v3;
+            }
+            let v = &mut v3;
             // Step 3 (spec §8): from which terminal and computer, and what it changed, when that is known.
             if let Some(t) = &r.term {
                 v["term"] = json!(t);
@@ -510,7 +528,7 @@ impl Docs {
             if let Some(Value::Object(p)) = parts {
                 v.as_object_mut().expect("an object").extend(p);
             }
-            v
+            v3
         };
         ok(json!({"rows": rows.iter().rev().take(LOG_ROWS).map(row).collect::<Vec<_>>()}))
     }
@@ -525,7 +543,7 @@ impl Docs {
         for i in 1..100 {
             let again = if i == 1 { String::new() } else { format!("-{i}") };
             let to = real.with_file_name(format!("{name}{again}{ext}"));
-            match self.write_new(&Job { real: &to, mid: None, who, companion: false }, whole) {
+            match self.write_new(&Job { real: &to, mid: None, who, companion: false, later: false }, whole) {
                 Some(Wrote::Done { .. }) => return Ok(()),
                 // There is one of that name.
                 None => {}
@@ -745,7 +763,8 @@ impl Shared {
                 k.state = state;
                 self.look_after(path, &k);
                 told = true;
-                if state == Stands::Covered && k.auto.is_none() && how != How::Restore && *self.write.borrow() {
+                // What rApp put back is never put back by itself again (§7 step 2), even before it says so.
+                if state == Stands::Covered && k.auto.is_none() && !k.mid.starts_with("redo-") && how != How::Restore && *self.write.borrow() {
                     self.redo_later(path, &k.mid);
                 }
             }
@@ -935,6 +954,13 @@ fn changed_part(now: &str, new: &str) -> Option<(String, String)> {
     if front == a.len() && front == b.len() {
         return None;
     }
+    // Where both are between letters.
+    while !a.is_char_boundary(front) || !b.is_char_boundary(front) {
+        front -= 1;
+    }
+    while !a.is_char_boundary(a.len() - back) || !b.is_char_boundary(b.len() - back) {
+        back -= 1;
+    }
     // From the paragraph it begins in to the one it ends in.
     front = a[..front].rfind("\n\n").map_or(0, |i| i + 2);
     while !b.is_char_boundary(front) {
@@ -1031,7 +1057,7 @@ fn paragraph_of(plain: &str, copy: &Copy, para: &merge::Para) -> Option<(std::op
     let mine = copy.mine.trim();
     let k = para.mine.find(mine).unwrap_or(0);
     let before = &para.mine[..k];
-    let last = merge::units(before).into_iter().map(|u| before[u].trim()).filter(|u| !u.is_empty()).next_back();
+    let last = merge::units(before).into_iter().map(|u| before[u].trim()).rfind(|u| !u.is_empty());
     let at = match last {
         Some(u) => here.find(u).map(|i| i + u.len()),
         None => None,
@@ -1092,6 +1118,7 @@ pub(super) fn refused(w: &Wrote) -> Value {
 #[cfg(test)]
 mod tests {
     use super::super::write::tests::ready;
+    use super::super::write::Step;
     use super::*;
     use std::fs;
 
@@ -1912,6 +1939,73 @@ mod tests {
         assert_eq!((r.asks("conflicts").len(), r.rows().len()), (1, 3));
     }
 
+    /// Chinese, and letters of two bytes: where they differ is never in the middle of one.
+    #[test]
+    fn what_changed_is_never_cut_in_a_letter() {
+        assert_eq!(changed_part("甲乙。丙。", "甲丁。丙。"), Some(("甲乙。丙。".into(), "甲丁。丙。".into())));
+        assert_eq!(changed_part("x\n\naé b", "x\n\na© b"), Some(("aé b".into(), "a© b".into())));
+        let doc = "# 计划\n\n## 一\n\n先存缓存。再换数据库。\n\n最后\n";
+        let r = rig(doc);
+        r.outside(doc);
+        r.outside(&doc.replace("再换数据库。", "再换两个数据库。"));
+        let e = DocEdit { heading: "一".into(), old: "先存缓存。再换数据库。".into(), new: "先冲缓存。再换数据库。".into(), ..Default::default() };
+        assert_eq!(r.docs.put(&r.at, "m-1", &rapp_docs::rev(doc.as_bytes()), &e, None, &phone())["ok"], true);
+        assert_eq!(r.text(), doc.replace("先存缓存。再换数据库。", "先冲缓存。再换两个数据库。"));
+    }
+
+    /// What came together is in the file, and the rest is a copy: dying in between, or the copy not kept, the same change
+    /// asked again still ends in the copy (step 3 spec §15).
+    #[test]
+    fn a_partial_merge_cut_short_keeps_its_copies() {
+        for die in [Step::Logged, Step::Answered] {
+            let r = rig(TWO);
+            let now = r.theirs_two("Their second words.");
+            let mut once = true;
+            *r.docs.shared.writing.hook.lock().unwrap() = Some(Box::new(move |s| s == die && std::mem::take(&mut once)));
+            let a = r.put_two("iphone7-1a-1", "My first words. My second words.", &phone());
+            assert_ne!(a["ok"], true, "{die:?}: {a}");
+            let a = r.put_two("iphone7-1a-1", "My first words. My second words.", &phone());
+            assert_eq!((&a["error"], a["conflicts"].as_array().map(Vec::len)), (&json!("conflict"), Some(1)), "{die:?}: {a}");
+            assert_eq!(r.text(), now.replace("First words here.", "My first words."));
+            assert_eq!(r.asks("conflicts").len(), 1, "{die:?}");
+        }
+    }
+
+    /// A program that wrote the person's paragraph back as it was and changed another sentence of it besides changed that
+    /// paragraph itself (step 2 §7.5: revised, not overwritten): it is left as it is.
+    #[test]
+    fn a_paragraph_changed_again_is_not_put_back() {
+        let r = rig(TWO);
+        assert_eq!(r.put_two("m-1", "My first words. Second words here.", &phone())["ok"], true);
+        let program = TWO.replace("Second words here.", "Program second.");
+        r.outside(&program);
+        assert!(r.asks("covered").is_empty() && r.docs.shared.redos_due().is_empty());
+        assert_eq!(r.text(), program);
+    }
+
+    /// Kept on another computer now: nothing is put back here.
+    #[test]
+    fn not_put_back_once_moved() {
+        let r = rig(DOC);
+        r.put("m-1", DOC, "first words here", "mine");
+        let to = rapp_net::msg::DocTo { device: "2".into(), name: "x".into(), path: "/y".into(), at: 1 };
+        assert_eq!(r.docs.moved(&r.at.real, Some(to))["ok"], true);
+        r.outside(DOC);
+        assert_eq!(r.docs.redo(&r.at.real, "m-1")["error"], "moved");
+        assert_eq!(r.text(), DOC);
+    }
+
+    /// A whole document asked again is answered as it was the first time.
+    #[test]
+    fn a_whole_document_asked_again_is_answered_the_same() {
+        let r = rig(TWO);
+        let now = r.theirs_two("Their second words.");
+        let a = r.whole("w-1", TWO, &TWO.replace("First words here.", "My first words."), false);
+        assert_eq!(a["merged"], true, "{a}");
+        assert_eq!(r.whole("w-1", TWO, &TWO.replace("First words here.", "My first words."), false), a);
+        assert_eq!(r.text(), now.replace("First words here.", "My first words."));
+    }
+
     #[test]
     fn a_sentence_is_chosen_four_ways() {
         for (take, want) in [
@@ -2067,16 +2161,22 @@ mod tests {
         r.docs.shared.up_piece(up, 0, &mine);
         let w = DocWhole { up: up.into(), size: mine.len() as u64, rev: rapp_docs::rev(mine.as_bytes()) };
         assert_eq!(r.docs.put_whole(&r.at, "cli-1", &rapp_docs::rev(DOC.as_bytes()), &w, false, &far)["ok"], true);
-        let log = r.docs.log(&r.at);
+        let log = r.docs.log(&r.at, 3);
         let row = &log["rows"][0];
         assert_eq!((&row["by"], &row["term"], &row["from"], &row["how"]), (&json!("claude"), &json!("rapp-3"), &json!("MacBook Air"), &json!("cli")), "{row}");
         assert_eq!(row["parts"], json!([{"heading": "Two", "do": "changed"}]));
         // The first has none before it; a phone's has no term nor from.
         assert!(log["rows"][1].get("parts").is_none() && log["rows"][1].get("term").is_none(), "{log}");
         r.put("m-1", &mine, "first words here", "first words here, and more");
-        let row = r.docs.log(&r.at)["rows"][0].clone();
+        let row = r.docs.log(&r.at, 3)["rows"][0].clone();
         assert!(row.get("term").is_none() && row.get("from").is_none(), "{row}");
         assert_eq!(row["parts"], json!([{"heading": "One", "do": "changed"}]));
+        // Asked as in step 2: the rows of step 2, and nothing more.
+        let old = r.docs.log(&r.at, 0);
+        for row in old["rows"].as_array().unwrap() {
+            let keys: Vec<&String> = row.as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["at", "by", "bytes", "how", "n", "rev"], "{row}");
+        }
     }
 
     /// A command waits while a person changes that part on a phone; another part it does not wait for.

@@ -109,6 +109,10 @@ impl Docs {
         if !self.may_write() || !good_name(&redo_mid) {
             return err("bad_args");
         }
+        // Kept on another computer now: not written here.
+        if let Some(no) = s.moved_refusal(real) {
+            return no;
+        }
         let file = s.store.folder(real).join("edits").join(format!("{mid}.json"));
         let Some(mut k) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) else { return err("gone") };
         if k.state != Stands::Covered || k.auto.is_some() {

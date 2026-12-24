@@ -1114,7 +1114,7 @@ mod tests {
     fn some_doc_replies_may_be_long() {
         let (term, path) = (String::from("t"), String::from("/a.md"));
         let notes = Op::DocNotes { term: term.clone(), path: path.clone() };
-        let log = Op::DocLog { term: term.clone(), path: path.clone() };
+        let log = Op::DocLog { term: term.clone(), path: path.clone(), v: 0 };
         let asks = Op::DocAsks { term: term.clone(), path: path.clone() };
         for op in [&notes, &log, &asks, &Op::DocList] {
             assert_eq!(reply_limit(op), rapp_net::line::FILES_LINE, "{op:?}");

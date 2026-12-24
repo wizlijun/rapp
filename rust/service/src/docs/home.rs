@@ -21,6 +21,8 @@ pub const NOT_HERE: &str = "not here";
 pub const MOVED: &str = "moved";
 /// The most roots `homes.json` keeps.
 const ROOTS: usize = 256;
+/// The most documents told to be kept on another computer.
+const MOST_MOVED: usize = 1024;
 
 /// A vault or a repository, and where it is here.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -191,8 +193,13 @@ impl Shared {
     }
 
     fn set_moved(&self, real: &Path, to: Option<DocTo>) -> std::io::Result<()> {
+        let lock = self.writing.lock(&self.moved_file());
+        let _mine = hold(&lock);
         let mut all = std::fs::read(self.moved_file()).ok().and_then(|b| serde_json::from_slice::<Moved>(&b).ok()).unwrap_or_default();
         let key = real.to_string_lossy().into_owned();
+        if to.is_some() && all.docs.len() >= MOST_MOVED && !all.docs.contains_key(&key) {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
         let changed = match to {
             Some(to) => all.docs.insert(key, to.clone()) != Some(to),
             None => all.docs.remove(&key).is_some(),
@@ -231,7 +238,8 @@ impl Docs {
             }
             let file = home.rel.split('/').fold(root.clone(), |p, c| p.join(c));
             let Ok((real, size)) = fit(&file, &user, &data) else { continue };
-            if size > MAX_BYTES || !real.is_file() {
+            // What may not be written is not found either (§12.1).
+            if size > MAX_BYTES || !real.is_file() || place::may(&real, &user, &data).is_err() {
                 continue;
             }
             s.remember(Root { vault: home.vault.clone(), git: home.git.clone(), root });
@@ -380,7 +388,14 @@ mod tests {
         assert_eq!(d.find(&home, vec![])["path"], json!(a));
         assert_eq!(d.find(&DocHome { rel: "project/b.md".into(), ..home.clone() }, vec![]), err(NOT_HERE));
         assert_eq!(d.find(&DocHome { rel: "../a.md".into(), ..home.clone() }, vec![]), err("bad_args"));
-        assert_eq!(d.find(&DocHome { vault: Some("other".into()), ..home }, vec![v.clone()]), err(NOT_HERE));
+        assert_eq!(d.find(&DocHome { vault: Some("other".into()), ..home.clone() }, vec![v.clone()]), err(NOT_HERE));
+        // What may not be written is not found either.
+        for bad in ["ssot/b.md", ".notemd/vault-id", ".notemd/c.md", ".env"] {
+            let p = v.join(bad);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, "x").unwrap();
+            assert_eq!(d.find(&DocHome { rel: bad.into(), ..home.clone() }, vec![v.clone()]), err(NOT_HERE), "{bad}");
+        }
     }
 
     #[test]
