@@ -248,7 +248,9 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
             Op::EndedTerms { parked, from } => {
                 answer(ask(state, &json!({"op": "ended", "parked": parked, "from": from})).await)
             }
-            Op::TermRecord { term, from } => answer(ask(state, &json!({"op": "record", "term": term, "from": from})).await),
+            Op::TermRecord { term, from, tail } => {
+                answer(ask(state, &json!({"op": "record", "term": term, "from": from, "tail": tail})).await)
+            }
             Op::ReplyTerm { term, seq, text, enter, keys } => answer(
                 ask(state, &json!({"op": "reply", "term": term, "seq": seq, "text": text, "enter": enter, "keys": keys, "by": peer.id.clone().or_else(|| peer.name.clone())}))
                     .await,
@@ -872,7 +874,7 @@ mod tests {
             (Op::ParkTerm { term: "term:pty:k-secret".into(), force: true }, json!({"op":"park_term","force":true})),
             (Op::ResumeTerm { term: "k-secret".into(), app: Some("Terminal".into()) }, json!({"op":"resume_term"})),
             (Op::EndedTerms { parked: true, from: 3 }, json!({"op":"ended_terms","parked":true})),
-            (Op::TermRecord { term: "k-secret".into(), from: 5 }, json!({"op":"term_record"})),
+            (Op::TermRecord { term: "k-secret".into(), from: 5, tail: None }, json!({"op":"term_record"})),
         ] {
             let f = log_fields(&op);
             assert_eq!(f, want, "{op:?}");

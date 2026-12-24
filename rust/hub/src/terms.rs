@@ -420,7 +420,7 @@ mod tests {
         assert!(e.get("next").is_none(), "{e}");
         let e = event(&op, "d1", &json!({"ok": true, "rows": rows, "next": 1}));
         assert_eq!(e, json!({"event":"ended_terms","id":"d1","rows":rows,"next":1}));
-        let op = Op::TermRecord { term: "k".into(), from: 0 };
+        let op = Op::TermRecord { term: "k".into(), from: 0, tail: None };
         let (row, lines) = (json!({"key": "k", "name": "n"}), json!([{"t": "open", "at": 1}]));
         let r = json!({"ok": true, "term": "term:pty:k", "live": false, "row": row, "lines": lines});
         let want = json!({"event":"term_record","id":"d1","term":"term:pty:k","live":false,"row":row,"lines":lines});

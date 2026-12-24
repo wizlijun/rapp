@@ -1483,7 +1483,7 @@ mod tests {
         assert!(!repeatable(&Op::ParkTerm { term: "term:pty:k".into(), force: false }));
         assert!(!repeatable(&Op::ResumeTerm { term: "k".into(), app: None }));
         assert!(repeatable(&Op::EndedTerms { parked: false, from: 0 }));
-        assert!(repeatable(&Op::TermRecord { term: "k".into(), from: 0 }));
+        assert!(repeatable(&Op::TermRecord { term: "k".into(), from: 0, tail: None }));
         assert_eq!(reply_wait(&Op::ResumeTerm { term: "k".into(), app: None }), RESUME_TERM_WAIT);
         assert_eq!(reply_wait(&Op::ParkTerm { term: "k".into(), force: false }), REPLY_WAIT);
     }
