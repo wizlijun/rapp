@@ -45,7 +45,11 @@ class FakeChat implements ChatSource {
   @override
   Future<ChatBoard> ls() async {
     if (fail case final f?) throw f;
-    return ChatBoard.fromJson({'hosts': hosts, 'honor': hosts.firstOrNull?['device']});
+    return ChatBoard.fromJson({
+      'hosts': hosts,
+      'honor': hosts.firstOrNull?['device'],
+      'lead': hosts.where((h) => h['lead'] == true).firstOrNull?['device'],
+    });
   }
 
   @override

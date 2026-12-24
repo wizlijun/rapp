@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/chat/chat_model.dart';
 import 'package:rapp/chat/chat_source.dart';
+import 'package:rapp/chat/everyone_model.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/chat_list_page.dart';
 import 'package:rapp/phone/phone_nav.dart';
@@ -101,5 +102,35 @@ void main() {
     expect(chatSeatsAfterMove(hosts, 'a', null), ['b', 'c', 'a']);
     // c dragged above a (the row after it on show).
     expect(chatSeatsAfterMove(hosts, 'c', 'a'), ['c', 'a', 'b']);
+  });
+
+  testWidgets('the group chat is the top row and opens its page', (tester) async {
+    final src = FakeSource([h('a', 0), h('b', 1, status: 'offline')]);
+    var asked = 0;
+    await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Scaffold(
+            body: ChatListPage(
+          state: s,
+          nav: nav,
+          source: src,
+          everyone: ({pair, sent = const []}) async {
+            asked++;
+            return Everyone.fromJson({'hosts': [{'device': 'a', 'name': 'Hosta'}], 'lead': 'a', 'rows': []});
+          },
+          refresh: const Duration(hours: 1),
+        ))));
+    await tester.pump();
+    await tester.pump();
+    final row = find.byKey(const Key('everyone-row'));
+    expect(row, findsOneWidget);
+    expect(tester.getTopLeft(row).dy, lessThan(tester.getTopLeft(find.byKey(const ValueKey('chat-row-a'))).dy));
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('everyone-page')), findsOneWidget);
+    expect(asked, 1);
+    expect(find.byKey(const Key('chat-stop')), findsNothing);
+    await tester.tap(find.byKey(const Key('everyone-close')));
+    await tester.pumpAndSettle();
   });
 }

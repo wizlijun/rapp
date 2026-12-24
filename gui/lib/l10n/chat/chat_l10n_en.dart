@@ -335,9 +335,6 @@ class ChatL10nEn extends ChatL10n {
   String get rtVoiceFailed => 'Could not start listening';
 
   @override
-  String get rtGroupLater => 'Talking to the whole table is not here yet';
-
-  @override
   String get rtAnswerFirst => 'It is waiting for your answer. Answer its question first';
 
   @override

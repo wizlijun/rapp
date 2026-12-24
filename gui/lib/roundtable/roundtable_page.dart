@@ -13,6 +13,7 @@ import '../canvas/canvas_link.dart' show CanvasRect;
 import '../canvas/canvas_pane.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_source.dart';
+import '../chat/everyone_page.dart';
 import '../hub_client.dart' show TermRow;
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/words.dart';
@@ -259,6 +260,7 @@ class RoundtableView extends StatefulWidget {
     this.onTerminal,
     this.onBack,
     this.chatPage = rtChatPage,
+    this.everyone,
   });
 
   final RoundtableController controller;
@@ -274,6 +276,9 @@ class RoundtableView extends StatefulWidget {
   final bool Function(ChatHost host)? onTerminal;
   final VoidCallback? onBack;
   final RtChatPageBuilder chatPage;
+
+  /// The group chat (S6); null: as [source] asks for it.
+  final EveryoneLoad? everyone;
 
   @override
   State<RoundtableView> createState() => _RoundtableViewState();
@@ -296,6 +301,10 @@ class _RoundtableViewState extends State<RoundtableView> {
   bool _fromRight = true;
   String? _draft, _why;
   int _opened = 0;
+
+  /// The group chat is open over the table (the owner's seat); [_pair]: only what two said (a faint line).
+  bool _group = false;
+  (String, String)? _pair;
 
   @override
   void initState() {
@@ -334,8 +343,34 @@ class _RoundtableViewState extends State<RoundtableView> {
     final dev = rtSeatDevice(key);
     if (dev != null) return _openChat(dev);
     if (key == rtSummaryKey) return _next();
-    // The owner's seat and a line between two seats open the big group (S6).
-    widget.tell(_w.rtGroupLater);
+    // The owner's seat opens the group chat; a faint line between two seats, what those two said (spec §5.2, §5.7).
+    if (key == rtMeKey) return _openGroup();
+    if (_linePair(key) case final p?) _openGroup(pair: p);
+  }
+
+  /// The two devices of a faint line's key (`line:<from>:<to>`), as seated Hosts' devices.
+  (String, String)? _linePair(String key) {
+    if (!key.startsWith('line:')) return null;
+    final hosts = _c.board?.hosts ?? const <ChatHost>[];
+    for (final a in hosts) {
+      for (final b in hosts) {
+        if (a.device != b.device && key == 'line:${a.device}:${b.device}') return (a.device, b.device);
+      }
+    }
+    return null;
+  }
+
+  void _openGroup({(String, String)? pair}) {
+    if (!mounted) return;
+    setState(() {
+      // Open already with the same lines: kept as it is (what is typed, what was just said).
+      if (!_group || _pair != pair) _opened++;
+      _chat = null;
+      _group = true;
+      _pair = pair;
+      _fromRight = true;
+      _draft = _why = null;
+    });
   }
 
   void _onHold(String key, CanvasRect r) {
@@ -343,7 +378,15 @@ class _RoundtableViewState extends State<RoundtableView> {
     if (dev != null && _c.hostOf(dev) != null) {
       unawaited(_talk.begin(dev, r));
     } else if (key == rtMeKey) {
-      widget.tell(_w.rtGroupLater);
+      // Holding the owner's own seat talks in the group chat: an unnamed line, to whoever takes those up (spec §5.2).
+      final lead = _c.board?.lead;
+      if (lead != null && _c.hostOf(lead) != null) {
+        // 「说」 only, whatever the setting for a Host's own avatar: once feat/chat-s8 is in, this is
+        // _talk.begin(lead, r, everyone: true) (S8's RtTalk; merging must not miss it, it compiles either way).
+        unawaited(_talk.begin(lead, r));
+      } else {
+        widget.tell(_w.everyoneNoLead);
+      }
     }
   }
 
@@ -356,8 +399,10 @@ class _RoundtableViewState extends State<RoundtableView> {
   void _openChat(String device, {String? draft, String? why}) {
     if (!mounted) return;
     setState(() {
-      if (_chat != device || draft != null) _opened++;
+      if (_chat != device || draft != null || _group) _opened++;
       _chat = device;
+      _group = false;
+      _pair = null;
       // A seat on the right gets its chat from the left, so the seat stays in sight.
       _fromRight = !(_c.onRight(rtSeatKey(device)) ?? false);
       _draft = draft;
@@ -367,6 +412,8 @@ class _RoundtableViewState extends State<RoundtableView> {
 
   void _closeChat() => setState(() {
         _chat = null;
+        _group = false;
+        _pair = null;
         _draft = _why = null;
       });
 
@@ -415,13 +462,38 @@ class _RoundtableViewState extends State<RoundtableView> {
 
   Widget? _card(BuildContext context, ChatBoard b) {
     final h = rtCardHost(b);
-    if (h == null || _chat != null) return null;
+    if (h == null || _chat != null || _group) return null;
     return RtAskCard(
       host: h,
       actions: (context) => widget.actions(context, h),
       onSeeAll: () => _openChat(h.device),
     );
   }
+
+  /// What covers part of the table: the group chat, or one Host's chat; null: none.
+  Widget? _panel(BuildContext context, ChatBoard b, {required bool narrow}) {
+    if (_group) return _everyonePage();
+    final chat = _chat;
+    return chat == null ? null : _chatPage(context, b, chat, narrow: narrow);
+  }
+
+  Widget _everyonePage() => EveryonePage(
+        key: ValueKey(('rt-everyone', _pair, _opened)),
+        load: widget.everyone ?? everyoneOf(widget.source),
+        say: (device, text) => widget.source.say(device, text),
+        pair: _pair,
+        onClose: _closeChat,
+        // While the named Host waits, the line answers what it asks, the way its own chat does (spec §9 rule 4).
+        answer: (device, text) async {
+          final h = _c.hostOf(device);
+          final ask = h?.ask;
+          return h != null && ask != null && await widget.answer(h, ask, text);
+        },
+        askCard: (context, device) {
+          final h = _c.hostOf(device);
+          return h == null ? null : widget.actions(context, h);
+        },
+      );
 
   Widget? _talkLayer() {
     final d = _talk.device, v = _talk.listening;
@@ -453,32 +525,43 @@ class _RoundtableViewState extends State<RoundtableView> {
     );
   }
 
-  Widget _narrow(BuildContext context, ChatBoard b, String? chat) => Stack(children: [
-        // The canvas page is not shown; its pane stays made, as the app's state keeps it.
-        Positioned.fill(child: RtNarrowList(hosts: [for (final h in b.hosts) if (h.seat != null) h], onOpen: _openChat)),
-        if (chat != null) Positioned.fill(child: _chatPage(context, b, chat, narrow: true)),
-      ]);
+  Widget _narrow(BuildContext context, ChatBoard b, String? chat) {
+    final seated = [for (final h in b.hosts) if (h.seat != null) h];
+    final panel = _panel(context, b, narrow: true);
+    return Stack(children: [
+      // The canvas page is not shown; its pane stays made, as the app's state keeps it. The group chat on top, as on a
+      // phone (no owner's seat here).
+      Positioned.fill(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (seated.isNotEmpty)
+            EveryoneRow(onDuty: seated.where((h) => h.status != ChatStatus.offline).length, onTap: _openGroup),
+          Expanded(child: RtNarrowList(hosts: seated, onOpen: _openChat)),
+        ]),
+      ),
+      if (panel != null) Positioned.fill(child: panel),
+    ]);
+  }
 
   Widget _wide(BuildContext context, ChatBoard b, String? chat, double width) {
     final chatWidth = math.min(math.max(rtChatMinWidth, width / 2), math.max(rtChatMinWidth, width - 120));
     final cardWidth = math.min(360.0, width * .4);
     final card = _card(context, b);
     final talk = _talkLayer();
+    final panel = _panel(context, b, narrow: false);
     final canvas = KeyedSubtree(key: const Key('rt-canvas'), child: _c.pane.view());
     if (canvasNativeChild) {
       // The web view is a window over Flutter: nothing can lie over it, so the rest goes beside it.
-      final side = chat != null
-          ? _chatPage(context, b, chat, narrow: false)
-          : (card != null || talk != null)
+      final side = panel ??
+          ((card != null || talk != null)
               ? ListView(padding: const EdgeInsets.all(12), children: [
                   ?talk,
                   if (talk != null && card != null) const SizedBox(height: 12),
                   ?card,
                 ])
-              : null;
+              : null);
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Expanded(child: canvas),
-        if (side != null) SizedBox(width: chat != null ? chatWidth : cardWidth + 24, child: side),
+        if (side != null) SizedBox(width: panel != null ? chatWidth : cardWidth + 24, child: side),
       ]);
     }
     return Stack(children: [
@@ -486,7 +569,7 @@ class _RoundtableViewState extends State<RoundtableView> {
       // The card leans out above the owner's seat, on its left (the seat of honour's side).
       if (card != null) Positioned(left: 16, bottom: 16, width: cardWidth, child: card),
       if (talk != null) Positioned(left: 16, right: 16, bottom: 24, child: Center(child: talk)),
-      if (chat != null)
+      if (panel != null)
         Positioned(
           top: 0,
           bottom: 0,
@@ -509,7 +592,7 @@ class _RoundtableViewState extends State<RoundtableView> {
                   right: _fromRight ? BorderSide.none : RappTokens.of(context).side(),
                 ),
               ),
-              child: _chatPage(context, b, chat, narrow: false),
+              child: panel,
             ),
           ),
         ),

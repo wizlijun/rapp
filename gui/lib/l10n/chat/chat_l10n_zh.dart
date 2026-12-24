@@ -299,9 +299,6 @@ class ChatL10nZh extends ChatL10n {
   String get rtVoiceFailed => '没能开始听';
 
   @override
-  String get rtGroupLater => '对整张桌子说还没做';
-
-  @override
   String get rtAnswerFirst => '它在等你回答，先回答它问的那件事';
 
   @override

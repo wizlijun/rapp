@@ -40,7 +40,8 @@ void main() {
   test('at_name_routes_to_that_host', () {
     final r = routeOf('@森 看一下 relay 的日志', _g);
     expect((r.host?.device, r.text, r.named), ('mini', '看一下 relay 的日志', true));
-    expect(r.sayCmd, {'cmd': 'chat_say', 'device': 'mini', 'text': '看一下 relay 的日志'});
+    // Said as typed: the Host sees it was named in the group.
+    expect(r.sayCmd, {'cmd': 'chat_say', 'device': 'mini', 'text': '@森 看一下 relay 的日志'});
     // The longest name that fits, so 森·太一 is not taken for 森.
     final long = routeOf('＠森·太一：发版前要先跑门禁吗', _g);
     expect((long.host?.device, long.text), ('mac2', '发版前要先跑门禁吗'));

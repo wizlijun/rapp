@@ -589,12 +589,6 @@ abstract class ChatL10n {
   /// **'Could not start listening'**
   String get rtVoiceFailed;
 
-  /// 点或按住东家自己的座位、点两位 Host 之间的线：大群还没做（S6）
-  ///
-  /// In en, this message translates to:
-  /// **'Talking to the whole table is not here yet'**
-  String get rtGroupLater;
-
   /// 按住说的话没送：那位 Host 在等东家回答（确认框），这句话不能当回答送进去；话放进聊天页的输入框
   ///
   /// In en, this message translates to:

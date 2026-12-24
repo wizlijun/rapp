@@ -189,13 +189,16 @@ class Everyone {
 /// Where a line typed in the group chat goes.
 @immutable
 class EveryoneRoute {
-  const EveryoneRoute({this.host, required this.text, this.named = false, this.unknown});
+  const EveryoneRoute({this.host, required this.text, this.named = false, this.unknown, String? said}) : said = said ?? text;
 
   /// None: nobody to take it (no lead, or a name that is no Host's).
   final EveryoneHost? host;
 
-  /// The words, without the name.
+  /// The words, without the name: what answers a question.
   final String text;
+
+  /// The line as typed (the @name kept), what is said to the Host: it sees it was named in the group.
+  final String said;
 
   /// It named [host] with @.
   final bool named;
@@ -210,7 +213,7 @@ class EveryoneRoute {
   Map<String, Object?>? get sayCmd {
     final h = host;
     if (h == null || text.trim().isEmpty || answers != null) return null;
-    return {'cmd': 'chat_say', 'device': h.device, 'text': text};
+    return {'cmd': 'chat_say', 'device': h.device, 'text': said};
   }
 }
 
@@ -230,7 +233,7 @@ EveryoneRoute routeOf(String typed, Everyone g) {
     for (final h in byLength) {
       if (h.name.isNotEmpty && low.startsWith(h.name.toLowerCase()) && _nameEnd.hasMatch(rest.substring(h.name.length))) {
         final words = rest.substring(h.name.length).replaceFirst(_lead, '').trimRight();
-        return EveryoneRoute(host: h, text: words, named: true);
+        return EveryoneRoute(host: h, text: words, named: true, said: t.trimRight());
       }
     }
     final word = RegExp(r'^[^\s,，:：]*').stringMatch(rest) ?? '';

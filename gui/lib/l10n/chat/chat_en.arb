@@ -444,10 +444,6 @@
   "@rtVoiceFailed": {
     "description": "按住头像说话：语音识别没能开始（没给麦克风权限、识别器不可用）"
   },
-  "rtGroupLater": "Talking to the whole table is not here yet",
-  "@rtGroupLater": {
-    "description": "点或按住东家自己的座位、点两位 Host 之间的线：大群还没做（S6）"
-  },
   "rtAnswerFirst": "It is waiting for your answer. Answer its question first",
   "@rtAnswerFirst": {
     "description": "按住说的话没送：那位 Host 在等东家回答（确认框），这句话不能当回答送进去；话放进聊天页的输入框"

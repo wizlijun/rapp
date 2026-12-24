@@ -299,9 +299,6 @@ class ChatL10nJa extends ChatL10n {
   String get rtVoiceFailed => '聞き取りを始められませんでした';
 
   @override
-  String get rtGroupLater => 'テーブル全体に話す機能はまだありません';
-
-  @override
   String get rtAnswerFirst => '返事を待っています。先に質問に答えてください';
 
   @override
