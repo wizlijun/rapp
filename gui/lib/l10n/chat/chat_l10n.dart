@@ -181,10 +181,10 @@ abstract class ChatL10n {
   /// **'Could not get the list: {why}'**
   String chatListFailed(String why);
 
-  /// 聊天列表最下面：以前「助理」页里记下的几条，点进去还能看
+  /// 聊天列表最下面：「助理」页里记在这台手机上的几条（首页按住「跟助理说」还会往里记），点进去看
   ///
   /// In en, this message translates to:
-  /// **'Notes you kept earlier ({n}) ›'**
+  /// **'Notes on this phone ({n}) ›'**
   String chatEarlierNotes(int n);
 
   /// 聊天页顶栏右边：切到这位 Host 的终端
@@ -660,6 +660,24 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'{name} is waiting for you'**
   String chatWaitsFor(String name);
+
+  /// 全局设置（手机：设置页）里的一项：Host 在干活时，点「说」发的话是现在说还是排到后面（规格 §12）
+  ///
+  /// In en, this message translates to:
+  /// **'Words to a working Host'**
+  String get chatBusyTitle;
+
+  /// 电脑和 Pad 全局设置里的下拉框：choice 是「现在说」或「排到后面」
+  ///
+  /// In en, this message translates to:
+  /// **'Words to a working Host: {choice}'**
+  String chatBusyIs(String choice);
+
+  /// 这一项下面的小字：在聊天页长按「说」随时能选另一种
+  ///
+  /// In en, this message translates to:
+  /// **'Press and hold \"Say\" to pick the other one.'**
+  String get chatBusyNote;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

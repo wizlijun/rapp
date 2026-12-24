@@ -15,7 +15,7 @@
   "chatStatusOffline": "オフライン",
   "chatNoHosts": "勤務中の Host はまだいません",
   "chatListFailed": "一覧を取得できません：{why}",
-  "chatEarlierNotes": "以前のメモ（{n}）›",
+  "chatEarlierNotes": "この端末のメモ（{n}）›",
   "chatGoTerminal": "ターミナル ›",
   "chatTermNotFound": "{name} のターミナルが見つかりません。",
   "chatTryAgain": "もう一度",
@@ -94,5 +94,8 @@
   "rtClose": "閉じる",
   "chatAnswerHint": "ひとこと、または直してほしい点を…",
   "chatAnswerNot": "届いていません · もうこの質問を待っていないかもしれません。ターミナルを見てください",
-  "chatWaitsFor": "{name} があなたを待っています"
+  "chatWaitsFor": "{name} があなたを待っています",
+  "chatBusyTitle": "作業中の Host に送る言葉",
+  "chatBusyIs": "作業中の Host に送る言葉：{choice}",
+  "chatBusyNote": "「送る」を長押しすると、もう一方を選べます。"
 }

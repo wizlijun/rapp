@@ -89,7 +89,7 @@ class _PhoneShellState extends State<PhoneShell> with UnlockAsks<PhoneShell> {
       case PhoneBack.closeComposer:
         _s.closeComposer();
       case PhoneBack.home:
-        widget.nav.home();
+        widget.nav.back();
       case PhoneBack.toSystem:
         widget.onBack?.call();
     }

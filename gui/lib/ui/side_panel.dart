@@ -300,6 +300,21 @@ class _Footer extends StatelessWidget {
             const SizedBox(height: 6),
             box(const Key('first-dropdown'), state.prefs.first,
                 [(FirstLayer.device, w.sidePanelDevicesFirst), (FirstLayer.project, w.sidePanelProjectsFirst)], state.setFirst),
+            const SizedBox(height: 6),
+            // 干活时发的话 (round-table spec §12): what 「说」 does on a chat while the Host works.
+            RappDropdown<bool>(
+              key: const Key('chat-busy-dropdown'),
+              expand: true,
+              current: state.prefs.chatQueueBusy,
+              textStyle: small,
+              label: Text(context.chatWords
+                  .chatBusyIs(state.prefs.chatQueueBusy ? context.chatWords.chatQueue : context.chatWords.chatSayNow)),
+              items: [
+                RappMenuItem<bool>(value: false, label: context.chatWords.chatSayNow),
+                RappMenuItem<bool>(value: true, label: context.chatWords.chatQueue),
+              ],
+              onSelected: state.setChatQueueBusy,
+            ),
             const SizedBox(height: 4),
             toggle(const Key('start-fullscreen'), w.sidePanelStartFullscreen, state.prefs.startFullscreen, state.setStartFullscreen),
             toggle(const Key('auto-save-traffic'), w.sidePanelAutoSaveTraffic, state.prefs.autoSaveTraffic,

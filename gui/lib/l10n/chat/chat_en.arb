@@ -84,9 +84,9 @@
       }
     }
   },
-  "chatEarlierNotes": "Notes you kept earlier ({n}) ›",
+  "chatEarlierNotes": "Notes on this phone ({n}) ›",
   "@chatEarlierNotes": {
-    "description": "聊天列表最下面：以前「助理」页里记下的几条，点进去还能看",
+    "description": "聊天列表最下面：「助理」页里记在这台手机上的几条（首页按住「跟助理说」还会往里记），点进去看",
     "placeholders": {
       "n": {
         "type": "int"
@@ -501,5 +501,22 @@
         "type": "String"
       }
     }
+  },
+  "chatBusyTitle": "Words to a working Host",
+  "@chatBusyTitle": {
+    "description": "全局设置（手机：设置页）里的一项：Host 在干活时，点「说」发的话是现在说还是排到后面（规格 §12）"
+  },
+  "chatBusyIs": "Words to a working Host: {choice}",
+  "@chatBusyIs": {
+    "description": "电脑和 Pad 全局设置里的下拉框：choice 是「现在说」或「排到后面」",
+    "placeholders": {
+      "choice": {
+        "type": "String"
+      }
+    }
+  },
+  "chatBusyNote": "Press and hold \"Say\" to pick the other one.",
+  "@chatBusyNote": {
+    "description": "这一项下面的小字：在聊天页长按「说」随时能选另一种"
   }
 }

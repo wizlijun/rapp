@@ -43,7 +43,12 @@ class ChatPage extends StatefulWidget {
     this.answer,
     this.metrics,
     this.refresh = chatRefresh,
+    this.queueFirst,
   });
+
+  /// 全局设置 「干活时发的话」 (spec §12), read when used: true, words to it while it works go behind its turn (the tap on
+  /// 「说」 and hold to talk; a long press on 「说」 still offers both). Null: as soon as it can.
+  final bool Function()? queueFirst;
 
   final ChatSource source;
 
@@ -362,9 +367,11 @@ class _ChatPageState extends State<ChatPage> {
             child: ChatReplyBar(
               input: _input,
               working: host?.status == ChatStatus.working,
+              queueFirst: widget.queueFirst?.call() ?? false,
               onSay: ({required queue}) => _say(_input.text, queue: queue),
               onStop: _stop,
-              hold: widget.hold?.call(context, (text) => _say(text)),
+              hold: widget.hold?.call(
+                  context, (text) => _say(text, queue: (widget.queueFirst?.call() ?? false) && _host?.status == ChatStatus.working)),
             ),
           ),
         ],

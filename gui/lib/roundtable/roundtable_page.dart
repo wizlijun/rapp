@@ -204,6 +204,7 @@ class _RoundtablePageState extends State<RoundtablePage> {
       tell: _s.say,
       onTerminal: _terminal,
       onBack: back,
+      queueFirst: () => _s.prefs.chatQueueBusy,
     );
   }
 }
@@ -259,7 +260,11 @@ class RoundtableView extends StatefulWidget {
     this.onTerminal,
     this.onBack,
     this.chatPage = rtChatPage,
+    this.queueFirst,
   });
+
+  /// 全局设置 「干活时发的话」 (spec §12): true, a hold on a working Host's avatar and 「说」 on its chat go behind its turn.
+  final bool Function()? queueFirst;
 
   final RoundtableController controller;
   final ChatSource source;
@@ -283,7 +288,8 @@ class _RoundtableViewState extends State<RoundtableView> {
   RoundtableController get _c => widget.controller;
   late final RtTalk _talk = RtTalk(
     voice: widget.voice,
-    say: (d, text) => widget.source.say(d, text),
+    say: (d, text) => widget.source
+        .say(d, text, queue: (widget.queueFirst?.call() ?? false) && _c.hostOf(d)?.status == ChatStatus.working),
     answer: widget.answer,
     openChat: (d, draft, why) => _openChat(d, draft: draft, why: why),
     tell: widget.tell,
@@ -401,6 +407,7 @@ class _RoundtableViewState extends State<RoundtableView> {
       onClose: _closeChat,
       draft: _draft,
       draftWhy: _why,
+      queueFirst: widget.queueFirst,
       askCard: (context, h) => widget.actions(context, h) ?? const SizedBox.shrink(),
       // While it waits, what is typed or said on its chat page answers that question (spec §5.6, §9 rule 4): the same way
       // a hold on its avatar does, with the question as the app has it now; never 「说」, never taken for 「好」.

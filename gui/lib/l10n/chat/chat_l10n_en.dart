@@ -80,7 +80,7 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String chatEarlierNotes(int n) {
-    return 'Notes you kept earlier ($n) ›';
+    return 'Notes on this phone ($n) ›';
   }
 
   @override
@@ -373,4 +373,15 @@ class ChatL10nEn extends ChatL10n {
   String chatWaitsFor(String name) {
     return '$name is waiting for you';
   }
+
+  @override
+  String get chatBusyTitle => 'Words to a working Host';
+
+  @override
+  String chatBusyIs(String choice) {
+    return 'Words to a working Host: $choice';
+  }
+
+  @override
+  String get chatBusyNote => 'Press and hold \"Say\" to pick the other one.';
 }

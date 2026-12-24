@@ -62,7 +62,7 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String chatEarlierNotes(int n) {
-    return '以前记下的（$n）›';
+    return '记在手机上的（$n）›';
   }
 
   @override
@@ -337,4 +337,15 @@ class ChatL10nZh extends ChatL10n {
   String chatWaitsFor(String name) {
     return '$name 等你';
   }
+
+  @override
+  String get chatBusyTitle => 'Host 在干活时发的话';
+
+  @override
+  String chatBusyIs(String choice) {
+    return 'Host 在干活时发的话：$choice';
+  }
+
+  @override
+  String get chatBusyNote => '长按「说」能换另一种。';
 }
