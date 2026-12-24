@@ -33,4 +33,297 @@ class ChatL10nZh extends ChatL10n {
   String metricLeft(String abbr, int value) {
     return '$abbr 还剩 $value';
   }
+
+  @override
+  String get chatTitle => '聊天';
+
+  @override
+  String get chatStatusNeedsYou => '等你';
+
+  @override
+  String get chatStatusNews => '有话说';
+
+  @override
+  String get chatStatusWorking => '在干活';
+
+  @override
+  String get chatStatusIdle => '空着';
+
+  @override
+  String get chatStatusOffline => '离线';
+
+  @override
+  String get chatNoHosts => '还没有在岗的 Host';
+
+  @override
+  String chatListFailed(String why) {
+    return '取不到列表：$why';
+  }
+
+  @override
+  String chatEarlierNotes(int n) {
+    return '以前记下的（$n）›';
+  }
+
+  @override
+  String get chatGoTerminal => '进终端 ›';
+
+  @override
+  String chatTermNotFound(String name) {
+    return '找不到 $name 的终端。';
+  }
+
+  @override
+  String get chatTryAgain => '再试一次';
+
+  @override
+  String get chatOfflineSeen => '离线 · 上次看到的';
+
+  @override
+  String get chatOldDevice => '那台设备的 rApp 是旧版：这几轮可能不是最近的';
+
+  @override
+  String chatLogFailed(String why) {
+    return '取不到聊天记录：$why';
+  }
+
+  @override
+  String get chatNoHistory => '还没有说过话';
+
+  @override
+  String get chatNewConvo => '新对话';
+
+  @override
+  String get chatShowAll => '看全文';
+
+  @override
+  String get chatShowLess => '收起';
+
+  @override
+  String get chatProcess => '过程 ›';
+
+  @override
+  String chatFrom(String who) {
+    return '（来自 $who）';
+  }
+
+  @override
+  String get chatFromAuto => '（巡检）';
+
+  @override
+  String get chatFromOwn => '（它自己）';
+
+  @override
+  String get chatTypedInTerm => '（在终端里敲的）';
+
+  @override
+  String get chatHold => '按住说话';
+
+  @override
+  String get chatInputHint => '打字…';
+
+  @override
+  String get chatSay => '说';
+
+  @override
+  String get chatSayNow => '现在说';
+
+  @override
+  String get chatQueue => '排到后面';
+
+  @override
+  String get chatStop => '停';
+
+  @override
+  String chatStopNot(String why) {
+    return '没停：$why';
+  }
+
+  @override
+  String get chatWhyNotWorking => '它现在没在干活';
+
+  @override
+  String get chatWhyNoStop => '它的程序没有 rApp 认得的停法';
+
+  @override
+  String chatAnswering(String ask) {
+    return '你在回答：$ask';
+  }
+
+  @override
+  String get chatSentNow => '送进去了';
+
+  @override
+  String get chatSentStep => '送进去了 · 它这一步做完就读到';
+
+  @override
+  String get chatSentRound => '送进去了 · 它这一轮做完才读到';
+
+  @override
+  String get chatSentTyping => '送进去了 · 等终端里没人打字就送';
+
+  @override
+  String get chatRead => '它读到了';
+
+  @override
+  String chatNotSent(String why) {
+    return '没送到 · $why';
+  }
+
+  @override
+  String get chatUnsure => '不确定 · 送了，还没回音';
+
+  @override
+  String get chatWaitFree => '等它空了再送';
+
+  @override
+  String get chatWaitingFree => '等它空了再送…';
+
+  @override
+  String get chatCancel => '取消';
+
+  @override
+  String get chatWhyWorking => '它在忙，现在收不下';
+
+  @override
+  String get chatWhyBlocked => '它在等你回答';
+
+  @override
+  String get chatWhyTyped => '有人正在它的终端里打字';
+
+  @override
+  String get chatWhyBusy => '它的状态刚变了，再送一次';
+
+  @override
+  String get chatWhyNoHost => '那边没有在岗的 Host';
+
+  @override
+  String get chatWhyStarting => 'Host 刚启动，过一会再送';
+
+  @override
+  String get chatWhyDown => 'Host 的程序没在跑';
+
+  @override
+  String get chatWhyTooLong => '太长了';
+
+  @override
+  String get chatWhyEmpty => '没有字';
+
+  @override
+  String get chatWhyQueueFull => '排着的话已经太多了';
+
+  @override
+  String chatWhyOffline(String device) {
+    return '连不上 $device';
+  }
+
+  @override
+  String get chatWhyOld => '那台设备的 rApp 太旧，还不能这样做';
+
+  @override
+  String chatWhyOther(String code) {
+    return '出了点问题（$code）';
+  }
+
+  @override
+  String chatRolePm(String project) {
+    return '$project 的项目经理';
+  }
+
+  @override
+  String get chatRoleGardener => '畅想家';
+
+  @override
+  String chatUnseen(int n) {
+    return '$n 句没看过';
+  }
+
+  @override
+  String get rtTitle => '圆桌';
+
+  @override
+  String rtSummaryNeeds(int n) {
+    return '$n 件等你';
+  }
+
+  @override
+  String rtSummaryNews(int n) {
+    return '$n 位有话说';
+  }
+
+  @override
+  String rtSummaryJoin(String a, String b) {
+    return '$a · $b';
+  }
+
+  @override
+  String get rtAllQuiet => '都没事';
+
+  @override
+  String get rtYou => '你';
+
+  @override
+  String get rtHonor => '上位';
+
+  @override
+  String get rtLead => '接话';
+
+  @override
+  String rtOfflineSince(String ago) {
+    return '离线 · $ago';
+  }
+
+  @override
+  String rtWaitsForYou(String name) {
+    return '$name 在等你';
+  }
+
+  @override
+  String get rtSeeAll => '看全文';
+
+  @override
+  String get rtOpenChat => '打开聊天';
+
+  @override
+  String rtTalkTo(String name) {
+    return '对 $name 说';
+  }
+
+  @override
+  String get rtHoldHint => '松手就发，滑开取消';
+
+  @override
+  String get rtNoVoice => '这台设备没开按住说话';
+
+  @override
+  String get rtVoiceFailed => '没能开始听';
+
+  @override
+  String get rtGroupLater => '对整张桌子说还没做';
+
+  @override
+  String get rtAnswerFirst => '它在等你回答，先回答它问的那件事';
+
+  @override
+  String get rtChatNotReady => '聊天记录页还没接上';
+
+  @override
+  String get rtDraftLabel => '你说的';
+
+  @override
+  String get rtNoSource => '这台设备找不到各位 Host';
+
+  @override
+  String rtLoadFailed(String why) {
+    return '取不到圆桌：$why';
+  }
+
+  @override
+  String get rtLoading => '正在找各位 Host…';
+
+  @override
+  String get rtNoHosts => '还没有 Host 入座';
+
+  @override
+  String get rtClose => '关闭';
 }
