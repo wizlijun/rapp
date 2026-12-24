@@ -376,15 +376,16 @@ pub async fn say(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: O
         v["ask"] = json!({"msg": p.msg, "kind": p.kind, "seq": p.seq});
         return named(v, &dev);
     }
-    if cmd["queue"] == true && ps.as_ref().is_some_and(|p| p.state == "working") {
-        let app = ps.as_ref().and_then(|p| p.app.as_deref());
-        if crate::host::plan::tool(app).and_then(|t| t.queue).is_none() {
-            let mut v = err("working");
-            v["no_queue"] = json!(true);
-            return named(v, &dev);
-        }
+    let queue = cmd["queue"] == true;
+    // A program with no way to wait for the turn is told here; one whose keys follow its own setting (agy) is the
+    // Host's device's to tell. An older device takes no `queue`: nothing it would send as said now goes to it.
+    if queue && ps.as_ref().is_some_and(|p| p.state == "working") && !may_queue(ps.as_ref().and_then(|p| p.app.as_deref())) {
+        return named(no_queue(), &dev);
     }
     let mut send = json!({"cmd": "host_send", "text": cmd["text"], "caller": cmd["caller"]});
+    if queue {
+        send["queue"] = json!(true);
+    }
     if !dev.local {
         send["device"] = json!(dev.id);
     }
@@ -393,6 +394,8 @@ pub async fn say(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: O
     if r["ok"] == true {
         r["result"] = json!("sent");
         r["when"] = json!(deliver::when(&r));
+    } else if queue && r["error"] == "working" {
+        r = no_queue();
     } else if r["error"] == crate::host::send::UNSURE {
         r["result"] = json!("unsure");
     } else {
@@ -420,13 +423,26 @@ pub async fn stop(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left: 
     let Some(keys) = crate::host::plan::tool(ps.as_ref().and_then(|p| p.app.as_deref())).and_then(|t| t.stop) else {
         return named(err("no stop"), &dev);
     };
-    let mut send = json!({"cmd": "term_send", "term": row["id"], "text": "", "enter": false, "keys": keys, "caller": cmd["caller"]});
+    let mut send = json!({"cmd": "term_send", "term": row["id"], "text": "", "enter": keys.enter(), "keys": keys.keys(), "caller": cmd["caller"]});
     if !dev.local {
         send["device"] = json!(dev.id);
     }
     let r = crate::term_cmd::handle(state, &send, peer_pid, left).await;
     let r = if r["ok"] == true { json!({"ok": true, "term": row["id"], "name": row["name"]}) } else { r };
     named(r, &dev)
+}
+
+/// Whether a line may be asked to wait for the turn of the program `app` at work: it has a way for it, or its way follows
+/// its own setting, which the Host's device reads (`plan::tool_for`).
+fn may_queue(app: Option<&str>) -> bool {
+    crate::host::plan::tool(app).is_some_and(|t| t.queue.is_some() || t.app == crate::host::plan::AGY)
+}
+
+/// `working` for a line asked to wait for the turn of a program with no way for it.
+fn no_queue() -> Value {
+    let mut v = err("working");
+    v["no_queue"] = json!(true);
+    v
 }
 
 /// `v` with the device it is about.
@@ -483,6 +499,16 @@ mod tests {
 
     fn t(at: u64) -> Row {
         Row::Turn(Box::new(Turn { at, who: Who::Me, text: Some(format!("{at}")), answer: None, asked: vec![], key: "k".into() }))
+    }
+
+    #[test]
+    fn only_a_tool_that_can_wait_for_the_turn_is_asked_to() {
+        assert!(may_queue(Some("codex")));
+        assert!(may_queue(Some(crate::host::plan::AGY)), "its device reads its setting");
+        assert!(!may_queue(Some("claude-code")));
+        assert!(!may_queue(Some("opencode")));
+        assert!(!may_queue(None));
+        assert_eq!((no_queue()["error"].clone(), no_queue()["no_queue"].clone()), (json!("working"), json!(true)));
     }
 
     #[test]
