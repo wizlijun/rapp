@@ -311,7 +311,7 @@ impl Docs {
             let m = merge::merge(made_on, now, &mine);
             let same = m.text.as_bytes() == b;
             // A sentence the count misses (spec §4.1 step 5) is not written without: as in step 2 then.
-            let counted = m.clashes.iter().any(merge::Clash::counted);
+            let counted = m.clashes.iter().any(|c| c.counted);
             if !m.clashes.is_empty() && (who.cli || counted || same && m.clashes.iter().all(|c| sentence_of(c).is_none())) {
                 return Next::Conflict(Value::Null);
             }
@@ -684,12 +684,9 @@ impl Shared {
         let dir = self.store.folder(path).join("conflicts");
         // Taken at once, as an empty file, so that two made at the same time never share one; one not kept is not read.
         let _ = std::fs::create_dir_all(&dir);
-        let take = |id: &String| match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(format!("{id}.json"))) {
-            Ok(_) => true,
-            // Then it is not kept, and that is said (full).
-            Err(e) => e.kind() != std::io::ErrorKind::AlreadyExists,
-        };
-        std::iter::once(id.clone()).chain((2..).map(|i| format!("{id}-{i}"))).find(take).expect("one is free")
+        let take = |id: &String| std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(format!("{id}.json"))).is_ok();
+        // None taken: it is not kept then either, and that is said (full).
+        std::iter::once(id.clone()).chain((2..10_000).map(|i| format!("{id}-{i}"))).find(take).unwrap_or(id)
     }
 
     fn edit_file(&self, path: &Path, mid: &str) -> PathBuf {

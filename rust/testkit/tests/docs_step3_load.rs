@@ -377,8 +377,8 @@ async fn writers(times: u64, seed: u64) {
     let lost: Vec<_> = saved.iter().filter(|(w, _)| !all.contains(w.as_str())).collect();
     if let (false, Ok(to)) = (lost.is_empty(), std::env::var("RAPP_DUMP")) {
         let _ = std::process::Command::new("cp").args(["-R", &d.a.home.to_string_lossy(), &to]).status();
-        std::fs::write(format!("{to}/all.txt"), &all).unwrap();
-        std::fs::write(format!("{to}/file.md"), d.text()).unwrap();
+        let _ = std::fs::write(format!("{to}/all.txt"), &all);
+        let _ = std::fs::write(format!("{to}/file.md"), d.text());
     }
     assert!(lost.is_empty(), "seed {seed}: lost {lost:?}");
     // An agent that never got in wrote nothing of it.
@@ -396,6 +396,9 @@ async fn writers(times: u64, seed: u64) {
          {} agents gave up, none written, {unknown} never heard back; {clashes} clashes told, {merged} merged; {versions} versions, {starts} restarts, {cuts} breaks between the computers, {refused} not taken by a phone",
         saved.len(), kinds("phone, a paragraph"), kinds("phone, a part"), kinds("agent here"), kinds("agent there"), given_up.len()
     );
+    // The second computer was reached; only a break or a restart leaves an agent without an answer.
+    assert!(kinds("agent there") > 0, "seed {seed}: the agent there never got in");
+    assert!(unknown <= cuts as usize + starts as usize, "seed {seed}: {unknown} never heard back");
 }
 
 #[tokio::test]

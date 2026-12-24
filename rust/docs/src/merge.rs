@@ -40,13 +40,9 @@ pub struct Clash {
     /// The whole block clashes: gone on one side and changed on the other, or code.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
-}
-
-impl Clash {
-    /// Whether it is one the count found (spec §4.1 step 5): a sentence one side added is in nothing that came together.
-    pub fn counted(&self) -> bool {
-        self.whole && self.was.is_empty() && self.heading.is_empty() && self.para.is_none() && self.before.is_empty() && self.after.is_empty()
-    }
+    /// Found by the count (spec §4.1 step 5): a sentence one side added is in nothing that came together.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counted: bool,
 }
 
 /// One block as each of the three has it.
@@ -655,6 +651,7 @@ pub fn merge(base: &str, now: &str, mine: &str) -> Merged {
         after: anchor::first(&text_of[at.end..], AROUND).into(),
         para,
         whole,
+        counted: false,
     };
     let now_of = |i: usize| match sn.got[i] {
         Got::Same(n) | Got::Changed(n) => Some(n),
@@ -736,7 +733,7 @@ pub fn merge(base: &str, now: &str, mine: &str) -> Merged {
         let added = added(&t.base, seq, side);
         for s in missing(&added, &fresh, &clashes) {
             let (now, mine) = if src == Src::Now { (s, "") } else { ("", s) };
-            clashes.push(Clash { now: now.into(), mine: mine.into(), whole: true, ..Clash::default() });
+            clashes.push(Clash { now: now.into(), mine: mine.into(), whole: true, counted: true, ..Clash::default() });
         }
     }
     Merged { text: dressed(now, &text), clashes, lost }
@@ -779,12 +776,12 @@ mod tests {
     /// (review of the merge, item 3).
     #[test]
     fn a_counted_clash_is_known() {
-        let counted = Clash { now: "Gamma.".into(), whole: true, ..Clash::default() };
-        assert!(counted.counted());
+        let counted = Clash { now: "Gamma.".into(), whole: true, counted: true, ..Clash::default() };
+        assert!(counted.counted);
         let m = merge("A one. A two.\n", "A one. A three.\n", "A one. A four.\n");
-        assert!(!m.clashes.is_empty() && m.clashes.iter().all(|c| !c.counted()), "{m:?}");
+        assert!(!m.clashes.is_empty() && m.clashes.iter().all(|c| !c.counted), "{m:?}");
         let gone = merge("A one.\n\nB one.\n", "A one.\n", "A one.\n\nB two.\n");
-        assert!(!gone.clashes.is_empty() && gone.clashes.iter().all(|c| !c.counted()), "{gone:?}");
+        assert!(!gone.clashes.is_empty() && gone.clashes.iter().all(|c| !c.counted), "{gone:?}");
     }
 
     #[test]

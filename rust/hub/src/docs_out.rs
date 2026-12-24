@@ -533,10 +533,10 @@ impl Out {
         let sent: Vec<Item> = self.kept.lock().unwrap().of(key).filter(|i| i.sent && i.state == How::Waiting).cloned().collect();
         for item in sent {
             let r = timeout(SETTLE_WAIT, give(hub, &item)).await.map_err(|_| "offline".to_string())?;
-            let end = match end_of(&r) {
-                End::Never(why) if why == crate::docs_moved::MOVED => continue,
-                End::Later(why) => return Err(why),
-                end => end,
+            let end = match settled(&r) {
+                None => continue,
+                Some(End::Later(why)) => return Err(why),
+                Some(end) => end,
             };
             let (h, k) = (hub.clone(), key.clone());
             let _ = tokio::task::spawn_blocking(move || h.docs_out.heard_of(&k, &item.mid, &end)).await;
@@ -677,6 +677,19 @@ enum End {
 }
 
 /// What an answer means (spec §7.2).
+/// What a device that is being left says of one that was sent there and asked again (`settle_sent`). None: it goes along
+/// with the document: refused as moved, or taken and not written yet (a note that waits for the file; it is not written
+/// there any more).
+fn settled(answer: &Result<Value>) -> Option<End> {
+    if matches!(answer, Ok(v) if v["state"] == "waiting") {
+        return None;
+    }
+    match end_of(answer) {
+        End::Never(why) if why == crate::docs_moved::MOVED => None,
+        end => Some(end),
+    }
+}
+
 fn end_of(answer: &Result<Value>) -> End {
     let e = match answer {
         Ok(_) => return End::Done { written: true },
@@ -1383,6 +1396,17 @@ mod tests {
         let new_key = ("234567891".to_string(), rapp_docs::doc_id("/e/a.md"));
         let states: Vec<(String, How, Option<String>)> = k.of(&new_key).map(|i| (i.mid.clone(), i.state, i.why.clone())).collect();
         assert_eq!(states, [(a, How::Waiting, None), (b, How::Stuck, Some("vault".into()))]);
+    }
+
+    /// Asked again before the document moves away from a device (step 3 spec §11.5): refused as moved, or taken and not
+    /// written yet (a note that waits for the file), it goes along; what it did is done here (second review of the merge).
+    #[test]
+    fn what_goes_along_when_asked_again() {
+        let moved = Refused { error: "moved".into(), reply: json!({"ok":false,"error":"moved","to":{"device":"2"}}) };
+        assert_eq!(settled(&Err(moved.into())), None);
+        assert_eq!(settled(&Ok(json!({"ok":true,"state":"waiting"}))), None);
+        assert_eq!(settled(&Ok(json!({"ok":true,"n":3}))), Some(End::Done { written: true }));
+        assert_eq!(settled(&Err(anyhow::anyhow!("timed out"))), Some(End::Later("offline".into())));
     }
 
     #[test]

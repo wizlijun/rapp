@@ -471,7 +471,8 @@ async fn moved_away_answers_what_it_did_and_writes_nothing_more() {
     assert_eq!(moved["ok"], true, "{moved}");
     assert_eq!(again, first, "asked again, it is answered as then");
     assert_eq!(new["error"], "moved", "{new}");
-    assert!(code != 0 && err.contains("MacBook Air"), "the waiting command is refused: {code} {out}{err}");
+    // Refused once it was let go, after it waited (not as it came in).
+    assert!(code != 0 && err.contains("MacBook Air") && err.contains("等了"), "the waiting command is refused: {code} {out}{err}");
     assert_eq!(text(&f), after);
 }
 

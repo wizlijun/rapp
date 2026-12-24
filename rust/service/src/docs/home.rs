@@ -193,7 +193,9 @@ impl Shared {
     }
 
     fn set_moved(&self, real: &Path, to: Option<DocTo>) -> std::io::Result<()> {
-        // Not while it is written: what is written then is in before, and answered so (step 3 spec §11.5).
+        // Not while it is asked for or written: what is written then is in before, and answered so (step 3 spec §11.5).
+        let asked = self.writing.asked(real);
+        let _asked = hold(&asked);
         let doc = self.writing.lock(real);
         let _doc = hold(&doc);
         let lock = self.writing.lock(&self.moved_file());
@@ -450,6 +452,28 @@ mod tests {
         let from = DocFrom { device: "111111111".into(), name: "Mac mini".into(), path: "/Users/x/a.md".into(), rev: "r".into(), n: 7 };
         assert_eq!(d.take(&a, &from), err(NOT_HERE));
         assert!(!d.shared.is_open(&a));
+    }
+
+    /// Moved away only once what is being asked is done: its answer is kept by then, and asked again it is given (second
+    /// review of the merge, item 1).
+    #[test]
+    fn moved_once_what_is_asked_is_done() {
+        let (d, _h) = docs();
+        let (_v, v) = vault("v-wait");
+        let a = v.join("project/a.md");
+        fs::write(&a, "# A
+").unwrap();
+        let lock = d.shared.writing.asked(&a);
+        let asked = hold(&lock);
+        let to = DocTo { device: "2".into(), name: "x".into(), path: "/y".into(), at: 1 };
+        std::thread::scope(|sc| {
+            let moving = sc.spawn(|| d.moved(&a, Some(to)));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!moving.is_finished() && d.shared.moved_to(&a).is_none());
+            drop(asked);
+            assert_eq!(moving.join().unwrap()["ok"], true);
+        });
+        assert!(d.shared.moved_to(&a).is_some());
     }
 
     #[test]

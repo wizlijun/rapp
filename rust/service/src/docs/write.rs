@@ -290,9 +290,6 @@ impl Shared {
         if self.writing.cannot(path) {
             return Err(Wrote::No(No::Fs));
         }
-        if let Some(to) = (!companion).then(|| self.moved_to(path)).flatten() {
-            return Err(Wrote::Moved(to));
-        }
         let (home, data) = (rapp_net::config::user_home().ok_or(Wrote::No(No::Place))?, self.data());
         // A link may have taken the place of the file, or of a folder on the way to it.
         let there = std::fs::canonicalize(path).ok();
@@ -329,6 +326,14 @@ impl Shared {
     fn write_held_as(self: &Arc<Self>, job: &Job, make: &mut dyn FnMut(&[u8]) -> Next, sentences: bool) -> Wrote {
         if let Err(no) = self.allowed(job.real, job.companion) {
             return no;
+        }
+        // Kept on another computer now (step 3 spec §11.5), also when that came while this waited: nothing asked for is
+        // written, of the document or of its notes. What somebody else wrote is still taken in.
+        if job.who.how != How::External {
+            let doc = if job.companion { place::doc_of(job.real) } else { Some(job.real.to_path_buf()) };
+            if let Some(to) = doc.and_then(|d| self.moved_to(&d)) {
+                return Wrote::Moved(to);
+            }
         }
         if self.store.takes_no_more() {
             return Wrote::Full;
@@ -1344,6 +1349,24 @@ pub(super) mod tests {
         assert_eq!(r.rows().len(), 2);
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(r.left(), Vec::<PathBuf>::new());
+    }
+
+    /// Kept on another computer now (step 3 spec §11.5): nothing asked for is written, of the document or of its notes;
+    /// what somebody else wrote is still taken in (second review of the merge).
+    #[test]
+    fn kept_elsewhere_nothing_asked_is_written() {
+        let r = rig();
+        let to = rapp_net::msg::DocTo { device: "2".into(), name: "MacBook Air".into(), path: "/y/a.md".into(), at: 1 };
+        assert_eq!(r.docs.moved(&r.f, Some(to.clone()))["ok"], true);
+        assert_eq!(r.ours("m", "1"), Wrote::Moved(to.clone()));
+        let (who, note) = (phone(), r.f.with_file_name("a.note.md"));
+        let job = Job { real: &note, mid: None, who: &who, companion: true, later: false };
+        assert_eq!(r.docs.write(&job, &mut |_| Next::Write(b"notes".to_vec())), Wrote::Moved(to));
+        assert!(!note.exists());
+        let outside = Who { name: None, how: How::External, cli: false, term: None, from: None };
+        let job = Job { real: &r.f, mid: None, who: &outside, companion: false, later: false };
+        assert!(matches!(r.docs.write(&job, &mut |_| Next::Write(b"theirs".to_vec())), Wrote::Done { .. }));
+        assert_eq!(text(&r.f), "theirs");
     }
 
     #[test]
