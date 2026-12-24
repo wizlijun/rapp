@@ -223,9 +223,7 @@ internal class ReaderWeb(context: Context, private val chosen: (act: String, don
     private inner class Items(private val system: ActionMode.Callback) : ActionMode.Callback2() {
         private val own = items
 
-        private fun add(menu: Menu) = own.forEachIndexed { i, (_, label) ->
-            if (menu.findItem(FIRST + i) == null) menu.add(Menu.NONE, FIRST + i, Menu.NONE, label).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        }
+        private fun add(menu: Menu) = addOwnItems(menu, own.map { it.second })
 
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean =
             system.onCreateActionMode(mode, menu).also { if (it) add(menu) }
@@ -237,7 +235,7 @@ internal class ReaderWeb(context: Context, private val chosen: (act: String, don
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-            val (act, _) = own.getOrNull(item.itemId - FIRST) ?: return system.onActionItemClicked(mode, item)
+            val (act, _) = own.getOrNull(item.itemId - FIRST_OWN_ITEM) ?: return system.onActionItemClicked(mode, item)
             // The selection goes with the menu: first the page is asked.
             chosen(act) { mode.finish() }
             return true
@@ -250,9 +248,21 @@ internal class ReaderWeb(context: Context, private val chosen: (act: String, don
         }
     }
 
-    private companion object {
-        /** Item ids that neither the system nor the web view has. */
-        const val FIRST = 0x72617070
+}
+
+/** Item ids that neither the system nor the web view has. */
+internal const val FIRST_OWN_ITEM = 0x72617070
+
+/**
+ * Puts the app's items [labels] into [menu], once each, ahead of the system's (coloros-menu): the toolbar over a selection shows
+ * the items that must be shown (SHOW_AS_ACTION_ALWAYS) first, and those in the order of the menu; the web view's copy, share, select
+ * all and search are such items, from order 10 on (Chromium's DEFAULT_ITEMS). The app's had to wait for room, so on a narrow phone
+ * they went behind the ⋮. Now they are such items too, with orders 0, 1, 2: the toolbar starts with them. Only the system's
+ * assistant item (an address, a phone number) still goes before them: the toolbar puts it first, whatever it is.
+ */
+internal fun addOwnItems(menu: Menu, labels: List<String>) = labels.forEachIndexed { i, label ->
+    if (menu.findItem(FIRST_OWN_ITEM + i) == null) {
+        menu.add(Menu.NONE, FIRST_OWN_ITEM + i, i, label).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
     }
 }
 
