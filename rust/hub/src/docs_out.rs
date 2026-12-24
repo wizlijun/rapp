@@ -51,6 +51,8 @@ const MOST_DOC: u64 = 2 * 1024 * 1024;
 const GET_WAIT: Duration = Duration::from_secs(60);
 /// A hold that the device does not take in so long is let go: the next one comes in 10 s.
 const HOLD_WAIT: Duration = Duration::from_secs(10);
+/// A change that was on its way to a device a document moves away from is asked again within this.
+const SETTLE_WAIT: Duration = Duration::from_secs(20);
 /// What a device said about a document is forgotten after so many days.
 const MORE_DAYS: u64 = 30;
 
@@ -517,6 +519,28 @@ impl Out {
         send(hub, key);
     }
 
+    /// Before the document `key` moves away from a device that can be asked (back where it came from, step 3 spec §11.5), and
+    /// once that device was told so: what was sent there and not answered yet is asked again, by its mid. What it wrote of
+    /// that, it answers as before, and that is done here; the rest it refuses now, and goes along with the document. `Err`:
+    /// why it could not be asked.
+    pub(crate) async fn settle_sent(&self, hub: &Arc<Hub>, key: &Key) -> Result<(), String> {
+        if let Some(t) = self.tasks.lock().unwrap().remove(key) {
+            t.abort();
+        }
+        let sent: Vec<Item> = self.kept.lock().unwrap().of(key).filter(|i| i.sent && i.state == How::Waiting).cloned().collect();
+        for item in sent {
+            let r = timeout(SETTLE_WAIT, give(hub, &item)).await.map_err(|_| "offline".to_string())?;
+            let end = match end_of(&r) {
+                End::Never(why) if why == crate::docs_moved::MOVED => continue,
+                End::Later(why) => return Err(why),
+                end => end,
+            };
+            let (h, k) = (hub.clone(), key.clone());
+            let _ = tokio::task::spawn_blocking(move || h.docs_out.heard_of(&k, &item.mid, &end)).await;
+        }
+        Ok(())
+    }
+
     /// A device lets itself be written to again.
     pub(crate) fn again(&self) {
         self.again.send_modify(|n| *n += 1);
@@ -709,6 +733,11 @@ async fn tell_left(hub: &Hub) {
         left.clone_from(&now);
         hub.emit(json!({"event": "docs_out", "devices": now}), &None).await;
     }
+}
+
+/// Sends what `key` has again, after it was stopped for a switch that did not happen.
+pub(crate) fn send_again(hub: &Arc<Hub>, key: &Key) {
+    send(hub, key.clone());
 }
 
 /// Starts sending what `key` has, unless that goes on.
@@ -929,7 +958,8 @@ async fn read(hub: &Arc<Hub>, v: &Value) -> Result<Value> {
         let (term, path) = (a.term.clone(), a.path.clone());
         match what {
             "notes" => ask(Op::DocNotes { term, path }).await?.1,
-            "log" => ask(Op::DocLog { term, path, v: 0 }).await?.1,
+            // Of step 3 each version says who and what it changed (step 3 spec §8.3); one of step 2 does not hear the `v`.
+            "log" => ask(Op::DocLog { term, path, v: 3 }).await?.1,
             "asks" => ask(Op::DocAsks { term, path }).await?.1,
             "compare" => {
                 let (ra, rb) = (v["a"].as_str().unwrap_or_default(), v["b"].as_str().unwrap_or_default());

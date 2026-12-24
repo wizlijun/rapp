@@ -36,6 +36,8 @@ const MOST_PARTS: usize = 256 * 1024;
 /// The waits before the first device is tried again, the last one from then on.
 const WAITS: [u64; 6] = [5, 15, 30, 60, 120, 300];
 const TELL_WAIT: Duration = Duration::from_secs(10);
+/// The answer of a device to a write of a document that is kept on another one now.
+pub(crate) const MOVED: &str = "moved";
 /// The device it is on is taken to be away when it does not answer in so long (§11.1).
 const PING_WAIT: Duration = Duration::from_secs(3);
 /// A move of a move of … is followed so far.
@@ -297,37 +299,61 @@ async fn switch(hub: &Arc<Hub>, v: &Value) -> Result<Value> {
     }
     let to_host = hub.host(&to_id)?;
     let from_host = hub.host(a.id)?;
-    // Only while the one it is on cannot be asked (§11.1, N14): else two would keep it, and what is on its way there now
-    // would be written on both.
-    let ping = timeout(PING_WAIT, BESIDE.scope(true, hub.request(&from_host, &Op::Ping))).await;
-    if matches!(ping, Ok(Ok(_))) {
-        return Ok(json!({"event":"doc_switch","ok":false,"error":"online"}));
-    }
     let key: Key = (a.id.to_string(), rapp_docs::doc_id(&a.path));
     let home = a.home.clone();
     let h = home.clone();
     let list = tokio::task::spawn_blocking(move || load(&h)).await?;
     let mut to_path = v["to"]["path"].as_str().unwrap_or_default().to_string();
+    let back = came_from(&list, &key).filter(|s| s.from.id == to_id && (to_path.is_empty() || s.from.path == to_path));
     if to_path.is_empty() {
         // Back to where it came from.
-        to_path = came_from(&list, &key).filter(|s| s.from.id == to_id).map(|s| s.from.path).context("missing path")?;
+        to_path = back.as_ref().map(|s| s.from.path.clone()).context("missing path")?;
+    }
+    // Only while the one it is on cannot be asked (§11.1, N14): else two would keep it, and what is on its way there now
+    // would be written on both. Back where it came from it may be while both can be asked (§11.5): then the one it leaves
+    // is told first, so that it takes no writes from then on, and what was on its way there is settled before it moves.
+    let ping = timeout(PING_WAIT, BESIDE.scope(true, hub.request(&from_host, &Op::Ping))).await;
+    let online = matches!(ping, Ok(Ok(_)));
+    if online && back.is_none() {
+        return Ok(json!({"event":"doc_switch","ok":false,"error":"online"}));
+    }
+    let at = now_ms();
+    let leave = |to: Option<DocTo>| Op::DocMoved { term: a.term.clone(), path: a.path.clone(), to };
+    if online {
+        let to = DocTo { device: to_id.clone(), name: to_host.name.clone(), path: to_path.clone(), at };
+        if let Err(e) = BESIDE.scope(true, hub.request(&from_host, &leave(Some(to)))).await {
+            return Ok(json!({"event":"doc_switch","ok":false,"error":why(&e)}));
+        }
+        if let Err(e) = hub.docs_out.settle_sent(hub, &key).await {
+            // It takes writes again, and nothing moved.
+            let _ = BESIDE.scope(true, hub.request(&from_host, &leave(None))).await;
+            docs_out::send_again(hub, &key);
+            return Ok(json!({"event":"doc_switch","ok":false,"error":e}));
+        }
     }
     let rev = copy_of(hub, &from_v).await?.map(|b| rapp_docs::rev(&b)).unwrap_or_default();
     let from = DocFrom { device: a.id.into(), name: from_host.name.clone(), path: a.path.clone(), rev: rev.clone(), n: 0 };
     let op = Op::DocTake { term: String::new(), path: to_path.clone(), from };
     let r = match BESIDE.scope(true, hub.request(&to_host, &op)).await {
         Ok((_, r, _)) => r,
-        Err(e) => return Ok(json!({"event":"doc_switch","ok":false,"error":why(&e)})),
+        Err(e) => {
+            if online {
+                let _ = BESIDE.scope(true, hub.request(&from_host, &leave(None))).await;
+                docs_out::send_again(hub, &key);
+            }
+            return Ok(json!({"event":"doc_switch","ok":false,"error":why(&e)}));
+        }
     };
     let fits = |s: &&str| res_addr::parse(s).is_some_and(|(d, _, p)| d == to_id && p == to_path);
     let addr = r["addr"].as_str().filter(fits).map_or_else(|| res_addr::format(&to_id, NO_TERM, &to_path), String::from);
     let s = Switch {
         from: Place { id: a.id.into(), name: from_host.name, addr: v["from"]["addr"].as_str().unwrap_or_default().into(), path: a.path.clone() },
         to: Place { id: to_id.clone(), name: to_host.name, addr: addr.clone(), path: to_path },
-        at: now_ms(),
+        at,
         rev,
         n: 0,
-        told: false,
+        // The one it leaves was told just now.
+        told: online,
     };
     let (h, s2) = (home.clone(), s.clone());
     let kept = tokio::task::spawn_blocking(move || {

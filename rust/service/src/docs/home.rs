@@ -252,6 +252,19 @@ impl Docs {
         err(NOT_HERE)
     }
 
+    /// A document of this computer that `doc_find` finds, at `asked` (step 3 spec §11.3): in a root it knows of the same vault
+    /// or repository (`homes.json`), where documents may be written, not too big. A device that logged in may read it and
+    /// its versions before it takes it, as the phone compares it then; nothing of it is kept open for that, nor written.
+    /// Blocks.
+    pub(super) fn found(&self, asked: &Path) -> Option<PathBuf> {
+        let s = &self.shared;
+        let (user, data) = (user_home().ok()?, s.data());
+        let (real, size) = fit(asked, &user, &data).ok()?;
+        let (home, root) = home_of(&real)?;
+        let known = s.roots().into_iter().any(|r| r.root == root && r.vault == home.vault && r.git == home.git);
+        (known && size <= MAX_BYTES && place::may(&real, &user, &data).is_ok()).then_some(real)
+    }
+
     /// `doc_take` (§11.4): this computer keeps the document at `real` from now on, instead of `from`: kept open, a version of
     /// it now. Not a byte of it is written, and it is not kept on another one any more. Blocks.
     pub(super) fn take(&self, real: &Path, from: &DocFrom) -> Value {

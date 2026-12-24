@@ -96,7 +96,7 @@ async fn begin(state: &Arc<State>, peer: &Peer, term: &str, path: &str, knows: u
         return Err(crate::components::off_reply(ID));
     }
     let real = if knows >= 2 {
-        locate(state, peer, term, path).await?.real
+        locate(state, peer, term, path, false).await?.real
     } else {
         of_session(state, peer, term, path).await?
     };
@@ -216,7 +216,7 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path, rev): (
         if let Some(no) = state.docs.refuses(state, &op).await {
             return Err(no);
         }
-        let at = locate(state, peer, term, path).await?;
+        let at = locate(state, peer, term, path, true).await?;
         state.docs.get(&at, rev).await
     };
     let found = timeout(FIRST_WAIT, found).await.unwrap_or_else(|_| Err(err(NOT_READY)));
@@ -262,7 +262,7 @@ async fn asked(state: &Arc<State>, peer: &Peer, op: Op) -> Value {
             let asked = asked_path(path);
             At { real: std::fs::canonicalize(&asked).unwrap_or(asked), term: term.into(), open: false }
         }),
-        (Some((term, path)), _) => locate(state, peer, term, path).await,
+        (Some((term, path)), op) => locate(state, peer, term, path, matches!(op, Op::DocLog { .. })).await,
         (None, _) => crate::term::allowed(state).map(|_| nowhere()).map_err(|e| err(&e)),
     };
     match at {
@@ -297,8 +297,8 @@ fn nowhere() -> At {
 }
 
 /// The document `path` of session `term`, for another device: the check `doc_watch` does, but one that is kept open needs
-/// no session. `Err` is the refusal as a reply.
-async fn locate(state: &Arc<State>, peer: &Peer, term: &str, path: &str) -> Result<At, Value> {
+/// no session. `read`: only to be read, and then also one that `doc_find` finds here. `Err` is the refusal as a reply.
+async fn locate(state: &Arc<State>, peer: &Peer, term: &str, path: &str, read: bool) -> Result<At, Value> {
     crate::term::allowed(state).map_err(|e| err(&e))?;
     let (docs, asked) = (state.docs.clone(), asked_path(path));
     let kept = move || docs.shared.open_at(&asked).map(|p| (std::fs::metadata(&p).map_or(0, |m| m.len()), p));
@@ -308,9 +308,15 @@ async fn locate(state: &Arc<State>, peer: &Peer, term: &str, path: &str) -> Resu
         }
         return Ok(At { real, term: term.into(), open: true });
     }
-    // A command of another computer has no terminal here: it reaches what is kept open only (step 3 spec §5.4).
+    // A command of another computer has no terminal here: it reaches what is kept open only (step 3 spec §5.4). What it
+    // only reads may also be what `doc_find` found, as a phone compares it before it switches to this computer (§11.3).
     if term.is_empty() {
-        return Err(err("not open"));
+        let (docs, asked) = (state.docs.clone(), asked_path(path));
+        let found = tokio::task::spawn_blocking(move || docs.found(&asked)).await.ok().flatten();
+        return match found {
+            Some(real) if read => Ok(At { real, term: String::new(), open: false }),
+            _ => Err(err("not open")),
+        };
     }
     Ok(At { real: of_session(state, peer, term, path).await?, term: term.into(), open: false })
 }

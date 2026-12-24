@@ -180,9 +180,15 @@ async fn on_another_computer() {
     let (code, _, err) = cli(&b, &["put", "plan.md", "--on", "mini", "--base", &base], &DOC.replace("We look at it twice.", "We look on Fridays.")).await;
     assert!(code == 2 && err.contains("We look on Mondays."), "{code} {err}");
     assert_eq!(text(&f), theirs);
-    // Not kept open there: refused, and told what to do.
+    // Not kept open there, in the same vault: it may be read, as a phone compares it before a switch (§11.3), not written.
     let other = a.file("other.md", "# Other\n");
-    let (code, _, err) = cli(&b, &["get", &other, "--on", "mini"], "").await;
+    let (code, out, err) = cli(&b, &["get", &other, "--on", "mini"], "").await;
+    assert_eq!((code, out.as_str()), (0, "# Other\n"), "{err}");
+    // Not in a vault or a repository it knows: not even read.
+    let loose = tempfile::tempdir().unwrap();
+    let loose_file = std::fs::canonicalize(loose.path()).unwrap().join("loose.md");
+    std::fs::write(&loose_file, "# Loose\n").unwrap();
+    let (code, _, err) = cli(&b, &["get", loose_file.to_str().unwrap(), "--on", "mini"], "").await;
     assert!(code == 1 && err.contains("rapp doc open"), "{code} {err}");
     let (code, _, err) = cli(&b, &["put", &other, "--on", "mini", "--base", &rapp_docs::rev(b"# Other\n")], "# Other, mine\n").await;
     assert!(code == 1 && err.contains("rapp doc open"), "{code} {err}");

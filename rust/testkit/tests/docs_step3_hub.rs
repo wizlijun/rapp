@@ -43,6 +43,10 @@ struct State {
     find: Option<Value>,
     /// What a change that was written says besides: `merged` (step 3 spec §12.1).
     merged: bool,
+    /// A change is written, and its answer never comes: the line broke on its way back. Asked again, it is answered.
+    stall: bool,
+    /// Told that the document is kept on another one: a change it did not do is refused.
+    moved: bool,
 }
 
 struct Desk {
@@ -145,6 +149,7 @@ async fn serve(st: Arc<Mutex<State>>, told: watch::Sender<u64>, op: Value, mut s
                 let mid = op["mid"].as_str().unwrap().to_string();
                 match st.done.get(&mid).cloned() {
                     Some(r) => r,
+                    None if st.moved => err("moved"),
                     None => {
                         let word = |k: &str| op["edit"][k].as_str().unwrap_or_default().to_string();
                         let edit = Edit { heading: word("heading"), old: word("old"), new: word("new"), before: word("before"), after: word("after") };
@@ -162,11 +167,18 @@ async fn serve(st: Arc<Mutex<State>>, told: watch::Sender<u64>, op: Value, mut s
                             None => err("not handed over"),
                         };
                         st.done.insert(mid, r.clone());
-                        r
+                        if st.stall {
+                            Value::Null
+                        } else {
+                            r
+                        }
                     }
                 }
             };
             told.send_modify(|n| *n += 1);
+            if r.is_null() {
+                return tokio::time::sleep(Duration::from_secs(120)).await;
+            }
             reply(&mut s, &r).await
         }
         "doc_find" => {
@@ -175,7 +187,9 @@ async fn serve(st: Arc<Mutex<State>>, told: watch::Sender<u64>, op: Value, mut s
         }
         "doc_take" => {
             let r = {
-                let st = st.lock().unwrap();
+                let mut st = st.lock().unwrap();
+                // Kept here again, if it was told otherwise.
+                st.moved = false;
                 match st.docs.get(&path) {
                     Some(t) => ok(json!({"addr": format!("rapp://{OTHER}/doc:{}", path), "rev": rev(t.as_bytes()), "n": st.log.len()})),
                     None => err("not here"),
@@ -191,7 +205,11 @@ async fn serve(st: Arc<Mutex<State>>, told: watch::Sender<u64>, op: Value, mut s
             };
             reply(&mut s, &r).await
         }
-        "doc_hold" | "doc_moved" => reply(&mut s, &ok(json!({}))).await,
+        "doc_moved" => {
+            st.lock().unwrap().moved = !op["to"].is_null();
+            reply(&mut s, &ok(json!({}))).await
+        }
+        "doc_hold" => reply(&mut s, &ok(json!({}))).await,
         _ => reply(&mut s, &err("unknown op")).await,
     }
 }
@@ -588,4 +606,43 @@ async fn a_bad_hold_is_dropped_without_a_word() {
         assert_ne!(v["event"], "error", "{v}");
     }
     assert!(desk.seen("doc_hold").is_empty());
+}
+
+/// Back where it came from while both can be asked (§11.5): the one it leaves is told first, and the change that was on
+/// its way there is asked again there: it was written there, so it is not written on the other one too.
+#[tokio::test]
+async fn back_while_both_can_be_asked_and_what_was_on_its_way() {
+    let key = Key::new_local();
+    let (desk, other, there) = two_with_one_document(&key).await;
+    let (mut p, gate) = phone_of(&key, &desk, &other).await;
+    gate.close();
+    let r = p.call(json!({"cmd":"doc_switch","from":{"id":DESK,"addr":addr("/d/a.md")},"to":{"id":OTHER,"path":"/e/a.md"}})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let new_addr = r["addr"].as_str().unwrap().to_string();
+    gate.open();
+    // A change goes there; its answer does not come back.
+    other.set(|st| st.stall = true);
+    let mid = change_it(&mut p, OTHER, &new_addr, edit("first step", "1st")).await;
+    other.until("sent", |st| st.seen.iter().any(|o| o["op"] == "doc_put" && o["mid"] == mid.as_str())).await;
+    other.set(|st| st.stall = false);
+    // Not to another one while both can be asked.
+    desk.set(|st| st.find = Some(ok(json!({"path":"/d/a.md","rev":rev(DOC.as_bytes()),"n":1,"size":DOC.len(),"at":1}))));
+    let r = p.call(json!({"cmd":"doc_switch","from":{"id":OTHER,"addr":new_addr},"to":{"id":"999999999","path":"/x.md"}})).await;
+    assert_eq!(r["ok"], false, "{r}");
+    let r = p.call(json!({"cmd":"doc_switch","from":{"id":OTHER,"addr":new_addr},"to":{"id":DESK,"path":""}})).await;
+    assert_eq!((&r["ok"], &r["id"]), (&json!(true), &json!(DESK)), "{r}");
+    // Told before the other one took it.
+    let seen_there = other.seen("doc_moved");
+    assert_eq!((seen_there.len(), &seen_there[0]["to"]["device"]), (1, &json!(DESK)), "{seen_there:?}");
+    assert_eq!(desk.seen("doc_take").len(), 1);
+    // The one on its way was asked again there, by its mid, and is done: it is not written where it is now.
+    all_gone(&mut p, 2 * SOON).await;
+    assert_eq!(other.seen("doc_put").iter().filter(|o| o["mid"] == mid.as_str()).count(), 2);
+    assert!(desk.seen("doc_put").is_empty(), "{:?}", desk.seen("doc_put"));
+    assert_eq!(other.text("/e/a.md"), there.replace("first step", "1st"));
+    assert_eq!(desk.text("/d/a.md"), DOC);
+    // What is changed now goes to the first one.
+    let later = change_it(&mut p, DESK, &addr("/d/a.md"), edit("second step", "2nd")).await;
+    desk.until("written", |st| st.docs["/d/a.md"].contains("2nd")).await;
+    assert!(desk.seen("doc_put").iter().all(|o| o["mid"] == later.as_str()));
 }
