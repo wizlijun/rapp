@@ -23,6 +23,9 @@ pub(super) struct Open {
     pub at: u64,
     pub term: String,
     pub title: String,
+    /// The computer it was kept on before this one took it (step 3 spec §11.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<rapp_net::msg::DocFrom>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,6 +58,22 @@ impl Shared {
             *docs = next;
         }
         Ok(said)
+    }
+
+    /// Keeps `new` open, in the place of the same one; false when there are too many, or it could not be kept.
+    pub(super) fn keep_open(&self, new: Open) -> bool {
+        let done = self.on_list(|l| {
+            l.retain(|o| o.path != new.path);
+            let fits = l.len() < MOST;
+            if fits {
+                l.push(new);
+            }
+            (fits, fits)
+        });
+        if done.as_ref().is_ok_and(|d| *d) {
+            self.changed_list();
+        }
+        done.unwrap_or(false)
     }
 
     /// Those that are kept open, in the order they were opened.
@@ -91,7 +110,7 @@ impl Docs {
             Ok(_) => {}
             Err(_) => return err("no file"),
         }
-        let new = Open { path: real.clone(), at: now_ms(), term: term.into(), title: title.into() };
+        let new = Open { path: real.clone(), at: now_ms(), term: term.into(), title: title.into(), from: None };
         let done = s.on_list(|l| {
             l.retain(|o| o.path != real);
             let fits = l.len() < MOST;

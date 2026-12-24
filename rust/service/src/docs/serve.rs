@@ -236,9 +236,14 @@ async fn asked(state: &Arc<State>, peer: &Peer, op: Op) -> Value {
     if let Some(no) = state.docs.refuses(state, &op).await {
         return no;
     }
-    let at = match place_of(&op) {
-        Some((term, path)) => locate(state, peer, term, path).await,
-        None => crate::term::allowed(state).map(|_| nowhere()).map_err(|e| err(&e)),
+    let at = match (place_of(&op), &op) {
+        // Not by what a terminal handed over: by the path (step 3 spec §12.1); what may be done there, they say.
+        (Some((term, path)), Op::DocTake { .. } | Op::DocMoved { .. }) => crate::term::allowed(state).map_err(|e| err(&e)).map(|_| {
+            let asked = asked_path(path);
+            At { real: std::fs::canonicalize(&asked).unwrap_or(asked), term: term.into(), open: false }
+        }),
+        (Some((term, path)), _) => locate(state, peer, term, path).await,
+        (None, _) => crate::term::allowed(state).map(|_| nowhere()).map_err(|e| err(&e)),
     };
     let who = Who { name: peer.name.clone().or_else(|| peer.id.clone()), how: How::App, cli: false, term: None, from: None };
     match at {
