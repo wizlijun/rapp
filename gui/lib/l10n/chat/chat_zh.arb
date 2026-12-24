@@ -67,5 +67,6 @@
   "chatRoleGardener": "畅想家",
   "chatUnseen": "{n} 句没看过",
   "chatAnswerHint": "说一句，或写要怎么改…",
-  "chatAnswerNot": "没送到 · 它可能已经不在等这一问了，进终端看看"
+  "chatAnswerNot": "没送到 · 它可能已经不在等这一问了，进终端看看",
+  "chatWaitsFor": "{name} 等你"
 }

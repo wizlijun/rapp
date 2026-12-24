@@ -329,6 +329,7 @@ class _ChatPageState extends State<ChatPage> {
         if (waits)
           ChatPinnedAsk(
             ask: host.ask!,
+            who: _name,
             child: widget.askCard?.call(context, host) ??
                 Align(
                   alignment: Alignment.centerLeft,
@@ -338,6 +339,7 @@ class _ChatPageState extends State<ChatPage> {
                 ),
           ),
         if (waits && widget.answer != null) ...[
+          _barLineText(context, w.chatAnswering(host.ask!.msg), const Key('chat-answering')),
           if (_answerNot) _barLineText(context, context.chatWords.chatAnswerNot, const Key('chat-answer-not')),
           Padding(
             key: const Key('chat-reply-bar'),
@@ -387,11 +389,15 @@ class _ChatPageState extends State<ChatPage> {
           else
             const SizedBox(width: 12),
           Expanded(
-            child: Text([_name, _deviceName, if (roles.isNotEmpty) roles].join(' · '),
-                key: const Key('chat-title'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(_name,
+                  key: const Key('chat-title'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+              Text([_deviceName, if (roles.isNotEmpty) roles].join(' · '),
+                  key: const Key('chat-subtitle'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.muted)),
+            ]),
           ),
           if (widget.onTerminal != null)
             TextButton(key: const Key('chat-terminal'), onPressed: _terminal, child: Text(w.chatGoTerminal, style: style.copyWith(color: t.on))),
@@ -419,7 +425,7 @@ class _ChatPageState extends State<ChatPage> {
     return Container(
       key: key,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      color: t.fade(t.muted, .12),
+      decoration: BoxDecoration(color: chatTint(t, t.muted, .12), border: t.eink ? Border(bottom: t.side(t.line)) : null),
       child: Row(children: [
         Expanded(child: Text(text, style: style.copyWith(color: t.text))),
         if (action != null) TextButton(onPressed: action.$2, child: Text(action.$1)),
@@ -509,7 +515,8 @@ class _ChatPageState extends State<ChatPage> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(color: t.fade(t.on, .14), borderRadius: BorderRadius.circular(t.r)),
+          decoration: BoxDecoration(
+              color: chatTint(t, t.on, .14), border: t.eink ? Border.fromBorderSide(t.side(t.line)) : null, borderRadius: BorderRadius.circular(t.r)),
           child: Text(text, style: style.copyWith(color: t.text)),
         ),
         if (outcome != null)

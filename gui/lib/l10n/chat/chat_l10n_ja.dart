@@ -243,4 +243,9 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get chatAnswerNot => '届いていません · もうこの質問を待っていないかもしれません。ターミナルを見てください';
+
+  @override
+  String chatWaitsFor(String name) {
+    return '$name があなたを待っています';
+  }
 }

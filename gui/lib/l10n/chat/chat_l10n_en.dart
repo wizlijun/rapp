@@ -267,4 +267,9 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get chatAnswerNot => 'Not sent · the question may be gone; look in the terminal';
+
+  @override
+  String chatWaitsFor(String name) {
+    return '$name is waiting for you';
+  }
 }

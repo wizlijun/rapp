@@ -243,4 +243,9 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get chatAnswerNot => '没送到 · 它可能已经不在等这一问了，进终端看看';
+
+  @override
+  String chatWaitsFor(String name) {
+    return '$name 等你';
+  }
 }

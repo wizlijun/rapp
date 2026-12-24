@@ -68,5 +68,6 @@
   "chatRoleGardener": "ガーデナー",
   "chatUnseen": "未読 {n} 件",
   "chatAnswerHint": "ひとこと、または直してほしい点を…",
-  "chatAnswerNot": "届いていません · もうこの質問を待っていないかもしれません。ターミナルを見てください"
+  "chatAnswerNot": "届いていません · もうこの質問を待っていないかもしれません。ターミナルを見てください",
+  "chatWaitsFor": "{name} があなたを待っています"
 }

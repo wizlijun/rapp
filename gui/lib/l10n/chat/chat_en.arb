@@ -354,5 +354,14 @@
   "chatAnswerNot": "Not sent · the question may be gone; look in the terminal",
   "@chatAnswerNot": {
     "description": "回答没送到（问题过期、连不上）"
+  },
+  "chatWaitsFor": "{name} is waiting for you",
+  "@chatWaitsFor": {
+    "description": "钉住的等你卡片第一行：谁在等你",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
   }
 }
