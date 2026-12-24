@@ -331,6 +331,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn what_rapp_writes_keeps_a_crew_off_local() {
         let r = rig();
@@ -346,6 +347,7 @@ mod tests {
         assert!(w.contains(&json!("~/.cargo/registry")), "{w:?}");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn a_claude_with_the_file_or_its_text_is_sandboxed() {
         let r = rig();
@@ -389,6 +391,7 @@ mod tests {
         assert_eq!(judged(&format!("claude --model x --settings {fd} --name 'a b' --settings=y")), "claude --model x --name 'a b'");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn each_way_of_letting_local_in_is_not_sandboxed() {
         let r = rig();
@@ -427,6 +430,7 @@ mod tests {
         assert!(r.ok(&r.inline(&s)));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn where_it_starts_can_undo_it() {
         let r = rig();
@@ -457,5 +461,24 @@ mod tests {
         std::fs::remove_file(above.join("settings.json")).unwrap();
         std::fs::write(r.cwd.join(".mcp.json"), "{}").unwrap();
         assert!(!r.ok(&line), ".mcp.json");
+    }
+
+    /// Claude Code has no sandbox on Windows: what `rapp term open --sandbox` starts there is no crew in one, and is
+    /// asked of a person as any agent is.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_claude_with_the_settings_is_still_asked() {
+        use super::super::decide::{decide_line, Decision};
+        use super::super::kind::classify_line;
+        use super::super::test_fs::{at, none};
+        use rapp_net::trust::{Open, Trust};
+        let r = rig();
+        let f = r.file();
+        let t = Trust { open: vec![Open { kind: "claude".into(), since: 1, device: "d".into(), text: None }] };
+        for line in [format!("claude --settings '{}' --model x", f.display()), r.inline(&r.given())] {
+            let boxed = r.ok(&line);
+            assert!(!boxed, "{line}");
+            assert_eq!(decide_line(&classify_line(&line, &at(), &none()), &t, true, boxed), Decision::Ask, "{line}");
+        }
     }
 }

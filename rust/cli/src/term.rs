@@ -1364,7 +1364,7 @@ mod tests {
         match p(&["open", "--sandbox", "--", "claude", "--model", "x"]) {
             Ok((What::Open { argv, .. }, _)) => {
                 assert_eq!((argv[0].as_str(), argv[1].as_str(), &argv[3..]), ("claude", "--settings", &words(&["--model", "x"])[..]), "{argv:?}");
-                assert!(argv[2].ends_with("/crew-sandbox.json"), "{argv:?}");
+                assert!(std::path::Path::new(&argv[2]).ends_with("local/crew-sandbox.json"), "{argv:?}");
             }
             r => panic!("{r:?}"),
         }
