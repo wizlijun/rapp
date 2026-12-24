@@ -84,7 +84,11 @@ class ChatHost {
     this.staleAt,
     this.error,
     this.oldDevice = false,
+    this.seenAt,
   });
+
+  /// When the owner last saw this chat (Unix seconds); null: never.
+  final int? seenAt;
 
   /// The device's id, and its name as this side calls it.
   final String device, deviceName;
@@ -155,6 +159,7 @@ class ChatHost {
       staleAt: _int(v['stale_at']),
       error: _str(v['error']),
       oldDevice: v['old_device'] == true,
+      seenAt: _int(v['seen_at']),
     );
   }
 }
