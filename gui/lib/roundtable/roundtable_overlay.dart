@@ -424,7 +424,13 @@ class RtNarrowList extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(minHeight: 64),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: h.status == ChatStatus.needsYou ? t.fade(t.attention, .10) : null,
+            // chatTint: no wash on Paper (t.fade does not fade there and turns the row solid); a line there instead.
+            decoration: h.status == ChatStatus.needsYou
+                ? BoxDecoration(
+                    color: chatTint(t, t.attention, .10),
+                    border: t.eink ? Border(left: BorderSide(color: t.attention, width: 3)) : null,
+                  )
+                : null,
             child: Row(children: [
               RtAvatar(host: h, size: 40),
               const SizedBox(width: 12),
