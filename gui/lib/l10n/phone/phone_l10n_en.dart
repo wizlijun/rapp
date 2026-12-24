@@ -1808,4 +1808,199 @@ class PhoneL10nEn extends PhoneL10n {
   String docRestoreAt(String time) {
     return 'Go back to the $time version';
   }
+
+  @override
+  String get docEditSection => 'Edit section';
+
+  @override
+  String get docEditWhole => 'Edit whole document';
+
+  @override
+  String get docWholeTooLong => 'Too long to edit as a whole. Edit a section instead.';
+
+  @override
+  String get docNoSection => 'This document has no headings, so it can\'t be edited by section';
+
+  @override
+  String docHeld(String device, String section) {
+    return '$device is editing \"$section\"';
+  }
+
+  @override
+  String docHeldWhole(String device) {
+    return '$device is editing the whole document';
+  }
+
+  @override
+  String docSavedMerged(String device) {
+    return 'Saved to $device, together with the other changes';
+  }
+
+  @override
+  String get docPutBack => 'Your edit was overwritten. It has been put back.';
+
+  @override
+  String get docUndoPutBack => 'Undo';
+
+  @override
+  String get docKeepPutBack => 'Keep it';
+
+  @override
+  String get docCompareNow => 'Compare with now';
+
+  @override
+  String get docCompareThis => 'Compare with this one';
+
+  @override
+  String docUnchanged(String n) {
+    return '$n paragraphs unchanged';
+  }
+
+  @override
+  String docVersionOf(int n, String who) {
+    return 'Version $n · $who';
+  }
+
+  @override
+  String docVersionLine(String who, String section, int n) {
+    return '$who changed \"$section\" and $n more';
+  }
+
+  @override
+  String docVersionLineOne(String who, String section) {
+    return '$who changed \"$section\"';
+  }
+
+  @override
+  String docVersionOnComputer(String section, int n) {
+    return 'Changed \"$section\" and $n more on the computer';
+  }
+
+  @override
+  String docVersionOnComputerOne(String section) {
+    return 'Changed \"$section\" on the computer';
+  }
+
+  @override
+  String docVersionPutBack(String section) {
+    return 'Put back by rApp: \"$section\"';
+  }
+
+  @override
+  String get docByRApp => 'Put back by rApp';
+
+  @override
+  String docByTool(String tool, String where) {
+    return '$tool ($where)';
+  }
+
+  @override
+  String get docTopPart => 'the beginning';
+
+  @override
+  String docCompareNowTitle(int n) {
+    return 'Version $n and now';
+  }
+
+  @override
+  String docCompareTwoTitle(int a, int b) {
+    return 'Version $a and version $b';
+  }
+
+  @override
+  String docSumChanged(int n) {
+    return '$n changed';
+  }
+
+  @override
+  String docSumAdded(int n) {
+    return '$n added';
+  }
+
+  @override
+  String docSumRemoved(int n) {
+    return '$n removed';
+  }
+
+  @override
+  String get docSumSame => 'No differences';
+
+  @override
+  String get docSentenceBoth => 'This sentence was changed on both sides';
+
+  @override
+  String get docKeepBothSentences => 'Keep both';
+
+  @override
+  String get docUseOther => 'Use another computer';
+
+  @override
+  String get docLooking => 'Looking for this document on your other computers…';
+
+  @override
+  String docFoundOn(String device, String time, int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n differences',
+      one: '1 difference',
+    );
+    return '$device: version of $time, $_temp0 from this phone';
+  }
+
+  @override
+  String get docFoundNone => 'None of your other computers has this document';
+
+  @override
+  String get docNoHome => 'This document is not in a vault or a Git repository, so other computers can\'t have it';
+
+  @override
+  String docUnsentGoes(int n, String device) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n changes not sent yet will go to $device',
+      one: '1 change not sent yet will go to $device',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String docMakeMain(String device) {
+    return 'Make $device the main one';
+  }
+
+  @override
+  String docSwitchAsk(String old) {
+    return 'Changes made on $old after this won\'t come over by themselves. Switch?';
+  }
+
+  @override
+  String docSwitched(String device, String date) {
+    return 'Now kept on $device (since $date)';
+  }
+
+  @override
+  String docMovedTo(String device) {
+    return 'This document is now kept on $device';
+  }
+
+  @override
+  String docBehind(String device, int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$device has $n changes made after the switch',
+      one: '$device has 1 change made after the switch',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get docBringOver => 'Bring over';
+
+  @override
+  String docSwitchBack(String device) {
+    return 'Switch back to $device';
+  }
 }
