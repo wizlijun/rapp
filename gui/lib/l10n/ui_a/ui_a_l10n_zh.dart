@@ -307,6 +307,11 @@ class UiAL10nZh extends UiAL10n {
   String get hostSettingsTool => 'AI 工具';
 
   @override
+  String hostSettingsToolUnguarded(String tool) {
+    return '用 $tool 时，Host 读得到这台电脑上 rApp 的数据，批准拦不住它。要拦，就用 Claude Code 并开沙箱';
+  }
+
+  @override
   String get hostSettingsStart => '启动命令';
 
   @override

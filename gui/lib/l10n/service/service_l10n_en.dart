@@ -44,6 +44,22 @@ class ServiceL10nEn extends ServiceL10n {
   String get svcCompAllowAll => 'The program is set to do everything without asking you. Change that back, then start it.';
 
   @override
+  String get svcCompClaudeNoSandbox => 'Claude Code for the Host has its sandbox off, so it could approve its own jobs. Turn the sandbox on, then start it.';
+
+  @override
+  String svcCompFixClaudeSandbox(String file) {
+    return 'In $file, set sandbox.enabled to true (add it if it is not there).';
+  }
+
+  @override
+  String svcCompFixClaudeSandboxOff(String file) {
+    return 'In $file, set sandbox.enabled to true.';
+  }
+
+  @override
+  String get svcCompFixClaudeSandboxInline => 'In the start command\'s --settings, set sandbox.enabled to true.';
+
+  @override
   String svcCompFixDropFlag(String flag) {
     return 'Remove $flag from the start command.';
   }

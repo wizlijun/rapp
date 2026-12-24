@@ -163,6 +163,30 @@ abstract class ServiceL10n {
   /// **'The program is set to do everything without asking you. Change that back, then start it.'**
   String get svcCompAllowAll;
 
+  /// code comp_claude_no_sandbox (host/check.rs NO_SANDBOX_SAY)
+  ///
+  /// In en, this message translates to:
+  /// **'Claude Code for the Host has its sandbox off, so it could approve its own jobs. Turn the sandbox on, then start it.'**
+  String get svcCompClaudeNoSandbox;
+
+  /// code comp_fix_claude_sandbox (host/check.rs: no file turns the sandbox on)
+  ///
+  /// In en, this message translates to:
+  /// **'In {file}, set sandbox.enabled to true (add it if it is not there).'**
+  String svcCompFixClaudeSandbox(String file);
+
+  /// code comp_fix_claude_sandbox_off (host/check.rs: a file turns it off)
+  ///
+  /// In en, this message translates to:
+  /// **'In {file}, set sandbox.enabled to true.'**
+  String svcCompFixClaudeSandboxOff(String file);
+
+  /// code comp_fix_claude_sandbox_inline (host/check.rs)
+  ///
+  /// In en, this message translates to:
+  /// **'In the start command\'s --settings, set sandbox.enabled to true.'**
+  String get svcCompFixClaudeSandboxInline;
+
   /// code comp_fix_drop_flag (host/check.rs: a flag in the start command)
   ///
   /// In en, this message translates to:

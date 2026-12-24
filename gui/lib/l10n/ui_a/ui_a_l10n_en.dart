@@ -355,6 +355,11 @@ class UiAL10nEn extends UiAL10n {
   String get hostSettingsTool => 'AI tool';
 
   @override
+  String hostSettingsToolUnguarded(String tool) {
+    return 'With $tool, the Host can read rApp\'s data on this computer, so approving cannot hold it back. To hold it back, use Claude Code with its sandbox on.';
+  }
+
+  @override
   String get hostSettingsStart => 'Start command';
 
   @override

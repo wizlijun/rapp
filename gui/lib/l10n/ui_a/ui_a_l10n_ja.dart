@@ -307,6 +307,11 @@ class UiAL10nJa extends UiAL10n {
   String get hostSettingsTool => 'AI ツール';
 
   @override
+  String hostSettingsToolUnguarded(String tool) {
+    return '$tool では、ホストがこのコンピュータの rApp のデータを読めるため、承認では止められません。止めるには、サンドボックスをオンにした Claude Code を使ってください';
+  }
+
+  @override
   String get hostSettingsStart => '起動コマンド';
 
   @override

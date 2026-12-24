@@ -98,6 +98,14 @@ String hostToolName(String program, Map? got) {
 }
 
 /// Whether [program] is one the user named: the device has a table and it is not in it (its skills go into AGENTS.md).
+/// Whether [program] cannot keep the Host out of rApp's data directory, where the approvals are (SF-261213-31 ②): every
+/// tool but Claude Code, whose sandbox does (the Host is not started without it). Codex has no setting that keeps a read
+/// out; OpenCode's shell has no sandbox; Antigravity's rules are not in the Host directory.
+bool hostToolUnguarded(String program) {
+  final p = program.trim().split(RegExp(r'[\\/]')).last.toLowerCase();
+  return p.isNotEmpty && p != 'claude' && p != 'claude.exe';
+}
+
 bool hostToolOwn(String program, Map? got) {
   final table = _table(got);
   return program.isNotEmpty && table.isNotEmpty && !table.any((t) => t['program'] == program);

@@ -306,6 +306,14 @@
   "hostSettingsDir": "Host folder",
   "hostSettingsDirHint": "Full path",
   "hostSettingsTool": "AI tool",
+  "hostSettingsToolUnguarded": "With {tool}, the Host can read rApp's data on this computer, so approving cannot hold it back. To hold it back, use Claude Code with its sandbox on.",
+  "@hostSettingsToolUnguarded": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
   "hostSettingsStart": "Start command",
   "hostSettingsTermName": "Terminal name",
   "hostSettingsPostNote": "Changing the folder or AI tool reopens the Host’s terminal once",
