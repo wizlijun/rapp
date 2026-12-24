@@ -226,6 +226,10 @@ class CanvasController extends ChangeNotifier {
     return lines.isEmpty ? null : lines.join('\n');
   }
 
+  /// [strip] has something to tell, not only where the picture comes from: the picture is old (the repo device cannot
+  /// be reached), or the center service is too old to have cards. On a computer only then does it stand out (canvas-top).
+  bool get stripWarns => _stale || (records.attached && !records.supported);
+
   /// What the page shows now, `live` included.
   Map<String, Object?>? get shown => _shown;
 
