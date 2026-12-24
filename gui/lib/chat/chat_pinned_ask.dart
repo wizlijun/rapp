@@ -13,8 +13,12 @@ import 'chat_model.dart';
 const chatAskSettle = Duration(milliseconds: 400);
 
 class ChatPinnedAsk extends StatefulWidget {
-  const ChatPinnedAsk({super.key, required this.ask, required this.child});
+  const ChatPinnedAsk({super.key, required this.ask, required this.child, this.answering = true});
   final ChatAsk ask;
+
+  /// 「你在回答：…」 before the question: what is typed or said now answers it (the chat page). False: the question
+  /// alone (a card that came out of a seat, before anyone answers).
+  final bool answering;
 
   /// The card's buttons, or a plain line when there are none.
   final Widget child;
@@ -63,7 +67,7 @@ class _ChatPinnedAskState extends State<ChatPinnedAsk> {
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       decoration: BoxDecoration(color: t.fade(t.attention, .10), border: Border(top: t.side(t.line))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Text(context.chatWords.chatAnswering(widget.ask.msg),
+        Text(widget.answering ? context.chatWords.chatAnswering(widget.ask.msg) : widget.ask.msg,
             key: const Key('chat-answering'), maxLines: 3, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text)),
         const SizedBox(height: 8),
         IgnorePointer(key: const Key('chat-ask-settle'), ignoring: !_armed, child: widget.child),

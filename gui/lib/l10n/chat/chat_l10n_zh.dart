@@ -326,4 +326,10 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get rtClose => '关闭';
+
+  @override
+  String get chatAnswerHint => '说一句，或写要怎么改…';
+
+  @override
+  String get chatAnswerNot => '没送到 · 它可能已经不在等这一问了，进终端看看';
 }

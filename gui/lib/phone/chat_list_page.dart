@@ -131,6 +131,7 @@ class _ChatListPageState extends State<ChatListPage> {
             host: h,
             onClose: () => Navigator.of(page).pop(),
             askCard: (context, host) => _askCard(context, host),
+            answer: (host, text) => _answer(page, host, text),
             hold: widget.state.voice == null ? null : (context, say) => _hold(context, h, say),
             onTerminal: () => _terminal(page, h),
           ),
@@ -150,13 +151,22 @@ class _ChatListPageState extends State<ChatListPage> {
     return true;
   }
 
+  /// The home page's card of what [host] waits on; none: nothing to answer from here.
+  HomeItem? _waitItem(BuildContext context, ChatHost host) => phoneHomeModel(widget.state, widget.nav, words: context.phoneWords)
+      .items
+      .where((i) => i.kind == HomeKind.waiting && i.termAt?.device == host.device && i.termAt?.term == host.term)
+      .firstOrNull;
+
+  /// Words typed while it waits: 「说一句」 of that card, the way its answers go (never 「说」, never taken for 「好」).
+  Future<bool> _answer(BuildContext context, ChatHost host, String text) async {
+    final item = _waitItem(context, host), term = host.term;
+    if (item == null || term == null) return false;
+    return widget.nav.replies.say(item.id, ReplyTarget(host.device, term), text);
+  }
+
   /// The phone card's buttons for what the Host waits on: the same card as on the home page.
   Widget _askCard(BuildContext context, ChatHost host) {
-    final s = widget.state;
-    final item = phoneHomeModel(s, widget.nav, words: context.phoneWords)
-        .items
-        .where((i) => i.kind == HomeKind.waiting && i.termAt?.device == host.device && i.termAt?.term == host.term)
-        .firstOrNull;
+    final item = _waitItem(context, host);
     if (item == null) return const SizedBox.shrink();
     final reply = _kit.cardReply(item);
     if (reply.kind == ReplyKind.none) return const SizedBox.shrink();

@@ -91,5 +91,7 @@
   "rtLoadFailed": "円卓を取得できません：{why}",
   "rtLoading": "Host を探しています…",
   "rtNoHosts": "まだ席についた Host はいません",
-  "rtClose": "閉じる"
+  "rtClose": "閉じる",
+  "chatAnswerHint": "ひとこと、または直してほしい点を…",
+  "chatAnswerNot": "届いていません · もうこの質問を待っていないかもしれません。ターミナルを見てください"
 }

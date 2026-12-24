@@ -37,6 +37,10 @@ class Rig {
   final chats = <({String device, String? draft, String? why})>[];
   int taps = 0;
 
+  /// The chat page's last answer slot, and what went the answer way (device, status number, words).
+  Future<bool> Function(ChatHost host, String text)? chatAnswer;
+  final answered = <(String, int?, String)>[];
+
   Widget chatPage({
     Key? key,
     required ChatSource source,
@@ -47,10 +51,12 @@ class Rig {
     String? draft,
     String? draftWhy,
     Widget Function(BuildContext context, ChatHost host)? askCard,
+    Future<bool> Function(ChatHost host, String text)? answer,
     bool Function()? onTerminal,
     MetricBoard? metrics,
   }) {
     chats.add((device: device, draft: draft, why: draftWhy));
+    chatAnswer = answer;
     return Material(key: Key('chat-$device'), child: Column(children: [?top, Text('chat of $device')]));
   }
 
@@ -60,7 +66,10 @@ class Rig {
           controller: c,
           source: chat,
           voice: () => voice,
-          answer: (_, _, _) async => false,
+          answer: (h, ask, text) async {
+            answered.add((h.device, ask.seq, text));
+            return true;
+          },
           actions: (context, h) => TextButton(key: Key('ans-${h.device}'), onPressed: () => taps++, child: Text('好 ${h.ask?.seq}')),
           tell: told.add,
           chatPage: chatPage,
@@ -89,7 +98,7 @@ void main() {
     await r.pump(tester);
     expect(find.byKey(const Key('rt-card-b')), findsOneWidget, reason: 'the one waiting longest');
     expect(find.byKey(const Key('rt-card-a')), findsNothing);
-    expect(find.byKey(const Key('rt-card-ask')), findsOneWidget);
+    expect(find.byKey(const Key('chat-answering')), findsOneWidget);
     // Answered: the next comes out by itself.
     r.chat.hosts = [waiting('a', 0, '阿树', '删掉旧备份？', 500), hostJson('b', 1, name: '阿远')];
     await r.c.round();
@@ -112,6 +121,22 @@ void main() {
     // Nobody has begun to answer: not 「你在回答：…」.
     expect(find.textContaining(w.chatAnswering('')), findsNothing);
     expect(find.textContaining('小布'), findsNothing);
+    await tester.pump(chatAskSettle);
+    r.c.dispose();
+  });
+
+  testWidgets('words_on_the_chat_page_of_one_who_waits_go_the_answer_way', (tester) async {
+    final r = Rig([waiting('a', 0, '阿树', '删吗？', 100, seq: 7), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Aa'));
+    await tester.pumpAndSettle();
+    expect(r.chats.last.device, 'a');
+    final answer = r.chatAnswer!;
+    expect(await answer(r.c.hostOf('a')!, '先别删，挪到 /backup'), isTrue);
+    expect(r.answered, [('a', 7, '先别删，挪到 /backup')], reason: 'with the question the app has now');
+    // One that no longer waits: nothing goes, the words stay in the box.
+    expect(await answer(r.c.hostOf('b')!, 'x'), isFalse);
+    expect(r.answered, hasLength(1));
     await tester.pump(chatAskSettle);
     r.c.dispose();
   });

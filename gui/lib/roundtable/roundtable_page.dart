@@ -402,6 +402,12 @@ class _RoundtableViewState extends State<RoundtableView> {
       draft: _draft,
       draftWhy: _why,
       askCard: (context, h) => widget.actions(context, h) ?? const SizedBox.shrink(),
+      // While it waits, what is typed or said on its chat page answers that question (spec §5.6, §9 rule 4): the same way
+      // a hold on its avatar does, with the question as the app has it now; never 「说」, never taken for 「好」.
+      answer: (h, text) async {
+        final ask = (_c.hostOf(h.device) ?? h).ask;
+        return ask != null && await widget.answer(h, ask, text);
+      },
       onTerminal: widget.onTerminal == null || host == null ? null : () => widget.onTerminal!(_c.hostOf(device) ?? host),
       metrics: _c.metricBoard,
     );

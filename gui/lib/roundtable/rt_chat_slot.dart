@@ -22,6 +22,7 @@ typedef RtChatPageBuilder = Widget Function({
   String? draft,
   String? draftWhy,
   Widget Function(BuildContext context, ChatHost host)? askCard,
+  Future<bool> Function(ChatHost host, String text)? answer,
   bool Function()? onTerminal,
   MetricBoard? metrics,
 });
@@ -37,6 +38,7 @@ Widget rtChatPage({
   String? draft,
   String? draftWhy,
   Widget Function(BuildContext context, ChatHost host)? askCard,
+  Future<bool> Function(ChatHost host, String text)? answer,
   bool Function()? onTerminal,
   MetricBoard? metrics,
 }) =>
@@ -50,6 +52,7 @@ Widget rtChatPage({
       draft: draft,
       draftWhy: draftWhy,
       askCard: askCard,
+      answer: answer,
       onTerminal: onTerminal,
       metrics: metrics,
     );

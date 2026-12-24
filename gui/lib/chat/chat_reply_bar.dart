@@ -18,7 +18,11 @@ class ChatReplyBar extends StatelessWidget {
     required this.onSay,
     required this.onStop,
     this.hold,
+    this.hint,
   });
+
+  /// The input's hint; null: 「打字…」.
+  final String? hint;
 
   final TextEditingController input;
 
@@ -87,7 +91,7 @@ class ChatReplyBar extends StatelessWidget {
               minLines: 1,
               maxLines: 5,
               style: style.copyWith(color: t.text),
-              decoration: InputDecoration(hintText: w.chatInputHint),
+              decoration: InputDecoration(hintText: hint ?? w.chatInputHint),
               onChanged: (_) => userInput(),
             ),
           ),

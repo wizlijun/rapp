@@ -90,5 +90,7 @@
   "rtLoadFailed": "取不到圆桌：{why}",
   "rtLoading": "正在找各位 Host…",
   "rtNoHosts": "还没有 Host 入座",
-  "rtClose": "关闭"
+  "rtClose": "关闭",
+  "chatAnswerHint": "说一句，或写要怎么改…",
+  "chatAnswerNot": "没送到 · 它可能已经不在等这一问了，进终端看看"
 }

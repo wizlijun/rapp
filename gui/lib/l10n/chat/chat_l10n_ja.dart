@@ -326,4 +326,10 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get rtClose => '閉じる';
+
+  @override
+  String get chatAnswerHint => 'ひとこと、または直してほしい点を…';
+
+  @override
+  String get chatAnswerNot => '届いていません · もうこの質問を待っていないかもしれません。ターミナルを見てください';
 }

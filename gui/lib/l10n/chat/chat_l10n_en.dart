@@ -362,4 +362,10 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get rtClose => 'Close';
+
+  @override
+  String get chatAnswerHint => 'Say something, or how it should change…';
+
+  @override
+  String get chatAnswerNot => 'Not sent · the question may be gone; look in the terminal';
 }

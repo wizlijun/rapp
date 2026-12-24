@@ -207,9 +207,9 @@ class RtAvatar extends StatelessWidget {
 }
 
 /// The card that leans out of the seat of the Host waiting longest (spec §5.4): who it is, what it asks in large words, and
-/// its buttons ([actions], the phone card's), which cannot be pressed for [chatAskSettle] after the question came up, as
-/// on the chat page's pinned question. What does not fit in its lines gets only 「看全文」. Not [ChatPinnedAsk] itself: that
-/// one says 「你在回答：…」, and on the card the person has not begun to answer.
+/// its buttons ([actions], the phone card's) in S3's [ChatPinnedAsk] with only the question (answering: false: the person
+/// has not begun to answer), whose buttons cannot be pressed for [chatAskSettle] after the question came up. What does not
+/// fit in its lines gets only 「看全文」.
 class RtAskCard extends StatelessWidget {
   const RtAskCard({super.key, required this.host, required this.actions, required this.onSeeAll});
   final ChatHost host;
@@ -221,14 +221,10 @@ class RtAskCard extends StatelessWidget {
   /// The question's lines on the card.
   static const lines = 3;
 
-  static TextStyle _askStyle(BuildContext context) {
-    final base = Theme.of(context).textTheme.bodyMedium!;
-    return base.copyWith(fontSize: (base.fontSize ?? 14) * 1.25, fontWeight: FontWeight.w600, height: 1.3);
-  }
-
   bool _fits(BuildContext context, String text, double width) {
     final p = TextPainter(
-      text: TextSpan(text: text, style: _askStyle(context)),
+      // ChatPinnedAsk's own style.
+      text: TextSpan(text: text, style: Theme.of(context).textTheme.bodyMedium),
       maxLines: lines,
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
@@ -270,82 +266,25 @@ class RtAskCard extends StatelessWidget {
           LayoutBuilder(builder: (context, box) {
             final fits = _fits(context, ask.msg, box.maxWidth - 24);
             final buttons = fits ? actions(context) : null;
-            return Container(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-              color: t.fade(t.attention, .10),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-                Text(ask.msg,
-                    key: const Key('rt-card-ask'),
-                    maxLines: lines,
-                    overflow: TextOverflow.ellipsis,
-                    style: _askStyle(context).copyWith(color: t.text)),
-                const SizedBox(height: 8),
-                RtSettle(
-                  // A new question (a new status number) is a new card, its buttons waiting again.
-                  ask: ask,
-                  child: buttons ??
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          key: Key(fits ? 'rt-card-open' : 'rt-card-see-all'),
-                          onPressed: onSeeAll,
-                          child: Text(fits ? w.rtOpenChat : w.rtSeeAll),
-                        ),
-                      ),
-                ),
-              ]),
+            // A new question (a new status number) is a new card, its buttons waiting again.
+            return ChatPinnedAsk(
+              ask: ask,
+              answering: false,
+              child: buttons ??
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      key: Key(fits ? 'rt-card-open' : 'rt-card-see-all'),
+                      onPressed: onSeeAll,
+                      child: Text(fits ? w.rtOpenChat : w.rtSeeAll),
+                    ),
+                  ),
             );
           }),
         ]),
       ),
     );
   }
-}
-
-/// [child] cannot be pressed until [chatAskSettle] after [ask] came up (spec §5.4, §17), as [ChatPinnedAsk]'s buttons;
-/// another question waits again.
-class RtSettle extends StatefulWidget {
-  const RtSettle({super.key, required this.ask, required this.child});
-  final ChatAsk ask;
-  final Widget child;
-
-  @override
-  State<RtSettle> createState() => _RtSettleState();
-}
-
-class _RtSettleState extends State<RtSettle> {
-  bool _armed = false;
-  Timer? _timer;
-
-  void _arm() {
-    _timer?.cancel();
-    _armed = false;
-    _timer = Timer(chatAskSettle, () {
-      if (mounted) setState(() => _armed = true);
-    });
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _arm();
-  }
-
-  @override
-  void didUpdateWidget(RtSettle old) {
-    super.didUpdateWidget(old);
-    if (old.ask != widget.ask) _arm();
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      IgnorePointer(key: const Key('rt-card-settle'), ignoring: !_armed, child: widget.child);
 }
 
 /// The layer of a hold on [host]'s avatar: whom it is said to, what has been heard, how to send or not.
