@@ -24,6 +24,7 @@ import 'doc_asks.dart';
 import 'doc_companions.dart';
 import 'doc_edit.dart';
 import 'doc_notes.dart';
+import 'doc_plain.dart' show wholeFits;
 import 'doc_versions.dart';
 import 'doc_work.dart';
 import 'live_doc.dart';
@@ -295,6 +296,23 @@ class _ReaderPageState extends State<ReaderPage> {
         act: {'kind': 'note', 'act': {'do': 'add', ...place}}, base: work.base(), quote: quote, choose: true));
   }
 
+  /// Has a section, or all of it ([whole]), written anew (step 3 spec §6.1): the page says what it is in its source.
+  Future<void> _editPart({required bool whole}) async {
+    final work = _work, w = context.phoneWords;
+    if (work == null || !work.canWrite) return;
+    final base = work.base();
+    final s = await _ch.readerSection(_id, whole: whole).catchError((_) => null);
+    if (!mounted) return;
+    if (s == null) return _tell(whole ? w.docNoEditHere : w.docNoSection);
+    final old = s['old'] is String ? s['old'] as String : '';
+    if (s['long'] == true || 2 * bytesOf(old) > mostEdit) return _tell(whole ? w.docWholeTooLong : w.docParaTooLong);
+    if (old.trim().isEmpty) return _tell(whole ? w.docNoEditHere : w.docNoSection);
+    String said(Object? v) => v is String ? v : '';
+    final edit = {'heading': said(s['heading']), 'old': old, 'before': said(s['before']), 'after': said(s['after'])};
+    await writeDraft(context, work, DocDraft(
+        act: {'kind': 'edit', 'edit': edit}, base: base, quote: '', was: old, title: whole ? w.docEditWhole : w.docEditSection));
+  }
+
   Future<void> _keep(Map<String, dynamic> act) async {
     final w = context.phoneWords;
     try {
@@ -335,13 +353,20 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Future<void> _openMenu() async {
-    final w = context.phoneWords, media = MediaQuery.of(context);
+    final w = context.phoneWords, media = MediaQuery.of(context), work = _work;
+    // Only a device that puts changes together takes more than a paragraph at once (step 3 spec §14.1).
+    final parts = work != null && work.canWrite && (work.more?.merge ?? false);
     final pick = await showRappMenu<VoidCallback>(
       context,
       position: RelativeRect.fromLTRB(media.size.width, media.padding.top + topBarHeight, 0, 0),
       items: [
         if (_live case final live? when live.canRefresh)
           RappMenuItem(value: live.refresh, label: w.viewDocRefresh, enabled: !live.refreshing, key: const Key('doc-menu-refresh')),
+        if (parts) ...[
+          RappMenuItem(value: () => unawaited(_editPart(whole: false)), label: w.docEditSection, key: const Key('doc-menu-edit-section')),
+          if (wholeFits(_text))
+            RappMenuItem(value: () => unawaited(_editPart(whole: true)), label: w.docEditWhole, key: const Key('doc-menu-edit-whole')),
+        ],
         RappMenuItem(value: _versions, label: w.docVersions, key: const Key('doc-menu-versions')),
         if (_companions.canAsk)
           RappMenuItem(value: _companions.ask, label: w.viewDocAskCard, enabled: !_companions.asking, key: const Key('doc-menu-ask-card')),

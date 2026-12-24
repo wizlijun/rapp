@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -915,6 +916,184 @@ void main() {
       });
     }
 
+    group('step 3: a section, or all of it, anew', () {
+      const merges = DocMore(write: true, noteRev: 'n1', merge: true);
+      Future<void> menu(WidgetTester t, String key) async {
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(Key(key)));
+        await t.pumpAndSettle();
+      }
+
+      const section = {'heading': '标题', 'old': '# 标题\n先换缓存。', 'before': '', 'after': '\n\n## 二'};
+
+      testWidgets('only a device that puts changes together has them in ⋯', (t) async {
+        await openDesk(t);
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('doc-menu-edit-section')), findsNothing);
+        expect(find.byKey(const Key('doc-menu-edit-whole')), findsNothing);
+        await t.tapAt(const Offset(5, 400));
+        await t.pumpAndSettle();
+        live.desk.bus.add(merges);
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.text('改这一节'), findsOneWidget);
+        expect(find.text('改整篇'), findsOneWidget);
+        await t.tapAt(const Offset(5, 400));
+        await t.pumpAndSettle();
+        // Nor where it cannot be written.
+        live.desk.bus.add(const DocMore(why: 'off', noteRev: 'n1', merge: true));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('doc-menu-edit-section')), findsNothing);
+      });
+
+      testWidgets('the menu over a selection stays as it was', (t) async {
+        await openDesk(t, more: merges);
+        expect(page.menu, ['批注', '高亮', '改这一段']);
+      });
+
+      testWidgets('all of it only when it fits without its notes', (t) async {
+        final big = '${'字' * (32 * 1024 ~/ 3 - 10)}{>>${'注' * 500}<<}';
+        await openDesk(t, text: big, more: merges);
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('doc-menu-edit-whole')), findsOneWidget, reason: 'the note is not counted');
+        await t.tapAt(const Offset(5, 400));
+        await t.pumpAndSettle();
+        await openDesk(t, text: '字' * (32 * 1024 ~/ 3 + 1), more: merges);
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('doc-menu-edit-whole')), findsNothing);
+        expect(find.byKey(const Key('doc-menu-edit-section')), findsOneWidget);
+      });
+
+      testWidgets('a section: its source in the box, held while it is written, sent as an edit', (t) async {
+        page.section = section;
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-edit-section');
+        expect(page.sections, [false]);
+        expect(find.text('改这一节'), findsOneWidget, reason: 'the sheet says what it is for');
+        expect(t.widget<TextField>(box).controller!.text, '# 标题\n先换缓存。');
+        const part = ('标题', '# 标题\n先换缓存。');
+        held() => [for (final (p, off) in live.desk.holds) (p['heading'], p['old'], off)];
+        expect(held(), [(part.$1, part.$2, false)]);
+        await t.pump(const Duration(seconds: 10));
+        await t.pump(const Duration(seconds: 10));
+        expect(held(), [for (var i = 0; i < 3; i++) (part.$1, part.$2, false)], reason: 'said again every ten seconds');
+        await t.enterText(box, '# 标题\n先换缓存，观察一天。');
+        await t.pump();
+        await t.tap(save);
+        await t.pumpAndSettle();
+        expect(live.desk.act, {
+          'kind': 'edit', 'edit': {'heading': '标题', 'old': '# 标题\n先换缓存。', 'new': '# 标题\n先换缓存，观察一天。', 'before': '', 'after': '\n\n## 二'}, //
+        });
+        expect(live.desk.sent.single.$2, 'r1');
+        expect(held().last, (part.$1, part.$2, true));
+        await t.pump(const Duration(seconds: 30));
+        expect(live.desk.holds, hasLength(4), reason: 'nothing is held any more');
+      });
+
+      testWidgets('all of it', (t) async {
+        page.section = {'heading': '', 'old': '# 标题\n先换缓存。', 'before': '', 'after': ''};
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-edit-whole');
+        expect(page.sections, [true]);
+        expect(find.text('改整篇'), findsOneWidget);
+        await t.enterText(box, '# 标题\n全改了。');
+        await t.pump();
+        await t.tap(save);
+        await t.pumpAndSettle();
+        expect(live.desk.act, {
+          'kind': 'edit', 'edit': {'heading': '', 'old': '# 标题\n先换缓存。', 'new': '# 标题\n全改了。', 'before': '', 'after': ''}, //
+        });
+      });
+
+      testWidgets('given up, or closed by the app, it is let go', (t) async {
+        page.section = section;
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-edit-section');
+        await t.tap(find.byKey(const Key('doc-write-cancel')));
+        await t.pumpAndSettle();
+        expect(live.desk.holds.map((h) => h.$2), [false, true]);
+        await menu(t, 'doc-menu-edit-section');
+        await t.enterText(box, '写了一半');
+        await t.pump();
+        Navigator.of(t.element(box)).popUntil((r) => r.isFirst);
+        await t.pumpAndSettle();
+        expect(live.desk.holds.map((h) => h.$2), [false, true, false, true]);
+        expect(live.desk.sent, isEmpty);
+      });
+
+      testWidgets('leaving the page lets it go', (t) async {
+        page.section = section;
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-edit-section');
+        await t.pumpWidget(const SizedBox());
+        await t.pumpAndSettle();
+        expect(live.desk.holds.map((h) => h.$2), [false, true]);
+      });
+
+      testWidgets('a paragraph is held too, but only where its device knows of it', (t) async {
+        await openDesk(t, more: merges);
+        await pick(t, 'edit', picked());
+        expect([for (final (p, off) in live.desk.holds) (p['heading'], p['old'], off)], [('标题', '先换缓存。', false)]);
+        await t.tap(find.byKey(const Key('doc-write-cancel')));
+        await t.pumpAndSettle();
+        live.desk.holds.clear();
+        live.desk.bus.add(const DocMore(write: true, noteRev: 'n1'));
+        await t.pumpAndSettle();
+        await pick(t, 'edit', picked());
+        expect(live.desk.holds, isEmpty);
+        await t.tap(find.byKey(const Key('doc-write-cancel')));
+        await t.pumpAndSettle();
+      });
+
+      testWidgets('what cannot be written anew is said, and nothing is held', (t) async {
+        await openDesk(t, more: merges);
+        for (final (key, s, said) in [
+          ('doc-menu-edit-whole', {'heading': '', 'old': '', 'before': '', 'after': '', 'long': true}, '太长了，不能整篇改，改一节吧'),
+          ('doc-menu-edit-whole', {'heading': '', 'old': '字' * 6000, 'before': '', 'after': ''}, '太长了，不能整篇改，改一节吧'),
+          ('doc-menu-edit-section', {'heading': 'h', 'old': '', 'before': '', 'after': '', 'long': true}, '这一段太长，不能在这里改'),
+          ('doc-menu-edit-section', null, '这篇没有标题，没法按节改'),
+        ]) {
+          page.section = s;
+          await menu(t, key);
+          expect(find.text(said), findsOneWidget, reason: said);
+          ScaffoldMessenger.of(t.element(find.byKey(const Key('web')))).clearSnackBars();
+          await t.pumpAndSettle();
+        }
+        expect(box, findsNothing);
+        expect(live.desk.holds, isEmpty);
+      });
+
+      testWidgets('who else is writing, after what both changed and what was written over, until its time is past', (t) async {
+        live.desk.answers['asks'] = {'conflicts': <Object?>[], 'covered': <Object?>[]};
+        final now = clock.now().millisecondsSinceEpoch;
+        await openDesk(t, more: DocMore(write: true, noteRev: 'n1', merge: true, conflicts: 1, covered: 1, waiting: 1, held: [
+          (heading: '2. 上线步骤', by: 'iPad', until: now + 20000),
+          (heading: '', by: 'Pixel', until: now + 40000),
+          (heading: '3. 收尾', by: 'Old', until: now - 1),
+          (heading: '3. 收尾', by: 'My phone', until: now + 40000),
+        ]));
+        expect(find.text('iPad 正在改「2. 上线步骤」'), findsOneWidget);
+        expect(find.text('Pixel 正在改整篇'), findsOneWidget);
+        expect(find.textContaining('Old'), findsNothing);
+        expect(find.textContaining('My phone'), findsNothing, reason: 'this phone is not another one');
+        final held = find.text('iPad 正在改「2. 上线步骤」');
+        expect(t.getTopLeft(held).dy, greaterThan(t.getTopLeft(line('covered')).dy));
+        expect(t.getTopLeft(held).dy, greaterThan(t.getTopLeft(line('conflicts')).dy));
+        await t.pump(const Duration(seconds: 21));
+        expect(find.text('iPad 正在改「2. 上线步骤」'), findsNothing);
+        expect(find.text('Pixel 正在改整篇'), findsOneWidget);
+        await t.pump(const Duration(seconds: 20));
+        expect(find.text('Pixel 正在改整篇'), findsNothing);
+      });
+    });
+
     // The sentences of spec §12.4, whole.
     const said = {
       'en': [
@@ -984,6 +1163,15 @@ class _DeskChannel extends _Channel {
   Future<bool> readerGoTo(String id, String key) async {
     went.add(key);
     return there;
+  }
+
+  /// What [readerSection] gives, and whether all of it was asked for, each time.
+  Map<String, dynamic>? section;
+  final sections = <bool>[];
+  @override
+  Future<Map<String, dynamic>?> readerSection(String id, {bool whole = false}) async {
+    sections.add(whole);
+    return section;
   }
 }
 
