@@ -293,9 +293,14 @@ impl Worker {
             return Err(refused(code::ASKING, st));
         }
         let cwd = st.cwd.clone().unwrap_or_default();
+        let mut sandboxed = false;
         let verdict = match what {
             _ if allows_all => Verdict::Never(crate::gate::Never::Security),
-            Ahead::Command => self.gate.verdict_line(&t.text, Path::new(&cwd)),
+            Ahead::Command => {
+                let (v, boxed) = self.gate.verdict_crew(&t.text, Path::new(&cwd));
+                sandboxed = boxed;
+                v
+            }
             Ahead::Literal | Ahead::Pass if t.keys.is_empty() && t.enter && !t.text.trim().is_empty() => match agent_in_front(st) {
                 Some(agent) => Verdict::Kinds(vec![agent.into()]),
                 None => literal(&text),
@@ -305,7 +310,7 @@ impl Worker {
         let trust = self.gate.trust();
         // A command for the shell: one that starts an AI agent is a person's (SF-261213-31 ③).
         let decided = match what {
-            Ahead::Command if !allows_all => crate::gate::decide_line(&verdict, &trust, host),
+            Ahead::Command if !allows_all => crate::gate::decide_line(&verdict, &trust, host, sandboxed),
             _ => crate::gate::decide(&verdict, &trust, host),
         };
         if !external && decided == Decision::Open {
@@ -1024,11 +1029,11 @@ impl Worker {
             return None;
         }
         let (caller, here, caller_name, host) = self.asker(who).await;
-        let verdict = self.gate.verdict_line(line, Path::new(cwd));
+        let (verdict, sandboxed) = self.gate.verdict_crew(line, Path::new(cwd));
         let trust = self.gate.trust();
         // In an external round (external-risk card spec §6) nothing is let through.
         let external = self.in_external_round(who).await;
-        if !external && crate::gate::decide_line(&verdict, &trust, host) == Decision::Open {
+        if !external && crate::gate::decide_line(&verdict, &trust, host, sandboxed) == Decision::Open {
             let who = Who { caller: &caller, here, name: &caller_name };
             self.audit_open(audit::via::OPEN, who, st, &verdict, &trust, line, None);
             return None;
@@ -1084,9 +1089,9 @@ impl Worker {
         if !self.opts.gates {
             return Ok(true);
         }
-        let verdict = self.gate.verdict_line(line, cwd);
+        let (verdict, sandboxed) = self.gate.verdict_crew(line, cwd);
         let trust = self.gate.trust();
-        if crate::gate::decide_line(&verdict, &trust, host) == Decision::Open {
+        if crate::gate::decide_line(&verdict, &trust, host, sandboxed) == Decision::Open {
             let who = Who { caller: &None, here: false, name: RESTARTER };
             self.audit_open_as(audit::via::RESTART, who, st, &verdict, &trust, line, None, host);
             return Ok(true);

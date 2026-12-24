@@ -494,6 +494,19 @@ impl Service {
         // The owner's first: a program that finds the new `ipc.token` finds the owner's that goes with it.
         rapp_net::config::write_private(&opts.home.join(OWNER_TOKEN), ipc_token.owner.as_bytes())?;
         rapp_net::config::write_private(&opts.home.join("ipc.token"), ipc_token.ipc.as_bytes())?;
+        // The sandbox a crew the Host starts runs in (SF-261213-31 ③): written new each start, from where this service is.
+        if let Some(root) = &opts.data_root {
+            let local = rapp_net::config::local(root);
+            let mut locals = vec![opts.home.clone()];
+            if !locals.contains(&local) {
+                locals.push(local.clone());
+            }
+            let home = rapp_net::config::user_home().unwrap_or_else(|| PathBuf::from("/"));
+            let v = rapp_term::gate::crew::settings(&locals, root, &home);
+            if let Err(e) = rapp_net::config::write_private(&local.join(rapp_term::gate::crew::FILE), rapp_term::gate::crew::text(&v).as_bytes()) {
+                log.event(Lvl::Warn, "crew_sandbox_write_failed", json!({"err": format!("{e:#}")}));
+            }
+        }
         // The socket entrance for programs in a sandbox. Failing to bind never keeps the service from starting.
         #[cfg(unix)]
         let ipc_sock = match ipc::bind_sock(&opts.home.join("ipc.sock")) {

@@ -361,6 +361,12 @@ async fn commands_run_and_end() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn an_approved_command_reaches_nothing_of_local() {
+    // In a sandbox already (a crew's, SF-261213-31 ③): macOS lets no second one in, so nothing here can be tried.
+    let nested = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", "(version 1)(allow default)", "/usr/bin/true"]).output();
+    if nested.is_ok_and(|o| !o.status.success() && String::from_utf8_lossy(&o.stderr).contains("Operation not permitted")) {
+        eprintln!("skipped: in a sandbox already, sandbox-exec cannot start another");
+        return;
+    }
     let t = tempfile::tempdir().unwrap();
     let (dir, local) = (t.path().join("h"), t.path().join("local"));
     std::fs::create_dir_all(local.join(APPROVED)).unwrap();

@@ -4232,6 +4232,58 @@ async fn a_new_agent_the_host_starts_waits_for_a_person() {
     w.stop().await;
 }
 
+/// SF-261213-31 ③, second round: Claude Code the Host starts in the crew's sandbox (the settings rApp writes in `local/`)
+/// starts as before, with no card, and is audited as open; the same program with a sandbox that does not keep it off
+/// `local/` waits for a person.
+#[tokio::test]
+async fn a_crew_the_host_starts_in_its_sandbox_needs_no_card() {
+    use rapp_term::gate::crew;
+    let root = gate_root(&DEFAULT_OPEN);
+    let local = root.path().join("local");
+    let home = rapp_net::config::user_home().unwrap();
+    let f = local.join(crew::FILE);
+    std::fs::write(&f, crew::text(&crew::settings(std::slice::from_ref(&local), root.path(), &home))).unwrap();
+    // A stand-in for Claude Code, first on the shells' PATH: it only writes down what it was given.
+    let bin = tempfile::tempdir().unwrap();
+    let claude = bin.path().join("claude");
+    std::fs::write(&claude, "#!/bin/sh\nprintf '%s\\n' \"$@\" > ran.txt\n").unwrap();
+    std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let dir = short_dir();
+    let script = launcher(dir.path(), &format!("export PATH='{}':\"$PATH\"\n", bin.path().display()));
+    let w = Worker::start_opts(dir, None, None, Some(&script), Some(root.path())).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_b, boss) = window(&w, "boss", CAT).await;
+    assert_eq!(one(&w, json!({"op": "mark_host", "term": boss})).await, json!({"ok": true}));
+    let (_d, cwd) = real_dir();
+    let (cl, fs) = ("claude", f.display().to_string());
+    let mut open = open_cmd(Some(&boss), Some("crew"), &cwd, &[cl, "--model", "claude-opus-5-5", "--settings", &fs]);
+    // The stand-in names no conversation: none is waited for.
+    open["no_pin"] = json!(true);
+    let v = one(&w, open).await;
+    assert_eq!(v["ok"], true, "{v}");
+    let ran = Path::new(&cwd).join("ran.txt");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !std::fs::read_to_string(&ran).is_ok_and(|t| t.contains(&fs)) {
+        assert!(Instant::now() < end, "never ran");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let lines = audit_lines(root.path());
+    assert!(lines.iter().any(|l| l["decision"] == "open" && l["kind"] == json!(["claude"])), "{lines:?}");
+    // Its sandbox on, but local/ not kept out: a card.
+    for s in [r#"{"sandbox":{"enabled":true}}"#.to_string(), fs.replace(crew::FILE, "trust.json")] {
+        let mut open = open_cmd(Some(&boss), None, &cwd, &[cl, "--model", "claude-opus-5-5", "--settings", &s]);
+        open["hold"] = json!(1);
+        let v = one(&w, open).await;
+        assert_eq!(v["error"], "waiting", "{s}: {v}");
+        let row = row_of(&w, v["term"].as_str().unwrap()).await;
+        w.ask(person(v["term"].as_str().unwrap(), &row["ps"]["seq"], "Rapp-Deny", None)).await;
+    }
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn open_with_a_command_asks_first_and_a_no_ends_the_terminal() {
     let root = gate_root(&[]);

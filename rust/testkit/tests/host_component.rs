@@ -1302,6 +1302,25 @@ async fn share_rig(port: u16, ask: &'static [&'static str], patrol: bool) -> Rig
     .await
 }
 
+/// SF-261213-31 ③: the service writes the crew's sandbox (`claude --settings`, `rapp term open --sandbox`) in the data root's
+/// `local/` when it starts: its own `local/` and the data root's kept out but for `ipc.token` and `ipc.sock`, hooks off,
+/// nothing run outside it.
+#[tokio::test]
+async fn the_service_writes_the_crews_sandbox() {
+    let port = free_port();
+    let a = share_rig(port, &ASK_SHARE, false).await;
+    let f = a.root.join("local/crew-sandbox.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    let sb = &v["sandbox"];
+    assert_eq!((&v["disableAllHooks"], &sb["enabled"], &sb["allowUnsandboxedCommands"]), (&json!(true), &json!(true), &json!(false)), "{v}");
+    for l in [a.home(), a.root.join("local")] {
+        let has = |key: &str, p: &Path| sb["filesystem"][key].as_array().unwrap().contains(&json!(p.display().to_string()));
+        assert!(has("denyRead", &l) && has("denyWrite", &l) && has("allowRead", &l.join("ipc.token")), "{}: {v}", l.display());
+        assert!(sb["network"]["allowUnixSockets"].as_array().unwrap().contains(&json!(l.join("ipc.sock").display().to_string())), "{v}");
+        assert!(v["permissions"]["deny"].as_array().unwrap().contains(&json!(format!("Read(/{}/**)", l.display()))), "{v}");
+    }
+}
+
 /// One of the rules taken out: put back when the component starts and when the Host is started again (重新上岗); one
 /// notice each time; the Host is woken by none of it.
 #[tokio::test]

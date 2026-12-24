@@ -105,6 +105,9 @@ pub struct Gate {
     pub deny: bool,
 }
 
+/// The settings of the crew's sandbox the service writes in `local/` (`rapp_term::gate::crew::FILE`).
+const CREW_SANDBOX: &str = "crew-sandbox.json";
+
 /// The longest `--hold`, in seconds, and the longest `--note`, in characters.
 const HOLD_MAX: u64 = 600;
 const NOTE_MAX: usize = 200;
@@ -127,6 +130,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     let mut gate = Gate::default();
     let (mut no_pin, mut force, mut run) = (false, false, false);
     let (mut keep, mut off) = (false, false);
+    let mut sandbox = false;
     let mut used = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -137,6 +141,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
             ("open", "--cwd") => cwd = Some(value(&mut it, "--cwd 后面要写目录")?),
             ("open", "--no-pin") => no_pin = true,
             ("open", "--keep") => keep = true,
+            ("open", "--sandbox") => sandbox = true,
             ("keep" | "risk", "--off") => off = true,
             ("risk", "--on") => device = Some(value(&mut it, "--on 后面要写设备")?),
             ("park", "--force") => force = true,
@@ -196,7 +201,21 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     }
     let what = match verb {
         "open" if !words.is_empty() => return Err("要运行的命令写在 -- 后面".into()),
-        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec(), hold: gate.hold, no_pin, note: gate.note, keep },
+        "open" => {
+            let mut argv = tail.unwrap_or_default().to_vec();
+            // In the crew's sandbox (SF-261213-31 ③): the settings rApp wrote here, right after the program.
+            if sandbox {
+                if device.is_some() {
+                    return Err("--sandbox 只能在这台电脑上开".into());
+                }
+                if argv.first().and_then(|p| std::path::Path::new(p).file_name()).and_then(|n| n.to_str()) != Some("claude") {
+                    return Err("--sandbox 只管 Claude Code：-- 后面要是 claude".into());
+                }
+                let f = crate::ipc::local_dir().join(CREW_SANDBOX);
+                argv.splice(1..1, ["--settings".to_string(), f.display().to_string()]);
+            }
+            What::Open { device, name, cwd, argv, hold: gate.hold, no_pin, note: gate.note, keep }
+        }
         "send" => {
             words.extend(tail.filter(|t| !t.is_empty()).map(|t| t.join(" ")));
             let mut words = words.into_iter();
@@ -1341,6 +1360,16 @@ mod tests {
         let (text, enter, g) = gate(&["send", "w", "ls", "--hold", "5", "--note", "看一眼"]);
         assert_eq!((text.as_str(), enter, g.hold), ("ls", true, Some(5)));
         assert!(matches!(p(&["open", "--hold", "9", "--", "claude"]), Ok((What::Open { hold: Some(9), .. }, _))));
+        // In the crew's sandbox: rApp's settings right after claude.
+        match p(&["open", "--sandbox", "--", "claude", "--model", "x"]) {
+            Ok((What::Open { argv, .. }, _)) => {
+                assert_eq!((argv[0].as_str(), argv[1].as_str(), &argv[3..]), ("claude", "--settings", &words(&["--model", "x"])[..]), "{argv:?}");
+                assert!(argv[2].ends_with("/crew-sandbox.json"), "{argv:?}");
+            }
+            r => panic!("{r:?}"),
+        }
+        assert_eq!(p(&["open", "--sandbox", "--", "codex"]).map(|_| ()), Err("--sandbox 只管 Claude Code：-- 后面要是 claude".into()));
+        assert_eq!(p(&["open", "--sandbox", "--on", "m", "--", "claude"]).map(|_| ()), Err("--sandbox 只能在这台电脑上开".into()));
         assert!(matches!(p(&["open", "--note", "为什么", "--", "claude"]), Ok((What::Open { note: Some(n), .. }, _)) if n == "为什么"));
         assert!(p(&["open", "--note", "", "--", "claude"]).is_err());
         for bad in [

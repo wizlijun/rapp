@@ -1,6 +1,7 @@
 //! What a command, or a question a program asks, is (exec-permission spec §4.1, §4.2), and whether what is open lets
 //! it through (§4.3). Pure: what it needs of the disk comes through [`Real`].
 
+pub mod crew;
 pub mod decide;
 pub mod kind;
 pub mod never;

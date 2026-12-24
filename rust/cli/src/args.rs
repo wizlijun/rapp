@@ -11,7 +11,7 @@ rapp relay set <地址:端口> <key>      设中继：和别的设备不在同�
 rapp relay off                       不用中继
 rapp pipe <名字> <端口>
 rapp term ls [设备] [--json]          列出终端：编号、名字、状态、状态号、前台程序、目录、谁开的、常驻（不是常驻的写 -）
-rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--no-pin] [--keep] [--json] [-- 命令…]   开一个终端，不抢到前台
+rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--no-pin] [--keep] [--sandbox] [--json] [-- 命令…]   开一个终端，不抢到前台
 rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--note 一句话] [--hold 秒] [--json]   送文字，默认带回车
 rapp term send <会话> --allow-once|--deny --answer <状态号> [--note 一句话]   答复权限确认框
 rapp term send <会话> --note <意见> --answer <状态号>   只给确认框附一句意见，什么都不送
@@ -28,6 +28,7 @@ rapp term show <会话> [--json]        看一个终端干过什么：开着的�
 （hist、show 只看本机的）
 （open 跑 claude、opencode 时给这次对话一个编号，接回时接的就是它；--no-pin 不给）
 （park 时程序在干活或在等确认就不收，--force 照收；resume 默认只把命令填好，--run 直接运行）
+（--sandbox：-- 后面是 claude 时，让它在和 Host 一样的沙箱里跑，读写不了 rApp 的数据；Host 这样开小弟不用等东家点。不带它，Host 开 AI 要东家点）
 （--keep 常驻：一直开着的终端，不算进同时 8 个的上限。同时在干活的小弟不超过 8 个，常驻的不算（常驻最多 4 个）；取消常驻不结束终端，超了的话下一次 open 才报满）
 （--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
 （答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
