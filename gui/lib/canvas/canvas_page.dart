@@ -1,5 +1,6 @@
 // The canvas page (canvas spec §9, §10, §10.1; plan C C2, C3, C16, C17, C20): the bar, the strip that says where the
-// picture comes from, and the canvas itself, or why there is none. A tap on the page comes back from the controller:
+// picture comes from (on a computer a small line in the bar instead: canvas-top), and the canvas itself, or why there
+// is none. A tap on the page comes back from the controller:
 // a working card enters its terminal, a past card opens its report (a column on the right on a computer, a sheet that
 // rises elsewhere), a file opens from the repo, a link in the browser. On a computer the canvas can leave for a window
 // of its own and come back.
@@ -40,6 +41,8 @@ class CanvasPage extends StatefulWidget {
     required this.host,
     required this.onEnter,
     this.onBack,
+    this.barLeading = const [],
+    this.barTrailing = const [],
   });
 
   final MainState state;
@@ -52,6 +55,11 @@ class CanvasPage extends StatefulWidget {
 
   /// 「‹」 or 返回; null on a browser page goes back a page.
   final VoidCallback? onBack;
+
+  /// [CanvasHost.embedded]: the window's own buttons the canvas's bar carries, before 「‹」 and after its menu, since the
+  /// window's top bar is not shown over a canvas (canvas-top: one bar, as on a phone). Each about one button wide; a
+  /// narrow window leaves out the trailing ones first, then the leading ones.
+  final List<Widget> barLeading, barTrailing;
 
   @override
   State<CanvasPage> createState() => _CanvasPageState();
@@ -327,50 +335,96 @@ class _CanvasPageState extends State<CanvasPage> {
       );
     }
     final t = RappTokens.of(context);
-    return Container(
-      key: const Key('canvas-bar'),
-      height: topBarHeight,
-      decoration: BoxDecoration(color: t.bg, border: Border(bottom: t.side())),
-      child: Row(children: [
-        barIcon(key: const Key('canvas-back'), icon: Icons.chevron_left, tip: context.phoneWords.canvasBackToOverview, onTap: widget.onBack),
-        Expanded(child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: _titleWidget(context))),
-        barIcon(key: DocAction.fit.key, icon: DocAction.fit.icon, tip: DocAction.fit.labelIn(context.phoneWords), onTap: fit),
-        PopupMenuButton<void>(
-          key: const Key('canvas-more'),
-          tooltip: context.phoneWords.canvasMore,
-          popUpAnimationStyle: popupMotion(context),
-          icon: const Icon(Icons.more_horiz, size: barIconSize),
-          itemBuilder: (_) => [
-            // 外观 (U22): the three looks, the one in use ticked.
-            PopupMenuItem<void>(
-              enabled: false,
-              height: 32,
-              child: Text(context.phoneWords.canvasLookTitle,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+    final example = _c.example != null;
+    return LayoutBuilder(builder: (context, box) {
+      // The canvas's own: 「‹」, 适合, ⋯ (48 each), 回到示例 while an example is open, and room for a bit of the name.
+      final own = 3 * 48.0 + (example ? 112 : 0) + 120;
+      final room = ((box.maxWidth - own) / 48).floor();
+      final leading = widget.barLeading.length <= room ? widget.barLeading : const <Widget>[];
+      final trailing = widget.barTrailing.length <= room - leading.length ? widget.barTrailing : const <Widget>[];
+      return Container(
+        key: const Key('canvas-bar'),
+        height: topBarHeight,
+        decoration: BoxDecoration(color: t.bg, border: Border(bottom: t.side())),
+        child: Row(children: [
+          ...leading,
+          barIcon(key: const Key('canvas-back'), icon: Icons.chevron_left, tip: context.phoneWords.canvasBackToOverview, onTap: widget.onBack),
+          Expanded(child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: _titleBlock(context))),
+          if (example)
+            TextButton(
+              key: const Key('canvas-example-back'),
+              onPressed: _c.closeExample,
+              child: Text(context.phoneWords.canvasBackToExamples,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
             ),
-            for (final l in CanvasLook.values)
-              CheckedPopupMenuItem<void>(
-                key: Key('canvas-look-${l.name}'),
-                checked: l == _look,
-                onTap: () => _setLook(l),
-                child: Text(l.label(context.phoneWords)),
-              ),
-            if (_pane.canDetach) ...[
-              const PopupMenuDivider(),
+          barIcon(key: DocAction.fit.key, icon: DocAction.fit.icon, tip: DocAction.fit.labelIn(context.phoneWords), onTap: fit),
+          PopupMenuButton<void>(
+            key: const Key('canvas-more'),
+            tooltip: context.phoneWords.canvasMore,
+            popUpAnimationStyle: popupMotion(context),
+            icon: const Icon(Icons.more_horiz, size: barIconSize),
+            itemBuilder: (_) => [
+              // 外观 (U22): the three looks, the one in use ticked.
               PopupMenuItem<void>(
-                key: const Key('canvas-detach'),
-                onTap: () => unawaited(_detached ? _pane.attach() : _pane.detach('${_c.projectName} · $_title')),
-                child: Text(_detached ? context.phoneWords.canvasAttach : context.phoneWords.canvasDetach),
+                enabled: false,
+                height: 32,
+                child: Text(context.phoneWords.canvasLookTitle,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
               ),
+              for (final l in CanvasLook.values)
+                CheckedPopupMenuItem<void>(
+                  key: Key('canvas-look-${l.name}'),
+                  checked: l == _look,
+                  onTap: () => _setLook(l),
+                  child: Text(l.label(context.phoneWords)),
+                ),
+              if (_pane.canDetach) ...[
+                const PopupMenuDivider(),
+                PopupMenuItem<void>(
+                  key: const Key('canvas-detach'),
+                  onTap: () => unawaited(_detached ? _pane.attach() : _pane.detach('${_c.projectName} · $_title')),
+                  child: Text(_detached ? context.phoneWords.canvasAttach : context.phoneWords.canvasDetach),
+                ),
+              ],
             ],
-          ],
-        ),
-      ]),
+          ),
+          ...trailing,
+        ]),
+      );
+    });
+  }
+
+  /// A computer: the name, and under it in small type what the strip says on a phone (canvas-top). Where the picture
+  /// comes from is muted; an old picture is in the attention colour, an example says so. Nothing: the name alone.
+  Widget _titleBlock(BuildContext context) {
+    final title = _titleWidget(context);
+    final t = RappTokens.of(context);
+    final small = Theme.of(context).textTheme.bodySmall;
+    Widget line(Key key, String words, Color colour) => Tooltip(
+          message: words,
+          child: Text(words.split('\n').join(' · '),
+              key: key, maxLines: 1, overflow: TextOverflow.ellipsis, style: small?.copyWith(color: colour)),
+        );
+    final Widget? note;
+    if (_c.example != null) {
+      note = line(const Key('canvas-example-strip'), context.phoneWords.canvasExampleStrip(_c.projectName), t.muted);
+    } else if (_c.strip case final words?) {
+      note = line(Key(_c.stripWarns ? 'canvas-strip' : 'canvas-source'), words, _c.stale ? t.attention : t.muted);
+    } else {
+      note = null;
+    }
+    if (note == null) return title;
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [title, Align(alignment: Alignment.centerLeft, child: note)],
     );
   }
 
-  /// What a strip of one or two lines says where the picture comes from (C16).
+  /// A phone or a tablet's browser page: what a strip of one or two lines says where the picture comes from (C16). A
+  /// computer says it in its bar ([_titleBlock]).
   Widget? _strip(BuildContext context) {
+    if (_embedded) return null;
     final t = RappTokens.of(context);
     if (_c.example != null) {
       // An example: say so, and the way back to the list.

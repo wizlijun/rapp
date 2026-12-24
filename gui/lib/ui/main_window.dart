@@ -41,7 +41,9 @@ import 'log_model.dart';
 import 'log_screen.dart';
 import '../phone/form.dart' show FormChoice;
 import 'main_state.dart';
+import 'bar_icon.dart';
 import 'native_cover.dart';
+import 'needs_you.dart' show NeedsYouAnchor;
 import 'scope_keys.dart';
 import 'overview.dart';
 import 'project_tags.dart' show ScopeToast;
@@ -235,6 +237,9 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
   }
 
   void _toggleFull() => _setFull(!_full);
+
+  /// The main area shows the canvas (not the logs over it): its bar is the window's only one then (canvas-top).
+  bool get _canvasInMain => !state.logs && state.canvas != null && state.canvasShown;
 
   void _esc() {
     if (state.corner != null) {
@@ -437,16 +442,28 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
           body: Backdrop(
             theme: state.prefs.theme,
             child: Column(children: [
-              Padding(
-                padding: sides.copyWith(top: pad.top),
-                child: _Blur(state: state, child: TopBar(
-                  state: state,
-                  fullscreen: _full,
-                  onToggleFullscreen: widget.fullscreen is NoFullscreen ? null : _toggleFull,
-                  formChoice: widget.formChoice,
-                )),
+              // Over a canvas the window's bar steps aside: the canvas's bar is the only one, as on a phone, and
+              // carries the panel, 需要你 and fullscreen (canvas-top). The top inset stays.
+              ListenableBuilder(
+                listenable: state,
+                builder: (context, _) => Padding(
+                  padding: sides.copyWith(top: pad.top),
+                  child: _canvasInMain
+                      ? const SizedBox(width: double.infinity)
+                      : _Blur(state: state, child: TopBar(
+                          state: state,
+                          fullscreen: _full,
+                          onToggleFullscreen: widget.fullscreen is NoFullscreen ? null : _toggleFull,
+                          formChoice: widget.formChoice,
+                        )),
+                ),
               ),
-              Padding(padding: sides, child: _Blur(state: state, child: _NarrowHint(state: state))),
+              ListenableBuilder(
+                listenable: state,
+                builder: (context, _) => _canvasInMain
+                    ? const SizedBox.shrink()
+                    : Padding(padding: sides, child: _Blur(state: state, child: _NarrowHint(state: state))),
+              ),
               // 外部风险 (external-risk spec §3.3): across the top of a session marked so, while it is on show.
               ListenableBuilder(
                 listenable: state,
@@ -480,6 +497,26 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                         onEnter: (_, device, term, name) =>
                                             state.enterCanvasTerm(device, term, name),
                                         onBack: state.backFromCanvas,
+                                        barLeading: [
+                                          barIcon(
+                                            key: const Key('panel-button'),
+                                            icon: Icons.view_sidebar_outlined,
+                                            tip: context.uiMWords.topBarPanel,
+                                            onTap: state.togglePanel,
+                                          ),
+                                        ],
+                                        barTrailing: [
+                                          if (state.hub != null) NeedsYouAnchor(state: state),
+                                          if (widget.fullscreen is! NoFullscreen)
+                                            barIcon(
+                                              key: const Key('fullscreen-button'),
+                                              icon: _full ? Icons.fullscreen_exit : Icons.fullscreen,
+                                              tip: _full
+                                                  ? context.uiMWords.topBarExitFullscreen
+                                                  : context.uiMWords.topBarEnterFullscreen,
+                                              onTap: _toggleFull,
+                                            ),
+                                        ],
                                       ),
                                     )
                               : state.overview
