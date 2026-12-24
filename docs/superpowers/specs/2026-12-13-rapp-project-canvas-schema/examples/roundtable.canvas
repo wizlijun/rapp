@@ -1,0 +1,9 @@
+{
+  "rapp": { "v": 1, "kind": "source" },
+  "nodes": [
+    { "id": "rt", "type": "group", "x": 0, "y": 0, "width": 1480, "height": 1140, "label": "圆桌",
+      "rapp": { "v": 1, "role": "frame", "template": "roundtable",
+                "source": { "gather": { "layers": ["personal"], "kind": ["seat", "summary"] } } } }
+  ],
+  "edges": []
+}
