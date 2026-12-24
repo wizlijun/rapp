@@ -1096,6 +1096,16 @@ void main() {
         expect(find.text('改了 1 处'), findsOneWidget);
       });
 
+      testWidgets('what was put back by itself is said, apart from what was written over, and leads to it', (t) async {
+        live.desk.answers['asks'] = {'conflicts': <Object?>[], 'covered': <Object?>[]};
+        await openDesk(t, more: const DocMore(write: true, noteRev: 'n1', merge: true, covered: 1, redone: 2));
+        expect(find.text('你改的那句被盖掉了，要恢复吗？'), findsOneWidget);
+        expect(find.descendant(of: line('redone'), matching: find.text('你改的那句被盖掉了，已经补回去了')), findsOneWidget);
+        await t.tap(line('redone'));
+        await t.pumpAndSettle();
+        expect(find.text('选留哪一份'), findsOneWidget);
+      });
+
       testWidgets('who else is writing, after what both changed and what was written over, until its time is past', (t) async {
         live.desk.answers['asks'] = {'conflicts': <Object?>[], 'covered': <Object?>[]};
         final now = clock.now().millisecondsSinceEpoch;

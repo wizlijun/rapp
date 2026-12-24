@@ -75,6 +75,7 @@ class DocMore {
     this.view,
     this.conflicts = 0,
     this.covered = 0,
+    this.redone = 0,
     this.waiting = 0,
     this.stuck = 0,
     this.merge = false,
@@ -97,6 +98,7 @@ class DocMore {
       view: word(m['view']),
       conflicts: count(more['conflicts']),
       covered: count(more['covered']),
+      redone: count(more['redone']),
       waiting: count(out['waiting']),
       stuck: count(out['stuck']),
       merge: more['merge'] == true,
@@ -135,6 +137,9 @@ class DocMore {
 
   /// Paragraphs that both sides changed; changes that somebody wrote over; what is not sent; what cannot be.
   final int conflicts, covered, waiting, stuck;
+
+  /// Changes that were written over and put back by itself of late (step 3 spec §7): they can be taken back.
+  final int redone;
 
   /// Its device puts changes together sentence by sentence (step 3): only then can a section or all of it be written anew.
   final bool merge;

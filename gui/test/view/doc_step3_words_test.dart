@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/l10n/phone/phone_l10n.dart';
+import 'package:rapp/view/doc_versions.dart';
 
 void main() {
   List<String> said(PhoneL10n w) => [
@@ -11,7 +12,7 @@ void main() {
         w.docSavedMerged('Mac mini'), w.docPutBack, w.docUndoPutBack,
         // Versions: compare, folded, signed, each line, nobody known, rApp.
         w.docCompareNow, w.docCompareThis, w.docUnchanged('3'), w.docVersionOf(43, 'Claude Code'),
-        w.docVersionLine('iPad', '2. 上线步骤', 2), w.docOnComputer, w.docByRApp,
+        w.docVersionLine(DocVersion.spacedName(w, 'iPad'), '2. 上线步骤', 2), w.docOnComputer, w.docByRApp,
         // One sentence of both sides.
         w.docSentenceBoth, w.docKeepBothSentences,
         // Another computer to keep it.
@@ -20,7 +21,7 @@ void main() {
         w.docSwitched('MacBook Air', '12-24'), w.docMovedTo('MacBook Air'), w.docBehind('Mac mini', 2), w.docBringOver,
         w.docSwitchBack('Mac mini'),
         // What the app adds.
-        w.docNoSection, w.docHeldWhole('iPad'), w.docKeepPutBack, w.docVersionLineOne('iPad', '3. 收尾'),
+        w.docNoSection, w.docHeldWhole('iPad'), w.docKeepPutBack, w.docVersionLineOne(DocVersion.spacedName(w, 'iPad'), '3. 收尾'),
         w.docVersionOnComputer('3. 收尾', 1), w.docVersionOnComputerOne('3. 收尾'), w.docVersionPutBack('3. 收尾'),
         w.docByTool('Claude Code', 'rapp-3 · MacBook Air'), w.docTopPart, w.docCompareNowTitle(43), w.docCompareTwoTitle(41, 43),
         w.docSumChanged(2), w.docSumAdded(1), w.docSumRemoved(1), w.docSumSame,

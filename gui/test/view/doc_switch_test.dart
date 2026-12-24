@@ -170,6 +170,9 @@ void main() {
         ],
       };
       final gave = await openPage(t, (_) => DocBehindPage(work, mover: mover, from: switched));
+      // The device in the title bar; the whole sentence, which would not fit there, first on the page.
+      expect(find.descendant(of: find.byType(AppBar), matching: find.text('mini')), findsOneWidget);
+      expect((t.widget<Text>(find.byKey(const Key('doc-behind-title')))).data, 'mini 上还有 2 处是换走以后改的');
       expect(find.text('second step, by the agent'), findsOneWidget);
       expect(find.text('fourth step'), findsOneWidget);
       expect(find.byKey(const Key('doc-bring-1')), findsOneWidget);

@@ -279,13 +279,19 @@ class _DocBehindPageState extends State<DocBehindPage> {
     final parts = said?['parts'] is List ? said!['parts'] as List : const [];
     final behind = widget.from.behind ?? 0;
     return DocSubPage(
-      title: behind > 0 ? w.docBehind(widget.from.name, behind) : w.docSwitchBack(widget.from.name),
+      // The device alone: a whole sentence does not fit a title bar, and goes first below.
+      title: widget.from.name,
       foot: Padding(
         padding: const EdgeInsets.all(16),
         child: RappButton.secondary(
             key: const Key('doc-switch-back'), label: w.docSwitchBack(widget.from.name), onPressed: _busy ? null : () => unawaited(_back())),
       ),
       children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(behind > 0 ? w.docBehind(widget.from.name, behind) : w.docSwitchBack(widget.from.name),
+              key: const Key('doc-behind-title'), style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+        ),
         if (_failed)
           Text(w.docWhereFailed, key: const Key('doc-behind-failed'), style: muted)
         else if (said == null)

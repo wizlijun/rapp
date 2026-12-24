@@ -76,9 +76,14 @@ class DocVersion {
     final section = first.isEmpty ? w.docTopPart : first, others = parts.length - 1 + more;
     if (by == 'rApp') return w.docVersionPutBack(section);
     if (by == null) return others > 0 ? w.docVersionOnComputer(section, others) : w.docVersionOnComputerOne(section);
-    final name = who(w, me);
+    final name = spacedName(w, who(w, me));
     return others > 0 ? w.docVersionLine(name, section, others) : w.docVersionLineOne(name, section);
   }
+
+  /// In Chinese and Japanese a name is followed by a space only when it ends in a Latin letter or a digit: 「iPad 改了」,
+  /// 「你改了」, 「Claude Code（rapp-3）改了」.
+  static String spacedName(PhoneL10n w, String name) =>
+      !w.localeName.startsWith('en') && RegExp(r'[A-Za-z0-9]$').hasMatch(name) ? '$name ' : name;
 
   String get time => canvasTime(at ~/ 1000, clock.now());
 }
@@ -193,11 +198,15 @@ class _DocVersionsPageState extends State<DocVersionsPage> {
               child: Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(v.time, style: TextStyle(color: t.text)),
+                    // What the newest one is goes beside its time: the line below has the whole width.
+                    Row(children: [
+                      Expanded(child: Text(v.time, style: TextStyle(color: t.text))),
+                      if (i == 0) Text(w.docNow, style: small),
+                    ]),
                     Text(v.line(w, widget.work.desk.me), style: small),
                   ]),
                 ),
-                i == 0 ? Text(w.docNow, style: small) : Icon(Icons.chevron_right, size: 20, color: t.muted),
+                if (i != 0) Icon(Icons.chevron_right, size: 20, color: t.muted),
               ]),
             ),
           ),

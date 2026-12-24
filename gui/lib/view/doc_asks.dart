@@ -25,15 +25,16 @@ class DocAsksPage extends StatefulWidget {
 
 class _DocAsksPageState extends State<DocAsksPage> {
   /// null: nobody has said yet.
-  List<Map<Object?, Object?>>? _conflicts, _covered;
+  List<Map<Object?, Object?>>? _conflicts, _covered, _redone;
   var _failed = false;
 
   /// Settled here: the device lists them until it hears of it. By their numbers and what they say now: it asks again when that
   /// has changed.
   final _settled = <(String, Object?)>{};
-  (int, int, int)? _counts;
+  (int, int, int, int)? _counts;
 
-  (int, int, int)? get _countsNow => switch (widget.work.more) { final m? => (m.conflicts, m.covered, m.waiting), null => null };
+  (int, int, int, int)? get _countsNow =>
+      switch (widget.work.more) { final m? => (m.conflicts, m.covered, m.waiting, m.redone), null => null };
 
   @override
   void initState() {
@@ -67,6 +68,7 @@ class _DocAsksPageState extends State<DocAsksPage> {
         _failed = false;
         _conflicts = rows(m['conflicts']);
         _covered = rows(m['covered']);
+        _redone = rows(m['redone']);
       });
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -91,13 +93,14 @@ class _DocAsksPageState extends State<DocAsksPage> {
     final muted = TextStyle(color: t.muted);
     List<Map<Object?, Object?>> left(List<Map<Object?, Object?>>? all, String id) =>
         [...?all?.where((x) => x[id] is String && !_settled.contains((x[id], x['now'])))];
-    final conflicts = left(_conflicts, 'id'), covered = left(_covered, 'mid');
+    final conflicts = left(_conflicts, 'id'), covered = left(_covered, 'mid'), redone = left(_redone, 'mid');
     return DocSubPage(title: w.docAsksTitle, children: [
       if (_failed) Text(w.docNotLoaded(widget.work.device), key: const Key('doc-asks-failed'), style: muted),
-      if (!_failed && _conflicts != null && conflicts.isEmpty && covered.isEmpty)
+      if (!_failed && _conflicts != null && conflicts.isEmpty && covered.isEmpty && redone.isEmpty)
         Text(w.docNothingLeft, key: const Key('doc-asks-none'), style: muted),
       for (final c in conflicts) _conflict(t, w, c),
       for (final c in covered) _coveredRow(t, w, c),
+      for (final c in redone) _putBackRow(t, w, c, c['mid'] as String),
     ]);
   }
 
@@ -174,13 +177,13 @@ class _DocAsksPageState extends State<DocAsksPage> {
     );
   }
 
-  /// Takes back what was put back by itself (step 3 spec §7): the sentence that wrote over the person's goes in again, and the
-  /// change is let be.
+  /// Takes back what was put back by itself (step 3 spec §7): what wrote over the person's goes in again — it is what was
+  /// there before their change, `old` — and the put-back (`redo-<mid>`) is let be.
   Future<void> _undoPutBack(Map<Object?, Object?> c) async {
     final bar = ScaffoldMessenger.of(context), w = context.phoneWords;
     final mid = c['mid'] as String;
     String said(Object? v) => v is String ? v : '';
-    final over = c['over'] is String ? c['over'] as String : said(c['old']);
+    final over = said(c['old']);
     setState(() => _settled.add((mid, null)));
     try {
       await widget.work.send({
@@ -196,7 +199,6 @@ class _DocAsksPageState extends State<DocAsksPage> {
 
   Widget _coveredRow(RappTokens t, PhoneL10n w, Map<Object?, Object?> c) {
     final mid = c['mid'] as String;
-    if (c['auto'] != null) return _putBackRow(t, w, c, mid);
     return Padding(
       key: Key('doc-covered-$mid'),
       padding: const EdgeInsets.only(bottom: 24),

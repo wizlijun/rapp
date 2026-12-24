@@ -369,6 +369,7 @@ class DocWork extends ChangeNotifier {
       if (m.conflicts > 0)
         (id: 'conflicts', text: m.conflicts == 1 ? w.docConflictOne : w.docConflictMany(m.conflicts), calm: false, to: DocLineTo.asks),
       if (m.covered > 0) (id: 'covered', text: w.docCovered, calm: false, to: DocLineTo.asks),
+      if (m.redone > 0) (id: 'redone', text: w.docPutBack, calm: true, to: DocLineTo.asks),
       ..._heldLines(w, m),
       ..._movedLines(w, m),
       if (m.stuck > 0) (id: 'stuck', text: w.docStuck(m.stuck), calm: false, to: DocLineTo.out),

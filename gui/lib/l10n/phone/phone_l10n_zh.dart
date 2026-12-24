@@ -1855,12 +1855,12 @@ class PhoneL10nZh extends PhoneL10n {
 
   @override
   String docVersionLine(String who, String section, int n) {
-    return '$who 改了「$section」等 $n 处';
+    return '$who改了「$section」等 $n 处';
   }
 
   @override
   String docVersionLineOne(String who, String section) {
-    return '$who 改了「$section」';
+    return '$who改了「$section」';
   }
 
   @override

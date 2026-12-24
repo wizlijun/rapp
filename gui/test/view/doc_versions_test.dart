@@ -66,6 +66,8 @@ void main() {
     expect(find.text('12-18 18:40'), findsOneWidget);
     expect(find.text('claude'), findsOneWidget);
     expect(find.text('现在这一版'), findsOneWidget);
+    // Beside its time, so that the line of who and what has the whole width.
+    expect(t.getTopLeft(find.text('现在这一版')).dy, t.getTopLeft(find.text('10:03')).dy);
     await t.tap(find.byKey(const Key('doc-version-3')), warnIfMissed: false);
     await t.pumpAndSettle();
     expect(shown, isEmpty, reason: 'it is the one that is shown already');
@@ -161,9 +163,9 @@ void main() {
       String line(Map<String, dynamic> v) =>
           DocVersion.fromJson({'n': 1, 'rev': 'r', 'at': 0, ...v})!.line(phoneWordsNow, 'My phone');
       expect(line({'how': 'cli', 'by': 'claude', 'term': 'rapp-3', 'from': 'MacBook Air', ...parts(['2. 上线步骤', '3. 收尾'], more: 1)}),
-          'Claude Code（rapp-3 · MacBook Air） 改了「2. 上线步骤」等 2 处');
-      expect(line({'how': 'cli', 'by': 'codex', 'term': 'rapp-1', ...parts(['2. 上线步骤'])}), 'Codex（rapp-1） 改了「2. 上线步骤」');
-      expect(line({'how': 'app', 'by': 'My phone', ...parts(['', '3. 收尾'])}), '你 改了「开头」等 1 处');
+          'Claude Code（rapp-3 · MacBook Air）改了「2. 上线步骤」等 2 处');
+      expect(line({'how': 'cli', 'by': 'codex', 'term': 'rapp-1', ...parts(['2. 上线步骤'])}), 'Codex（rapp-1）改了「2. 上线步骤」');
+      expect(line({'how': 'app', 'by': 'My phone', ...parts(['', '3. 收尾'])}), '你改了「开头」等 1 处');
       expect(line({'how': 'app', 'by': 'iPad', ...parts(['3. 收尾'])}), 'iPad 改了「3. 收尾」');
       expect(line({'how': 'external', 'by': '', ...parts(['3. 收尾'], more: 6)}), '在电脑上改了「3. 收尾」等 6 处');
       expect(line({'how': 'external', ...parts(['3. 收尾'])}), '在电脑上改了「3. 收尾」');
@@ -178,7 +180,7 @@ void main() {
         {...row(3, 'cli', 'claude'), 'term': 'rapp-3', 'from': 'MacBook Air', ...parts(['2. 上线步骤'], more: 2)},
         row(2, 'app', 'iPad'),
       ]);
-      expect(find.text('Claude Code（rapp-3 · MacBook Air） 改了「2. 上线步骤」等 2 处'), findsOneWidget);
+      expect(find.text('Claude Code（rapp-3 · MacBook Air）改了「2. 上线步骤」等 2 处'), findsOneWidget);
       expect(find.text('iPad'), findsOneWidget);
     });
 
