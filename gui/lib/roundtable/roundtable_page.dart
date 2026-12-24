@@ -288,8 +288,9 @@ class _RoundtableViewState extends State<RoundtableView> {
   RoundtableController get _c => widget.controller;
   late final RtTalk _talk = RtTalk(
     voice: widget.voice,
-    say: (d, text) => widget.source
-        .say(d, text, queue: (widget.queueFirst?.call() ?? false) && _c.hostOf(d)?.status == ChatStatus.working),
+    // 全局设置 「干活时发的话」 (spec §12) for a working Host's avatar; the owner's seat (大群) only says.
+    say: (d, text, {required everyone}) => widget.source.say(d, text,
+        queue: !everyone && (widget.queueFirst?.call() ?? false) && _c.hostOf(d)?.status == ChatStatus.working),
     answer: widget.answer,
     openChat: (d, draft, why) => _openChat(d, draft: draft, why: why),
     tell: widget.tell,

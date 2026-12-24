@@ -16,7 +16,10 @@ class Rig {
   Rig({List<Map<String, Object?>>? hosts}) : chat = FakeChat(hosts ?? [hostJson('m0', 0, name: '森·太一')]) {
     talk = RtTalk(
       voice: () => voice,
-      say: (d, t) => chat.say(d, t),
+      say: (d, t, {required everyone}) {
+        everyones.add(everyone);
+        return chat.say(d, t);
+      },
       answer: (h, ask, t) async {
         answered.add((h.device, ask.seq, t));
         return answers;
@@ -34,6 +37,7 @@ class Rig {
   final answered = <(String, int?, String)>[];
   final opened = <(String, String, String)>[];
   final told = <String>[];
+  final everyones = <bool>[];
 }
 
 void main() {
@@ -48,6 +52,17 @@ void main() {
     expect(r.voice!.stops, 0);
     expect(r.chat.said, isEmpty);
     expect(r.talk.device, isNull);
+  });
+
+  test('a hold on the owner seat is marked everyone (大群 only says); one on an avatar is not', () async {
+    final r = Rig();
+    await r.talk.begin('m0', at, everyone: true);
+    r.voice!.heard = '大家看一下';
+    await r.talk.end(const CanvasHoldEnded(x: 150, y: 150));
+    await r.talk.begin('m0', at);
+    r.voice!.heard = '你看一下';
+    await r.talk.end(const CanvasHoldEnded(x: 150, y: 150));
+    expect(r.everyones, [true, false]);
   });
 
   test('let go near the avatar sends', () async {
