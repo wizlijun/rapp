@@ -7,6 +7,7 @@
 // Written once for all slices; a slice only edits the ARB files in its own directory.
 import 'package:flutter/widgets.dart';
 
+import 'chat/chat_l10n.dart';
 import 'common/common_l10n.dart';
 import 'embed/embed_l10n.dart';
 import 'pages/pages_l10n.dart';
@@ -26,5 +27,6 @@ extension Words on BuildContext {
   PagesL10n get pagesWords => Localizations.of<PagesL10n>(this, PagesL10n) ?? lookupPagesL10n(_fallback);
   EmbedL10n get embedWords => Localizations.of<EmbedL10n>(this, EmbedL10n) ?? lookupEmbedL10n(_fallback);
   PhoneL10n get phoneWords => Localizations.of<PhoneL10n>(this, PhoneL10n) ?? lookupPhoneL10n(_fallback);
+  ChatL10n get chatWords => Localizations.of<ChatL10n>(this, ChatL10n) ?? lookupChatL10n(_fallback);
   ServiceL10n get serviceWords => Localizations.of<ServiceL10n>(this, ServiceL10n) ?? lookupServiceL10n(_fallback);
 }

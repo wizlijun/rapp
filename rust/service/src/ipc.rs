@@ -250,6 +250,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         crate::ai_usage::serve::ipc(state, &cmd).await
                     }
                     "tokens_all" => tokens_all(state, &cmd).await,
+                    // `rapp metric` (roundtable spec §10).
+                    c if c.starts_with("metric_") => crate::metric::ipc(state, &cmd).await,
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
@@ -911,7 +913,7 @@ async fn at_device_for(
 }
 
 /// `rapp tokens`: every device's AI usage snapshot (or why there is none), this one first. `devices` narrows it.
-async fn tokens_all(state: &Arc<State>, cmd: &Value) -> Value {
+pub(crate) async fn tokens_all(state: &Arc<State>, cmd: &Value) -> Value {
     let wanted: Option<Vec<String>> = cmd["devices"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_lowercase).collect());
     let keep = |id: &str, name: &str| wanted.as_ref().is_none_or(|w| w.iter().any(|x| *x == id.to_lowercase() || *x == name.to_lowercase()));
     let refresh = cmd["refresh"] == true;
@@ -964,7 +966,7 @@ async fn tokens_all(state: &Arc<State>, cmd: &Value) -> Value {
     ok(json!({"devices": devices}))
 }
 
-async fn load_all(state: &Arc<State>, cmd: &Value) -> Value {
+pub(crate) async fn load_all(state: &Arc<State>, cmd: &Value) -> Value {
     let wanted: Option<Vec<String>> = cmd["devices"]
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_lowercase).collect());
