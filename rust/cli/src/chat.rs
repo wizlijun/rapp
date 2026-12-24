@@ -322,6 +322,7 @@ pub fn note_failure(code: &str) -> (&'static str, String) {
         "empty" => ("usage", "要写一句话".into()),
         "too long" => ("usage", "太长了：一条建议最多 2000 字节".into()),
         "busy" => ("busy", "认不出是哪个终端在调；过一会再试".into()),
+        "no id" => ("failed", "这台设备还没有编号，放不了建议".into()),
         c => failure(c),
     }
 }

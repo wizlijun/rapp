@@ -218,15 +218,17 @@ class EveryoneRoute {
 final _nameEnd = RegExp(r'^($|[\s,，:：])');
 final _lead = RegExp(r'^[\s,，:：]+');
 
-/// Where [typed] goes: `@名字` at the start (the longest name of [hosts] that fits, a space or punctuation after it) to that
-/// Host; else to the lead. One line goes to one Host only.
+/// Where [typed] goes: `@名字` at the start (the longest name of [hosts] that fits, in any case, a space or punctuation
+/// after it) to that Host; else to the lead. One line goes to one Host only. A name runs on into the words without a space
+/// (`@小布帮我看`) is no name: 森 must not be taken out of `@森林`; picking a name from the list puts the space in.
 EveryoneRoute routeOf(String typed, Everyone g) {
   final t = typed.trimLeft();
   if (t.startsWith('@') || t.startsWith('＠')) {
     final rest = t.substring(1);
+    final low = rest.toLowerCase();
     final byLength = [...g.hosts]..sort((a, b) => b.name.length.compareTo(a.name.length));
     for (final h in byLength) {
-      if (h.name.isNotEmpty && rest.startsWith(h.name) && _nameEnd.hasMatch(rest.substring(h.name.length))) {
+      if (h.name.isNotEmpty && low.startsWith(h.name.toLowerCase()) && _nameEnd.hasMatch(rest.substring(h.name.length))) {
         final words = rest.substring(h.name.length).replaceFirst(_lead, '').trimRight();
         return EveryoneRoute(host: h, text: words, named: true);
       }

@@ -53,6 +53,9 @@ void main() {
     expect((nobody.host, nobody.unknown, nobody.sayCmd), (null, '小红B', null));
     // A name must end where the name ends.
     expect(routeOf('@森林 好', _g).unknown, '森林');
+    // In any case.
+    final latin = Everyone.fromJson({'hosts': [{'device': 'x', 'name': 'XiaoBu'}]});
+    expect(routeOf('@xiaobu hi', latin).host?.device, 'x');
   });
 
   test('no_name_goes_to_lead', () {

@@ -81,22 +81,28 @@ pub fn host_caller(caller: Option<&str>, host: Option<&Value>, card: bool) -> Re
     Ok(row["name"].as_str().unwrap_or_default().to_string())
 }
 
-/// `chat_note` `{"text", "caller"?}`: by the process at the other end (`peer_pid`), as `rapp host send` tells who sends.
-pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: Option<&(String, String)>) -> Value {
+/// `chat_note` `{"text", "caller"?}`. Who calls is the terminal the process at the other end runs in (`by_process`: none in
+/// one, or that could not be told), never the `caller` it names: any process can name the Host's terminal (`RAPP_TERM`).
+/// Only where the system does not say which process it is (`by_process` none: TCP on Windows) does `caller` go, as for
+/// `rapp host send` (host-send spec §4.1).
+pub async fn ipc(state: &Arc<State>, cmd: &Value, by_process: Option<Option<String>>, card: Option<&(String, String)>) -> Value {
     let text = match words(cmd["text"].as_str().unwrap_or_default()) {
         Ok(t) => t.to_string(),
         Err(e) => return err(e),
     };
-    let caller = if card.is_some() {
-        None
-    } else {
-        match crate::term_cmd::caller_of(state, cmd["caller"].as_str(), peer_pid).await {
+    let caller = match (card, by_process) {
+        (Some(_), _) => None,
+        (None, Some(term)) => term,
+        (None, None) => match crate::term_cmd::caller_of(state, cmd["caller"].as_str(), None).await {
             Ok(c) => c.map(|(term, _, _)| term),
             // The terminal it runs in did not answer: who calls cannot be told.
             Err(()) => return err("busy"),
-        }
+        },
     };
     let here = super::fetch::devices(state).into_iter().next().expect("this device");
+    if here.id.is_empty() {
+        return err("no id");
+    }
     let host = match caller {
         Some(_) => super::fetch::host_of(state, &here).await.ok().flatten(),
         None => None,
@@ -105,8 +111,10 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: O
         Ok(n) => n,
         Err(e) => return err(e),
     };
-    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let note = Note { id: format!("{}-{now_ms}", here.id), at: now_ms / 1000, device: here.id.clone(), name, text };
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let now_ms = t.as_millis() as u64;
+    // Two in one millisecond are two notes.
+    let note = Note { id: format!("{}-{}", here.id, t.as_nanos()), at: now_ms / 1000, device: here.id.clone(), name, text };
     match crate::center_doc::edit_doc(state, DOC, now_ms, &|v| add(&v, &note)).await {
         Ok(()) => ok(json!({"note": note.to_json()})),
         Err(e) => err(e),
