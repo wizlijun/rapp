@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -57,6 +58,15 @@ internal class CanvasPane(
 
     /** When a finger last left the page: a drag ends with the page's own navigation, which need not count as a gesture. */
     private var lastUp = 0L
+
+    /** The finger on the page now, for `hold` (round-table spec §13). */
+    private val press = CanvasPress()
+
+    /**
+     * With TalkBack's explore by touch the page's touches are made up (a double tap lands in the middle of what has the focus),
+     * so no hold is taken from them: tapping the seat (open) is the way there (round-table spec §19 #10).
+     */
+    private val access = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
 
     init {
         box.addView(web, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -130,8 +140,22 @@ internal class CanvasPane(
         }
         // Flutter's page shows through until the canvas is in: no white flash on a dark app.
         w.setBackgroundColor(Color.TRANSPARENT)
-        w.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_UP) lastUp = SystemClock.uptimeMillis()
+        w.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> press.down(e.eventTime)
+                // A second finger: a pinch, not a hold.
+                MotionEvent.ACTION_POINTER_DOWN -> if (press.cancel()) say("up", mapOf("cancel" to true))
+                MotionEvent.ACTION_UP -> {
+                    lastUp = SystemClock.uptimeMillis()
+                    if (press.up()) {
+                        // Logical pixels, as Flutter's: dp.
+                        val dp = v.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+                        say("up", mapOf("x" to (e.x / dp).toDouble(), "y" to (e.y / dp).toDouble()))
+                    }
+                }
+                // Flutter or the system took the touch (a gesture over the view won, the window lost it).
+                MotionEvent.ACTION_CANCEL -> if (press.cancel()) say("up", mapOf("cancel" to true))
+            }
             false
         }
         w.webViewClient = Client()
@@ -142,6 +166,8 @@ internal class CanvasPane(
     /** Its process ended: a new web view takes its place, as [budget] says; else Dart is told. */
     private fun processGone() {
         loaded = false
+        // The view that had the finger is gone: its end will not be seen.
+        if (press.cancel()) say("up", mapOf("cancel" to true))
         box.removeView(web)
         web.destroy()
         if (!closed && budget.crashed()) {
@@ -164,10 +190,15 @@ internal class CanvasPane(
             if (view !== web) return true
             val url = request.url
             val gesture = request.hasGesture() || SystemClock.uptimeMillis() - lastUp < 1000
+            val holding = press.holding(SystemClock.uptimeMillis()) && access?.isTouchExplorationEnabled != true
             // No directory: the canvas page reads none.
-            return when (val d = decide(PageKind.CANVAS, url.toString(), url.scheme, url.path, request.isForMainFrame, gesture, File("/"))) {
+            val d = decide(PageKind.CANVAS, url.toString(), url.scheme, url.path, request.isForMainFrame, gesture, File("/"), holding)
+            return when (d) {
                 Decision.Allow -> false
-                is Decision.Act -> true.also { say("do", mapOf("url" to d.url)) }
+                is Decision.Act -> true.also {
+                    if (canvasAction(d.url) == "hold") press.tookHold()
+                    say("do", mapOf("url" to d.url))
+                }
                 else -> true
             }
         }
@@ -200,6 +231,46 @@ internal class CanvasPane(
             return true
         }
     }
+}
+
+/**
+ * The press going on in the canvas page, for `hold` (round-table spec §13; the same as CanvasPress in gui/darwin/CanvasWeb.swift
+ * and Taps in gui/desktop/canvas_rules.h): a `hold` is taken only while a press is going on that began less than [holdFor] ms
+ * ago, one a press. Once one was taken ([tookHold]), [up] and [cancel] return true and the shell tells Dart how the press
+ * ended (`{"what":"up","x","y"}` or `{"what":"up","cancel":true}`); a press that gave no hold says nothing. Times: ms, monotonic.
+ */
+internal class CanvasPress(private val holdFor: Long = 5_000) {
+    private var downAt: Long? = null
+    private var hold = false
+
+    fun down(now: Long) {
+        downAt = now
+        hold = false
+    }
+
+    /** Let go. True: a hold was taken from it. */
+    fun up(): Boolean = end()
+
+    /** Taken away by the system. True: a hold was taken from it. */
+    fun cancel(): Boolean = end()
+
+    private fun end(): Boolean {
+        val told = downAt != null && hold
+        downAt = null
+        hold = false
+        return told
+    }
+
+    fun holding(now: Long): Boolean {
+        val at = downAt ?: return false
+        return !hold && now >= at && now - at < holdFor
+    }
+
+    fun tookHold() {
+        if (downAt != null) hold = true
+    }
+
+    val holdTaken: Boolean get() = downAt != null && hold
 }
 
 /**

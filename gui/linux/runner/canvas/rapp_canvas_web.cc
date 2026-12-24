@@ -174,16 +174,115 @@ gboolean on_load_failed(WebKitWebView *, WebKitLoadEvent, gchar *failing_uri,
   return FALSE;
 }
 
-gboolean on_button_release(GtkWidget *, GdkEventButton *event,
-                           gpointer user_data) {
+// The end of a press a hold was taken from (round-table spec §13): where it was
+// let go, in logical pixels from the web view's top left, or cancelled.
+void tell_up(Page *page, bool cancelled, bool has_xy = false, double x = 0,
+             double y = 0) {
+  if (!page->shell || !page->shell->channel) return;
+  g_autoptr(FlValue) ev = fl_value_new_map();
+  fl_value_set_string_take(ev, "id", fl_value_new_string(page->id.c_str()));
+  fl_value_set_string_take(ev, "what", fl_value_new_string("up"));
+  if (cancelled) {
+    fl_value_set_string_take(ev, "cancel", fl_value_new_bool(TRUE));
+  } else if (has_xy) {
+    fl_value_set_string_take(ev, "x", fl_value_new_float(x));
+    fl_value_set_string_take(ev, "y", fl_value_new_float(y));
+  }
+  fl_method_channel_invoke_method(page->shell->channel, "event", ev, nullptr,
+                                  nullptr, nullptr);
+}
+
+// A press a hold was taken from will not be seen to its end (the view moves or
+// hides, a grab broke, the web process died): Dart is told it was cancelled.
+void cancel_hold(Page *page) {
+  if (page && page->taps.cancel()) tell_up(page, true);
+}
+
+// ([x], [y]) on [window] in [widget]'s own coordinates (GTK's logical pixels
+// from its top left); false when [window] is not the widget's or below it.
+bool widget_point(GtkWidget *widget, GdkWindow *window, double x, double y,
+                  double *out_x, double *out_y) {
+  GdkWindow *own = gtk_widget_get_window(widget);
+  if (!own || !window) return false;
+  while (window && window != own) {
+    gdouble px = x, py = y;
+    gdk_window_coords_to_parent(window, x, y, &px, &py);
+    x = px;
+    y = py;
+    window = gdk_window_get_parent(window);
+  }
+  if (!window) return false;
+  if (!gtk_widget_get_has_window(widget)) {
+    GtkAllocation a{};
+    gtk_widget_get_allocation(widget, &a);
+    x -= a.x;
+    y -= a.y;
+  }
+  *out_x = x;
+  *out_y = y;
+  return true;
+}
+
+// The press ended at ([x], [y]) on [window]: a hold taken from it is told.
+void press_ended(Page *page, GtkWidget *widget, GdkWindow *window, double x,
+                 double y) {
+  if (!page->taps.up(now_ms())) return;
+  double wx = 0, wy = 0;
+  const bool has_xy = widget_point(widget, window, x, y, &wx, &wy);
+  tell_up(page, false, has_xy, wx, wy);
+}
+
+// Only real input counts (never a script's): the left button or a touch. With
+// Orca the page gets no press from a screen reader's activation (that is a
+// click or a key), so no hold comes from it; a tap (open) does everything a
+// hold does on the round table (round-table spec §19 #10).
+gboolean on_button_press(GtkWidget *, GdkEventButton *event,
+                         gpointer user_data) {
   auto *page = static_cast<Page *>(user_data);
-  if (event && event->button == 1) page->taps.up(now_ms());
+  // Not the second press of a double click (GDK_2BUTTON_PRESS): its first
+  // GDK_BUTTON_PRESS came before it.
+  if (event && event->button == 1 && event->type == GDK_BUTTON_PRESS) {
+    page->taps.down(now_ms());
+  }
   return FALSE;
 }
 
-gboolean on_touch_event(GtkWidget *, GdkEventTouch *event, gpointer user_data) {
+gboolean on_button_release(GtkWidget *widget, GdkEventButton *event,
+                           gpointer user_data) {
   auto *page = static_cast<Page *>(user_data);
-  if (event && event->type == GDK_TOUCH_END) page->taps.up(now_ms());
+  if (event && event->button == 1) {
+    press_ended(page, widget, event->window, event->x, event->y);
+  }
+  return FALSE;
+}
+
+gboolean on_touch_event(GtkWidget *widget, GdkEventTouch *event,
+                        gpointer user_data) {
+  auto *page = static_cast<Page *>(user_data);
+  if (!event) return FALSE;
+  switch (event->type) {
+    case GDK_TOUCH_BEGIN:
+      // A second finger is a pinch, not a hold.
+      if (page->taps.pressed()) {
+        cancel_hold(page);
+      } else {
+        page->taps.down(now_ms());
+      }
+      break;
+    case GDK_TOUCH_END:
+      press_ended(page, widget, event->window, event->x, event->y);
+      break;
+    case GDK_TOUCH_CANCEL:
+      cancel_hold(page);
+      break;
+    default:
+      break;
+  }
+  return FALSE;
+}
+
+gboolean on_grab_broken(GtkWidget *, GdkEvent *, gpointer user_data) {
+  cancel_hold(static_cast<Page *>(user_data));
   return FALSE;
 }
 
@@ -192,7 +291,7 @@ gboolean on_key_press(GtkWidget *, GdkEventKey *event, gpointer user_data) {
   if (event && (event->keyval == GDK_KEY_Return ||
                 event->keyval == GDK_KEY_KP_Enter ||
                 event->keyval == GDK_KEY_space)) {
-    page->taps.up(now_ms());
+    page->taps.key(now_ms());
   }
   return FALSE;
 }
@@ -218,14 +317,17 @@ gboolean on_decide_policy(WebKitWebView *, WebKitPolicyDecision *decision,
   const bool main_frame = (frame_name == nullptr || frame_name[0] == '\0');
   // Rely on native GTK input events only (same as macOS CanvasWeb.swift):
   // WebKitGTK marks evaluate_javascript() calls with is_user_gesture=TRUE.
-  const bool tapped = page->taps.just_now(now_ms());
+  const int64_t now = now_ms();
+  const bool tapped = page->taps.just_now(now);
+  const bool holding = page->taps.holding(now);
 
-  switch (rapp::canvas::decide(uri ? uri : "", main_frame, tapped)) {
+  switch (rapp::canvas::decide(uri ? uri : "", main_frame, tapped, holding)) {
     case rapp::canvas::Nav::allow:
       webkit_policy_decision_use(decision);
       return TRUE;
     case rapp::canvas::Nav::act:
       webkit_policy_decision_ignore(decision);
+      if (rapp::canvas::action(uri ? uri : "") == "hold") page->taps.took_hold();
       tell(page->shell, page->id, "do", uri);
       return TRUE;
     case rapp::canvas::Nav::cancel:
@@ -240,6 +342,7 @@ void on_web_process_terminated(WebKitWebView *web,
                                WebKitWebProcessTerminationReason,
                                gpointer user_data) {
   auto *page = static_cast<Page *>(user_data);
+  cancel_hold(page);
   const int64_t now = now_ms();
   // One automatic reload per crash; budget refills after 30 s alive.
   if (page->reloaded && (page->ready_at_ms == 0 || now - page->ready_at_ms < 30000)) {
@@ -403,14 +506,17 @@ void handle_create(CanvasWebShell *shell, const std::string &id) {
   shell->pages.emplace(id, std::move(page));
 
   gtk_widget_add_events(GTK_WIDGET(web),
-                        GDK_BUTTON_RELEASE_MASK | GDK_TOUCH_MASK |
-                            GDK_KEY_PRESS_MASK);
+                        GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
+                            GDK_TOUCH_MASK | GDK_KEY_PRESS_MASK);
   g_signal_connect(web, "context-menu", G_CALLBACK(on_context_menu), raw);
   g_signal_connect(web, "load-changed", G_CALLBACK(on_load_changed), raw);
   g_signal_connect(web, "load-failed", G_CALLBACK(on_load_failed), raw);
   g_signal_connect(web, "decide-policy", G_CALLBACK(on_decide_policy), raw);
+  g_signal_connect(web, "button-press-event", G_CALLBACK(on_button_press),
+                   raw);
   g_signal_connect(web, "button-release-event", G_CALLBACK(on_button_release),
                    raw);
+  g_signal_connect(web, "grab-broken-event", G_CALLBACK(on_grab_broken), raw);
   g_signal_connect(web, "touch-event", G_CALLBACK(on_touch_event), raw);
   g_signal_connect(web, "key-press-event", G_CALLBACK(on_key_press), raw);
   g_signal_connect(web, "web-process-terminated",
@@ -448,6 +554,7 @@ void handle_frame(CanvasWebShell *shell, Page *page, FlValue *args) {
     gtk_widget_queue_allocate(GTK_WIDGET(shell->overlay));
     gtk_widget_queue_resize(GTK_WIDGET(shell->overlay));
   } else {
+    cancel_hold(page);
     gtk_widget_hide(GTK_WIDGET(page->web));
   }
 }
@@ -504,6 +611,7 @@ void place_detached_window(GtkWindow *win, GtkWindow *main, int w, int h) {
 
 void handle_detach(CanvasWebShell *shell, Page *page, const char *title) {
   if (!page) return;
+  cancel_hold(page);
   const char *caption = (title && *title) ? title : "rApp";
   if (page->detached) {
     gtk_window_set_title(page->detached, caption);
@@ -541,6 +649,7 @@ void handle_detach(CanvasWebShell *shell, Page *page, const char *title) {
 
 void handle_attach(CanvasWebShell *shell, Page *page) {
   if (!page || !page->detached) return;
+  cancel_hold(page);
   GtkWindow *win = page->detached;
   page->detached = nullptr;
   if (page->delete_handler) {
