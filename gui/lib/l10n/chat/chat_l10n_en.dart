@@ -51,4 +51,214 @@ class ChatL10nEn extends ChatL10n {
   String metricLeft(String abbr, int value) {
     return '$abbr: $value left';
   }
+
+  @override
+  String get chatTitle => 'Chat';
+
+  @override
+  String get chatStatusNeedsYou => 'Waiting for you';
+
+  @override
+  String get chatStatusNews => 'Has news';
+
+  @override
+  String get chatStatusWorking => 'Working';
+
+  @override
+  String get chatStatusIdle => 'Free';
+
+  @override
+  String get chatStatusOffline => 'Offline';
+
+  @override
+  String get chatNoHosts => 'No Host is on duty yet';
+
+  @override
+  String chatListFailed(String why) {
+    return 'Could not get the list: $why';
+  }
+
+  @override
+  String chatEarlierNotes(int n) {
+    return 'Notes you kept earlier ($n) ›';
+  }
+
+  @override
+  String get chatGoTerminal => 'Terminal ›';
+
+  @override
+  String chatTermNotFound(String name) {
+    return 'Can\'t find $name\'s terminal.';
+  }
+
+  @override
+  String get chatTryAgain => 'Try again';
+
+  @override
+  String get chatOfflineSeen => 'Offline · last seen';
+
+  @override
+  String get chatOldDevice => 'That device runs an older rApp: these may not be the latest turns';
+
+  @override
+  String chatLogFailed(String why) {
+    return 'Could not get the chat: $why';
+  }
+
+  @override
+  String get chatNoHistory => 'Nothing said yet';
+
+  @override
+  String get chatNewConvo => 'New conversation';
+
+  @override
+  String get chatShowAll => 'Show all';
+
+  @override
+  String get chatShowLess => 'Show less';
+
+  @override
+  String get chatProcess => 'Steps ›';
+
+  @override
+  String chatFrom(String who) {
+    return '(from $who)';
+  }
+
+  @override
+  String get chatFromAuto => '(patrol)';
+
+  @override
+  String get chatFromOwn => '(on its own)';
+
+  @override
+  String get chatTypedInTerm => '(typed in the terminal)';
+
+  @override
+  String get chatHold => 'Hold to talk';
+
+  @override
+  String get chatInputHint => 'Type…';
+
+  @override
+  String get chatSay => 'Say';
+
+  @override
+  String get chatSayNow => 'Say now';
+
+  @override
+  String get chatQueue => 'After this turn';
+
+  @override
+  String get chatStop => 'Stop';
+
+  @override
+  String chatStopNot(String why) {
+    return 'Didn\'t stop: $why';
+  }
+
+  @override
+  String get chatWhyNotWorking => 'it isn\'t working now';
+
+  @override
+  String get chatWhyNoStop => 'its program has no stop key rApp knows';
+
+  @override
+  String chatAnswering(String ask) {
+    return 'You\'re answering: $ask';
+  }
+
+  @override
+  String get chatSentNow => 'Sent';
+
+  @override
+  String get chatSentStep => 'Sent · it reads this when this step is done';
+
+  @override
+  String get chatSentRound => 'Sent · it reads this when this turn is done';
+
+  @override
+  String get chatSentTyping => 'Sent · it goes in once nobody types in its terminal';
+
+  @override
+  String get chatRead => 'It read this';
+
+  @override
+  String chatNotSent(String why) {
+    return 'Not sent · $why';
+  }
+
+  @override
+  String get chatUnsure => 'Not sure · sent, no answer yet';
+
+  @override
+  String get chatWaitFree => 'Send when it\'s free';
+
+  @override
+  String get chatWaitingFree => 'Waiting till it\'s free…';
+
+  @override
+  String get chatCancel => 'Cancel';
+
+  @override
+  String get chatWhyWorking => 'it\'s busy and can\'t take this now';
+
+  @override
+  String get chatWhyBlocked => 'it\'s waiting for your answer';
+
+  @override
+  String get chatWhyTyped => 'someone is typing in its terminal';
+
+  @override
+  String get chatWhyBusy => 'it just changed what it\'s doing; try again';
+
+  @override
+  String get chatWhyNoHost => 'no Host is on duty there';
+
+  @override
+  String get chatWhyStarting => 'the Host just started; try again in a moment';
+
+  @override
+  String get chatWhyDown => 'the Host\'s program isn\'t running';
+
+  @override
+  String get chatWhyTooLong => 'too long';
+
+  @override
+  String get chatWhyEmpty => 'nothing to send';
+
+  @override
+  String get chatWhyQueueFull => 'too many lines wait already';
+
+  @override
+  String chatWhyOffline(String device) {
+    return 'can\'t reach $device';
+  }
+
+  @override
+  String get chatWhyOld => 'that device\'s rApp is too old for this';
+
+  @override
+  String chatWhyOther(String code) {
+    return 'something went wrong ($code)';
+  }
+
+  @override
+  String chatRolePm(String project) {
+    return 'PM of $project';
+  }
+
+  @override
+  String get chatRoleGardener => 'Gardener';
+
+  @override
+  String chatUnseen(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n new answers',
+      one: '1 new answer',
+    );
+    return '$_temp0';
+  }
 }

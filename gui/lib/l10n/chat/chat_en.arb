@@ -46,5 +46,305 @@
         "type": "int"
       }
     }
+  },
+  "chatTitle": "Chat",
+  "@chatTitle": {
+    "description": "手机底部菜单里的一行和聊天列表页的标题（以前叫「助理」）"
+  },
+  "chatStatusNeedsYou": "Waiting for you",
+  "@chatStatusNeedsYou": {
+    "description": "Host 的状态：停在确认框或提问上，等东家回答（圆桌规格 §2）"
+  },
+  "chatStatusNews": "Has news",
+  "@chatStatusNews": {
+    "description": "Host 的状态：东家送的话有了回答，东家还没看"
+  },
+  "chatStatusWorking": "Working",
+  "@chatStatusWorking": {
+    "description": "Host 的状态：正在干活"
+  },
+  "chatStatusIdle": "Free",
+  "@chatStatusIdle": {
+    "description": "Host 的状态：空着，没在干活"
+  },
+  "chatStatusOffline": "Offline",
+  "@chatStatusOffline": {
+    "description": "Host 的状态：它的设备连不上，或者没有在岗的 Host"
+  },
+  "chatNoHosts": "No Host is on duty yet",
+  "@chatNoHosts": {
+    "description": "聊天列表是空的：哪台设备都没有在岗的 Host"
+  },
+  "chatListFailed": "Could not get the list: {why}",
+  "@chatListFailed": {
+    "description": "聊天列表取不到时的一句，why 是原因",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "chatEarlierNotes": "Notes you kept earlier ({n}) ›",
+  "@chatEarlierNotes": {
+    "description": "聊天列表最下面：以前「助理」页里记下的几条，点进去还能看",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "chatGoTerminal": "Terminal ›",
+  "@chatGoTerminal": {
+    "description": "聊天页顶栏右边：切到这位 Host 的终端"
+  },
+  "chatTermNotFound": "Can't find {name}'s terminal.",
+  "@chatTermNotFound": {
+    "description": "点「进终端」找不到这位 Host 的终端时，聊天页顶上的一条（不猜原因）",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTryAgain": "Try again",
+  "@chatTryAgain": {
+    "description": "找不到终端、取不到聊天记录时右边的按钮"
+  },
+  "chatOfflineSeen": "Offline · last seen",
+  "@chatOfflineSeen": {
+    "description": "它的设备离线时聊天页顶上的一条：下面是本机上次看到的几轮，不能发话"
+  },
+  "chatOldDevice": "That device runs an older rApp: these may not be the latest turns",
+  "@chatOldDevice": {
+    "description": "别的设备是旧版本，取回来的可能是最早的几轮"
+  },
+  "chatLogFailed": "Could not get the chat: {why}",
+  "@chatLogFailed": {
+    "description": "聊天记录取不到时的一句",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "chatNoHistory": "Nothing said yet",
+  "@chatNoHistory": {
+    "description": "这位 Host 的聊天记录是空的"
+  },
+  "chatNewConvo": "New conversation",
+  "@chatNewConvo": {
+    "description": "聊天记录中间的分隔：它的终端重开、/new、/compact、换了工具"
+  },
+  "chatShowAll": "Show all",
+  "@chatShowAll": {
+    "description": "回答太长只显示开头几行时，下面的按钮"
+  },
+  "chatShowLess": "Show less",
+  "@chatShowLess": {
+    "description": "看全文以后收回去"
+  },
+  "chatProcess": "Steps ›",
+  "@chatProcess": {
+    "description": "回答下面的一行：点了进终端看它做了什么"
+  },
+  "chatFrom": "(from {who})",
+  "@chatFrom": {
+    "description": "别的终端（别的 Host、小弟）送来的一句，左边标来源",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "chatFromAuto": "(patrol)",
+  "@chatFromAuto": {
+    "description": "定时巡检送进来的一句"
+  },
+  "chatFromOwn": "(on its own)",
+  "@chatFromOwn": {
+    "description": "Host 自己开始的一轮，没人送话"
+  },
+  "chatTypedInTerm": "(typed in the terminal)",
+  "@chatTypedInTerm": {
+    "description": "东家在终端里直接敲的，时间线里没有字"
+  },
+  "chatHold": "Hold to talk",
+  "@chatHold": {
+    "description": "回复栏左边：按住说话，松手就发"
+  },
+  "chatInputHint": "Type…",
+  "@chatInputHint": {
+    "description": "回复栏输入框里的提示字"
+  },
+  "chatSay": "Say",
+  "@chatSay": {
+    "description": "回复栏的发送键：尽快让它知道（长按出两项）"
+  },
+  "chatSayNow": "Say now",
+  "@chatSayNow": {
+    "description": "长按发送键出的一项：尽快让它知道"
+  },
+  "chatQueue": "After this turn",
+  "@chatQueue": {
+    "description": "长按发送键出的一项：不打断它，它这一轮做完才到"
+  },
+  "chatStop": "Stop",
+  "@chatStop": {
+    "description": "回复栏的「停」：只在它干活时亮"
+  },
+  "chatStopNot": "Didn't stop: {why}",
+  "@chatStopNot": {
+    "description": "点「停」没成功",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "chatWhyNotWorking": "it isn't working now",
+  "@chatWhyNotWorking": {
+    "description": "没停的原因：它不在干活"
+  },
+  "chatWhyNoStop": "its program has no stop key rApp knows",
+  "@chatWhyNoStop": {
+    "description": "没停的原因：这个工具不在工具表里"
+  },
+  "chatAnswering": "You're answering: {ask}",
+  "@chatAnswering": {
+    "description": "它在等你时，钉住的卡片上方写它问的那一句",
+    "placeholders": {
+      "ask": {
+        "type": "String"
+      }
+    }
+  },
+  "chatSentNow": "Sent",
+  "@chatSentNow": {
+    "description": "送达结果：它空着，马上读到"
+  },
+  "chatSentStep": "Sent · it reads this when this step is done",
+  "@chatSentStep": {
+    "description": "送达结果：它在干活，这一步做完就读到"
+  },
+  "chatSentRound": "Sent · it reads this when this turn is done",
+  "@chatSentRound": {
+    "description": "送达结果：排到后面，它这一轮做完才读到"
+  },
+  "chatSentTyping": "Sent · it goes in once nobody types in its terminal",
+  "@chatSentTyping": {
+    "description": "送达结果：有人在它的终端里打字，rApp 排着，没人打字就送"
+  },
+  "chatRead": "It read this",
+  "@chatRead": {
+    "description": "送达结果：聊天记录里出现了这一句"
+  },
+  "chatNotSent": "Not sent · {why}",
+  "@chatNotSent": {
+    "description": "送达结果：没送到，why 是原因；这句话放回输入框",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "chatUnsure": "Not sure · sent, no answer yet",
+  "@chatUnsure": {
+    "description": "送达结果：送了，没等到成功也没等到拒绝"
+  },
+  "chatWaitFree": "Send when it's free",
+  "@chatWaitFree": {
+    "description": "没送到（它在忙）旁边的按钮：在这台手机上等它空了再送，看得见、能取消"
+  },
+  "chatWaitingFree": "Waiting till it's free…",
+  "@chatWaitingFree": {
+    "description": "正在等它空了再送"
+  },
+  "chatCancel": "Cancel",
+  "@chatCancel": {
+    "description": "取消等它空了再送"
+  },
+  "chatWhyWorking": "it's busy and can't take this now",
+  "@chatWhyWorking": {
+    "description": "没送到的原因：它在干活，这个工具不能排到后面"
+  },
+  "chatWhyBlocked": "it's waiting for your answer",
+  "@chatWhyBlocked": {
+    "description": "没送到的原因：它停在确认框或提问上"
+  },
+  "chatWhyTyped": "someone is typing in its terminal",
+  "@chatWhyTyped": {
+    "description": "没送到的原因：终端输入框里有没发的字"
+  },
+  "chatWhyBusy": "it just changed what it's doing; try again",
+  "@chatWhyBusy": {
+    "description": "没送到的原因：状态刚变"
+  },
+  "chatWhyNoHost": "no Host is on duty there",
+  "@chatWhyNoHost": {
+    "description": "没送到的原因：没有 Host"
+  },
+  "chatWhyStarting": "the Host just started; try again in a moment",
+  "@chatWhyStarting": {
+    "description": "没送到的原因：Host 刚启动"
+  },
+  "chatWhyDown": "the Host's program isn't running",
+  "@chatWhyDown": {
+    "description": "没送到的原因：Host 的程序没在跑"
+  },
+  "chatWhyTooLong": "too long",
+  "@chatWhyTooLong": {
+    "description": "没送到的原因：太长"
+  },
+  "chatWhyEmpty": "nothing to send",
+  "@chatWhyEmpty": {
+    "description": "没送到的原因：空的"
+  },
+  "chatWhyQueueFull": "too many lines wait already",
+  "@chatWhyQueueFull": {
+    "description": "没送到的原因：排着的已经满了"
+  },
+  "chatWhyOffline": "can't reach {device}",
+  "@chatWhyOffline": {
+    "description": "没送到、取不到的原因：连不上那台设备",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "chatWhyOld": "that device's rApp is too old for this",
+  "@chatWhyOld": {
+    "description": "没送到、取不到的原因：那台设备是旧版本"
+  },
+  "chatWhyOther": "something went wrong ({code})",
+  "@chatWhyOther": {
+    "description": "没送到的原因：别的，code 是原样的代码",
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRolePm": "PM of {project}",
+  "@chatRolePm": {
+    "description": "聊天页顶栏的职责：管这个项目",
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRoleGardener": "Gardener",
+  "@chatRoleGardener": {
+    "description": "聊天页顶栏的职责：照看自由区"
+  },
+  "chatUnseen": "{n, plural, =1{1 new answer} other{{n} new answers}}",
+  "@chatUnseen": {
+    "description": "聊天列表一行右边：几句回答没看过（读屏念）",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
   }
 }
