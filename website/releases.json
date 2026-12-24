@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.262",
+    "name": "rApp 0.15.262",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-24T20:14:32Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.262",
+    "body": "Add Roundtable canvas, mobile chat pages, and Everyone group chat\n- Added the Roundtable view in the desktop sidebar with live seat cards, hold-to-talk interactions across all platforms, and native overlay controls\n- Added the mobile Chat list, conversation page, pinned waiting-for-you prompts, and reply bar (Assistant is now accessed from the Chat list)\n- Added the Everyone group chat page and `rapp chat log --all` / `rapp chat note` commands with @mention routing and shared suggestions\n- Added a setting for how messages behave while a Host is busy working\n- Compatible with 0.15.35 and later (new Roundtable/chat features require updating the rApp service to 0.15.262 or later)\n\n新增圆桌视图、手机聊天页与大群对话\n- 电脑端侧栏新增「圆桌」视图，提供实时座位卡片、跨平台长按说话交互及原生浮层控制\n- 手机端新增「聊天」列表、聊天记录页、置顶等你卡片与回复栏（助理页统一从聊天列表进出）\n- 新增大群页及 `rapp chat log --all`、`rapp chat note` 命令，支持 `@名字` 定向发言与建议记录\n- 设置新增「Host 在干活时发的话」选项\n- 和 0.15.35 以后的版本互通（圆桌与大群新功能需将本机与目标服务升级到 0.15.262 及以上）",
+    "notes": {
+      "en": "Add Roundtable canvas, mobile chat pages, and Everyone group chat\n- Added the Roundtable view in the desktop sidebar with live seat cards, hold-to-talk interactions across all platforms, and native overlay controls\n- Added the mobile Chat list, conversation page, pinned waiting-for-you prompts, and reply bar (Assistant is now accessed from the Chat list)\n- Added the Everyone group chat page and `rapp chat log --all` / `rapp chat note` commands with @mention routing and shared suggestions\n- Added a setting for how messages behave while a Host is busy working\n- Compatible with 0.15.35 and later (new Roundtable/chat features require updating the rApp service to 0.15.262 or later)",
+      "zh": "新增圆桌视图、手机聊天页与大群对话\n- 电脑端侧栏新增「圆桌」视图，提供实时座位卡片、跨平台长按说话交互及原生浮层控制\n- 手机端新增「聊天」列表、聊天记录页、置顶等你卡片与回复栏（助理页统一从聊天列表进出）\n- 新增大群页及 `rapp chat log --all`、`rapp chat note` 命令，支持 `@名字` 定向发言与建议记录\n- 设置新增「Host 在干活时发的话」选项\n- 和 0.15.35 以后的版本互通（圆桌与大群新功能需将本机与目标服务升级到 0.15.262 及以上）"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2124,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/latest.json"
+      },
+      {
+        "name": "rapp-0.15.262-android-arm64.apk",
+        "size": 88822809,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.262-macos-arm64.pkg",
+        "size": 54927023,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.262-macos-arm64.zip",
+        "size": 54980196,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.262-macos-x86_64.pkg",
+        "size": 50587051,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.262-macos-x86_64.zip",
+        "size": 50638916,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.261",
     "name": "rApp 0.15.261",
     "draft": false,
