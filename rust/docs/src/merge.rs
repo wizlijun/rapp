@@ -42,6 +42,13 @@ pub struct Clash {
     pub whole: bool,
 }
 
+impl Clash {
+    /// Whether it is one the count found (spec §4.1 step 5): a sentence one side added is in nothing that came together.
+    pub fn counted(&self) -> bool {
+        self.whole && self.was.is_empty() && self.heading.is_empty() && self.para.is_none() && self.before.is_empty() && self.after.is_empty()
+    }
+}
+
 /// One block as each of the three has it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Para {
@@ -766,6 +773,18 @@ mod tests {
 
     fn joined(block: &str) -> Vec<&str> {
         units(block).into_iter().map(|r| &block[r]).collect()
+    }
+
+    /// A clash the count found (spec §4.1 step 5) is told apart from the others: what came together is not written then
+    /// (review of the merge, item 3).
+    #[test]
+    fn a_counted_clash_is_known() {
+        let counted = Clash { now: "Gamma.".into(), whole: true, ..Clash::default() };
+        assert!(counted.counted());
+        let m = merge("A one. A two.\n", "A one. A three.\n", "A one. A four.\n");
+        assert!(!m.clashes.is_empty() && m.clashes.iter().all(|c| !c.counted()), "{m:?}");
+        let gone = merge("A one.\n\nB one.\n", "A one.\n", "A one.\n\nB two.\n");
+        assert!(!gone.clashes.is_empty() && gone.clashes.iter().all(|c| !c.counted()), "{gone:?}");
     }
 
     #[test]

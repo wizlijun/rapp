@@ -257,10 +257,11 @@ impl Docs {
         let is_there = there_rev.as_deref() == Some(base);
         let made_on = s.store.content(&at.real, base).or_else(|| there.filter(|_| is_there));
         // A version that is not kept is not guessed at: on another one somebody's words would seem taken out.
-        let Some(made_on) = made_on.map(|b| String::from_utf8_lossy(&b).into_owned()) else { return err(NO_BASE) };
+        // Not that one: changed since, whether it is kept or not (§5.1).
         if exact && !is_there {
             return json!({"ok": false, "error": "stale", "rev": there_rev});
         }
+        let Some(made_on) = made_on.map(|b| String::from_utf8_lossy(&b).into_owned()) else { return err(NO_BASE) };
         let (mut clashed, mut merged, mut was) = (None, false, None);
         // Answered once all of it is known, as it is then.
         let job = Job { real: &at.real, mid: Some(mid), who, companion: false, later: true };
@@ -309,7 +310,9 @@ impl Docs {
             let Ok(now) = std::str::from_utf8(b) else { return Next::Conflict(Value::Null) };
             let m = merge::merge(made_on, now, &mine);
             let same = m.text.as_bytes() == b;
-            if !m.clashes.is_empty() && (who.cli || same && m.clashes.iter().all(|c| sentence_of(c).is_none())) {
+            // A sentence the count misses (spec §4.1 step 5) is not written without: as in step 2 then.
+            let counted = m.clashes.iter().any(merge::Clash::counted);
+            if !m.clashes.is_empty() && (who.cli || counted || same && m.clashes.iter().all(|c| sentence_of(c).is_none())) {
                 return Next::Conflict(Value::Null);
             }
             part = changed_part(now, &m.text);
@@ -679,8 +682,14 @@ impl Shared {
         let device: String = mid.split('-').next().unwrap_or_default().chars().filter(char::is_ascii_alphanumeric).take(16).collect();
         let id = format!("c_{}-{device}", local_stamp(now_ms(), "%Y%m%d-%H%M%S"));
         let dir = self.store.folder(path).join("conflicts");
-        let free = |id: &String| !dir.join(format!("{id}.json")).exists();
-        std::iter::once(id.clone()).chain((2..).map(|i| format!("{id}-{i}"))).find(free).expect("one is free")
+        // Taken at once, as an empty file, so that two made at the same time never share one; one not kept is not read.
+        let _ = std::fs::create_dir_all(&dir);
+        let take = |id: &String| match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(format!("{id}.json"))) {
+            Ok(_) => true,
+            // Then it is not kept, and that is said (full).
+            Err(e) => e.kind() != std::io::ErrorKind::AlreadyExists,
+        };
+        std::iter::once(id.clone()).chain((2..).map(|i| format!("{id}-{i}"))).find(take).expect("one is free")
     }
 
     fn edit_file(&self, path: &Path, mid: &str) -> PathBuf {
@@ -1112,6 +1121,7 @@ pub(super) fn refused(w: &Wrote) -> Value {
         Wrote::No(no) => json!({"ok": false, "error": "unwritable", "why": no.as_str()}),
         Wrote::Gone => err("gone"),
         Wrote::Off => err(WRITE_OFF),
+        Wrote::Moved(to) => json!({"ok": false, "error": super::home::MOVED, "to": to}),
     }
 }
 
@@ -1138,6 +1148,15 @@ mod tests {
         let docs = Docs::new(home.path());
         ready(&docs);
         Rig { home: home.path().into(), docs, at: At { real, term: "t".into(), open: false }, _dirs: [home, files] }
+    }
+
+    /// Two copies made at once each get a name of their own, also when two services work on the same data for a moment (a
+    /// word was lost so in the load test, while one was stopped and the next one started).
+    #[test]
+    fn two_copies_at_once_have_names_of_their_own() {
+        let r = rig(DOC);
+        let ids: std::collections::HashSet<String> = (0..5).map(|_| r.docs.shared.new_id(&r.at.real, "iphone-1")).collect();
+        assert_eq!(ids.len(), 5, "{ids:?}");
     }
 
     fn phone() -> Who {

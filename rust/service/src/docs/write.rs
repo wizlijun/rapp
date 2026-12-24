@@ -58,6 +58,8 @@ pub enum Wrote {
     Gone,
     /// Documents may not be written (any more).
     Off,
+    /// It is kept on another computer now (step 3 spec §11.5), also when that came while this one waited.
+    Moved(rapp_net::msg::DocTo),
 }
 
 pub struct Job<'a> {
@@ -287,6 +289,9 @@ impl Shared {
         }
         if self.writing.cannot(path) {
             return Err(Wrote::No(No::Fs));
+        }
+        if let Some(to) = (!companion).then(|| self.moved_to(path)).flatten() {
+            return Err(Wrote::Moved(to));
         }
         let (home, data) = (rapp_net::config::user_home().ok_or(Wrote::No(No::Place))?, self.data());
         // A link may have taken the place of the file, or of a folder on the way to it.

@@ -221,6 +221,7 @@ fn did(w: Wrote) -> Did {
         Wrote::No(no) => Did::Never(unwritable(no.as_str())),
         Wrote::Gone => Did::Never(err("gone")),
         Wrote::Conflict(_) | Wrote::Busy | Wrote::Full | Wrote::Off => Did::Later,
+        Wrote::Moved(to) => Did::Never(json!({"ok": false, "error": super::home::MOVED, "to": to})),
     }
 }
 

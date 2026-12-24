@@ -436,3 +436,56 @@ async fn another_computer_becomes_the_main_one() {
     assert_eq!(d.ask(put).await["ok"], true);
     assert_eq!(text(&f), direct.replace("All of them.", "All of them, back."));
 }
+
+/// Once it is kept on another computer: what it did before is answered as then, by its mid, so that a switch back knows
+/// what got in (spec §11.5); a write that was waiting for a person while it was moved away is refused, not written
+/// (review of the merge, items 1 and 2).
+#[tokio::test]
+async fn moved_away_answers_what_it_did_and_writes_nothing_more() {
+    let a = Rig::start_with(bins(), json!({})).await;
+    on(&a).await;
+    let f = PathBuf::from(a.file("plan.md", DOC));
+    assert_eq!(cli(&a, &["open", "plan.md"], "").await.0, 0);
+    seen(&a, &f, DOC).await;
+    let e = json!({"heading":"End","old":"All of them.","new":"All of them, and more.","before":"","after":""});
+    let put = |mid: &str| json!({"cmd":"doc_put","path":f,"mid":mid,"base":"","edit":e});
+    let first = a.ipc(put("m-1")).await;
+    assert_eq!(first["ok"], true, "{first}");
+    let after = text(&f);
+    // A command waits for a person who changes that part.
+    let hold = |off: bool| json!({"cmd":"doc_hold","path":f,"by":"iPhone 7","part":{"heading":"Steps","old":"We look at it twice. Then we go."},"off":off});
+    assert_eq!(a.ipc(hold(false)).await["ok"], true);
+    let change = after.replace("We look at it twice.", "We look once.");
+    let base = rapp_docs::rev(after.as_bytes());
+    let args = ["put", "plan.md", "--base", &base];
+    let to = json!({"device":"222222222","name":"MacBook Air","path":"/elsewhere/plan.md","at":1766000000000u64});
+    let meanwhile = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let moved = a.ipc(json!({"cmd":"doc_moved","path":f,"to":to})).await;
+        let again = a.ipc(put("m-1")).await;
+        let new = a.ipc(put("m-2")).await;
+        a.ipc(hold(true)).await;
+        (moved, again, new)
+    };
+    let ((code, out, err), (moved, again, new)) = tokio::join!(cli(&a, &args, &change), meanwhile);
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_eq!(again, first, "asked again, it is answered as then");
+    assert_eq!(new["error"], "moved", "{new}");
+    assert!(code != 0 && err.contains("MacBook Air"), "the waiting command is refused: {code} {out}{err}");
+    assert_eq!(text(&f), after);
+}
+
+
+/// --exact with a version that is not kept: told the file changed, as with any other (spec §5.1; review of the merge, item 9).
+#[tokio::test]
+async fn exact_with_an_unknown_version_is_stale() {
+    let a = Rig::start_with(bins(), json!({})).await;
+    on(&a).await;
+    let f = PathBuf::from(a.file("plan.md", DOC));
+    assert_eq!(cli(&a, &["open", "plan.md"], "").await.0, 0);
+    seen(&a, &f, DOC).await;
+    let (code, out, err) = cli(&a, &["put", "plan.md", "--base", "0123456789abcdef", "--exact"], &DOC.replace("All of them.", "All.")).await;
+    assert!(code != 0 && err.contains("--exact"), "{code} {out}{err}");
+    assert_eq!(text(&f), DOC);
+}
+

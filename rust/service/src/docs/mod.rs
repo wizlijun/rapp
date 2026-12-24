@@ -85,6 +85,14 @@ async fn near(state: &Arc<State>) -> Vec<PathBuf> {
 }
 
 /// Whether `op` may change something.
+/// The mid of a write, by which it is answered again (step 3 spec §11.5).
+fn mid_of(op: &Op) -> Option<&str> {
+    match op {
+        Op::DocPut { mid, .. } | Op::DocNote { mid, .. } | Op::DocPick { mid, .. } | Op::DocRestore { mid, .. } | Op::DocSkip { mid, .. } => Some(mid),
+        _ => None,
+    }
+}
+
 fn writes(op: &Op) -> bool {
     matches!(op, Op::DocPut { .. } | Op::DocNote { .. } | Op::DocPick { .. } | Op::DocRestore { .. } | Op::DocSkip { .. } | Op::DocUp { .. })
 }
@@ -144,9 +152,11 @@ impl Docs {
             return no;
         }
         // Kept on another computer now (step 3 spec §11.5): nothing is written here.
+        // What it did before is answered as then (by its mid), so that a switch back knows what got in.
         if writes(&op) {
-            let (docs, real) = (self.shared.clone(), at.real.clone());
-            if let Ok(Some(no)) = tokio::task::spawn_blocking(move || docs.moved_refusal(&real)).await {
+            let (docs, real, mid) = (self.shared.clone(), at.real.clone(), mid_of(&op).map(str::to_owned));
+            let moved = move || docs.moved_refusal(&real).map(|no| mid.and_then(|m| docs.store.answered(&real, &m)).unwrap_or(no));
+            if let Ok(Some(no)) = tokio::task::spawn_blocking(moved).await {
                 return no;
             }
         }

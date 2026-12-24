@@ -193,6 +193,9 @@ impl Shared {
     }
 
     fn set_moved(&self, real: &Path, to: Option<DocTo>) -> std::io::Result<()> {
+        // Not while it is written: what is written then is in before, and answered so (step 3 spec §11.5).
+        let doc = self.writing.lock(real);
+        let _doc = hold(&doc);
         let lock = self.writing.lock(&self.moved_file());
         let _mine = hold(&lock);
         let mut all = std::fs::read(self.moved_file()).ok().and_then(|b| serde_json::from_slice::<Moved>(&b).ok()).unwrap_or_default();
@@ -283,6 +286,10 @@ impl Docs {
         // What may not be written here may not be kept here either.
         if let Err(no) = place::may(&real, &user, &data) {
             return json!({"ok": false, "error": "unwritable", "why": no.as_str()});
+        }
+        // Only what is found so: in a Vault or a repository.
+        if home_of(&real).is_none() {
+            return err(NOT_HERE);
         }
         let Ok(bytes) = std::fs::read(&real) else { return err("no file") };
         if std::str::from_utf8(&bytes).is_err() || bytes.contains(&0) {
@@ -430,6 +437,19 @@ mod tests {
             fs::write(&p, "x").unwrap();
             assert_eq!(d.take(&p, &from)["error"], "unwritable", "{bad}");
         }
+    }
+
+    /// Only what is in a Vault or a repository can be taken over: it is found that way on another computer (review of the
+    /// merge, item 6). A loose file is not registered so.
+    #[test]
+    fn a_loose_file_is_not_taken() {
+        let (d, _h) = docs();
+        let loose = tempfile::tempdir().unwrap();
+        let a = fs::canonicalize(loose.path()).unwrap().join("a.md");
+        fs::write(&a, "# A\n").unwrap();
+        let from = DocFrom { device: "111111111".into(), name: "Mac mini".into(), path: "/Users/x/a.md".into(), rev: "r".into(), n: 7 };
+        assert_eq!(d.take(&a, &from), err(NOT_HERE));
+        assert!(!d.shared.is_open(&a));
     }
 
     #[test]

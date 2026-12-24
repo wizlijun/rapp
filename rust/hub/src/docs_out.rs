@@ -334,6 +334,7 @@ impl Kept {
                 continue;
             }
             last += 1;
+            let again = old.state == How::Stuck && old.why.as_deref() == Some(crate::docs_moved::MOVED);
             let mut new = Item {
                 device: to.device.clone(),
                 addr: to.addr.clone(),
@@ -341,7 +342,9 @@ impl Kept {
                 path: to.path.clone(),
                 // Not there yet: it may take in the next one of the same words.
                 sent: false,
-                why: if old.state == How::Stuck { old.why.clone() } else { None },
+                // Refused as it was being moved away: it goes there as any other.
+                state: if again { How::Waiting } else { old.state },
+                why: if old.state == How::Stuck && !again { old.why.clone() } else { None },
                 file: dir.join(format!("{last:08}-{}.json", old.mid)),
                 ..old.clone()
             };
@@ -1360,6 +1363,26 @@ mod tests {
         let kinds = |key: &Key| k.of(key).map(|i| i.what.kind()).collect::<Vec<_>>();
         assert_eq!(kinds(&from), ["pick", "restore", "redo", "skip"]);
         assert_eq!(kinds(&("234567891".into(), rapp_docs::doc_id("/e/a.md"))), ["edit", "note"]);
+    }
+
+    /// Refused while it was being moved away (step 3 spec §11.5): where it goes now it is sent again, as any other (review of
+    /// the merge, item 12). Stuck for another reason, it stays so.
+    #[test]
+    fn refused_as_moved_goes_again_there() {
+        let home = tempfile::tempdir().unwrap();
+        let mut k = kept(home.path());
+        let a = k.add(item("/a.md", edit("one", "two"))).unwrap();
+        let b = k.add(item("/a.md", edit("three", "four"))).unwrap();
+        for (mid, why) in [(&a, "moved"), (&b, "vault")] {
+            let i = k.at(mid).unwrap();
+            (i.state, i.why, i.sent) = (How::Stuck, Some(why.into()), true);
+        }
+        let from = item("/a.md", edit("a", "b")).key();
+        let to = Target { device: "234567891".into(), addr: "a".into(), term: NO_TERM.into(), path: "/e/a.md".into() };
+        assert_eq!(k.move_to(&from, &to), Ok(2));
+        let new_key = ("234567891".to_string(), rapp_docs::doc_id("/e/a.md"));
+        let states: Vec<(String, How, Option<String>)> = k.of(&new_key).map(|i| (i.mid.clone(), i.state, i.why.clone())).collect();
+        assert_eq!(states, [(a, How::Waiting, None), (b, How::Stuck, Some("vault".into()))]);
     }
 
     #[test]
