@@ -1794,15 +1794,16 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   int _nextDoc = 1;
 
-  Map<String, dynamic> _docCmd(String tag, String device, String addr) =>
-      {'cmd': 'doc_watch', 'tag': tag, 'on': true, 'id': device, 'addr': addr};
+  Map<String, dynamic> _docCmd(String tag, String device, String addr, int? v) =>
+      {'cmd': 'doc_watch', 'tag': tag, 'on': true, 'id': device, 'addr': addr, 'v': ?v};
 
   /// What the hub tells of the document [addr] of [device] (`doc` events: `rust/hub/src/docs.rs`), from when it is listened to
-  /// until that ends. A hub started again is asked again.
-  Stream<Map<String, dynamic>> watchDoc(String tag, {required String device, required String addr}) {
+  /// until that ends. A hub started again is asked again. [v]: the step of live documents this app knows (3: live documents
+  /// step 3 spec §12.2); none, as in step 1.
+  Stream<Map<String, dynamic>> watchDoc(String tag, {required String device, required String addr, int? v}) {
     final to = StreamController<Map<String, dynamic>>();
     to.onListen = () {
-      final cmd = _docCmd(tag, device, addr);
+      final cmd = _docCmd(tag, device, addr, v);
       _docs[tag] = (cmd: cmd, to: to);
       _send(cmd);
     };
@@ -1816,8 +1817,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   /// Has the document that is followed as [tag] got now: the person asked for it. The same tag without an end before it: by
   /// it the hub knows which version the page shows.
-  void refreshDoc(String tag, {required String device, required String addr}) =>
-      _send({..._docCmd(tag, device, addr), 'fetch': true});
+  void refreshDoc(String tag, {required String device, required String addr, int? v}) =>
+      _send({..._docCmd(tag, device, addr, v), 'fetch': true});
 
   /// Who hears what a document can do besides being read (`doc_more` events, live documents step 2 spec §11), by the tag it is
   /// followed as.
@@ -1846,8 +1847,13 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   /// Asks [device] for `notes`, `log`, `asks` or `version` (of [rev], as the path of a copy here) of the document [addr], or
   /// for the `list` of those that are open there.
-  Future<Map<String, dynamic>> docRead(String device, String what, {String? addr, String? rev}) =>
-      _docAsk({'cmd': 'doc_read', 'id': device, 'addr': ?addr, 'what': what, 'rev': ?rev});
+  Future<Map<String, dynamic>> docRead(String device, String what, {String? addr, String? rev, String? a, String? b}) =>
+      _docAsk({'cmd': 'doc_read', 'id': device, 'addr': ?addr, 'what': what, 'rev': ?rev, 'a': ?a, 'b': ?b});
+
+  /// Tells [device] that [part] of the document [addr] is being written here, or no more ([off]): no answer comes (live
+  /// documents step 3 spec §6.3).
+  void docHold(String device, String addr, Map<String, String> part, {bool off = false}) =>
+      _send({'cmd': 'doc_hold', 'id': device, 'addr': addr, 'part': part, 'off': off});
 
   /// The changes of all documents that have not got to their devices.
   Future<List<Map<String, dynamic>>> docOut() async => [
@@ -2179,10 +2185,13 @@ class HubLive implements DeskSource {
   bool get on => _hub.components[_device]?.any((c) => c['id'] == 'docs' && c['on'] == true) ?? false;
 
   @override
-  Stream<Map<String, dynamic>> open() => _hub.watchDoc(_tag, device: _device, addr: _addr);
+  Stream<Map<String, dynamic>> open() => _hub.watchDoc(_tag, device: _device, addr: _addr, v: docStep);
 
   @override
-  void refresh() => _hub.refreshDoc(_tag, device: _device, addr: _addr);
+  void refresh() => _hub.refreshDoc(_tag, device: _device, addr: _addr, v: docStep);
+
+  /// The step of live documents that this app knows (step 3 spec §12.2).
+  static const docStep = 3;
 
   @override
   late final DocDesk desk = _HubDesk(_hub, _device, _addr, _tag);
@@ -2204,6 +2213,12 @@ class _HubDesk implements DocDesk {
 
   @override
   Future<Map<String, dynamic>> read(String what, {String? rev}) => _hub.docRead(_device, what, addr: _addr, rev: rev);
+
+  @override
+  Future<Map<String, dynamic>> compare(String a, String b) => _hub.docRead(_device, 'compare', addr: _addr, a: a, b: b);
+
+  @override
+  void hold(Map<String, String> part, {bool off = false}) => _hub.docHold(_device, _addr, part, off: off);
 
   @override
   Future<List<Map<String, dynamic>>> out() async => [...(await _hub.docOut()).where((i) => i['id'] == _device)];
