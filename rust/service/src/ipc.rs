@@ -271,6 +271,24 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         reply
                     }
+                    // `rapp chat say` / `stop`: as `host_send` and `term_send` (they go by them).
+                    "chat_say" | "chat_stop" => {
+                        let (cmd, peer_pid) = crate::origin::by_process(state, &mut origin, &cmd, peer_pid).await;
+                        let mut gone = false;
+                        let left = async {
+                            left(lines.get_mut()).await;
+                            gone = true;
+                        };
+                        let reply = match cmd["cmd"].as_str() {
+                            Some("chat_say") => crate::chat::say(state, &cmd, peer_pid, card.as_ref(), left).await,
+                            _ => crate::chat::stop(state, &cmd, peer_pid, left).await,
+                        };
+                        if gone {
+                            let _ = write_json(&mut w, &reply).await;
+                            return Ok(());
+                        }
+                        reply
+                    }
                     // `rapp host adopt` / `release` (adopt-term spec §2.3): by the process at the other end, never by what it says.
                     "host_adopt" => {
                         let pid = origin.pid().await.or(peer_pid);

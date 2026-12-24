@@ -2,6 +2,7 @@
 //! device's Host as a chat, made of what rApp has already: its terminal's history, its program's status, `rapp host send`.
 //! The IPC `chat_ls`, `chat_log`, `chat_seen`, `chat_seat` (S1); the command line and the app use the same.
 
+pub mod deliver;
 pub mod fetch;
 pub mod seats;
 pub mod status;
@@ -329,9 +330,109 @@ async fn log(state: &Arc<State>, cmd: &Value) -> Value {
         "old_device": t.old, "no_history": rows.is_empty()}))
 }
 
-/// Marks the turns that lines the asker sent (`[{text, sent_at}]`) went in as: it read them (S2).
+/// Marks the turns that lines the asker sent (`[{text, sent_at}]`) went in as: it read them.
 fn mark_read(rows: &mut [Value], sent: &Value) {
-    let _ = (rows, sent);
+    deliver::mark(rows, sent);
+}
+
+/// The device a line or a stop is for: the one named, else (`lead`) whoever takes up what is said to everyone.
+async fn target(state: &Arc<State>, word: Option<&str>, lead: bool) -> Result<Dev, Value> {
+    match word {
+        Some(w) => fetch::device(state, w).ok_or_else(|| err("unknown device")),
+        None if lead => {
+            let (s, _) = load(state).await;
+            let id = s.lead().ok_or_else(|| err("no lead"))?.to_string();
+            fetch::device(state, &id).ok_or_else(|| err("unknown device"))
+        }
+        None => Err(err("usage")),
+    }
+}
+
+/// The Host's terminal row on `dev`, or the answer why there is none.
+async fn host_row(state: &Arc<State>, dev: &Dev) -> Result<Value, Value> {
+    match fetch::host_of(state, dev).await {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err(err("no host")),
+        Err(e) => Err(err(&e)),
+    }
+}
+
+/// `chat_say` (round-table spec §9, §11): `{"device"?, "text", "queue"?, "caller"?}`, by `rapp host send`. A Host that waits
+/// for the owner takes nothing (`blocked`), and the answer has what it asks (`ask`), for the answer to go the way answers go.
+/// `queue` while it is at work needs a way of its program to put a line behind the turn (`plan::TOOLS`); none: `working`,
+/// nothing sent. Sent: `{"result": "sent", "when", "sent_at", …}`; `unsure`: it may have gone.
+pub async fn say(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: Option<&(String, String)>, left: impl std::future::Future<Output = ()>) -> Value {
+    let dev = match target(state, cmd["device"].as_str(), true).await {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    let row = match host_row(state, &dev).await {
+        Ok(r) => r,
+        Err(e) => return named(e, &dev),
+    };
+    let ps = Ps::of(&row);
+    if let Some(p) = ps.as_ref().filter(|p| p.state == "blocked") {
+        let mut v = err("blocked");
+        v["ask"] = json!({"msg": p.msg, "kind": p.kind, "seq": p.seq});
+        return named(v, &dev);
+    }
+    if cmd["queue"] == true && ps.as_ref().is_some_and(|p| p.state == "working") {
+        let app = ps.as_ref().and_then(|p| p.app.as_deref());
+        if crate::host::plan::tool(app).and_then(|t| t.queue).is_none() {
+            let mut v = err("working");
+            v["no_queue"] = json!(true);
+            return named(v, &dev);
+        }
+    }
+    let mut send = json!({"cmd": "host_send", "text": cmd["text"], "caller": cmd["caller"]});
+    if !dev.local {
+        send["device"] = json!(dev.id);
+    }
+    let sent_at = now();
+    let mut r = crate::host::send::ipc(state, &send, peer_pid, card, left).await;
+    if r["ok"] == true {
+        r["result"] = json!("sent");
+        r["when"] = json!(deliver::when(&r));
+    } else if r["error"] == crate::host::send::UNSURE {
+        r["result"] = json!("unsure");
+    } else {
+        r["result"] = json!("failed");
+    }
+    r["sent_at"] = json!(sent_at);
+    named(r, &dev)
+}
+
+/// `chat_stop` (spec §9 rule 1): `{"device", "caller"?}`. Only while the Host is at work, with the keys its program stops
+/// at (`plan::TOOLS`), as `rapp term send` sends keys: a question up by then is refused there (`asking`), never answered.
+pub async fn stop(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left: impl std::future::Future<Output = ()>) -> Value {
+    let dev = match target(state, cmd["device"].as_str(), false).await {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    let row = match host_row(state, &dev).await {
+        Ok(r) => r,
+        Err(e) => return named(e, &dev),
+    };
+    let ps = Ps::of(&row);
+    if !ps.as_ref().is_some_and(|p| p.state == "working") {
+        return named(err("not working"), &dev);
+    }
+    let Some(keys) = crate::host::plan::tool(ps.as_ref().and_then(|p| p.app.as_deref())).and_then(|t| t.stop) else {
+        return named(err("no stop"), &dev);
+    };
+    let mut send = json!({"cmd": "term_send", "term": row["id"], "text": "", "enter": false, "keys": keys, "caller": cmd["caller"]});
+    if !dev.local {
+        send["device"] = json!(dev.id);
+    }
+    let r = crate::term_cmd::handle(state, &send, peer_pid, left).await;
+    let r = if r["ok"] == true { json!({"ok": true, "term": row["id"], "name": row["name"]}) } else { r };
+    named(r, &dev)
+}
+
+/// `v` with the device it is about.
+fn named(mut v: Value, dev: &Dev) -> Value {
+    (v["device"], v["device_name"]) = (json!(dev.id), json!(dev.name));
+    v
 }
 
 async fn seen(state: &Arc<State>, cmd: &Value) -> Value {

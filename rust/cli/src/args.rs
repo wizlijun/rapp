@@ -135,6 +135,8 @@ rapp chat ls [--json]                          所有在岗的 Host：座位、�
 rapp chat log <设备> [--limit N] [--json]       一位 Host 的聊天记录，一问一答
 rapp chat seen <设备>                          标成看过
 rapp chat seat [ls]|set <设备>…|rm <设备>|honor <设备>|lead <设备>   看座位、由近到远摆座位、撤座位、定上位、定接话的人
+rapp chat say [--on 设备] [--queue] [--json] [--] <一句话>   说一句；它在干活时这一步做完就读到，--queue 是这一轮做完再读（工具支持才行）；不写 --on 就给接话的人
+rapp chat stop --on <设备> [--json]             让它停下手上这一轮（只在它干活时）
 rapp who ls [--device 设备] [--json]          当前整张目录
 rapp who show <id> [--json]                    一条的全部字段和状态
 rapp who log [<id>] [--since 日期] [--json]    改动历史，新的在前
