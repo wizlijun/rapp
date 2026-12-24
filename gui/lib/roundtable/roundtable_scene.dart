@@ -12,6 +12,9 @@ import '../l10n/chat/chat_l10n.dart';
 /// The records' scope: the round table belongs to no project.
 const rtScope = '~roundtable';
 
+/// The round table's source among this computer's `~roundtable` files (rust/service/src/canvas.rs).
+const rtLocalFile = 'canvas/roundtable.canvas';
+
 /// The source's path in the package the derivation takes.
 const rtSourcePath = 'roundtable.canvas';
 

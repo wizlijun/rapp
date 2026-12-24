@@ -73,6 +73,11 @@ class FakeRtLink implements CanvasLink {
   bool failDerive = false;
   int diffs = 0;
 
+  /// What files() answers; null: no ~roundtable on this computer.
+  FilesReply? filesReply;
+  final bundles = <Map<String, Object?>>[];
+  final filesAsked = <String?>[];
+
   @override
   String? localId = 'me';
   @override
@@ -80,7 +85,12 @@ class FakeRtLink implements CanvasLink {
   @override
   Future<ListReply> list(String device, String project) async => const ListReply(null, []);
   @override
-  Future<FilesReply> files(String device, String project, String file, {String? digest}) async => throw const CanvasFail('no_dir');
+  Future<FilesReply> files(String device, String project, String file, {String? digest}) async {
+    filesAsked.add(digest);
+    final r = filesReply;
+    if (r == null) throw const CanvasFail('no_dir');
+    return r;
+  }
   @override
   Future<Uint8List> projectFile(String device, String project, String path) async => Uint8List(0);
   @override
@@ -95,6 +105,7 @@ class FakeRtLink implements CanvasLink {
   }) async {
     if (failDerive) throw const CanvasFail('offline');
     derives.add(records);
+    bundles.add(bundle);
     final nodes = <Object?>[
       {'id': 'rt', 'type': 'group', 'x': 0, 'y': 0, 'width': 1480, 'height': 1140, 'rapp': {'v': 1, 'role': 'frame', 'template': 'roundtable'}},
     ];

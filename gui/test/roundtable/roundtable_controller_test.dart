@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_link.dart';
 import 'package:rapp/canvas/canvas_pane.dart';
 import 'package:rapp/chat/chat_source.dart';
 import 'package:rapp/chat/metric_bar.dart';
@@ -28,6 +29,44 @@ Map seatOf(Map<String, Object?>? scene, String key) =>
     ((((scene!['nodes'] as List).singleWhere((n) => ((n as Map)['rapp'] as Map?)?['key'] == key) as Map)['rapp']) as Map)['seat'] as Map;
 
 void main() {
+  test('the_round_table_files_on_this_computer_win_over_the_built_in_source', () async {
+    final chat = FakeChat([hostJson('a', 0, name: '阿树')]);
+    final link = FakeRtLink();
+    var now = DateTime.fromMillisecondsSinceEpoch(1000 * 1000);
+    final c = RoundtableController(
+      source: chat,
+      metrics: () async => const MetricBoard(),
+      link: link,
+      pane: FakePane(() => Duration.zero),
+      me: 'mac1',
+      theme: () => const {'bg': '#000'},
+      words: () => lookupChatL10n(const Locale('zh')),
+      clock: () => now,
+    );
+    // No ~roundtable here: the built-in source.
+    await c.round();
+    expect((link.bundles.last['source'] as Map)['text'], rtSourceText);
+    // The person changed it: drawn from theirs once it is looked at again, with no new Hosts.
+    final mine = {
+      'source': {'path': rtLocalFile, 'text': '{"nodes":[],"edges":[]}'},
+      'templates': <String, Object?>{},
+      'files': <String, Object?>{},
+    };
+    link.filesReply = FilesReply('d1', mine);
+    await c.round();
+    expect(link.bundles, hasLength(1), reason: 'looked at again only every 15 s');
+    now = now.add(RoundtableController.filesEvery);
+    await c.round();
+    expect(link.bundles.last, mine);
+    // Unchanged: asked with its digest, nothing derived again.
+    link.filesReply = const FilesReply('d1', null);
+    now = now.add(RoundtableController.filesEvery);
+    await c.round();
+    expect(link.filesAsked.last, 'd1');
+    expect(link.bundles, hasLength(2));
+    c.dispose();
+  });
+
   test('a round derives the records once and puts rapp.seat on', () async {
     final chat = FakeChat([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远', status: 'news')]);
     final link = FakeRtLink();

@@ -58,8 +58,12 @@ class RoundtableController extends ChangeNotifier {
   final DateTime Function() clock;
   final Duration poll, timeout;
 
-  /// The round table's source (contract §6).
+  /// The round table's source (contract §6) when this computer's own files cannot be had (a Pad, an older service).
   final String sourceText;
+
+  /// How often the round table's files on this computer (`~roundtable`: the source and templates the person may have
+  /// changed, canvas spec §8) are looked at again.
+  static const filesEvery = Duration(seconds: 15);
 
   /// A tap on the page: the rapp.key of what was tapped (`seat:<device>`, `me`, `summary`, `line:<a>:<b>`).
   void Function(String key)? onOpen;
@@ -80,6 +84,11 @@ class RoundtableController extends ChangeNotifier {
   Map<String, Object?>? _base, _shown;
   String? _sig;
   Future<void> _chain = Future.value();
+
+  /// The package of this computer's `~roundtable` files as last read, its digest and when; null: the built-in source.
+  Map<String, Object?>? _files;
+  String? _digest;
+  DateTime? _filesAt;
 
   /// The Hosts as last fetched; null until one round came back.
   ChatBoard? get board => _board;
@@ -128,6 +137,8 @@ class RoundtableController extends ChangeNotifier {
       // The last bars stay.
     }
     if (_disposed) return;
+    await _readFiles();
+    if (_disposed) return;
     await _draw(derive: true);
     if (_disposed || !_opened) return;
     _timer = Timer(poll, () => unawaited(round()));
@@ -137,6 +148,26 @@ class RoundtableController extends ChangeNotifier {
   void refresh() => unawaited(_draw(derive: true));
 
   int get _now => clock().millisecondsSinceEpoch ~/ 1000;
+
+  /// This computer's round-table files (canvas_files of `~roundtable`), every [filesEvery]: a source or template the
+  /// person changed draws at once. No local service (a Pad), or one that does not know `~roundtable`: the built-in one.
+  Future<void> _readFiles() async {
+    final local = link.localId;
+    final at = _filesAt;
+    if (local == null || (at != null && clock().difference(at) < filesEvery)) return;
+    _filesAt = clock();
+    try {
+      final r = await link.files(local, rtScope, rtLocalFile, digest: _digest).timeout(timeout);
+      final b = r.bundle;
+      if (b != null) {
+        _files = b;
+        _sig = null;
+      }
+      _digest = r.digest;
+    } catch (_) {
+      // What was read before (or the built-in source) stays.
+    }
+  }
 
   Future<void> _draw({required bool derive}) => _chain = _chain.then((_) => _drawOnce(derive)).catchError((Object e) {
         debugPrint('rapp: roundtable: $e');
@@ -156,7 +187,7 @@ class RoundtableController extends ChangeNotifier {
       if (sig != _sig || _base == null) {
         try {
           final r = await link
-              .derive(bundle: rtBundle(sourceText), records: recs, scope: rtScope, now: _now)
+              .derive(bundle: _files ?? rtBundle(sourceText), records: recs, scope: rtScope, now: _now)
               .timeout(timeout);
           if (_disposed) return;
           _base = r.scene;
