@@ -10,7 +10,7 @@ import { drawSeat } from './seat'
 import { localTime, ticks } from './time'
 import type { CanvasEdge, CanvasNode, Side } from './types'
 import { openUrl } from './urls'
-import { cornerText, isDiagramFrame, templateName } from './words'
+import { cornerText, isDiagramFrame, isRoundTable, templateName } from './words'
 
 export interface DrawCtx {
   document: Document
@@ -20,6 +20,8 @@ export interface DrawCtx {
   drag: boolean
   /** The page's colours now: what text diagrams are drawn in. */
   theme: CanvasTheme
+  /** A node of the scene by its id (a card's container). */
+  node?: (id: string) => CanvasNode | undefined
 }
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -63,6 +65,14 @@ export function drawFrame(frame: CanvasNode, lanes: CanvasNode[], diagram: Canva
   const { document } = ctx
   const e = make(document, 'div', 'node frame')
   place(e, frame)
+  // The round table: no box, no title bar (its template's name is not for people), no count, nothing to drag it by.
+  if (isRoundTable(frame)) {
+    e.classList.add('round')
+    e.append(drawDeco(frame, lanes, document))
+    const error = str(frame.rapp?.data?.error)
+    if (error) e.append(make(document, 'div', 'ferr', error))
+    return e
+  }
   const color = colorOf(frame.color)
   if (color) {
     e.style.borderColor = color

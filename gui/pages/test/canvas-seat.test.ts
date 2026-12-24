@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCanvas } from '../src/canvas/canvas'
 import { HOLD_MS } from '../src/canvas/hold'
+import { TABLE } from '../src/canvas/seat'
 import type { CanvasApi, CanvasEdge, CanvasNode, Scene, Seat, SeatBar } from '../src/canvas/types'
 import { holdUrl, openUrl } from '../src/canvas/urls'
 import { PAN_SLOP } from '../src/canvas/view'
@@ -16,7 +17,7 @@ const seatNode = (id: string, x: number, y: number, seat: Seat): CanvasNode => (
 })
 const BARS: SeatBar[] = [{ abbr: 'LD', value: 90, level: 'ok' }, { abbr: 'TK', value: 8, level: 'danger' }]
 const HOSTS: Record<string, Seat> = {
-  'rt/k/seat:mac2': { kind: 'host', status: 'needs_you', initial: '森', name: '森·太一', line: '要发版吗？', marks: ['上位'], bars: BARS },
+  'rt/k/seat:mac2': { kind: 'host', status: 'needs_you', initial: '森', name: '森·太一', device: 'mac2 的 MacBook', line: '要发版吗？', marks: ['上位'], bars: BARS },
   'rt/k/seat:win1': { kind: 'host', status: 'news', initial: '小', name: '小红B', line: '周报写好了。', strong: true, bars: BARS },
   'rt/k/seat:mac4': { kind: 'host', status: 'working', initial: '老', name: '老布', line: '在改登录页。', marks: ['接话'] },
   'rt/k/seat:nas1': { kind: 'host', status: 'idle', initial: '阿', name: '阿树' },
@@ -69,10 +70,14 @@ describe('seats', () => {
     // Three dots for news, one shape for the others.
     expect(q('rt/k/seat:win1', '.mark')!.children).toHaveLength(3)
     expect(q('rt/k/seat:mac4', '.mark')!.children).toHaveLength(0)
-    expect(q('rt/k/seat:mac2', '.ini')!.textContent).toBe('森')
+    // A Host's avatar has its mark only, no initial.
+    for (const id of Object.keys(want)) expect(q(id, '.ini'), id).toBeNull()
     expect(q('rt/k/seat:mac2', '.nm')!.textContent).toBe('森·太一')
+    // The device under the name; none when the app gives none.
+    expect(q('rt/k/seat:mac2', '.nm + .dv')!.textContent).toBe('mac2 的 MacBook')
+    expect(q('rt/k/seat:win1', '.dv')).toBeNull()
     expect([...el('rt/k/seat:mac2')!.querySelectorAll('.tags .tag')].map((t) => t.textContent)).toEqual(['上位'])
-    expect(el('rt/k/seat:mac2')!.getAttribute('aria-label')).toBe('森·太一，等你，上位，要发版吗？，LD 90，TK 8')
+    expect(el('rt/k/seat:mac2')!.getAttribute('aria-label')).toBe('森·太一，mac2 的 MacBook，等你，上位，要发版吗？，LD 90，TK 8')
   })
 
   it('your seat has the initial, no mark, and is tapped like any seat', () => {
@@ -195,6 +200,111 @@ describe('seats', () => {
     } finally {
       style.remove()
     }
+  })
+})
+
+describe('waiting for you stands out on every theme', () => {
+  it('its ring is thicker than news, with a second ring and a glow in the accent', () => {
+    const width = (sel: string) => {
+      const rule = css.split('\n').find((l) => l.startsWith(sel + ' {'))!
+      return Number(/border-width: calc\(var\(--stroke\) \* ([\d.]+)\)/.exec(rule)![1])
+    }
+    expect(width('.seat.st-needs_you .ring')).toBeGreaterThan(width('.seat.st-news .ring'))
+    expect(width('.seat.st-news .ring')).toBeGreaterThan(2)
+    expect(css).toMatch(/^\.seat\.st-needs_you \.ring \{[^}]*box-shadow: 0 0 16px 3px var\(--attention\)/m)
+    expect(css).toMatch(/^\.seat\.st-needs_you \.ring::after \{[^}]*border: var\(--stroke\) solid var\(--attention\)/m)
+    // The second ring stays even on e-ink, where nothing glows.
+    expect(css).toMatch(/^\.flat \.seat\.st-needs_you \.ring, \.flat \.mark\.needs_you \{ box-shadow: none; \}/m)
+    expect(css).not.toMatch(/\.flat[^{]*needs_you \.ring::after/)
+  })
+})
+
+describe('the table', () => {
+  it('lies under the summary, one ring: 560×340, centred, under the seats, never tapped', () => {
+    mountTable()
+    const s = el('rt/k/summary')!
+    const table = s.querySelector<HTMLElement>(':scope > .table')!
+    expect(table.className).toBe('table r1')
+    expect([table.style.width, table.style.height]).toEqual(['560px', '340px'])
+    expect(table.getAttribute('aria-hidden')).toBe('true')
+    // Drawn before the button, so the button is on it.
+    expect(s.firstElementChild).toBe(table)
+    expect(css).toMatch(/^\.summary \.table \{[^}]*left: 50%; top: 50%; z-index: -1; transform: translate\(-50%, -50%\);[^}]*border-radius: 50%; pointer-events: none;/m)
+    expect(css).toMatch(/^\.summary \.table::after \{[^}]*border: var\(--stroke\) solid var\(--muted\)/m)
+    expect(css).toMatch(/^\.flat \.summary \.table::before \{ content: none; \}/m)
+    // A click on where the table is goes to what is under it: the table takes no pointer.
+    const style = document.createElement('style')
+    style.textContent = css
+    document.head.append(style)
+    try {
+      expect(getComputedStyle(table).pointerEvents).toBe('none')
+    } finally {
+      style.remove()
+    }
+  })
+
+  it('two rings: a smaller table inside the inner ring; from the summary, else its container', () => {
+    const { api } = mountTable({ summary: { kind: 'summary', text: '都没事', enabled: false, rings: 2 } })
+    const t2 = () => el('rt/k/summary')!.querySelector<HTMLElement>('.table')!
+    expect(t2().className).toBe('table r2')
+    expect([t2().style.width, t2().style.height]).toEqual(['420px', '296px'])
+    // No rings on the summary: the container's data says.
+    const scene = tableScene({ summary: { kind: 'summary', text: 'x' } })
+    scene.nodes[0].rapp!.data = { rings: 2 }
+    api.set(scene)
+    expect(t2().className).toBe('table r2')
+    scene.nodes[0].rapp!.data = {}
+    api.set(scene)
+    expect(t2().className).toBe('table r1')
+  })
+
+  it('fits inside every seat of the ring layout without touching a card', () => {
+    // rust/canvas/src/derive/ring.rs: seat centres from the table's centre (left side; the right is the mirror), the owner's.
+    const layouts: Record<1 | 2, [number, number][]> = {
+      1: [[375, 200], [468, -71], [208, -288], [0, 320]],
+      2: [[274, 224], [341, -80], [152, -324], [265, 469], [595, 116], [477, -324], [0, 520]],
+    }
+    for (const rings of [1, 2] as const) {
+      const rx = TABLE[rings].width / 2, ry = TABLE[rings].height / 2
+      // The summary's button (at most its 400 px node) is on the table.
+      expect(rx).toBeGreaterThan(200)
+      for (const [cx, cy] of layouts[rings]) {
+        // The point of the card (220×216, 10 px round it) nearest the centre is outside the ellipse.
+        const x = Math.min(Math.max(0, Math.abs(cx) - 110 - 10), Math.abs(cx) + 120)
+        const y = Math.min(Math.max(0, cy - 108 - 10), cy + 118)
+        const yy = cy < 0 ? Math.min(Math.max(0, -cy - 118), -cy + 118) : y
+        expect((x / rx) ** 2 + (yy / ry) ** 2, `${rings}: ${cx},${cy}`).toBeGreaterThanOrEqual(1)
+      }
+    }
+  })
+})
+
+describe('the round table container', () => {
+  it('has no box, no title bar, no template name, no count, nothing to drag it by', () => {
+    const { api } = mountTable()
+    const f = el('rt')!
+    expect(f.classList.contains('round')).toBe(true)
+    expect(f.querySelector('.fh, .handle, .chip, .corner, .grip')).toBeNull()
+    expect(f.textContent).not.toMatch(/roundtable|圆桌|条/)
+    expect(css).toMatch(/^\.frame\.round \{ border: 0; \}/m)
+    expect(css).toMatch(/^\.frame\.round::before, \.solid \.frame\.round::before \{ content: none; \}/m)
+    // Zoomed far out: no label over it either.
+    const scene = tableScene()
+    scene.nodes[0].rapp!.data = { count: 7 }
+    api.set(scene)
+    document.querySelector<HTMLButtonElement>('.zoom button[aria-label="缩小"]')!.click()
+    for (let i = 0; i < 8; i++) document.querySelector<HTMLButtonElement>('.zoom button[aria-label="缩小"]')!.click()
+    expect(document.getElementById('stage')!.classList.contains('lod')).toBe(true)
+    expect(document.querySelectorAll('.flabel')).toHaveLength(0)
+  })
+
+  it('other containers keep their title bar', () => {
+    const { api } = mountTable()
+    const scene = tableScene()
+    scene.nodes[0].rapp!.template = 'board'
+    api.set(scene)
+    expect(el('rt')!.querySelector('.fh .lb')!.textContent).toBe('圆桌')
+    expect(el('rt')!.querySelector('.chip')!.textContent).toBe('看板')
   })
 })
 

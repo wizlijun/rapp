@@ -211,24 +211,28 @@ a.node { text-decoration: none; color: inherit; }
 .flat .seat .bar .tr { border: var(--stroke) solid var(--line); box-sizing: border-box; }
 .flat .seat .bar .tr::before { content: none; }
 .flat .seat .bar.stale .fl { opacity: 1; }
-/* The avatar (§5.3): a ring round it, the initial faint behind the mark in the middle; yours has the initial only. */
+/* The avatar (§5.3): a ring round it, a Host's mark in the middle; yours has your initial instead. */
 .seat .av { position: relative; width: 88px; height: 88px; flex: none; border-radius: 50%; isolation: isolate; }
 .seat .av::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--on); opacity: .06; }
 .solid .seat .av::before { background: var(--panel-fill); opacity: 1; }
 .flat .seat .av::before { content: none; }
 .seat .ring { position: absolute; inset: 0; box-sizing: border-box; border-radius: 50%; border: calc(var(--stroke) * 2) solid var(--on); opacity: .55; }
-.seat .ini { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 36px; line-height: 1; color: var(--muted); opacity: .28; }
-.seat.me .ini { font-size: 26px; color: var(--text); opacity: 1; }
+.seat .ini { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 26px; line-height: 1; color: var(--text); }
 .seat .mark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-.mark.needs_you { width: 12px; height: 12px; background: var(--attention); transform: translate(-50%, -50%) rotate(45deg); }
+.mark.needs_you { width: 14px; height: 14px; background: var(--attention); transform: translate(-50%, -50%) rotate(45deg); box-shadow: 0 0 10px var(--attention); }
 .mark.news { display: flex; gap: 3px; }
 .mark.news i { display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--on); box-shadow: 0 0 5px var(--glow); }
 .mark.working { width: 9px; height: 9px; border-radius: 50%; background: var(--on); box-shadow: 0 0 8px 2px var(--glow); }
 .mark.idle { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
 .mark.offline { width: 13px; height: 12px; background: var(--attention); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-.seat.st-needs_you .ring { border-color: var(--attention); border-width: calc(var(--stroke) * 3); opacity: 1; }
-.seat.st-news .ring { border-width: calc(var(--stroke) * 3); opacity: 1; box-shadow: 0 0 8px var(--glow); }
-.seat.st-offline .ring, .seat.st-offline .ini { opacity: .22; }
+/* Waiting for you is the loudest seat on every theme, even where the accent is white (dark): a ring thicker than news, a
+   second ring outside it, a glow in the accent, and the blink. News: brighter and thicker than at work, a small glow. */
+.seat.st-needs_you .ring { border-color: var(--attention); border-width: calc(var(--stroke) * 4); opacity: 1; box-shadow: 0 0 16px 3px var(--attention); }
+/* Inset from inside the ring's own border: out past it by 5 px. */
+.seat.st-needs_you .ring::after { content: ""; position: absolute; inset: calc(var(--stroke) * -4 - 5px); border-radius: 50%; border: var(--stroke) solid var(--attention); }
+.seat.st-news .ring { border-width: calc(var(--stroke) * 2.5); opacity: 1; box-shadow: 0 0 6px var(--glow); }
+.flat .seat.st-needs_you .ring, .flat .mark.needs_you { box-shadow: none; }
+.seat.st-offline .ring { opacity: .22; }
 .seat.st-offline .av::before { opacity: .02; }
 .seat.st-offline .nm { color: var(--muted); }
 /* Waiting for you blinks once a second; nothing else moves. Not on e-ink, not when the system asks for less motion. */
@@ -237,6 +241,7 @@ a.node { text-decoration: none; color: inherit; }
 .flat .seat.st-needs_you .ring, .flat .seat.st-needs_you .mark { animation: none; }
 @media (prefers-reduced-motion: reduce) { .seat.st-needs_you .ring, .seat.st-needs_you .mark { animation: none; } }
 .seat .nm { font-size: 17px; line-height: 24px; margin-top: 2px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seat .dv { margin-top: -4px; max-width: 100%; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .seat .tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; }
 .seat .tag { font-size: 12px; line-height: 18px; color: var(--muted); border: var(--stroke) solid var(--line); border-radius: calc(var(--r) / 2); padding: 0 6px; white-space: nowrap; }
 /* The last line, two lines at most; the text colour when it has something to say, else the secondary one. */
@@ -254,6 +259,18 @@ a.node { text-decoration: none; color: inherit; }
 .summary.off { color: var(--muted); cursor: default; }
 .summary.off .btn::before { content: none; }
 .solid .summary.off .btn { background: none; }
+
+/* The table (§5): an ellipse round the summary, under every seat and never tapped; a thin secondary line and a faint panel. */
+.summary .table { position: absolute; left: 50%; top: 50%; z-index: -1; transform: translate(-50%, -50%); box-sizing: border-box; border-radius: 50%; pointer-events: none; }
+.summary .table::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--panel-fill); opacity: .55; }
+.summary .table::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: var(--stroke) solid var(--muted); opacity: .6; }
+.solid .summary .table::before { opacity: .7; }
+/* E-ink: the outline only. */
+.flat .summary .table::before { content: none; }
+.flat .summary .table::after { border-color: var(--line); opacity: 1; }
+/* The round table's container: no box, no wash, no title bar; the table and the seats are all there is. */
+.frame.round { border: 0; }
+.frame.round::before, .solid .frame.round::before { content: none; }
 
 /* Edges: one svg under the nodes. */
 .edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; color: var(--muted); pointer-events: none; }

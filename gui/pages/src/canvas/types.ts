@@ -42,9 +42,13 @@ export interface Seat {
   marks?: string[]
   bars?: SeatBar[]
   dim?: boolean
+  /** The device's display name, under the seat's name. */
+  device?: string
   /** The summary's words and whether it can be tapped. */
   text?: string
   enabled?: boolean
+  /** The summary: how many rings of seats are round the table (its size). */
+  rings?: 1 | 2
 }
 
 export interface NodeExt {
