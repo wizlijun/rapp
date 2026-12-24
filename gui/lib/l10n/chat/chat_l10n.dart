@@ -132,6 +132,366 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'{abbr}: {value} left'**
   String metricLeft(String abbr, int value);
+
+  /// 手机底部菜单里的一行和聊天列表页的标题（以前叫「助理」）
+  ///
+  /// In en, this message translates to:
+  /// **'Chat'**
+  String get chatTitle;
+
+  /// Host 的状态：停在确认框或提问上，等东家回答（圆桌规格 §2）
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for you'**
+  String get chatStatusNeedsYou;
+
+  /// Host 的状态：东家送的话有了回答，东家还没看
+  ///
+  /// In en, this message translates to:
+  /// **'Has news'**
+  String get chatStatusNews;
+
+  /// Host 的状态：正在干活
+  ///
+  /// In en, this message translates to:
+  /// **'Working'**
+  String get chatStatusWorking;
+
+  /// Host 的状态：空着，没在干活
+  ///
+  /// In en, this message translates to:
+  /// **'Free'**
+  String get chatStatusIdle;
+
+  /// Host 的状态：它的设备连不上，或者没有在岗的 Host
+  ///
+  /// In en, this message translates to:
+  /// **'Offline'**
+  String get chatStatusOffline;
+
+  /// 聊天列表是空的：哪台设备都没有在岗的 Host
+  ///
+  /// In en, this message translates to:
+  /// **'No Host is on duty yet'**
+  String get chatNoHosts;
+
+  /// 聊天列表取不到时的一句，why 是原因
+  ///
+  /// In en, this message translates to:
+  /// **'Could not get the list: {why}'**
+  String chatListFailed(String why);
+
+  /// 聊天列表最下面：以前「助理」页里记下的几条，点进去还能看
+  ///
+  /// In en, this message translates to:
+  /// **'Notes you kept earlier ({n}) ›'**
+  String chatEarlierNotes(int n);
+
+  /// 聊天页顶栏右边：切到这位 Host 的终端
+  ///
+  /// In en, this message translates to:
+  /// **'Terminal ›'**
+  String get chatGoTerminal;
+
+  /// 点「进终端」找不到这位 Host 的终端时，聊天页顶上的一条（不猜原因）
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t find {name}\'s terminal.'**
+  String chatTermNotFound(String name);
+
+  /// 找不到终端、取不到聊天记录时右边的按钮
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get chatTryAgain;
+
+  /// 它的设备离线时聊天页顶上的一条：下面是本机上次看到的几轮，不能发话
+  ///
+  /// In en, this message translates to:
+  /// **'Offline · last seen'**
+  String get chatOfflineSeen;
+
+  /// 别的设备是旧版本，取回来的可能是最早的几轮
+  ///
+  /// In en, this message translates to:
+  /// **'That device runs an older rApp: these may not be the latest turns'**
+  String get chatOldDevice;
+
+  /// 聊天记录取不到时的一句
+  ///
+  /// In en, this message translates to:
+  /// **'Could not get the chat: {why}'**
+  String chatLogFailed(String why);
+
+  /// 这位 Host 的聊天记录是空的
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing said yet'**
+  String get chatNoHistory;
+
+  /// 聊天记录中间的分隔：它的终端重开、/new、/compact、换了工具
+  ///
+  /// In en, this message translates to:
+  /// **'New conversation'**
+  String get chatNewConvo;
+
+  /// 回答太长只显示开头几行时，下面的按钮
+  ///
+  /// In en, this message translates to:
+  /// **'Show all'**
+  String get chatShowAll;
+
+  /// 看全文以后收回去
+  ///
+  /// In en, this message translates to:
+  /// **'Show less'**
+  String get chatShowLess;
+
+  /// 回答下面的一行：点了进终端看它做了什么
+  ///
+  /// In en, this message translates to:
+  /// **'Steps ›'**
+  String get chatProcess;
+
+  /// 别的终端（别的 Host、小弟）送来的一句，左边标来源
+  ///
+  /// In en, this message translates to:
+  /// **'(from {who})'**
+  String chatFrom(String who);
+
+  /// 定时巡检送进来的一句
+  ///
+  /// In en, this message translates to:
+  /// **'(patrol)'**
+  String get chatFromAuto;
+
+  /// Host 自己开始的一轮，没人送话
+  ///
+  /// In en, this message translates to:
+  /// **'(on its own)'**
+  String get chatFromOwn;
+
+  /// 东家在终端里直接敲的，时间线里没有字
+  ///
+  /// In en, this message translates to:
+  /// **'(typed in the terminal)'**
+  String get chatTypedInTerm;
+
+  /// 回复栏左边：按住说话，松手就发
+  ///
+  /// In en, this message translates to:
+  /// **'Hold to talk'**
+  String get chatHold;
+
+  /// 回复栏输入框里的提示字
+  ///
+  /// In en, this message translates to:
+  /// **'Type…'**
+  String get chatInputHint;
+
+  /// 回复栏的发送键：尽快让它知道（长按出两项）
+  ///
+  /// In en, this message translates to:
+  /// **'Say'**
+  String get chatSay;
+
+  /// 长按发送键出的一项：尽快让它知道
+  ///
+  /// In en, this message translates to:
+  /// **'Say now'**
+  String get chatSayNow;
+
+  /// 长按发送键出的一项：不打断它，它这一轮做完才到
+  ///
+  /// In en, this message translates to:
+  /// **'After this turn'**
+  String get chatQueue;
+
+  /// 回复栏的「停」：只在它干活时亮
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get chatStop;
+
+  /// 点「停」没成功
+  ///
+  /// In en, this message translates to:
+  /// **'Didn\'t stop: {why}'**
+  String chatStopNot(String why);
+
+  /// 没停的原因：它不在干活
+  ///
+  /// In en, this message translates to:
+  /// **'it isn\'t working now'**
+  String get chatWhyNotWorking;
+
+  /// 没停的原因：这个工具不在工具表里
+  ///
+  /// In en, this message translates to:
+  /// **'its program has no stop key rApp knows'**
+  String get chatWhyNoStop;
+
+  /// 它在等你时，钉住的卡片上方写它问的那一句
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re answering: {ask}'**
+  String chatAnswering(String ask);
+
+  /// 送达结果：它空着，马上读到
+  ///
+  /// In en, this message translates to:
+  /// **'Sent'**
+  String get chatSentNow;
+
+  /// 送达结果：它在干活，这一步做完就读到
+  ///
+  /// In en, this message translates to:
+  /// **'Sent · it reads this when this step is done'**
+  String get chatSentStep;
+
+  /// 送达结果：排到后面，它这一轮做完才读到
+  ///
+  /// In en, this message translates to:
+  /// **'Sent · it reads this when this turn is done'**
+  String get chatSentRound;
+
+  /// 送达结果：有人在它的终端里打字，rApp 排着，没人打字就送
+  ///
+  /// In en, this message translates to:
+  /// **'Sent · it goes in once nobody types in its terminal'**
+  String get chatSentTyping;
+
+  /// 送达结果：聊天记录里出现了这一句
+  ///
+  /// In en, this message translates to:
+  /// **'It read this'**
+  String get chatRead;
+
+  /// 送达结果：没送到，why 是原因；这句话放回输入框
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent · {why}'**
+  String chatNotSent(String why);
+
+  /// 送达结果：送了，没等到成功也没等到拒绝
+  ///
+  /// In en, this message translates to:
+  /// **'Not sure · sent, no answer yet'**
+  String get chatUnsure;
+
+  /// 没送到（它在忙）旁边的按钮：在这台手机上等它空了再送，看得见、能取消
+  ///
+  /// In en, this message translates to:
+  /// **'Send when it\'s free'**
+  String get chatWaitFree;
+
+  /// 正在等它空了再送
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting till it\'s free…'**
+  String get chatWaitingFree;
+
+  /// 取消等它空了再送
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get chatCancel;
+
+  /// 没送到的原因：它在干活，这个工具不能排到后面
+  ///
+  /// In en, this message translates to:
+  /// **'it\'s busy and can\'t take this now'**
+  String get chatWhyWorking;
+
+  /// 没送到的原因：它停在确认框或提问上
+  ///
+  /// In en, this message translates to:
+  /// **'it\'s waiting for your answer'**
+  String get chatWhyBlocked;
+
+  /// 没送到的原因：终端输入框里有没发的字
+  ///
+  /// In en, this message translates to:
+  /// **'someone is typing in its terminal'**
+  String get chatWhyTyped;
+
+  /// 没送到的原因：状态刚变
+  ///
+  /// In en, this message translates to:
+  /// **'it just changed what it\'s doing; try again'**
+  String get chatWhyBusy;
+
+  /// 没送到的原因：没有 Host
+  ///
+  /// In en, this message translates to:
+  /// **'no Host is on duty there'**
+  String get chatWhyNoHost;
+
+  /// 没送到的原因：Host 刚启动
+  ///
+  /// In en, this message translates to:
+  /// **'the Host just started; try again in a moment'**
+  String get chatWhyStarting;
+
+  /// 没送到的原因：Host 的程序没在跑
+  ///
+  /// In en, this message translates to:
+  /// **'the Host\'s program isn\'t running'**
+  String get chatWhyDown;
+
+  /// 没送到的原因：太长
+  ///
+  /// In en, this message translates to:
+  /// **'too long'**
+  String get chatWhyTooLong;
+
+  /// 没送到的原因：空的
+  ///
+  /// In en, this message translates to:
+  /// **'nothing to send'**
+  String get chatWhyEmpty;
+
+  /// 没送到的原因：排着的已经满了
+  ///
+  /// In en, this message translates to:
+  /// **'too many lines wait already'**
+  String get chatWhyQueueFull;
+
+  /// 没送到、取不到的原因：连不上那台设备
+  ///
+  /// In en, this message translates to:
+  /// **'can\'t reach {device}'**
+  String chatWhyOffline(String device);
+
+  /// 没送到、取不到的原因：那台设备是旧版本
+  ///
+  /// In en, this message translates to:
+  /// **'that device\'s rApp is too old for this'**
+  String get chatWhyOld;
+
+  /// 没送到的原因：别的，code 是原样的代码
+  ///
+  /// In en, this message translates to:
+  /// **'something went wrong ({code})'**
+  String chatWhyOther(String code);
+
+  /// 聊天页顶栏的职责：管这个项目
+  ///
+  /// In en, this message translates to:
+  /// **'PM of {project}'**
+  String chatRolePm(String project);
+
+  /// 聊天页顶栏的职责：照看自由区
+  ///
+  /// In en, this message translates to:
+  /// **'Gardener'**
+  String get chatRoleGardener;
+
+  /// 聊天列表一行右边：几句回答没看过（读屏念）
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 new answer} other{{n} new answers}}'**
+  String chatUnseen(int n);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {
