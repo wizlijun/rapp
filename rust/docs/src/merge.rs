@@ -145,7 +145,7 @@ pub(crate) fn fenced(block: &str) -> bool {
 }
 
 /// Whether `block` goes by lines only.
-fn by_lines(block: &str) -> bool {
+pub(crate) fn by_lines(block: &str) -> bool {
     let first = block.lines().next().unwrap_or("").trim_start_matches('\u{feff}');
     let t = first.trim_start();
     let front = first.trim_end() == "---" && block.lines().skip(1).any(|l| l.trim_end() == "---");
@@ -283,12 +283,13 @@ pub(crate) struct Side {
 }
 
 /// How `other` has each of `base`: those in both, in order, are the same; of those in between, what took the place of what.
-pub(crate) fn side(base: &[&str], other: &[&str]) -> Side {
+/// With `strict`, a part is taken for another only when they are alike, as many as they are.
+pub(crate) fn side(base: &[&str], other: &[&str], strict: bool) -> Side {
     let mut got = vec![Got::Gone; base.len()];
     let mut ins = vec![vec![]; base.len() + 1];
     let (mut i0, mut j0) = (0, 0);
     for (i, j) in same(base, other).into_iter().chain([(base.len(), other.len())]) {
-        let paired = pair(&base[i0..i], &other[j0..j]);
+        let paired = pair(&base[i0..i], &other[j0..j], strict);
         for &(a, b) in &paired {
             got[i0 + a] = Got::Changed(j0 + b);
         }
@@ -317,12 +318,12 @@ const MOST_PAIRS: usize = 2500;
 
 /// Which of `a` became which of `b`, none of them being in the other: one for one when they are as many, else the most
 /// alike, in order: by the sentences they both have, then by their letters.
-fn pair(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+fn pair(a: &[&str], b: &[&str], strict: bool) -> Vec<(usize, usize)> {
     let (n, m) = (a.len(), b.len());
     if n == 0 || m == 0 {
         return vec![];
     }
-    if n == m {
+    if n == m && !strict {
         return (0..n).map(|k| (k, k)).collect();
     }
     if n * m > MOST_PAIRS {
@@ -520,7 +521,7 @@ impl<'a> Three<'a> {
     /// The parts of what is merged, in order, and how each side has the parts of base.
     fn plan(&self) -> (Vec<Out>, Side, Side) {
         let (bk, nk, mk) = (self.base.keys(), self.now.keys(), self.mine.keys());
-        let (sn, sm) = (side(&bk, &nk), side(&bk, &mk));
+        let (sn, sm) = (side(&bk, &nk, false), side(&bk, &mk, false));
         let mut out = vec![];
         for i in 0..=bk.len() {
             for &j in &sn.ins[i] {

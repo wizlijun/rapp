@@ -2,6 +2,7 @@
 //! its log, and which versions stay. Only computes: it reads and writes no file and asks nobody.
 
 pub mod anchor;
+pub mod diff;
 pub mod edit;
 pub mod log;
 pub mod marks;
