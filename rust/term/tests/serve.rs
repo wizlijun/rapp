@@ -4184,6 +4184,54 @@ async fn a_permission_answer_is_audited_as_allowed() {
     w.stop().await;
 }
 
+/// What `rapp_net::trust::DEFAULTS` opens for the Host.
+const DEFAULT_OPEN: [&str; 14] =
+    ["read-only", "read-file", "write-in-dir", "trust-dir", "claude", "codex", "opencode", "agy", "echo", "printf", "sleep", "true", "cd", "clear"];
+
+/// SF-261213-31 ③: an AI agent the Host starts in a terminal of `rapp term` is outside the Host's sandbox and could read
+/// rApp's `local/`. Opened with one, or sent one at a shell's prompt, it waits for a person, though its program is open by
+/// default; what else is open still goes.
+#[tokio::test]
+async fn a_new_agent_the_host_starts_waits_for_a_person() {
+    let root = gate_root(&DEFAULT_OPEN);
+    let dir = short_dir();
+    let script = launcher(dir.path(), "");
+    let w = Worker::start_opts(dir, None, None, Some(&script), Some(root.path())).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_b, boss) = window(&w, "boss", CAT).await;
+    assert_eq!(one(&w, json!({"op": "mark_host", "term": boss})).await, json!({"ok": true}));
+    let (_d, cwd) = real_dir();
+    for argv in [&["claude", "--model", "claude-sonnet-5-5"][..], &["codex", "-m", "gpt-6-luna"], &["env", "A=1", "opencode"]] {
+        let mut open = open_cmd(Some(&boss), None, &cwd, argv);
+        open["hold"] = json!(1);
+        let v = one(&w, open).await;
+        assert_eq!(v["error"], "waiting", "{argv:?}: {v}");
+        let row = row_of(&w, v["term"].as_str().unwrap()).await;
+        // As it will run (rApp names the conversation of claude and opencode).
+        let text = row["ps"]["ask"]["text"].as_str().unwrap_or("");
+        assert!(text.starts_with(&argv.join(" ")) || text.starts_with(argv[0]) && text.ends_with(&argv[1..].join(" ")), "{row}");
+        assert_eq!(row["card"]["host"], true, "{row}");
+        w.ask(person(v["term"].as_str().unwrap(), &row["ps"]["seq"], "Rapp-Deny", None)).await;
+    }
+    // What else is open goes as before.
+    let v = one(&w, open_cmd(Some(&boss), Some("e"), &cwd, &["echo", "hi"])).await;
+    assert_eq!(v["ok"], true, "{v}");
+    // At a shell's prompt: the same.
+    let Some((_win, sh)) = prompt_window(&w, "sh", Path::new(&cwd)).await else { return };
+    assert_eq!(one(&w, send(Some(&boss), &sh, "cd /tmp && codex -m gpt-6-luna", 1)).await["error"], "waiting");
+    let row = row_of(&w, &sh).await;
+    w.ask(person(&sh, &row["ps"]["seq"], "Rapp-Deny", None)).await;
+    wait_named_prompt(&w, "sh").await;
+    assert_eq!(one(&w, send(Some(&boss), &sh, "echo ok", 1)).await["ok"], true);
+    let lines = audit_lines(root.path());
+    assert!(lines.iter().any(|l| l["decision"] == "open" && l["kind"] == json!(["echo"])), "{lines:?}");
+    assert!(!lines.iter().any(|l| l["decision"] == "open" && l["kind"].as_array().is_some_and(|k| k.iter().any(|k| ["claude", "codex", "opencode"].contains(&k.as_str().unwrap_or(""))))), "{lines:?}");
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn open_with_a_command_asks_first_and_a_no_ends_the_terminal() {
     let root = gate_root(&[]);
@@ -4256,6 +4304,11 @@ fn resume_cmd(who: Option<&str>, term: &str, run: bool) -> Value {
 /// ([`fake::fake_bin`]) first;
 /// and the logs those two write.
 async fn parking_worker() -> (Worker, std::path::PathBuf, std::path::PathBuf) {
+    parking_worker_in(None).await
+}
+
+/// [`parking_worker`], gated with the data root `root` when there is one.
+async fn parking_worker_in(root: Option<&Path>) -> (Worker, std::path::PathBuf, std::path::PathBuf) {
     let dir = short_dir();
     let script = launcher(dir.path(), "");
     let (bin, home) = (dir.path().join("bin"), dir.path().join("home"));
@@ -4268,7 +4321,7 @@ async fn parking_worker() -> (Worker, std::path::PathBuf, std::path::PathBuf) {
         // Without the default model's arguments (model tier spec §3, tested in shell_hook.rs): the logs show what was typed.
         std::fs::write(home.join(f), format!("{rc}PATH='{}':$PATH\nunset RAPP_AI_CLAUDE RAPP_AI_CODEX RAPP_AI_AGY\n", bin.display())).unwrap();
     }
-    (Worker::start_with(dir, None, None, Some(&script)).await, claude, codex)
+    (Worker::start_opts(dir, None, None, Some(&script), root).await, claude, codex)
 }
 
 /// The key in the id `id`.
@@ -4463,6 +4516,34 @@ async fn resume_says_which_way() {
         assert_eq!(one(&w, resume_cmd(Some(&boss), &id, false)).await, json!({"ok": true, "term": id, "convo": how}));
         wait_screen(&w, &id, &typed).await;
     }
+    end_all(&dir).await;
+    w.stop().await;
+}
+
+/// SF-261213-31 ③: the Host taking up again a terminal whose program is an AI agent gets it typed, not run: a person's Enter
+/// in its window starts it (an agent it starts runs outside its sandbox).
+#[tokio::test]
+async fn the_host_resuming_an_agent_does_not_run_it() {
+    let root = gate_root(&DEFAULT_OPEN);
+    let (w, claude, _) = parking_worker_in(Some(root.path())).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let dir = w.pty_dir();
+    let shell = default_shell(&w).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    assert_eq!(one(&w, json!({"op": "mark_host", "term": boss})).await, json!({"ok": true}));
+    let (_d, cwd) = real_dir();
+    let snap = json!({"key": K1, "name": "r1", "shell": shell, "cwd": cwd, "cmd": "claude", "prog": "claude",
+        "by": {"dev": DEV, "term": boss, "name": "boss"}, "convo": {"prog": "claude", "how": "id", "value": U},
+        "end": {"how": "parked", "at": 20}});
+    write_record(&dir, snap, OPENED);
+    let id = format!("term:pty:{K1}");
+    let v = one(&w, resume_cmd(Some(&boss), &id, true)).await;
+    assert_eq!((&v["ok"], &v["held"]), (&json!(true), &json!("agent")), "{v}");
+    wait_screen(&w, &id, &format!("claude --resume {U}")).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!claude.exists(), "it ran: {:?}", log_lines(&claude));
     end_all(&dir).await;
     w.stop().await;
 }

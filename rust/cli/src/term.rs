@@ -669,8 +669,14 @@ fn at_line(r: &Value) -> String {
 
 /// What `resume` prints: the terminal, and which way it took its program's conversation up. Taking up the last one where it
 /// starts, it may be another: that goes to stderr too.
+/// An AI agent the Host takes up again is typed there, not run (SF-261213-31 ③): `held`.
 fn resumed(r: &Value) -> (String, Option<&'static str>) {
-    let warn = (r["convo"] == "latest").then_some("接的是这个目录最近一次对话，可能不是原来那次");
+    let warn = match (r["held"] == "agent", r["convo"] == "latest") {
+        (true, true) => Some("命令打好了，没有运行：开 AI 要东家在那个窗口里按回车。接的是这个目录最近一次对话，可能不是原来那次"),
+        (true, false) => Some("命令打好了，没有运行：开 AI 要东家在那个窗口里按回车"),
+        (false, true) => Some("接的是这个目录最近一次对话，可能不是原来那次"),
+        (false, false) => None,
+    };
     (format!("{}convo={}\n", at_line(r), cell(&r["convo"])), warn)
 }
 
@@ -1316,6 +1322,8 @@ mod tests {
         assert_eq!(resumed_by("id"), ("123456789/term:pty:a\nconvo=id\n".into(), None));
         assert_eq!(resumed_by("tag").1, None);
         assert_eq!(resumed_by("latest"), ("123456789/term:pty:a\nconvo=latest\n".into(), Some("接的是这个目录最近一次对话，可能不是原来那次")));
+        let held = resumed(&json!({"ok": true, "device": "123456789", "term": "term:pty:a", "convo": "id", "held": "agent"}));
+        assert_eq!(held.1, Some("命令打好了，没有运行：开 AI 要东家在那个窗口里按回车"));
     }
 
     #[test]

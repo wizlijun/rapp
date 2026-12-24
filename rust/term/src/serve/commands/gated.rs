@@ -219,6 +219,16 @@ pub(crate) fn answers_permission(st: &Status, seq: Option<u64>) -> bool {
 }
 
 impl Worker {
+    /// Whether `who` is this device's Host and what it would run, `cmd` of the program `prog`, starts an AI agent: then it is
+    /// typed for a person to start, never run (SF-261213-31 ③). Not with the gates off.
+    pub(super) async fn host_starts_agent(&self, who: Option<Asker<'_>>, prog: Option<&str>, cmd: Option<&str>, cwd: &Path) -> bool {
+        if !self.opts.gates || !self.asker(who).await.3 {
+            return false;
+        }
+        let by_prog = prog.is_some_and(|p| crate::gate::decide::AGENTS.contains(&crate::gate::split::prog_name(p)));
+        by_prog || cmd.is_some_and(|c| crate::gate::starts_agent(&self.gate.verdict_line(c, cwd)))
+    }
+
     /// Who asks: the caller, whether it is on this device, its name, and whether it is this device's Host Agent terminal.
     async fn asker(&self, who: Option<Asker<'_>>) -> (Option<Caller>, bool, String, bool) {
         let Some(Asker { caller, far }) = who else { return (None, false, gate::NO_TERM.into(), false) };
@@ -293,7 +303,12 @@ impl Worker {
             _ => literal(&text),
         };
         let trust = self.gate.trust();
-        if !external && crate::gate::decide(&verdict, &trust, host) == Decision::Open {
+        // A command for the shell: one that starts an AI agent is a person's (SF-261213-31 ③).
+        let decided = match what {
+            Ahead::Command if !allows_all => crate::gate::decide_line(&verdict, &trust, host),
+            _ => crate::gate::decide(&verdict, &trust, host),
+        };
+        if !external && decided == Decision::Open {
             drop(step);
             let who = Who { caller: &caller, here, name: &caller_name };
             self.audit_open(audit::via::SEND, who, st, &verdict, &trust, &text, t.note.as_deref());
@@ -1013,7 +1028,7 @@ impl Worker {
         let trust = self.gate.trust();
         // In an external round (external-risk card spec §6) nothing is let through.
         let external = self.in_external_round(who).await;
-        if !external && crate::gate::decide(&verdict, &trust, host) == Decision::Open {
+        if !external && crate::gate::decide_line(&verdict, &trust, host) == Decision::Open {
             let who = Who { caller: &caller, here, name: &caller_name };
             self.audit_open(audit::via::OPEN, who, st, &verdict, &trust, line, None);
             return None;
@@ -1071,7 +1086,7 @@ impl Worker {
         }
         let verdict = self.gate.verdict_line(line, cwd);
         let trust = self.gate.trust();
-        if crate::gate::decide(&verdict, &trust, host) == Decision::Open {
+        if crate::gate::decide_line(&verdict, &trust, host) == Decision::Open {
             let who = Who { caller: &None, here: false, name: RESTARTER };
             self.audit_open_as(audit::via::RESTART, who, st, &verdict, &trust, line, None, host);
             return Ok(true);

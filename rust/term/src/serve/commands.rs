@@ -1431,7 +1431,14 @@ impl Worker {
             Ok(by) => by,
             Err(e) => return e,
         };
-        self.resume_key(&key, snap, Some(&by), run, None, who).await
+        // An AI agent the Host takes up again is typed, not run: a person's Enter starts it (SF-261213-31 ③).
+        let cwd = std::path::PathBuf::from(snap.cwd.clone().unwrap_or_default());
+        let held = run && self.host_starts_agent(who, snap.prog.as_deref(), snap.cmd.as_deref(), &cwd).await;
+        let mut v = self.resume_key(&key, snap, Some(&by), run && !held, None, who).await;
+        if held && v["ok"] == true {
+            v["held"] = json!("agent");
+        }
+        v
     }
 
     /// Take the terminal `term`, which is not alive, up again for a person, whoever opened it: as [`Worker::resume_cmd`] does, but
