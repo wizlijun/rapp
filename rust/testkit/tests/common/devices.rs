@@ -30,6 +30,16 @@ pub type Served = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>
 /// A device `123456789` on 127.0.0.1 that lets everyone with `key` in and answers `ping`. `serve` gets every other request, the
 /// stream at its reply, and the connection.
 pub fn fake_device_with(key: &Key, serve: impl Fn(Value, Pipe, quinn::Connection) -> Served + Send + Sync + 'static) -> (String, quinn::Endpoint) {
+    fake_device_as("123456789", "fake", key, serve)
+}
+
+/// The same, as the device `id` that calls itself `name`.
+pub fn fake_device_as(
+    id: &'static str,
+    name: &'static str,
+    key: &Key,
+    serve: impl Fn(Value, Pipe, quinn::Connection) -> Served + Send + Sync + 'static,
+) -> (String, quinn::Endpoint) {
     let me = Arc::new(Identity::generate().unwrap());
     let cfg = rapp_wire::tls::device_server_config(&me, &[rapp_wire::tls::ALPN_DEVICE]).unwrap();
     let ep = quinn::Endpoint::server(cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
@@ -47,7 +57,7 @@ pub fn fake_device_with(key: &Key, serve: impl Fn(Value, Pipe, quinn::Connection
                     let mut s: Pipe = Box::new(bi(pair));
                     if !greeted {
                         let facts = rapp_conn::quic_facts(&conn, &me.fp, rapp_conn::Role::Server).unwrap();
-                        let who = rapp_conn::Me { id: "123456789", name: "fake", key: Some(&key) };
+                        let who = rapp_conn::Me { id, name, key: Some(&key) };
                         if rapp_conn::hello_server(&mut s, &facts, &who, &paired, &door).await.is_err() {
                             return;
                         }
