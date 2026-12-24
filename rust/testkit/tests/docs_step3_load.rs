@@ -91,6 +91,18 @@ async fn on(r: &Rig) {
     assert_eq!(r["ok"], true, "{r}");
 }
 
+/// A request of a program on `r`, with time for one that goes to another computer that cannot be reached (72 s there).
+async fn ask(r: &Rig, cmd: Value) -> Value {
+    let mut ipc = Ipc::open(&r.svc, &r.home).await;
+    ipc.send(cmd).await;
+    loop {
+        let v = ipc.next_within(Duration::from_secs(100)).await.expect("an answer in time");
+        if v.get("event").is_none() {
+            return v;
+        }
+    }
+}
+
 fn rev(t: &str) -> String {
     rapp_docs::rev(t.as_bytes())
 }
@@ -101,7 +113,10 @@ async fn get(r: &Rig, f: &Path, on: Option<&str>) -> Option<(String, String)> {
     if let Some(on) = on {
         cmd["on"] = json!(on);
     }
-    let g = r.ipc(cmd).await;
+    let g = ask(r, cmd).await;
+    if g["rev"].as_str().is_none() && std::env::var("RAPP_SAY").is_ok() {
+        eprintln!("get {on:?}: {g}");
+    }
     Some((g["rev"].as_str()?.to_string(), g["text"].as_str()?.to_string()))
 }
 
@@ -117,7 +132,7 @@ async fn put_whole(r: &Rig, f: &Path, on: Option<&str>, mid: &str, base: &str, t
     let end = Instant::now() + LONG;
     loop {
         let up = format!("u_{mid}");
-        let u = r.ipc(with(json!({"cmd":"doc_up","up":up,"at":0,"text":text}))).await;
+        let u = ask(r, with(json!({"cmd":"doc_up","up":up,"at":0,"text":text}))).await;
         if u["ok"] != true {
             if u["error"] == "busy" || u["error"] == "not ready" || u["error"] == "offline" {
                 assert!(Instant::now() < end, "{u}");
@@ -127,9 +142,9 @@ async fn put_whole(r: &Rig, f: &Path, on: Option<&str>, mid: &str, base: &str, t
             return u;
         }
         let whole = json!({"up": up, "size": text.len(), "rev": rev(text)});
-        let p = r.ipc(with(json!({"cmd":"doc_put","mid":mid,"base":base,"whole":whole}))).await;
+        let p = ask(r, with(json!({"cmd":"doc_put","mid":mid,"base":base,"whole":whole}))).await;
         match p["error"].as_str() {
-            Some("busy" | "not ready" | "offline") if Instant::now() < end => tokio::time::sleep(Duration::from_millis(30)).await,
+            Some("busy" | "not ready") if Instant::now() < end => tokio::time::sleep(Duration::from_millis(30)).await,
             Some("bad_args") if p["why"] == "pieces" => {}
             _ => return p,
         }
@@ -137,22 +152,24 @@ async fn put_whole(r: &Rig, f: &Path, on: Option<&str>, mid: &str, base: &str, t
 }
 
 /// An agent changes the sentence `key` to `word` on `base` ; on a clash, or a version that is not kept, it gets the
-/// document again and makes its change there, as it is told to. Whether it got in, and how often it was told so.
-async fn agent(r: &Rig, f: &Path, on: Option<&str>, (base, text): (&str, &str), key: &str, word: &str, mid: &str) -> (bool, u32, u32) {
-    let (mut base, mut text, mut clashes, mut merged) = (base.to_string(), text.to_string(), 0, 0);
+/// document again and makes its change there, as it is told to. Whether it got in (None: it cannot know, as an answer did not
+/// come back), how often it was told it clashed, and how often it was put together with others.
+async fn agent(r: &Rig, f: &Path, on: Option<&str>, (base, text): (&str, &str), key: &str, word: &str, mid: &str) -> (Option<bool>, u32, u32) {
+    let (mut base, mut text, mut clashes, mut merged, mut unsure) = (base.to_string(), text.to_string(), 0, 0, false);
     for again in 0..6 {
-        let Some(mine) = said(&text, key, word) else { return (false, clashes, merged) };
+        let Some(mine) = said(&text, key, word) else { break };
         let a = put_whole(r, f, on, &format!("{mid}-{again}"), &base, &mine).await;
         if a["ok"] == true {
             merged += u32::from(a["merged"] == true);
-            return (true, clashes, merged);
+            return (Some(true), clashes, merged);
         }
         assert!(matches!(a["error"].as_str(), Some("conflict" | "no base" | "stale" | "offline" | "not ready")), "{a}");
         clashes += u32::from(a["error"] == "conflict");
+        unsure |= a["error"] == "offline" || a["error"] == "not ready";
         let Some(now) = get(r, f, on).await else { continue };
         (base, text) = now;
     }
-    (false, clashes, merged)
+    (if unsure { None } else { Some(false) }, clashes, merged)
 }
 
 /// A computer with the document, a second computer that knows it, and two phones; the phones and the second computer
@@ -216,7 +233,11 @@ impl Desk {
     async fn restart(&mut self) {
         self.a.restart(|_| ()).await;
         self.gate.forward_to(a_addr(&self.a.svc));
+        // The gate keeps a sender's way where it went first: the second computer is told of a new one.
+        self.gate_b = LanGate::start().await;
         self.gate_b.forward_to(a_addr(&self.a.svc));
+        self.gate_b.open();
+        self.b.lists(&self.a.id, &[self.gate_b.addr()]);
         // The gate keeps a sender's way there, so the phones' apps start again too.
         for p in std::mem::take(&mut self.phones) {
             let Phone { hub, root, reqs, _dirs } = p;
@@ -255,8 +276,8 @@ async fn writers(times: u64, seed: u64) {
     let mut dice = Dice(seed | 1);
     let mut saved: BTreeMap<String, &'static str> = BTreeMap::new();
     let mut given_up = vec![];
-    let (mut seen, mut open, mut open_b) = (vec![(rev(&doc0()), doc0())], true, true);
-    let (mut starts, mut clashes, mut merged, mut refused) = (0, 0, 0, 0);
+    let (mut seen, mut open) = (vec![(rev(&doc0()), doc0())], true);
+    let (mut starts, mut clashes, mut merged, mut refused, mut cuts, mut unknown) = (0, 0, 0, 0, 0u32, 0);
     for n in 1..=times {
         let key = dice.key();
         let text = d.text();
@@ -276,7 +297,12 @@ async fn writers(times: u64, seed: u64) {
                 let s: usize = key[1..2].parse().unwrap();
                 if let (Some(old), Some(new)) = (part_of(&text, s), said(&text, &key, &word).and_then(|t| part_of(&t, s))) {
                     match d.change(1, &format!("Part {s}"), &old, &new, &text).await {
-                        Some(_) => { saved.insert(word, "phone, a part"); },
+                        Some(mid) => {
+                            if std::env::var("RAPP_SAY").is_ok() {
+                                eprintln!("round {n}: {word} as {mid}");
+                            }
+                            saved.insert(word, "phone, a part");
+                        }
                         None => refused += 1,
                     }
                 }
@@ -290,14 +316,43 @@ async fn writers(times: u64, seed: u64) {
                 let word = format!("ka{n}z");
                 let (got, c, m) = agent(&d.a, &d.f, None, (&base, &was), &key, &word, &format!("a-{n}")).await;
                 (clashes, merged) = (clashes + c, merged + m);
-                if got { { saved.insert(word, "agent here"); } } else { given_up.push(word) }
+                match got {
+                    Some(true) => {
+                        saved.insert(word, "agent here");
+                    }
+                    Some(false) => given_up.push(word),
+                    None => unknown += 1,
+                }
             }
             10 | 11 => {
                 let word = format!("kb{n}z");
-                if let Some((base, was)) = get(&d.b, &d.f, Some("mini")).await {
-                    let (got, c, m) = agent(&d.b, &d.f, Some("mini"), (&base, &was), &key, &word, &format!("b-{n}")).await;
+                let there = get(&d.b, &d.f, Some("mini")).await;
+                if there.is_none() && std::env::var("RAPP_SAY").is_ok() {
+                    eprintln!("round {n}: not there after {starts} restarts");
+                }
+                if let Some((base, was)) = there {
+                    // Now and then the way between the two computers breaks while it goes on, for a moment.
+                    let (cut, after) = (dice.roll(4) == 0, Duration::from_millis(dice.roll(200)));
+                    let gate_b = &d.gate_b;
+                    let breaks = async {
+                        if cut {
+                            tokio::time::sleep(after).await;
+                            gate_b.close();
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            gate_b.open();
+                        }
+                    };
+                    let (b, f, mid) = (&d.b, &d.f, format!("b-{n}"));
+                    let ((got, c, m), ()) = tokio::join!(agent(b, f, Some("mini"), (&base, &was), &key, &word, &mid), breaks);
+                    cuts += u32::from(cut);
                     (clashes, merged) = (clashes + c, merged + m);
-                    if got { { saved.insert(word, "agent there"); } } else { given_up.push(word) }
+                    match got {
+                        Some(true) => {
+                            saved.insert(word, "agent there");
+                        }
+                        Some(false) => given_up.push(word),
+                        None => unknown += 1,
+                    }
                 }
             }
             12 | 13 => {
@@ -310,10 +365,6 @@ async fn writers(times: u64, seed: u64) {
                 open = !open;
                 if open { d.gate.open() } else { d.gate.close() }
             }
-            15 => {
-                open_b = !open_b;
-                if open_b { d.gate_b.open() } else { d.gate_b.close() }
-            }
             _ if dice.roll(4) == 0 => {
                 starts += 1;
                 d.restart().await;
@@ -324,6 +375,11 @@ async fn writers(times: u64, seed: u64) {
     }
     let all = d.kept(&format!("seed {seed}")).await;
     let lost: Vec<_> = saved.iter().filter(|(w, _)| !all.contains(w.as_str())).collect();
+    if let (false, Ok(to)) = (lost.is_empty(), std::env::var("RAPP_DUMP")) {
+        let _ = std::process::Command::new("cp").args(["-R", &d.a.home.to_string_lossy(), &to]).status();
+        std::fs::write(format!("{to}/all.txt"), &all).unwrap();
+        std::fs::write(format!("{to}/file.md"), d.text()).unwrap();
+    }
     assert!(lost.is_empty(), "seed {seed}: lost {lost:?}");
     // An agent that never got in wrote nothing of it.
     let mut written = String::new();
@@ -337,7 +393,7 @@ async fn writers(times: u64, seed: u64) {
     let kinds = |k: &str| saved.values().filter(|v| **v == k).count();
     println!(
         "seed {seed}: {times} rounds; {} saved, all found (phone paragraphs {}, phone parts {}, agent here {}, agent there {}); \
-         {} agents gave up, none written; {clashes} clashes told, {merged} merged; {versions} versions, {starts} restarts, {refused} not taken by a phone",
+         {} agents gave up, none written, {unknown} never heard back; {clashes} clashes told, {merged} merged; {versions} versions, {starts} restarts, {cuts} breaks between the computers, {refused} not taken by a phone",
         saved.len(), kinds("phone, a paragraph"), kinds("phone, a part"), kinds("agent here"), kinds("agent there"), given_up.len()
     );
 }
