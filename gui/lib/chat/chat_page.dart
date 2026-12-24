@@ -154,7 +154,7 @@ class _ChatPageState extends State<ChatPage> {
     } on ChatException catch (e) {
       if (mounted) setState(() => _error = e.code);
     } catch (e) {
-      if (mounted) setState(() => _error = '${e}');
+      if (mounted) setState(() => _error = '$e');
     }
   }
 
@@ -212,7 +212,7 @@ class _ChatPageState extends State<ChatPage> {
         // Never sent again by itself (spec §9 rule 3): the words wait in the input, and why.
         _failed = s;
         final now = _input.text;
-        _input.text = now.trim().isEmpty ? s.text : '${s.text}\n${now}';
+        _input.text = now.trim().isEmpty ? s.text : '${s.text}\n$now';
         _input.selection = TextSelection.collapsed(offset: _input.text.length);
       } else {
         _sends.add(s);
@@ -262,7 +262,7 @@ class _ChatPageState extends State<ChatPage> {
     } on ChatException catch (e) {
       if (mounted) setState(() => _stopNot = e.code);
     } catch (e) {
-      if (mounted) setState(() => _stopNot = '${e}');
+      if (mounted) setState(() => _stopNot = '$e');
     }
   }
 
@@ -482,16 +482,16 @@ class _ChatPageState extends State<ChatPage> {
     return Padding(
       padding: const EdgeInsets.only(top: 6, right: 24),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(shown, key: Key('chat-answer-${at}'), style: style.copyWith(color: t.text)),
+        Text(shown, key: Key('chat-answer-$at'), style: style.copyWith(color: t.text)),
         Row(children: [
           if (long)
             TextButton(
-              key: Key('chat-show-all-${at}'),
+              key: Key('chat-show-all-$at'),
               onPressed: () => setState(() => open ? _open.remove(at) : _open.add(at)),
               child: Text(open ? w.chatShowLess : w.chatShowAll),
             ),
           if (widget.onTerminal != null)
-            TextButton(key: Key('chat-process-${at}'), onPressed: _terminal, child: Text(w.chatProcess, style: style.copyWith(color: t.muted))),
+            TextButton(key: Key('chat-process-$at'), onPressed: _terminal, child: Text(w.chatProcess, style: style.copyWith(color: t.muted))),
         ]),
       ]),
     );

@@ -128,7 +128,7 @@ void main() {
         await tester.tap(find.text('go'));
         await tester.pumpAndSettle();
         var above = 0.0;
-        for (final w in ['助理', '资源', '设备', '设置']) {
+        for (final w in ['聊天', '资源', '设备', '设置']) {
           expect(find.text(w), findsOneWidget);
           expect(tester.getTopLeft(find.text(w)).dy, greaterThan(above));
           above = tester.getTopLeft(find.text(w)).dy;

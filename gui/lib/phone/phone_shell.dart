@@ -9,6 +9,7 @@ import '../platform_caps.dart';
 import '../ui/main_state.dart';
 import '../ui/stage.dart' show UnlockAsks;
 import 'assistant_page.dart';
+import 'chat_list_page.dart';
 import 'devices_page.dart';
 import 'files_page.dart';
 import 'form.dart';
@@ -118,6 +119,8 @@ class _PhoneShellState extends State<PhoneShell> with UnlockAsks<PhoneShell> {
         PhoneView.settings => _page(SettingsPage(state: _s, nav: widget.nav)),
         PhoneView.assistant => _page(AssistantPage(store: widget.nav.assistant, nav: widget.nav)),
         PhoneView.files => _page(FilesPage(state: _s, nav: widget.nav)),
+        // 聊天 (round-table spec §7): by the hub; without one (a test, a service in this process) nothing to show.
+        PhoneView.chat => _page(_s.hub == null ? const SizedBox.shrink() : ChatListPage(state: _s, nav: widget.nav)),
       },
     );
   }

@@ -1,0 +1,334 @@
+/// The phone's 「聊天」 (round-table spec §7.1): one row per Host, those that wait for the owner first and tinted, the others
+/// as they sit (drag a row to change that); a row opens its chat (§7.2), whose 「进终端」 goes to the session as it is.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../chat/chat_model.dart';
+import '../chat/chat_page.dart';
+import '../chat/chat_source.dart';
+import '../chat/chat_words.dart';
+import '../l10n/words.dart';
+import '../ui/main_state.dart';
+import '../ui/tokens.dart';
+import 'card_kit.dart';
+import 'home_model.dart';
+import 'home_screen.dart' show phoneHomeModel;
+import 'phone_nav.dart';
+import 'phone_voice.dart';
+import 'reply_card.dart';
+import 'reply_model.dart';
+import 'widgets.dart';
+
+/// The device asked for everyone's chats: one whose terminal list shows a Host on duty, else any that answers.
+String? chatViaOf(MainState state) {
+  final lists = state.hub?.termLists ?? const {};
+  for (final e in lists.entries) {
+    if (e.value.terms.any((r) => r.hostAgent)) return e.key;
+  }
+  return lists.keys.firstOrNull;
+}
+
+/// The phone's chats: by the hub.
+ChatSource phoneChatSource(MainState state) => HubChatSource(state.hub!, via: () => chatViaOf(state));
+
+/// The seats after [moved] was put before [before] (null: last), as the list shows them: the order of the others does
+/// not change, whatever their state.
+List<String> chatSeatsAfterMove(List<ChatHost> hosts, String moved, String? before) {
+  final seated = [...hosts]..sort((a, b) => (a.seat ?? 1 << 30).compareTo(b.seat ?? 1 << 30));
+  final out = [for (final h in seated) if (h.device != moved) h.device];
+  final at = before == null ? -1 : out.indexOf(before);
+  out.insert(at < 0 ? out.length : at, moved);
+  return out;
+}
+
+class ChatListPage extends StatefulWidget {
+  const ChatListPage({super.key, required this.state, required this.nav, this.source, this.refresh = const Duration(seconds: 5)});
+  final MainState state;
+  final PhoneNav nav;
+
+  /// Null: by the hub.
+  final ChatSource? source;
+  final Duration refresh;
+
+  @override
+  State<ChatListPage> createState() => _ChatListPageState();
+}
+
+class _ChatListPageState extends State<ChatListPage> {
+  late final ChatSource _source = widget.source ?? phoneChatSource(widget.state);
+  late final PhoneCardKit _kit = PhoneCardKit(widget.state, widget.nav);
+  ChatBoard? _board;
+  String? _error;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+    _timer = Timer.periodic(widget.refresh, (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final b = await _source.ls();
+      if (mounted) {
+        setState(() {
+          _board = b;
+          _error = null;
+        });
+      }
+    } on ChatException catch (e) {
+      if (mounted) setState(() => _error = e.code);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  /// [to] is where it ends up, the others already moved up (`onReorderItem`).
+  Future<void> _move(List<ChatHost> shown, int from, int to) async {
+    if (from == to) return;
+    final moved = shown[from];
+    final rest = [...shown]..removeAt(from);
+    final before = to < rest.length ? rest[to].device : null;
+    final order = chatSeatsAfterMove(_board?.hosts ?? shown, moved.device, before);
+    // Shown at once; the next list says what was kept.
+    setState(() {
+      final seat = {for (final (i, d) in order.indexed) d: i};
+      _board = ChatBoard(
+        hosts: [
+          for (final h in _board?.hosts ?? shown)
+            ChatHost.fromJson({..._json(h), 'seat': seat[h.device]})!,
+        ],
+        honor: _board?.honor,
+        lead: _board?.lead,
+        local: _board?.local ?? false,
+      );
+    });
+    try {
+      await _source.seat(order);
+    } catch (_) {}
+    unawaited(_load());
+  }
+
+  void _open(ChatHost h) {
+    final nav = Navigator.of(context);
+    unawaited(nav.push(MaterialPageRoute<void>(
+      builder: (page) => Scaffold(
+        resizeToAvoidBottomInset: false,
+        body: SafeArea(
+          child: ChatPage(
+            source: _source,
+            device: h.device,
+            host: h,
+            onClose: () => Navigator.of(page).pop(),
+            askCard: (context, host) => _askCard(context, host),
+            hold: widget.state.voice == null ? null : (context, say) => _hold(context, h, say),
+            onTerminal: () => _terminal(page, h),
+          ),
+        ),
+      ),
+    )).then((_) => _load()));
+  }
+
+  /// 「进终端」: the Host's session as it is, the reading view (spec §7.2). None there: false.
+  bool _terminal(BuildContext page, ChatHost h) {
+    final term = h.term;
+    if (term == null) return false;
+    final key = '${h.device}/$term';
+    if (!widget.state.entries.any((e) => e.key == key)) return false;
+    Navigator.of(page).pop();
+    widget.nav.enter(key);
+    return true;
+  }
+
+  /// The phone card's buttons for what the Host waits on: the same card as on the home page.
+  Widget _askCard(BuildContext context, ChatHost host) {
+    final s = widget.state;
+    final item = phoneHomeModel(s, widget.nav, words: context.phoneWords)
+        .items
+        .where((i) => i.kind == HomeKind.waiting && i.termAt?.device == host.device && i.termAt?.term == host.term)
+        .firstOrNull;
+    if (item == null) return const SizedBox.shrink();
+    final reply = _kit.cardReply(item);
+    if (reply.kind == ReplyKind.none) return const SizedBox.shrink();
+    return ReplyActions(
+      item: item,
+      reply: reply,
+      replies: widget.nav.replies,
+      voice: _kit.canVoice(item, reply)
+          ? (label, use) => _kit.voiceFor(item, reply, label, use, editIn: (_, _) {}, mounted: () => mounted)
+          : null,
+    );
+  }
+
+  /// Hold to talk: the words are said (说); 「编辑」 puts them in the input — here, said as they are.
+  Widget _hold(BuildContext context, ChatHost h, void Function(String text) say) => PhoneVoice(
+        key: ValueKey('chat-hold-${h.device}'),
+        state: widget.state,
+        key2: 'chat\n${h.device}',
+        send: (text, _) {
+          say(text);
+          return null;
+        },
+        edit: say,
+        builder: (context, hold) => phoneVoiceSquare(hold, context.chatWords.chatHold, context.chatWords.chatHold, around: context),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final w = context.chatWords;
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    final board = _board;
+    final shown = chatOrder(board?.hosts ?? const []);
+    final notes = widget.nav.assistant.notes.length;
+    final Widget body;
+    if (board == null && _error == null) {
+      body = const SizedBox.shrink();
+    } else if (shown.isEmpty) {
+      body = Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(_error != null ? w.chatListFailed(chatWhyWord(w, _error!, device: chatViaOf(widget.state) ?? '')) : w.chatNoHosts,
+            key: const Key('chat-list-empty'), style: style.copyWith(color: t.muted)),
+      );
+    } else {
+      body = ReorderableListView(
+        key: const Key('chat-hosts'),
+        buildDefaultDragHandles: false,
+        onReorderItem: (from, to) => _move(shown, from, to),
+        children: [
+          for (final (i, h) in shown.indexed)
+            ReorderableDelayedDragStartListener(
+              key: ValueKey('chat-row-${h.device}'),
+              index: i,
+              child: ChatListRow(host: h, onTap: () => _open(h)),
+            ),
+        ],
+      );
+    }
+    return PhonePage(
+      title: w.chatTitle,
+      onBack: widget.nav.home,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(child: body),
+        if (notes > 0)
+          InkWell(
+            key: const Key('chat-earlier-notes'),
+            onTap: () => widget.nav.open(PhoneView.assistant),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: phoneTap),
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(w.chatEarlierNotes(notes), style: style.copyWith(color: t.muted)),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+Map<String, Object?> _json(ChatHost h) => {
+      'device': h.device,
+      'device_name': h.deviceName,
+      'name': h.name,
+      'status': switch (h.status) {
+        ChatStatus.needsYou => 'needs_you',
+        ChatStatus.news => 'news',
+        ChatStatus.working => 'working',
+        ChatStatus.idle => 'idle',
+        ChatStatus.offline => 'offline',
+      },
+      'seat': h.seat,
+      'local': h.local,
+      'honor': h.honor,
+      'lead': h.lead,
+      'roles': [for (final r in h.roles) {'role': r.role, 'project': r.project}],
+      'term': h.term,
+      'app': h.app,
+      'since': h.since,
+      'ask': h.ask == null ? null : {'msg': h.ask!.msg, 'kind': h.ask!.kind, 'seq': h.ask!.seq},
+      'last': h.last == null ? null : {'at': h.last!.at, 'text': h.last!.text, 'who': h.last!.fromHost ? 'host' : null},
+      'unseen': h.unseen,
+      'from_host': h.fromHost,
+      'stale_at': h.staleAt,
+      'error': h.error,
+      'old_device': h.oldDevice,
+      'seen_at': h.seenAt,
+    };
+
+/// One Host's row: its avatar with the state's mark, its name and device, the latest line; tinted while it waits for the
+/// owner (the design language's 等你 row).
+class ChatListRow extends StatelessWidget {
+  const ChatListRow({super.key, required this.host, required this.onTap});
+  final ChatHost host;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final w = context.chatWords;
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    final h = host;
+    final waits = h.status == ChatStatus.needsYou;
+    final loud = waits || h.status == ChatStatus.offline;
+    final mark = loud ? t.attention : (h.status == ChatStatus.working ? t.on : t.muted);
+    final line = waits ? h.ask?.msg : h.last?.text;
+    return Material(
+      type: waits ? MaterialType.canvas : MaterialType.transparency,
+      color: waits ? t.fade(t.attention, .12) : null,
+      child: InkWell(
+        key: Key('chat-open-${h.device}'),
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 64),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(children: [
+            Semantics(
+              label: chatStatusWord(w, h.status),
+              child: Container(
+                key: Key('chat-mark-${h.device}'),
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: mark, width: loud ? 3 : 1.5)),
+                child: Text(h.name.characters.firstOrNull ?? '?', style: style.copyWith(color: t.text)),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${h.name} · ${h.deviceName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text)),
+                if (line != null && line.isNotEmpty)
+                  Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.muted))
+                else
+                  Text(chatStatusWord(w, h.status), maxLines: 1, style: style.copyWith(color: t.muted)),
+              ]),
+            ),
+            if (h.unseen > 0) ...[
+              const SizedBox(width: 8),
+              Semantics(
+                label: w.chatUnseen(h.unseen),
+                excludeSemantics: true,
+                child: Container(
+                  key: Key('chat-unseen-${h.device}'),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(color: t.on, borderRadius: BorderRadius.circular(t.r)),
+                  child: Text('${h.unseen}', style: style.copyWith(color: t.bg, fontSize: t.textSize * .8)),
+                ),
+              ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+}
