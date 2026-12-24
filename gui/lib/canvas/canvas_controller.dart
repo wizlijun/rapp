@@ -774,6 +774,8 @@ class CanvasController extends ChangeNotifier {
             unawaited(place(node, r).then((w) {
               if (w != null && !_disposed) say(w);
             }));
+          // A hold is the round table's (its own page listens); a project's canvas does nothing with it.
+          case CanvasDoHold():
           case null:
             break;
         }
