@@ -209,7 +209,7 @@
 
 - [x] SF-261214-02 | 2026-12-14 | Host 设置 · 模型矩阵 | 点格子选模型，不是选分级；opencode 的模型以 harness 自己的列表为主 | 已完成：合并提交 4991c152（功能提交 fd5df8e0，2026-12-14，本机 main，未推送、未发版）。点已有的模型弹出这家在这一档能换的模型，当前的打勾，选了原位换掉；下面留「放到别的档」和「删掉」。Host 用 opencode/agy 时，服务跑 `opencode models` / `agy models`，`host_get` 带 `model_list`，三个选择框只列这张单子、按厂家分组；读不到就用内置对照表。设计文档第五节补了两段。测试 `gui/test/model_policy_test.dart`、`gui/test/ui/host_settings_page_test.dart`、`rust/service/src/host/harness_models.rs`。报告 `/Users/bruce/rapp/agent/537063009/crew/sf-261214-02-report.md`。
 - [x] SF-261214-01 | 2026-12-14 | 总览底部项目区 | 点项目和自由区卡片直接进它的全景；自由区一直显示 | 已完成：合并提交 65cdb454（功能提交 1d86ebe8，2026-12-14）。「全部」里自由区卡片 0.15.122 起就在；以前点项目卡片落到右侧「项目」页，那页没有自由区。报告 `/Users/bruce/rapp/agent/537063009/crew/sf-261214-01-report.md`。
-- [ ] SF-261213-31 | 2026-12-14 | 安全 · Host 能绕开批准的 4 个老漏洞 | Host 定了做法，SF-261213-08 合进后再派。
+- [ ] SF-261213-31 | 2026-12-14 | 安全 · Host 能绕开批准的 4 个老漏洞 | Host 定了做法；SF-261213-08 已在 0.15.225 发版，东家 2026-12-24 要求现在安排做，已转交 Host（2026-12-24）；细节 Host 自定，不用再问。
   - 来源：SF-261213-08 第一轮安全审查的第 1–4 条（原文在 `/Users/bruce/rapp/agent/250068177/crew/sf-261213-08-report.md`），都是原来就有的，不是那一条带来的。
   - ① 本机接口给得出设备密码和共享钥匙（`connect`、`show_key`），Host 拿去配对一台假设备，就能批准任何设备的任务。补法：`connect`、`show_key`、`set_password`、`set_relay` 移出本机接口，只留 app 的路；新设备用密码配对时「需要你」出提醒。
   - ② Claude Code 没开沙箱时，Host 能直接写 `local/host-cron/` 批准自己的任务；Codex、OpenCode 挡不住读。补法：启动 Host 时查沙箱，Claude Code 没开沙箱就不启动并说明；Codex / OpenCode 在 Host 设置页写明挡不住。
