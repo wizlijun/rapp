@@ -10,7 +10,7 @@ import { holdable } from './seat'
 import { Store } from './store'
 import type { CanvasApi, CanvasEdge, CanvasNode } from './types'
 import { createView, LOD_BELOW, STEP, zoomAt, type Bounds, type View } from './view'
-import { cornerText } from './words'
+import { cornerText, isRoundTable } from './words'
 
 export interface CanvasDeps {
   /** Where the page tells the shell: a navigation. */
@@ -77,7 +77,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   }
 
   const layerOf = (n: CanvasNode) => (n.type === 'group' ? frames : nodes)
-  const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag, theme })
+  const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag, theme, node: (id) => store.nodes.get(id) })
 
   /** What is drawn in a frame: its lanes, its text diagram, whether older records are folded into a "+N". */
   const inside = (frameId: string) => {
@@ -227,7 +227,8 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       labelEls.clear()
       const ref = now()
       for (const n of store.nodes.values()) {
-        if (n.type !== 'group') continue
+        // The round table shows no name or count of its own (its template's name is not for people).
+        if (n.type !== 'group' || isRoundTable(n)) continue
         const f = el('div', { className: 'flabel' })
         f.append(el('div', { className: 'a', textContent: n.label ?? '' }), el('div', { className: 'b', textContent: cornerText(n, inside(n.id).diagram, ref) }))
         labelEls.set(n.id, f)

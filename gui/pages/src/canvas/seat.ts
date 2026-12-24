@@ -24,7 +24,7 @@ export function holdable(n: CanvasNode | undefined): boolean {
 /** A seat or the summary, by its kind. */
 export function drawSeat(node: CanvasNode, ctx: DrawCtx): HTMLElement {
   const seat = node.rapp!.seat!
-  return seat.kind === 'summary' ? drawSummary(node, seat, ctx.document) : drawPlace(node, seat, ctx.document)
+  return seat.kind === 'summary' ? drawSummary(node, seat, ctx) : drawPlace(node, seat, ctx.document)
 }
 
 /** A Host's seat or yours: a link the shell opens (a tap is open, as every card's). */
@@ -44,13 +44,16 @@ function drawPlace(node: CanvasNode, seat: Seat, document: Document): HTMLElemen
   const bars = Array.isArray(seat.bars) ? seat.bars.slice(0, 2) : []
   if (bars.length) e.append(drawBars(bars, status === 'offline', document))
 
-  // The avatar: the ring, the initial, the mark (a shape for each status, not only a colour).
+  // The avatar: the ring, and in the middle a Host's mark (a shape for each status, not only a colour) or your initial.
   const av = make(document, 'div', 'av')
-  av.append(make(document, 'div', 'ring'), make(document, 'div', 'ini', [...str(seat.initial)].slice(0, 2).join('')))
-  if (status) av.append(drawMark(status, document))
+  av.append(make(document, 'div', 'ring'))
+  if (me) av.append(make(document, 'div', 'ini', [...str(seat.initial)].slice(0, 2).join('')))
+  else if (status) av.append(drawMark(status, document))
   e.append(av)
 
   e.append(make(document, 'div', 'nm', name))
+  const device = str(seat.device).trim()
+  if (device) e.append(make(document, 'div', 'dv', device))
   const marks = (Array.isArray(seat.marks) ? seat.marks : []).map(str).filter(Boolean)
   if (marks.length) {
     const ms = make(document, 'div', 'tags')
@@ -62,7 +65,7 @@ function drawPlace(node: CanvasNode, seat: Seat, document: Document): HTMLElemen
   else if (line) e.append(make(document, 'div', 'ln', line))
   if (note || line) e.title = note || line
 
-  e.setAttribute('aria-label', [name, status ? STATUS_WORDS[status] : '', marks.join('、'), note || line, bars.map(barWords).filter(Boolean).join('，')]
+  e.setAttribute('aria-label', [name, device, status ? STATUS_WORDS[status] : '', marks.join('、'), note || line, bars.map(barWords).filter(Boolean).join('，')]
     .filter(Boolean).join('，'))
   return e
 }
@@ -115,9 +118,22 @@ function drawBars(bars: SeatBar[], offline: boolean, document: Document): HTMLEl
   return box
 }
 
+/** The table under the summary, centred on it, by the rings of seats round it (from the summary's rings, else its
+ *  container's, else one): as big as fits inside the seats of rust/canvas's ring layout (a seat 220×216; one ring on an
+ *  ellipse of 480×320, two on 350×360 and 610×520) with some room to the nearest card. */
+export const TABLE: Record<1 | 2, { width: number; height: number }> = { 1: { width: 560, height: 340 }, 2: { width: 420, height: 296 } }
+
+const ringsOf = (node: CanvasNode, seat: Seat, ctx: DrawCtx): 1 | 2 => {
+  const frame = node.rapp?.frame ? ctx.node?.(node.rapp.frame) : undefined
+  const r = seat.rings ?? frame?.rapp?.data?.rings
+  return r === 2 ? 2 : 1
+}
+
 /** The summary in the middle of the table (spec §5.5): a button with the app's words, a tap opens the next thing. When there
- *  is nothing (「都没事」) it looks as if it cannot be pressed, and it cannot: no link. */
-function drawSummary(node: CanvasNode, seat: Seat, document: Document): HTMLElement {
+ *  is nothing (「都没事」) it looks as if it cannot be pressed, and it cannot: no link. The table is drawn behind it, under
+ *  every seat, and is never tapped. */
+function drawSummary(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
+  const { document } = ctx
   const on = seat.enabled !== false
   const text = str(seat.text) || str(node.rapp?.data?.title)
   const e = make(document, on ? 'a' : 'div', on ? 'node summary' : 'node summary off')
@@ -129,6 +145,10 @@ function drawSummary(node: CanvasNode, seat: Seat, document: Document): HTMLElem
   } else e.setAttribute('aria-disabled', 'true')
   e.setAttribute('role', 'button')
   e.setAttribute('aria-label', text)
-  e.append(b)
+  const rings = ringsOf(node, seat, ctx)
+  const table = make(document, 'div', `table r${rings}`)
+  table.setAttribute('aria-hidden', 'true')
+  Object.assign(table.style, { width: `${TABLE[rings].width}px`, height: `${TABLE[rings].height}px` })
+  e.append(table, b)
   return e
 }
