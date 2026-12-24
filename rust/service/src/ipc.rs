@@ -273,8 +273,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         reply
                     }
-                    // `rapp chat say` / `stop`: as `host_send` and `term_send` (they go by them).
-                    "chat_say" | "chat_stop" => {
+                    // `rapp chat say` / `stop`: as `host_send` and `term_send` (they go by them); `note` by who calls, as they.
+                    "chat_say" | "chat_stop" | "chat_note" => {
                         let (cmd, peer_pid) = crate::origin::by_process(state, &mut origin, &cmd, peer_pid).await;
                         let mut gone = false;
                         let left = async {
@@ -283,6 +283,10 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         };
                         let reply = match cmd["cmd"].as_str() {
                             Some("chat_say") => crate::chat::say(state, &cmd, peer_pid, card.as_ref(), left).await,
+                            Some("chat_note") => {
+                                drop(left);
+                                crate::chat::notes::ipc(state, &cmd, peer_pid, card.as_ref()).await
+                            }
                             _ => crate::chat::stop(state, &cmd, peer_pid, left).await,
                         };
                         if gone {

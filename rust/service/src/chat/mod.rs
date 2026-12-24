@@ -3,7 +3,9 @@
 //! The IPC `chat_ls`, `chat_log`, `chat_seen`, `chat_seat` (S1); the command line and the app use the same.
 
 pub mod deliver;
+pub mod everyone;
 pub mod fetch;
+pub mod notes;
 pub mod seats;
 pub mod status;
 pub mod turns;
@@ -28,6 +30,7 @@ fn now() -> u64 {
 pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
     match cmd["cmd"].as_str() {
         Some("chat_ls") => ls(state).await,
+        Some("chat_log") if cmd["all"] == true => everyone::log(state, cmd).await,
         Some("chat_log") => log(state, cmd).await,
         Some("chat_seen") => seen(state, cmd).await,
         Some("chat_seat") => seat(state, cmd).await,
