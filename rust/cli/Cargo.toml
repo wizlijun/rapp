@@ -14,6 +14,7 @@ tokio.workspace = true
 serde_json.workspace = true
 rapp-conn.workspace = true
 rapp-net.workspace = true
+rapp-docs.workspace = true
 rapp-patrol.workspace = true
 rapp-applock.workspace = true
 rapp-gather.workspace = true

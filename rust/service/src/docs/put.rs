@@ -229,16 +229,19 @@ impl Docs {
             let made_on = made_on.or_else(|| (rapp_docs::rev(now.as_bytes()) == base).then(|| now.to_string()))?;
             Some(merge::merge(&made_on, now, &mine)).filter(|m| m.clashes.is_empty()).map(|m| m.text)
         });
-        with_wait(self.put_whole_now(at, mid, base, whole, exact, who, &mine), waited)
+        let a = with_wait(self.put_whole_now(at, mid, base, exact, who, &mine), waited);
+        // Taken, or refused for good: the pieces are not needed any more. Busy, they are asked for again.
+        if a["error"] != "busy" {
+            s.up_done(&whole.up);
+        }
+        a
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn put_whole_now(&self, at: &At, mid: &str, base: &str, whole: &DocWhole, exact: bool, who: &Who, mine: &str) -> Value {
+    fn put_whole_now(&self, at: &At, mid: &str, base: &str, exact: bool, who: &Who, mine: &str) -> Value {
         let s = &self.shared;
         let lock = s.writing.asked(&at.real);
         let _mine = hold(&lock);
         if let Some(a) = s.store.answered(&at.real, mid) {
-            s.up_done(&whole.up);
             return a;
         }
         let there = std::fs::read(&at.real).ok();
@@ -275,7 +278,6 @@ impl Docs {
             },
             other => return refused(&other),
         };
-        s.up_done(&whole.up);
         answer
     }
 

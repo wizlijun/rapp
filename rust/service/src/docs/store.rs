@@ -145,6 +145,7 @@ impl Store {
     }
 
     /// `bytes` were just written to the document at `path`: a new version, unless that is what it was.
+    #[cfg(test)]
     pub(super) fn add(&self, path: &Path, bytes: &[u8], now_ms: u64, how: How, by: Option<&str>, mid: Option<&str>) -> Kept {
         self.add_signed(path, bytes, now_ms, how, Sign { by, mid, ..Sign::default() })
     }

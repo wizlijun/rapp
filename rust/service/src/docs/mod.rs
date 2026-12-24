@@ -160,7 +160,13 @@ impl Docs {
             Op::DocNotes { .. } => notes::read(state, at).await,
             Op::DocNote { mid, act, .. } => notes::act(state, at, &mid, &act, who).await,
             Op::DocGet { rev, .. } => match self.get(at, &rev).await.map(|(rev, b)| (rev, b.len(), String::from_utf8(b))) {
-                Ok((rev, size, Ok(text))) => ok(json!({"size": size, "rev": rev, "text": text})),
+                Ok((rev, size, Ok(text))) => {
+                    // Which version it is (step 3 spec §5.1); 0: none kept is that one.
+                    let (docs, real, r) = (self.shared.clone(), at.real.clone(), rev.clone());
+                    let rows = move || docs.store.rows(&real, crate::res::local::now_ms()).iter().rev().find(|row| row.rev == r).map_or(0, |row| row.n);
+                    let n = tokio::task::spawn_blocking(rows).await.unwrap_or(0);
+                    ok(json!({"size": size, "rev": rev, "text": text, "n": n}))
+                }
                 Ok(_) => err("not text"),
                 Err(no) => no,
             },
