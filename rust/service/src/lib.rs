@@ -29,6 +29,7 @@ mod ipc;
 mod labels;
 pub mod load;
 mod maps;
+mod metric;
 mod no_lock;
 mod numbers;
 mod origin;

@@ -68,6 +68,10 @@ rapp tokens tasks [设备] [--today|--week|--days N] [--json]   每个任务的�
 rapp tokens daily [设备] [--days N] [--json]      每天的汇总
 rapp tokens pick [--json]                          推荐一个还有余量的订阅和设备
 rapp tokens budget [--maze] [--json]               日预算（上周 7 天日均）；--maze 打印迷宫这一份；一份从中午 12 点算起
+rapp metric put [--who me|设备] --name 名字 --abbr 两个字符 --value 0-100 [--level ok|warn|danger] [--note 一句话] [--ttl 秒] [--json]   推一条指标，显示在头像上方（不写 --who 是东家的；--ttl 不写是 6 小时后算旧）
+rapp metric ls [--who me|设备] [--json]           看指标：东家推进来的，和每台设备 Host 的余力（LD）、额度（TK）；旧了的标出来
+rapp metric rm [--who me|设备] <名字> [--json]     删一条推进来的指标
+rapp metric pick [--who me|设备] <名字> [<名字>] [--json]   挑头像上方显示哪一两条（没挑过：Host 是 load、quota，东家是最先推进来的两条）
 rapp statusline [--agy]                            Claude / agy 的状态栏中转（接入额度时自动写进它们的设置）
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
                                      （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
@@ -193,6 +197,8 @@ pub enum Cmd {
     Components { what: crate::components::What, device: Option<String>, json: bool },
     /// `rapp tokens …` (AI usage spec §14).
     Tokens { what: crate::tokens::What, json: bool },
+    /// `rapp metric …` (roundtable spec §10, §11).
+    Metric { what: crate::metric::What, json: bool },
     /// `rapp statusline [--agy]`: the status-bar relay.
     Statusline { agy: bool },
     /// `rapp emit <level> <text> [--key k] [--json] [--strict]`: the program tells the center service.
@@ -313,6 +319,11 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "load" => load(rest),
         "components" => crate::components::parse(rest).map(|(what, device, json)| Cmd::Components { what, device, json }),
         "tokens" => crate::tokens::parse(rest).map(|(what, json)| Cmd::Tokens { what, json }),
+        "metric" => match rest.split_first() {
+            None => Err("要写 put、ls、rm 或 pick".into()),
+            Some((c, rest)) if crate::metric::VERBS.contains(&c.as_str()) => crate::metric::parse(c, rest).map(|(what, json)| Cmd::Metric { what, json }),
+            Some((c, _)) => Err(format!("不认识的命令：metric {c}")),
+        },
         "statusline" => match rest {
             [] => Ok(Cmd::Statusline { agy: false }),
             [a] if a == "--agy" => Ok(Cmd::Statusline { agy: true }),
