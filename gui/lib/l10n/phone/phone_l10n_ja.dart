@@ -1979,6 +1979,12 @@ class PhoneL10nJa extends PhoneL10n {
   }
 
   @override
+  String get docSectionTooLong => 'このセクションは長すぎるため、ここでは編集できません';
+
+  @override
+  String get docCannotEditNow => '今は編集できません。しばらくしてからもう一度お試しください';
+
+  @override
   String get docSwitchYes => '切り替える';
 
   @override

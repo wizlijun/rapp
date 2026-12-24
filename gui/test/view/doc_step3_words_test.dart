@@ -27,6 +27,8 @@ void main() {
         w.docFoundOn('MacBook Air', '10:02', 1), w.docUnsentGoes(1, 'MacBook Air'), w.docBehind('Mac mini', 1),
         // Switching: yes, one whose text did not come, and what did not go through.
         w.docSwitchYes, w.docFoundOnPlain('MacBook Air', '10:02'), w.docSwitchFailed, w.docWhereFailed,
+        // A section that is too long, and all of it when the page cannot give it.
+        w.docSectionTooLong, w.docCannotEditNow,
       ];
 
   const want = {
@@ -50,6 +52,7 @@ void main() {
       'MacBook Air: version of 10:02, 1 difference from this phone', '1 change not sent yet will go to MacBook Air',
       'Mac mini has 1 change made after the switch',
       'Switch', 'MacBook Air: version of 10:02', "Couldn't switch. Try again later.", "Couldn't look on your other computers. Try again later.",
+      'This section is too long to edit here', "Can't edit it right now. Try again later.",
     ],
     'zh': [
       '改这一节', '改整篇', '太长了，不能整篇改，改一节吧', 'iPad 正在改「2. 上线步骤」',
@@ -67,6 +70,7 @@ void main() {
       '改了 2 处', '加了 1 处', '删了 1 处', '两版一样',
       'MacBook Air：10:02 的版本，和手机上的差 1 处', '手机上还有 1 处没送出去，换了以后送到 MacBook Air', 'Mac mini 上还有 1 处是换走以后改的',
       '换', 'MacBook Air：10:02 的版本', '没换成，过一会再试', '没能去别的电脑上找，过一会再试',
+      '这一节太长，不能在这里改', '现在改不了，过一会再试',
     ],
     'ja': [
       'このセクションを編集', 'ドキュメント全体を編集', '長すぎて全体は編集できません。セクションごとに編集してください', 'iPad が「2. 上线步骤」を編集中です',
@@ -89,6 +93,7 @@ void main() {
       'Mac mini には、切り替え後の変更が 1 か所あります',
       '切り替える', 'MacBook Air：10:02 の版', '切り替えられませんでした。しばらくしてからもう一度お試しください',
       'ほかのコンピューターを探せませんでした。しばらくしてからもう一度お試しください',
+      'このセクションは長すぎるため、ここでは編集できません', '今は編集できません。しばらくしてからもう一度お試しください',
     ],
   };
 

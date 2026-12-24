@@ -17,10 +17,13 @@ void main() {
         '---\nt: {>>n<<}\n---\na\n```\nb{>>n<<}\n```\nc\r\n');
   });
 
-  test('the whole fits when what is left is no more than an edit holds', () {
+  // What is sent is the old and the new together (step 2 spec §7.1), as an edit of a paragraph: the menu offers it only when
+  // the edit that it opens can be sent without a word changed.
+  test('the whole fits when it and as much again are no more than an edit holds', () {
     final note = '{>>${'n' * 2000}<<}';
-    expect(wholeFits('字' * (mostEdit ~/ 3)), isTrue);
-    expect(wholeFits('字' * (mostEdit ~/ 3 + 1)), isFalse);
-    expect(wholeFits('${'a' * (mostEdit - 10)}$note'), isTrue);
+    expect(wholeFits('字' * (mostEdit ~/ 6)), isTrue);
+    expect(wholeFits('字' * (mostEdit ~/ 6 + 1)), isFalse);
+    expect(wholeFits('${'a' * (mostEdit ~/ 2 - 10)}$note'), isTrue);
+    expect(wholeFits('a' * (mostEdit ~/ 2 + 1)), isFalse);
   });
 }

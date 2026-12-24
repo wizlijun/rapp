@@ -279,7 +279,7 @@ class _DocBehindPageState extends State<DocBehindPage> {
     final parts = said?['parts'] is List ? said!['parts'] as List : const [];
     final behind = widget.from.behind ?? 0;
     return DocSubPage(
-      title: w.docBehind(widget.from.name, behind),
+      title: behind > 0 ? w.docBehind(widget.from.name, behind) : w.docSwitchBack(widget.from.name),
       foot: Padding(
         padding: const EdgeInsets.all(16),
         child: RappButton.secondary(

@@ -82,6 +82,7 @@ class DocMore {
     this.home,
     this.moved,
     this.switched,
+    this.merged = false,
   });
 
   factory DocMore.fromJson(Map<String, dynamic> m) {
@@ -116,6 +117,7 @@ class DocMore {
           (id: id, name: name, addr: addr, at: at, behind: (m['switched'] as Map)['behind'] is int ? (m['switched'] as Map)['behind'] as int : null),
         _ => null,
       },
+      merged: out['merged'] == true,
     );
   }
 
@@ -148,6 +150,9 @@ class DocMore {
 
   /// It came here from another computer; null: it did not.
   final DocSwitched? switched;
+
+  /// The last change that was written was put together with what others wrote (step 3 spec §6.4).
+  final bool merged;
 }
 
 enum _Is { live, noNet, offline, catching, late, off, gone, ended, tooBig, login }

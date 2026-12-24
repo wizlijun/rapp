@@ -377,7 +377,7 @@ class DocWork extends ChangeNotifier {
             ? (id: 'waiting', text: w.docEditOff(device), calm: false, to: DocLineTo.out)
             : (id: 'waiting', text: w.docSavedHere(m.waiting), calm: true, to: DocLineTo.out)
       else if (_saved)
-        (id: 'saved', text: w.docSavedTo(device), calm: true, to: DocLineTo.none),
+        (id: 'saved', text: m.merged ? w.docSavedMerged(device) : w.docSavedTo(device), calm: true, to: DocLineTo.none),
       if (!m.write && whyNotWord(w, m.why) != null) (id: 'why', text: whyNotWord(w, m.why)!, calm: true, to: DocLineTo.none),
     ];
   }

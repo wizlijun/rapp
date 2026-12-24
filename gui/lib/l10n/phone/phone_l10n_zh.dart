@@ -1979,6 +1979,12 @@ class PhoneL10nZh extends PhoneL10n {
   }
 
   @override
+  String get docSectionTooLong => '这一节太长，不能在这里改';
+
+  @override
+  String get docCannotEditNow => '现在改不了，过一会再试';
+
+  @override
   String get docSwitchYes => '换';
 
   @override

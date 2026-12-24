@@ -958,14 +958,15 @@ void main() {
       });
 
       testWidgets('all of it only when it fits without its notes', (t) async {
-        final big = '${'字' * (32 * 1024 ~/ 3 - 10)}{>>${'注' * 500}<<}';
+        // The old and the new go together: half of what an edit holds (doc_plain.dart).
+        final big = '${'字' * (16 * 1024 ~/ 3 - 10)}{>>${'注' * 500}<<}';
         await openDesk(t, text: big, more: merges);
         await t.tap(find.byKey(DocAction.more.key));
         await t.pumpAndSettle();
         expect(find.byKey(const Key('doc-menu-edit-whole')), findsOneWidget, reason: 'the note is not counted');
         await t.tapAt(const Offset(5, 400));
         await t.pumpAndSettle();
-        await openDesk(t, text: '字' * (32 * 1024 ~/ 3 + 1), more: merges);
+        await openDesk(t, text: '字' * (16 * 1024 ~/ 3 + 1), more: merges);
         await t.tap(find.byKey(DocAction.more.key));
         await t.pumpAndSettle();
         expect(find.byKey(const Key('doc-menu-edit-whole')), findsNothing);
@@ -1058,8 +1059,9 @@ void main() {
         for (final (key, s, said) in [
           ('doc-menu-edit-whole', {'heading': '', 'old': '', 'before': '', 'after': '', 'long': true}, '太长了，不能整篇改，改一节吧'),
           ('doc-menu-edit-whole', {'heading': '', 'old': '字' * 6000, 'before': '', 'after': ''}, '太长了，不能整篇改，改一节吧'),
-          ('doc-menu-edit-section', {'heading': 'h', 'old': '', 'before': '', 'after': '', 'long': true}, '这一段太长，不能在这里改'),
+          ('doc-menu-edit-section', {'heading': 'h', 'old': '', 'before': '', 'after': '', 'long': true}, '这一节太长，不能在这里改'),
           ('doc-menu-edit-section', null, '这篇没有标题，没法按节改'),
+          ('doc-menu-edit-whole', null, '现在改不了，过一会再试'),
         ]) {
           page.section = s;
           await menu(t, key);
@@ -1235,6 +1237,37 @@ void main() {
       expect(opened, [('222', 'rapp://222/term:pty:none/e/a.md')]);
       expect(find.byType(ReaderPage), findsNothing);
       expect(live.left, isTrue);
+    });
+
+    testWidgets('a change that was put together with others is said so', (t) async {
+      await openIt(t);
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1', merge: true, waiting: 1));
+      await t.pumpAndSettle();
+      live.desk.bus.add(DocMore.fromJson({'more': {'write': true, 'note_rev': 'n1', 'merge': true}, 'out': {'waiting': 0, 'stuck': 0, 'merged': true}}));
+      await t.pumpAndSettle();
+      expect(find.text('已写进 mini，和别人的改动合在一起了'), findsOneWidget);
+      expect(find.text('已写进 mini'), findsNothing);
+    });
+
+    testWidgets('a page over it goes too when it is kept elsewhere now', (t) async {
+      await openIt(t);
+      final nav = Navigator.of(t.element(find.byType(ReaderPage)));
+      unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('over it')))));
+      await t.pumpAndSettle();
+      live.moving.add((id: '222', name: 'MacBook Air', addr: 'rapp://222/term:pty:none/e/a.md'));
+      await t.pumpAndSettle();
+      expect(find.text('over it'), findsNothing);
+      expect(find.byType(ReaderPage), findsNothing);
+      expect(opened, [('222', 'rapp://222/term:pty:none/e/a.md')]);
+    });
+
+    testWidgets('one that cannot be opened there is said, and this page stays', (t) async {
+      openLiveDocAt = (c, device, addr) => false;
+      await openIt(t);
+      live.moving.add((id: '222', name: 'MacBook Air', addr: 'rapp://222/term:pty:none/e/a.md'));
+      await t.pumpAndSettle();
+      expect(find.byType(ReaderPage), findsOneWidget);
+      expect(find.text('这篇现在以 MacBook Air 为主'), findsOneWidget);
     });
 
     testWidgets('opened where it was, it goes where it is now', (t) async {

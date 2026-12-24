@@ -195,12 +195,14 @@ class _ReaderPageState extends State<ReaderPage> {
 
   /// Another computer keeps the document now: this page gives way to that one's (step 3 spec §11.4).
   void _goTo(DocTarget to) {
-    final open = openLiveDocAt;
+    final open = openLiveDocAt, route = ModalRoute.of(context);
     if (open == null || !mounted) return;
     final nav = Navigator.of(context), root = Navigator.of(context, rootNavigator: true).context;
+    // What is over it (its versions, its conflicts) is of the one here: it goes first.
+    if (route != null) nav.popUntil((r) => r == route);
+    if (!open(root, to.id, to.addr)) return _tell(context.phoneWords.docMovedTo(to.name));
     _live?.stop();
-    unawaited(nav.maybePop());
-    open(root, to.id, to.addr);
+    if (route != null) nav.removeRoute(route);
   }
 
   /// Whether the person can have another computer keep the document (§11.1): the one it is on cannot be asked, it can put
@@ -355,10 +357,10 @@ class _ReaderPageState extends State<ReaderPage> {
     final base = work.base();
     final s = await _ch.readerSection(_id, whole: whole).catchError((_) => null);
     if (!mounted) return;
-    if (s == null) return _tell(whole ? w.docNoEditHere : w.docNoSection);
+    if (s == null) return _tell(whole ? w.docCannotEditNow : w.docNoSection);
     final old = s['old'] is String ? s['old'] as String : '';
-    if (s['long'] == true || 2 * bytesOf(old) > mostEdit) return _tell(whole ? w.docWholeTooLong : w.docParaTooLong);
-    if (old.trim().isEmpty) return _tell(whole ? w.docNoEditHere : w.docNoSection);
+    if (s['long'] == true || 2 * bytesOf(old) > mostEdit) return _tell(whole ? w.docWholeTooLong : w.docSectionTooLong);
+    if (old.trim().isEmpty) return _tell(whole ? w.docCannotEditNow : w.docNoSection);
     String said(Object? v) => v is String ? v : '';
     final edit = {'heading': said(s['heading']), 'old': old, 'before': said(s['before']), 'after': said(s['after'])};
     await writeDraft(context, work, DocDraft(

@@ -2005,6 +2005,12 @@ class PhoneL10nEn extends PhoneL10n {
   }
 
   @override
+  String get docSectionTooLong => 'This section is too long to edit here';
+
+  @override
+  String get docCannotEditNow => 'Can\'t edit it right now. Try again later.';
+
+  @override
   String get docSwitchYes => 'Switch';
 
   @override

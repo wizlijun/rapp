@@ -42,5 +42,6 @@ String plainOf(String md) {
   return out.toString();
 }
 
-/// The whole of [md], without its marks, is no more than one edit can be (spec §6.1: 「改整篇」 only then).
-bool wholeFits(String md) => bytesOf(plainOf(md).trim()) <= mostEdit;
+/// The whole of [md], without its marks, can be written anew in one edit (spec §6.1: 「改整篇」 only then): an edit holds the old
+/// and the new together, so it is as with a paragraph (reader.dart), no more than half of what one holds.
+bool wholeFits(String md) => 2 * bytesOf(plainOf(md).trim()) <= mostEdit;

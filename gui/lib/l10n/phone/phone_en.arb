@@ -2336,6 +2336,14 @@
       }
     }
   },
+  "docSectionTooLong": "This section is too long to edit here",
+  "@docSectionTooLong": {
+    "description": "「改这一节」那一节太长"
+  },
+  "docCannotEditNow": "Can't edit it right now. Try again later.",
+  "@docCannotEditNow": {
+    "description": "「改整篇」时页面给不出全文"
+  },
   "docSwitchYes": "Switch",
   "@docSwitchYes": {
     "description": "再问一次的确认按钮"

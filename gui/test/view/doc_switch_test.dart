@@ -150,6 +150,14 @@ void main() {
   group('what the first one changed afterwards', () {
     const switched = (id: '111', name: 'mini', addr: 'rapp://111/term:pty:k/d/a.md', at: 1, behind: 2);
 
+    testWidgets('with nothing changed there afterwards, it only says it can be switched back', (t) async {
+      final work = workOf(FakeDesk(), more: const DocMore(write: true, merge: true, switched: switched));
+      mover.back = {'ok': true, 'name': 'mini', 'sum': {'changed': 0, 'added': 0, 'removed': 0}, 'parts': [{'do': 'same', 'b': 'x'}]};
+      await openPage(t, (_) => DocBehindPage(work, mover: mover, from: (id: switched.id, name: switched.name, addr: switched.addr, at: switched.at, behind: 0)));
+      expect(find.textContaining('0 处'), findsNothing);
+      expect(find.text('换回 ${switched.name}'), findsWidgets);
+    });
+
     testWidgets('each change is brought over by itself, and it can be switched back', (t) async {
       final desk = FakeDesk();
       final work = workOf(desk, more: const DocMore(write: true, merge: true, switched: switched));

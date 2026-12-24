@@ -3481,6 +3481,18 @@ abstract class PhoneL10n {
   /// **'Switch back to {device}'**
   String docSwitchBack(String device);
 
+  /// 「改这一节」那一节太长
+  ///
+  /// In en, this message translates to:
+  /// **'This section is too long to edit here'**
+  String get docSectionTooLong;
+
+  /// 「改整篇」时页面给不出全文
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t edit it right now. Try again later.'**
+  String get docCannotEditNow;
+
   /// 再问一次的确认按钮
   ///
   /// In en, this message translates to:
