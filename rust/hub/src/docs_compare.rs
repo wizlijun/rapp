@@ -74,7 +74,7 @@ async fn who(hub: &Hub, a: &Asked<'_>, ra: &str, rb: &str, first: String, parts:
     if keys.is_empty() {
         return Some(vec![]);
     }
-    let op = Op::DocLog { term: a.term.clone(), path: a.path.clone() };
+    let op = Op::DocLog { term: a.term.clone(), path: a.path.clone(), v: 3 };
     let (_, log, _) = BESIDE.scope(true, hub.request(&a.host, &op)).await.map_err(|e| why(&e)).ok()?;
     let rows: HashMap<u64, Value> = log["rows"].as_array()?.iter().filter_map(|r| Some((r["n"].as_u64()?, r.clone()))).collect();
     let n_of = |rev: &str| rows.values().filter(|r| r["rev"] == rev).filter_map(|r| r["n"].as_u64()).max();
