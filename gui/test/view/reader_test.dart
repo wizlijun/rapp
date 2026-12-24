@@ -1070,6 +1070,29 @@ void main() {
         expect(live.desk.holds, isEmpty);
       });
 
+      testWidgets('two versions are compared on a reader page of their own, with the app\'s colours', (t) async {
+        live.desk.answers['log'] = {'rows': [
+          {'n': 3, 'rev': 'r3', 'at': 1, 'how': 'app', 'by': 'iPad'},
+          {'n': 2, 'rev': 'r2', 'at': 1, 'how': 'app', 'by': 'iPad'},
+        ]};
+        final v = File('$dir/v2.md')..writeAsStringSync('# 标题\n旧的。');
+        live.desk.answers['version'] = {'path': v.path};
+        live.desk.answers['compare'] = {'parts': [{'do': 'same', 'b': 'x'}], 'sum': {'changed': 1}, 'who': <Object?>[]};
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-versions');
+        await t.tap(find.byKey(const Key('doc-version-2')));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('doc-version-compare-now')));
+        await t.pumpAndSettle();
+        expect(live.desk.reads, contains('compare r2 '));
+        final p = made.last;
+        expect(p.keys, unorderedEquals(['id', 'path', 'compare', 'theme']), reason: 'no document: the page draws the two');
+        expect(p['path'], f.path);
+        expect(jsonDecode(p['compare']! as String), {'parts': [{'do': 'same', 'b': 'x'}], 'who': <Object?>[], 'words': {'unchanged': '没变的 {n} 段'}});
+        expect(p['theme'], made.first['theme']);
+        expect(find.text('改了 1 处'), findsOneWidget);
+      });
+
       testWidgets('who else is writing, after what both changed and what was written over, until its time is past', (t) async {
         live.desk.answers['asks'] = {'conflicts': <Object?>[], 'covered': <Object?>[]};
         final now = clock.now().millisecondsSinceEpoch;
