@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.257",
+    "name": "rApp 0.15.257",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-24T01:10:41Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.257",
+    "body": "Filter Host sessions by project in Overview, and render image nodes on Canvas\n- In project and Free views, Host groups now show only child sessions and adopted terminals belonging to that project (others fold into \"Other N\"), while keeping All unchanged\n- Multi-level child sessions stay properly nested under the Host while hiding out-of-project intermediate layers, and header counts match the visible cards\n- Canvas file nodes pointing to .svg, .png, .jpg, .jpeg, or .webp images now display the image directly inside the frame, with lazy loading and click-to-open preserved\n- Compatible with 0.15.35 and later\n\n总览项目视图按项目过滤 Host 子终端，画布直接显示图片节点\n- 切到项目视图（含自由区）时，Host 卡片下仅显示属于该项目的子终端、小弟和接管的终端，其余折进「其他 N」；「全部」视图保持不变\n- 多层子终端按当前项目自动收拢中间无关层级，顶部计数与过滤后可见卡片保持一致\n- 画布中的图片文件节点（.svg/.png/.jpg/.jpeg/.webp）现在直接在框内等比显示图片，支持懒加载与点击打开原文件，读取失败时居中显示提示\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Filter Host sessions by project in Overview, and render image nodes on Canvas\n- In project and Free views, Host groups now show only child sessions and adopted terminals belonging to that project (others fold into \"Other N\"), while keeping All unchanged\n- Multi-level child sessions stay properly nested under the Host while hiding out-of-project intermediate layers, and header counts match the visible cards\n- Canvas file nodes pointing to .svg, .png, .jpg, .jpeg, or .webp images now display the image directly inside the frame, with lazy loading and click-to-open preserved\n- Compatible with 0.15.35 and later",
+      "zh": "总览项目视图按项目过滤 Host 子终端，画布直接显示图片节点\n- 切到项目视图（含自由区）时，Host 卡片下仅显示属于该项目的子终端、小弟和接管的终端，其余折进「其他 N」；「全部」视图保持不变\n- 多层子终端按当前项目自动收拢中间无关层级，顶部计数与过滤后可见卡片保持一致\n- 画布中的图片文件节点（.svg/.png/.jpg/.jpeg/.webp）现在直接在框内等比显示图片，支持懒加载与点击打开原文件，读取失败时居中显示提示\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2059,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.257/latest.json"
+      },
+      {
+        "name": "rapp-0.15.257-android-arm64.apk",
+        "size": 88426713,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.257/rapp-0.15.257-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.257-macos-arm64.pkg",
+        "size": 54235815,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.257/rapp-0.15.257-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.257-macos-arm64.zip",
+        "size": 54284469,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.257/rapp-0.15.257-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.257-macos-x86_64.pkg",
+        "size": 49846091,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.257/rapp-0.15.257-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.257-macos-x86_64.zip",
+        "size": 49900542,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.257/rapp-0.15.257-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.256",
     "name": "rApp 0.15.256",
     "draft": false,
