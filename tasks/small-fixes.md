@@ -11,7 +11,7 @@
 
 ## 待办
 
-- [ ] SF-261224-01 | 2026-12-24 | 总览 · 切到项目视图时，Host 名下的卡片（小弟、交给 Host 接管的终端）没按项目过滤 | 已转交 Host（2026-12-24）；细节 Host 自定，不用再问。
+- [x] SF-261224-01 | 2026-12-24 | 总览 · 切到项目视图时，Host 名下的卡片（小弟、交给 Host 接管的终端）没按项目过滤 | 已完成：合并提交 ff0ee3c56（功能提交 d7fa2ccb4；2026-12-24，本机 main，未推送、未发版）。现在：项目、自由区里 Host 卡下只出属于这个范围的小弟和接管的终端，别的折进这一列的「其他 N」；本机终端行和别的设备会话卡用同一个函数（`overview.dart` `crewFrom`）；多层链只看这一张在不在项目里，中间层省掉、不留占位，深度按显示的层算，父卡没出来时卡上写「由 〈父卡〉 开的」；Host 卡照旧一直出，「全部」不变，计数和看到的卡对得上。规格 card-groups 加了 2026-12-24 决策记录；真机步骤在 tasks/todo.md。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-host-scope-report.md`。
   - 现象（用户 2026-12-24）：切换到项目视图时，总览里由 Host 持有的卡片没有按项目过滤，别的项目的也都挂在 Host 卡下面。
   - 原因（我读代码看到的，只读，接手的人核实）：当初卡片分组规格就是这么定的。`gui/lib/ui/overview.dart` 约 1432–1456 行注释写着 Host 的小弟「under its card, whatever project they are in」：`crewOut`（不在这个项目里的小弟，`hostOut.rest`）和 `crewIn` 一起放进 Host 那一组（约 1602–1608 行 `items: [...crewIn, ...crewOut]`，只用 `outside:` 标一下样子）；本机那一列的 `localCrew` 也把 `localHost.inside` 和 `localHost.outside` 都收进来（约 1455 行）。所以别的项目的小弟、交给 Host 接管的终端（SF-261218-03）在项目视图里照样出卡。
   - 要求：
