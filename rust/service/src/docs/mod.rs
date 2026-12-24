@@ -3,14 +3,18 @@
 //! may also ask for its versions and notes, and change it if the component's setting lets them; nothing else writes one.
 
 pub mod component;
+mod hold;
+mod home;
 mod notes;
 mod open;
 mod place;
 mod put;
+mod redo;
 mod seen;
 pub mod serve;
 mod store;
 mod swap;
+mod up;
 pub mod watch;
 mod write;
 
@@ -45,6 +49,10 @@ pub struct Who {
     pub how: How,
     /// A program on this computer asked, not a person.
     pub cli: bool,
+    /// The terminal it came from, by its name, when a program there asked and that is known (step 3 spec §8.1).
+    pub term: Option<String>,
+    /// The device it came from when that is another computer: the name this one knows it by, from the connection.
+    pub from: Option<String>,
 }
 
 /// A document that may be asked about: whoever asks was let to it.
@@ -58,9 +66,27 @@ pub struct At {
     pub open: bool,
 }
 
+/// The terminal an address names for a document that is kept open with none.
+const NO_TERM: &str = "term:pty:none";
+
+/// The folders this computer's terminals know of: where each works, and what each handed over.
+async fn near(state: &Arc<State>) -> Vec<PathBuf> {
+    let list = crate::term::local(state, &json!({"op": "list"}), Duration::from_secs(5)).await;
+    let mut out = vec![];
+    for t in list["terms"].as_array().into_iter().flatten() {
+        if let Some(cwd) = t["cwd"].as_str().filter(|c| !c.is_empty()) {
+            out.push(PathBuf::from(cwd));
+        }
+        if let Some(id) = t["id"].as_str() {
+            out.extend(state.res.list(id).into_iter().map(|g| g.path));
+        }
+    }
+    out
+}
+
 /// Whether `op` may change something.
 fn writes(op: &Op) -> bool {
-    matches!(op, Op::DocPut { .. } | Op::DocNote { .. } | Op::DocPick { .. } | Op::DocRestore { .. } | Op::DocSkip { .. })
+    matches!(op, Op::DocPut { .. } | Op::DocNote { .. } | Op::DocPick { .. } | Op::DocRestore { .. } | Op::DocSkip { .. } | Op::DocUp { .. })
 }
 
 impl Docs {
@@ -117,11 +143,30 @@ impl Docs {
         if let Some(no) = self.refuses(state, &op).await {
             return no;
         }
-        match op {
+        // Kept on another computer now (step 3 spec §11.5): nothing is written here.
+        if writes(&op) {
+            let (docs, real) = (self.shared.clone(), at.real.clone());
+            if let Ok(Some(no)) = tokio::task::spawn_blocking(move || docs.moved_refusal(&real)).await {
+                return no;
+            }
+        }
+        // Where this computer has a document (§11.2): what its terminals know of comes in too.
+        let near = match &op {
+            Op::DocFind { .. } => near(state).await,
+            _ => vec![],
+        };
+        let took = matches!(op, Op::DocTake { .. });
+        let mut a = match op {
             Op::DocNotes { .. } => notes::read(state, at).await,
             Op::DocNote { mid, act, .. } => notes::act(state, at, &mid, &act, who).await,
             Op::DocGet { rev, .. } => match self.get(at, &rev).await.map(|(rev, b)| (rev, b.len(), String::from_utf8(b))) {
-                Ok((rev, size, Ok(text))) => ok(json!({"size": size, "rev": rev, "text": text})),
+                Ok((rev, size, Ok(text))) => {
+                    // Which version it is (step 3 spec §5.1); 0: none kept is that one.
+                    let (docs, real, r) = (self.shared.clone(), at.real.clone(), rev.clone());
+                    let rows = move || docs.store.rows(&real, crate::res::local::now_ms()).iter().rev().find(|row| row.rev == r).map_or(0, |row| row.n);
+                    let n = tokio::task::spawn_blocking(rows).await.unwrap_or(0);
+                    ok(json!({"size": size, "rev": rev, "text": text, "n": n}))
+                }
                 Ok(_) => err("not text"),
                 Err(no) => no,
             },
@@ -129,19 +174,36 @@ impl Docs {
                 let (docs, at, who) = (state.docs.clone(), at.clone(), who.clone());
                 let work = move || match op {
                     Op::DocPut { mid, base, edit: Some(edit), whole: None, redo, .. } => docs.put(&at, &mid, &base, &edit, redo.as_deref(), &who),
-                    // The whole document (step 3) comes with group B; neither or both is no request.
+                    Op::DocPut { mid, base, edit: None, whole: Some(whole), exact, .. } => docs.put_whole(&at, &mid, &base, &whole, exact, &who),
+                    // Neither or both is no request.
                     Op::DocPut { .. } => err("bad_args"),
+                    Op::DocUp { up, at: from, text, .. } => docs.shared.up_piece(&up, from, &text),
+                    Op::DocHold { part, off, .. } => {
+                        if docs.shared.hold_part(&at.real, who.name.as_deref().unwrap_or("?"), &part, off) {
+                            docs.tell_more();
+                        }
+                        ok(json!({}))
+                    }
                     Op::DocPick { mid, id, take, .. } => docs.pick(&at, &mid, &id, &take, &who),
                     Op::DocSkip { mid, of, .. } => docs.skip(&at, &mid, &of),
                     Op::DocAsks { .. } => docs.asks(&at),
                     Op::DocRestore { mid, rev, .. } => docs.restore(&at, &mid, &rev, &who),
-                    Op::DocLog { .. } => docs.log(&at),
+                    Op::DocLog { v, .. } => docs.log(&at, v),
                     Op::DocList => docs.list_docs(),
+                    Op::DocFind { home } => docs.find(&home, near),
+                    Op::DocTake { from, .. } => docs.take(&at.real, &from),
+                    Op::DocMoved { to, .. } => docs.moved(&at.real, to),
                     _ => err("unknown op"),
                 };
                 tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
             }
+        };
+        if took && a["ok"] == true {
+            // How the phones ask for it: with no terminal, as the documents that are kept open.
+            let path = a["path"].as_str().unwrap_or_default().to_string();
+            a["addr"] = json!(crate::sink::own_id(state).map(|id| rapp_net::res_addr::format(&id, NO_TERM, &path)));
         }
+        a
     }
 
     /// Version `rev` of the document, or what it is now: its `rev` and its bytes.
@@ -150,16 +212,25 @@ impl Docs {
         tokio::task::spawn_blocking(move || shared.text_of(&at, &rev)).await.unwrap_or_else(|_| Err(err("failed")))
     }
 
-    /// What a device that knows step 2 hears of the document at `real` besides its versions (step 2 spec §13.2).
-    async fn more(self: &Arc<Self>, real: &Path) -> Value {
+    /// What a device that knows step 2 hears of the document at `real` besides its versions (step 2 spec §13.2); one that
+    /// knows step 3 (`knows` 3) hears more (step 3 spec §12.2).
+    async fn more(self: &Arc<Self>, real: &Path, knows: u64) -> Value {
         let (docs, real) = (self.clone(), real.to_path_buf());
         let work = move || {
             let why = docs.shared.why(&real);
             let (conflicts, covered) = docs.shared.asked(&real);
-            json!({
+            let mut v = json!({
                 "write": why.is_none(), "why": why, "open": docs.shared.is_open(&real), "note_rev": notes::note_rev(&docs, &real),
                 "conflicts": conflicts, "covered": covered,
-            })
+            });
+            if knows >= 3 {
+                v["home"] = docs.shared.home_json(&real);
+                v["held"] = json!(docs.shared.held(&real));
+                v["moved"] = docs.shared.moved_json(&real);
+                v["redone"] = json!(docs.shared.redone(&real).len());
+                v["merge"] = json!(true);
+            }
+            v
         };
         tokio::task::spawn_blocking(work).await.unwrap_or(Value::Null)
     }

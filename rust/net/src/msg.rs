@@ -261,7 +261,13 @@ pub enum Op {
     /// "items"}`. An older device answers `unknown op` to this and to every `doc_*` below.
     DocNotes { term: String, path: String },
     /// Its last versions, the newest first: `{"ok":true,"rows":[{"n","rev","at","how","by","bytes"}]}`.
-    DocLog { term: String, path: String },
+    DocLog {
+        term: String,
+        path: String,
+        /// 3: each row says too from which terminal and computer, and which parts changed (step 3 spec §8); 0: as in step 2.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        v: u64,
+    },
     /// One version of it, `rev` (empty: as it is now): `{"ok":true,"size","rev"}`, then its bytes.
     DocGet { term: String, path: String, rev: String },
     /// What waits for a person: `{"ok":true,"conflicts":[…],"covered":[…]}`.
@@ -317,6 +323,14 @@ pub enum Op {
         path: String,
         #[serde(default)]
         to: Option<DocTo>,
+    },
+    /// A command on the asking computer asks `ask`, one of the `doc_*` above, as `by` (its AI tool or `--by`) in its terminal
+    /// `term` (by name) (step 3 spec §5.4). Which computer that is, the connection says. The reply is that of `ask`.
+    DocBy {
+        by: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        term: String,
+        ask: Box<Op>,
     },
     /// The device's session labels now and whenever they change (the whole table each time), until the stream closes.
     WatchLabels,
@@ -619,6 +633,7 @@ impl Op {
                 | Op::DocFind { .. }
                 | Op::DocTake { .. }
                 | Op::DocMoved { .. }
+                | Op::DocBy { .. }
         )
     }
 }
@@ -1200,6 +1215,18 @@ mod tests {
         let watch = Op::DocWatch { term: "pty:k".into(), path: "/a.md".into(), have: String::new(), v: 3 };
         assert_eq!(serde_json::to_value(&watch).unwrap(), json!({"op":"doc_watch","term":"pty:k","path":"/a.md","v":3}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"doc_watch","term":"pty:k","path":"/a.md","v":3})).unwrap(), watch);
+    }
+
+    /// A command on another computer (step 3 spec §5.4): who it is, and what it asks.
+    #[test]
+    fn a_doc_request_as_a_command_of_another_computer() {
+        let j = json!({"op":"doc_by","by":"claude","term":"rapp-3","ask":{"op":"doc_put","term":"","path":"/a.md","mid":"cli-1","base":"9f","whole":{"up":"u_1","size":3,"rev":"c0"}}});
+        let op = serde_json::from_value::<Op>(j.clone()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(&op, Op::DocBy { by, ask, .. } if by == "claude" && matches!(**ask, Op::DocPut { .. })));
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert!(op.is_doc() && !op.once());
+        let bare = json!({"op":"doc_by","by":"x","ask":{"op":"doc_list"}});
+        assert_eq!(serde_json::to_value(serde_json::from_value::<Op>(bare.clone()).unwrap()).unwrap(), bare);
     }
 
     #[test]

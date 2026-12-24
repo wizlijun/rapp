@@ -118,7 +118,7 @@ mod tests {
         ready(&docs);
         let at = |term: &str| At { real: real.clone(), term: term.into(), open: false };
         let put = |mid: &str, old: &str, new: &str, cli: bool| {
-            let who = Who { name: Some(if cli { "claude" } else { "iPhone" }.into()), how: if cli { How::Cli } else { How::App }, cli };
+            let who = Who { name: Some(if cli { "claude" } else { "iPhone" }.into()), how: if cli { How::Cli } else { How::App }, cli, term: None, from: None };
             let e = DocEdit { old: old.into(), new: new.into(), ..Default::default() };
             assert_eq!(docs.put(&at(""), mid, "", &e, None, &who)["ok"], true, "{mid}");
         };
@@ -139,11 +139,11 @@ mod tests {
         assert_eq!(told("t2").len(), 2, "each terminal for itself");
         // Back to the beginning: by a person, and by a command.
         let first = rapp_docs::rev(DOC.as_bytes());
-        let agent = Who { name: Some("claude".into()), how: How::Cli, cli: true };
+        let agent = Who { name: Some("claude".into()), how: How::Cli, cli: true, term: None, from: None };
         assert_eq!(docs.restore(&at(""), "cli-3", &first, &agent)["ok"], true);
         assert!(told("t1").is_empty());
         put("cli-4", "second", "2nd", true);
-        assert_eq!(docs.restore(&at(""), "m-3", &first, &Who { name: None, how: How::App, cli: false })["ok"], true);
+        assert_eq!(docs.restore(&at(""), "m-3", &first, &Who { name: None, how: How::App, cli: false, term: None, from: None })["ok"], true);
         let r = docs.diff(&at("t1"));
         assert_eq!((r["changes"].as_array().unwrap().len(), &r["changes"][0]["how"], &r["changes"][0]["old"]), (1, &json!("restore"), &Value::Null), "{r}");
         // The versions are counted anew.

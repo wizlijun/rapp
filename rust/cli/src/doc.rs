@@ -17,6 +17,15 @@ const BUSY: Duration = Duration::from_secs(30);
 const AGAIN: Duration = Duration::from_secs(1);
 /// The longest name after `--by`.
 const NAME: usize = 64;
+/// The most text of one `doc_up` piece: one line of a request holds 64 KB (step 3 spec §5.2).
+const PIECE: usize = 48 * 1024;
+/// How long a command waits for the service: it may wait 30 seconds for a person to let go, and another computer longer
+/// (step 3 spec §5.4, §6.3).
+const DOC_CALL: Duration = Duration::from_secs(100);
+/// The most a whole document may be.
+const MOST_DOC: usize = 2 * 1024 * 1024;
+/// How often a whole document is sent again when its pieces did not come together.
+const RESEND: usize = 3;
 
 #[derive(Debug, PartialEq)]
 pub enum What {
@@ -30,6 +39,13 @@ pub enum What {
     Diff { file: String },
     Log { file: String },
     Restore { file: String, n: u64, by: Option<String> },
+    /// Step 3 (spec §5.1): the whole document, here or `on` another computer.
+    Get { file: String, on: Option<String>, rev: Option<String>, plain: bool },
+    Put { file: String, base: String, on: Option<String>, by: Option<String>, exact: bool },
+    /// `ls --on`: the documents another computer keeps open.
+    LsOn { on: String },
+    /// `diff --from`: two versions compared (§9.2).
+    Compare { file: String, from: u64, to: Option<u64>, on: Option<String> },
 }
 
 /// A note: its number in the list whose `note_rev` begins with `at`, or its key.
@@ -41,8 +57,9 @@ pub enum Which {
 
 /// `rapp doc …`, each with `--json`.
 pub fn parse(args: &[String]) -> Result<(What, bool), String> {
-    let (mut json, mut all) = (false, false);
+    let (mut json, mut all, mut plain, mut exact) = (false, false, false, false);
     let (mut at, mut say, mut base, mut by) = (None, None, None, None);
+    let (mut on, mut rev, mut from, mut to) = (None, None, None, None);
     let mut words: Vec<&String> = vec![];
     let verb = args.iter().find(|a| !a.starts_with("--")).map(String::as_str).unwrap_or_default();
     let mut i = 0;
@@ -57,10 +74,22 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
                 all = true;
                 continue;
             }
+            ("--plain", "get") => {
+                plain = true;
+                continue;
+            }
+            ("--exact", "put") => {
+                exact = true;
+                continue;
+            }
+            ("--on", "get" | "put" | "ls" | "diff") => &mut on,
+            ("--rev", "get") => &mut rev,
+            ("--from", "diff") => &mut from,
+            ("--to", "diff") => &mut to,
             ("--at", "reply" | "done") => &mut at,
             ("--say", "done") => &mut say,
-            ("--base", "edit") => &mut base,
-            ("--by", "reply" | "done" | "edit" | "restore") => &mut by,
+            ("--base", "edit" | "put") => &mut base,
+            ("--by", "reply" | "done" | "edit" | "restore" | "put") => &mut by,
             (flag, _) if flag.starts_with("--") => return Err(format!("不认识的选项：{flag}")),
             _ => {
                 words.push(a);
@@ -78,10 +107,10 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
             return Err(format!("--by 要写一个名字，不超过 {NAME} 个字"));
         }
     }
-    let Some((_, rest)) = words.split_first() else { return Err("要写 open、close、ls、notes、reply、done、edit、diff、log 或 restore".into()) };
+    let Some((_, rest)) = words.split_first() else { return Err("要写 open、close、ls、notes、reply、done、get、put、edit、diff、log 或 restore".into()) };
     let most = match verb {
         "ls" => 0,
-        "open" | "close" | "notes" | "edit" | "diff" | "log" => 1,
+        "open" | "close" | "notes" | "edit" | "diff" | "log" | "get" | "put" => 1,
         "reply" | "done" | "restore" => 2,
         other => return Err(format!("不认识的命令：doc {other}")),
     };
@@ -105,13 +134,24 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
         "reply" => What::Reply { file, which: which()?, by },
         "done" => What::Done { file, which: which()?, say, by },
         "edit" => What::Edit { file, base, by },
+        "get" => What::Get { file, on, rev, plain },
+        "put" => What::Put { file, base: base.ok_or("要带 --base：先运行 rapp doc get <文件>，它最后一行写着 rev")?, on, by, exact },
+        "diff" if from.is_some() => {
+            let n = |v: &str| v.parse::<u64>().map_err(|_| format!("第几版要写数字：{v}"));
+            What::Compare { file, from: n(from.as_deref().unwrap_or_default())?, to: to.as_deref().map(n).transpose()?, on }
+        }
+        "diff" if to.is_some() => return Err("--to 要和 --from 一起用".into()),
+        "diff" if on.is_some() => return Err("--on 要和 --from 一起用：「上次以来人改了什么」只在本机".into()),
         "diff" => What::Diff { file },
         "log" => What::Log { file },
         "restore" => {
             let n = second.ok_or("要写第几版：先运行 rapp doc log 看")?;
             What::Restore { file, n: n.parse().map_err(|_| format!("第几版要写数字：{n}"))?, by }
         }
-        _ => What::Ls,
+        _ => match on {
+            Some(on) => What::LsOn { on },
+            None => What::Ls,
+        },
     };
     Ok((what, json))
 }
@@ -135,6 +175,13 @@ fn word(r: &Value) -> (&'static str, String) {
         ("unwritable", _) | ("denied", _) => line("refused", "这个位置的文件不能动"),
         ("not text", _) => line("refused", "这不是文本文件"),
         ("no version", _) => line("gone", "这一版已经清掉了"),
+        ("no base", _) => line("gone", "这一版电脑上没有留：先 rapp doc get 再改"),
+        ("stale", _) => line("stale", "文件已经变了，--exact 不合并：先 rapp doc get 再改"),
+        ("moved", _) => {
+            let to = plain(r["to"]["name"].as_str().filter(|n| !n.is_empty()).or(r["to"]["device"].as_str()).unwrap_or("另一台电脑"));
+            let arg = if to.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)) { to.clone() } else { format!("'{}'", to.replace('\'', "'\\''")) };
+            ("moved", format!("这篇现在以 {to} 为主，用 --on {arg} 交"))
+        }
         ("gone", _) | ("no file" | "not a file", _) => line("gone", "没有这个文件"),
         ("no_note", _) => line("no_note", "没有这条批注，重新运行 rapp doc notes 看"),
         ("not open", _) => line("failed", "这篇没有登记过"),
@@ -313,13 +360,69 @@ fn changes(r: &Value) -> String {
 }
 
 fn versions(r: &Value) -> String {
-    let mut rows = vec![["版本", "时间", "谁改的", "大小"].map(String::from).to_vec()];
+    let mut rows = vec![["版本", "时间", "谁改的", "改了哪里", "大小"].map(String::from).to_vec()];
     for v in r["rows"].as_array().into_iter().flatten() {
-        let by = v["by"].as_str().map_or_else(|| "在电脑上改的".into(), plain);
-        let by = if v["how"] == "restore" { format!("{by}（退回）") } else { by };
-        rows.push(vec![v["n"].to_string(), local_time(v["at"].as_u64().unwrap_or(0)), by, format!("{} 字节", v["bytes"])]);
+        rows.push(vec![v["n"].to_string(), local_time(v["at"].as_u64().unwrap_or(0)), who_of(v), where_of(v), format!("{} 字节", v["bytes"])]);
     }
     if rows.len() == 1 { "还没有留下版本".into() } else { columns(&rows).trim_end().into() }
+}
+
+/// Who made a version, as `log` prints it (step 3 spec §8.3).
+fn who_of(v: &Value) -> String {
+    let by = match (v["how"].as_str(), v["by"].as_str()) {
+        (Some("merge"), Some("rApp")) => "自动补回".to_string(),
+        (_, Some(b)) => plain(b),
+        (_, None) => "在电脑上改的".into(),
+    };
+    let by = if v["how"] == "restore" { format!("{by}（退回）") } else { by };
+    let place: Vec<String> = ["term", "from"].iter().filter_map(|k| v[*k].as_str()).filter(|s| !s.is_empty()).map(plain).collect();
+    if place.is_empty() { by } else { format!("{by}（{}）", place.join(" · ")) }
+}
+
+/// Which parts a version changed: the first heading, and how many more.
+fn where_of(v: &Value) -> String {
+    let parts = v["parts"].as_array().cloned().unwrap_or_default();
+    let Some(first) = parts.first() else { return String::new() };
+    let heading = plain(first["heading"].as_str().unwrap_or_default());
+    let head = if heading.is_empty() { "开头".to_string() } else { format!("「{heading}」") };
+    let more = parts.len() - 1 + v["more"].as_u64().unwrap_or(0) as usize;
+    if more == 0 { head } else { format!("{head}等 {} 处", more + 1) }
+}
+
+/// Two versions compared, `- ` and `+ ` (step 3 spec §9.2).
+fn compared(r: &Value) -> String {
+    let sum = &r["sum"];
+    let mut out = format!("第 {} 版 → 第 {} 版：改了 {} 段，加了 {} 段，删了 {} 段\n", r["from"], r["to"], sum["changed"], sum["added"], sum["removed"]);
+    let mut last: Option<String> = None;
+    for p in r["parts"].as_array().into_iter().flatten().filter(|p| p["do"] != "same") {
+        let heading = plain(p["heading"].as_str().unwrap_or_default());
+        if last.as_deref() != Some(heading.as_str()) {
+            out += &format!("\n「{}」\n", if heading.is_empty() { "开头" } else { &heading });
+            last = Some(heading);
+        }
+        for (mark, side) in [("- ", &p["a"]), ("+ ", &p["b"])] {
+            for l in side.as_str().map(lines_of).into_iter().flatten() {
+                out += &format!("{mark}{l}\n");
+            }
+        }
+    }
+    if last.is_none() { "两版一样".into() } else { out.trim_end().into() }
+}
+
+/// What a whole document that did not get in clashed with: each place, as the command prints it.
+fn clashes(r: &Value) -> String {
+    let all = r["clashes"].as_array().cloned().unwrap_or_default();
+    let more = if r["more_than"] == true { "还有更多，" } else { "" };
+    let mut out = format!("没有写进去：有 {} 处和别人改的是同一句（{more}一个字都没写）。重新 rapp doc get，在新的上面改，再交。\n", all.len());
+    for c in &all {
+        let heading = plain(c["heading"].as_str().unwrap_or_default());
+        out += &format!("\n「{}」\n", if heading.is_empty() { "开头" } else { &heading });
+        for (what, k) in [("原来", "was"), ("你的", "mine"), ("现在", "now")] {
+            let text = c[k].as_str().unwrap_or_default();
+            out += &format!("{what}：{}\n", if text.is_empty() { "（没有）".to_string() } else { lines_of(text).join("\n      ") });
+        }
+    }
+    out.trim_end().into()
 }
 
 fn opened(r: &Value) -> String {
@@ -348,10 +451,85 @@ async fn ask(out: Out, cmd: Value) -> Value {
 }
 
 async fn raw(out: Out, cmd: Value) -> Value {
-    match ipc::call(cmd, CALL).await {
+    let begun = Instant::now();
+    match ipc::call(cmd, DOC_CALL).await {
         Ok(r) => r,
+        // It was asked, and said nothing all that while.
+        Err(Gone) if begun.elapsed() + Duration::from_secs(1) >= DOC_CALL => out.fail("timeout", "等了太久没有回答，不知道写进去没有：先 rapp doc get 看看", None),
         Err(Gone) => out.fail("not_running", NOT_RUNNING, None),
     }
+}
+
+/// [ask] of a command `on` another computer, when there is one: what that one lacks is told as of that one.
+async fn ask_on(out: Out, cmd: Value, on: Option<&str>) -> Value {
+    let r = raw(out, cmd).await;
+    if r["ok"] != true {
+        fail_on(out, &r, on);
+    }
+    r
+}
+
+/// Ends the program with why `r` was refused.
+fn fail_on(out: Out, r: &Value, on: Option<&str>) -> ! {
+    let (code, line) = match (on, r["error"].as_str().unwrap_or_default()) {
+        (Some(_), "not open") => ("failed", "那台电脑没有登记这篇：先在那台电脑上 rapp doc open".to_string()),
+        (Some(_), "unknown op" | "unknown cmd" | "old version") => ("unsupported", "那台电脑的 rApp 要升级".to_string()),
+        (Some(on), "unknown name") => ("no_device", format!("不认识这台设备：{}", plain(on))),
+        (Some(_), "offline" | "unsure" | "no key") => ("offline", "那台电脑现在连不上".to_string()),
+        (Some(_), "component_off") => ("refused", "那台电脑没有打开「实时文档」".to_string()),
+        (Some(_), "write_off") => ("refused", "那台电脑的「实时文档」只能看：要改，请人在它的设置里打开「允许在我的设备上批注和修改」".to_string()),
+        _ => word(r),
+    };
+    out.fail(code, &line, None)
+}
+
+/// `text` cut in pieces of at most [PIECE] bytes as JSON writes them (a quote is two, a line end too), where letters end,
+/// each with where it begins.
+fn pieces(text: &str) -> Vec<(usize, &str)> {
+    let json_len = |c: char| match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        c if (c as u32) < 0x20 => 6,
+        c => c.len_utf8(),
+    };
+    let (mut out, mut at, mut size) = (vec![], 0, 0);
+    for (i, c) in text.char_indices() {
+        if size + json_len(c) > PIECE {
+            out.push((at, &text[at..i]));
+            (at, size) = (i, 0);
+        }
+        size += json_len(c);
+    }
+    if at < text.len() {
+        out.push((at, &text[at..]));
+    }
+    out
+}
+
+/// `put`: the whole document in pieces, then the change; one the device is busy with is asked again for a while, and one
+/// whose pieces did not come together is sent again. The answer as it is when it is not one of those.
+async fn put_whole(out: Out, text: &str, (base, exact): (&str, bool), cmd: &dyn Fn(&str, Value) -> Value, on: Option<&str>) -> Value {
+    let mid = new_mid();
+    let end = Instant::now() + wait();
+    for _ in 0..RESEND {
+        let up = format!("u_{}", rapp_net::crypto::random_hex(12));
+        for (at, piece) in pieces(text) {
+            let r = raw(out, cmd("doc_up", json!({"up": up, "at": at, "text": piece}))).await;
+            if r["ok"] != true {
+                fail_on(out, &r, on);
+            }
+        }
+        let whole = json!({"up": up, "size": text.len(), "rev": rapp_docs::rev(text.as_bytes())});
+        loop {
+            let r = raw(out, cmd("doc_put", json!({"mid": mid, "base": base, "whole": whole, "exact": exact}))).await;
+            match r["error"].as_str() {
+                Some("busy") if Instant::now() < end => tokio::time::sleep(AGAIN).await,
+                Some("busy") => out.fail("still_busy", "这个仓库或文件一直有人在动，没有写进去，等一会再试", None),
+                Some("bad_args") if r["why"] == "pieces" => break,
+                _ => return r,
+            }
+        }
+    }
+    out.fail("failed", "交过去的内容对不上，重试了几次都不行", None)
 }
 
 /// The same for a change: one that finds the repository busy is asked again, as the same one, for a while.
@@ -458,8 +636,76 @@ pub async fn run(what: What, json: bool) {
             out.ok(r, &line);
         }
         What::Log { file } => {
-            let r = ask(out, of("doc_log", &file, json!({}))).await;
+            let r = ask(out, of("doc_log", &file, json!({"v": 3}))).await;
             let line = versions(&r);
+            out.ok(r, &line);
+        }
+        What::Get { file, on, rev, plain: bare } => {
+            let mut cmd = of("doc_get", &file, json!({"rev": rev.unwrap_or_default()}));
+            if bare {
+                cmd["plain"] = json!(true);
+            }
+            if let Some(o) = &on {
+                cmd["on"] = json!(o);
+            }
+            let r = ask_on(out, cmd, on.as_deref()).await;
+            let text = r["text"].as_str().unwrap_or_default();
+            if json {
+                out.ok(json!({"rev": r["rev"], "n": r["n"], "text": text, "size": r["size"]}), "");
+            }
+            print!("{text}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            eprintln!("rev {} n {}", r["rev"].as_str().unwrap_or_default(), r["n"]);
+            std::process::exit(0)
+        }
+        What::Put { file, base, on, by: name, exact } => {
+            let text = std::io::read_to_string(std::io::stdin()).unwrap_or_else(|_| out.fail("refused", "标准输入不是文字（要 UTF-8），没有交", None));
+            // Nothing is no document: a pipe that broke would empty it.
+            if text.trim().is_empty() {
+                out.fail("refused", "标准输入是空的，没有交：整篇从标准输入给", None);
+            }
+            if text.len() > MOST_DOC {
+                out.fail("refused", "文档太大了，最多 2 MB", None);
+            }
+            let cmd = |c: &str, more: Value| {
+                let mut v = by(of(c, &file, more), name.clone());
+                if let Some(o) = &on {
+                    v["on"] = json!(o);
+                }
+                v
+            };
+            let r = put_whole(out, &text, (&base, exact), &cmd, on.as_deref()).await;
+            if let Some(ms) = r["waited"].as_u64() {
+                out.progress(&format!("有人正在手机上改这一节，等了 {} 秒", ms.div_ceil(1000)));
+            }
+            match (r["ok"] == true, r["error"].as_str()) {
+                (true, _) if r["same"] == true => {
+                    let line = format!("没有要改的，现在是第 {} 版", r["n"]);
+                    out.ok(r, &line)
+                }
+                (true, _) => {
+                    let line = format!("写进去了{}，现在是第 {} 版", if r["merged"] == true { "，和别人的改动合在一起了" } else { "" }, r["n"]);
+                    out.ok(r, &line)
+                }
+                (false, Some("conflict")) => {
+                    let line = clashes(&r);
+                    out.fail_with("conflict", &line, json!({"rev": r["rev"], "clashes": r["clashes"], "more_than": r["more_than"] == true}))
+                }
+                _ => fail_on(out, &r, on.as_deref()),
+            }
+        }
+        What::LsOn { on } => {
+            let r = ask_on(out, json!({"cmd": "doc_list", "on": on}), Some(&on)).await;
+            let line = opened(&r);
+            out.ok(r, &line);
+        }
+        What::Compare { file, from, to, on } => {
+            let mut cmd = of("doc_compare", &file, json!({"from": from, "to": to}));
+            if let Some(o) = &on {
+                cmd["on"] = json!(o);
+            }
+            let r = ask_on(out, cmd, on.as_deref()).await;
+            let line = compared(&r);
             out.ok(r, &line);
         }
         What::Restore { file, n, by: name } => {
@@ -530,6 +776,62 @@ mod tests {
             assert_eq!(p(bad), Err(why.into()), "{bad}");
         }
         assert!(parse(&[]).is_err());
+    }
+
+    #[test]
+    fn parses_step_3() {
+        let f = || "a.md".to_string();
+        assert_eq!(p("get a.md"), Ok((What::Get { file: f(), on: None, rev: None, plain: false }, false)));
+        assert_eq!(p("get a.md --on mini --rev abc --plain --json"), Ok((What::Get { file: f(), on: Some("mini".into()), rev: Some("abc".into()), plain: true }, true)));
+        assert_eq!(p("put a.md --base abc"), Ok((What::Put { file: f(), base: "abc".into(), on: None, by: None, exact: false }, false)));
+        assert_eq!(
+            p("put a.md --base abc --on mini --by codex --exact"),
+            Ok((What::Put { file: f(), base: "abc".into(), on: Some("mini".into()), by: Some("codex".into()), exact: true }, false))
+        );
+        assert_eq!(p("ls --on mini"), Ok((What::LsOn { on: "mini".into() }, false)));
+        assert_eq!(p("diff a.md --from 3"), Ok((What::Compare { file: f(), from: 3, to: None, on: None }, false)));
+        assert_eq!(p("diff a.md --from 3 --to 5 --on mini"), Ok((What::Compare { file: f(), from: 3, to: Some(5), on: Some("mini".into()) }, false)));
+        for (bad, why) in [
+            ("put a.md", "要带 --base：先运行 rapp doc get <文件>，它最后一行写着 rev"),
+            ("diff a.md --to 3", "--to 要和 --from 一起用"),
+            ("diff a.md --from x", "第几版要写数字：x"),
+            ("get a.md --exact", "不认识的选项：--exact"),
+            ("edit a.md --on mini", "不认识的选项：--on"),
+        ] {
+            assert_eq!(p(bad), Err(why.into()), "{bad}");
+        }
+    }
+
+    #[test]
+    fn pieces_fit_in_a_line_and_make_the_whole() {
+        let text = format!("{}{}", "a".repeat(PIECE - 1), "一二三".repeat(40_000));
+        let all = pieces(&text);
+        assert!(all.iter().all(|(_, p)| p.len() <= PIECE && !p.is_empty()));
+        assert_eq!(all.iter().map(|(_, p)| *p).collect::<String>(), text);
+        assert!(all.windows(2).all(|w| w[0].0 + w[0].1.len() == w[1].0));
+        assert!(pieces("").is_empty());
+        // What JSON writes longer: each piece fits all the same.
+        let quoted = "\"\\\n\t\u{1}a".repeat(20_000);
+        let all = pieces(&quoted);
+        assert!(all.iter().all(|(_, p)| json!(p).to_string().len() <= PIECE + 2), "{:?}", all.iter().map(|(_, p)| json!(p).to_string().len()).max());
+        assert_eq!(all.iter().map(|(_, p)| *p).collect::<String>(), quoted);
+    }
+
+    #[test]
+    fn a_version_says_who_from_where_and_what() {
+        let v = json!({"by": "claude", "term": "rapp-3", "from": "MacBook Air", "how": "cli", "parts": [{"heading": "2. 上线", "do": "changed"}, {"heading": "3", "do": "added"}], "more": 2});
+        assert_eq!((who_of(&v), where_of(&v)), ("claude（rapp-3 · MacBook Air）".to_string(), "「2. 上线」等 4 处".to_string()));
+        assert_eq!(who_of(&json!({"by": "rApp", "how": "merge"})), "自动补回");
+        assert_eq!(who_of(&json!({"by": null, "how": "external"})), "在电脑上改的");
+        assert_eq!(where_of(&json!({})), "");
+        let c = json!({"from": 3, "to": 5, "sum": {"changed": 1, "added": 0, "removed": 1}, "parts": [
+            {"do": "same", "b": "# T"},
+            {"do": "changed", "heading": "One", "a": "old words", "b": "new words"},
+            {"do": "removed", "heading": "One", "a": "gone"}]});
+        assert_eq!(compared(&c), "第 3 版 → 第 5 版：改了 1 段，加了 0 段，删了 1 段\n\n「One」\n- old words\n+ new words\n- gone");
+        let r = json!({"clashes": [{"heading": "One", "was": "a.", "mine": "b.", "now": "c."}], "more_than": true});
+        let t = clashes(&r);
+        assert!(t.contains("有 1 处") && t.contains("还有更多") && t.contains("你的：b.") && t.contains("现在：c."), "{t}");
     }
 
     /// `human:` is how note.md knows a person.
