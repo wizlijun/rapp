@@ -1,4 +1,5 @@
-/// The bottom sheet of the phone shell: 助理, 资源, 设备, 设置 (V1b Task 7). No project section (P5).
+/// The bottom sheet of the phone shell: 聊天 (it was 助理: round-table spec §7), 资源, 设备, 设置 (V1b Task 7). No project
+/// section (P5).
 library;
 
 import 'package:flutter/material.dart';
@@ -60,7 +61,7 @@ Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                row(sheet.phoneWords.sheetAssistant, PhoneView.assistant),
+                row(sheet.chatWords.chatTitle, PhoneView.chat),
                 const SizedBox(height: 12), // Q2
                 row(sheet.phoneWords.sheetFiles, PhoneView.files),
                 const SizedBox(height: 12),

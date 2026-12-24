@@ -83,6 +83,25 @@ final class CanvasDetached extends CanvasEvent {
   String toString() => 'CanvasDetached($detached)';
 }
 
+/// A press that the page reported as a hold ([CanvasDoHold]) ended (round-table spec §5.6, §13): where it was let go,
+/// in logical pixels from the web view's top left ([x], [y], null when the shell cannot tell), or the system took the
+/// touch away ([cancelled]). Only the shell says this, never the page, and only for a press it took a hold from.
+final class CanvasHoldEnded extends CanvasEvent {
+  const CanvasHoldEnded({this.x, this.y, this.cancelled = false});
+  final double? x, y;
+  final bool cancelled;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CanvasHoldEnded && other.x == x && other.y == y && other.cancelled == cancelled;
+
+  @override
+  int get hashCode => Object.hash(x, y, cancelled);
+
+  @override
+  String toString() => 'CanvasHoldEnded($x, $y${cancelled ? ', cancelled' : ''})';
+}
+
 /// The person closed the canvas's own window: the canvas is closed.
 final class CanvasWindowClosed extends CanvasEvent {
   const CanvasWindowClosed();
@@ -185,6 +204,11 @@ class ChannelCanvasPane implements CanvasPane {
       'detached' => const CanvasDetached(true),
       'attached' => const CanvasDetached(false),
       'closed' => const CanvasWindowClosed(),
+      'up' => CanvasHoldEnded(
+          x: args['x'] is num ? (args['x'] as num).toDouble() : null,
+          y: args['y'] is num ? (args['y'] as num).toDouble() : null,
+          cancelled: args['cancel'] == true,
+        ),
       _ => null,
     };
     if (pane == null || event == null) return null;
@@ -281,7 +305,8 @@ sealed class CanvasDo {
   /// A `%` that does not start an escape (Dart would keep it as it is).
   static final _badEscape = RegExp(r'%(?![0-9A-Fa-f]{2})');
 
-  /// `rapp-do:open?node=…` or `rapp-do:place?node=…&x=…&y=…&width=…&height=…`; anything else, or anything like it
+  /// `rapp-do:open?node=…`, `rapp-do:place?node=…&x=…&y=…&width=…&height=…` or `rapp-do:hold?node=…` with the same four
+  /// numbers (round-table spec §13: where the held node is in the page's view); anything else, or anything like it
   /// (another case, a fragment, a backslash, a broken escape, a path that only comes out as `open` once read), is
   /// null.
   static CanvasDo? parse(String url) {
@@ -289,7 +314,7 @@ sealed class CanvasDo {
     if (!url.startsWith(scheme) || url.contains('#') || url.contains(r'\') || _badEscape.hasMatch(url)) return null;
     final q = url.indexOf('?');
     final action = url.substring(scheme.length, q < 0 ? url.length : q);
-    if (action != 'open' && action != 'place') return null;
+    if (action != 'open' && action != 'place' && action != 'hold') return null;
     final Map<String, String> query;
     try {
       query = Uri.parse(url).queryParameters;
@@ -308,7 +333,8 @@ sealed class CanvasDo {
 
     final x = number('x'), y = number('y'), width = number('width'), height = number('height');
     if (x == null || y == null || width == null || height == null) return null;
-    return CanvasDoPlace(node, CanvasRect(x, y, width, height));
+    final r = CanvasRect(x, y, width, height);
+    return action == 'hold' ? CanvasDoHold(node, r) : CanvasDoPlace(node, r);
   }
 }
 
@@ -316,6 +342,14 @@ sealed class CanvasDo {
 final class CanvasDoOpen extends CanvasDo {
   const CanvasDoOpen(this.node);
   final String node;
+}
+
+/// The person pressed and held node [node] (round-table spec §5.6); [r] is where the page says it is in its view, in
+/// CSS pixels. What happens next is the app's: the shell tells when the press ends ([CanvasHoldEnded]).
+final class CanvasDoHold extends CanvasDo {
+  const CanvasDoHold(this.node, this.r);
+  final String node;
+  final CanvasRect r;
 }
 
 /// The person dragged or resized container [node] to [r].

@@ -1,0 +1,601 @@
+// The round table (round-table spec §5, §13; plan Task 16): the canvas page (template roundtable) and what lies over it.
+// A tap on a seat brings that Host's chat in from the right (from the left for a seat on the right), with the Hosts it
+// covers in a row on top; the summary goes through 下一件; holding an avatar talks to it; the Host waiting longest has its
+// question out on a card. A narrow window gets a plain list instead (spec §17). On Windows and Linux the canvas is a native
+// window over Flutter, so what would lie over it goes beside it.
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../canvas/canvas_link.dart' show CanvasRect;
+import '../canvas/canvas_pane.dart';
+import '../chat/chat_model.dart';
+import '../chat/chat_source.dart';
+import '../chat/everyone_page.dart';
+import '../hub_client.dart' show TermRow;
+import '../l10n/chat/chat_l10n.dart';
+import '../l10n/words.dart';
+import '../phone/home_model.dart';
+import '../phone/replies.dart';
+import '../phone/reply_card.dart';
+import '../phone/reply_model.dart';
+import '../platform_caps.dart';
+import '../ui/lamp.dart';
+import '../ui/main_state.dart';
+import '../ui/tokens.dart';
+import 'roundtable_controller.dart';
+import 'roundtable_next.dart';
+import 'roundtable_overlay.dart';
+import 'roundtable_scene.dart';
+import 'rt_chat_slot.dart';
+
+/// Under this width the table is a list (the phone's way, spec §17).
+const rtNarrowWidth = 700.0;
+
+/// The chat over the table: half the window, at least this wide.
+const rtChatMinWidth = 380.0;
+
+/// Opens the round table over the window (the side panel's 「圆桌」).
+Future<void> openRoundtable(BuildContext context, MainState state) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RoundtablePage(state: state)));
+
+/// The table with what it needs from the app: its data by this computer's service, else by the hub (a tablet).
+class RoundtablePage extends StatefulWidget {
+  const RoundtablePage({super.key, required this.state});
+  final MainState state;
+
+  @override
+  State<RoundtablePage> createState() => _RoundtablePageState();
+}
+
+class _RoundtablePageState extends State<RoundtablePage> {
+  MainState get _s => widget.state;
+  ChatSource? _source;
+  RoundtableController? _c;
+  late final PhoneReplies _replies = PhoneReplies(_s);
+  RtVoiceInput? _voice;
+  Map<String, String>? _theme;
+
+  @override
+  void initState() {
+    super.initState();
+    final mon = _s.monitor;
+    final hub = _s.hub;
+    RtMetrics metrics = noMetrics;
+    if (caps.hasService && mon != null) {
+      _source = ServiceChatSource(mon.ownConnection);
+      metrics = serviceMetrics(mon.ownConnection);
+    } else if (hub != null) {
+      _source = HubChatSource(hub, via: _via);
+    }
+    final source = _source;
+    if (source == null) return;
+    final c = _c = RoundtableController(
+      source: source,
+      metrics: metrics,
+      link: _s.canvasLink,
+      pane: newCanvasPane(),
+      me: mon?.status?.id ?? '',
+      theme: () => _theme ?? const {},
+      touch: defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android,
+      callOf: (d) => _s.hostProfiles.profileOf(d)?.call,
+    );
+    c.addListener(_askProfiles);
+    _s.hostProfiles.addListener(c.refresh);
+    unawaited(c.open());
+  }
+
+  /// The device asked for the list on a tablet: the first that is up.
+  String? _via() {
+    for (final h in _s.hub?.hosts ?? const []) {
+      if (_s.deviceOnline(h.id)) return h.id;
+    }
+    return null;
+  }
+
+  /// The calls of the Hosts that may name the owner's seat (spec §5.2), asked at most every 10 minutes each.
+  void _askProfiles() {
+    for (final h in _c?.board?.hosts ?? const <ChatHost>[]) {
+      if (h.seat != null && h.seat! < 2 || h.honor) _s.hostProfiles.touch(h.device);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final t = canvasTheme(RappTokens.of(context), _s.prefs.canvasLook);
+    final was = _theme;
+    _theme = t;
+    if (was != null && !mapEquals(was, t)) unawaited(_c?.themeChanged());
+  }
+
+  @override
+  void dispose() {
+    final c = _c;
+    if (c != null) {
+      _s.hostProfiles.removeListener(c.refresh);
+      c.removeListener(_askProfiles);
+      c.dispose();
+      unawaited(c.pane.close());
+    }
+    _replies.dispose();
+    super.dispose();
+  }
+
+  /// The row of [h]'s terminal as this app's hub lists it, while it waits.
+  TermRow? _row(ChatHost h) {
+    final term = h.term;
+    if (term == null) return null;
+    final row = _s.hub?.termLists[h.device]?.terms.where((r) => r.id == term).firstOrNull;
+    return row?.ps?.state == 'blocked' ? row : null;
+  }
+
+  CardReply _reply(ChatHost h, TermRow row) => replyOfRow(ReplyTarget(h.device, h.term!), row,
+      deviceReply: deviceCanReply(_s.probes, h.device) || h.device == _s.monitor?.status?.id);
+
+  HomeItem _item(ChatHost h, CardReply r) => HomeItem(
+        kind: HomeKind.waiting,
+        id: 'term\n${h.device}\n${h.term}',
+        lamp: Lamp.waiting,
+        what: '',
+        program: h.app ?? '',
+        device: h.deviceName,
+        line: h.ask?.msg ?? '',
+        since: h.since ?? 0,
+        button: HomeButton.goLook,
+        seq: r.seq,
+      );
+
+  /// The phone card's buttons for what [h] asks (reply_card.dart), the way they answer there; null when this device cannot
+  /// answer it without its terminal.
+  Widget? _actions(BuildContext context, ChatHost h) {
+    final row = _row(h);
+    if (row == null) return null;
+    final r = _reply(h, row);
+    if (r.kind == ReplyKind.none) return null;
+    return ReplyActions(item: _item(h, r), reply: r, replies: _replies);
+  }
+
+  /// Words said to a Host that waits: only where the card takes words (a plan's 「要改」) do they go as its answer.
+  Future<bool> _answer(ChatHost h, ChatAsk ask, String text) async {
+    final row = _row(h);
+    if (row == null) return false;
+    final r = _reply(h, row);
+    final seq = ask.seq ?? r.seq;
+    final keys = r.planRevise;
+    if (r.kind != ReplyKind.review || keys == null || seq == null || r.target == null) return false;
+    return _replies.revise(_item(h, r).id, r.target!, seq, keys, text);
+  }
+
+  bool _terminal(ChatHost h) {
+    final term = h.term;
+    if (term == null) return false;
+    Navigator.of(context).maybePop();
+    unawaited(_s.openOrSwitch(h.device, term, h.name, tagCurrentProject: false));
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _c, source = _source;
+    void back() => Navigator.of(context).maybePop();
+    if (c == null || source == null) {
+      return Material(
+        color: RappTokens.of(context).bg,
+        child: SafeArea(
+          child: Column(children: [
+            RtBar(onBack: back),
+            Expanded(child: Center(child: Text(context.chatWords.rtNoSource, key: const Key('rt-no-source')))),
+          ]),
+        ),
+      );
+    }
+    return RoundtableView(
+      controller: c,
+      source: source,
+      voice: () {
+        final v = _s.voice;
+        if (v == null) return null;
+        return _voice ??= RtVoiceInput(v);
+      },
+      answer: _answer,
+      actions: _actions,
+      tell: _s.say,
+      onTerminal: _terminal,
+      onBack: back,
+    );
+  }
+}
+
+/// The round table's own bar: back, its name, and a line on how it stands.
+class RtBar extends StatelessWidget {
+  const RtBar({super.key, this.onBack, this.line, this.trailing});
+  final VoidCallback? onBack;
+  final String? line;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(border: Border(bottom: t.side(t.line))),
+      child: Row(children: [
+        if (onBack != null)
+          IconButton(
+            key: const Key('rt-back'),
+            tooltip: context.commonWords.back,
+            icon: Icon(Icons.chevron_left, color: t.text),
+            onPressed: onBack,
+          ),
+        const SizedBox(width: 4),
+        Text(context.chatWords.rtTitle, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+        if (line != null) ...[
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(line!, key: const Key('rt-line'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.muted)),
+          ),
+        ] else
+          const Spacer(),
+        ?trailing,
+      ]),
+    );
+  }
+}
+
+/// The table and what lies over it, given its controller and what to do with the person's words.
+class RoundtableView extends StatefulWidget {
+  const RoundtableView({
+    super.key,
+    required this.controller,
+    required this.source,
+    required this.voice,
+    required this.answer,
+    required this.actions,
+    required this.tell,
+    this.onTerminal,
+    this.onBack,
+    this.chatPage = rtChatPage,
+    this.everyone,
+  });
+
+  final RoundtableController controller;
+  final ChatSource source;
+  final RtVoice? Function() voice;
+  final Future<bool> Function(ChatHost host, ChatAsk ask, String text) answer;
+
+  /// The buttons that answer what a Host asks; null: none here.
+  final Widget? Function(BuildContext context, ChatHost host) actions;
+  final void Function(String words) tell;
+
+  /// Into the Host's terminal; false: there is none.
+  final bool Function(ChatHost host)? onTerminal;
+  final VoidCallback? onBack;
+  final RtChatPageBuilder chatPage;
+
+  /// The group chat (S6); null: as [source] asks for it.
+  final EveryoneLoad? everyone;
+
+  @override
+  State<RoundtableView> createState() => _RoundtableViewState();
+}
+
+class _RoundtableViewState extends State<RoundtableView> {
+  RoundtableController get _c => widget.controller;
+  late final RtTalk _talk = RtTalk(
+    voice: widget.voice,
+    say: (d, text) => widget.source.say(d, text),
+    answer: widget.answer,
+    openChat: (d, draft, why) => _openChat(d, draft: draft, why: why),
+    tell: widget.tell,
+    hostOf: _c.hostOf,
+    words: _c.words,
+  );
+
+  /// The chat open over the table, and where it came from; the words that did not go, and why.
+  String? _chat;
+  bool _fromRight = true;
+  String? _draft, _why;
+  int _opened = 0;
+
+  /// The group chat is open over the table (the owner's seat); [_pair]: only what two said (a faint line).
+  bool _group = false;
+  (String, String)? _pair;
+
+  @override
+  void initState() {
+    super.initState();
+    _c.onOpen = _onOpen;
+    _c.onHold = _onHold;
+    _c.onHoldEnd = (e) => unawaited(_talk.end(e));
+    _c.addListener(_changed);
+    _talk.addListener(_talked);
+  }
+
+  @override
+  void dispose() {
+    _c.removeListener(_changed);
+    _talk.removeListener(_talked);
+    _c.onOpen = null;
+    _c.onHold = null;
+    _c.onHoldEnd = null;
+    unawaited(_talk.drop());
+    _talk.dispose();
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  void _talked() {
+    _c.holding = _talk.device;
+    if (mounted) setState(() {});
+  }
+
+  ChatL10n get _w => _c.words();
+
+  void _onOpen(String key) {
+    final dev = rtSeatDevice(key);
+    if (dev != null) return _openChat(dev);
+    if (key == rtSummaryKey) return _next();
+    // The owner's seat opens the group chat; a faint line between two seats, what those two said (spec §5.2, §5.7).
+    if (key == rtMeKey) return _openGroup();
+    if (_linePair(key) case final p?) _openGroup(pair: p);
+  }
+
+  /// The two devices of a faint line's key (`line:<from>:<to>`), as seated Hosts' devices.
+  (String, String)? _linePair(String key) {
+    if (!key.startsWith('line:')) return null;
+    final hosts = _c.board?.hosts ?? const <ChatHost>[];
+    for (final a in hosts) {
+      for (final b in hosts) {
+        if (a.device != b.device && key == 'line:${a.device}:${b.device}') return (a.device, b.device);
+      }
+    }
+    return null;
+  }
+
+  void _openGroup({(String, String)? pair}) {
+    if (!mounted) return;
+    setState(() {
+      // Open already with the same lines: kept as it is (what is typed, what was just said).
+      if (!_group || _pair != pair) _opened++;
+      _chat = null;
+      _group = true;
+      _pair = pair;
+      _fromRight = true;
+      _draft = _why = null;
+    });
+  }
+
+  void _onHold(String key, CanvasRect r) {
+    final dev = rtSeatDevice(key);
+    if (dev != null && _c.hostOf(dev) != null) {
+      unawaited(_talk.begin(dev, r));
+    } else if (key == rtMeKey) {
+      // Holding the owner's own seat talks in the group chat: an unnamed line, to whoever takes those up (spec §5.2).
+      final lead = _c.board?.lead;
+      if (lead != null && _c.hostOf(lead) != null) {
+        // 「说」 only, whatever the setting for a Host's own avatar: once feat/chat-s8 is in, this is
+        // _talk.begin(lead, r, everyone: true) (S8's RtTalk; merging must not miss it, it compiles either way).
+        unawaited(_talk.begin(lead, r));
+      } else {
+        widget.tell(_w.everyoneNoLead);
+      }
+    }
+  }
+
+  void _next() {
+    final b = _c.board;
+    final h = b == null ? null : rtNext(b, after: _chat);
+    if (h != null) _openChat(h.device);
+  }
+
+  void _openChat(String device, {String? draft, String? why}) {
+    if (!mounted) return;
+    setState(() {
+      if (_chat != device || draft != null || _group) _opened++;
+      _chat = device;
+      _group = false;
+      _pair = null;
+      // A seat on the right gets its chat from the left, so the seat stays in sight.
+      _fromRight = !(_c.onRight(rtSeatKey(device)) ?? false);
+      _draft = draft;
+      _why = why;
+    });
+  }
+
+  void _closeChat() => setState(() {
+        _chat = null;
+        _group = false;
+        _pair = null;
+        _draft = _why = null;
+      });
+
+  String? _line(ChatL10n w) {
+    final b = _c.board;
+    final e = _c.error;
+    if (b == null) return e == null ? w.rtLoading : w.rtLoadFailed(e);
+    if (b.hosts.where((h) => h.seat != null).isEmpty) return w.rtNoHosts;
+    return null;
+  }
+
+  Widget _chatPage(BuildContext context, ChatBoard b, String device, {required bool narrow}) {
+    final host = _c.hostOf(device);
+    final covered = narrow
+        ? const <ChatHost>[]
+        : [
+            for (final h in rtSeated(b))
+              if (h.device != device && (_c.onRight(rtSeatKey(h.device)) ?? true) == _fromRight) h,
+          ];
+    final top = RtTopRow(
+      covered: covered,
+      onPick: _openChat,
+      summary: rtSummary(_w, b),
+      onSummary: _next,
+    );
+    return widget.chatPage(
+      key: ValueKey(('rt-chat', device, _opened)),
+      source: widget.source,
+      device: device,
+      host: host,
+      top: top,
+      onClose: _closeChat,
+      draft: _draft,
+      draftWhy: _why,
+      askCard: (context, h) => widget.actions(context, h) ?? const SizedBox.shrink(),
+      // While it waits, what is typed or said on its chat page answers that question (spec §5.6, §9 rule 4): the same way
+      // a hold on its avatar does, with the question as the app has it now; never 「说」, never taken for 「好」.
+      answer: (h, text) async {
+        final ask = (_c.hostOf(h.device) ?? h).ask;
+        return ask != null && await widget.answer(h, ask, text);
+      },
+      onTerminal: widget.onTerminal == null || host == null ? null : () => widget.onTerminal!(_c.hostOf(device) ?? host),
+      metrics: _c.metricBoard,
+    );
+  }
+
+  Widget? _card(BuildContext context, ChatBoard b) {
+    final h = rtCardHost(b);
+    if (h == null || _chat != null || _group) return null;
+    return RtAskCard(
+      host: h,
+      actions: (context) => widget.actions(context, h),
+      onSeeAll: () => _openChat(h.device),
+    );
+  }
+
+  /// What covers part of the table: the group chat, or one Host's chat; null: none.
+  Widget? _panel(BuildContext context, ChatBoard b, {required bool narrow}) {
+    if (_group) return _everyonePage();
+    final chat = _chat;
+    return chat == null ? null : _chatPage(context, b, chat, narrow: narrow);
+  }
+
+  Widget _everyonePage() => EveryonePage(
+        key: ValueKey(('rt-everyone', _pair, _opened)),
+        load: widget.everyone ?? everyoneOf(widget.source),
+        say: (device, text) => widget.source.say(device, text),
+        pair: _pair,
+        onClose: _closeChat,
+        // While the named Host waits, the line answers what it asks, the way its own chat does (spec §9 rule 4).
+        answer: (device, text) async {
+          final h = _c.hostOf(device);
+          final ask = h?.ask;
+          return h != null && ask != null && await widget.answer(h, ask, text);
+        },
+        askCard: (context, device) {
+          final h = _c.hostOf(device);
+          return h == null ? null : widget.actions(context, h);
+        },
+      );
+
+  Widget? _talkLayer() {
+    final d = _talk.device, v = _talk.listening;
+    if (d == null || v == null) return null;
+    return RtTalkLayer(name: _c.hostOf(d)?.name ?? d, voice: v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final w = context.chatWords;
+    final b = _c.board ?? const ChatBoard();
+    return Material(
+      color: t.bg,
+      child: SafeArea(
+        child: LayoutBuilder(builder: (context, box) {
+          final narrow = box.maxWidth < rtNarrowWidth;
+          final chat = _chat;
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            RtBar(
+              onBack: widget.onBack,
+              line: _line(w),
+              trailing: narrow ? RtSummaryButton(summary: rtSummary(w, b), onTap: _next) : null,
+            ),
+            Expanded(child: narrow ? _narrow(context, b, chat) : _wide(context, b, chat, box.maxWidth)),
+          ]);
+        }),
+      ),
+    );
+  }
+
+  Widget _narrow(BuildContext context, ChatBoard b, String? chat) {
+    final seated = [for (final h in b.hosts) if (h.seat != null) h];
+    final panel = _panel(context, b, narrow: true);
+    return Stack(children: [
+      // The canvas page is not shown; its pane stays made, as the app's state keeps it. The group chat on top, as on a
+      // phone (no owner's seat here).
+      Positioned.fill(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (seated.isNotEmpty)
+            EveryoneRow(onDuty: seated.where((h) => h.status != ChatStatus.offline).length, onTap: _openGroup),
+          Expanded(child: RtNarrowList(hosts: seated, onOpen: _openChat)),
+        ]),
+      ),
+      if (panel != null) Positioned.fill(child: panel),
+    ]);
+  }
+
+  Widget _wide(BuildContext context, ChatBoard b, String? chat, double width) {
+    final chatWidth = math.min(math.max(rtChatMinWidth, width / 2), math.max(rtChatMinWidth, width - 120));
+    final cardWidth = math.min(360.0, width * .4);
+    final card = _card(context, b);
+    final talk = _talkLayer();
+    final panel = _panel(context, b, narrow: false);
+    final canvas = KeyedSubtree(key: const Key('rt-canvas'), child: _c.pane.view());
+    if (canvasNativeChild) {
+      // The web view is a window over Flutter: nothing can lie over it, so the rest goes beside it.
+      final side = panel ??
+          ((card != null || talk != null)
+              ? ListView(padding: const EdgeInsets.all(12), children: [
+                  ?talk,
+                  if (talk != null && card != null) const SizedBox(height: 12),
+                  ?card,
+                ])
+              : null);
+      return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(child: canvas),
+        if (side != null) SizedBox(width: panel != null ? chatWidth : cardWidth + 24, child: side),
+      ]);
+    }
+    return Stack(children: [
+      Positioned.fill(child: canvas),
+      // The card leans out above the owner's seat, on its left (the seat of honour's side).
+      if (card != null) Positioned(left: 16, bottom: 16, width: cardWidth, child: card),
+      if (talk != null) Positioned(left: 16, right: 16, bottom: 24, child: Center(child: talk)),
+      if (panel != null)
+        Positioned(
+          top: 0,
+          bottom: 0,
+          width: chatWidth,
+          right: _fromRight ? 0 : null,
+          left: _fromRight ? null : 0,
+          child: TweenAnimationBuilder<double>(
+            key: ValueKey(('rt-slide', _fromRight)),
+            tween: Tween(begin: 1, end: 0),
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            builder: (context, v, child) =>
+                FractionalTranslation(translation: Offset(_fromRight ? v : -v, 0), child: child),
+            child: DecoratedBox(
+              key: const Key('rt-chat'),
+              decoration: BoxDecoration(
+                color: RappTokens.of(context).bg,
+                border: Border(
+                  left: _fromRight ? RappTokens.of(context).side() : BorderSide.none,
+                  right: _fromRight ? BorderSide.none : RappTokens.of(context).side(),
+                ),
+              ),
+              child: panel,
+            ),
+          ),
+        ),
+    ]);
+  }
+}

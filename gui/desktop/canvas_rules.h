@@ -35,16 +35,16 @@ inline bool starts_ci(std::string_view s, std::string_view prefix) {
 
 }  // namespace detail
 
-/// `open` or `place` for `rapp-do:open?…` / `rapp-do:place?…` (the scheme in any case); anything else, `""`. What
-/// lies between the colon and the first `?` must be exactly the action: `rapp-do:open/../x` and `rapp-do://open`
-/// are not.
+/// `open`, `place` or `hold` for `rapp-do:open?…` / `rapp-do:place?…` / `rapp-do:hold?…` (the scheme in any case);
+/// anything else, `""`. What lies between the colon and the first `?` must be exactly the action:
+/// `rapp-do:open/../x`, `rapp-do://open` and `rapp-do:Hold` are not.
 inline std::string action(std::string_view url) {
   constexpr std::string_view scheme = "rapp-do:";
   if (!detail::starts_ci(url, scheme)) return "";
   auto rest = url.substr(scheme.size());
   const auto q = rest.find('?');
   const auto name = rest.substr(0, q);
-  if (name == "open" || name == "place") return std::string(name);
+  if (name == "open" || name == "place" || name == "hold") return std::string(name);
   return "";
 }
 
@@ -56,12 +56,15 @@ inline bool is_page(std::string_view url) {
 }
 
 /// What to do with a navigation to [url]: frames never go anywhere; the page loads; `open` and `place` are acted on
-/// (and not loaded) only right after the person tapped or dragged ([tapped]); everything else, the web included, is
+/// (and not loaded) only right after the person tapped or dragged ([tapped]); `hold` only while a press is going on
+/// that began a moment ago ([holding], round-table spec §13: `Taps::holding`); everything else, the web included, is
 /// cancelled.
-inline Nav decide(std::string_view url, bool main_frame, bool tapped) {
+inline Nav decide(std::string_view url, bool main_frame, bool tapped, bool holding) {
   if (!main_frame) return Nav::cancel;
   if (is_page(url)) return Nav::allow;
-  if (!action(url).empty() && tapped) return Nav::act;
+  const auto a = action(url);
+  if (a == "hold") return holding ? Nav::act : Nav::cancel;
+  if (!a.empty() && tapped) return Nav::act;
   return Nav::cancel;
 }
 
@@ -170,34 +173,73 @@ inline std::string script(std::string_view method, const std::map<std::string, s
   return "";
 }
 
-/// "The person just tapped or dragged" (C18, DD5): the last time a press ended, kept for one second. Times are in
-/// milliseconds on any steady clock.
+/// "The person just tapped or dragged" (C18, DD5): the last time a press ended, kept for one second; and "a press is
+/// going on" for `hold` (round-table spec §13): one that began less than [kHoldMs] ago and has not ended. Times are
+/// in milliseconds on any steady clock.
+///
+/// A hold taken from a press ([took_hold]) is told to Dart when that press ends: [up] or [lift_if_released] return
+/// true, and the shell says `{"what":"up","x","y"}`; [cancel] returns true, and it says `{"what":"up","cancel":true}`.
+/// A press that gave no hold says nothing when it ends.
 struct Taps {
+  /// How long after a press began a hold may still be taken from it.
+  static constexpr int64_t kHoldMs = 5000;
+
   /// A press began (and has not ended yet).
   void down(int64_t ms) {
-    (void)ms;
     held_ = true;
+    hold_ = false;
+    down_at_ = ms;
   }
 
-  /// A press ended.
-  void up(int64_t ms) {
+  /// A press ended. True: a hold was taken from it, and the shell tells Dart where it was let go.
+  bool up(int64_t ms) {
+    const bool told = held_ && hold_;
     held_ = false;
+    hold_ = false;
+    lifted_ = true;
+    at_ = ms;
+    return told;
+  }
+
+  /// The system took the press away (a touch cancelled, a grab broken, the view gone): it is no tap. True: a hold was
+  /// taken from it, and the shell tells Dart it was cancelled.
+  bool cancel() {
+    const bool told = held_ && hold_;
+    held_ = false;
+    hold_ = false;
+    return told;
+  }
+
+  /// Return, Enter or Space pressed in the page: counts as a tap, and leaves a press going on (and its hold) alone.
+  void key(int64_t ms) {
     lifted_ = true;
     at_ = ms;
   }
 
   /// Where the end of a press is not seen (Windows: the input is in WebView2's process): a press began and the
-  /// button is no longer down ([button_down] false), so it ended about now. A press counts once.
-  void lift_if_released(bool button_down, int64_t ms) {
-    if (held_ && !button_down) up(ms);
-  }
+  /// button is no longer down ([button_down] false), so it ended about now. A press counts once. True as [up].
+  bool lift_if_released(bool button_down, int64_t ms) { return held_ && !button_down ? up(ms) : false; }
 
   /// A press ended within the last second.
   bool just_now(int64_t ms) const { return lifted_ && ms - at_ < 1000; }
 
+  /// A press is going on, began less than [kHoldMs] ago, and no hold was taken from it yet: `hold` may be.
+  bool holding(int64_t ms) const { return held_ && !hold_ && ms >= down_at_ && ms - down_at_ < kHoldMs; }
+
+  /// The shell acted on a `hold` during the press going on: one hold a press, and its end is told.
+  void took_hold() {
+    if (held_) hold_ = true;
+  }
+
+  /// A hold was taken from the press going on (its end is still to be told).
+  bool hold_taken() const { return held_ && hold_; }
+
+  /// A press is going on (began and not ended, as far as the shell has seen).
+  bool pressed() const { return held_; }
+
  private:
-  bool held_ = false, lifted_ = false;
-  int64_t at_ = 0;
+  bool held_ = false, lifted_ = false, hold_ = false;
+  int64_t at_ = 0, down_at_ = 0;
 };
 
 }  // namespace rapp::canvas

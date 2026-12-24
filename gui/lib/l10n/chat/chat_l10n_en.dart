@@ -51,4 +51,384 @@ class ChatL10nEn extends ChatL10n {
   String metricLeft(String abbr, int value) {
     return '$abbr: $value left';
   }
+
+  @override
+  String get chatTitle => 'Chat';
+
+  @override
+  String get chatStatusNeedsYou => 'Waiting for you';
+
+  @override
+  String get chatStatusNews => 'Has news';
+
+  @override
+  String get chatStatusWorking => 'Working';
+
+  @override
+  String get chatStatusIdle => 'Free';
+
+  @override
+  String get chatStatusOffline => 'Offline';
+
+  @override
+  String get chatNoHosts => 'No Host is on duty yet';
+
+  @override
+  String chatListFailed(String why) {
+    return 'Could not get the list: $why';
+  }
+
+  @override
+  String chatEarlierNotes(int n) {
+    return 'Notes you kept earlier ($n) ›';
+  }
+
+  @override
+  String get chatGoTerminal => 'Terminal ›';
+
+  @override
+  String chatTermNotFound(String name) {
+    return 'Can\'t find $name\'s terminal.';
+  }
+
+  @override
+  String get chatTryAgain => 'Try again';
+
+  @override
+  String get chatOfflineSeen => 'Offline · last seen';
+
+  @override
+  String get chatOldDevice => 'That device runs an older rApp: these may not be the latest turns';
+
+  @override
+  String chatLogFailed(String why) {
+    return 'Could not get the chat: $why';
+  }
+
+  @override
+  String get chatNoHistory => 'Nothing said yet';
+
+  @override
+  String get chatNewConvo => 'New conversation';
+
+  @override
+  String get chatShowAll => 'Show all';
+
+  @override
+  String get chatShowLess => 'Show less';
+
+  @override
+  String get chatProcess => 'Steps ›';
+
+  @override
+  String chatFrom(String who) {
+    return '(from $who)';
+  }
+
+  @override
+  String get chatFromAuto => '(patrol)';
+
+  @override
+  String get chatFromOwn => '(on its own)';
+
+  @override
+  String get chatTypedInTerm => '(typed in the terminal)';
+
+  @override
+  String get chatHold => 'Hold to talk';
+
+  @override
+  String get chatInputHint => 'Type…';
+
+  @override
+  String get chatSay => 'Say';
+
+  @override
+  String get chatSayNow => 'Say now';
+
+  @override
+  String get chatQueue => 'After this turn';
+
+  @override
+  String get chatStop => 'Stop';
+
+  @override
+  String chatStopNot(String why) {
+    return 'Didn\'t stop: $why';
+  }
+
+  @override
+  String get chatWhyNotWorking => 'it isn\'t working now';
+
+  @override
+  String get chatWhyNoStop => 'its program has no stop key rApp knows';
+
+  @override
+  String chatAnswering(String ask) {
+    return 'You\'re answering: $ask';
+  }
+
+  @override
+  String get chatSentNow => 'Sent';
+
+  @override
+  String get chatSentStep => 'Sent · it reads this when this step is done';
+
+  @override
+  String get chatSentRound => 'Sent · it reads this when this turn is done';
+
+  @override
+  String get chatSentTyping => 'Sent · it goes in once nobody types in its terminal';
+
+  @override
+  String get chatRead => 'It read this';
+
+  @override
+  String chatNotSent(String why) {
+    return 'Not sent · $why';
+  }
+
+  @override
+  String get chatUnsure => 'Not sure · sent, no answer yet';
+
+  @override
+  String get chatWaitFree => 'Send when it\'s free';
+
+  @override
+  String get chatWaitingFree => 'Waiting till it\'s free…';
+
+  @override
+  String get chatCancel => 'Cancel';
+
+  @override
+  String get chatWhyWorking => 'it\'s busy and can\'t take this now';
+
+  @override
+  String get chatWhyBlocked => 'it\'s waiting for your answer';
+
+  @override
+  String get chatWhyTyped => 'someone is typing in its terminal';
+
+  @override
+  String get chatWhyBusy => 'it just changed what it\'s doing; try again';
+
+  @override
+  String get chatWhyNoHost => 'no Host is on duty there';
+
+  @override
+  String get chatWhyStarting => 'the Host just started; try again in a moment';
+
+  @override
+  String get chatWhyDown => 'the Host\'s program isn\'t running';
+
+  @override
+  String get chatWhyTooLong => 'too long';
+
+  @override
+  String get chatWhyEmpty => 'nothing to send';
+
+  @override
+  String get chatWhyQueueFull => 'too many lines wait already';
+
+  @override
+  String chatWhyOffline(String device) {
+    return 'can\'t reach $device';
+  }
+
+  @override
+  String get chatWhyOld => 'that device\'s rApp is too old for this';
+
+  @override
+  String chatWhyOther(String code) {
+    return 'something went wrong ($code)';
+  }
+
+  @override
+  String chatRolePm(String project) {
+    return 'PM of $project';
+  }
+
+  @override
+  String get chatRoleGardener => 'Gardener';
+
+  @override
+  String chatUnseen(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n new answers',
+      one: '1 new answer',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get rtTitle => 'Round table';
+
+  @override
+  String rtSummaryNeeds(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n waiting for you',
+      one: '1 waiting for you',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String rtSummaryNews(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n have news',
+      one: '1 has news',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String rtSummaryJoin(String a, String b) {
+    return '$a · $b';
+  }
+
+  @override
+  String get rtAllQuiet => 'All quiet';
+
+  @override
+  String get rtYou => 'You';
+
+  @override
+  String get rtHonor => 'Senior';
+
+  @override
+  String get rtLead => 'Lead';
+
+  @override
+  String rtOfflineSince(String ago) {
+    return 'Offline · $ago';
+  }
+
+  @override
+  String rtWaitsForYou(String name) {
+    return '$name is waiting for you';
+  }
+
+  @override
+  String get rtSeeAll => 'See all';
+
+  @override
+  String get rtOpenChat => 'Open chat';
+
+  @override
+  String rtTalkTo(String name) {
+    return 'Talking to $name';
+  }
+
+  @override
+  String get rtHoldHint => 'Let go to send. Move off to cancel';
+
+  @override
+  String get rtNoVoice => 'Hold to talk is off on this device';
+
+  @override
+  String get rtVoiceFailed => 'Could not start listening';
+
+  @override
+  String get rtAnswerFirst => 'It is waiting for your answer. Answer its question first';
+
+  @override
+  String get rtChatNotReady => 'The chat page is not connected yet';
+
+  @override
+  String get rtDraftLabel => 'What you said';
+
+  @override
+  String get rtNoSource => 'This device cannot reach the Hosts';
+
+  @override
+  String rtLoadFailed(String why) {
+    return 'Could not get the round table: $why';
+  }
+
+  @override
+  String get rtLoading => 'Finding the Hosts…';
+
+  @override
+  String get rtNoHosts => 'No Host has a seat yet';
+
+  @override
+  String get rtClose => 'Close';
+
+  @override
+  String get chatAnswerHint => 'Say something, or how it should change…';
+
+  @override
+  String get chatAnswerNot => 'Not sent · the question may be gone; look in the terminal';
+
+  @override
+  String chatWaitsFor(String name) {
+    return '$name is waiting for you';
+  }
+
+  @override
+  String get everyoneTitle => 'Everyone';
+
+  @override
+  String everyoneOnDuty(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n Hosts on duty',
+      one: '1 Host on duty',
+    );
+    return '$_temp0 · each line goes to one';
+  }
+
+  @override
+  String everyoneTakesIt(String name) {
+    return 'No name · $name takes it';
+  }
+
+  @override
+  String get everyoneInCharge => 'In charge';
+
+  @override
+  String everyoneSaidTo(String from, String to) {
+    return '$from to $to';
+  }
+
+  @override
+  String get everyoneNote => 'Suggestion';
+
+  @override
+  String everyoneWaits(String name) {
+    return '$name needs you';
+  }
+
+  @override
+  String everyoneAnswering(String name, String ask) {
+    return 'You are answering $name: $ask';
+  }
+
+  @override
+  String everyoneOffline(String name, String device) {
+    return 'Can’t see $name: $device is offline';
+  }
+
+  @override
+  String get everyoneNoNotes => 'No center service, so no suggestions here';
+
+  @override
+  String everyoneUnknownName(String name) {
+    return 'No Host is called $name';
+  }
+
+  @override
+  String get everyoneNoLead => 'Nobody takes unnamed lines yet. Name a Host with @';
+
+  @override
+  String everyonePair(String a, String b) {
+    return 'Only what $a and $b said to each other';
+  }
 }

@@ -9,7 +9,7 @@ import 'assistant_store.dart';
 import 'form.dart' show FormChoice;
 import 'replies.dart';
 
-enum PhoneView { home, session, devices, settings, assistant, files }
+enum PhoneView { home, session, devices, settings, assistant, files, chat }
 
 /// What the Android back key does on the phone, one layer per press: the writing panel of the session first, then
 /// back to the home page, then the app goes to the back. Menus and sheets are Navigator routes and pop before this.

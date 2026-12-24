@@ -15,7 +15,9 @@ use serde_json::{json, Map, Value};
 use crate::bundle::Bundle;
 use crate::doc::{frame_of, Canvas, Edge, Filter, Frame, Node, Rec, Source};
 use crate::select::{lane_of, lanes, select, Lane, Pick, Selected, When};
-use crate::template::{canon, path_value, resolve, tone_of, Axis, Scale, Template, ToneWord};
+use crate::template::{canon, drawable, path_value, resolve, tone_of, Axis, Scale, Template, ToneWord};
+
+pub mod ring;
 
 /// What a scene is derived from.
 pub struct Input<'a> {
@@ -285,7 +287,7 @@ fn cards(f: &Frame, filter: &Filter, input: &Input) -> Drawn {
         // The whole text, so a fault of the params says so (「这个容器的 params：…」).
         Err(e) => return Drawn { error: Some(e.to_string()), ..Drawn::default() },
     };
-    if t.structure != "none" || matches!(t.x, Axis::Cards) || matches!(t.y, Axis::Cards) {
+    if !drawable(&t) {
         return Drawn { error: Some(LATER.into()), ..Drawn::default() };
     }
     let when = When { now: input.now, at: input.at };
@@ -301,6 +303,9 @@ fn cards(f: &Frame, filter: &Filter, input: &Input) -> Drawn {
     data.insert("count".into(), json!(all.len()));
     if let Some(latest) = all.iter().map(|p| at(p.rec)).max() {
         data.insert("latest".into(), json!(latest));
+    }
+    if t.structure == "ring" {
+        return ring::draw(f, &t, all, &sel.links, data);
     }
     let range_of = |axis: &Axis| match axis {
         Axis::Time { field, until, scale } => Some(range(field, until.as_deref(), *scale, all, filter, asof)),

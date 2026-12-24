@@ -34,13 +34,28 @@ final class CanvasPlugin: NSObject, FlutterPlatformViewFactory {
     let id = (args as? [String: Any])?["id"] as? String ?? ""
     if let up = webs[id] { return CanvasView(up.canvas.web, up.taps) }
     let taps = Taps()
+    let tell: ([String: Any]) -> Void = { [weak self] more in
+      self?.channel.invokeMethod("event", arguments: more.merging(["id": id]) { a, _ in a })
+    }
     let canvas = CanvasWeb(
       id: id, root: Self.bundled,
       // VoiceOver taps without a touch.
       tapped: { taps.justNow || UIAccessibility.isVoiceOverRunning },
-      tell: { [weak self] more in
-        self?.channel.invokeMethod("event", arguments: more.merging(["id": id]) { a, _ in a })
-      })
+      // Only a real finger on the page, and never under VoiceOver: its double-tap-and-hold is no press of the page's
+      // seat, and a tap (open) does everything a hold does there (round-table spec §19 #10).
+      holding: { taps.holding && !UIAccessibility.isVoiceOverRunning },
+      tookHold: { taps.tookHold() },
+      tell: tell)
+    // The end of a press a hold was taken from (the web view fills the view the recognizer is on: the same points).
+    taps.ended = { at, cancelled in
+      if cancelled { return tell(["what": "up", "cancel": true]) }
+      var up: [String: Any] = ["what": "up"]
+      if let at {
+        up["x"] = Double(at.x)
+        up["y"] = Double(at.y)
+      }
+      tell(up)
+    }
     if !id.isEmpty { webs[id] = (canvas, taps) }
     return CanvasView(canvas.web, taps)
   }

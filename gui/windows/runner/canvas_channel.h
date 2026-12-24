@@ -14,6 +14,9 @@
 namespace rapp {
 
 constexpr UINT_PTR kCanvasRestoreTimerId = 0x534F;
+// On a page's host or detached window while a press a hold was taken from is
+// going on: polls the left button, whose release WebView2 does not report.
+constexpr UINT_PTR kCanvasHoldTimerId = 0x5350;
 
 // Implements the `rapp/canvas` MethodChannel on Windows using WebView2
 // (canvas plan D, Tasks 5-6; spec §10, U18, D34).
@@ -67,6 +70,20 @@ class CanvasChannel {
   void Tell(const std::string& id, const std::string& what,
             const std::string* url = nullptr,
             const std::string* why = nullptr);
+  // The end of a press a hold was taken from (round-table spec §13):
+  // `{"what":"up","x","y"}` in logical pixels from the web view's top left
+  // (no x, y when not known), or `{"what":"up","cancel":true}`.
+  void TellUp(const std::string& id, bool cancelled, bool has_xy, double x,
+              double y);
+  // Starts polling the left button for the end of the hold just taken.
+  void WatchHold(Page* page);
+  // kCanvasHoldTimerId fired on [hwnd]: the button let go ends the hold.
+  void PollHold(Page* page, HWND hwnd);
+  // The press ended (let go): its hold is told with where the cursor is now.
+  void EndHold(Page* page);
+  // The press will not be seen to its end (the view moves or hides, its
+  // process failed): a hold taken from it is told cancelled.
+  void CancelHold(Page* page);
 
   static void EnsureWindowClassesRegistered();
   static LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wparam,
