@@ -6,6 +6,8 @@
 :root {
   --bg: #121212; --text: #f4f4f2; --muted: #a3a3a0; --line: #3a3a3a; --raise: #1e1e1e;
   --link: #6fb8ff; --warn: #ff9f0a; --mark: #4d3f00;
+  /* Two versions in one (live documents step 3 spec §9.2): what came, what went. The app may give its own. */
+  --added: rgba(48, 190, 80, .3); --removed: rgba(255, 69, 58, .26);
   --font: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, "Roboto Mono", "Noto Sans Mono CJK SC", monospace;
   color-scheme: dark;
@@ -13,7 +15,10 @@
 
 /* On any ground of the app's: a light one takes a light yellow, a dark one a dark. */
 @supports (color: color-mix(in srgb, red, blue)) {
-  :root { --mark: color-mix(in srgb, #ffd400 30%, var(--bg)); }
+  :root {
+    --mark: color-mix(in srgb, #ffd400 30%, var(--bg));
+    --added: color-mix(in srgb, #30be50 30%, var(--bg)); --removed: color-mix(in srgb, #ff453a 26%, var(--bg));
+  }
 }
 
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
@@ -96,6 +101,22 @@ html.updating { overflow-anchor: none; }
   background: var(--raise); color: var(--link); font: inherit; box-shadow: 0 2px 12px rgba(0,0,0,.25);
 }
 #moved[hidden] { display: none; }
+
+/* Two versions in one, read only (live documents step 3 spec §9.2). */
+.cmp-part { margin: 0 0 4px; }
+.cmp-changed, .cmp-added-block, .cmp-removed-block { margin: 12px 0; padding: 4px 12px; border-left: 3px solid; border-radius: 4px; }
+.cmp-changed { border-left-color: var(--link); background: var(--raise); }
+.cmp-added-block { border-left-color: #30be50; background: var(--added); }
+.cmp-removed-block { border-left-color: #ff453a; background: var(--removed); }
+.cmp-removed-block .cmp-body { text-decoration: line-through; color: var(--muted); }
+.cmp-who { margin: 4px 0 2px; color: var(--muted); font-size: .8em; }
+.cmp-bits { margin: 8px 0; white-space: pre-wrap; }
+.cmp-bits ins { background: var(--added); color: inherit; text-decoration: none; border-radius: 2px; }
+.cmp-bits del { background: var(--removed); color: var(--muted); text-decoration: line-through; border-radius: 2px; }
+.cmp-fold {
+  display: block; width: 100%; min-height: 44px; margin: 8px 0; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 6px;
+  background: transparent; color: var(--muted); font: inherit; font-size: .9em; text-align: left; cursor: pointer;
+}
 
 #toast {
   position: fixed; z-index: 4; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%);

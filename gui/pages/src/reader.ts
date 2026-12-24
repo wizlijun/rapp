@@ -6,13 +6,20 @@ import type { Marked, Token, Tokens } from 'marked'
 import { extractTocHeadings, type TocHeading } from './headings'
 import { headingName, resolveRef } from './links'
 import { renderPeleSvg } from './pele-renderer'
-import { pickedOf, sourceOf, Spelled, type Picked, type Spot } from './pick'
+import { drawCompare, type CompareWords, type Part, type Who } from './compare'
+import { headingWords, pickedOf, sourceOf, Spelled, type Picked, type Spot } from './pick'
 import { MOST_OPEN, pieces, plan, type Piece } from './pieces'
 import { createMarked, joinLines, joinSoftBreaks, renderText, sanitize, softTexts, splitFrontmatter } from './render'
+import { sectionOf, wholeOf, type Section } from './section'
 import { appearance, applyTheme, DEFAULT_THEME, type Theme } from './theme'
 import { createThreads, type NoteItem, type NoteWords, type Run } from './threads'
 
 export type { Theme } from './theme'
+export type { Bit, CompareWords, Part, Who } from './compare'
+export type { Section } from './section'
+
+/** The app's colours, and two of the comparison's own (live documents step 3 spec §9.2) that the page has its own for. */
+export type ReaderTheme = Theme & { added?: string; removed?: string }
 
 export interface Doc {
   kind: 'markdown' | 'text'
@@ -57,6 +64,14 @@ export interface Reader {
   notes(list: NoteItem[], words: NoteWords): void
   /** Goes to where the note [key] is; false when it is nowhere on the page. */
   goTo(key: string): boolean
+  /**
+   * The section to edit (live documents step 3 spec §6.1): the one the selection begins in, else the one under the heading
+   * nearest the top of the screen (the first, when the screen is before it); [whole]: the whole document. null: no heading, or
+   * nothing shown. Asked for, never told.
+   */
+  section(whole?: boolean): Section | null
+  /** Two versions in one, read only, in place of what is shown (step 3 spec §9.2). [base]: where its pictures are, as for show. */
+  compare(parts: Part[], who: Who[], words: CompareWords, theme?: ReaderTheme, base?: string): void
 }
 
 /** Drawn at once, then a batch at a time: a 1 MB document shows its head first (§10, check 10). */
@@ -65,6 +80,8 @@ const HEADINGS = 'h1, h2, h3, h4, h5, h6'
 /** Wider than this, the outline stands on the right; narrower, it comes up from below. */
 const WIDE = 700
 const TOLD_FOR = 3000
+/** A heading this near the top of the screen, or above it, is the one being read (as in the outline). */
+const NEAR_TOP = 80
 /** How long what changed is marked, and how long what is being read is held still for pictures that come in late. */
 const MARKED_FOR = 4000
 
@@ -736,6 +753,68 @@ export function createReader(document: Document): Reader {
     return true
   }
 
+  // ---- a section to edit (live documents step 3 spec §6.1) ----------------------------------------------------------------
+
+  /** The headings of the document that Markdown draws, where each is in the source, and of which piece it is the [nth]. */
+  function headsOf(text: string) {
+    const { yaml, body } = splitFrontmatter(text)
+    let at = yaml === null ? 0 : text.length - body.length
+    const out: { at: number; depth: number; raw: string; piece: Drawn | null; nth: number }[] = []
+    const pieces: { tokens: Token[]; own: Drawn | null }[] = [
+      ...drawn.map(d => ({ tokens: d.tokens, own: d })),
+      ...rest.map(p => ({ tokens: p.tokens, own: null })),
+    ]
+    for (const piece of pieces) {
+      let nth = 0
+      for (const t of piece.tokens) {
+        if (t.type === 'footnotes' || !t.raw) continue
+        const from = text.startsWith(t.raw, at) ? at : text.indexOf(t.raw, at)
+        if (from < 0) continue
+        at = from + t.raw.length
+        if (t.type !== 'heading') continue
+        out.push({ at: from, depth: (t as Tokens.Heading).depth, raw: t.raw, piece: piece.own, nth: nth++ })
+      }
+    }
+    return out
+  }
+
+  /** Where in the source the selection begins; -1: there is none, or it cannot be told. */
+  function selectionAt(): number {
+    const spots = selected()
+    if (!spots) return -1
+    const piece = placed().find(p => p.nodes.some(n => n.contains(spots.from.node)))
+    if (!piece) return -1
+    return piece.from + (sourceOf(piece.tokens, piece.nodes, spots.from, null)?.[0] ?? 0)
+  }
+
+  function section(whole = false): Section | null {
+    if (!shown) return null
+    const text = source()
+    if (whole) return wholeOf(text)
+    if (kind !== 'markdown') return null
+    const heads = headsOf(text)
+    if (!heads.length) return null
+    let at = selectionAt()
+    if (at < 0) {
+      let near: Element | null = null
+      for (const h of topHeadings()) {
+        if (h.getBoundingClientRect().top > NEAR_TOP) break
+        near = h
+      }
+      const piece = near ? drawn.find(d => elementsOf(d).includes(near as HTMLElement)) : undefined
+      if (piece) {
+        const nth = elementsOf(piece).filter(e => e.matches(HEADINGS) && e.hasAttribute('data-md')).indexOf(near as HTMLElement)
+        at = heads.find(h => h.piece === piece && h.nth === nth)?.at ?? -1
+      }
+    }
+    let i = 0
+    heads.forEach((h, n) => { if (h.at <= at) i = n })
+    const head = heads[i], next = heads.slice(i + 1).find(h => h.depth <= head.depth)
+    const line = head.raw.split('\n')[0]
+    const words = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/.exec(line)?.[1] ?? line
+    return sectionOf(text, head.at, next?.at ?? text.length, headingWords(words))
+  }
+
   // ---- the bar, the outline, the card ------------------------------------------------------------------------------------
 
   function companionView(c: Companion): HTMLElement {
@@ -784,9 +863,16 @@ export function createReader(document: Document): Reader {
     document.body.classList.add('outline-open')
   }
 
-  function setTheme(t: Theme) {
+  function setTheme(t: ReaderTheme) {
     theme = t
-    applyTheme(document.documentElement.style, t)
+    const style = document.documentElement.style
+    applyTheme(style, t)
+    // Those not given are the page's own (reader.css).
+    for (const name of ['added', 'removed'] as const) {
+      const value = t[name]
+      if (typeof value === 'string' && value) style.setProperty(`--${name}`, value)
+      else style.removeProperty(`--${name}`)
+    }
   }
 
   /** The heading the text is at, marked in the outline. */
@@ -863,27 +949,42 @@ export function createReader(document: Document): Reader {
     resizing = setTimeout(() => { if (Math.abs(main.clientWidth - drawnWidth) > 40) redrawDiagrams() }, 200)
   })
 
+  /** An empty page in the colours [t], for a document of [newBase]. */
+  function reset(t: ReaderTheme, newBase: string) {
+    generation++
+    setTheme(t)
+    base = newBase
+    kind = 'markdown'
+    names = new Map()
+    headings = []
+    diagrams.clear()
+    drawnWidth = main.clientWidth
+    drawn = []
+    rest = []
+    lost.clear()
+    held = null
+    unseen = []
+    if (moved) moved.hidden = true
+    shown = null
+    threads.set([], { answered: '', open: '' })
+    main.replaceChildren()
+    closeOutline()
+    closeSheet()
+  }
+
+  /** A block of Markdown of the comparison, drawn as the document is but by itself. */
+  function block(md: string): Node[] {
+    const body = el('div')
+    body.innerHTML = sanitize(markedFor().parse(md, { async: false }) as string)
+    finish(body)
+    return [...body.childNodes]
+  }
+
   return {
     show(doc, newBase, newTheme = DEFAULT_THEME) {
-      generation++
-      setTheme(newTheme)
-      base = newBase
+      reset(newTheme, newBase)
       kind = doc.kind
-      names = new Map()
-      headings = []
-      diagrams.clear()
-      drawnWidth = main.clientWidth
-      drawn = []
-      rest = []
-      lost.clear()
-      held = null
-      unseen = []
-      if (moved) moved.hidden = true
       shown = doc
-      threads.set([], { answered: '', open: '' })
-      main.replaceChildren()
-      closeOutline()
-      closeSheet()
       document.title = doc.name
       if (doc.kind === 'text') showText(doc)
       else showMarkdown(doc.text, doc.lines === true)
@@ -920,5 +1021,11 @@ export function createReader(document: Document): Reader {
     picked,
     notes: (list, newWords) => threads.set(list, newWords),
     goTo,
+    section,
+    compare(parts, who, compareWords, newTheme = DEFAULT_THEME, newBase = '') {
+      reset(newTheme, newBase)
+      document.title = ''
+      drawCompare(main, parts, who, compareWords, block)
+    },
   }
 }
