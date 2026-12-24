@@ -113,6 +113,7 @@ class _DocAsksPageState extends State<DocAsksPage> {
   Widget _conflict(RappTokens t, PhoneL10n w, Map<Object?, Object?> c) {
     final id = c['id'] as String, now = c['now'];
     final gone = now is! String || now.isEmpty;
+    if (c['para'] case {'now': final String block} when !gone && block.contains(now)) return _sentence(t, w, c, id, now, block);
     Widget take(String what, String label) => RappButton.secondary(
         key: Key('doc-take-$what-$id'),
         label: label,
@@ -137,8 +138,65 @@ class _DocAsksPageState extends State<DocAsksPage> {
     );
   }
 
+  /// One sentence that both sides changed (step 3 spec §10): its paragraph as it is now, the sentence there side by side.
+  Widget _sentence(RappTokens t, PhoneL10n w, Map<Object?, Object?> c, String id, String now, String block) {
+    final at = block.indexOf(now);
+    final before = block.substring(0, at).trimRight(), after = block.substring(at + now.length).trimLeft();
+    final body = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.muted);
+    Widget take(String what, String label) => RappButton.secondary(
+        key: Key('doc-take-$what-$id'),
+        label: label,
+        onPressed: () => unawaited(_settle((id, now), {'kind': 'pick', 'conflict': id, 'take': what})));
+    Widget side(String head, String text) => Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_head(t, head), DocQuote(text)]),
+        );
+    return Padding(
+      key: Key('doc-conflict-$id'),
+      padding: const EdgeInsets.only(bottom: 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(w.docSentenceBoth, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+        if (c['heading'] case final String heading when heading.isNotEmpty) _head(t, heading),
+        if (before.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(before, key: Key('doc-around-$id-before'), style: body)),
+        Row(
+          key: Key('doc-sides-$id'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [side(w.docMine, '${c['mine'] ?? ''}'), const SizedBox(width: 12), side(w.docCurrent, now)],
+        ),
+        if (after.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(after, key: Key('doc-around-$id-after'), style: body)),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          take('mine', w.docTakeMine),
+          take('now', w.docTakeNow),
+          take('both', w.docKeepBothSentences),
+          take('file', w.docTakeFile),
+        ]),
+      ]),
+    );
+  }
+
+  /// Takes back what was put back by itself (step 3 spec §7): the sentence that wrote over the person's goes in again, and the
+  /// change is let be.
+  Future<void> _undoPutBack(Map<Object?, Object?> c) async {
+    final bar = ScaffoldMessenger.of(context), w = context.phoneWords;
+    final mid = c['mid'] as String;
+    String said(Object? v) => v is String ? v : '';
+    final over = c['over'] is String ? c['over'] as String : said(c['old']);
+    setState(() => _settled.add((mid, null)));
+    try {
+      await widget.work.send({
+        'kind': 'edit',
+        'edit': {'heading': said(c['heading']), 'old': said(c['new']), 'new': over, 'before': '', 'after': ''},
+      });
+      await widget.work.send({'kind': 'skip', 'of': mid});
+    } catch (e) {
+      sayBar(bar, notKeptWord(w, e));
+      if (mounted) setState(() => _settled.remove((mid, null)));
+    }
+  }
+
   Widget _coveredRow(RappTokens t, PhoneL10n w, Map<Object?, Object?> c) {
     final mid = c['mid'] as String;
+    if (c['auto'] != null) return _putBackRow(t, w, c, mid);
     return Padding(
       key: Key('doc-covered-$mid'),
       padding: const EdgeInsets.only(bottom: 24),
@@ -163,6 +221,26 @@ class _DocAsksPageState extends State<DocAsksPage> {
       ]),
     );
   }
+
+  /// A change written over that was put back by itself: it can be taken back, or let be.
+  Widget _putBackRow(RappTokens t, PhoneL10n w, Map<Object?, Object?> c, String mid) => Padding(
+        key: Key('doc-covered-$mid'),
+        padding: const EdgeInsets.only(bottom: 24),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(w.docPutBack, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+          if (c['heading'] case final String heading when heading.isNotEmpty) _head(t, heading),
+          _head(t, w.docMine),
+          DocQuote('${c['new'] ?? ''}'),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            RappButton.secondary(key: Key('doc-undo-$mid'), label: w.docUndoPutBack, onPressed: () => unawaited(_undoPutBack(c))),
+            RappButton.quiet(
+                key: Key('doc-keep-$mid'),
+                label: w.docKeepPutBack,
+                onPressed: () => unawaited(_settle((mid, null), {'kind': 'skip', 'of': mid}))),
+          ]),
+        ]),
+      );
 }
 
 /// What has not got to the device, of all its documents: to copy, or to give up.

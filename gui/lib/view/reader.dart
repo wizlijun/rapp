@@ -388,6 +388,12 @@ class _ReaderPageState extends State<ReaderPage> {
           'doc': _docOf(text),
           'theme': jsonEncode(pageTheme(RappTokens.of(context))),
         }, created),
+        compareView: (context, id, compare, created) => readerView({
+          'id': id,
+          'path': widget.file.path,
+          'compare': compare,
+          'theme': jsonEncode(pageTheme(RappTokens.of(context))),
+        }, created),
       )));
 
   void _update() {
